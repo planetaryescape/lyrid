@@ -47,6 +47,8 @@ Verify the actual web environment and Convex dashboard before deploying. This re
 
 The deployed baseline before Deep Study is commit `82a4a8d5fdcbb990ff37e77600968be7c25971b3` (tree `c5d87315ca85f4ab12b72ea5b973f5a946e5ac9c`): backend `stoic-hare-718` and Vercel frontend deployment `dpl_removed`, aliased to the reader domain on 2026-10-26. See the [Scripture margins release](releases/2026-10-26-scripture-margins.md).
 
+**2026-10-28 Listen natural voice:** backend `f55b36a` on `stoic-hare-718` and Vercel frontend `dpl_removed` (from `2399645`) are live. See the [Listen release](releases/2026-10-28-listen-natural-voice.md) for the snapshots, rollback target and what the live smoke did and didn't verify.
+
 Deploy Deep Study backend-first, then the matching frontend. Verify selection → Deep study → evidence → Keep → reopen → ordinary reading and finish in a signed-in reader session. Use a compatible API deep model; the ChatGPT-plan adapter cannot enforce the study output cap. Do not describe component fixtures or automated checks as proof of this live journey.
 
 If a study fails, inspect Convex logs for `scripture_study_failed` before retrying. The event identifies the run, model and failed phase (`setup`, `retrieval`, `generation` or `publication`), with an allowlisted error type, HTTP status and fixed diagnostic signals and parameter names. Nested provider errors are classified internally; their messages, prompts, evidence text, headers and credentials are not logged. An explicit Retry is a new bounded request and may incur provider cost.
