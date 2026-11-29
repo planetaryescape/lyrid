@@ -1,6 +1,10 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import { annotationType } from "./lib/annotationKinds";
+import {
+  appleBooksProvenance,
+  importedDocumentProvenance,
+} from "./lib/appleBooksImport";
 import { currentReportingTables } from "./lib/currentReportingSchema";
 import { discoveryEpochs } from "./lib/discoveryRevisionSchema";
 import { edgeExplanationState } from "./lib/edgeExplanations";
@@ -1391,6 +1395,7 @@ export default defineSchema({
     .index("by_user_article", ["userId", "articleId"]),
 
   userNotes: defineTable({
+    importedDocument: v.optional(importedDocumentProvenance),
     licensedQuote: v.optional(v.boolean()),
     userId: v.string(),
     articleId: v.id("articles"),
@@ -1621,6 +1626,7 @@ export default defineSchema({
   // Highlighter and pen marks, re-anchored by text when the article renders.
   // A mark keeps the colour it was made in; rows without one follow the reader's current setting.
   highlights: defineTable({
+    appleBooks: v.optional(appleBooksProvenance),
     licensedQuote: v.optional(v.boolean()),
     userId: v.string(),
     articleId: v.id("articles"),

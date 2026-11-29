@@ -865,6 +865,7 @@ html[data-reader-theme="ink"] {
   --mark-green: rgba(120, 200, 112, 0.4);
   --mark-blue: rgba(110, 165, 240, 0.38);
   --mark-pink: rgba(240, 130, 180, 0.36);
+  --mark-purple: rgba(170, 130, 220, 0.36);
   --mark-cobalt: #3b63d9;
   --mark-vermilion: #d1492b;
   --mark-forest: #2f7d47;
@@ -878,6 +879,7 @@ html[data-reader-theme="ink"] {
   --mark-green: rgba(120, 200, 112, 0.26);
   --mark-blue: rgba(110, 165, 240, 0.28);
   --mark-pink: rgba(240, 130, 180, 0.26);
+  --mark-purple: rgba(170, 130, 220, 0.26);
   --mark-cobalt: #7d9cf5;
   --mark-vermilion: #ec7556;
   --mark-forest: #62b07a;
@@ -904,6 +906,7 @@ html { --pen-soft: color-mix(in srgb, var(--pen) 12%, transparent); }
 [data-color="green"] { --mark: var(--mark-green); }
 [data-color="blue"] { --mark: var(--mark-blue); }
 [data-color="pink"] { --mark: var(--mark-pink); }
+[data-color="purple"] { --mark: var(--mark-purple); }
 [data-color="vermilion"] { --mark: var(--mark-vermilion); }
 [data-color="cobalt"] { --mark: var(--mark-cobalt); }
 [data-color="forest"] { --mark: var(--mark-forest); }
@@ -1085,6 +1088,7 @@ html ::highlight(user-underline) {
 ::highlight(mark-green) { background-color: var(--mark-green); color: inherit; }
 ::highlight(mark-blue) { background-color: var(--mark-blue); color: inherit; }
 ::highlight(mark-pink) { background-color: var(--mark-pink); color: inherit; }
+::highlight(mark-purple) { background-color: var(--mark-purple); color: inherit; }
 ::highlight(mark-vermilion) { text-decoration: underline 2px var(--mark-vermilion); }
 ::highlight(mark-cobalt) { text-decoration: underline 2px var(--mark-cobalt); }
 ::highlight(mark-forest) { text-decoration: underline 2px var(--mark-forest); }

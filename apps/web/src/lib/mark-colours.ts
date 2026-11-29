@@ -18,6 +18,7 @@ export {
 export const ALL_MARK_COLORS: readonly MarkColor[] = [
   ...HIGHLIGHTER_COLORS,
   ...PEN_COLORS,
+  "purple",
 ];
 
 /** Opaque dots for the picker; the marks themselves use the translucent per-theme --mark-* values. */

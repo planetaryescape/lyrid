@@ -28,6 +28,16 @@ describe("mark colours", () => {
     ).toBe("green");
   });
 
+  it("renders imported purple without changing the existing picker", () => {
+    expect(markColor({ kind: "highlight", color: "purple" }, settings)).toBe(
+      "purple",
+    );
+    expect(ALL_MARK_COLORS).toContain("purple");
+    expect(SWATCHES.highlight.some((swatch) => swatch.id === "purple")).toBe(
+      false,
+    );
+  });
+
   it("reads each tool's default from its own setting", () => {
     expect(defaultColor("highlight", settings)).toBe("blue");
     expect(defaultColor("underline", settings)).toBe("forest");
