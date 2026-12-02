@@ -15,7 +15,7 @@
     "format": "biome format --write .",
     "typecheck": "bun run typecheck:setup && turbo run typecheck",
     "typecheck:setup": "tsc --project scripts/owner-setup/tsconfig.json",
-    "test": "bun test scripts/deep-study scripts/owner-setup && turbo run test --concurrency=1",
+    "test": "bun test scripts/deep-study scripts/owner-setup scripts/apple-books && turbo run test --concurrency=1",
     "deep-study:eval": "bun scripts/deep-study/runner.ts",
     "check": "bun run lint && bun run typecheck && bun run test",
     "dev:vinext": "bun run --cwd apps/web dev:vinext",
@@ -34,6 +34,7 @@
     "@types/bun": "^1.4.5",
     "alchemy": "2.0.0-beta.87",
     "effect": "4.1.5",
+    "fflate": "0.8.3",
     "next": "16.4.6",
     "turbo": "^2.5.4",
     "typescript": "^5.9.3"

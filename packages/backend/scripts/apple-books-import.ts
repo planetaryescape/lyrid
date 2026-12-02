@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { appleBooksBatch } from "../convex/lib/appleBooksImport";
 import { parseMarginaliaImport } from "../convex/lib/epub/engineAdapter";
+import { attachedNote, verifyAttachedNotes } from "./apple-books-verify-notes";
 
 const preparedSchema = z.object({
   sourceDigest: z.string().regex(/^[a-f0-9]{64}$/u),
@@ -341,15 +342,19 @@ async function main() {
             annotationId: z.string(),
             cfi: z.string().nullable(),
             sourceStyle: z.number().nullable(),
+            originalNote: z.string().nullable(),
+            sourceCreatedAt: z.string().nullable(),
+            sourceModifiedAt: z.string().nullable(),
           }),
         ),
         notes: z.array(
           z.object({ sha256: z.string(), paths: z.array(z.string()) }),
         ),
+        attachedNotes: z.array(attachedNote),
       })
       .parse(
         readonly(
-          `const marks=await ctx.db.query("highlights").withIndex("by_article",q=>q.eq("articleId",${JSON.stringify(journal.articleId)})).take(500);const notes=await ctx.db.query("userNotes").withIndex("by_article",q=>q.eq("articleId",${JSON.stringify(journal.articleId)})).take(500);return {marks:marks.filter(r=>r.userId==="default_user"&&r.appleBooks?.assetId===${JSON.stringify(prepared.batch.assetId)}).map(r=>({kind:r.kind,annotationId:r.appleBooks.annotationId,cfi:r.appleBooks.cfi,sourceStyle:r.appleBooks.sourceStyle})),notes:notes.filter(r=>r.userId==="default_user"&&r.importedDocument).map(r=>({sha256:r.importedDocument.sha256,paths:r.importedDocument.paths}))};`,
+          `const marks=await ctx.db.query("highlights").withIndex("by_article",q=>q.eq("articleId",${JSON.stringify(journal.articleId)})).take(500);const notes=await ctx.db.query("userNotes").withIndex("by_article",q=>q.eq("articleId",${JSON.stringify(journal.articleId)})).take(500);return {marks:marks.filter(r=>r.userId==="default_user"&&r.appleBooks?.assetId===${JSON.stringify(prepared.batch.assetId)}).map(r=>({kind:r.kind,annotationId:r.appleBooks.annotationId,cfi:r.appleBooks.cfi,sourceStyle:r.appleBooks.sourceStyle,originalNote:r.appleBooks.originalNote,sourceCreatedAt:r.appleBooks.createdAt,sourceModifiedAt:r.appleBooks.modifiedAt})),notes:notes.filter(r=>r.userId==="default_user"&&r.importedDocument).map(r=>({sha256:r.importedDocument.sha256,paths:r.importedDocument.paths})),attachedNotes:notes.filter(r=>r.userId==="default_user"&&!r.importedDocument&&r.selectedText).map(({selectedText,unitIndex,content,contentPlain,createdAt,updatedAt})=>({selectedText,unitIndex,content,contentPlain,createdAt,updatedAt}))};`,
         ),
       );
     const sourceIds = new Set(
@@ -360,7 +365,10 @@ async function main() {
         (mark) =>
           mark.annotationId === original.id &&
           mark.cfi === original.cfi &&
-          mark.sourceStyle === original.sourceStyle,
+          mark.sourceStyle === original.sourceStyle &&
+          mark.originalNote === original.note &&
+          mark.sourceCreatedAt === original.createdAt &&
+          mark.sourceModifiedAt === original.modifiedAt,
       ),
     );
     const notesMatch = prepared.batch.documents.every((source) =>
@@ -369,6 +377,10 @@ async function main() {
           note.sha256 === source.sha256 &&
           source.paths.every((path) => note.paths.includes(path)),
       ),
+    );
+    const attached = verifyAttachedNotes(
+      prepared.batch.annotations,
+      annotations.attachedNotes,
     );
     console.log(
       JSON.stringify({
@@ -382,11 +394,14 @@ async function main() {
           (mark) => mark.kind === "underline",
         ).length,
         importedDocuments: annotations.notes.length,
+        verifiedAttachedNotes: attached.matched,
+        attachedNotesMatch: attached.complete,
         annotationsComplete:
           sourceIds.size === prepared.batch.annotations.length &&
           annotations.marks.length === sourceIds.size &&
           provenanceMatches &&
-          notesMatch,
+          notesMatch &&
+          attached.complete,
       }),
     );
   }
