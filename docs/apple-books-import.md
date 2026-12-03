@@ -68,6 +68,10 @@ The current bounded import accepts at most 100 annotations and 10 independent Ma
 
 The reader discards publisher font styling, but a large embedded font can exceed its archive-entry ceiling. Preparation creates a separate deterministic `marginalia-import.epub` without font resources and their manifest entries. It retains publication identity, spine content and images. The original EPUB remains unchanged. Both checksums and omitted resource paths stay in the private `prepared.json`; no global parser limit is relaxed.
 
+For an unchanged-byte import, use `bun scripts/apple-books-prepare.ts /absolute/private/staging --original`. This copies the original archive bytes without removing fonts, editing the OPF or repacking. All engine/archive safety checks still apply. Preparation must report `uploadMatchesOriginal: true`; import verifies the upload digest equals the staged source digest. New journals bind the prepared upload digest, and a changed upload or an uncertain legacy upload must be reconciled before retrying.
+
+The backend pins engine `0.0.3` and selects finite per-operation reading budgets: 2,000,000 visits, 200,000 retained records, 8 MiB complete output and 64 Mi UTF-16 text-work units. The existing 4,000-word and 400,000-byte combined-content unit thresholds remain unchanged. Library defaults, sanitization and source-correspondence rules are not relaxed.
+
 ## Import the book using existing functions
 
 ```sh

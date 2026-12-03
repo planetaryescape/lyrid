@@ -37,10 +37,14 @@ const digest = (bytes: Uint8Array | string) =>
   createHash("sha256").update(bytes).digest("hex");
 
 async function main() {
-  const directory = process.argv[2];
-  if (!directory)
+  const [directory, mode, ...extra] = process.argv.slice(2);
+  if (
+    !directory ||
+    (mode !== undefined && mode !== "--original") ||
+    extra.length
+  )
     throw new Error(
-      "Usage: bun scripts/apple-books-prepare.ts PRIVATE_STAGING_DIRECTORY",
+      "Usage: bun scripts/apple-books-prepare.ts PRIVATE_STAGING_DIRECTORY [--original]",
     );
   process.umask(0o077);
   const root = resolve(directory);
@@ -65,60 +69,64 @@ async function main() {
   )
     throw new Error("Staged EPUB and annotation checksums differ.");
   const omittedFonts: string[] = [];
-  const names = new Set<string>();
-  let count = 0;
-  let total = 0;
-  const files = unzipSync(bytes, {
-    filter: (entry) => {
-      if (
-        names.has(entry.name) ||
-        entry.name.startsWith("/") ||
-        /[\\\p{Cc}?#]/u.test(entry.name) ||
-        entry.name.split("/").some((part) => part === "." || part === "..")
-      )
-        throw new Error("Unsafe or duplicate EPUB entry.");
-      names.add(entry.name);
-      count++;
-      total += entry.originalSize;
-      if (count > EPUB_LIMITS.files || total > EPUB_LIMITS.expandedBytes)
-        throw new Error("EPUB exceeds expanded archive limits.");
-      if (/\.(?:otf|ttf|woff2?)$/iu.test(entry.name)) {
-        omittedFonts.push(entry.name);
-        return false;
+  const preserveOriginal = mode === "--original";
+  let projected: Uint8Array = bytes;
+  if (!preserveOriginal) {
+    const names = new Set<string>();
+    let count = 0;
+    let total = 0;
+    const files = unzipSync(bytes, {
+      filter: (entry) => {
+        if (
+          names.has(entry.name) ||
+          entry.name.startsWith("/") ||
+          /[\\\p{Cc}?#]/u.test(entry.name) ||
+          entry.name.split("/").some((part) => part === "." || part === "..")
+        )
+          throw new Error("Unsafe or duplicate EPUB entry.");
+        names.add(entry.name);
+        count++;
+        total += entry.originalSize;
+        if (count > EPUB_LIMITS.files || total > EPUB_LIMITS.expandedBytes)
+          throw new Error("EPUB exceeds expanded archive limits.");
+        if (/\.(?:otf|ttf|woff2?)$/iu.test(entry.name)) {
+          omittedFonts.push(entry.name);
+          return false;
+        }
+        if (entry.originalSize > EPUB_LIMITS.entryBytes)
+          throw new Error("A non-font entry exceeds the reader byte limit.");
+        return true;
+      },
+    });
+    for (const [path, content] of Object.entries(files)) {
+      if (!path.endsWith(".opf")) continue;
+      const document = new DOMParser().parseFromString(
+        strFromU8(content),
+        "application/xml",
+      );
+      const items = Array.from(document.getElementsByTagName("*"));
+      for (const item of items) {
+        if (
+          item.localName === "item" &&
+          /\.(?:otf|ttf|woff2?)$/iu.test(item.getAttribute("href") ?? "")
+        )
+          item.parentNode?.removeChild(item);
       }
-      if (entry.originalSize > EPUB_LIMITS.entryBytes)
-        throw new Error("A non-font entry exceeds the reader byte limit.");
-      return true;
-    },
-  });
-  for (const [path, content] of Object.entries(files)) {
-    if (!path.endsWith(".opf")) continue;
-    const document = new DOMParser().parseFromString(
-      strFromU8(content),
-      "application/xml",
-    );
-    const items = Array.from(document.getElementsByTagName("*"));
-    for (const item of items) {
-      if (
-        item.localName === "item" &&
-        /\.(?:otf|ttf|woff2?)$/iu.test(item.getAttribute("href") ?? "")
-      )
-        item.parentNode?.removeChild(item);
+      files[path] = strToU8(new XMLSerializer().serializeToString(document));
     }
-    files[path] = strToU8(new XMLSerializer().serializeToString(document));
+    const mimetype = files.mimetype;
+    if (!mimetype || strFromU8(mimetype) !== "application/epub+zip")
+      throw new Error("Invalid EPUB mimetype.");
+    const ordered: Record<string, Uint8Array> = { mimetype };
+    for (const name of Object.keys(files)
+      .filter((name) => name !== "mimetype")
+      .sort())
+      ordered[name] = files[name];
+    projected = zipSync(ordered, {
+      level: 0,
+      mtime: new Date("1980-01-01T00:00:00Z"),
+    });
   }
-  const mimetype = files.mimetype;
-  if (!mimetype || strFromU8(mimetype) !== "application/epub+zip")
-    throw new Error("Invalid EPUB mimetype.");
-  const ordered: Record<string, Uint8Array> = { mimetype };
-  for (const name of Object.keys(files)
-    .filter((name) => name !== "mimetype")
-    .sort())
-    ordered[name] = files[name];
-  const projected = zipSync(ordered, {
-    level: 0,
-    mtime: new Date("1980-01-01T00:00:00Z"),
-  });
   const parsed = await parseMarginaliaImport(projected);
   if (!parsed.ok)
     throw new Error(
@@ -171,6 +179,7 @@ async function main() {
       {
         sourceDigest: snapshot.bookDigest,
         importDigest: digest(projected),
+        preserveOriginal,
         omittedFonts,
         title: parsed.value.metadata.title,
         author: parsed.value.metadata.creators.join(", "),
@@ -191,6 +200,7 @@ async function main() {
       omittedUnusedFonts: omittedFonts.length,
       sourceUnchanged:
         digest(await readFile(inputPath)) === snapshot.bookDigest,
+      uploadMatchesOriginal: digest(projected) === snapshot.bookDigest,
     }),
   );
 }

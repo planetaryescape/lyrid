@@ -15,6 +15,12 @@ const encode = (text: string) => new TextEncoder().encode(text);
 const maxWords = 4000;
 const maxCombinedBytes = 400_000;
 const documentOutputBytes = 8 * 1024 * 1024;
+const readingLimits = {
+  visitedNodes: 2_000_000,
+  outputNodes: 200_000,
+  outputBytes: documentOutputBytes,
+};
+const textWorkLimit = 64 * 1024 * 1024;
 const maxUnits = 2000;
 const shortChapterWords = 100;
 const separator = "\n\n";
@@ -142,6 +148,7 @@ async function projectMarginaliaImport(
       includeImages: true,
       allowMissingHead: true,
       documentOutputBytes,
+      readingLimits,
       packageLimits: { xmlTokenUnits: 262_144 },
     });
     onStage?.("units");
@@ -149,6 +156,7 @@ async function projectMarginaliaImport(
       policy: "semantic-block-plan-v1",
       splitListItems: true,
       documentOutputBytes,
+      readingLimits,
     });
     const openUnit = units.at(-1);
     let packed: ReturnType<typeof packEpubReadingUnits>;
@@ -159,6 +167,8 @@ async function projectMarginaliaImport(
         maxCombinedBytes,
         maxUnits,
         documentOutputBytes,
+        readingLimits,
+        textWorkLimit,
         includeLinkMetadata: true,
         preferLongestPrefix: true,
         ...(openUnit && openUnit.wordCount < shortChapterWords

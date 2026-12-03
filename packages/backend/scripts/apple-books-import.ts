@@ -12,6 +12,7 @@ import { attachedNote, verifyAttachedNotes } from "./apple-books-verify-notes";
 const preparedSchema = z.object({
   sourceDigest: z.string().regex(/^[a-f0-9]{64}$/u),
   importDigest: z.string().regex(/^[a-f0-9]{64}$/u),
+  preserveOriginal: z.boolean().optional(),
   title: z.string(),
   author: z.string(),
   unitCount: z.number().int().positive(),
@@ -19,6 +20,7 @@ const preparedSchema = z.object({
 });
 const journalSchema = z.object({
   sourceDigest: z.string(),
+  importDigest: z.string().optional(),
   storageId: z.string().optional(),
   importId: z.string().optional(),
   articleId: z.string().optional(),
@@ -52,6 +54,11 @@ async function main() {
   const prepared = preparedSchema.parse(
     JSON.parse(await readFile(resolve(root, "prepared.json"), "utf8")),
   );
+  if (
+    prepared.preserveOriginal &&
+    prepared.importDigest !== prepared.sourceDigest
+  )
+    throw new Error("Original-byte preparation has a different upload digest.");
   const invoke = (
     functionName: string,
     args: unknown,
@@ -158,6 +165,7 @@ async function main() {
   const path = resolve(root, "import-journal.json");
   let journal: z.infer<typeof journalSchema> = {
     sourceDigest: prepared.sourceDigest,
+    importDigest: prepared.importDigest,
   };
   try {
     journal = journalSchema.parse(JSON.parse(await readFile(path, "utf8")));
@@ -171,6 +179,20 @@ async function main() {
   }
   if (journal.sourceDigest !== prepared.sourceDigest)
     throw new Error("Journal belongs to a different source EPUB.");
+  if (
+    (journal.importDigest !== undefined &&
+      journal.importDigest !== prepared.importDigest) ||
+    (prepared.preserveOriginal &&
+      journal.importDigest === undefined &&
+      (journal.storageId ||
+        journal.importId ||
+        journal.articleId ||
+        journal.uploadRequested ||
+        journal.startRequested))
+  )
+    throw new Error(
+      "Upload bytes differ from the journal; reconcile before retrying.",
+    );
   const save = () =>
     writeFile(path, `${JSON.stringify(journal, null, 2)}\n`, { mode: 0o600 });
   if (journal.importId && !journal.articleId) {
@@ -215,6 +237,10 @@ async function main() {
       );
     const own = existing.find((row) => row.uploadedFileName === fileName);
     if (own) {
+      if (prepared.preserveOriginal)
+        throw new Error(
+          "An existing book requires upload-byte reconciliation before original-byte adoption.",
+        );
       journal.articleId = own.articleId;
       await save();
     } else {
