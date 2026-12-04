@@ -11,6 +11,8 @@ or promise that AI processing has completed when an article is saved.
    `bun run --cwd apps/chromium-extension build`.
 2. In Chromium, open `chrome://extensions`, enable Developer mode, choose
    **Load unpacked**, and select `apps/chromium-extension/dist`.
+   After rebuilding an installed unpacked extension, reload it there. Restarting
+   a browser alone is not proof that it loaded the rebuilt worker script.
 3. Pin **Marginalia Capture**. Open it, expand **Reader settings**, and enter
    your reader's HTTPS origin, for example `https://reader.example.com`.
    A path, query, fragment, username or password is not accepted.
@@ -95,6 +97,89 @@ This conservative boundary avoids accidental account-switch uploads.
 
 Storage failures never report queued/saved success. Unrecognized persisted
 data is left untouched with a visible refusal, not silently reset.
+
+## Effect implementation and lifecycle
+
+The capture responsibility uses the repository's existing **Effect 4.1.5**,
+not a beta API or a new stack. Zod is no longer a dependency of either capture
+workspace. The reader, backend, database schema and personal API are unchanged.
+
+- Effect Schema owns article/receipt contracts, extraction messages, popup
+  replies, commands and the persisted state codec. Decoders reject excess
+  object keys. `Schema.Trim`, `optionalKey`, safe-integer checks and UTF-8 JSON
+  admission preserve the previous wire shapes and bounds.
+- Storage, reader permissions, capture identity and delivery are explicit
+  `Context.Service` capabilities supplied by Layers. The controller captures
+  them once, while `Clock` supplies operation time. A single `Semaphore`
+  permit replaces the Promise-tail serializer and releases on interruption.
+  Non-abortable storage commits run uninterruptibly before that permit is
+  released, so a late Chrome write cannot overwrite the next command. This
+  means cancellation can wait for storage; it is not a hard storage deadline.
+  Storage, permission, identity, network, invalid-receipt and expected command
+  refusal failures are typed. Defects are not converted into delivery refusals.
+- Tokens become `Redacted` at command/storage decode boundaries. Ordinary
+  inspection and JSON serialization of domain state redact them. Only the
+  storage codec, the credential-fingerprint adapter and the HTTP bearer-token
+  adapter obtain raw credentials. The stored v1 token is still plaintext in
+  trusted-context Chrome storage, not encryption or a changed storage format.
+- `FetchHttpClient` is the browser transport. Its captured request options keep
+  redirects forbidden, cookies omitted and referrers disabled. Trace-header
+  propagation is disabled. `HttpClient.withScope` owns the request and response
+  body; `Effect.timeout` interrupts the whole exchange after 20 seconds.
+  Receipt streaming retains at most 8,192 bytes and is cancelled on oversize,
+  timeout or caller interruption. No transport retry loop is installed.
+- The background composition root owns one `ManagedRuntime` per live service
+  worker. Runtime calls occur only at Chrome event integration boundaries.
+  Extraction callbacks have Effect-owned timeout/cleanup; Chrome script
+  injection itself has no cancellation API. Interruption removes the callback
+  waiter but cannot stop execution already running in the tab.
+
+This runtime does **not** keep an MV3 worker alive indefinitely. Message
+handlers retain the response channel with `return true`. Alarm/startup handlers
+start bounded work, but Chrome can still terminate the worker, and shutdown
+finalizers are not guaranteed. There is no background fiber claiming to
+survive that event. The persisted attempt checkpoint, original payload/ID,
+credential binding, retry budget, per-item deadline and global cooldown remain
+the recovery authority. Alarms discover retained work on a later wake.
+
+The **v1** record is unchanged. A retained pre-Effect fixture round trips through
+the new codec without resetting attempts, deadlines or credentials. Retries
+deliberately remain persisted decisions, not an in-memory Effect `Schedule`
+that would disappear with the worker. The browser smoke and automated evidence
+for this migration are recorded in
+[`capture-evidence/effect`](capture-evidence/effect/README.md); the older parent
+screenshots are not evidence of rerunning the migrated code.
+
+### Patterns learned and checked
+
+The implementation follows the practical parts of Ratstack's
+[durability](https://ratstack.sh/skills/durability),
+[uncomplect](https://ratstack.sh/skills/uncomplect) and
+[test-behaviour](https://ratstack.sh/skills/test-behaviour) guidance:
+answer only after local commit, keep one durable recovery owner, separate
+browser adapters from delivery/state policy, and prove the commit/acknowledgement
+gap through real storage and HTTP seams. Its
+[service construction](https://ratstack.sh/lore/services-capture-dependencies)
+and [contract example](https://github.com/joelhooks/rat-stack/blob/main/packages/core/src/contracts.ts)
+informed the dependency capture and Schema boundaries, without importing its stack.
+
+Version-sensitive APIs were checked in installed `effect@4.1.5` source and
+`node_modules/effect/AGENTS.md`:
+
+- `Schema.TaggedError`, `Schema.RedactedFromValue` and `Schema.fromJsonString`;
+- `Context.Service`, `Layer.effect` and `ManagedRuntime`;
+- `Semaphore.make(1)` / `withPermit`;
+- `Effect.callback` cleanup only runs on interruption. Extraction therefore
+  uses `Effect.ensuring` to remove its waiter on success and failure too, and
+  waits for successful script injection before accepting the extracted reply;
+- `effect/http`, `FetchHttpClient.RequestInit`, captured client context,
+  `HttpClient.withScope` and `TracerPropagationEnabled`;
+- `effect/testing`'s `TestClock.layer` / `setTime`, which also control timeout
+  scheduling and survive as a supplied test service across operation calls.
+
+The existing Bun test runner is retained for file-storage/real-HTTP integration
+scenarios, with Effect Layers and TestClock rather than a second test runner,
+module mocks, spies or real sleeps.
 
 ## Shared contract and future iOS
 

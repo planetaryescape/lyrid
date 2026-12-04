@@ -1,6 +1,6 @@
 import { parseReaderOrigin } from "@marginalia/capture/contract";
-import type { z } from "zod";
-import { replySchema, type viewSchema } from "./controller";
+import { Result, Schema } from "effect";
+import { replySchema, type View } from "./protocol";
 
 function requiredElement(id: string): HTMLElement {
   const element = document.getElementById(id);
@@ -23,14 +23,16 @@ const tokenInput = token;
 async function command(input: unknown) {
   try {
     const raw: unknown = await chrome.runtime.sendMessage(input);
-    const result = replySchema.safeParse(raw);
-    if (!result.success) {
+    const result = Schema.decodeUnknownResult(replySchema)(raw, {
+      onExcessProperty: "error",
+    });
+    if (Result.isFailure(result)) {
       message.textContent =
         "Unrecognized extension response. Nothing was confirmed.";
       return;
     }
-    if (result.data.message) message.textContent = result.data.message;
-    if (result.data.view) render(result.data.view);
+    if (result.success.message) message.textContent = result.success.message;
+    if (result.success.view) render(result.success.view);
   } catch {
     message.textContent =
       "Extension unavailable. Reopen to check the local outbox.";
@@ -50,7 +52,7 @@ function button(label: string, action: () => Promise<void>): HTMLButtonElement {
   return element;
 }
 
-function render(view: z.infer<typeof viewSchema>) {
+function render(view: View) {
   if (document.activeElement !== originInput) originInput.value = view.origin;
   items.replaceChildren();
   if (!view.items.length) {

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { Result, Schema } from "effect";
 import article from "../fixtures/article.json";
 import invalid from "../fixtures/invalid-articles.json";
 import responses from "../fixtures/responses.json";
@@ -7,23 +8,37 @@ import {
   parseReaderOrigin,
   receiptSchema,
   safeReadUrl,
+  strict,
 } from "./contract";
 
 describe("shared personal API fixtures", () => {
   test("the extracted article fixtures implement the documented personal API", () => {
-    expect(articleSchema.parse(article)).toEqual(article);
+    expect(Schema.decodeUnknownSync(articleSchema)(article, strict)).toEqual(
+      article,
+    );
     for (const value of invalid) {
-      expect(articleSchema.safeParse(value).success).toBe(false);
+      expect(
+        Result.isSuccess(
+          Schema.decodeUnknownResult(articleSchema)(value, strict),
+        ),
+      ).toBe(false);
     }
     expect(
-      articleSchema.safeParse({ ...article, html: "é".repeat(1_000_000) })
-        .success,
+      Result.isSuccess(
+        Schema.decodeUnknownResult(articleSchema)(
+          { ...article, html: "é".repeat(1_000_000) },
+          strict,
+        ),
+      ),
     ).toBe(false);
   });
 
   test("created and replayed receipts only open the configured reader", () => {
     for (const response of responses.filter((value) => value.status < 300)) {
-      const receipt = receiptSchema.parse(response.body);
+      const receipt = Schema.decodeUnknownSync(receiptSchema)(
+        response.body,
+        strict,
+      );
       expect(safeReadUrl(receipt, "https://reader.example.com")).toBe(
         receipt.readUrl,
       );
@@ -36,11 +51,16 @@ describe("shared personal API fixtures", () => {
       ).toBeNull();
     }
     expect(
-      receiptSchema.safeParse({
-        articleId: "x",
-        created: true,
-        readUrl: "javascript:alert(1)",
-      }).success,
+      Result.isSuccess(
+        Schema.decodeUnknownResult(receiptSchema)(
+          {
+            articleId: "x",
+            created: true,
+            readUrl: "javascript:alert(1)",
+          },
+          strict,
+        ),
+      ),
     ).toBe(false);
   });
 

@@ -1,4 +1,5 @@
-import { articleSchema } from "@marginalia/capture/contract";
+import { articleSchema, strict } from "@marginalia/capture/contract";
+import { Result, Schema } from "effect";
 
 let mode = "ok";
 const saved = new Map<string, string>();
@@ -36,11 +37,11 @@ const server = Bun.serve({
           headers: { "Retry-After": "60" },
         });
       const body: unknown = await request.json();
-      const parsed = articleSchema.safeParse(body);
-      if (!parsed.success) return new Response("", { status: 400 });
-      const old = saved.get(parsed.data.externalId);
+      const parsed = Schema.decodeUnknownResult(articleSchema)(body, strict);
+      if (Result.isFailure(parsed)) return new Response("", { status: 400 });
+      const old = saved.get(parsed.success.externalId);
       const id = old ?? `fixture${saved.size + 1}`;
-      saved.set(parsed.data.externalId, id);
+      saved.set(parsed.success.externalId, id);
       return Response.json(
         {
           articleId: id,

@@ -1,24 +1,26 @@
-import { z } from "zod";
+import { Schema } from "effect";
 import {
   type Article,
   articleSchema,
   byteLength,
   type Receipt,
   receiptSchema,
-  safeReadUrl,
 } from "./contract";
 
 export const MAX_ITEMS = 20;
 export const MAX_OUTBOX_BYTES = 6_000_000;
 export const MAX_ATTEMPTS = 6;
 
-const pendingSchema = z.strictObject({
-  kind: z.literal("pending"),
+const bindingSchema = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
+const pendingSchema = Schema.Struct({
+  kind: Schema.Literal("pending"),
   article: articleSchema,
-  binding: z.string().regex(/^[a-f0-9]{64}$/),
-  attempts: z.number().int().min(0).max(MAX_ATTEMPTS),
-  nextAt: z.number().int().nonnegative(),
-  problem: z.enum([
+  binding: bindingSchema,
+  attempts: Schema.Int.check(
+    Schema.isBetween({ minimum: 0, maximum: MAX_ATTEMPTS }),
+  ),
+  nextAt: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  problem: Schema.Literals([
     "none",
     "network",
     "rate",
@@ -28,18 +30,18 @@ const pendingSchema = z.strictObject({
     "exhausted",
   ]),
 });
-const savedSchema = z.strictObject({
-  kind: z.literal("saved"),
-  externalId: z.string(),
-  title: z.string(),
-  binding: z.string().regex(/^[a-f0-9]{64}$/),
+const savedSchema = Schema.Struct({
+  kind: Schema.Literal("saved"),
+  externalId: Schema.String,
+  title: Schema.String,
+  binding: bindingSchema,
   receipt: receiptSchema,
 });
-export const itemsSchema = z
-  .array(z.discriminatedUnion("kind", [pendingSchema, savedSchema]))
-  .max(MAX_ITEMS);
-export type Item = z.infer<typeof itemsSchema>[number];
-export type Pending = z.infer<typeof pendingSchema>;
+export const itemsSchema = Schema.Array(
+  Schema.Union([pendingSchema, savedSchema]),
+).check(Schema.isMaxLength(MAX_ITEMS));
+export type Item = (typeof itemsSchema.Type)[number];
+export type Pending = typeof pendingSchema.Type;
 
 export function enqueue(
   items: readonly Item[],
@@ -105,85 +107,4 @@ export function finishAttempt(item: Pending, delivery: Delivery): Item {
     return { ...item, problem: delivery.problem };
   }
   return { ...item, problem: delivery.problem, nextAt: delivery.nextAt };
-}
-
-export async function deliver(
-  item: Pending,
-  config: { readonly origin: string; readonly token: string },
-  transport: typeof fetch,
-  now: number,
-  options: { readonly signal: AbortSignal },
-): Promise<Delivery> {
-  const nextAt = now + Math.min(3_600_000, 60_000 * 2 ** (item.attempts - 1));
-  try {
-    const response = await transport(`${config.origin}/api/v1/articles`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${config.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(item.article),
-      redirect: "error",
-      credentials: "omit",
-      referrerPolicy: "no-referrer",
-      signal: options.signal,
-    });
-    if (response.status === 401 || response.status === 403) {
-      return { kind: "blocked", problem: "auth" };
-    }
-    if (response.status === 429) {
-      const retry = response.headers.get("Retry-After") ?? "";
-      const seconds = /^\d+$/.test(retry) ? Number(retry) * 1000 : Number.NaN;
-      const date = Date.parse(retry);
-      let deadline = nextAt;
-      if (Number.isSafeInteger(seconds) && seconds >= 0) {
-        if (!Number.isSafeInteger(now + seconds)) {
-          return { kind: "blocked", problem: "response" };
-        }
-        deadline = Math.max(nextAt, now + seconds);
-      } else if (Number.isFinite(date)) {
-        deadline = Math.max(nextAt, date);
-      }
-      return { kind: "retry", problem: "rate", nextAt: deadline };
-    }
-    if (response.status === 408 || response.status >= 500) {
-      return { kind: "retry", problem: "network", nextAt };
-    }
-    if (response.status !== 200 && response.status !== 201) {
-      return { kind: "blocked", problem: "rejected" };
-    }
-    const reader = response.body?.getReader();
-    if (!reader) return { kind: "blocked", problem: "response" };
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    while (true) {
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      size += chunk.value.byteLength;
-      if (size > 8192) {
-        await reader.cancel();
-        return { kind: "blocked", problem: "response" };
-      }
-      chunks.push(chunk.value);
-    }
-    const bytes = new Uint8Array(size);
-    let offset = 0;
-    for (const chunk of chunks) {
-      bytes.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
-    let raw: unknown;
-    try {
-      raw = JSON.parse(new TextDecoder().decode(bytes));
-    } catch {
-      return { kind: "blocked", problem: "response" };
-    }
-    const parsed = receiptSchema.safeParse(raw);
-    if (!parsed.success || !safeReadUrl(parsed.data, config.origin)) {
-      return { kind: "blocked", problem: "response" };
-    }
-    return { kind: "saved", receipt: parsed.data };
-  } catch {
-    return { kind: "retry", problem: "network", nextAt };
-  }
 }

@@ -1,10 +1,9 @@
-import { z } from "zod";
+import { Schema, type SchemaAST } from "effect";
 
 export const MAX_REQUEST_BYTES = 2_000_000;
-export const httpUrlSchema = z
-  .string()
-  .max(2048)
-  .refine((value) => {
+export const httpUrlSchema = Schema.String.check(
+  Schema.isMaxLength(2048),
+  Schema.makeFilter((value) => {
     try {
       const url = new URL(value);
       return (
@@ -15,35 +14,38 @@ export const httpUrlSchema = z
     } catch {
       return false;
     }
-  });
+  }),
+);
 
-export const articleSchema = z
-  .strictObject({
-    externalId: z.string().trim().min(1).max(200),
-    title: z.string().trim().min(1).max(500),
-    html: z.string().min(1).max(MAX_REQUEST_BYTES),
-    url: httpUrlSchema.optional(),
-    author: z.string().trim().max(200).optional(),
-    publishedAt: z.number().int().positive().optional(),
-  })
-  .refine((value) => byteLength(value) <= MAX_REQUEST_BYTES);
+export const articleSchema = Schema.Struct({
+  externalId: Schema.Trim.check(Schema.isBetweenLength(1, 200)),
+  title: Schema.Trim.check(Schema.isBetweenLength(1, 500)),
+  html: Schema.String.check(Schema.isBetweenLength(1, MAX_REQUEST_BYTES)),
+  url: Schema.optionalKey(httpUrlSchema),
+  author: Schema.optionalKey(Schema.Trim.check(Schema.isMaxLength(200))),
+  publishedAt: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
+}).check(Schema.makeFilter((value) => byteLength(value) <= MAX_REQUEST_BYTES));
 
-export type Article = z.infer<typeof articleSchema>;
+export type Article = typeof articleSchema.Type;
 
-export const extractedSchema = z.strictObject({
-  title: z.string().trim().min(1).max(500),
-  html: z.string().min(1).max(MAX_REQUEST_BYTES),
+export const extractedSchema = Schema.Struct({
+  title: articleSchema.fields.title,
+  html: articleSchema.fields.html,
   url: httpUrlSchema,
-  author: z.string().trim().max(200).optional(),
+  author: articleSchema.fields.author,
 });
 
-export const receiptSchema = z.strictObject({
-  articleId: z.string().regex(/^[a-zA-Z0-9_-]{1,200}$/),
+export const receiptSchema = Schema.Struct({
+  articleId: Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{1,200}$/)),
   readUrl: httpUrlSchema,
-  created: z.boolean(),
+  created: Schema.Boolean,
 });
 
-export type Receipt = z.infer<typeof receiptSchema>;
+export type Receipt = typeof receiptSchema.Type;
+
+export const strict = {
+  onExcessProperty: "error",
+} satisfies SchemaAST.ParseOptions;
 
 export function byteLength(value: unknown): number {
   return new TextEncoder().encode(JSON.stringify(value)).byteLength;

@@ -22,7 +22,7 @@ for (const dependency of [
     package: "@mozilla/readability",
     license: "LICENSE.md",
   },
-  { name: "Zod", package: "zod", license: "LICENSE" },
+  { name: "Effect", package: "effect", license: "LICENSE" },
 ]) {
   const directory = dirname(
     Bun.resolveSync(`${dependency.package}/package.json`, import.meta.dir),

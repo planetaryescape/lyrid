@@ -1,51 +1,57 @@
-import { extractedSchema, httpUrlSchema } from "@marginalia/capture/contract";
-import { z } from "zod";
-import { Controller } from "./controller";
+import { httpUrlSchema, strict } from "@marginalia/capture/contract";
+import { CaptureDelivery } from "@marginalia/capture/delivery";
+import { Effect, Layer, ManagedRuntime, Result, Schema } from "effect";
+import { FetchHttpClient, HttpClient } from "effect/http";
+import { identityLayer, permissionLayer, storageLayer } from "./chromium";
+import { Controller, execute } from "./controller";
+import { extractionMessage, type Reply } from "./protocol";
 
-const controller = new Controller({
-  read: async () => (await chrome.storage.local.get("outbox")).outbox,
-  write: async (state) => chrome.storage.local.set({ outbox: state }),
-  hasPermission: (origin) =>
-    chrome.permissions.contains({ origins: [`${origin}/*`] }),
-  transport: fetch,
-  now: Date.now,
-  id: () => crypto.randomUUID(),
-  fingerprint: async (value) => {
-    const digest = await crypto.subtle.digest(
-      "SHA-256",
-      new TextEncoder().encode(value),
-    );
-    return Array.from(new Uint8Array(digest), (byte) =>
-      byte.toString(16).padStart(2, "0"),
-    ).join("");
-  },
-});
+const httpLayer = FetchHttpClient.layer.pipe(
+  Layer.provide([
+    Layer.succeed(FetchHttpClient.RequestInit, {
+      redirect: "error",
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+    }),
+    Layer.succeed(HttpClient.TracerPropagationEnabled, false),
+  ]),
+);
+const runtime = ManagedRuntime.make(
+  Controller.layer.pipe(
+    Layer.provide([
+      storageLayer,
+      permissionLayer,
+      identityLayer,
+      CaptureDelivery.layer.pipe(Layer.provide(httpLayer)),
+    ]),
+  ),
+);
 
-const storageReady = chrome.storage.local.setAccessLevel({
-  accessLevel: "TRUSTED_CONTEXTS",
-});
-const extractionMessage = z.discriminatedUnion("type", [
-  z.strictObject({ type: z.literal("extracted"), page: extractedSchema }),
-  z.strictObject({ type: z.literal("extractionFailed") }),
-]);
+class PageUnavailable extends Schema.TaggedError<PageUnavailable>()(
+  "Capture.PageUnavailable",
+  {},
+) {}
+
 const captures = new Map<
   number,
-  {
-    url: string;
-    binding: string;
-    resolve: (value: unknown) => void;
-  }
+  { url: string; resolve: (value: unknown) => void }
 >();
 
-async function capture() {
-  await storageReady;
-  const status = await controller.execute({ type: "status" });
-  if (!status.ok || !status.view?.binding) {
+const capture = Effect.gen(function* (): Effect.fn.Return<
+  Reply,
+  PageUnavailable,
+  Controller
+> {
+  const status = yield* execute({ type: "status" });
+  if (!status.ok || !status.view?.binding)
     return { ok: false, message: "Configure the reader and token first." };
-  }
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  const url = httpUrlSchema.safeParse(tab?.url);
-  if (!tab?.id || !url.success) {
+  const tabs = yield* Effect.tryPromise({
+    try: () => chrome.tabs.query({ active: true, currentWindow: true }),
+    catch: () => new PageUnavailable(),
+  });
+  const tab = tabs[0];
+  const url = Schema.decodeUnknownResult(httpUrlSchema)(tab?.url);
+  if (!tab?.id || Result.isFailure(url)) {
     return {
       ok: false,
       message:
@@ -56,39 +62,62 @@ async function capture() {
   if (captures.has(tabId))
     return { ok: false, message: "This tab is already being extracted." };
   const binding = status.view.binding;
-  let timeout: ReturnType<typeof setTimeout> | undefined;
-  const extracted = new Promise<unknown>((resolve) => {
-    captures.set(tabId, { url: url.data, binding, resolve });
-    timeout = setTimeout(() => resolve({ type: "extractionFailed" }), 15_000);
-  });
-  try {
-    await chrome.scripting.executeScript({
-      target: { tabId },
-      files: ["extract.js"],
-    });
-    const result = extractionMessage.safeParse(await extracted);
-    if (!result.success || result.data.type !== "extracted") {
-      return {
-        ok: false,
-        message:
-          "Could not extract readable article text. Nothing was queued. Try the article page rather than a feed, PDF or restricted page.",
-      };
-    }
-    const queued = await controller.execute({
-      type: "enqueue",
-      page: result.data.page,
-      binding,
-    });
-    return queued;
-  } catch {
+  const extracted = yield* Effect.callback<unknown, PageUnavailable>(
+    (resume) => {
+      captures.set(tabId, {
+        url: url.success,
+        resolve: (value) =>
+          resume(
+            Effect.tryPromise({
+              try: () => script,
+              catch: () => new PageUnavailable(),
+            }).pipe(Effect.as(value)),
+          ),
+      });
+      const script = chrome.scripting.executeScript({
+        target: { tabId },
+        files: ["extract.js"],
+      });
+      script.catch(() => resume(Effect.fail(new PageUnavailable())));
+    },
+  ).pipe(
+    Effect.timeout(15_000),
+    Effect.ensuring(
+      Effect.sync(() => {
+        captures.delete(tabId);
+      }),
+    ),
+    Effect.catchTag("TimeoutError", () =>
+      Effect.succeed({ type: "extractionFailed" }),
+    ),
+  );
+  const result = Schema.decodeUnknownResult(extractionMessage)(
+    extracted,
+    strict,
+  );
+  if (Result.isFailure(result) || result.success.type !== "extracted") {
     return {
       ok: false,
-      message: "This page could not be accessed. Nothing was queued.",
+      message:
+        "Could not extract readable article text. Nothing was queued. Try the article page rather than a feed, PDF or restricted page.",
     };
-  } finally {
-    clearTimeout(timeout);
-    captures.delete(tabId);
   }
+  return yield* execute({
+    type: "enqueue",
+    page: result.success.page,
+    binding,
+  });
+}).pipe(
+  Effect.catchTag("Capture.PageUnavailable", () =>
+    Effect.succeed<Reply>({
+      ok: false,
+      message: "This page could not be accessed. Nothing was queued.",
+    }),
+  ),
+);
+
+function run<A>(effect: Effect.Effect<A, never, Controller>) {
+  return runtime.runPromise(effect);
 }
 
 chrome.runtime.onMessage.addListener((input: unknown, sender, sendResponse) => {
@@ -96,48 +125,68 @@ chrome.runtime.onMessage.addListener((input: unknown, sender, sendResponse) => {
   if (sender.tab && sender.url !== chrome.runtime.getURL("popup.html")) {
     const pending =
       sender.tab.id === undefined ? undefined : captures.get(sender.tab.id);
-    const message = extractionMessage.safeParse(input);
+    const message = Schema.decodeUnknownResult(extractionMessage)(
+      input,
+      strict,
+    );
     if (
       pending &&
       sender.frameId === 0 &&
       sender.url === pending.url &&
-      message.success &&
-      (message.data.type === "extractionFailed" ||
-        message.data.page.url === pending.url)
+      Result.isSuccess(message) &&
+      (message.success.type === "extractionFailed" ||
+        message.success.page.url === pending.url)
     ) {
-      pending.resolve(message.data);
+      pending.resolve(message.success);
       sendResponse({ ok: true });
     }
     return false;
   }
   if (sender.url !== chrome.runtime.getURL("popup.html")) return false;
-  const action = z.object({ type: z.string() }).safeParse(input);
-  if (!action.success) return false;
-  const work =
-    action.data.type === "capture"
-      ? capture()
-      : storageReady.then(() => controller.execute(input));
-  work.then(sendResponse, () =>
-    sendResponse({
-      ok: false,
-      message: "Extension operation failed. Reopen to check the local outbox.",
-    }),
+  const action = Schema.decodeUnknownResult(
+    Schema.Struct({ type: Schema.String }),
+  )(input);
+  if (Result.isFailure(action)) return false;
+  run(action.success.type === "capture" ? capture : execute(input)).then(
+    sendResponse,
+    () =>
+      sendResponse({
+        ok: false,
+        message:
+          "Extension operation failed. Reopen to check the local outbox.",
+      }),
   );
   return true;
 });
 
-async function recover() {
-  await storageReady;
-  await chrome.alarms.create("outbox", { periodInMinutes: 1 });
-  await controller.execute({ type: "pump" });
-}
+const recover = Effect.gen(function* () {
+  yield* Effect.tryPromise({
+    try: () => chrome.alarms.create("outbox", { periodInMinutes: 1 }),
+    catch: () => new PageUnavailable(),
+  });
+  return yield* execute({ type: "pump" });
+}).pipe(
+  Effect.catchTag("Capture.PageUnavailable", () =>
+    Effect.succeed<Reply>({
+      ok: false,
+      message: "Recovery alarm could not be created.",
+    }),
+  ),
+);
 
+function wake() {
+  run(recover).then(
+    (reply) => {
+      if (!reply.ok) console.warn("Capture recovery did not confirm success.");
+    },
+    () =>
+      console.warn(
+        "Capture recovery failed. Retained captures can be inspected in the popup.",
+      ),
+  );
+}
 chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === "outbox") recover().catch(() => {});
+  if (alarm.name === "outbox") wake();
 });
-chrome.runtime.onStartup.addListener(() => {
-  recover().catch(() => {});
-});
-chrome.runtime.onInstalled.addListener(() => {
-  recover().catch(() => {});
-});
+chrome.runtime.onStartup.addListener(wake);
+chrome.runtime.onInstalled.addListener(wake);
