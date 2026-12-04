@@ -1,0 +1,8 @@
+{
+  "externalId": "marginalia:chromium:00000000-0000-4000-8000-000000000001",
+  "title": "A captured article",
+  "html": "<article><h1>A captured article</h1><p>Extracted reading content, not a URL placeholder.</p></article>",
+  "url": "https://example.com/article",
+  "author": "Fixture Author",
+  "publishedAt": 1796342400000
+}

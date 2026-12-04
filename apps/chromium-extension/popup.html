@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Marginalia Capture</title>
+    <link rel="stylesheet" href="popup.css">
+  </head>
+  <body>
+    <h1>Marginalia Capture</h1>
+    <p>Save the active article, not your browsing history.</p>
+    <button id="capture" type="button">Save this article</button>
+    <p id="message" role="status" aria-live="polite"></p>
+    <h2>Local outbox</h2>
+    <p>Queued is not server-saved. Private page text stays here until saved or removed. Maximum 20 items / 6 MB. No automatic expiry.</p>
+    <ul id="items"></ul>
+    <button id="clear" type="button">Clear all local captures</button>
+    <details id="settings">
+      <summary>Reader settings</summary>
+      <p>Create a personal token in your reader's Account → Connected apps. Saving a different token or origin pauses old captures rather than sending them to another account.</p>
+      <form id="config">
+        <label>Reader origin <input id="origin" type="url" placeholder="https://reader.example.com" required></label>
+        <label>Personal API token <input id="token" type="password" autocomplete="off" required pattern="mrg_[A-Za-z0-9_-]+"></label>
+        <button type="submit">Allow reader and save settings</button>
+      </form>
+      <button id="disconnect" type="button">Remove stored token</button>
+      <p>The token is stored only in this extension's local storage, not synchronized or sent to pages. Local storage is not encrypted. Removing the extension deletes its local outbox.</p>
+    </details>
+    <script src="popup.js"></script>
+  </body>
+</html>

@@ -6,7 +6,7 @@ Marginalia is a personal reading app: find something worth reading, read it with
 
 Use Home as a reading desk rather than a scrolling feed. Choose a time window, resume a piece, revisit a loved article, or search the library in natural language. Open an article to read, not to manage a queue.
 
-The implemented inputs are RSS/Atom feeds, OPML subscriptions, pasted article URLs, optional Readwise Reader sync and articles other apps send through the [API](docs/api.md). The optional vault indexer adds Markdown notes to the contextual retrieval corpus; it does not edit the original vault.
+The implemented inputs are RSS/Atom feeds, OPML subscriptions, pasted article URLs, optional Readwise Reader sync and articles other apps send through the [API](docs/api.md), including the unpacked [Chromium capture client](docs/capture.md). The optional vault indexer adds Markdown notes to the contextual retrieval corpus; it does not edit the original vault.
 
 Try the core path: **Home → search or time window → article → highlight or note → Notes/Library**.
 

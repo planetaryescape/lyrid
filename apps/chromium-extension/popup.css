@@ -1,0 +1,13 @@
+:root { color-scheme: light dark; font: 14px/1.5 system-ui, sans-serif; }
+body { width: 360px; padding: 16px; margin: 0; }
+h1 { font-size: 20px; margin-top: 0; }
+h2 { font-size: 16px; }
+p { opacity: .85; }
+button, input { font: inherit; padding: 8px; }
+button { cursor: pointer; margin: 4px 4px 4px 0; }
+input { box-sizing: border-box; display: block; width: 100%; margin: 4px 0 12px; }
+ul { list-style: none; padding: 0; }
+li { border-block-start: 1px solid GrayText; padding: 12px 0; overflow-wrap: anywhere; }
+li p { margin: 4px 0; }
+summary { cursor: pointer; margin-top: 16px; }
+:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }

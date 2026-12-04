@@ -19,6 +19,20 @@
         "typescript": "^5.9.3",
       },
     },
+    "apps/chromium-extension": {
+      "name": "@marginalia/chromium-extension",
+      "version": "0.0.0",
+      "dependencies": {
+        "@marginalia/capture": "workspace:*",
+        "@mozilla/readability": "0.6.0",
+        "zod": "^4.3.5",
+      },
+      "devDependencies": {
+        "@types/bun": "^1.4.5",
+        "@types/chrome": "^0.1.34",
+        "typescript": "^5.9.3",
+      },
+    },
     "apps/web": {
       "name": "@marginalia/web",
       "version": "0.0.0",
@@ -106,6 +120,17 @@
         "typescript": "^5.9.3",
         "vite": "8.3.2",
         "vitest": "^4.1.2",
+      },
+    },
+    "packages/capture": {
+      "name": "@marginalia/capture",
+      "version": "0.0.0",
+      "dependencies": {
+        "zod": "^4.3.5",
+      },
+      "devDependencies": {
+        "@types/bun": "^1.4.5",
+        "typescript": "^5.9.3",
       },
     },
     "packages/vault-indexer": {
@@ -399,6 +424,10 @@
 
     "@marginalia/backend": ["@marginalia/backend@workspace:packages/backend"],
 
+    "@marginalia/capture": ["@marginalia/capture@workspace:packages/capture"],
+
+    "@marginalia/chromium-extension": ["@marginalia/chromium-extension@workspace:apps/chromium-extension"],
+
     "@marginalia/vault-indexer": ["@marginalia/vault-indexer@workspace:packages/vault-indexer"],
 
     "@marginalia/web": ["@marginalia/web@workspace:apps/web"],
@@ -679,9 +708,17 @@
 
     "@types/chai": ["@types/chai@5.2.3", "", { "dependencies": { "@types/deep-eql": "*", "assertion-error": "^2.0.1" } }, "sha512-Mw558oeA9fFbv65/y4mHtXDs9bPnFMZAL/jxdPFUpOHHIXX91mcgEHbS5Lahr+pwZFR8A7GQleRWeI6cGFC2UA=="],
 
+    "@types/chrome": ["@types/chrome@0.1.43", "", { "dependencies": { "@types/filesystem": "*", "@types/har-format": "*" } }, "sha512-ukH/HhmR6ht+UTX3PLUWJxgJ/RQcK2Foj4lBzsF24SIWsXgqhGuXqjd8FFuwioPP7d/JUKLM4g8GZxw3F4HTcA=="],
+
     "@types/deep-eql": ["@types/deep-eql@4.0.2", "", {}, "sha512-c9h9dVVMigMPc4bwTvC5dxqtqJZwQPePsWjPlpSOnojbor6pGqdk541lfA7AqFQr5pB1BRdq0juY9db81BwyFw=="],
 
     "@types/estree": ["@types/estree@1.0.8", "", {}, "sha512-dWHzHa2WqEXI/O1E9OjrocMTKJl2mSrEolh1Iomrv6U+JuNwaHXsXx9bLu5gG7BUWFIN0skIQJQ/L1rIex4X6w=="],
+
+    "@types/filesystem": ["@types/filesystem@0.0.36", "", { "dependencies": { "@types/filewriter": "*" } }, "sha512-vPDXOZuannb9FZdxgHnqSwAG/jvdGM8Wq+6N4D/d80z+D4HWH+bItqsZaVRQykAn6WEVeEkLm2oQigyHtgb0RA=="],
+
+    "@types/filewriter": ["@types/filewriter@0.0.33", "", {}, "sha512-xFU8ZXTw4gd358lb2jw25nxY9QAgqn2+bKKjKOYfNCzN4DKCFetK7sPtrlpg66Ywe3vWY9FNxprZawAh9wfJ3g=="],
+
+    "@types/har-format": ["@types/har-format@1.2.16", "", {}, "sha512-fluxdy7ryD3MV6h8pTfTYpy/xQzCFC7m89nOH9y94cNqJ1mDIDPut7MnRHI3F6qRmh/cT2fUjG1MLdCNb4hE9A=="],
 
     "@types/json-schema": ["@types/json-schema@7.0.15", "", {}, "sha512-5+fP8P8MFNC+AyZCDxrB2pkZFPGzqQWUzpSeuuVLvm8VMcorNYavBqoFcxK8bQz4Qsbn4oUEEem4wDLfcysGHA=="],
 

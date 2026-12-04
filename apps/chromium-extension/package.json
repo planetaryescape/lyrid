@@ -1,0 +1,21 @@
+{
+  "name": "@marginalia/chromium-extension",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun run build.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test src"
+  },
+  "dependencies": {
+    "@marginalia/capture": "workspace:*",
+    "@mozilla/readability": "0.6.0",
+    "zod": "^4.3.5"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "@types/chrome": "^0.1.34",
+    "typescript": "^5.9.3"
+  }
+}
