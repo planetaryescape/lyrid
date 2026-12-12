@@ -364,7 +364,7 @@ extension AccountReader: NotesSource {}
       case .mark: return
       }
       removed.insert(item.id)
-      failure = nil
+      if failure == .deleting(item) { failure = nil }
     } catch {
       failure = .deleting(item)
     }

@@ -33,6 +33,7 @@ targets:
     info:
       path: Desk/Info.plist
       properties:
+        NSFaceIDUsageDescription: Unlock your downloaded reading when you are offline.
         CFBundleDisplayName: Marginalia
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)

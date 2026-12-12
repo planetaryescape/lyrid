@@ -126,10 +126,12 @@ export default function PrivacyPage() {
       <h2>Reading on iPhone and iPad</h2>
       <p>
         From build 3, the app saves account articles and book chapters on your
-        device. When you reconnect, it sends your reading position, highlights,
-        notes, ratings, reflections, saved items and answers you keep to your
-        account. Signing out hides those downloads. Signing back in restores
-        access. Device backups can include them.
+        device. When you reconnect to the same account, the app sends your
+        reading position, reading time, highlights, notes, ratings, reflections,
+        saved items and answers you keep to your account. Signing out hides
+        those downloads. Signing back in restores access. If you reopen the app
+        offline before signing out, you can unlock downloads with your device
+        passcode, Face ID or Touch ID. Device backups can include them.
       </p>
       <p>
         Pasted text, links saved only on this device and downloads from earlier

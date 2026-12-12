@@ -20,7 +20,7 @@ Use the add menu to download up to 100 of your newest readable unread articles. 
 - Use the type controls to adjust size, switch fonts or use warm paper.
 - The local companion needs a compatible device with Apple Intelligence enabled and its model downloaded. Kept answers stay separate from your writing. You can reflect and rate a piece without the model.
 
-When you reconnect, the app syncs account reading positions, highlights, notes, kept answers, reflections, ratings and saved items. Signing out hides those downloads. The account view uses WebKit for sign-in, the idea map, sources, Bible reading and settings.
+When you reconnect, the app syncs account reading positions, highlights, notes, kept answers, reflections, ratings and saved items. Signing out hides build 3 account downloads. If you reopen the app offline, choose **Unlock offline downloads** and confirm with Face ID, Touch ID or your device passcode. The account view uses WebKit for sign-in, the idea map, sources, Bible reading and settings.
 
 Earlier downloads, pasted text and links saved only on this device remain visible after sign-out. Device backups may include all copies. Deleting the app can lose local notes and edits waiting to sync. Deleting a download leaves the account copy alone.
 

@@ -258,10 +258,12 @@ enum ReaderError: String, LocalizedError {
   }
 
   func insert(_ additions: [Story]) throws {
+    guard additions.allSatisfy({ $0.accountID == nil || $0.accountID == activeAccount }) else {
+      throw ReaderError.login
+    }
     let before = stories
     for story in additions {
       if let owner = story.accountID {
-        guard owner == activeAccount else { throw ReaderError.login }
         if stories.contains(where: { $0.remoteID == story.remoteID && $0.accountID == owner }) {
           continue
         }
@@ -278,11 +280,11 @@ enum ReaderError: String, LocalizedError {
 
   private func contains(url: URL?, remoteID: String? = nil) -> Bool {
     if let remoteID, remoteID.contains("?unit=") {
-      return stories.contains { $0.remoteID == remoteID }
+      return stories.contains { $0.accountID == nil && $0.remoteID == remoteID }
     }
     return stories.contains {
-      (url != nil && $0.url?.secured == url?.secured)
-        || (remoteID != nil && $0.remoteID == remoteID)
+      $0.accountID == nil && ((url != nil && $0.url?.secured == url?.secured)
+        || (remoteID != nil && $0.remoteID == remoteID))
     }
   }
 

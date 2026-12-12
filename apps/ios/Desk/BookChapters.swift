@@ -232,6 +232,8 @@ struct BookChapters: View {
   }
 
   private func load() async {
+    book = nil
+    missing = false
     guard account.owner != nil else {
       failure = nil
       return
