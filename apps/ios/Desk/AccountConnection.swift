@@ -76,10 +76,13 @@ extension AccountReader {
       guard let url = browser.url, Self.internalPage(url) else { throw ReaderError.login }
       let script = """
         if (location.origin !== 'https://reader.bhekani.com' || !window.marginaliaReader) throw Error('Not connected');
+        if (!navigator.onLine) throw Error('Offline');
+        const controller = new AbortController();
         let timer;
-        const timeout = new Promise((_, reject) => {timer = setTimeout(() => reject(Error('Offline')), 20000)});
+        const timeout = new Promise((_, reject) => {timer = setTimeout(() => { controller.abort(); reject(Error('Offline')); }, 20000)});
         try {
-          const result = await Promise.race([window.marginaliaReader(account,kind,path,input), timeout]);
+          const request = window.marginaliaReader(account,kind,path,input,controller.signal);
+          const result = await Promise.race([request, timeout]);
           return JSON.stringify(result ?? null);
         } finally { clearTimeout(timer); }
         """

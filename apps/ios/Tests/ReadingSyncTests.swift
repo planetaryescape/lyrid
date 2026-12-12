@@ -184,4 +184,90 @@ import XCTest
     } catch ReaderError.licensed {}
     XCTAssertTrue(library.stories.isEmpty)
   }
+  func testInterruptedSaveRetainsTheNoteIdentityForFurtherEdits() async throws {
+    let story = Story(
+      title: "Tea", paragraphs: ["Line"], remoteID: "article", accountID: "a",
+      sync: ReaderSync(article: "article"), notes: [0: "A"], rating: 3)
+    try library.add(story)
+    var calls = [String]()
+    reader.transport = { _, path, args in
+      switch path {
+      case "userNotes:listByArticle":
+        return Data(
+          (calls.isEmpty
+            ? "[]"
+            : #"[{"_id":"n","selectedText":"Line","contentPlain":"A","content":"<p>A</p>"}]"#).utf8)
+      case "userNotes:create":
+        calls.append(path)
+        return Data(#""n""#.utf8)
+      case "userNotes:update":
+        XCTAssertEqual(args["noteId"] as? String, "n")
+        calls.append(path)
+        return Data("null".utf8)
+      default: throw ReaderError.service
+      }
+    }
+    await reader.flush()
+    XCTAssertNotNil(reader.syncIssue)
+    let reopened = Library(directory: folder)
+    reopened.activate("a")
+    XCTAssertEqual(reopened.stories.first?.sync?.noteIDs[0], "n")
+    library.stories[0].notes[0] = "AB"
+    await reader.flush()
+    XCTAssertEqual(calls, ["userNotes:create", "userNotes:update"])
+  }
+
+  func testReflectionAcceptsTheTrimmedServerValue() async throws {
+    let story = Story(
+      title: "Tea", paragraphs: ["Line"], remoteID: "article", accountID: "a",
+      sync: ReaderSync(article: "article", reflection: "Hello "), reflection: "Hello world")
+    try library.add(story)
+    var note: String?
+    reader.transport = { kind, _, args in
+      if kind == "query" { return Data(#"{"note":"Hello"}"#.utf8) }
+      note = args["note"] as? String
+      return Data("null".utf8)
+    }
+    await reader.flush()
+    XCTAssertNil(reader.syncIssue)
+    XCTAssertEqual(note, "Hello world")
+  }
+
+  func testConcurrentTypingDoesNotRestoreDeletedRemoteNotesOrFinishRestoredArticle() async throws {
+    let start = Date()
+    let time = ReadingTime(
+      id: UUID(), start: start, end: start.addingTimeInterval(2), active: 2000, visible: 2000)
+    let story = Story(
+      title: "Tea", paragraphs: ["A", "B", "C"], remoteID: "a1", accountID: "a",
+      sync: ReaderSync(
+        article: "a1", notes: [0: "Old"], noteIDs: [0: "n"], finished: true, position: 2),
+      readingTimes: [time.id: time], position: 2, finished: true, notes: [0: "Old"])
+    try library.add(story)
+    var checkpoint = false
+    reader.transport = { [library] _, path, args in
+      switch path {
+      case "readerBootstrap:get":
+        return Data(
+          #"{"article":{"_id":"a1","title":"Tea","content":"A\\nB\\nC"},"isBook":false}"#.utf8)
+      case "userNotes:listByArticle":
+        library?.stories[0].notes[1] = "New"
+        return Data("[]".utf8)
+      case "readingActivity:checkpoint":
+        checkpoint = true
+        XCTAssertEqual(args["finished"] as? Bool, false)
+        XCTAssertEqual(args["activeTimeMs"] as? Int, 2000)
+        return Data("null".utf8)
+      case "readingActivity:furthestPlace": return Data(#"{"paragraphIndex":2}"#.utf8)
+      case "impressions:getByArticle": return Data("null".utf8)
+      case "savedArticles:isSaved", "lovedArticles:isLoved": return Data("false".utf8)
+      default: return Data("[]".utf8)
+      }
+    }
+    try await reader.reconcile(story.id, refresh: true)
+    XCTAssertTrue(checkpoint)
+    XCTAssertFalse(library.stories[0].finished)
+    XCTAssertEqual(library.stories[0].position, 0)
+    XCTAssertEqual(library.stories[0].notes, [1: "New"])
+    XCTAssertTrue(library.stories[0].sync?.notes.isEmpty == true)
+  }
 }

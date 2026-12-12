@@ -73,6 +73,7 @@ type ReaderCall = (
   kind: "query" | "mutation" | "action",
   path: string,
   args: Record<string, Value>,
+  signal?: AbortSignal,
 ) => Promise<unknown>;
 
 type ReaderWindow = Window & {
@@ -92,7 +93,7 @@ export function readingClient(
   client: Pick<ConvexReactClient, "query" | "mutation" | "action">,
   active: () => boolean,
 ): ReaderCall {
-  return async (owner, kind, path, args) => {
+  return async (owner, kind, path, args, signal) => {
     const allowed =
       kind === "query"
         ? queries
@@ -105,6 +106,7 @@ export function readingClient(
       throw new Error("Unknown reading request");
     if (owner !== (await client.query(identity, {})) || !active())
       throw new Error("Account changed");
+    signal?.throwIfAborted();
     const result =
       kind === "query"
         ? await client.query(makeFunctionReference<"query">(path), args)
@@ -130,7 +132,15 @@ export function readingClient(
   };
 }
 
-export function IOSReader() {
+export function confirmedSignOut(
+  hasSession: boolean,
+  pending: boolean,
+  error: { status?: number } | null,
+) {
+  return !hasSession && !pending && (!error || error.status === 401);
+}
+
+export function IOSReader({ signedOut }: { signedOut: boolean }) {
   const client = useConvex();
   const { isAuthenticated, isLoading } = useConvexAuth();
   useEffect(() => {
@@ -138,7 +148,7 @@ export function IOSReader() {
     const channel = host.webkit?.messageHandlers?.readingAccount;
     if (!channel || isLoading) return;
     if (!isAuthenticated) {
-      channel.postMessage("");
+      if (signedOut) channel.postMessage("");
       return;
     }
     let active = true;
@@ -161,6 +171,6 @@ export function IOSReader() {
       window.clearTimeout(retry);
       if (host.marginaliaReader === request) delete host.marginaliaReader;
     };
-  }, [client, isAuthenticated, isLoading]);
+  }, [client, isAuthenticated, isLoading, signedOut]);
   return null;
 }

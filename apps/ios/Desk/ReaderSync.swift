@@ -5,6 +5,8 @@ struct ReaderSync: Codable, Equatable {
   var unit: Int?
   var unitKey: String?
   var notes: [Int: String] = [:]
+  var sendingNotes: [Int: String]?
+  var ignoreOldPlace: Bool?
   var noteIDs: [Int: String] = [:]
   var marks: [Int: String] = [:]
   var answers: [Int: String] = [:]
@@ -27,7 +29,8 @@ struct ReaderSync: Codable, Equatable {
   }
 
   func pending(_ story: Story) -> Bool {
-    story.readingTimes?.isEmpty == false || notes != story.notes || Set(marks.keys) != story.marks
+    sendingNotes?.isEmpty == false || story.readingTimes?.isEmpty == false || notes != story.notes
+      || Set(marks.keys) != story.marks
       || favorite != story.favorite
       || saved != (story.saved ?? false) || finished != story.finished
       || position != story.position || reflection != story.reflection || rating != story.rating
@@ -155,19 +158,10 @@ extension AccountReader {
     if let prior, prior.sync?.unitKey != copy.sync?.unitKey {
       throw ReaderError.changed
     }
-    if let prior, !response.isBook, prior.finished == prior.sync?.finished,
-      prior.finished != copy.finished,
-      let index = library.stories.firstIndex(where: { $0.id == prior.id })
-    {
-      library.stories[index].finished = copy.finished
-      library.stories[index].sync?.finished = copy.finished
-      try library.persist()
-    } else if prior == nil {
-      try library.add(copy)
-    }
+    if prior == nil { try library.add(copy) }
     let id = prior?.id ?? copy.id
     do {
-      try await reconcile(id, refresh: true)
+      try await reconcile(id, refresh: true, bootstrap: response)
       lastRefresh = (id, Date())
     } catch is CancellationError {
       throw CancellationError()

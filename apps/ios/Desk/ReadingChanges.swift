@@ -1,7 +1,7 @@
 import Foundation
 
 extension AccountReader {
-  func reconcile(_ id: UUID, refresh: Bool) async throws {
+  func reconcile(_ id: UUID, refresh: Bool, bootstrap: AccountArticle? = nil) async throws {
     guard let owner, let library, let start = library.stories.first(where: { $0.id == id }),
       start.accountID == owner, var state = start.sync
     else { throw ReaderError.login }
@@ -13,7 +13,24 @@ extension AccountReader {
     var updated = start
     let article = ["articleId": state.article]
     let scope = state.scope
-    if refresh || start.notes != state.notes {
+    if refresh || state.unit != nil {
+      var current = bootstrap
+      if current == nil { current = try await query("readerBootstrap:get", scope) }
+      guard let current, current.article?._id == state.article,
+        current.unitIndex == state.unit, current.unitKey == state.unitKey
+      else { throw ReaderError.changed }
+      if !current.isBook && start.finished == state.finished {
+        let finished = current.article?.finishedAt != nil
+        if !finished && state.finished {
+          updated.position = 0
+          state.position = 0
+          state.ignoreOldPlace = true
+        }
+        updated.finished = finished
+        state.finished = finished
+      }
+    }
+    if refresh || start.notes != state.notes || state.sendingNotes?.isEmpty == false {
       let rows: [AccountNote] = try await query("userNotes:listByArticle", scope)
       try await exchangeNotes(&updated, state: &state, rows: rows)
     }
@@ -37,6 +54,15 @@ extension AccountReader {
       updated.saved = try await query("savedArticles:isSaved", article)
     }
     state.saved = updated.saved ?? false
+    let samples = (start.readingTimes ?? [:]).values.sorted { $0.start < $1.start }
+    if !samples.isEmpty {
+      for sample in samples {
+        try await checkpoint(
+          updated, state: &state, sample: sample, last: sample.id == samples.last?.id)
+      }
+    } else if updated.position != state.position || updated.finished != state.finished {
+      try await checkpoint(updated, state: &state)
+    }
     if refresh || start.rating != state.rating || start.reflection != state.reflection {
       let remote: AccountImpression? = try await query("impressions:getByArticle", article)
       var fields: [String: Any] = article
@@ -47,7 +73,9 @@ extension AccountReader {
       }
       if start.reflection == state.reflection {
         updated.reflection = remote?.note
-      } else if state.reflection != remote?.note && remote?.note != start.reflection {
+      } else if normalized(state.reflection) != normalized(remote?.note)
+        && normalized(remote?.note) != normalized(start.reflection)
+      {
         throw ReaderError.conflict
       } else {
         fields["note"] = start.reflection ?? ""
@@ -56,19 +84,13 @@ extension AccountReader {
       state.rating = updated.rating
       state.reflection = updated.reflection
     }
-    let samples = (start.readingTimes ?? [:]).values.sorted { $0.start < $1.start }
-    if !samples.isEmpty {
-      for sample in samples {
-        try await checkpoint(start, state: &state, sample: sample)
-      }
-    } else if start.position != state.position || start.finished != state.finished {
-      try await checkpoint(start, state: &state)
-    }
     if refresh {
       let place: AccountPlace? = try await query(
         state.unit == nil ? "readingActivity:furthestPlace" : "readerBootstrap:progress", article)
       let remote = place?.location(unit: state.unit, count: start.paragraphs.count) ?? 0
-      if !updated.finished { updated.position = max(remote, updated.position) }
+      if !updated.finished && state.ignoreOldPlace != true {
+        updated.position = max(remote, updated.position)
+      }
       state.position = updated.position
       let remarks: [AccountRemark] = try await query("annotations:listByArticle", scope)
       for remark in remarks where remark.wasDismissed != true {
@@ -81,9 +103,13 @@ extension AccountReader {
       return
     }
     let now = library.stories[index]
-    if now.notes != start.notes { updated.notes = now.notes }
-    if now.marks != start.marks { updated.marks = now.marks }
-    if now.keptAnswers != start.keptAnswers { updated.keptAnswers = now.keptAnswers }
+    updated.notes = merging(start.notes, now.notes, into: updated.notes)
+    updated.marks.formUnion(now.marks.subtracting(start.marks))
+    updated.marks.subtract(start.marks.subtracting(now.marks))
+    if now.keptAnswers != start.keptAnswers {
+      updated.keptAnswers = merging(
+        start.keptAnswers ?? [:], now.keptAnswers ?? [:], into: updated.keptAnswers ?? [:])
+    }
     if now.position != start.position { updated.position = now.position }
     if now.finished != start.finished { updated.finished = now.finished }
     if now.saved != start.saved { updated.saved = now.saved }
@@ -103,16 +129,39 @@ extension AccountReader {
     if state.pending(updated) { queueSync() }
   }
 
-  private func checkpoint(_ story: Story, state: inout ReaderSync, sample: ReadingTime? = nil)
+  private func normalized(_ text: String?) -> String {
+    text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+  }
+
+  private func merging(_ before: [Int: String], _ now: [Int: String], into remote: [Int: String])
+    -> [Int: String]
+  {
+    var result = remote
+    for key in Set(before.keys).union(now.keys) where before[key] != now[key] {
+      result[key] = now[key]
+    }
+    return result
+  }
+
+  private func checkpoint(
+    _ story: Story, state: inout ReaderSync, sample: ReadingTime? = nil, last: Bool = true
+  )
     async throws
   {
-    if state.finished && !story.finished {
+    let finishing = last && story.finished && !state.finished
+    if state.unit == nil && state.finished && !story.finished {
+      state.ignoreOldPlace = true
+      state.finished = false
       try await send("articles:restore", ["articleId": state.article])
       state.visit = UUID()
       state.started = Date()
     }
     let percent =
-      story.finished ? 100 : 100.0 * Double(story.position) / Double(max(1, story.paragraphs.count))
+      finishing
+      ? 100
+      : min(
+        story.finished || state.ignoreOldPlace == true ? 94 : 100,
+        100.0 * Double(story.position) / Double(max(1, story.paragraphs.count)))
     var fields = state.scope
     fields["paragraphIndex"] = story.position
     if state.unit != nil {
@@ -137,10 +186,10 @@ extension AccountReader {
       fields["visibleTimeMs"] = sample?.visible ?? 0
       fields["timeSpentMs"] = sample?.visible ?? 0
       fields["annotationsOpened"] = [String]()
-      fields["finished"] = story.finished
+      fields["finished"] = finishing
       try await send("readingActivity:checkpoint", fields)
     }
-    state.finished = story.finished
+    if last { state.finished = story.finished }
     state.position = story.position
   }
 
@@ -153,12 +202,34 @@ extension AccountReader {
       + "</p>"
   }
 
+  private func recordNote(_ index: Int, in story: Story, state: ReaderSync) throws {
+    guard let library, owner == story.accountID,
+      let i = library.stories.firstIndex(where: { $0.id == story.id })
+    else { throw ReaderError.login }
+    library.stories[i].sync?.noteIDs[index] = state.noteIDs[index]
+    library.stories[i].sync?.notes[index] = state.notes[index]
+    library.stories[i].sync?.sendingNotes = state.sendingNotes
+    try library.persist()
+  }
+
   private func exchangeNotes(_ story: inout Story, state: inout ReaderSync, rows: [AccountNote])
     async throws
   {
     var removed = Set<String>()
-    let indices = Set(state.notes.keys).union(story.notes.keys)
+    let indices = Set(state.notes.keys).union(story.notes.keys).union(
+      (state.sendingNotes ?? [:]).keys)
     for i in indices where story.paragraphs.indices.contains(i) {
+      if let attempted = state.sendingNotes?[i] {
+        if let accepted = rows.first(where: {
+          $0.selectedText == story.paragraphs[i] && $0.contentPlain == attempted
+            && $0.content == Self.noteHTML(attempted)
+        }) {
+          state.noteIDs[i] = accepted._id
+          state.notes[i] = attempted
+        }
+        state.sendingNotes?[i] = nil
+        try recordNote(i, in: story, state: state)
+      }
       let old = state.notes[i]
       let local = story.notes[i]
       let row = rows.first { $0._id == state.noteIDs[i] }
@@ -179,6 +250,9 @@ extension AccountReader {
       let unchanged =
         row != nil && row?.contentPlain == old && row?.content == old.map(Self.noteHTML)
       if let local {
+        if state.sendingNotes == nil { state.sendingNotes = [:] }
+        state.sendingNotes?[i] = local
+        try recordNote(i, in: story, state: state)
         var args: [String: Any] = ["contentPlain": local, "content": Self.noteHTML(local)]
         if unchanged, let row {
           args["noteId"] = row._id
@@ -196,6 +270,9 @@ extension AccountReader {
         }
         state.noteIDs[i] = nil
       }
+      state.notes[i] = local
+      state.sendingNotes?[i] = nil
+      try recordNote(i, in: story, state: state)
     }
     state.notes = story.notes
     state.otherNotes = [:]
@@ -257,7 +334,10 @@ extension AccountReader {
       }
       if let value = answers[i] {
         var args = state.scope
-        args["answerId"] = story.id.uuidString + "-\(i)"
+        let previous = rows.first { $0._id == state.answerIDs[i] }
+        let extended = (previous?.turns.count ?? 0) > 1
+        let suffix = extended ? "-" + (previous?._id ?? "") : ""
+        args["answerId"] = story.id.uuidString + "-\(i)" + suffix
         args["mode"] = "ask"
         args["selection"] = story.paragraphs[i]
         args["paragraphIndex"] = i
@@ -266,7 +346,7 @@ extension AccountReader {
         let id: String = try await mutate("companionThreads:keep", args)
         state.answerIDs[i] = id
       } else if let id = state.answerIDs[i] {
-        if rows.contains(where: { $0._id == id }) {
+        if rows.contains(where: { $0._id == id && $0.turns.count <= 1 }) {
           try await send("companionThreads:remove", ["threadId": id])
         }
         state.answerIDs[i] = nil
