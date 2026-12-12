@@ -85,6 +85,10 @@ import Observation
     synth.stopSpeaking(at: .immediate)
     elapsed = 0
     began = nil
+    guard !story.paragraphs.isEmpty else {
+      stop()
+      return
+    }
     index = min(max(0, next), story.paragraphs.count - 1)
     progress?(story.id, index)
     resume()

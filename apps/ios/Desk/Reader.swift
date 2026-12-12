@@ -201,7 +201,7 @@ struct Reader: View {
           .accessibilityLabel("Your note: \(note)")
       }
       if let kept = story.keptAnswers?[i] {
-        pencil(kept, label: "Marginalia's answer", lines: 1)
+        pencil(kept, label: "Marginalia's answer", lines: 5)
       }
       if let remark = story.pencil?[i] { pencil(remark, label: "Marginalia", lines: 4) }
     }

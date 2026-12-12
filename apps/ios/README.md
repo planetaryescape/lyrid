@@ -24,7 +24,7 @@ The account view and the SwiftUI reader for downloads have separate notes and pr
 
 ## Check an upgrade and release
 
-Run `xcodegen generate` from this directory. Open the Marginalia scheme and run the tests on an iPhone simulator with signing enabled. The share extension and app need the same Keychain access group. The first upgrade from build 1 copies the old JSON library into SQLite, verifies the rows and keeps the original file.
+Run `xcodegen generate` from this directory. Open the Marginalia scheme and run the tests on an iPhone simulator with signing enabled. The share extension and app need the same Keychain access group. If you change teams, update the prefix in Shared/Inbox.swift and the web domain association file too. The first upgrade from build 1 copies the old JSON library into SQLite, verifies the rows and keeps the original file.
 
 Increment the build number in the project specification, regenerate and archive for a generic iOS device. Distribute to internal TestFlight. Check [Personal](https://appstoreconnect.apple.com/apps/6846271739/testflight/ios) for the correct build, tester, VALID processing state and IN_BETA_TESTING status.
 

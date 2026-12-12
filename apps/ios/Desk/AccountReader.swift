@@ -155,7 +155,6 @@ import WebKit
 struct AccountPage: UIViewRepresentable {
   let reader: AccountReader
   func makeUIView(context: Context) -> WKWebView {
-    if reader.address == nil && !reader.loading && !reader.failed { reader.open() }
     return reader.browser
   }
   func updateUIView(_ uiView: WKWebView, context: Context) {}

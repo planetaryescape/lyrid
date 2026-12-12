@@ -11,7 +11,7 @@ export default function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy Policy"
-      updatedAt={{ dateTime: "2026-10-27", label: "27 October 2026" }}
+      updatedAt={{ dateTime: "2026-12-12", label: "12 December 2026" }}
     >
       <p>
         Marginalia is a free, invite-only reading app operated by Bhekani
@@ -137,7 +137,8 @@ export default function PrivacyPage() {
         unread articles in bulk, the app sends your sign-in details to
         reader.bhekani.com and does not save your password. The companion for
         downloads uses Apple’s on-device model. Deleting a download leaves the
-        article in your account.
+        article in your account if you already saved it there. A link or text
+        saved only on this device may be your only copy.
       </p>
 
       <h2>Retention and your choices</h2>

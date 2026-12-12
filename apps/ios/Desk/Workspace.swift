@@ -108,7 +108,9 @@ struct Workspace: View {
           Button("Retry") { account.open(account.retryURL) }
         }
       } else {
-        AccountPage(reader: account)
+        AccountPage(reader: account).task {
+          if account.address == nil && !account.loading && !account.failed { account.open() }
+        }
       }
     }
   }

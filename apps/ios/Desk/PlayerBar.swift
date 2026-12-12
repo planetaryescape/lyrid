@@ -41,7 +41,8 @@ struct PlayerBar: View {
         }
         Button("Stop listening", systemImage: "stop.fill") { player.stop() }
       } label: {
-        Image(systemName: "ellipsis").frame(width: 44, height: 48)
+        Image(systemName: "ellipsis").frame(width: 44, height: 48).accessibilityLabel(
+          "More listening options")
       }
     }
     .buttonStyle(.plain).labelStyle(.iconOnly).padding(.leading, 20).padding(.trailing, 4).padding(

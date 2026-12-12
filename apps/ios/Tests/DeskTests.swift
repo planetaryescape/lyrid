@@ -73,7 +73,7 @@ final class DeskTests: XCTestCase {
     reading.position = 17
     let deck = DeskDeck(stories: [reading], time: .five)
     XCTAssertEqual(deck.offers.map(\.id), [reading.id])
-    XCTAssertEqual(deck.offers.first?.minutes, reading.remainingMinutes)
+    XCTAssertEqual(deck.offers.first?.minutes, 3)
   }
 
   func testTopicPutsTitleMatchBeforeTextMatch() {
