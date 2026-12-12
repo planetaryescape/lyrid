@@ -10,7 +10,8 @@ import XCTest
   override func setUp() async throws {
     folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
     library = Library(directory: folder)
-    reader = AccountReader()
+    reader = AccountReader(
+      preferences: try XCTUnwrap(UserDefaults(suiteName: folder.lastPathComponent)))
     reader.library = library
     reader.connected("a")
     reader.scheduled?.cancel()
@@ -18,6 +19,7 @@ import XCTest
 
   override func tearDown() async throws {
     reader.scheduled?.cancel()
+    reader.preferences.removePersistentDomain(forName: folder.lastPathComponent)
     try FileManager.default.removeItem(at: folder)
   }
 

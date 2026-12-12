@@ -16,15 +16,18 @@ import XCTest
           const report = console.error;
           console.error = (...items) => {window.failures.push(String(items[0]).slice(0, 140));report(...items)};
           """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
-    let browser = WKWebView(
-      frame: CGRect(x: 0, y: 0, width: 390, height: 844), configuration: config)
-    let reader = AccountReader()
-    browser.navigationDelegate = reader
-    browser.load(URLRequest(url: AccountReader.root))
+    let suite = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    defaults.set("previous", forKey: "downloadOwner")
+    let reader = AccountReader(configuration: config, preferences: defaults)
+    let browser = reader.browser
+    browser.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+    reader.open()
     for _ in 0..<80 {
       try await Task.sleep(for: .milliseconds(300))
       let text = try? await browser.evaluateJavaScript("document.body.innerText") as? String
-      if text?.contains("Continue with a passkey") == true { return }
+      if text?.contains("Continue with a passkey") == true && reader.offlineOwner == nil { return }
       if text?.contains("Reload to try again") == true { break }
     }
     let failures = try? await browser.evaluateJavaScript("window.failures")

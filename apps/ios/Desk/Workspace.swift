@@ -1,3 +1,4 @@
+import LocalAuthentication
 import SwiftUI
 import WebKit
 
@@ -15,7 +16,7 @@ struct Workspace: View {
   @AppStorage("lastRead") private var lastRead = ""
   @State private var offline = true
   @State private var showDownloads = false
-  @AppStorage("downloadOwner") private var downloadOwner = ""
+  @State private var unlocking = false
   @Environment(\.scenePhase) private var phase
   enum Room { case desk, library, notes }
 
@@ -26,11 +27,10 @@ struct Workspace: View {
     }
     .onAppear {
       account.library = library
-      library.activate(downloadOwner.isEmpty ? nil : downloadOwner)
+      if let owner = account.owner { library.activate(owner) }
       library.onSave = { [weak account = account] in account?.queueSync() }
     }
     .onChange(of: library.activeAccount) { old, key in
-      downloadOwner = key ?? ""
       if let old, old != key {
         if player.story?.accountID != nil { player.stop() }
         if article?.accountID != nil { article = nil }
@@ -90,6 +90,25 @@ struct Workspace: View {
       }
     }
     .environment(account)
+  }
+
+  private func unlockDownloads() {
+    guard !unlocking, let previous = account.offlineOwner else { return }
+    unlocking = true
+    Task {
+      defer { unlocking = false }
+      do {
+        let unlocked = try await LAContext().evaluatePolicy(
+          .deviceOwnerAuthentication, localizedReason: "Read your account downloads offline")
+        if unlocked && account.owner == nil && account.offlineOwner == previous {
+          library.activate(previous)
+        }
+      } catch let error as LAError where [.userCancel, .systemCancel, .appCancel].contains(error.code) {
+        return
+      } catch {
+        library.message = "Unlock this device with a passcode or sign in online to see your account downloads."
+      }
+    }
   }
 
   private func downloadUnread() {
@@ -220,7 +239,10 @@ struct Workspace: View {
               }
             }
             .safeAreaInset(edge: .bottom) {
-              if let issue = account.syncIssue {
+              if account.owner == nil && library.activeAccount == nil && account.offlineOwner != nil {
+                Button("Unlock offline downloads", systemImage: "lock.open", action: unlockDownloads)
+                  .disabled(unlocking).font(.subheadline)
+              } else if let issue = account.syncIssue {
                 Button("Sync interrupted. Review") { library.message = issue }
                   .font(.subheadline)
               } else if !library.pending.isEmpty {

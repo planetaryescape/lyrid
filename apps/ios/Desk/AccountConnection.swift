@@ -21,8 +21,13 @@ struct Acknowledgement: Decodable {
 
 extension AccountReader {
   func connected(_ key: String?) {
+    if owner != key {
+      syncIssue = nil
+      lastRefresh = nil
+    }
     owner = key
-    if key == nil { syncIssue = nil }
+    offlineOwner = key
+    preferences.set(key, forKey: "downloadOwner")
     library?.activate(key)
     if key != nil { queueSync() }
   }
@@ -97,7 +102,7 @@ extension AccountReader {
       } catch { throw ReaderError.service }
     }
     guard self.owner == owner else { throw ReaderError.login }
-    try Task.checkCancellation()
+    if kind == "query" { try Task.checkCancellation() }
     return try JSONDecoder().decode(T.self, from: data)
   }
 }

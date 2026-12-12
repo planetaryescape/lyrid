@@ -5,6 +5,8 @@ import WebKit
   nonisolated static let root = URL(string: "https://reader.bhekani.com/")!
   let browser: WKWebView
   var owner: String?
+  let preferences: UserDefaults
+  var offlineOwner: String?
   var syncIssue: String?
   var syncing = false
   @ObservationIgnored weak var library: Library?
@@ -28,8 +30,10 @@ import WebKit
   }
   private var observation: NSKeyValueObservation?
 
-  override init() {
-    let configuration = WKWebViewConfiguration()
+  init(configuration supplied: WKWebViewConfiguration? = nil, preferences: UserDefaults = .standard) {
+    let configuration = supplied ?? WKWebViewConfiguration()
+    self.preferences = preferences
+    offlineOwner = preferences.string(forKey: "downloadOwner")
     configuration.allowsInlineMediaPlayback = true
     let channel = AccountChannel()
     configuration.userContentController.add(channel, name: "readingAccount")

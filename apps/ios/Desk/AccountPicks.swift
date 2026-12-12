@@ -136,7 +136,7 @@ struct DeskHand: Equatable, Sendable {
         $0.accountID == account.ask?.owner && $0.accountID != nil && $0.remoteID == card.key
       }
       let offer = copy?.finished == true ? nil : DeskOffer(card, copy: copy)
-      for copy in copies { claimed.updateValue(offer, forKey: copy.id) }
+      if let copy { claimed.updateValue(offer, forKey: copy.id) }
       return offer
     }
 
