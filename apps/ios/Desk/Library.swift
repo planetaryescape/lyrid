@@ -20,6 +20,10 @@ struct Story: Identifiable, Codable, Equatable {
   var finished = false
   var favorite = false
   var marks = Set<Int>()
+  var ink: [UUID: PassageInk]?
+  var dictionaryLookups: [DefinitionRecord]?
+  var pdfPages: [Int]?
+  var pdfDigest: String?
   var notes = [Int: String]()
   var summary = ""
   var saved: Bool?
@@ -101,13 +105,19 @@ struct Story: Identifiable, Codable, Equatable {
     defer { bytes.task.cancel() }
     guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode)
     else { throw ReaderError.unavailable }
-    guard http.mimeType == "text/html" else { throw ReaderError.format }
-    let limit = 8_000_000
+    let pdf = http.mimeType == "application/pdf"
+    guard pdf || http.mimeType == "text/html" else { throw ReaderError.format }
+    let limit = pdf ? PDFText.maxBytes : 8_000_000
     guard response.expectedContentLength <= limit else { throw ReaderError.size }
     var data = Data()
     for try await byte in bytes {
       guard data.count < limit else { throw ReaderError.size }
       data.append(byte)
+    }
+    if pdf {
+      let document = try PDFText.read(
+        data: data, name: response.suggestedFilename ?? url.lastPathComponent)
+      return Story.pdf(document, url: url.secured)
     }
     let declared = http.textEncodingName.flatMap { name -> String? in
       let encoding = CFStringConvertIANACharSetNameToEncoding(name as CFString)
@@ -208,6 +218,9 @@ enum ReaderError: String, LocalizedError {
     hidden = all.filter { $0.accountID != nil && $0.accountID != account }
   }
   var pending: [URL] = []
+  var pdfToOpen: UUID?
+  var importingPDF = false
+  var receivingPDFs = false
   var failures: [URL: String] = [:]
   var message: String?
   var busy = false
@@ -295,6 +308,7 @@ enum ReaderError: String, LocalizedError {
 
   func receive() async {
     if store == nil { load() }
+    if store != nil { await receivePDFs() }
     do {
       pending = try Inbox.links()
       failures = failures.filter { pending.contains($0.key) }

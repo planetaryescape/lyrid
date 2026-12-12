@@ -2,9 +2,11 @@ import SwiftUI
 
 struct Passage: Identifiable {
   let id: Int
+  var selected: NSRange?
 }
 
 struct Draft: Hashable {
+  var history: [[String: String]] = []
   var question = ""
   var asked = ""
   var answer = ""
@@ -17,7 +19,9 @@ struct Reader: View {
   var openAccount: (URL) -> Void
   @Environment(\.scenePhase) var phase
   @State var visibleCells = [Int: Range<Int>]()
-  var readingText: Bool { !scrolling && !summary && !style && !chapters && passage == nil }
+  var readingText: Bool {
+    !scrolling && !showMap && definition == nil && !summary && !style && !chapters && passage == nil
+  }
   @State var lastActivity = Date()
   @Environment(AccountReader.self) private var account
   @AppStorage("marginSuggestions") private var suggestions = true
@@ -31,6 +35,15 @@ struct Reader: View {
   @AppStorage("warm") private var warm = false
   @ScaledMetric private var base = 20.0
   @State private var top: Int?
+  @AppStorage("paragraphNumbers") private var numbers = false
+  @AppStorage("readerFocus") private var focus = false
+  @AppStorage("readerSpacing") private var spacing = 0.32
+  @AppStorage("readerWidth") private var width = 660.0
+  @AppStorage("readerJustify") private var justify = false
+  @AppStorage("readerMargins") private var margins = true
+  @State private var currentLine: Int?
+  @State private var showMap = false
+  @State private var definition: Passage?
   @State private var passage: Passage?
   @State private var style = false
   @State private var follow = false
@@ -50,11 +63,23 @@ struct Reader: View {
         header.id(-1)
         ForEach(story.paragraphs.indices, id: \.self) { index in
           paragraph(index).id(index)
+            .onGeometryChange(for: Bool.self) { proxy in
+              guard let height = proxy.bounds(of: .scrollView)?.height else { return false }
+              let rect = proxy.frame(in: .scrollView)
+              return rect.minY <= height * 0.4 && rect.maxY + 22 > height * 0.4
+            } action: { active in
+              if active { currentLine = index }
+            }
+            .opacity(
+              focus && (currentLine ?? max(0, place)) != index && !(follow && player.index == index)
+                ? 0.46 : 1)
         }
         Reflection(story: $story, closing: $closing, finish: finish)
           .id(story.paragraphs.count)
       }
-      .scrollTargetLayout().frame(maxWidth: 660).padding(.horizontal, 23).padding(.vertical, 16)
+      .scrollTargetLayout().frame(maxWidth: width).padding(
+        .horizontal, width == 520 ? 35 : width == 800 ? 14 : 23
+      ).padding(.vertical, 16)
     }
     .background(warm ? Color.orange.opacity(0.08) : .clear)
     .scrollPosition(id: $top, anchor: .top)
@@ -114,6 +139,34 @@ struct Reader: View {
   }
 
   var body: some View {
+    playback
+      .onKeyPress(.return) {
+        let i = currentLine ?? max(0, place)
+        guard story.paragraphs.indices.contains(i), readingText else { return .ignored }
+        passage = Passage(id: i)
+        return .handled
+      }
+      .sheet(isPresented: $showMap) {
+        ArticleMap(story: story, position: max(0, place), jump: jump)
+      }
+      .sheet(item: $definition) { item in
+        PassageDefinition(
+          story: story, paragraph: item.id,
+          selection: item.selected.map {
+            (story.paragraphs[item.id] as NSString).substring(with: $0)
+          } ?? "", offset: item.selected?.location,
+          answered: { word, answer in
+            drafts[item.id, default: Draft()].asked = word
+            drafts[item.id, default: Draft()].answer = answer
+          },
+          keep: {
+            keep($0, at: item.id)
+            drafts[item.id] = nil
+          })
+      }
+  }
+
+  private var playback: some View {
     scrollingPaper
       .onChange(of: player.completed) { _, id in
         if follow && id == story.id { move(to: story.paragraphs.count) }
@@ -147,11 +200,13 @@ struct Reader: View {
       }
       .sheet(item: $passage) { item in
         Margin(
-          story: $story, index: item.id,
+          story: $story, index: item.id, selected: item.selected,
           draft: Binding(get: { drafts[item.id] ?? Draft() }, set: { drafts[item.id] = $0 }))
       }
       .sheet(isPresented: $summary) {
-        Margin(story: $story, index: nil, draft: .constant(Draft()))
+        Margin(
+          story: $story, index: nil,
+          draft: Binding(get: { drafts[-1] ?? Draft() }, set: { drafts[-1] = $0 }))
       }
       .sheet(isPresented: $chapters) {
         NavigationStack {
@@ -165,12 +220,26 @@ struct Reader: View {
       }
       .sheet(isPresented: $style) {
         Form {
+          Toggle("Focus on the current paragraph", isOn: $focus)
+          Toggle("Paragraph numbers", isOn: $numbers)
+          Toggle("Show the margins", isOn: $margins)
           LabeledContent("Type size") {
             Slider(value: $scale, in: 0.8...1.6, step: 0.1).frame(maxWidth: 190)
           }
           Toggle("Serif type", isOn: $serif)
           Toggle("Warm paper", isOn: $warm)
-        }.presentationDetents([.height(245)]).presentationDragIndicator(.visible)
+          Toggle("Justify text", isOn: $justify)
+          Picker("Spacing", selection: $spacing) {
+            Text("Snug").tag(0.16)
+            Text("Even").tag(0.32)
+            Text("Airy").tag(0.5)
+          }
+          Picker("Width", selection: $width) {
+            Text("Narrow").tag(520.0)
+            Text("Even").tag(660.0)
+            Text("Wide").tag(800.0)
+          }
+        }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
       }
   }
 
@@ -193,6 +262,15 @@ struct Reader: View {
         story.favorite.toggle()
         library.save()
       }
+      Button(
+        story.saved == true ? "Remove from Saved" : "Save for later",
+        systemImage: story.saved == true ? "bookmark.fill" : "bookmark"
+      ) {
+        story.saved = !(story.saved ?? false)
+        library.save()
+      }
+      Button("Find in article", systemImage: "magnifyingglass") { showMap = true }.keyboardShortcut(
+        "f")
       if let key = story.remoteID,
         let url = URL(string: "/read/" + key, relativeTo: AccountReader.root)?.absoluteURL
       {
@@ -201,7 +279,7 @@ struct Reader: View {
           Button("Chapters", systemImage: "list.bullet") { chapters = true }
         }
       }
-      Button("Summarize on device", systemImage: "text.alignleft") { summary = true }
+      Button("Summary and questions", systemImage: "text.alignleft") { summary = true }
       if player.story?.id == story.id && !follow {
         Button("Follow along", systemImage: "headphones") { listen() }
       }
@@ -220,7 +298,9 @@ struct Reader: View {
           }
         }
         Button("Beginning", systemImage: "arrow.up.to.line") { jump(to: -1) }
-        ForEach(landmarks, id: \.self) { index in
+        Button("Article map", systemImage: "list.number") { showMap = true }
+        Button("Reflection", systemImage: "square.and.pencil") { jump(to: story.paragraphs.count) }
+        ForEach(landmarks.prefix(5), id: \.self) { index in
           Button(landmarkTitle(index)) {
             jump(to: index)
           }
@@ -255,45 +335,58 @@ struct Reader: View {
     return VStack(alignment: .leading, spacing: 10) {
       let words = story.pageSource?.nativeWords ?? story.pageSource?.paragraphWords
       let count = words?.indices.contains(i) == true ? words?[i] ?? 0 : 0
-      Text(story.paragraphs[i])
-        .font(.system(size: base * scale, design: serif ? .serif : .default))
-        .lineSpacing(base * scale * 0.32)
-        .fixedSize(horizontal: false, vertical: true)
-        .background(
-          (marked || story.sync?.otherMarks.contains(i) == true
-            ? Color.yellow.opacity(0.25) : speaking ? Color.secondary.opacity(0.14) : .clear)
-            .padding(-5)
-        )
-        .onGeometryChange(for: Range<Int>.self) { proxy in
-          PageClock.visible(
-            words: count, rect: proxy.frame(in: .scrollView),
-            height: proxy.bounds(of: .scrollView)?.height ?? 0)
-        } action: { cells in
-          visibleCells[i] = cells.isEmpty ? nil : cells
+      if let pages = story.pdfPages, pages.indices.contains(i), i == 0 || pages[i - 1] != pages[i] {
+        Text("Page \(pages[i])").font(.caption).foregroundStyle(.secondary)
+      }
+      if numbers { Text("¶ \(i+1)").font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
+      PassageText(
+        line: story.paragraphs[i], size: base * scale, serif: serif, spacing: spacing,
+        justified: justify, marks: story.strokes(i),
+        mark: { range, kind, color in
+          story.mark(i, range: range, kind: kind, color: color)
+          library.save()
+        }, define: { definition = Passage(id: i, selected: $0) },
+        ask: { passage = Passage(id: i, selected: $0) }
+      )
+      .fixedSize(horizontal: false, vertical: true)
+      .background(
+        (marked
+          ? Color.yellow.opacity(0.25) : speaking ? Color.secondary.opacity(0.14) : .clear)
+          .padding(-5)
+      )
+      .onGeometryChange(for: Range<Int>.self) { proxy in
+        PageClock.visible(
+          words: count, rect: proxy.frame(in: .scrollView),
+          height: proxy.bounds(of: .scrollView)?.height ?? 0)
+      } action: { cells in
+        visibleCells[i] = cells.isEmpty ? nil : cells
+      }
+      .onDisappear { visibleCells[i] = nil }
+      if margins {
+        if let note = story.notes[i] {
+          Text(note).font(.callout).padding(.leading, 12)
+            .overlay(alignment: .leading) { Rectangle().fill(.tint).frame(width: 2) }
+            .accessibilityLabel("Your note: \(note)")
         }
-        .onDisappear { visibleCells[i] = nil }
-      if let note = story.notes[i] {
-        Text(note).font(.callout).padding(.leading, 12)
-          .overlay(alignment: .leading) { Rectangle().fill(.tint).frame(width: 2) }
-          .accessibilityLabel("Your note: \(note)")
+        if let notes = story.sync?.otherNotes[i] {
+          Text(notes.joined(separator: "\n\n")).font(.callout).padding(.leading, 12)
+            .overlay(alignment: .leading) { Rectangle().fill(.tint).frame(width: 2) }
+        }
+        if let answers = story.sync?.otherAnswers[i] {
+          pencil(answers.joined(separator: "\n\n"), label: "Marginalia’s answer", lines: 5)
+        }
+        if let kept = story.keptAnswers?[i] {
+          pencil(kept, label: "Marginalia's answer", lines: 5)
+        }
+        if let remark = story.pencil?[i] { pencil(remark, label: "Marginalia", lines: 4) }
       }
-      if let notes = story.sync?.otherNotes[i] {
-        Text(notes.joined(separator: "\n\n")).font(.callout).padding(.leading, 12)
-          .overlay(alignment: .leading) { Rectangle().fill(.tint).frame(width: 2) }
-      }
-      if let answers = story.sync?.otherAnswers[i] {
-        pencil(answers.joined(separator: "\n\n"), label: "Marginalia’s answer", lines: 5)
-      }
-      if let kept = story.keptAnswers?[i] {
-        pencil(kept, label: "Marginalia's answer", lines: 5)
-      }
-      if let remark = story.pencil?[i] { pencil(remark, label: "Marginalia", lines: 4) }
     }
     .contentShape(Rectangle())
     .onTapGesture { passage = Passage(id: i) }
     .accessibilityAddTraits(.isButton)
     .accessibilityHint("Add a note, highlight or ask about this passage")
-    .contextMenu {
+    .accessibilityAction(named: "Define") { definition = Passage(id: i) }
+    .accessibilityActions {
       Button(marked ? "Remove highlight" : "Highlight", systemImage: "highlighter") {
         if marked { story.marks.remove(i) } else { story.marks.insert(i) }
         library.save()
@@ -317,8 +410,15 @@ struct Reader: View {
   }
 
   var landmarks: [Int] {
-    story.marks.union(story.notes.keys).union((story.keptAnswers ?? [:]).keys)
+    story.markedParagraphs.union(story.notes.keys).union((story.keptAnswers ?? [:]).keys)
       .filter { story.paragraphs.indices.contains($0) }.sorted()
+  }
+
+  func keep(_ text: String, at i: Int) {
+    if story.keptAnswers == nil { story.keptAnswers = [:] }
+    story.keptAnswers?[i] = [story.keptAnswers?[i], text].compactMap { $0 }.joined(
+      separator: "\n\n")
+    library.save()
   }
 
   func move(to index: Int) {
@@ -329,7 +429,7 @@ struct Reader: View {
   }
 
   func jump(to index: Int) {
-    returnTo = top ?? place
+    if returnTo == nil { returnTo = top ?? place }
     follow = false
     move(to: index)
     remember()
@@ -375,7 +475,9 @@ struct Reader: View {
   }
 
   func think() async {
-    guard suggestions, Insights.available, (try? await Task.sleep(for: .seconds(1.5))) != nil else {
+    guard margins, suggestions, Insights.available,
+      (try? await Task.sleep(for: .seconds(1.5))) != nil
+    else {
       return
     }
     let start = place <= 0 ? 0 : place + 1
@@ -409,136 +511,6 @@ struct Reader: View {
         own.append(OwnNote(label: "your reflection on “\(item.title)”", text: reflection))
       }
       return own
-    }
-  }
-}
-
-struct Margin: View {
-  @Binding var story: Story
-  let index: Int?
-  @Binding var draft: Draft
-  @Environment(Library.self) var library
-  @Environment(\.dismiss) var dismiss
-  @State private var working = false
-  @State private var failure = ""
-  @State private var job: Task<Void, Never>?
-
-  var body: some View {
-    NavigationStack {
-      Form {
-        if let index {
-          Section {
-            Text(story.paragraphs[index]).font(.system(.body, design: .serif)).textSelection(
-              .enabled)
-            Toggle(
-              "Highlight",
-              isOn: Binding(
-                get: { story.marks.contains(index) },
-                set: { value in
-                  if value { story.marks.insert(index) } else { story.marks.remove(index) }
-                  library.save()
-                }))
-            TextField(
-              "Write a margin note",
-              text: Binding(
-                get: { story.notes[index] ?? "" },
-                set: {
-                  story.notes[index] = $0.isEmpty ? nil : $0
-                }), axis: .vertical
-            ).lineLimit(3...10)
-          }
-          if let notes = story.sync?.otherNotes[index] {
-            Section("Your account notes") {
-              Text(notes.joined(separator: "\n\n")).textSelection(.enabled)
-            }
-          }
-          if let answers = story.sync?.otherAnswers[index] {
-            Section("Kept from Marginalia") {
-              Text(answers.joined(separator: "\n\n")).textSelection(.enabled)
-            }
-          }
-          if let remark = story.pencil?[index] {
-            Section("Marginalia noticed") {
-              Text(remark).foregroundStyle(.secondary).textSelection(.enabled)
-              if story.keptAnswers?[index]?.contains(remark) != true {
-                Button("Keep") { keep(remark) }
-              }
-            }
-          }
-          if let kept = story.keptAnswers?[index] {
-            Section("Kept from Marginalia") {
-              Text(kept).foregroundStyle(.secondary).textSelection(.enabled)
-              Button("Remove", role: .destructive) {
-                story.keptAnswers?[index] = nil
-                library.save()
-              }
-            }
-          }
-        }
-        Section("On this device") {
-          if Insights.available {
-            if index != nil {
-              TextField("Ask about this passage", text: $draft.question, axis: .vertical)
-            }
-            Button(
-              index == nil
-                ? "Summarize article" : draft.question.isEmpty ? "Explain passage" : "Ask"
-            ) { generate() }
-            .disabled(working)
-            if working { ProgressView("Reading…") }
-          } else {
-            Text(
-              "For summaries and explanations, turn on Apple Intelligence on a supported device and wait for the model to download."
-            )
-          }
-          if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
-          let result = index == nil ? story.summary : draft.answer
-          if !result.isEmpty {
-            Text(result).textSelection(.enabled)
-            if index != nil {
-              Button("Keep") {
-                keep([draft.asked, result].filter { !$0.isEmpty }.joined(separator: "\n"))
-                draft = Draft()
-              }
-            }
-          }
-        }
-      }
-      .navigationTitle(index == nil ? "Summary" : "In the margin")
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar { Button("Done") { dismiss() } }
-    }
-    .modifier(Autosave(value: story.notes))
-    .onDisappear { job?.cancel() }
-  }
-
-  func keep(_ text: String) {
-    guard let index else { return }
-    var kept = story.keptAnswers ?? [:]
-    kept[index] = [kept[index], text].compactMap { $0 }.joined(separator: "\n\n")
-    story.keptAnswers = kept
-    library.save()
-  }
-
-  func generate() {
-    working = true
-    failure = ""
-    job = Task {
-      defer { working = false }
-      do {
-        if let index {
-          let asked = draft.question
-          let answer = try await Insights.answer(
-            asked.isEmpty ? "Explain the selected passage in plain language." : asked,
-            text: Insights.passage(story.paragraphs, at: index))
-          draft.asked = asked
-          draft.answer = answer
-        } else {
-          story.summary = try await Insights.summarize(story.paragraphs)
-          library.save()
-        }
-      } catch is CancellationError {
-      } catch { failure = error.localizedDescription }
     }
   }
 }

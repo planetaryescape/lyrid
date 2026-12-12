@@ -116,8 +116,14 @@ private struct FeedPanel: View {
     }
     Task {
       await model.perform("Couldn’t add this feed. Check the URL and your subscriptions.") {
-        try await model.account.send("feeds:add", entry.arguments)
-        input = ""
+        let batch = FeedImport(entries: [entry], owner: model.owner)
+        try await batch.resume(using: model.account)
+        guard let result = batch.outcomes.first else { throw FeedFileError.incomplete }
+        switch result.status {
+        case .duplicate: return "You already subscribe to this feed."
+        case .invalid: return result.message ?? "Check the feed URL."
+        case .created: input = ""
+        }
         return "Subscribed to \(entry.title)."
       }
     }

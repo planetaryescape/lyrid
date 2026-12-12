@@ -88,7 +88,7 @@ struct RoomDictionary: View {
           ContentUnavailableView(
             "No words yet", systemImage: "character.book.closed",
             description: Text(
-              "Choose Define while reading on the web to save a word with its original sentence."))
+              "Choose Define while reading an account article to save a word with its original sentence."))
         } else {
           RoomWordCount(summary: summary, args: args)
           if summary.complete {

@@ -11,6 +11,12 @@ final class ShareController: UIViewController {
     view.backgroundColor = .systemBackground
     let items = extensionContext?.inputItems as? [NSExtensionItem] ?? []
     let providers = items.flatMap { $0.attachments ?? [] }
+    if let pdf = providers.first(where: {
+      $0.hasItemConformingToTypeIdentifier(UTType.pdf.identifier)
+    }) {
+      offerPDF(pdf)
+      return
+    }
     Task {
       var failed = false
       for type in [UTType.url, .plainText] {

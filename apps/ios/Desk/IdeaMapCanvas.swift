@@ -121,7 +121,7 @@ struct IdeaMapCanvas: View {
     return ForEach(edges) { edge in
       let key = edge.a == node.key ? edge.b : edge.a
       if let other = graph.node(key) {
-        Button("Why it connects to \(other.label)") { explain(edge) }
+        Button("Why it connects to \(other.label.isEmpty ? other.title : other.label)") { explain(edge) }
       }
     }
   }
