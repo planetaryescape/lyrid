@@ -16,7 +16,12 @@ struct Reader: View {
   var changeChapter: (Story) -> Void
   var openAccount: (URL) -> Void
   @Environment(\.scenePhase) var phase
+  @State var visibleCells = [Int: Range<Int>]()
+  var readingText: Bool { !scrolling && !summary && !style && !chapters && passage == nil }
   @State var lastActivity = Date()
+  @Environment(AccountReader.self) private var account
+  @AppStorage("marginSuggestions") private var suggestions = true
+  @State private var voiceStart: Int?
   @State private var chapters = false
   @Environment(Library.self) var library
   @Environment(Narrator.self) var player
@@ -86,6 +91,22 @@ struct Reader: View {
         place = (0...story.paragraphs.count).contains(start) ? start : 0
         top = startAt == nil && place == 0 ? -1 : place
       }
+      .task(id: account.owner) {
+        guard let sync = story.sync, sync.unit == nil, let owner = account.owner,
+          owner == story.accountID
+        else { return }
+        do {
+          let source: PageSource? = try await account.mutate(
+            "readingPages:prepareSource",
+            [
+              "articleId": sync.article, "timeZone": TimeZone.current.identifier,
+              "paragraphs": story.paragraphs,
+            ])
+          guard !Task.isCancelled, story.accountID == owner, story.sync?.article == sync.article
+          else { return }
+          story.pageSource = source
+        } catch { return }
+      }
       .task(id: phase) { await measureReading() }
       .onChange(of: phase) { if phase != .active { remember() } }
       .onChange(of: passage?.id) { lastActivity = Date() }
@@ -94,6 +115,21 @@ struct Reader: View {
 
   var body: some View {
     scrollingPaper
+      .onChange(of: player.completed) { _, id in
+        if follow && id == story.id { move(to: story.paragraphs.count) }
+      }
+      .confirmationDialog(
+        "Listen from this passage",
+        isPresented: Binding(get: { voiceStart != nil }, set: { if !$0 { voiceStart = nil } }),
+        titleVisibility: .visible, presenting: voiceStart
+      ) { start in
+        Button("Account voice") { play(start, online: true) }
+        Button("Device voice") { play(start, online: false) }
+      } message: { _ in
+        Text(
+          "Account voice sends the article to your configured providers and uses OpenRouter credit. Device voice works offline."
+        )
+      }
       .onChange(of: player.followRequest) {
         if player.story?.id == story.id {
           follow = true
@@ -204,7 +240,9 @@ struct Reader: View {
       HStack(spacing: 14) {
         Text("\(story.minutes) min read").foregroundStyle(.secondary)
         Button(
-          player.story?.id == story.id ? "Follow along" : "Device voice", systemImage: "headphones"
+          player.story?.id == story.id
+            ? "Follow along" : canUseAccountVoice ? "Listen" : "Device voice",
+          systemImage: "headphones"
         ) { listen() }.frame(minHeight: 44)
       }.font(.subheadline)
       Divider()
@@ -215,6 +253,8 @@ struct Reader: View {
     let marked = story.marks.contains(i)
     let speaking = player.story?.id == story.id && player.index == i
     return VStack(alignment: .leading, spacing: 10) {
+      let words = story.pageSource?.nativeWords ?? story.pageSource?.paragraphWords
+      let count = words?.indices.contains(i) == true ? words?[i] ?? 0 : 0
       Text(story.paragraphs[i])
         .font(.system(size: base * scale, design: serif ? .serif : .default))
         .lineSpacing(base * scale * 0.32)
@@ -222,7 +262,16 @@ struct Reader: View {
         .background(
           (marked || story.sync?.otherMarks.contains(i) == true
             ? Color.yellow.opacity(0.25) : speaking ? Color.secondary.opacity(0.14) : .clear)
-            .padding(-5))
+            .padding(-5)
+        )
+        .onGeometryChange(for: Range<Int>.self) { proxy in
+          PageClock.visible(
+            words: count, rect: proxy.frame(in: .scrollView),
+            height: proxy.bounds(of: .scrollView)?.height ?? 0)
+        } action: { cells in
+          visibleCells[i] = cells.isEmpty ? nil : cells
+        }
+        .onDisappear { visibleCells[i] = nil }
       if let note = story.notes[i] {
         Text(note).font(.callout).padding(.leading, 12)
           .overlay(alignment: .leading) { Rectangle().fill(.tint).frame(width: 2) }
@@ -286,15 +335,24 @@ struct Reader: View {
     remember()
   }
 
+  var canUseAccountVoice: Bool {
+    story.sync != nil && account.owner != nil && story.accountID == account.owner
+  }
+
   func listen(at index: Int? = nil) {
-    follow = true
-    if let index {
-      player.start(story, at: index)
-    } else if player.story?.id == story.id {
+    if player.story?.id == story.id && index == nil {
+      follow = true
       player.resume()
-    } else {
-      player.start(story, at: story.audioPosition)
+      move(to: player.index)
+      return
     }
+    let target = index ?? (story.audioPosition > 0 ? story.audioPosition : max(0, place))
+    if canUseAccountVoice { voiceStart = target } else { play(target, online: false) }
+  }
+
+  func play(_ target: Int, online: Bool) {
+    follow = true
+    player.start(story, at: target, account: online ? account : nil)
     move(to: player.index)
   }
 
@@ -317,7 +375,9 @@ struct Reader: View {
   }
 
   func think() async {
-    guard Insights.available, (try? await Task.sleep(for: .seconds(1.5))) != nil else { return }
+    guard suggestions, Insights.available, (try? await Task.sleep(for: .seconds(1.5))) != nil else {
+      return
+    }
     let start = place <= 0 ? 0 : place + 1
     let used = considered.union((story.pencil ?? [:]).keys)
     let ahead = (start..<start + 6).filter { index in

@@ -13,6 +13,7 @@ struct Story: Identifiable, Codable, Equatable {
   var accountID: String?
   var bookPart: String?
   var sync: ReaderSync?
+  var pageSource: PageSource?
   var readingTimes: [UUID: ReadingTime]?
   var position = 0
   var audioPosition = 0

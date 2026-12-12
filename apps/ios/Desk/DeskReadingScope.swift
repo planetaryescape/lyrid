@@ -69,7 +69,6 @@ struct BibleChoice: View {
       guard time != nil || !question.isEmpty else { return }
       errorText = nil
       do {
-        if !question.isEmpty { try await Task.sleep(for: .milliseconds(650)) }
         var args: [String: Any] = ["question": question]
         if let time { args["minutes"] = time.rawValue }
         results = try await account.invoke("action", "actions/bible:suggest", args)

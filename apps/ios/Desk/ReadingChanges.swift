@@ -117,6 +117,7 @@ extension AccountReader {
     if now.reflection != start.reflection { updated.reflection = now.reflection }
     if now.rating != start.rating { updated.rating = now.rating }
     if now.pencil != start.pencil { updated.pencil = now.pencil }
+    updated.pageSource = now.pageSource
     updated.readingTimes = now.readingTimes
     for sample in samples where updated.readingTimes?[sample.id] == sample {
       updated.readingTimes?[sample.id] = nil
@@ -180,6 +181,12 @@ extension AccountReader {
       fields["visitId"] = (sample?.id ?? state.visit).uuidString.lowercased()
       fields["startedAt"] = floor((sample?.start ?? state.started).timeIntervalSince1970 * 1000)
       fields["updatedAt"] = floor(now.timeIntervalSince1970 * 1000)
+      if let zone = sample?.timeZone ?? sample?.pageCredit?.timeZone {
+        format.timeZone = TimeZone(identifier: zone)
+      }
+      if let credit = sample?.pageCredit {
+        fields["pageCredit"] = credit.fields
+      }
       fields["day"] = format.string(from: now)
       fields["maxScrollPercent"] = percent
       fields["activeTimeMs"] = sample?.active ?? 0

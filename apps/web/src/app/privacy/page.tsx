@@ -134,6 +134,12 @@ export default function PrivacyPage() {
         passcode, Face ID or Touch ID. Device backups can include them.
       </p>
       <p>
+        From build 4, the app also sends which parts of an account article were
+        visible and for how long to estimate pages read. If you choose natural
+        narration, the app sends the article text to your account’s narration
+        providers. Device voice works offline.
+      </p>
+      <p>
         Pasted text, links saved only on this device and downloads from earlier
         builds stay separate. Anyone who can open the app can read these local
         copies, even after you sign out. Deleting the app can erase local work
