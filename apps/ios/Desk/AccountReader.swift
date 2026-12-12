@@ -4,6 +4,15 @@ import WebKit
 @MainActor @Observable final class AccountReader: NSObject, WKNavigationDelegate, WKUIDelegate {
   nonisolated static let root = URL(string: "https://reader.bhekani.com/")!
   let browser: WKWebView
+  var owner: String?
+  var syncIssue: String?
+  var syncing = false
+  @ObservationIgnored weak var library: Library?
+  @ObservationIgnored var transport: ((String, String, [String: Any]) async throws -> Data)?
+  @ObservationIgnored var scheduled: Task<Void, Never>?
+  @ObservationIgnored var inFlight = Set<UUID>()
+  @ObservationIgnored var lastRefresh: (id: UUID, date: Date)?
+  @ObservationIgnored var anotherPass = false
   var address: URL?
   private var requested: URL?
   var retryURL: URL { requested ?? address ?? Self.root }
@@ -22,8 +31,11 @@ import WebKit
   override init() {
     let configuration = WKWebViewConfiguration()
     configuration.allowsInlineMediaPlayback = true
+    let channel = AccountChannel()
+    configuration.userContentController.add(channel, name: "readingAccount")
     browser = WKWebView(frame: .zero, configuration: configuration)
     super.init()
+    channel.reader = self
     browser.navigationDelegate = self
     browser.uiDelegate = self
     browser.allowsBackForwardNavigationGestures = true

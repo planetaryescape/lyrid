@@ -1,0 +1,279 @@
+import Foundation
+
+extension AccountReader {
+  func reconcile(_ id: UUID, refresh: Bool) async throws {
+    guard let owner, let library, let start = library.stories.first(where: { $0.id == id }),
+      start.accountID == owner, var state = start.sync
+    else { throw ReaderError.login }
+    guard inFlight.insert(id).inserted else {
+      anotherPass = true
+      return
+    }
+    defer { inFlight.remove(id) }
+    var updated = start
+    let article = ["articleId": state.article]
+    let scope = state.scope
+    if refresh || start.notes != state.notes {
+      let rows: [AccountNote] = try await query("userNotes:listByArticle", scope)
+      try await exchangeNotes(&updated, state: &state, rows: rows)
+    }
+    if refresh || start.marks != Set(state.marks.keys) {
+      let rows: [AccountMark] = try await query("highlights:listByArticle", scope)
+      try await exchangeMarks(&updated, state: &state, rows: rows)
+    }
+    if refresh || (start.keptAnswers ?? [:]) != state.answers {
+      let rows: [AccountAnswer] = try await query("companionThreads:listByArticle", scope)
+      try await exchangeAnswers(&updated, state: &state, rows: rows)
+    }
+    if start.favorite != state.favorite {
+      try await send(start.favorite ? "lovedArticles:love" : "lovedArticles:unlove", article)
+    } else if refresh {
+      updated.favorite = try await query("lovedArticles:isLoved", article)
+    }
+    state.favorite = updated.favorite
+    if (start.saved ?? false) != state.saved {
+      try await send(start.saved == true ? "savedArticles:save" : "savedArticles:unsave", article)
+    } else if refresh {
+      updated.saved = try await query("savedArticles:isSaved", article)
+    }
+    state.saved = updated.saved ?? false
+    if refresh || start.rating != state.rating || start.reflection != state.reflection {
+      let remote: AccountImpression? = try await query("impressions:getByArticle", article)
+      var fields: [String: Any] = article
+      if start.rating == state.rating {
+        updated.rating = remote?.rating
+      } else {
+        fields["rating"] = (start.rating as Any?) ?? NSNull()
+      }
+      if start.reflection == state.reflection {
+        updated.reflection = remote?.note
+      } else if state.reflection != remote?.note && remote?.note != start.reflection {
+        throw ReaderError.conflict
+      } else {
+        fields["note"] = start.reflection ?? ""
+      }
+      if fields.count > 1 { try await send("impressions:save", fields) }
+      state.rating = updated.rating
+      state.reflection = updated.reflection
+    }
+    let samples = (start.readingTimes ?? [:]).values.sorted { $0.start < $1.start }
+    if !samples.isEmpty {
+      for sample in samples {
+        try await checkpoint(start, state: &state, sample: sample)
+      }
+    } else if start.position != state.position || start.finished != state.finished {
+      try await checkpoint(start, state: &state)
+    }
+    if refresh {
+      let place: AccountPlace? = try await query(
+        state.unit == nil ? "readingActivity:furthestPlace" : "readerBootstrap:progress", article)
+      let remote = place?.location(unit: state.unit, count: start.paragraphs.count) ?? 0
+      if !updated.finished { updated.position = max(remote, updated.position) }
+      state.position = updated.position
+      let remarks: [AccountRemark] = try await query("annotations:listByArticle", scope)
+      for remark in remarks where remark.wasDismissed != true {
+        guard let index = start.anchor(remark.anchorText) else { continue }
+        if updated.pencil == nil { updated.pencil = [:] }
+        updated.pencil?[index] = remark.content
+      }
+    }
+    guard self.owner == owner, let index = library.stories.firstIndex(where: { $0.id == id }) else {
+      return
+    }
+    let now = library.stories[index]
+    if now.notes != start.notes { updated.notes = now.notes }
+    if now.marks != start.marks { updated.marks = now.marks }
+    if now.keptAnswers != start.keptAnswers { updated.keptAnswers = now.keptAnswers }
+    if now.position != start.position { updated.position = now.position }
+    if now.finished != start.finished { updated.finished = now.finished }
+    if now.saved != start.saved { updated.saved = now.saved }
+    if now.favorite != start.favorite { updated.favorite = now.favorite }
+    if now.reflection != start.reflection { updated.reflection = now.reflection }
+    if now.rating != start.rating { updated.rating = now.rating }
+    if now.pencil != start.pencil { updated.pencil = now.pencil }
+    updated.readingTimes = now.readingTimes
+    for sample in samples where updated.readingTimes?[sample.id] == sample {
+      updated.readingTimes?[sample.id] = nil
+    }
+    updated.summary = now.summary
+    updated.audioPosition = now.audioPosition
+    updated.sync = state
+    library.stories[index] = updated
+    try library.persist()
+    if state.pending(updated) { queueSync() }
+  }
+
+  private func checkpoint(_ story: Story, state: inout ReaderSync, sample: ReadingTime? = nil)
+    async throws
+  {
+    if state.finished && !story.finished {
+      try await send("articles:restore", ["articleId": state.article])
+      state.visit = UUID()
+      state.started = Date()
+    }
+    let percent =
+      story.finished ? 100 : 100.0 * Double(story.position) / Double(max(1, story.paragraphs.count))
+    var fields = state.scope
+    fields["paragraphIndex"] = story.position
+    if state.unit != nil {
+      fields["unitKey"] = state.unitKey
+      fields["scrollPercent"] = percent
+      try await send("books:recordProgress", fields)
+    } else {
+      let now = sample?.end ?? Date()
+      if !Calendar.current.isDate(state.started, inSameDayAs: now) {
+        state.visit = UUID()
+        state.started = now
+      }
+      let format = DateFormatter()
+      format.locale = Locale(identifier: "en_US_POSIX")
+      format.dateFormat = "yyyy-MM-dd"
+      fields["visitId"] = (sample?.id ?? state.visit).uuidString.lowercased()
+      fields["startedAt"] = floor((sample?.start ?? state.started).timeIntervalSince1970 * 1000)
+      fields["updatedAt"] = floor(now.timeIntervalSince1970 * 1000)
+      fields["day"] = format.string(from: now)
+      fields["maxScrollPercent"] = percent
+      fields["activeTimeMs"] = sample?.active ?? 0
+      fields["visibleTimeMs"] = sample?.visible ?? 0
+      fields["timeSpentMs"] = sample?.visible ?? 0
+      fields["annotationsOpened"] = [String]()
+      fields["finished"] = story.finished
+      try await send("readingActivity:checkpoint", fields)
+    }
+    state.finished = story.finished
+    state.position = story.position
+  }
+
+  static func noteHTML(_ text: String) -> String {
+    "<p>"
+      + text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(
+        of: "<", with: "&lt;"
+      )
+      .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\n", with: "<br>")
+      + "</p>"
+  }
+
+  private func exchangeNotes(_ story: inout Story, state: inout ReaderSync, rows: [AccountNote])
+    async throws
+  {
+    let indices = Set(state.notes.keys).union(story.notes.keys)
+    for i in indices where story.paragraphs.indices.contains(i) {
+      let old = state.notes[i]
+      let local = story.notes[i]
+      let row = rows.first { $0._id == state.noteIDs[i] }
+      if local == old {
+        story.notes[i] = row?.contentPlain
+        if row == nil { state.noteIDs[i] = nil }
+        continue
+      }
+      if let local,
+        let existing = rows.first(where: {
+          $0.selectedText == story.paragraphs[i] && $0.contentPlain == local
+            && $0.content == Self.noteHTML(local)
+        })
+      {
+        state.noteIDs[i] = existing._id
+        continue
+      }
+      let unchanged =
+        row != nil && row?.contentPlain == old && row?.content == old.map(Self.noteHTML)
+      if let local {
+        var args: [String: Any] = ["contentPlain": local, "content": Self.noteHTML(local)]
+        if unchanged, let row {
+          args["noteId"] = row._id
+          try await send("userNotes:update", args)
+        } else {
+          args.merge(state.scope) { _, b in b }
+          args["selectedText"] = story.paragraphs[i]
+          let created: String = try await mutate("userNotes:create", args)
+          state.noteIDs[i] = created
+        }
+      } else {
+        if unchanged, let row { try await send("userNotes:remove", ["noteId": row._id]) }
+        state.noteIDs[i] = nil
+      }
+    }
+    state.notes = story.notes
+    state.otherNotes = [:]
+    for row in rows where !state.noteIDs.values.contains(row._id) {
+      if let i = story.anchor(row.selectedText) {
+        state.otherNotes[i, default: []].append(row.contentPlain)
+      }
+    }
+  }
+
+  private func exchangeMarks(_ story: inout Story, state: inout ReaderSync, rows: [AccountMark])
+    async throws
+  {
+    for (i, id) in state.marks {
+      if !rows.contains(where: { $0._id == id }) {
+        story.marks.remove(i)
+        state.marks[i] = nil
+      } else if !story.marks.contains(i) {
+        try await send("highlights:remove", ["highlightId": id])
+        state.marks[i] = nil
+      }
+    }
+    for i in story.marks where state.marks[i] == nil && story.paragraphs.indices.contains(i) {
+      let text = story.paragraphs[i]
+      if let same = rows.first(where: {
+        $0.paragraphIndex == i && $0.text == text && $0.kind == "highlight"
+      }) {
+        state.marks[i] = same._id
+      } else {
+        var args = state.scope
+        args["kind"] = "highlight"
+        args["text"] = text
+        args["paragraphIndex"] = i
+        let created: String = try await mutate("highlights:create", args)
+        state.marks[i] = created
+      }
+    }
+    state.otherMarks = Set(
+      rows.compactMap { row in
+        if state.marks.values.contains(row._id) { return nil }
+        return story.anchor(row.text, at: row.paragraphIndex)
+      })
+  }
+
+  private func exchangeAnswers(_ story: inout Story, state: inout ReaderSync, rows: [AccountAnswer])
+    async throws
+  {
+    let answers = story.keptAnswers ?? [:]
+    for i in Set(answers.keys).union(state.answers.keys) where story.paragraphs.indices.contains(i)
+    {
+      if answers[i] == state.answers[i] {
+        if let id = state.answerIDs[i], !rows.contains(where: { $0._id == id }), rows.count < 200 {
+          story.keptAnswers?[i] = nil
+          state.answerIDs[i] = nil
+        }
+        continue
+      }
+      if let value = answers[i] {
+        var args = state.scope
+        args["answerId"] = story.id.uuidString + "-\(i)"
+        args["mode"] = "ask"
+        args["selection"] = story.paragraphs[i]
+        args["paragraphIndex"] = i
+        args["turns"] = [["role": "assistant", "content": value]]
+        args["model"] = "Apple Intelligence"
+        let id: String = try await mutate("companionThreads:keep", args)
+        state.answerIDs[i] = id
+      } else if let id = state.answerIDs[i] {
+        if rows.contains(where: { $0._id == id }) {
+          try await send("companionThreads:remove", ["threadId": id])
+        }
+        state.answerIDs[i] = nil
+      }
+    }
+    state.answers = story.keptAnswers ?? [:]
+    state.otherAnswers = [:]
+    for row in rows where row.keptAt != nil && !state.answerIDs.values.contains(row._id) {
+      if let i = story.anchor(row.selection, at: row.paragraphIndex),
+        let answer = row.turns.last(where: { $0.role == "assistant" })
+      {
+        state.otherAnswers[i, default: []].append(answer.content)
+      }
+    }
+  }
+}
