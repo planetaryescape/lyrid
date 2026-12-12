@@ -10,12 +10,14 @@ struct PlayerBar: View {
       Button(action: open) {
         VStack(alignment: .leading) {
           Text(story.title).font(.headline).lineLimit(1)
-          Text("Paragraph \(player.index + 1) of \(story.paragraphs.count)").font(.caption)
+          Text(
+            (player.playing ? "" : "Paused · ") + "\(player.index + 1) of \(story.paragraphs.count)"
+          ).font(.caption)
             .foregroundStyle(.secondary)
         }.frame(maxWidth: .infinity, alignment: .leading)
       }
       Button("Previous paragraph", systemImage: "backward.end.fill") {
-        player.seek(player.index - 1)
+        player.previous()
       }
       .frame(width: 44, height: 48)
       Button(
@@ -25,10 +27,16 @@ struct PlayerBar: View {
       Button("Next paragraph", systemImage: "forward.end.fill") { player.seek(player.index + 1) }
         .disabled(player.index == story.paragraphs.count - 1).frame(width: 44, height: 48)
       Menu {
-        ForEach([Float(0.8), 1, 1.2, 1.5, 1.8], id: \.self) { speed in
-          Button("\(speed.formatted())×") {
-            player.rate = speed
-            if player.playing { player.seek(player.index) }
+        Button("Follow along", systemImage: "text.line.first.and.arrowtriangle.forward") {
+          open()
+          player.followRequest += 1
+        }
+        Section("Speed from next paragraph") {
+          ForEach([Float(0.8), 1, 1.2, 1.5, 1.75, 2], id: \.self) { speed in
+            Button("\(speed.formatted())×") {
+              player.rate = speed
+
+            }
           }
         }
         Button("Stop listening", systemImage: "stop.fill") { player.stop() }

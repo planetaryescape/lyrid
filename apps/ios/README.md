@@ -1,22 +1,31 @@
-# Read and listen offline on iPhone and iPad
+# Read one piece at a time
 
-Install Marginalia Reading Desk from your internal TestFlight group on iOS or iPadOS 26 or later.
+Install Marginalia Reading Desk from the Personal group in TestFlight on iOS or iPadOS 26 or later.
 
-In Safari, share a link with Marginalia and tap **Save for later**. Open Marginalia while online to download the text. Wait for the article to appear in **To read** before going offline. If a site needs JavaScript or a subscription, use **Add article → Text** to paste the text you can access.
+The account view opens reader.bhekani.com in WebKit. Sign in to use your usual desk, notes, reading history and listening settings. Choose how much time you have or continue where you left off.
 
-To copy up to 100 unread articles from reader.bhekani.com, tap the account button and enter your email and password. Import again to pick up new articles. The app keeps a single library on the device. Imports from different accounts go into that same library. Deleting a local copy leaves the original on the web.
+## Take an article offline
 
-- Tap a paragraph to highlight it or add a note. Hold it to copy, share or listen from there.
-- Tap **Listen** to resume narration. Use the player menu to change speed or stop. The reader and narrator remember their places separately.
-- Use the type controls to adjust text size, switch fonts or use warm paper.
-- To ask about a passage, tap it and enter a question. For an article summary, use the article menu. Both features need a compatible device with Apple Intelligence enabled and its model downloaded.
+Open an account article and tap Download after the text loads. Device voice downloads the text and starts listening. These actions copy the visible article or book section. They do not download an entire book.
 
-Notes, highlights, summaries, favorites and progress stay on the device. Deleting the app can lose them.
+In Safari, share a link with Marginalia and tap **Save for later**. Open Marginalia online to download the text. Check **On this device → Library** before going offline. If a site needs a subscription or JavaScript, use **Add link or text → Text**. To send a downloaded link to your account, hold the article in Library, choose **Add to account…** and confirm in the finder.
 
-## Build and check a release
+Under **On this device**, use the plus menu to download up to 100 of your newest readable unread articles. This excludes books and Bible passages. Sign in again with your password and, if prompted, your authenticator or recovery code. The importer uses HTML when it contains at least 90% of the plain text by character count, ignoring spaces and decoding entities. It keeps the plain text otherwise. It skips existing copies to preserve your notes.
 
-From this directory, run `xcodegen generate` and open `Marginalia.xcodeproj`. Select the Marginalia scheme. Run the ReaderTests suite on an iPhone simulator. The share extension and host need the same Keychain access group. Keep signing on for simulator tests.
+## Read a download
 
-For a release, increment the build number in the project settings, regenerate the project and archive for a generic iOS device. In Organizer, distribute to TestFlight for internal testing. Check [Personal](https://appstoreconnect.apple.com/apps/6846271739/testflight/ios) for the build and tester. Verify that processing reached `VALID` and internal testing reached `IN_BETA_TESTING`.
+- Choose 5, 10, 20 or 30+ minutes. The desk offers one piece at a time. You can search by topic or ask for another.
+- Tap a paragraph to highlight it, keep a thought or ask a question. Hold it to copy, share or listen from there.
+- Tap **Listen** to resume. The player remembers its place separately from the page. Use its menu to change speed or stop.
+- Use the type controls to adjust size, switch fonts or use warm paper.
+- The local companion needs a compatible device with Apple Intelligence enabled and its model downloaded. Kept answers stay separate from your writing. You can reflect and rate a piece without the model.
 
-On an iPhone, share a Safari article twice. Check that only one copy appears. In airplane mode, reopen it, add a note, start narration and lock the phone. Pause, resume and skip a paragraph from the Lock Screen. Reopen the app and check the note. With the model downloaded, ask about a paragraph while still offline.
+The account view and the SwiftUI reader for downloads have separate notes and progress. Edits to downloads stay on this device and can appear in device backups. All accounts share one local library. Signing out leaves it in place. Deleting the app can lose your notes. Deleting a download leaves the account copy alone.
+
+## Check an upgrade and release
+
+Run `xcodegen generate` from this directory. Open the Marginalia scheme and run the tests on an iPhone simulator with signing enabled. The share extension and app need the same Keychain access group. The first upgrade from build 1 copies the old JSON library into SQLite, verifies the rows and keeps the original file.
+
+Increment the build number in the project specification, regenerate and archive for a generic iOS device. Distribute to internal TestFlight. Check [Personal](https://appstoreconnect.apple.com/apps/6846271739/testflight/ios) for the correct build, tester, VALID processing state and IN_BETA_TESTING status.
+
+On iPhone, check sign-in, choose a time and download an article. Share a second link twice and check that it appears once. In airplane mode, reopen a download, add a note and start narration. Lock the screen, pause, resume and skip a paragraph. Reopen Notes and check the passage. With the model downloaded, ask a question offline and keep the answer. Check that your note remains separate.

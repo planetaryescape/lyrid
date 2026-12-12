@@ -6,7 +6,12 @@ import Observation
   var story: Story?
   var index = 0
   var playing = false
-  var rate: Float = 1
+  var rate: Float = 1 {
+    didSet { UserDefaults.standard.set(rate, forKey: "deviceNarrationRate") }
+  }
+  var followRequest = 0
+  private var began: Date?
+  private var elapsed: TimeInterval = 0
   var failure: String?
   var progress: ((UUID, Int) -> Void)?
   private let synth = AVSpeechSynthesizer()
@@ -15,13 +20,15 @@ import Observation
 
   override init() {
     super.init()
+    let stored = UserDefaults.standard.float(forKey: "deviceNarrationRate")
+    if (0.8...2).contains(stored) { rate = stored }
     synth.delegate = self
     let commands = MPRemoteCommandCenter.shared()
     bind(commands.playCommand) { $0.resume() }
     bind(commands.pauseCommand) { $0.pause() }
     bind(commands.togglePlayPauseCommand) { $0.toggle() }
     bind(commands.nextTrackCommand) { $0.seek($0.index + 1) }
-    bind(commands.previousTrackCommand) { $0.seek($0.index - 1) }
+    bind(commands.previousTrackCommand) { $0.previous() }
     let center = NotificationCenter.default
     center.addObserver(
       self, selector: #selector(interruption), name: AVAudioSession.interruptionNotification,
@@ -67,10 +74,17 @@ import Observation
     seek(start)
   }
 
+  func previous() {
+    let seconds = elapsed + (began.map { Date().timeIntervalSince($0) } ?? 0)
+    seek(seconds > 3 ? index : max(0, index - 1))
+  }
+
   func seek(_ next: Int) {
     guard let story else { return }
     current = nil
     synth.stopSpeaking(at: .immediate)
+    elapsed = 0
+    began = nil
     index = min(max(0, next), story.paragraphs.count - 1)
     progress?(story.id, index)
     resume()
@@ -80,6 +94,8 @@ import Observation
 
   func pause() {
     guard playing else { return }
+    elapsed += began.map { Date().timeIntervalSince($0) } ?? 0
+    began = nil
     synth.pauseSpeaking(at: .immediate)
     playing = false
     update()
@@ -91,6 +107,7 @@ import Observation
       let session = AVAudioSession.sharedInstance()
       try session.setCategory(.playback, mode: .spokenAudio)
       try session.setActive(true)
+      if !playing { began = Date() }
       playing = true
       if !synth.continueSpeaking() && !synth.isSpeaking {
         speak(story)
@@ -105,6 +122,8 @@ import Observation
   }
 
   private func speak(_ story: Story) {
+    elapsed = 0
+    began = Date()
     let line = AVSpeechUtterance(string: story.paragraphs[index])
     line.rate = AVSpeechUtteranceDefaultSpeechRate * rate
     current = line
@@ -115,6 +134,7 @@ import Observation
     current = nil
     synth.stopSpeaking(at: .immediate)
     story = nil
+    interrupted = false
     playing = false
     MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     do {

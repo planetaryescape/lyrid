@@ -7,7 +7,7 @@ import SwiftUI
 
   var body: some Scene {
     WindowGroup {
-      DeskView()
+      Workspace()
         .environment(library)
         .environment(player)
         .task {
@@ -41,9 +41,9 @@ import SwiftUI
 }
 
 enum Shelf: String, CaseIterable {
-  case unread = "To read"
-  case saved = "Favorites"
-  case notes = "Marked"
+  case unread = "Up next"
+  case later = "Saved"
+  case saved = "Loved"
   case finished = "Finished"
 }
 enum Sheet: String, Identifiable {
@@ -54,7 +54,11 @@ enum Sheet: String, Identifiable {
 struct DeskView: View {
   @Environment(Library.self) var library
   @Environment(Narrator.self) var player
-  @State private var path = [UUID]()
+  let open: (Story) -> Void
+  let online: () -> Void
+  let send: (URL) -> Void
+  @State private var pendingRemoval: URL?
+  @State private var results: [UUID] = []
   @State private var sheet: Sheet?
   @State private var shelf = Shelf.unread
   @State private var search = ""
@@ -64,13 +68,12 @@ struct DeskView: View {
   var filtered: [Story] {
     var result = library.stories.filter { story in
       if !search.isEmpty {
-        return ([story.title, story.source] + Array(story.notes.values) + story.paragraphs)
-          .contains { $0.localizedStandardContains(search) }
+        return results.contains(story.id)
       }
       switch shelf {
       case .unread: return !story.finished
       case .saved: return story.favorite
-      case .notes: return !story.marks.isEmpty || !story.notes.isEmpty
+      case .later: return story.saved == true
       case .finished: return story.finished
       }
     }
@@ -84,13 +87,22 @@ struct DeskView: View {
   }
 
   var body: some View {
-    NavigationStack(path: $path) {
+    let rows = filtered
+    NavigationStack {
       List {
         if !library.pending.isEmpty {
           Section("Waiting for download") {
             ForEach(library.pending, id: \.self) { url in
               HStack {
-                Link(url.host() ?? url.absoluteString, destination: url)
+                VStack(alignment: .leading) {
+                  Link(url.absoluteString, destination: url).lineLimit(2).truncationMode(.middle)
+                  if let problem = library.failures[url] {
+                    Text(problem).font(.footnote).foregroundStyle(.secondary)
+                    if let handoff = AccountReader.handoff(url) {
+                      Button("Add to account…") { send(handoff) }.buttonStyle(.borderless)
+                    }
+                  }
+                }
                 Spacer()
                 if library.loading.contains(url) {
                   ProgressView()
@@ -98,11 +110,9 @@ struct DeskView: View {
                   Button("Retry") { Task { await library.fetch(url) } }.buttonStyle(.bordered)
                 }
               }
-              .swipeActions {
-                Button("Remove", role: .destructive) {
-                  do { try library.dismiss(url) } catch {
-                    library.message = error.localizedDescription
-                  }
+              .swipeActions(allowsFullSwipe: false) {
+                if !library.loading.contains(url) {
+                  Button("Remove", role: .destructive) { pendingRemoval = url }
                 }
               }
             }
@@ -113,7 +123,7 @@ struct DeskView: View {
             ForEach(Shelf.allCases, id: \.self) { Text($0.rawValue) }
           }.pickerStyle(.segmented).listRowSeparator(.hidden)
         }
-        if filtered.isEmpty {
+        if rows.isEmpty {
           ContentUnavailableView {
             Label(
               search.isEmpty
@@ -131,29 +141,44 @@ struct DeskView: View {
             }
           }.listRowSeparator(.hidden)
         }
-        ForEach(filtered) { story in
+        ForEach(rows) { story in
           Button {
-            path.append(story.id)
+            open(story)
           } label: {
             StoryRow(story: story, resume: lastRead == story.id.uuidString && !story.finished)
           }
           .buttonStyle(.plain)
           .swipeActions(edge: .leading) {
-            Button(story.favorite ? "Unfavorite" : "Favorite", systemImage: "heart.fill") {
+            Button(story.favorite ? "Remove from Loved" : "Love", systemImage: "heart.fill") {
               change(story) { $0.favorite.toggle() }
             }.tint(.pink)
           }
           .swipeActions {
             Button(
-              story.finished ? "Read again" : "Finish",
+              story.finished ? "Mark unread" : "Done",
               systemImage: story.finished ? "arrow.uturn.backward" : "checkmark"
             ) {
-              change(story) { $0.finished.toggle() }
+              change(story) {
+                $0.finished.toggle()
+                if !$0.finished { $0.position = 0 }
+              }
             }.tint(.indigo)
           }
           .contextMenu {
-            Button("Listen", systemImage: "headphones") {
+            Button(
+              story.saved == true ? "Remove from Saved" : "Save for later", systemImage: "bookmark"
+            ) {
+              change(story) { $0.saved = $0.saved != true }
+            }
+            Button("Device voice", systemImage: "headphones") {
               player.start(story, at: story.audioPosition)
+            }
+            if let id = story.remoteID,
+              let path = URL(string: "/read/" + id, relativeTo: AccountReader.root)?.absoluteURL
+            {
+              Button("Read with my account", systemImage: "book") { send(path) }
+            } else if let url = story.url, let handoff = AccountReader.handoff(url) {
+              Button("Add to account…", systemImage: "bookmark") { send(handoff) }
             }
             if let url = story.url { ShareLink(item: url) }
             Button("Delete offline copy", systemImage: "trash", role: .destructive) {
@@ -163,29 +188,41 @@ struct DeskView: View {
         }
       }
       .listStyle(.plain)
-      .navigationTitle("Marginalia")
+      .navigationTitle("Downloads")
       .searchable(text: $search, prompt: "Articles, authors and notes")
       .toolbar {
         ToolbarItem(placement: .topBarLeading) {
-          Button("Import unread articles", systemImage: "person.crop.circle") { sheet = .account }
+          Button("Account") { online() }
         }
         ToolbarItem(placement: .primaryAction) {
           Button("Add article", systemImage: "plus") { sheet = .add }
         }
       }
-      .navigationDestination(for: UUID.self) { id in
-        if let original = library.stories.first(where: { $0.id == id }) {
-          Reader(
-            story: Binding(
-              get: { library.stories.first(where: { $0.id == id }) ?? original },
-              set: { value in
-                if let index = library.stories.firstIndex(where: { $0.id == id }) {
-                  library.stories[index] = value
-                }
-              })
-          )
-          .onAppear { lastRead = id.uuidString }
+      .task(id: search) {
+        let term = search
+        results = []
+        guard !term.isEmpty else { return }
+        do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
+        let snapshot = library.stories
+        let matches = await Task.detached {
+          snapshot.filter { story in
+            ([story.title, story.source] + Array(story.notes.values) + story.paragraphs)
+              .contains { $0.localizedStandardContains(term) }
+          }.map(\.id)
+        }.value
+        if !Task.isCancelled { results = matches }
+      }
+      .confirmationDialog(
+        "Remove this waiting download?",
+        isPresented: Binding(
+          get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }),
+        presenting: pendingRemoval
+      ) { url in
+        Button("Remove", role: .destructive) {
+          do { try library.dismiss(url) } catch { library.message = error.localizedDescription }
         }
+      } message: { url in
+        Text(url.absoluteString)
       }
       .confirmationDialog(
         "Delete this article and its notes from this device?",
@@ -197,16 +234,11 @@ struct DeskView: View {
           library.stories.removeAll { $0.id == item.id }
           library.save()
         }
+      } message: { _ in
+        Text("The account copy stays there. Downloading it again won’t restore local notes.")
       }
       .sheet(item: $sheet) { item in
         ImportView(account: item == .account)
-      }
-    }
-    .safeAreaInset(edge: .bottom) {
-      if let story = player.story {
-        PlayerBar(story: story) {
-          if path.last != story.id { path = [story.id] }
-        }.padding(.horizontal).padding(.bottom, 5)
       }
     }
   }
@@ -248,6 +280,13 @@ struct ImportView: View {
   @State private var input = ""
   @State private var title = ""
   @State private var password = ""
+  @State private var textDraft = ""
+  @State private var importTask: Task<Void, Never>?
+  @State private var submitting = false
+  @State private var code = ""
+  @State private var challenge = false
+  @State private var recovery = false
+  private var draft: String { paste ? textDraft : input }
   @State private var paste = false
   @State private var errorText = ""
 
@@ -259,19 +298,26 @@ struct ImportView: View {
             TextField("Email", text: $input).textContentType(.username).keyboardType(.emailAddress)
               .textInputAutocapitalization(.never)
             SecureField("Password", text: $password).textContentType(.password)
+            Link("Privacy policy", destination: AccountReader.root.appending(path: "privacy"))
+            if challenge {
+              Toggle("Use recovery code", isOn: $recovery)
+              TextField(recovery ? "Recovery code" : "Authenticator code", text: $code)
+                .textContentType(.oneTimeCode).textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            }
           } footer: {
             Text(
-              "Copy up to 100 unread articles from reader.bhekani.com. Articles and notes stay on this device. Import again to add new articles."
+              "Copy the newest 100 unread articles from reader.bhekani.com. Downloads from all accounts share this device. Local notes and progress do not sync. Device backups can include them. Your password is not saved."
             )
           }
         } else {
           Picker("Source", selection: $paste) {
             Text("Web link").tag(false)
             Text("Text").tag(true)
-          }.pickerStyle(.segmented).onChange(of: paste) { input = "" }
+          }.pickerStyle(.segmented)
           if paste {
             TextField("Title", text: $title)
-            TextEditor(text: $input).frame(minHeight: 180)
+            TextEditor(text: $textDraft).accessibilityLabel("Article text").frame(minHeight: 180)
           } else {
             TextField("https://", text: $input).keyboardType(.URL).textInputAutocapitalization(
               .never
@@ -281,25 +327,51 @@ struct ImportView: View {
         if !errorText.isEmpty { Text(errorText).foregroundStyle(.red) }
         if library.busy { ProgressView("Downloading articles") }
       }
+      .interactiveDismissDisabled(submitting)
       .navigationTitle(account ? "Import unread" : "Add an article")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+        ToolbarItem(placement: .cancellationAction) {
+          Button("Cancel") {
+            importTask?.cancel()
+            dismiss()
+          }
+        }
         ToolbarItem(placement: .confirmationAction) {
-          Button(account ? "Import" : "Save") { Task { await submit() } }
-            .disabled(
-              input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || library.busy
-                || account && password.isEmpty)
+          Button(account ? "Import" : "Save") {
+            guard !submitting else { return }
+            submitting = true
+            importTask = Task { await submit() }
+          }
+          .disabled(
+            draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || library.busy
+              || submitting || (challenge && code.isEmpty)
+              || account && password.isEmpty)
         }
       }
     }
   }
 
   func submit() async {
+    defer { submitting = false }
     do {
-      let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+      let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
       if account {
-        try await library.refresh(email: trimmed, password: password)
+        let result: (added: Int, skipped: Int)
+        if challenge {
+          try await DeskService.verify(code: code, recovery: recovery)
+          result = try await library.refresh()
+        } else {
+          result = try await library.refresh(email: trimmed, password: password)
+        }
+        let count = result.added
+        let message =
+          count == 0
+          ? "No new articles to download."
+          : "Downloaded \(count) \(count == 1 ? "article" : "articles")."
+        library.message =
+          result.skipped == 0
+          ? message : message + " Skipped \(result.skipped) without readable text."
       } else if paste {
         let lines = Story.split(trimmed)
         guard let first = lines.first else { throw ReaderError.empty }
@@ -311,6 +383,9 @@ struct ImportView: View {
         Task { await library.receive() }
       }
       dismiss()
-    } catch { errorText = error.localizedDescription }
+    } catch LoginFailure.challenge {
+      challenge = true
+      errorText = ""
+    } catch { if !Task.isCancelled { errorText = error.localizedDescription } }
   }
 }
