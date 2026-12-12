@@ -13,16 +13,36 @@ struct Workspace: View {
   @State private var sheet: Sheet?
   @AppStorage("waitingLinks") private var waitingLinks = Data()
   @AppStorage("lastRead") private var lastRead = ""
-  @AppStorage("offlineDesk") private var offline = false
+  @State private var offline = true
+  @State private var showDownloads = false
+  @AppStorage("downloadOwner") private var downloadOwner = ""
   @Environment(\.scenePhase) private var phase
   enum Room { case desk, library, notes }
 
   var body: some View {
     ZStack {
-      if !offline || account.address != nil {
-        connected.opacity(offline ? 0 : 1).allowsHitTesting(!offline).accessibilityHidden(offline)
-      }
+      connected.opacity(offline ? 0 : 1).allowsHitTesting(!offline).accessibilityHidden(offline)
       if offline { downloaded }
+    }
+    .onAppear {
+      account.library = library
+      library.activate(downloadOwner.isEmpty ? nil : downloadOwner)
+      library.onSave = { [weak account = account] in account?.queueSync() }
+    }
+    .onChange(of: library.activeAccount) { old, key in
+      downloadOwner = key ?? ""
+      if let old, old != key {
+        if player.story?.accountID != nil { player.stop() }
+        if article?.accountID != nil { article = nil }
+        tab = .desk
+      }
+    }
+    .onChange(of: account.owner) { previous, current in
+      if previous == nil && current != nil && !account.reading {
+        offline = true
+        tab = .desk
+      }
+      showDownloads = false
     }
     .safeAreaInset(edge: .bottom) {
       if let story = player.story {
@@ -32,18 +52,24 @@ struct Workspace: View {
     }
     .fullScreenCover(item: $article) { original in
       NavigationStack {
-        Reader(story: binding(original), startAt: startAt)
-          .id(original.id)
-          .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-              Button("Back", systemImage: "chevron.backward") { article = nil }
-            }
+        Reader(
+          story: binding(original), startAt: startAt, changeChapter: { read($0) },
+          openAccount: { url in
+            article = nil
+            visit(url)
           }
-          .safeAreaInset(edge: .bottom) {
-            if let story = player.story {
-              PlayerBar(story: story) { read(story, at: player.index) }.padding(.horizontal)
-            }
+        )
+        .id(original.id)
+        .toolbar {
+          ToolbarItem(placement: .cancellationAction) {
+            Button("Back", systemImage: "chevron.backward") { article = nil }
           }
+        }
+        .safeAreaInset(edge: .bottom) {
+          if let story = player.story {
+            PlayerBar(story: story) { read(story, at: player.index) }.padding(.horizontal)
+          }
+        }
       }
     }
     .sheet(item: $sheet) { item in
@@ -58,16 +84,36 @@ struct Workspace: View {
     }
     .onChange(of: account.address) { saveError = nil }
     .onChange(of: phase) { _, newValue in
-      if newValue == .active && account.failed && !offline {
-        account.open(account.retryURL)
+      if newValue == .active {
+        if account.failed { account.open(account.retryURL) }
+        account.queueSync()
       }
     }
+    .environment(account)
+  }
+
+  private func downloadUnread() {
+    guard account.owner != nil else { sheet = .account; return }
+    guard !library.busy else { return }
+    library.busy = true
+    Task {
+      defer { library.busy = false }
+      do {
+        let count = try await account.downloadUnread()
+        library.message = count == 0 ? "No new articles to download." : "Downloaded \(count) \(count == 1 ? "article" : "articles")."
+      } catch { library.message = error.localizedDescription }
+    }
+  }
+
+  private func visit(_ url: URL) {
+    account.open(url)
+    offline = false
   }
 
   private var connected: some View {
     VStack(spacing: 0) {
       HStack(spacing: 16) {
-        Button("On this device", systemImage: "arrow.down.circle") {
+        Button("Desk", systemImage: "chevron.backward") {
           offline = true
           tab = .desk
         }
@@ -130,41 +176,77 @@ struct Workspace: View {
           NavigationStack {
             OfflineDesk(
               lastRead: lastRead, open: { read($0) }, add: { sheet = .add },
-              importAccount: { sheet = .account }, online: { offline = false }
+              importAccount: downloadUnread, online: { offline = false }
             )
-            .navigationTitle("On this device").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("Marginalia").navigationBarTitleDisplayMode(.inline)
             .toolbar {
-              ToolbarItem(placement: .topBarLeading) { Button("Account") { offline = false } }
+              ToolbarItem(placement: .topBarLeading) {
+                Menu {
+                  if account.owner != nil {
+                    Button("Reading room", systemImage: "chart.bar") {
+                      visit(AccountReader.root.appending(path: "reading"))
+                    }
+                    Button("Bible", systemImage: "book.closed") {
+                      visit(AccountReader.root.appending(path: "bible"))
+                    }
+                    Button("Sources", systemImage: "newspaper") {
+                      visit(AccountReader.root.appending(path: "feeds"))
+                    }
+                    Button("Account and settings", systemImage: "person.crop.circle") {
+                      visit(AccountReader.root.appending(path: "account"))
+                    }
+                    Button("Open web desk", systemImage: "safari") { visit(AccountReader.root) }
+                    Button("Sync changes", systemImage: "arrow.triangle.2.circlepath") {
+                      Task { await account.flush() }
+                    }
+                  } else {
+                    Button("Sign in", systemImage: "person.crop.circle") { offline = false }
+                  }
+                  Button("Downloads", systemImage: "arrow.down.circle") {
+                    showDownloads = true
+                    tab = .library
+                  }
+                } label: {
+                  Label("Account", systemImage: "person.crop.circle")
+                }
+              }
               ToolbarItem(placement: .primaryAction) {
                 Menu {
                   Button("Add link or text", systemImage: "plus") { sheet = .add }
-                  Button("Download unread articles", systemImage: "arrow.down.circle") {
-                    sheet = .account
-                  }
+                  Button("Download unread articles", systemImage: "arrow.down.circle", action: downloadUnread).disabled(library.busy)
                 } label: {
                   Label("Add", systemImage: "plus")
                 }
               }
             }
             .safeAreaInset(edge: .bottom) {
-              if !library.pending.isEmpty {
+              if let issue = account.syncIssue {
+                Button("Sync interrupted. Review") { library.message = issue }
+                  .font(.subheadline)
+              } else if !library.pending.isEmpty {
                 Button(
                   library.loading.isEmpty ? "Review waiting downloads" : "Downloading articles…"
-                ) { tab = .library }.font(.subheadline)
+                ) {
+                  showDownloads = true
+                  tab = .library
+                }.font(.subheadline)
               }
             }
           }
         }
         Tab("Library", systemImage: "books.vertical", value: Room.library) {
-          DeskView(
-            open: { read($0) }, online: { offline = false },
-            send: { destination in
-              account.open(destination)
-              offline = false
-            })
+          if account.owner != nil && !showDownloads {
+            AccountLibrary(open: { read($0) }, downloads: { showDownloads = true }, online: visit)
+          } else {
+            DeskView(
+              open: { read($0) },
+              online: {
+                if account.owner == nil { offline = false } else { showDownloads = false }
+              }, send: visit)
+          }
         }
         Tab("Notes", systemImage: "pencil.line", value: Room.notes) {
-          LocalNotes { story, index in read(story, at: index) }
+          AccountNotes(open: { story, index in read(story, at: index) }, online: visit)
         }
       }.tint(.primary)
     }
@@ -188,6 +270,14 @@ struct Workspace: View {
     lastRead = story.id.uuidString
     startAt = index
     article = library.stories.first { $0.id == story.id } ?? story
+    if let recent = account.lastRefresh, recent.id == story.id,
+      Date().timeIntervalSince(recent.date) < 5 { return }
+    if story.accountID != nil && story.accountID == account.owner {
+      Task {
+        do { try await account.reconcile(story.id, refresh: true) }
+        catch { account.syncIssue = error.localizedDescription }
+      }
+    }
   }
 
   private func download(listen: Bool) {
@@ -197,15 +287,9 @@ struct Workspace: View {
     Task {
       defer { saving = false }
       do {
-        let copy = try await account.snapshot()
+        let part = OfflineCopies.part(id)
+        let story = try await account.readArticle(part.article, unit: part.unit)
         guard account.currentID == id else { return }
-        try library.add(copy)
-        guard
-          let story = library.stories.first(where: { $0.remoteID == copy.remoteID })
-            ?? library.stories.first(where: {
-              copy.url != nil && $0.url?.secured == copy.url?.secured
-            })
-        else { throw ReaderError.empty }
         if listen {
           account.browser.pauseAllMediaPlayback(completionHandler: nil)
           player.start(story, at: story.audioPosition)
@@ -213,8 +297,8 @@ struct Workspace: View {
         } else {
           read(story)
         }
-      } catch ReaderError.licensed { saveError = ReaderError.licensed.localizedDescription } catch {
-        saveError = "Couldn’t save this article. Wait for the text to load and try again."
+      } catch {
+        saveError = error.localizedDescription
       }
     }
   }
