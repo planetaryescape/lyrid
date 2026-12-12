@@ -1,0 +1,271 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct FeedSources: View {
+  let online: (URL) -> Void
+  @Environment(AccountReader.self) private var account
+
+  var body: some View {
+    Group {
+      if let owner = account.owner {
+        FeedPanel(account: account, owner: owner, online: online).id(owner)
+      } else {
+        ContentUnavailableView("Sign in to manage sources", systemImage: "person.crop.circle")
+      }
+    }.navigationTitle("Sources")
+  }
+}
+
+private struct FeedPanel: View {
+  @State private var model: FeedSubscriptions
+  @State private var input = ""
+  @State private var choosing = false
+  @State private var removal: FeedSubscription?
+  @Environment(\.scenePhase) private var phase
+  let online: (URL) -> Void
+
+  init(account: AccountReader, owner: String, online: @escaping (URL) -> Void) {
+    _model = State(initialValue: FeedSubscriptions(account: account, owner: owner))
+    self.online = online
+  }
+
+  var body: some View {
+    List {
+      if let issue = model.refreshFailure {
+        Section {
+          Text(issue)
+          Button("Try again") { Task { await model.refresh() } }
+            .disabled(model.refreshing)
+        }
+      }
+      addSection
+      if let progress = model.progress { importSection(progress) }
+      if let feeds = model.feeds {
+        Section("Subscriptions") {
+          if feeds.isEmpty {
+            Text("No subscriptions yet.").foregroundStyle(.secondary)
+          } else {
+            checkSection
+            ForEach(feeds) { feed in subscription(feed) }
+          }
+        }
+      } else if model.refreshFailure == nil {
+        ProgressView("Loading sources…")
+      }
+      readwiseSection
+    }
+    .sheet(item: $removal) { FeedRemoval(feed: $0, model: model) }
+    .fileImporter(
+      isPresented: $choosing,
+      allowedContentTypes: [.xml, UTType(filenameExtension: "opml") ?? .data]
+    ) { result in
+      switch result {
+      case .success(let url): Task { await model.importFile(url) }
+      case .failure: model.failure = "Couldn’t open that file. Choose an OPML or XML file."
+      }
+    }
+    .refreshable { await model.refresh() }
+    .task(id: phase) {
+      guard phase == .active else { return }
+      await model.refresh()
+    }
+    .task(id: phase == .active && model.watching) {
+      while phase == .active && model.watching && !Task.isCancelled {
+        do { try await Task.sleep(for: .seconds(3)) } catch { return }
+        if model.watching && !model.refreshing && !model.busy {
+          await model.refresh()
+        }
+      }
+    }
+    .alert(
+      "Sources",
+      isPresented: Binding(get: { model.failure != nil }, set: { if !$0 { model.failure = nil } })
+    ) {
+      Button("OK", role: .cancel) {}
+    } message: {
+      Text(model.failure ?? "")
+    }
+  }
+
+  private var addSection: some View {
+    Section {
+      TextField("Feed URL", text: $input)
+        .keyboardType(.URL).textContentType(.URL).autocorrectionDisabled()
+        .textInputAutocapitalization(.never).submitLabel(.done).onSubmit { add() }
+      Button("Add feed", systemImage: "plus") { add() }
+        .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+      Button("Import OPML", systemImage: "doc.badge.plus") { choosing = true }
+      if let message = model.message { Text(message).font(.callout) }
+      if model.busy { ProgressView() }
+    } header: {
+      Text("Feeds")
+    } footer: {
+      Text("New posts join your library. Marginalia will offer them when you sit down to read.")
+    }
+    .disabled(model.busy)
+  }
+
+  private func add() {
+    guard let entry = FeedEntry.single(input) else {
+      model.failure = "Enter a complete HTTP or HTTPS feed URL without a username or password."
+      return
+    }
+    guard model.feeds?.contains(where: { $0.url == entry.url }) != true else {
+      model.failure = "You already subscribe to this feed."
+      return
+    }
+    Task {
+      await model.perform("Couldn’t add this feed. Check the URL and your subscriptions.") {
+        try await model.account.send("feeds:add", entry.arguments)
+        input = ""
+        return "Subscribed to \(entry.title)."
+      }
+    }
+  }
+
+  @ViewBuilder private var checkSection: some View {
+    if model.starting || model.checking {
+      if !model.waitingForRun, let status = model.status, let count = status.total, count > 0 {
+        ProgressView(
+          "Checked \(status.processed) of \(count)", value: Double(status.processed),
+          total: Double(count))
+      } else {
+        ProgressView("Checking feeds…")
+      }
+    } else {
+      Button("Check now", systemImage: "arrow.clockwise") { Task { await model.check() } }
+        .disabled(model.busy)
+    }
+  }
+
+  private func subscription(_ feed: FeedSubscription) -> some View {
+    let checking = feed.isActive && (model.checking || model.starting)
+    return VStack(alignment: .leading, spacing: 6) {
+      HStack(alignment: .top) {
+        Text(feed.title).font(.headline)
+        Spacer()
+        Menu {
+          Button(feed.isActive ? "Pause" : "Resume", systemImage: feed.isActive ? "pause" : "play")
+          {
+            Task {
+              await model.perform(
+                "Couldn’t confirm the change to \(feed.title). Refresh before trying again."
+              ) {
+                try await model.account.send("feeds:toggleActive", ["feedId": feed.id])
+                return nil
+              }
+            }
+          }
+          Button("Unsubscribe…", systemImage: "minus.circle", role: .destructive) { removal = feed }
+        } label: {
+          Image(systemName: "ellipsis.circle").font(.title3).frame(minWidth: 44, minHeight: 44)
+        }
+        .accessibilityLabel("Manage \(feed.title)")
+        .disabled(model.busy || model.refreshFailure != nil)
+      }
+      Text(feed.url).lineLimit(2).textSelection(.enabled)
+      if !feed.isActive { Label("Paused", systemImage: "pause.fill") }
+      if let count = feed.articleCount { Text("\(count) in your library") }
+      if let ms = feed.lastFetchedAt {
+        Text("Fetched \(Date(timeIntervalSince1970: ms / 1000), style: .relative) ago")
+      }
+      if checking && (model.waitingForRun || feed.checkRun != model.status?.run) {
+        Text("Waiting to check…")
+      } else if checking && feed.checkingSince != nil {
+        ProgressView("Checking…")
+      } else if let error = feed.lastError {
+        Text(error).foregroundStyle(.red)
+      }
+      if feed.isActive, let hint = model.suggestions.first(where: { $0.feedId == feed.id }) {
+        Divider()
+        Text(
+          "You opened \(hint.opened) of the \(hint.offered) pieces offered from this feed. Still interested?"
+        ).font(.callout)
+        HStack {
+          Button("Keep") {
+            Task {
+              await model.perform("Couldn’t dismiss this suggestion. Try again.") {
+                try await model.account.send("feedSuggestions:keep", ["feedId": feed.id])
+                return "We won’t ask about \(feed.title) again for 90 days."
+              }
+            }
+          }
+          Button("Unsubscribe…", role: .destructive) { removal = feed }
+        }.buttonStyle(.bordered).disabled(model.busy)
+      }
+    }.font(.subheadline).padding(.vertical, 4)
+  }
+
+  private func importSection(_ progress: FeedImport) -> some View {
+    Section("OPML import") {
+      if progress.complete {
+        let created = progress.outcomes.filter { $0.status == .created }.count
+        let duplicates = progress.outcomes.filter { $0.status == .duplicate }.count
+        Text(
+          "\(created) added · \(duplicates) already subscribed · \(progress.outcomes.count - created - duplicates) invalid"
+        )
+      } else {
+        ProgressView(
+          "\(progress.outcomes.count) of \(progress.entries.count) processed",
+          value: Double(progress.outcomes.count), total: Double(progress.entries.count))
+        if !model.busy { Button("Resume import") { Task { await model.importFile() } } }
+      }
+      if !progress.outcomes.isEmpty {
+        NavigationLink("Import details") {
+          List(Array(progress.outcomes.enumerated()), id: \.offset) { _, result in
+            VStack(alignment: .leading) {
+              Text(result.url)
+              Text(
+                result.message
+                  ?? (result.status == .created
+                    ? "Subscribed"
+                    : result.status == .duplicate ? "Already subscribed" : "Invalid feed")
+              )
+              .font(.footnote).foregroundStyle(.secondary)
+            }
+          }.navigationTitle("Import details")
+        }
+      }
+    }
+  }
+
+  private var readwiseSection: some View {
+    Section("Readwise Reader") {
+      if let reader = model.readwise {
+        if reader.connected {
+          let syncing = reader.progress?.active == true && reader.error == nil
+          if let digits = reader.last4 {
+            Text("Connected · Token ending in \(digits)")
+          } else {
+            Text("Connected")
+          }
+          if let date = reader.checkedAt ?? reader.syncedAt {
+            Text("Last checked \(Date(timeIntervalSince1970: date / 1000), style: .relative) ago")
+          }
+          if let error = reader.error { Text(error).foregroundStyle(.red) }
+          if let progress = reader.progress {
+            if syncing { ProgressView(progress.phase) }
+            Text(
+              "\(progress.scanned) checked · \(progress.imported) imported · \(progress.skipped) skipped"
+            ).font(.callout)
+            if progress.backfilling {
+              Text("Older items arrive in batches. You can close the app.").font(.footnote)
+            }
+          }
+          if let pending = reader.pendingAnnotations {
+            Text("\(pending) articles awaiting annotation across your library.").font(.footnote)
+          }
+          Button(reader.error == nil ? "Sync now" : "Retry sync") { Task { await model.sync() } }
+            .disabled(model.busy || syncing)
+        } else {
+          Text(
+            "Bring in your Inbox, Later and Shortlist. Highlights sync both ways. Finishing a piece archives it in Reader."
+          )
+        }
+      }
+      Button("Manage Readwise and API tokens", systemImage: "arrow.up.right.square") {
+        online(AccountReader.root.appending(path: "feeds"))
+      }
+    }
+  }
+}

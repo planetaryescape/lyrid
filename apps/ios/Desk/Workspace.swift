@@ -18,6 +18,8 @@ struct Workspace: View {
   @State private var showDownloads = false
   @State private var unlocking = false
   @Environment(\.scenePhase) private var phase
+  @State private var destination: Destination?
+  enum Destination: Hashable { case room, feeds, settings, bible }
   enum Room { case desk, library, notes }
 
   var body: some View {
@@ -42,6 +44,7 @@ struct Workspace: View {
         offline = true
         tab = .desk
       }
+      destination = nil
       showDownloads = false
     }
     .safeAreaInset(edge: .bottom) {
@@ -103,28 +106,38 @@ struct Workspace: View {
         if unlocked && account.owner == nil && account.offlineOwner == previous {
           library.activate(previous)
         }
-      } catch let error as LAError where [.userCancel, .systemCancel, .appCancel].contains(error.code) {
+      } catch let error as LAError
+        where [.userCancel, .systemCancel, .appCancel].contains(error.code)
+      {
         return
       } catch {
-        library.message = "Unlock this device with a passcode or sign in online to see your account downloads."
+        library.message =
+          "Unlock this device with a passcode or sign in online to see your account downloads."
       }
     }
   }
 
   private func downloadUnread() {
-    guard account.owner != nil else { sheet = .account; return }
+    guard account.owner != nil else {
+      sheet = .account
+      return
+    }
     guard !library.busy else { return }
     library.busy = true
     Task {
       defer { library.busy = false }
       do {
         let count = try await account.downloadUnread()
-        library.message = count == 0 ? "No new articles to download." : "Downloaded \(count) \(count == 1 ? "article" : "articles")."
+        library.message =
+          count == 0
+          ? "No new articles to download."
+          : "Downloaded \(count) \(count == 1 ? "article" : "articles")."
       } catch { library.message = error.localizedDescription }
     }
   }
 
   private func visit(_ url: URL) {
+    destination = nil
     account.open(url)
     offline = false
   }
@@ -198,21 +211,26 @@ struct Workspace: View {
               importAccount: downloadUnread, online: { offline = false }
             )
             .navigationTitle("Marginalia").navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(item: $destination) { choice in
+              switch choice {
+              case .room: ReadingRoom(open: { read($0, at: $0.position) }, online: visit)
+              case .feeds: FeedSources(online: visit)
+              case .bible: BibleShelf(online: visit)
+              case .settings: ReaderSettings(online: visit)
+              }
+            }
             .toolbar {
               ToolbarItem(placement: .topBarLeading) {
                 Menu {
                   if account.owner != nil {
                     Button("Reading room", systemImage: "chart.bar") {
-                      visit(AccountReader.root.appending(path: "reading"))
+                      destination = .room
                     }
                     Button("Bible", systemImage: "book.closed") {
-                      visit(AccountReader.root.appending(path: "bible"))
+                      destination = .bible
                     }
                     Button("Sources", systemImage: "newspaper") {
-                      visit(AccountReader.root.appending(path: "feeds"))
-                    }
-                    Button("Account and settings", systemImage: "person.crop.circle") {
-                      visit(AccountReader.root.appending(path: "account"))
+                      destination = .feeds
                     }
                     Button("Open web desk", systemImage: "safari") { visit(AccountReader.root) }
                     Button("Sync changes", systemImage: "arrow.triangle.2.circlepath") {
@@ -221,6 +239,7 @@ struct Workspace: View {
                   } else {
                     Button("Sign in", systemImage: "person.crop.circle") { offline = false }
                   }
+                  Button("Settings", systemImage: "gearshape") { destination = .settings }
                   Button("Downloads", systemImage: "arrow.down.circle") {
                     showDownloads = true
                     tab = .library
@@ -232,16 +251,22 @@ struct Workspace: View {
               ToolbarItem(placement: .primaryAction) {
                 Menu {
                   Button("Add link or text", systemImage: "plus") { sheet = .add }
-                  Button("Download unread articles", systemImage: "arrow.down.circle", action: downloadUnread).disabled(library.busy)
+                  Button(
+                    "Download unread articles", systemImage: "arrow.down.circle",
+                    action: downloadUnread
+                  ).disabled(library.busy)
                 } label: {
                   Label("Add", systemImage: "plus")
                 }
               }
             }
             .safeAreaInset(edge: .bottom) {
-              if account.owner == nil && library.activeAccount == nil && account.offlineOwner != nil {
-                Button("Unlock offline downloads", systemImage: "lock.open", action: unlockDownloads)
-                  .disabled(unlocking).font(.subheadline)
+              if account.owner == nil && library.activeAccount == nil && account.offlineOwner != nil
+              {
+                Button(
+                  "Unlock offline downloads", systemImage: "lock.open", action: unlockDownloads
+                )
+                .disabled(unlocking).font(.subheadline)
               } else if let issue = account.syncIssue {
                 Button("Sync interrupted. Review") { library.message = issue }
                   .font(.subheadline)
@@ -293,11 +318,15 @@ struct Workspace: View {
     startAt = index
     article = library.stories.first { $0.id == story.id } ?? story
     if let recent = account.lastRefresh, recent.id == story.id,
-      Date().timeIntervalSince(recent.date) < 5 { return }
+      Date().timeIntervalSince(recent.date) < 5
+    {
+      return
+    }
     if story.accountID != nil && story.accountID == account.owner {
       Task {
-        do { try await account.reconcile(story.id, refresh: true) }
-        catch { account.syncIssue = error.localizedDescription }
+        do { try await account.reconcile(story.id, refresh: true) } catch {
+          account.syncIssue = error.localizedDescription
+        }
       }
     }
   }

@@ -181,9 +181,9 @@ extension AccountReader: NotesSource {}
       if !quote.isEmpty {
         items.append(URLQueryItem(name: "quote", value: quote))
         if let paragraph { items.append(URLQueryItem(name: "p", value: String(paragraph))) }
-        if let note { items.append(URLQueryItem(name: "note", value: note)) }
-        if let answer { items.append(URLQueryItem(name: "answer", value: answer)) }
       }
+      if let note { items.append(URLQueryItem(name: "note", value: note)) }
+      if let answer { items.append(URLQueryItem(name: "answer", value: answer)) }
       guard !items.isEmpty, var parts = URLComponents(url: page, resolvingAgainstBaseURL: false)
       else { return page }
       parts.queryItems = items
@@ -450,13 +450,25 @@ extension AccountReader: NotesSource {}
 }
 
 struct AccountNotes: View {
+  @AppStorage("notesList") private var list = false
   @Environment(AccountReader.self) var account
   let open: (Story, Int) -> Void
   let online: (URL) -> Void
 
   var body: some View {
     if let owner = account.owner {
-      Commonplace(account: account, owner: owner, open: open, online: online).id(owner)
+      if list {
+        Commonplace(account: account, owner: owner, open: open, online: online).id(owner)
+      } else {
+        NavigationStack {
+          IdeaMap(open: open, online: online)
+            .toolbar {
+              ToolbarItem(placement: .topBarTrailing) {
+                Button("Notes list", systemImage: "list.bullet") { list = true }
+              }
+            }
+        }.id(owner)
+      }
     } else {
       LocalNotes(open: open)
     }
@@ -464,6 +476,7 @@ struct AccountNotes: View {
 }
 
 private struct Commonplace: View {
+  @AppStorage("notesList") private var list = false
   let account: AccountReader
   let owner: String
   let open: (Story, Int) -> Void
@@ -549,17 +562,11 @@ private struct Commonplace: View {
       .searchable(text: $text, prompt: "Search your notes")
       .refreshable { await notebook.refresh() }
       .toolbar {
-        ToolbarItem(placement: .primaryAction) {
-          Menu {
-            Button("Map of ideas", systemImage: "point.3.connected.trianglepath.dotted") {
-              online(AccountReader.root.appending(path: "notes"))
-            }
-            if hasLocal {
-              Button("Notes on this device", systemImage: "iphone") { local = true }
-            }
-          } label: {
-            Label("More", systemImage: "ellipsis")
+        ToolbarItemGroup(placement: .primaryAction) {
+          if hasLocal {
+            Button("Notes on this device", systemImage: "iphone") { local = true }
           }
+          Button("Map of ideas", systemImage: "point.3.connected.trianglepath.dotted") { list = false }
         }
       }
     }

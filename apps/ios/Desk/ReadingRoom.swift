@@ -1,0 +1,266 @@
+import SwiftUI
+
+enum RoomPeriod: String, CaseIterable {
+  case month
+  case thirty = "30days"
+  case ninety = "90days"
+
+  var label: String {
+    switch self {
+    case .month: "This month"
+    case .thirty: "Last 30 days"
+    case .ninety: "Last 90 days"
+    }
+  }
+
+  var days: Int {
+    switch self {
+    case .month: 31
+    case .thirty: 30
+    case .ninety: 90
+    }
+  }
+}
+
+struct RoomDate: Equatable {
+  let today: String
+  let zone: String
+  let monthStart: Double
+  let monthEnd: Double
+
+  init(_ date: Date = .now, zone: TimeZone = .current) {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = zone
+    self.zone = zone.identifier
+    today = Self.dayFormatter(zone).string(from: date)
+    let interval = calendar.dateInterval(of: .month, for: date)!
+    monthStart = interval.start.timeIntervalSince1970 * 1000
+    monthEnd = interval.end.timeIntervalSince1970 * 1000
+  }
+
+  static func dayFormatter(_ zone: TimeZone) -> DateFormatter {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.calendar = Calendar(identifier: .gregorian)
+    formatter.timeZone = zone
+    formatter.dateFormat = "yyyy-MM-dd"
+    return formatter
+  }
+
+  func arguments(_ period: RoomPeriod) -> [String: Any] {
+    ["timeZone": zone, "today": today, "period": period.rawValue]
+  }
+}
+
+struct ReadingRoom: View {
+  @Environment(AccountReader.self) private var account
+  let open: (Story) -> Void
+  let online: (URL) -> Void
+  @State private var dictionary = false
+  @State private var date = RoomDate()
+  @State private var period = RoomPeriod.month
+  @State private var revision = UUID()
+  @Environment(\.scenePhase) private var phase
+
+  var body: some View {
+    Group {
+      if let owner = account.owner {
+        ScrollView {
+          VStack(alignment: .leading, spacing: 24) {
+            if dictionary {
+              RoomDictionary(date: date, open: open, online: online)
+            } else {
+              Picker("Reading period", selection: $period) {
+                ForEach(RoomPeriod.allCases, id: \.self) { period in
+                  Text(period.label).tag(period)
+                }
+              }.pickerStyle(.menu).frame(minHeight: 44)
+              reports.id(period)
+            }
+          }
+          .frame(maxWidth: 660, alignment: .leading)
+          .padding()
+          .id(revision).id(owner)
+        }
+        .refreshable { refresh() }
+        .onChange(of: phase) { _, value in
+          if value == .active && date != RoomDate() { refresh() }
+        }
+        .onReceive(
+          NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)
+        ) { _ in
+          refresh()
+        }
+        .toolbar {
+          ToolbarItem(placement: .topBarTrailing) {
+            Button(
+              dictionary ? "Your reading" : "Dictionary",
+              systemImage: dictionary ? "chart.bar" : "character.book.closed"
+            ) {
+              dictionary.toggle()
+            }.labelStyle(.titleOnly)
+          }
+        }
+      } else {
+        ContentUnavailableView {
+          Label("Sign in to see your reading", systemImage: "book.closed")
+        } description: {
+          Text("Connect your Marginalia account to see your reading history and dictionary.")
+        } actions: {
+          Button("Sign in") { online(AccountReader.root) }
+        }
+      }
+    }
+    .navigationTitle(dictionary ? "Dictionary" : "Your reading")
+  }
+
+  private func refresh() {
+    date = RoomDate()
+    revision = UUID()
+  }
+
+  @ViewBuilder private var reports: some View {
+    let args = date.arguments(period)
+    RoomPanel("Reading time", "stats:readingRoom", args) { (report: RoomTime) in
+      RoomRhythm(report: report, online: online)
+    }
+    RoomPanel(
+      "Estimated pages", "readingPages:overview",
+      [
+        "today": date.today, "timeZone": date.zone, "days": period.days,
+      ]
+    ) { (pages: RoomPages) in
+      RoomGoal(pages: pages, period: period, refresh: refresh)
+    }
+    RoomPanel("Reading habits", "readingHabits:readingHabits", args) { (habits: RoomHabits) in
+      habits.report
+    }
+    RoomPanel("Topics", "stats:readingTopics", args) { (topics: [RoomTopic]) in
+      RoomTopics(topics: topics, online: online)
+    }
+    RoomPanel("Topic suggestions", "tagMerge:pending", [:]) { (merges: [RoomMerge]) in
+      if let suggestion = merges.first {
+        RoomMergeChoice(suggestion: suggestion, refresh: refresh)
+      }
+    }
+    RoomPanel("Where you linger", "readingHabits:readingLinger", args) { (linger: RoomLinger) in
+      linger.report
+    }
+    RoomPanel("Marks and notes", "stats:readingEngagement", args) { (activity: RoomActivity) in
+      activity.report(open: open, online: online)
+    }
+  }
+}
+
+@MainActor @Observable final class RoomLoad<Value: Decodable> {
+  private(set) var value: Value?
+  private(set) var failure: String?
+
+  func fetch(_ request: () async throws -> Value) async {
+    guard value == nil else { return }
+    failure = nil
+    do {
+      let loaded = try await request()
+      try Task.checkCancellation()
+      value = loaded
+    } catch {
+      if !Task.isCancelled { failure = error.localizedDescription }
+    }
+  }
+}
+
+struct RoomPanel<Value: Decodable, Content: View>: View {
+  @Environment(AccountReader.self) private var account
+  let title: String
+  let path: String
+  let args: [String: Any]
+  let content: (Value) -> Content
+  @State private var load = RoomLoad<Value>()
+  @State private var attempt = 0
+
+  init(
+    _ title: String, _ path: String, _ args: [String: Any],
+    @ViewBuilder content: @escaping (Value) -> Content
+  ) {
+    self.title = title
+    self.path = path
+    self.args = args
+    self.content = content
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 18) {
+      if let value = load.value {
+        content(value)
+      } else if let failure = load.failure {
+        VStack(alignment: .leading) {
+          Text("Couldn’t load \(title.lowercased()).").font(.headline)
+          Text(failure).foregroundStyle(.secondary)
+          Button("Try again") { attempt += 1 }.frame(minHeight: 44)
+        }
+      } else {
+        ProgressView(title)
+      }
+    }
+    .task(id: attempt) {
+      await load.fetch { try await account.query(path, args) }
+    }
+  }
+}
+
+struct RoomSection<Content: View>: View {
+  let title: String
+  @ViewBuilder let content: () -> Content
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Divider()
+      Text(title).font(.system(.title2, design: .serif, weight: .semibold)).accessibilityAddTraits(
+        .isHeader)
+      content()
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+}
+
+struct RoomArticle: View {
+  @Environment(AccountReader.self) private var account
+  let title: String
+  let place: Notebook.Place
+  let open: (Story) -> Void
+  let online: (URL) -> Void
+  @State private var loading = false
+  @State private var failure: String?
+
+  var body: some View {
+    VStack(alignment: .leading) {
+      Button {
+        loading = true
+      } label: {
+        HStack {
+          Text(title).multilineTextAlignment(.leading).frame(minHeight: 44)
+          if loading { ProgressView() }
+        }
+      }.disabled(loading)
+      if let failure {
+        Text(failure).foregroundStyle(.secondary)
+        Button("Open on the web") { online(place.url) }.frame(minHeight: 44)
+      }
+    }
+    .task(id: loading) {
+      guard loading else { return }
+      defer { loading = false }
+      failure = nil
+      do {
+        var story = try await account.readArticle(place.article, unit: place.unit)
+        try Task.checkCancellation()
+        story.position = place.index(in: story)
+        open(story)
+      } catch ReaderError.licensed {
+        if !Task.isCancelled { online(place.url) }
+      } catch {
+        if !Task.isCancelled { failure = error.localizedDescription }
+      }
+    }
+  }
+}

@@ -236,9 +236,10 @@ import XCTest
   }
 
   func testConcurrentTypingDoesNotRestoreDeletedRemoteNotesOrFinishRestoredArticle() async throws {
-    let start = Date()
+    let start = Date(timeIntervalSince1970: 1_735_689_600)
     let time = ReadingTime(
-      id: UUID(), start: start, end: start.addingTimeInterval(2), active: 2000, visible: 2000)
+      id: UUID(), start: start, end: start.addingTimeInterval(2), timeZone: "America/New_York",
+      active: 2000, visible: 2000)
     let story = Story(
       title: "Tea", paragraphs: ["A", "B", "C"], remoteID: "a1", accountID: "a",
       sync: ReaderSync(
@@ -256,6 +257,7 @@ import XCTest
         return Data("[]".utf8)
       case "readingActivity:checkpoint":
         checkpoint = true
+        XCTAssertEqual(args["day"] as? String, "2024-12-31")
         XCTAssertEqual(args["finished"] as? Bool, false)
         XCTAssertEqual(args["activeTimeMs"] as? Int, 2000)
         return Data("null".utf8)
