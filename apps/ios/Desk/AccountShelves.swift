@@ -60,6 +60,7 @@ struct KeptEntry: Decodable {
     let url: String
     let author: String?
     let estimatedReadMinutes: Double?
+    let annotationStatus: String?
     let reading: Bool?
   }
   let article: Article
@@ -70,6 +71,7 @@ struct KeptEntry: Decodable {
       details: [
         article.author, ShelfRow.length(article.estimatedReadMinutes),
         article.reading == true ? "Reading" : nil,
+        article.annotationStatus == "pending" ? "Annotating" : nil,
       ].compactMap { $0 },
       kind: ShelfRow.kind(url: article.url))
   }
@@ -118,7 +120,7 @@ enum AccountShelf: String, CaseIterable {
   var empty: String {
     switch self {
     case .upNext: "Nothing is waiting to be read."
-    case .saved: "No saved articles yet."
+    case .saved: "You haven’t saved anything yet."
     case .loved: "No loved articles yet."
     case .finished: "Rate a piece after you read it. Your ratings and notes gather here."
     case .books: "You have no unfinished or downloaded books."

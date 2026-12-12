@@ -7,6 +7,8 @@ import { useEffect } from "react";
 import { sanitizeHtml } from "./sanitize";
 
 const queries = new Set([
+  "scriptureKeeps:page",
+  "tags:articlesForTopic",
   "userNotes:getPreviewById",
   "ideaGraph:search",
   "ideaGraph:node",
@@ -65,6 +67,8 @@ const queries = new Set([
 ]);
 
 const actions = new Set([
+  "library:find",
+  "companion:respond",
   "actions/explainIdeaEdge:explain",
   "actions/ideaNeighbours:similar",
   "readwise:syncNow",
@@ -78,6 +82,10 @@ const actions = new Set([
 ]);
 
 const mutations = new Set([
+  "scriptureKeeps:remove",
+  "articles:archive",
+  "lookups:record",
+  "highlights:setColor",
   "readingPages:prepareSource",
   "ideaLinks:writeConnected",
   "ideaLinks:unlink",
@@ -156,6 +164,45 @@ export function readingClient(
     if (owner !== (await client.query(identity, {})) || !active())
       throw new Error("Account changed");
     signal?.throwIfAborted();
+    if (path === "library:find" || path === "companion:respond") {
+      const requestSignal = signal ?? new AbortController().signal;
+      const current = async () => {
+        requestSignal.throwIfAborted();
+        if (
+          !active() ||
+          owner !== (await client.query(identity, {})) ||
+          !active()
+        )
+          throw new Error("Account changed");
+        requestSignal.throwIfAborted();
+      };
+      if (path === "library:find") {
+        if (typeof args.question !== "string" || !args.question.trim())
+          throw new Error("Enter a topic");
+        const { postTopicSearch } = await import("./topic-search-request");
+        await current();
+        const result = await postTopicSearch(
+          "find",
+          args.question,
+          requestSignal,
+        );
+        await current();
+        return result;
+      }
+      const { streamFromConvex } = await import("./companion");
+      await current();
+      let reply = "";
+      await streamFromConvex("/api/companion", args, {
+        signal: requestSignal,
+        onModel: () => {},
+        onText: (chunk) => {
+          reply += chunk;
+        },
+      });
+      await current();
+      if (!reply.trim()) throw new Error("No answer returned");
+      return reply;
+    }
     if (path === "readingPages:prepareSource") {
       const { articleId, paragraphs, timeZone } = args;
       if (!Array.isArray(paragraphs)) return null;

@@ -9,6 +9,7 @@ struct ReaderSync: Codable, Equatable {
   var ignoreOldPlace: Bool?
   var noteIDs: [Int: String] = [:]
   var marks: [Int: String] = [:]
+  var ink: [UUID: PassageInk]?
   var answers: [Int: String] = [:]
   var answerIDs: [Int: String] = [:]
   var otherNotes: [Int: [String]] = [:]
@@ -30,6 +31,8 @@ struct ReaderSync: Codable, Equatable {
 
   func pending(_ story: Story) -> Bool {
     sendingNotes?.isEmpty == false || story.readingTimes?.isEmpty == false || notes != story.notes
+      || story.dictionaryLookups?.isEmpty == false
+      || (story.ink ?? [:]) != (ink ?? [:])
       || Set(marks.keys) != story.marks
       || favorite != story.favorite
       || saved != (story.saved ?? false) || finished != story.finished
@@ -89,6 +92,8 @@ struct AccountMark: Decodable {
   let text: String
   let paragraphIndex: Int?
   let kind: String
+  var color: String?
+  var source: String?
 }
 
 struct AccountAnswer: Decodable {
@@ -133,7 +138,9 @@ extension Story {
   func anchor(_ text: String, at hint: Int? = nil) -> Int? {
     let target = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     guard !target.isEmpty else { return nil }
-    if let hint, paragraphs.indices.contains(hint), paragraphs[hint].contains(target) {
+    if let hint, paragraphs.indices.contains(hint),
+      PassageInk.selection(target, in: paragraphs[hint]) != nil
+    {
       return hint
     }
     if let exact = paragraphs.firstIndex(of: target) { return exact }

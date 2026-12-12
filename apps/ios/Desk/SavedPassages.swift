@@ -1,0 +1,145 @@
+import SwiftUI
+
+struct SavedPassage: Decodable, Identifiable, Equatable {
+  struct Origin: Decodable, Equatable {
+    let sourceArticleId: String?
+    let sourceReference: String
+    let reason: String
+  }
+
+  let _id: String
+  let reference: String
+  let estimatedReadMinutes: Double
+  let origins: [Origin]
+  var id: String { _id }
+}
+
+@MainActor @Observable final class SavedPassages {
+  private(set) var items: [SavedPassage] = []
+  private(set) var cursor: String?
+  private(set) var loading = false
+  private(set) var failed = false
+  private(set) var loaded = false
+  private(set) var busy: String?
+  private(set) var actionError: String?
+  @ObservationIgnored private var generation = 0
+
+  func load(_ owner: String, from account: AccountReader, more: Bool = false) async {
+    guard account.owner == owner, !more || (cursor != nil && !loading) else { return }
+    generation += 1
+    let current = generation
+    loading = true
+    failed = false
+    defer { if current == generation { loading = false } }
+    do {
+      let result: PagedEntries<SavedPassage> = try await account.query(
+        "scriptureKeeps:page", AccountShelf.options(12, after: more ? cursor : nil))
+      guard current == generation, !Task.isCancelled, account.owner == owner else { return }
+      var ids = Set<String>()
+      items = ((more ? items : []) + result.page).filter { ids.insert($0.id).inserted }
+      cursor = result.isDone ? nil : result.continueCursor
+      loaded = true
+    } catch {
+      if current == generation && !Task.isCancelled { failed = true }
+    }
+  }
+
+  func act(
+    _ passage: SavedPassage, removing: Bool, owner: String, using account: AccountReader,
+    online: (URL) -> Void
+  ) async {
+    guard account.owner == owner, busy == nil, items.contains(passage) else { return }
+    busy = passage.id
+    actionError = nil
+    defer { busy = nil }
+    do {
+      if removing {
+        try await account.send("scriptureKeeps:remove", ["keepId": passage.id])
+        guard account.owner == owner else { return }
+        generation += 1
+        loading = false
+        items.removeAll { $0.id == passage.id }
+        if items.isEmpty && cursor != nil { await load(owner, from: account) }
+      } else {
+        let id: String = try await account.invoke(
+          "action", "actions/bible:openReading", ["reference": passage.reference])
+        guard account.owner == owner, !Task.isCancelled else { return }
+        online(AccountCopy.address(id))
+      }
+    } catch {
+      guard account.owner == owner, !Task.isCancelled else { return }
+      actionError =
+        removing
+        ? "Couldn’t remove \(passage.reference)."
+        : "Couldn’t open \(passage.reference) in your chosen edition."
+    }
+  }
+}
+
+struct PassageShelf: View {
+  @Environment(AccountReader.self) private var account
+  let owner: String
+  let passages: SavedPassages
+  let online: (URL) -> Void
+  @State private var removing: SavedPassage?
+  @State private var failedAction: (SavedPassage, Bool)?
+
+  var body: some View {
+    Section("Kept Bible passages") {
+      ForEach(passages.items) { item in
+        VStack(alignment: .leading, spacing: 8) {
+          HStack {
+            Button(item.reference) { perform(item, removing: false) }
+              .font(.system(.title3, design: .serif)).frame(minHeight: 44)
+            Spacer()
+            if item.id == passages.busy { ProgressView() }
+            Button("Remove", systemImage: "bookmark.slash") { removing = item }
+              .labelStyle(.iconOnly).frame(width: 44, height: 44)
+              .accessibilityLabel("Remove \(item.reference) from saved passages")
+              .confirmationDialog(
+                "Remove \(item.reference) from saved passages?",
+                isPresented: Binding(
+                  get: { removing?.id == item.id }, set: { if !$0 { removing = nil } }
+                ), titleVisibility: .visible
+              ) {
+                Button("Remove", role: .destructive) { perform(item, removing: true) }
+              }
+          }
+          Text("About \(Int(item.estimatedReadMinutes.rounded(.up))) min in your chosen edition")
+            .font(.footnote).foregroundStyle(.secondary)
+          ForEach(item.origins.indices, id: \.self) { index in
+            let origin = item.origins[index]
+            if let id = origin.sourceArticleId {
+              Button("Kept while reading \(origin.sourceReference)") {
+                online(AccountCopy.address(id))
+              }
+              .underline()
+            } else {
+              Text("Kept while reading \(origin.sourceReference)")
+            }
+            Text(origin.reason).foregroundStyle(.secondary)
+          }.font(.subheadline)
+          if let error = passages.actionError, let action = failedAction, action.0.id == item.id {
+            RetryRow(message: error) { perform(item, removing: action.1) }
+          }
+        }.buttonStyle(.borderless).disabled(passages.busy != nil)
+      }
+      if passages.loading {
+        ProgressView("Loading passages")
+      } else if passages.failed {
+        RetryRow(message: "Couldn’t load saved Bible passages.") {
+          Task { await passages.load(owner, from: account) }
+        }
+      } else if passages.cursor != nil {
+        Button("More passages") { Task { await passages.load(owner, from: account, more: true) } }
+      }
+    }
+  }
+
+  private func perform(_ item: SavedPassage, removing: Bool) {
+    failedAction = (item, removing)
+    Task {
+      await passages.act(item, removing: removing, owner: owner, using: account, online: online)
+    }
+  }
+}

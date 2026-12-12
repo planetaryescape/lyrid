@@ -34,9 +34,10 @@ extension AccountReader {
       let rows: [AccountNote] = try await query("userNotes:listByArticle", scope)
       try await exchangeNotes(&updated, state: &state, rows: rows)
     }
-    if refresh || start.marks != Set(state.marks.keys) {
+    if refresh || start.marks != Set(state.marks.keys) || (start.ink ?? [:]) != (state.ink ?? [:]) {
       let rows: [AccountMark] = try await query("highlights:listByArticle", scope)
       try await exchangeMarks(&updated, state: &state, rows: rows)
+      try await exchangeInk(&updated, state: &state, rows: rows)
     }
     if refresh || (start.keptAnswers ?? [:]) != state.answers {
       let rows: [AccountAnswer] = try await query("companionThreads:listByArticle", scope)
@@ -103,6 +104,8 @@ extension AccountReader {
       return
     }
     let now = library.stories[index]
+    updated.dictionaryLookups = now.dictionaryLookups
+    updated.ink = PassageInk.merge(start.ink, now.ink, updated.ink)
     updated.notes = merging(start.notes, now.notes, into: updated.notes)
     updated.marks.formUnion(now.marks.subtracting(start.marks))
     updated.marks.subtract(start.marks.subtracting(now.marks))
@@ -127,7 +130,10 @@ extension AccountReader {
     updated.sync = state
     library.stories[index] = updated
     try library.persist()
-    if state.pending(updated) { queueSync() }
+    if updated.dictionaryLookups?.isEmpty == false { try await flushDefinitions(id) }
+    if let latest = library.stories.first(where: { $0.id == id }), state.pending(latest) {
+      queueSync()
+    }
   }
 
   private func normalized(_ text: String?) -> String {
@@ -305,8 +311,10 @@ extension AccountReader {
     }
     for i in story.marks where state.marks[i] == nil && story.paragraphs.indices.contains(i) {
       let text = story.paragraphs[i]
-      if let same = rows.first(where: {
-        $0.paragraphIndex == i && $0.text == text && $0.kind == "highlight"
+      if let same = rows.first(where: { row in
+        row.paragraphIndex == i && row.text == text && row.kind == "highlight"
+          && row.source != "reader"
+          && !(state.ink ?? [:]).values.contains(where: { ink in ink.remote == row._id })
       }) {
         state.marks[i] = same._id
       } else {
@@ -349,7 +357,7 @@ extension AccountReader {
         args["selection"] = story.paragraphs[i]
         args["paragraphIndex"] = i
         args["turns"] = [["role": "assistant", "content": value]]
-        args["model"] = "Apple Intelligence"
+        args["model"] = "Marginalia for iOS"
         let id: String = try await mutate("companionThreads:keep", args)
         state.answerIDs[i] = id
       } else if let id = state.answerIDs[i] {

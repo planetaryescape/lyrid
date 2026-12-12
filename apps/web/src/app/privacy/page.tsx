@@ -134,6 +134,15 @@ export default function PrivacyPage() {
         passcode, Face ID or Touch ID. Device backups can include them.
       </p>
       <p>
+        From build 5, imported PDFs leave the original file in place. Extracted
+        text and page numbers stay on the device. The share extension holds
+        compressed text in the Keychain until import. When you choose the
+        account companion, your account providers receive the article context
+        and question. Definitions for account articles sync the word, sentence
+        and meaning to your account. Apple Dictionary results stay outside
+        Marginalia.
+      </p>
+      <p>
         From build 4, the app also sends which parts of an account article were
         visible and for how long to estimate pages read. If you choose natural
         narration, the app sends the article text to your account’s narration
