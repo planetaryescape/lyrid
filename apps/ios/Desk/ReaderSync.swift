@@ -7,6 +7,7 @@ struct ReaderSync: Codable, Equatable {
   var notes: [Int: String] = [:]
   var sendingNotes: [Int: String]?
   var ignoreOldPlace: Bool?
+  var resetFromFinishedAt: Double?
   var noteIDs: [Int: String] = [:]
   var marks: [Int: String] = [:]
   var ink: [UUID: PassageInk]?
@@ -119,6 +120,7 @@ struct AccountRemark: Decodable {
 }
 
 struct AccountPlace: Decodable {
+  var finishedThrough: Int?
   var percent: Double?
   var paragraphIndex: Int?
   var unit: Int?

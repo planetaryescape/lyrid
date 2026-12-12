@@ -199,6 +199,7 @@ export async function syncBookFinished(
   userId: string,
   articleId: Id<"articles">,
   finished: boolean,
+  resetFromFinishedAt?: number,
 ) {
   const book = await bookRow(ctx, userId, articleId);
   if (!book) return;
@@ -210,10 +211,35 @@ export async function syncBookFinished(
   const readToEnd = book.finishedThrough >= book.unitCount - 1;
   await ctx.db.patch("books", book._id, {
     finished: false,
+    resetFromFinishedAt: readToEnd
+      ? resetFromFinishedAt
+      : book.resetFromFinishedAt,
     ...(readToEnd
-      ? { finishedThrough: -1, furthestUnit: -1, furthestScroll: 0 }
+      ? {
+          finishedThrough: -1,
+          furthestUnit: -1,
+          furthestScroll: 0,
+          furthestParagraph: undefined,
+        }
       : {}),
   });
+  return readToEnd;
+}
+
+export async function bookResetProgress(
+  ctx: MutationCtx,
+  userId: string,
+  articleId: Id<"articles">,
+  finishedAt: number,
+) {
+  const book = await bookRow(ctx, userId, articleId);
+  if (book?.resetFromFinishedAt !== finishedAt) return null;
+  return {
+    unit: book.furthestUnit,
+    paragraph: book.furthestParagraph,
+    scroll: book.furthestScroll,
+    finishedThrough: book.finishedThrough,
+  };
 }
 
 // --- What the reader and the desk read ---
