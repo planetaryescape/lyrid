@@ -6,9 +6,9 @@ The desk opens with a choice of 5, 10, 20 or 30+ minutes. It offers one piece at
 
 ## Take an article offline
 
-In build 3, opening an account article in the native reader saves a copy. In Library, open a book to download one chapter or the whole book. Leave the app open until the download finishes. If it stops, start it again to fetch the remaining chapters. Licensed Bible passages need a connection.
+From build 3, opening an account article in the native reader saves a copy. In Library, open a book to download one chapter or the whole book. Leave the app open until the download finishes. If it stops, start it again to fetch the remaining chapters. Licensed Bible passages need a connection.
 
-In Safari, share a link with Marginalia and tap **Save for later**. Open Marginalia online to download the text. Check **On this device → Library** before going offline. If a site needs a subscription or JavaScript, use **Add link or text → Text**. To send a downloaded link to your account, hold the article in Library, choose **Add to account…** and confirm in the finder.
+In Safari, share a link with Marginalia and tap **Save for later**. Open Marginalia online to download the text. Check **Account → Downloads** before going offline. If a site needs a subscription or JavaScript, use **Add link or text → Text**. To send a downloaded link to your account, hold the article in Library, choose **Add to account…** and confirm in the finder.
 
 Use the add menu to download up to 100 of your newest readable unread articles. This excludes books and Bible passages. If you use the separate importer while signed out, sign in with your password and, if prompted, your authenticator or recovery code. The importer uses HTML when it contains at least 90% of the plain text by character count, ignoring spaces and decoding entities. It keeps the plain text otherwise. It skips existing copies to preserve your notes.
 
@@ -20,7 +20,15 @@ Use the add menu to download up to 100 of your newest readable unread articles. 
 - Use the type controls to adjust size, switch fonts or use warm paper.
 - The local companion needs a compatible device with Apple Intelligence enabled and its model downloaded. Kept answers stay separate from your writing. You can reflect and rate a piece without the model.
 
-When you reconnect, the app syncs account reading positions, highlights, notes, kept answers, reflections, ratings and saved items. Signing out hides build 3 account downloads. If you reopen the app offline, choose **Unlock offline downloads** and confirm with Face ID, Touch ID or your device passcode. The account view uses WebKit for sign-in, the idea map, sources, Bible reading and settings.
+When you reconnect, the app syncs account reading positions, highlights, notes, kept answers, reflections, ratings and saved items. Signing out hides account downloads. If you reopen the app offline, choose **Unlock offline downloads** and confirm with Face ID, Touch ID or your device passcode. The app uses WebKit for sign-in, licensed Bible reading and account tools such as provider keys.
+
+## Explore your account in build 4
+
+Open the Account menu on the desk to manage sources, choose a Bible translation or visit the reading room. The reading room shows your habits, dictionary and page goal. Page estimates count visible text once. Open an account article online first so the app can match its paragraphs to the web copy. Books, listening and unmatched copies do not add pages.
+
+Open Notes for the idea map. Switch to the list to search your notes, highlights and kept answers.
+
+For account articles, Listen offers device voice or natural narration. Natural narration needs a connection and uses your account provider credits. Use device voice when you plan to go offline.
 
 Earlier downloads, pasted text and links saved only on this device remain visible after sign-out. Device backups may include all copies. Deleting the app can lose local notes and edits waiting to sync. Deleting a download leaves the account copy alone.
 

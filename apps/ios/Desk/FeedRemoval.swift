@@ -1,0 +1,115 @@
+import SwiftUI
+
+struct FeedPreview: Decodable {
+  let total, unread, unreadInReader, all, allInReader: Int
+  let partial: Bool
+
+  enum Choice: String, CaseIterable {
+    case keep, unread, all
+    var title: String {
+      switch self {
+      case .keep: "Keep all articles"
+      case .unread: "Remove unopened articles"
+      case .all: "Remove all unmarked articles"
+      }
+    }
+  }
+
+  func detail(_ choice: Choice) -> String {
+    let count = choice == .keep ? total : (choice == .unread ? unread : all)
+    let quantity = partial ? "At least \(count)" : String(count)
+    let noun = count == 1 && !partial ? "article" : "articles"
+    if choice == .keep { return "\(quantity) \(noun) will stay in your library." }
+    let reader = choice == .unread ? unreadInReader : allInReader
+    let overlap = reader > 0 ? " \(reader) also came from Readwise Reader." : ""
+    let protected =
+      choice == .unread
+      ? "Anything you opened, saved, loved or marked stays."
+      : "Articles with highlights or notes stay."
+    return "\(quantity) \(noun) will leave your library.\(overlap) \(protected)"
+  }
+}
+
+struct FeedRemoval: View {
+  let feed: FeedSubscription
+  let model: FeedSubscriptions
+  @Environment(\.dismiss) private var dismiss
+  @State private var choice = FeedPreview.Choice.keep
+  @State private var preview: FeedPreview?
+  @State private var failed = false
+  @State private var removing = false
+  @State private var removeFailed = false
+
+  var body: some View {
+    NavigationStack {
+      Form {
+        Section {
+          Text(feed.title).font(.system(.title2, design: .serif))
+          Text("New posts will stop arriving. What should happen to the articles you already have?")
+          if let preview {
+            Picker("Articles", selection: $choice) {
+              ForEach(FeedPreview.Choice.allCases, id: \.self) { option in
+                Text(option.title).tag(option)
+              }
+            }.pickerStyle(.inline)
+            Text(preview.detail(choice)).font(.callout)
+            if preview.partial {
+              Text(
+                "These counts cover only part of this feed. Your choice applies to the whole feed."
+              )
+              .font(.footnote).foregroundStyle(.secondary)
+            }
+          } else if failed {
+            Button("Couldn’t count articles. Try again") { Task { await load() } }
+          } else {
+            ProgressView("Counting articles…")
+          }
+        }
+        if preview != nil {
+          Section {
+            Button("Unsubscribe", role: .destructive) { Task { await remove() } }
+            if removeFailed {
+              Text("Couldn’t confirm removal. Check your sources before trying again.")
+                .foregroundStyle(.red)
+            }
+          }
+        }
+      }
+      .disabled(removing)
+      .navigationTitle("Unsubscribe")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("Cancel", role: .cancel) { dismiss() }.disabled(removing)
+        }
+      }
+      .task { await load() }
+    }
+    .interactiveDismissDisabled(removing)
+  }
+
+  private func load() async {
+    guard model.account.owner == model.owner else { return }
+    failed = false
+    do {
+      preview = try await model.account.query("feeds:removalPreview", ["feedId": feed.id])
+      failed = preview == nil
+    } catch { failed = true }
+  }
+
+  private func remove() async {
+    guard !removing, model.account.owner == model.owner else { return }
+    removing = true
+    defer { removing = false }
+    do {
+      try await model.account.send(
+        "feeds:remove", ["feedId": feed.id, "articles": choice.rawValue])
+      model.message =
+        choice == .keep
+        ? "Unsubscribed from \(feed.title)." : "Unsubscribed from \(feed.title). Removing articles…"
+      model.failure = nil
+      dismiss()
+      await model.refresh()
+    } catch { removeFailed = true }
+  }
+}
