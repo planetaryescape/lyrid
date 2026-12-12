@@ -117,6 +117,7 @@ extension AccountReader {
   func exchangeInk(_ story: inout Story, state: inout ReaderSync, rows: [AccountMark]) async throws
   {
     var old = state.ink ?? [:]
+    let interrupted = state.sendingStroke
     var result = story.ink ?? [:]
     var used = Set(state.marks.values).union(story.sync?.marks.values.map { $0 } ?? [])
     used.formUnion(old.values.compactMap(\.remote))
@@ -163,30 +164,39 @@ extension AccountReader {
       guard let library, owner == story.accountID,
         let i = library.stories.firstIndex(where: { $0.id == story.id })
       else { throw ReaderError.login }
-      let paragraph =
-        story.pageSource?.nativeIndices?.firstIndex(of: local.paragraph) ?? local.paragraph
-      let occurrence = local.occurrence(in: story.paragraphs[local.paragraph])
+      let retry = interrupted?.id == id ? interrupted : nil
+      let line = story.paragraphs[local.paragraph]
+      let paragraph = retry?.sentParagraph
+        ?? story.pageSource?.nativeIndices?.firstIndex(of: local.paragraph) ?? local.paragraph
+      let occurrence = retry?.sentOccurrence ?? local.occurrence(in: line)
       if let existing = rows.first(where: {
         if $0.clientKey == id.uuidString { return true }
         return !used.contains($0._id) && $0.source != "reader" && $0.text == local.text
-          && ($0.occurrence ?? 0) == (occurrence ?? 0)
           && $0.kind == local.kind && $0.paragraphIndex == paragraph && $0.color == local.color
+          && PassageInk.selection($0.text, in: line, occurrence: $0.occurrence)
+            .map { NSRange($0, in: line) } == local.range(in: line)
       }) {
+        if existing.color != local.color {
+          try await send("highlights:setColor", ["highlightId": existing._id, "color": local.color])
+        }
         local.remote = existing._id
       } else {
         var args = state.scope
         args["kind"] = local.kind
         args["text"] = local.text
-        args["color"] = local.color
+        args["color"] = retry?.color ?? local.color
         args["paragraphIndex"] = paragraph
         args["clientKey"] = id.uuidString
         if let occurrence { args["occurrence"] = occurrence }
-        var pending = local
+        var pending = retry ?? local
         pending.sentOccurrence = occurrence
         pending.sentParagraph = paragraph
         library.stories[i].sync?.sendingStroke = pending
         try library.persist()
         let created: String = try await mutate("highlights:create", args)
+        if let retry, retry.color != local.color {
+          try await send("highlights:setColor", ["highlightId": created, "color": local.color])
+        }
         local.remote = created
       }
       if let remote = local.remote { used.insert(remote) }
