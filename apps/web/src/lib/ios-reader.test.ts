@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { readingClient } from "./ios-reader";
+import { confirmedSignOut, readingClient } from "./ios-reader";
 
 it("reads and writes only for the connected account", async () => {
   const client = {
@@ -51,4 +51,29 @@ it("saves a link through the account action and rejects other actions", async ()
   ).resolves.toEqual({ articleId: "tea" });
   await expect(send("me", "action", "articles:restore", {})).rejects.toThrow();
   expect(client.action).toHaveBeenCalledTimes(1);
+});
+
+it("keeps downloads visible while offline or refreshing the account", () => {
+  expect(confirmedSignOut(true, false, null)).toBe(false);
+  expect(confirmedSignOut(false, true, null)).toBe(false);
+  expect(confirmedSignOut(false, false, { status: 503 })).toBe(false);
+  expect(confirmedSignOut(false, false, { status: 401 })).toBe(true);
+  expect(confirmedSignOut(false, false, null)).toBe(true);
+});
+
+it("drops a timed out request that was still checking the account", async () => {
+  const controller = new AbortController();
+  const client = {
+    action: vi.fn(),
+    query: vi.fn().mockImplementation(async () => {
+      controller.abort();
+      return "me";
+    }),
+    mutation: vi.fn(),
+  };
+  const send = readingClient(client, () => true);
+  await expect(
+    send("me", "mutation", "savedArticles:save", {}, controller.signal),
+  ).rejects.toThrow();
+  expect(client.mutation).not.toHaveBeenCalled();
 });

@@ -86,9 +86,14 @@ private struct AccountShelves: View {
     }
     .listStyle(.plain)
     .searchable(text: $search, prompt: "Titles and text")
-    .alert("Couldn’t update your library", isPresented: Binding(get:{actionFailure != nil},set:{ if !$0 { actionFailure = nil } })) {
+    .alert(
+      "Couldn’t update your library",
+      isPresented: Binding(get: { actionFailure != nil }, set: { if !$0 { actionFailure = nil } })
+    ) {
       Button("OK") { actionFailure = nil }
-    } message: { Text(actionFailure ?? "") }
+    } message: {
+      Text(actionFailure ?? "")
+    }
     .refreshable {
       if term.isEmpty {
         await Task { await reload() }.value
@@ -176,24 +181,34 @@ private struct AccountShelves: View {
       AccountRow(
         row: row, availability: copies.availability(of: row), opening: opening.active == row.id)
     }.buttonStyle(.plain)
-    .contextMenu {
-      Button("Open in account", systemImage: "book.pages") { online(AccountCopy.address(row.id)) }
-      Button(shelf == .saved && term.isEmpty ? "Remove from Saved" : "Save for later", systemImage: "bookmark") {
-        change(row, path: shelf == .saved && term.isEmpty ? "savedArticles:unsave" : "savedArticles:save")
+      .contextMenu {
+        Button("Open in account", systemImage: "book.pages") { online(AccountCopy.address(row.id)) }
+        Button(
+          shelf == .saved && term.isEmpty ? "Remove from Saved" : "Save for later",
+          systemImage: "bookmark"
+        ) {
+          change(
+            row,
+            path: shelf == .saved && term.isEmpty ? "savedArticles:unsave" : "savedArticles:save")
+        }
+        Button(shelf == .loved && term.isEmpty ? "Remove from Loved" : "Love", systemImage: "heart")
+        {
+          change(
+            row,
+            path: shelf == .loved && term.isEmpty ? "lovedArticles:unlove" : "lovedArticles:love")
+        }
+        if term.isEmpty && shelf == .finished {
+          Button("Mark unread", systemImage: "arrow.uturn.backward") {
+            change(row, path: "articles:restore")
+          }
+        }
       }
-      Button(shelf == .loved && term.isEmpty ? "Remove from Loved" : "Love", systemImage: "heart") {
-        change(row, path: shelf == .loved && term.isEmpty ? "lovedArticles:unlove" : "lovedArticles:love")
-      }
-      if term.isEmpty && shelf == .finished {
-        Button("Mark unread", systemImage: "arrow.uturn.backward") { change(row, path: "articles:restore") }
-      }
-    }
   }
 
   private func change(_ row: ShelfRow, path: String) {
     Task {
       do {
-        try await account.send(path, ["articleId":row.id])
+        try await account.send(path, ["articleId": row.id])
         for i in library.stories.indices where library.stories[i].sync?.article == row.id {
           if path.hasPrefix("savedArticles:") {
             let saved = path == "savedArticles:save"
@@ -206,6 +221,9 @@ private struct AccountShelves: View {
           } else {
             library.stories[i].finished = false
             library.stories[i].sync?.finished = false
+            library.stories[i].position = 0
+            library.stories[i].sync?.position = 0
+            library.stories[i].sync?.ignoreOldPlace = true
           }
         }
         library.save()
