@@ -18,14 +18,29 @@ struct Workspace: View {
   @State private var showDownloads = false
   @State private var unlocking = false
   @Environment(\.scenePhase) private var phase
+  @State private var choosingPDF = false
+  @State private var libraryRequest: LibraryRequest?
   @State private var destination: Destination?
-  enum Destination: Hashable { case room, feeds, settings, bible }
+  enum Destination: Hashable { case room, feeds, settings, bible, dictionary }
   enum Room { case desk, library, notes }
 
   var body: some View {
     ZStack {
       connected.opacity(offline ? 0 : 1).allowsHitTesting(!offline).accessibilityHidden(offline)
       if offline { downloaded }
+    }
+    .pdfImporter(isPresented: $choosingPDF)
+    .overlay {
+      if library.importingPDF {
+        ProgressView("Reading PDF…").padding().background(
+          .regularMaterial, in: .rect(cornerRadius: 16))
+      }
+    }
+    .onChange(of: library.pdfToOpen, initial: true) { _, id in
+      guard let id, let story = library.stories.first(where: { $0.id == id }) else { return }
+      library.pdfToOpen = nil
+      offline = true
+      read(story)
     }
     .onAppear {
       account.library = library
@@ -138,6 +153,13 @@ struct Workspace: View {
 
   private func visit(_ url: URL) {
     destination = nil
+    if account.owner != nil, let request = LibraryRequest(url) {
+      showDownloads = false
+      libraryRequest = request
+      offline = true
+      tab = .library
+      return
+    }
     account.open(url)
     offline = false
   }
@@ -213,6 +235,7 @@ struct Workspace: View {
             .navigationTitle("Marginalia").navigationBarTitleDisplayMode(.inline)
             .navigationDestination(item: $destination) { choice in
               switch choice {
+              case .dictionary: DeviceDictionary(open: { read($0, at: $1) })
               case .room: ReadingRoom(open: { read($0, at: $0.position) }, online: visit)
               case .feeds: FeedSources(online: visit)
               case .bible: BibleShelf(online: visit)
@@ -239,6 +262,9 @@ struct Workspace: View {
                   } else {
                     Button("Sign in", systemImage: "person.crop.circle") { offline = false }
                   }
+                  Button("Device dictionary", systemImage: "character.book.closed") {
+                    destination = .dictionary
+                  }
                   Button("Settings", systemImage: "gearshape") { destination = .settings }
                   Button("Downloads", systemImage: "arrow.down.circle") {
                     showDownloads = true
@@ -250,6 +276,7 @@ struct Workspace: View {
               }
               ToolbarItem(placement: .primaryAction) {
                 Menu {
+                  Button("Open PDF", systemImage: "doc.richtext") { choosingPDF = true }
                   Button("Add link or text", systemImage: "plus") { sheet = .add }
                   Button(
                     "Download unread articles", systemImage: "arrow.down.circle",
@@ -283,7 +310,9 @@ struct Workspace: View {
         }
         Tab("Library", systemImage: "books.vertical", value: Room.library) {
           if account.owner != nil && !showDownloads {
-            AccountLibrary(open: { read($0) }, downloads: { showDownloads = true }, online: visit)
+            AccountLibrary(
+              open: { read($0) }, downloads: { showDownloads = true }, online: visit,
+              request: $libraryRequest)
           } else {
             DeskView(
               open: { read($0) },
@@ -360,15 +389,17 @@ struct LocalNotes: View {
   let open: (Story, Int) -> Void
   var body: some View {
     let marked = library.stories.filter {
-      !$0.marks.isEmpty || !$0.notes.isEmpty || $0.keptAnswers?.isEmpty == false
+      !$0.markedParagraphs.isEmpty || !$0.notes.isEmpty || $0.keptAnswers?.isEmpty == false
         || $0.reflection?.isEmpty == false
     }
     NavigationStack {
       List(marked) { story in
         Section(story.title) {
           ForEach(
-            story.marks.union(story.notes.keys).union(story.keptAnswers?.keys.map { $0 } ?? [])
-              .sorted(), id: \.self
+            story.markedParagraphs.union(story.notes.keys).union(
+              story.keptAnswers?.keys.map { $0 } ?? []
+            )
+            .sorted(), id: \.self
           ) { index in
             if story.paragraphs.indices.contains(index) {
               Button {

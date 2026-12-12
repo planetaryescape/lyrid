@@ -15,7 +15,8 @@ Use the add menu to download up to 100 of your newest readable unread articles. 
 ## Read a download
 
 - Choose 5, 10, 20 or 30+ minutes. The desk offers one piece at a time. You can search by topic or ask for another.
-- Tap a paragraph to highlight it, keep a thought or ask a question. Hold it to copy, share or listen from there.
+- Tap a paragraph for a note, a definition or playback. Select words to highlight, underline, define, copy, share or ask about them. Tap the paragraph to change the colour or remove your mark.
+- Choose **Find in article** or press Command-F to search the text and your notes. Use **Back to my place** after exploring. Reading style includes focus, paragraph numbers, spacing, width and alignment.
 - Tap **Listen** to resume. The player remembers its place separately from the page. Use its menu to change speed or stop.
 - Use the type controls to adjust size, switch fonts or use warm paper.
 - The local companion needs a compatible device with Apple Intelligence enabled and its model downloaded. Kept answers stay separate from your writing. You can reflect and rate a piece without the model.
@@ -31,6 +32,14 @@ Open Notes for the idea map. Switch to the list to search your notes, highlights
 For account articles, Listen offers device voice or natural narration. Natural narration needs a connection and uses OpenRouter credit. Use device voice when you plan to go offline.
 
 Earlier downloads, pasted text and links saved only on this device remain visible after sign-out. Device backups may include all copies. Deleting the app can lose local notes and edits waiting to sync. Deleting a download leaves the account copy alone.
+
+## Open a PDF or look up a word in build 5
+
+Choose **Open PDF** in the add menu, drop a PDF on the desk or share one from Files. Marginalia saves selectable text and page numbers on the device. It leaves the original file in place. A scan needs a text layer. The file limit is 60 MiB and the extracted text limit is 6 MiB. If the compressed text exceeds 1.5 MiB, use Open PDF instead of Share.
+
+Define offers Apple Dictionary, on-device explanations where available and an optional account companion for account articles. Marginalia keeps completed companion definitions from local articles in Device dictionary. Definitions for account articles sync to the reading room. Apple Dictionary results stay in Apple Dictionary.
+
+In Library, open an article’s actions to save, love, archive or restore it. Saved includes Bible passages. Topic search needs a connection.
 
 ## Check an upgrade and release
 

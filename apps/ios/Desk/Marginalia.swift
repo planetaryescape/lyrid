@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 @main struct Marginalia: App {
   @State private var library = Library()
@@ -57,6 +58,7 @@ struct DeskView: View {
   let open: (Story) -> Void
   let online: () -> Void
   let send: (URL) -> Void
+  @State private var choosingPDF = false
   @State private var pendingRemoval: URL?
   @State private var results: [UUID] = []
   @State private var sheet: Sheet?
@@ -137,11 +139,12 @@ struct DeskView: View {
           } description: {
             Text(
               library.stories.isEmpty
-                ? "Save a link from the share sheet, paste an article or bring in your unread list."
+                ? "Share a link, open a PDF, paste text or bring in your unread list."
                 : "Try another shelf or search your library.")
           } actions: {
             if library.stories.isEmpty {
               Button("Add an article") { sheet = .add }.buttonStyle(.glassProminent)
+              Button("Open PDF") { choosingPDF = true }.buttonStyle(.glass)
               Button("Import from Marginalia") { sheet = .account }.buttonStyle(.glass)
             }
           }.listRowSeparator(.hidden)
@@ -200,8 +203,16 @@ struct DeskView: View {
           Button("Library") { online() }
         }
         ToolbarItem(placement: .primaryAction) {
-          Button("Add article", systemImage: "plus") { sheet = .add }
+          Menu {
+            Button("Add link or text", systemImage: "plus") { sheet = .add }
+            Button("Open PDF", systemImage: "doc.richtext") { choosingPDF = true }
+          } label: {
+            Label("Add", systemImage: "plus")
+          }
         }
+      }
+      .fileImporter(isPresented: $choosingPDF, allowedContentTypes: [.pdf]) { result in
+        Task { await library.openPDF(result) }
       }
       .task(id: SearchKey(term: search, stories: search.isEmpty ? [] : library.stories)) {
         let term = search

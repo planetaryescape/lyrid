@@ -20,7 +20,7 @@ import { occurrencesBefore, senseOf, sentenceAround, termOf } from "./lookups";
 import { paragraphIndexOf } from "./paragraphs";
 import { preparedAsk } from "./prepared-ask";
 import { type ReaderSettings, webSearchEnabled } from "./reader-settings";
-import { postReaderRequest } from "./reader-transport";
+import { postReaderRequest, type ReaderTransport } from "./reader-transport";
 import { rangeText } from "./text-range";
 
 /** "article" is a question about the whole piece, with no highlighted passage. */
@@ -115,6 +115,7 @@ export async function streamFromConvex(
   body: Record<string, unknown>,
   handlers: {
     signal: AbortSignal;
+    transport?: ReaderTransport;
     onModel: (model: string | null) => void;
     onText: (chunk: string) => void;
   },
@@ -123,6 +124,7 @@ export async function streamFromConvex(
     path.replace(/^\/api\//, ""),
     body,
     handlers.signal,
+    handlers.transport,
   );
   if (!res.ok || !res.body)
     throw await readerRequestError(res, handlers.signal);

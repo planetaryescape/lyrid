@@ -94,3 +94,81 @@ it("preserves binary speech clips across the WebKit JSON boundary", async () => 
     "me",
   );
 });
+
+it("returns account answers only to the active reader", async () => {
+  const companion = await import("./companion");
+  const stream = vi
+    .spyOn(companion, "streamFromConvex")
+    .mockImplementation(async (_path, _body, handlers) => {
+      handlers.onText("One ");
+      handlers.onText("thought.");
+    });
+  try {
+    const client = {
+      action: vi.fn(),
+      query: vi.fn().mockResolvedValue("me"),
+      mutation: vi.fn(),
+    };
+    const send = readingClient(client, () => true);
+    await expect(
+      send("me", "action", "companion:respond", { mode: "define" }),
+    ).resolves.toBe("One thought.");
+    client.query
+      .mockResolvedValueOnce("me")
+      .mockResolvedValueOnce("me")
+      .mockResolvedValueOnce("changed");
+    await expect(
+      send("me", "action", "companion:respond", { mode: "ask" }),
+    ).rejects.toThrow("Account changed");
+    expect(client.action).not.toHaveBeenCalled();
+  } finally {
+    stream.mockRestore();
+  }
+});
+
+it("uses topic search for the native Library and handles cancellation", async () => {
+  const topics = await import("./topic-search-request");
+  const find = vi
+    .spyOn(topics, "postTopicSearch")
+    .mockResolvedValue({ matches: [], more: false });
+  try {
+    const client = {
+      action: vi.fn(),
+      query: vi.fn().mockResolvedValue("me"),
+      mutation: vi.fn(),
+    };
+    const send = readingClient(client, () => true);
+    const controller = new AbortController();
+    await send(
+      "me",
+      "action",
+      "library:find",
+      { question: "Tea" },
+      controller.signal,
+    );
+    const transport = find.mock.calls[0]?.[3];
+    expect(find).toHaveBeenCalledWith(
+      "find",
+      "Tea",
+      controller.signal,
+      expect.any(Object),
+    );
+    client.query.mockResolvedValueOnce("changed");
+    await expect(transport?.fetch("/api/library/find")).rejects.toThrow(
+      "Account changed",
+    );
+    controller.abort();
+    await expect(
+      send(
+        "me",
+        "action",
+        "library:find",
+        { question: "Tea" },
+        controller.signal,
+      ),
+    ).rejects.toThrow();
+    expect(find).toHaveBeenCalledTimes(1);
+  } finally {
+    find.mockRestore();
+  }
+});
