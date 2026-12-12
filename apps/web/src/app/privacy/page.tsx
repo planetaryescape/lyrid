@@ -117,10 +117,27 @@ export default function PrivacyPage() {
       <p>
         Authentication uses cookies to keep you signed in. Browser storage
         remembers reading and interface preferences and may temporarily queue
-        reading progress. The installed app caches an offline fallback page; it
-        is not an offline copy of your library. Marginalia does not use
+        reading progress. The installed web app caches a fallback page for
+        offline use. It does not download your library. Marginalia does not use
         advertising cookies. Clearing local storage does not delete your
         server-side account or library.
+      </p>
+
+      <h2>Reading on iPhone and iPad</h2>
+      <p>
+        The account view uses the same service as the web app. When you choose
+        On this device, the app stores downloads, notes, highlights and progress
+        separately on your device. They can appear in device backups. Signing
+        out leaves these copies in place. Anyone who can open the app can read
+        downloads from any account on that device.
+      </p>
+      <p>
+        Sharing a link saves it in the Keychain until the app downloads it or
+        you remove it. The app contacts the article site directly. To download
+        unread articles in bulk, the app sends your sign-in details to
+        reader.bhekani.com and does not save your password. The companion for
+        downloads uses Apple’s on-device model. Deleting a download leaves the
+        article in your account.
       </p>
 
       <h2>Retention and your choices</h2>

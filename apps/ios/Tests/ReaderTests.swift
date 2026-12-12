@@ -16,6 +16,21 @@ final class ReaderTests: XCTestCase {
     XCTAssertEqual(story.paragraphs, ["Boil water.", "Steep", "Wait."])
   }
 
+  func testMainEssayWinsOverUnrelatedCard() throws {
+    let story = try Story.extract(
+      "<main><p>The full essay appears here.</p></main><article><p>Related</p></article>",
+      url: URL(string: "https://example.com")!)
+    XCTAssertEqual(story.paragraphs, ["The full essay appears here."])
+  }
+
+  func testFlattenedImportWithEntitiesRestoresParagraphs() {
+    XCTAssertEqual(
+      Story.paragraphs(
+        html: "<p>Tea &amp; time.</p><p>Boil water.</p><p>Wait.</p>",
+        text: "Tea &amp; time. Boil water. Wait.", title: "Tea"),
+      ["Tea & time.", "Boil water.", "Wait."])
+  }
+
   func testLoginWallWithoutTextFails() throws {
     let url = try XCTUnwrap(URL(string: "https://example.com"))
     XCTAssertThrowsError(try Story.extract("<form><p>Sign in</p></form>", url: url))
@@ -50,5 +65,19 @@ final class ReaderTests: XCTestCase {
     ] {
       XCTAssertFalse(try XCTUnwrap(URL(string: value)).isArticle)
     }
+  }
+}
+
+final class AccountTests: XCTestCase {
+  func testSharePreservesQueryAndAnchorWithoutPuttingArticleInRequest() throws {
+    let original = try XCTUnwrap(URL(string: "https://example.org/story?one=1+2&two=3#here"))
+    let handoff = try XCTUnwrap(AccountReader.handoff(original))
+    XCTAssertEqual(handoff.host(), "reader.bhekani.com")
+    XCTAssertEqual(handoff.query(), "find=1")
+    XCTAssertEqual(handoff.fragment(percentEncoded: false), "article=" + original.absoluteString)
+  }
+
+  func testMissingLinkCannotOpenFinder() {
+    XCTAssertNil(AccountReader.handoff(URL(fileURLWithPath: "/example")))
   }
 }

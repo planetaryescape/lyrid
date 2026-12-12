@@ -35,7 +35,9 @@ final class ShareController: UIViewController {
     let valid = url?.isArticle == true
     let alert = UIAlertController(
       title: valid ? "Save to Marginalia?" : "Share a web link",
-      message: valid ? url?.absoluteString : "This selection has no article link.",
+      message: valid
+        ? (url?.absoluteString ?? "") + "\n\nOpen Marginalia while online to download the text."
+        : "This selection has no article link.",
       preferredStyle: .alert)
     if let url, valid {
       alert.addAction(
