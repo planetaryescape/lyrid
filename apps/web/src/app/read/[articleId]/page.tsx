@@ -1764,6 +1764,12 @@ export default function ReadPage() {
                 !article.uploadedFileName &&
                 "reader-dropcap",
             )}
+            data-reading-id={articleId}
+            data-reading-unit={isBook ? unitIndex : undefined}
+            data-reading-author={article.author}
+            data-reading-source={
+              article.uploadedFileName ? undefined : article.url
+            }
             data-dropcap-style={settings.dropCap}
             data-margin={marginMode}
             style={
