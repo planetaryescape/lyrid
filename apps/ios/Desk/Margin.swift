@@ -186,8 +186,12 @@ struct Margin: View {
     let question = draft.question.trimmingCharacters(in: .whitespacesAndNewlines)
     var args = sync.scope
     args["mode"] = mode
-    args["title"] = story.title
-    args["selection"] = selection
+    guard selected == nil || selection.utf16.count <= 4000 else {
+      failure = "Select a shorter passage to ask about."
+      return
+    }
+    args["title"] = DefinitionContext.window(story.title, around: 0, limit: 500).0
+    args["selection"] = DefinitionContext.window(selection, around: 0, limit: 4000).0
     args["paragraphIndex"] = index.map { $0 as Any } ?? NSNull()
     args["paragraphs"] = story.paragraphs
     args["question"] = question
@@ -223,9 +227,11 @@ struct Margin: View {
       do {
         if let index {
           let asked = draft.question
+          var lines = story.paragraphs
+          if selected != nil { lines[index] = selection }
           let answer = try await Insights.answer(
             asked.isEmpty ? "Explain the selected passage in plain language." : asked,
-            text: selection + "\n\n" + Insights.passage(story.paragraphs, at: index))
+            text: Insights.passage(lines, at: index))
           draft.asked = asked
           draft.answer = answer
         } else {

@@ -22,6 +22,8 @@ struct SavedPassage: Decodable, Identifiable, Equatable {
   private(set) var loaded = false
   private(set) var busy: String?
   private(set) var actionError: String?
+  private(set) var failedAction: (SavedPassage, Bool)?
+  private(set) var retryMore = false
   @ObservationIgnored private var generation = 0
 
   func load(_ owner: String, from account: AccountReader, more: Bool = false) async {
@@ -30,6 +32,7 @@ struct SavedPassage: Decodable, Identifiable, Equatable {
     let current = generation
     loading = true
     failed = false
+    retryMore = more
     defer { if current == generation { loading = false } }
     do {
       let result: PagedEntries<SavedPassage> = try await account.query(
@@ -51,6 +54,7 @@ struct SavedPassage: Decodable, Identifiable, Equatable {
     guard account.owner == owner, busy == nil, items.contains(passage) else { return }
     busy = passage.id
     actionError = nil
+    failedAction = nil
     defer { busy = nil }
     do {
       if removing {
@@ -68,6 +72,7 @@ struct SavedPassage: Decodable, Identifiable, Equatable {
       }
     } catch {
       guard account.owner == owner, !Task.isCancelled else { return }
+      failedAction = (passage, removing)
       actionError =
         removing
         ? "Couldn’t remove \(passage.reference)."
@@ -82,7 +87,6 @@ struct PassageShelf: View {
   let passages: SavedPassages
   let online: (URL) -> Void
   @State private var removing: SavedPassage?
-  @State private var failedAction: (SavedPassage, Bool)?
 
   var body: some View {
     Section("Kept Bible passages") {
@@ -119,7 +123,7 @@ struct PassageShelf: View {
             }
             Text(origin.reason).foregroundStyle(.secondary)
           }.font(.subheadline)
-          if let error = passages.actionError, let action = failedAction, action.0.id == item.id {
+          if let error = passages.actionError, let action = passages.failedAction, action.0.id == item.id {
             RetryRow(message: error) { perform(item, removing: action.1) }
           }
         }.buttonStyle(.borderless).disabled(passages.busy != nil)
@@ -128,7 +132,7 @@ struct PassageShelf: View {
         ProgressView("Loading passages")
       } else if passages.failed {
         RetryRow(message: "Couldn’t load saved Bible passages.") {
-          Task { await passages.load(owner, from: account) }
+          Task { await passages.load(owner, from: account, more: passages.retryMore) }
         }
       } else if passages.cursor != nil {
         Button("More passages") { Task { await passages.load(owner, from: account, more: true) } }
@@ -137,7 +141,6 @@ struct PassageShelf: View {
   }
 
   private func perform(_ item: SavedPassage, removing: Bool) {
-    failedAction = (item, removing)
     Task {
       await passages.act(item, removing: removing, owner: owner, using: account, online: online)
     }

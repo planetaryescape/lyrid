@@ -9,6 +9,7 @@ struct PassageInk: Identifiable, Codable, Equatable {
   let kind: String
   var color: String
   var imported = false
+  var sentParagraph: Int?
 
   static func palette(_ kind: String) -> [String] {
     kind == "highlight"
@@ -95,14 +96,33 @@ extension Story {
 extension AccountReader {
   func exchangeInk(_ story: inout Story, state: inout ReaderSync, rows: [AccountMark]) async throws
   {
-    let old = state.ink ?? [:]
+    var old = state.ink ?? [:]
     var result = story.ink ?? [:]
     var used = Set(state.marks.values).union(story.sync?.marks.values.map { $0 } ?? [])
+    used.formUnion(old.values.compactMap(\.remote))
+    if var pending = state.sendingStroke {
+      if let row = rows.first(where: {
+        !used.contains($0._id) && $0.source != "reader" && $0.text == pending.text
+          && $0.kind == pending.kind && $0.paragraphIndex == pending.sentParagraph
+          && $0.color == pending.color
+      }) {
+        pending.remote = row._id
+        old[pending.id] = pending
+        result[pending.id]?.remote = row._id
+      } else if rows.count >= 500 {
+        throw ReaderError.incompleteMarks
+      }
+      state.sendingStroke = nil
+    }
     for (id, base) in old {
       guard let remote = base.remote else { continue }
       used.insert(remote)
       guard let row = rows.first(where: { $0._id == remote }) else {
-        if rows.count < 500 { result[id] = nil }
+        if rows.count < 500 {
+          result[id] = nil
+        } else if result[id] != base {
+          throw ReaderError.incompleteMarks
+        }
         continue
       }
       guard var local = result[id] else {
@@ -119,6 +139,9 @@ extension AccountReader {
       result[id] = local
     }
     for (id, var local) in result where old[id] == nil {
+      guard let library, owner == story.accountID,
+        let i = library.stories.firstIndex(where: { $0.id == story.id })
+      else { throw ReaderError.login }
       let paragraph =
         story.pageSource?.nativeIndices?.firstIndex(of: local.paragraph) ?? local.paragraph
       if let existing = rows.first(where: {
@@ -132,14 +155,19 @@ extension AccountReader {
         args["text"] = local.text
         args["color"] = local.color
         args["paragraphIndex"] = paragraph
+        var pending = local
+        pending.sentParagraph = paragraph
+        library.stories[i].sync?.sendingStroke = pending
+        try library.persist()
         let created: String = try await mutate("highlights:create", args)
         local.remote = created
       }
       if let remote = local.remote { used.insert(remote) }
       result[id] = local
-      guard let library, owner == story.accountID,
+      guard owner == story.accountID,
         let i = library.stories.firstIndex(where: { $0.id == story.id })
       else { throw ReaderError.login }
+      library.stories[i].sync?.sendingStroke = nil
       if library.stories[i].sync?.ink == nil { library.stories[i].sync?.ink = [:] }
       library.stories[i].sync?.ink?[id] = local
       library.stories[i].ink?[id]?.remote = local.remote
@@ -160,8 +188,8 @@ extension AccountReader {
         imported: row.source == "reader")
       result[mark.id] = mark
     }
+    story.ink = result.isEmpty ? nil : result
     state.ink = result.isEmpty ? nil : result
-    story.ink = state.ink
     state.otherMarks = Set(result.values.map(\.paragraph))
   }
 }

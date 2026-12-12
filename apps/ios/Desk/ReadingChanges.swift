@@ -34,7 +34,7 @@ extension AccountReader {
       let rows: [AccountNote] = try await query("userNotes:listByArticle", scope)
       try await exchangeNotes(&updated, state: &state, rows: rows)
     }
-    if refresh || start.marks != Set(state.marks.keys) || (start.ink ?? [:]) != (state.ink ?? [:]) {
+    if refresh || state.sendingStroke != nil || start.marks != Set(state.marks.keys) || (start.ink ?? [:]) != (state.ink ?? [:]) {
       let rows: [AccountMark] = try await query("highlights:listByArticle", scope)
       try await exchangeMarks(&updated, state: &state, rows: rows)
       try await exchangeInk(&updated, state: &state, rows: rows)
@@ -302,6 +302,7 @@ extension AccountReader {
     let owned = Set(state.marks.values)
     for (i, id) in state.marks {
       if !rows.contains(where: { $0._id == id }) {
+        if rows.count >= 500 { continue }
         story.marks.remove(i)
         state.marks[i] = nil
       } else if !story.marks.contains(i) {

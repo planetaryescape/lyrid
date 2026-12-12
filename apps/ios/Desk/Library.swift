@@ -190,6 +190,7 @@ extension URL {
 }
 
 enum ReaderError: String, LocalizedError {
+  case incompleteMarks = "The account returned only the first 500 marks. Your changes are still on this device."
   case conflict =
     "Your reflection changed on both devices. Your local words are safe. Compare them in your account before syncing."
   case changed =

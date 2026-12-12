@@ -5,6 +5,14 @@ import XCTest
 @MainActor final class DefinitionTests: XCTestCase {
   private let line = "He caught a bass. She played the bass. Nobody cared."
 
+  func testOverlappingSelectionCountsEarlierStarts() throws {
+    let story = Story(title: "Repetition", paragraphs: ["very very very"])
+    let context = try XCTUnwrap(
+      DefinitionContext(story: story, paragraph: 0, selection: "very very", offset: 5))
+    XCTAssertEqual(context.occurrence, 1)
+    XCTAssertEqual(context.contextOccurrence, 1)
+  }
+
   func testDefinitionUsesSelectedOccurrenceAndWebParagraph() throws {
     var story = Story(title: "Bass", paragraphs: [line])
     story.pageSource = PageSource(
