@@ -15,6 +15,8 @@ struct OfflineDesk: View {
   @ScaledMetric(relativeTo: .title) private var numeral = 34.0
   @ScaledMetric(relativeTo: .title2) private var heading = 26.0
   @State private var time: DeskTime?
+  @State private var bibleOnly = false
+  @State private var bibleQuestion = ""
   @State private var query = ""
   @State private var picks = AccountPicks()
   @State private var spread: Spread?
@@ -75,7 +77,8 @@ struct OfflineDesk: View {
       }, ask: ask, deal: picks.deal)
   }
   private var ask: AccountAsk? {
-    account.owner.map {
+    guard !bibleOnly else { return nil }
+    return account.owner.map {
       AccountAsk(owner: $0, time: time, topic: link == nil ? trimmed : "", visit: visit)
     }
   }
@@ -128,6 +131,12 @@ struct OfflineDesk: View {
     .onChange(of: phase) { _, value in
       guard value == .active, let ask else { return }
       if ask.resting || picks.deal.phase == .failed { visit += 1 }
+    }
+    .task(id: account.owner) {
+      bibleOnly = false
+      guard account.owner != nil else { return }
+      let preferences: ReadingPreferences? = try? await account.query("bible:preferences")
+      if !Task.isCancelled { bibleOnly = preferences?.bibleOnly == true }
     }
     .task(id: ask) { await picks.load(ask, from: account) }
     .task(id: request) { await deal(request) }
@@ -183,10 +192,17 @@ struct OfflineDesk: View {
 
   private var slot: some View {
     ZStack(alignment: .topLeading) {
-      if let link {
+      if bibleOnly {
+        BibleChoice(time: time, question: bibleQuestion, online: online)
+          .id("\(time?.rawValue ?? 0)-\(bibleQuestion)")
+      } else if let link {
         linkCard(link).transition(.opacity)
       } else if let spread {
-        if spread.pending {
+        if let revisit = picks.deal.revisit, ask?.resting == true, current?.role != .resume, index == 0 {
+          RevisitChoice(item: revisit, open: open) {
+            visit += 1
+          }.id(revisit.articleId)
+        } else if spread.pending {
           waiting(spread.hand).transition(.opacity)
         } else if let offer = shown, current != nil || spread.hand.offers.isEmpty {
           card(offer, hand: spread.hand)
@@ -450,18 +466,19 @@ struct OfflineDesk: View {
         .accessibilityHidden(true)
       TextField(
         "Search", text: $query,
-        prompt: Text("A topic, or paste a link").foregroundStyle(DeskColor.muted)
+        prompt: Text(bibleOnly ? "A topic or Bible passage" : "A topic, or paste a link").foregroundStyle(DeskColor.muted)
       )
       .focused($typing)
       .textInputAutocapitalization(.never)
       .autocorrectionDisabled()
       .submitLabel(link == nil ? .search : .go)
       .onSubmit {
-        if let link { Task { await bring(link) } }
+        if bibleOnly { bibleQuestion = trimmed }
+        else if let link { Task { await bring(link) } }
       }
-      .accessibilityLabel("Find an article by topic, or paste a link")
+      .accessibilityLabel(bibleOnly ? "Find a Bible passage" : "Find an article by topic, or paste a link")
       if !query.isEmpty {
-        Button("Clear") { query = "" }
+        Button("Clear") { query = ""; bibleQuestion = "" }
           .font(.subheadline).foregroundStyle(DeskColor.soft)
           .frame(minWidth: 44, minHeight: 44)
           .buttonStyle(DeskPress())
@@ -714,7 +731,7 @@ private struct DeskPress: ButtonStyle {
   }
 }
 
-private struct DeskButton: ButtonStyle {
+struct DeskButton: ButtonStyle {
   var primary = false
   @Environment(\.isEnabled) private var enabled
 

@@ -64,7 +64,7 @@ extension AccountReader {
     return library.stories.count - before
   }
 
-  private func invoke<T: Decodable>(_ kind: String, _ path: String, _ args: [String: Any])
+  func invoke<T: Decodable>(_ kind: String, _ path: String, _ args: [String: Any])
     async throws -> T
   {
     try Task.checkCancellation()

@@ -43,6 +43,7 @@ struct AccountDeal: Equatable, Sendable {
   var cards: [AccountCard] = []
   var head = 0
   var shortest: AccountCard?
+  var revisit: Revisit?
   var cursor: String?
   var more = false
   var stalled = false
@@ -131,7 +132,9 @@ struct DeskHand: Equatable, Sendable {
     func offer(_ card: AccountCard) -> DeskOffer? {
       var copies = byKey[card.key] ?? []
       if card.unit == nil, let url = card.url { copies += byURL[url.secured] ?? [] }
-      let copy = copies.first { $0.accountID != nil } ?? copies.first
+      let copy = copies.first {
+        $0.accountID == account.ask?.owner && $0.accountID != nil && $0.remoteID == card.key
+      }
       let offer = copy?.finished == true ? nil : DeskOffer(card, copy: copy)
       for copy in copies { claimed.updateValue(offer, forKey: copy.id) }
       return offer
@@ -384,6 +387,10 @@ struct DeskHand: Equatable, Sendable {
     } else {
       let resume: Resume = try await source.query("sessions:getContinue", [:])
       next.cards = [resume.item?.card].compactMap { $0 }
+      if resume.ready == true && resume.item == nil {
+        let due: [Revisit]? = try? await source.query("lovedArticles:getDueForReview", [:])
+        next.revisit = due?.first
+      }
     }
     next.head = next.cards.count
     return next
@@ -505,6 +512,7 @@ private struct Resume: Decodable {
         reason: place ?? "Pick up where you stopped.", deferred: false)
     }
   }
+  let ready: Bool?
   let item: Item?
 }
 

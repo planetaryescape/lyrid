@@ -5,6 +5,8 @@ import type { Value } from "convex/values";
 import { useEffect } from "react";
 
 const queries = new Set([
+  "bible:preferences",
+  "lovedArticles:getDueForReview",
   "readerBootstrap:get",
   "readerBootstrap:progress",
   "sessions:getContinue",
@@ -36,9 +38,15 @@ const queries = new Set([
   "impressions:getByArticle",
 ]);
 
-const actions = new Set(["actions/addArticleByUrl:add"]);
+const actions = new Set([
+  "actions/addArticleByUrl:add",
+  "actions/bible:suggest",
+  "actions/bible:openReading",
+]);
 
 const mutations = new Set([
+  "lovedArticles:advanceReview",
+  "lovedArticles:snooze",
   "sessions:create",
   "sessions:recordInteraction",
   "sessions:updateStatus",

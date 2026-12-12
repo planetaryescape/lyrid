@@ -224,7 +224,7 @@ struct OfflineCopies {
 
   init(_ stories: [Story]) {
     for story in stories {
-      guard let remoteID = story.remoteID else { continue }
+      guard story.accountID != nil, let remoteID = story.remoteID else { continue }
       let part = Self.part(remoteID)
       if let unit = part.unit {
         if books[part.article] == nil { order.append(part.article) }

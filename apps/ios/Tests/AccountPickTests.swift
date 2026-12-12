@@ -43,6 +43,7 @@ import XCTest
     let paragraph = Array(repeating: "word", count: 210).joined(separator: " ")
     var story = Story(title: title, paragraphs: Array(repeating: paragraph, count: minutes))
     story.remoteID = remoteID
+    if remoteID != nil { story.accountID = "reader" }
     return story
   }
 
@@ -199,6 +200,30 @@ import XCTest
     let behind = DeskHand(stories: [copy], account: picks.deal)
     XCTAssertEqual(behind.offers.first?.ahead, true)
     XCTAssertEqual(behind.offers.first?.minutes, 6)
+  }
+
+  func testLegacyImportDoesNotReplaceConnectedArticle() async throws {
+    let desk = Desk()
+    desk.answers["sessions:getContinue"] = [resume(40)]
+    let picks = AccountPicks()
+    await picks.load(rest, from: desk)
+    var legacy = story("Tea", 10, remoteID: "a")
+    legacy.accountID = nil
+    let offer = try XCTUnwrap(DeskHand(stories: [legacy], account: picks.deal).offers.first)
+    XCTAssertNil(offer.story)
+    XCTAssertEqual(offer.card?.article, "a")
+  }
+
+  func testReviewOnlyWhenNoReadingIsInProgress() async {
+    let desk = Desk()
+    desk.answers["sessions:getContinue"] = [#"{"ready":true,"item":null}"#]
+    desk.answers["lovedArticles:getDueForReview"] = [
+      #"[{"articleId":"a","article":{"title":"Tea"},"daysSinceLastRead":40}]"#
+    ]
+    let picks = AccountPicks()
+    await picks.load(rest, from: desk)
+    XCTAssertEqual(picks.deal.revisit?.article.title, "Tea")
+    XCTAssertTrue(picks.deal.cards.isEmpty)
   }
 
   func testContinueNamesTheBookPart() async {
