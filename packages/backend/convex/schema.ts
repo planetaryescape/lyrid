@@ -1626,6 +1626,8 @@ export default defineSchema({
   // Highlighter and pen marks, re-anchored by text when the article renders.
   // A mark keeps the colour it was made in; rows without one follow the reader's current setting.
   highlights: defineTable({
+    occurrence: v.optional(v.number()),
+    clientKey: v.optional(v.string()),
     appleBooks: v.optional(appleBooksProvenance),
     licensedQuote: v.optional(v.boolean()),
     userId: v.string(),
@@ -1650,6 +1652,7 @@ export default defineSchema({
     .index("by_userId_and_articleId", ["userId", "articleId"])
     .index("by_userId_and_createdAt", ["userId", "createdAt"])
     .index("by_userId", ["userId"])
+    .index("by_user_client_key", ["userId", "clientKey"])
     .index("by_reader_highlight", ["readerHighlightId"])
     .index("by_userId_and_kind_and_color", ["userId", "kind", "color"])
     .index("by_userId_and_readerHighlightId", ["userId", "readerHighlightId"])

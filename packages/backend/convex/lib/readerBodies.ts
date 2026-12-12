@@ -131,6 +131,7 @@ export function markPresentation(row: Doc<"highlights">) {
     color: row.color,
     text: row.text,
     paragraphIndex: row.paragraphIndex,
+    occurrence: row.occurrence,
     unitIndex: row.unitIndex,
     createdAt: row.createdAt,
   };

@@ -3,6 +3,21 @@ import XCTest
 @testable import Marginalia
 
 @MainActor final class PassageInkTests: XCTestCase {
+  func testOverlappingAndRepeatedQuotesRoundTrip() async throws {
+    let reader = AccountReader()
+    var story = Story(title: "A", paragraphs: ["banana", "𝄞 Tea tea tea", "a  b a\nb"])
+    var state = ReaderSync(article: "id")
+    let rows = ["ana", "tea", "a b"].enumerated().map { i, text in
+      AccountMark(_id: String(i), text: text, paragraphIndex: i, kind: "highlight", occurrence: 1)
+    }
+    try await reader.exchangeInk(&story, state: &state, rows: rows)
+    for (i, offset) in [3, 11, 5].enumerated() {
+      let stroke = try XCTUnwrap(story.strokes(i).first)
+      XCTAssertEqual(stroke.offset, offset)
+      XCTAssertEqual(stroke.occurrence(in: story.paragraphs[i]), 1)
+    }
+  }
+
   func testAccountSelectionPreservesCodeIndentationAndPoetry() async throws {
     let lines = ["if x {\n    go()\n}", "The sky falls", "𝄞 The sky\n  falls again"]
     var story = Story(title: "Essay", paragraphs: lines)
@@ -60,6 +75,45 @@ import XCTest
     XCTAssertTrue(story.markedParagraphs.isEmpty)
   }
 
+  func testLegacyExactMatchAndRecolourDuringCreateRetry() async throws {
+    let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let library = Library(directory: folder)
+    let reader = AccountReader()
+    reader.owner = "a"
+    reader.library = library
+    library.activate("a")
+    var story = Story(
+      title: "Paper", paragraphs: ["a  b a b"], accountID: "a", sync: ReaderSync(article: "id"))
+    story.mark(0, range: NSRange(location: 5, length: 3), kind: "highlight", color: "pink")
+    try library.add(story)
+    var state = try XCTUnwrap(story.sync)
+    let legacy = AccountMark(_id: "legacy", text: "a b", paragraphIndex: 0, kind: "highlight", color: "pink")
+    var calls = [String]()
+    reader.transport = { _, path, args in
+      calls.append(path)
+      if path == "highlights:create" {
+        XCTAssertEqual(args["color"] as? String, "pink")
+        return Data(#""new""#.utf8)
+      }
+      XCTAssertEqual(args["color"] as? String, "blue")
+      return Data("null".utf8)
+    }
+    var copy = story
+    try await reader.exchangeInk(&copy, state: &state, rows: [legacy])
+    XCTAssertEqual(copy.strokes(0).map(\.remote), ["legacy"])
+    XCTAssertTrue(calls.isEmpty)
+    state = try XCTUnwrap(story.sync)
+    var pending = try XCTUnwrap(story.strokes(0).first)
+    pending.sentParagraph = 0
+    pending.sentOccurrence = 1
+    state.sendingStroke = pending
+    story.ink?[pending.id]?.color = "blue"
+    try await reader.exchangeInk(&story, state: &state, rows: [])
+    XCTAssertEqual(calls, ["highlights:create", "highlights:setColor"])
+    XCTAssertEqual(state.ink?[pending.id]?.color, "blue")
+  }
+
   func testRefreshMergesEditsByStrokeAndPreservesDeletion() {
     var a = PassageInk(paragraph: 0, text: "a", offset: 0, kind: "highlight", color: "yellow")
     let b = PassageInk(paragraph: 1, text: "b", offset: 0, kind: "underline", color: "cobalt")
@@ -107,6 +161,8 @@ import XCTest
       case "highlights:create":
         XCTAssertEqual(args["text"] as? String, "tea")
         XCTAssertEqual(args["kind"] as? String, "underline")
+        XCTAssertEqual(args["clientKey"] as? String, story.ink?.keys.first?.uuidString)
+        XCTAssertEqual(args["occurrence"] as? Int, 0)
         created = true
         calls.append(path)
         return Data(#""new""#.utf8)
