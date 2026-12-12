@@ -2,6 +2,8 @@
 import { expect, it, vi } from "vitest";
 import { readingClient } from "./ios-reader";
 
+vi.mock("./sanitize", () => ({ sanitizeHtml: (text: string) => text }));
+
 it("only prepares page credit for matching leaf paragraphs", async () => {
   const client = {
     action: vi.fn(),
