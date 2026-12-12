@@ -1205,3 +1205,18 @@ describe("topic picker", () => {
     });
   });
 });
+
+it("opens the shared link without importing it until the reader chooses", async () => {
+  const link = "https://example.com/essay?a=1&b=2#paragraph";
+  window.history.replaceState(
+    null,
+    "",
+    `/#article=${encodeURIComponent(link)}`,
+  );
+  await act(async () => root.render(<ArticleFinder />));
+  expect(host.querySelector<HTMLInputElement>('[role="combobox"]')?.value).toBe(
+    link,
+  );
+  expect(window.location.hash).toBe("");
+  expect(addByUrl).not.toHaveBeenCalled();
+});

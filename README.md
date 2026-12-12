@@ -49,6 +49,7 @@ bun run build
 - [Import an Apple Books EPUB, highlights and notes](docs/apple-books-import.md)
 - [Use the reader and keyboard shortcuts](docs/reader-guide.md)
 - [Use your phone and install the PWA](docs/mobile-and-pwa.md)
+- [Read and listen offline with the native iOS app](apps/ios/README.md)
 - [Understand the architecture](ARCHITECTURE.md)
 - [Product boundaries](PRODUCT.md) and [recorded decisions](docs/decisions.md)
 - [Web design conventions](apps/web/DESIGN.md)
