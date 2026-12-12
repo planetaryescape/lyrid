@@ -5,6 +5,8 @@ import WebKit
   nonisolated static let root = URL(string: "https://reader.bhekani.com/")!
   let browser: WKWebView
   var address: URL?
+  private var requested: URL?
+  var retryURL: URL { requested ?? address ?? Self.root }
   var failed = false
   var loading = false
   var reading: Bool { address?.path.hasPrefix("/read/") == true }
@@ -50,6 +52,7 @@ import WebKit
     guard Self.internalPage(url) else { return }
     failed = false
     loading = true
+    requested = url
     browser.load(URLRequest(url: url))
   }
 
@@ -81,6 +84,7 @@ import WebKit
   }
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    requested = nil
     loading = false
     failed = false
   }
@@ -103,29 +107,44 @@ import WebKit
     loading = false
   }
 
+  static let snapshotScript = """
+    const body = document.querySelector('[data-article-body]');
+    if (!body) return null;
+    if (body.closest('.licensed-bible-view,.licensed-bible-text')) return {restricted:'true'};
+    const copy = body.cloneNode(true);
+    copy.querySelectorAll('.annotation-mark sup,.note-unfold,.companion-unfold,[data-reader-ui],[data-marginalia-ui],button,script,style').forEach(node => node.remove());
+    const title = document.querySelector('article h1,main h1,h1')?.innerText || document.title;
+    const meta = body.closest('article')?.dataset || {};
+    return {title, html: copy.innerHTML, id: meta.readingId || '', unit: meta.readingUnit || '',
+      source: meta.readingSource || '', author: meta.readingAuthor || ''};
+    """
+
   func snapshot() async throws -> Story {
     guard let id = currentID, let url = address, Self.internalPage(url) else {
       throw ReaderError.empty
     }
-    let script = """
-      const body = document.querySelector('[data-article-body]');
-      if (!body) return null;
-      if (body.closest('.licensed-bible-view,.licensed-bible-text')) return {restricted:'true'};
-      const copy = body.cloneNode(true);
-      copy.querySelectorAll('.note-unfold,.companion-unfold,[data-reader-ui],[data-marginalia-ui],button,script,style').forEach(node => node.remove());
-      const title = document.querySelector('article h1,main h1,h1')?.innerText || document.title;
-      return {title, html: copy.innerHTML};
-      """
     guard
       let result = try await browser.callAsyncJavaScript(
-        script, arguments: [:], in: nil, contentWorld: .defaultClient) as? [String: String],
+        Self.snapshotScript, arguments: [:], in: nil, contentWorld: .defaultClient)
+        as? [String: String],
       currentID == id
     else { throw ReaderError.empty }
     if result["restricted"] != nil { throw ReaderError.licensed }
     guard let html = result["html"], !html.isEmpty else { throw ReaderError.empty }
+    return try await Self.copy(result, at: url)
+  }
+
+  static func copy(_ result: [String: String], at url: URL) async throws -> Story {
+    guard let html = result["html"], !html.isEmpty,
+      result["id"] == url.lastPathComponent
+    else { throw ReaderError.empty }
+    let unit = result["unit"].flatMap { Int($0) }
+    let id = url.lastPathComponent + (unit.map { "?unit=" + String($0) } ?? "")
     let title = result["title"] ?? "Article"
     return try await Task.detached {
       var story = try Story.extract("<article>" + html + "</article>", url: url)
+      story.url = result["source"].flatMap { URL(string: $0) }.flatMap { $0.isArticle ? $0 : nil }
+      story.author = result["author"].flatMap { $0.isEmpty ? nil : $0 }
       story.title = title
       story.remoteID = id
       return story

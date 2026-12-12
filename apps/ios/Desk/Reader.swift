@@ -76,7 +76,8 @@ struct Reader: View {
           follow = true
         }
         let start = startAt ?? story.position
-        place = story.paragraphs.indices.contains(start) ? start : 0
+        if !follow && start != story.position { returnTo = story.position }
+        place = (0...story.paragraphs.count).contains(start) ? start : 0
         top = startAt == nil && place == 0 ? -1 : place
       }
       .onDisappear { remember() }
