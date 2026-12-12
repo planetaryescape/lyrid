@@ -74,9 +74,11 @@ extension Story {
   }
 
   mutating func mark(_ i: Int, range: NSRange, kind: String, color: String) {
-    guard paragraphs.indices.contains(i), let part = Range(range, in: paragraphs[i]), !part.isEmpty
+    guard paragraphs.indices.contains(i), let part = Range(range, in: paragraphs[i]),
+      !part.isEmpty, NSRange(part, in: paragraphs[i]) == range
     else { return }
     let text = String(paragraphs[i][part])
+    guard !text.isEmpty, text.utf16.count == range.length else { return }
     if let same = strokes(i).first(where: {
       $0.offset == range.location && $0.text == text && $0.kind == kind && !$0.imported
     }) {
