@@ -209,7 +209,7 @@ struct RoomTopics: View {
             Text(topic.name).font(.headline)
             ProgressView(value: topic.minutes, total: max(0.1, topics.first?.minutes ?? 0))
             Text(
-              "\(topic.minutes.formatted()) min · \(topic.articles) read · \(topic.finished) finished · \(topic.skipped) skipped"
+              "\(topic.minutes.formatted()) min · \(topic.articles) read · \(topic.finished)\(topic.outcomesPartial ? "+" : "") finished · \(topic.skipped)\(topic.outcomesPartial ? "+" : "") skipped"
             )
             .font(.subheadline).foregroundStyle(.secondary)
           }.multilineTextAlignment(.leading)
@@ -266,7 +266,9 @@ struct RoomActivity: Decodable {
     -> some View
   {
     RoomSection(title: "Marks and notes") {
-      if articles.isEmpty { Text("No marks or notes in this period.").foregroundStyle(.secondary) }
+      if articles.isEmpty && !partial && !articlesPartial {
+        Text("No marks or notes in this period.").foregroundStyle(.secondary)
+      }
       ForEach(articles, id: \.articleId) { article in
         VStack(alignment: .leading, spacing: 6) {
           RoomArticle(

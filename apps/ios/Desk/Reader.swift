@@ -253,7 +253,7 @@ struct Reader: View {
     let marked = story.marks.contains(i)
     let speaking = player.story?.id == story.id && player.index == i
     return VStack(alignment: .leading, spacing: 10) {
-      let words = story.pageSource?.paragraphWords
+      let words = story.pageSource?.nativeWords ?? story.pageSource?.paragraphWords
       let count = words?.indices.contains(i) == true ? words?[i] ?? 0 : 0
       Text(story.paragraphs[i])
         .font(.system(size: base * scale, design: serif ? .serif : .default))

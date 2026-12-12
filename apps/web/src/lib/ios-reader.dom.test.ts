@@ -10,8 +10,9 @@ it("only prepares page credit for matching leaf paragraphs", async () => {
       .mockResolvedValueOnce("me")
       .mockResolvedValueOnce({
         article: {
+          title: "Tea",
           contentHtml:
-            "<blockquote><p>Tea &amp; coffee</p></blockquote><p>Water</p>",
+            "<h1>Tea</h1><div>Loose</div><blockquote><p>Tea &amp; coffee</p></blockquote><p>Water</p>",
         },
       })
       .mockResolvedValueOnce("me")
@@ -25,11 +26,15 @@ it("only prepares page credit for matching leaf paragraphs", async () => {
   const args = {
     articleId: "a",
     timeZone: "UTC",
-    paragraphs: ["Tea & coffee", "Water"],
+    paragraphs: ["Loose", "Tea & coffee", "Water"],
   };
   await expect(
     send("me", "mutation", "readingPages:prepareSource", args),
-  ).resolves.toEqual({ sourceId: "page" });
+  ).resolves.toEqual({
+    sourceId: "page",
+    nativeIndices: [-1, 1, 2],
+    nativeWords: [0, 3, 1],
+  });
   await expect(
     send("me", "mutation", "readingPages:prepareSource", args),
   ).resolves.toBeNull();
@@ -37,7 +42,7 @@ it("only prepares page credit for matching leaf paragraphs", async () => {
   expect(client.mutation.mock.calls[0]?.[1]).toEqual({
     articleId: "a",
     timeZone: "UTC",
-    paragraphWords: [3, 1],
+    paragraphWords: [1, 3, 1],
     sourceKey: expect.any(String),
   });
 });

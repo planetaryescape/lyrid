@@ -181,8 +181,10 @@ extension AccountReader {
       fields["visitId"] = (sample?.id ?? state.visit).uuidString.lowercased()
       fields["startedAt"] = floor((sample?.start ?? state.started).timeIntervalSince1970 * 1000)
       fields["updatedAt"] = floor(now.timeIntervalSince1970 * 1000)
+      if let zone = sample?.timeZone ?? sample?.pageCredit?.timeZone {
+        format.timeZone = TimeZone(identifier: zone)
+      }
       if let credit = sample?.pageCredit {
-        format.timeZone = TimeZone(identifier: credit.timeZone)
         fields["pageCredit"] = credit.fields
       }
       fields["day"] = format.string(from: now)

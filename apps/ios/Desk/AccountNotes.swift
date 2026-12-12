@@ -181,9 +181,9 @@ extension AccountReader: NotesSource {}
       if !quote.isEmpty {
         items.append(URLQueryItem(name: "quote", value: quote))
         if let paragraph { items.append(URLQueryItem(name: "p", value: String(paragraph))) }
-        if let note { items.append(URLQueryItem(name: "note", value: note)) }
-        if let answer { items.append(URLQueryItem(name: "answer", value: answer)) }
       }
+      if let note { items.append(URLQueryItem(name: "note", value: note)) }
+      if let answer { items.append(URLQueryItem(name: "answer", value: answer)) }
       guard !items.isEmpty, var parts = URLComponents(url: page, resolvingAgainstBaseURL: false)
       else { return page }
       parts.queryItems = items

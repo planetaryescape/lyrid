@@ -28,7 +28,7 @@ Open the Account menu on the desk to manage sources, choose a Bible translation 
 
 Open Notes for the idea map. Switch to the list to search your notes, highlights and kept answers.
 
-For account articles, Listen offers device voice or natural narration. Natural narration needs a connection and uses your account provider credits. Use device voice when you plan to go offline.
+For account articles, Listen offers device voice or natural narration. Natural narration needs a connection and uses OpenRouter credit. Use device voice when you plan to go offline.
 
 Earlier downloads, pasted text and links saved only on this device remain visible after sign-out. Device backups may include all copies. Deleting the app can lose local notes and edits waiting to sync. Deleting a download leaves the account copy alone.
 

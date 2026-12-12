@@ -169,16 +169,31 @@ export function readingClient(
       template.innerHTML = sanitizeHtml(contentHtml || content || "");
       const blocks =
         "p, li, h1, h2, h3, h4, h5, h6, blockquote, pre, figcaption";
-      const text = Array.from(template.content.querySelectorAll(blocks))
-        .filter((el) => !el.querySelector(blocks) && el.textContent?.trim())
-        .map((el) => el.textContent ?? "");
+      const leaves = Array.from(
+        template.content.querySelectorAll(blocks),
+      ).filter((el) => !el.querySelector(blocks) && el.textContent?.trim());
+      const text = leaves.map((el) => el.textContent ?? "");
       const clean = (value: string) => value.trim().replace(/\s+/gu, " ");
-      if (
-        !text.length ||
-        text.length !== paragraphs.length ||
-        text.some((p, i) => clean(p) !== clean(String(paragraphs[i])))
-      )
-        return null;
+      const native = paragraphs.map((value) => clean(String(value)));
+      const nativeWords = native.map(() => 0);
+      const nativeIndices: number[] = [];
+      let cursor = 0;
+      for (const [i, line] of text.entries()) {
+        const normalized = clean(line);
+        if (
+          leaves[i]?.tagName === "H1" &&
+          normalized === clean(source.article.title ?? "")
+        ) {
+          nativeIndices.push(-1);
+          continue;
+        }
+        const index = native.indexOf(normalized, cursor);
+        if (index < 0) return null;
+        nativeIndices.push(index);
+        nativeWords[index] = countWords(line);
+        cursor = index + 1;
+      }
+      if (!cursor) return null;
       if (
         !active() ||
         owner !== (await client.query(identity, {})) ||
@@ -196,7 +211,9 @@ export function readingClient(
         },
       );
       if (!active()) throw new Error("Account changed");
-      return prepared?.sourceId ? prepared : null;
+      return prepared?.sourceId
+        ? { ...prepared, nativeIndices, nativeWords }
+        : null;
     }
     const result =
       kind === "query"

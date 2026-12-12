@@ -53,4 +53,34 @@ import XCTest
     _ = try await speech.load()
     XCTAssertEqual(calls, ["userSettings:getSpeechVoice", "narration:prepare", "speech:clip"])
   }
+
+  func testFailedPrefetchRetriesAndReadyNextClipSurvivesSeek() async throws {
+    let reader = AccountReader()
+    reader.owner = "me"
+    let story = Story(
+      title: "Test", paragraphs: ["A", "B", "C"], accountID: "me", sync: ReaderSync(article: "id"))
+    let speech = try XCTUnwrap(AccountSpeech(story: story, account: reader))
+    var attempts = [String: Int]()
+    reader.transport = { _, path, args in
+      switch path {
+      case "userSettings:getSpeechVoice": return Data(#"{"selected":"heart","voices":[]}"#.utf8)
+      case "narration:prepare":
+        let text = try XCTUnwrap(args["text"] as? String)
+        attempts[text, default: 0] += 1
+        if text == "B" && attempts[text] == 1 { throw ReaderError.service }
+        return try JSONEncoder().encode(["text": text])
+      case "speech:clip": return Data(#""YWJj""#.utf8)
+      default: throw ReaderError.service
+      }
+    }
+    _ = try await speech.load()
+    for _ in 0..<100 where attempts["B"] == nil { await Task.yield() }
+    XCTAssertEqual(attempts["B"], 1)
+    speech.cursor = 1
+    _ = try await speech.load()
+    for _ in 0..<100 where attempts["C"] == nil { await Task.yield() }
+    speech.seek(2)
+    _ = try await speech.load()
+    XCTAssertEqual(attempts, ["A": 1, "B": 2, "C": 1])
+  }
 }

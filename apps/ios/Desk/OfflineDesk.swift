@@ -133,7 +133,7 @@ struct OfflineDesk: View {
       if ask.resting || picks.deal.phase == .failed { visit += 1 }
     }
     .task(id: "\(account.owner ?? "")-\(account.preferenceRevision)") {
-      if account.owner == nil { bibleOnly = false }
+      bibleOnly = false
       guard account.owner != nil else { return }
       let preferences: ReadingPreferences? = try? await account.query("bible:preferences")
       if !Task.isCancelled { bibleOnly = preferences?.bibleOnly == true }

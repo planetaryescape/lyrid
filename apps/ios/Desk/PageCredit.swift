@@ -3,6 +3,8 @@ import Foundation
 struct PageSource: Codable, Equatable {
   let sourceId: String
   let paragraphWords: [Int]
+  var nativeIndices: [Int]?
+  var nativeWords: [Int]?
   var coverage: String
   let timeZone: String
   let goalWords: Int?
@@ -61,7 +63,8 @@ struct PageClock {
     for (i, words) in source.paragraphWords.enumerated() {
       let cells = (words + 7) / 8
       defer { offset += cells }
-      guard let range = visible[i] else { continue }
+      let native = source.nativeIndices.flatMap { $0.indices.contains(i) ? $0[i] : nil } ?? i
+      guard let range = visible[native] else { continue }
       for index in range.clamped(to: 0..<cells) {
         let cell = offset + index
         let n = cell / 4

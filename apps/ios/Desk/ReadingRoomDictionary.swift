@@ -30,7 +30,8 @@ struct RoomWords: Decodable {
     }
 
     func matches(_ query: String) -> Bool {
-      query.isEmpty || word.localizedStandardContains(query)
+      let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+      return query.isEmpty || word.localizedStandardContains(query)
         || sense.localizedStandardContains(query)
     }
   }

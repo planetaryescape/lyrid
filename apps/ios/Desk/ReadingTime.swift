@@ -4,6 +4,7 @@ struct ReadingTime: Codable, Equatable {
   let id: UUID
   let start: Date
   var end: Date
+  var timeZone: String?
   var pageCredit: PageCredit?
   func day(in zone: String) -> String {
     let format = DateFormatter()
@@ -31,7 +32,9 @@ extension Reader {
     guard story.sync != nil, story.sync?.unit == nil, phase == .active else { return }
     let start = Date()
     lastActivity = start
-    var sample = ReadingTime(id: UUID(), start: start, end: start)
+    var sample = ReadingTime(
+      id: UUID(), start: start, end: start,
+      timeZone: story.pageSource?.timeZone ?? TimeZone.current.identifier)
     var clock = PageClock()
     var saved = start
     while !Task.isCancelled {
@@ -42,15 +45,19 @@ extension Reader {
       if let zone = story.pageSource?.timeZone, let timeZone = TimeZone(identifier: zone) {
         calendar.timeZone = timeZone
       }
-      if !calendar.isDate(sample.start, inSameDayAs: now) {
-        sample = ReadingTime(id: UUID(), start: now, end: now)
+      if sample.timeZone != calendar.timeZone.identifier
+        || !calendar.isDate(sample.start, inSameDayAs: now)
+      {
+        sample = ReadingTime(
+          id: UUID(), start: now, end: now, timeZone: calendar.timeZone.identifier)
       }
       let previous = sample.active
       sample.tick(
         at: now, lastActivity: lastActivity,
         listening: player.playing && player.story?.id == story.id)
       if var source = story.pageSource {
-        let ms = readingText && !player.playing ? sample.active - previous : 0
+        let listening = player.playing && player.story?.id == story.id
+        let ms = readingText && !listening ? sample.active - previous : 0
         clock.count(ms, visible: visibleCells, source: &source, sample: &sample)
         if source != story.pageSource { story.pageSource = source }
       }

@@ -137,6 +137,7 @@ struct Workspace: View {
   }
 
   private func visit(_ url: URL) {
+    destination = nil
     account.open(url)
     offline = false
   }
