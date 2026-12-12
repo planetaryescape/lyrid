@@ -122,6 +122,7 @@ struct OfflineDesk: View {
     }
     .animation(motion, value: typing)
     .sensoryFeedback(.selection, trigger: time)
+    .pdfDrop(isEnabled: !bibleOnly)
     .onAppear { visible = true }
     .onDisappear { visible = false }
     .onChange(of: query) { failure = nil; if trimmed.isEmpty { bibleQuestion = "" } }
