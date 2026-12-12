@@ -3,7 +3,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { ownedArticle, ownedArticleCard, requireArticle } from "./access";
 import { wakeExtraction } from "./articleExtraction";
-import { syncBookFinished, wasBookReset } from "./books";
+import { bookResetProgress, syncBookFinished } from "./books";
 import { liveImport, markImportReady } from "./documentImports";
 import {
   action,
@@ -138,16 +138,21 @@ export const restore = mutation({
   handler: async (ctx, args) => {
     const before = await requireArticle(ctx, args.articleId, ctx.readerId);
     if (before.finishedAt === undefined) {
-      const resetChapters =
+      const progress =
         before.bookUnitCount !== undefined &&
-        args.expectedFinishedAt !== undefined &&
-        (await wasBookReset(
-          ctx,
-          ctx.readerId,
-          before._id,
-          args.expectedFinishedAt,
-        ));
-      return { changed: false, resetChapters };
+        args.expectedFinishedAt !== undefined
+          ? await bookResetProgress(
+              ctx,
+              ctx.readerId,
+              before._id,
+              args.expectedFinishedAt,
+            )
+          : null;
+      return {
+        changed: false,
+        resetChapters: progress !== null,
+        ...(progress ? { progress } : {}),
+      };
     }
     if (
       args.expectedFinishedAt !== undefined &&

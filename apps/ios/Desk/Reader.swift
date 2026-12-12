@@ -342,6 +342,7 @@ struct Reader: View {
       PassageText(
         line: story.paragraphs[i], size: base * scale, serif: serif, spacing: spacing,
         justified: justify, marks: story.strokes(i),
+        openMargin: { passage = Passage(id: i) },
         mark: { range, kind, color in
           story.mark(i, range: range, kind: kind, color: color)
           library.save()

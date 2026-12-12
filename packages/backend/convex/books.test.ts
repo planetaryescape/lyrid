@@ -596,7 +596,10 @@ describe("marking a book unread", () => {
         expectedFinishedAt,
       });
     expect(await restore()).toEqual({ changed: true, resetChapters: true });
-    expect(await restore()).toEqual({ changed: false, resetChapters: true });
+    expect(await restore()).toMatchObject({
+      changed: false,
+      resetChapters: true,
+    });
     expect(
       (await f.owner.query(api.books.get, { articleId: id }))
         ?.furthestParagraph,
@@ -609,6 +612,17 @@ describe("marking a book unread", () => {
       },
     );
     expect((await picks(f.owner, 30))[0].book).toMatchObject({ unitIndex: 0 });
+    await f.owner.mutation(api.books.recordProgress, {
+      articleId: id,
+      unitIndex: 0,
+      scrollPercent: 10,
+      paragraphIndex: 3,
+    });
+    expect(await restore()).toMatchObject({
+      changed: false,
+      resetChapters: true,
+      progress: { unit: 0, paragraph: 3, scroll: 10 },
+    });
   });
 
   it("keeps the place of a book that was only archived", async () => {

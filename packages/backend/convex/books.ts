@@ -211,7 +211,9 @@ export async function syncBookFinished(
   const readToEnd = book.finishedThrough >= book.unitCount - 1;
   await ctx.db.patch("books", book._id, {
     finished: false,
-    resetFromFinishedAt: readToEnd ? resetFromFinishedAt : undefined,
+    resetFromFinishedAt: readToEnd
+      ? resetFromFinishedAt
+      : book.resetFromFinishedAt,
     ...(readToEnd
       ? {
           finishedThrough: -1,
@@ -224,14 +226,20 @@ export async function syncBookFinished(
   return readToEnd;
 }
 
-export async function wasBookReset(
+export async function bookResetProgress(
   ctx: MutationCtx,
   userId: string,
   articleId: Id<"articles">,
   finishedAt: number,
 ) {
   const book = await bookRow(ctx, userId, articleId);
-  return book?.resetFromFinishedAt === finishedAt && book.furthestUnit === -1;
+  if (book?.resetFromFinishedAt !== finishedAt) return null;
+  return {
+    unit: book.furthestUnit,
+    paragraph: book.furthestParagraph,
+    scroll: book.furthestScroll,
+    finishedThrough: book.finishedThrough,
+  };
 }
 
 // --- What the reader and the desk read ---
@@ -318,7 +326,6 @@ export const recordProgress = mutation({
     if (changed)
       await ctx.db.patch("books", book._id, {
         ...next,
-        resetFromFinishedAt: undefined,
         // The paragraph belongs to the place it was measured at
         ...(moved
           ? {
