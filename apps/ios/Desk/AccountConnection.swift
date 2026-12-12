@@ -1,0 +1,108 @@
+import Foundation
+import WebKit
+
+@MainActor final class AccountChannel: NSObject, WKScriptMessageHandler {
+  weak var reader: AccountReader?
+
+  func userContentController(
+    _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
+  ) {
+    guard message.frameInfo.isMainFrame, let url = message.frameInfo.request.url,
+      AccountReader.internalPage(url), let key = message.body as? String, let reader,
+      message.webView === reader.browser
+    else { return }
+    reader.connected(key.isEmpty ? nil : key)
+  }
+}
+
+struct Acknowledgement: Decodable {
+  init(from decoder: Decoder) throws {}
+}
+
+extension AccountReader {
+  func connected(_ key: String?) {
+    if owner != key {
+      syncIssue = nil
+      lastRefresh = nil
+    }
+    owner = key
+    offlineOwner = key
+    preferences.set(key, forKey: "downloadOwner")
+    library?.activate(key)
+    if key != nil { queueSync() }
+  }
+
+  func query<T: Decodable>(_ path: String, _ args: [String: Any] = [:]) async throws -> T {
+    try await invoke("query", path, args)
+  }
+
+  func mutate<T: Decodable>(_ path: String, _ args: [String: Any]) async throws -> T {
+    try await invoke("mutation", path, args)
+  }
+
+  func send(_ path: String, _ args: [String: Any]) async throws {
+    let _: Acknowledgement = try await mutate(path, args)
+  }
+
+  func saveLink(_ url: URL) async throws -> Story {
+    struct Added: Decodable { let articleId: String }
+    guard url.isArticle else { throw ReaderError.invalid }
+    let added: Added = try await invoke(
+      "action", "actions/addArticleByUrl:add", ["url": url.absoluteString])
+    try await send("savedArticles:save", ["articleId": added.articleId])
+    return try await readArticle(added.articleId)
+  }
+
+  func downloadUnread() async throws -> Int {
+    guard let owner, let library else { throw ReaderError.login }
+    let items: [DeskService.Item] = try await query("articles:listUnread")
+    var copies = await Story.importing(items)
+    guard self.owner == owner else { throw ReaderError.login }
+    try Task.checkCancellation()
+    for i in copies.indices {
+      guard let key = copies[i].remoteID else { continue }
+      copies[i].accountID = owner
+      copies[i].sync = ReaderSync(article: key)
+    }
+    let before = library.stories.count
+    try library.insert(copies.reversed())
+    return library.stories.count - before
+  }
+
+  func invoke<T: Decodable>(_ kind: String, _ path: String, _ args: [String: Any])
+    async throws -> T
+  {
+    try Task.checkCancellation()
+    guard let owner else { throw ReaderError.login }
+    let data: Data
+    if let transport {
+      data = try await transport(kind, path, args)
+    } else {
+      guard let url = browser.url, Self.internalPage(url) else { throw ReaderError.login }
+      let script = """
+        if (location.origin !== 'https://reader.bhekani.com' || !window.marginaliaReader) throw Error('Not connected');
+        if (!navigator.onLine) throw Error('Offline');
+        const controller = new AbortController();
+        let timer;
+        const timeout = new Promise((_, reject) => {timer = setTimeout(() => { controller.abort(); reject(Error('Offline')); }, 20000)});
+        try {
+          const request = window.marginaliaReader(account,kind,path,input,controller.signal);
+          const result = await Promise.race([request, timeout]);
+          return JSON.stringify(result ?? null);
+        } finally { clearTimeout(timer); }
+        """
+      do {
+        let value = try await browser.callAsyncJavaScript(
+          script,
+          arguments: [
+            "kind": kind, "path": path, "input": args, "account": owner,
+          ], in: nil, contentWorld: .page)
+        guard let json = value as? String else { throw ReaderError.service }
+        data = Data(json.utf8)
+      } catch { throw ReaderError.service }
+    }
+    guard self.owner == owner else { throw ReaderError.login }
+    if kind == "query" { try Task.checkCancellation() }
+    return try JSONDecoder().decode(T.self, from: data)
+  }
+}

@@ -2,15 +2,15 @@
 
 Install Marginalia Reading Desk from the Personal group in TestFlight on iOS or iPadOS 26 or later.
 
-The account view opens reader.bhekani.com in WebKit. Sign in to use your usual desk, notes, reading history and listening settings. Choose how much time you have or continue where you left off.
+The desk opens with a choice of 5, 10, 20 or 30+ minutes. It offers one piece at a time. Sign in to use your usual desk, notes, reading history and listening settings. Choose how much time you have or continue where you left off.
 
 ## Take an article offline
 
-Open an account article and tap Download after the text loads. Device voice downloads the text and starts listening. These actions copy the visible article or book section. They do not download an entire book.
+In build 3, opening an account article in the native reader saves a copy. In Library, open a book to download one chapter or the whole book. Leave the app open until the download finishes. If it stops, start it again to fetch the remaining chapters. Licensed Bible passages need a connection.
 
 In Safari, share a link with Marginalia and tap **Save for later**. Open Marginalia online to download the text. Check **On this device → Library** before going offline. If a site needs a subscription or JavaScript, use **Add link or text → Text**. To send a downloaded link to your account, hold the article in Library, choose **Add to account…** and confirm in the finder.
 
-Under **On this device**, use the plus menu to download up to 100 of your newest readable unread articles. This excludes books and Bible passages. Sign in again with your password and, if prompted, your authenticator or recovery code. The importer uses HTML when it contains at least 90% of the plain text by character count, ignoring spaces and decoding entities. It keeps the plain text otherwise. It skips existing copies to preserve your notes.
+Use the add menu to download up to 100 of your newest readable unread articles. This excludes books and Bible passages. If you use the separate importer while signed out, sign in with your password and, if prompted, your authenticator or recovery code. The importer uses HTML when it contains at least 90% of the plain text by character count, ignoring spaces and decoding entities. It keeps the plain text otherwise. It skips existing copies to preserve your notes.
 
 ## Read a download
 
@@ -20,7 +20,9 @@ Under **On this device**, use the plus menu to download up to 100 of your newest
 - Use the type controls to adjust size, switch fonts or use warm paper.
 - The local companion needs a compatible device with Apple Intelligence enabled and its model downloaded. Kept answers stay separate from your writing. You can reflect and rate a piece without the model.
 
-The account view and the SwiftUI reader for downloads have separate notes and progress. Edits to downloads stay on this device and can appear in device backups. All accounts share one local library. Signing out leaves it in place. Deleting the app can lose your notes. Deleting a download leaves the account copy alone.
+When you reconnect, the app syncs account reading positions, highlights, notes, kept answers, reflections, ratings and saved items. Signing out hides build 3 account downloads. If you reopen the app offline, choose **Unlock offline downloads** and confirm with Face ID, Touch ID or your device passcode. The account view uses WebKit for sign-in, the idea map, sources, Bible reading and settings.
+
+Earlier downloads, pasted text and links saved only on this device remain visible after sign-out. Device backups may include all copies. Deleting the app can lose local notes and edits waiting to sync. Deleting a download leaves the account copy alone.
 
 ## Check an upgrade and release
 

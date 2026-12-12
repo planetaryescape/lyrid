@@ -35,6 +35,23 @@ import XCTest
     try XCTUnwrap(URL(string: "https://example.com/" + UUID().uuidString))
   }
 
+  func testAccountDownloadsStayHiddenUntilActivationAndNeverSuppressDeviceCopies() throws {
+    let store = library()
+    let url = try address()
+    let local = Story(title: "Shared", url: url, paragraphs: ["A"])
+    let remote = Story(title: "Account", url: url, paragraphs: ["B"], remoteID: "b", accountID: "me")
+    XCTAssertThrowsError(try store.insert([local, remote]))
+    XCTAssertTrue(store.stories.isEmpty)
+    store.activate("me")
+    try store.insert([remote, local])
+    let cold = library()
+    XCTAssertEqual(cold.stories.map(\.title), ["Shared"])
+    cold.activate("me")
+    XCTAssertEqual(cold.stories.count, 2)
+    cold.activate(nil)
+    XCTAssertEqual(cold.stories.map(\.title), ["Shared"])
+  }
+
   func testMigratesExistingLibraryWithEveryFieldAndOrder() throws {
     var first = Story(title: "First", paragraphs: ["One", "Two"])
     first.position = 1

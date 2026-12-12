@@ -125,11 +125,19 @@ export default function PrivacyPage() {
 
       <h2>Reading on iPhone and iPad</h2>
       <p>
-        The account view uses the same service as the web app. When you choose
-        On this device, the app stores downloads, notes, highlights and progress
-        separately on your device. They can appear in device backups. Signing
-        out leaves these copies in place. Anyone who can open the app can read
-        downloads from any account on that device.
+        From build 3, the app saves account articles and book chapters on your
+        device. When you reconnect to the same account, the app sends your
+        reading position, reading time, highlights, notes, ratings, reflections,
+        saved items and answers you keep to your account. Signing out hides
+        those downloads. Signing back in restores access. If you reopen the app
+        offline before signing out, you can unlock downloads with your device
+        passcode, Face ID or Touch ID. Device backups can include them.
+      </p>
+      <p>
+        Pasted text, links saved only on this device and downloads from earlier
+        builds stay separate. Anyone who can open the app can read these local
+        copies, even after you sign out. Deleting the app can erase local work
+        and changes waiting to sync.
       </p>
       <p>
         Sharing a link saves it in the Keychain until the app downloads it or

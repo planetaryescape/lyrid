@@ -13,6 +13,11 @@ struct Draft: Hashable {
 struct Reader: View {
   @Binding var story: Story
   var startAt: Int? = nil
+  var changeChapter: (Story) -> Void
+  var openAccount: (URL) -> Void
+  @Environment(\.scenePhase) var phase
+  @State var lastActivity = Date()
+  @State private var chapters = false
   @Environment(Library.self) var library
   @Environment(Narrator.self) var player
   @Environment(\.dismiss) var dismiss
@@ -65,6 +70,7 @@ struct Reader: View {
       }
       .onChange(of: top) { _, value in
         if scrolling, let value {
+          lastActivity = Date()
           place = value
           moved = true
         }
@@ -80,6 +86,9 @@ struct Reader: View {
         place = (0...story.paragraphs.count).contains(start) ? start : 0
         top = startAt == nil && place == 0 ? -1 : place
       }
+      .task(id: phase) { await measureReading() }
+      .onChange(of: phase) { if phase != .active { remember() } }
+      .onChange(of: passage?.id) { lastActivity = Date() }
       .onDisappear { remember() }
   }
 
@@ -107,6 +116,16 @@ struct Reader: View {
       }
       .sheet(isPresented: $summary) {
         Margin(story: $story, index: nil, draft: .constant(Draft()))
+      }
+      .sheet(isPresented: $chapters) {
+        NavigationStack {
+          BookChapters(articleID: story.remoteID ?? "", title: story.title) { next in
+            chapters = false
+            changeChapter(next)
+          }.toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Close") { chapters = false } }
+          }
+        }
       }
       .sheet(isPresented: $style) {
         Form {
@@ -137,6 +156,14 @@ struct Reader: View {
       ) {
         story.favorite.toggle()
         library.save()
+      }
+      if let key = story.remoteID,
+        let url = URL(string: "/read/" + key, relativeTo: AccountReader.root)?.absoluteURL
+      {
+        Button("Open in account", systemImage: "book.pages") { openAccount(url) }
+        if key.contains("?unit=") {
+          Button("Chapters", systemImage: "list.bullet") { chapters = true }
+        }
       }
       Button("Summarize on device", systemImage: "text.alignleft") { summary = true }
       if player.story?.id == story.id && !follow {
@@ -173,6 +200,7 @@ struct Reader: View {
     VStack(alignment: .leading, spacing: 16) {
       Text(story.source).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
       Text(story.title).font(.system(.largeTitle, design: .serif, weight: .bold))
+      if let part = story.bookPart { Button(part, systemImage: "list.bullet") { chapters = true } }
       HStack(spacing: 14) {
         Text("\(story.minutes) min read").foregroundStyle(.secondary)
         Button(
@@ -192,13 +220,20 @@ struct Reader: View {
         .lineSpacing(base * scale * 0.32)
         .fixedSize(horizontal: false, vertical: true)
         .background(
-          (marked
+          (marked || story.sync?.otherMarks.contains(i) == true
             ? Color.yellow.opacity(0.25) : speaking ? Color.secondary.opacity(0.14) : .clear)
             .padding(-5))
       if let note = story.notes[i] {
         Text(note).font(.callout).padding(.leading, 12)
           .overlay(alignment: .leading) { Rectangle().fill(.tint).frame(width: 2) }
           .accessibilityLabel("Your note: \(note)")
+      }
+      if let notes = story.sync?.otherNotes[i] {
+        Text(notes.joined(separator: "\n\n")).font(.callout).padding(.leading, 12)
+          .overlay(alignment: .leading) { Rectangle().fill(.tint).frame(width: 2) }
+      }
+      if let answers = story.sync?.otherAnswers[i] {
+        pencil(answers.joined(separator: "\n\n"), label: "Marginalia’s answer", lines: 5)
       }
       if let kept = story.keptAnswers?[i] {
         pencil(kept, label: "Marginalia's answer", lines: 5)
@@ -351,6 +386,16 @@ struct Margin: View {
                   story.notes[index] = $0.isEmpty ? nil : $0
                 }), axis: .vertical
             ).lineLimit(3...10)
+          }
+          if let notes = story.sync?.otherNotes[index] {
+            Section("Your account notes") {
+              Text(notes.joined(separator: "\n\n")).textSelection(.enabled)
+            }
+          }
+          if let answers = story.sync?.otherAnswers[index] {
+            Section("Kept from Marginalia") {
+              Text(answers.joined(separator: "\n\n")).textSelection(.enabled)
+            }
           }
           if let remark = story.pencil?[index] {
             Section("Marginalia noticed") {

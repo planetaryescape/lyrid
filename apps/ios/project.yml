@@ -11,7 +11,7 @@ settings:
     DEVELOPMENT_TEAM: WAVMJLFY95
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "1.0"
-    CURRENT_PROJECT_VERSION: "2"
+    CURRENT_PROJECT_VERSION: "3"
     TARGETED_DEVICE_FAMILY: "1,2"
     CODE_SIGN_STYLE: Automatic
 targets:
@@ -33,6 +33,7 @@ targets:
     info:
       path: Desk/Info.plist
       properties:
+        NSFaceIDUsageDescription: Unlock your downloaded reading when you are offline.
         CFBundleDisplayName: Marginalia
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)

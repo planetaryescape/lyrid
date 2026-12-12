@@ -197,7 +197,7 @@ struct DeskView: View {
       .searchable(text: $search, prompt: "Articles, authors and notes")
       .toolbar {
         ToolbarItem(placement: .topBarLeading) {
-          Button("Account") { online() }
+          Button("Library") { online() }
         }
         ToolbarItem(placement: .primaryAction) {
           Button("Add article", systemImage: "plus") { sheet = .add }

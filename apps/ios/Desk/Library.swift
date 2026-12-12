@@ -10,6 +10,10 @@ struct Story: Identifiable, Codable, Equatable {
   var paragraphs: [String]
   var author: String?
   var remoteID: String?
+  var accountID: String?
+  var bookPart: String?
+  var sync: ReaderSync?
+  var readingTimes: [UUID: ReadingTime]?
   var position = 0
   var audioPosition = 0
   var finished = false
@@ -175,6 +179,10 @@ extension URL {
 }
 
 enum ReaderError: String, LocalizedError {
+  case conflict =
+    "Your reflection changed on both devices. Your local words are safe. Compare them in your account before syncing."
+  case changed =
+    "This book section has changed. Your download is safe. Open the current section in your account."
   case licensed = "Read this licensed passage in your account. It can’t be downloaded."
   case unavailable = "The site couldn’t serve this page. Try again or open the original."
   case format = "This link isn’t a web page. Paste the text to read it offline."
@@ -189,6 +197,15 @@ enum ReaderError: String, LocalizedError {
 
 @MainActor @Observable final class Library {
   var stories: [Story] = []
+  private var hidden: [Story] = []
+  private(set) var activeAccount: String?
+  @ObservationIgnored var onSave: (() -> Void)?
+  func activate(_ account: String?) {
+    let all = stories + hidden
+    activeAccount = account
+    stories = all.filter { $0.accountID == nil || $0.accountID == account }
+    hidden = all.filter { $0.accountID != nil && $0.accountID != account }
+  }
   var pending: [URL] = []
   var failures: [URL: String] = [:]
   var message: String?
@@ -214,6 +231,8 @@ enum ReaderError: String, LocalizedError {
       let store = try StoryStore(directory: directory)
       self.store = store
       stories = store.saved
+      hidden = []
+      activate(activeAccount)
       loadFailure = nil
     } catch {
       loadFailure =
@@ -227,17 +246,30 @@ enum ReaderError: String, LocalizedError {
   }
 
   func persist() throws {
-    try opened().commit(stories)
+    try opened().commit(stories + hidden)
   }
 
   func save() {
     guard store != nil || !stories.isEmpty else { return }
-    do { try persist() } catch { message = error.localizedDescription }
+    do {
+      try persist()
+      onSave?()
+    } catch { message = error.localizedDescription }
   }
 
-  private func insert(_ additions: [Story]) throws {
+  func insert(_ additions: [Story]) throws {
+    guard additions.allSatisfy({ $0.accountID == nil || $0.accountID == activeAccount }) else {
+      throw ReaderError.login
+    }
     let before = stories
-    for story in additions where !contains(url: story.url, remoteID: story.remoteID) {
+    for story in additions {
+      if let owner = story.accountID {
+        if stories.contains(where: { $0.remoteID == story.remoteID && $0.accountID == owner }) {
+          continue
+        }
+      } else if contains(url: story.url, remoteID: story.remoteID) {
+        continue
+      }
       stories.insert(story, at: 0)
     }
     do { try persist() } catch {
@@ -248,11 +280,11 @@ enum ReaderError: String, LocalizedError {
 
   private func contains(url: URL?, remoteID: String? = nil) -> Bool {
     if let remoteID, remoteID.contains("?unit=") {
-      return stories.contains { $0.remoteID == remoteID }
+      return stories.contains { $0.accountID == nil && $0.remoteID == remoteID }
     }
     return stories.contains {
-      (url != nil && $0.url?.secured == url?.secured)
-        || (remoteID != nil && $0.remoteID == remoteID)
+      $0.accountID == nil && ((url != nil && $0.url?.secured == url?.secured)
+        || (remoteID != nil && $0.remoteID == remoteID))
     }
   }
 
