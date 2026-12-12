@@ -8,13 +8,22 @@ struct OfflineDesk: View {
   let online: () -> Void
 
   @Environment(Library.self) private var library
+  @Environment(AccountReader.self) private var account
+  @Environment(\.scenePhase) private var phase
   @Environment(\.accessibilityReduceMotion) private var still
   @ScaledMetric(relativeTo: .largeTitle) private var display = 46.0
   @ScaledMetric(relativeTo: .title) private var numeral = 34.0
   @ScaledMetric(relativeTo: .title2) private var heading = 26.0
   @State private var time: DeskTime?
+  @State private var bibleOnly = false
+  @State private var bibleQuestion = ""
   @State private var query = ""
-  @State private var deck: DeskDeck?
+  @State private var picks = AccountPicks()
+  @State private var spread: Spread?
+  @State private var visit = 0
+  @State private var opening: String?
+  @State private var problem: (id: String, text: String)?
+  @AppStorage("accountSeen") private var known = false
   @State private var index = 0
   @State private var direction = 0.0
   @State private var height = 0.0
@@ -44,6 +53,14 @@ struct OfflineDesk: View {
       let saved: Bool
     }
     let unread: [Entry]
+    let ask: AccountAsk?
+    let deal: AccountDeal
+  }
+
+  private struct Spread {
+    let hand: DeskHand
+    let pending: Bool
+    let answered: Bool
   }
 
   private var trimmed: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -57,11 +74,22 @@ struct OfflineDesk: View {
       time: time, topic: link == nil ? trimmed : "", lastRead: lastRead,
       unread: library.stories.filter { !$0.finished }.map {
         Request.Entry(id: $0.id, position: $0.position, saved: $0.saved == true)
-      })
+      }, ask: ask, deal: picks.deal)
   }
-  private var current: DeskPick? {
-    guard let deck, deck.offers.indices.contains(index) else { return nil }
-    return deck.offers[index]
+  private var ask: AccountAsk? {
+    guard !bibleOnly else { return nil }
+    return account.owner.map {
+      AccountAsk(owner: $0, time: time, topic: link == nil ? trimmed : "", visit: visit)
+    }
+  }
+  private var current: DeskOffer? {
+    guard let hand = spread?.hand, hand.offers.indices.contains(index) else { return nil }
+    return hand.offers[index]
+  }
+  private var shown: DeskOffer? { current ?? spread?.hand.longer }
+  private var connected: Bool { account.owner != nil && picks.deal.phase != .failed }
+  private var searching: Bool {
+    account.owner != nil && picks.deal.more && !picks.deal.stalled
   }
 
   var body: some View {
@@ -74,6 +102,7 @@ struct OfflineDesk: View {
           .frame(maxWidth: .infinity, minHeight: typing ? 0 : 236, alignment: .topLeading)
           .padding(.vertical, 18)
         bar
+        if !typing { status }
       }
       .frame(maxWidth: 712, alignment: .leading)
       .padding(.horizontal, 24)
@@ -96,6 +125,20 @@ struct OfflineDesk: View {
     .onAppear { visible = true }
     .onDisappear { visible = false }
     .onChange(of: query) { failure = nil }
+    .onChange(of: account.owner, initial: true) { _, owner in
+      if owner != nil { known = true }
+    }
+    .onChange(of: phase) { _, value in
+      guard value == .active, let ask else { return }
+      if ask.resting || picks.deal.phase == .failed { visit += 1 }
+    }
+    .task(id: account.owner) {
+      bibleOnly = false
+      guard account.owner != nil else { return }
+      let preferences: ReadingPreferences? = try? await account.query("bible:preferences")
+      if !Task.isCancelled { bibleOnly = preferences?.bibleOnly == true }
+    }
+    .task(id: ask) { await picks.load(ask, from: account) }
     .task(id: request) { await deal(request) }
   }
 
@@ -121,8 +164,7 @@ struct OfflineDesk: View {
       ForEach(DeskTime.allCases) { choice in
         if choice != .five { Spacer(minLength: 4) }
         Button {
-          direction = 0
-          time = time == choice ? nil : choice
+          choose(time == choice ? nil : choice)
         } label: {
           HStack(alignment: .firstTextBaseline, spacing: 4) {
             Text(choice.numeral)
@@ -150,73 +192,102 @@ struct OfflineDesk: View {
 
   private var slot: some View {
     ZStack(alignment: .topLeading) {
-      if let link {
+      if bibleOnly {
+        BibleChoice(time: time, question: bibleQuestion, online: online)
+          .id("\(time?.rawValue ?? 0)-\(bibleQuestion)")
+      } else if let link {
         linkCard(link).transition(.opacity)
-      } else if let deck {
-        if let pick = current ?? deck.longer,
-          let story = library.stories.first(where: { $0.id == pick.id })
-        {
-          card(pick, story: story, deck: deck)
-            .id(pick)
+      } else if let spread {
+        if let revisit = picks.deal.revisit, ask?.resting == true, current?.role != .resume, index == 0 {
+          RevisitChoice(item: revisit, open: open) {
+            visit += 1
+          }.id(revisit.articleId)
+        } else if spread.pending {
+          waiting(spread.hand).transition(.opacity)
+        } else if let offer = shown, current != nil || spread.hand.offers.isEmpty {
+          card(offer, hand: spread.hand)
+            .id(offer.id)
             .transition(
               .asymmetric(
                 insertion: .offset(
                   x: still ? 0 : direction * 24, y: still || direction != 0 ? 0 : 8
                 ).combined(with: .opacity),
                 removal: .opacity))
-        } else if !deck.offers.isEmpty {
-          end(deck).transition(.opacity)
+        } else if !spread.hand.offers.isEmpty {
+          if searching {
+            waiting(spread.hand).transition(.opacity)
+          } else {
+            end(spread.hand).transition(.opacity)
+          }
         } else {
-          nothing(deck).transition(.opacity)
+          nothing(spread.hand).transition(.opacity)
         }
       }
     }
   }
 
-  private func card(_ pick: DeskPick, story: Story, deck: DeskDeck) -> some View {
+  private func waiting(_ hand: DeskHand) -> some View {
+    DeskWait(
+      size: heading, label: hand.time.map { "For \($0.spoken)" } ?? "From your account")
+  }
+
+  private func card(_ offer: DeskOffer, hand: DeskHand) -> some View {
     VStack(alignment: .leading, spacing: 0) {
-      if pick.role == .longer, let time = deck.time {
+      if offer.role == .longer, let time = hand.time {
         Text(
-          deck.topic.isEmpty
+          hand.topic.isEmpty
             ? "Nothing fits in \(time.spoken)."
-            : "Nothing about “\(deck.topic)” fits in \(time.spoken)."
+            : "Nothing about “\(hand.topic)” fits in \(time.spoken)."
         )
         .font(.subheadline).foregroundStyle(DeskColor.soft).lineLimit(2).padding(.bottom, 10)
       } else {
-        label(title(pick, deck: deck))
+        label(title(offer, hand: hand))
       }
       VStack(alignment: .leading, spacing: 6) {
-        Text(story.title)
+        Text(offer.title)
           .font(.system(size: heading, design: .serif))
           .lineLimit(typing ? 2 : 3)
           .fixedSize(horizontal: false, vertical: true)
           .accessibilityAddTraits(.isHeader)
-        Text("\(story.source) · \(pick.minutes) min\(story.position > 0 ? " left" : "")")
+        Text(detail(offer))
           .font(.footnote).foregroundStyle(DeskColor.muted).lineLimit(1)
       }
-      if story.position > 0 {
-        progress(story).padding(.top, 12)
+      if offer.progress > 0 {
+        progress(offer.progress).padding(.top, 12)
       }
-      Text(pick.reason)
-        .font(.subheadline).foregroundStyle(DeskColor.pencil).lineLimit(2)
-        .padding(.top, 10)
+      if !offer.reason.isEmpty {
+        Text(offer.reason)
+          .font(.subheadline).foregroundStyle(DeskColor.pencil).lineLimit(2)
+          .padding(.top, 10)
+      }
       HStack(spacing: 10) {
-        Button(readLabel(pick)) { read(story) }
-          .buttonStyle(DeskButton(primary: true))
-        if pick.role == .longer {
-          Button("Any length") {
-            direction = 0
-            time = nil
-          }.buttonStyle(DeskButton())
+        Button(opening == offer.id ? "Opening…" : readLabel(offer)) {
+          Task { await read(offer) }
+        }
+        .buttonStyle(DeskButton(primary: true))
+        .disabled(opening != nil)
+        if offer.role == .longer {
+          Button("Any length") { choose(nil) }.buttonStyle(DeskButton())
         } else {
           Button("Another") { move(1) }.buttonStyle(DeskButton())
         }
       }
       .padding(.top, 16)
+      if let problem, problem.id == offer.id {
+        Text(problem.text)
+          .font(.subheadline).foregroundStyle(DeskColor.ink)
+          .fixedSize(horizontal: false, vertical: true)
+          .padding(.top, 12)
+      }
       HStack(spacing: 24) {
-        Button(story.saved == true ? "Saved" : "Save for later") { toggleSaved(story.id) }
-          .accessibilityHint(story.saved == true ? "Removes it from Saved" : "")
-        if pick.role != .longer, index > 0 {
+        if opening == offer.id, let copy = self.copy(of: offer) {
+          Button("Open the copy on this device") { read(copy) }
+        } else {
+          Button(isSaved(offer) ? "Saved" : "Save for later") { toggleSaved(offer) }
+            .accessibilityHint(isSaved(offer) ? "Removes it from Saved" : "")
+            .disabled(offer.card.map { picks.saving.contains($0.article) } ?? false)
+        }
+        if offer.role != .longer, index > 0 {
           Button("Previous") { move(-1) }
         }
       }
@@ -226,9 +297,16 @@ struct OfflineDesk: View {
     .accessibilityElement(children: .contain)
   }
 
-  private func progress(_ story: Story) -> some View {
-    let share = min(1, Double(story.position) / Double(max(1, story.paragraphs.count)))
-    return Capsule().fill(DeskColor.rule)
+  private func detail(_ offer: DeskOffer) -> String {
+    guard let minutes = offer.minutes else {
+      let share = offer.progress.formatted(.percent.precision(.fractionLength(0)))
+      return "\(offer.source) · \(share) read"
+    }
+    return "\(offer.source) · \(minutes) min\(offer.progress > 0 ? " left" : "")"
+  }
+
+  private func progress(_ share: Double) -> some View {
+    Capsule().fill(DeskColor.rule)
       .overlay(alignment: .leading) {
         GeometryReader { proxy in
           Capsule().fill(DeskColor.ink).frame(width: proxy.size.width * share)
@@ -254,45 +332,107 @@ struct OfflineDesk: View {
       .buttonStyle(DeskButton(primary: true))
       .disabled(fetching != nil)
       .padding(.top, 16)
+      if account.owner != nil {
+        Button("Save to account and read") {
+          Task {
+            fetching = url
+            defer { fetching = nil }
+            do {
+              let story = try await account.saveLink(url)
+              guard visible, link == url else { return }
+              query = ""
+              read(story)
+            } catch { failure = error.localizedDescription }
+          }
+        }.buttonStyle(DeskLink()).disabled(fetching != nil)
+      }
     }
   }
 
-  private func end(_ deck: DeskDeck) -> some View {
+  private func end(_ hand: DeskHand) -> some View {
     VStack(alignment: .leading, spacing: 0) {
-      Text(ending(deck))
+      Text(ending(hand))
         .font(.system(size: heading, design: .serif))
         .fixedSize(horizontal: false, vertical: true)
       HStack(spacing: 10) {
         Button("Previous") { move(-1) }.buttonStyle(DeskButton())
-        Button("Start again") { restart() }.buttonStyle(DeskButton())
+        if picks.deal.stalled {
+          Button("Retry") { Task { await picks.more(from: account) } }.buttonStyle(DeskButton())
+        } else {
+          Button("Start again") { restart() }.buttonStyle(DeskButton())
+        }
       }.padding(.top, 16)
     }
   }
 
-  @ViewBuilder private func nothing(_ deck: DeskDeck) -> some View {
-    if !deck.topic.isEmpty {
-      message("Nothing here about “\(deck.topic)”.", "This searches the articles on this device.") {
+  @ViewBuilder private func nothing(_ hand: DeskHand) -> some View {
+    if !hand.topic.isEmpty {
+      message(
+        "Nothing here about “\(hand.topic)”.",
+        connected
+          ? "This searches your account and this device."
+          : "This searches the articles on this device."
+      ) {
         Button("Open Marginalia online", action: online).buttonStyle(DeskButton())
       }
+    } else if connected, hand.time != nil {
+      message(
+        "You have read everything waiting.", "New articles arrive as your sources update."
+      ) {
+        Button("Open Marginalia online", action: online).buttonStyle(DeskButton())
+      }
+    } else if connected {
+      message(
+        "Nothing in progress.", "Choose a time, and your account offers an article that fits."
+      ) {}
     } else if library.busy || !library.loading.isEmpty {
       message("Your articles are downloading.", "The first one appears here when it is ready.") {}
     } else if library.stories.isEmpty, let problem = library.loadFailure {
       message("Your saved articles did not open.", problem) {
         Button("Open Marginalia online", action: online).buttonStyle(DeskButton())
       }
+    } else if library.stories.isEmpty, account.owner != nil {
+      message(
+        "Your account did not load.", "Try again, or paste a link in the field below."
+      ) {
+        Button("Retry") { visit += 1 }.buttonStyle(DeskButton(primary: true))
+        others
+      }
     } else if library.stories.isEmpty {
       message(
-        "Nothing to read yet.", "Bring in your unread articles, or paste a link in the field below."
+        "Start with your account.",
+        "Your desk then offers one article for the time you have. You can also paste a link in the field below."
       ) {
-        Button("Import unread articles", action: importAccount)
+        Button(known ? "Open your account" : "Sign in", action: online)
           .buttonStyle(DeskButton(primary: true))
-        others
+        HStack(spacing: 24) {
+          Button("Add an article", action: add)
+          Button("Import unread articles", action: importAccount)
+        }.buttonStyle(DeskLink())
       }
     } else {
       message("You have read everything here.", "Import again when you want something new.") {
         Button("Import unread articles", action: importAccount).buttonStyle(DeskButton())
         others
       }
+    }
+  }
+
+  @ViewBuilder private var status: some View {
+    if account.owner == nil {
+      if !library.stories.isEmpty {
+        Button(
+          known ? "Open your account for more picks" : "Sign in for picks from your account",
+          action: online
+        )
+        .buttonStyle(DeskLink()).padding(.top, 6)
+      }
+    } else if picks.deal.phase == .failed, !library.stories.isEmpty {
+      HStack(spacing: 16) {
+        Text("Your account did not load.").font(.subheadline).foregroundStyle(DeskColor.pencil)
+        Button("Retry") { visit += 1 }.buttonStyle(DeskLink())
+          .accessibilityLabel("Retry your account")
+      }.padding(.top, 6)
     }
   }
 
@@ -326,18 +466,19 @@ struct OfflineDesk: View {
         .accessibilityHidden(true)
       TextField(
         "Search", text: $query,
-        prompt: Text("A topic, or paste a link").foregroundStyle(DeskColor.muted)
+        prompt: Text(bibleOnly ? "A topic or Bible passage" : "A topic, or paste a link").foregroundStyle(DeskColor.muted)
       )
       .focused($typing)
       .textInputAutocapitalization(.never)
       .autocorrectionDisabled()
       .submitLabel(link == nil ? .search : .go)
       .onSubmit {
-        if let link { Task { await bring(link) } }
+        if bibleOnly { bibleQuestion = trimmed }
+        else if let link { Task { await bring(link) } }
       }
-      .accessibilityLabel("Find an article by topic, or paste a link")
+      .accessibilityLabel(bibleOnly ? "Find a Bible passage" : "Find an article by topic, or paste a link")
       if !query.isEmpty {
-        Button("Clear") { query = "" }
+        Button("Clear") { query = ""; bibleQuestion = "" }
           .font(.subheadline).foregroundStyle(DeskColor.soft)
           .frame(minWidth: 44, minHeight: 44)
           .buttonStyle(DeskPress())
@@ -349,69 +490,122 @@ struct OfflineDesk: View {
     .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(DeskColor.rule) }
   }
 
-  private func title(_ pick: DeskPick, deck: DeskDeck) -> String {
-    switch pick.role {
+  private func title(_ offer: DeskOffer, hand: DeskHand) -> String {
+    switch offer.role {
     case .resume: return "Continue"
     case .best: return "Worth reading next"
-    case .topic: return "About “\(deck.topic)”" + (deck.time.map { " · \($0.numeral) min" } ?? "")
-    case .fit, .longer: return "For \(deck.time?.spoken ?? "now")"
+    case .topic: return "About “\(hand.topic)”" + (hand.time.map { " · \($0.numeral) min" } ?? "")
+    case .fit, .longer: return "For \(hand.time?.spoken ?? "now")"
     }
   }
 
-  private func readLabel(_ pick: DeskPick) -> String {
-    switch pick.role {
+  private func readLabel(_ offer: DeskOffer) -> String {
+    switch offer.role {
     case .resume: return "Continue"
     case .longer: return "Read it anyway"
     default: return "Read now"
     }
   }
 
-  private func ending(_ deck: DeskDeck) -> String {
+  private func ending(_ hand: DeskHand) -> String {
+    if picks.deal.stalled { return "The rest of your account did not load." }
     let subject =
-      deck.topic.isEmpty ? "That is everything" : "That is everything about “\(deck.topic)”"
-    switch deck.time {
-    case nil: return deck.topic.isEmpty ? "That is everything on this device." : subject + "."
+      hand.topic.isEmpty ? "That is everything" : "That is everything about “\(hand.topic)”"
+    switch hand.time {
+    case nil:
+      guard hand.topic.isEmpty else { return subject + "." }
+      return connected
+        ? "That is everything on this device. Choose a time for more from your account."
+        : "That is everything on this device."
     case .open: return subject + " for a long read."
     case .some(let time): return subject + " that fits in \(time.spoken)."
     }
   }
 
+  private func choose(_ choice: DeskTime?) {
+    direction = 0
+    visit += 1
+    time = choice
+  }
+
   private func deal(_ request: Request) async {
-    if !request.topic.isEmpty, request.topic != deck?.topic {
+    if !request.topic.isEmpty, request.topic != spread?.hand.topic {
       try? await Task.sleep(for: .milliseconds(250))
       guard !Task.isCancelled else { return }
     }
     let stories = library.stories
-    let next = await Task.detached(priority: .userInitiated) {
-      DeskDeck(
-        stories: stories, time: request.time, topic: request.topic, lastRead: request.lastRead)
+    let prior = spread.flatMap { old -> Spread? in
+      let hand = old.hand
+      guard hand.time == request.time, hand.topic == request.topic,
+        hand.time != nil || !hand.topic.isEmpty || hand.lastRead == request.lastRead
+      else { return nil }
+      return old
+    }
+    var account = AccountDeal()
+    if let ask = request.ask, request.deal.covers(ask) { account = request.deal }
+    let showing = prior.map { !$0.pending && !$0.hand.offers.isEmpty } ?? false
+    var lead = prior.flatMap { $0.pending ? nil : $0.hand.lead }
+    if showing, prior?.answered == false, !account.cards.isEmpty {
+      lead = max(lead ?? 0, index + 1)
+    }
+    let next = await Task.detached(priority: .userInitiated) { [account, lead] in
+      DeskHand(
+        stories: stories, time: request.time, topic: request.topic, lastRead: request.lastRead,
+        account: account, lead: lead)
     }.value
     guard !Task.isCancelled else { return }
+    let brief = account.phase == .idle || account.phase == .waiting
+    let pending =
+      request.ask != nil && account.loading
+      && (next.offers.isEmpty || (brief && next.topic.isEmpty && next.lead == 0 && !showing))
     var place = 0
-    if let deck, deck.time == next.time, deck.topic == next.topic,
-      next.time != nil || !next.topic.isEmpty || deck.lastRead == next.lastRead
-    {
-      let held = current.flatMap { pick in next.offers.firstIndex { $0.id == pick.id } }
+    if prior != nil {
+      let held = current.flatMap { offer in next.offers.firstIndex { $0.matches(offer) } }
       place = held ?? min(index, next.offers.count)
-      if place == next.offers.count, current != nil { place = 0 }
+      if place == next.offers.count, current != nil, !searching { place = 0 }
     } else {
       direction = 0
+      problem = nil
     }
     withAnimation(motion) {
-      deck = next
+      spread = Spread(hand: next, pending: pending, answered: !account.cards.isEmpty)
       index = place
+    }
+    extend()
+  }
+
+  private func extend() {
+    guard let spread, !spread.pending, let ask, picks.deal.ask == ask else { return }
+    if let offer = current, let card = offer.card {
+      if !ask.resting { picks.record(.presented, card, to: account) }
+      if copy(of: offer)?.sync == nil {
+        Task { await picks.checkSaved(card, from: account) }
+      }
+    }
+    let offers = spread.hand.offers
+    let near = offers.dropFirst(index).prefix(3).compactMap(\.card)
+    Task { await picks.prepare(near, with: account) }
+    if offers.count - index <= 3, index > 0 || picks.deal.cards.count < 2, !picks.deal.stalled {
+      Task { await picks.more(from: account) }
     }
   }
 
   private func move(_ step: Int) {
-    guard let deck else { return }
-    direction = Double(step)
-    withAnimation(motion) { index = min(max(0, index + step), deck.offers.count) }
-    if let pick = current, let story = library.stories.first(where: { $0.id == pick.id }) {
-      AccessibilityNotification.Announcement("\(story.title), \(pick.minutes) minutes").post()
-    } else {
-      AccessibilityNotification.Announcement(ending(deck)).post()
+    guard let hand = spread?.hand else { return }
+    if step > 0, ask?.resting == false, let card = current?.card {
+      picks.record(.skipped, card, to: account)
     }
+    direction = Double(step)
+    opening = nil
+    problem = nil
+    withAnimation(motion) { index = min(max(0, index + step), hand.offers.count) }
+    if let offer = current {
+      AccessibilityNotification.Announcement("\(offer.title), \(detail(offer))").post()
+    } else {
+      AccessibilityNotification.Announcement(searching ? "Finding another article" : ending(hand))
+        .post()
+    }
+    extend()
   }
 
   private func restart() {
@@ -419,15 +613,65 @@ struct OfflineDesk: View {
     withAnimation(motion) { index = 0 }
   }
 
+  private func copy(of offer: DeskOffer) -> Story? {
+    offer.story.flatMap { id in library.stories.first { $0.id == id } }
+  }
+
   private func read(_ story: Story) {
     typing = false
+    opening = nil
     open(story)
   }
 
-  private func toggleSaved(_ id: UUID) {
-    guard let place = library.stories.firstIndex(where: { $0.id == id }) else { return }
-    library.stories[place].saved = library.stories[place].saved != true
-    library.save()
+  private func read(_ offer: DeskOffer) async {
+    guard opening == nil else { return }
+    typing = false
+    problem = nil
+    opening = offer.id
+    defer { if opening == offer.id { opening = nil } }
+    do {
+      let story = try await picks.open(offer, copy: copy(of: offer), from: account)
+      guard visible, opening == offer.id, shown?.id == offer.id else { return }
+      if let card = offer.card { picks.record(.opened, card, to: account) }
+      read(story)
+    } catch {
+      guard opening == offer.id, !(error is CancellationError) else { return }
+      report(error.localizedDescription, for: offer)
+    }
+  }
+
+  private func report(_ text: String, for offer: DeskOffer) {
+    problem = (offer.id, text)
+    AccessibilityNotification.Announcement(text).post()
+  }
+
+  private func isSaved(_ offer: DeskOffer) -> Bool {
+    let copy = self.copy(of: offer)
+    if copy?.saved == true { return true }
+    guard copy?.sync == nil, let card = offer.card else { return false }
+    return picks.saved[card.article] == true
+  }
+
+  private func toggleSaved(_ offer: DeskOffer) {
+    let value = !isSaved(offer)
+    let place = library.stories.firstIndex { $0.id == offer.story }
+    if let place {
+      library.stories[place].saved = value
+      library.save()
+      if library.stories[place].sync != nil { return }
+    }
+    guard let card = offer.card else { return }
+    problem = nil
+    Task {
+      do {
+        try await picks.save(value, card, to: account)
+      } catch {
+        report(
+          place == nil
+            ? "Your account did not save this change. Try again."
+            : "This change is on this device only. Your account did not save it.", for: offer)
+      }
+    }
   }
 
   private func bring(_ url: URL) async {
@@ -455,6 +699,31 @@ struct OfflineDesk: View {
   }
 }
 
+private struct DeskWait: View {
+  let size: Double
+  let label: String
+  @State private var late = false
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Text(label).font(.caption.weight(.medium)).textCase(.uppercase).tracking(0.9)
+        .foregroundStyle(DeskColor.muted).lineLimit(1)
+      VStack(alignment: .leading, spacing: 12) {
+        RoundedRectangle(cornerRadius: 4).fill(DeskColor.chip)
+          .frame(maxWidth: 360).frame(height: size)
+        RoundedRectangle(cornerRadius: 4).fill(DeskColor.chip).frame(width: 140, height: 12)
+      }
+      .opacity(late ? 1 : 0)
+    }
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel("Finding an article")
+    .task {
+      try? await Task.sleep(for: .milliseconds(150))
+      if !Task.isCancelled { late = true }
+    }
+  }
+}
+
 private struct DeskPress: ButtonStyle {
   func makeBody(configuration: Configuration) -> some View {
     configuration.label.opacity(configuration.isPressed ? 0.55 : 1)
@@ -462,7 +731,7 @@ private struct DeskPress: ButtonStyle {
   }
 }
 
-private struct DeskButton: ButtonStyle {
+struct DeskButton: ButtonStyle {
   var primary = false
   @Environment(\.isEnabled) private var enabled
 

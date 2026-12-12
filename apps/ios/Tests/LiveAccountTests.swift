@@ -1,0 +1,36 @@
+import WebKit
+import XCTest
+
+@testable import Marginalia
+
+@MainActor final class LiveAccountTests: XCTestCase {
+  func testFreshInstallReachesSignIn() async throws {
+    try XCTSkipUnless(ProcessInfo.processInfo.environment["MARGINALIA_LIVE_CHECK"] == "1")
+    let config = WKWebViewConfiguration()
+    config.websiteDataStore = .nonPersistent()
+    config.userContentController.addUserScript(
+      WKUserScript(
+        source: """
+          window.failures = [];
+          window.addEventListener('error', event => window.failures.push(String(event.message).slice(0, 140)));
+          const report = console.error;
+          console.error = (...items) => {window.failures.push(String(items[0]).slice(0, 140));report(...items)};
+          """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    let suite = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    defaults.set("previous", forKey: "downloadOwner")
+    let reader = AccountReader(configuration: config, preferences: defaults)
+    let browser = reader.browser
+    browser.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+    reader.open()
+    for _ in 0..<80 {
+      try await Task.sleep(for: .milliseconds(300))
+      let text = try? await browser.evaluateJavaScript("document.body.innerText") as? String
+      if text?.contains("Continue with a passkey") == true && reader.offlineOwner == nil { return }
+      if text?.contains("Reload to try again") == true { break }
+    }
+    let failures = try? await browser.evaluateJavaScript("window.failures")
+    XCTFail("Sign-in did not render. \(String(describing: failures))")
+  }
+}
