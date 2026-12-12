@@ -586,7 +586,21 @@ describe("marking a book unread", () => {
       },
     );
 
-    await f.owner.mutation(api.articles.restore, { articleId: id });
+    const expectedFinishedAt = await f.t.run(
+      async (ctx) => (await ctx.db.get(id))?.finishedAt,
+    );
+    expect(expectedFinishedAt).toBeDefined();
+    const restore = () =>
+      f.owner.mutation(api.articles.restore, {
+        articleId: id,
+        expectedFinishedAt,
+      });
+    expect(await restore()).toEqual({ changed: true, resetChapters: true });
+    expect(await restore()).toEqual({ changed: false, resetChapters: true });
+    expect(
+      (await f.owner.query(api.books.get, { articleId: id }))
+        ?.furthestParagraph,
+    ).toBeUndefined();
     expect(await f.t.run((ctx) => ctx.db.query("books").first())).toMatchObject(
       {
         finished: false,
@@ -607,7 +621,9 @@ describe("marking a book unread", () => {
     });
     await f.owner.mutation(api.articles.archive, { articleId: id });
     expect(await picks(f.owner, 30)).toEqual([]);
-    await f.owner.mutation(api.articles.restore, { articleId: id });
+    expect(
+      await f.owner.mutation(api.articles.restore, { articleId: id }),
+    ).toEqual({ changed: true, resetChapters: false });
     expect((await picks(f.owner, 30))[0].book).toMatchObject({ unitIndex: 1 });
   });
 });

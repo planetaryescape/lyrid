@@ -144,6 +144,35 @@ import XCTest
     XCTAssertEqual(copy.sync?.ignoreOldPlace, true)
   }
 
+  func testArchiveAndRestoreUseTheServerDecisionEvenAfterALostReply() async throws {
+    let account = reader()
+    let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let library = Library(directory: folder)
+    library.activate("owner")
+    let chapter = Story(
+      title: "Part 2", paragraphs: ["First", "Second"], accountID: "owner",
+      sync: ReaderSync(article: "book", unit: 1, position: 1), position: 1, audioPosition: 1)
+    try library.add(chapter)
+    var calls = [String]()
+    account.transport = { _, path, args in
+      calls.append(path)
+      if path == "articles:archive" {
+        return Data(#"{"changed":false,"finishedAt":17}"#.utf8)
+      }
+      XCTAssertEqual(args["expectedFinishedAt"] as? Double, 17)
+      return Data(#"{"changed":false,"resetChapters":true}"#.utf8)
+    }
+    let stamp = try await ShelfAction.archive.apply(
+      "book", owner: "owner", account: account, library: library)
+    XCTAssertNil(stamp)
+    try await ShelfAction.restore(reset: true).apply(
+      "book", owner: "owner", account: account, library: library, expectedFinishedAt: 17)
+    XCTAssertEqual(calls, ["articles:archive", "articles:restore"])
+    XCTAssertEqual(library.stories.first?.position, 0)
+    XCTAssertEqual(library.stories.first?.audioPosition, 0)
+  }
+
   func testBookArchiveAndRestoreKeepChapterProgressUntilReadThrough() {
     var copy = Story(
       title: "Part 2", paragraphs: ["First", "Second"],
