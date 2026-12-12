@@ -65,6 +65,11 @@ struct DeskView: View {
   @State private var removal: Story?
   @AppStorage("lastRead") private var lastRead = ""
 
+  private struct SearchKey: Equatable {
+    let term: String
+    let stories: [Story]
+  }
+
   var filtered: [Story] {
     var result = library.stories.filter { story in
       if !search.isEmpty {
@@ -198,7 +203,7 @@ struct DeskView: View {
           Button("Add article", systemImage: "plus") { sheet = .add }
         }
       }
-      .task(id: search) {
+      .task(id: SearchKey(term: search, stories: search.isEmpty ? [] : library.stories)) {
         let term = search
         results = []
         guard !term.isEmpty else { return }
@@ -235,7 +240,8 @@ struct DeskView: View {
           library.save()
         }
       } message: { _ in
-        Text("The account copy stays there. Downloading it again won’t restore local notes.")
+        Text(
+          "If you saved this to your account, that copy stays there. You’ll lose your local notes.")
       }
       .sheet(item: $sheet) { item in
         ImportView(account: item == .account)

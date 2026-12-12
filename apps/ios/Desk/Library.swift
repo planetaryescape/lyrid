@@ -27,7 +27,8 @@ struct Story: Identifiable, Codable, Equatable {
     finished ? 0 : max(1, Self.minutes(paragraphs.dropFirst(max(0, position))))
   }
   var source: String {
-    author ?? url?.host()?.replacingOccurrences(of: "www.", with: "") ?? "On my device"
+    if let author, !author.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return author }
+    return url?.host()?.replacingOccurrences(of: "www.", with: "") ?? "On my device"
   }
 
   private static func minutes(_ text: ArraySlice<String>) -> Int {
@@ -91,11 +92,18 @@ struct Story: Identifiable, Codable, Equatable {
   }
 
   static func download(_ url: URL) async throws -> Story {
-    let (data, response) = try await URLSession.shared.data(from: url.secured)
+    let (bytes, response) = try await URLSession.shared.bytes(from: url.secured)
+    defer { bytes.task.cancel() }
     guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode)
     else { throw ReaderError.unavailable }
     guard http.mimeType == "text/html" else { throw ReaderError.format }
-    guard data.count < 8_000_000 else { throw ReaderError.size }
+    let limit = 8_000_000
+    guard response.expectedContentLength <= limit else { throw ReaderError.size }
+    var data = Data()
+    for try await byte in bytes {
+      guard data.count < limit else { throw ReaderError.size }
+      data.append(byte)
+    }
     let declared = http.textEncodingName.flatMap { name -> String? in
       let encoding = CFStringConvertIANACharSetNameToEncoding(name as CFString)
       guard encoding != kCFStringEncodingInvalidId else { return nil }

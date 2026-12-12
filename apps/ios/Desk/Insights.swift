@@ -123,6 +123,11 @@ enum Insights {
 
   private static func condense(_ lines: [String]) async throws -> String {
     var text = lines.joined(separator: "\n")
+    if text.count > 38_400 {
+      let stride = (text.count - 4800) / 7
+      let samples = (0..<8).map { index in String(text.dropFirst(index * stride).prefix(4800)) }
+      text = samples.joined(separator: "\n")
+    }
     while text.count > 5200 {
       var pieces = [String]()
       var rest = text[...]
