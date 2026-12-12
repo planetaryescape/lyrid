@@ -3,7 +3,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { ownedArticle, ownedArticleCard, requireArticle } from "./access";
 import { wakeExtraction } from "./articleExtraction";
-import { syncBookFinished } from "./books";
+import { bookResetProgress, syncBookFinished } from "./books";
 import { liveImport, markImportReady } from "./documentImports";
 import {
   action,
@@ -112,8 +112,10 @@ export const archive = mutation({
   args: { articleId: v.id("articles") },
   handler: async (ctx, args) => {
     const before = await requireArticle(ctx, args.articleId, ctx.readerId);
-    if (before.finishedAt !== undefined) return;
-    await ctx.db.patch(before._id, { finishedAt: Date.now() });
+    if (before.finishedAt !== undefined)
+      return { changed: false, finishedAt: before.finishedAt };
+    const finishedAt = Date.now();
+    await ctx.db.patch(before._id, { finishedAt });
     const after = await ctx.db.get(before._id);
     if (after) await updateQueueStats(ctx, before, after);
     if (before.bookUnitCount !== undefined)
@@ -123,25 +125,60 @@ export const archive = mutation({
       internal.actions.readwiseSync.archiveArticle,
       { userId: ctx.readerId, articleId: before._id },
     );
+    return { changed: true, finishedAt };
   },
 });
 
 /** Puts a finished or archived article back in the queue. Reading history stays. */
 export const restore = mutation({
-  args: { articleId: v.id("articles") },
+  args: {
+    articleId: v.id("articles"),
+    expectedFinishedAt: v.optional(v.number()),
+  },
   handler: async (ctx, args) => {
     const before = await requireArticle(ctx, args.articleId, ctx.readerId);
-    if (before.finishedAt === undefined) return;
+    if (before.finishedAt === undefined) {
+      const progress =
+        before.bookUnitCount !== undefined &&
+        args.expectedFinishedAt !== undefined
+          ? await bookResetProgress(
+              ctx,
+              ctx.readerId,
+              before._id,
+              args.expectedFinishedAt,
+            )
+          : null;
+      return {
+        changed: false,
+        resetChapters: progress !== null,
+        ...(progress ? { progress } : {}),
+      };
+    }
+    if (
+      args.expectedFinishedAt !== undefined &&
+      args.expectedFinishedAt !== before.finishedAt
+    )
+      throw new ConvexError(
+        "The reading status changed. Refresh your library before restoring.",
+      );
     await ctx.db.patch(before._id, { finishedAt: undefined });
     const after = await ctx.db.get(before._id);
     if (after) await updateQueueStats(ctx, before, after);
-    if (before.bookUnitCount !== undefined)
-      await syncBookFinished(ctx, ctx.readerId, before._id, false);
+    const resetChapters =
+      before.bookUnitCount !== undefined &&
+      (await syncBookFinished(
+        ctx,
+        ctx.readerId,
+        before._id,
+        false,
+        before.finishedAt,
+      )) === true;
     await ctx.scheduler.runAfter(
       0,
       internal.actions.readwiseSync.unarchiveArticle,
       { userId: ctx.readerId, articleId: before._id },
     );
+    return { changed: true, resetChapters };
   },
 });
 

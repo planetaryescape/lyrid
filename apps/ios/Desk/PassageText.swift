@@ -7,6 +7,7 @@ struct PassageText: UIViewRepresentable {
   let spacing: Double
   let justified: Bool
   let marks: [PassageInk]
+  let openMargin: () -> Void
   let mark: (NSRange, String, String) -> Void
   let define: (NSRange) -> Void
   let ask: (NSRange) -> Void
@@ -17,6 +18,11 @@ struct PassageText: UIViewRepresentable {
     let view = UITextView()
     view.delegate = context.coordinator
     view.isEditable = false
+    let tap = UITapGestureRecognizer(
+      target: context.coordinator, action: #selector(Coordinator.tapped(_:)))
+    tap.cancelsTouchesInView = false
+    tap.delegate = context.coordinator
+    view.addGestureRecognizer(tap)
     view.isScrollEnabled = false
     view.backgroundColor = .clear
     view.textContainerInset = .zero
@@ -63,9 +69,26 @@ struct PassageText: UIViewRepresentable {
     view.attributedText = body
   }
 
-  @MainActor final class Coordinator: NSObject, UITextViewDelegate {
+  @MainActor final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate {
     var item: PassageText
     init(_ item: PassageText) { self.item = item }
+    @objc func tapped(_ tap: UITapGestureRecognizer) {
+      guard let view = tap.view as? UITextView, view.selectedRange.length == 0 else { return }
+      item.openMargin()
+    }
+
+    func gestureRecognizer(
+      _ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+    ) -> Bool {
+      other is UITapGestureRecognizer
+    }
+
+    func gestureRecognizer(
+      _ gesture: UIGestureRecognizer, shouldRequireFailureOf other: UIGestureRecognizer
+    ) -> Bool {
+      (other as? UITapGestureRecognizer)?.numberOfTapsRequired ?? 0 > 1
+    }
+
     func textView(
       _ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]
     ) -> UIMenu? {

@@ -13,6 +13,7 @@ const state = vi.hoisted(() => ({
   queryCalls: [] as string[],
   calls: [] as { name: string; args: unknown }[],
   fail: false,
+  changed: true,
   toast: vi.fn(),
   toastError: vi.fn(),
 }));
@@ -39,6 +40,8 @@ vi.mock("convex/react", async () => {
     useMutation: (fn: unknown) => async (args: unknown) => {
       state.calls.push({ name: getFunctionName(fn as never), args });
       if (state.fail) throw new Error("no");
+      if (getFunctionName(fn as never) === "articles:archive")
+        return { changed: state.changed, finishedAt: 17 };
     },
   };
 });
@@ -101,6 +104,7 @@ beforeEach(() => {
   state.loadMore = vi.fn();
   state.calls = [];
   state.fail = false;
+  state.changed = true;
   state.toast = vi.fn();
   state.toastError = vi.fn();
   root = createRoot(document.body.appendChild(document.createElement("div")));
@@ -201,6 +205,20 @@ describe("Up next shelf", () => {
     expect(rows[1].textContent).not.toContain("Reading");
   });
 
+  it("does not offer Undo for an archive made elsewhere", async () => {
+    state.changed = false;
+    await render();
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>(
+          'button[aria-label="Archive First piece"]',
+        )
+        ?.click(),
+    );
+    expect(state.calls).toHaveLength(1);
+    expect(state.toast).not.toHaveBeenCalled();
+  });
+
   it("archives with an Undo that restores", async () => {
     await render();
     const archive = document.querySelector<HTMLButtonElement>(
@@ -217,7 +235,7 @@ describe("Up next shelf", () => {
     await act(async () => options.action.onClick());
     expect(state.calls[1]).toEqual({
       name: "articles:restore",
-      args: { articleId: "a" },
+      args: { articleId: "a", expectedFinishedAt: 17 },
     });
   });
 
@@ -245,7 +263,7 @@ describe("Up next shelf", () => {
     );
     expect(state.calls.at(-1)).toEqual({
       name: "articles:restore",
-      args: { articleId: "a" },
+      args: { articleId: "a", expectedFinishedAt: 17 },
     });
     expect(document.querySelector('[role="alert"]')).toBeNull();
   });
@@ -354,7 +372,7 @@ describe("Up next shelf", () => {
       await press("u");
       expect(state.calls[1]).toEqual({
         name: "articles:restore",
-        args: { articleId: "a" },
+        args: { articleId: "a", expectedFinishedAt: 17 },
       });
       // Nothing left to undo
       await press("u");
