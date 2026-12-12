@@ -146,7 +146,17 @@ it("uses topic search for the native Library and handles cancellation", async ()
       { question: "Tea" },
       controller.signal,
     );
-    expect(find).toHaveBeenCalledWith("find", "Tea", controller.signal);
+    const transport = find.mock.calls[0]?.[3];
+    expect(find).toHaveBeenCalledWith(
+      "find",
+      "Tea",
+      controller.signal,
+      expect.any(Object),
+    );
+    client.query.mockResolvedValueOnce("changed");
+    await expect(transport?.fetch("/api/library/find")).rejects.toThrow(
+      "Account changed",
+    );
     controller.abort();
     await expect(
       send(

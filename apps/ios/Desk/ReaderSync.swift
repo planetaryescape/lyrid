@@ -10,6 +10,7 @@ struct ReaderSync: Codable, Equatable {
   var noteIDs: [Int: String] = [:]
   var marks: [Int: String] = [:]
   var ink: [UUID: PassageInk]?
+  var sendingStroke: PassageInk?
   var answers: [Int: String] = [:]
   var answerIDs: [Int: String] = [:]
   var otherNotes: [Int: [String]] = [:]
@@ -32,6 +33,7 @@ struct ReaderSync: Codable, Equatable {
   func pending(_ story: Story) -> Bool {
     sendingNotes?.isEmpty == false || story.readingTimes?.isEmpty == false || notes != story.notes
       || story.dictionaryLookups?.isEmpty == false
+      || sendingStroke != nil
       || (story.ink ?? [:]) != (ink ?? [:])
       || Set(marks.keys) != story.marks
       || favorite != story.favorite

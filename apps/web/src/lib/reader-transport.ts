@@ -22,6 +22,18 @@ const browser: ReaderTransport = {
   now: Date.now,
 };
 
+export function checkedReaderTransport(
+  check: () => Promise<void>,
+): ReaderTransport {
+  return {
+    ...browser,
+    fetch: async (...args) => {
+      await check();
+      return browser.fetch(...args);
+    },
+  };
+}
+
 export function resetDirectBackoff() {
   directPausedUntil = 0;
 }

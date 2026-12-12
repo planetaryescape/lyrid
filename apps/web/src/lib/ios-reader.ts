@@ -176,6 +176,8 @@ export function readingClient(
           throw new Error("Account changed");
         requestSignal.throwIfAborted();
       };
+      const { checkedReaderTransport } = await import("./reader-transport");
+      const transport = checkedReaderTransport(current);
       if (path === "library:find") {
         if (typeof args.question !== "string" || !args.question.trim())
           throw new Error("Enter a topic");
@@ -185,6 +187,7 @@ export function readingClient(
           "find",
           args.question,
           requestSignal,
+          transport,
         );
         await current();
         return result;
@@ -194,6 +197,7 @@ export function readingClient(
       let reply = "";
       await streamFromConvex("/api/companion", args, {
         signal: requestSignal,
+        transport,
         onModel: () => {},
         onText: (chunk) => {
           reply += chunk;

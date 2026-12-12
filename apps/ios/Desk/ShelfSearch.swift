@@ -85,12 +85,13 @@ struct TaggedEntry: Decodable {
     async let titles: [SearchEntry]? = try? account.query("titleSearch:matchTitles", args)
     async let text: [SearchEntry]? = try? account.query("titleSearch:matchText", args)
     async let topics: Matches? = try? account.invoke("action", "library:find", ["question": term])
-    let quick = (await titles ?? []) + (await text ?? [])
+    let (byTitle, byText) = await (titles, text)
+    let quick = (byTitle ?? []) + (byText ?? [])
     guard current == generation, account.owner == owner, !Task.isCancelled else { return }
     rows = Self.merged(quick)
     let found = await topics
     guard current == generation, account.owner == owner, !Task.isCancelled else { return }
-    failed = found == nil
+    failed = found == nil || byTitle == nil || byText == nil
     partial = found?.more == true
     rows = Self.merged(quick + (found?.matches ?? []))
   }
@@ -132,7 +133,7 @@ struct ShelfMatches<Row: View>: View {
         if results.searching {
           ProgressView(results.rows.isEmpty ? "Searching" : "Finding related articles")
         } else if results.failed {
-          RetryRow(message: "Couldn’t search by topic.") { Task { await load() } }
+          RetryRow(message: "Some searches failed. Results may be incomplete.") { Task { await load() } }
         } else if results.rows.isEmpty {
           ContentUnavailableView.search(text: term)
         } else if results.partial {

@@ -6,6 +6,7 @@ struct DefinitionContext: Equatable {
   let sentence: String
   let occurrence: Int
   let paragraph: Int
+  let nativeParagraph: Int
   let excerpt: String
   let contextOccurrence: Int
 
@@ -16,11 +17,12 @@ struct DefinitionContext: Equatable {
     text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
   }
 
-  private static func occurrences(_ word: String, in text: String) -> Int {
+  private static func occurrences(_ word: String, in text: String, before end: String.Index) -> Int {
     var count = 0
     var start = text.startIndex
-    while start < text.endIndex,
-      let found = text.range(of: word, options: .caseInsensitive, range: start..<text.endIndex)
+    while start < end,
+      let found = text.range(of: word, options: .caseInsensitive, range: start..<text.endIndex),
+      found.lowerBound < end
     {
       count += 1
       start = text.index(after: found.lowerBound)
@@ -28,7 +30,7 @@ struct DefinitionContext: Equatable {
     return count
   }
 
-  private static func window(_ text: String, around offset: Int, limit: Int) -> (String, Int) {
+  static func window(_ text: String, around offset: Int, limit: Int) -> (String, Int) {
     let units = text.utf16.count
     if units <= limit { return (text, 0) }
     let room = limit - 2
@@ -84,11 +86,12 @@ struct DefinitionContext: Equatable {
     guard !bounded.isEmpty, !line.isEmpty, start <= at else { return nil }
     word = term
     sentence = line.trimmingCharacters(in: .whitespacesAndNewlines)
+    nativeParagraph = index
     paragraph = story.pageSource?.nativeIndices?.firstIndex(of: index) ?? index
-    occurrence = Self.occurrences(term, in: prefix)
+    occurrence = Self.occurrences(term, in: text, before: found.lowerBound)
     excerpt = bounded
-    let before = String.Index(utf16Offset: start, in: text)
-    contextOccurrence = Self.occurrences(term, in: String(text[before..<found.lowerBound]))
+    contextOccurrence = Self.occurrences(
+      term, in: bounded, before: String.Index(utf16Offset: at - start + (start > 0 ? 1 : 0), in: bounded))
   }
 
   func request(title: String, sync: ReaderSync) throws -> [String: Any] {
@@ -128,6 +131,7 @@ struct DefinitionRecord: Codable, Equatable, Identifiable {
   let sentence: String
   let occurrence: Int
   let paragraph: Int
+  let nativeParagraph: Int?
   let sense: String
   let date: Date
 
@@ -138,13 +142,15 @@ struct DefinitionRecord: Codable, Equatable, Identifiable {
     date = Date()
     word = context.word
     sentence = context.sentence
+    nativeParagraph = context.nativeParagraph
     paragraph = context.paragraph
     occurrence = context.occurrence
     sense = meaning
   }
 
   func matches(_ other: DefinitionRecord) -> Bool {
-    paragraph == other.paragraph && occurrence == other.occurrence && sentence == other.sentence
+    (nativeParagraph ?? paragraph) == (other.nativeParagraph ?? other.paragraph)
+      && occurrence == other.occurrence && sentence == other.sentence
       && word.lowercased() == other.word.lowercased()
   }
 
@@ -188,7 +194,13 @@ extension AccountReader {
     else { throw ReaderError.login }
     for record in story.dictionaryLookups ?? [] {
       guard self.owner == owner, library.activeAccount == owner else { throw ReaderError.login }
-      try await send("lookups:record", record.fields(scope: scope))
+      var args = record.fields(scope: scope)
+      if let native = record.nativeParagraph,
+        let mapped = story.pageSource?.nativeIndices?.firstIndex(of: native)
+      {
+        args["paragraphIndex"] = mapped
+      }
+      try await send("lookups:record", args)
       guard self.owner == owner,
         let index = library.stories.firstIndex(where: {
           $0.id == id && $0.accountID == owner && $0.sync?.unitKey == scope.unitKey

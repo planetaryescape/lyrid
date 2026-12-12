@@ -39,6 +39,27 @@ import XCTest
     XCTAssertEqual(ArticleMap.matches("thought", in: restored, onlyMarks: false), [1])
   }
 
+  func testRemovalAfterLostCreateReplyUsesTheOriginalMark() async throws {
+    let reader = AccountReader()
+    reader.owner = "a"
+    var story = Story(title: "Tea", paragraphs: ["Tea and toast"])
+    var state = ReaderSync(article: "id")
+    state.sendingStroke = PassageInk(
+      paragraph: 0, text: "Tea", offset: 0, kind: "highlight", color: "pink", sentParagraph: 0)
+    XCTAssertTrue(state.pending(story))
+    var calls = [String]()
+    reader.transport = { _, path, args in
+      calls.append(path)
+      XCTAssertEqual(args["highlightId"] as? String, "created")
+      return Data("null".utf8)
+    }
+    let row = AccountMark(_id: "created", text: "Tea", paragraphIndex: 0, kind: "highlight", color: "pink")
+    try await reader.exchangeInk(&story, state: &state, rows: [row])
+    XCTAssertEqual(calls, ["highlights:remove"])
+    XCTAssertNil(state.sendingStroke)
+    XCTAssertTrue(story.markedParagraphs.isEmpty)
+  }
+
   func testRefreshMergesEditsByStrokeAndPreservesDeletion() {
     var a = PassageInk(paragraph: 0, text: "a", offset: 0, kind: "highlight", color: "yellow")
     let b = PassageInk(paragraph: 1, text: "b", offset: 0, kind: "underline", color: "cobalt")

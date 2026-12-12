@@ -240,6 +240,14 @@ private struct AccountShelves: View {
     Task {
       defer { undoing = false }
       do {
+        let current: AccountArticle? = try await account.query(
+          "readerBootstrap:get", ["articleId": row.id])
+        guard account.owner == owner else { throw ReaderError.login }
+        guard let article = current?.article, article._id == row.id, article.finishedAt == nil else {
+          archived = nil
+          refresh()
+          return
+        }
         try await ShelfAction.archive.apply(
           row.id, owner: owner, account: account, library: library)
         archived = row
