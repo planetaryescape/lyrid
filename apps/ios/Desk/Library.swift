@@ -239,7 +239,10 @@ enum ReaderError: String, LocalizedError {
   }
 
   private func contains(url: URL?, remoteID: String? = nil) -> Bool {
-    stories.contains {
+    if let remoteID, remoteID.contains("?unit=") {
+      return stories.contains { $0.remoteID == remoteID }
+    }
+    return stories.contains {
       (url != nil && $0.url?.secured == url?.secured)
         || (remoteID != nil && $0.remoteID == remoteID)
     }

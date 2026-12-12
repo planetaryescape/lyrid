@@ -11,6 +11,7 @@ struct Workspace: View {
   @State private var startAt: Int?
   @State private var tab = Room.desk
   @State private var sheet: Sheet?
+  @AppStorage("waitingLinks") private var waitingLinks = Data()
   @AppStorage("lastRead") private var lastRead = ""
   @AppStorage("offlineDesk") private var offline = false
   @Environment(\.scenePhase) private var phase
@@ -49,12 +50,16 @@ struct Workspace: View {
       ImportView(account: item == .account)
     }
     .onChange(of: library.pending) { _, waiting in
-      if !waiting.isEmpty && article == nil && !account.reading { offline = true }
+      let known = (try? JSONDecoder().decode([URL].self, from: waitingLinks)) ?? []
+      if waiting.contains(where: { !known.contains($0) }) && article == nil && !account.reading {
+        offline = true
+      }
+      waitingLinks = (try? JSONEncoder().encode(waiting)) ?? Data()
     }
     .onChange(of: account.address) { saveError = nil }
     .onChange(of: phase) { _, newValue in
       if newValue == .active && account.failed && !offline {
-        account.open(account.address ?? AccountReader.root)
+        account.open(account.retryURL)
       }
     }
   }
@@ -68,14 +73,9 @@ struct Workspace: View {
         }
         Spacer()
         if account.reading {
-          if let current = library.stories.first(where: {
-            $0.remoteID != nil && $0.remoteID == account.currentID
-          }) {
-            Button("Read offline", systemImage: "book") { read(current) }.labelStyle(.iconOnly)
-          } else {
-            Button("Download", systemImage: "square.and.arrow.down") { download(listen: false) }
-              .labelStyle(.iconOnly).disabled(saving)
-          }
+          Button("Download and read offline", systemImage: "square.and.arrow.down") {
+            download(listen: false)
+          }.labelStyle(.iconOnly).disabled(saving)
           Button("Device voice", systemImage: "headphones") { download(listen: true) }.labelStyle(
             .iconOnly
           ).disabled(
@@ -84,7 +84,7 @@ struct Workspace: View {
         } else {
           Menu {
             Button("Reload", systemImage: "arrow.clockwise") {
-              account.open(account.address ?? AccountReader.root)
+              account.open(account.retryURL)
             }
             Button("Desk display", systemImage: "rectangle") {
               account.open(AccountReader.root.appending(path: "display"))
@@ -105,7 +105,7 @@ struct Workspace: View {
           Text("Read a download or try connecting again.")
         } actions: {
           Button("Read offline") { offline = true }.buttonStyle(.glassProminent)
-          Button("Retry") { account.open(account.address ?? AccountReader.root) }
+          Button("Retry") { account.open(account.retryURL) }
         }
       } else {
         AccountPage(reader: account)
@@ -179,6 +179,10 @@ struct Workspace: View {
   }
 
   private func read(_ story: Story, at index: Int? = nil) {
+    if article?.id == story.id && player.story?.id == story.id {
+      player.followRequest += 1
+      return
+    }
     lastRead = story.id.uuidString
     startAt = index
     article = library.stories.first { $0.id == story.id } ?? story
@@ -191,18 +195,21 @@ struct Workspace: View {
     Task {
       defer { saving = false }
       do {
-        if !library.stories.contains(where: { $0.remoteID == id }) {
-          let copy = try await account.snapshot()
-          guard account.currentID == id else { return }
-          try library.add(copy)
-        }
-        guard let story = library.stories.first(where: { $0.remoteID == id }) else {
-          throw ReaderError.empty
-        }
+        let copy = try await account.snapshot()
+        guard account.currentID == id else { return }
+        try library.add(copy)
+        guard
+          let story = library.stories.first(where: { $0.remoteID == copy.remoteID })
+            ?? library.stories.first(where: {
+              copy.url != nil && $0.url?.secured == copy.url?.secured
+            })
+        else { throw ReaderError.empty }
         if listen {
           account.browser.pauseAllMediaPlayback(completionHandler: nil)
           player.start(story, at: story.audioPosition)
           read(story, at: story.audioPosition)
+        } else {
+          read(story)
         }
       } catch ReaderError.licensed { saveError = ReaderError.licensed.localizedDescription } catch {
         saveError = "Couldn’t save this article. Wait for the text to load and try again."
@@ -242,7 +249,7 @@ struct LocalNotes: View {
             }
           }
           if let reflection = story.reflection, !reflection.isEmpty {
-            Button(reflection) { open(story, story.paragraphs.count - 1) }
+            Button(reflection) { open(story, story.paragraphs.count) }
           }
         }
       }.listStyle(.plain).navigationTitle("Notes")
