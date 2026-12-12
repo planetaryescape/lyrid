@@ -3,6 +3,21 @@ import XCTest
 @testable import Marginalia
 
 @MainActor final class PassageInkTests: XCTestCase {
+  func testOverlappingAndRepeatedQuotesRoundTrip() async throws {
+    let reader = AccountReader()
+    var story = Story(title: "A", paragraphs: ["banana", "𝄞 Tea tea tea", "a  b a\nb"])
+    var state = ReaderSync(article: "id")
+    let rows = ["ana", "tea", "a b"].enumerated().map { i, text in
+      AccountMark(_id: String(i), text: text, paragraphIndex: i, kind: "highlight", occurrence: 1)
+    }
+    try await reader.exchangeInk(&story, state: &state, rows: rows)
+    for (i, offset) in [3, 11, 5].enumerated() {
+      let stroke = try XCTUnwrap(story.strokes(i).first)
+      XCTAssertEqual(stroke.offset, offset)
+      XCTAssertEqual(stroke.occurrence(in: story.paragraphs[i]), 1)
+    }
+  }
+
   func testAccountSelectionPreservesCodeIndentationAndPoetry() async throws {
     let lines = ["if x {\n    go()\n}", "The sky falls", "𝄞 The sky\n  falls again"]
     var story = Story(title: "Essay", paragraphs: lines)
@@ -107,6 +122,8 @@ import XCTest
       case "highlights:create":
         XCTAssertEqual(args["text"] as? String, "tea")
         XCTAssertEqual(args["kind"] as? String, "underline")
+        XCTAssertEqual(args["clientKey"] as? String, story.ink?.keys.first?.uuidString)
+        XCTAssertEqual(args["occurrence"] as? Int, 0)
         created = true
         calls.append(path)
         return Data(#""new""#.utf8)

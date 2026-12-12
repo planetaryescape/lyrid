@@ -73,7 +73,12 @@ import {
 } from "@/lib/companion";
 import { isSummarySelection } from "@/lib/companion-context";
 import { sweepHighlight } from "@/lib/highlight-sweep";
-import { findMark, type MarkKind, useHighlights } from "@/lib/highlights";
+import {
+  findMark,
+  type MarkKind,
+  markOccurrence,
+  useHighlights,
+} from "@/lib/highlights";
 import { nextSpeed } from "@/lib/listen-speed";
 import { defaultColor, type MarkColor, markColor } from "@/lib/mark-colours";
 import { paragraphGeometry } from "@/lib/paragraph-geometry";
@@ -710,6 +715,7 @@ export default function ReadPage() {
         kind,
         color,
         text: rangeText(range),
+        occurrence: markOccurrence(range),
         paragraphIndex: paragraphIndexOf(range.startContainer) ?? undefined,
         unitIndex: unit,
       });

@@ -96,6 +96,8 @@ struct AccountMark: Decodable {
   let kind: String
   var color: String?
   var source: String?
+  var occurrence: Int?
+  var clientKey: String?
 }
 
 struct AccountAnswer: Decodable {
