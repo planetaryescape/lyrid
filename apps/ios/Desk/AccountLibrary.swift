@@ -69,6 +69,7 @@ private struct AccountShelves: View {
   @State private var passages = SavedPassages()
   @State private var editing: ShelfRow?
   @State private var archived: ShelfRow?
+  @State private var archivedAt: Double?
   @State private var undoing = false
   @State private var undoError: String?
 
@@ -121,9 +122,10 @@ private struct AccountShelves: View {
     }
     .onChange(of: term) { if term.isEmpty { tagged = false } }
     .sheet(item: $editing) { row in
-      ShelfActions(owner: owner, row: row) { action in
+      ShelfActions(owner: owner, row: row) { action, stamp in
         if action == .archive {
-          archived = row
+          archivedAt = stamp
+          archived = stamp == nil ? nil : row
           undoError = nil
         } else if case .restore = action, archived?.id == row.id {
           archived = nil
@@ -226,7 +228,7 @@ private struct AccountShelves: View {
       defer { undoing = false }
       do {
         try await ShelfAction.restore(reset: false).apply(
-          row.id, owner: owner, account: account, library: library)
+          row.id, owner: owner, account: account, library: library, expectedFinishedAt: archivedAt)
         archived = nil
         undoError = nil
         refresh()
@@ -240,17 +242,9 @@ private struct AccountShelves: View {
     Task {
       defer { undoing = false }
       do {
-        let current: AccountArticle? = try await account.query(
-          "readerBootstrap:get", ["articleId": row.id])
-        guard account.owner == owner else { throw ReaderError.login }
-        guard let article = current?.article, article._id == row.id, article.finishedAt == nil else {
-          archived = nil
-          refresh()
-          return
-        }
-        try await ShelfAction.archive.apply(
+        archivedAt = try await ShelfAction.archive.apply(
           row.id, owner: owner, account: account, library: library)
-        archived = row
+        archived = archivedAt == nil ? nil : row
         undoError = nil
         refresh()
       } catch { library.message = error.localizedDescription }

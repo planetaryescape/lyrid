@@ -749,6 +749,7 @@ export default defineSchema({
     furthestScroll: v.number(),
     // The paragraph at the top of the view there, within furthestUnit
     furthestParagraph: v.optional(v.number()),
+    resetFromFinishedAt: v.optional(v.number()),
     // Read to the end, or archived: kept here so unfinished books can be found
     // without reading their articles. The article's finishedAt is the truth;
     // every change to it moves this too (books.syncFinished).

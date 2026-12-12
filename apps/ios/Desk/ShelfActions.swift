@@ -5,6 +5,7 @@ struct ShelfMembership {
   var loved: Bool
   var archived: Bool
   let book: Bool
+  let finishedAt: Double?
 
   @MainActor static func read(_ id: String, owner: String, account: AccountReader, stories: [Story])
     async throws -> Self
@@ -18,7 +19,8 @@ struct ShelfMembership {
       throw ReaderError.empty
     }
     var result = try await Self(
-      saved: saved, loved: loved, archived: article.finishedAt != nil, book: current.isBook)
+      saved: saved, loved: loved, archived: article.finishedAt != nil, book: current.isBook,
+      finishedAt: article.finishedAt)
     guard account.owner == owner else { throw ReaderError.login }
     for story in stories where story.accountID == owner && story.sync?.article == id {
       guard let sync = story.sync else { continue }
@@ -74,8 +76,19 @@ enum ShelfAction: Equatable {
     var errorDescription: String? { "This article is syncing. Try again in a moment." }
   }
 
-  @MainActor func apply(_ id: String, owner: String, account: AccountReader, library: Library)
-    async throws
+  private struct ArchiveResult: Decodable {
+    let changed: Bool
+    let finishedAt: Double
+  }
+
+  private struct RestoreResult: Decodable {
+    let resetChapters: Bool
+  }
+
+  @discardableResult @MainActor func apply(
+    _ id: String, owner: String, account: AccountReader, library: Library,
+    expectedFinishedAt: Double? = nil
+  ) async throws -> Double?
   {
     guard account.owner == owner else { throw ReaderError.login }
     let copies = Set(
@@ -87,21 +100,33 @@ enum ShelfAction: Equatable {
       if account.anotherPass { account.queueSync() }
     }
     var resetChapters = false
-    if case .restore = self,
-      library.stories.contains(where: { copies.contains($0.id) && $0.sync?.unit != nil })
-    {
-      let lookup: BookLookup = try await account.query("books:get", ["articleId": id])
-      guard account.owner == owner else { throw ReaderError.login }
-      guard let book = lookup.book, !book.outline.isEmpty else { throw ReaderError.changed }
-      resetChapters = book.finishedThrough >= Double(book.outline.count - 1)
+    var archivedAt: Double?
+    var args: [String: Any] = ["articleId": id]
+    switch self {
+    case .archive:
+      let result: ArchiveResult = try await account.mutate(path, args)
+      if result.changed { archivedAt = result.finishedAt }
+    case .restore:
+      if let expectedFinishedAt { args["expectedFinishedAt"] = expectedFinishedAt }
+      let result: RestoreResult = try await account.mutate(path, args)
+      resetChapters = result.resetChapters
+    case .love, .save:
+      try await account.send(path, args)
     }
-    try await account.send(path, ["articleId": id])
     guard account.owner == owner else { throw ReaderError.login }
     for index in library.stories.indices
     where library.stories[index].accountID == owner && library.stories[index].sync?.article == id {
       update(&library.stories[index], resetChapters: resetChapters)
     }
-    if !copies.isEmpty { library.save() }
+    if !copies.isEmpty {
+      do {
+        try library.persist()
+        library.onSave?()
+      } catch {
+        library.message = "Your account changed, but this device couldn’t save the update. " + error.localizedDescription
+      }
+    }
+    return archivedAt
   }
 }
 
@@ -111,7 +136,7 @@ struct ShelfActions: View {
   @Environment(\.dismiss) private var dismiss
   let owner: String
   let row: ShelfRow
-  let changed: (ShelfAction) -> Void
+  let changed: (ShelfAction, Double?) -> Void
   @State private var membership: ShelfMembership?
   @State private var busy = false
   @State private var failure: String?
@@ -208,8 +233,10 @@ struct ShelfActions: View {
     Task {
       defer { busy = false }
       do {
-        try await action.apply(row.id, owner: owner, account: account, library: library)
-        changed(action)
+        let archivedAt = try await action.apply(
+          row.id, owner: owner, account: account, library: library,
+          expectedFinishedAt: membership?.finishedAt)
+        changed(action, archivedAt)
         dismiss()
       } catch { failure = error.localizedDescription }
     }
