@@ -4,6 +4,7 @@ import WebKit
 @MainActor @Observable final class AccountReader: NSObject, WKNavigationDelegate, WKUIDelegate {
   nonisolated static let root = URL(string: "https://reader.bhekani.com/")!
   let browser: WKWebView
+  var preferenceRevision = 0
   var owner: String?
   let preferences: UserDefaults
   var offlineOwner: String?

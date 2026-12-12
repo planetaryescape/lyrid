@@ -124,7 +124,7 @@ struct OfflineDesk: View {
     .sensoryFeedback(.selection, trigger: time)
     .onAppear { visible = true }
     .onDisappear { visible = false }
-    .onChange(of: query) { failure = nil }
+    .onChange(of: query) { failure = nil; if trimmed.isEmpty { bibleQuestion = "" } }
     .onChange(of: account.owner, initial: true) { _, owner in
       if owner != nil { known = true }
     }
@@ -132,8 +132,8 @@ struct OfflineDesk: View {
       guard value == .active, let ask else { return }
       if ask.resting || picks.deal.phase == .failed { visit += 1 }
     }
-    .task(id: account.owner) {
-      bibleOnly = false
+    .task(id: "\(account.owner ?? "")-\(account.preferenceRevision)") {
+      if account.owner == nil { bibleOnly = false }
       guard account.owner != nil else { return }
       let preferences: ReadingPreferences? = try? await account.query("bible:preferences")
       if !Task.isCancelled { bibleOnly = preferences?.bibleOnly == true }

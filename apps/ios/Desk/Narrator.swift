@@ -2,12 +2,24 @@ import AVFoundation
 import MediaPlayer
 import Observation
 
-@MainActor @Observable final class Narrator: NSObject, AVSpeechSynthesizerDelegate {
+@MainActor @Observable
+final class Narrator: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
+  static let speeds: [Float] = [0.8, 1, 1.2, 1.5, 1.75, 2]
+  private var accountSpeech: AccountSpeech?
+  private var audio: AVAudioPlayer?
+  private var fetching: Task<Void, Never>?
+  var preparing = false
+  var natural: Bool { accountSpeech != nil }
+  var completed: UUID?
   var story: Story?
   var index = 0
   var playing = false
   var rate: Float = 1 {
-    didSet { UserDefaults.standard.set(rate, forKey: "deviceNarrationRate") }
+    didSet {
+      UserDefaults.standard.set(rate, forKey: "deviceNarrationRate")
+      audio?.rate = rate
+      if audio != nil { update() }
+    }
   }
   var followRequest = 0
   private var began: Date?
@@ -69,7 +81,15 @@ import Observation
     }
   }
 
-  func start(_ item: Story, at start: Int) {
+  func start(_ item: Story, at start: Int, account: AccountReader? = nil) {
+    clearAudio()
+    completed = nil
+    accountSpeech = account.flatMap { AccountSpeech(story: item, account: $0) }
+    if account != nil && accountSpeech == nil {
+      stop()
+      failure = "Sign in to use the account voice for this article."
+      return
+    }
     story = item
     seek(start)
   }
@@ -81,6 +101,7 @@ import Observation
 
   func seek(_ next: Int) {
     guard let story else { return }
+    clearAudio()
     current = nil
     synth.stopSpeaking(at: .immediate)
     elapsed = 0
@@ -90,6 +111,7 @@ import Observation
       return
     }
     index = min(max(0, next), story.paragraphs.count - 1)
+    accountSpeech?.seek(index)
     progress?(story.id, index)
     resume()
   }
@@ -100,6 +122,7 @@ import Observation
     guard playing else { return }
     elapsed += began.map { Date().timeIntervalSince($0) } ?? 0
     began = nil
+    audio?.pause()
     synth.pauseSpeaking(at: .immediate)
     playing = false
     update()
@@ -113,7 +136,13 @@ import Observation
       try session.setActive(true)
       if !playing { began = Date() }
       playing = true
-      if !synth.continueSpeaking() && !synth.isSpeaking {
+      if let accountSpeech {
+        if let audio {
+          if !audio.isPlaying && !audio.play() { throw ReaderError.service }
+        } else if fetching == nil {
+          prepare(accountSpeech)
+        }
+      } else if !synth.continueSpeaking() && !synth.isSpeaking {
         speak(story)
       } else if current == nil {
         speak(story)
@@ -134,7 +163,89 @@ import Observation
     synth.speak(line)
   }
 
+  private func clearAudio() {
+    fetching?.cancel()
+    fetching = nil
+    preparing = false
+    accountSpeech?.cancel()
+    audio?.stop()
+    audio = nil
+  }
+
+  private func prepare(_ source: AccountSpeech) {
+    preparing = true
+    began = nil
+    fetching = Task { [weak self] in
+      do {
+        let bytes = try await source.load()
+        guard let self, !Task.isCancelled, self.accountSpeech === source else { return }
+        let clip = try AVAudioPlayer(data: bytes)
+        clip.delegate = self
+        clip.enableRate = true
+        clip.rate = self.rate
+        guard clip.prepareToPlay() else { throw ReaderError.service }
+        self.audio = clip
+        self.fetching = nil
+        self.preparing = false
+        if self.playing {
+          guard clip.play() else { throw ReaderError.service }
+          self.began = Date()
+        }
+        self.update()
+      } catch {
+        guard let self, !Task.isCancelled, self.accountSpeech === source else { return }
+        self.retryableFailure()
+      }
+    }
+  }
+
+  private func retryableFailure() {
+    clearAudio()
+    playing = false
+    failure =
+      "The account voice stopped. Check your connection and account providers, then tap Play to retry. You can also choose Device voice."
+    update()
+  }
+
+  nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+    Task { @MainActor in
+      guard self.audio === player, let source = accountSpeech, let story else { return }
+      guard flag else {
+        retryableFailure()
+        return
+      }
+      audio = nil
+      source.cursor += 1
+      if source.cursor >= source.segments.count {
+        finish(story)
+        return
+      }
+      let next = source.segments[source.cursor].paragraph
+      if index != next {
+        index = next
+        elapsed = 0
+        progress?(story.id, index)
+      } else {
+        elapsed += began.map { Date().timeIntervalSince($0) } ?? 0
+      }
+      if playing { prepare(source) }
+      update()
+    }
+  }
+
+  nonisolated func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
+    Task { @MainActor in if self.audio === player { retryableFailure() } }
+  }
+
+  private func finish(_ item: Story) {
+    progress?(item.id, 0)
+    completed = item.id
+    stop()
+  }
+
   func stop() {
+    clearAudio()
+    accountSpeech = nil
     current = nil
     synth.stopSpeaking(at: .immediate)
     story = nil
@@ -168,8 +279,7 @@ import Observation
         if playing { speak(story) }
         update()
       } else {
-        progress?(story.id, 0)
-        stop()
+        finish(story)
       }
     }
   }

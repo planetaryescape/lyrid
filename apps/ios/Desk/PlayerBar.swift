@@ -11,7 +11,8 @@ struct PlayerBar: View {
         VStack(alignment: .leading) {
           Text(story.title).font(.headline).lineLimit(1)
           Text(
-            (player.playing ? "" : "Paused · ") + "\(player.index + 1) of \(story.paragraphs.count)"
+            (player.preparing ? "Preparing · " : player.playing ? "" : "Paused · ")
+              + "\(player.index + 1) of \(story.paragraphs.count)"
           ).font(.caption)
             .foregroundStyle(.secondary)
         }.frame(maxWidth: .infinity, alignment: .leading)
@@ -31,12 +32,17 @@ struct PlayerBar: View {
           open()
           player.followRequest += 1
         }
-        Section("Speed from next paragraph") {
-          ForEach([Float(0.8), 1, 1.2, 1.5, 1.75, 2], id: \.self) { speed in
+        Section(player.natural ? "Speed" : "Speed from next paragraph") {
+          ForEach(Narrator.speeds, id: \.self) { speed in
             Button("\(speed.formatted())×") {
               player.rate = speed
 
             }
+          }
+        }
+        if player.natural {
+          Button("Use Device voice", systemImage: "iphone") {
+            player.start(story, at: player.index)
           }
         }
         Button("Stop listening", systemImage: "stop.fill") { player.stop() }

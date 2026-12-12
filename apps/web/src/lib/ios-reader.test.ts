@@ -77,3 +77,20 @@ it("drops a timed out request that was still checking the account", async () => 
   ).rejects.toThrow();
   expect(client.mutation).not.toHaveBeenCalled();
 });
+
+it("preserves binary speech clips across the WebKit JSON boundary", async () => {
+  const bytes = Uint8Array.from({ length: 20001 }, (_, i) => i % 256);
+  const client = {
+    action: vi.fn().mockResolvedValue(bytes.buffer),
+    query: vi.fn().mockResolvedValue("me"),
+    mutation: vi.fn(),
+  };
+  const send = readingClient(client, () => true);
+  expect(await send("me", "action", "speech:clip", {})).toBe(
+    Buffer.from(bytes).toString("base64"),
+  );
+  await expect(send("me", "query", "speech:clip", {})).rejects.toThrow();
+  await expect(send("me", "query", "bible:preferences", {})).resolves.toBe(
+    "me",
+  );
+});
