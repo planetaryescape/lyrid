@@ -73,6 +73,7 @@ export const listMine = query({
           color: row.color,
           text: row.text,
           paragraphIndex: row.paragraphIndex,
+          occurrence: row.occurrence,
           unitIndex: row.unitIndex,
           createdAt: row.createdAt,
         }),
@@ -130,11 +131,43 @@ export const create = mutation({
     color: v.optional(markColor),
     text: v.string(),
     paragraphIndex: v.optional(v.number()),
+    occurrence: v.optional(v.number()),
+    clientKey: v.optional(v.string()),
     unitIndex: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const article = await requireArticle(ctx, args.articleId, ctx.readerId);
     assertBytes(args.text, 32_000, "Marked passage");
+    const { clientKey, occurrence } = args;
+    if (
+      occurrence !== undefined &&
+      (!Number.isSafeInteger(occurrence) ||
+        occurrence < 0 ||
+        args.paragraphIndex === undefined)
+    )
+      throw new Error("Invalid mark occurrence");
+    if (clientKey !== undefined) {
+      if (!clientKey || clientKey.length > 128)
+        throw new Error("Invalid mark key");
+      const existing = await ctx.db
+        .query("highlights")
+        .withIndex("by_user_client_key", (q) =>
+          q.eq("userId", ctx.readerId).eq("clientKey", clientKey),
+        )
+        .unique();
+      if (existing) {
+        if (
+          existing.articleId !== args.articleId ||
+          existing.unitIndex !== args.unitIndex ||
+          existing.kind !== args.kind ||
+          existing.text !== args.text ||
+          existing.paragraphIndex !== args.paragraphIndex ||
+          existing.occurrence !== occurrence
+        )
+          throw new Error("Mark key already used for a different passage");
+        return existing._id;
+      }
+    }
     if (args.color && !colorFitsKind(args.kind, args.color))
       throw new Error("That colour is not for this kind of mark");
     const legacyDefault =

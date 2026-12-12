@@ -10,6 +10,7 @@ struct PassageInk: Identifiable, Codable, Equatable {
   var color: String
   var imported = false
   var sentParagraph: Int?
+  var sentOccurrence: Int?
 
   static func palette(_ kind: String) -> [String] {
     kind == "highlight"
@@ -29,14 +30,33 @@ struct PassageInk: Identifiable, Codable, Equatable {
     }
   }
 
-  static func selection(_ quote: String, in line: String) -> Range<String.Index>? {
-    guard !quote.isEmpty else { return nil }
-    if let exact = line.range(of: quote) { return exact }
+  static func matches(_ quote: String, in line: String) -> [NSRange] {
     let words = quote.split(whereSeparator: \.isWhitespace)
-    guard !words.isEmpty else { return nil }
+    guard !words.isEmpty else { return [] }
     let pattern = words.map { NSRegularExpression.escapedPattern(for: String($0)) }
       .joined(separator: "\\s+")
-    return line.range(of: pattern, options: .regularExpression)
+    guard let regex = try? NSRegularExpression(pattern: "(?=(\(pattern)))") else { return [] }
+    return regex.matches(in: line, range: NSRange(line.startIndex..., in: line)).map {
+      $0.range(at: 1)
+    }
+  }
+
+  static func selection(_ quote: String, in line: String, occurrence: Int? = nil)
+    -> Range<String.Index>?
+  {
+    guard !quote.isEmpty else { return nil }
+    if occurrence == nil, let exact = line.range(of: quote) { return exact }
+    let ranges = matches(quote, in: line)
+    let index = occurrence ?? 0
+    guard ranges.indices.contains(index) else { return nil }
+    return Range(ranges[index], in: line)
+  }
+
+  func occurrence(in line: String) -> Int? {
+    guard let span = range(in: line) else { return nil }
+    return Self.matches(text, in: line).firstIndex {
+      $0.location >= span.location && NSMaxRange($0) <= NSMaxRange(span)
+    }
   }
 
   func range(in line: String) -> NSRange? {
@@ -97,12 +117,14 @@ extension AccountReader {
   func exchangeInk(_ story: inout Story, state: inout ReaderSync, rows: [AccountMark]) async throws
   {
     var old = state.ink ?? [:]
+    let interrupted = state.sendingStroke
     var result = story.ink ?? [:]
     var used = Set(state.marks.values).union(story.sync?.marks.values.map { $0 } ?? [])
     used.formUnion(old.values.compactMap(\.remote))
     if var pending = state.sendingStroke {
       if let row = rows.first(where: {
-        !used.contains($0._id) && $0.source != "reader" && $0.text == pending.text
+        if pending.sentOccurrence != nil { return $0.clientKey == pending.id.uuidString }
+        return !used.contains($0._id) && $0.source != "reader" && $0.text == pending.text
           && $0.kind == pending.kind && $0.paragraphIndex == pending.sentParagraph
           && $0.color == pending.color
       }) {
@@ -142,24 +164,39 @@ extension AccountReader {
       guard let library, owner == story.accountID,
         let i = library.stories.firstIndex(where: { $0.id == story.id })
       else { throw ReaderError.login }
-      let paragraph =
-        story.pageSource?.nativeIndices?.firstIndex(of: local.paragraph) ?? local.paragraph
+      let retry = interrupted?.id == id ? interrupted : nil
+      let line = story.paragraphs[local.paragraph]
+      let paragraph = retry?.sentParagraph
+        ?? story.pageSource?.nativeIndices?.firstIndex(of: local.paragraph) ?? local.paragraph
+      let occurrence = retry?.sentOccurrence ?? local.occurrence(in: line)
       if let existing = rows.first(where: {
-        !used.contains($0._id) && $0.source != "reader" && $0.text == local.text
+        if $0.clientKey == id.uuidString { return true }
+        return !used.contains($0._id) && $0.source != "reader" && $0.text == local.text
           && $0.kind == local.kind && $0.paragraphIndex == paragraph && $0.color == local.color
+          && PassageInk.selection($0.text, in: line, occurrence: $0.occurrence)
+            .map { NSRange($0, in: line) } == local.range(in: line)
       }) {
+        if existing.color != local.color {
+          try await send("highlights:setColor", ["highlightId": existing._id, "color": local.color])
+        }
         local.remote = existing._id
       } else {
         var args = state.scope
         args["kind"] = local.kind
         args["text"] = local.text
-        args["color"] = local.color
+        args["color"] = retry?.color ?? local.color
         args["paragraphIndex"] = paragraph
-        var pending = local
+        args["clientKey"] = id.uuidString
+        if let occurrence { args["occurrence"] = occurrence }
+        var pending = retry ?? local
+        pending.sentOccurrence = occurrence
         pending.sentParagraph = paragraph
         library.stories[i].sync?.sendingStroke = pending
         try library.persist()
         let created: String = try await mutate("highlights:create", args)
+        if let retry, retry.color != local.color {
+          try await send("highlights:setColor", ["highlightId": created, "color": local.color])
+        }
         local.remote = created
       }
       if let remote = local.remote { used.insert(remote) }
@@ -179,7 +216,7 @@ extension AccountReader {
         indices?.indices.contains(p) == true ? indices?[p] ?? p : p
       }
       guard let i = story.anchor(row.text, at: hint),
-        let range = PassageInk.selection(row.text, in: story.paragraphs[i])
+        let range = PassageInk.selection(row.text, in: story.paragraphs[i], occurrence: row.occurrence)
       else { continue }
       let mark = PassageInk(
         remote: row._id, paragraph: i, text: String(story.paragraphs[i][range]),
