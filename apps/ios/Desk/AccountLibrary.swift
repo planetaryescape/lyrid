@@ -78,7 +78,7 @@ private struct AccountShelves: View {
       if term.isEmpty {
         Picker("Shelf", selection: $shelf) {
           ForEach(AccountShelf.allCases, id: \.self) { Text($0.rawValue) }
-        }.pickerStyle(.segmented).listRowSeparator(.hidden)
+        }.pickerStyle(.menu).listRowSeparator(.hidden)
         if let list = lists[shelf] { contents(list, copies) }
       } else {
         matches(copies)

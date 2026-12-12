@@ -1,0 +1,127 @@
+import SwiftUI
+
+struct ReadingPreferences: Decodable {
+  let enabled: Bool
+  let scope: String
+  var bibleOnly: Bool { enabled && scope == "bible" }
+}
+
+struct BibleChoice: View {
+  struct Suggestions: Decodable {
+    struct Item: Decodable {
+      let reference: String
+      let title: String
+      let minutes: Double
+      let reason: String
+    }
+    let passages: [Item]
+  }
+
+  @Environment(AccountReader.self) private var account
+  let time: DeskTime?
+  let question: String
+  let online: () -> Void
+  @State private var results: Suggestions?
+  @State private var index = 0
+  @State private var attempt = 0
+  @State private var errorText: String?
+  @State private var opening = false
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      if time == nil && question.isEmpty {
+        Text("Choose a time for a Bible passage.")
+      } else if let errorText {
+        Text(errorText)
+        Button("Try again") { attempt += 1 }.buttonStyle(DeskButton())
+      } else if let results {
+        if results.passages.indices.contains(index) {
+          let passage = results.passages[index]
+          Text(passage.title).font(.system(.title2, design: .serif))
+          Text("\(passage.reference) · \(Int(passage.minutes.rounded(.up))) min").font(.footnote)
+          Text(passage.reason).font(.subheadline)
+          HStack {
+            Button(opening ? "Opening…" : "Read now") {
+              opening = true
+              Task {
+                defer { opening = false }
+                do {
+                  let id: String = try await account.invoke(
+                    "action", "actions/bible:openReading", ["reference": passage.reference])
+                  guard opening else { return }
+                  account.open(AccountReader.root.appending(path: "read").appending(path: id))
+                  online()
+                } catch { errorText = "Couldn’t open this passage." }
+              }
+            }.buttonStyle(DeskButton(primary: true))
+            if index > 0 { Button("Previous") { index -= 1 } }
+            if index + 1 < results.passages.count { Button("Another") { index += 1 } }
+          }.disabled(opening)
+        } else {
+          Text("No passage fits. Try a different time or topic.")
+        }
+      } else {
+        ProgressView("Finding a passage…")
+      }
+    }
+    .onDisappear { opening = false }
+    .task(id: attempt) {
+      guard time != nil || !question.isEmpty else { return }
+      errorText = nil
+      do {
+        if !question.isEmpty { try await Task.sleep(for: .milliseconds(650)) }
+        var args: [String: Any] = ["question": question]
+        if let time { args["minutes"] = time.rawValue }
+        results = try await account.invoke("action", "actions/bible:suggest", args)
+      } catch {
+        if !Task.isCancelled { errorText = "Couldn’t find a passage. Check your connection." }
+      }
+    }
+  }
+}
+
+struct Revisit: Decodable, Equatable {
+  struct Article: Decodable, Equatable { let title: String }
+  let articleId: String
+  let article: Article
+  let daysSinceLastRead: Int
+}
+
+struct RevisitChoice: View {
+  @Environment(AccountReader.self) private var account
+  let item: Revisit
+  let open: (Story) -> Void
+  let next: () -> Void
+  @State private var busy = false
+  @State private var problem: String?
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Text("Worth revisiting").font(.subheadline)
+      Text(item.article.title).font(.system(.title2, design: .serif))
+      HStack {
+        Button("Read again") { choose(true) }.buttonStyle(DeskButton(primary: true))
+        Button("Not now") { choose(false) }.buttonStyle(DeskButton())
+      }.disabled(busy)
+      if let problem { Text(problem).font(.footnote) }
+    }
+    .onDisappear { busy = false }
+  }
+
+  private func choose(_ reading: Bool) {
+    busy = true
+    Task {
+      defer { busy = false }
+      do {
+        let story = reading ? try await account.readArticle(item.articleId) : nil
+        guard busy else { return }
+        try await account.send(
+          reading ? "lovedArticles:advanceReview" : "lovedArticles:snooze",
+          ["articleId": item.articleId])
+        guard busy else { return }
+        next()
+        if let story { open(story) }
+      } catch { problem = error.localizedDescription }
+    }
+  }
+}

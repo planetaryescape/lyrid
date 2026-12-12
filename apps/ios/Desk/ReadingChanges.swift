@@ -156,6 +156,7 @@ extension AccountReader {
   private func exchangeNotes(_ story: inout Story, state: inout ReaderSync, rows: [AccountNote])
     async throws
   {
+    var removed = Set<String>()
     let indices = Set(state.notes.keys).union(story.notes.keys)
     for i in indices where story.paragraphs.indices.contains(i) {
       let old = state.notes[i]
@@ -189,13 +190,16 @@ extension AccountReader {
           state.noteIDs[i] = created
         }
       } else {
-        if unchanged, let row { try await send("userNotes:remove", ["noteId": row._id]) }
+        if unchanged, let row {
+          try await send("userNotes:remove", ["noteId": row._id])
+          removed.insert(row._id)
+        }
         state.noteIDs[i] = nil
       }
     }
     state.notes = story.notes
     state.otherNotes = [:]
-    for row in rows where !state.noteIDs.values.contains(row._id) {
+    for row in rows where !removed.contains(row._id) && !state.noteIDs.values.contains(row._id) {
       if let i = story.anchor(row.selectedText) {
         state.otherNotes[i, default: []].append(row.contentPlain)
       }
@@ -205,6 +209,7 @@ extension AccountReader {
   private func exchangeMarks(_ story: inout Story, state: inout ReaderSync, rows: [AccountMark])
     async throws
   {
+    let owned = Set(state.marks.values)
     for (i, id) in state.marks {
       if !rows.contains(where: { $0._id == id }) {
         story.marks.remove(i)
@@ -231,7 +236,7 @@ extension AccountReader {
     }
     state.otherMarks = Set(
       rows.compactMap { row in
-        if state.marks.values.contains(row._id) { return nil }
+        if owned.contains(row._id) || state.marks.values.contains(row._id) { return nil }
         return story.anchor(row.text, at: row.paragraphIndex)
       })
   }
@@ -239,6 +244,7 @@ extension AccountReader {
   private func exchangeAnswers(_ story: inout Story, state: inout ReaderSync, rows: [AccountAnswer])
     async throws
   {
+    let owned = Set(state.answerIDs.values)
     let answers = story.keptAnswers ?? [:]
     for i in Set(answers.keys).union(state.answers.keys) where story.paragraphs.indices.contains(i)
     {
@@ -268,7 +274,9 @@ extension AccountReader {
     }
     state.answers = story.keptAnswers ?? [:]
     state.otherAnswers = [:]
-    for row in rows where row.keptAt != nil && !state.answerIDs.values.contains(row._id) {
+    for row in rows
+    where row.keptAt != nil && !owned.contains(row._id) && !state.answerIDs.values.contains(row._id)
+    {
       if let i = story.anchor(row.selection, at: row.paragraphIndex),
         let answer = row.turns.last(where: { $0.role == "assistant" })
       {
