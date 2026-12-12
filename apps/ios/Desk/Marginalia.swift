@@ -22,7 +22,7 @@ import SwiftUI
           if value == .active { Task { await library.receive() } } else { library.save() }
         }
         .onChange(of: player.failure) { _, value in
-          if let value {
+          if let value, player.story == nil {
             library.message = value
             player.failure = nil
           }

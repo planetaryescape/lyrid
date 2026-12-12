@@ -89,7 +89,8 @@ struct SpeechSegment: Equatable {
     if let request = requests[position] { return request }
     if let data = audio[position] { return Task { data } }
     let text = segments[position].text
-    let request = Task { [account, article, owner, voice] () throws -> Data in
+    let request = Task { [weak self, account, article, owner, voice] () throws -> Data in
+      defer { if !Task.isCancelled { self?.requests[position] = nil } }
       guard let voice, account.owner == owner else { throw ReaderError.login }
       try Task.checkCancellation()
       let prepared: Prepared = try await account.invoke(
@@ -99,11 +100,15 @@ struct SpeechSegment: Equatable {
         ])
       try Task.checkCancellation()
       guard account.owner == owner else { throw ReaderError.login }
-      return try await account.invoke(
+      let data: Data = try await account.invoke(
         "action", "speech:clip",
         [
           "articleId": article, "text": prepared.text, "voice": voice,
         ])
+      try Task.checkCancellation()
+      guard account.owner == owner else { throw ReaderError.login }
+      self?.audio[position] = data
+      return data
     }
     requests[position] = request
     return request

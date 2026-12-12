@@ -78,7 +78,7 @@ struct FeedReadwise: Decodable {
     checking
       || (readwise?.connected == true && readwise?.progress?.active == true
         && readwise?.error == nil)
-      || (syncRequested?.timeIntervalSinceNow ?? -60) > -30
+      || (syncRequested?.timeIntervalSinceNow ?? -90) > -90
   }
 
   func refresh() async {

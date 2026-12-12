@@ -129,6 +129,7 @@ final class Narrator: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelega
   }
 
   func resume() {
+    failure = nil
     guard let story else { return }
     do {
       let session = AVAudioSession.sharedInstance()
@@ -244,6 +245,7 @@ final class Narrator: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelega
   }
 
   func stop() {
+    failure = nil
     clearAudio()
     accountSpeech = nil
     current = nil

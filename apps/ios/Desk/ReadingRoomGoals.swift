@@ -71,10 +71,14 @@ struct RoomGoal: View {
       } else {
         Text("\(RoomPages.format(day.creditedWords)) pages today")
       }
-      if pages.visible, let start = pages.pendingGoalDay, start > pages.today,
-        let next = pages.pendingGoalWords, next != day.goalWords
+      if let start = pages.pendingGoalDay, start > pages.today,
+        pages.pendingGoalWords != day.goalWords
       {
-        Text("\(RoomPages.format(next)) pages a day from \(start)").foregroundStyle(.secondary)
+        if let next = pages.pendingGoalWords {
+          Text("\(RoomPages.format(next)) pages a day from \(start)").foregroundStyle(.secondary)
+        } else {
+          Text("Daily goal off from \(start)").foregroundStyle(.secondary)
+        }
       }
       Button(pages.visible ? "Edit daily goal" : "Set a daily goal") {
         draft = String((pages.pendingGoalWords ?? day.goalWords ?? 3000) / 300)

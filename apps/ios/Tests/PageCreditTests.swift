@@ -3,6 +3,17 @@ import XCTest
 @testable import Marginalia
 
 final class PageCreditTests: XCTestCase {
+  func testTitleAndLooseTextDoNotShiftPageCredit() {
+    var clock = PageClock()
+    var source = PageSource(
+      sourceId: "page", paragraphWords: [1, 3, 1], nativeIndices: [-1, 1, 2],
+      nativeWords: [0, 3, 1], coverage: "0", timeZone: "UTC", goalWords: nil, pendingGoalDay: nil,
+      pendingGoalWords: nil)
+    var sample = ReadingTime(id: UUID(), start: Date(), end: Date())
+    clock.count(2000, visible: [0: 0..<1, 1: 0..<1], source: &source, sample: &sample)
+    XCTAssertEqual(sample.pageCredit?.coverage, "2")
+  }
+
   func testOnlyFullyVisibleCellsOfLongParagraphsCount() {
     XCTAssertEqual(
       PageClock.visible(

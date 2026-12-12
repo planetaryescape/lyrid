@@ -236,7 +236,10 @@ struct ReaderSettings: View {
     translations = []
     failed = voices == nil || models == nil || scripture == nil
     if scripture?.enabled == true {
-      do { translations = try await account.query("bible:translations") } catch { failed = true }
+      do {
+        let list: [ScripturePreferences.Translation] = try await account.query("bible:translations")
+        if !Task.isCancelled { translations = list }
+      } catch { if !Task.isCancelled { failed = true } }
     }
   }
 }
