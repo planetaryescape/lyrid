@@ -67,7 +67,7 @@ enum ShelfAction: Equatable {
         item.position = 0
         item.audioPosition = 0
         item.sync?.position = 0
-        item.sync?.ignoreOldPlace = true
+        item.sync?.ignoreOldPlace = !resetChapters
       }
     }
   }
@@ -83,6 +83,7 @@ enum ShelfAction: Equatable {
 
   private struct RestoreResult: Decodable {
     let resetChapters: Bool
+    let progress: AccountPlace?
   }
 
   @discardableResult @MainActor func apply(
@@ -100,6 +101,7 @@ enum ShelfAction: Equatable {
       if account.anotherPass { account.queueSync() }
     }
     var resetChapters = false
+    var progress: AccountPlace?
     var archivedAt: Double?
     var args: [String: Any] = ["articleId": id]
     switch self {
@@ -110,13 +112,30 @@ enum ShelfAction: Equatable {
       if let expectedFinishedAt { args["expectedFinishedAt"] = expectedFinishedAt }
       let result: RestoreResult = try await account.mutate(path, args)
       resetChapters = result.resetChapters
+      progress = result.progress
     case .love, .save:
       try await account.send(path, args)
     }
     guard account.owner == owner else { throw ReaderError.login }
     for index in library.stories.indices
     where library.stories[index].accountID == owner && library.stories[index].sync?.article == id {
-      update(&library.stories[index], resetChapters: resetChapters)
+      if resetChapters, let unit = library.stories[index].sync?.unit {
+        if let expectedFinishedAt, library.stories[index].sync?.resetFromFinishedAt == expectedFinishedAt {
+          continue
+        }
+        update(&library.stories[index], resetChapters: true)
+        library.stories[index].sync?.resetFromFinishedAt = expectedFinishedAt
+        if let progress {
+          let place = progress.location(unit: unit, count: library.stories[index].paragraphs.count)
+          library.stories[index].position = place
+          library.stories[index].sync?.position = place
+          let finished = unit <= (progress.finishedThrough ?? -1)
+          library.stories[index].finished = finished
+          library.stories[index].sync?.finished = finished
+        }
+      } else {
+        update(&library.stories[index])
+      }
     }
     if !copies.isEmpty {
       do {

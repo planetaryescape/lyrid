@@ -151,7 +151,7 @@ import XCTest
     let library = Library(directory: folder)
     library.activate("owner")
     let chapter = Story(
-      title: "Part 2", paragraphs: ["First", "Second"], accountID: "owner",
+      title: "Part 2", paragraphs: ["First", "Second", "Third"], accountID: "owner",
       sync: ReaderSync(article: "book", unit: 1, position: 1), position: 1, audioPosition: 1)
     try library.add(chapter)
     var calls = [String]()
@@ -161,7 +161,7 @@ import XCTest
         return Data(#"{"changed":false,"finishedAt":17}"#.utf8)
       }
       XCTAssertEqual(args["expectedFinishedAt"] as? Double, 17)
-      return Data(#"{"changed":false,"resetChapters":true}"#.utf8)
+      return Data(#"{"changed":false,"resetChapters":true,"progress":{"unit":1,"paragraph":2}}"#.utf8)
     }
     let stamp = try await ShelfAction.archive.apply(
       "book", owner: "owner", account: account, library: library)
@@ -169,8 +169,12 @@ import XCTest
     try await ShelfAction.restore(reset: true).apply(
       "book", owner: "owner", account: account, library: library, expectedFinishedAt: 17)
     XCTAssertEqual(calls, ["articles:archive", "articles:restore"])
-    XCTAssertEqual(library.stories.first?.position, 0)
+    XCTAssertEqual(library.stories.first?.position, 2)
     XCTAssertEqual(library.stories.first?.audioPosition, 0)
+    library.stories[0].position = 1
+    try await ShelfAction.restore(reset: true).apply(
+      "book", owner: "owner", account: account, library: library, expectedFinishedAt: 17)
+    XCTAssertEqual(library.stories.first?.position, 1)
   }
 
   func testBookArchiveAndRestoreKeepChapterProgressUntilReadThrough() {
