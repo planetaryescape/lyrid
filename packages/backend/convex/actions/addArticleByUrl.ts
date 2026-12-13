@@ -6,7 +6,7 @@ import { action } from "../functions";
 import { ingestArticle } from "../lib/ingest";
 
 export const add = action({
-  args: { url: v.string() },
+  args: { url: v.string(), html: v.optional(v.string()) },
   handler: async (
     ctx,
     args,
@@ -24,9 +24,13 @@ export const add = action({
     }
 
     // Extract article content
-    const { extract } = await import("@extractus/article-extractor");
+    const { extract, extractFromHtml } = await import(
+      "@extractus/article-extractor"
+    );
 
-    const result = await extract(url);
+    const result = args.html
+      ? await extractFromHtml(args.html, url)
+      : await extract(url);
 
     if (!result?.content) {
       throw new Error(

@@ -103,8 +103,8 @@ struct Story: Identifiable, Codable, Equatable {
   static func download(_ url: URL) async throws -> Story {
     let (bytes, response) = try await URLSession.shared.bytes(from: url.secured)
     defer { bytes.task.cancel() }
-    guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode)
-    else { throw ReaderError.unavailable }
+    guard let http = response as? HTTPURLResponse else { throw ReaderError.unavailable }
+    guard (200..<300).contains(http.statusCode) else { throw ReaderError(status: http.statusCode) }
     let pdf = http.mimeType == "application/pdf"
     guard pdf || http.mimeType == "text/html" else { throw ReaderError.format }
     let limit = pdf ? PDFText.maxBytes : 8_000_000
@@ -197,17 +197,25 @@ enum ReaderError: String, LocalizedError {
     "This book section has changed. Your download is safe. Open the current section in your account."
   case licensed = "Read this licensed passage in your account. It can’t be downloaded."
   case unavailable = "The site couldn’t serve this page. Try again or open the original."
+  case blocked = "This site wants to check something with you first. Choose Open page and the article saves itself."
   case format = "This link isn’t a web page. Paste the text to read it offline."
   case size = "This page is too large to download. Paste the text instead."
   case empty = "No readable text found. Open the original and paste the article text."
   case login = "Sign in to Marginalia with your email and password."
   case service = "The reading desk could not load your articles. Try again later."
+  case companion =
+    "Sign in for answers, or turn on Apple Intelligence to get them from this device."
+  case unanswered =
+    "No answer came back. Check your connection and your model in Settings, then try again."
   case downloading = "This article is downloading. Remove it when the download stops."
   case invalid = "Enter a web address that starts with https:// or paste article text."
   var errorDescription: String? { rawValue }
+
+  init(status: Int) { self = [401, 403, 429, 503].contains(status) ? .blocked : .unavailable }
 }
 
 @MainActor @Observable final class Library {
+  static let shared = Library()
   var stories: [Story] = []
   private var hidden: [Story] = []
   private(set) var activeAccount: String?
@@ -233,7 +241,7 @@ enum ReaderError: String, LocalizedError {
 
   init(
     directory: URL = .applicationSupportDirectory,
-    download: @escaping (URL) async throws -> Story = Story.download
+    download: @escaping (URL) async throws -> Story = { try await Story.collect($0) }
   ) {
     self.directory = directory
     self.download = download
@@ -309,7 +317,10 @@ enum ReaderError: String, LocalizedError {
 
   func receive() async {
     if store == nil { load() }
-    if store != nil { await receivePDFs() }
+    if store != nil {
+      await receivePDFs()
+      await receivePages()
+    }
     do {
       pending = try Inbox.links()
       failures = failures.filter { pending.contains($0.key) }

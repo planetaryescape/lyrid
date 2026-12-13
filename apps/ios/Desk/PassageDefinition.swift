@@ -11,13 +11,18 @@ struct PassageDefinition: View {
   @Environment(Library.self) private var library
   @Environment(\.dismiss) private var dismiss
   @State private var context: DefinitionContext?
-  @State private var answer = ""
-  @State private var error: String?
-  @State private var job: Task<Void, Never>?
+  @State private var answer: CompanionAnswer?
+  @State private var problem: String?
+  @State private var working = false
+  @State private var attempt = 0
   @State private var showDictionary = false
   @State private var kept = false
   @State private var unsaved: DefinitionRecord?
-  @State private var usedAccount = false
+
+  private struct Lookup: Equatable {
+    let context: DefinitionContext?
+    let attempt: Int
+  }
 
   init(
     story: Story, paragraph: Int, selection: String = "", offset: Int? = nil,
@@ -32,102 +37,105 @@ struct PassageDefinition: View {
         story: story, paragraph: paragraph, selection: selection, offset: offset))
   }
 
-  private var connected: Bool {
-    account.owner != nil && account.owner == story.accountID && story.sync != nil
-  }
-
   var body: some View {
-    NavigationStack {
+    VStack(spacing: 0) {
+      HStack {
+        Text("Define").font(.caption.weight(.medium)).textCase(.uppercase).tracking(0.9)
+          .foregroundStyle(DeskColor.muted)
+        Spacer()
+        Button("Done") { dismiss() }.font(.subheadline.weight(.medium)).frame(minHeight: 44)
+      }
+      .padding(.horizontal, 24).padding(.top, 12)
       ScrollView {
         VStack(alignment: .leading, spacing: 18) {
           if let context {
-            Text(context.word).font(.system(.largeTitle, design: .serif)).bold()
-            Text(context.sentence).font(.system(.body, design: .serif)).italic().lineSpacing(5)
-            if !answer.isEmpty {
-              Text(usedAccount ? "Account companion" : "Apple Intelligence")
-                .font(.caption).foregroundStyle(.secondary)
-              Text(
-                (try? AttributedString(
-                  markdown: answer,
-                  options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-                  ?? AttributedString(answer)
-              )
-              .textSelection(.enabled).lineSpacing(4)
-              if let keep {
-                Button(
-                  kept ? "Kept" : "Keep in the margin", systemImage: kept ? "checkmark" : "bookmark"
-                ) {
-                  keep(context.word + "\n" + answer)
-                  kept = true
-                }.disabled(kept)
-              }
-              if let record = unsaved {
-                Text("Could not save the definition to your dictionary.").foregroundStyle(
-                  .secondary)
-                Button("Try saving again") { save(record) }
-              }
-            }
-            if let error { Text(error).foregroundStyle(.secondary) }
-            if job != nil { ProgressView("Reading the sentence…") }
-            actions(context).disabled(job != nil)
-            Button("Choose another word") {
-              self.context = nil
-              reset()
-            }.disabled(job != nil)
+            entry(context)
           } else if story.paragraphs.indices.contains(paragraph) {
-            Text("Select a word or short phrase in this passage.").foregroundStyle(.secondary)
+            Text("Which word?").font(.system(.title, design: .serif, weight: .light))
+            Text("Select a word or short phrase, then choose Define.")
+              .font(.subheadline).foregroundStyle(DeskColor.pencil)
             DefinitionSelection(text: story.paragraphs[paragraph]) { selection, offset in
               context = DefinitionContext(
                 story: story, paragraph: paragraph, selection: selection, offset: offset)
-              error = context == nil ? "Select a word or phrase up to 200 characters long." : nil
+              problem = context == nil ? "Select a word or phrase up to 200 characters long." : nil
             }
-            if let error { Text(error).foregroundStyle(.secondary) }
+            if let problem { Text(problem).font(.subheadline).foregroundStyle(DeskColor.pencil) }
           } else {
             Text("This passage is unavailable.")
           }
         }
-        .frame(maxWidth: 620, alignment: .leading).padding(24)
+        .frame(maxWidth: 620, alignment: .leading)
+        .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 32)
+        .frame(maxWidth: .infinity)
       }
-      .navigationTitle("Define")
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar { Button("Done") { dismiss() } }
-      .sheet(isPresented: $showDictionary) {
-        if let context { SystemDictionary(word: context.word) }
-      }
+      .scrollBounceBehavior(.basedOnSize)
     }
-    .onDisappear { job?.cancel() }
+    .foregroundStyle(DeskColor.ink).tint(DeskColor.ink)
+    .presentationBackground(DeskColor.page)
+    .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+    .sheet(isPresented: $showDictionary) {
+      if let context { SystemDictionary(word: context.word) }
+    }
+    .task(id: Lookup(context: context, attempt: attempt)) {
+      if let context, answer == nil { await define(context) }
+    }
   }
 
-  @ViewBuilder private func actions(_ context: DefinitionContext) -> some View {
-    if Insights.available {
-      Button("Define on device", systemImage: "iphone") { define(context, online: false) }
-        .buttonStyle(.glassProminent)
+  @ViewBuilder private func entry(_ context: DefinitionContext) -> some View {
+    Text(context.word).font(.system(.largeTitle, design: .serif, weight: .light))
+      .accessibilityAddTraits(.isHeader)
+    Text(context.sentence).font(.system(.body, design: .serif)).italic().lineSpacing(5)
+      .foregroundStyle(DeskColor.pencil)
+      .padding(.leading, 14)
+      .overlay(alignment: .leading) { Rectangle().fill(DeskColor.rule).frame(width: 2) }
+    if working {
+      HStack(spacing: 10) {
+        ProgressView()
+        Text("Reading the sentence")
+      }
+      .font(.subheadline).foregroundStyle(DeskColor.muted).accessibilityElement(children: .combine)
     }
-    if connected {
-      Button("Define with account", systemImage: "book") { define(context, online: true) }
-        .buttonStyle(.glass)
-      Text("Your account model receives the title and this passage. Provider charges may apply.")
-        .font(.footnote).foregroundStyle(.secondary)
-    }
-    if Insights.available || connected {
+    if let answer {
       Text(
-        story.accountID == nil
-          ? "Definitions stay with this article on this device."
-          : "Your dictionary syncs the word, sentence and meaning when you connect to this account."
+        (try? AttributedString(
+          markdown: answer.text,
+          options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+          ?? AttributedString(answer.text)
       )
-      .font(.footnote).foregroundStyle(.secondary)
+      .font(.system(.body, design: .serif)).lineSpacing(6).textSelection(.enabled)
+      if answer.onDevice {
+        Text("Answered on this device").font(.caption).foregroundStyle(DeskColor.muted)
+      }
+      if let unsaved {
+        Text("This definition isn’t in your dictionary yet.")
+          .font(.subheadline).foregroundStyle(DeskColor.pencil)
+        Button("Save it again") { save(unsaved) }.buttonStyle(DeskButton())
+      }
     }
-    Divider()
-    Button("Open Apple Dictionary", systemImage: "character.book.closed") { showDictionary = true }
-    Text("Apple Dictionary uses installed dictionaries. Its results stay outside Marginalia.")
-      .font(.footnote).foregroundStyle(.secondary)
-  }
-
-  private func reset() {
-    answer = ""
-    error = nil
-    kept = false
-    unsaved = nil
+    if let problem {
+      Text(problem).font(.subheadline).foregroundStyle(DeskColor.pencil)
+      HStack(spacing: 10) {
+        Button("Try again") { attempt += 1 }.buttonStyle(DeskButton(primary: true))
+        Button("Apple Dictionary") { showDictionary = true }.buttonStyle(DeskButton())
+      }
+    }
+    if !working {
+      HStack(spacing: 10) {
+        if let keep, let answer {
+          Button(kept ? "Kept" : "Keep in the margin") {
+            keep(context.word + "\n" + answer.text)
+            kept = true
+          }.buttonStyle(DeskButton(primary: !kept)).disabled(kept)
+        }
+        Button("Another word") {
+          self.context = nil
+          answer = nil
+          problem = nil
+          kept = false
+          unsaved = nil
+        }.buttonStyle(DeskButton())
+      }
+    }
   }
 
   private func save(_ record: DefinitionRecord) {
@@ -137,35 +145,26 @@ struct PassageDefinition: View {
     } catch { unsaved = record }
   }
 
-  private func define(_ context: DefinitionContext, online: Bool) {
-    guard job == nil else { return }
-    error = nil
-    job = Task {
-      defer { job = nil }
-      do {
-        let result: String
-        if online {
-          guard connected, let scope = story.sync else { throw ReaderError.login }
-          result = try await account.invoke(
-            "action", "companion:respond", context.request(title: story.title, sync: scope))
-        } else {
-          result = try await context.onDevice()
-        }
-        try Task.checkCancellation()
-        let record = try DefinitionRecord(context: context, answer: result)
-        answered?(context.word, result)
-        answer = result
-        usedAccount = online
-        kept = false
-        save(record)
-      } catch is CancellationError {
-      } catch {
-        guard !Task.isCancelled else { return }
-        self.error =
-          online
-          ? "Could not define this word. Check your connection and account model, or use Apple Dictionary."
-          : "Apple Intelligence could not define this word. Try Apple Dictionary."
-      }
+  private func define(_ context: DefinitionContext) async {
+    problem = nil
+    working = true
+    defer { working = false }
+    do {
+      let result = try await Companion.answer(
+        cloud: account.canAnswer(story)
+          ? { try await account.companion(context.request(title: story.title, sync: story.sync)) }
+          : nil,
+        device: Insights.available ? { try await context.onDevice() } : nil)
+      try Task.checkCancellation()
+      let record = try DefinitionRecord(context: context, answer: result.text)
+      answered?(context.word, result.text)
+      answer = result
+      save(record)
+    } catch {
+      guard !Task.isCancelled else { return }
+      problem =
+        error is ReaderError
+        ? error.localizedDescription : ReaderError.unanswered.localizedDescription
     }
   }
 }
@@ -207,7 +206,10 @@ private struct DefinitionSelection: UIViewRepresentable {
     view.backgroundColor = .clear
     view.textContainerInset = .zero
     view.textContainer.lineFragmentPadding = 0
-    view.font = .preferredFont(forTextStyle: .body)
+    let body = UIFontDescriptor.preferredFontDescriptor(withTextStyle: .body)
+    view.font = UIFont(descriptor: body.withDesign(.serif) ?? body, size: 0)
+    view.textColor = UIColor(DeskColor.ink)
+    view.tintColor = UIColor(DeskColor.pencil)
     view.adjustsFontForContentSizeCategory = true
     view.text = text
     view.delegate = context.coordinator

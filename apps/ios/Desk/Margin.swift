@@ -15,7 +15,16 @@ struct Margin: View {
   @Environment(\.dismiss) var dismiss
   @State private var working = false
   @State private var failure = ""
+  @State private var onDevice = false
+  @AppStorage(Companion.deviceOnlyKey) private var deviceOnly = false
   @State private var job: Task<Void, Never>?
+
+  private var question: String {
+    draft.question.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  private var cloud: Bool { !deviceOnly && account.canAnswer(story) }
+  private var canAsk: Bool { cloud || Insights.available }
 
   private var selection: String {
     guard let index else { return "" }
@@ -87,57 +96,43 @@ struct Margin: View {
             }
           }
         }
-        if index != nil || account.owner != nil && story.sync != nil {
+        if canAsk {
           Section {
             TextField(
               index == nil ? "Ask about this article" : "Ask about this passage",
               text: $draft.question, axis: .vertical
             ).focused($input, equals: .question)
-          }
-        }
-        if story.sync != nil && story.accountID == account.owner && account.owner != nil {
-          Section {
-            Toggle("Deep study", isOn: $deep)
-            if draft.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-              && index != nil
-            {
+            if cloud { Toggle("Deep study", isOn: $deep) }
+            if !question.isEmpty {
+              Button("Ask") { respond(index == nil ? "article" : "ask") }
+            } else if index == nil {
+              Button("Summarize") { respond("summary") }
+            } else {
               Button("Explain") { respond("explain") }
               Button("Simplify") { respond("simplify") }
-            } else {
-              Button("Ask") { respond(index == nil ? "article" : "ask") }.disabled(
-                draft.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-          } header: {
-            Text("Account companion")
-          } footer: {
-            Text(
-              "Uses your account provider and sends the text and your question. Provider charges may apply."
-            )
           }.disabled(working)
-        }
-        Section("On this device") {
-          if Insights.available {
-            Button(
-              index == nil
-                ? "Summarize article" : draft.question.isEmpty ? "Explain passage" : "Ask"
-            ) { generate() }
-            .disabled(working)
-
-          } else {
-            Text(
-              "For summaries and explanations, turn on Apple Intelligence on a supported device and wait for the model to download."
-            )
-          }
+        } else {
+          Section { Text(ReaderError.companion.localizedDescription).foregroundStyle(.secondary) }
         }
         Section {
           if working {
             ProgressView("Reading…")
             Button("Cancel") { job?.cancel() }
           }
-          if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
+          if !failure.isEmpty { Text(failure).foregroundStyle(DeskColor.pencil) }
           let result = index == nil && draft.answer.isEmpty ? story.summary : draft.answer
           if !result.isEmpty {
-            Text(result).textSelection(.enabled)
+            Text(
+              (try? AttributedString(
+                markdown: result,
+                options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+                ?? AttributedString(result)
+            )
+            .font(.system(.body, design: .serif)).lineSpacing(6).textSelection(.enabled)
+            if onDevice {
+              Text("Answered on this device").font(.caption).foregroundStyle(DeskColor.muted)
+            }
             if index != nil {
               Button("Keep") {
                 keep([draft.asked, result].filter { !$0.isEmpty }.joined(separator: "\n"))
@@ -147,10 +142,12 @@ struct Margin: View {
           }
         }
       }
+      .scrollContentBackground(.hidden).background(DeskColor.page.ignoresSafeArea())
       .navigationTitle(index == nil ? "Summary" : "In the margin")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar { Button("Done") { dismiss() } }
     }
+    .tint(DeskColor.ink).foregroundStyle(DeskColor.ink).presentationBackground(DeskColor.page)
     .onAppear {
       if index != nil { input = selected == nil ? .note : .question }
     }
@@ -182,65 +179,77 @@ struct Margin: View {
   }
 
   func respond(_ mode: String) {
-    guard let sync = story.sync, account.owner == story.accountID else { return }
-    let question = draft.question.trimmingCharacters(in: .whitespacesAndNewlines)
-    var args = sync.scope
-    args["mode"] = mode
     guard selected == nil || selection.utf16.count <= 4000 else {
       failure = "Select a shorter passage to ask about."
       return
     }
-    args["title"] = DefinitionContext.window(story.title, around: 0, limit: 500).0
-    args["selection"] = DefinitionContext.window(selection, around: 0, limit: 4000).0
-    args["paragraphIndex"] = index.map { $0 as Any } ?? NSNull()
-    args["paragraphs"] = story.paragraphs
-    args["question"] = question
-    args["history"] = Array(draft.history.suffix(12))
-    args["depth"] = deep ? "deep" : "quick"
-    args["web"] = false
+    let asked = question
+    let label = asked.isEmpty ? mode.capitalized : asked
+    let request = cloud ? cloudRequest(mode, asked) : nil
+    let story = story
+    let local = localQuestion(mode, asked)
+    let index = index
+    var lines = story.paragraphs
+    if let index, selected != nil { lines[index] = selection }
+    let passages = lines
     working = true
     failure = ""
     job = Task {
       defer { working = false }
       do {
-        let reply: String = try await account.invoke("action", "companion:respond", args)
+        let reply = try await Companion.answer(
+          cloud: request.map { args in { try await account.companion(args) } },
+          device: Insights.available
+            ? {
+              if let index {
+                try await Insights.answer(local, text: Insights.passage(passages, at: index))
+              } else if mode == "summary" {
+                try await Insights.summarize(passages)
+              } else {
+                try await Insights.answer(local, about: passages)
+              }
+            } : nil)
         try Task.checkCancellation()
-        draft.asked = question.isEmpty ? mode.capitalized : question
-        draft.answer = reply
-        draft.history.append(["role": "user", "content": draft.asked])
-        draft.history.append(["role": "assistant", "content": reply])
-        if draft.question == question { draft.question = "" }
-      } catch {
-        if !Task.isCancelled {
-          failure =
-            "Couldn’t get an account answer. Check the connection, text length and provider settings."
+        onDevice = reply.onDevice
+        if mode == "summary" {
+          draft.answer = ""
+          self.story.summary = reply.text
+          library.save()
+          return
         }
+        draft.asked = label
+        draft.answer = reply.text
+        draft.history.append(["role": "user", "content": label])
+        draft.history.append(["role": "assistant", "content": reply.text])
+        if question == asked { draft.question = "" }
+      } catch {
+        guard !Task.isCancelled else { return }
+        failure =
+          error is ReaderError
+          ? error.localizedDescription : ReaderError.unanswered.localizedDescription
       }
     }
   }
 
-  func generate() {
-    working = true
-    failure = ""
-    job = Task {
-      defer { working = false }
-      do {
-        if let index {
-          let asked = draft.question
-          var lines = story.paragraphs
-          if selected != nil { lines[index] = selection }
-          let answer = try await Insights.answer(
-            asked.isEmpty ? "Explain the selected passage in plain language." : asked,
-            text: Insights.passage(lines, at: index))
-          draft.asked = asked
-          draft.answer = answer
-        } else {
-          draft.answer = ""
-          story.summary = try await Insights.summarize(story.paragraphs)
-          library.save()
-        }
-      } catch is CancellationError {
-      } catch { failure = error.localizedDescription }
+  private func cloudRequest(_ mode: String, _ asked: String) -> [String: Any] {
+    var args = story.sync?.scope ?? [:]
+    args["mode"] = mode == "summary" ? "article" : mode
+    args["title"] = DefinitionContext.window(story.title, around: 0, limit: 500).0
+    args["selection"] = DefinitionContext.window(selection, around: 0, limit: 4000).0
+    args["paragraphIndex"] = index.map { $0 as Any } ?? NSNull()
+    args["paragraphs"] = story.paragraphs
+    args["question"] = mode == "summary" ? Insights.summaryQuestion : asked.clipped(to: 2000)
+    args["history"] = mode == "summary" ? [] : Array(draft.history.suffix(12))
+    args["depth"] = deep ? "deep" : "quick"
+    args["web"] = false
+    return args
+  }
+
+  private func localQuestion(_ mode: String, _ asked: String) -> String {
+    switch mode {
+    case "explain": "Explain the selected passage in plain language."
+    case "simplify": "Rewrite the selected passage in simpler words."
+    default: asked
     }
   }
 }

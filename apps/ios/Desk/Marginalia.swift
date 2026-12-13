@@ -1,26 +1,40 @@
+import BackgroundTasks
+import OSLog
 import SwiftUI
 import UniformTypeIdentifiers
 
 @main struct Marginalia: App {
-  @State private var library = Library()
-  @State private var player = Narrator()
+  static let refreshTask = "xyz.planetaryescape.Marginalia.receive"
+  @UIApplicationDelegateAdaptor private var delegate: DeskDelegate
+  @State private var library = Library.shared
+  @State private var player = Narrator.shared
   @Environment(\.scenePhase) private var phase
+
+  init() { DeskEntrance.shared.open() }
+
+  private func scheduleRefresh() {
+    let request = BGAppRefreshTaskRequest(identifier: Self.refreshTask)
+    request.earliestBeginDate = .now.addingTimeInterval(900)
+    do { try BGTaskScheduler.shared.submit(request) } catch {
+      Logger(subsystem: "xyz.planetaryescape.Marginalia", category: "refresh").error(
+        "Background download not scheduled: \(error.localizedDescription, privacy: .public)")
+    }
+  }
 
   var body: some Scene {
     WindowGroup {
       Workspace()
         .environment(library)
         .environment(player)
-        .task {
-          player.progress = { id, index in
-            guard let i = library.stories.firstIndex(where: { $0.id == id }) else { return }
-            library.stories[i].audioPosition = index
-            library.save()
-          }
-          await library.receive()
-        }
+        .task { await library.receive() }
         .onChange(of: phase) { _, value in
-          if value == .active { Task { await library.receive() } } else { library.save() }
+          if value == .active {
+            Task { await library.receive() }
+          } else {
+            library.save()
+            Task { await DeskEntrance.shared.refresh() }
+          }
+          if value == .background { scheduleRefresh() }
         }
         .onChange(of: player.failure) { _, value in
           if let value, player.story == nil {
@@ -37,6 +51,11 @@ import UniformTypeIdentifiers
         } message: {
           Text(library.message ?? "")
         }
+    }
+    .backgroundTask(.appRefresh(Self.refreshTask)) {
+      await scheduleRefresh()
+      await library.receive()
+      await DeskEntrance.shared.refresh()
     }
   }
 }
@@ -60,6 +79,7 @@ struct DeskView: View {
   let send: (URL) -> Void
   @State private var choosingPDF = false
   @State private var pendingRemoval: URL?
+  @State private var page: WaitingPage?
   @State private var results: [UUID] = []
   @State private var sheet: Sheet?
   @State private var shelf = Shelf.unread
@@ -105,6 +125,7 @@ struct DeskView: View {
                   Link(url.absoluteString, destination: url).lineLimit(2).truncationMode(.middle)
                   if let problem = library.failures[url] {
                     Text(problem).font(.footnote).foregroundStyle(.secondary)
+                    Button("Open page") { page = WaitingPage(url: url) }.buttonStyle(.borderless)
                     if let handoff = AccountReader.handoff(url) {
                       Button("Add to account…") { send(handoff) }.buttonStyle(.borderless)
                     }
@@ -257,6 +278,7 @@ struct DeskView: View {
       .sheet(item: $sheet) { item in
         ImportView(account: item == .account)
       }
+      .sheet(item: $page) { PageSave(url: $0.url) }
     }
   }
 

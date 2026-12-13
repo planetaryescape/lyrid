@@ -1,3 +1,4 @@
+import CoreSpotlight
 import LocalAuthentication
 import SwiftUI
 import WebKit
@@ -21,93 +22,217 @@ struct Workspace: View {
   @State private var choosingPDF = false
   @State private var libraryRequest: LibraryRequest?
   @State private var destination: Destination?
+  @State private var book: BookUpload?
+  @State private var afterBook: Story?
+  @State private var bookAwaitingAccount: BookUpload?
+  private let door = DeskDoor.shared
   enum Destination: Hashable { case room, feeds, settings, bible, dictionary }
   enum Room { case desk, library, notes }
 
-  var body: some View {
+  private var entrance: some View {
     ZStack {
       connected.opacity(offline ? 0 : 1).allowsHitTesting(!offline).accessibilityHidden(offline)
       if offline { downloaded }
     }
-    .pdfImporter(isPresented: $choosingPDF)
+    .documentImporter(isPresented: $choosingPDF) { book = BookUpload(file: $0) }
+    .onOpenURL(perform: arrive)
+    .onContinueUserActivity(CSSearchableItemActionType) { activity in
+      let id = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String
+      if let id = id.flatMap(UUID.init) { door.errand = .story(id) }
+    }
+    .onChange(of: door.errand, initial: true) { _, errand in answer(errand) }
+    .onChange(of: account.offlineOwner) {
+      DeskEntrance.shared.publish()
+      answer(door.errand)
+    }
+    .sheet(item: $book, onDismiss: openBook) { upload in
+      BookUploadSheet(
+        upload: upload,
+        open: { story in
+          afterBook = story
+          book = nil
+        },
+        signIn: {
+          bookAwaitingAccount = upload
+          book = nil
+          offline = false
+        })
+    }
     .overlay {
-      if library.importingPDF {
-        ProgressView("Reading PDF…").padding().background(
-          .regularMaterial, in: .rect(cornerRadius: 16))
+      if library.importingPDF || arriving {
+        ProgressView(arriving ? "Opening your article" : "Reading PDF")
+          .padding(20).background(DeskColor.surface, in: .rect(cornerRadius: 10))
+          .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(DeskColor.rule) }
       }
     }
-    .onChange(of: library.pdfToOpen, initial: true) { _, id in
-      guard let id, let story = library.stories.first(where: { $0.id == id }) else { return }
-      library.pdfToOpen = nil
+    .onChange(of: library.stories.map(\.id)) { if arriving { answer(door.errand) } }
+    .onChange(of: library.failures) { if arriving { answer(door.errand) } }
+  }
+
+  var body: some View {
+    entrance
+      .onChange(of: library.pdfToOpen, initial: true) { _, id in
+        guard let id, let story = library.stories.first(where: { $0.id == id }) else { return }
+        library.pdfToOpen = nil
+        offline = true
+        read(story)
+      }
+      .onAppear {
+        account.library = library
+        if let owner = account.owner { library.activate(owner) }
+        library.onSave = { [weak account = account] in account?.queueSync() }
+      }
+      .onChange(of: library.activeAccount) { old, key in
+        if let old, old != key {
+          if player.story?.accountID != nil { player.stop() }
+          if article?.accountID != nil { article = nil }
+          tab = .desk
+        }
+        answer(door.errand)
+      }
+      .onChange(of: account.owner) { previous, current in
+        if previous == nil && current != nil && !account.reading {
+          offline = true
+          tab = .desk
+        }
+        destination = nil
+        showDownloads = false
+        if current != nil, let waiting = bookAwaitingAccount {
+          bookAwaitingAccount = nil
+          book = waiting
+        }
+      }
+      .onChange(of: offline) { _, offline in
+        if offline && account.owner == nil { bookAwaitingAccount = nil }
+      }
+      .onChange(of: library.loadFailure) { answer(door.errand) }
+      .safeAreaInset(edge: .bottom) {
+        if let story = player.story {
+          PlayerBar(story: story) { read(story, at: player.index) }.padding(.horizontal).padding(
+            .bottom, 5)
+        }
+      }
+      .fullScreenCover(item: $article) { original in
+        NavigationStack {
+          Reader(
+            story: binding(original), startAt: startAt, changeChapter: { read($0) },
+            openAccount: { url in
+              article = nil
+              visit(url)
+            }
+          )
+          .id(original.id)
+          .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+              Button("Back", systemImage: "chevron.backward") { article = nil }
+            }
+          }
+          .safeAreaInset(edge: .bottom) {
+            if let story = player.story {
+              PlayerBar(story: story) { read(story, at: player.index) }.padding(.horizontal)
+            }
+          }
+        }
+      }
+      .sheet(item: $sheet) { item in
+        ImportView(account: item == .account)
+      }
+      .onChange(of: library.pending) { _, waiting in
+        let known = (try? JSONDecoder().decode([URL].self, from: waitingLinks)) ?? []
+        if waiting.contains(where: { !known.contains($0) }) && article == nil && !account.reading {
+          offline = true
+        }
+        waitingLinks = (try? JSONEncoder().encode(waiting)) ?? Data()
+      }
+      .onChange(of: account.address) { saveError = nil }
+      .onChange(of: phase) { _, newValue in
+        if newValue == .active {
+          if account.failed { account.open(account.retryURL) }
+          account.queueSync()
+        }
+      }
+      .environment(account)
+  }
+
+  private func arrive(_ url: URL) {
+    if !url.isFileURL {
+      if let errand = DeskErrand(url) { door.errand = errand }
+    } else if BookUpload.isBook(url) {
+      article = nil
+      sheet = nil
+      book = BookUpload(file: url)
+    } else {
+      Task { await library.openPDF(.success(url)) }
+    }
+  }
+
+  private func openBook() {
+    guard let story = afterBook else { return }
+    afterBook = nil
+    read(story)
+  }
+
+  private func home() {
+    article = nil
+    sheet = nil
+    book = nil
+    destination = nil
+    offline = true
+    tab = .desk
+  }
+
+  private func answer(_ errand: DeskErrand?) {
+    guard let errand, library.loadFailure == nil else { return }
+    switch errand {
+    case .desk:
+      door.errand = nil
+      home()
+    case .time: home()
+    case .pdf:
+      door.errand = nil
+      home()
+      choosingPDF = true
+    case .resume: meet(nil, listening: false)
+    case .story(let id): meet(id, listening: false)
+    case .listen(let id): meet(id, listening: true)
+    case .saved(let url): openSaved(url)
+    }
+  }
+
+  private var arriving: Bool { if case .saved = door.errand { true } else { false } }
+
+  private func openSaved(_ url: URL) {
+    let saved = library.stories.first { $0.accountID == nil && $0.url?.secured == url.secured }
+    if let saved {
+      door.errand = nil
+      home()
+      read(saved)
+    } else if library.failures[url] != nil {
+      door.errand = nil
+      home()
+      tab = .library
+      showDownloads = true
+    } else {
+      if (try? Inbox.links())?.contains(url) != true { door.errand = nil }
+      home()
+    }
+  }
+
+  private func meet(_ id: UUID?, listening: Bool) {
+    switch DeskEntrance.shared.find(id) {
+    case .found(let story):
+      door.errand = nil
+      sheet = nil
+      book = nil
       offline = true
-      read(story)
+      if listening { player.start(story, at: story.audioPosition) }
+      read(story, at: listening ? story.audioPosition : nil)
+    case .empty:
+      door.errand = nil
+      home()
+      if id != nil { library.message = "This article is no longer on this device." }
+    case .locked: home()
     }
-    .onAppear {
-      account.library = library
-      if let owner = account.owner { library.activate(owner) }
-      library.onSave = { [weak account = account] in account?.queueSync() }
-    }
-    .onChange(of: library.activeAccount) { old, key in
-      if let old, old != key {
-        if player.story?.accountID != nil { player.stop() }
-        if article?.accountID != nil { article = nil }
-        tab = .desk
-      }
-    }
-    .onChange(of: account.owner) { previous, current in
-      if previous == nil && current != nil && !account.reading {
-        offline = true
-        tab = .desk
-      }
-      destination = nil
-      showDownloads = false
-    }
-    .safeAreaInset(edge: .bottom) {
-      if let story = player.story {
-        PlayerBar(story: story) { read(story, at: player.index) }.padding(.horizontal).padding(
-          .bottom, 5)
-      }
-    }
-    .fullScreenCover(item: $article) { original in
-      NavigationStack {
-        Reader(
-          story: binding(original), startAt: startAt, changeChapter: { read($0) },
-          openAccount: { url in
-            article = nil
-            visit(url)
-          }
-        )
-        .id(original.id)
-        .toolbar {
-          ToolbarItem(placement: .cancellationAction) {
-            Button("Back", systemImage: "chevron.backward") { article = nil }
-          }
-        }
-        .safeAreaInset(edge: .bottom) {
-          if let story = player.story {
-            PlayerBar(story: story) { read(story, at: player.index) }.padding(.horizontal)
-          }
-        }
-      }
-    }
-    .sheet(item: $sheet) { item in
-      ImportView(account: item == .account)
-    }
-    .onChange(of: library.pending) { _, waiting in
-      let known = (try? JSONDecoder().decode([URL].self, from: waitingLinks)) ?? []
-      if waiting.contains(where: { !known.contains($0) }) && article == nil && !account.reading {
-        offline = true
-      }
-      waitingLinks = (try? JSONEncoder().encode(waiting)) ?? Data()
-    }
-    .onChange(of: account.address) { saveError = nil }
-    .onChange(of: phase) { _, newValue in
-      if newValue == .active {
-        if account.failed { account.open(account.retryURL) }
-        account.queueSync()
-      }
-    }
-    .environment(account)
   }
 
   private func unlockDownloads() {
@@ -276,7 +401,7 @@ struct Workspace: View {
               }
               ToolbarItem(placement: .primaryAction) {
                 Menu {
-                  Button("Open PDF", systemImage: "doc.richtext") { choosingPDF = true }
+                  Button("Open PDF or EPUB", systemImage: "doc.richtext") { choosingPDF = true }
                   Button("Add link or text", systemImage: "plus") { sheet = .add }
                   Button(
                     "Download unread articles", systemImage: "arrow.down.circle",
@@ -339,6 +464,7 @@ struct Workspace: View {
   }
 
   private func read(_ story: Story, at index: Int? = nil) {
+    door.errand = nil
     if article?.id == story.id && player.story?.id == story.id {
       player.followRequest += 1
       return

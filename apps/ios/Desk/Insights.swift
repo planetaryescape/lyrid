@@ -106,10 +106,15 @@ enum Insights {
     return result
   }
 
+  static let summaryQuestion =
+    "Summarize the central argument and key evidence in three short sentences."
+
   static func summarize(_ lines: [String]) async throws -> String {
-    try await answer(
-      "Summarize the central argument and key evidence in three short sentences.",
-      text: condense(lines))
+    try await answer(summaryQuestion, about: lines)
+  }
+
+  static func answer(_ question: String, about lines: [String]) async throws -> String {
+    try await answer(question, text: condense(lines))
   }
 
   static func close(_ lines: [String]) async throws -> Closing {

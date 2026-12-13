@@ -64,22 +64,23 @@ extension Library {
 private struct PDFImporter: ViewModifier {
   @Environment(Library.self) private var library
   @Binding var isPresented: Bool
+  let addBook: (URL) -> Void
 
   func body(content: Content) -> some View {
     content
-      .fileImporter(isPresented: $isPresented, allowedContentTypes: [.pdf]) { result in
-        Task { await library.openPDF(result) }
-      }
-      .onOpenURL { url in
-        guard url.isFileURL else { return }
-        Task { await library.openPDF(.success(url)) }
+      .fileImporter(isPresented: $isPresented, allowedContentTypes: [.pdf, .epub]) { result in
+        if case .success(let url) = result, BookUpload.isBook(url) {
+          addBook(url)
+        } else {
+          Task { await library.openPDF(result) }
+        }
       }
   }
 }
 
 extension View {
-  func pdfImporter(isPresented: Binding<Bool>) -> some View {
-    modifier(PDFImporter(isPresented: isPresented))
+  func documentImporter(isPresented: Binding<Bool>, addBook: @escaping (URL) -> Void) -> some View {
+    modifier(PDFImporter(isPresented: isPresented, addBook: addBook))
   }
 }
 

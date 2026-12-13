@@ -35,7 +35,7 @@ struct PDFInbox: Sendable {
     try check(SecItemAdd(item as CFDictionary, nil))
   }
 
-  func save(_ document: PDFText) throws {
+  func save(_ document: some Encodable) throws {
     let bytes = try (JSONEncoder().encode(document) as NSData).compressed(using: .zlib) as Data
     let count = (bytes.count + chunkSize - 1) / chunkSize
     guard count <= 512 else { throw PDFReadError.transfer }
@@ -73,7 +73,7 @@ struct PDFInbox: Sendable {
     return entries.filter(\.ready).sorted { $0.created < $1.created }
   }
 
-  func read(_ delivery: Delivery) throws -> PDFText {
+  private func json(_ delivery: Delivery) throws -> Data {
     guard delivery.ready, (1...512).contains(delivery.count) else { throw PDFReadError.missing }
     var data = Data()
     for i in 0..<delivery.count {
@@ -86,8 +86,15 @@ struct PDFInbox: Sendable {
       guard let bytes = chunk as? Data else { throw PDFReadError.missing }
       data.append(bytes)
     }
-    let json = try (data as NSData).decompressed(using: .zlib) as Data
-    let pdf = try JSONDecoder().decode(PDFText.self, from: json)
+    return try (data as NSData).decompressed(using: .zlib) as Data
+  }
+
+  func page(_ delivery: Delivery) throws -> SharedPage {
+    try JSONDecoder().decode(SharedPage.self, from: json(delivery))
+  }
+
+  func read(_ delivery: Delivery) throws -> PDFText {
+    let pdf = try JSONDecoder().decode(PDFText.self, from: json(delivery))
     guard !pdf.paragraphs.isEmpty, pdf.pages.count == pdf.paragraphs.count else {
       throw PDFReadError.missing
     }

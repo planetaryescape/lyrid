@@ -30,7 +30,9 @@ struct OfflineDesk: View {
   @State private var visible = false
   @State private var fetching: URL?
   @State private var failure: String?
+  @State private var page: WaitingPage?
   @FocusState private var typing: Bool
+  private let door = DeskDoor.shared
 
   init(
     lastRead: String, open: @escaping (Story) -> Void, add: @escaping () -> Void,
@@ -123,8 +125,23 @@ struct OfflineDesk: View {
     .animation(motion, value: typing)
     .sensoryFeedback(.selection, trigger: time)
     .pdfDrop(isEnabled: !bibleOnly)
+    .sheet(item: $page) { waiting in
+      PageSave(url: waiting.url) { story in
+        query = ""
+        read(story)
+      }
+    }
     .onAppear { visible = true }
     .onDisappear { visible = false }
+    .onChange(of: door.errand, initial: true) { _, errand in
+      guard case .time(let minutes) = errand, let choice = DeskTime(rawValue: minutes) else {
+        return
+      }
+      door.errand = nil
+      typing = false
+      query = ""
+      choose(choice)
+    }
     .onChange(of: query) { failure = nil; if trimmed.isEmpty { bibleQuestion = "" } }
     .onChange(of: account.owner, initial: true) { _, owner in
       if owner != nil { known = true }
@@ -333,6 +350,10 @@ struct OfflineDesk: View {
       .buttonStyle(DeskButton(primary: true))
       .disabled(fetching != nil)
       .padding(.top, 16)
+      if failure != nil {
+        Button("Open page") { page = WaitingPage(url: url) }
+          .buttonStyle(DeskLink()).disabled(fetching != nil)
+      }
       if account.owner != nil {
         Button("Save to account and read") {
           Task {
@@ -757,26 +778,5 @@ private struct DeskLink: ButtonStyle {
       .frame(minHeight: 44)
       .contentShape(Rectangle())
       .opacity(configuration.isPressed ? 0.55 : 1)
-  }
-}
-
-private enum DeskColor {
-  static let page = pair(0xFAF8F5, 0x201D1B)
-  static let surface = pair(0xFFFFFF, 0x2A2623)
-  static let ink = pair(0x201D1B, 0xF3F1EF)
-  static let soft = pair(0x3B3733, 0xDCD7D2)
-  static let muted = pair(0x70675F, 0xA3968C)
-  static let pencil = pair(0x5E5751, 0xBDB3AA)
-  static let rule = ink.opacity(0.2)
-  static let chip = ink.opacity(0.06)
-
-  private static func pair(_ paper: UInt32, _ night: UInt32) -> Color {
-    Color(
-      uiColor: UIColor { traits in
-        let hex = traits.userInterfaceStyle == .dark ? night : paper
-        return UIColor(
-          red: CGFloat(hex >> 16 & 0xFF) / 255, green: CGFloat(hex >> 8 & 0xFF) / 255,
-          blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
-      })
   }
 }

@@ -14,6 +14,7 @@ import { isTerminalChatGPTError } from "./lib/chatgptResponses";
 import { type ChatMessage, completeJson } from "./lib/companionStream";
 import { DEFAULT_USER_ID } from "./lib/constants";
 import { readerOrigins, readerPreflight, withReaderCors } from "./lib/cors";
+import { dictionaryEvidence } from "./lib/englishDefinition";
 import {
   bearerToken,
   externalArticleSchema,
@@ -437,6 +438,10 @@ http.route({
         parsed.data.question ??= `${mode === "article" ? "Explain" : mode} this passage using the supplied World English Bible text, not the wording of another displayed edition.`;
       }
     }
+    const dictionary =
+      parsed.data.mode === "define"
+        ? dictionaryEvidence(parsed.data.selection, request.signal)
+        : [];
     const [summary, { ai, book, article, nearby }] = await Promise.all([
       parsed.data.articleId
         ? preparation.runQuery(internal.summaries.forCompanion, {
@@ -523,6 +528,7 @@ http.route({
       book,
       article?.selection,
       nearby?.related,
+      await dictionary,
     );
     const chat: ChatMessage[] = [
       { role: "system", content: system },
