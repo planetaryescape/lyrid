@@ -30,6 +30,7 @@ struct OwnerSection: View {
       } label: {
         LabeledContent("Readers", value: duties.badge)
       }
+      .onAppear { Task { await duties.load(account) } }
       if duties.unfinished { NavigationLink("Finish owner setup") { OwnerSetup() } }
     } header: {
       Text("This reader")
@@ -39,6 +40,5 @@ struct OwnerSection: View {
           ? "Owner setup reviews your sign-in options and first library choices. Your account and reading stay as they are."
           : "Approve people who ask to join, and turn access on or off.")
     }
-    .onAppear { Task { await duties.load(account) } }
   }
 }
