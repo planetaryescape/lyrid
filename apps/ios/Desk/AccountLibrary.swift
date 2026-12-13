@@ -229,7 +229,7 @@ private struct AccountShelves: View {
     .swipeActions(allowsFullSwipe: false) {
       Button("Manage", systemImage: "books.vertical") { editing = row }
       if term.isEmpty && shelf == .upNext && row.kind == .article {
-        Button("Archive", systemImage: "archivebox") { archive(row) }.tint(.indigo)
+        Button("Archive", systemImage: "archivebox") { archive(row) }.tint(DeskColor.track)
       }
     }
     .disabled(undoing)

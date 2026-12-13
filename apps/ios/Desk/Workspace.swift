@@ -31,7 +31,8 @@ struct Workspace: View {
 
   private var entrance: some View {
     ZStack {
-      connected.opacity(offline ? 0 : 1).allowsHitTesting(!offline).accessibilityHidden(offline)
+      connected.safeAreaInset(edge: .bottom) { if !offline { listening } }
+        .opacity(offline ? 0 : 1).allowsHitTesting(!offline).accessibilityHidden(offline)
       if offline { downloaded }
     }
     .documentImporter(isPresented: $choosingPDF) { book = BookUpload(file: $0) }
@@ -68,6 +69,13 @@ struct Workspace: View {
     }
     .onChange(of: library.stories.map(\.id)) { if arriving { answer(door.errand) } }
     .onChange(of: library.failures) { if arriving { answer(door.errand) } }
+  }
+
+  @ViewBuilder private var listening: some View {
+    if let story = player.story {
+      PlayerBar(story: story) { read(story, at: player.index) }
+        .padding(.horizontal).padding(.bottom, 5)
+    }
   }
 
   var body: some View {
@@ -107,12 +115,6 @@ struct Workspace: View {
         if offline && account.owner == nil { bookAwaitingAccount = nil }
       }
       .onChange(of: library.loadFailure) { answer(door.errand) }
-      .safeAreaInset(edge: .bottom) {
-        if let story = player.story {
-          PlayerBar(story: story) { read(story, at: player.index) }.padding(.horizontal).padding(
-            .bottom, 5)
-        }
-      }
       .fullScreenCover(item: $article) { original in
         NavigationStack {
           Reader(
@@ -128,11 +130,7 @@ struct Workspace: View {
               Button("Back", systemImage: "chevron.backward") { article = nil }
             }
           }
-          .safeAreaInset(edge: .bottom) {
-            if let story = player.story {
-              PlayerBar(story: story) { read(story, at: player.index) }.padding(.horizontal)
-            }
-          }
+          .safeAreaInset(edge: .bottom) { listening }
         }
       }
       .sheet(item: $sheet) { item in
@@ -434,22 +432,27 @@ struct Workspace: View {
               }
             }
           }
+          .safeAreaInset(edge: .bottom) { listening }
         }
         Tab("Library", systemImage: "books.vertical", value: Room.library) {
-          if account.owner != nil && !showDownloads {
-            AccountLibrary(
-              open: { read($0) }, downloads: { showDownloads = true }, online: visit,
-              request: $libraryRequest)
-          } else {
-            DeskView(
-              open: { read($0) },
-              online: {
-                if account.owner == nil { offline = false } else { showDownloads = false }
-              }, send: visit)
+          Group {
+            if account.owner != nil && !showDownloads {
+              AccountLibrary(
+                open: { read($0) }, downloads: { showDownloads = true }, online: visit,
+                request: $libraryRequest)
+            } else {
+              DeskView(
+                open: { read($0) },
+                online: {
+                  if account.owner == nil { offline = false } else { showDownloads = false }
+                }, send: visit)
+            }
           }
+          .safeAreaInset(edge: .bottom) { listening }
         }
         Tab("Notes", systemImage: "pencil.line", value: Room.notes) {
           AccountNotes(open: { story, index in read(story, at: index) }, online: visit)
+            .safeAreaInset(edge: .bottom) { listening }
         }
       }.tint(.primary)
     }
@@ -535,7 +538,9 @@ struct LocalNotes: View {
                   open(story, index)
                 } label: {
                   VStack(alignment: .leading, spacing: 8) {
-                    if let note = story.notes[index] { Text(note).foregroundStyle(.indigo) }
+                    if let note = story.notes[index] {
+                      Text(note).foregroundStyle(DeskColor.pencil)
+                    }
                     Text(story.paragraphs[index]).font(.system(.body, design: .serif)).italic()
                       .lineLimit(3)
                     if let answer = story.keptAnswers?[index] {
