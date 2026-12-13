@@ -1,7 +1,7 @@
 // @vitest-environment node
 /// <reference types="vite/client" />
 
-import { extract } from "@extractus/article-extractor";
+import { extract, extractFromHtml } from "@extractus/article-extractor";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { secondReaderTest } from "../test/owner";
 import { api, internal } from "./_generated/api";
@@ -15,7 +15,10 @@ import {
 } from "./lib/importJobs";
 import { loadReaderAI } from "./lib/router";
 
-vi.mock("@extractus/article-extractor", () => ({ extract: vi.fn() }));
+vi.mock("@extractus/article-extractor", () => ({
+  extract: vi.fn(),
+  extractFromHtml: vi.fn(),
+}));
 vi.mock("./lib/router", () => ({ loadReaderAI: vi.fn() }));
 vi.mock("./lib/embeddings", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./lib/embeddings")>()),
@@ -401,6 +404,23 @@ describe("readable publication and durable optional indexing", () => {
     ).toEqual({ articleId: first.articleId, alreadyExists: true });
     expect(extract).toHaveBeenCalledTimes(1);
     expect(embedTexts).not.toHaveBeenCalled();
+  });
+  it("uses the page the reader's device opened instead of fetching the site", async () => {
+    const f = await secondReaderTest(modules);
+    vi.mocked(extractFromHtml).mockResolvedValue({
+      title: input.title,
+      content: input.contentHtml,
+    });
+    const html = "<article>From the device</article>";
+    const added = await f.owner.action(api.actions.addArticleByUrl.add, {
+      url: input.url,
+      html,
+    });
+    expect(extractFromHtml).toHaveBeenCalledWith(html, input.url);
+    expect(extract).not.toHaveBeenCalled();
+    expect(await row(f, added.articleId)).toMatchObject({
+      content: input.content,
+    });
   });
   it("caps paid indexing concurrency per library and wakes waiting articles without consuming a retry", async () => {
     const f = await secondReaderTest(modules);
