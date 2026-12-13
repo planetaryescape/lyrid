@@ -41,9 +41,21 @@ Define offers Apple Dictionary, on-device explanations where available and an op
 
 In Library, open an article’s actions to save, love, archive or restore it. Saved includes Bible passages. Topic search needs a connection.
 
+## Read from outside the app in build 8
+
+Add the **Continue reading** widget to your Home or Lock Screen to return to your place. On the Home Screen, tap the headphones to hear the article. The **How much time?** widget opens the desk with one piece that fits. Add **Read aloud** and **Reading desk** to Control Center.
+
+Ask Siri to “Read to me with Marginalia” or “Find something to read in Marginalia”. Shortcuts can also open, play or save an article. Hold the app icon to continue, listen or open a file. Articles on your device appear in iPhone search. Signing out removes account articles from search and the widgets.
+
+Choose **Open PDF or EPUB** in the add menu to send an EPUB of up to 32 MiB to your account. You need to be signed in and connected. A PDF stays on your device.
+
+In Library, choose **Ask your library** to question the articles in your account. Tap a cited article to open it. This uses the AI provider in your account. The question and matching passages leave your device.
+
+The app asks iOS for time in the background to download saved links. iOS decides when that happens.
+
 ## Check an upgrade and release
 
-Run `xcodegen generate` from this directory. Open the Marginalia scheme and run the tests on an iPhone simulator with signing enabled. The share extension and app need the same Keychain access group. If you change teams, update the prefix in Shared/Inbox.swift and the web domain association file too. The first upgrade from build 1 copies the old JSON library into SQLite, verifies the rows and keeps the original file.
+Run `xcodegen generate` from this directory. Open the Marginalia scheme and run the tests on an iPhone simulator with signing enabled. The app, share extension and widgets need the same Keychain access group. If you change teams, update the prefix in Shared/Inbox.swift and the web domain association file too. The first upgrade from build 1 copies the old JSON library into SQLite, verifies the rows and keeps the original file.
 
 Increment the build number in the project specification, regenerate and archive for a generic iOS device. Distribute to internal TestFlight. Check [Personal](https://appstoreconnect.apple.com/apps/6846271739/testflight/ios) for the correct build, tester, VALID processing state and IN_BETA_TESTING status.
 
