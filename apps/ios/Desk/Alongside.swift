@@ -48,10 +48,11 @@ struct ReadingSections {
 
 @MainActor @Observable final class Alongside {
   private(set) var writing = false
-  var problem: String?
+  private(set) var problem: String?
+  private(set) var notice: String?
   @ObservationIgnored private var asked = Set<Int>()
   @ObservationIgnored private var sections: ReadingSections?
-  private static let pause = Duration.seconds(8)
+  static let pause = Duration.seconds(8)
 
   func open(_ story: Story, account: AccountReader) async {
     guard let sync = story.sync, sync.unit == nil, account.owner == story.accountID,
@@ -104,13 +105,28 @@ struct ReadingSections {
     try? await account.reconcile(story.id, refresh: true)
   }
 
-  func rewrite(_ story: Story, account: AccountReader) async {
-    guard let sync = story.sync else { return }
+  func rewrite(_ story: Story, account: AccountReader, every pause: Duration = Alongside.pause)
+    async
+  {
+    guard let sync = story.sync, !writing else { return }
     problem = nil
+    notice = nil
+    writing = true
+    defer { writing = false }
     do {
-      let _: Acknowledgement = try await account.invoke(
+      let outcome: Found<String> = try await account.invoke(
         "action", "articles:requestReannotate", ["articleId": sync.article])
-      await settle(story.id, account: account)
+      if outcome.value == "unchanged" {
+        notice = "These notes already use your latest reading."
+        return
+      }
+      for _ in 0..<45 {
+        guard (try? await Task.sleep(for: pause)) != nil else { return }
+        try? await account.reconcile(story.id, refresh: true)
+        guard let now = account.library?.stories.first(where: { $0.id == story.id }) else { return }
+        if now.remarks?.map(\.id) != story.remarks?.map(\.id) { return }
+      }
+      notice = "The new notes are taking a while. They appear here when they are ready."
     } catch {
       problem = (error as? Refusal)?.reason ?? "Couldn’t write new margin notes. Try again."
     }

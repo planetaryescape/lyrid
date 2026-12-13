@@ -148,6 +148,34 @@ import XCTest
     XCTAssertTrue(library.stories[0].accountNotes(at: 1).isEmpty)
   }
 
+  func testNewMarginNotesAreWaitedForAndUnchangedOnesAreExplained() async throws {
+    var item = story()
+    item.remarks = [
+      Annotation(id: "old", type: "crux", anchorText: "First line", content: "Old", paragraph: 0)
+    ]
+    try library.add(item)
+    var rounds = 0
+    var outcome = "scheduled"
+    reader.transport = { [unowned self] _, path, _ in
+      if path == "articles:requestReannotate" { return Data("\"\(outcome)\"".utf8) }
+      guard path == "annotations:listByArticle" else { return quiet(path) }
+      rounds += 1
+      let id = rounds < 3 ? "old" : "new"
+      return Data(
+        #"[{"_id":"\#(id)","type":"crux","anchorText":"First line","content":"\#(id)"}]"#.utf8)
+    }
+    let alongside = Alongside()
+    await alongside.rewrite(library.stories[0], account: reader, every: .milliseconds(1))
+    XCTAssertEqual(library.stories[0].remarks?.map(\.id), ["new"])
+    XCTAssertEqual(rounds, 3)
+    XCTAssertNil(alongside.notice)
+    XCTAssertFalse(alongside.writing)
+    outcome = "unchanged"
+    await alongside.rewrite(library.stories[0], account: reader, every: .milliseconds(1))
+    XCTAssertEqual(rounds, 3)
+    XCTAssertNotNil(alongside.notice)
+  }
+
   func testImpressionTagsAndWrittenAnswersAreSaved() async throws {
     var item = story()
     item.impressions = ["Useful"]

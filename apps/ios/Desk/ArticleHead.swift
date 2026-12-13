@@ -60,6 +60,9 @@ struct ArticleHead: View {
         Text("Reading alongside you").foregroundStyle(DeskColor.muted)
       }.font(.footnote).accessibilityElement(children: .combine)
     }
+    if let notice = alongside.notice {
+      Text(notice).font(.footnote).foregroundStyle(DeskColor.muted)
+    }
     if let problem = alongside.problem { Problem(problem) }
   }
 }
