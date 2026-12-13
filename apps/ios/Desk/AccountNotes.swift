@@ -452,16 +452,16 @@ extension AccountReader: NotesSource {}
 struct AccountNotes: View {
   @AppStorage("notesList") private var list = false
   @Environment(AccountReader.self) var account
-  let open: (Story, Int) -> Void
-  let online: (URL) -> Void
+  let open: (Story, Int, Notebook.Place?) -> Void
+  let visit: (URL) -> Void
 
   var body: some View {
     if let owner = account.owner {
       if list {
-        Commonplace(account: account, owner: owner, open: open, online: online).id(owner)
+        Commonplace(account: account, owner: owner, open: open, visit: visit).id(owner)
       } else {
         NavigationStack {
-          IdeaMap(open: open, online: online)
+          IdeaMap(open: { open($0, $1, nil) }, visit: visit)
             .toolbar {
               ToolbarItem(placement: .topBarTrailing) {
                 Button("Notes list", systemImage: "list.bullet") { list = true }
@@ -470,7 +470,7 @@ struct AccountNotes: View {
         }.id(owner)
       }
     } else {
-      LocalNotes(open: open)
+      LocalNotes(open: { open($0, $1, nil) })
     }
   }
 }
@@ -479,8 +479,8 @@ private struct Commonplace: View {
   @AppStorage("notesList") private var list = false
   let account: AccountReader
   let owner: String
-  let open: (Story, Int) -> Void
-  let online: (URL) -> Void
+  let open: (Story, Int, Notebook.Place?) -> Void
+  let visit: (URL) -> Void
   @Environment(Library.self) private var library
   @State private var notebook: Notebook
   @State private var text = ""
@@ -491,13 +491,13 @@ private struct Commonplace: View {
   @State private var chosen: (story: Story, index: Int)?
 
   init(
-    account: AccountReader, owner: String, open: @escaping (Story, Int) -> Void,
-    online: @escaping (URL) -> Void
+    account: AccountReader, owner: String, open: @escaping (Story, Int, Notebook.Place?) -> Void,
+    visit: @escaping (URL) -> Void
   ) {
     self.account = account
     self.owner = owner
     self.open = open
-    self.online = online
+    self.visit = visit
     _notebook = State(initialValue: Notebook(source: account))
   }
 
@@ -505,8 +505,7 @@ private struct Commonplace: View {
 
   private var hasLocal: Bool {
     library.stories.contains {
-      !$0.marks.isEmpty || !$0.notes.isEmpty || $0.keptAnswers?.isEmpty == false
-        || $0.reflection?.isEmpty == false
+      !$0.landmarks.isEmpty || !$0.keptThreads.isEmpty || $0.reflection?.isEmpty == false
     }
   }
 
@@ -515,7 +514,7 @@ private struct Commonplace: View {
       .sheet(
         isPresented: $local,
         onDismiss: {
-          if let chosen { open(chosen.story, chosen.index) }
+          if let chosen { open(chosen.story, chosen.index, nil) }
           chosen = nil
         },
         content: {
@@ -524,7 +523,7 @@ private struct Commonplace: View {
             local = false
           }
           .safeAreaInset(edge: .bottom) {
-            Button("Done") { local = false }.buttonStyle(.glass).padding(.bottom, 8)
+            Button("Done") { local = false }.buttonStyle(DeskButton()).padding(.bottom, 8)
           }
         })
   }
@@ -551,7 +550,7 @@ private struct Commonplace: View {
         if notebook.hasMore {
           if !query.isEmpty && groups.isEmpty && hits.isEmpty && notebook.settled(text) {
             Text("No matches in the notes loaded so far.").font(.subheadline)
-              .foregroundStyle(.secondary)
+              .foregroundStyle(DeskColor.muted)
           }
           more
         }
@@ -588,7 +587,7 @@ private struct Commonplace: View {
             let target = URL(string: url.relativeString, relativeTo: AccountReader.root)?
               .absoluteURL, AccountReader.internalPage(target)
           else { return .systemAction }
-          online(target)
+          visit(target)
           return .handled
         }
       )
@@ -602,7 +601,6 @@ private struct Commonplace: View {
         presenting: stuck
       ) { problem in
         Button("Try again") { go(to: problem.place) }
-        Button("Open in your account") { online(problem.place.url) }
         Button("Cancel", role: .cancel) {}
       } message: { problem in
         Text(problem.reason)
@@ -627,7 +625,7 @@ private struct Commonplace: View {
           .listRowSeparator(.hidden)
           .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             if item.rank != 1 {
-              Button("Delete", systemImage: "trash") { deleting = item }.tint(.red)
+              Button("Delete", systemImage: "trash") { deleting = item }.tint(DeskColor.loud)
             }
           }
           .contextMenu {
@@ -652,13 +650,13 @@ private struct Commonplace: View {
         if let header {
           Text(header.article?.title ?? "Article no longer in your library")
             .font(.system(.title3, design: .serif))
-            .foregroundStyle(header.article == nil ? .secondary : .primary)
+            .foregroundStyle(header.article == nil ? DeskColor.muted : DeskColor.ink)
         } else {
           Text("Loading article").font(.system(.title3, design: .serif))
             .redacted(reason: .placeholder)
         }
         Text([source, day].compactMap { $0 }.joined(separator: " · "))
-          .font(.caption).foregroundStyle(.secondary)
+          .font(.caption).foregroundStyle(DeskColor.muted)
       }
       .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -702,7 +700,7 @@ private struct Commonplace: View {
         Text(hit.text)
           .font(hit.kind == "note" ? .body : .system(.body, design: .serif)).lineLimit(3)
         Text((hit.kind == "note" ? "Note" : "Highlight") + " · " + hit.articleTitle)
-          .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+          .font(.caption).foregroundStyle(DeskColor.muted).lineLimit(1)
       }
     }
   }
@@ -711,7 +709,7 @@ private struct Commonplace: View {
     let day = Date(timeIntervalSince1970: time / 1000).formatted(
       date: .abbreviated, time: .shortened)
     return Text([label, day].compactMap { $0 }.joined(separator: " · "))
-      .font(.caption2).foregroundStyle(.secondary)
+      .font(.caption2).foregroundStyle(DeskColor.muted)
   }
 
   @ViewBuilder private func opens<Label: View>(
@@ -795,10 +793,7 @@ private struct Commonplace: View {
       do {
         let story = try await account.readArticle(place.article, unit: place.unit)
         guard account.owner == owner else { return }
-        open(story, place.index(in: story))
-      } catch ReaderError.licensed {
-        guard account.owner == owner else { return }
-        online(place.url)
+        open(story, place.index(in: story), place)
       } catch {
         guard account.owner == owner else { return }
         stuck = (place, error.localizedDescription)
@@ -815,7 +810,7 @@ private struct NoteText: View {
     VStack(alignment: .leading, spacing: 6) {
       if !note.selectedText.isEmpty {
         Text(note.selectedText).font(.system(.subheadline, design: .serif)).italic()
-          .foregroundStyle(.secondary).lineLimit(2)
+          .foregroundStyle(DeskColor.muted).lineLimit(2)
       }
       Text(text).font(.body).multilineTextAlignment(.leading)
         .padding(.leading, 12)
@@ -910,7 +905,7 @@ private struct KeptAnswer<Quote: View>: View {
         }
       }
     }
-    .foregroundStyle(.secondary)
+    .foregroundStyle(DeskColor.muted)
   }
 
   private var subject: String? {
@@ -938,7 +933,7 @@ private struct KeptAnswer<Quote: View>: View {
   }
 
   private func asked(_ text: String) -> some View {
-    Text(text).font(.callout.weight(.medium)).foregroundStyle(Color.primary)
+    Text(text).font(.callout.weight(.medium)).foregroundStyle(DeskColor.ink)
   }
 
   private static func formatted(_ text: String) -> AttributedString {

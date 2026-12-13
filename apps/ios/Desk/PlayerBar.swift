@@ -20,7 +20,7 @@ struct PlayerBar: View {
               (player.preparing ? "Preparing · " : player.playing ? "" : "Paused · ")
                 + "\(player.index + 1) of \(story.paragraphs.count)"
             ).font(.caption)
-              .foregroundStyle(.secondary)
+              .foregroundStyle(DeskColor.muted)
           }.frame(maxWidth: .infinity, alignment: .leading)
         }
         Button("Previous paragraph", systemImage: "backward.end.fill") {
@@ -61,6 +61,8 @@ struct PlayerBar: View {
     .buttonStyle(.plain).labelStyle(.iconOnly).padding(.leading, 20).padding(.trailing, 4).padding(
       .vertical, 6
     )
-    .glassEffect(.regular, in: .rect(cornerRadius: 30))
+    .foregroundStyle(DeskColor.ink)
+    .background(DeskColor.surface, in: .rect(cornerRadius: 10))
+    .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(DeskColor.rule) }
   }
 }

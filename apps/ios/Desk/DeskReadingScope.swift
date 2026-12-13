@@ -3,7 +3,6 @@ import SwiftUI
 struct ReadingPreferences: Decodable {
   let enabled: Bool
   let scope: String
-  var bibleOnly: Bool { enabled && scope == "bible" }
 }
 
 struct BibleChoice: View {
@@ -19,8 +18,7 @@ struct BibleChoice: View {
 
   @Environment(AccountReader.self) private var account
   let time: DeskTime?
-  let question: String
-  let online: () -> Void
+  let visit: (URL) -> Void
   @State private var results: Suggestions?
   @State private var index = 0
   @State private var attempt = 0
@@ -29,7 +27,7 @@ struct BibleChoice: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
-      if time == nil && question.isEmpty {
+      if time == nil {
         Text("Choose a time for a Bible passage.")
       } else if let errorText {
         Text(errorText)
@@ -49,8 +47,7 @@ struct BibleChoice: View {
                   let id: String = try await account.invoke(
                     "action", "actions/bible:openReading", ["reference": passage.reference])
                   guard opening else { return }
-                  account.open(AccountReader.root.appending(path: "read").appending(path: id))
-                  online()
+                  visit(AccountCopy.address(id))
                 } catch { errorText = "Couldn’t open this passage." }
               }
             }.buttonStyle(DeskButton(primary: true))
@@ -58,7 +55,7 @@ struct BibleChoice: View {
             if index + 1 < results.passages.count { Button("Another") { index += 1 } }
           }.disabled(opening)
         } else {
-          Text("No passage fits. Try a different time or topic.")
+          Text("No passage fits. Try a different time, or search for a topic.")
         }
       } else {
         ProgressView("Finding a passage…")
@@ -66,12 +63,11 @@ struct BibleChoice: View {
     }
     .onDisappear { opening = false }
     .task(id: attempt) {
-      guard time != nil || !question.isEmpty else { return }
+      guard let time else { return }
       errorText = nil
       do {
-        var args: [String: Any] = ["question": question]
-        if let time { args["minutes"] = time.rawValue }
-        results = try await account.invoke("action", "actions/bible:suggest", args)
+        results = try await account.invoke(
+          "action", "actions/bible:suggest", ["question": "", "minutes": time.rawValue])
       } catch {
         if !Task.isCancelled { errorText = "Couldn’t find a passage. Check your connection." }
       }
@@ -84,6 +80,18 @@ struct Revisit: Decodable, Equatable {
   let articleId: String
   let article: Article
   let daysSinceLastRead: Int
+
+  var loved: String {
+    func ago(_ number: Int, _ word: String) -> String {
+      "\(number) \(word)\(number == 1 ? "" : "s") ago"
+    }
+    switch daysSinceLastRead {
+    case ..<1: return "today"
+    case ..<30: return ago(daysSinceLastRead, "day")
+    case ..<365: return ago(Int((Double(daysSinceLastRead) / 30).rounded()), "month")
+    default: return ago(Int((Double(daysSinceLastRead) / 365).rounded()), "year")
+    }
+  }
 }
 
 struct RevisitChoice: View {
@@ -96,7 +104,7 @@ struct RevisitChoice: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
-      Text("Worth revisiting").font(.subheadline)
+      Text("Worth revisiting · loved \(item.loved)").font(.subheadline)
       Text(item.article.title).font(.system(.title2, design: .serif))
       HStack {
         Button("Read again") { choose(true) }.buttonStyle(DeskButton(primary: true))

@@ -33,6 +33,7 @@ struct FeedPreview: Decodable {
 struct FeedRemoval: View {
   let feed: FeedSubscription
   let model: FeedSubscriptions
+  var removed: () -> Void = {}
   @Environment(\.dismiss) private var dismiss
   @State private var choice = FeedPreview.Choice.keep
   @State private var preview: FeedPreview?
@@ -57,7 +58,7 @@ struct FeedRemoval: View {
               Text(
                 "These counts cover only part of this feed. Your choice applies to the whole feed."
               )
-              .font(.footnote).foregroundStyle(.secondary)
+              .font(.footnote).foregroundStyle(DeskColor.muted)
             }
           } else if failed {
             Button("Couldn’t count articles. Try again") { Task { await load() } }
@@ -70,7 +71,7 @@ struct FeedRemoval: View {
             Button("Unsubscribe", role: .destructive) { Task { await remove() } }
             if removeFailed {
               Text("Couldn’t confirm removal. Check your sources before trying again.")
-                .foregroundStyle(.red)
+                .foregroundStyle(DeskColor.loud)
             }
           }
         }
@@ -108,6 +109,7 @@ struct FeedRemoval: View {
         choice == .keep
         ? "Unsubscribed from \(feed.title)." : "Unsubscribed from \(feed.title). Removing articles…"
       model.failure = nil
+      removed()
       dismiss()
       await model.refresh()
     } catch { removeFailed = true }

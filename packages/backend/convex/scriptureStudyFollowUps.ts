@@ -1,4 +1,4 @@
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
@@ -27,10 +27,12 @@ async function completed(
 ) {
   const run = await ctx.db.get(runId);
   if (!run || run.userId !== userId || run.status !== "complete")
-    throw new Error("Completed study not found.");
+    throw new ConvexError("Completed study not found.");
   const study = await ownedStudy(ctx, userId, run.studyId);
   if (study.publishedRunId !== runId)
-    throw new Error("A newer study is available. Reopen it before asking.");
+    throw new ConvexError(
+      "A newer study is available. Reopen it before asking.",
+    );
   return run;
 }
 async function refreshing(
@@ -102,9 +104,11 @@ export const ask = mutation({
   handler: async (ctx, args) => {
     const run = await completed(ctx, ctx.readerId, args.runId);
     if (await refreshing(ctx, run))
-      throw new Error("Wait for the refreshed study before asking a question.");
+      throw new ConvexError(
+        "Wait for the refreshed study before asking a question.",
+      );
     if (!run.evidence?.length)
-      throw new Error(
+      throw new ConvexError(
         "This study has no saved sources for follow-up questions.",
       );
     const question = args.question.trim();
@@ -113,7 +117,7 @@ export const ask = mutation({
       question.length > FOLLOW_UP_LIMITS.questionChars ||
       !/^[\w-]{1,100}$/.test(args.requestKey)
     )
-      throw new Error("Ask a question of at most 2,000 characters.");
+      throw new ConvexError("Ask a question of at most 2,000 characters.");
     const repeated = await ctx.db
       .query("scriptureStudyFollowUps")
       .withIndex("by_userId_and_requestKey", (q) =>
@@ -122,7 +126,7 @@ export const ask = mutation({
       .unique();
     if (repeated) {
       if (repeated.runId !== args.runId || repeated.question !== question)
-        throw new Error("This request belongs to a different question.");
+        throw new ConvexError("This request belongs to a different question.");
       return repeated._id;
     }
     const rows = await ctx.db
@@ -133,15 +137,17 @@ export const ask = mutation({
       rows.filter((row) => row.status === "complete").length >=
       FOLLOW_UP_LIMITS.questions
     )
-      throw new Error("This study has reached its 12-answer limit.");
+      throw new ConvexError("This study has reached its 12-answer limit.");
     if (rows.length >= FOLLOW_UP_LIMITS.attempts)
-      throw new Error("This study has reached its follow-up attempt limit.");
+      throw new ConvexError(
+        "This study has reached its follow-up attempt limit.",
+      );
     for (const row of rows)
       if (await active(ctx, row))
-        throw new Error("Wait for the current answer or stop it first.");
+        throw new ConvexError("Wait for the current answer or stop it first.");
     const policy = await studyPolicy(ctx, ctx.readerId);
     if (!(await spendReaderLimit(ctx, ctx.readerId, "ai")))
-      throw new Error(READER_LIMITS.ai.message);
+      throw new ConvexError(READER_LIMITS.ai.message);
     const id = await ctx.db.insert("scriptureStudyFollowUps", {
       userId: ctx.readerId,
       runId: args.runId,
@@ -172,7 +178,7 @@ export const cancel = mutation({
   handler: async (ctx, { id }) => {
     const row = await ctx.db.get(id);
     if (!row || row.userId !== ctx.readerId)
-      throw new Error("Question not found.");
+      throw new ConvexError("Question not found.");
     await completed(ctx, ctx.readerId, row.runId);
     if (row.status === "queued" || row.status === "running")
       await ctx.db.patch(id, { status: "cancelled" });
@@ -251,7 +257,7 @@ export const claim = internalMutation({
       new TextEncoder().encode(JSON.stringify(evidence)).byteLength >
       FOLLOW_UP_LIMITS.evidenceBytes
     )
-      throw new Error("Follow-up evidence exceeds limits.");
+      throw new ConvexError("Follow-up evidence exceeds limits.");
     await ctx.db.patch(id, { status: "running", token, carriedEvidenceIds });
     return {
       userId: row.userId,
@@ -323,7 +329,7 @@ export const publish = internalMutation({
         .find((item) => item.evidenceId === id),
     );
     if (carried.some((item) => !item))
-      throw new Error("Unknown carried answer source.");
+      throw new ConvexError("Unknown carried answer source.");
     const { answer, evidenceSetHash } = await validateFollowUpAnswer({
       answer: raw,
       baseEvidence: run.evidence ?? [],

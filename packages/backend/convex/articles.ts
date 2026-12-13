@@ -434,12 +434,11 @@ export const findByUrl = query({
 
 export const requestReannotate = action({
   args: { articleId: v.id("articles") },
-  handler: async (ctx, args) => {
+  handler: async (ctx, args): Promise<string> =>
     await ctx.runMutation(internal.manualAnnotations.request, {
       articleId: args.articleId,
       userId: ctx.readerId,
-    });
-  },
+    }),
 });
 
 const insertExtractedArgs = {

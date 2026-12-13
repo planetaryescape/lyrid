@@ -21,7 +21,7 @@ Use the add menu to download up to 100 of your newest readable unread articles. 
 - Use the type controls to adjust size, switch fonts or use warm paper.
 - Ask, Explain, Summarize and Define use your account models first. If they can’t answer, the device does, when Apple Intelligence is on and its model is downloaded. Choose **This device only** in Settings to keep the text on the device. Kept answers stay separate from your writing. You can reflect and rate a piece without the model.
 
-When you reconnect, the app syncs account reading positions, highlights, notes, kept answers, reflections, ratings and saved items. Signing out hides account downloads. If you reopen the app offline, choose **Unlock offline downloads** and confirm with Face ID, Touch ID or your device passcode. The app uses WebKit for sign-in, licensed Bible reading and account tools such as provider keys.
+When you reconnect, the app syncs account reading positions, highlights, notes, kept answers, reflections, ratings and saved items. Signing out hides account downloads. If you reopen the app offline, choose **Unlock offline downloads** and confirm with Face ID, Touch ID or your device passcode. Every screen is native, in the theme you choose. The app keeps one hidden page open to reach your account.
 
 ## Explore your account in build 4
 
@@ -62,6 +62,21 @@ The app asks iOS for time in the background to download saved links. iOS decides
 If you own the server, open Settings and choose **Continue with ChatGPT**. Sign in, then allow Marginalia to use your plan. OpenAI models then answer from your plan first. If you reach its limit, your API keys take over. Choose **Manage usage** to see or change the limit in ChatGPT. Other readers don’t see this option yet. [Operations](../../docs/operations.md#chatgpt-plan) explains the server setup.
 
 The margin remarks and the closing questions now come from your account models too. The app sends the passage you reached, the paragraphs around it and up to three related notes. At the end it sends the piece. It asks your account for at most eight remarks each time you open an article, then the device takes over. To stop this, turn off **Suggest thoughts in the margin** or choose **This device only**.
+
+## Do everything in the app in build 10
+
+Sign-in, provider keys, sources, readers and Bible reading are all in the app now. The privacy notice and terms open in Safari.
+
+- The summary at the top of an article gives its one point, a short version and a map of its ideas. Tap a paragraph number to go to that passage.
+- Marginalia’s notes sit beside the text, and a coloured underline shows the words each one is about. Tap a note to reply, hide it or open the article it mentions.
+- Answers appear as they are written. Ask follow-up questions, stop an answer or ask again. Choose **Keep** to send one to your account. The reader keeps your last 20 other answers on this device.
+- Notes keep their links, lists, quotes, code and other formatting, the same as on the website. Choose **Notes** in the article menu to write one about the whole article.
+- Tap a link in an article to read it here, save it for later or open the original page.
+- In a Bible passage, choose **Study this passage** or **Word study**. Both need a connection.
+- At the end, answer the closing question, choose words for your impression, or go to the next part of a book.
+- If you write offline and also change the same impression or answer on the website, the app keeps both texts.
+
+Licensed Bible editions need a connection, and Marginalia never saves their wording. Your highlights in them cover whole verses, because your marks are stored against the World English Bible. Listening reads the World English Bible too.
 
 ## Check an upgrade and release
 

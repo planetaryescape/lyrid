@@ -96,7 +96,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
   if (
     pathname === "/privacy" ||
     pathname === "/terms" ||
-    pathname === "/help/deep-study"
+    pathname === "/help/deep-study" ||
+    pathname === "/ios"
   )
     return children;
   return (

@@ -176,7 +176,7 @@ import XCTest
     account.owner = "me"
     account.browser.loadHTMLString(
       "<script>window.marginaliaReader = () => new Promise(() => { window.asked = true })</script>",
-      baseURL: AccountReader.root)
+      baseURL: AccountReader.connection)
     let thread = LibraryThread()
     var ready = false
     for _ in 0..<200 where !ready {

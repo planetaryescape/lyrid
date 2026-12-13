@@ -120,7 +120,8 @@ import XCTest
         result =
           #"[{"_id":"one","contentPlain":"First","selectedText":"B"},{"_id":"two","contentPlain":"Second","selectedText":"B"}]"#
       case "highlights:listByArticle": result = #"[{"_id":"mark","kind":"underline","text":"C"}]"#
-      case "annotations:listByArticle": result = #"[{"anchorText":"A","content":"Question"}]"#
+      case "annotations:listByArticle": result = 
+        #"[{"_id":"r","type":"question","anchorText":"A","content":"Question"},{"_id":"h","type":"tension","anchorText":"A","content":"Hidden","wasDismissed":true}]"#
       case "companionThreads:listByArticle":
         result =
           #"[{"_id":"t","selection":"B","turns":[{"role":"assistant","content":"AI"}],"keptAt":1}]"#
@@ -133,11 +134,13 @@ import XCTest
     let copy = try await reader.readArticle("a1")
     XCTAssertEqual(copy.position, 1)
     XCTAssertEqual(copy.rating, 3)
-    XCTAssertEqual(copy.sync?.otherNotes[1], ["First", "Second"])
-    XCTAssertEqual(copy.sync?.otherAnswers[1], ["AI"])
+    XCTAssertEqual(copy.accountNotes(at: 1).map(\.contentPlain), ["First", "Second"])
+    XCTAssertEqual(copy.threads(at: 1).map(\.transcript), ["AI"])
+    XCTAssertEqual(copy.threads(at: 1).map(\.kept), [true])
     XCTAssertEqual(copy.sync?.otherMarks, [2])
     XCTAssertTrue(copy.notes.isEmpty)
-    XCTAssertEqual(copy.pencil?[0], "Question")
+    XCTAssertNil(copy.pencil)
+    XCTAssertEqual(copy.remarks(at: 0).map(\.content), ["Question"])
     XCTAssertFalse(try XCTUnwrap(copy.sync).pending(copy))
   }
 
@@ -171,21 +174,22 @@ import XCTest
           .utf8)
     }
     await reader.flush()
-    XCTAssertEqual(library.stories[0].sync?.otherNotes[0], ["Edited on web"])
+    XCTAssertEqual(
+      library.stories[0].accountNotes(at: 0).map(\.contentPlain), ["Edited on web"])
   }
 
-  func testLicensedPassageNeverGetsSaved() async throws {
-    reader.transport = { _, _, _ in
-      Data(
-        #"{"article":{"_id":"id","title":"Verse","content":"Line","bible":{"displayVersionId":12}},"isBook":false}"#
-          .utf8)
+  func testALicensedPassageSavesOnlyItsStudyText() async throws {
+    reader.transport = { kind, _, _ in
+      kind == "query"
+        ? Data(
+          #"{"article":{"_id":"id","title":"John 3:16","content":"3:16 Study","bible":{"reference":"John 3:16","displayVersionId":12}},"isBook":false}"#
+            .utf8) : Data("null".utf8)
     }
-    do {
-      _ = try await reader.readArticle("id")
-      XCTFail("Expected licensed text to stay online")
-    } catch ReaderError.licensed {}
-    XCTAssertTrue(library.stories.isEmpty)
+    let story = try await reader.readArticle("id")
+    XCTAssertEqual(story.paragraphs, ["3:16 Study"])
+    XCTAssertEqual(story.scripture?.displayVersionId, 12)
   }
+
   func testInterruptedSaveRetainsTheNoteIdentityForFurtherEdits() async throws {
     let story = Story(
       title: "Tea", paragraphs: ["Line"], remoteID: "article", accountID: "a",

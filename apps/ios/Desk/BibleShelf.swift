@@ -25,7 +25,7 @@ struct BibleEdition: Decodable, Identifiable {
 
 struct BibleShelf: View {
   @Environment(AccountReader.self) private var account
-  let online: (URL) -> Void
+  let visit: (URL) -> Void
   @State private var reference = ""
   @State private var editions = [BibleEdition]()
   @State private var enabled = false
@@ -43,7 +43,7 @@ struct BibleShelf: View {
         ProgressView("Loading Bibles…")
       } else if !enabled && !failed {
         Section {
-          NavigationLink("Enable Bible reading in Settings") { ReaderSettings(online: online) }
+          NavigationLink("Enable Bible reading in Settings") { ReaderSettings() }
         }
       } else {
         Section {
@@ -68,7 +68,7 @@ struct BibleShelf: View {
             TextField("Find an edition", text: $search).autocorrectionDisabled()
           }
           let matches = editions.filter { $0.matches(search, language: language) }
-          if matches.isEmpty { Text("No editions match your search.").foregroundStyle(.secondary) }
+          if matches.isEmpty { Text("No editions match your search.").foregroundStyle(DeskColor.muted) }
           ForEach(matches) { edition in
             editionRow(
               title: edition.title, id: edition.id,
@@ -95,7 +95,7 @@ struct BibleShelf: View {
       HStack {
         VStack(alignment: .leading, spacing: 4) {
           Text(title).font(.system(.body, design: .serif))
-          Text(subtitle).font(.caption).foregroundStyle(.secondary)
+          Text(subtitle).font(.caption).foregroundStyle(DeskColor.muted)
         }
         Spacer()
         if opening == id { ProgressView() }
@@ -115,7 +115,7 @@ struct BibleShelf: View {
         if id == 0 { args["translation"] = "web" } else { args["versionId"] = id }
         let article: String = try await account.invoke("action", "actions/bible:openReading", args)
         guard opening == id && account.owner == owner else { return }
-        online(AccountReader.root.appending(path: "read").appending(path: article))
+        visit(AccountReader.root.appending(path: "read").appending(path: article))
       } catch {
         if opening == id {
           retry = id

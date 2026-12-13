@@ -34,12 +34,15 @@ struct ScripturePreferences: Decodable {
   var scope: String
 }
 
+struct ReaderIdentity: Decodable, Equatable {
+  let email: String
+  let name: String
+  let isOwner: Bool
+}
+
 struct ReaderSettings: View {
   @Environment(AccountReader.self) private var account
   @Environment(Narrator.self) private var player
-  @AppStorage("serif") private var serif = true
-  @AppStorage("warm") private var warm = false
-  @AppStorage("scale") private var scale = 1.0
   @AppStorage("singleReader") private var singleReader = ""
   @AppStorage("marginSuggestions") private var suggestions = true
   @AppStorage(Companion.deviceOnlyKey) private var deviceOnly = false
@@ -52,43 +55,28 @@ struct ReaderSettings: View {
   @State private var failed = false
   @State private var problem: String?
   @State private var disabling = false
-  let online: (URL) -> Void
+  @State private var leaving = false
+  @State private var reader: ReaderIdentity?
 
   var body: some View {
     PaperForm {
-      Section("Reading") {
-        Text("What stays with us when we close a book?")
-          .font(.system(size: 20 * scale, design: serif ? .serif : .default))
-          .padding(.vertical, 12)
-          .listRowBackground(
-            DeskColor.surface.overlay(warm ? Color.orange.opacity(0.08) : .clear))
-        LabeledContent("Type size") {
-          Slider(value: $scale, in: 0.8...1.6, step: 0.1).frame(maxWidth: 180)
-            .accessibilityValue(scale.formatted(.percent))
-        }
-        Toggle("Serif type", isOn: $serif)
-        Toggle("Warm paper", isOn: $warm)
-      }
+      TypePanel()
       Section {
-        Picker("Speed", selection: Binding(get: { player.rate }, set: { player.rate = $0 })) {
-          ForEach(Narrator.speeds, id: \.self) { speed in
-            Text("\(speed.formatted())×").tag(speed)
+        LabeledContent("Speed, \(Narrator.name(player.rate))") {
+          Slider(
+            value: Binding(get: { player.rate }, set: { player.rate = Narrator.snapped($0) }),
+            in: Narrator.range, step: 0.05
+          ) {
+            Text("Speed")
           }
+          .frame(maxWidth: 190).tint(DeskColor.track)
+          .accessibilityValue(Narrator.name(player.rate))
         }
         if let voices {
-          Picker(
-            "Account voice",
-            selection: Binding(
-              get: { voices.selected },
-              set: { value in
-                change("userSettings:setSpeechVoice", ["voice": value]) {
-                  self.voices?.selected = value
-                }
-              })
-          ) {
-            ForEach(voices.voices) { voice in
-              Text("\(voice.name) · \(voice.character)").tag(voice.id)
-            }
+          NavigationLink {
+            VoicePicker(voices) { self.voices?.selected = $0 }
+          } label: {
+            LabeledContent("Account voice", value: voices.current?.name ?? "Choose")
           }.disabled(saving)
         }
       } header: {
@@ -112,7 +100,7 @@ struct ReaderSettings: View {
           "Account models receive the passage and your question, and may use provider credit. Margin suggestions also send passages you reach, the paragraphs around them, up to three related notes, and the finished piece for closing questions. If your models can’t answer, this device does. Choose This device only to keep your text here."
         )
       }
-      ChatGPTPlanSection(changed: load, online: online)
+      ChatGPTPlanSection(changed: load)
       if let models, !models.available.isEmpty {
         Section("Account models") {
           if !models.council { model("Annotations", role: "annotations", models) }
@@ -139,15 +127,26 @@ struct ReaderSettings: View {
         if failed {
           Button("Retry loading account preferences") { Task { await load() } }
         }
-        Section("Account") {
-          Button("Sign-in methods and AI providers", systemImage: "person.badge.key") {
-            online(AccountReader.root.appending(path: "account"))
-          }
-          Button("Reading sources and imports", systemImage: "tray.and.arrow.down") {
-            online(AccountReader.root.appending(path: "feeds"))
+        Section(reader.map { $0.email + ($0.isOwner ? " · Owner" : "") } ?? "Account") {
+          NavigationLink("Signing in") { SigningIn() }
+          NavigationLink("AI provider keys") { ProviderKeys(changed: load) }
+          NavigationLink("Reading sources") { FeedSources() }
+          Button("Sign out") { leaving = true }
+            .confirmationDialog(
+              "Sign out of Marginalia on this device?", isPresented: $leaving,
+              titleVisibility: .visible
+            ) {
+              Button("Sign out", role: .destructive, action: signOut)
+            } message: {
+              Text("Your account downloads stay here, locked, until you sign in again.")
+            }
+          if reader?.isOwner == false {
+            NavigationLink("Delete my account") { AccountDeletion() }
           }
         }
+        if reader?.isOwner == true { OwnerSection() }
       }
+      FeedbackSection()
       Section {
         Link("Privacy policy", destination: AccountReader.root.appending(path: "privacy"))
         LabeledContent(
@@ -250,6 +249,14 @@ struct ReaderSettings: View {
     }
   }
 
+  private func signOut() {
+    Task {
+      do { try await account.signOut() } catch {
+        problem = "Couldn’t sign out. Check your connection and try again."
+      }
+    }
+  }
+
   private func load() async {
     guard account.owner != nil else {
       voices = nil
@@ -266,6 +273,7 @@ struct ReaderSettings: View {
     guard !Task.isCancelled else { return }
     (voices, models, scripture) = result
     translations = []
+    reader = try? await account.query("auth:currentReader")
     failed = voices == nil || models == nil || scripture == nil
     if scripture?.enabled == true {
       do {

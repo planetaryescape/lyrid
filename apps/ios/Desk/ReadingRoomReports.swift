@@ -3,7 +3,6 @@ import SwiftUI
 struct RoomTime: Decodable {
   struct Split: Decodable {
     let short, middle, long: Int
-    var summary: String { "\(short) short · \(middle) medium · \(long) long" }
   }
   struct Feed: Decodable {
     let feedId, title: String
@@ -16,35 +15,6 @@ struct RoomTime: Decodable {
   let weekday, weekend: Split
   let partial, readsPartial: Bool
   let feeds: [Feed]
-
-  var description: String {
-    let minutes = Int((activeTimeMs / 60_000).rounded(.down))
-    guard readingDays > 0 else { return "No reading time recorded in this period." }
-    let amount =
-      minutes == 0
-      ? "less than a minute"
-      : Duration.seconds(minutes * 60).formatted(.units(allowed: [.hours, .minutes], width: .wide))
-    let days = readingDays == 1 ? "one day" : "\(readingDays) days"
-    let total = heat.reduce(0, +)
-    let bands = [
-      (5..<9, "before 9 am"), (9..<12, "in the morning"), (12..<18, "in the afternoon"),
-      (18..<22, "in the evening"), (22..<29, "late at night"),
-    ]
-    let amounts = bands.map { band in
-      heat.enumerated().reduce(0.0) { result, cell in
-        let hour = cell.offset % 24
-        return result + (band.0.contains(hour < 5 ? hour + 24 : hour) ? cell.element : 0)
-      }
-    }
-    var timing = ""
-    if total > 0, let peak = amounts.max(), peak > total / 2,
-      let index = amounts.firstIndex(of: peak)
-    {
-      timing = ", mostly \(bands[index].1)"
-    }
-    if partial && minutes == 0 { return "Part of your reading time is missing." }
-    return "You read for \(partial ? "at least " : "")\(amount) over \(days)\(timing)."
-  }
 }
 
 private struct PartialNotice: View {
@@ -52,14 +22,15 @@ private struct PartialNotice: View {
   var body: some View {
     if partial {
       Text("Only recent activity is included. Try a shorter period.").font(.footnote)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(DeskColor.muted)
     }
   }
 }
 
 struct RoomRhythm: View {
   let report: RoomTime
-  let online: (URL) -> Void
+  let period: RoomPeriod
+  let visit: (URL) -> Void
   @State private var measure = 0
   @Environment(\.dynamicTypeSize) private var size
 
@@ -72,8 +43,15 @@ struct RoomRhythm: View {
   }
 
   var body: some View {
-    Text(report.description).font(.system(.title, design: .serif)).lineSpacing(4)
-    PartialNotice(partial: report.partial)
+    Text(ReadingWords.sentence(report, period)).font(.system(.title, design: .serif))
+      .lineSpacing(4)
+    if report.partial || report.readsPartial {
+      Text(
+        report.partial
+          ? "This period has more visits than the room reads, so it shows the most recent ones. Choose a shorter period for every visit."
+          : "Short against long counts your most recent reads only."
+      ).font(.footnote).foregroundStyle(DeskColor.muted)
+    }
     if report.readingDays > 0 {
       RoomSection(title: "When you read") {
         Picker("Show", selection: $measure) {
@@ -85,29 +63,22 @@ struct RoomRhythm: View {
         Text("Stronger color means more activity. Each visit counts toward the hour it began.")
           .font(
             .footnote
-          ).foregroundStyle(.secondary)
-        Text("Weekdays").font(.headline)
-        Text(report.weekday.summary)
-        Text("Weekends").font(.headline)
-        Text(report.weekend.summary)
-        Text("Short reads take up to 10 minutes. Long reads take 20 minutes or more.").font(
-          .footnote
-        ).foregroundStyle(.secondary)
-        if report.readsPartial { Text("Some articles had no estimated length.").font(.footnote) }
+          ).foregroundStyle(DeskColor.muted)
+        ShortAndLong(weekday: report.weekday, weekend: report.weekend)
       }
     }
     if !report.feeds.isEmpty {
       RoomSection(title: "Your sources") {
-        Text("All time").foregroundStyle(.secondary)
+        Text("All time").foregroundStyle(DeskColor.muted)
         DisclosureGroup("From your feeds") {
           ForEach(report.feeds, id: \.feedId) { feed in
             VStack(alignment: .leading) {
               Text(feed.title).font(.headline)
               Text("\(feed.offered) offered · \(feed.opened) opened · \(feed.finished) finished")
-              if feed.skipsMost { Text("You rarely open this source.").foregroundStyle(.secondary) }
+              if feed.skipsMost { Text("You rarely open this source.").foregroundStyle(DeskColor.muted) }
             }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
           }
-          Button("Manage feeds") { online(AccountReader.root.appending(path: "feeds")) }.frame(
+          Button("Manage feeds") { visit(AccountReader.root.appending(path: "feeds")) }.frame(
             minHeight: 44)
         }
       }
@@ -142,7 +113,7 @@ struct RoomRhythm: View {
               }
               ForEach(0..<24, id: \.self) { hour in
                 RoundedRectangle(cornerRadius: 2).fill(
-                  .tint.opacity(row[hour] == 0 ? 0.07 : 0.22 + 0.78 * row[hour] / peak)
+                  DeskColor.ink.opacity(row[hour] == 0 ? 0.07 : 0.22 + 0.78 * row[hour] / peak)
                 )
                 .frame(height: 21)
               }
@@ -152,7 +123,7 @@ struct RoomRhythm: View {
         }
       }
     } else {
-      Text("No activity for this measure.").foregroundStyle(.secondary)
+      Text("No activity for this measure.").foregroundStyle(DeskColor.muted)
     }
   }
 }
@@ -194,16 +165,16 @@ struct RoomTopic: Decodable {
 
 struct RoomTopics: View {
   let topics: [RoomTopic]
-  let online: (URL) -> Void
+  let visit: (URL) -> Void
 
   var body: some View {
     RoomSection(title: "What held your attention") {
       if topics.isEmpty {
-        Text("No reading time on tagged articles yet.").foregroundStyle(.secondary)
+        Text("No reading time on tagged articles yet.").foregroundStyle(DeskColor.muted)
       }
       ForEach(topics, id: \.name) { topic in
         Button {
-          online(topic.url)
+          visit(topic.url)
         } label: {
           VStack(alignment: .leading, spacing: 6) {
             Text(topic.name).font(.headline)
@@ -211,7 +182,7 @@ struct RoomTopics: View {
             Text(
               "\(topic.minutes.formatted()) min · \(topic.articles) read · \(topic.finished)\(topic.outcomesPartial ? "+" : "") finished · \(topic.skipped)\(topic.outcomesPartial ? "+" : "") skipped"
             )
-            .font(.subheadline).foregroundStyle(.secondary)
+            .font(.subheadline).foregroundStyle(DeskColor.muted)
           }.multilineTextAlignment(.leading)
         }
       }
@@ -236,13 +207,13 @@ struct RoomLinger: Decodable {
       Text(
         "Average time on paragraphs you paused over for at least a second. A topic needs eight such paragraphs."
       )
-      .font(.footnote).foregroundStyle(.secondary)
+      .font(.footnote).foregroundStyle(DeskColor.muted)
       ForEach(topics, id: \.name) { topic in
         VStack(alignment: .leading) {
           Text(topic.name).font(.headline)
           Text("\(topic.secondsPerParagraph.formatted()) seconds per paragraph")
           Text("\(topic.paragraphs) paragraphs · \(topic.articles) articles").font(.footnote)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(DeskColor.muted)
         }
       }
       if topics.isEmpty { Text("No topics have enough paragraphs yet.") }
@@ -262,18 +233,18 @@ struct RoomActivity: Decodable {
   let articles: [Article]
   let partial, articlesPartial: Bool
 
-  @MainActor func report(open: @escaping (Story) -> Void, online: @escaping (URL) -> Void)
+  @MainActor func report(open: @escaping (Story) -> Void, visit: @escaping (URL) -> Void)
     -> some View
   {
     RoomSection(title: "Marks and notes") {
       if articles.isEmpty && !partial && !articlesPartial {
-        Text("No marks or notes in this period.").foregroundStyle(.secondary)
+        Text("No marks or notes in this period.").foregroundStyle(DeskColor.muted)
       }
       ForEach(articles, id: \.articleId) { article in
         VStack(alignment: .leading, spacing: 6) {
           RoomArticle(
             title: article.title, place: Notebook.Place(article: article.articleId), open: open,
-            online: online
+            visit: visit
           )
           .font(.system(.headline, design: .serif))
           Text(

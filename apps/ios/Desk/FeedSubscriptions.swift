@@ -11,6 +11,14 @@ struct FeedSubscription: Decodable, Identifiable {
   let lastError: String?
 }
 
+extension FeedSubscription {
+  init(_ feed: StoryFeed) {
+    self.init(
+      _id: feed._id, title: feed.title, url: "", isActive: feed.isActive, lastFetchedAt: nil,
+      checkingSince: nil, articleCount: nil, checkRun: nil, lastError: nil)
+  }
+}
+
 struct FeedCheck: Decodable {
   let active: Bool
   let deadline: Double
@@ -122,7 +130,7 @@ struct FeedReadwise: Decodable {
     defer { busy = false }
     do { message = try await work() } catch let error as FeedFileError {
       failure = error.rawValue
-    } catch { failure = errorMessage }
+    } catch let refusal as Refusal { failure = refusal.reason } catch { failure = errorMessage }
     if account.owner == owner { await refresh() }
   }
 
@@ -143,6 +151,22 @@ struct FeedReadwise: Decodable {
       let _: Acknowledgement = try await account.invoke("action", "readwise:syncNow", [:])
       syncRequested = Date()
       return "Readwise sync requested."
+    }
+  }
+
+  func connectReadwise(_ token: String) async {
+    await perform("Couldn’t connect Readwise. Check your connection and try again.") {
+      let _: Acknowledgement = try await account.invoke(
+        "action", "readwise:connect", ["token": token])
+      syncRequested = Date()
+      return "Readwise connected. Your first sync is starting."
+    }
+  }
+
+  func disconnectReadwise() async {
+    await perform("Couldn’t disconnect Readwise. Try again.") {
+      try await account.send("readwise:disconnect", [:])
+      return "Readwise disconnected."
     }
   }
 

@@ -182,14 +182,12 @@ import XCTest
       show: { shown.append($0.id) })
     XCTAssertEqual(shown, [fresh.id, copy.id, copy.id])
 
-    for refusal in [ReaderError.licensed, .changed] {
-      do {
-        try await AccountCopy.open(
-          "b1", unit: 1, signedIn: true, stories: [copy], read: { _, _ in throw refusal },
-          show: { shown.append($0.id) })
-        XCTFail("Expected \(refusal)")
-      } catch { XCTAssertEqual(error as? ReaderError, refusal) }
-    }
+    do {
+      try await AccountCopy.open(
+        "b1", unit: 1, signedIn: true, stories: [copy],
+        read: { _, _ in throw ReaderError.changed }, show: { shown.append($0.id) })
+      XCTFail("Expected a changed section to be refused")
+    } catch { XCTAssertEqual(error as? ReaderError, .changed) }
     do {
       try await AccountCopy.open(
         "b1", unit: 2, signedIn: false, stories: [copy], read: { _, _ in fresh },

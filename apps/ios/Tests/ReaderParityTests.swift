@@ -1,0 +1,248 @@
+import XCTest
+
+@testable import Marginalia
+
+@MainActor final class ReaderParityTests: XCTestCase {
+  private var folder: URL!
+  private var reader: AccountReader!
+  private var library: Library!
+
+  override func setUp() async throws {
+    folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    library = Library(directory: folder)
+    reader = AccountReader(
+      preferences: try XCTUnwrap(UserDefaults(suiteName: folder.lastPathComponent)))
+    reader.library = library
+    reader.connected("a")
+    reader.scheduled?.cancel()
+  }
+
+  override func tearDown() async throws {
+    reader.scheduled?.cancel()
+    reader.preferences.removePersistentDomain(forName: folder.lastPathComponent)
+    try FileManager.default.removeItem(at: folder)
+  }
+
+  private func story(_ paragraphs: [String] = ["First line", "Second line"]) -> Story {
+    Story(
+      title: "Tea", paragraphs: paragraphs, remoteID: "article", accountID: "a",
+      sync: ReaderSync(article: "article"))
+  }
+
+  private func quiet(_ path: String) -> Data {
+    switch path {
+    case "impressions:getByArticle", "readingActivity:furthestPlace": Data("null".utf8)
+    case "reflections:getByArticle":
+      Data(
+        #"{"_id":"r1","strongestPoint":"S","weakestAssumption":"W","credibleCounterview":"C","questionForYou":"Q"}"#
+          .utf8)
+    case "savedArticles:isSaved", "lovedArticles:isLoved": Data("false".utf8)
+    case "readerBootstrap:get":
+      Data(
+        #"{"article":{"_id":"article","title":"Tea","content":"First line\nSecond line"},"isBook":false}"#
+          .utf8)
+    default: Data("[]".utf8)
+    }
+  }
+
+  func testAnAnswerTurnsItsCitationsIntoLinksAndKeepsItsLists() {
+    let blocks = AnswerText.blocks("# Short\n\nSee ¶ 3.\n\nBecause:\n- one\n- **two**")
+    XCTAssertEqual(blocks.map(\.text), ["**Short**", "See ¶ 3.", "Because:"])
+    XCTAssertEqual(blocks.last?.items, ["one", "**two**"])
+    let link = AnswerText.inline("See ¶ 3–5 now").runs.compactMap(\.link).first
+    XCTAssertEqual(link.flatMap(AnswerText.number), 2)
+    XCTAssertEqual(AnswerText.plain("**Bold** and\n[a link](https://a.com)"), "Bold and a link")
+    XCTAssertEqual(AnswerText.plain("See [half](https://a.c"), "See half")
+  }
+
+  func testANoteKeepsItsFormattingThroughTheAccount() {
+    let written = "# Why\nIt is **bold** & <odd>\n- one\n- two\n> said"
+    let html = NoteMarkup.html(written)
+    XCTAssertEqual(
+      html,
+      "<h3>Why</h3><p>It is <strong>bold</strong> &amp; &lt;odd&gt;</p><ul><li><p>one</p></li><li><p>two</p></li></ul><blockquote><p>said</p></blockquote>"
+    )
+    XCTAssertEqual(
+      NoteMarkup.text(html).split(separator: "\n").map(String.init),
+      ["### Why", "It is **bold** & <odd>", "- one", "- two", "> said"])
+    XCTAssertEqual(NoteMarkup.html(NoteMarkup.text(html)), html)
+    XCTAssertEqual(NoteMarkup.plain("**Bold** and *soft*"), "Bold and soft")
+  }
+
+  func testSectionsMatchTheServer() {
+    let text = (0..<800).map { "Claim \($0) holds in this setting." }.joined(separator: " ")
+    let sections = ReadingSections(text)
+    XCTAssertEqual(sections.starts.first, 0)
+    XCTAssertEqual(sections.ends.last, text.utf16.count)
+    XCTAssertGreaterThan(sections.starts.count, 3)
+    XCTAssertEqual(Array(sections.starts.dropFirst()), Array(sections.ends.dropLast()))
+    let size = Double(sections.ends[0])
+    let length = Double(text.utf16.count)
+    XCTAssertNil(sections.queued(at: size * 0.2 / length))
+    XCTAssertEqual(sections.queued(at: size * 0.45 / length), 0)
+    XCTAssertNil(sections.queued(at: 1))
+    XCTAssertNil(ReadingSections("A short text.").queued(at: 0.5))
+  }
+
+  func testAKeptAnswerReachesTheAccountOnceAndADroppedOneLeavesIt() async throws {
+    var item = story()
+    var thread = AnswerThread(mode: .ask, selection: "Second line", question: "Why?", paragraph: 1)
+    thread.turns = [.answer("Because.")]
+    thread.kept = true
+    thread.dirty = true
+    item.put(thread)
+    try library.add(item)
+    var sent = [(String, [String: Any])]()
+    reader.transport = { [unowned self] kind, path, args in
+      if kind == "query" {
+        guard path == "companionThreads:listByArticle", sent.count == 1 else { return quiet(path) }
+        return Data(
+          #"[{"_id":"t1","answerId":"\#(thread.id)","mode":"ask","selection":"Second line","question":"Why?","paragraphIndex":1,"turns":[{"role":"assistant","content":"Because."}],"keptAt":1}]"#
+            .utf8)
+      }
+      sent.append((path, args))
+      return Data("\"t1\"".utf8)
+    }
+    await reader.flush()
+    await reader.flush()
+    XCTAssertNil(reader.syncIssue)
+    XCTAssertEqual(sent.map(\.0), ["companionThreads:keep"])
+    XCTAssertEqual(sent[0].1["paragraphIndex"] as? Int, 1)
+    XCTAssertEqual(library.stories[0].threads?.first?.remoteID, "t1")
+    let kept = try XCTUnwrap(library.stories[0].threads?.first)
+    library.stories[0].drop(kept)
+    await reader.flush()
+    XCTAssertEqual(sent.map(\.0), ["companionThreads:keep", "companionThreads:remove"])
+    XCTAssertEqual(sent.last?.1["threadId"] as? String, "t1")
+    XCTAssertTrue((library.stories[0].threads ?? []).isEmpty)
+  }
+
+  func testLooseAnswersAreTrimmedAndKeptOnesStay() {
+    var item = story()
+    for number in 0..<24 {
+      var thread = AnswerThread(mode: .ask, selection: "First line", paragraph: 0)
+      thread.turns = number == 23 ? [] : [.answer("\(number)")]
+      thread.kept = number == 0
+      item.put(thread)
+    }
+    item.tidyThreads()
+    XCTAssertEqual(item.threads?.count, 21)
+    XCTAssertEqual(item.threads?.first?.transcript, "0")
+    XCTAssertEqual(item.threads?.last?.transcript, "22")
+  }
+
+  func testANoteIsWrittenEditedAndDeletedFromTheReader() async throws {
+    try library.add(story())
+    let id = library.stories[0].id
+    var sent = [(String, [String: Any])]()
+    reader.transport = { _, path, args in
+      sent.append((path, args))
+      return Data("\"n1\"".utf8)
+    }
+    try await reader.write("**Yes**", draft: NoteDraft(quote: "Second line"), in: id)
+    XCTAssertEqual(sent[0].0, "userNotes:create")
+    XCTAssertEqual(sent[0].1["content"] as? String, "<p><strong>Yes</strong></p>")
+    XCTAssertEqual(sent[0].1["contentPlain"] as? String, "Yes")
+    let note = try XCTUnwrap(library.stories[0].accountNotes(at: 1).first)
+    try await reader.write("No", draft: NoteDraft(note: note), in: id)
+    XCTAssertEqual(sent[1].1["noteId"] as? String, "n1")
+    XCTAssertEqual(library.stories[0].accountNotes(at: 1).map(\.contentPlain), ["No"])
+    try await reader.write(nil, draft: NoteDraft(note: note), in: id)
+    XCTAssertEqual(sent.last?.0, "userNotes:remove")
+    XCTAssertTrue(library.stories[0].accountNotes(at: 1).isEmpty)
+  }
+
+  func testNewMarginNotesAreWaitedForAndUnchangedOnesAreExplained() async throws {
+    var item = story()
+    item.remarks = [
+      Annotation(id: "old", type: "crux", anchorText: "First line", content: "Old", paragraph: 0)
+    ]
+    try library.add(item)
+    var rounds = 0
+    var outcome = "scheduled"
+    reader.transport = { [unowned self] _, path, _ in
+      if path == "articles:requestReannotate" { return Data("\"\(outcome)\"".utf8) }
+      guard path == "annotations:listByArticle" else { return quiet(path) }
+      rounds += 1
+      let id = rounds < 3 ? "old" : "new"
+      return Data(
+        #"[{"_id":"\#(id)","type":"crux","anchorText":"First line","content":"\#(id)"}]"#.utf8)
+    }
+    let alongside = Alongside()
+    await alongside.rewrite(library.stories[0], account: reader, every: .milliseconds(1))
+    XCTAssertEqual(library.stories[0].remarks?.map(\.id), ["new"])
+    XCTAssertEqual(rounds, 3)
+    XCTAssertNil(alongside.notice)
+    XCTAssertFalse(alongside.writing)
+    outcome = "unchanged"
+    await alongside.rewrite(library.stories[0], account: reader, every: .milliseconds(1))
+    XCTAssertEqual(rounds, 3)
+    XCTAssertNotNil(alongside.notice)
+  }
+
+  func testImpressionTagsAndWrittenAnswersAreSaved() async throws {
+    var item = story()
+    item.impressions = ["Useful"]
+    item.prompts = ReflectionPrompts(
+      _id: "r1", strongestPoint: "S", weakestAssumption: "W", credibleCounterview: "C",
+      questionForYou: "Q")
+    item.response = "My answer"
+    try library.add(item)
+    var sent = [String: [String: Any]]()
+    reader.transport = { [unowned self] kind, path, args in
+      if kind == "query" { return quiet(path) }
+      sent[path] = args
+      return Data("null".utf8)
+    }
+    await reader.flush()
+    XCTAssertEqual(sent["impressions:save"]?["tags"] as? [String], ["Useful"])
+    XCTAssertEqual(sent["reflections:saveResponse"]?["reflectionId"] as? String, "r1")
+    XCTAssertEqual(sent["reflections:saveResponse"]?["userResponse"] as? String, "My answer")
+    XCTAssertFalse(try XCTUnwrap(library.stories[0].sync).pending(library.stories[0]))
+  }
+
+  func testSummaryTopicsAndPromptsArriveWithTheArticle() async throws {
+    try library.add(story())
+    reader.transport = { _, path, _ in
+      switch path {
+      case "summaries:getByArticle":
+        Data(
+          #"{"_id":"s","gist":"Gist","thesis":"Point","ideas":[{"id":"i","label":"One","detail":"D","role":"claim","paragraphs":[1]}],"links":[],"modelName":"GPT-6.3 Astra"}"#
+            .utf8)
+      case "tags:forArticle": Data(#"[{"_id":"t","name":"Covenant"}]"#.utf8)
+      default:
+        Data(
+          #"{"_id":"r","strongestPoint":"S","weakestAssumption":"W","credibleCounterview":"C","questionForYou":"Q","userResponse":"Before"}"#
+            .utf8)
+      }
+    }
+    await reader.enrich(library.stories[0].id)
+    let item = library.stories[0]
+    XCTAssertEqual(item.argument?.thesis, "Point")
+    XCTAssertEqual(item.topics, ["Covenant"])
+    XCTAssertEqual(item.response, "Before")
+    XCTAssertFalse(try XCTUnwrap(item.sync).pending(item))
+  }
+
+  func testAskingShowsTheReplyAndFallsBackWithTheServersReason() async throws {
+    try library.add(story())
+    let conversations = Conversations()
+    reader.transport = { _, path, args in
+      XCTAssertEqual(path, "companion:respond")
+      XCTAssertEqual(args["paragraphs"] as? [String], ["First line", "Second line"])
+      return Data("\"It means tea ¶2.\"".utf8)
+    }
+    let thread = AnswerThread(mode: .explain, selection: "Second line", paragraph: 1)
+    library.stories[0].put(thread)
+    conversations.begin(thread, in: library.stories[0], library: library, account: reader)
+    for _ in 0..<200 where conversations.live[thread.id] != nil {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTAssertEqual(library.thread(thread.id, in: library.stories[0].id)?.transcript, "It means tea ¶2.")
+    do {
+      _ = try await Companion.answer(
+        cloud: { throw Refusal(reason: "You have used today’s answers.") }, device: nil)
+      XCTFail("This should not answer")
+    } catch { XCTAssertEqual(error.localizedDescription, "You have used today’s answers.") }
+  }
+}

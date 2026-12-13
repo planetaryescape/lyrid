@@ -6,7 +6,15 @@ import Observation
   var owner: String? { get }
   func query<T: Decodable>(_ path: String, _ args: [String: Any]) async throws -> T
   func mutate<T: Decodable>(_ path: String, _ args: [String: Any]) async throws -> T
+  func invoke<T: Decodable>(_ kind: String, _ path: String, _ args: [String: Any]) async throws
+    -> T
   func readArticle(_ articleID: String, unit: Int?) async throws -> Story
+}
+
+extension DeskSource {
+  func invoke<T: Decodable>(_ kind: String, _ path: String, _ args: [String: Any]) async throws
+    -> T
+  { throw ReaderError.service }
 }
 
 extension AccountReader: DeskSource {}
@@ -22,8 +30,11 @@ struct AccountCard: Equatable, Sendable {
   let role: DeskPick.Role
   let reason: String
   let deferred: Bool
+  var passage = false
 
-  var key: String { article + (unit.map { "?unit=\($0)" } ?? "") }
+  var key: String {
+    passage ? "bible:" + article : article + (unit.map { "?unit=\($0)" } ?? "")
+  }
 }
 
 struct AccountAsk: Equatable, Sendable {
@@ -31,6 +42,7 @@ struct AccountAsk: Equatable, Sendable {
   let time: DeskTime?
   let topic: String
   let visit: Int
+  var scope = DeskScope.articles
 
   var resting: Bool { time == nil && topic.isEmpty }
 }
@@ -44,6 +56,8 @@ struct AccountDeal: Equatable, Sendable {
   var head = 0
   var shortest: AccountCard?
   var revisit: Revisit?
+  var rest = DeskRest.quiet
+  var found = DeskFindings()
   var cursor: String?
   var more = false
   var stalled = false
@@ -192,7 +206,10 @@ struct DeskHand: Equatable, Sendable {
       reset()
       return
     }
-    guard deal.ask != ask || deal.phase != .ready else { return }
+    if deal.ask == ask, deal.phase == .ready {
+      await find(ask, from: source)
+      return
+    }
     if let owner = deal.ask?.owner, owner != ask.owner { reset() }
     if deal.covers(ask) {
       deal.ask = ask
@@ -215,11 +232,44 @@ struct DeskHand: Equatable, Sendable {
       let next = try await fetch(ask, from: source)
       guard current(ask, source) else { return }
       deal = next
+      timer.cancel()
+      await find(ask, from: source)
     } catch {
       guard current(ask, source) else { return }
       log.error("Desk picks failed: \(error.localizedDescription)")
       deal.phase = .failed
     }
+  }
+
+  func recheck(from source: any DeskSource) async {
+    guard let ask = deal.ask, ask.resting, deal.phase == .ready,
+      let next = try? await fetch(ask, from: source), current(ask, source)
+    else { return }
+    deal = next
+  }
+
+  private func find(_ ask: AccountAsk, from source: any DeskSource) async {
+    let steps = deal.found.steps
+    async let articles: Void = land(.articles, ask, source)
+    async let passages: Void = land(.passages, ask, source)
+    async let notes: Void = land(.notes, ask, source)
+    _ = await (articles, passages, notes)
+    if steps.contains(.reasons) { await land(.reasons, ask, source) }
+  }
+
+  private func land(_ step: DeskFindings.Step, _ ask: AccountAsk, _ source: any DeskSource) async {
+    guard current(ask, source), deal.found.steps.contains(step) else { return }
+    if step == .reasons, deal.found.articles.isEmpty {
+      deal.found.steps.remove(step)
+      return
+    }
+    let change = await DeskFinder.take(step, ask, from: source)
+    guard current(ask, source) else { return }
+    var next = deal
+    change(&next.found)
+    next.found.steps.remove(step)
+    next.arrange()
+    deal = next
   }
 
   func more(from source: any DeskSource) async {
@@ -244,7 +294,7 @@ struct DeskHand: Equatable, Sendable {
   }
 
   func record(_ action: Action, _ card: AccountCard, to source: any DeskSource) {
-    guard let ask = deal.ask, ask.owner == source.owner else { return }
+    guard let ask = deal.ask, ask.owner == source.owner, !card.passage else { return }
     if action == .presented, !presented.insert(card.key).inserted { return }
     let pending = sessionID(for: ask, from: source)
     let previous = tail
@@ -269,7 +319,7 @@ struct DeskHand: Equatable, Sendable {
   }
 
   func checkSaved(_ card: AccountCard, from source: any DeskSource) async {
-    guard let owner = source.owner, saved[card.article] == nil else { return }
+    guard let owner = source.owner, !card.passage, saved[card.article] == nil else { return }
     do {
       let value: Bool = try await source.query(
         "savedArticles:isSaved", ["articleId": card.article])
@@ -300,6 +350,11 @@ struct DeskHand: Equatable, Sendable {
   func open(_ offer: DeskOffer, copy: Story?, from source: any DeskSource) async throws -> Story {
     if let copy, !offer.ahead { return copy }
     guard let card = offer.card, let owner = source.owner else { throw ReaderError.login }
+    if card.passage {
+      let id: String = try await source.invoke(
+        "action", "actions/bible:openReading", ["reference": card.article])
+      return try await source.readArticle(id, unit: nil)
+    }
     do {
       return try await source.readArticle(card.article, unit: card.unit)
     } catch {
@@ -357,23 +412,9 @@ struct DeskHand: Equatable, Sendable {
   private func fetch(_ ask: AccountAsk, from source: any DeskSource) async throws -> AccountDeal {
     var next = AccountDeal(ask: ask, phase: .ready)
     if !ask.topic.isEmpty {
-      guard ask.topic.count > 1 else { return next }
-      async let named: [Match] = source.query("titleSearch:matchTitles", ["query": ask.topic])
-      async let mentioned: [Match] = source.query("titleSearch:matchText", ["query": ask.topic])
-      let titled = try await named.filter { $0.names(ask.topic) }
-        .map { $0.card(reason: "Your topic is in the title.") }
-      let texts = try await mentioned.map { $0.card(reason: "Your topic comes up in the text.") }
-      var seen = Set<String>()
-      let found = (titled + texts).compactMap { $0 }.filter { seen.insert($0.key).inserted }
-      next.cards = found.filter { card in
-        guard let time = ask.time else { return true }
-        return card.minutes.map(time.fits) ?? false
-      }
-      if next.cards.isEmpty {
-        next.shortest =
-          found.filter { $0.minutes != nil }
-          .min { ($0.minutes ?? .max) < ($1.minutes ?? .max) }?.longer
-      }
+      next.found = try await DeskFinder.begin(ask, from: source)
+      next.arrange()
+      return next
     } else if let time = ask.time {
       let head: [Suggestion] = try await source.query(
         "suggestions:forWindow", ["requestedMinutes": time.rawValue])
@@ -390,6 +431,9 @@ struct DeskHand: Equatable, Sendable {
       if resume.ready == true && resume.item == nil {
         let due: [Revisit]? = try? await source.query("lovedArticles:getDueForReview", [:])
         next.revisit = due?.first
+        if due?.isEmpty == true { next.rest = await DeskRest.read(from: source) }
+      } else if resume.ready == false {
+        next.rest = .preparing
       }
     }
     next.head = next.cards.count
@@ -412,6 +456,13 @@ struct DeskHand: Equatable, Sendable {
 }
 
 extension AccountDeal {
+  fileprivate mutating func arrange() {
+    guard let ask else { return }
+    cards = found.cards(for: ask.time)
+    shortest = cards.isEmpty ? found.shortest : nil
+    head = cards.count
+  }
+
   fileprivate mutating func append(_ suggestions: [Suggestion], time: DeskTime) {
     var seen = Set(cards.map(\.key))
     cards += suggestions.map { $0.card(time) }.filter { card in
@@ -421,19 +472,32 @@ extension AccountDeal {
 }
 
 extension AccountCard {
-  fileprivate var longer: AccountCard {
+  var longer: AccountCard {
     AccountCard(
       article: article, unit: unit, title: title, url: url, source: source, minutes: minutes,
       progress: progress, role: .longer, reason: "The shortest is \(minutes ?? 0) min.",
-      deferred: deferred)
+      deferred: deferred, passage: passage)
   }
 
-  fileprivate static func source(author: String?, url: URL?) -> String {
+  func because(_ reason: String) -> AccountCard {
+    AccountCard(
+      article: article, unit: unit, title: title, url: url, source: source, minutes: minutes,
+      progress: progress, role: role, reason: reason, deferred: deferred, passage: passage)
+  }
+
+  static func passage(_ reference: String, minutes: Int, reason: String) -> AccountCard {
+    AccountCard(
+      article: reference, unit: nil, title: reference, url: nil, source: "Bible",
+      minutes: minutes, progress: nil, role: .topic, reason: reason, deferred: false,
+      passage: true)
+  }
+
+  static func source(author: String?, url: URL?) -> String {
     if let author, !author.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return author }
     return url?.host()?.replacingOccurrences(of: "www.", with: "") ?? "Your account"
   }
 
-  fileprivate static func link(_ text: String?) -> URL? {
+  static func link(_ text: String?) -> URL? {
     text.flatMap { URL(string: $0) }.flatMap { $0.isArticle ? $0 : nil }
   }
 }
@@ -514,35 +578,4 @@ private struct Resume: Decodable {
   }
   let ready: Bool?
   let item: Item?
-}
-
-private struct Match: Decodable {
-  let articleId: String
-  let title: String
-  let author: String?
-  let source: String?
-  let url: String?
-  let minutes: Double?
-  let status: String
-
-  func names(_ topic: String) -> Bool {
-    let typed = Self.words(topic).filter { $0.count > 2 }
-    let title = Self.words(self.title)
-    return !typed.isEmpty
-      && typed.allSatisfy { word in title.contains { $0.hasPrefix(word) } }
-  }
-
-  func card(reason: String) -> AccountCard? {
-    guard status != "Finished" else { return nil }
-    let link = AccountCard.link(url)
-    return AccountCard(
-      article: articleId, unit: nil, title: title, url: link,
-      source: AccountCard.source(author: author ?? source, url: link),
-      minutes: minutes.map { Int($0.rounded(.up)) }, progress: nil, role: .topic, reason: reason,
-      deferred: false)
-  }
-
-  private static func words(_ text: String) -> [Substring] {
-    text.lowercased().split { !$0.isLetter && !$0.isNumber }
-  }
 }

@@ -84,6 +84,21 @@ struct PassageInk: Identifiable, Codable, Equatable {
 }
 
 extension Story {
+  func shared(_ index: Int) -> Int {
+    guard let indices = pageSource?.nativeIndices else { return index }
+    return indices.firstIndex(of: index)
+      ?? indices.lastIndex { $0 >= 0 && $0 <= index } ?? index
+  }
+
+  func native(_ paragraph: Int?) -> Int? {
+    guard let paragraph else { return nil }
+    var index = paragraph
+    if let indices = pageSource?.nativeIndices, indices.indices.contains(paragraph) {
+      index = indices[paragraph]
+    }
+    return paragraphs.indices.contains(index) ? index : nil
+  }
+
   var markedParagraphs: Set<Int> {
     marks.union((ink ?? [:]).values.map(\.paragraph))
   }
@@ -166,8 +181,9 @@ extension AccountReader {
       else { throw ReaderError.login }
       let retry = interrupted?.id == id ? interrupted : nil
       let line = story.paragraphs[local.paragraph]
-      let paragraph = retry?.sentParagraph
-        ?? story.pageSource?.nativeIndices?.firstIndex(of: local.paragraph) ?? local.paragraph
+      let paragraph =
+        retry?.sentParagraph
+        ?? story.shared(local.paragraph)
       let occurrence = retry?.sentOccurrence ?? local.occurrence(in: line)
       if let existing = rows.first(where: {
         if $0.clientKey == id.uuidString { return true }
@@ -177,7 +193,8 @@ extension AccountReader {
             .map { NSRange($0, in: line) } == local.range(in: line)
       }) {
         if existing.color != local.color {
-          try await send("highlights:setColor", ["highlightId": existing._id, "color": local.color])
+          try await send(
+            "highlights:setColor", ["highlightId": existing._id, "color": local.color])
         }
         local.remote = existing._id
       } else {
@@ -211,12 +228,9 @@ extension AccountReader {
       try library.persist()
     }
     for row in rows where !used.contains(row._id) {
-      let indices = story.pageSource?.nativeIndices
-      let hint = row.paragraphIndex.map { p in
-        indices?.indices.contains(p) == true ? indices?[p] ?? p : p
-      }
-      guard let i = story.anchor(row.text, at: hint),
-        let range = PassageInk.selection(row.text, in: story.paragraphs[i], occurrence: row.occurrence)
+      guard let i = story.anchor(row.text, at: story.native(row.paragraphIndex)),
+        let range = PassageInk.selection(
+          row.text, in: story.paragraphs[i], occurrence: row.occurrence)
       else { continue }
       let mark = PassageInk(
         remote: row._id, paragraph: i, text: String(story.paragraphs[i][range]),

@@ -42,7 +42,6 @@ struct ChatGPTPlanSection: View {
   @State private var problem: String?
   @State private var welcome = false
   let changed: () async -> Void
-  let online: (URL) -> Void
 
   var body: some View {
     Group {
@@ -101,13 +100,7 @@ struct ChatGPTPlanSection: View {
   }
 
   private func signIn(_ title: String, consent: Bool = false) -> some View {
-    Button(title) {
-      if plan?.signIn == "app" {
-        connect(consent: consent)
-      } else {
-        online(AccountReader.root.appending(path: "account"))
-      }
-    }.disabled(busy)
+    Button(title) { connect(consent: consent) }.disabled(busy)
   }
 
   private func load() async {
@@ -131,13 +124,16 @@ struct ChatGPTPlanSection: View {
     struct Finish: Decodable { let status: String }
     let first = plan?.connection == nil
     run("Couldn’t connect ChatGPT. Try again.") {
-      let callback = ChatGPTCallback()
-      defer { callback.close() }
-      let address = try await callback.open()
-      let start: Start = try await account.invoke(
-        "action", "chatgpt:start", ["callback": address.absoluteString, "consent": consent])
+      let listener = plan?.signIn == "app" ? ChatGPTCallback() : nil
+      defer { listener?.close() }
+      var request: [String: Any] = ["consent": consent]
+      if let listener { request["callback"] = try await listener.open().absoluteString }
+      let start: Start = try await account.invoke("action", "chatgpt:start", request)
       let reply = try await browser.authenticate(
-        using: start.url, callback: .customScheme(ChatGPTCallback.scheme),
+        using: start.url,
+        callback: listener == nil
+          ? .https(host: AccountReader.root.host() ?? "", path: ChatGPTCallback.page)
+          : .customScheme(ChatGPTCallback.scheme),
         additionalHeaderFields: [:])
       let finish: Finish = try await account.invoke(
         "action", "chatgpt:complete", ChatGPTCallback.completion(reply))

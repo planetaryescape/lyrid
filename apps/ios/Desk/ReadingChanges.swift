@@ -19,6 +19,8 @@ extension AccountReader {
       guard let current, current.article?._id == state.article,
         current.unitIndex == state.unit, current.unitKey == state.unitKey
       else { throw ReaderError.changed }
+      updated.feed = current.feed
+      updated.margin = current.margin
       if !current.isBook && start.finished == state.finished {
         let finished = current.article?.finishedAt != nil
         if !finished && state.finished {
@@ -34,14 +36,18 @@ extension AccountReader {
       let rows: [AccountNote] = try await query("userNotes:listByArticle", scope)
       try await exchangeNotes(&updated, state: &state, rows: rows)
     }
-    if refresh || state.sendingStroke != nil || start.marks != Set(state.marks.keys) || (start.ink ?? [:]) != (state.ink ?? [:]) {
+    if refresh || state.sendingStroke != nil || start.marks != Set(state.marks.keys)
+      || (start.ink ?? [:]) != (state.ink ?? [:])
+    {
       let rows: [AccountMark] = try await query("highlights:listByArticle", scope)
       try await exchangeMarks(&updated, state: &state, rows: rows)
       try await exchangeInk(&updated, state: &state, rows: rows)
     }
-    if refresh || (start.keptAnswers ?? [:]) != state.answers {
+    if refresh || (start.keptAnswers ?? [:]) != state.answers || state.threadsWaiting(start) {
       let rows: [AccountAnswer] = try await query("companionThreads:listByArticle", scope)
+      let older = Set(state.answerIDs.values)
       try await exchangeAnswers(&updated, state: &state, rows: rows)
+      try await exchangeThreads(&updated, state: &state, rows: rows, older: older)
     }
     if start.favorite != state.favorite {
       try await send(start.favorite ? "lovedArticles:love" : "lovedArticles:unlove", article)
@@ -64,7 +70,25 @@ extension AccountReader {
     } else if updated.position != state.position || updated.finished != state.finished {
       try await checkpoint(updated, state: &state)
     }
-    if refresh || start.rating != state.rating || start.reflection != state.reflection {
+    var prompts: ReflectionPrompts?
+    if start.response != state.response {
+      let found: Found<ReflectionPrompts> = try await query("reflections:getByArticle", article)
+      prompts = found.value
+      if let prompts {
+        let words = WrittenWords.merged(
+          start.response, since: state.response, with: prompts.userResponse)
+        if WrittenWords.trim(words) != WrittenWords.trim(prompts.userResponse) {
+          try await send(
+            "reflections:saveResponse",
+            ["reflectionId": prompts._id, "userResponse": words ?? ""])
+        }
+        updated.response = words
+      }
+      state.response = updated.response
+    }
+    if refresh || start.rating != state.rating || start.reflection != state.reflection
+      || (start.impressions ?? []) != (state.impressions ?? [])
+    {
       let remote: AccountImpression? = try await query("impressions:getByArticle", article)
       var fields: [String: Any] = article
       if start.rating == state.rating {
@@ -72,16 +96,18 @@ extension AccountReader {
       } else {
         fields["rating"] = (start.rating as Any?) ?? NSNull()
       }
-      if start.reflection == state.reflection {
-        updated.reflection = remote?.note
-      } else if normalized(state.reflection) != normalized(remote?.note)
-        && normalized(remote?.note) != normalized(start.reflection)
-      {
-        throw ReaderError.conflict
+      updated.reflection = WrittenWords.merged(
+        start.reflection, since: state.reflection, with: remote?.note)
+      if WrittenWords.trim(updated.reflection) != WrittenWords.trim(remote?.note) {
+        fields["note"] = updated.reflection ?? ""
+      }
+      if (start.impressions ?? []) == (state.impressions ?? []) {
+        updated.impressions = remote?.tags
       } else {
-        fields["note"] = start.reflection ?? ""
+        fields["tags"] = start.impressions ?? []
       }
       if fields.count > 1 { try await send("impressions:save", fields) }
+      state.impressions = updated.impressions
       state.rating = updated.rating
       state.reflection = updated.reflection
     }
@@ -94,11 +120,9 @@ extension AccountReader {
       }
       state.position = updated.position
       let remarks: [AccountRemark] = try await query("annotations:listByArticle", scope)
-      for remark in remarks where remark.wasDismissed != true {
-        guard let index = start.anchor(remark.anchorText) else { continue }
-        if updated.pencil == nil { updated.pencil = [:] }
-        updated.pencil?[index] = remark.content
-      }
+      updated.remarks = remarks.compactMap { $0.annotation(in: start) }
+      let written = Set(remarks.map(\.content))
+      updated.pencil = updated.pencil?.filter { !written.contains($0.value) }
     }
     guard self.owner == owner, let index = library.stories.firstIndex(where: { $0.id == id }) else {
       return
@@ -117,9 +141,20 @@ extension AccountReader {
     if now.finished != start.finished { updated.finished = now.finished }
     if now.saved != start.saved { updated.saved = now.saved }
     if now.favorite != start.favorite { updated.favorite = now.favorite }
-    if now.reflection != start.reflection { updated.reflection = now.reflection }
+    updated.reflection = WrittenWords.continued(
+      now.reflection, since: start.reflection, over: updated.reflection)
     if now.rating != start.rating { updated.rating = now.rating }
     if now.pencil != start.pencil { updated.pencil = now.pencil }
+    if now.impressions != start.impressions { updated.impressions = now.impressions }
+    updated.response = WrittenWords.continued(
+      now.response, since: start.response, over: updated.response)
+    let hidden = Set((start.remarks ?? []).map(\.id)).subtracting((now.remarks ?? []).map(\.id))
+    updated.remarks?.removeAll { hidden.contains($0.id) }
+    updated.argument = now.argument
+    updated.topics = now.topics
+    updated.prompts = prompts ?? now.prompts
+    if now.sync?.noteRows != start.sync?.noteRows { state.noteRows = now.sync?.noteRows }
+    updated.mergeThreads(from: start, now: now, state: &state)
     updated.pageSource = now.pageSource
     updated.readingTimes = now.readingTimes
     for sample in samples where updated.readingTimes?[sample.id] == sample {
@@ -134,10 +169,6 @@ extension AccountReader {
     if let latest = library.stories.first(where: { $0.id == id }), state.pending(latest) {
       queueSync()
     }
-  }
-
-  private func normalized(_ text: String?) -> String {
-    text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
   }
 
   private func merging(_ before: [Int: String], _ now: [Int: String], into remote: [Int: String])
@@ -288,11 +319,8 @@ extension AccountReader {
       try recordNote(i, in: story, state: state)
     }
     state.notes = story.notes
-    state.otherNotes = [:]
-    for row in rows where !removed.contains(row._id) && !state.noteIDs.values.contains(row._id) {
-      if let i = story.anchor(row.selectedText) {
-        state.otherNotes[i, default: []].append(row.contentPlain)
-      }
+    state.noteRows = rows.filter {
+      !removed.contains($0._id) && !state.noteIDs.values.contains($0._id)
     }
   }
 
@@ -313,7 +341,7 @@ extension AccountReader {
     for i in story.marks where state.marks[i] == nil && story.paragraphs.indices.contains(i) {
       let text = story.paragraphs[i]
       if let same = rows.first(where: { row in
-        row.paragraphIndex == i && row.text == text && row.kind == "highlight"
+        story.native(row.paragraphIndex) == i && row.text == text && row.kind == "highlight"
           && row.source != "reader"
           && !(state.ink ?? [:]).values.contains(where: { ink in ink.remote == row._id })
       }) {
@@ -322,7 +350,7 @@ extension AccountReader {
         var args = state.scope
         args["kind"] = "highlight"
         args["text"] = text
-        args["paragraphIndex"] = i
+        args["paragraphIndex"] = story.shared(i)
         let created: String = try await mutate("highlights:create", args)
         state.marks[i] = created
       }
@@ -330,14 +358,13 @@ extension AccountReader {
     state.otherMarks = Set(
       rows.compactMap { row in
         if owned.contains(row._id) || state.marks.values.contains(row._id) { return nil }
-        return story.anchor(row.text, at: row.paragraphIndex)
+        return story.anchor(row.text, at: story.native(row.paragraphIndex))
       })
   }
 
   private func exchangeAnswers(_ story: inout Story, state: inout ReaderSync, rows: [AccountAnswer])
     async throws
   {
-    let owned = Set(state.answerIDs.values)
     let answers = story.keptAnswers ?? [:]
     for i in Set(answers.keys).union(state.answers.keys) where story.paragraphs.indices.contains(i)
     {
@@ -356,7 +383,7 @@ extension AccountReader {
         args["answerId"] = story.id.uuidString + "-\(i)" + suffix
         args["mode"] = "ask"
         args["selection"] = story.paragraphs[i]
-        args["paragraphIndex"] = i
+        args["paragraphIndex"] = story.shared(i)
         args["turns"] = [["role": "assistant", "content": value]]
         args["model"] = "Marginalia for iOS"
         let id: String = try await mutate("companionThreads:keep", args)
@@ -369,15 +396,5 @@ extension AccountReader {
       }
     }
     state.answers = story.keptAnswers ?? [:]
-    state.otherAnswers = [:]
-    for row in rows
-    where row.keptAt != nil && !owned.contains(row._id) && !state.answerIDs.values.contains(row._id)
-    {
-      if let i = story.anchor(row.selection, at: row.paragraphIndex),
-        let answer = row.turns.last(where: { $0.role == "assistant" })
-      {
-        state.otherAnswers[i, default: []].append(answer.content)
-      }
-    }
   }
 }

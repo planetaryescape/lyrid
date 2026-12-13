@@ -69,7 +69,7 @@ struct PageSave: View {
         .safeAreaInset(edge: .bottom) {
           Text("Marginalia saves this as soon as the article appears.")
             .font(.footnote).multilineTextAlignment(.center)
-            .frame(maxWidth: .infinity).padding(12).background(.bar)
+            .frame(maxWidth: .infinity).padding(12).background(DeskColor.surface)
         }
         .alert(
           "This page wasn’t saved",
