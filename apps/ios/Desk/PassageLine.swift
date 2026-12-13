@@ -7,6 +7,7 @@ struct PassageLine: View {
   let opening: Bool
   let verse: EditionVerse?
   let speaking: Bool
+  var remarks = [Annotation]()
   let openMargin: () -> Void
   let mark: (NSRange, String, String) -> Void
   let define: (NSRange) -> Void
@@ -62,7 +63,8 @@ struct PassageLine: View {
   private var text: some View {
     PassageText(
       line: story.paragraphs[index], look: layout, choice: type.choice, size: size,
-      opening: opening, theme: look.theme, marks: story.strokes(index), wash: wash,
+      opening: opening, theme: look.theme, marks: story.strokes(index), remarks: remarks,
+      wash: wash,
       openMargin: openMargin, mark: mark, define: define, ask: ask, visit: visit)
       .fixedSize(horizontal: false, vertical: true)
   }

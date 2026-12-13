@@ -33,7 +33,17 @@ struct Story: Identifiable, Codable, Equatable {
   var reflection: String?
   var rating: Int?
   var pencil: [Int: String]?
-  var minutes: Int { max(1, Self.minutes(paragraphs[...])) }
+  var remarks: [Annotation]?
+  var threads: [AnswerThread]?
+  var argument: Argument?
+  var topics: [String]?
+  var feed: StoryFeed?
+  var margin: MarginState?
+  var prompts: ReflectionPrompts?
+  var response: String?
+  var impressions: [String]?
+  var minutes: Int { minutes(from: 0) }
+  func minutes(from index: Int) -> Int { max(1, Self.minutes(paragraphs.dropFirst(index))) }
   var remainingMinutes: Int {
     finished ? 0 : max(1, Self.minutes(paragraphs.dropFirst(max(0, position))))
   }

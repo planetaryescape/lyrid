@@ -8,6 +8,7 @@ struct PassageText: UIViewRepresentable {
   var opening = false
   var theme = DeskLook.shared.theme
   var marks = [PassageInk]()
+  var remarks = [Annotation]()
   var wash: UIColor?
   var openMargin: () -> Void = {}
   var mark: (NSRange, String, String) -> Void = { _, _, _ in }
@@ -53,13 +54,13 @@ struct PassageText: UIViewRepresentable {
   private func same(as other: Self) -> Bool {
     line == other.line && look == other.look && choice == other.choice && size == other.size
       && opening == other.opening && theme == other.theme && marks == other.marks
-      && wash == other.wash
+      && wash == other.wash && remarks == other.remarks
   }
 
   private var setting: Typesetter {
     Typesetter(
-      line: line, look: look ?? LineLook(), choice: choice, size: size, marks: marks, wash: wash,
-      initial: initial)
+      line: line, look: look ?? LineLook(), choice: choice, size: size, marks: marks, remarks: remarks,
+      wash: wash, initial: initial)
   }
 
   private var initial: Character? {

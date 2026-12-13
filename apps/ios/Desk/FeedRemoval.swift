@@ -33,6 +33,7 @@ struct FeedPreview: Decodable {
 struct FeedRemoval: View {
   let feed: FeedSubscription
   let model: FeedSubscriptions
+  var removed: () -> Void = {}
   @Environment(\.dismiss) private var dismiss
   @State private var choice = FeedPreview.Choice.keep
   @State private var preview: FeedPreview?
@@ -108,6 +109,7 @@ struct FeedRemoval: View {
         choice == .keep
         ? "Unsubscribed from \(feed.title)." : "Unsubscribed from \(feed.title). Removing articles…"
       model.failure = nil
+      removed()
       dismiss()
       await model.refresh()
     } catch { removeFailed = true }

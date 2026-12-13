@@ -31,6 +31,13 @@ struct Reflection: View {
   @State private var thinking = false
 
   static let ratings = ["Not for me", "Meh", "Fine", "Good", "Loved it"]
+  static let tags = [
+    "Changed my mind", "Learned a lot", "Made me think", "Beautifully written", "Useful",
+    "Disagree", "Too long", "Want to reread",
+  ]
+  static let mostTags = 12
+
+  private var prompts: Closing? { Closing(story.prompts) ?? closing }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 34) {
@@ -38,21 +45,33 @@ struct Reflection: View {
       VStack(alignment: .leading, spacing: 18) {
         Text("Before you go").font(.system(.title2, design: .serif, weight: .semibold))
           .accessibilityAddTraits(.isHeader)
-        prompt("Strongest point", closing?.strongest, "What was the strongest point?")
-        prompt("Weakest assumption", closing?.weakest, "What does the argument take for granted?")
+        prompt("Strongest point", prompts?.strongest, "What was the strongest point?")
+        prompt("Weakest assumption", prompts?.weakest, "What does the argument take for granted?")
         prompt(
-          "A credible counterview", closing?.counterview, "What would a fair critic say?")
+          "A credible counterview", prompts?.counterview, "What would a fair critic say?")
         prompt(
-          "A question for you", closing?.question, "What would you need to see to change your mind?"
+          "A question for you", prompts?.question, "What would you need to see to change your mind?"
         )
         if thinking {
           Text("Thinking alongside you…").font(.caption).foregroundStyle(DeskColor.muted)
+        }
+        if story.prompts != nil {
+          TextField(
+            "Write your answer",
+            text: Binding(
+              get: { story.response ?? "" }, set: { story.response = $0.isEmpty ? nil : $0 }),
+            axis: .vertical
+          )
+          .font(.system(.body, design: .serif)).lineLimit(2...12)
+          .accessibilityLabel("Your answer")
+          Divider()
         }
       }
       VStack(alignment: .leading, spacing: 12) {
         Text("Your impression").font(.system(.title2, design: .serif, weight: .semibold))
           .accessibilityAddTraits(.isHeader)
         stars
+        labels
         Text("What stayed with you?").font(.headline).padding(.top, 12)
         TextField(
           "In your own words",
@@ -70,7 +89,7 @@ struct Reflection: View {
       ).buttonStyle(DeskButton(primary: true)).frame(maxWidth: .infinity)
     }
     .padding(.vertical, 24)
-    .modifier(Autosave(value: story.reflection))
+    .modifier(Autosave(value: [story.reflection, story.response]))
     .task { await think() }
   }
 
@@ -99,6 +118,33 @@ struct Reflection: View {
     .sensoryFeedback(.selection, trigger: story.rating)
   }
 
+  private var labels: some View {
+    let chosen = story.impressions ?? []
+    let all = Self.tags + chosen.filter { !Self.tags.contains($0) }
+    return FlowRow(spacing: 8) {
+      ForEach(all, id: \.self) { tag in
+        let on = chosen.contains(tag)
+        Button {
+          toggle(tag)
+        } label: {
+          Text(tag).font(.footnote).padding(.horizontal, 12).frame(minHeight: 36)
+            .foregroundStyle(on ? DeskColor.page : DeskColor.soft)
+            .background(on ? DeskColor.ink : DeskColor.chip, in: .rect(cornerRadius: 8))
+            .frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+        .disabled(!on && chosen.count >= Self.mostTags)
+      }
+    }.sensoryFeedback(.selection, trigger: chosen)
+  }
+
+  private func toggle(_ tag: String) {
+    var chosen = story.impressions ?? []
+    if let index = chosen.firstIndex(of: tag) { chosen.remove(at: index) } else { chosen.append(tag) }
+    story.impressions = chosen
+    library.save()
+  }
+
   func prompt(_ label: String, _ remark: String?, _ question: String) -> some View {
     VStack(alignment: .leading, spacing: 4) {
       Text(label).font(.caption.weight(.semibold))
@@ -107,7 +153,7 @@ struct Reflection: View {
   }
 
   func think() async {
-    guard closing == nil else { return }
+    guard closing == nil, story.prompts == nil else { return }
     let lines = story.paragraphs
     let request = MarginThoughts.closingRequest(story)
     let cloud: (() async throws -> Closing)? =

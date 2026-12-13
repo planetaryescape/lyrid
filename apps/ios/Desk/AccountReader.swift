@@ -18,6 +18,7 @@ import WebKit
   @ObservationIgnored var lastRefresh: (id: UUID, date: Date)?
   @ObservationIgnored var anotherPass = false
   @ObservationIgnored var door: ((String, [String: Any]?, [String: String]) async throws -> DoorReply)?
+  @ObservationIgnored var listeners = [String: (ReplyProgress) -> Void]()
   @ObservationIgnored private var retry: Task<Void, Never>?
   @ObservationIgnored private var failures = 0
   var failed = false
@@ -29,10 +30,13 @@ import WebKit
     offlineOwner = preferences.string(forKey: "downloadOwner")
     configuration.allowsInlineMediaPlayback = true
     let channel = AccountChannel()
+    let replies = ReplyChannel()
     configuration.userContentController.add(channel, name: "readingAccount")
+    configuration.userContentController.add(replies, name: "readingReply")
     browser = WKWebView(frame: .zero, configuration: configuration)
     super.init()
     channel.reader = self
+    replies.reader = self
     browser.navigationDelegate = self
     browser.uiDelegate = self
     browser.scrollView.contentInsetAdjustmentBehavior = .never

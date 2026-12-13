@@ -11,6 +11,14 @@ struct FeedSubscription: Decodable, Identifiable {
   let lastError: String?
 }
 
+extension FeedSubscription {
+  init(_ feed: StoryFeed) {
+    self.init(
+      _id: feed._id, title: feed.title, url: "", isActive: feed.isActive, lastFetchedAt: nil,
+      checkingSince: nil, articleCount: nil, checkRun: nil, lastError: nil)
+  }
+}
+
 struct FeedCheck: Decodable {
   let active: Bool
   let deadline: Double

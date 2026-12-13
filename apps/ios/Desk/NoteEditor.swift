@@ -1,0 +1,222 @@
+import SwiftUI
+
+struct NoteDraft: Identifiable {
+  var note: AccountNote?
+  var quote = ""
+  var id: String { note?._id ?? "new:" + quote }
+}
+
+struct NoteRow: View {
+  let note: AccountNote
+  var quoted = false
+  let open: () -> Void
+
+  var body: some View {
+    Button(action: open) {
+      VStack(alignment: .leading, spacing: 6) {
+        if quoted, !note.selectedText.isEmpty {
+          Text(note.selectedText).font(.system(.subheadline, design: .serif)).italic()
+            .foregroundStyle(DeskColor.muted).lineLimit(2)
+        }
+        NoteWords(note: note).multilineTextAlignment(.leading)
+          .padding(.leading, 12)
+          .overlay(alignment: .leading) { Rectangle().fill(DeskColor.ink).frame(width: 2) }
+      }.contentShape(Rectangle())
+    }
+    .buttonStyle(.plain).accessibilityElement(children: .combine)
+    .accessibilityHint("Opens your note to edit it")
+  }
+}
+
+struct NoteWords: View {
+  let note: AccountNote
+
+  var body: some View {
+    let text = note.content.map(NoteMarkup.text) ?? note.contentPlain
+    VStack(alignment: .leading, spacing: 4) {
+      ForEach(Array(text.split(separator: "\n").enumerated()), id: \.offset) { _, line in
+        if let mark = line.prefixMatch(of: /^#{1,6}\s+/) {
+          Text(AnswerText.inline(String(line[mark.range.upperBound...]))).font(.headline)
+        } else if let mark = line.prefixMatch(of: /^>\s?/) {
+          Text(AnswerText.inline(String(line[mark.range.upperBound...]))).italic()
+            .foregroundStyle(DeskColor.soft)
+        } else {
+          Text(AnswerText.inline(String(line).replacing(/^[-•]\s+/, with: "•  ")))
+        }
+      }
+    }.font(.callout)
+  }
+}
+
+struct NoteEditor: View {
+  @Binding var story: Story
+  let draft: NoteDraft
+  @Environment(AccountReader.self) private var account
+  @Environment(Library.self) private var library
+  @Environment(\.dismiss) private var dismiss
+  @State private var text = ""
+  @State private var selection: TextSelection?
+  @State private var busy = false
+  @State private var problem: String?
+  @State private var deleting = false
+  @State private var leaving = false
+  @State private var start = ""
+  @FocusState private var writing: Bool
+
+  private static let tools: [(String, String, String)] = [
+    ("Bold", "bold", "**"), ("Italic", "italic", "*"), ("Strikethrough", "strikethrough", "~~"),
+  ]
+  private static let lines: [(String, String, String)] = [
+    ("Heading", "textformat.size", "# "), ("List", "list.bullet", "- "),
+    ("Numbered list", "list.number", "1. "), ("Quote", "text.quote", "> "),
+  ]
+
+  private var quote: String { draft.note?.selectedText ?? draft.quote }
+
+  var body: some View {
+    NavigationStack {
+      VStack(alignment: .leading, spacing: 14) {
+        if !quote.isEmpty {
+          Text(quote).font(.system(.subheadline, design: .serif)).italic().lineLimit(3)
+            .foregroundStyle(DeskColor.soft)
+        }
+        if let problem { Problem(problem) }
+        TextEditor(text: $text, selection: $selection).font(.body).focused($writing)
+          .scrollContentBackground(.hidden).accessibilityLabel("Your note")
+        HStack {
+          ForEach(Self.tools, id: \.0) { title, symbol, mark in
+            tool(title, symbol) { wrap(mark) }
+          }
+          ForEach(Self.lines, id: \.0) { title, symbol, mark in
+            tool(title, symbol) { begin(mark) }
+          }
+        }
+      }
+      .padding(.horizontal, 20).padding(.vertical, 12)
+      .background(DeskColor.page.ignoresSafeArea())
+      .navigationTitle(draft.note == nil ? "New note" : "Your note")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("Cancel") { if text == start { dismiss() } else { leaving = true } }
+            .confirmationDialog(
+              "Discard your changes?", isPresented: $leaving, titleVisibility: .visible
+            ) {
+              Button("Discard", role: .destructive) { dismiss() }
+              Button("Keep writing", role: .cancel) {}
+            }
+        }
+        if draft.note != nil {
+          ToolbarItem(placement: .primaryAction) {
+            Button("Delete note", systemImage: "trash") { deleting = true }
+              .confirmationDialog(
+                "Delete this note?", isPresented: $deleting, titleVisibility: .visible
+              ) { Button("Delete", role: .destructive) { save(deleting: true) } }
+          }
+        }
+        ToolbarItem(placement: .confirmationAction) {
+          Button("Save") { save() }.disabled(text.trimmed.isEmpty || text == start)
+        }
+      }
+      .disabled(busy)
+    }
+    .tint(DeskColor.ink).foregroundStyle(DeskColor.ink).presentationBackground(DeskColor.page)
+    .interactiveDismissDisabled(busy || text != start)
+    .onAppear {
+      start = draft.note.map { $0.content.map(NoteMarkup.text) ?? $0.contentPlain } ?? ""
+      text = start
+      writing = true
+    }
+  }
+
+  private func tool(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+    Button(title, systemImage: symbol, action: action).labelStyle(.iconOnly)
+      .frame(maxWidth: .infinity, minHeight: 44)
+  }
+
+  private var chosen: Range<String.Index> {
+    if case .selection(let range) = selection?.indices, range.upperBound <= text.endIndex {
+      return range
+    }
+    return text.endIndex..<text.endIndex
+  }
+
+  private func wrap(_ mark: String) {
+    let range = chosen
+    let words = range.isEmpty ? "words" : String(text[range])
+    let start = text.utf16.distance(from: text.startIndex, to: range.lowerBound) + mark.utf16.count
+    text.replaceSubrange(range, with: mark + words + mark)
+    let first = String.Index(utf16Offset: start, in: text)
+    let last = String.Index(utf16Offset: start + words.utf16.count, in: text)
+    selection = TextSelection(range: first..<last)
+  }
+
+  private func begin(_ mark: String) {
+    let caret = chosen.lowerBound
+    let line = text[..<caret].lastIndex(of: "\n").map(text.index(after:)) ?? text.startIndex
+    let offset = text.utf16.distance(from: text.startIndex, to: caret) + mark.utf16.count
+    text.insert(contentsOf: mark, at: line)
+    selection = TextSelection(insertionPoint: String.Index(utf16Offset: offset, in: text))
+  }
+
+  private func save(deleting: Bool = false) {
+    guard !busy else { return }
+    busy = true
+    problem = nil
+    Task {
+      defer { busy = false }
+      do {
+        try await account.write(deleting ? nil : text.trimmed, draft: draft, in: story.id)
+        dismiss()
+      } catch {
+        problem =
+          (error as? Refusal)?.reason
+          ?? (deleting
+            ? "Couldn’t delete the note. Try again."
+            : "Couldn’t save the note. Your words are still here.")
+      }
+    }
+  }
+}
+
+extension AccountReader {
+  func write(_ text: String?, draft: NoteDraft, in id: UUID) async throws {
+    guard let owner, let library, let story = library.stories.first(where: { $0.id == id }),
+      let sync = story.sync, story.accountID == owner
+    else { throw ReaderError.login }
+    var saved = draft.note
+    if let text {
+      var fields: [String: Any] = [
+        "content": NoteMarkup.html(text), "contentPlain": NoteMarkup.plain(text),
+      ]
+      saved?.content = NoteMarkup.html(text)
+      saved?.contentPlain = NoteMarkup.plain(text)
+      if let note = draft.note {
+        fields["noteId"] = note._id
+        try await send("userNotes:update", fields)
+      } else {
+        fields.merge(sync.scope) { _, scope in scope }
+        fields["selectedText"] = draft.quote
+        let created: String = try await mutate("userNotes:create", fields)
+        saved = AccountNote(
+          _id: created, selectedText: draft.quote, contentPlain: NoteMarkup.plain(text),
+          content: NoteMarkup.html(text), createdAt: Date().timeIntervalSince1970 * 1000)
+      }
+    } else if let note = draft.note {
+      try await send("userNotes:remove", ["noteId": note._id])
+    }
+    guard self.owner == owner, let saved,
+      let index = library.stories.firstIndex(where: { $0.id == id })
+    else { return }
+    var rows = library.stories[index].sync?.noteRows ?? []
+    if text == nil {
+      rows.removeAll { $0._id == saved._id }
+    } else if let place = rows.firstIndex(where: { $0._id == saved._id }) {
+      rows[place] = saved
+    } else {
+      rows.append(saved)
+    }
+    library.stories[index].sync?.noteRows = rows
+    library.save()
+  }
+}

@@ -7,6 +7,7 @@ struct Typesetter {
   let choice: TypeChoice
   let size: CGFloat
   var marks = [PassageInk]()
+  var remarks = [Annotation]()
   var wash: UIColor?
   var initial: Character?
 
@@ -19,6 +20,14 @@ struct Typesetter {
       body.addAttributes(attributes(span.style), range: span.range)
     }
     if let wash { body.addAttribute(.backgroundColor, value: wash, range: whole) }
+    for remark in remarks {
+      guard let range = remark.range(in: line) else { continue }
+      body.addAttributes(
+        [
+          .underlineStyle: NSUnderlineStyle.thick.rawValue,
+          .underlineColor: remark.tint.withAlphaComponent(0.55),
+        ], range: range)
+    }
     for ink in marks {
       guard let range = ink.range(in: line) else { continue }
       let tint = PassageInk.tint(ink.color)

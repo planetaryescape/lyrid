@@ -76,6 +76,51 @@ it("lets the app connect a ChatGPT plan without reaching its tokens", async () =
   ).rejects.toThrow("Unknown reading request");
 });
 
+it("gives the reader the server's reason when no answer can be made", async () => {
+  const companion = await import("./companion");
+  const stream = vi
+    .spyOn(companion, "streamFromConvex")
+    .mockRejectedValue(
+      new companion.ReaderRequestError("Add a provider key.", "no_provider"),
+    );
+  try {
+    const client = {
+      action: vi.fn(),
+      query: vi.fn().mockResolvedValue("me"),
+      mutation: vi.fn(),
+    };
+    await expect(
+      readingClient(client, () => true)("me", "action", "companion:respond", {
+        mode: "ask",
+      }),
+    ).rejects.toMatchObject({ data: "Add a provider key." });
+  } finally {
+    stream.mockRestore();
+  }
+});
+
+it("names the model beside its id without sending embeddings", async () => {
+  const row = { _id: "a", model: "openrouter:google/gemini-4-neon" };
+  const client = {
+    action: vi.fn(),
+    query: vi
+      .fn()
+      .mockResolvedValueOnce("me")
+      .mockResolvedValueOnce([{ ...row, embedding: [1] }])
+      .mockResolvedValueOnce("me")
+      .mockResolvedValueOnce(row),
+    mutation: vi.fn(),
+  };
+  const send = readingClient(client, () => true);
+  const expected = { ...row, modelName: "Gemini 4 Neon" };
+  await expect(
+    send("me", "query", "companionThreads:listByArticle", {}),
+  ).resolves.toEqual([expected]);
+  await expect(
+    send("me", "query", "summaries:getByArticle", {}),
+  ).resolves.toEqual(expected);
+});
+
 it("keeps downloads visible while offline or refreshing the account", () => {
   expect(confirmedSignOut(true, false, null)).toBe(false);
   expect(confirmedSignOut(false, true, null)).toBe(false);
@@ -123,6 +168,7 @@ it("returns account answers only to the active reader", async () => {
   const stream = vi
     .spyOn(companion, "streamFromConvex")
     .mockImplementation(async (_path, _body, handlers) => {
+      handlers.onModel("openrouter:google/gemini-4-neon");
       handlers.onText("One ");
       handlers.onText("thought.");
     });
@@ -136,6 +182,25 @@ it("returns account answers only to the active reader", async () => {
     await expect(
       send("me", "action", "companion:respond", { mode: "define" }),
     ).resolves.toBe("One thought.");
+    const progress = vi.fn();
+    await send(
+      "me",
+      "action",
+      "companion:respond",
+      { mode: "define" },
+      undefined,
+      progress,
+    );
+    expect(progress.mock.calls).toEqual([
+      [
+        {
+          model: "openrouter:google/gemini-4-neon",
+          modelName: "Gemini 4 Neon",
+        },
+      ],
+      [{ text: "One " }],
+      [{ text: "thought." }],
+    ]);
     client.query
       .mockResolvedValueOnce("me")
       .mockResolvedValueOnce("me")

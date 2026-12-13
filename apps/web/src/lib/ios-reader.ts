@@ -5,6 +5,7 @@ import { makeFunctionReference } from "convex/server";
 import type { Value } from "convex/values";
 import { useEffect } from "react";
 import { readerPaths } from "./ios-reader-paths";
+import { modelName } from "./models";
 import { sanitizeHtml } from "./sanitize";
 
 type ReaderCall = (
@@ -13,6 +14,11 @@ type ReaderCall = (
   path: string,
   args: Record<string, Value>,
   signal?: AbortSignal,
+  onProgress?: (progress: {
+    text?: string;
+    model?: string;
+    modelName?: string;
+  }) => void,
 ) => Promise<unknown>;
 
 type ReaderWindow = Window & {
@@ -33,11 +39,16 @@ const identity = makeFunctionReference<"query", Record<string, never>, string>(
 const admitted = makeFunctionReference<"query">("auth:currentReader");
 const requestAccess = makeFunctionReference<"mutation">("waitlist:request");
 
+const named = (row: Record<string, unknown>) =>
+  typeof row.model === "string"
+    ? { ...row, modelName: modelName(row.model) }
+    : row;
+
 export function readingClient(
   client: Pick<ConvexReactClient, "query" | "mutation" | "action">,
   active: () => boolean,
 ): ReaderCall {
-  return async (owner, kind, path, args, signal) => {
+  return async (owner, kind, path, args, signal, onProgress) => {
     if (!active() || !readerPaths[kind]?.has(path))
       throw new Error("Unknown reading request");
     if (owner !== (await client.query(identity, {})) || !active())
@@ -80,15 +91,20 @@ export function readingClient(
       );
       await current();
       let reply = "";
+      const onModel = (model: string | null) => {
+        if (model) onProgress?.({ model, modelName: modelName(model) });
+      };
+      const onText = (chunk: string) => {
+        reply += chunk;
+        onProgress?.({ text: chunk });
+      };
       if (path === "library:ask") {
         try {
           await streamFromConvex("/api/library", args, {
             signal: requestSignal,
             transport,
-            onModel: () => {},
-            onText: (chunk) => {
-              reply += chunk;
-            },
+            onModel,
+            onText,
           });
         } catch (error) {
           if (error instanceof ReaderRequestError && error.code)
@@ -98,14 +114,20 @@ export function readingClient(
         await current();
         return { text: reply.trim() };
       }
-      await streamFromConvex("/api/companion", args, {
-        signal: requestSignal,
-        transport,
-        onModel: () => {},
-        onText: (chunk) => {
-          reply += chunk;
-        },
-      });
+      try {
+        await streamFromConvex("/api/companion", args, {
+          signal: requestSignal,
+          transport,
+          onModel,
+          onText,
+        });
+      } catch (error) {
+        if (error instanceof ReaderRequestError && error.code)
+          throw Object.assign(new Error(error.message), {
+            data: error.message,
+          });
+        throw error;
+      }
       await current();
       if (!reply.trim()) throw new Error("No answer returned");
       return reply;
@@ -188,8 +210,9 @@ export function readingClient(
         "companionThreads:listByArticle",
       ].includes(path)
     ) {
-      return result.map(({ embedding: _embedding, ...row }) => row);
+      return result.map(({ embedding: _embedding, ...row }) => named(row));
     }
+    if (path === "summaries:getByArticle" && result) return named(result);
     if (path === "speech:clip" && result instanceof ArrayBuffer) {
       const bytes = new Uint8Array(result);
       let binary = "";
