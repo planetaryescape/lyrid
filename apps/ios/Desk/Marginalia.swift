@@ -191,7 +191,7 @@ struct DeskView: View {
                 $0.finished.toggle()
                 if !$0.finished { $0.position = 0 }
               }
-            }.tint(.indigo)
+            }.tint(DeskColor.track)
           }
           .contextMenu {
             Button(
