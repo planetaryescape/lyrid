@@ -28,7 +28,8 @@ struct Annotation: Codable, Equatable, Identifiable {
   var label: String {
     guard let kind = Self.kinds[type] else { return "Note" }
     let name = kind.name.prefix(1).uppercased() + kind.name.dropFirst()
-    return type == "fallacy" ? [name, fallacyName].compactMap { $0 }.joined(separator: " · ") : name
+    return type == "fallacy"
+      ? [name, fallacyName].compactMap { $0 }.joined(separator: " · ") : name
   }
 
   var place: String {
@@ -130,6 +131,7 @@ struct AnnotationSheet: View {
   @State private var draft = ""
   @State private var busy = false
   @State private var problem: String?
+  @State private var attempt: NoteAttempt?
 
   var body: some View {
     NavigationStack {
@@ -225,20 +227,26 @@ struct AnnotationSheet: View {
     let notes: [AccountNote]? = try? await account.query(
       "userNotes:listByArticle", story.sync?.scope ?? [:])
     guard let notes else { return }
-    story.sync?.noteRows = notes
+    let mine = Set((story.sync?.noteIDs ?? [:]).values)
+    story.sync?.noteRows = notes.filter { !mine.contains($0._id) }
     library.save()
     replies = notes.filter { $0.annotationId == remark.id }
   }
 
   private func reply() {
     let words = draft.trimmed
+    let last = attempt
+    if attempt == nil {
+      attempt = NoteAttempt(seen: account.seenNotes, plain: NoteMarkup.plain(words))
+    }
     run("Couldn’t save your reflection. Your words are still here.") {
       var args = story.sync?.scope ?? [:]
       args["selectedText"] = remark.anchorText
       args["annotationId"] = remark.id
       args["content"] = NoteMarkup.html(words)
       args["contentPlain"] = NoteMarkup.plain(words)
-      let _: String = try await account.mutate("userNotes:create", args)
+      _ = try await account.createNote(args, after: last)
+      attempt = nil
       draft = ""
       await refreshReplies()
     }

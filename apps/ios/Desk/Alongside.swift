@@ -41,7 +41,8 @@ struct ReadingSections {
     let place = min(max(progress, 0), 1) * Double(length)
     guard let current = starts.lastIndex(where: { Double($0) <= place }), current < starts.count - 1
     else { return nil }
-    let through = (place - Double(starts[current])) / Double(max(1, ends[current] - starts[current]))
+    let through =
+      (place - Double(starts[current])) / Double(max(1, ends[current] - starts[current]))
     return through >= 0.4 ? current : nil
   }
 }
@@ -73,7 +74,10 @@ struct ReadingSections {
       try? await account.reconcile(id, refresh: true)
       guard let story = account.library?.stories.first(where: { $0.id == id }),
         story.margin?.waiting == true
-      else { return }
+      else {
+        await account.enrich(id)
+        return
+      }
     }
   }
 
@@ -124,7 +128,10 @@ struct ReadingSections {
         guard (try? await Task.sleep(for: pause)) != nil else { return }
         try? await account.reconcile(story.id, refresh: true)
         guard let now = account.library?.stories.first(where: { $0.id == story.id }) else { return }
-        if now.remarks?.map(\.id) != story.remarks?.map(\.id) { return }
+        if now.remarks?.map(\.id) != story.remarks?.map(\.id) {
+          await account.enrich(story.id)
+          return
+        }
       }
       notice = "The new notes are taking a while. They appear here when they are ready."
     } catch {

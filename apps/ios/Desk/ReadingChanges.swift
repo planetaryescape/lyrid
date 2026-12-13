@@ -36,15 +36,18 @@ extension AccountReader {
       let rows: [AccountNote] = try await query("userNotes:listByArticle", scope)
       try await exchangeNotes(&updated, state: &state, rows: rows)
     }
-    if refresh || state.sendingStroke != nil || start.marks != Set(state.marks.keys) || (start.ink ?? [:]) != (state.ink ?? [:]) {
+    if refresh || state.sendingStroke != nil || start.marks != Set(state.marks.keys)
+      || (start.ink ?? [:]) != (state.ink ?? [:])
+    {
       let rows: [AccountMark] = try await query("highlights:listByArticle", scope)
       try await exchangeMarks(&updated, state: &state, rows: rows)
       try await exchangeInk(&updated, state: &state, rows: rows)
     }
     if refresh || (start.keptAnswers ?? [:]) != state.answers || state.threadsWaiting(start) {
       let rows: [AccountAnswer] = try await query("companionThreads:listByArticle", scope)
+      let older = Set(state.answerIDs.values)
       try await exchangeAnswers(&updated, state: &state, rows: rows)
-      try await exchangeThreads(&updated, state: &state, rows: rows)
+      try await exchangeThreads(&updated, state: &state, rows: rows, older: older)
     }
     if start.favorite != state.favorite {
       try await send(start.favorite ? "lovedArticles:love" : "lovedArticles:unlove", article)
@@ -67,11 +70,21 @@ extension AccountReader {
     } else if updated.position != state.position || updated.finished != state.finished {
       try await checkpoint(updated, state: &state)
     }
-    if let prompts = start.prompts, start.response != state.response {
-      try await send(
-        "reflections:saveResponse",
-        ["reflectionId": prompts._id, "userResponse": start.response ?? ""])
-      state.response = start.response
+    var prompts: ReflectionPrompts?
+    if start.response != state.response {
+      let found: Found<ReflectionPrompts> = try await query("reflections:getByArticle", article)
+      prompts = found.value
+      if let prompts {
+        let words = WrittenWords.merged(
+          start.response, since: state.response, with: prompts.userResponse)
+        if WrittenWords.trim(words) != WrittenWords.trim(prompts.userResponse) {
+          try await send(
+            "reflections:saveResponse",
+            ["reflectionId": prompts._id, "userResponse": words ?? ""])
+        }
+        updated.response = words
+      }
+      state.response = updated.response
     }
     if refresh || start.rating != state.rating || start.reflection != state.reflection
       || (start.impressions ?? []) != (state.impressions ?? [])
@@ -83,16 +96,10 @@ extension AccountReader {
       } else {
         fields["rating"] = (start.rating as Any?) ?? NSNull()
       }
-      if start.reflection == state.reflection {
-        updated.reflection = remote?.note
-      } else if normalized(state.reflection) != normalized(remote?.note)
-        && normalized(remote?.note) != normalized(start.reflection)
-      {
-        let both = [remote?.note, start.reflection].compactMap { $0 }.joined(separator: "\n\n")
-        updated.reflection = both
-        fields["note"] = both
-      } else {
-        fields["note"] = start.reflection ?? ""
+      updated.reflection = WrittenWords.merged(
+        start.reflection, since: state.reflection, with: remote?.note)
+      if WrittenWords.trim(updated.reflection) != WrittenWords.trim(remote?.note) {
+        fields["note"] = updated.reflection ?? ""
       }
       if (start.impressions ?? []) == (state.impressions ?? []) {
         updated.impressions = remote?.tags
@@ -134,16 +141,18 @@ extension AccountReader {
     if now.finished != start.finished { updated.finished = now.finished }
     if now.saved != start.saved { updated.saved = now.saved }
     if now.favorite != start.favorite { updated.favorite = now.favorite }
-    if now.reflection != start.reflection { updated.reflection = now.reflection }
+    updated.reflection = WrittenWords.continued(
+      now.reflection, since: start.reflection, over: updated.reflection)
     if now.rating != start.rating { updated.rating = now.rating }
     if now.pencil != start.pencil { updated.pencil = now.pencil }
     if now.impressions != start.impressions { updated.impressions = now.impressions }
-    if now.response != start.response { updated.response = now.response }
+    updated.response = WrittenWords.continued(
+      now.response, since: start.response, over: updated.response)
     let hidden = Set((start.remarks ?? []).map(\.id)).subtracting((now.remarks ?? []).map(\.id))
     updated.remarks?.removeAll { hidden.contains($0.id) }
     updated.argument = now.argument
     updated.topics = now.topics
-    updated.prompts = now.prompts
+    updated.prompts = prompts ?? now.prompts
     if now.sync?.noteRows != start.sync?.noteRows { state.noteRows = now.sync?.noteRows }
     updated.mergeThreads(from: start, now: now, state: &state)
     updated.pageSource = now.pageSource
@@ -160,10 +169,6 @@ extension AccountReader {
     if let latest = library.stories.first(where: { $0.id == id }), state.pending(latest) {
       queueSync()
     }
-  }
-
-  private func normalized(_ text: String?) -> String {
-    text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
   }
 
   private func merging(_ before: [Int: String], _ now: [Int: String], into remote: [Int: String])
