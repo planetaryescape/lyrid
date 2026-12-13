@@ -1,11 +1,13 @@
-var SharePage = function () {};
+var SharePage = () => {};
 
 SharePage.prototype = {
-  run: function (parameters) {
+  run: (parameters) => {
     var page = document.documentElement.cloneNode(true);
     page
-      .querySelectorAll("script,style,noscript,template,svg,iframe,video,audio,canvas,link")
-      .forEach(function (node) {
+      .querySelectorAll(
+        "script,style,noscript,template,svg,iframe,video,audio,canvas,link",
+      )
+      .forEach((node) => {
         node.remove();
       });
     parameters.completionFunction({
