@@ -19,6 +19,7 @@ Use this record to preserve decisions that would otherwise be rediscovered durin
 | Assess phone usability and make the app a PWA | The reader should be usable from a phone and launch from its home screen | Mobile controls, manifest, install instructions and offline fallback; see [phone guide](mobile-and-pwa.md) |
 | Import the remaining eligible Reader library | The 100-item first sync left older unchanged documents permanently unimported | Resumable full backfill, then paginated incremental sync; no total cap |
 | Define terms in their sentence, not just in a dictionary | The reader needs the contextual sense, useful origins and substitutes that fit | Define passage action and `d`; persisted companion mode and prompt tests |
+| Three models read each piece for the margin, and one writes it | Gemini 4 Neon, Opus 5.5 and GPT-6.3 Astra find different things. Gemini 4 Neon then checks their findings and writes the final notes | `lib/readingPanel.ts`, `READING_PANEL` in `lib/providers.ts`. It is a choice under Marginalia in reading settings because it makes four calls on the reader's own OpenRouter key. Articles, book chapters and reading alongside use it; summaries use Gemini 4 Neon alone |
 
 Replay these paths with [the reader guide](reader-guide.md) before changing them.
 

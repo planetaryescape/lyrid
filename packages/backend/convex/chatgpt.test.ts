@@ -606,6 +606,7 @@ describe("the sign-in callback", () => {
         { id: "chatgpt:gpt-6-luna", name: "GPT-6 Luna", provider: "chatgpt" },
         { id: "chatgpt:gpt-6.1-sol", name: "GPT-6.1 Sol", provider: "chatgpt" },
       ],
+      panels: [],
     });
   });
 });

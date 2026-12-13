@@ -3,10 +3,10 @@ import { v } from "convex/values";
 import { internal } from "../_generated/api";
 import type { Doc } from "../_generated/dataModel";
 import { internalAction } from "../_generated/server";
-import { generateObjectWithFallback } from "../lib/aiModels";
 import { annotationBudget, gateNotes } from "../lib/annotationGate";
 import { annotationOutputTokens } from "../lib/annotationOutputBudget";
 import { buildMarginaliaContext } from "../lib/marginaliaContext";
+import { annotate } from "../lib/readingPanel";
 import { loadReaderAI } from "../lib/router";
 import {
   type AnnotationResult,
@@ -78,8 +78,7 @@ export const generate = internalAction({
     if (unit.annotationStatus === "annotated") return;
     if (unit.wordCount < 100) return setStatus("skipped");
     const ai = await loadReaderAI(ctx, userId, { roles: ["annotations"] });
-    const targets = ai.chain("annotations");
-    if (!targets.length) {
+    if (!ai.chain("annotations").length) {
       console.warn(
         `Skipped marginalia for unit ${unit.index} of ${article._id}: no AI provider key`,
       );
@@ -108,28 +107,26 @@ export const generate = internalAction({
           userId,
         }),
       ]);
-      const { object, modelId } =
-        await generateObjectWithFallback<AnnotationResult>({
-          schema: annotationCandidateSchema,
-          system: SYSTEM_PROMPT,
-          prompt: buildUserPrompt({
-            title: `${article.title}: ${unit.title}`,
-            author: article.author,
-            articleText,
-            truncated: unit.content.length > articleText.length,
-            contextText: `${contextText}\n\n${bookBackground({
-              bookTitle: article.title,
-              unitIndex: unit.index,
-              outline: found.article.bookOutline ?? [],
-              summary,
-            })}`,
-            wordCount: unit.wordCount,
-            vocabulary: vocabulary.map((tag) => tag.name),
-          }),
-          targets,
-          maxOutputTokens: annotationOutputTokens(unit.wordCount),
-          onFailure: ai.noteFailure,
-        });
+      const { object, modelId } = await annotate<AnnotationResult>({
+        ai,
+        schema: annotationCandidateSchema,
+        system: SYSTEM_PROMPT,
+        prompt: buildUserPrompt({
+          title: `${article.title}: ${unit.title}`,
+          author: article.author,
+          articleText,
+          truncated: unit.content.length > articleText.length,
+          contextText: `${contextText}\n\n${bookBackground({
+            bookTitle: article.title,
+            unitIndex: unit.index,
+            outline: found.article.bookOutline ?? [],
+            summary,
+          })}`,
+          wordCount: unit.wordCount,
+          vocabulary: vocabulary.map((tag) => tag.name),
+        }),
+        maxOutputTokens: annotationOutputTokens(unit.wordCount),
+      });
 
       const { notes, rejected } = gateNotes(object.annotations, {
         content: unit.content,

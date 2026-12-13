@@ -283,6 +283,7 @@ describe("narration.prepare", () => {
     const router = await import("./lib/router");
     vi.spyOn(router, "loadReaderAI").mockResolvedValueOnce({
       providers: ["chatgpt", "openrouter"],
+      panel: () => null,
       chain: () => [
         {
           id: "chatgpt:fixture",
@@ -320,6 +321,7 @@ describe("narration.prepare", () => {
     };
     vi.spyOn(router, "loadReaderAI").mockResolvedValueOnce({
       providers: ["openrouter"],
+      panel: () => null,
       chain: () => [target, { ...target, provider: "chatgpt" }, target, target],
       embedder: () => null,
       noteFailure: async () => {},

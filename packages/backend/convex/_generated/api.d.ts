@@ -180,6 +180,7 @@ import type * as lib_readingCompanion from "../lib/readingCompanion.js";
 import type * as lib_readingEligibility from "../lib/readingEligibility.js";
 import type * as lib_readingEngagement from "../lib/readingEngagement.js";
 import type * as lib_readingPages from "../lib/readingPages.js";
+import type * as lib_readingPanel from "../lib/readingPanel.js";
 import type * as lib_readingResume from "../lib/readingResume.js";
 import type * as lib_readingRoom from "../lib/readingRoom.js";
 import type * as lib_readingSections from "../lib/readingSections.js";
@@ -459,6 +460,7 @@ declare const fullApi: ApiFromModules<{
   "lib/readingEligibility": typeof lib_readingEligibility;
   "lib/readingEngagement": typeof lib_readingEngagement;
   "lib/readingPages": typeof lib_readingPages;
+  "lib/readingPanel": typeof lib_readingPanel;
   "lib/readingResume": typeof lib_readingResume;
   "lib/readingRoom": typeof lib_readingRoom;
   "lib/readingSections": typeof lib_readingSections;
