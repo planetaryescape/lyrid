@@ -11,17 +11,18 @@ settings:
     DEVELOPMENT_TEAM: WAVMJLFY95
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "1.0"
-    CURRENT_PROJECT_VERSION: "7"
+    CURRENT_PROJECT_VERSION: "8"
     TARGETED_DEVICE_FAMILY: "1,2"
     CODE_SIGN_STYLE: Automatic
 targets:
   Marginalia:
     type: application
     platform: iOS
-    sources: [Desk, Shared]
+    sources: [Desk, Shared, Glance]
     dependencies:
       - package: SwiftSoup
       - target: Save
+      - target: DeskWidgets
     entitlements:
       path: Desk/Desk.entitlements
       properties:
@@ -44,8 +45,29 @@ targets:
             CFBundleTypeRole: Viewer
             LSHandlerRank: Alternate
             LSItemContentTypes: [com.adobe.pdf]
+          - CFBundleTypeName: EPUB
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [org.idpf.epub-container]
+        CFBundleURLTypes:
+          - CFBundleURLName: xyz.planetaryescape.Marginalia
+            CFBundleURLSchemes: [marginalia]
+        BGTaskSchedulerPermittedIdentifiers: [xyz.planetaryescape.Marginalia.receive]
+        UIApplicationShortcutItems:
+          - UIApplicationShortcutItemType: marginalia://resume
+            UIApplicationShortcutItemTitle: Continue reading
+            UIApplicationShortcutItemIconSymbolName: book
+          - UIApplicationShortcutItemType: marginalia://listen
+            UIApplicationShortcutItemTitle: Read aloud
+            UIApplicationShortcutItemIconSymbolName: headphones
+          - UIApplicationShortcutItemType: marginalia://desk?minutes=10
+            UIApplicationShortcutItemTitle: I have 10 minutes
+            UIApplicationShortcutItemIconSymbolName: clock
+          - UIApplicationShortcutItemType: marginalia://pdf
+            UIApplicationShortcutItemTitle: Open PDF or EPUB
+            UIApplicationShortcutItemIconSymbolName: doc.richtext
         UILaunchScreen: {}
-        UIBackgroundModes: [audio]
+        UIBackgroundModes: [audio, fetch]
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight, UIInterfaceOrientationPortraitUpsideDown]
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
@@ -80,6 +102,25 @@ targets:
                       AND NOT (ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.file-url"))
                 ).@count > 0
               ).@count == 1
+  DeskWidgets:
+    type: app-extension
+    platform: iOS
+    sources: [Widgets, Glance]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: xyz.planetaryescape.Marginalia.Widgets
+      SKIP_INSTALL: YES
+    entitlements:
+      path: Widgets/Widgets.entitlements
+      properties:
+        keychain-access-groups: ["$(AppIdentifierPrefix)xyz.planetaryescape.Marginalia.inbox"]
+    info:
+      path: Widgets/Info.plist
+      properties:
+        CFBundleDisplayName: Marginalia
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
   ReaderTests:
     type: bundle.unit-test
     platform: iOS

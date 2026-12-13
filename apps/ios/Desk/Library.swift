@@ -208,6 +208,7 @@ enum ReaderError: String, LocalizedError {
 }
 
 @MainActor @Observable final class Library {
+  static let shared = Library()
   var stories: [Story] = []
   private var hidden: [Story] = []
   private(set) var activeAccount: String?

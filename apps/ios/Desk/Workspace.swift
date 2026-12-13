@@ -1,3 +1,4 @@
+import CoreSpotlight
 import LocalAuthentication
 import SwiftUI
 import WebKit
@@ -21,6 +22,9 @@ struct Workspace: View {
   @State private var choosingPDF = false
   @State private var libraryRequest: LibraryRequest?
   @State private var destination: Destination?
+  @State private var book: BookUpload?
+  @State private var afterBook: Story?
+  private let door = DeskDoor.shared
   enum Destination: Hashable { case room, feeds, settings, bible, dictionary }
   enum Room { case desk, library, notes }
 
@@ -29,7 +33,29 @@ struct Workspace: View {
       connected.opacity(offline ? 0 : 1).allowsHitTesting(!offline).accessibilityHidden(offline)
       if offline { downloaded }
     }
-    .pdfImporter(isPresented: $choosingPDF)
+    .documentImporter(isPresented: $choosingPDF) { book = BookUpload(file: $0) }
+    .onOpenURL(perform: arrive)
+    .onContinueUserActivity(CSSearchableItemActionType) { activity in
+      let id = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String
+      if let id = id.flatMap(UUID.init) { door.errand = .story(id) }
+    }
+    .onChange(of: door.errand, initial: true) { _, errand in answer(errand) }
+    .onChange(of: account.offlineOwner) {
+      DeskEntrance.shared.publish()
+      answer(door.errand)
+    }
+    .sheet(item: $book, onDismiss: openBook) { upload in
+      BookUploadSheet(
+        upload: upload,
+        open: { story in
+          afterBook = story
+          book = nil
+        },
+        signIn: {
+          book = nil
+          offline = false
+        })
+    }
     .overlay {
       if library.importingPDF {
         ProgressView("Reading PDF…").padding().background(
@@ -53,6 +79,7 @@ struct Workspace: View {
         if article?.accountID != nil { article = nil }
         tab = .desk
       }
+      answer(door.errand)
     }
     .onChange(of: account.owner) { previous, current in
       if previous == nil && current != nil && !account.reading {
@@ -108,6 +135,67 @@ struct Workspace: View {
       }
     }
     .environment(account)
+  }
+
+  private func arrive(_ url: URL) {
+    if !url.isFileURL {
+      if let errand = DeskErrand(url) { door.errand = errand }
+    } else if BookUpload.isBook(url) {
+      article = nil
+      sheet = nil
+      book = BookUpload(file: url)
+    } else {
+      Task { await library.openPDF(.success(url)) }
+    }
+  }
+
+  private func openBook() {
+    guard let story = afterBook else { return }
+    afterBook = nil
+    read(story)
+  }
+
+  private func home() {
+    article = nil
+    sheet = nil
+    book = nil
+    destination = nil
+    offline = true
+    tab = .desk
+  }
+
+  private func answer(_ errand: DeskErrand?) {
+    guard let errand, library.loadFailure == nil else { return }
+    switch errand {
+    case .desk:
+      door.errand = nil
+      home()
+    case .time: home()
+    case .pdf:
+      door.errand = nil
+      home()
+      choosingPDF = true
+    case .resume: meet(nil, listening: false)
+    case .story(let id): meet(id, listening: false)
+    case .listen(let id): meet(id, listening: true)
+    }
+  }
+
+  private func meet(_ id: UUID?, listening: Bool) {
+    switch DeskEntrance.shared.find(id) {
+    case .found(let story):
+      door.errand = nil
+      sheet = nil
+      book = nil
+      offline = true
+      if listening { player.start(story, at: story.audioPosition) }
+      read(story, at: listening ? story.audioPosition : nil)
+    case .empty:
+      door.errand = nil
+      home()
+      if id != nil { library.message = "This article is no longer on this device." }
+    case .locked: home()
+    }
   }
 
   private func unlockDownloads() {
@@ -276,7 +364,7 @@ struct Workspace: View {
               }
               ToolbarItem(placement: .primaryAction) {
                 Menu {
-                  Button("Open PDF", systemImage: "doc.richtext") { choosingPDF = true }
+                  Button("Open PDF or EPUB", systemImage: "doc.richtext") { choosingPDF = true }
                   Button("Add link or text", systemImage: "plus") { sheet = .add }
                   Button(
                     "Download unread articles", systemImage: "arrow.down.circle",
@@ -339,6 +427,7 @@ struct Workspace: View {
   }
 
   private func read(_ story: Story, at index: Int? = nil) {
+    door.errand = nil
     if article?.id == story.id && player.story?.id == story.id {
       player.followRequest += 1
       return

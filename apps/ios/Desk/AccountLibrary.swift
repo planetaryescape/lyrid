@@ -13,6 +13,8 @@ struct AccountLibrary: View {
   @Binding var request: LibraryRequest?
   @State private var path: [BookRoute] = []
   @State private var lastOwner: String?
+  @State private var asking = false
+  @State private var answered: Story?
 
   var body: some View {
     NavigationStack(path: $path) {
@@ -34,12 +36,30 @@ struct AccountLibrary: View {
       }
       .navigationTitle("Library")
       .toolbar {
+        if account.owner != nil {
+          ToolbarItem(placement: .topBarLeading) {
+            Button("Ask your library", systemImage: "text.bubble") { asking = true }
+          }
+        }
         ToolbarItem(placement: .primaryAction) {
           Button("Downloads", systemImage: "arrow.down.circle", action: downloads)
         }
       }
       .navigationDestination(for: BookRoute.self) { book in
         BookChapters(articleID: book.id, title: book.title, open: open)
+      }
+    }
+    .sheet(
+      isPresented: $asking,
+      onDismiss: {
+        guard let story = answered else { return }
+        answered = nil
+        open(story)
+      }
+    ) {
+      LibraryAsk { story in
+        answered = story
+        asking = false
       }
     }
     .onChange(of: request) { if request != nil { path = [] } }

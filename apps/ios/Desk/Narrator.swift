@@ -4,6 +4,7 @@ import Observation
 
 @MainActor @Observable
 final class Narrator: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
+  static let shared = Narrator()
   static let speeds: [Float] = [0.8, 1, 1.2, 1.5, 1.75, 2]
   private var accountSpeech: AccountSpeech?
   private var audio: AVAudioPlayer?
