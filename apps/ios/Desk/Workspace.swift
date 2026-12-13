@@ -24,6 +24,7 @@ struct Workspace: View {
   @State private var libraryRequest: LibraryRequest?
   @State private var destination: Destination?
   @State private var book: BookUpload?
+  @State private var offered: URL?
   @State private var afterBook: Story?
   @State private var look = DeskLook.shared
   private let door = DeskDoor.shared
@@ -36,7 +37,7 @@ struct Workspace: View {
         .accessibilityHidden(true)
       desk
     }
-    .documentImporter(isPresented: $choosingPDF) { book = BookUpload(file: $0) }
+    .documentImporter(isPresented: $choosingPDF, offered: $offered) { book = BookUpload(file: $0) }
     .onOpenURL(perform: arrive)
     .onContinueUserActivity(CSSearchableItemActionType) { activity in
       let id = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String
@@ -163,7 +164,12 @@ struct Workspace: View {
       signingIn = false
       book = BookUpload(file: url)
     } else {
-      Task { await library.openPDF(.success(url)) }
+      if account.owner != nil {
+        article = nil
+        adding = false
+        signingIn = false
+      }
+      offered = url
     }
   }
 
