@@ -3,7 +3,7 @@ import Foundation
 enum DeskRoute: Equatable {
   case library(LibraryRequest)
   case article(Notebook.Place)
-  case shelves, notes, room, feeds, bible, settings, readers, setup, desk
+  case shelves, notes, room, feeds, bible, settings, readers, setup, display, desk
 
   init?(_ url: URL) {
     guard AccountReader.internalPage(url) else { return nil }
@@ -17,7 +17,8 @@ enum DeskRoute: Equatable {
     case "read" where parts.count == 2: self = .article(Self.place(parts[1], in: url))
     case "library", "saved": self = .shelves
     case "notes": self = .notes
-    case "reading", "display": self = .room
+    case "reading": self = .room
+    case "display": self = .display
     case "feeds": self = .feeds
     case "bible": self = .bible
     case "account": self = .settings

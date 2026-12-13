@@ -181,7 +181,7 @@ final class DeskRouteTests: XCTestCase {
     XCTAssertEqual(route("/notes"), .notes)
     XCTAssertEqual(route("/library"), .shelves)
     XCTAssertEqual(route("/reading"), .room)
-    XCTAssertEqual(route("/display"), .room)
+    XCTAssertEqual(route("/display"), .display)
     XCTAssertEqual(route("/feeds"), .feeds)
     XCTAssertEqual(route("/bible"), .bible)
     XCTAssertEqual(route("/account"), .settings)

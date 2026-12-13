@@ -54,6 +54,7 @@ struct RoomDate: Equatable {
 
 struct ReadingRoom: View {
   @Environment(AccountReader.self) private var account
+  @Environment(PageCelebration.self) private var celebration
   let open: (Story) -> Void
   let visit: (URL) -> Void
   let signIn: () -> Void
@@ -76,7 +77,17 @@ struct ReadingRoom: View {
                   Text(period.label).tag(period)
                 }
               }.pickerStyle(.menu).frame(minHeight: 44)
+              if celebration.failed {
+                VStack(alignment: .leading, spacing: 4) {
+                  Problem("Daily page tracking could not start.")
+                  Button("Try again") { Task { await celebration.check(account) } }
+                    .buttonStyle(DeskLink())
+                }
+              }
               reports.id(period)
+              Button("Open the quiet display") {
+                visit(AccountReader.root.appending(path: "display"))
+              }.buttonStyle(DeskLink())
             }
           }
           .frame(maxWidth: 660, alignment: .leading)

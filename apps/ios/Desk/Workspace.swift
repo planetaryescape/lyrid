@@ -27,8 +27,9 @@ struct Workspace: View {
   @State private var offered: URL?
   @State private var afterBook: Story?
   @State private var look = DeskLook.shared
+  @State private var celebration = PageCelebration()
   private let door = DeskDoor.shared
-  enum Destination: Hashable { case room, feeds, settings, bible, dictionary, readers, setup }
+  enum Destination: Hashable { case room, feeds, settings, bible, dictionary, readers, setup, display }
   enum Room { case desk, library, notes }
 
   private var entrance: some View {
@@ -92,6 +93,7 @@ struct Workspace: View {
         Text(opening.failure ?? "")
       }
       .environment(account)
+      .environment(celebration)
       .toggleStyle(PaperSwitch())
       .preferredColorScheme(look.theme.scheme)
   }
@@ -137,6 +139,12 @@ struct Workspace: View {
           }
           .safeAreaInset(edge: .bottom) { listening }
         }
+        .celebrates(celebration)
+      }
+      .celebrates(celebration, when: article == nil)
+      .task(id: "\(account.owner ?? "")-\(phase == .active)-\(article != nil)") {
+        guard phase == .active else { return }
+        await celebration.follow(account, every: .seconds(article == nil ? 60 : 30))
       }
       .sheet(isPresented: $adding) { ImportView() }
       .sheet(
@@ -306,6 +314,7 @@ struct Workspace: View {
     case .settings: show(.desk, .settings)
     case .readers: show(.desk, .readers)
     case .setup: show(.desk, .setup)
+    case .display: show(.desk, .display)
     case .desk: home()
     }
   }
@@ -386,6 +395,7 @@ struct Workspace: View {
               case .settings: ReaderSettings()
               case .readers: ReaderAccessView()
               case .setup: OwnerSetup()
+              case .display: ReadingDisplay(visit: visit)
               }
             }
             .toolbar {
