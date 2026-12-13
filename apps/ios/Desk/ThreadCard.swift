@@ -126,7 +126,7 @@ struct ThreadCard: View {
         begin(thread, history: thread.turns + [.reader(asked.clipped(to: 12_000))])
       }
       .labelStyle(.iconOnly).font(.title2).frame(width: 44, height: 44).buttonStyle(.borderless)
-      .disabled(followUp.trimmed.isEmpty)
+      .disabled(followUp.trimmed.isEmpty).opacity(followUp.trimmed.isEmpty ? 0.35 : 1)
     }
   }
 
