@@ -9,6 +9,8 @@ struct Workspace: View {
   @State private var account = AccountReader()
   @State private var article: Story?
   @State private var startAt: Int?
+  @State private var focusing: Notebook.Place?
+  @State private var visits = 0
   @State private var tab = Room.desk
   @State private var adding = false
   @AppStorage("lastRead") private var lastRead = ""
@@ -128,10 +130,10 @@ struct Workspace: View {
       .fullScreenCover(item: $article) { original in
         NavigationStack {
           Reader(
-            story: binding(original), startAt: startAt, changeChapter: { read($0) },
+            story: binding(original), startAt: startAt, focusing: focusing, changeChapter: { read($0) },
             visit: visit, turn: turn
           )
-          .id(original.id)
+          .id("\(original.id)\(visits)")
           .toolbar {
             ToolbarItem(placement: .cancellationAction) {
               Button("Back", systemImage: "chevron.backward") { article = nil }
@@ -337,7 +339,10 @@ struct Workspace: View {
         place.article, unit: place.unit, signedIn: true, stories: library.stories,
         read: { try await account.readArticle($0, unit: $1) }
       ) { story in
-        read(story, at: place.quote.isEmpty ? nil : place.index(in: story))
+        read(
+          story,
+          at: place.quote.isEmpty && place.paragraph == nil ? nil : place.index(in: story),
+          focusing: place)
       }
     }
   }
@@ -482,7 +487,7 @@ struct Workspace: View {
           .safeAreaInset(edge: .bottom) { listening }
         }
         Tab("Notes", systemImage: "pencil.line", value: Room.notes) {
-          AccountNotes(open: { story, index in read(story, at: index) }, visit: visit)
+          AccountNotes(open: { read($0, at: $1, focusing: $2) }, visit: visit)
             .safeAreaInset(edge: .bottom) { listening }
         }
       }.tint(DeskColor.ink)
@@ -499,12 +504,14 @@ struct Workspace: View {
       })
   }
 
-  private func read(_ story: Story, at index: Int? = nil) {
+  private func read(_ story: Story, at index: Int? = nil, focusing place: Notebook.Place? = nil) {
     door.errand = nil
-    if article?.id == story.id && player.story?.id == story.id {
+    if place == nil && article?.id == story.id && player.story?.id == story.id {
       player.followRequest += 1
       return
     }
+    if article?.id == story.id { visits += 1 }
+    focusing = place
     lastRead = story.id.uuidString
     startAt = index
     article = library.stories.first { $0.id == story.id } ?? story
@@ -528,19 +535,13 @@ struct LocalNotes: View {
   let open: (Story, Int) -> Void
   var body: some View {
     let marked = library.stories.filter {
-      !$0.markedParagraphs.isEmpty || !$0.notes.isEmpty || $0.keptAnswers?.isEmpty == false
-        || $0.reflection?.isEmpty == false
+      !$0.landmarks.isEmpty || !$0.keptThreads.isEmpty || $0.reflection?.isEmpty == false
     }
     NavigationStack {
       PaperList(plain: true) {
         ForEach(marked) { story in
           Section(story.title) {
-            ForEach(
-              story.markedParagraphs.union(story.notes.keys).union(
-                story.keptAnswers?.keys.map { $0 } ?? []
-              )
-              .sorted(), id: \.self
-            ) { index in
+            ForEach(story.landmarks.sorted(), id: \.self) { index in
               if story.paragraphs.indices.contains(index) {
                 Button {
                   open(story, index)
@@ -549,14 +550,29 @@ struct LocalNotes: View {
                     if let note = story.notes[index] {
                       Text(note).foregroundStyle(DeskColor.pencil)
                     }
+                    ForEach(story.accountNotes(at: index), id: \._id) {
+                      Text($0.contentPlain).foregroundStyle(DeskColor.pencil)
+                    }
                     Text(story.paragraphs[index]).font(.system(.body, design: .serif)).italic()
                       .lineLimit(3)
+                    ForEach(story.threads(at: index).filter(\.kept)) {
+                      Text("Marginalia · " + $0.preview).font(.callout)
+                        .foregroundStyle(DeskColor.muted)
+                    }
                     if let answer = story.keptAnswers?[index] {
-                      Text("Marginalia · " + answer).font(.callout).foregroundStyle(DeskColor.muted)
+                      Text("Marginalia · " + AnswerText.plain(answer)).font(.callout).foregroundStyle(DeskColor.muted)
                     }
                   }
                 }.buttonStyle(.plain)
               }
+            }
+            ForEach(story.keptThreads.filter { $0.paragraph == nil }) { thread in
+              Button {
+                open(story, 0)
+              } label: {
+                Text("Marginalia · " + thread.preview).font(.callout)
+                  .foregroundStyle(DeskColor.muted)
+              }.buttonStyle(.plain)
             }
             if let reflection = story.reflection, !reflection.isEmpty {
               Button(reflection) { open(story, story.paragraphs.count) }

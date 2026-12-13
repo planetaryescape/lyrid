@@ -282,7 +282,7 @@ struct Reader: View {
         if follow && player.story?.id == story.id { move(to: value) }
       }
       .task(id: max(0, place) / 3) { await think() }
-      .sensoryFeedback(.selection, trigger: story.favorite)
+      .onChange(of: story.favorite) { Feedback.shared.tap() }
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItemGroup(placement: .primaryAction) { readerControls }
