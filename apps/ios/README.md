@@ -57,6 +57,12 @@ Some sites refuse downloads and only open in a browser. Marginalia then opens th
 
 The app asks iOS for time in the background to download saved links. iOS decides when that happens.
 
+## Use your ChatGPT plan in build 9
+
+If you own the server, open Settings and choose **Continue with ChatGPT**. Sign in, then allow Marginalia to use your plan. OpenAI models then answer from your plan first. If you reach its limit, your API keys take over. Choose **Manage usage** to see or change the limit in ChatGPT. Other readers don’t see this option yet. [Operations](../../docs/operations.md#chatgpt-plan) explains the server setup.
+
+The margin remarks and the closing questions now come from your account models too. The app sends the passage you reached, the paragraphs around it and up to three related notes. At the end it sends the piece. It asks your account for at most eight remarks each time you open an article, then the device takes over. To stop this, turn off **Suggest thoughts in the margin** or choose **This device only**.
+
 ## Check an upgrade and release
 
 Run `xcodegen generate` from this directory. Open the Marginalia scheme and run the tests on an iPhone simulator with signing enabled. To check the hidden browser against a real site, set `TEST_RUNNER_MARGINALIA_ARTICLE_URL` to an article that refuses downloads. The app, share extension and widgets need the same Keychain access group. If you change teams, update the prefix in Shared/Inbox.swift and the web domain association file too. The first upgrade from build 1 copies the old JSON library into SQLite, verifies the rows and keeps the original file.

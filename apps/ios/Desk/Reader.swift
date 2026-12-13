@@ -55,6 +55,7 @@ struct Reader: View {
   @State private var placed = false
   @State private var drafts = [Int: Draft]()
   @State private var considered = Set<Int>()
+  @State private var cloudThoughts = 0
   @State private var closing: Closing?
 
   private var paper: some View {
@@ -220,7 +221,7 @@ struct Reader: View {
         }
       }
       .sheet(isPresented: $style) {
-        Form {
+        PaperForm {
           Toggle("Focus on the current paragraph", isOn: $focus)
           Toggle("Paragraph numbers", isOn: $numbers)
           Toggle("Show the margins", isOn: $margins)
@@ -240,7 +241,7 @@ struct Reader: View {
             Text("Even").tag(660.0)
             Text("Wide").tag(800.0)
           }
-        }.onPaper().tint(DeskColor.ink)
+        }.tint(DeskColor.ink)
           .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
       }
   }
@@ -478,7 +479,7 @@ struct Reader: View {
   }
 
   func think() async {
-    guard margins, suggestions, Insights.available,
+    guard margins, suggestions, Insights.available || account.canAnswer(story),
       (try? await Task.sleep(for: .seconds(1.5))) != nil
     else {
       return
@@ -492,9 +493,21 @@ struct Reader: View {
     guard let index = ahead.max(by: { story.paragraphs[$0].count < story.paragraphs[$1].count })
     else { return }
     considered.insert(index)
+    let lines = story.paragraphs
+    let notes = Insights.related(to: lines[index], in: ownNotes(except: index))
+    let request = MarginThoughts.remarkRequest(
+      lines, at: index, title: story.title, notes: notes)
+    let cloud: (() async throws -> String?)? =
+      account.canAnswer(story) && cloudThoughts < MarginThoughts.cloudLimit
+      ? {
+        cloudThoughts += 1
+        return try MarginThoughts.remark(try await account.companion(request), notes: notes)
+      } : nil
+    let device: (() async throws -> String?)? =
+      Insights.available
+      ? { try await Insights.consider(lines, at: index, notes: notes) } : nil
     do {
-      let remark = try await Insights.consider(
-        story.paragraphs, at: index, notes: ownNotes(except: index))
+      let remark = try await Companion.first(cloud: cloud, device: device).value
       guard let remark, story.pencil?[index] == nil else { return }
       var pencil = story.pencil ?? [:]
       pencil[index] = remark
