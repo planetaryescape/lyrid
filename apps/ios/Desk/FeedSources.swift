@@ -37,6 +37,9 @@ private struct FeedPanel: View {
             .disabled(model.refreshing)
         }
       }
+      Section {
+        SourceHealthRow(readwise: model.readwise, refreshing: model.refreshing)
+      }
       addSection
       if let progress = model.progress { importSection(progress) }
       if let feeds = model.feeds {
