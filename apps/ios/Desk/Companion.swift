@@ -12,7 +12,7 @@ struct CompanionAnswer: Equatable {
     deviceOnly: Bool = UserDefaults.standard.bool(forKey: deviceOnlyKey),
     cloud: (() async throws -> String)?, device: (() async throws -> String)?
   ) async throws -> CompanionAnswer {
-    var refusal: Error = ReaderError.companion
+    var refusal: Error = deviceOnly ? ReaderError.device : .companion
     if let cloud, !deviceOnly {
       do {
         let text = try await cloud().trimmingCharacters(in: .whitespacesAndNewlines)
