@@ -304,6 +304,25 @@ describe("models from the reader's own providers", () => {
     ).rejects.toThrow("isn't available");
   });
 
+  it("lets an operator choose one library's model under the same checks", async () => {
+    const t = await ownerTest(modules);
+    const choice = {
+      userId: OWNER,
+      role: "annotations" as const,
+      model: READING_PANEL.id,
+    };
+    await expect(
+      t.mutation(internal.userSettings.assignModel, choice),
+    ).rejects.toThrow("isn't available");
+    await saveTestCredential(t, OWNER, "openrouter", READER_OPENROUTER);
+    await t.mutation(internal.userSettings.assignModel, choice);
+    expect(
+      (await t.query(api.userSettings.getModels, {})).selected.annotations,
+    ).toBe(READING_PANEL.id);
+    const rows = await t.run((ctx) => ctx.db.query("userSettings").collect());
+    expect(rows.map((row) => row.userId)).toEqual([OWNER]);
+  });
+
   it("offers the reading panel for marginalia only, and only with an OpenRouter key", async () => {
     const t = await ownerTest(modules);
     await saveTestCredential(t, OWNER, "openai", OWNER_OPENAI);

@@ -1,5 +1,10 @@
 import { ConvexError, v } from "convex/values";
-import { mutation, query } from "./functions";
+import {
+  internalMutation,
+  type MutationCtx,
+  mutation,
+  query,
+} from "./functions";
 import {
   availableModels,
   MODEL_ROLES,
@@ -81,36 +86,44 @@ export const getModels = query({
   },
 });
 
+async function storeModel(
+  ctx: MutationCtx,
+  userId: string,
+  choice: { role: ModelRole; model: string },
+) {
+  const { providers, chatgptModels } = await readerProviders(ctx, userId);
+  if (
+    !(choice.role === "annotations" && panelChosen(choice.model, providers)) &&
+    !availableModels(providers, chatgptModels).some(
+      (m) => m.id === choice.model,
+    )
+  )
+    throw new ConvexError(
+      "That model isn't available with your saved keys. Add its provider in Your account.",
+    );
+  const row = await settingsRow(ctx, userId);
+  const patch = {
+    [settingsField(choice.role)]: choice.model,
+    updatedAt: Date.now(),
+  };
+  if (row) await ctx.db.patch("userSettings", row._id, patch);
+  else await ctx.db.insert("userSettings", { userId, ...patch });
+}
+
 export const setModel = mutation({
   args: { role, model: v.string() },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const { providers, chatgptModels } = await readerProviders(
-      ctx,
-      ctx.readerId,
-    );
-    if (
-      !(args.role === "annotations" && panelChosen(args.model, providers)) &&
-      !availableModels(providers, chatgptModels).some(
-        (m) => m.id === args.model,
-      )
-    )
-      throw new ConvexError(
-        "That model isn't available with your saved keys. Add its provider in Your account.",
-      );
-    const row = await settingsRow(ctx, ctx.readerId);
-    const patch = {
-      [settingsField(args.role)]: args.model,
-      updatedAt: Date.now(),
-    };
-    if (row) {
-      await ctx.db.patch("userSettings", row._id, patch);
-    } else {
-      await ctx.db.insert("userSettings", {
-        userId: ctx.readerId,
-        ...patch,
-      });
-    }
+    await storeModel(ctx, ctx.readerId, args);
+    return null;
+  },
+});
+
+export const assignModel = internalMutation({
+  args: { userId: v.string(), role, model: v.string() },
+  returns: v.null(),
+  handler: async (ctx, { userId, ...choice }) => {
+    await storeModel(ctx, userId, choice);
     return null;
   },
 });
