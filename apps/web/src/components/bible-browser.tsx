@@ -5,6 +5,7 @@ import { useAction } from "convex/react";
 import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
 import { toast } from "sonner";
+import { failureSentence } from "@/lib/failure-copy";
 
 export function BibleBrowser({
   onOpen,
@@ -78,9 +79,10 @@ export function BibleBrowser({
               router.push(`/read/${articleId}`);
             } catch (error) {
               toast.error(
-                error instanceof Error
-                  ? error.message
-                  : "Couldn't open that chapter. Try again.",
+                failureSentence(
+                  error,
+                  "Couldn't open that chapter. Try again.",
+                ),
               );
             } finally {
               setBusy(false);

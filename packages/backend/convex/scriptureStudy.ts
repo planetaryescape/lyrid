@@ -1,5 +1,5 @@
 import { paginationOptsValidator } from "convex/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
@@ -38,7 +38,9 @@ async function admit(
   refreshStudy?: Doc<"scriptureStudies">,
 ): Promise<Admission> {
   if (!/^[\w-]{1,100}$/.test(args.requestKey))
-    throw new Error("Use a unique request key of at most 100 characters.");
+    throw new ConvexError(
+      "Use a unique request key of at most 100 characters.",
+    );
   const article = await ownedArticle(ctx, userId, args.articleId);
   selectedVerses(
     article.content ?? "",
@@ -48,7 +50,9 @@ async function admit(
   if (
     (await sourceHash(article.content, article.contentHtml)) !== args.sourceHash
   )
-    throw new Error("The saved WEB source changed. Reselect the passage.");
+    throw new ConvexError(
+      "The saved WEB source changed. Reselect the passage.",
+    );
   const policy = await studyPolicy(ctx, userId);
   const scopeKey = await sha256Hex(
     JSON.stringify([
@@ -86,11 +90,11 @@ async function admit(
       study.scopeKey !== scopeKey ||
       (refreshStudy && study._id !== refreshStudy._id)
     )
-      throw new Error(
+      throw new ConvexError(
         "Request key already belongs to a different study scope.",
       );
     if (repeated.status === "complete" && study.publishedRunId !== repeated._id)
-      throw new Error(
+      throw new ConvexError(
         "This request was superseded. Reopen the latest Study result.",
       );
     return {
@@ -108,7 +112,9 @@ async function admit(
       )
       .unique());
   if (study && study.scopeKey !== scopeKey)
-    throw new Error("Study source or model policy changed. Start a new study.");
+    throw new ConvexError(
+      "Study source or model policy changed. Start a new study.",
+    );
   if (study?.activeRunId) {
     const active = await ctx.db.get(study.activeRunId);
     if (active && (await currentRun(ctx, active))) {
@@ -117,7 +123,7 @@ async function admit(
         .withIndex("by_runId", (q) => q.eq("runId", active._id))
         .take(STUDY_LIMITS.requestAliases);
       if (requests.length >= STUDY_LIMITS.requestAliases)
-        throw new Error(
+        throw new ConvexError(
           "This Study has too many duplicate requests. Reopen it from history.",
         );
       await ctx.db.insert("scriptureStudyRequests", {
@@ -150,7 +156,7 @@ async function admit(
       .take(8);
     for (const run of active) {
       if (await currentRun(ctx, run))
-        throw new Error(
+        throw new ConvexError(
           "One Study is already running. Cancel it before starting another.",
         );
       await ctx.db.patch(run._id, {
@@ -169,7 +175,7 @@ async function admit(
     (at) => at > Date.now() - 3_600_000,
   );
   if (starts.length >= STUDY_LIMITS.newRunsPerHour)
-    throw new Error("Study limit reached. Try again after an hour.");
+    throw new ConvexError("Study limit reached. Try again after an hour.");
   starts.push(Date.now());
   if (budget) await ctx.db.patch(budget._id, { starts });
   else await ctx.db.insert("scriptureStudyBudgets", { userId, starts });
@@ -186,7 +192,7 @@ async function admit(
     });
     study = await ctx.db.get(id);
   }
-  if (!study) throw new Error("Study admission failed.");
+  if (!study) throw new ConvexError("Study admission failed.");
   const runId = await ctx.db.insert("scriptureStudyRuns", {
     userId,
     articleId: args.articleId,
@@ -232,7 +238,7 @@ export const refresh = mutation({
   handler: async (ctx, args): Promise<Admission> => {
     const study = await ownedStudy(ctx, ctx.readerId, args.studyId);
     if (args.publishedRunId && study.publishedRunId !== args.publishedRunId)
-      throw new Error("A newer result is available. Reopen Study.");
+      throw new ConvexError("A newer result is available. Reopen Study.");
     return admit(
       ctx,
       ctx.readerId,
@@ -310,10 +316,10 @@ async function published(
 ) {
   const run = await ctx.db.get(runId);
   if (!run || run.userId !== userId || run.status !== "complete")
-    throw new Error("Published study result not found.");
+    throw new ConvexError("Published study result not found.");
   const study = await ownedStudy(ctx, userId, run.studyId);
   if (study.publishedRunId !== runId)
-    throw new Error("This result was superseded. Reopen Study.");
+    throw new ConvexError("This result was superseded. Reopen Study.");
   return run;
 }
 export const findings = query({
@@ -388,7 +394,7 @@ export const cancel = mutation({
     const study = await ownedStudy(ctx, ctx.readerId, args.studyId);
     const run = await ctx.db.get(args.runId);
     if (!run || run.studyId !== study._id || run.userId !== ctx.readerId)
-      throw new Error("Study run not found.");
+      throw new ConvexError("Study run not found.");
     if (
       study.activeRunId === run._id &&
       (run.status === "queued" || run.status === "running")
@@ -407,7 +413,7 @@ export const remove = mutation({
   handler: async (ctx, args) => {
     const study = await ctx.db.get(args.studyId);
     if (!study || study.userId !== ctx.readerId)
-      throw new Error("Study not found.");
+      throw new ConvexError("Study not found.");
     await ctx.db.delete(study._id);
     await ctx.scheduler.runAfter(0, internal.scriptureStudyCleanup.study, {
       studyId: args.studyId,

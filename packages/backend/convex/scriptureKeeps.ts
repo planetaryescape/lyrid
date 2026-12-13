@@ -1,5 +1,5 @@
 import { paginationOptsValidator } from "convex/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation, internalQuery, mutation, query } from "./functions";
@@ -52,7 +52,7 @@ async function sourceArticle(
 ) {
   const article = await ctx.db.get(articleId);
   if (!article?.bible || article.userId !== userId)
-    throw new Error("Scripture source not found.");
+    throw new ConvexError("Scripture source not found.");
   return { ...article, bible: article.bible };
 }
 
@@ -66,10 +66,14 @@ export const keep = mutation({
   handler: async (ctx, args) => {
     await requireBible(ctx, ctx.readerId);
     if (args.referenceKey.length > 80)
-      throw new Error("This citation is not a supported Bible reference.");
+      throw new ConvexError(
+        "This citation is not a supported Bible reference.",
+      );
     const ref = referenceFromKey(args.referenceKey);
     if (!ref)
-      throw new Error("This citation is not a supported Bible reference.");
+      throw new ConvexError(
+        "This citation is not a supported Bible reference.",
+      );
     let originKey: string;
     let reason: string;
     let sourceArticleId: Id<"articles">;
@@ -85,7 +89,7 @@ export const keep = mutation({
         run.status !== "complete" ||
         study.publishedRunId !== run._id
       )
-        throw new Error(
+        throw new ConvexError(
           "Reopen the latest owned study before keeping its citation.",
         );
       const rows = await ctx.db
@@ -106,7 +110,7 @@ export const keep = mutation({
             item.source.id === "web",
         )
       )
-        throw new Error(
+        throw new ConvexError(
           "This passage is not a verified citation in that finding.",
         );
       sourceArticleId = study.articleId;
@@ -123,15 +127,21 @@ export const keep = mutation({
           (item) => item.passageId === ref.passageId,
         )
       )
-        throw new Error("This passage is not cited by that owned margin note.");
+        throw new ConvexError(
+          "This passage is not cited by that owned margin note.",
+        );
       sourceArticleId = annotation.articleId;
       originKey = `annotation:${annotation._id}:${ref.passageId}`;
       reason = annotation.content.slice(0, 500);
     } else
-      throw new Error("Choose a citation in one study finding or margin note.");
+      throw new ConvexError(
+        "Choose a citation in one study finding or margin note.",
+      );
     const article = await sourceArticle(ctx, ctx.readerId, sourceArticleId);
     if (article.bible.translation !== "web")
-      throw new Error("This citation is not from a supported WEB passage.");
+      throw new ConvexError(
+        "This citation is not from a supported WEB passage.",
+      );
     let row = await ctx.db
       .query("scriptureKeeps")
       .withIndex("by_userId_and_referenceKey", (q) =>
@@ -144,7 +154,7 @@ export const keep = mutation({
         .withIndex("by_userId", (q) => q.eq("userId", ctx.readerId))
         .take(KEEP_LIMITS.perReader);
       if (existing.length >= KEEP_LIMITS.perReader)
-        throw new Error(
+        throw new ConvexError(
           "Your saved passage limit is reached. Remove a passage before keeping another.",
         );
       const id = await ctx.db.insert("scriptureKeeps", {
@@ -156,7 +166,7 @@ export const keep = mutation({
       });
       row = await ctx.db.get(id);
     }
-    if (!row) throw new Error("Passage could not be kept.");
+    if (!row) throw new ConvexError("Passage could not be kept.");
     const origin = await ctx.db
       .query("scriptureKeepOrigins")
       .withIndex("by_userId_and_originKey", (q) =>
@@ -169,7 +179,7 @@ export const keep = mutation({
         .withIndex("by_keepId", (q) => q.eq("keepId", row._id))
         .take(KEEP_LIMITS.origins);
       if (origins.length >= KEEP_LIMITS.origins)
-        throw new Error(
+        throw new ConvexError(
           "This passage is already kept with the maximum number of connections.",
         );
       await ctx.db.insert("scriptureKeepOrigins", {
@@ -253,7 +263,7 @@ export const remove = mutation({
   handler: async (ctx, args) => {
     const row = await ctx.db.get(args.keepId);
     if (!row || row.userId !== ctx.readerId)
-      throw new Error("Kept passage not found.");
+      throw new ConvexError("Kept passage not found.");
     const origins = await ctx.db
       .query("scriptureKeepOrigins")
       .withIndex("by_keepId", (q) => q.eq("keepId", row._id))
