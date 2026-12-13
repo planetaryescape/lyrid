@@ -6,6 +6,13 @@ import Observation
 final class Narrator: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
   static let shared = Narrator()
   static let speeds: [Float] = [0.8, 1, 1.2, 1.5, 1.75, 2]
+  static let range: ClosedRange<Float> = 0.8...2
+  static func snapped(_ rate: Float) -> Float {
+    min(range.upperBound, max(range.lowerBound, (rate * 20).rounded() / 20))
+  }
+  static func name(_ rate: Float) -> String {
+    rate.formatted(.number.precision(.fractionLength(0...2))) + "×"
+  }
   private var accountSpeech: AccountSpeech?
   private var audio: AVAudioPlayer?
   private var fetching: Task<Void, Never>?
@@ -34,7 +41,7 @@ final class Narrator: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelega
   override init() {
     super.init()
     let stored = UserDefaults.standard.float(forKey: "deviceNarrationRate")
-    if (0.8...2).contains(stored) { rate = stored }
+    if Self.range.contains(stored) { rate = stored }
     synth.delegate = self
     let commands = MPRemoteCommandCenter.shared()
     bind(commands.playCommand) { $0.resume() }
