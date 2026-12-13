@@ -64,6 +64,7 @@ struct ChatGPTPlanSection: View {
         }
       } else if unavailable {
         Section("ChatGPT plan") {
+          if let problem { Text(problem).foregroundStyle(DeskColor.pencil) }
           Text("Couldn’t check your ChatGPT plan.").foregroundStyle(DeskColor.pencil)
           Button("Try again") { Task { await load() } }
         }
@@ -120,8 +121,8 @@ struct ChatGPTPlanSection: View {
       unavailable = false
     } catch {
       guard !Task.isCancelled else { return }
+      plan = nil
       unavailable = true
-      if plan != nil, problem == nil { problem = "Couldn’t refresh your ChatGPT plan." }
     }
   }
 
