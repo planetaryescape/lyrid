@@ -452,7 +452,7 @@ extension AccountReader: NotesSource {}
 struct AccountNotes: View {
   @AppStorage("notesList") private var list = false
   @Environment(AccountReader.self) var account
-  let open: (Story, Int) -> Void
+  let open: (Story, Int, Notebook.Place?) -> Void
   let visit: (URL) -> Void
 
   var body: some View {
@@ -461,7 +461,7 @@ struct AccountNotes: View {
         Commonplace(account: account, owner: owner, open: open, visit: visit).id(owner)
       } else {
         NavigationStack {
-          IdeaMap(open: open, visit: visit)
+          IdeaMap(open: { open($0, $1, nil) }, visit: visit)
             .toolbar {
               ToolbarItem(placement: .topBarTrailing) {
                 Button("Notes list", systemImage: "list.bullet") { list = true }
@@ -470,7 +470,7 @@ struct AccountNotes: View {
         }.id(owner)
       }
     } else {
-      LocalNotes(open: open)
+      LocalNotes(open: { open($0, $1, nil) })
     }
   }
 }
@@ -479,7 +479,7 @@ private struct Commonplace: View {
   @AppStorage("notesList") private var list = false
   let account: AccountReader
   let owner: String
-  let open: (Story, Int) -> Void
+  let open: (Story, Int, Notebook.Place?) -> Void
   let visit: (URL) -> Void
   @Environment(Library.self) private var library
   @State private var notebook: Notebook
@@ -491,7 +491,7 @@ private struct Commonplace: View {
   @State private var chosen: (story: Story, index: Int)?
 
   init(
-    account: AccountReader, owner: String, open: @escaping (Story, Int) -> Void,
+    account: AccountReader, owner: String, open: @escaping (Story, Int, Notebook.Place?) -> Void,
     visit: @escaping (URL) -> Void
   ) {
     self.account = account
@@ -505,8 +505,7 @@ private struct Commonplace: View {
 
   private var hasLocal: Bool {
     library.stories.contains {
-      !$0.marks.isEmpty || !$0.notes.isEmpty || $0.keptAnswers?.isEmpty == false
-        || $0.reflection?.isEmpty == false
+      !$0.landmarks.isEmpty || !$0.keptThreads.isEmpty || $0.reflection?.isEmpty == false
     }
   }
 
@@ -515,7 +514,7 @@ private struct Commonplace: View {
       .sheet(
         isPresented: $local,
         onDismiss: {
-          if let chosen { open(chosen.story, chosen.index) }
+          if let chosen { open(chosen.story, chosen.index, nil) }
           chosen = nil
         },
         content: {
@@ -794,7 +793,7 @@ private struct Commonplace: View {
       do {
         let story = try await account.readArticle(place.article, unit: place.unit)
         guard account.owner == owner else { return }
-        open(story, place.index(in: story))
+        open(story, place.index(in: story), place)
       } catch {
         guard account.owner == owner else { return }
         stuck = (place, error.localizedDescription)

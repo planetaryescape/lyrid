@@ -115,7 +115,7 @@ struct Reflection: View {
           .padding(.leading, 8).accessibilityHidden(true)
       }
     }
-    .sensoryFeedback(.selection, trigger: story.rating)
+    .onChange(of: story.rating) { Feedback.shared.tap() }
   }
 
   private var labels: some View {
@@ -135,7 +135,7 @@ struct Reflection: View {
         .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
         .disabled(!on && chosen.count >= Self.mostTags)
       }
-    }.sensoryFeedback(.selection, trigger: chosen)
+    }.onChange(of: chosen) { Feedback.shared.tap() }
   }
 
   private func toggle(_ tag: String) {

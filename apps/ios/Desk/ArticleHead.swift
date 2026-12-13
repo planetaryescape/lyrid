@@ -80,7 +80,6 @@ struct PagesToday: View {
   let revision: Int
   @Environment(AccountReader.self) private var account
   @State private var pages: RoomPages?
-  @State private var started = false
 
   var body: some View {
     ZStack(alignment: .leading) {
@@ -93,7 +92,6 @@ struct PagesToday: View {
             + (reached ? " · Goal reached" : "")
         )
         .font(.footnote.monospacedDigit()).foregroundStyle(DeskColor.muted)
-        .sensoryFeedback(trigger: reached) { old, new in !old && new ? .success : nil }
       }
     }
     .task(id: "\(account.owner ?? "")\(revision)") { await load() }
@@ -105,10 +103,6 @@ struct PagesToday: View {
       return
     }
     let date = RoomDate()
-    if !started {
-      started =
-        (try? await account.send("readingPages:initializeDay", ["timeZone": date.zone])) != nil
-    }
     let found: RoomPages? = try? await account.query(
       "readingPages:overview", ["today": date.today, "timeZone": date.zone, "days": 1])
     if let found { pages = found }
