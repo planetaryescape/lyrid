@@ -5,6 +5,7 @@ import { englishDefinition } from "@marginalia/backend/english-definition";
 import { useAction } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { failureSentence } from "@/lib/failure-copy";
 
 export function BibleWordStudy({
   reference,
@@ -53,9 +54,10 @@ export function BibleWordStudy({
     } catch (failure) {
       if (generation.current === request)
         setError(
-          failure instanceof Error
-            ? failure.message
-            : "Couldn't load original words. Please retry.",
+          failureSentence(
+            failure,
+            "Couldn't load original words. Please retry.",
+          ),
         );
     } finally {
       if (generation.current === request) {
@@ -219,9 +221,10 @@ export function BibleWordStudy({
                       } catch (failure) {
                         if (generation.current === request)
                           setError(
-                            failure instanceof Error
-                              ? failure.message
-                              : "Couldn't explain this word. Please retry.",
+                            failureSentence(
+                              failure,
+                              "Couldn't explain this word. Please retry.",
+                            ),
                           );
                       } finally {
                         if (generation.current === request)
