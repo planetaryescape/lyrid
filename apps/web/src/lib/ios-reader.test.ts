@@ -172,3 +172,71 @@ it("uses topic search for the native Library and handles cancellation", async ()
     find.mockRestore();
   }
 });
+
+it("asks the library with its earlier turns and passes on a refusal the reader can act on", async () => {
+  const companion = await import("./companion");
+  const stream = vi.spyOn(companion, "streamFromConvex");
+  try {
+    const client = {
+      action: vi.fn(),
+      query: vi.fn().mockResolvedValue("me"),
+      mutation: vi.fn(),
+    };
+    const send = readingClient(client, () => true);
+    const history = [
+      { role: "user", content: "Tea?" },
+      { role: "assistant", content: "Two pieces." },
+    ];
+    stream.mockImplementationOnce(async (_path, _body, handlers) => {
+      handlers.onText("Read [Tea](/read/");
+      handlers.onText("tea1).");
+    });
+    await expect(
+      send("me", "action", "library:ask", {
+        question: "Which first?",
+        history,
+      }),
+    ).resolves.toEqual({ text: "Read [Tea](/read/tea1)." });
+    expect(stream.mock.calls[0]?.[0]).toBe("/api/library");
+    expect(stream.mock.calls[0]?.[1]).toEqual({
+      question: "Which first?",
+      history,
+    });
+    stream.mockRejectedValueOnce(
+      new companion.ReaderRequestError("Add a provider key.", "no_provider"),
+    );
+    await expect(
+      send("me", "action", "library:ask", { question: "Tea?", history: [] }),
+    ).resolves.toEqual({ problem: "Add a provider key." });
+    stream.mockRejectedValueOnce(
+      new companion.ReaderRequestError("Request failed (500)"),
+    );
+    await expect(
+      send("me", "action", "library:ask", { question: "Tea?", history: [] }),
+    ).rejects.toThrow("Request failed (500)");
+  } finally {
+    stream.mockRestore();
+  }
+});
+
+it("lets the phone upload a book and follow its import", async () => {
+  const client = {
+    action: vi.fn(),
+    query: vi.fn().mockResolvedValue("me"),
+    mutation: vi.fn().mockResolvedValue("https://upload.example"),
+  };
+  const send = readingClient(client, () => true);
+  await expect(
+    send("me", "mutation", "documentImports:generateUploadUrl", {
+      sha256: "a".repeat(64),
+      size: 4,
+      format: "epub",
+    }),
+  ).resolves.toBe("https://upload.example");
+  await expect(send("me", "query", "documentImports:latest", {})).resolves.toBe(
+    "me",
+  );
+  await expect(
+    send("me", "mutation", "documentImports:fail", {}),
+  ).rejects.toThrow("Unknown reading request");
+});

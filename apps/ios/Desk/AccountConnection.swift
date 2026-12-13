@@ -84,7 +84,7 @@ extension AccountReader {
         if (!navigator.onLine) throw Error('Offline');
         const controller = new AbortController();
         let timer;
-        const timeout = new Promise((_, reject) => {timer = setTimeout(() => { controller.abort(); reject(Error('Offline')); }, kind === "action" ? 45000 : 20000)});
+        const timeout = new Promise((_, reject) => {timer = setTimeout(() => { controller.abort(); reject(Error('Offline')); }, path === "library:ask" ? 120000 : kind === "action" ? 45000 : 20000)});
         try {
           const request = window.marginaliaReader(account,kind,path,input,controller.signal);
           const result = await Promise.race([request, timeout]);
