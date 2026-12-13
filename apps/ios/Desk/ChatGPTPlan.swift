@@ -37,6 +37,7 @@ struct ChatGPTPlanSection: View {
   @Environment(AccountReader.self) private var account
   @Environment(\.webAuthenticationSession) private var browser
   @State private var plan: ChatGPTPlan?
+  @State private var unavailable = false
   @State private var busy = false
   @State private var problem: String?
   @State private var welcome = false
@@ -60,6 +61,11 @@ struct ChatGPTPlanSection: View {
           Text(
             "OpenAI models use your ChatGPT plan first, then your API keys. Search and account voices still need a key."
           )
+        }
+      } else if unavailable {
+        Section("ChatGPT plan") {
+          Text("Couldn’t check your ChatGPT plan.").foregroundStyle(DeskColor.pencil)
+          Button("Try again") { Task { await load() } }
         }
       }
     }
@@ -106,9 +112,17 @@ struct ChatGPTPlanSection: View {
   private func load() async {
     guard account.owner != nil else {
       plan = nil
+      unavailable = false
       return
     }
-    if let latest: ChatGPTPlan? = try? await account.query("chatgpt:connection") { plan = latest }
+    do {
+      plan = try await account.query("chatgpt:connection")
+      unavailable = false
+    } catch {
+      guard !Task.isCancelled else { return }
+      unavailable = true
+      if plan != nil, problem == nil { problem = "Couldn’t refresh your ChatGPT plan." }
+    }
   }
 
   private func connect(consent: Bool) {

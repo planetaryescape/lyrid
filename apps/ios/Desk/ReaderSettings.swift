@@ -109,7 +109,7 @@ struct ReaderSettings: View {
         Text("Ask and Define")
       } footer: {
         Text(
-          "Account models receive the passage and your question, and may use provider credit. Margin suggestions also send passages you reach, up to three related notes, and the finished piece for closing questions. If your models can’t answer, this device does. Choose This device only to keep your text here."
+          "Account models receive the passage and your question, and may use provider credit. Margin suggestions also send passages you reach, the paragraphs around them, up to three related notes, and the finished piece for closing questions. If your models can’t answer, this device does. Choose This device only to keep your text here."
         )
       }
       ChatGPTPlanSection(changed: load, online: online)
