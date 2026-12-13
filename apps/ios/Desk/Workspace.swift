@@ -27,7 +27,7 @@ struct Workspace: View {
   @State private var afterBook: Story?
   @State private var look = DeskLook.shared
   private let door = DeskDoor.shared
-  enum Destination: Hashable { case room, feeds, settings, bible, dictionary }
+  enum Destination: Hashable { case room, feeds, settings, bible, dictionary, readers, setup }
   enum Room { case desk, library, notes }
 
   private var entrance: some View {
@@ -298,6 +298,8 @@ struct Workspace: View {
     case .feeds: show(.desk, .feeds)
     case .bible: show(.desk, .bible)
     case .settings: show(.desk, .settings)
+    case .readers: show(.desk, .readers)
+    case .setup: show(.desk, .setup)
     case .desk: home()
     }
   }
@@ -376,6 +378,8 @@ struct Workspace: View {
               case .feeds: FeedSources()
               case .bible: BibleShelf(visit: visit)
               case .settings: ReaderSettings()
+              case .readers: ReaderAccessView()
+              case .setup: OwnerSetup()
               }
             }
             .toolbar {

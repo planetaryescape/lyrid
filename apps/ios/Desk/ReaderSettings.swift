@@ -148,6 +148,7 @@ struct ReaderSettings: View {
             NavigationLink("Delete my account") { AccountDeletion() }
           }
         }
+        if reader?.isOwner == true { OwnerSection() }
       }
       Section {
         Link("Privacy policy", destination: AccountReader.root.appending(path: "privacy"))

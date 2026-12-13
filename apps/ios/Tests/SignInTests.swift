@@ -185,6 +185,8 @@ final class DeskRouteTests: XCTestCase {
     XCTAssertEqual(route("/feeds"), .feeds)
     XCTAssertEqual(route("/bible"), .bible)
     XCTAssertEqual(route("/account"), .settings)
+    XCTAssertEqual(route("/readers"), .readers)
+    XCTAssertEqual(route("/setup"), .setup)
     XCTAssertEqual(
       route("/read/abc?p=4&unit=2&quote=tea%20time"),
       .article(Notebook.Place(article: "abc", quote: "tea time", paragraph: 4, unit: 2)))
