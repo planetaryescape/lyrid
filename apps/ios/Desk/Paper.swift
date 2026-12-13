@@ -3,6 +3,15 @@ import SwiftUI
 extension View {
   func onPaper() -> some View {
     scrollContentBackground(.hidden).background(DeskColor.page.ignoresSafeArea())
+      .foregroundStyle(DeskColor.ink)
+  }
+}
+
+@MainActor enum PaperBar {
+  static func dress() {
+    let ink = UIColor { UIColor(DeskColor.ink).resolvedColor(with: $0) }
+    UINavigationBar.appearance().titleTextAttributes = [.foregroundColor: ink]
+    UINavigationBar.appearance().largeTitleTextAttributes = [.foregroundColor: ink]
   }
 }
 

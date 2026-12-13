@@ -10,7 +10,10 @@ import UniformTypeIdentifiers
   @State private var player = Narrator.shared
   @Environment(\.scenePhase) private var phase
 
-  init() { DeskEntrance.shared.open() }
+  init() {
+    PaperBar.dress()
+    DeskEntrance.shared.open()
+  }
 
   private func scheduleRefresh() {
     let request = BGAppRefreshTaskRequest(identifier: Self.refreshTask)
