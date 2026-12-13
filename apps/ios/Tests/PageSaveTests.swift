@@ -1,3 +1,4 @@
+import WebKit
 import XCTest
 
 @testable import Marginalia
@@ -14,6 +15,30 @@ import XCTest
 
   override func tearDown() async throws {
     try FileManager.default.removeItem(at: directory)
+  }
+
+  func testSharingFromSafariHandsOverThePage() async throws {
+    let plugins = try XCTUnwrap(Bundle.main.builtInPlugInsURL)
+    let script = try String(
+      contentsOf: plugins.appending(path: "Save.appex/SharePage.js"), encoding: .utf8)
+    let page = WebPage()
+    for try await _ in page.load(
+      html:
+        "<title>An essay | A journal</title><meta property='og:title' content='An essay'><script>1</script><article><p>\(prose)</p></article>",
+      baseURL: link)
+    {}
+    let shared =
+      try await page.callJavaScript(
+        script
+          + """
+          ; return await new Promise((resolve) =>
+            ExtensionPreprocessingJS.run({ completionFunction: resolve }));
+          """) as? [String: Any]
+    XCTAssertEqual(shared?["url"] as? String, link.absoluteString)
+    XCTAssertEqual(shared?["title"] as? String, "An essay")
+    let html = try XCTUnwrap(shared?["html"] as? String)
+    XCTAssertTrue(html.contains(prose))
+    XCTAssertFalse(html.contains("<script>"))
   }
 
   func testSavingThePageReplacesTheWaitingLink() async throws {

@@ -1,21 +1,16 @@
-var SharePage = () => {};
-
-SharePage.prototype = {
-  run: (parameters) => {
-    var page = document.documentElement.cloneNode(true);
-    page
-      .querySelectorAll(
+var ExtensionPreprocessingJS = {
+  run(parameters) {
+    const named = document.querySelector('meta[property="og:title"]')?.content;
+    const shared = { url: document.URL, title: named || document.title };
+    try {
+      const page = document.documentElement.cloneNode(true);
+      for (const node of page.querySelectorAll(
         "script,style,noscript,template,svg,iframe,video,audio,canvas,link",
-      )
-      .forEach((node) => {
+      ))
         node.remove();
-      });
-    parameters.completionFunction({
-      url: document.URL,
-      title: document.title,
-      html: page.outerHTML,
-    });
+      shared.html = page.outerHTML;
+    } finally {
+      parameters.completionFunction(shared);
+    }
   },
 };
-
-var ExtensionPreprocessingJS = new SharePage();
