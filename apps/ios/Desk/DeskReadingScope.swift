@@ -80,6 +80,18 @@ struct Revisit: Decodable, Equatable {
   let articleId: String
   let article: Article
   let daysSinceLastRead: Int
+
+  var loved: String {
+    func ago(_ number: Int, _ word: String) -> String {
+      "\(number) \(word)\(number == 1 ? "" : "s") ago"
+    }
+    switch daysSinceLastRead {
+    case ..<1: return "today"
+    case ..<30: return ago(daysSinceLastRead, "day")
+    case ..<365: return ago(Int((Double(daysSinceLastRead) / 30).rounded()), "month")
+    default: return ago(Int((Double(daysSinceLastRead) / 365).rounded()), "year")
+    }
+  }
 }
 
 struct RevisitChoice: View {
@@ -92,7 +104,7 @@ struct RevisitChoice: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
-      Text("Worth revisiting").font(.subheadline)
+      Text("Worth revisiting · loved \(item.loved)").font(.subheadline)
       Text(item.article.title).font(.system(.title2, design: .serif))
       HStack {
         Button("Read again") { choose(true) }.buttonStyle(DeskButton(primary: true))
