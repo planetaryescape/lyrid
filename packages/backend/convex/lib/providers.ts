@@ -82,6 +82,38 @@ export const MODEL_CATALOG: readonly CatalogModel[] = [
   entry("anthropic", "claude-sonnet-5-5", "Claude Sonnet 5.5"),
 ];
 
+const PANEL_EDITOR = entry(
+  "openrouter",
+  "google/gemini-4-neon",
+  "Gemini 4 Neon",
+);
+const PANEL_OPUS = entry(
+  "openrouter",
+  "anthropic/claude-opus-5.5",
+  "Claude Opus 5.5",
+);
+
+export const READING_PANEL = {
+  id: "panel:neon-opus-astra",
+  name: "Gemini 4 Neon, Opus 5.5 and GPT-6.3 Astra together",
+  provider: "openrouter" as const,
+  readers: [
+    PANEL_EDITOR,
+    PANEL_OPUS,
+    entry("openrouter", "openai/gpt-6.3-astra", "GPT-6.3 Astra"),
+  ],
+  editors: [PANEL_EDITOR, PANEL_OPUS],
+};
+
+export function panelChosen(
+  chosen: string | undefined,
+  providers: readonly ModelProvider[],
+): boolean {
+  return (
+    chosen === READING_PANEL.id && providers.includes(READING_PANEL.provider)
+  );
+}
+
 // First available wins. OpenRouter's picks match the defaults before
 // reader-supplied keys, so the owner's answers don't change.
 const ROLE_DEFAULTS: Record<ModelRole, string[]> = {
@@ -150,6 +182,8 @@ export function selectModel(
   providers: readonly ModelProvider[],
   chatgpt: readonly CatalogModel[] = [],
 ): CatalogModel | null {
+  if (role === "annotations" && panelChosen(chosen, providers))
+    return PANEL_EDITOR;
   const available = availableModels(providers, chatgpt);
   const byId = (id: string | undefined) =>
     available.find((model) => model.id === id);
