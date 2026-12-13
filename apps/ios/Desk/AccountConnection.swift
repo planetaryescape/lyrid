@@ -15,6 +15,27 @@ import WebKit
   }
 }
 
+struct ReplyProgress: Equatable {
+  var text: String?
+  var model: String?
+  var modelName: String?
+}
+
+@MainActor final class ReplyChannel: NSObject, WKScriptMessageHandler {
+  weak var reader: AccountReader?
+
+  func userContentController(
+    _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
+  ) {
+    guard message.frameInfo.isMainFrame, let url = message.frameInfo.request.url,
+      AccountReader.internalPage(url), let reader, message.webView === reader.browser,
+      let part = message.body as? [String: String], let ticket = part["ticket"]
+    else { return }
+    reader.listeners[ticket]?(
+      ReplyProgress(text: part["text"], model: part["model"], modelName: part["modelName"]))
+  }
+}
+
 struct Refusal: LocalizedError, Equatable {
   let reason: String
   var errorDescription: String? { reason }
@@ -69,7 +90,9 @@ extension AccountReader {
       added = try await invoke("action", path, ["url": url.absoluteString, "html": html])
     }
     try await send("savedArticles:save", ["articleId": added.articleId])
-    return try await readArticle(added.articleId)
+    let story = try await readArticle(added.articleId)
+    settle([story.id])
+    return story
   }
 
   func downloadUnread() async throws -> Int {
@@ -84,13 +107,24 @@ extension AccountReader {
       copies[i].sync = ReaderSync(article: key)
     }
     let before = library.stories.count
+    let held = Set(library.stories.map(\.id))
     try library.insert(copies.reversed())
+    settle(library.stories.map(\.id).filter { !held.contains($0) })
     return library.stories.count - before
   }
 
-  func invoke<T: Decodable>(_ kind: String, _ path: String, _ args: [String: Any])
-    async throws -> T
-  {
+  func stream<T: Decodable>(
+    _ path: String, _ args: [String: Any], progress: @escaping (ReplyProgress) -> Void
+  ) async throws -> T {
+    let ticket = UUID().uuidString
+    listeners[ticket] = progress
+    defer { listeners[ticket] = nil }
+    return try await invoke("action", path, args, ticket: ticket)
+  }
+
+  func invoke<T: Decodable>(
+    _ kind: String, _ path: String, _ args: [String: Any], ticket: String = ""
+  ) async throws -> T {
     try Task.checkCancellation()
     guard let owner else { throw ReaderError.login }
     let data: Data
@@ -112,7 +146,8 @@ extension AccountReader {
           timer = setTimeout(() => controller.abort(), slow ? 120000 : kind === "action" ? 45000 : 20000);
         });
         try {
-          const request = window.marginaliaReader(account,kind,path,input,controller.signal);
+          const heard = progress => window.webkit.messageHandlers.readingReply.postMessage({ticket, ...progress});
+          const request = window.marginaliaReader(account,kind,path,input,controller.signal, ticket ? heard : undefined);
           const result = await Promise.race([request, timeout]);
           return {value: JSON.stringify(result ?? null)};
         } catch (error) {
@@ -120,7 +155,7 @@ extension AccountReader {
           throw error;
         } finally { clearTimeout(timer); delete requests[ticket]; }
         """
-      let ticket = path == "library:ask" ? UUID().uuidString : ""
+      let ticket = ticket.isEmpty && path == "library:ask" ? UUID().uuidString : ticket
       do {
         let value = try await withTaskCancellationHandler {
           try await browser.callAsyncJavaScript(

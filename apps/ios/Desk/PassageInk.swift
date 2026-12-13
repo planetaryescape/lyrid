@@ -84,7 +84,11 @@ struct PassageInk: Identifiable, Codable, Equatable {
 }
 
 extension Story {
-  func shared(_ index: Int) -> Int { pageSource?.nativeIndices?.firstIndex(of: index) ?? index }
+  func shared(_ index: Int) -> Int {
+    guard let indices = pageSource?.nativeIndices else { return index }
+    return indices.firstIndex(of: index)
+      ?? indices.lastIndex { $0 >= 0 && $0 <= index } ?? index
+  }
 
   func native(_ paragraph: Int?) -> Int? {
     guard let paragraph else { return nil }

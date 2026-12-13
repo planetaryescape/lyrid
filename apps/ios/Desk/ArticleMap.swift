@@ -12,18 +12,16 @@ struct ArticleMap: View {
 
   nonisolated static func matches(_ term: String, in story: Story, onlyMarks: Bool) -> [Int] {
     let needle = term.trimmingCharacters(in: .whitespacesAndNewlines)
-    let marked = story.markedParagraphs.union(story.notes.keys).union(
-      (story.keptAnswers ?? [:]).keys
-    ).union(story.sync?.otherNotes.keys.map { $0 } ?? [])
+    let marked = story.landmarks
     var found = [Int]()
     for i in story.paragraphs.indices {
       if Task.isCancelled { return [] }
       if onlyMarks && !marked.contains(i) { continue }
       if needle.isEmpty
-        || [
-          story.paragraphs[i], story.notes[i], story.keptAnswers?[i],
-          story.sync?.otherNotes[i]?.joined(separator: " "),
-        ].compactMap({ $0 }).contains(where: { $0.localizedStandardContains(needle) })
+        || ([story.paragraphs[i], story.notes[i], story.keptAnswers?[i]].compactMap { $0 }
+          + story.accountNotes(at: i).map(\.contentPlain)
+          + story.threads(at: i).map(\.transcript) + story.remarks(at: i).map(\.content))
+          .contains(where: { $0.localizedStandardContains(needle) })
       {
         found.append(i)
       }
@@ -62,6 +60,9 @@ struct ArticleMap: View {
                   }.font(.caption).foregroundStyle(DeskColor.muted)
                   Text(story.paragraphs[i]).font(.system(.body, design: .serif)).lineLimit(3)
                   if let note = story.notes[i] { Text(note).font(.callout).lineLimit(2) }
+                  ForEach(story.accountNotes(at: i), id: \._id) {
+                    Text($0.contentPlain).font(.callout).lineLimit(2)
+                  }
                   if let answer = story.keptAnswers?[i] {
                     Text(answer).font(.footnote).foregroundStyle(DeskColor.muted).lineLimit(2)
                   }
@@ -99,5 +100,14 @@ struct ArticleMap: View {
       .searchable(text: $query, prompt: "Find in text and notes")
       .toolbar { Button("Close") { dismiss() } }
     }
+  }
+}
+
+extension Story {
+  var landmarks: Set<Int> {
+    let written = (sync?.noteRows ?? []).filter { !$0.selectedText.isEmpty }
+      .compactMap { anchor($0.selectedText) }
+    return markedParagraphs.union(notes.keys).union((keptAnswers ?? [:]).keys).union(written)
+      .union((threads ?? []).filter(\.kept).compactMap(\.paragraph))
   }
 }

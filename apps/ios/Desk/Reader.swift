@@ -5,29 +5,22 @@ struct Passage: Identifiable {
   var selected: NSRange?
 }
 
-struct Draft: Hashable {
-  var history: [[String: String]] = []
-  var question = ""
-  var asked = ""
-  var answer = ""
-}
-
 struct Reader: View {
   @Binding var story: Story
   var startAt: Int? = nil
+  var focusing: Notebook.Place? = nil
   var changeChapter: (Story) -> Void
   var visit: (URL) -> Void = { _ in }
   var turn: (String, Int?) -> Void = { _, _ in }
   @Environment(\.scenePhase) var phase
   @State var visibleCells = [Int: Range<Int>]()
   var readingText: Bool {
-    !scrolling && !showMap && definition == nil && !summary && !style && !chapters && passage == nil
+    !scrolling && panels.current == nil
   }
   @State var lastActivity = Date()
   @Environment(AccountReader.self) private var account
   @AppStorage("marginSuggestions") private var suggestions = true
   @State private var voiceStart: Int?
-  @State private var chapters = false
   @Environment(Library.self) var library
   @Environment(Narrator.self) var player
   @Environment(\.dismiss) var dismiss
@@ -39,18 +32,17 @@ struct Reader: View {
   @AppStorage("readerFocus") private var focus = false
   @AppStorage("readerMargins") private var margins = true
   @State private var currentLine: Int?
-  @State private var showMap = false
-  @State private var definition: Passage?
-  @State private var passage: Passage?
-  @State private var style = false
+  @State private var panels = ReaderPanels()
+  @State private var conversations = Conversations()
+  @State private var alongside = Alongside()
+  @State private var summaryOpen = false
   @State private var follow = false
-  @State private var summary = false
   @State private var returnTo: Int?
   @State private var place = 0
   @State private var moved = false
   @State private var scrolling = false
   @State private var placed = false
-  @State private var drafts = [Int: Draft]()
+  @State private var questions = [Int: String]()
   @State private var considered = Set<Int>()
   @State private var cloudThoughts = 0
   @State private var closing: Closing?
@@ -78,6 +70,7 @@ struct Reader: View {
         }
         Reflection(story: $story, closing: $closing, finish: finish)
           .id(story.paragraphs.count)
+        BookFoot(story: story, contents: { panels.show(.chapters) }, open: changeChapter)
       }
       .scrollTargetLayout().frame(maxWidth: type.choice.width).padding(
         .horizontal, type.choice.width == 520 ? 35 : type.choice.width == 800 ? 14 : 23
@@ -136,8 +129,23 @@ struct Reader: View {
       }
       .task(id: phase) { await measureReading() }
       .onChange(of: phase) { if phase != .active { remember() } }
-      .onChange(of: passage?.id) { lastActivity = Date() }
-      .onDisappear { remember() }
+      .onChange(of: panels.current?.id) { lastActivity = Date() }
+      .task(id: account.owner) {
+        guard account.canAnswer(story), story.sync != nil else { return }
+        await account.enrich(story.id)
+        await alongside.open(story, account: account)
+      }
+      .task(id: max(0, place)) {
+        guard (try? await Task.sleep(for: .seconds(2))) != nil else { return }
+        let here = story
+        let index = place
+        Task { await alongside.reached(index, in: here, account: account) }
+      }
+      .onDisappear {
+        conversations.stopAll()
+        story.tidyThreads()
+        remember()
+      }
   }
 
   var body: some View {
@@ -150,27 +158,101 @@ struct Reader: View {
       .onKeyPress(.return) {
         let i = currentLine ?? max(0, place)
         guard story.paragraphs.indices.contains(i), readingText else { return .ignored }
-        passage = Passage(id: i)
+        panels.show(.passage(Passage(id: i)))
         return .handled
       }
-      .sheet(isPresented: $showMap) {
-        ArticleMap(story: story, position: max(0, place), jump: jump)
+      .task { arrive() }
+      .sheet(item: $panels.current, onDismiss: panels.closed) { panel in
+        sheet(panel).onAppear(perform: panels.appeared)
       }
-      .sheet(item: $definition) { item in
-        PassageDefinition(
-          story: story, paragraph: item.id,
-          selection: item.selected.map {
-            (story.paragraphs[item.id] as NSString).substring(with: $0)
-          } ?? "", offset: item.selected?.location,
-          answered: { word, answer in
-            drafts[item.id, default: Draft()].asked = word
-            drafts[item.id, default: Draft()].answer = answer
-          },
-          keep: {
-            keep($0, at: item.id)
-            drafts[item.id] = nil
-          })
+  }
+
+  @ViewBuilder private func sheet(_ panel: ReaderPanel) -> some View {
+    switch panel {
+    case .map: ArticleMap(story: story, position: max(0, place), jump: jump)
+    case .style: ReaderStyle()
+    case .chapters:
+      NavigationStack {
+        BookChapters(articleID: story.remoteID ?? "", title: story.title) { next in
+          panels.current = nil
+          changeChapter(next)
+        }.toolbar {
+          ToolbarItem(placement: .cancellationAction) {
+            Button("Close") { panels.current = nil }
+          }
+        }
       }
+    case .ask:
+      ArticleAsk(
+        story: $story, conversations: conversations, question: question(-1), jump: jump,
+        visit: follow)
+    case .notes:
+      ArticleNotes(story: $story, jump: jump) { thread in
+        panels.show(thread.paragraph.map { .passage(Passage(id: $0)) } ?? .ask)
+      }
+    case .unsubscribe:
+      if let feed = story.feed, let owner = account.owner {
+        FeedRemoval(
+          feed: FeedSubscription(feed), model: FeedSubscriptions(account: account, owner: owner)
+        ) {
+          story.feed = StoryFeed(_id: feed._id, title: feed.title, isActive: false)
+          library.save()
+        }
+      }
+    case .passage(let passage):
+      Margin(
+        story: $story, index: passage.id, selected: passage.selected,
+        conversations: conversations, question: question(passage.id), jump: jump, visit: follow,
+        study: story.scripture != nil && story.sync != nil && account.canAnswer(story)
+          ? { panels.show(.word(passage)) } : nil)
+    case .define(let passage):
+      PassageDefinition(
+        story: story, paragraph: passage.id,
+        selection: chosen(passage) ?? "", offset: passage.selected?.location
+      ) { settle($0) }
+    case .study: DeepStudy(story: story, jump: jump)
+    case .word(let passage):
+      WordStudy(story: story, paragraph: passage.id, word: chosen(passage))
+    case .remark(let remark):
+      AnnotationSheet(story: $story, remark: remark, jump: jump, visit: follow)
+    case .note(let draft): NoteEditor(story: $story, draft: draft)
+    case .link(let link): LinkSheet(link: link, open: visit)
+    case .summaryWord(let argument):
+      SummaryWord(argument: argument) { panels.show(.summaryMeaning($0)) }
+    case .summaryMeaning(let word):
+      SummaryMeaning(story: $story, word: word, conversations: conversations, visit: follow)
+    }
+  }
+
+  private func chosen(_ passage: Passage) -> String? {
+    passage.selected.map { (story.paragraphs[passage.id] as NSString).substring(with: $0) }
+  }
+
+  private func question(_ index: Int) -> Binding<String> {
+    Binding(get: { questions[index] ?? "" }, set: { questions[index] = $0.isEmpty ? nil : $0 })
+  }
+
+  private func settle(_ thread: AnswerThread) {
+    story.put(thread)
+    library.save()
+  }
+
+  private func follow(_ url: URL) {
+    if account.owner != nil, DeskRoute(url) == nil, url.isArticle {
+      panels.show(.link(LeavingLink(url: url)))
+    } else {
+      visit(url)
+    }
+  }
+
+  private func arrive() {
+    if let note = focusing?.note, let row = story.sync?.noteRows?.first(where: { $0._id == note }) {
+      panels.show(.note(NoteDraft(note: row)))
+    } else if let answer = focusing?.answer,
+      let thread = story.threads?.first(where: { $0.remoteID == answer })
+    {
+      panels.show(thread.paragraph.map { .passage(Passage(id: $0)) } ?? .ask)
+    }
   }
 
   private var playback: some View {
@@ -205,37 +287,6 @@ struct Reader: View {
       .toolbar {
         ToolbarItemGroup(placement: .primaryAction) { readerControls }
       }
-      .sheet(item: $passage) { item in
-        Margin(
-          story: $story, index: item.id, selected: item.selected,
-          draft: Binding(get: { drafts[item.id] ?? Draft() }, set: { drafts[item.id] = $0 }))
-      }
-      .sheet(isPresented: $summary) {
-        Margin(
-          story: $story, index: nil,
-          draft: Binding(get: { drafts[-1] ?? Draft() }, set: { drafts[-1] = $0 }))
-      }
-      .sheet(isPresented: $chapters) {
-        NavigationStack {
-          BookChapters(articleID: story.remoteID ?? "", title: story.title) { next in
-            chapters = false
-            changeChapter(next)
-          }.toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Close") { chapters = false } }
-          }
-        }
-      }
-      .sheet(isPresented: $style) {
-        PaperForm {
-          TypePanel()
-          Section("Page") {
-            Toggle("Focus on the current paragraph", isOn: $focus)
-            Toggle("Paragraph numbers", isOn: $numbers)
-            Toggle("Show the margins", isOn: $margins)
-          }
-        }.tint(DeskColor.ink)
-          .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
-      }
   }
 
   private func landmarkTitle(_ index: Int) -> String {
@@ -244,8 +295,7 @@ struct Reader: View {
   }
 
   @ViewBuilder private var readerControls: some View {
-
-    Button("Reading style", systemImage: "textformat.size") { style = true }
+    Button("Reading style", systemImage: "textformat.size") { panels.show(.style) }
     Menu {
       Button(
         story.finished ? "Mark unread" : "Done",
@@ -264,16 +314,29 @@ struct Reader: View {
         story.saved = !(story.saved ?? false)
         library.save()
       }
-      Button("Find in article", systemImage: "magnifyingglass") { showMap = true }.keyboardShortcut(
-        "f")
+      Button("Find in article", systemImage: "magnifyingglass") { panels.show(.map) }
+        .keyboardShortcut("f")
       if story.remoteID?.contains("?unit=") == true {
-        Button("Chapters", systemImage: "list.bullet") { chapters = true }
+        Button("Chapters", systemImage: "list.bullet") { panels.show(.chapters) }
       }
-      Button("Summary and questions", systemImage: "text.alignleft") { summary = true }
+      Button("Ask about this article", systemImage: "text.bubble") { panels.show(.ask) }
+      Button("Notes", systemImage: "note.text") { panels.show(.notes) }
+      Button("Rate this article", systemImage: "star") { jump(to: story.paragraphs.count) }
+      if let sync = story.sync, sync.unit == nil, account.owner == story.accountID {
+        Button("Write new margin notes", systemImage: "arrow.counterclockwise") {
+          let here = story
+          Task { await alongside.rewrite(here, account: account) }
+        }.disabled(alongside.writing)
+      }
       if player.story?.id == story.id && !follow {
         Button("Follow along", systemImage: "headphones") { listen() }
       }
       Button("Listen from this page", systemImage: "headphones") { listen(at: max(0, place)) }
+      if let sync = story.sync {
+        Button("Copy link", systemImage: "link") {
+          UIPasteboard.general.url = AccountCopy.address(sync.article)
+        }
+      }
       if let url = story.url {
         ShareLink(item: url)
         Link("Open original", destination: url)
@@ -288,7 +351,7 @@ struct Reader: View {
           }
         }
         Button("Beginning", systemImage: "arrow.up.to.line") { jump(to: -1) }
-        Button("Article map", systemImage: "list.number") { showMap = true }
+        Button("Article map", systemImage: "list.number") { panels.show(.map) }
         Button("Reflection", systemImage: "square.and.pencil") { jump(to: story.paragraphs.count) }
         ForEach(landmarks.prefix(5), id: \.self) { index in
           Button(landmarkTitle(index)) {
@@ -306,18 +369,46 @@ struct Reader: View {
     VStack(alignment: .leading, spacing: 16) {
       Text(story.source).font(.subheadline.weight(.semibold)).foregroundStyle(DeskColor.muted)
       Text(story.title).font(.system(.largeTitle, design: .serif, weight: .bold))
-      if let part = story.bookPart { Button(part, systemImage: "list.bullet") { chapters = true } }
+      if let part = story.bookPart {
+        Button(part, systemImage: "list.bullet") { panels.show(.chapters) }
+      }
       HStack(spacing: 14) {
-        Text("\(story.minutes) min read").foregroundStyle(DeskColor.muted)
+        Text(timeLeft).foregroundStyle(DeskColor.muted)
         Button(
           player.story?.id == story.id
             ? "Follow along" : canUseAccountVoice ? "Listen" : "Device voice",
           systemImage: "headphones"
         ) { listen() }.frame(minHeight: 44)
       }.font(.subheadline)
-      if story.scripture != nil { EditionBar(story: story, display: edition, turn: turn) }
+      if story.scripture?.displayVersionId != nil {
+        Text("Listening reads the World English Bible.").font(.footnote)
+          .foregroundStyle(DeskColor.muted)
+      }
+      ArticleHead(
+        story: story, panels: panels, alongside: alongside, visit: visit,
+        rate: { jump(to: story.paragraphs.count) })
+      PagesToday(revision: max(0, place) / 5)
+      if story.scripture != nil {
+        EditionBar(story: story, display: edition, turn: turn)
+        if account.canAnswer(story), story.sync != nil {
+          HStack(spacing: 18) {
+            Button("Study this passage") { panels.show(.study) }
+            Button("Word study") { panels.show(.word(Passage(id: max(0, currentLine ?? place)))) }
+          }.buttonStyle(DeskLink())
+          PausedNotes(story: story)
+        }
+      }
+      ArgumentPanel(story: $story, open: $summaryOpen, jump: jump) {
+        if let argument = story.argument { panels.show(.summaryWord(argument)) }
+      }
       Divider()
     }
+  }
+
+  private var timeLeft: String {
+    let place = max(0, place)
+    guard place > 0, place < story.paragraphs.count else { return "\(story.minutes) min read" }
+    return "About \(story.minutes(from: place)) min left"
   }
 
   var gap: CGFloat { type.choice.indented ? 8 : 22 }
@@ -335,7 +426,7 @@ struct Reader: View {
       paragraph(row[0])
     } else {
       TableRow(story: story, cells: row, size: base * type.choice.scale) {
-        passage = Passage(id: $0)
+        panels.show(.passage(Passage(id: $0)))
       }
     }
   }
@@ -353,12 +444,13 @@ struct Reader: View {
       PassageLine(
         story: story, index: i, size: base * type.choice.scale, opening: i == firstLine,
         verse: edition.verses[i], speaking: speaking,
-        openMargin: { passage = Passage(id: i) },
+        remarks: margins ? story.remarks(at: i) : [],
+        openMargin: { panels.show(.passage(Passage(id: i))) },
         mark: { range, kind, color in
           story.mark(i, range: range, kind: kind, color: color)
           library.save()
-        }, define: { definition = Passage(id: i, selected: $0) },
-        ask: { passage = Passage(id: i, selected: $0) }, visit: visit
+        }, define: { panels.show(.define(Passage(id: i, selected: $0))) },
+        ask: { panels.show(.passage(Passage(id: i, selected: $0))) }, visit: follow
       )
       .fixedSize(horizontal: false, vertical: true)
       .onGeometryChange(for: Range<Int>.self) { proxy in
@@ -379,29 +471,14 @@ struct Reader: View {
         .overlay(alignment: .leading) { Rectangle().fill(DeskColor.rule).frame(width: 1) }
       }
       if margins {
-        if let note = story.notes[i] {
-          Text(note).font(.callout).padding(.leading, 12)
-            .overlay(alignment: .leading) { Rectangle().fill(DeskColor.pencil).frame(width: 2) }
-            .accessibilityLabel("Your note: \(note)")
-        }
-        if let notes = story.sync?.otherNotes[i] {
-          Text(notes.joined(separator: "\n\n")).font(.callout).padding(.leading, 12)
-            .overlay(alignment: .leading) { Rectangle().fill(DeskColor.pencil).frame(width: 2) }
-        }
-        if let answers = story.sync?.otherAnswers[i] {
-          pencil(answers.joined(separator: "\n\n"), label: "Marginalia’s answer", lines: 5)
-        }
-        if let kept = story.keptAnswers?[i] {
-          pencil(kept, label: "Marginalia's answer", lines: 5)
-        }
-        if let remark = story.pencil?[i] { pencil(remark, label: "Marginalia", lines: 4) }
+        BesideText(story: story, index: i, conversations: conversations, panels: panels)
       }
     }
     .contentShape(Rectangle())
-    .onTapGesture { passage = Passage(id: i) }
+    .onTapGesture { panels.show(.passage(Passage(id: i))) }
     .accessibilityAddTraits(.isButton)
     .accessibilityHint("Add a note, highlight or ask about this passage")
-    .accessibilityAction(named: "Define") { definition = Passage(id: i) }
+    .accessibilityAction(named: "Define") { panels.show(.define(Passage(id: i))) }
     .accessibilityActions {
       Button(marked ? "Remove highlight" : "Highlight", systemImage: "highlighter") {
         if marked { story.marks.remove(i) } else { story.marks.insert(i) }
@@ -415,26 +492,9 @@ struct Reader: View {
     }
   }
 
-  func pencil(_ text: String, label: String, lines: Int) -> some View {
-    VStack(alignment: .leading, spacing: 3) {
-      Text(label).font(.caption2)
-      Text(text).font(.system(.footnote, design: .serif)).lineLimit(lines)
-    }
-    .foregroundStyle(DeskColor.muted).padding(.leading, 16)
-    .overlay(alignment: .leading) { Rectangle().fill(DeskColor.rule).frame(width: 1) }
-    .accessibilityElement(children: .combine)
-  }
-
   var landmarks: [Int] {
-    story.markedParagraphs.union(story.notes.keys).union((story.keptAnswers ?? [:]).keys)
+    story.landmarks
       .filter { story.paragraphs.indices.contains($0) }.sorted()
-  }
-
-  func keep(_ text: String, at i: Int) {
-    if story.keptAnswers == nil { story.keptAnswers = [:] }
-    story.keptAnswers?[i] = [story.keptAnswers?[i], text].compactMap { $0 }.joined(
-      separator: "\n\n")
-    library.save()
   }
 
   func move(to index: Int) {

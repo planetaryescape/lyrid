@@ -2,33 +2,34 @@ import SwiftUI
 
 struct Margin: View {
   @Binding var story: Story
-  let index: Int?
+  let index: Int
   var selected: NSRange?
+  let conversations: Conversations
+  @Binding var question: String
+  let jump: (Int) -> Void
+  let visit: (URL) -> Void
+  var study: (() -> Void)?
   @Environment(AccountReader.self) private var account
   @Environment(Narrator.self) private var player
-  @FocusState private var input: Input?
-  enum Input { case note, question }
-  @State private var defining = false
-  @State private var deep = false
-  @Binding var draft: Draft
-  @Environment(Library.self) var library
-  @Environment(\.dismiss) var dismiss
-  @State private var working = false
-  @State private var failure = ""
-  @State private var onDevice = false
+  @Environment(Library.self) private var library
+  @Environment(\.dismiss) private var dismiss
   @AppStorage(Companion.deviceOnlyKey) private var deviceOnly = false
-  @State private var job: Task<Void, Never>?
+  @FocusState private var writing: Bool
+  @State private var defining = false
+  @State private var last: Int?
+  @State private var failure: String?
+  @State private var editing: NoteDraft?
+  @State private var remark: Annotation?
 
-  private var question: String {
-    draft.question.trimmingCharacters(in: .whitespacesAndNewlines)
+  private var canAsk: Bool {
+    !deviceOnly && account.canAnswer(story) || Insights.available
   }
 
-  private var cloud: Bool { !deviceOnly && account.canAnswer(story) }
-  private var canAsk: Bool { cloud || Insights.available }
+  private var end: Int { max(index, last ?? index) }
 
   private var selection: String {
-    guard let index else { return "" }
     let line = story.paragraphs[index]
+    guard end == index else { return story.paragraphs[index...end].joined(separator: "\n") }
     if let selected, let part = Range(selected, in: line) { return String(line[part]) }
     return line
   }
@@ -36,219 +37,164 @@ struct Margin: View {
   var body: some View {
     NavigationStack {
       PaperForm {
-        if let index {
-          Section {
-            Text(selection).font(.system(.body, design: .serif)).textSelection(
-              .enabled)
-            Toggle(
-              "Highlight paragraph",
-              isOn: Binding(
-                get: { story.marks.contains(index) },
-                set: { value in
-                  if value { story.marks.insert(index) } else { story.marks.remove(index) }
-                  library.save()
-                }))
-            HStack {
-              Button("Define", systemImage: "character.book.closed") { defining = true }
-              Spacer()
-              Button("Listen", systemImage: "headphones") {
-                player.start(story, at: index)
-                dismiss()
-              }
-              Spacer()
-              ShareLink(item: selection)
-            }.buttonStyle(.borderless)
-            PassageMarks(story: $story, index: index)
-            TextField(
-              "Write a margin note",
-              text: Binding(
-                get: { story.notes[index] ?? "" },
-                set: {
-                  story.notes[index] = $0.isEmpty ? nil : $0
-                }), axis: .vertical
-            ).lineLimit(3...10).focused($input, equals: .note)
-          }
-          if let notes = story.sync?.otherNotes[index] {
-            Section("Your account notes") {
-              Text(notes.joined(separator: "\n\n")).textSelection(.enabled)
-            }
-          }
-          if let answers = story.sync?.otherAnswers[index] {
-            Section("Kept from Marginalia") {
-              Text(answers.joined(separator: "\n\n")).textSelection(.enabled)
-            }
-          }
-          if let remark = story.pencil?[index] {
-            Section("Marginalia noticed") {
-              Text(remark).foregroundStyle(DeskColor.muted).textSelection(.enabled)
-              if story.keptAnswers?[index]?.contains(remark) != true {
-                Button("Keep") { keep(remark) }
-              }
-            }
-          }
-          if let kept = story.keptAnswers?[index] {
-            Section("Kept from Marginalia") {
-              Text(kept).foregroundStyle(DeskColor.muted).textSelection(.enabled)
-              Button("Remove", role: .destructive) {
-                story.keptAnswers?[index] = nil
-                library.save()
-              }
-            }
-          }
-        }
+        passage
+        notes
+        remarks
         if canAsk {
-          Section {
-            TextField(
-              index == nil ? "Ask about this article" : "Ask about this passage",
-              text: $draft.question, axis: .vertical
-            ).focused($input, equals: .question)
-            if cloud { Toggle("Deep study", isOn: $deep) }
-            if !question.isEmpty {
-              Button("Ask") { respond(index == nil ? "article" : "ask") }
-            } else if index == nil {
-              Button("Summarize") { respond("summary") }
-            } else {
-              Button("Explain") { respond("explain") }
-              Button("Simplify") { respond("simplify") }
-            }
-          }.disabled(working)
+          Section("Ask Marginalia") {
+            HStack {
+              Button("Explain") { ask(.explain) }
+              Spacer()
+              Button("Simplify") { ask(.simplify) }
+              Spacer()
+              Button("Define") { defining = true }
+            }.buttonStyle(.borderless).frame(minHeight: 44)
+            if let study { Button("Study the words of this verse", action: study) }
+            AskField(prompt: "Ask about this passage", text: $question) { ask(.ask, $0) }
+            if let failure { Problem(failure) }
+          }
         } else {
-          Section { Text(ReaderError.companion.localizedDescription).foregroundStyle(DeskColor.muted) }
-        }
-        Section {
-          if working {
-            ProgressView("Reading…")
-            Button("Cancel") { job?.cancel() }
-          }
-          if !failure.isEmpty { Text(failure).foregroundStyle(DeskColor.pencil) }
-          let result = index == nil && draft.answer.isEmpty ? story.summary : draft.answer
-          if !result.isEmpty {
-            Text(
-              (try? AttributedString(
-                markdown: result,
-                options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-                ?? AttributedString(result)
-            )
-            .font(.system(.body, design: .serif)).lineSpacing(6).textSelection(.enabled)
-            if onDevice {
-              Text("Answered on this device").font(.caption).foregroundStyle(DeskColor.muted)
-            }
-            if index != nil {
-              Button("Keep") {
-                keep([draft.asked, result].filter { !$0.isEmpty }.joined(separator: "\n"))
-                draft = Draft()
-              }
-            }
+          Section {
+            Text(ReaderError.companion.localizedDescription).foregroundStyle(DeskColor.muted)
           }
         }
+        ForEach(story.threads(at: index).reversed()) { thread in
+          ThreadCard(
+            story: $story, id: thread.id, conversations: conversations,
+            quoted: thread.selection != story.paragraphs[index], jump: leave, visit: leave)
+        }
+        older
       }
-      .navigationTitle(index == nil ? "Summary" : "In the margin")
-      .navigationBarTitleDisplayMode(.inline)
+      .navigationTitle("In the margin").navigationBarTitleDisplayMode(.inline)
       .toolbar { Button("Done") { dismiss() } }
+      .scrollDismissesKeyboard(.interactively)
     }
     .tint(DeskColor.ink).foregroundStyle(DeskColor.ink).presentationBackground(DeskColor.page)
-    .onAppear {
-      if index != nil { input = selected == nil ? .note : .question }
-    }
     .sheet(isPresented: $defining) {
-      if let index {
-        PassageDefinition(
-          story: story, paragraph: index, selection: selected == nil ? "" : selection,
-          offset: selected?.location,
-          answered: { word, answer in
-            draft.asked = word
-            draft.answer = answer
-          },
-          keep: {
-            keep($0)
-            draft = Draft()
-          })
-      }
+      PassageDefinition(
+        story: story, paragraph: index, selection: selected == nil || end > index ? "" : selection,
+        offset: selected?.location
+      ) { story.put($0) }
+    }
+    .sheet(item: $editing) { NoteEditor(story: $story, draft: $0) }
+    .sheet(item: $remark) {
+      AnnotationSheet(story: $story, remark: $0, jump: leave, visit: leave)
     }
     .modifier(Autosave(value: story.notes))
-    .onDisappear { job?.cancel() }
   }
 
-  func keep(_ text: String) {
-    guard let index else { return }
+  private var passage: some View {
+    Section {
+      Text(selection).font(.system(.body, design: .serif)).textSelection(.enabled)
+      if end + 1 < story.paragraphs.count || end > index {
+        HStack {
+          if end + 1 < story.paragraphs.count {
+            Button("Add the next paragraph") { last = end + 1 }
+          }
+          Spacer()
+          if end > index { Button("Reset") { last = nil } }
+        }.font(.subheadline).buttonStyle(.borderless).frame(minHeight: 44)
+      }
+      Toggle(
+        "Highlight paragraph",
+        isOn: Binding(
+          get: { story.marks.contains(index) },
+          set: { value in
+            for line in index...end {
+              if value { story.marks.insert(line) } else { story.marks.remove(line) }
+            }
+            library.save()
+          }))
+      PassageMarks(story: $story, index: index)
+      HStack {
+        Button("Listen", systemImage: "headphones") {
+          player.start(story, at: index)
+          dismiss()
+        }
+        Spacer()
+        Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = selection }
+        Spacer()
+        ShareLink(item: selection)
+      }.buttonStyle(.borderless)
+    }
+  }
+
+  private var notes: some View {
+    Section("Your notes") {
+      TextField(
+        "Write a margin note",
+        text: Binding(
+          get: { story.notes[index] ?? "" },
+          set: { story.notes[index] = $0.isEmpty ? nil : $0 }), axis: .vertical
+      ).lineLimit(3...10).focused($writing)
+      ForEach(story.accountNotes(at: index), id: \._id) { note in
+        NoteRow(note: note) { editing = NoteDraft(note: note) }
+      }
+      if story.sync != nil, account.owner == story.accountID {
+        Button("Add another note", systemImage: "plus") {
+          editing = NoteDraft(quote: selection)
+        }
+      }
+    }
+  }
+
+  @ViewBuilder private var remarks: some View {
+    let found = story.remarks(at: index)
+    if !found.isEmpty {
+      Section("Marginalia’s notes") {
+        ForEach(found) { item in AnnotationNote(remark: item) { remark = item }.padding(.vertical, 4) }
+      }
+    }
+    if let pencil = story.pencil?[index] {
+      Section("Marginalia noticed") {
+        Text(pencil).font(.system(.body, design: .serif)).foregroundStyle(DeskColor.pencil)
+          .textSelection(.enabled)
+        if story.keptAnswers?[index]?.contains(pencil) != true {
+          Button("Keep") { keep(pencil) }
+        }
+      }
+    }
+  }
+
+  @ViewBuilder private var older: some View {
+    if let kept = story.keptAnswers?[index] {
+      Section("Kept from Marginalia") {
+        AnswerView(text: kept, lead: false, jump: { leave($0) }, visit: leave)
+        Button("Remove", role: .destructive) {
+          story.keptAnswers?[index] = nil
+          library.save()
+        }.tint(DeskColor.loud)
+      }
+    }
+  }
+
+  private func leave(_ paragraph: Int) {
+    dismiss()
+    jump(paragraph)
+  }
+
+  private func leave(_ url: URL) {
+    dismiss()
+    visit(url)
+  }
+
+  private func keep(_ text: String) {
     var kept = story.keptAnswers ?? [:]
     kept[index] = [kept[index], text].compactMap { $0 }.joined(separator: "\n\n")
     story.keptAnswers = kept
     library.save()
   }
 
-  func respond(_ mode: String) {
-    guard selected == nil || selection.utf16.count <= 4000 else {
+  private func ask(_ mode: AnswerThread.Mode, _ asked: String? = nil) {
+    guard selection.utf16.count <= 4000 || (selected == nil && end == index) else {
       failure = "Select a shorter passage to ask about."
       return
     }
-    let asked = question
-    let label = asked.isEmpty ? mode.capitalized : asked
-    let request = cloud ? cloudRequest(mode, asked) : nil
-    let story = story
-    let local = localQuestion(mode, asked)
-    let index = index
-    var lines = story.paragraphs
-    if let index, selected != nil { lines[index] = selection }
-    let passages = lines
-    working = true
-    failure = ""
-    job = Task {
-      defer { working = false }
-      do {
-        let reply = try await Companion.answer(
-          cloud: request.map { args in { try await account.companion(args) } },
-          device: Insights.available
-            ? {
-              if let index {
-                try await Insights.answer(local, text: Insights.passage(passages, at: index))
-              } else if mode == "summary" {
-                try await Insights.summarize(passages)
-              } else {
-                try await Insights.answer(local, about: passages)
-              }
-            } : nil)
-        try Task.checkCancellation()
-        onDevice = reply.onDevice
-        if mode == "summary" {
-          draft.answer = ""
-          self.story.summary = reply.text
-          library.save()
-          return
-        }
-        draft.asked = label
-        draft.answer = reply.text
-        draft.history.append(["role": "user", "content": label])
-        draft.history.append(["role": "assistant", "content": reply.text])
-        if question == asked { draft.question = "" }
-      } catch {
-        guard !Task.isCancelled else { return }
-        failure =
-          error is ReaderError
-          ? error.localizedDescription : ReaderError.unanswered.localizedDescription
-      }
-    }
-  }
-
-  private func cloudRequest(_ mode: String, _ asked: String) -> [String: Any] {
-    var args = story.sync?.scope ?? [:]
-    args["mode"] = mode == "summary" ? "article" : mode
-    args["title"] = DefinitionContext.window(story.title, around: 0, limit: 500).0
-    args["selection"] = DefinitionContext.window(selection, around: 0, limit: 4000).0
-    args["paragraphIndex"] = index.map { $0 as Any } ?? NSNull()
-    args["paragraphs"] = story.paragraphs
-    args["question"] = mode == "summary" ? Insights.summaryQuestion : asked.clipped(to: 2000)
-    args["history"] = mode == "summary" ? [] : Array(draft.history.suffix(12))
-    args["depth"] = deep ? "deep" : "quick"
-    args["web"] = false
-    return args
-  }
-
-  private func localQuestion(_ mode: String, _ asked: String) -> String {
-    switch mode {
-    case "explain": "Explain the selected passage in plain language."
-    case "simplify": "Rewrite the selected passage in simpler words."
-    default: asked
-    }
+    failure = nil
+    let thread = AnswerThread(
+      mode: mode, selection: selection, question: asked, paragraph: index,
+      paragraphEnd: end > index ? end : nil)
+    story.put(thread)
+    conversations.begin(thread, in: story, library: library, account: account)
   }
 }

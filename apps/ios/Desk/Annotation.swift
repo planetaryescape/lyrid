@@ -1,0 +1,273 @@
+import SwiftUI
+import UIKit
+
+struct Annotation: Codable, Equatable, Identifiable {
+  enum Family: String { case pushback, support, connection }
+
+  let id: String
+  let type: String
+  var fallacyName: String?
+  var articleRefId: String?
+  let anchorText: String
+  let content: String
+  var notePath: String?
+  var noteExcerpt: String?
+  var paragraph: Int
+
+  private static let kinds: [String: (name: String, family: Family)] = [
+    "tension": ("tension", .pushback), "fallacy": ("fallacy", .pushback),
+    "assumption": ("assumption", .pushback), "unsupported": ("unsupported", .pushback),
+    "other_explanation": ("other explanation", .pushback),
+    "strong_point": ("strong point", .support), "crux": ("crux", .support),
+    "cross_reference": ("connection", .connection), "context": ("context", .connection),
+    "question": ("question", .connection),
+  ]
+
+  var family: Family? { Self.kinds[type]?.family }
+
+  var label: String {
+    guard let kind = Self.kinds[type] else { return "Note" }
+    let name = kind.name.prefix(1).uppercased() + kind.name.dropFirst()
+    return type == "fallacy" ? [name, fallacyName].compactMap { $0 }.joined(separator: " · ") : name
+  }
+
+  var place: String {
+    switch type {
+    case "cross_reference": articleRefId == nil ? "in your notes" : "in your library"
+    case "question": "for you"
+    default: family?.rawValue ?? ""
+    }
+  }
+
+  var invitation: String {
+    if type == "question" { return "Write your reflection" }
+    return family == .pushback ? "Where do you land on this?" : "Add your thoughts"
+  }
+
+  var tint: UIColor { Self.tint(family, question: type == "question") }
+
+  static func tint(_ family: Family?, question: Bool) -> UIColor {
+    let (light, dark): (UInt32, UInt32) =
+      switch family {
+      case .pushback: (0xA5492F, 0xE39A82)
+      case .support: (0x4F7350, 0x9CC29C)
+      case .connection: question ? (0x735A99, 0xBBA4DD) : (0x4A6683, 0x9DB8D4)
+      case nil: (0x5E5751, 0xBDB3AA)
+      }
+    return UIColor { traits in
+      UIColor(Color(hex: traits.userInterfaceStyle == .dark ? dark : light))
+    }
+  }
+
+  func range(in line: String) -> NSRange? {
+    PassageInk.selection(anchorText, in: line).map { NSRange($0, in: line) }
+  }
+
+  var vaultLink: URL? {
+    guard let notePath else { return nil }
+    var parts = URLComponents(string: "obsidian://open")
+    parts?.queryItems = [URLQueryItem(name: "file", value: notePath)]
+    return parts?.url
+  }
+
+  var vaultName: String? {
+    notePath.map { path in
+      let name = path.split(separator: "/").last.map(String.init) ?? path
+      return name.hasSuffix(".md") ? String(name.dropLast(3)) : name
+    }
+  }
+}
+
+extension Story {
+  func remarks(at index: Int) -> [Annotation] { (remarks ?? []).filter { $0.paragraph == index } }
+}
+
+struct AnnotationNote: View {
+  let remark: Annotation
+  let open: () -> Void
+
+  var body: some View {
+    Button(action: open) {
+      VStack(alignment: .leading, spacing: 4) {
+        HStack(spacing: 6) {
+          Circle().fill(Color(uiColor: remark.tint)).frame(width: 6, height: 6)
+          Text(remark.label).font(.caption.weight(.semibold)).foregroundStyle(DeskColor.soft)
+          Text(remark.place).font(.caption).foregroundStyle(DeskColor.muted)
+        }
+        Text(AnswerText.inline(remark.content)).font(.system(.footnote, design: .serif))
+          .foregroundStyle(DeskColor.pencil).lineLimit(4).multilineTextAlignment(.leading)
+      }
+      .padding(.leading, 14).frame(maxWidth: .infinity, alignment: .leading)
+      .overlay(alignment: .leading) {
+        Rectangle().fill(Color(uiColor: remark.tint).opacity(0.6)).frame(width: 2)
+      }
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityElement(children: .combine)
+    .accessibilityHint("Opens this margin note")
+  }
+}
+
+struct AnnotationSheet: View {
+  private struct Reference: Decodable {
+    let _id: String
+    let title: String
+    let estimatedReadMinutes: Double?
+    let read: Bool
+    var saved: Bool
+  }
+
+  @Binding var story: Story
+  let remark: Annotation
+  let jump: (Int) -> Void
+  let visit: (URL) -> Void
+  @Environment(AccountReader.self) private var account
+  @Environment(Library.self) private var library
+  @Environment(\.dismiss) private var dismiss
+  @State private var reference: Reference?
+  @State private var replies = [AccountNote]()
+  @State private var draft = ""
+  @State private var busy = false
+  @State private var problem: String?
+
+  var body: some View {
+    NavigationStack {
+      PaperForm {
+        Section {
+          Text(remark.anchorText).font(.system(.body, design: .serif)).italic()
+            .foregroundStyle(DeskColor.soft)
+          AnswerView(text: remark.content) { paragraph in
+            guard let index = story.native(paragraph) else { return }
+            dismiss()
+            jump(index)
+          } visit: { url in
+            dismiss()
+            visit(url)
+          }
+        } header: {
+          Text([remark.label, remark.place].filter { !$0.isEmpty }.joined(separator: " · "))
+        }
+        if account.holds(story) { CitedPassages(text: remark.content, annotation: remark.id) }
+        if let reference { library(reference) }
+        if remark.noteExcerpt != nil || remark.notePath != nil { vault }
+        Section(remark.type == "question" ? "Your reflection" : "Your thoughts") {
+          ForEach(replies, id: \._id) { reply in
+            VStack(alignment: .leading, spacing: 6) {
+              Text(reply.contentPlain).font(.system(.body, design: .serif))
+              Button("Delete", role: .destructive) { delete(reply) }
+                .font(.footnote).buttonStyle(.borderless).tint(DeskColor.loud)
+            }
+          }
+          TextField(remark.invitation, text: $draft, axis: .vertical).lineLimit(2...10)
+          Button("Save", action: reply).disabled(busy || draft.trimmed.isEmpty)
+          if let problem { Problem(problem) }
+        }
+        Section {
+          Button("Hide this note", action: hide).disabled(busy)
+        }
+      }
+      .navigationTitle("In the margin").navigationBarTitleDisplayMode(.inline)
+      .toolbar { Button("Done") { dismiss() } }
+    }
+    .tint(DeskColor.ink).foregroundStyle(DeskColor.ink).presentationBackground(DeskColor.page)
+    .task { await load() }
+  }
+
+  private func library(_ reference: Reference) -> some View {
+    Section("In your library") {
+      Button {
+        dismiss()
+        visit(AccountCopy.address(reference._id))
+      } label: {
+        VStack(alignment: .leading, spacing: 4) {
+          Text(reference.title).font(.system(.body, design: .serif))
+          Text(
+            [
+              reference.estimatedReadMinutes.map { "\(Int($0.rounded(.up))) min" },
+              reference.read ? "read" : "unread",
+            ].compactMap { $0 }.joined(separator: " · ")
+          ).font(.caption).foregroundStyle(DeskColor.muted)
+        }
+      }
+      Button(reference.saved ? "Saved" : "Save for later") {
+        run("Couldn’t save that. Try again.") {
+          try await account.send("savedArticles:save", ["articleId": reference._id])
+          self.reference?.saved = true
+        }
+      }.disabled(busy || reference.saved)
+    }
+  }
+
+  private var vault: some View {
+    Section("From your notes") {
+      if let excerpt = remark.noteExcerpt {
+        Text(excerpt).font(.system(.callout, design: .serif)).italic()
+      }
+      if let link = remark.vaultLink, let name = remark.vaultName {
+        Link(name, destination: link)
+      }
+    }
+  }
+
+  private func load() async {
+    replies = (story.sync?.noteRows ?? []).filter { $0.annotationId == remark.id }
+    guard account.canAnswer(story) else { return }
+    try? await account.send("annotations:markViewed", ["annotationId": remark.id])
+    if remark.articleRefId != nil {
+      reference = try? await account.query(
+        "annotations:referencedArticle", ["annotationId": remark.id])
+    }
+    await refreshReplies()
+  }
+
+  private func refreshReplies() async {
+    let notes: [AccountNote]? = try? await account.query(
+      "userNotes:listByArticle", story.sync?.scope ?? [:])
+    guard let notes else { return }
+    story.sync?.noteRows = notes
+    library.save()
+    replies = notes.filter { $0.annotationId == remark.id }
+  }
+
+  private func reply() {
+    let words = draft.trimmed
+    run("Couldn’t save your reflection. Your words are still here.") {
+      var args = story.sync?.scope ?? [:]
+      args["selectedText"] = remark.anchorText
+      args["annotationId"] = remark.id
+      args["content"] = NoteMarkup.html(words)
+      args["contentPlain"] = NoteMarkup.plain(words)
+      let _: String = try await account.mutate("userNotes:create", args)
+      draft = ""
+      await refreshReplies()
+    }
+  }
+
+  private func delete(_ reply: AccountNote) {
+    run("Couldn’t delete that. Try again.") {
+      try await account.send("userNotes:remove", ["noteId": reply._id])
+      replies.removeAll { $0._id == reply._id }
+      story.sync?.noteRows?.removeAll { $0._id == reply._id }
+    }
+  }
+
+  private func hide() {
+    run("Couldn’t hide this note. Try again.") {
+      try await account.send("annotations:markDismissed", ["annotationId": remark.id])
+      story.remarks?.removeAll { $0.id == remark.id }
+      library.save()
+      dismiss()
+    }
+  }
+
+  private func run(_ failure: String, _ work: @escaping () async throws -> Void) {
+    guard !busy else { return }
+    busy = true
+    problem = nil
+    Task {
+      defer { busy = false }
+      do { try await work() } catch { problem = (error as? Refusal)?.reason ?? failure }
+    }
+  }
+}

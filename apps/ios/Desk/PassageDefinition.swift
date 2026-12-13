@@ -5,8 +5,7 @@ import UIKit
 struct PassageDefinition: View {
   let story: Story
   let paragraph: Int
-  let answered: ((String, String) -> Void)?
-  let keep: ((String) -> Void)?
+  let settled: ((AnswerThread) -> Void)?
   @Environment(AccountReader.self) private var account
   @Environment(Library.self) private var library
   @Environment(\.dismiss) private var dismiss
@@ -17,6 +16,7 @@ struct PassageDefinition: View {
   @State private var attempt = 0
   @State private var showDictionary = false
   @State private var kept = false
+  @State private var thread: AnswerThread?
   @State private var unsaved: DefinitionRecord?
 
   private struct Lookup: Equatable {
@@ -26,12 +26,11 @@ struct PassageDefinition: View {
 
   init(
     story: Story, paragraph: Int, selection: String = "", offset: Int? = nil,
-    answered: ((String, String) -> Void)? = nil, keep: ((String) -> Void)? = nil
+    settled: ((AnswerThread) -> Void)? = nil
   ) {
     self.story = story
     self.paragraph = paragraph
-    self.answered = answered
-    self.keep = keep
+    self.settled = settled
     _context = State(
       initialValue: DefinitionContext(
         story: story, paragraph: paragraph, selection: selection, offset: offset))
@@ -121,9 +120,13 @@ struct PassageDefinition: View {
     }
     if !working {
       HStack(spacing: 10) {
-        if let keep, let answer {
+        if let settled, let thread {
           Button(kept ? "Kept" : "Keep in the margin") {
-            keep(context.word + "\n" + answer.text)
+            var done = thread
+            done.kept = true
+            done.dirty = true
+            settled(done)
+            library.save()
             kept = true
           }.buttonStyle(DeskButton(primary: !kept)).disabled(kept)
         }
@@ -157,8 +160,14 @@ struct PassageDefinition: View {
         device: Insights.available ? { try await context.onDevice() } : nil)
       try Task.checkCancellation()
       let record = try DefinitionRecord(context: context, answer: result.text)
-      answered?(context.word, result.text)
       answer = result
+      if let settled {
+        let found = AnswerThread(
+          mode: .define, selection: context.word, paragraph: paragraph,
+          turns: [.answer(result.text)], onDevice: result.onDevice)
+        thread = found
+        settled(found)
+      }
       save(record)
     } catch {
       guard !Task.isCancelled else { return }
@@ -192,7 +201,7 @@ private struct SystemDictionary: UIViewControllerRepresentable {
   ) {}
 }
 
-private struct DefinitionSelection: UIViewRepresentable {
+struct DefinitionSelection: UIViewRepresentable {
   let text: String
   let select: (String, Int) -> Void
 
