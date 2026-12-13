@@ -12,7 +12,7 @@ struct CompanionAnswer: Equatable {
     deviceOnly: Bool = UserDefaults.standard.bool(forKey: deviceOnlyKey),
     cloud: (() async throws -> String)?, device: (() async throws -> String)?
   ) async throws -> CompanionAnswer {
-    var refusal: Error = ReaderError.companion
+    var refusal: Error = deviceOnly ? ReaderError.device : .companion
     if let cloud, !deviceOnly {
       do {
         let text = try await cloud().trimmingCharacters(in: .whitespacesAndNewlines)
@@ -24,7 +24,11 @@ struct CompanionAnswer: Equatable {
       }
     }
     guard let device else { throw refusal }
-    let text = try await device()
+    let text: String
+    do { text = try await device() } catch {
+      try Task.checkCancellation()
+      throw refusal
+    }
     try Task.checkCancellation()
     return CompanionAnswer(text: text, onDevice: true)
   }

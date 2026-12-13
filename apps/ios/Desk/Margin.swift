@@ -142,7 +142,7 @@ struct Margin: View {
           }
         }
       }
-      .scrollContentBackground(.hidden).background(DeskColor.page.ignoresSafeArea())
+      .onPaper()
       .navigationTitle(index == nil ? "Summary" : "In the margin")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar { Button("Done") { dismiss() } }

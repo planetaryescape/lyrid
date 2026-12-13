@@ -61,6 +61,7 @@ struct Workspace: View {
     .overlay {
       if library.importingPDF || arriving {
         ProgressView(arriving ? "Opening your article" : "Reading PDF")
+          .font(.system(.body, design: .serif)).foregroundStyle(DeskColor.ink)
           .padding(20).background(DeskColor.surface, in: .rect(cornerRadius: 10))
           .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(DeskColor.rule) }
       }
