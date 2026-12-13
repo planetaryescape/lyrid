@@ -195,13 +195,13 @@ struct Workspace: View {
     case .resume: meet(nil, listening: false)
     case .story(let id): meet(id, listening: false)
     case .listen(let id): meet(id, listening: true)
-    case .saved(let url): arrive(at: url)
+    case .saved(let url): openSaved(url)
     }
   }
 
   private var arriving: Bool { if case .saved = door.errand { true } else { false } }
 
-  private func arrive(at url: URL) {
+  private func openSaved(_ url: URL) {
     let saved = library.stories.first { $0.accountID == nil && $0.url?.secured == url.secured }
     if let saved {
       door.errand = nil
