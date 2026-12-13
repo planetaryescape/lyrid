@@ -85,6 +85,7 @@ private struct CelebrationNotice: ViewModifier {
         .padding(.horizontal, 24).padding(.top, 8)
         .transition(still ? .opacity : .move(edge: .top).combined(with: .opacity))
         .task(id: message) {
+          Feedback.shared.tap()
           AccessibilityNotification.Announcement(message).post()
           try? await Task.sleep(for: .seconds(6))
           if !Task.isCancelled, celebration.message == message { celebration.message = nil }

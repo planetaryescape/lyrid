@@ -201,12 +201,16 @@ struct DeskImportCard: View {
     HStack(spacing: 10) {
       if let article = item.articleId {
         Button("Start reading") {
+          Feedback.shared.tap()
           visit(AccountCopy.address(article))
           Task { await model.dismiss(account) }
         }
         .buttonStyle(DeskButton(primary: true))
-        Button(model.saved ? "Saved" : "Save for later") { Task { await model.save(account) } }
-          .buttonStyle(DeskButton()).disabled(model.saved)
+        Button(model.saved ? "Saved" : "Save for later") {
+          Feedback.shared.tap()
+          Task { await model.save(account) }
+        }
+        .buttonStyle(DeskButton()).disabled(model.saved)
       }
     }
     .disabled(model.busy).padding(.top, 6)

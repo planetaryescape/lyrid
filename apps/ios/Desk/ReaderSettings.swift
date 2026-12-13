@@ -150,6 +150,7 @@ struct ReaderSettings: View {
         }
         if reader?.isOwner == true { OwnerSection() }
       }
+      FeedbackSection()
       Section {
         Link("Privacy policy", destination: AccountReader.root.appending(path: "privacy"))
         LabeledContent(

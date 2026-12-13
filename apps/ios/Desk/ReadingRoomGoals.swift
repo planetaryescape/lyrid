@@ -133,6 +133,7 @@ struct RoomGoal: View {
 
   private func save(_ amount: Int?) {
     guard !saving, let owner = account.owner else { return }
+    Feedback.shared.tap()
     saving = true
     failure = nil
     Task {

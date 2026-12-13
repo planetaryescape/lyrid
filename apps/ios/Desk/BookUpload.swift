@@ -265,6 +265,7 @@ private struct UploadedPDF: View {
         .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
       if let failure = opening.failure { Problem(failure) }
       Button(opening.active == nil ? "Start reading" : "Opening…") {
+        Feedback.shared.tap()
         opening.failure = nil
         opening.begin(article) { open(try await account.readArticle(article)) }
       }

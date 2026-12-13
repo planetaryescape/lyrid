@@ -138,7 +138,7 @@ struct OfflineDesk: View {
       height = $0
     }
     .animation(motion, value: typing)
-    .sensoryFeedback(.selection, trigger: time)
+    .onChange(of: time) { Feedback.shared.tap() }
     .pdfDrop(isEnabled: !bibleOnly)
     .sheet(item: $page) { waiting in
       PageSave(url: waiting.url) { story in
@@ -676,6 +676,7 @@ struct OfflineDesk: View {
 
   private func move(_ step: Int) {
     guard let hand = spread?.hand else { return }
+    Feedback.shared.tap()
     if step > 0, ask?.resting == false, let card = current?.card {
       picks.record(.skipped, card, to: account)
     }
@@ -709,6 +710,7 @@ struct OfflineDesk: View {
 
   private func read(_ offer: DeskOffer) async {
     guard opening == nil else { return }
+    Feedback.shared.tap()
     typing = false
     problem = nil
     opening = offer.id
@@ -737,6 +739,7 @@ struct OfflineDesk: View {
   }
 
   private func toggleSaved(_ offer: DeskOffer) {
+    Feedback.shared.tap()
     let value = !isSaved(offer)
     let place = library.stories.firstIndex { $0.id == offer.story }
     if let place {
@@ -760,6 +763,7 @@ struct OfflineDesk: View {
 
   private func keep(_ url: URL) async {
     guard fetching == nil else { return }
+    Feedback.shared.tap()
     fetching = url
     failure = nil
     defer { fetching = nil }
@@ -772,6 +776,7 @@ struct OfflineDesk: View {
 
   private func bring(_ url: URL) async {
     guard fetching == nil else { return }
+    Feedback.shared.tap()
     fetching = url
     failure = nil
     defer { fetching = nil }

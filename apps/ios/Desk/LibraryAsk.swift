@@ -236,6 +236,7 @@ struct LibraryAsk: View {
 
   private func send(_ question: String) {
     guard thread.waiting == nil else { return }
+    Feedback.shared.tap()
     typing = false
     draft = ""
     asking = Task {
