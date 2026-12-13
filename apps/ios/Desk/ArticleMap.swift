@@ -34,7 +34,7 @@ struct ArticleMap: View {
   var body: some View {
     NavigationStack {
       ScrollViewReader { proxy in
-        List {
+        PaperList {
           Picker("Show", selection: $onlyMarks) {
             Text("All passages").tag(false)
             Text("Marked").tag(true)

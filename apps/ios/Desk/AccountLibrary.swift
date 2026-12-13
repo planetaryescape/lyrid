@@ -97,7 +97,7 @@ private struct AccountShelves: View {
 
   var body: some View {
     let copies = OfflineCopies(library.stories)
-    List {
+    PaperList(plain: true) {
       if let archived {
         HStack {
           Text("Archived “\(archived.title)”").lineLimit(2).font(.subheadline)
@@ -229,7 +229,7 @@ private struct AccountShelves: View {
     .swipeActions(allowsFullSwipe: false) {
       Button("Manage", systemImage: "books.vertical") { editing = row }
       if term.isEmpty && shelf == .upNext && row.kind == .article {
-        Button("Archive", systemImage: "archivebox") { archive(row) }.tint(.indigo)
+        Button("Archive", systemImage: "archivebox") { archive(row) }.tint(DeskColor.track)
       }
     }
     .disabled(undoing)

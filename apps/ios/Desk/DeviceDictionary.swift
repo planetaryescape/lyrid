@@ -36,7 +36,7 @@ struct DeviceDictionary: View {
     let entries = Self.entries(library.stories, matching: query)
     let groups = Dictionary(
       grouping: entries, by: { String($0.lookup.word.prefix(1)).localizedUppercase })
-    List {
+    PaperList(plain: true) {
       ForEach(
         groups.keys.sorted(by: { $0.localizedStandardCompare($1) == .orderedAscending }), id: \.self
       ) { letter in

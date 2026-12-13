@@ -88,7 +88,7 @@ struct IdeaMapCanvas: View {
           .lineLimit(2).multilineTextAlignment(.center)
       }
       .frame(width: max(44, width - 12), height: 68)
-      .background(.background, in: .rect(cornerRadius: 12))
+      .background(DeskColor.page, in: .rect(cornerRadius: 12))
       .overlay {
         if slot == 7 {
           RoundedRectangle(cornerRadius: 12).stroke(.primary.opacity(0.6), lineWidth: 1)

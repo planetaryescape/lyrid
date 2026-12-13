@@ -533,7 +533,7 @@ private struct Commonplace: View {
     let groups = notebook.groups(matching: text)
     let hits = notebook.hits(for: text, beyond: groups)
     return NavigationStack {
-      List {
+      PaperList(plain: true) {
         if let failure = notebook.failure, notebook.loaded {
           retry(failure.message) { await notebook.retry() }
         }

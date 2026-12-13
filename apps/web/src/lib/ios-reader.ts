@@ -7,6 +7,7 @@ import { useEffect } from "react";
 import { sanitizeHtml } from "./sanitize";
 
 const queries = new Set([
+  "chatgpt:connection",
   "documentImports:latest",
   "citedArticles:byIds",
   "scriptureKeeps:page",
@@ -69,6 +70,9 @@ const queries = new Set([
 ]);
 
 const actions = new Set([
+  "chatgpt:start",
+  "chatgpt:complete",
+  "chatgpt:disconnect",
   "library:ask",
   "library:find",
   "companion:respond",

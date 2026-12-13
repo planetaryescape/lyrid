@@ -164,7 +164,7 @@ struct ShelfActions: View {
 
   var body: some View {
     NavigationStack {
-      List {
+      PaperList {
         Text(row.title).font(.system(.title3, design: .serif))
         if let membership {
           Button(

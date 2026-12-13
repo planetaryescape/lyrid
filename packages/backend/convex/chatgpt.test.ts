@@ -14,7 +14,11 @@ import {
 } from "../test/owner";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { CHATGPT_UNAVAILABLE, sha256Base64Url } from "./lib/chatgpt";
+import {
+  CHATGPT_UNAVAILABLE,
+  CHATGPT_USE_APP,
+  sha256Base64Url,
+} from "./lib/chatgpt";
 import { openTokens } from "./lib/chatgptTokens";
 import { decryptProviderKey } from "./lib/providerKeys";
 
@@ -63,6 +67,7 @@ beforeEach(async () => {
   vi.stubEnv("CHATGPT_CLIENT_ID", "");
   vi.stubEnv("CHATGPT_REDIRECT_URI", "");
   vi.stubEnv("CHATGPT_CLIENT_SECRET", "");
+  vi.stubEnv("CHATGPT_HOST_ID", "");
   if (!signingKey) {
     const pair = await generateKeyPair("RS256", { extractable: true });
     signingKey = pair.privateKey;
@@ -173,13 +178,20 @@ async function idToken(
     iss = "https://auth.openai.com",
     aud = CLIENT_ID,
     exp = "1h",
-  }: { key?: JoseKey; iss?: string; aud?: string; exp?: string | number } = {},
+    sub = "user-chatgpt-subject",
+  }: {
+    key?: JoseKey;
+    iss?: string;
+    aud?: string;
+    exp?: string | number;
+    sub?: string;
+  } = {},
 ) {
   return new SignJWT({ nonce, email: "plan@example.com" })
     .setProtectedHeader({ alg: "RS256", kid: "k1" })
     .setIssuer(iss)
     .setAudience(aud)
-    .setSubject("user-chatgpt-subject")
+    .setSubject(sub)
     .setIssuedAt()
     .setExpirationTime(exp)
     .sign(key);
@@ -342,6 +354,7 @@ describe("starting Sign in with ChatGPT", () => {
     enable();
     const t = await ownerTest(modules);
     expect(await t.query(api.chatgpt.connection, {})).toEqual({
+      signIn: "browser",
       connection: null,
     });
     expect(
@@ -582,10 +595,12 @@ describe("the sign-in callback", () => {
     });
 
     expect(await t.query(api.chatgpt.connection, {})).toEqual({
+      signIn: "browser",
       connection: {
         email: "plan@example.com",
         status: "connected",
         message: null,
+        limit: null,
         models: 2,
         connectedAt: row.createdAt,
       },
@@ -618,7 +633,51 @@ async function expireSoon(t: Pick<Client, "run">) {
   });
 }
 
+async function moveOn(t: Pick<Client, "run">) {
+  await t.run(async (ctx) => {
+    const [row] = await ctx.db.query("chatgptConnections").take(1);
+    await ctx.db.patch(row._id, {
+      version: row.version + 1,
+      refreshLease: undefined,
+      expiresAt: Date.now() + 3_600_000,
+    });
+  });
+}
+
 describe("refreshing ChatGPT tokens", () => {
+  it("keeps the connection when OpenAI can't refresh an expired token for now", async () => {
+    enable();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const t = await ownerTest(modules);
+    await connect(t);
+    await t.run(async (ctx) => {
+      const [row] = await ctx.db.query("chatgptConnections").take(1);
+      await ctx.db.patch(row._id, { expiresAt: Date.now() - 1 });
+    });
+    const [before] = await connectionRows(t);
+    mockOpenAI({ [TOKEN_URL]: () => new Response("down", { status: 503 }) });
+    expect((await companion(t)).ok).toBe(false);
+    expect((await connectionRows(t))[0]).toEqual(before);
+  });
+
+  it("uses the new sign-in when an older token's refresh is refused", async () => {
+    enable();
+    const t = await ownerTest(modules);
+    await connect(t);
+    await expireSoon(t);
+    const mock = mockOpenAI({
+      [TOKEN_URL]: async () => {
+        await moveOn(t);
+        return Response.json({ error: "invalid_grant" }, { status: 400 });
+      },
+    });
+    expect(await (await companion(t)).text()).toBe("From your plan.");
+    expect(mock.calls.filter((call) => call.url === TOKEN_URL)).toHaveLength(1);
+    const [row] = await connectionRows(t);
+    expect(row.status).toBe("connected");
+    expect(row.ciphertext).toBeDefined();
+  });
+
   it("Stop abandons a waiter but lets a rotating refresh finish for another request", async () => {
     enable();
     const t = await ownerTest(modules);
@@ -668,19 +727,24 @@ describe("refreshing ChatGPT tokens", () => {
       mock.calls.filter((call) => call.url === RESPONSES_URL),
     ).toHaveLength(1);
   });
-  it("does not refresh a plan for find or an API-key-only selected chain", async () => {
+  it("does not refresh a plan for find or a model the plan does not have", async () => {
     enable();
     const t = await ownerTest(modules);
     await connect(t);
     await expireSoon(t);
     await saveTestCredential(t, OWNER, "openai", READER_OPENAI);
+    await saveTestCredential(t, OWNER, "anthropic", "anthropic-key-fixture");
+    await t.mutation(api.userSettings.setModel, {
+      role: "quick",
+      model: "anthropic:claude-haiku-5-5",
+    });
     const embedding = Array.from({ length: 1536 }, () => 1);
     const mock = mockOpenAI({
       "https://api.openai.com/v1/embeddings": () =>
         Response.json({ data: [{ index: 0, embedding }] }),
-      "https://api.openai.com/v1/chat/completions": () =>
+      "https://api.anthropic.com/v1/messages": () =>
         new Response(
-          'data: {"choices":[{"delta":{"content":"API answer"}}]}\n\ndata: [DONE]\n\n',
+          'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"API answer"}}\n\nevent: message_stop\ndata: {"type":"message_stop"}\n\n',
         ),
       [TOKEN_URL]: () => {
         throw new Error("Unneeded plan refresh");
@@ -1115,7 +1179,48 @@ describe("answering with a ChatGPT plan", () => {
   });
 });
 
+describe("a late failure from an older connection", () => {
+  it.each([
+    [429, "subscription_sharing_usage_limit_exceeded"],
+    [403, "subscription_sharing_user_not_eligible"],
+    [401, "invalid_user"],
+  ])("leaves the new connection alone after %s %s", async (status, code) => {
+    enable();
+    const t = await ownerTest(modules);
+    await connect(t);
+    mockOpenAI({
+      [RESPONSES_URL]: async () => {
+        await moveOn(t);
+        return Response.json({ error: { code } }, { status });
+      },
+    });
+    expect((await companion(t)).status).toBe(status);
+    const [row] = await connectionRows(t);
+    expect(row).toMatchObject({ status: "connected", planEnabled: true });
+    expect(row.pausedUntil).toBeUndefined();
+    expect(row.ciphertext).toBeDefined();
+  });
+});
+
 describe("disconnecting ChatGPT", () => {
+  it("cancels a sign-in that is still finishing and revokes its token", async () => {
+    enable();
+    const t = await ownerTest(modules);
+    const mock = mockOpenAI();
+    const { state, nonce } = await begin(t);
+    mock.routes[TOKEN_URL] = async (call) => {
+      await t.action(api.chatgpt.disconnect, {});
+      return tokenResponse(nonce)(call);
+    };
+    expect(
+      await t.action(api.chatgpt.complete, { state, code: "code-fixture" }),
+    ).toEqual({ status: "expired" });
+    expect(await connectionRows(t)).toEqual([]);
+    expect(mock.calls.filter((call) => call.url === REVOKE_URL)).toHaveLength(
+      1,
+    );
+  });
+
   it("revokes the refresh token and deletes the connection", async () => {
     enable();
     const t = await ownerTest(modules);
@@ -1133,6 +1238,7 @@ describe("disconnecting ChatGPT", () => {
     });
     expect(await connectionRows(t)).toEqual([]);
     expect(await t.query(api.chatgpt.connection, {})).toEqual({
+      signIn: "browser",
       connection: null,
     });
   });
@@ -1156,6 +1262,7 @@ describe("ChatGPT connections stay in their own library", () => {
     await connect(owner);
     const { fetchMock } = mockOpenAI();
     expect(await reader.query(api.chatgpt.connection, {})).toEqual({
+      signIn: "browser",
       connection: null,
     });
     expect(
@@ -1189,5 +1296,214 @@ describe("ChatGPT connections stay in their own library", () => {
     ).toEqual({ status: "connected" });
     const [row] = await connectionRows(t);
     expect(row.userId).toBe(OWNER);
+  });
+});
+
+describe("the owner's own plan on their own server", () => {
+  const HOST_ID = "urn:uuid:6f1c2d5e-8a47-4b1b-9c3d-2f8e5a7b9c01";
+  const CALLBACK = "http://127.0.0.1:49200/auth/callback";
+  const ISSUED = "oaiapp_issued_fixture";
+  const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
+  const LIMIT = {
+    error: { code: "subscription_sharing_usage_limit_exceeded" },
+  };
+
+  beforeEach(() => {
+    vi.stubEnv("CHATGPT_PLAN_ENABLED", "true");
+    vi.stubEnv("CHATGPT_HOST_ID", HOST_ID);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  async function appBegin(client: ActionClient) {
+    const { url } = await client.action(api.chatgpt.start, {
+      callback: CALLBACK,
+    });
+    const params = new URL(url).searchParams;
+    return {
+      params,
+      state: params.get("state") ?? "",
+      nonce: params.get("nonce") ?? "",
+    };
+  }
+
+  async function appConnect(client: ActionClient, sub?: string) {
+    const mock = mockOpenAI();
+    const { params, state, nonce } = await appBegin(client);
+    mock.routes[TOKEN_URL] = tokenResponse(nonce, {
+      token: await idToken(nonce, { aud: ISSUED, sub }),
+    });
+    const result = await client.action(api.chatgpt.complete, {
+      state,
+      code: "authorization-code-fixture",
+      clientId:
+        params.get("client_id") === "dynamic_agent_client" ? ISSUED : undefined,
+    });
+    return { ...mock, params, result };
+  }
+
+  const answered = () =>
+    new Response(
+      'data: {"choices":[{"delta":{"content":"From your key."}}]}\n\ndata: [DONE]\n\n',
+      { headers: { "Content-Type": "text/event-stream" } },
+    );
+
+  it("registers through the app's loopback callback and keeps the issued client", async () => {
+    const t = await ownerTest(modules);
+    expect(await t.query(api.chatgpt.connection, {})).toEqual({
+      signIn: "app",
+      connection: null,
+    });
+    const { params, calls, result } = await appConnect(t);
+    expect(params.get("client_id")).toBe("dynamic_agent_client");
+    expect(params.get("agent_name_hint")).toBe("Marginalia");
+    expect(params.get("ext_agent_host_id")).toBe(HOST_ID);
+    expect(params.get("redirect_uri")).toBe(CALLBACK);
+    expect(result).toEqual({ status: "connected" });
+    const exchange = calls.find((call) => call.url === TOKEN_URL);
+    expect(exchange?.body).toMatchObject({
+      client_id: ISSUED,
+      redirect_uri: CALLBACK,
+    });
+    expect(exchange?.headers.get("Authorization")).toBeNull();
+    expect((await connectionRows(t))[0]).toMatchObject({
+      clientId: ISSUED,
+      status: "connected",
+    });
+
+    const again = await appConnect(t);
+    expect(again.params.get("client_id")).toBe(ISSUED);
+    expect(again.params.get("login_hint")).toBe("plan@example.com");
+    expect(again.params.has("agent_name_hint")).toBe(false);
+    expect(again.result).toEqual({ status: "connected" });
+  });
+
+  it("refuses a browser sign-in, another host's callback and other readers", async () => {
+    const { owner, reader } = await secondReaderTest(modules);
+    const { fetchMock } = mockOpenAI();
+    for (const callback of [
+      undefined,
+      "http://localhost:49200/auth/callback",
+      "http://127.0.0.1:80/auth/callback",
+      "http://127.0.0.1:49200/callback",
+      "https://evil.example.com/auth/callback",
+    ])
+      await expect(
+        owner.action(api.chatgpt.start, { callback }),
+      ).rejects.toMatchObject({ data: CHATGPT_USE_APP });
+    expect(await reader.query(api.chatgpt.connection, {})).toBeNull();
+    await expect(
+      reader.action(api.chatgpt.start, { callback: CALLBACK }),
+    ).rejects.toMatchObject({ data: CHATGPT_UNAVAILABLE });
+    vi.stubEnv("CHATGPT_HOST_ID", "my-laptop");
+    expect(await owner.query(api.chatgpt.connection, {})).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects a registration without a usable issued client", async () => {
+    const t = await ownerTest(modules);
+    const { fetchMock } = mockOpenAI();
+    for (const clientId of [undefined, "dynamic_agent_client", "bad id"]) {
+      const { state } = await appBegin(t);
+      expect(
+        await t.action(api.chatgpt.complete, { state, code: "c", clientId }),
+      ).toEqual({ status: "failed" });
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(await connectionRows(t)).toHaveLength(0);
+  });
+
+  it("keeps the connected account when someone signs in to a different one", async () => {
+    const t = await ownerTest(modules);
+    await appConnect(t);
+    const [before] = await connectionRows(t);
+    const { result, calls } = await appConnect(t, "another-subject");
+    expect(result).toEqual({ status: "different_account" });
+    expect(calls.map((call) => call.url)).toContain(REVOKE_URL);
+    expect((await connectionRows(t))[0]).toEqual(before);
+  });
+
+  it("answers an OpenAI model from the plan before the reader's key", async () => {
+    const t = await ownerTest(modules);
+    await saveTestCredential(t, OWNER, "openrouter", "sk-or-fixture-0001");
+    await appConnect(t);
+    await t.mutation(api.userSettings.setModel, {
+      role: "quick",
+      model: "openrouter:openai/gpt-6-luna",
+    });
+    const mock = mockOpenAI();
+    const response = await companion(t);
+    expect(await response.text()).toBe("From your plan.");
+    expect(mock.calls.map((call) => call.url)).toEqual([RESPONSES_URL]);
+    expect(mock.calls[0].body.model).toBe("gpt-6-luna");
+  });
+
+  it("moves to the reader's key at the plan limit, then rests the plan", async () => {
+    const t = await ownerTest(modules);
+    await saveTestCredential(t, OWNER, "openrouter", "sk-or-fixture-0001");
+    await appConnect(t);
+    await t.mutation(api.userSettings.setModel, {
+      role: "quick",
+      model: "openrouter:openai/gpt-6-luna",
+    });
+    const mock = mockOpenAI({
+      [RESPONSES_URL]: () => Response.json(LIMIT, { status: 429 }),
+      [OPENROUTER_URL]: answered,
+    });
+    expect(await (await companion(t)).text()).toBe("From your key.");
+    expect(mock.calls.map((call) => call.url)).toEqual([
+      RESPONSES_URL,
+      OPENROUTER_URL,
+    ]);
+    expect(await t.query(api.chatgpt.connection, {})).toMatchObject({
+      connection: {
+        status: "connected",
+        limit: { message: expect.stringContaining("usage limit") },
+      },
+    });
+
+    const resting = mockOpenAI({ [OPENROUTER_URL]: answered });
+    expect(await (await companion(t)).text()).toBe("From your key.");
+    expect(resting.calls.map((call) => call.url)).toEqual([OPENROUTER_URL]);
+  });
+
+  it("tries the plan once in a chain after its limit is reached", async () => {
+    const t = await ownerTest(modules);
+    await saveTestCredential(t, OWNER, "openai", READER_OPENAI);
+    await appConnect(t);
+    await t.mutation(api.userSettings.setModel, {
+      role: "quick",
+      model: "openai:gpt-6-luna",
+    });
+    const url = "https://api.openai.com/v1/chat/completions";
+    const mock = mockOpenAI({
+      [RESPONSES_URL]: () => Response.json(LIMIT, { status: 429 }),
+      [url]: (call) =>
+        call.body.model === "gpt-6-luna"
+          ? new Response("down", { status: 500 })
+          : answered(),
+    });
+    expect(await (await companion(t)).text()).toBe("From your key.");
+    expect(mock.calls.map((call) => call.url)).toEqual([
+      RESPONSES_URL,
+      url,
+      url,
+    ]);
+  });
+
+  it("leaves a web question to the model that can search", async () => {
+    const t = await ownerTest(modules);
+    await saveTestCredential(t, OWNER, "openrouter", "sk-or-fixture-0001");
+    await appConnect(t);
+    await t.mutation(api.userSettings.setModel, {
+      role: "quick",
+      model: "openrouter:openai/gpt-6-luna",
+    });
+    const mock = mockOpenAI({ [OPENROUTER_URL]: answered });
+    const response = await t.fetch("/api/companion", {
+      method: "POST",
+      body: JSON.stringify({ ...JSON.parse(companionBody), web: true }),
+    });
+    expect(await response.text()).toBe("From your key.");
+    expect(mock.calls.map((call) => call.url)).toEqual([OPENROUTER_URL]);
   });
 });

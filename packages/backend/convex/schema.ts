@@ -1773,7 +1773,7 @@ export default defineSchema({
   }).index("by_userId", ["userId"]),
 
   // A reader's ChatGPT plan, connected with Sign in with ChatGPT. Off unless
-  // the deployment enables it (lib/providers.ts isChatGPTEnabled). The sealed
+  // the deployment offers it (lib/providers.ts chatgptSignIn). The sealed
   // JSON holds the access, refresh and ID tokens; nothing returns it.
   chatgptConnections: defineTable({
     userId: v.string(),
@@ -1795,6 +1795,7 @@ export default defineSchema({
     message: v.optional(v.string()),
     models: v.optional(v.array(v.object({ id: v.string(), name: v.string() }))),
     modelsAt: v.optional(v.number()),
+    pausedUntil: v.optional(v.number()),
     // Refresh tokens rotate: only the holder of the lease may spend one.
     // `version` changes with every token write.
     refreshLease: v.optional(v.object({ id: v.string(), until: v.number() })),
@@ -1814,6 +1815,10 @@ export default defineSchema({
     verifierCiphertext: v.string(),
     verifierIv: v.string(),
     expiresAt: v.number(),
+    redirectUri: v.optional(v.string()),
+    clientId: v.optional(v.string()),
+    subject: v.optional(v.string()),
+    consumedAt: v.optional(v.number()),
   })
     .index("by_stateHash", ["stateHash"])
     .index("by_userId", ["userId"]),

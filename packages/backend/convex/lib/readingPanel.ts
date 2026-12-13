@@ -79,16 +79,17 @@ export async function annotate<
     });
 
   const readings = await Promise.allSettled(
-    panel.readers.map((target) =>
+    panel.readers.map((targets) =>
       generateObjectWithFallback<T>({
         schema,
         providerSchemaForTarget,
         system,
         prompt,
-        targets: [target],
+        targets,
         maxOutputTokens: maxOutputTokens + REASONING_TOKENS,
         reasoningEffort: "medium",
         deadlineMs: READER_DEADLINE_MS,
+        signal: AbortSignal.timeout(READER_DEADLINE_MS),
         onFailure: ai.noteFailure,
         onGeneration: logUsage("reader"),
       }),
@@ -99,7 +100,7 @@ export async function annotate<
     if (reading.status === "fulfilled") findings.push(reading.value.object);
     else
       console.error(
-        `Reading panel lost ${panel.readers[i].id}:`,
+        `Reading panel lost ${panel.readers[i].at(-1)?.id}:`,
         reading.reason,
       );
   }
