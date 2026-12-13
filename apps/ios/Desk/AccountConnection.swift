@@ -44,11 +44,20 @@ extension AccountReader {
     let _: Acknowledgement = try await mutate(path, args)
   }
 
-  func saveLink(_ url: URL) async throws -> Story {
+  func saveLink(
+    _ url: URL, page: (URL) async throws -> String? = ArticlePage.read
+  ) async throws -> Story {
     struct Added: Decodable { let articleId: String }
     guard url.isArticle else { throw ReaderError.invalid }
-    let added: Added = try await invoke(
-      "action", "actions/addArticleByUrl:add", ["url": url.absoluteString])
+    let path = "actions/addArticleByUrl:add"
+    let added: Added
+    do {
+      added = try await invoke("action", path, ["url": url.absoluteString])
+    } catch ReaderError.service {
+      guard let html = try await page(url) else { throw ReaderError.service }
+      guard html.utf8.count <= 4_000_000 else { throw ReaderError.size }
+      added = try await invoke("action", path, ["url": url.absoluteString, "html": html])
+    }
     try await send("savedArticles:save", ["articleId": added.articleId])
     return try await readArticle(added.articleId)
   }
@@ -83,20 +92,34 @@ extension AccountReader {
         if (location.origin !== 'https://reader.bhekani.com' || !window.marginaliaReader) throw Error('Not connected');
         if (!navigator.onLine) throw Error('Offline');
         const controller = new AbortController();
+        const requests = window.marginaliaRequests ??= {};
+        if (ticket) requests[ticket] = controller;
         let timer;
-        const timeout = new Promise((_, reject) => {timer = setTimeout(() => { controller.abort(); reject(Error('Offline')); }, path === "library:ask" ? 120000 : kind === "action" ? 45000 : 20000)});
+        const timeout = new Promise((_, reject) => {
+          controller.signal.addEventListener('abort', () => reject(Error('Offline')));
+          timer = setTimeout(() => controller.abort(), path === "library:ask" ? 120000 : kind === "action" ? 45000 : 20000);
+        });
         try {
           const request = window.marginaliaReader(account,kind,path,input,controller.signal);
           const result = await Promise.race([request, timeout]);
           return JSON.stringify(result ?? null);
-        } finally { clearTimeout(timer); }
+        } finally { clearTimeout(timer); delete requests[ticket]; }
         """
+      let ticket = path == "library:ask" ? UUID().uuidString : ""
       do {
-        let value = try await browser.callAsyncJavaScript(
-          script,
-          arguments: [
-            "kind": kind, "path": path, "input": args, "account": owner,
-          ], in: nil, contentWorld: .page)
+        let value = try await withTaskCancellationHandler {
+          try await browser.callAsyncJavaScript(
+            script,
+            arguments: [
+              "kind": kind, "path": path, "input": args, "account": owner, "ticket": ticket,
+            ], in: nil, contentWorld: .page)
+        } onCancel: {
+          guard !ticket.isEmpty else { return }
+          Task { @MainActor [browser] in
+            _ = try? await browser.evaluateJavaScript(
+              "window.marginaliaRequests?.['\(ticket)']?.abort(); null")
+          }
+        }
         guard let json = value as? String else { throw ReaderError.service }
         data = Data(json.utf8)
       } catch { throw ReaderError.service }

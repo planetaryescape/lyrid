@@ -53,6 +53,59 @@ import XCTest
     XCTAssertEqual(library.stories.count, 1)
   }
 
+  func testARefusedDownloadIsReadInTheHiddenBrowser() async throws {
+    let page = "<article><h1>An essay</h1><p>\(prose)</p></article>"
+    for refusal in [ReaderError.blocked, .empty] {
+      let story = try await Story.collect(
+        link, direct: { _ in throw refusal }, browser: { _ in page })
+      XCTAssertEqual(story.title, "An essay")
+      XCTAssertEqual(story.url, link)
+      await XCTAssertThrowsErrorAsync(
+        try await Story.collect(self.link, direct: { _ in throw refusal }, browser: { _ in nil })
+      ) { XCTAssertEqual($0 as? ReaderError, refusal) }
+    }
+    await XCTAssertThrowsErrorAsync(
+      try await Story.collect(
+        self.link, direct: { _ in throw ReaderError.unavailable },
+        browser: { _ in
+          XCTFail("A missing page needs no browser")
+          return page
+        })
+    ) { XCTAssertEqual($0 as? ReaderError, .unavailable) }
+  }
+
+  func testAPageSharedFromSafariIsReadableWithoutTheNetwork() async throws {
+    let inbox = PDFInbox(service: "xyz.planetaryescape.Marginalia.tests.\(UUID().uuidString)")
+    let library = Library(directory: directory) { _ in
+      XCTFail("The page is already here")
+      throw ReaderError.blocked
+    }
+    try inbox.save(
+      SharedPage(url: link, html: "<article><h1>An essay</h1><p>\(prose)</p></article>"))
+    try inbox.save(SharedPage(url: link, html: "<p>Verifying your browser</p>"))
+    await library.receivePages(from: inbox)
+    XCTAssertEqual(library.stories.map(\.title), ["An essay"])
+    XCTAssertTrue(try inbox.pending().isEmpty)
+    await library.fetch(link)
+    XCTAssertNil(library.failures[link])
+  }
+
+  func testSavingToTheAccountSendsThePageWhenTheServerIsRefused() async throws {
+    let account = AccountReader(preferences: UserDefaults(suiteName: UUID().uuidString)!)
+    account.owner = "me"
+    var sent = [String?]()
+    account.transport = { _, path, args in
+      guard path == "actions/addArticleByUrl:add" else { throw ReaderError.changed }
+      sent.append(args["html"] as? String)
+      guard sent.last != .some(nil) else { throw ReaderError.service }
+      return Data(#"{"articleId":"a1"}"#.utf8)
+    }
+    await XCTAssertThrowsErrorAsync(
+      try await account.saveLink(self.link, page: { _ in "<p>Page</p>" })
+    ) { XCTAssertEqual($0 as? ReaderError, .changed) }
+    XCTAssertEqual(sent, [nil, "<p>Page</p>"])
+  }
+
   func testRefusedPagesAreDistinctFromMissingOnes() {
     for status in [401, 403, 429, 503] {
       XCTAssertEqual(ReaderError(status: status), .blocked)

@@ -8,10 +8,9 @@ struct WaitingPage: Identifiable {
 
 extension Library {
   func keep(page html: String, at address: URL, waiting url: URL) async throws -> Story {
-    guard html.utf8.count <= 8_000_000 else { throw ReaderError.size }
+    guard html.utf8.count <= ArticlePage.limit else { throw ReaderError.size }
     let story = try await Task.detached { try Story.extract(html, url: address) }.value
-    let words = story.paragraphs.reduce(0) { $0 + $1.split(whereSeparator: \.isWhitespace).count }
-    guard words >= 25 else {
+    guard story.wordCount >= Story.fewestWords else {
       throw StoreError(
         errorDescription:
           "There isn’t an article on this page yet. Wait for it to appear, then save it.")
@@ -22,14 +21,29 @@ extension Library {
   }
 }
 
+extension Library {
+  func receivePages(from inbox: PDFInbox = SharedPage.inbox) async {
+    guard let waiting = try? await Task.detached(operation: { try inbox.pending() }).value
+    else { return }
+    for item in waiting {
+      if let page = try? await Task.detached(operation: { try inbox.page(item) }).value {
+        _ = try? await keep(page: page.html, at: page.url.secured, waiting: page.url)
+      }
+      try? await Task.detached { try inbox.remove(item) }.value
+    }
+  }
+}
+
 struct PageSave: View {
   @Environment(Library.self) private var library
   @Environment(\.dismiss) private var dismiss
   let url: URL
   var saved: (Story) -> Void = { _ in }
-  @State private var page = WebPage()
+  @State private var browser = ArticlePage()
   @State private var saving = false
   @State private var failure: String?
+
+  private var page: WebPage { browser.page }
 
   var body: some View {
     NavigationStack {
@@ -44,16 +58,16 @@ struct PageSave: View {
           ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
           ToolbarItem(placement: .confirmationAction) {
             Button("Save") {
-              saving = true
               Task {
-                await save()
-                saving = false
+                do { await save(try await browser.source()) } catch {
+                  failure = error.localizedDescription
+                }
               }
             }.disabled(saving || page.isLoading || page.url == nil)
           }
         }
         .safeAreaInset(edge: .bottom) {
-          Text("When you can see the article, tap Save to read it offline.")
+          Text("Marginalia saves this as soon as the article appears.")
             .font(.footnote).multilineTextAlignment(.center)
             .frame(maxWidth: .infinity).padding(12).background(.bar)
         }
@@ -66,15 +80,18 @@ struct PageSave: View {
           Text(failure ?? "")
         }
     }
-    .task { page.load(URLRequest(url: url.secured)) }
+    .task {
+      guard let html = try? await browser.article(url, within: .seconds(600)), !Task.isCancelled
+      else { return }
+      await save(html)
+    }
   }
 
-  private func save() async {
+  private func save(_ html: String) async {
+    guard !saving else { return }
+    saving = true
+    defer { saving = false }
     do {
-      let html =
-        try await page.callJavaScript(
-          "return document.documentElement.outerHTML", contentWorld: .defaultClient) as? String
-      guard let html else { throw ReaderError.empty }
       let current = page.url.flatMap { $0.isArticle ? $0.secured : nil }
       let story = try await library.keep(
         page: html, at: current ?? url.secured, waiting: url)

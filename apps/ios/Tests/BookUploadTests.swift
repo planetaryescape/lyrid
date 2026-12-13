@@ -89,6 +89,46 @@ import XCTest
     await XCTAssertThrowsErrorAsync(try await self.upload().run(locked)) { _ in }
   }
 
+  func testTryingAgainFollowsTheUploadedBookInsteadOfSendingItTwice() async throws {
+    var starts = 0
+    var connected = false
+    let account = account { path, _ in
+      switch path {
+      case "documentImports:generateUploadUrl": return #""https://files.example""#
+      case "documentImports:start":
+        starts += 1
+        return #"{"ok":true,"importId":"job"}"#
+      default:
+        guard connected else { throw ReaderError.service }
+        return #"{"_id":"job","status":"ready","step":"point","articleId":"b1","title":"Emma"}"#
+      }
+    }
+    let upload = upload()
+    await XCTAssertThrowsErrorAsync(try await upload.run(account)) { _ in }
+    connected = true
+    try await upload.run(account)
+    XCTAssertEqual(upload.stage, .ready(article: "b1", title: "Emma"))
+    XCTAssertEqual(starts, 1)
+  }
+
+  func testABookNeverReachesAnAccountThatSignedInDuringTheUpload() async throws {
+    var paths = [String]()
+    let account = account { path, _ in
+      paths.append(path)
+      return #""https://files.example""#
+    }
+    let upload = BookUpload(file: file, pause: .milliseconds(1)) { request, _ in
+      await MainActor.run { account.owner = "someone else" }
+      let response = HTTPURLResponse(
+        url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+      return (Data(#"{"storageId":"file1"}"#.utf8), response)
+    }
+    await XCTAssertThrowsErrorAsync(try await upload.run(account)) {
+      XCTAssertEqual($0 as? ReaderError, .login)
+    }
+    XCTAssertEqual(paths, ["documentImports:generateUploadUrl"])
+  }
+
   func testRejectsAnEmptyBookBeforeUploading() async throws {
     try Data().write(to: file)
     let account = account { _, _ in
@@ -129,6 +169,45 @@ import XCTest
     XCTAssertEqual(thread.problem, "Add a provider key.")
     XCTAssertEqual((questions.last?["history"] as? [[String: String]])?.count, 2)
     XCTAssertNil(thread.waiting)
+  }
+
+  func testStopEndsAQuestionThatThePageNeverAnswers() async throws {
+    let account = AccountReader(preferences: UserDefaults(suiteName: UUID().uuidString)!)
+    account.owner = "me"
+    account.browser.loadHTMLString(
+      "<script>window.marginaliaReader = () => new Promise(() => { window.asked = true })</script>",
+      baseURL: AccountReader.root)
+    let thread = LibraryThread()
+    var ready = false
+    for _ in 0..<200 where !ready {
+      try await Task.sleep(for: .milliseconds(50))
+      ready =
+        try await account.browser.evaluateJavaScript("typeof window.marginaliaReader") as? String
+        == "function"
+    }
+    XCTAssertTrue(ready)
+    let asking = Task { await thread.ask("What about tea?", account: account) }
+    var asked = false
+    for _ in 0..<200 where !asked {
+      try await Task.sleep(for: .milliseconds(50))
+      asked = try await account.browser.evaluateJavaScript("window.asked === true") as? Bool == true
+    }
+    XCTAssertTrue(asked)
+    let stopped = ContinuousClock.now
+    asking.cancel()
+    await asking.value
+    XCTAssertLessThan(ContinuousClock.now - stopped, .seconds(5))
+    XCTAssertNil(thread.waiting)
+    XCTAssertNil(thread.problem)
+    XCTAssertTrue(thread.exchanges.isEmpty)
+  }
+
+  func testLongQuestionsFitTheAccountLimitWithoutSplittingCharacters() {
+    XCTAssertEqual("short".clipped(to: 2000), "short")
+    let family = "👨‍👩‍👧‍👦"
+    let text = String(repeating: "a", count: 1995) + family
+    XCTAssertEqual(text.clipped(to: 2000), String(repeating: "a", count: 1995))
+    XCTAssertEqual((text + "b").clipped(to: 1995 + family.utf16.count), text)
   }
 
   func testAnswerLinksStayInsideTheApp() {

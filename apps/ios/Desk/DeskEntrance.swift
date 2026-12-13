@@ -13,6 +13,7 @@ import WidgetKit
   private let spotlight: SpotlightShelf
   private var pending: Task<Void, Never>?
   private var shown: DeskGlance?
+  private var latest = 0
   private let log = Logger(subsystem: "xyz.planetaryescape.Marginalia", category: "entrance")
 
   init(
@@ -112,10 +113,12 @@ import WidgetKit
 
   func refresh() async {
     guard settled else { return }
+    latest += 1
+    let turn = latest
     let stories = library.stories
     let lastRead = lastRead
     let glance = await Task.detached { Self.glance(stories, lastRead: lastRead) }.value
-    guard settled, !Task.isCancelled else { return }
+    guard settled, turn == latest, !Task.isCancelled else { return }
     if glance != shown {
       do {
         try glance.write()

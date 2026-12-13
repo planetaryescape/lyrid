@@ -4,6 +4,16 @@ import XCTest
 @testable import Marginalia
 
 @MainActor final class LiveAccountTests: XCTestCase {
+  func testHiddenBrowserReadsASiteThatRefusesDownloads() async throws {
+    let address = try XCTUnwrap(
+      ProcessInfo.processInfo.environment["MARGINALIA_ARTICLE_URL"].flatMap(URL.init)
+        ?? { throw XCTSkip("Set MARGINALIA_ARTICLE_URL") }())
+    let began = ContinuousClock.now
+    let story = try await Story.collect(address)
+    print("Read “\(story.title)”, \(story.wordCount) words, in \(ContinuousClock.now - began)")
+    XCTAssertGreaterThan(story.wordCount, 300)
+  }
+
   func testFreshInstallReachesSignIn() async throws {
     try XCTSkipUnless(ProcessInfo.processInfo.environment["MARGINALIA_LIVE_CHECK"] == "1")
     let config = WKWebViewConfiguration()

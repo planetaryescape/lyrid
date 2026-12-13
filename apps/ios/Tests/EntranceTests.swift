@@ -33,11 +33,12 @@ import XCTest
     let id = UUID()
     for errand in [
       DeskErrand.desk, .resume, .listen(nil), .listen(id), .time(5), .time(30), .story(id), .pdf,
+      .saved(URL(string: "https://example.com/a?b=c&d=e#f")!),
     ] {
       XCTAssertEqual(DeskErrand(errand.url), errand, errand.url.absoluteString)
     }
     for text in [
-      "marginalia://story/nope", "marginalia://desk?minutes=7", "marginalia://account",
+      "marginalia://story/nope", "marginalia://saved?url=javascript:alert(1)", "marginalia://desk?minutes=7", "marginalia://account",
       "https://reader.bhekani.com/story/\(id)",
     ] {
       XCTAssertNil(DeskErrand(try XCTUnwrap(URL(string: text))), text)
@@ -120,6 +121,52 @@ import XCTest
     XCTAssertEqual(removed, [mine.id.uuidString])
   }
 
+  func testALostRecordClearsTheWholeIndexFirst() async throws {
+    let index = RecordedIndex()
+    let shelf = SpotlightShelf(
+      index: index, file: directory.appending(path: "Spotlight.json"), build: "8")
+    try await shelf.update([])
+    try await shelf.update([])
+    let cleared = await index.cleared
+    XCTAssertEqual(cleared, 1)
+  }
+
+  func testArticlesFromAnInterruptedUpdateAreStillRemoved() async throws {
+    let index = RecordedIndex()
+    let shelf = SpotlightShelf(
+      index: index, file: directory.appending(path: "Spotlight.json"), build: "8")
+    let story = Story(title: "Mine", paragraphs: ["A"])
+    await index.interrupt(true)
+    await XCTAssertThrowsErrorAsync(try await shelf.update([story])) { _ in }
+    await index.interrupt(false)
+    try await shelf.update([])
+    let removed = await index.removed
+    XCTAssertEqual(removed, [story.id.uuidString])
+  }
+
+  func testSpotlightUpdatesFinishInOrder() async throws {
+    let index = RecordedIndex(delay: .milliseconds(50))
+    let shelf = SpotlightShelf(
+      index: index, file: directory.appending(path: "Spotlight.json"), build: "8")
+    let story = Story(title: "Mine", paragraphs: ["A"])
+    let first = Task { try await shelf.update([story]) }
+    try await Task.sleep(for: .milliseconds(10))
+    try await shelf.update([])
+    try await first.value
+    let removed = await index.removed
+    XCTAssertEqual(removed, [story.id.uuidString])
+  }
+
+  func testASavedShortcutKeepsALockedArticleWithoutItsTitle() {
+    let story = Story(title: "Mine", paragraphs: ["A"])
+    let gone = UUID()
+    let locked = StoryQuery.entities([story.id, gone], in: [story], settled: false)
+    XCTAssertEqual(locked.map(\.id), [story.id, gone])
+    XCTAssertEqual(locked.map(\.title), ["Mine", "Locked article"])
+    XCTAssertEqual(
+      StoryQuery.entities([story.id, gone], in: [story], settled: true).map(\.id), [story.id])
+  }
+
   func testSpotlightItemCarriesNotesAndText() {
     var story = Story(title: "Tea", paragraphs: ["Steam rises."], author: "Ada")
     story.notes[0] = "Try oolong"
@@ -146,6 +193,18 @@ import XCTest
 private actor RecordedIndex: SpotlightIndex {
   var added = [String]()
   var removed = [String]()
-  func add(_ items: [CSSearchableItem]) async throws { added += items.map(\.uniqueIdentifier) }
+  var cleared = 0
+  private var interrupted = false
+  private let delay: Duration
+
+  init(delay: Duration = .zero) { self.delay = delay }
+
+  func interrupt(_ value: Bool) { interrupted = value }
+  func clear() async throws { cleared += 1 }
+  func add(_ items: [CSSearchableItem]) async throws {
+    try await Task.sleep(for: delay)
+    if interrupted { throw ReaderError.service }
+    added += items.map(\.uniqueIdentifier)
+  }
   func remove(_ ids: [String]) async throws { removed += ids }
 }
