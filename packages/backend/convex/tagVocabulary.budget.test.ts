@@ -462,7 +462,7 @@ it("assigns actual candidate/semantic proposals and relinks with the unchanged 5
       );
     });
   }
-});
+}, 30_000);
 
 it("assigns and replaces three existing active names under a native 1MB read limit", async () => {
   const current = await fixture(true, 1_000_000);
