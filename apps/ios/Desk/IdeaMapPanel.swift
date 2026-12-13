@@ -53,8 +53,8 @@ struct IdeaMapPanel: View {
                     Button("Remove link", role: .destructive) { save() }
                   }
               } else {
-                Button("Keep this link", systemImage: "link") { save() }.buttonStyle(
-                  .glassProminent)
+                Button("Keep this link", systemImage: "link") { save() }
+                  .buttonStyle(DeskButton(primary: true))
               }
             }
           }

@@ -28,6 +28,7 @@ it("lets the app call every function its screens name", () => {
 it("names only functions the server has, with the right kind", () => {
   const endpoints = new Set([
     "library:find",
+    "library:search",
     "library:ask",
     "companion:respond",
   ]);

@@ -79,6 +79,7 @@ import SwiftUI
 struct ProviderKeys: View {
   @Environment(AccountReader.self) private var account
   @State private var keyring = ProviderKeyring()
+  @State private var catchUp = CatchUpWatch()
   @State private var drafts = [String: String]()
   @State private var removing: ProviderKeyring.Provider?
   let changed: () async -> Void
@@ -87,6 +88,11 @@ struct ProviderKeys: View {
     PaperForm {
       if keyring.loaded {
         ForEach(ProviderKeyring.providers) { provider in row(provider) }
+        if let progress = catchUp.progress {
+          Section {
+            Text(progress.line).font(.subheadline).foregroundStyle(DeskColor.pencil)
+          }
+        }
       } else if keyring.failed {
         Section {
           Problem("Couldn’t load your keys.")
@@ -103,6 +109,7 @@ struct ProviderKeys: View {
     }
     .navigationTitle("AI provider keys")
     .task { await keyring.load(account) }
+    .task(id: keyring.saved) { await catchUp.follow(account) }
     .confirmationDialog(
       "Remove your \(removing?.name ?? "") key? Features that need it stop until you add a key again.",
       isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),

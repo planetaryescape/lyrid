@@ -63,24 +63,46 @@ extension Library {
 
 private struct PDFImporter: ViewModifier {
   @Environment(Library.self) private var library
+  @Environment(AccountReader.self) private var account
   @Binding var isPresented: Bool
-  let addBook: (URL) -> Void
+  @Binding var offered: URL?
+  let upload: (URL) -> Void
 
   func body(content: Content) -> some View {
     content
       .fileImporter(isPresented: $isPresented, allowedContentTypes: [.pdf, .epub]) { result in
-        if case .success(let url) = result, BookUpload.isBook(url) {
-          addBook(url)
-        } else {
+        guard case .success(let url) = result else {
           Task { await library.openPDF(result) }
+          return
         }
+        if BookUpload.isBook(url) { upload(url) } else { offered = url }
+      }
+      .onChange(of: offered) { _, url in
+        guard let url, account.owner == nil else { return }
+        offered = nil
+        Task { await library.openPDF(.success(url)) }
+      }
+      .confirmationDialog(
+        "Where should “\(offered?.deletingPathExtension().lastPathComponent ?? "")” go?",
+        isPresented: Binding(
+          get: { offered != nil && account.owner != nil }, set: { if !$0 { offered = nil } }),
+        titleVisibility: .visible, presenting: offered
+      ) { url in
+        Button("Add to your account") { upload(url) }
+        Button("Open on this device only") { Task { await library.openPDF(.success(url)) } }
+      } message: { _ in
+        Text(
+          "In your account, Marginalia writes margin notes and you can read it anywhere. On this device, the file isn’t uploaded."
+        )
       }
   }
 }
 
 extension View {
-  func documentImporter(isPresented: Binding<Bool>, addBook: @escaping (URL) -> Void) -> some View {
-    modifier(PDFImporter(isPresented: isPresented, addBook: addBook))
+  func documentImporter(
+    isPresented: Binding<Bool>, offered: Binding<URL?>, upload: @escaping (URL) -> Void
+  ) -> some View {
+    modifier(PDFImporter(isPresented: isPresented, offered: offered, upload: upload))
   }
 }
 

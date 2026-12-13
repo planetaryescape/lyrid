@@ -109,6 +109,7 @@ export const readerPaths = {
     "feeds:pollNow",
     "library:ask",
     "library:find",
+    "library:search",
     "narration:prepare",
     "providerCredentials:save",
     "readwise:connect",
