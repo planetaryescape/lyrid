@@ -82,6 +82,7 @@ struct Reader: View {
       ).padding(.vertical, 16)
     }
     .background(warm ? Color.orange.opacity(0.08) : .clear)
+    .background(DeskColor.page).tint(DeskColor.ink)
     .scrollPosition(id: $top, anchor: .top)
     .scrollDismissesKeyboard(.interactively)
   }
@@ -239,7 +240,8 @@ struct Reader: View {
             Text("Even").tag(660.0)
             Text("Wide").tag(800.0)
           }
-        }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+        }.onPaper().tint(DeskColor.ink)
+          .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
       }
   }
 

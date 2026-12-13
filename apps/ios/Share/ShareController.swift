@@ -67,8 +67,8 @@ final class ShareController: UIViewController {
     save.title = Self.title(page?.title ?? hint, for: link)
     try Inbox.save(link)
     var ready = false
-    if let page {
-      let copy = SharedPage(url: link, html: page.html)
+    if let html = page?.html {
+      let copy = SharedPage(url: link, html: html)
       ready = await Task.detached { (try? SharedPage.inbox.save(copy)) != nil }.value
     }
     save.undo = { [weak self] in self?.forget(link) }
@@ -85,16 +85,16 @@ final class ShareController: UIViewController {
   }
 
   private func capture(_ providers: [NSItemProvider]) async throws
-    -> (url: URL, title: String?, html: String)?
+    -> (url: URL, title: String?, html: String?)?
   {
     let type = UTType.propertyList.identifier
     for provider in providers where provider.hasItemConformingToTypeIdentifier(type) {
       let item = try await provider.loadItem(forTypeIdentifier: type, options: nil)
       guard let found = item as? [String: Any],
         let page = found[NSExtensionJavaScriptPreprocessingResultsKey] as? [String: Any],
-        let url = (page["url"] as? String).flatMap(URL.init), url.isArticle,
-        let html = page["html"] as? String, html.utf8.count <= 8_000_000
+        let url = (page["url"] as? String).flatMap(URL.init), url.isArticle
       else { continue }
+      let html = (page["html"] as? String).flatMap { $0.utf8.count <= 8_000_000 ? $0 : nil }
       return (url, page["title"] as? String, html)
     }
     return nil

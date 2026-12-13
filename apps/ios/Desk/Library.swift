@@ -205,6 +205,8 @@ enum ReaderError: String, LocalizedError {
   case service = "The reading desk could not load your articles. Try again later."
   case companion =
     "Sign in for answers, or turn on Apple Intelligence to get them from this device."
+  case device =
+    "This device couldn’t answer. Choose Account models in Settings, or check that Apple Intelligence is on."
   case unanswered =
     "No answer came back. Check your connection and your model in Settings, then try again."
   case downloading = "This article is downloading. Remove it when the download stops."
