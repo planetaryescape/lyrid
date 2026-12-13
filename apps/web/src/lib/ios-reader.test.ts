@@ -196,6 +196,40 @@ it("uses topic search for the native Library and handles cancellation", async ()
   }
 });
 
+it("asks why each article fits and passes on a refusal the reader can act on", async () => {
+  const search = await import("./topic-search-request");
+  const post = vi.spyOn(search, "postTopicSearch");
+  try {
+    const client = {
+      action: vi.fn(),
+      query: vi.fn().mockResolvedValue("me"),
+      mutation: vi.fn(),
+    };
+    const send = readingClient(client, () => true);
+    const found = { matches: [{ articleId: "a", reason: "About tea." }] };
+    post.mockResolvedValueOnce(found);
+    await expect(
+      send("me", "action", "library:search", { question: "Tea" }),
+    ).resolves.toEqual(found);
+    expect(post.mock.calls[0]?.slice(0, 2)).toEqual(["search", "Tea"]);
+    post.mockRejectedValueOnce(
+      Response.json(
+        { error: "Add a key in Account.", code: "provider_key_missing" },
+        { status: 409 },
+      ),
+    );
+    await expect(
+      send("me", "action", "library:find", { question: "Tea" }),
+    ).rejects.toMatchObject({ data: "Add a key in Account." });
+    post.mockRejectedValueOnce(new Response("Broken", { status: 500 }));
+    await expect(
+      send("me", "action", "library:find", { question: "Tea" }),
+    ).rejects.not.toHaveProperty("data");
+  } finally {
+    post.mockRestore();
+  }
+});
+
 it("asks the library with its earlier turns and passes on a refusal the reader can act on", async () => {
   const companion = await import("./companion");
   const stream = vi.spyOn(companion, "streamFromConvex");

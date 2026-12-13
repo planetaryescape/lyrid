@@ -3,7 +3,6 @@ import SwiftUI
 struct ReadingPreferences: Decodable {
   let enabled: Bool
   let scope: String
-  var bibleOnly: Bool { enabled && scope == "bible" }
 }
 
 struct BibleChoice: View {
@@ -19,7 +18,6 @@ struct BibleChoice: View {
 
   @Environment(AccountReader.self) private var account
   let time: DeskTime?
-  let question: String
   let visit: (URL) -> Void
   @State private var results: Suggestions?
   @State private var index = 0
@@ -29,7 +27,7 @@ struct BibleChoice: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
-      if time == nil && question.isEmpty {
+      if time == nil {
         Text("Choose a time for a Bible passage.")
       } else if let errorText {
         Text(errorText)
@@ -57,7 +55,7 @@ struct BibleChoice: View {
             if index + 1 < results.passages.count { Button("Another") { index += 1 } }
           }.disabled(opening)
         } else {
-          Text("No passage fits. Try a different time or topic.")
+          Text("No passage fits. Try a different time, or search for a topic.")
         }
       } else {
         ProgressView("Finding a passage…")
@@ -65,12 +63,11 @@ struct BibleChoice: View {
     }
     .onDisappear { opening = false }
     .task(id: attempt) {
-      guard time != nil || !question.isEmpty else { return }
+      guard let time else { return }
       errorText = nil
       do {
-        var args: [String: Any] = ["question": question]
-        if let time { args["minutes"] = time.rawValue }
-        results = try await account.invoke("action", "actions/bible:suggest", args)
+        results = try await account.invoke(
+          "action", "actions/bible:suggest", ["question": "", "minutes": time.rawValue])
       } catch {
         if !Task.isCancelled { errorText = "Couldn’t find a passage. Check your connection." }
       }

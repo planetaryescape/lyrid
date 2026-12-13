@@ -45,6 +45,7 @@ export function readingClient(
     signal?.throwIfAborted();
     if (
       path === "library:find" ||
+      path === "library:search" ||
       path === "library:ask" ||
       path === "companion:respond"
     ) {
@@ -61,19 +62,28 @@ export function readingClient(
       };
       const { checkedReaderTransport } = await import("./reader-transport");
       const transport = checkedReaderTransport(current);
-      if (path === "library:find") {
+      if (path === "library:find" || path === "library:search") {
         if (typeof args.question !== "string" || !args.question.trim())
           throw new Error("Enter a topic");
         const { postTopicSearch } = await import("./topic-search-request");
         await current();
-        const result = await postTopicSearch(
-          "find",
-          args.question,
-          requestSignal,
-          transport,
-        );
-        await current();
-        return result;
+        try {
+          const result = await postTopicSearch(
+            path === "library:find" ? "find" : "search",
+            args.question,
+            requestSignal,
+            transport,
+          );
+          await current();
+          return result;
+        } catch (thrown) {
+          if (!(thrown instanceof Response)) throw thrown;
+          const { readerRequestError } = await import("./companion");
+          const error = await readerRequestError(thrown, requestSignal);
+          throw error.code
+            ? Object.assign(error, { data: error.message })
+            : error;
+        }
       }
       const { streamFromConvex, ReaderRequestError } = await import(
         "./companion"

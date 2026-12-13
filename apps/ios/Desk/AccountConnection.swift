@@ -26,7 +26,7 @@ struct Acknowledgement: Decodable {
 
 extension AccountReader {
   nonisolated private static let slow: Set = [
-    "library:ask", "companion:respond", "actions/summarize:generate",
+    "library:ask", "library:search", "companion:respond", "actions/summarize:generate",
     "actions/bible:defineEnglishWord", "actions/bible:explainOriginalWord",
   ]
 
@@ -57,6 +57,12 @@ extension AccountReader {
   func saveLink(
     _ url: URL, page: (URL) async throws -> String? = ArticlePage.read
   ) async throws -> Story {
+    try await readArticle(keepLink(url, page: page))
+  }
+
+  func keepLink(
+    _ url: URL, page: (URL) async throws -> String? = ArticlePage.read
+  ) async throws -> String {
     struct Added: Decodable { let articleId: String }
     guard url.isArticle else { throw ReaderError.invalid }
     let path = "actions/addArticleByUrl:add"
@@ -69,7 +75,7 @@ extension AccountReader {
       added = try await invoke("action", path, ["url": url.absoluteString, "html": html])
     }
     try await send("savedArticles:save", ["articleId": added.articleId])
-    return try await readArticle(added.articleId)
+    return added.articleId
   }
 
   func downloadUnread() async throws -> Int {

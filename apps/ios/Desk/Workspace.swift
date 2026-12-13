@@ -364,7 +364,8 @@ struct Workspace: View {
           NavigationStack {
             OfflineDesk(
               lastRead: lastRead, open: { read($0) }, add: { adding = true },
-              importAccount: downloadUnread, signIn: { signIn() }, visit: visit
+              importAccount: downloadUnread, signIn: { signIn() }, visit: visit,
+              choose: { choosingPDF = true }
             )
             .navigationTitle("Marginalia").navigationBarTitleDisplayMode(.inline)
             .navigationDestination(item: $destination) { choice in
