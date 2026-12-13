@@ -83,6 +83,7 @@ private struct AccountShelves: View {
   @State private var shelf = AccountShelf.upNext
   @State private var lists = Dictionary(
     uniqueKeysWithValues: AccountShelf.allCases.map { ($0, ShelfList()) })
+  @State private var counts = ShelfCounts()
   @State private var search = ""
   @State private var tagged = false
   @State private var attempt = 0
@@ -114,7 +115,7 @@ private struct AccountShelves: View {
       }
       if term.isEmpty {
         Picker("Shelf", selection: $shelf) {
-          ForEach(AccountShelf.allCases, id: \.self) { Text($0.rawValue) }
+          ForEach(AccountShelf.allCases, id: \.self) { Text(counts.label($0)) }
         }.pickerStyle(.menu).listRowSeparator(.hidden)
         if let list = lists[shelf] { contents(list, copies) }
         if shelf == .saved
@@ -277,8 +278,9 @@ private struct AccountShelves: View {
     async let articles: Void? = lists[shelf]?.reload {
       try await shelf.page(after: $0, from: account)
     }
+    async let totals: Void = counts.load(account)
     if shelf == .saved { await passages.load(owner, from: account) }
-    _ = await articles
+    _ = await (articles, totals)
   }
 
   private func more() async {
