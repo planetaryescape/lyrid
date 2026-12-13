@@ -1,0 +1,226 @@
+import SwiftUI
+
+struct ThreadCard: View {
+  @Binding var story: Story
+  let id: String
+  let conversations: Conversations
+  var quoted = false
+  let jump: (Int) -> Void
+  let visit: (URL) -> Void
+  @Environment(AccountReader.self) private var account
+  @Environment(Library.self) private var library
+  @State private var followUp = ""
+  @State private var copied = false
+  @State private var deleting = false
+
+  private var thread: AnswerThread? { story.threads?.first { $0.id == id } }
+  private var live: Conversations.Live? { conversations.live[id] }
+  private var working: Bool { conversations.working(id) }
+
+  var body: some View {
+    if let thread {
+      Section {
+        VStack(alignment: .leading, spacing: 14) {
+          if quoted, !thread.selection.isEmpty { quote(thread) }
+          if let question = thread.question {
+            Text(question).font(.body.weight(.medium)).accessibilityAddTraits(.isHeader)
+          }
+          let turns = live?.history ?? thread.turns
+          ForEach(turns.indices, id: \.self) { index in
+            if turns[index].answers {
+              answer(turns[index].content)
+            } else {
+              Divider()
+              Text(turns[index].content).font(.body.weight(.medium))
+            }
+          }
+          if let live { reply(live) }
+          actions(thread)
+        }
+        .padding(.vertical, 6)
+        if live == nil, !thread.turns.isEmpty { question(thread) }
+      } header: {
+        Text(thread.mode.label + (thread.kept ? " · kept" : ""))
+      }
+      .confirmationDialog(
+        "Delete this kept answer?", isPresented: $deleting, titleVisibility: .visible
+      ) {
+        Button("Delete", role: .destructive) { drop(thread) }
+      } message: {
+        Text("This deletes it from your notes.")
+      }
+    }
+  }
+
+  private func quote(_ thread: AnswerThread) -> some View {
+    Button {
+      if let paragraph = thread.paragraph { jump(paragraph) }
+    } label: {
+      Text(thread.selection).font(.system(.subheadline, design: .serif)).italic().lineLimit(3)
+        .multilineTextAlignment(.leading).foregroundStyle(DeskColor.soft)
+    }
+    .buttonStyle(.plain).disabled(thread.paragraph == nil)
+    .accessibilityHint("Goes to this passage")
+  }
+
+  private func answer(_ text: String) -> some View {
+    AnswerView(
+      text: text,
+      jump: { paragraph in if let index = story.native(paragraph) { jump(index) } },
+      visit: visit)
+  }
+
+  @ViewBuilder private func reply(_ live: Conversations.Live) -> some View {
+    if !live.text.isEmpty { answer(live.text) }
+    if live.working {
+      HStack(spacing: 10) {
+        ProgressView()
+        Text(live.text.isEmpty ? "Reading" : "Writing").foregroundStyle(DeskColor.muted)
+      }.font(.subheadline).accessibilityElement(children: .combine)
+    }
+    if let problem = live.problem { Problem(problem) }
+  }
+
+  private func actions(_ thread: AnswerThread) -> some View {
+    HStack(spacing: 4) {
+      Text(
+        live?.modelName ?? thread.modelName ?? (thread.onDevice ? "Answered on this device" : "")
+      )
+      .font(.caption).foregroundStyle(DeskColor.muted).lineLimit(1)
+      Spacer(minLength: 8)
+      if working {
+        Button("Stop") { conversations.stop(id) }.frame(minHeight: 44)
+      } else {
+        if !thread.turns.isEmpty && live == nil {
+          Button(thread.kept ? "Kept" : "Keep") { keep(thread) }
+            .disabled(thread.kept).frame(minHeight: 44).padding(.trailing, 8)
+        }
+        icon(live == nil ? "Answer again" : "Try again", "arrow.counterclockwise") {
+          again(thread)
+        }
+        if !thread.turns.isEmpty {
+          icon(copied ? "Copied" : "Copy answer", copied ? "checkmark" : "doc.on.doc") {
+            UIPasteboard.general.string = thread.transcript
+            copied = true
+          }
+        }
+        icon("Delete answer", "trash") {
+          if thread.kept { deleting = true } else { drop(thread) }
+        }
+      }
+    }
+    .buttonStyle(.borderless).font(.subheadline)
+  }
+
+  private func icon(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+    Button(title, systemImage: symbol, action: action).labelStyle(.iconOnly)
+      .frame(width: 44, height: 44)
+  }
+
+  private func question(_ thread: AnswerThread) -> some View {
+    HStack {
+      TextField("Ask a follow-up", text: $followUp, axis: .vertical).lineLimit(1...5)
+      Button("Send", systemImage: "arrow.up.circle.fill") {
+        let asked = followUp.trimmed
+        followUp = ""
+        begin(thread, history: thread.turns + [.reader(asked.clipped(to: 12_000))])
+      }
+      .labelStyle(.iconOnly).font(.title2).frame(width: 44, height: 44).buttonStyle(.borderless)
+      .disabled(followUp.trimmed.isEmpty).opacity(followUp.trimmed.isEmpty ? 0.35 : 1)
+    }
+  }
+
+  private func keep(_ thread: AnswerThread) {
+    var kept = thread
+    kept.kept = true
+    kept.dirty = true
+    story.put(kept)
+    library.save()
+  }
+
+  private func again(_ thread: AnswerThread) {
+    let turns = live?.history ?? thread.turns
+    begin(thread, history: turns.last?.answers == true ? Array(turns.dropLast()) : turns)
+  }
+
+  private func begin(_ thread: AnswerThread, history: [AnswerThread.Turn]) {
+    copied = false
+    conversations.begin(thread, history: history, in: story, library: library, account: account)
+  }
+
+  private func drop(_ thread: AnswerThread) {
+    conversations.forget(thread.id)
+    story.drop(thread)
+    library.save()
+  }
+}
+
+struct ThreadNote: View {
+  let thread: AnswerThread
+  let working: Bool
+  let open: () -> Void
+
+  var body: some View {
+    Button(action: open) {
+      VStack(alignment: .leading, spacing: 3) {
+        Text(
+          "Marginalia’s answer · " + thread.mode.label + (thread.kept ? " · kept" : "")
+        ).font(.caption).foregroundStyle(DeskColor.muted)
+        Text(working ? "Writing" : thread.preview.isEmpty ? thread.title : thread.preview)
+          .font(.system(.footnote, design: .serif)).foregroundStyle(DeskColor.pencil)
+          .lineLimit(3).multilineTextAlignment(.leading)
+      }
+      .padding(.leading, 14).frame(maxWidth: .infinity, alignment: .leading)
+      .overlay(alignment: .leading) { Rectangle().fill(DeskColor.rule).frame(width: 2) }
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain).accessibilityElement(children: .combine)
+    .accessibilityHint("Opens this answer")
+  }
+}
+
+struct AnswerSettings: View {
+  @AppStorage(AnswerOptions.lengthKey) private var length = AnswerOptions.Length.standard
+  @AppStorage(AnswerOptions.levelKey) private var level = AnswerOptions.Level.balanced
+  @AppStorage(AnswerOptions.depthKey) private var depth = AnswerOptions.Depth.quick
+  @AppStorage(AnswerOptions.webKey) private var web = AnswerOptions.Web.deep
+
+  var body: some View {
+    Picker("Length", selection: $length) {
+      ForEach(AnswerOptions.Length.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+    }
+    Picker("Reading level", selection: $level) {
+      ForEach(AnswerOptions.Level.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+    }
+    Picker("Depth", selection: $depth) {
+      ForEach(AnswerOptions.Depth.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+    }
+    Picker("Search the web", selection: $web) {
+      ForEach(AnswerOptions.Web.allCases, id: \.self) { Text($0.label).tag($0) }
+    }
+  }
+}
+
+struct AskField: View {
+  let prompt: String
+  @Binding var text: String
+  let send: (String) -> Void
+  @State private var tuning = false
+
+  var body: some View {
+    TextField(prompt, text: $text, axis: .vertical).lineLimit(1...6)
+    HStack {
+      Button("Ask") {
+        let asked = text.trimmed
+        text = ""
+        send(asked)
+      }
+      .buttonStyle(DeskButton(primary: true)).disabled(text.trimmed.isEmpty)
+      Spacer()
+      Button("Answer options", systemImage: "slider.horizontal.3") { tuning.toggle() }
+        .labelStyle(.iconOnly).frame(width: 44, height: 44).buttonStyle(.borderless)
+        .accessibilityValue(tuning ? "Shown" : "Hidden")
+    }
+    if tuning { AnswerSettings() }
+  }
+}

@@ -90,9 +90,9 @@ struct BookChapters: View {
           copies.isEmpty
             ? "Reconnect to your account to see the chapters."
             : "Your account isn’t connected. You can read the chapters on this device."
-        ).foregroundStyle(.secondary)
+        ).foregroundStyle(DeskColor.muted)
       } else if missing {
-        Text("This book isn’t in your account.").foregroundStyle(.secondary)
+        Text("This book isn’t in your account.").foregroundStyle(DeskColor.muted)
       }
       if let book, !chapters.isEmpty {
         Section {
@@ -136,7 +136,7 @@ struct BookChapters: View {
       } label: {
         VStack(alignment: .leading, spacing: 4) {
           Text(next == 0 ? "Start reading" : "Continue reading").font(.subheadline)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(DeskColor.muted)
           Text(chapter.title).font(.system(.title2, design: .serif, weight: .semibold))
         }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
       }.buttonStyle(.plain)
@@ -151,21 +151,21 @@ struct BookChapters: View {
           Text("Downloading \(min(job.done + 1, job.units.count)) of \(job.units.count)")
             .monospacedDigit()
         }
-        Button("Cancel") { downloads.cancel(articleID) }.buttonStyle(.bordered)
+        Button("Cancel") { downloads.cancel(articleID) }.buttonStyle(DeskButton())
       }
     } else if remaining.isEmpty {
       Label("Whole book available offline", systemImage: "checkmark.circle")
-        .foregroundStyle(.secondary)
+        .foregroundStyle(DeskColor.muted)
     } else {
       if let job = downloads.jobs[articleID] {
         if let failure = job.failure {
-          Text(failure).font(.footnote).foregroundStyle(.secondary)
+          Text(failure).font(.footnote).foregroundStyle(DeskColor.muted)
         } else if !job.skipped.isEmpty {
           Text(
             job.skipped.count == 1
               ? "1 chapter has no text to download."
               : "\(job.skipped.count) chapters have no text to download."
-          ).font(.footnote).foregroundStyle(.secondary)
+          ).font(.footnote).foregroundStyle(DeskColor.muted)
         }
       }
       Button(
@@ -184,11 +184,11 @@ struct BookChapters: View {
         VStack(alignment: .leading, spacing: 4) {
           Text(chapter.title).font(.system(.headline, design: .serif))
           if let summary = chapter.summary {
-            Text(summary).font(.subheadline).foregroundStyle(.secondary).lineLimit(3)
+            Text(summary).font(.subheadline).foregroundStyle(DeskColor.muted).lineLimit(3)
           }
           if !chapter.details.isEmpty {
             Text(chapter.details.joined(separator: " · ")).font(.footnote)
-              .foregroundStyle(.secondary)
+              .foregroundStyle(DeskColor.muted)
           }
         }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
       }.buttonStyle(.plain)
@@ -201,12 +201,12 @@ struct BookChapters: View {
     if opening.active == String(chapter.id) {
       ProgressView().accessibilityLabel("Opening")
     } else if chapter.downloaded {
-      Image(systemName: "checkmark.circle").foregroundStyle(.secondary)
+      Image(systemName: "checkmark.circle").foregroundStyle(DeskColor.muted)
         .accessibilityLabel("Available offline")
     } else if job?.current == chapter.id {
       ProgressView().accessibilityLabel("Downloading")
     } else if job?.waiting.contains(chapter.id) == true {
-      Image(systemName: "clock").foregroundStyle(.secondary)
+      Image(systemName: "clock").foregroundStyle(DeskColor.muted)
         .accessibilityLabel("Waiting to download")
     } else if let owner = account.owner {
       Button("Download \(chapter.title)", systemImage: "arrow.down.circle") {
@@ -258,9 +258,9 @@ struct RetryRow: View {
 
   var body: some View {
     HStack {
-      Text(message).font(.footnote).foregroundStyle(.secondary)
+      Text(message).font(.footnote).foregroundStyle(DeskColor.muted)
       Spacer()
-      Button("Retry", action: retry).buttonStyle(.bordered)
+      Button("Retry", action: retry).buttonStyle(DeskButton())
     }
   }
 }

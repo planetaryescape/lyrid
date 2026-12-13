@@ -4,136 +4,9 @@ import { useConvex, useConvexAuth } from "convex/react";
 import { makeFunctionReference } from "convex/server";
 import type { Value } from "convex/values";
 import { useEffect } from "react";
+import { readerPaths } from "./ios-reader-paths";
+import { modelName } from "./models";
 import { sanitizeHtml } from "./sanitize";
-
-const queries = new Set([
-  "chatgpt:connection",
-  "documentImports:latest",
-  "citedArticles:byIds",
-  "scriptureKeeps:page",
-  "tags:articlesForTopic",
-  "userNotes:getPreviewById",
-  "ideaGraph:search",
-  "ideaGraph:node",
-  "ideaGraph:graph",
-  "readwise:status",
-  "feeds:removalPreview",
-  "feedSuggestions:list",
-  "feedPolling:status",
-  "feeds:list",
-  "dictionary:monthCount",
-  "dictionary:page",
-  "dictionary:senses",
-  "dictionary:headwords",
-  "dictionary:summary",
-  "tagMerge:pending",
-  "readingPages:overview",
-  "readingHabits:readingLinger",
-  "readingHabits:readingHabits",
-  "stats:readingTopics",
-  "stats:readingEngagement",
-  "stats:readingRoom",
-  "bible:translations",
-  "userSettings:getSpeechVoice",
-  "userSettings:getModels",
-  "bible:preferences",
-  "lovedArticles:getDueForReview",
-  "readerBootstrap:get",
-  "readerBootstrap:progress",
-  "sessions:getContinue",
-  "suggestions:forWindow",
-  "suggestions:moreForWindow",
-  "suggestions:shortestUnread",
-  "readingActivity:furthestPlace",
-  "highlights:listByArticle",
-  "highlights:listMine",
-  "userNotes:listByArticle",
-  "userNotes:listPreviews",
-  "userNotes:getBody",
-  "notesSearch:find",
-  "annotations:listByArticle",
-  "companionThreads:listKeptPreviews",
-  "companionThreads:getBody",
-  "companionThreads:listByArticle",
-  "articleMetadata:headers",
-  "articles:listUnread",
-  "home:upNextPage",
-  "titleSearch:matchTitles",
-  "titleSearch:matchText",
-  "books:get",
-  "savedArticles:page",
-  "savedArticles:isSaved",
-  "lovedArticles:page",
-  "lovedArticles:isLoved",
-  "impressions:listRecent",
-  "impressions:getByArticle",
-]);
-
-const actions = new Set([
-  "chatgpt:start",
-  "chatgpt:complete",
-  "chatgpt:disconnect",
-  "library:ask",
-  "library:find",
-  "companion:respond",
-  "actions/explainIdeaEdge:explain",
-  "actions/ideaNeighbours:similar",
-  "readwise:syncNow",
-  "feeds:pollNow",
-  "narration:prepare",
-  "speech:clip",
-  "actions/addArticleByUrl:add",
-  "actions/bible:catalogue",
-  "actions/bible:suggest",
-  "actions/bible:openReading",
-]);
-
-const mutations = new Set([
-  "documentImports:generateUploadUrl",
-  "documentImports:start",
-  "documentImports:dismiss",
-  "scriptureKeeps:remove",
-  "articles:archive",
-  "lookups:record",
-  "highlights:setColor",
-  "readingPages:prepareSource",
-  "ideaLinks:writeConnected",
-  "ideaLinks:unlink",
-  "ideaLinks:link",
-  "feedSuggestions:keep",
-  "feeds:remove",
-  "feeds:toggleActive",
-  "feeds:addBatch",
-  "feeds:add",
-  "dictionary:preparePage",
-  "tagMerge:keepBoth",
-  "tagMerge:accept",
-  "readingPages:setGoal",
-  "bible:setPreferences",
-  "userSettings:setSpeechVoice",
-  "userSettings:setModel",
-  "lovedArticles:advanceReview",
-  "lovedArticles:snooze",
-  "sessions:create",
-  "sessions:recordInteraction",
-  "sessions:updateStatus",
-  "articles:annotateAhead",
-  "userNotes:create",
-  "userNotes:update",
-  "userNotes:remove",
-  "highlights:create",
-  "highlights:remove",
-  "readingActivity:checkpoint",
-  "books:recordProgress",
-  "impressions:save",
-  "lovedArticles:love",
-  "lovedArticles:unlove",
-  "savedArticles:save",
-  "savedArticles:unsave",
-  "articles:restore",
-  "companionThreads:keep",
-  "companionThreads:remove",
-]);
 
 type ReaderCall = (
   owner: string,
@@ -141,10 +14,17 @@ type ReaderCall = (
   path: string,
   args: Record<string, Value>,
   signal?: AbortSignal,
+  onProgress?: (progress: {
+    text?: string;
+    model?: string;
+    modelName?: string;
+  }) => void,
 ) => Promise<unknown>;
 
 type ReaderWindow = Window & {
   marginaliaReader?: ReaderCall;
+  marginaliaGuest?: (details: Record<string, Value>) => Promise<unknown>;
+  marginaliaRefused?: boolean;
   webkit?: {
     messageHandlers?: {
       readingAccount?: { postMessage: (value: string) => void };
@@ -156,26 +36,27 @@ const identity = makeFunctionReference<"query", Record<string, never>, string>(
   "readerBootstrap:readerKey",
 );
 
+const admitted = makeFunctionReference<"query">("auth:currentReader");
+const requestAccess = makeFunctionReference<"mutation">("waitlist:request");
+
+const named = (row: Record<string, unknown>) =>
+  typeof row.model === "string"
+    ? { ...row, modelName: modelName(row.model) }
+    : row;
+
 export function readingClient(
   client: Pick<ConvexReactClient, "query" | "mutation" | "action">,
   active: () => boolean,
 ): ReaderCall {
-  return async (owner, kind, path, args, signal) => {
-    const allowed =
-      kind === "query"
-        ? queries
-        : kind === "mutation"
-          ? mutations
-          : kind === "action"
-            ? actions
-            : null;
-    if (!active() || !allowed?.has(path))
+  return async (owner, kind, path, args, signal, onProgress) => {
+    if (!active() || !readerPaths[kind]?.has(path))
       throw new Error("Unknown reading request");
     if (owner !== (await client.query(identity, {})) || !active())
       throw new Error("Account changed");
     signal?.throwIfAborted();
     if (
       path === "library:find" ||
+      path === "library:search" ||
       path === "library:ask" ||
       path === "companion:respond"
     ) {
@@ -192,34 +73,48 @@ export function readingClient(
       };
       const { checkedReaderTransport } = await import("./reader-transport");
       const transport = checkedReaderTransport(current);
-      if (path === "library:find") {
+      if (path === "library:find" || path === "library:search") {
         if (typeof args.question !== "string" || !args.question.trim())
           throw new Error("Enter a topic");
         const { postTopicSearch } = await import("./topic-search-request");
         await current();
-        const result = await postTopicSearch(
-          "find",
-          args.question,
-          requestSignal,
-          transport,
-        );
-        await current();
-        return result;
+        try {
+          const result = await postTopicSearch(
+            path === "library:find" ? "find" : "search",
+            args.question,
+            requestSignal,
+            transport,
+          );
+          await current();
+          return result;
+        } catch (thrown) {
+          if (!(thrown instanceof Response)) throw thrown;
+          const { readerRequestError } = await import("./companion");
+          const error = await readerRequestError(thrown, requestSignal);
+          throw error.code
+            ? Object.assign(error, { data: error.message })
+            : error;
+        }
       }
       const { streamFromConvex, ReaderRequestError } = await import(
         "./companion"
       );
       await current();
       let reply = "";
+      const onModel = (model: string | null) => {
+        if (model) onProgress?.({ model, modelName: modelName(model) });
+      };
+      const onText = (chunk: string) => {
+        reply += chunk;
+        onProgress?.({ text: chunk });
+      };
       if (path === "library:ask") {
         try {
           await streamFromConvex("/api/library", args, {
             signal: requestSignal,
             transport,
-            onModel: () => {},
-            onText: (chunk) => {
-              reply += chunk;
-            },
+            onModel,
+            onText,
           });
         } catch (error) {
           if (error instanceof ReaderRequestError && error.code)
@@ -229,14 +124,20 @@ export function readingClient(
         await current();
         return { text: reply.trim() };
       }
-      await streamFromConvex("/api/companion", args, {
-        signal: requestSignal,
-        transport,
-        onModel: () => {},
-        onText: (chunk) => {
-          reply += chunk;
-        },
-      });
+      try {
+        await streamFromConvex("/api/companion", args, {
+          signal: requestSignal,
+          transport,
+          onModel,
+          onText,
+        });
+      } catch (error) {
+        if (error instanceof ReaderRequestError && error.code)
+          throw Object.assign(new Error(error.message), {
+            data: error.message,
+          });
+        throw error;
+      }
       await current();
       if (!reply.trim()) throw new Error("No answer returned");
       return reply;
@@ -319,8 +220,9 @@ export function readingClient(
         "companionThreads:listByArticle",
       ].includes(path)
     ) {
-      return result.map(({ embedding: _embedding, ...row }) => row);
+      return result.map(({ embedding: _embedding, ...row }) => named(row));
     }
+    if (path === "summaries:getByArticle" && result) return named(result);
     if (path === "speech:clip" && result instanceof ArrayBuffer) {
       const bytes = new Uint8Array(result);
       let binary = "";
@@ -349,12 +251,18 @@ export function IOSReader({ signedOut }: { signedOut: boolean }) {
     const channel = host.webkit?.messageHandlers?.readingAccount;
     if (!channel || isLoading) return;
     if (!isAuthenticated) {
+      host.marginaliaGuest = (details) =>
+        client.mutation(requestAccess, details);
       if (signedOut) channel.postMessage("");
-      return;
+      return () => {
+        delete host.marginaliaGuest;
+      };
     }
     let active = true;
     const request = readingClient(client, () => active);
     async function connect() {
+      host.marginaliaRefused = (await client.query(admitted, {})) === null;
+      if (host.marginaliaRefused) throw new Error("No access");
       const owner = await client.query(identity, {});
       if (!active) return;
       host.marginaliaReader = request;

@@ -9,7 +9,8 @@ struct AccountLibrary: View {
   @Environment(AccountReader.self) var account
   let open: (Story) -> Void
   let downloads: () -> Void
-  let online: (URL) -> Void
+  let visit: (URL) -> Void
+  let signIn: () -> Void
   @Binding var request: LibraryRequest?
   @State private var path: [BookRoute] = []
   @State private var lastOwner: String?
@@ -21,7 +22,7 @@ struct AccountLibrary: View {
       Group {
         if let owner = account.owner {
           AccountShelves(
-            owner: owner, open: open, online: online, show: { path.append($0) }, request: $request
+            owner: owner, open: open, visit: visit, show: { path.append($0) }, request: $request
           ).id(owner)
         } else {
           ContentUnavailableView {
@@ -29,8 +30,8 @@ struct AccountLibrary: View {
           } description: {
             Text("Sign in or reconnect to see your shelves. Your downloads are on this device.")
           } actions: {
-            Button("Open downloads", action: downloads).buttonStyle(.glassProminent)
-            Button("Open account") { online(AccountReader.root) }.buttonStyle(.glass)
+            Button("Open downloads", action: downloads).buttonStyle(DeskButton(primary: true))
+            Button("Sign in", action: signIn).buttonStyle(DeskButton())
           }
         }
       }
@@ -76,12 +77,13 @@ private struct AccountShelves: View {
   @Environment(Library.self) var library
   let owner: String
   let open: (Story) -> Void
-  let online: (URL) -> Void
+  let visit: (URL) -> Void
   let show: (BookRoute) -> Void
   @Binding var request: LibraryRequest?
   @State private var shelf = AccountShelf.upNext
   @State private var lists = Dictionary(
     uniqueKeysWithValues: AccountShelf.allCases.map { ($0, ShelfList()) })
+  @State private var counts = ShelfCounts()
   @State private var search = ""
   @State private var tagged = false
   @State private var attempt = 0
@@ -109,18 +111,18 @@ private struct AccountShelves: View {
           }
           .labelStyle(.iconOnly)
         }.buttonStyle(.borderless).disabled(undoing)
-        if let undoError { Text(undoError).font(.footnote).foregroundStyle(.secondary) }
+        if let undoError { Text(undoError).font(.footnote).foregroundStyle(DeskColor.muted) }
       }
       if term.isEmpty {
         Picker("Shelf", selection: $shelf) {
-          ForEach(AccountShelf.allCases, id: \.self) { Text($0.rawValue) }
+          ForEach(AccountShelf.allCases, id: \.self) { Text(counts.label($0)) }
         }.pickerStyle(.menu).listRowSeparator(.hidden)
         if let list = lists[shelf] { contents(list, copies) }
         if shelf == .saved
           && (passages.loading || passages.failed || !passages.items.isEmpty
             || passages.cursor != nil)
         {
-          PassageShelf(owner: owner, passages: passages, online: online)
+          PassageShelf(owner: owner, passages: passages, visit: visit)
         }
       } else {
         Picker("Match", selection: $tagged) {
@@ -168,7 +170,7 @@ private struct AccountShelves: View {
         if let copy = copies.copy(of: id, unit: nil) {
           Button("Read download") { open(copy) }
         }
-        Button("Open in account") { online(AccountCopy.address(id)) }
+        Button("Try again") { visit(AccountCopy.address(id)) }
       }
       Button("Cancel", role: .cancel) {}
     } message: {
@@ -204,7 +206,7 @@ private struct AccountShelves: View {
     if shelf == .books && list.loaded {
       Text(
         "This shelf shows your five newest unfinished books and books with downloaded chapters. Search for a title to find another book."
-      ).font(.footnote).foregroundStyle(.secondary).listRowSeparator(.hidden)
+      ).font(.footnote).foregroundStyle(DeskColor.muted).listRowSeparator(.hidden)
     }
   }
 
@@ -224,7 +226,6 @@ private struct AccountShelves: View {
     }
     .contextMenu {
       Button("Manage on shelves", systemImage: "books.vertical") { editing = row }
-      Button("Open in account", systemImage: "book.pages") { online(AccountCopy.address(row.id)) }
     }
     .swipeActions(allowsFullSwipe: false) {
       Button("Manage", systemImage: "books.vertical") { editing = row }
@@ -243,6 +244,7 @@ private struct AccountShelves: View {
 
   private func undo(_ row: ShelfRow) {
     guard !undoing else { return }
+    Feedback.shared.tap()
     undoing = true
     Task {
       defer { undoing = false }
@@ -258,6 +260,7 @@ private struct AccountShelves: View {
 
   private func archive(_ row: ShelfRow) {
     guard !undoing else { return }
+    Feedback.shared.tap()
     undoing = true
     Task {
       defer { undoing = false }
@@ -277,8 +280,9 @@ private struct AccountShelves: View {
     async let articles: Void? = lists[shelf]?.reload {
       try await shelf.page(after: $0, from: account)
     }
+    async let totals: Void = counts.load(account)
     if shelf == .saved { await passages.load(owner, from: account) }
-    _ = await articles
+    _ = await (articles, totals)
   }
 
   private func more() async {
@@ -326,25 +330,25 @@ private struct AccountRow: View {
         if opening {
           ProgressView().accessibilityLabel("Opening")
         } else if row.kind == .book {
-          Image(systemName: "chevron.forward").font(.footnote).foregroundStyle(.tertiary)
+          Image(systemName: "chevron.forward").font(.footnote).foregroundStyle(DeskColor.muted)
             .accessibilityHidden(true)
         }
       }
       if let rating = row.rating, (1...5).contains(rating) {
         HStack(spacing: 2) {
           ForEach(1...5, id: \.self) { Image(systemName: $0 <= rating ? "star.fill" : "star") }
-        }.font(.caption).foregroundStyle(.secondary)
+        }.font(.caption).foregroundStyle(DeskColor.muted)
           .accessibilityElement(children: .ignore).accessibilityLabel("Rated \(rating) of 5")
       }
       if !row.details.isEmpty {
-        Text(row.details.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)
+        Text(row.details.joined(separator: " · ")).font(.subheadline).foregroundStyle(DeskColor.muted)
       }
       if let note = row.note, !note.isEmpty {
-        Text("“\(note)”").font(.callout).foregroundStyle(.secondary).lineLimit(2)
+        Text("“\(note)”").font(.callout).foregroundStyle(DeskColor.muted).lineLimit(2)
       }
       if let availability {
         Label(availability, systemImage: "checkmark.circle").font(.footnote)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(DeskColor.muted)
       }
     }.padding(.vertical, 8).contentShape(Rectangle())
   }

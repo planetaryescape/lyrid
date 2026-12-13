@@ -34,7 +34,7 @@ struct CompanionAnswer: Equatable {
         return (try await cloud(), false)
       } catch {
         try Task.checkCancellation()
-        refusal = ReaderError.unanswered
+        refusal = error as? Refusal ?? ReaderError.unanswered
       }
     }
     guard let device else { throw refusal }

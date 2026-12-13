@@ -60,7 +60,7 @@ struct RoomDictionary: View {
   @Environment(AccountReader.self) private var account
   let date: RoomDate
   let open: (Story) -> Void
-  let online: (URL) -> Void
+  let visit: (URL) -> Void
   @State private var query = ""
   @State private var settled = ""
   @State private var letter = ""
@@ -110,11 +110,11 @@ struct RoomDictionary: View {
           } else if query != settled {
             ProgressView("Searching")
           } else if summary.complete {
-            RoomHeads(query: settled, letter: letter, open: open, online: online).id([
+            RoomHeads(query: settled, letter: letter, open: open, visit: visit).id([
               settled, letter,
             ])
           } else {
-            RoomSenses(wordKey: nil, query: settled, open: open, online: online)
+            RoomSenses(wordKey: nil, query: settled, open: open, visit: visit)
           }
         }
       }.id(revision)
@@ -187,7 +187,7 @@ private struct RoomWordCount: View {
 private struct RoomHeads: View {
   let query, letter: String
   let open: (Story) -> Void
-  let online: (URL) -> Void
+  let visit: (URL) -> Void
   @State private var cursors = [String]()
 
   var body: some View {
@@ -205,7 +205,7 @@ private struct RoomHeads: View {
         }
         ForEach(index.page, id: \.wordKey) { head in
           Divider()
-          RoomEntry(head: head, open: open, online: online)
+          RoomEntry(head: head, open: open, visit: visit)
         }
         RoomPaging(
           cursors: $cursors, next: index.done ? nil : index.after,
@@ -218,20 +218,20 @@ private struct RoomHeads: View {
 private struct RoomEntry: View {
   let head: RoomWords.Head
   let open: (Story) -> Void
-  let online: (URL) -> Void
+  let visit: (URL) -> Void
   @State private var expanded = false
 
   var body: some View {
     DisclosureGroup(isExpanded: $expanded) {
       if expanded {
-        RoomSenses(wordKey: head.wordKey, query: "", open: open, online: online)
+        RoomSenses(wordKey: head.wordKey, query: "", open: open, visit: visit)
       }
     } label: {
       VStack(alignment: .leading, spacing: 6) {
         Text(head.wordKey).font(.system(.title2, design: .serif, weight: .semibold))
-        if !expanded { Text(head.preview).foregroundStyle(.secondary).lineLimit(3) }
+        if !expanded { Text(head.preview).foregroundStyle(DeskColor.muted).lineLimit(3) }
         if head.occurrences > 1 {
-          Text("Looked up \(head.occurrences) times").font(.footnote).foregroundStyle(.secondary)
+          Text("Looked up \(head.occurrences) times").font(.footnote).foregroundStyle(DeskColor.muted)
         }
       }.frame(minHeight: 44)
     }
@@ -242,7 +242,7 @@ private struct RoomSenses: View {
   let wordKey: String?
   let query: String
   let open: (Story) -> Void
-  let online: (URL) -> Void
+  let visit: (URL) -> Void
   @State private var cursors = [String]()
 
   var body: some View {
@@ -265,12 +265,12 @@ private struct RoomSenses: View {
             if let place = entry.place {
               RoomArticle(
                 title: entry.articleTitle ?? "Open original", place: place, open: open,
-                online: online)
+                visit: visit)
             } else {
-              Text("The original article was removed.").foregroundStyle(.secondary)
+              Text("The original article was removed.").foregroundStyle(DeskColor.muted)
             }
             Text(Date(timeIntervalSince1970: entry.createdAt / 1000), style: .date)
-              .font(.footnote).foregroundStyle(.secondary)
+              .font(.footnote).foregroundStyle(DeskColor.muted)
           }
         }
         RoomPaging(

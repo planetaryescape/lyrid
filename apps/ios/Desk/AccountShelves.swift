@@ -286,7 +286,7 @@ struct OfflineCopies {
     } catch {
       try Task.checkCancellation()
       switch error {
-      case ReaderError.licensed, ReaderError.changed: throw error
+      case ReaderError.changed: throw error
       default: break
       }
       guard let copy else { throw error }

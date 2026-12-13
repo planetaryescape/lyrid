@@ -29,8 +29,18 @@ import UniformTypeIdentifiers
     var failure: String?
   }
 
-  nonisolated static let limit = 32 * 1024 * 1024
+  enum Kind: String {
+    case epub, pdf
+
+    var megabytes: Int { self == .epub ? 32 : 60 }
+    var mime: String { self == .epub ? "application/epub+zip" : "application/pdf" }
+    var noun: String { self == .epub ? "book" : "PDF" }
+    var start: String { self == .epub ? "Reading the chapters" : "Reading the pages" }
+  }
+
   let file: URL
+  let kind: Kind
+  private(set) var parted = true
   private(set) var stage = Stage.sending
   @ObservationIgnored private var ticket: (owner: String, id: String)?
   @ObservationIgnored private var task: Task<Void, Never>?
@@ -44,11 +54,18 @@ import UniformTypeIdentifiers
     }
   ) {
     self.file = file
+    kind = Self.isBook(file) ? .epub : .pdf
     self.pause = pause
     self.post = post
   }
 
   static func isBook(_ url: URL) -> Bool { url.pathExtension.lowercased() == "epub" }
+
+  func explain(_ failure: String?) -> String {
+    guard kind == .pdf else { return Self.explain(failure) }
+    let copy = ImportCopy.failure(failure, epub: false)
+    return [copy.sentence, copy.detail].compactMap { $0 }.joined(separator: " ")
+  }
 
   static func explain(_ failure: String?) -> String {
     switch failure {
@@ -75,23 +92,23 @@ import UniformTypeIdentifiers
   func run(_ account: AccountReader) async throws {
     guard let owner = account.owner else {
       throw StoreError(
-        errorDescription: "Sign in first. Your account prepares the chapters of a book.")
+        errorDescription: "Sign in first. Your account prepares the \(kind.noun) for reading.")
     }
     if let ticket, ticket.owner == owner {
-      stage = .reading("Reading the chapters")
+      stage = .reading(kind.start)
       try await follow(ticket.id, owner, account)
       return
     }
-    let file = file
-    let (data, digest) = try await Task.detached { try Self.read(file) }.value
+    let (file, kind) = (file, kind)
+    let (data, digest) = try await Task.detached { try Self.read(file, kind) }.value
     guard account.owner == owner else { throw ReaderError.login }
     let address: String = try await account.mutate(
       "documentImports:generateUploadUrl",
-      ["sha256": digest, "size": data.count, "format": "epub"])
+      ["sha256": digest, "size": data.count, "format": kind.rawValue])
     guard let url = URL(string: address), url.scheme == "https" else { throw ReaderError.service }
     var request = URLRequest(url: url)
     request.httpMethod = "POST"
-    request.setValue("application/epub+zip", forHTTPHeaderField: "Content-Type")
+    request.setValue(kind.mime, forHTTPHeaderField: "Content-Type")
     request.timeoutInterval = 300
     let (body, response) = try await post(request, data)
     guard let code = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(code) else {
@@ -101,12 +118,15 @@ import UniformTypeIdentifiers
     guard account.owner == owner else { throw ReaderError.login }
     let receipt: Receipt = try await account.mutate(
       "documentImports:start",
-      ["storageId": stored.storageId, "fileName": file.lastPathComponent, "format": "epub"])
+      [
+        "storageId": stored.storageId, "fileName": file.lastPathComponent,
+        "format": kind.rawValue,
+      ])
     guard receipt.ok, let id = receipt.importId else {
       throw StoreError(errorDescription: receipt.error ?? "The upload didn’t finish. Try again.")
     }
     ticket = (owner, id)
-    stage = .reading("Reading the chapters")
+    stage = .reading(kind.start)
     try await follow(id, owner, account)
   }
 
@@ -127,28 +147,29 @@ import UniformTypeIdentifiers
       guard let latest, latest._id == id else {
         ticket = nil
         throw StoreError(
-          errorDescription: "Another import started. Find this book in Library when it’s ready.")
+          errorDescription: "Another import started. Find this \(kind.noun) in Library when it’s ready.")
       }
       switch latest.status {
       case "ready":
         guard let article = latest.articleId else { throw ReaderError.service }
+        parted = kind == .epub || (latest.units ?? 0) > 0
         stage = .ready(article: article, title: latest.title ?? file.lastPathComponent)
         return
       case "failed":
         ticket = nil
-        throw StoreError(errorDescription: Self.explain(latest.failure))
-      default: stage = .reading(Self.describe(latest))
+        throw StoreError(errorDescription: explain(latest.failure))
+      default: stage = .reading(describe(latest))
       }
     }
-    throw StoreError(errorDescription: Self.explain("too_slow"))
+    throw StoreError(errorDescription: explain("too_slow"))
   }
 
-  static func describe(_ progress: Progress) -> String {
+  func describe(_ progress: Progress) -> String {
     switch progress.step {
-    case "sections": "Finding the chapters"
+    case "sections": kind == .epub ? "Finding the chapters" : "Finding the sections"
     case "point":
       progress.units.map { "Preparing \(Int($0)) reading parts" } ?? "Preparing it for reading"
-    default: "Reading the chapters"
+    default: kind.start
     }
   }
 
@@ -157,14 +178,15 @@ import UniformTypeIdentifiers
     try? await account.send("documentImports:dismiss", ["importId": ticket.id])
   }
 
-  nonisolated static func read(_ file: URL) throws -> (Data, String) {
+  nonisolated static func read(_ file: URL, _ kind: Kind) throws -> (Data, String) {
     let scoped = file.startAccessingSecurityScopedResource()
     defer { if scoped { file.stopAccessingSecurityScopedResource() } }
     let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
     guard size > 0 else { throw StoreError(errorDescription: "That file is empty.") }
-    guard size <= limit else {
+    guard size <= kind.megabytes * 1024 * 1024 else {
       throw StoreError(
-        errorDescription: "That file is over 32 MB, which is more than Marginalia can read.")
+        errorDescription:
+          "That file is over \(kind.megabytes) MB, which is more than Marginalia can read.")
     }
     let data = try Data(contentsOf: file)
     return (data, SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
@@ -183,25 +205,31 @@ struct BookUploadSheet: View {
       Group {
         switch upload.stage {
         case .ready(let article, let title):
-          BookChapters(articleID: article, title: title, open: open)
-            .task { await upload.clear(account) }
+          Group {
+            if upload.parted {
+              BookChapters(articleID: article, title: title, open: open)
+            } else {
+              UploadedPDF(article: article, title: title, open: open)
+            }
+          }
+          .task { await upload.clear(account) }
         case .failed(let reason):
           ContentUnavailableView {
-            Label("This book wasn’t added", systemImage: "book.closed")
+            Label("This \(upload.kind.noun) wasn’t added", systemImage: "book.closed")
           } description: {
             Text(reason)
           } actions: {
             if account.owner == nil {
-              Button("Sign in", action: signIn).buttonStyle(.glassProminent)
+              Button("Sign in", action: signIn).buttonStyle(DeskButton(primary: true))
             } else {
-              Button("Try again") { upload.start(with: account) }.buttonStyle(.glassProminent)
+              Button("Try again") { upload.start(with: account) }.buttonStyle(DeskButton(primary: true))
             }
           }
-        case .sending: waiting("Sending the book to your account")
+        case .sending: waiting("Sending the \(upload.kind.noun) to your account")
         case .reading(let step): waiting(step)
         }
       }
-      .onPaper().navigationTitle("Add a book").navigationBarTitleDisplayMode(.inline)
+      .onPaper().navigationTitle("Add a \(upload.kind.noun)").navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
       }
@@ -214,11 +242,36 @@ struct BookUploadSheet: View {
       ProgressView()
       Text(upload.file.deletingPathExtension().lastPathComponent)
         .font(.system(.title2, design: .serif)).multilineTextAlignment(.center).lineLimit(3)
-      Text(step).font(.subheadline).foregroundStyle(.secondary)
-      Text("You can close this. The book appears in Library when it’s ready.")
-        .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+      Text(step).font(.subheadline).foregroundStyle(DeskColor.muted)
+      Text("You can close this. The \(upload.kind.noun) appears in Library when it’s ready.")
+        .font(.footnote).foregroundStyle(DeskColor.muted).multilineTextAlignment(.center)
     }
     .padding(32).frame(maxWidth: .infinity, maxHeight: .infinity)
     .accessibilityElement(children: .combine)
+  }
+}
+
+private struct UploadedPDF: View {
+  @Environment(AccountReader.self) private var account
+  let article: String
+  let title: String
+  let open: (Story) -> Void
+  @State private var opening = StoryOpening()
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 16) {
+      Text("Ready to read").font(.footnote).foregroundStyle(DeskColor.muted)
+      Text(title).font(.system(.title, design: .serif))
+        .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+      if let failure = opening.failure { Problem(failure) }
+      Button(opening.active == nil ? "Start reading" : "Opening…") {
+        Feedback.shared.tap()
+        opening.failure = nil
+        opening.begin(article) { open(try await account.readArticle(article)) }
+      }
+      .buttonStyle(DeskButton(primary: true)).disabled(opening.active != nil)
+    }
+    .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    .onDisappear { opening.cancel() }
   }
 }

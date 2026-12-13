@@ -14,9 +14,11 @@ struct ReaderSync: Codable, Equatable {
   var sendingStroke: PassageInk?
   var answers: [Int: String] = [:]
   var answerIDs: [Int: String] = [:]
-  var otherNotes: [Int: [String]] = [:]
+  var noteRows: [AccountNote]?
   var otherMarks: Set<Int> = []
-  var otherAnswers: [Int: [String]] = [:]
+  var droppedThreads: [String]?
+  var impressions: [String]?
+  var response: String?
   var favorite = false
   var saved = false
   var finished = false
@@ -41,6 +43,14 @@ struct ReaderSync: Codable, Equatable {
       || saved != (story.saved ?? false) || finished != story.finished
       || position != story.position || reflection != story.reflection || rating != story.rating
       || answers != (story.keptAnswers ?? [:])
+      || (impressions ?? []) != (story.impressions ?? []) || response != story.response
+      || threadsWaiting(story)
+  }
+}
+
+extension ReaderSync {
+  func threadsWaiting(_ story: Story) -> Bool {
+    droppedThreads?.isEmpty == false || story.keptThreads.contains(where: \.dirty)
   }
 }
 
@@ -54,28 +64,38 @@ struct AccountArticle: Decodable {
     let contentHtml: String?
     let finishedAt: Double?
     let uploadedFileName: String?
-    struct Bible: Decodable { var displayVersionId: Int? }
-    let bible: Bible?
+    let bible: Scripture?
+    let annotationStatus: String?
+    let skipReason: String?
   }
   var article: Content?
   var unitIndex: Int?
   var unitKey: String?
   var unitTitle: String?
   var isBook: Bool
+  var feed: StoryFeed?
+
+  var margin: MarginState? {
+    article?.annotationStatus.map { MarginState(status: $0, reason: article?.skipReason) }
+  }
 
   func download(for owner: String) throws -> Story {
     guard let article else { throw ReaderError.empty }
-    guard article.bible?.displayVersionId == nil else { throw ReaderError.licensed }
-    let lines = Story.paragraphs(
-      html: article.contentHtml, text: article.content, title: article.title)
-    guard !lines.isEmpty else { throw ReaderError.empty }
+    let text = Story.paragraphs(
+      html: article.contentHtml, text: article.content, title: article.title,
+      base: article.url.flatMap { URL(string: $0) })
+    guard !text.lines.isEmpty else { throw ReaderError.empty }
     let url = article.url.flatMap { URL(string: $0) }.flatMap {
       $0.isArticle && article.uploadedFileName == nil ? $0 : nil
     }
     let id = article._id + (unitIndex.map { "?unit=\($0)" } ?? "")
     var story = Story(
-      title: article.title, url: url, paragraphs: lines, author: article.author,
+      title: article.title, url: url, paragraphs: text.lines, author: article.author,
       remoteID: id, accountID: owner, bookPart: unitTitle)
+    story.looks = text.looks
+    story.scripture = article.bible
+    story.feed = feed
+    story.margin = margin
     story.finished = !isBook && article.finishedAt != nil
     story.sync = ReaderSync(
       article: article._id, unit: unitIndex, unitKey: unitKey, finished: story.finished)
@@ -83,11 +103,13 @@ struct AccountArticle: Decodable {
   }
 }
 
-struct AccountNote: Decodable {
+struct AccountNote: Codable, Equatable {
   let _id: String
   let selectedText: String
-  let contentPlain: String
-  let content: String?
+  var contentPlain: String
+  var content: String?
+  var annotationId: String?
+  var createdAt: Double?
 }
 
 struct AccountMark: Decodable {
@@ -102,21 +124,50 @@ struct AccountMark: Decodable {
 }
 
 struct AccountAnswer: Decodable {
-  struct Turn: Decodable {
-    let role: String
-    let content: String
-  }
   let _id: String
   let selection: String
   let paragraphIndex: Int?
-  let turns: [Turn]
+  let turns: [AnswerThread.Turn]
   let keptAt: Double?
+  let answerId: String?
+  let mode: String?
+  let question: String?
+  let model: String?
+  let modelName: String?
+  let paragraphEnd: Int?
+  let summaryDefinition: Bool?
+
+  func thread(in story: Story) -> AnswerThread {
+    let mode = mode.flatMap(AnswerThread.Mode.init) ?? .ask
+    let hint = story.native(paragraphIndex)
+    let unplaced = mode == .article || (mode == .define && hint == nil)
+    return AnswerThread(
+      id: answerId ?? _id, remoteID: _id, mode: mode, selection: selection, question: question,
+      paragraph: unplaced ? nil : story.anchor(selection, at: hint) ?? hint,
+      paragraphEnd: paragraphEnd.flatMap { story.native($0) }, inSummary: summaryDefinition,
+      turns: turns, model: model, modelName: modelName,
+      kept: keptAt != nil)
+  }
 }
 
 struct AccountRemark: Decodable {
+  let _id: String
+  let type: String
+  let fallacyName: String?
+  let articleRefId: String?
   let anchorText: String
   let content: String
+  let notePath: String?
+  let noteExcerpt: String?
   let wasDismissed: Bool?
+
+  func annotation(in story: Story) -> Annotation? {
+    guard wasDismissed != true, let paragraph = story.anchor(anchorText) else { return nil }
+    return Annotation(
+      id: _id, type: type, fallacyName: fallacyName, articleRefId: articleRefId,
+      anchorText: anchorText, content: content, notePath: notePath, noteExcerpt: noteExcerpt,
+      paragraph: paragraph)
+  }
 }
 
 struct AccountPlace: Decodable {
@@ -138,6 +189,7 @@ struct AccountPlace: Decodable {
 struct AccountImpression: Decodable {
   let note: String?
   let rating: Int?
+  let tags: [String]?
 }
 
 extension Story {
@@ -150,9 +202,20 @@ extension Story {
       return hint
     }
     if let exact = paragraphs.firstIndex(of: target) { return exact }
-    return paragraphs.firstIndex {
+    let whole = paragraphs.firstIndex {
       $0.split(whereSeparator: \.isWhitespace).joined(separator: " ").contains(target)
     }
+    let first = text.split(whereSeparator: \.isNewline).first.map(String.init)
+    guard whole == nil, let first, first != text else { return whole }
+    return anchor(first, at: hint)
+  }
+
+  func accountNotes(at index: Int) -> [AccountNote] {
+    (sync?.noteRows ?? []).filter { !$0.selectedText.isEmpty && anchor($0.selectedText) == index }
+  }
+
+  var articleNotes: [AccountNote] {
+    (sync?.noteRows ?? []).filter { $0.selectedText.isEmpty || anchor($0.selectedText) == nil }
   }
 }
 

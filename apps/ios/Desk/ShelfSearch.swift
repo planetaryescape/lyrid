@@ -138,7 +138,7 @@ struct ShelfMatches<Row: View>: View {
           ContentUnavailableView.search(text: term)
         } else if results.partial {
           Text("These are the closest matches. Add more detail to narrow the search.")
-            .font(.footnote).foregroundStyle(.secondary)
+            .font(.footnote).foregroundStyle(DeskColor.muted)
         }
       }
     }

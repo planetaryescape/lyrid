@@ -11,6 +11,7 @@ import {
   useState,
 } from "react";
 import type { StudySelection } from "./bible-study-selection";
+import { failureSentence } from "./failure-copy";
 
 type StudyTarget = {
   studyId: Id<"scriptureStudies">;
@@ -129,10 +130,10 @@ export function useScriptureStudy(
               selection,
               studyId: null,
               pending: false,
-              error:
-                error instanceof Error
-                  ? error.message
-                  : "The study could not start. Try again.",
+              error: failureSentence(
+                error,
+                "The study could not start. Try again.",
+              ),
             });
         } finally {
           if (admitting.current === dispatched) admitting.current = null;

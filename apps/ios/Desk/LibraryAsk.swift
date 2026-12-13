@@ -29,6 +29,7 @@ import SwiftUI
 
   private(set) var exchanges = [Exchange]()
   private(set) var waiting: String?
+  private(set) var partial = ""
   private(set) var problem: String?
 
   static func cited(_ answer: String) -> [String] {
@@ -63,10 +64,15 @@ import SwiftUI
     guard !question.isEmpty, waiting == nil else { return }
     waiting = question
     problem = nil
-    defer { waiting = nil }
+    partial = ""
+    defer {
+      waiting = nil
+      partial = ""
+    }
     do {
-      let reply: Reply = try await account.invoke(
-        "action", "library:ask", ["question": question, "history": history])
+      let reply: Reply = try await account.stream(
+        "library:ask", ["question": question, "history": history]
+      ) { [weak self] in self?.partial += $0.text ?? "" }
       try Task.checkCancellation()
       guard let text = reply.text, !text.isEmpty else {
         problem = reply.problem ?? "No answer came back. Try again."
@@ -124,7 +130,11 @@ struct LibraryAsk: View {
             if let question = thread.waiting {
               VStack(alignment: .leading, spacing: 12) {
                 Text(question).font(.system(.title3, design: .serif))
-                ProgressView("Looking through your library").font(.subheadline)
+                if thread.partial.isEmpty {
+                  ProgressView("Looking through your library").font(.subheadline)
+                } else {
+                  answer(thread.partial)
+                }
               }.id("waiting")
             }
             if let problem = thread.problem {
@@ -194,9 +204,7 @@ struct LibraryAsk: View {
     VStack(alignment: .leading, spacing: 14) {
       Text(item.question).font(.system(.title3, design: .serif))
         .accessibilityAddTraits(.isHeader)
-      Text(LibraryThread.styled(item.answer)).lineSpacing(5).textSelection(.enabled)
-        .padding(.leading, 14)
-        .overlay(alignment: .leading) { Rectangle().fill(DeskColor.rule).frame(width: 2) }
+      answer(item.answer)
       ForEach(item.articles) { row in
         Button {
           select(row.id, title: row.title)
@@ -215,6 +223,12 @@ struct LibraryAsk: View {
         }.buttonStyle(.plain)
       }
     }
+  }
+
+  private func answer(_ text: String) -> some View {
+    Text(LibraryThread.styled(text)).lineSpacing(5).textSelection(.enabled)
+      .padding(.leading, 14)
+      .overlay(alignment: .leading) { Rectangle().fill(DeskColor.rule).frame(width: 2) }
   }
 
   private var bar: some View {
@@ -236,6 +250,7 @@ struct LibraryAsk: View {
 
   private func send(_ question: String) {
     guard thread.waiting == nil else { return }
+    Feedback.shared.tap()
     typing = false
     draft = ""
     asking = Task {

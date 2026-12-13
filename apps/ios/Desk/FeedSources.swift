@@ -2,13 +2,12 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct FeedSources: View {
-  let online: (URL) -> Void
   @Environment(AccountReader.self) private var account
 
   var body: some View {
     Group {
       if let owner = account.owner {
-        FeedPanel(account: account, owner: owner, online: online).id(owner)
+        FeedPanel(account: account, owner: owner).id(owner)
       } else {
         ContentUnavailableView("Sign in to manage sources", systemImage: "person.crop.circle")
       }
@@ -20,13 +19,13 @@ private struct FeedPanel: View {
   @State private var model: FeedSubscriptions
   @State private var input = ""
   @State private var choosing = false
+  @State private var token = ""
+  @State private var disconnecting = false
   @State private var removal: FeedSubscription?
   @Environment(\.scenePhase) private var phase
-  let online: (URL) -> Void
 
-  init(account: AccountReader, owner: String, online: @escaping (URL) -> Void) {
+  init(account: AccountReader, owner: String) {
     _model = State(initialValue: FeedSubscriptions(account: account, owner: owner))
-    self.online = online
   }
 
   var body: some View {
@@ -38,12 +37,15 @@ private struct FeedPanel: View {
             .disabled(model.refreshing)
         }
       }
+      Section {
+        SourceHealthRow(readwise: model.readwise, refreshing: model.refreshing)
+      }
       addSection
       if let progress = model.progress { importSection(progress) }
       if let feeds = model.feeds {
         Section("Subscriptions") {
           if feeds.isEmpty {
-            Text("No subscriptions yet.").foregroundStyle(.secondary)
+            Text("No subscriptions yet.").foregroundStyle(DeskColor.muted)
           } else {
             checkSection
             ForEach(feeds) { feed in subscription(feed) }
@@ -53,6 +55,9 @@ private struct FeedPanel: View {
         ProgressView("Loading sources…")
       }
       readwiseSection
+      Section {
+        NavigationLink("Sending from other apps") { ConnectedApps() }
+      }
     }
     .sheet(item: $removal) { FeedRemoval(feed: $0, model: model) }
     .fileImporter(
@@ -114,6 +119,7 @@ private struct FeedPanel: View {
       model.failure = "You already subscribe to this feed."
       return
     }
+    Feedback.shared.tap()
     Task {
       await model.perform("Couldn’t add this feed. Check the URL and your subscriptions.") {
         let batch = FeedImport(entries: [entry], owner: model.owner)
@@ -139,7 +145,10 @@ private struct FeedPanel: View {
         ProgressView("Checking feeds…")
       }
     } else {
-      Button("Check now", systemImage: "arrow.clockwise") { Task { await model.check() } }
+      Button("Check now", systemImage: "arrow.clockwise") {
+        Feedback.shared.tap()
+        Task { await model.check() }
+      }
         .disabled(model.busy)
     }
   }
@@ -180,7 +189,7 @@ private struct FeedPanel: View {
       } else if checking && feed.checkingSince != nil {
         ProgressView("Checking…")
       } else if let error = feed.lastError {
-        Text(error).foregroundStyle(.red)
+        Text(error).foregroundStyle(DeskColor.ink)
       }
       if feed.isActive, let hint = model.suggestions.first(where: { $0.feedId == feed.id }) {
         Divider()
@@ -197,7 +206,7 @@ private struct FeedPanel: View {
             }
           }
           Button("Unsubscribe…", role: .destructive) { removal = feed }
-        }.buttonStyle(.bordered).disabled(model.busy)
+        }.buttonStyle(DeskButton()).disabled(model.busy)
       }
     }.font(.subheadline).padding(.vertical, 4)
   }
@@ -228,13 +237,20 @@ private struct FeedPanel: View {
                       ? "Subscribed"
                       : result.status == .duplicate ? "Already subscribed" : "Invalid feed")
                 )
-                .font(.footnote).foregroundStyle(.secondary)
+                .font(.footnote).foregroundStyle(DeskColor.muted)
               }
             }
           }.navigationTitle("Import details")
         }
       }
     }
+  }
+
+  private func connect() {
+    let key = token.trimmed
+    guard !key.isEmpty else { return }
+    token = ""
+    Task { await model.connectReadwise(key) }
   }
 
   private var readwiseSection: some View {
@@ -250,7 +266,7 @@ private struct FeedPanel: View {
           if let date = reader.checkedAt ?? reader.syncedAt {
             Text("Last checked \(Date(timeIntervalSince1970: date / 1000), style: .relative) ago")
           }
-          if let error = reader.error { Text(error).foregroundStyle(.red) }
+          if let error = reader.error { Text(error).foregroundStyle(DeskColor.ink) }
           if let progress = reader.progress {
             if syncing { ProgressView(progress.phase) }
             Text(
@@ -271,8 +287,23 @@ private struct FeedPanel: View {
           )
         }
       }
-      Button("Manage Readwise and API tokens", systemImage: "arrow.up.right.square") {
-        online(AccountReader.root.appending(path: "feeds"))
+      if let reader = model.readwise, reader.source != "saved" {
+        if reader.source == "deployment" {
+          Text("This uses the reader’s shared Readwise token. Connect your own to replace it.")
+            .font(.footnote).foregroundStyle(DeskColor.pencil)
+        }
+        SecureField("Readwise access token", text: $token).plainInput().onSubmit(connect)
+        Button("Connect Readwise", action: connect).disabled(model.busy || token.trimmed.isEmpty)
+        Link("Get your token", destination: URL(string: "https://readwise.io/access_token")!)
+      } else if model.readwise?.source == "saved" {
+        Button("Disconnect Readwise", role: .destructive) { disconnecting = true }
+          .disabled(model.busy)
+          .confirmationDialog(
+            "Disconnect Readwise? Articles already imported stay in your library.",
+            isPresented: $disconnecting, titleVisibility: .visible
+          ) {
+            Button("Disconnect", role: .destructive) { Task { await model.disconnectReadwise() } }
+          }
       }
     }
   }

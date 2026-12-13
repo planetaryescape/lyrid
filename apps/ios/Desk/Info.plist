@@ -68,6 +68,17 @@
 	<true/>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Unlock your downloaded reading when you are offline.</string>
+	<key>UIAppFonts</key>
+	<array>
+		<string>Literata.ttf</string>
+		<string>Literata-Italic.ttf</string>
+		<string>AtkinsonHyperlegible-Regular.ttf</string>
+		<string>AtkinsonHyperlegible-Bold.ttf</string>
+		<string>AtkinsonHyperlegible-Italic.ttf</string>
+		<string>AtkinsonHyperlegible-BoldItalic.ttf</string>
+		<string>CinzelDecorative-Bold.ttf</string>
+		<string>UnifrakturMaguntia-Book.ttf</string>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

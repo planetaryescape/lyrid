@@ -9,6 +9,7 @@ import { BookOpen, ChevronLeft, ChevronRight, Columns2, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useState } from "react";
 import { toast } from "sonner";
+import { failureSentence } from "@/lib/failure-copy";
 import type { useBibleDisplay } from "@/lib/use-bible-display";
 import { BibleBrowser } from "./bible-browser";
 
@@ -239,9 +240,7 @@ export function BibleChapterNavigation({
       router.push(`/read/${id}`);
     } catch (error) {
       toast.error(
-        error instanceof Error
-          ? error.message
-          : "Couldn't open that chapter. Try again.",
+        failureSentence(error, "Couldn't open that chapter. Try again."),
       );
     } finally {
       setBusy(false);

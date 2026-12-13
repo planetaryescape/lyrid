@@ -25,14 +25,14 @@ struct IdeaMapPanel: View {
           switch panel {
           case .compose(let node, let prompt):
             Text(prompt ?? node.label).font(.system(.body, design: .serif))
-              .foregroundStyle(.secondary).lineLimit(6)
+              .foregroundStyle(DeskColor.muted).lineLimit(6)
             TextField("Your note", text: $draft, axis: .vertical).lineLimit(5...15)
               .focused($focused).task { focused = true }
-              .padding().background(.quaternary, in: .rect(cornerRadius: 14))
+              .padding().background(DeskColor.chip, in: .rect(cornerRadius: 14))
           case .connection(let graph, let edge, let explain):
             if let a = graph.node(edge.a), let b = graph.node(edge.b) {
               Text(a.label).font(.system(.title3, design: .serif))
-              Image(systemName: "link").foregroundStyle(.secondary).accessibilityHidden(true)
+              Image(systemName: "link").foregroundStyle(DeskColor.muted).accessibilityHidden(true)
               Text(b.label).font(.system(.title3, design: .serif))
               Divider()
               if edge.needsAi && !explain && attempt == 0 {
@@ -45,7 +45,7 @@ struct IdeaMapPanel: View {
               }
               if edge.linked {
                 Button("Remove link", role: .destructive) { remove = true }
-                  .buttonStyle(.glass)
+                  .buttonStyle(DeskButton())
                   .confirmationDialog(
                     "Remove this link? Both ideas will stay in your notes.",
                     isPresented: $remove, titleVisibility: .visible
@@ -53,15 +53,15 @@ struct IdeaMapPanel: View {
                     Button("Remove link", role: .destructive) { save() }
                   }
               } else {
-                Button("Keep this link", systemImage: "link") { save() }.buttonStyle(
-                  .glassProminent)
+                Button("Keep this link", systemImage: "link") { save() }
+                  .buttonStyle(DeskButton(primary: true))
               }
             }
           }
           if working { ProgressView("Saving") }
           if failed {
             Text("Couldn’t confirm the change. Check the map before trying again.")
-              .font(.callout).foregroundStyle(.secondary)
+              .font(.callout).foregroundStyle(DeskColor.muted)
           }
         }.frame(maxWidth: 600, alignment: .leading).padding()
       }

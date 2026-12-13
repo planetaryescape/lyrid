@@ -22,18 +22,22 @@ struct IdeaGraph: Decodable {
     var id: String { key }
     var reference: Reference { Reference(key: key, via: via) }
 
-    var title: String {
+    static let kinds = ["note", "highlight", "answer", "vault", "article"]
+    var title: String { Self.title(kind) }
+    var symbol: String { Self.symbol(kind) }
+
+    static func title(_ kind: String) -> String {
       switch kind {
       case "note": "Your note"
       case "highlight": "Your highlight"
-      case "answer": "Kept answer"
+      case "answer": "Marginalia’s answer, kept"
       case "vault": "From your vault"
       case "article": "Article"
       default: "Idea"
       }
     }
 
-    var symbol: String {
+    static func symbol(_ kind: String) -> String {
       switch kind {
       case "note": "pencil.line"
       case "highlight": "highlighter"

@@ -2,13 +2,13 @@ import SwiftUI
 
 struct IdeaMap: View {
   let open: (Story, Int) -> Void
-  let online: (URL) -> Void
+  let visit: (URL) -> Void
   @Environment(AccountReader.self) private var account
 
   var body: some View {
     Group {
       if let owner = account.owner {
-        IdeaBrowser(owner: owner, open: open, online: online).id(owner)
+        IdeaBrowser(owner: owner, open: open, visit: visit).id(owner)
       } else {
         ContentUnavailableView("Sign in to explore ideas", systemImage: "person.crop.circle")
       }
@@ -22,7 +22,7 @@ struct IdeaMap: View {
 private struct IdeaBrowser: View {
   let owner: String
   let open: (Story, Int) -> Void
-  let online: (URL) -> Void
+  let visit: (URL) -> Void
   @Environment(AccountReader.self) private var account
   @Environment(\.dynamicTypeSize) private var typeSize
   @State private var model = IdeaMapModel()
@@ -70,7 +70,7 @@ private struct IdeaBrowser: View {
       isPresented: Binding(
         get: { problem != nil }, set: { if !$0 { problem = nil } }), presenting: problem
     ) { url in
-      Button("Open in account") { online(url) }
+      Button("Try again") { visit(url) }
       Button("Cancel", role: .cancel) {}
     }
   }
@@ -83,7 +83,7 @@ private struct IdeaBrowser: View {
         }.labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44).disabled(model.loading)
       }
       HStack {
-        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+        Image(systemName: "magnifyingglass").foregroundStyle(DeskColor.muted)
         TextField("Find an idea", text: $query).focused($focused)
           .textInputAutocapitalization(.never).autocorrectionDisabled()
         if !query.isEmpty {
@@ -91,17 +91,17 @@ private struct IdeaBrowser: View {
             query = ""
             focused = false
           }
-          .labelStyle(.iconOnly).foregroundStyle(.secondary).frame(minHeight: 44)
+          .labelStyle(.iconOnly).foregroundStyle(DeskColor.muted).frame(minHeight: 44)
         }
       }
       .padding(.horizontal, 14).frame(minHeight: 46)
-      .background(.quaternary, in: .capsule)
+      .background(DeskColor.chip, in: .capsule)
     }
   }
 
   @ViewBuilder private var results: some View {
     if term.count < 2 {
-      Text("Type at least two characters.").foregroundStyle(.secondary)
+      Text("Type at least two characters.").foregroundStyle(DeskColor.muted)
     } else if searching {
       ProgressView("Finding ideas")
     } else if searchFailed {
@@ -131,10 +131,11 @@ private struct IdeaBrowser: View {
             }
           )
           .id(graph.nodes.map(\.reference))
+          IdeaMapLegend(kinds: graph.kinds)
         }
         idea(centre, detail).id("detail")
         if graph.nodes.count == 1 && detail.canWrite {
-          Text("Write a connected note to start a thread here.").foregroundStyle(.secondary)
+          Text("Write a connected note to start a thread here.").foregroundStyle(DeskColor.muted)
         } else if graph.nodes.count > 1 {
           Text("Connections").font(.headline).accessibilityAddTraits(.isHeader)
           ForEach(graph.nodes.filter { $0.key != centre.key }) { node in
@@ -158,8 +159,11 @@ private struct IdeaBrowser: View {
                   panel = .connection(graph, edge)
                 } label: {
                   Label(
-                    other?.key == centre.key
-                      ? "Why these connect" : "Connection to \(other?.label ?? "another idea")",
+                    [
+                      other?.key == centre.key
+                        ? "Why these connect" : "Connection to \(other?.label ?? "another idea")",
+                      edge.phrase,
+                    ].filter { !$0.isEmpty }.joined(separator: " · "),
                     systemImage: "link"
                   ).font(.subheadline).multilineTextAlignment(.leading)
                     .frame(minHeight: 44)
@@ -183,11 +187,11 @@ private struct IdeaBrowser: View {
     } label: {
       HStack {
         VStack(alignment: .leading, spacing: 4) {
-          Label(node.title, systemImage: node.symbol).font(.caption).foregroundStyle(.secondary)
+          Label(node.title, systemImage: node.symbol).font(.caption).foregroundStyle(DeskColor.muted)
           Text(node.label).font(.system(.body, design: .serif)).multilineTextAlignment(.leading)
         }
         Spacer()
-        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+        Image(systemName: "chevron.right").font(.caption).foregroundStyle(DeskColor.muted)
       }.frame(minHeight: 44).contentShape(Rectangle())
     }.buttonStyle(.plain)
   }
@@ -196,17 +200,17 @@ private struct IdeaBrowser: View {
     VStack(alignment: .leading, spacing: 12) {
       Label(node.title, systemImage: node.symbol).font(.subheadline.weight(.medium))
         .accessibilityAddTraits(.isHeader)
-      if let prompt = detail.prompt { Text(prompt).font(.callout).foregroundStyle(.secondary) }
-      if let quote = detail.quote { Text(quote).italic().foregroundStyle(.secondary) }
+      if let prompt = detail.prompt { Text(prompt).font(.callout).foregroundStyle(DeskColor.muted) }
+      if let quote = detail.quote { Text(quote).italic().foregroundStyle(DeskColor.muted) }
       Text(detail.text).font(.system(.body, design: node.kind == "answer" ? .default : .serif))
         .lineSpacing(5).textSelection(.enabled)
         .padding(.leading, node.kind == "note" ? 12 : 0)
         .overlay(alignment: .leading) {
-          if node.kind == "note" { Rectangle().fill(.tint).frame(width: 2) }
+          if node.kind == "note" { Rectangle().fill(DeskColor.pencil).frame(width: 2) }
         }
-      if let path = detail.filePath { Text(path).font(.caption).foregroundStyle(.secondary) }
+      if let path = detail.filePath { Text(path).font(.caption).foregroundStyle(DeskColor.muted) }
       Text(Date(timeIntervalSince1970: detail.createdAt / 1000), style: .date)
-        .font(.caption).foregroundStyle(.secondary)
+        .font(.caption).foregroundStyle(DeskColor.muted)
       if detail.articleId != nil {
         Button {
           go(detail)
@@ -220,14 +224,14 @@ private struct IdeaBrowser: View {
         if node.kind != "article" {
           Button("Reply", systemImage: "arrowshape.turn.up.left") {
             panel = .compose(node, detail.text)
-          }.buttonStyle(.glass)
+          }.buttonStyle(DeskButton())
         }
         Button("New connected note", systemImage: "square.and.pencil") {
           panel = .compose(node, nil)
-        }.buttonStyle(.glass)
+        }.buttonStyle(DeskButton())
       } else if node.kind == "vault" {
         Text("You can write beside a vault note once it connects to an article.")
-          .font(.callout).foregroundStyle(.secondary)
+          .font(.callout).foregroundStyle(DeskColor.muted)
       }
     }.frame(maxWidth: .infinity, alignment: .leading)
   }
@@ -269,8 +273,6 @@ private struct IdeaBrowser: View {
         guard account.owner == owner else { return }
         let story = try await account.readArticle(article, unit: place.unit)
         if account.owner == owner { open(story, place.index(in: story)) }
-      } catch ReaderError.licensed {
-        if account.owner == owner { online(place.url) }
       } catch {
         if account.owner == owner { problem = place.url }
       }
