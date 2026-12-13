@@ -77,7 +77,9 @@ extension AccountReader {
       } else if normalized(state.reflection) != normalized(remote?.note)
         && normalized(remote?.note) != normalized(start.reflection)
       {
-        throw ReaderError.conflict
+        let both = [remote?.note, start.reflection].compactMap { $0 }.joined(separator: "\n\n")
+        updated.reflection = both
+        fields["note"] = both
       } else {
         fields["note"] = start.reflection ?? ""
       }
@@ -313,7 +315,7 @@ extension AccountReader {
     for i in story.marks where state.marks[i] == nil && story.paragraphs.indices.contains(i) {
       let text = story.paragraphs[i]
       if let same = rows.first(where: { row in
-        row.paragraphIndex == i && row.text == text && row.kind == "highlight"
+        story.native(row.paragraphIndex) == i && row.text == text && row.kind == "highlight"
           && row.source != "reader"
           && !(state.ink ?? [:]).values.contains(where: { ink in ink.remote == row._id })
       }) {
@@ -322,7 +324,7 @@ extension AccountReader {
         var args = state.scope
         args["kind"] = "highlight"
         args["text"] = text
-        args["paragraphIndex"] = i
+        args["paragraphIndex"] = story.shared(i)
         let created: String = try await mutate("highlights:create", args)
         state.marks[i] = created
       }
@@ -330,7 +332,7 @@ extension AccountReader {
     state.otherMarks = Set(
       rows.compactMap { row in
         if owned.contains(row._id) || state.marks.values.contains(row._id) { return nil }
-        return story.anchor(row.text, at: row.paragraphIndex)
+        return story.anchor(row.text, at: story.native(row.paragraphIndex))
       })
   }
 
@@ -356,7 +358,7 @@ extension AccountReader {
         args["answerId"] = story.id.uuidString + "-\(i)" + suffix
         args["mode"] = "ask"
         args["selection"] = story.paragraphs[i]
-        args["paragraphIndex"] = i
+        args["paragraphIndex"] = story.shared(i)
         args["turns"] = [["role": "assistant", "content": value]]
         args["model"] = "Marginalia for iOS"
         let id: String = try await mutate("companionThreads:keep", args)
@@ -373,7 +375,7 @@ extension AccountReader {
     for row in rows
     where row.keptAt != nil && !owned.contains(row._id) && !state.answerIDs.values.contains(row._id)
     {
-      if let i = story.anchor(row.selection, at: row.paragraphIndex),
+      if let i = story.anchor(row.selection, at: story.native(row.paragraphIndex)),
         let answer = row.turns.last(where: { $0.role == "assistant" })
       {
         state.otherAnswers[i, default: []].append(answer.content)

@@ -49,8 +49,8 @@ struct DeviceDictionary: View {
                 Text(item.lookup.word).font(.system(.title2, design: .serif)).bold()
                 Text(item.lookup.sense)
                 Text(item.lookup.sentence).font(.system(.body, design: .serif)).italic()
-                Text(item.story.title).font(.subheadline).foregroundStyle(.secondary)
-                Text(item.lookup.date, style: .date).font(.caption).foregroundStyle(.secondary)
+                Text(item.story.title).font(.subheadline).foregroundStyle(DeskColor.muted)
+                Text(item.lookup.date, style: .date).font(.caption).foregroundStyle(DeskColor.muted)
               }.padding(.vertical, 6)
             }
             .buttonStyle(.plain)

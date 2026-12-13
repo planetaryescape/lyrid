@@ -1,0 +1,103 @@
+import SwiftUI
+
+struct ThemeSwatches: View {
+  @State private var look = DeskLook.shared
+  @Environment(\.colorScheme) private var scheme
+
+  private func palette(_ theme: DeskTheme) -> DeskPalette {
+    theme.palette ?? (scheme == .dark ? .night : .paper)
+  }
+
+  var body: some View {
+    LazyVGrid(columns: [GridItem(.adaptive(minimum: 68), spacing: 12)], spacing: 14) {
+      ForEach(DeskTheme.allCases) { theme in
+        let chosen = look.theme == theme
+        Button {
+          look.theme = theme
+        } label: {
+          VStack(spacing: 6) {
+            Text("Aa").font(.system(.title3, design: .serif))
+              .foregroundStyle(Color(hex: palette(theme).ink))
+              .frame(maxWidth: .infinity, minHeight: 48)
+              .background(Color(hex: palette(theme).page), in: .rect(cornerRadius: 8))
+              .overlay {
+                RoundedRectangle(cornerRadius: 8)
+                  .strokeBorder(chosen ? DeskColor.ink : DeskColor.rule, lineWidth: chosen ? 2 : 1)
+              }
+            Text(theme.label).font(.caption)
+              .foregroundStyle(chosen ? DeskColor.ink : DeskColor.muted)
+          }.contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(theme.label) theme")
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+      }
+    }.padding(.vertical, 8)
+  }
+}
+
+struct TypePanel: View {
+  @State private var type = ReadingType.shared
+  @ScaledMetric private var base = 20.0
+
+  var body: some View {
+    Section("Theme") { ThemeSwatches() }
+    Section("Text") {
+      TypeSample(choice: type.choice, size: base * type.choice.scale)
+      Picker("Typeface", selection: $type.choice.face) {
+        ForEach(Typeface.allCases) { Text($0.label).tag($0) }
+      }
+      LabeledContent("Size") {
+        Slider(value: $type.choice.scale, in: ReadingType.scales, step: 0.05)
+          .frame(maxWidth: 190).tint(DeskColor.track)
+          .accessibilityValue(type.choice.scale.formatted(.percent.precision(.fractionLength(0))))
+      }
+      Picker("Spacing", selection: $type.choice.spacing) {
+        Text("Snug").tag(0.16)
+        Text("Even").tag(0.32)
+        Text("Airy").tag(0.5)
+      }
+      Picker("Width", selection: $type.choice.width) {
+        Text("Narrow").tag(520.0)
+        Text("Even").tag(660.0)
+        Text("Wide").tag(800.0)
+      }
+      Picker("Paragraphs", selection: $type.choice.indented) {
+        Text("Spaced").tag(false)
+        Text("Indented").tag(true)
+      }
+      Toggle("Justify text", isOn: $type.choice.justified)
+      Picker("Drop cap", selection: $type.choice.dropCap) {
+        ForEach(DropCap.allCases) { Text($0.label).tag($0) }
+      }
+      if type.choice.dropCap != .off {
+        Stepper(
+          "Drop cap height: \(type.choice.dropLines) lines", value: $type.choice.dropLines,
+          in: 2...4)
+      }
+      Button("Reset text settings") { type.reset() }
+        .disabled(type.choice == TypeChoice())
+    }
+  }
+}
+
+struct TypeSample: View {
+  let choice: TypeChoice
+  let size: CGFloat
+
+  var body: some View {
+    PassageText(
+      line: "What stays with us when we close a book? Some of it waits in the margin.",
+      choice: choice, size: size, opening: true
+    )
+    .padding(.vertical, 8).allowsHitTesting(false)
+  }
+}
+
+extension Color {
+  init(hex: UInt32) {
+    self.init(
+      red: Double(hex >> 16 & 0xFF) / 255, green: Double(hex >> 8 & 0xFF) / 255,
+      blue: Double(hex & 0xFF) / 255)
+  }
+}

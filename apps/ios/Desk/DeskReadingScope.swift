@@ -20,7 +20,7 @@ struct BibleChoice: View {
   @Environment(AccountReader.self) private var account
   let time: DeskTime?
   let question: String
-  let online: () -> Void
+  let visit: (URL) -> Void
   @State private var results: Suggestions?
   @State private var index = 0
   @State private var attempt = 0
@@ -49,8 +49,7 @@ struct BibleChoice: View {
                   let id: String = try await account.invoke(
                     "action", "actions/bible:openReading", ["reference": passage.reference])
                   guard opening else { return }
-                  account.open(AccountReader.root.appending(path: "read").appending(path: id))
-                  online()
+                  visit(AccountCopy.address(id))
                 } catch { errorText = "Couldn’t open this passage." }
               }
             }.buttonStyle(DeskButton(primary: true))

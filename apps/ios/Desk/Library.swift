@@ -14,6 +14,8 @@ struct Story: Identifiable, Codable, Equatable {
   var bookPart: String?
   var sync: ReaderSync?
   var pageSource: PageSource?
+  var looks: [Int: LineLook]?
+  var scripture: Scripture?
   var readingTimes: [UUID: ReadingTime]?
   var position = 0
   var audioPosition = 0
@@ -51,7 +53,7 @@ struct Story: Identifiable, Codable, Equatable {
   }
 
   static func extract(_ html: String, url: URL) throws -> Story {
-    let doc = try SwiftSoup.parse(html)
+    let doc = try SwiftSoup.parse(html, url.absoluteString)
     try doc.select("nav,footer,aside,form,button,select,dialog,[hidden]").remove()
     let articles = try doc.select("article, main").array()
       .map { (element: $0, length: try $0.text().count) }
@@ -60,30 +62,31 @@ struct Story: Identifiable, Codable, Equatable {
     ].compactMap { $0 }
     let headings = try roots.flatMap { try $0.select("h1").array() }.map { try $0.text() }
     let title = try headings.first { !$0.isEmpty } ?? doc.title()
-    var lines: [String] = []
-    for root in roots where lines.isEmpty { lines = try blocks(in: root, without: title) }
-    guard !lines.isEmpty else { throw ReaderError.empty }
-    return Story(
-      title: title.isEmpty ? url.host() ?? "Article" : title, url: url, paragraphs: lines,
+    var text = RichText()
+    for root in roots where text.lines.isEmpty { text = try blocks(in: root, without: title) }
+    guard !text.lines.isEmpty else { throw ReaderError.empty }
+    var story = Story(
+      title: title.isEmpty ? url.host() ?? "Article" : title, url: url, paragraphs: text.lines,
       author: try doc.select("meta[name=author]").first()?.attr("content"))
+    story.looks = text.looks
+    return story
   }
 
-  static func blocks(in root: Element, without title: String) throws -> [String] {
+  static func blocks(in root: Element, without title: String) throws -> RichText {
     try root.select("script,style,noscript,template,iframe,svg,textarea").remove()
     for heading in try root.select("h1").array() where try heading.text() == title {
       try heading.remove()
     }
     let reader = BlockReader()
     try root.traverse(reader)
-    reader.flush()
-    return reader.blocks
+    return reader.finish()
   }
 
-  static func paragraphs(html: String?, text: String?, title: String) -> [String] {
-    let plain = split(text ?? "")
-    guard let html, let body = try? SwiftSoup.parse(html).body(),
+  static func paragraphs(html: String?, text: String?, title: String, base: URL? = nil) -> RichText {
+    let plain = RichText(lines: split(text ?? ""))
+    guard let html, let body = try? SwiftSoup.parse(html, base?.absoluteString ?? "").body(),
       let length = try? body.text().filter({ !$0.isWhitespace }).count,
-      let blocks = try? blocks(in: body, without: title), !blocks.isEmpty
+      let blocks = try? blocks(in: body, without: title), !blocks.lines.isEmpty
     else { return plain }
     let decoded = (try? Parser.unescapeEntities(text ?? "", false)) ?? text ?? ""
     let expected = decoded.filter { !$0.isWhitespace }.count
@@ -92,11 +95,15 @@ struct Story: Identifiable, Codable, Equatable {
 
   static func importing(_ items: [DeskService.Item]) async -> [Story] {
     items.compactMap { item in
-      let lines = paragraphs(html: item.contentHtml, text: item.content, title: item.title)
-      guard !lines.isEmpty else { return nil }
       let url = URL(string: item.url).flatMap { $0.isArticle ? $0.secured : nil }
-      return Story(
-        title: item.title, url: url, paragraphs: lines, author: item.author, remoteID: item._id)
+      let text = paragraphs(
+        html: item.contentHtml, text: item.content, title: item.title, base: url)
+      guard !text.lines.isEmpty else { return nil }
+      var story = Story(
+        title: item.title, url: url, paragraphs: text.lines, author: item.author,
+        remoteID: item._id)
+      story.looks = text.looks
+      return story
     }
   }
 
@@ -133,51 +140,6 @@ struct Story: Identifiable, Codable, Equatable {
   }
 }
 
-private final class BlockReader: NodeVisitor {
-  private static let inline: Set = ["ins", "del", "s", "math"]
-  private(set) var blocks: [String] = []
-  private var buffer = ""
-  private var depth = 0
-
-  func head(_ node: Node, _ level: Int) {
-    if let text = node as? TextNode {
-      let value = text.getWholeText()
-      buffer += depth > 0 ? value : String(value.map { $0.isWhitespace ? " " : $0 })
-    } else if let element = node as? Element {
-      if element.tagName() == "br" { buffer += "\n" }
-      boundary(element)
-      if element.tagName() == "pre" { depth += 1 }
-    }
-  }
-
-  func tail(_ node: Node, _ level: Int) {
-    guard let element = node as? Element else { return }
-    boundary(element)
-    if element.tagName() == "pre" { depth -= 1 }
-  }
-
-  func flush() {
-    defer { buffer = "" }
-    if depth > 0 {
-      let code = buffer.trimmingCharacters(in: .newlines)
-      if !code.allSatisfy(\.isWhitespace) { blocks.append(code) }
-      return
-    }
-    let lines = buffer.split(separator: "\n", omittingEmptySubsequences: false)
-      .map { $0.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
-    blocks += lines.split(whereSeparator: \.isEmpty).map { $0.joined(separator: "\n") }
-  }
-
-  private func boundary(_ element: Element) {
-    guard element.isBlock(), !Self.inline.contains(element.tagName()) else { return }
-    if depth > 0 && element.tagName() != "pre" {
-      if !buffer.isEmpty && !buffer.hasSuffix("\n") { buffer += "\n" }
-    } else {
-      flush()
-    }
-  }
-}
-
 extension URL {
   var secured: URL {
     guard scheme?.lowercased() == "http",
@@ -191,17 +153,14 @@ extension URL {
 
 enum ReaderError: String, LocalizedError {
   case incompleteMarks = "The account returned only the first 500 marks. Your changes are still on this device."
-  case conflict =
-    "Your reflection changed on both devices. Your local words are safe. Compare them in your account before syncing."
   case changed =
-    "This book section has changed. Your download is safe. Open the current section in your account."
-  case licensed = "Read this licensed passage in your account. It can’t be downloaded."
+    "This book section has changed. Your download is safe. Open the section again from Chapters."
   case unavailable = "The site couldn’t serve this page. Try again or open the original."
   case blocked = "This site wants to check something with you first. Choose Open page and the article saves itself."
   case format = "This link isn’t a web page. Paste the text to read it offline."
   case size = "This page is too large to download. Paste the text instead."
   case empty = "No readable text found. Open the original and paste the article text."
-  case login = "Sign in to Marginalia with your email and password."
+  case login = "Sign in to Marginalia first."
   case service = "The reading desk could not load your articles. Try again later."
   case companion =
     "Sign in for answers, or turn on Apple Intelligence to get them from this device."
@@ -209,6 +168,7 @@ enum ReaderError: String, LocalizedError {
     "This device couldn’t answer. Choose Account models in Settings, or check that Apple Intelligence is on."
   case unanswered =
     "No answer came back. Check your connection and your model in Settings, then try again."
+  case unreachable = "Couldn’t reach Marginalia. Check your connection and try again."
   case downloading = "This article is downloading. Remove it when the download stops."
   case invalid = "Enter a web address that starts with https:// or paste article text."
   var errorDescription: String? { rawValue }
@@ -357,19 +317,5 @@ enum ReaderError: String, LocalizedError {
     try Inbox.remove(url)
     pending.removeAll { $0 == url }
     failures[url] = nil
-  }
-
-  func refresh(email: String = "", password: String = "") async throws -> (added: Int, skipped: Int)
-  {
-    guard !busy else { throw ReaderError.service }
-    _ = try opened()
-    busy = true
-    defer { busy = false }
-    let items = try await DeskService.unread(email: email, password: password)
-    let imported = await Story.importing(items)
-    try Task.checkCancellation()
-    let before = stories.count
-    try insert(imported.reversed())
-    return (stories.count - before, items.count - imported.count)
   }
 }

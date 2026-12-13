@@ -51,7 +51,7 @@ struct IdeaMapCanvas: View {
             line.addLine(to: point(b))
             let alpha: Double = edge.linked ? 0.65 : (a == 7 || b == 7 ? 0.4 : 0.2)
             context.stroke(
-              line, with: .color(.primary.opacity(alpha)),
+              line, with: .color(DeskColor.ink.opacity(alpha)),
               style: StrokeStyle(
                 lineWidth: edge.linked ? 1.5 : 1, dash: edge.needsAi ? [3, 4] : []))
           }
@@ -78,7 +78,7 @@ struct IdeaMapCanvas: View {
         Image(systemName: node.symbol)
           .font(.callout)
           .foregroundStyle(
-            node.kind == "note" || node.kind == "highlight" ? Color.accentColor : .primary)
+            node.kind == "note" || node.kind == "highlight" ? DeskColor.pencil : DeskColor.ink)
         Text(node.label.isEmpty ? node.title : node.label)
           .font(
             .system(
@@ -91,7 +91,7 @@ struct IdeaMapCanvas: View {
       .background(DeskColor.page, in: .rect(cornerRadius: 12))
       .overlay {
         if slot == 7 {
-          RoundedRectangle(cornerRadius: 12).stroke(.primary.opacity(0.6), lineWidth: 1)
+          RoundedRectangle(cornerRadius: 12).stroke(DeskColor.ink.opacity(0.6), lineWidth: 1)
         }
       }
       .contentShape(Rectangle())

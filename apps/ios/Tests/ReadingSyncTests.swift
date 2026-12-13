@@ -174,18 +174,18 @@ import XCTest
     XCTAssertEqual(library.stories[0].sync?.otherNotes[0], ["Edited on web"])
   }
 
-  func testLicensedPassageNeverGetsSaved() async throws {
-    reader.transport = { _, _, _ in
-      Data(
-        #"{"article":{"_id":"id","title":"Verse","content":"Line","bible":{"displayVersionId":12}},"isBook":false}"#
-          .utf8)
+  func testALicensedPassageSavesOnlyItsStudyText() async throws {
+    reader.transport = { kind, _, _ in
+      kind == "query"
+        ? Data(
+          #"{"article":{"_id":"id","title":"John 3:16","content":"3:16 Study","bible":{"reference":"John 3:16","displayVersionId":12}},"isBook":false}"#
+            .utf8) : Data("null".utf8)
     }
-    do {
-      _ = try await reader.readArticle("id")
-      XCTFail("Expected licensed text to stay online")
-    } catch ReaderError.licensed {}
-    XCTAssertTrue(library.stories.isEmpty)
+    let story = try await reader.readArticle("id")
+    XCTAssertEqual(story.paragraphs, ["3:16 Study"])
+    XCTAssertEqual(story.scripture?.displayVersionId, 12)
   }
+
   func testInterruptedSaveRetainsTheNoteIdentityForFurtherEdits() async throws {
     let story = Story(
       title: "Tea", paragraphs: ["Line"], remoteID: "article", accountID: "a",

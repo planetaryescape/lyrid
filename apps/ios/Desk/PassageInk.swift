@@ -84,6 +84,16 @@ struct PassageInk: Identifiable, Codable, Equatable {
 }
 
 extension Story {
+  func shared(_ index: Int) -> Int { pageSource?.nativeIndices?.firstIndex(of: index) ?? index }
+
+  func native(_ paragraph: Int?) -> Int? {
+    guard let paragraph else { return nil }
+    guard let indices = pageSource?.nativeIndices, indices.indices.contains(paragraph) else {
+      return paragraph
+    }
+    return indices[paragraph] < 0 ? nil : indices[paragraph]
+  }
+
   var markedParagraphs: Set<Int> {
     marks.union((ink ?? [:]).values.map(\.paragraph))
   }
@@ -167,7 +177,7 @@ extension AccountReader {
       let retry = interrupted?.id == id ? interrupted : nil
       let line = story.paragraphs[local.paragraph]
       let paragraph = retry?.sentParagraph
-        ?? story.pageSource?.nativeIndices?.firstIndex(of: local.paragraph) ?? local.paragraph
+        ?? story.shared(local.paragraph)
       let occurrence = retry?.sentOccurrence ?? local.occurrence(in: line)
       if let existing = rows.first(where: {
         if $0.clientKey == id.uuidString { return true }
@@ -211,11 +221,7 @@ extension AccountReader {
       try library.persist()
     }
     for row in rows where !used.contains(row._id) {
-      let indices = story.pageSource?.nativeIndices
-      let hint = row.paragraphIndex.map { p in
-        indices?.indices.contains(p) == true ? indices?[p] ?? p : p
-      }
-      guard let i = story.anchor(row.text, at: hint),
+      guard let i = story.anchor(row.text, at: story.native(row.paragraphIndex)),
         let range = PassageInk.selection(row.text, in: story.paragraphs[i], occurrence: row.occurrence)
       else { continue }
       let mark = PassageInk(

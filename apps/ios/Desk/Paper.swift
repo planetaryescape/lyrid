@@ -37,3 +37,35 @@ struct PaperSwitch: ToggleStyle {
       .toggleStyle(.switch).tint(DeskColor.track)
   }
 }
+
+struct PaperField<Field: View>: View {
+  let title: String
+  private let field: Field
+
+  init(_ title: String, @ViewBuilder field: () -> Field) {
+    self.title = title
+    self.field = field()
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text(title).font(.subheadline).foregroundStyle(DeskColor.soft).accessibilityHidden(true)
+      field.textFieldStyle(.plain).foregroundStyle(DeskColor.ink).accessibilityLabel(title)
+        .padding(.horizontal, 14).frame(minHeight: 48)
+        .background(DeskColor.surface, in: .rect(cornerRadius: 6))
+        .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(DeskColor.rule) }
+    }
+  }
+}
+
+struct Problem: View {
+  private let text: String
+  init(_ text: String) { self.text = text }
+
+  var body: some View {
+    Text(text).font(.subheadline).foregroundStyle(DeskColor.ink)
+      .padding(.leading, 12)
+      .overlay(alignment: .leading) { Rectangle().fill(DeskColor.pencil).frame(width: 2) }
+      .fixedSize(horizontal: false, vertical: true)
+  }
+}

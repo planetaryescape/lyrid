@@ -49,7 +49,7 @@ struct SavedPassage: Decodable, Identifiable, Equatable {
 
   func act(
     _ passage: SavedPassage, removing: Bool, owner: String, using account: AccountReader,
-    online: (URL) -> Void
+    visit: (URL) -> Void
   ) async {
     guard account.owner == owner, busy == nil, items.contains(passage) else { return }
     busy = passage.id
@@ -68,7 +68,7 @@ struct SavedPassage: Decodable, Identifiable, Equatable {
         let id: String = try await account.invoke(
           "action", "actions/bible:openReading", ["reference": passage.reference])
         guard account.owner == owner, !Task.isCancelled else { return }
-        online(AccountCopy.address(id))
+        visit(AccountCopy.address(id))
       }
     } catch {
       guard account.owner == owner, !Task.isCancelled else { return }
@@ -85,7 +85,7 @@ struct PassageShelf: View {
   @Environment(AccountReader.self) private var account
   let owner: String
   let passages: SavedPassages
-  let online: (URL) -> Void
+  let visit: (URL) -> Void
   @State private var removing: SavedPassage?
 
   var body: some View {
@@ -110,18 +110,18 @@ struct PassageShelf: View {
               }
           }
           Text("About \(Int(item.estimatedReadMinutes.rounded(.up))) min in your chosen edition")
-            .font(.footnote).foregroundStyle(.secondary)
+            .font(.footnote).foregroundStyle(DeskColor.muted)
           ForEach(item.origins.indices, id: \.self) { index in
             let origin = item.origins[index]
             if let id = origin.sourceArticleId {
               Button("Kept while reading \(origin.sourceReference)") {
-                online(AccountCopy.address(id))
+                visit(AccountCopy.address(id))
               }
               .underline()
             } else {
               Text("Kept while reading \(origin.sourceReference)")
             }
-            Text(origin.reason).foregroundStyle(.secondary)
+            Text(origin.reason).foregroundStyle(DeskColor.muted)
           }.font(.subheadline)
           if let error = passages.actionError, let action = passages.failedAction, action.0.id == item.id {
             RetryRow(message: error) { perform(item, removing: action.1) }
@@ -142,7 +142,7 @@ struct PassageShelf: View {
 
   private func perform(_ item: SavedPassage, removing: Bool) {
     Task {
-      await passages.act(item, removing: removing, owner: owner, using: account, online: online)
+      await passages.act(item, removing: removing, owner: owner, using: account, visit: visit)
     }
   }
 }

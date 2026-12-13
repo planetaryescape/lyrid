@@ -1,0 +1,199 @@
+import XCTest
+
+@testable import Marginalia
+
+@MainActor final class SignInTests: XCTestCase {
+  private struct Knock: Equatable {
+    let path: String
+    let fields: [String: String]
+    let invite: String?
+  }
+  private var knocks = [Knock]()
+
+  private func account(owner: String? = "reader", _ replies: [(Int, String)]) -> AccountReader {
+    let account = AccountReader(preferences: UserDefaults(suiteName: UUID().uuidString)!)
+    account.owner = owner
+    var left = replies
+    account.door = { path, body, headers in
+      self.knocks.append(
+        Knock(
+          path: path, fields: body as? [String: String] ?? [:], invite: headers["x-reader-invite"]))
+      let (status, text) = left.removeFirst()
+      return DoorReply(status: status, body: Data(text.utf8))
+    }
+    return account
+  }
+
+  func testPasswordThenAuthenticatorCodeOpensTheDesk() async {
+    let form = SignInForm()
+    form.step = .password
+    form.email = " me@example.com "
+    form.password = "correct horse"
+    let account = account([(200, #"{"twoFactorRedirect":true}"#), (200, "{}")])
+    let first = await form.submit(account)
+    XCTAssertFalse(first)
+    XCTAssertEqual(form.step, .code)
+    XCTAssertFalse(form.ready)
+    form.code = " 123456 "
+    let second = await form.submit(account)
+    XCTAssertTrue(second)
+    XCTAssertEqual(
+      knocks,
+      [
+        Knock(
+          path: "/sign-in/email",
+          fields: ["email": "me@example.com", "password": "correct horse"], invite: nil),
+        Knock(path: "/two-factor/verify-totp", fields: ["code": "123456"], invite: nil),
+      ])
+  }
+
+  func testARecoveryCodeGoesToItsOwnCheck() async {
+    let form = SignInForm()
+    form.step = .recovery
+    form.code = "abcd-efgh"
+    let done = await form.submit(account([(200, "{}")]))
+    XCTAssertTrue(done)
+    XCTAssertEqual(knocks.map(\.path), ["/two-factor/verify-backup-code"])
+  }
+
+  func testWrongPasswordAndTooManyTriesSayWhatToDo() async {
+    let form = SignInForm()
+    form.step = .password
+    form.email = "me@example.com"
+    form.password = "wrong"
+    let account = account([
+      (401, #"{"code":"INVALID_EMAIL_OR_PASSWORD"}"#), (429, "Too many requests"),
+    ])
+    _ = await form.submit(account)
+    XCTAssertEqual(
+      form.problem, "Couldn’t sign in. Check your email and password, or use your passkey.")
+    _ = await form.submit(account)
+    XCTAssertEqual(form.problem, "Too many attempts. Wait a minute and try again.")
+    form.step = .passkey
+    XCTAssertNil(form.problem)
+  }
+
+  func testInviteIsSentOnlyWithAStrongPassword() async {
+    let form = SignInForm()
+    form.step = .invite
+    form.link = "https://reader.bhekani.com/#invite=a-long-enough-invitation-token"
+    form.name = "Sam"
+    form.email = "sam@example.com"
+    form.password = "short"
+    let account = account([(200, "{}")])
+    let early = await form.submit(account)
+    XCTAssertFalse(early)
+    XCTAssertTrue(knocks.isEmpty)
+    form.password = "long enough now"
+    let done = await form.submit(account)
+    XCTAssertTrue(done)
+    XCTAssertEqual(knocks.first?.invite, "a-long-enough-invitation-token")
+    XCTAssertEqual(knocks.first?.path, "/sign-up/email")
+  }
+
+  func testInviteLinksFromOtherPlacesAreRefused() {
+    let token = "a-long-enough-invitation-token"
+    XCTAssertEqual(SignInForm.invitation(in: " \(token)\n"), token)
+    for text in [
+      "", "short", "two words that are long enough", "https://reader.bhekani.com/",
+      "http://reader.bhekani.com/#invite=\(token)", "https://example.com/#invite=\(token)",
+      "https://reader.bhekani.com/#invite=",
+    ] { XCTAssertNil(SignInForm.invitation(in: text), text) }
+  }
+
+  func testPasskeyOffersKeepTheSiteAndDecodeSafeText() throws {
+    let offer = try JSONDecoder().decode(
+      PasskeyOffer.self,
+      from: Data(
+        #"{"challenge":"-_8","rpId":"reader.bhekani.com","allowCredentials":[{"id":"AQID"}]}"#.utf8))
+    XCTAssertNoThrow(try offer.signIn())
+    XCTAssertThrowsError(try offer.enrol())
+    XCTAssertEqual(Data(passkey: "-_8"), Data([0xFB, 0xFF]))
+    XCTAssertEqual(Data([0xFB, 0xFF]).passkeyText, "-_8")
+    XCTAssertNil(Data(passkey: "not base64!"))
+  }
+}
+
+@MainActor final class AccountSettingsTests: XCTestCase {
+  private var sent = [String]()
+
+  private func account(_ replies: [String: String], refuse: String? = nil) -> AccountReader {
+    let account = AccountReader(preferences: UserDefaults(suiteName: UUID().uuidString)!)
+    account.owner = "reader"
+    account.transport = { kind, path, _ in
+      self.sent.append("\(kind) \(path)")
+      if let refuse { throw Refusal(reason: refuse) }
+      guard let reply = replies[path] else { throw ReaderError.service }
+      return Data(reply.utf8)
+    }
+    return account
+  }
+
+  func testProviderKeysAreSavedReplacedAndRemoved() async {
+    let ring = ProviderKeyring()
+    let openAI = ProviderKeyring.providers[1]
+    let account = account([
+      "providerCredentials:list": #"[{"provider":"openai","last4":"1111"}]"#,
+      "providerCredentials:save": #"{"provider":"openai","last4":"2222"}"#,
+      "providerCredentials:remove": "null",
+    ])
+    await ring.load(account)
+    XCTAssertEqual(ring.ending("openai"), "1111")
+    let saved = await ring.save("sk-new", for: openAI, account)
+    XCTAssertTrue(saved)
+    XCTAssertEqual(ring.ending("openai"), "2222")
+    XCTAssertEqual(ring.saved.count, 1)
+    let removed = await ring.remove(openAI, account)
+    XCTAssertTrue(removed)
+    XCTAssertNil(ring.ending("openai"))
+  }
+
+  func testTheServersOwnReasonReachesTheReader() async {
+    let ring = ProviderKeyring()
+    let saved = await ring.save(
+      "bad", for: ProviderKeyring.providers[0], account([:], refuse: "OpenRouter refused this key."))
+    XCTAssertFalse(saved)
+    XCTAssertEqual(ring.problem?.text, "OpenRouter refused this key.")
+  }
+
+  func testAppTokensShowOnceAndCanBeRevoked() async throws {
+    let tokens = AppTokens()
+    let account = account([
+      "apiTokens:list": #"[{"id":"t","name":"Shortcut","last4":"abcd","createdAt":0}]"#,
+      "apiTokens:create": #"{"id":"t","token":"secret"}"#, "apiTokens:revoke": "null",
+    ])
+    let made = await tokens.create("Shortcut", account)
+    XCTAssertTrue(made)
+    XCTAssertEqual(tokens.created?.token, "secret")
+    await tokens.revoke(try XCTUnwrap(tokens.tokens.first), account)
+    XCTAssertTrue(tokens.tokens.isEmpty)
+    XCTAssertNil(tokens.created)
+  }
+}
+
+final class DeskRouteTests: XCTestCase {
+  private func route(_ path: String) -> DeskRoute? {
+    URL(string: "https://reader.bhekani.com" + path).flatMap(DeskRoute.init)
+  }
+
+  func testEveryReaderPageHasAScreenInTheApp() {
+    XCTAssertEqual(route("/"), .desk)
+    XCTAssertEqual(route("/notes"), .notes)
+    XCTAssertEqual(route("/library"), .shelves)
+    XCTAssertEqual(route("/reading"), .room)
+    XCTAssertEqual(route("/display"), .room)
+    XCTAssertEqual(route("/feeds"), .feeds)
+    XCTAssertEqual(route("/bible"), .bible)
+    XCTAssertEqual(route("/account"), .settings)
+    XCTAssertEqual(
+      route("/read/abc?p=4&unit=2&quote=tea%20time"),
+      .article(Notebook.Place(article: "abc", quote: "tea time", paragraph: 4, unit: 2)))
+  }
+
+  func testLegalPagesAndOtherSitesLeaveTheApp() {
+    XCTAssertNil(route("/privacy"))
+    XCTAssertNil(route("/terms"))
+    XCTAssertNil(URL(string: "https://example.com/notes").flatMap(DeskRoute.init))
+    XCTAssertNil(URL(string: "http://reader.bhekani.com/notes").flatMap(DeskRoute.init))
+  }
+}

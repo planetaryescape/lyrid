@@ -192,9 +192,9 @@ struct BookUploadSheet: View {
             Text(reason)
           } actions: {
             if account.owner == nil {
-              Button("Sign in", action: signIn).buttonStyle(.glassProminent)
+              Button("Sign in", action: signIn).buttonStyle(DeskButton(primary: true))
             } else {
-              Button("Try again") { upload.start(with: account) }.buttonStyle(.glassProminent)
+              Button("Try again") { upload.start(with: account) }.buttonStyle(DeskButton(primary: true))
             }
           }
         case .sending: waiting("Sending the book to your account")
@@ -214,9 +214,9 @@ struct BookUploadSheet: View {
       ProgressView()
       Text(upload.file.deletingPathExtension().lastPathComponent)
         .font(.system(.title2, design: .serif)).multilineTextAlignment(.center).lineLimit(3)
-      Text(step).font(.subheadline).foregroundStyle(.secondary)
+      Text(step).font(.subheadline).foregroundStyle(DeskColor.muted)
       Text("You can close this. The book appears in Library when it’s ready.")
-        .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        .font(.footnote).foregroundStyle(DeskColor.muted).multilineTextAlignment(.center)
     }
     .padding(32).frame(maxWidth: .infinity, maxHeight: .infinity)
     .accessibilityElement(children: .combine)

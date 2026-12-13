@@ -20,7 +20,7 @@ struct PlayerBar: View {
               (player.preparing ? "Preparing · " : player.playing ? "" : "Paused · ")
                 + "\(player.index + 1) of \(story.paragraphs.count)"
             ).font(.caption)
-              .foregroundStyle(.secondary)
+              .foregroundStyle(DeskColor.muted)
           }.frame(maxWidth: .infinity, alignment: .leading)
         }
         Button("Previous paragraph", systemImage: "backward.end.fill") {

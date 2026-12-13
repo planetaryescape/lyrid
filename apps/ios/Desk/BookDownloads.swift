@@ -66,7 +66,7 @@ import Observation
       } catch {
         guard jobs[book]?.id == id else { return }
         switch error {
-        case ReaderError.empty, ReaderError.licensed: readable = false
+        case ReaderError.empty: readable = false
         default:
           stop(book, error.localizedDescription)
           return

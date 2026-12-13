@@ -80,7 +80,7 @@ struct Margin: View {
           }
           if let remark = story.pencil?[index] {
             Section("Marginalia noticed") {
-              Text(remark).foregroundStyle(.secondary).textSelection(.enabled)
+              Text(remark).foregroundStyle(DeskColor.muted).textSelection(.enabled)
               if story.keptAnswers?[index]?.contains(remark) != true {
                 Button("Keep") { keep(remark) }
               }
@@ -88,7 +88,7 @@ struct Margin: View {
           }
           if let kept = story.keptAnswers?[index] {
             Section("Kept from Marginalia") {
-              Text(kept).foregroundStyle(.secondary).textSelection(.enabled)
+              Text(kept).foregroundStyle(DeskColor.muted).textSelection(.enabled)
               Button("Remove", role: .destructive) {
                 story.keptAnswers?[index] = nil
                 library.save()
@@ -113,7 +113,7 @@ struct Margin: View {
             }
           }.disabled(working)
         } else {
-          Section { Text(ReaderError.companion.localizedDescription).foregroundStyle(.secondary) }
+          Section { Text(ReaderError.companion.localizedDescription).foregroundStyle(DeskColor.muted) }
         }
         Section {
           if working {

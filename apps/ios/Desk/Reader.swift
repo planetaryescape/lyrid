@@ -16,7 +16,8 @@ struct Reader: View {
   @Binding var story: Story
   var startAt: Int? = nil
   var changeChapter: (Story) -> Void
-  var openAccount: (URL) -> Void
+  var visit: (URL) -> Void = { _ in }
+  var turn: (String, Int?) -> Void = { _, _ in }
   @Environment(\.scenePhase) var phase
   @State var visibleCells = [Int: Range<Int>]()
   var readingText: Bool {
@@ -30,16 +31,12 @@ struct Reader: View {
   @Environment(Library.self) var library
   @Environment(Narrator.self) var player
   @Environment(\.dismiss) var dismiss
-  @AppStorage("serif") private var serif = true
-  @AppStorage("scale") private var scale = 1.0
-  @AppStorage("warm") private var warm = false
+  @State private var type = ReadingType.shared
+  @State private var edition = EditionDisplay()
   @ScaledMetric private var base = 20.0
   @State private var top: Int?
   @AppStorage("paragraphNumbers") private var numbers = false
   @AppStorage("readerFocus") private var focus = false
-  @AppStorage("readerSpacing") private var spacing = 0.32
-  @AppStorage("readerWidth") private var width = 660.0
-  @AppStorage("readerJustify") private var justify = false
   @AppStorage("readerMargins") private var margins = true
   @State private var currentLine: Int?
   @State private var showMap = false
@@ -60,10 +57,11 @@ struct Reader: View {
 
   private var paper: some View {
     ScrollView {
-      LazyVStack(alignment: .leading, spacing: 22) {
+      LazyVStack(alignment: .leading, spacing: gap) {
         header.id(-1)
-        ForEach(story.paragraphs.indices, id: \.self) { index in
-          paragraph(index).id(index)
+        ForEach(rows, id: \.first) { row in
+          let index = row[0]
+          line(row).id(index)
             .onGeometryChange(for: Bool.self) { proxy in
               guard let height = proxy.bounds(of: .scrollView)?.height else { return false }
               let rect = proxy.frame(in: .scrollView)
@@ -75,14 +73,16 @@ struct Reader: View {
               focus && (currentLine ?? max(0, place)) != index && !(follow && player.index == index)
                 ? 0.46 : 1)
         }
+        if let scripture = story.scripture {
+          EditionCredit(scripture: scripture, display: edition)
+        }
         Reflection(story: $story, closing: $closing, finish: finish)
           .id(story.paragraphs.count)
       }
-      .scrollTargetLayout().frame(maxWidth: width).padding(
-        .horizontal, width == 520 ? 35 : width == 800 ? 14 : 23
+      .scrollTargetLayout().frame(maxWidth: type.choice.width).padding(
+        .horizontal, type.choice.width == 520 ? 35 : type.choice.width == 800 ? 14 : 23
       ).padding(.vertical, 16)
     }
-    .background(warm ? Color.orange.opacity(0.08) : .clear)
     .background(DeskColor.page).tint(DeskColor.ink)
     .scrollPosition(id: $top, anchor: .top)
     .scrollDismissesKeyboard(.interactively)
@@ -142,6 +142,11 @@ struct Reader: View {
 
   var body: some View {
     playback
+      .task(id: EditionKey(story: story.id, other: edition.comparing, study: edition.studyText, retry: edition.problem == nil, owner: account.owner, active: phase != .background)) {
+        guard story.scripture != nil, phase != .background, edition.problem == nil else { return }
+        await edition.show(story, with: account)
+      }
+      .onDisappear { edition.clear() }
       .onKeyPress(.return) {
         let i = currentLine ?? max(0, place)
         guard story.paragraphs.indices.contains(i), readingText else { return .ignored }
@@ -222,24 +227,11 @@ struct Reader: View {
       }
       .sheet(isPresented: $style) {
         PaperForm {
-          Toggle("Focus on the current paragraph", isOn: $focus)
-          Toggle("Paragraph numbers", isOn: $numbers)
-          Toggle("Show the margins", isOn: $margins)
-          LabeledContent("Type size") {
-            Slider(value: $scale, in: 0.8...1.6, step: 0.1).frame(maxWidth: 190)
-          }
-          Toggle("Serif type", isOn: $serif)
-          Toggle("Warm paper", isOn: $warm)
-          Toggle("Justify text", isOn: $justify)
-          Picker("Spacing", selection: $spacing) {
-            Text("Snug").tag(0.16)
-            Text("Even").tag(0.32)
-            Text("Airy").tag(0.5)
-          }
-          Picker("Width", selection: $width) {
-            Text("Narrow").tag(520.0)
-            Text("Even").tag(660.0)
-            Text("Wide").tag(800.0)
+          TypePanel()
+          Section("Page") {
+            Toggle("Focus on the current paragraph", isOn: $focus)
+            Toggle("Paragraph numbers", isOn: $numbers)
+            Toggle("Show the margins", isOn: $margins)
           }
         }.tint(DeskColor.ink)
           .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
@@ -274,13 +266,8 @@ struct Reader: View {
       }
       Button("Find in article", systemImage: "magnifyingglass") { showMap = true }.keyboardShortcut(
         "f")
-      if let key = story.remoteID,
-        let url = URL(string: "/read/" + key, relativeTo: AccountReader.root)?.absoluteURL
-      {
-        Button("Open in account", systemImage: "book.pages") { openAccount(url) }
-        if key.contains("?unit=") {
-          Button("Chapters", systemImage: "list.bullet") { chapters = true }
-        }
+      if story.remoteID?.contains("?unit=") == true {
+        Button("Chapters", systemImage: "list.bullet") { chapters = true }
       }
       Button("Summary and questions", systemImage: "text.alignleft") { summary = true }
       if player.story?.id == story.id && !follow {
@@ -317,18 +304,39 @@ struct Reader: View {
 
   var header: some View {
     VStack(alignment: .leading, spacing: 16) {
-      Text(story.source).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+      Text(story.source).font(.subheadline.weight(.semibold)).foregroundStyle(DeskColor.muted)
       Text(story.title).font(.system(.largeTitle, design: .serif, weight: .bold))
       if let part = story.bookPart { Button(part, systemImage: "list.bullet") { chapters = true } }
       HStack(spacing: 14) {
-        Text("\(story.minutes) min read").foregroundStyle(.secondary)
+        Text("\(story.minutes) min read").foregroundStyle(DeskColor.muted)
         Button(
           player.story?.id == story.id
             ? "Follow along" : canUseAccountVoice ? "Listen" : "Device voice",
           systemImage: "headphones"
         ) { listen() }.frame(minHeight: 44)
       }.font(.subheadline)
+      if story.scripture != nil { EditionBar(story: story, display: edition, turn: turn) }
       Divider()
+    }
+  }
+
+  var gap: CGFloat { type.choice.indented ? 8 : 22 }
+
+  var firstLine: Int? {
+    story.paragraphs.indices.first {
+      (story.looks?[$0]?.block ?? .body) == .body && story.paragraphs[$0].count > 60
+    }
+  }
+
+  var rows: [[Int]] { LineLook.rows(story.looks, count: story.paragraphs.count) }
+
+  @ViewBuilder private func line(_ row: [Int]) -> some View {
+    if row.count == 1 {
+      paragraph(row[0])
+    } else {
+      TableRow(story: story, cells: row, size: base * type.choice.scale) {
+        passage = Passage(id: $0)
+      }
     }
   }
 
@@ -339,25 +347,20 @@ struct Reader: View {
       let words = story.pageSource?.nativeWords ?? story.pageSource?.paragraphWords
       let count = words?.indices.contains(i) == true ? words?[i] ?? 0 : 0
       if let pages = story.pdfPages, pages.indices.contains(i), i == 0 || pages[i - 1] != pages[i] {
-        Text("Page \(pages[i])").font(.caption).foregroundStyle(.secondary)
+        Text("Page \(pages[i])").font(.caption).foregroundStyle(DeskColor.muted)
       }
-      if numbers { Text("¶ \(i+1)").font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
-      PassageText(
-        line: story.paragraphs[i], size: base * scale, serif: serif, spacing: spacing,
-        justified: justify, marks: story.strokes(i),
+      if numbers { Text("¶ \(i+1)").font(.caption.monospacedDigit()).foregroundStyle(DeskColor.muted) }
+      PassageLine(
+        story: story, index: i, size: base * type.choice.scale, opening: i == firstLine,
+        verse: edition.verses[i], speaking: speaking,
         openMargin: { passage = Passage(id: i) },
         mark: { range, kind, color in
           story.mark(i, range: range, kind: kind, color: color)
           library.save()
         }, define: { definition = Passage(id: i, selected: $0) },
-        ask: { passage = Passage(id: i, selected: $0) }
+        ask: { passage = Passage(id: i, selected: $0) }, visit: visit
       )
       .fixedSize(horizontal: false, vertical: true)
-      .background(
-        (marked
-          ? Color.yellow.opacity(0.25) : speaking ? Color.secondary.opacity(0.14) : .clear)
-          .padding(-5)
-      )
       .onGeometryChange(for: Range<Int>.self) { proxy in
         PageClock.visible(
           words: count, rect: proxy.frame(in: .scrollView),
@@ -366,15 +369,24 @@ struct Reader: View {
         visibleCells[i] = cells.isEmpty ? nil : cells
       }
       .onDisappear { visibleCells[i] = nil }
+      if let verse = edition.beside[i] {
+        VStack(alignment: .leading, spacing: 4) {
+          Text(verse.text).font(Font(type.choice.face.font(base * type.choice.scale * 0.86)))
+            .lineSpacing(5).foregroundStyle(DeskColor.soft)
+          Text(edition.other?.abbreviation ?? "").font(.caption2).foregroundStyle(DeskColor.muted)
+        }
+        .padding(.leading, 16)
+        .overlay(alignment: .leading) { Rectangle().fill(DeskColor.rule).frame(width: 1) }
+      }
       if margins {
         if let note = story.notes[i] {
           Text(note).font(.callout).padding(.leading, 12)
-            .overlay(alignment: .leading) { Rectangle().fill(.tint).frame(width: 2) }
+            .overlay(alignment: .leading) { Rectangle().fill(DeskColor.pencil).frame(width: 2) }
             .accessibilityLabel("Your note: \(note)")
         }
         if let notes = story.sync?.otherNotes[i] {
           Text(notes.joined(separator: "\n\n")).font(.callout).padding(.leading, 12)
-            .overlay(alignment: .leading) { Rectangle().fill(.tint).frame(width: 2) }
+            .overlay(alignment: .leading) { Rectangle().fill(DeskColor.pencil).frame(width: 2) }
         }
         if let answers = story.sync?.otherAnswers[i] {
           pencil(answers.joined(separator: "\n\n"), label: "Marginalia’s answer", lines: 5)
@@ -408,8 +420,8 @@ struct Reader: View {
       Text(label).font(.caption2)
       Text(text).font(.system(.footnote, design: .serif)).lineLimit(lines)
     }
-    .foregroundStyle(.secondary).padding(.leading, 16)
-    .overlay(alignment: .leading) { Rectangle().fill(.quaternary).frame(width: 1) }
+    .foregroundStyle(DeskColor.muted).padding(.leading, 16)
+    .overlay(alignment: .leading) { Rectangle().fill(DeskColor.rule).frame(width: 1) }
     .accessibilityElement(children: .combine)
   }
 
@@ -529,4 +541,13 @@ struct Reader: View {
       return own
     }
   }
+}
+
+private struct EditionKey: Hashable {
+  let story: UUID
+  let other: Int?
+  let study: Bool
+  let retry: Bool
+  let owner: String?
+  let active: Bool
 }
