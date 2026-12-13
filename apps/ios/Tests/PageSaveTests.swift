@@ -24,7 +24,7 @@ import XCTest
     let page = WebPage()
     for try await _ in page.load(
       html:
-        "<title>An essay | A journal</title><meta property='og:title' content='An essay'><script>1</script><article><p>\(prose)</p></article>",
+        "<title>Journal</title><meta property='og:title' content='An essay | A journal'><script>1</script><article><h1> An essay </h1><p>\(prose)</p></article>",
       baseURL: link)
     {}
     let shared =

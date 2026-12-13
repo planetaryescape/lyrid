@@ -1,7 +1,11 @@
 var ExtensionPreprocessingJS = {
   run(parameters) {
-    const named = document.querySelector('meta[property="og:title"]')?.content;
-    const shared = { url: document.URL, title: named || document.title };
+    const named =
+      document.querySelector('meta[property="og:title"]')?.content ||
+      document.title;
+    const heading = document.querySelector("h1")?.textContent.trim();
+    const title = heading && named.startsWith(heading) ? heading : named;
+    const shared = { url: document.URL, title };
     try {
       const page = document.documentElement.cloneNode(true);
       for (const node of page.querySelectorAll(
