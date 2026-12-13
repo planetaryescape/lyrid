@@ -11,7 +11,9 @@ const MODEL_NAMES: Record<string, string> = {
   "gpt-6-luna": "GPT-6 Luna",
   "gpt-6.1-sol": "GPT-6.1 Sol",
   "claude-haiku-5-5": "Claude Haiku 5.5",
+  "gpt-6.3-astra": "GPT-6.3 Astra",
   "claude-sonnet-5-5": "Claude Sonnet 5.5",
+  "claude-opus-5-5": "Claude Opus 5.5",
 };
 
 /** "openrouter:google/gemini-3.8-flash" or "google/gemini-3.8-flash" → "Gemini 3.8 Flash" */
