@@ -28,7 +28,7 @@ enum MarginThoughts {
       ? "There are no reader notes, so never reply Connection."
       : "Reader notes:\n" + listed.joined(separator: "\n")
     return """
-      Write one pencil remark beside this passage, as a critical friend. Lean toward pushback. Reply with one line that starts with one of these labels, and nothing else:
+      Use only the format below, with no opening line. Write one pencil remark beside this passage, as a critical friend. Lean toward pushback. Reply with one line that starts with one of these labels, and nothing else:
       Pushback: a weak step, hidden assumption or missing evidence
       Connection 1: how reader note 1 makes, extends or contradicts the same point
       Question: something the passage leaves open
@@ -45,7 +45,7 @@ enum MarginThoughts {
     request["paragraphs"] = story.paragraphs
     request["paragraphIndex"] = NSNull()
     request["question"] = """
-      The reader has just finished this piece. Be a critical friend. Reply with exactly these four lines, each with one or two short sentences, and nothing else:
+      Use only the format below, with no opening line. The reader has just finished this piece. Be a critical friend. Reply with exactly these four lines, each with one or two short sentences, and nothing else:
       Strongest: the strongest point it makes
       Weakest: the weakest assumption it relies on
       Counterview: a credible counterview
@@ -61,14 +61,16 @@ enum MarginThoughts {
 
   static func remark(_ reply: String, notes: [OwnNote]) throws -> String? {
     let label =
-      /(?i)^[\s*_`>"“-]*(connection|pushback|question|nothing)\b[*_\s]*(\d*)[*_\s]*[:·.–—-]?/
-    guard let match = reply.prefixMatch(of: label) else { throw ReaderError.service }
+      /(?im)^[ \t*_`>"“-]*(connection|pushback|question|nothing)\b[ \t*_]*(\d*)[ \t*_]*(?:[:·.–—-]|$)/
+    guard let match = reply.firstMatch(of: label) else { throw ReaderError.service }
     let kind = match.output.1.lowercased()
     let text = plain(reply[match.range.upperBound...])
     if kind == "nothing" { return nil }
-    guard !text.isEmpty else { throw ReaderError.service }
-    return written(
-      RemarkKind(label: kind), note: Int(match.output.2) ?? 0, text: text, notes: notes)
+    guard !text.isEmpty,
+      let remark = written(
+        RemarkKind(label: kind), note: Int(match.output.2) ?? 0, text: text, notes: notes)
+    else { throw ReaderError.service }
+    return remark
   }
 
   static func written(_ kind: RemarkKind, note: Int, text: String, notes: [OwnNote]) -> String? {

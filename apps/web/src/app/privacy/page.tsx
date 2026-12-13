@@ -93,10 +93,10 @@ export default function PrivacyPage() {
       </p>
       <p>
         When you are signed in to the iPhone or iPad app, it sends passages you
-        reach, with up to three related notes, to suggest thoughts in the
-        margin. At the end of a piece it also sends the piece for closing
-        questions. To stop both, turn off margin suggestions or choose This
-        device only in the app&apos;s Settings.
+        reach, the paragraphs around them and up to three related notes to
+        suggest thoughts in the margin. At the end of a piece it also sends the
+        piece for closing questions. To stop both, turn off margin suggestions
+        or choose This device only in the app&apos;s Settings.
       </p>
       <p>
         Connecting Readwise imports documents and highlights. Reading and

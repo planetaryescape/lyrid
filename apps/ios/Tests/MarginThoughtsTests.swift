@@ -19,11 +19,18 @@ import XCTest
       try MarginThoughts.remark("Connection 2: Both hide the same risk.", notes: notes),
       "Connection · your reflection on “Ships”\nBoth hide the same risk.")
     XCTAssertNil(try MarginThoughts.remark("Nothing.", notes: notes))
+    XCTAssertEqual(
+      try MarginThoughts.remark(
+        "The passage rests on one port.\n\nPushback: One port proves little.", notes: []),
+      "Pushback · One port proves little.")
   }
 
   func testNeverInventsAConnectionAndRejectsOtherProse() throws {
-    XCTAssertNil(try MarginThoughts.remark("Connection 3: A third note agrees.", notes: notes))
-    XCTAssertNil(try MarginThoughts.remark("Connection: It agrees.", notes: notes))
+    XCTAssertThrowsError(
+      try MarginThoughts.remark("Connection 3: A third note agrees.", notes: notes))
+    XCTAssertThrowsError(try MarginThoughts.remark("Connection: It agrees.", notes: notes))
+    XCTAssertThrowsError(
+      try MarginThoughts.remark("Question the cranes and you question the port.", notes: notes))
     XCTAssertThrowsError(try MarginThoughts.remark("The author argues for cranes.", notes: notes))
     XCTAssertThrowsError(try MarginThoughts.remark("Pushback:", notes: notes))
   }
