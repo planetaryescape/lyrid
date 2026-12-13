@@ -438,11 +438,11 @@ http.route({
         parsed.data.question ??= `${mode === "article" ? "Explain" : mode} this passage using the supplied World English Bible text, not the wording of another displayed edition.`;
       }
     }
-    const [dictionary, summary, { ai, book, article, nearby }] =
-      await Promise.all([
-        parsed.data.mode === "define"
-          ? dictionaryEvidence(parsed.data.selection, request.signal)
-          : [],
+    const dictionary =
+      parsed.data.mode === "define"
+        ? dictionaryEvidence(parsed.data.selection, request.signal)
+        : [];
+    const [summary, { ai, book, article, nearby }] = await Promise.all([
       parsed.data.articleId
         ? preparation.runQuery(internal.summaries.forCompanion, {
             articleId: parsed.data.articleId,
@@ -528,7 +528,7 @@ http.route({
       book,
       article?.selection,
       nearby?.related,
-      dictionary,
+      await dictionary,
     );
     const chat: ChatMessage[] = [
       { role: "system", content: system },

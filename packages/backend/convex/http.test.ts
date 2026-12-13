@@ -136,9 +136,15 @@ describe("companion HTTP streaming", () => {
       return id;
     });
     const bodies: string[] = [];
+    const lookups: string[] = [];
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (_url: string, init: RequestInit) => {
+      vi.fn(async (url: string, init: RequestInit) => {
+        if (url.startsWith("https://api.dictionaryapi.dev/")) {
+          lookups.push(url);
+          expect(init.body).toBeUndefined();
+          return new Response("[]", { status: 404 });
+        }
         bodies.push(String(init.body));
         return sse([
           '{"choices":[{"delta":{"content":"Ascetic: practicing strict self-denial."}}]}',
@@ -168,6 +174,9 @@ describe("companion HTTP streaming", () => {
       "The summary discusses ascetic regulations.",
     );
     expect(bodies.join("\n")).not.toContain("Licensed-display-canary");
+    expect(lookups).toEqual([
+      "https://api.dictionaryapi.dev/api/v2/entries/en/ascetic",
+    ]);
     const unmatched = await t.fetch("/api/companion", {
       method: "POST",
       body: JSON.stringify({

@@ -29,7 +29,7 @@ struct Workspace: View {
   enum Destination: Hashable { case room, feeds, settings, bible, dictionary }
   enum Room { case desk, library, notes }
 
-  var body: some View {
+  private var entrance: some View {
     ZStack {
       connected.opacity(offline ? 0 : 1).allowsHitTesting(!offline).accessibilityHidden(offline)
       if offline { downloaded }
@@ -67,87 +67,91 @@ struct Workspace: View {
     }
     .onChange(of: library.stories.map(\.id)) { if arriving { answer(door.errand) } }
     .onChange(of: library.failures) { if arriving { answer(door.errand) } }
-    .onChange(of: library.pdfToOpen, initial: true) { _, id in
-      guard let id, let story = library.stories.first(where: { $0.id == id }) else { return }
-      library.pdfToOpen = nil
-      offline = true
-      read(story)
-    }
-    .onAppear {
-      account.library = library
-      if let owner = account.owner { library.activate(owner) }
-      library.onSave = { [weak account = account] in account?.queueSync() }
-    }
-    .onChange(of: library.activeAccount) { old, key in
-      if let old, old != key {
-        if player.story?.accountID != nil { player.stop() }
-        if article?.accountID != nil { article = nil }
-        tab = .desk
-      }
-      answer(door.errand)
-    }
-    .onChange(of: account.owner) { previous, current in
-      if previous == nil && current != nil && !account.reading {
+  }
+
+  var body: some View {
+    entrance
+      .onChange(of: library.pdfToOpen, initial: true) { _, id in
+        guard let id, let story = library.stories.first(where: { $0.id == id }) else { return }
+        library.pdfToOpen = nil
         offline = true
-        tab = .desk
+        read(story)
       }
-      destination = nil
-      showDownloads = false
-      if current != nil, let waiting = bookAwaitingAccount {
-        bookAwaitingAccount = nil
-        book = waiting
+      .onAppear {
+        account.library = library
+        if let owner = account.owner { library.activate(owner) }
+        library.onSave = { [weak account = account] in account?.queueSync() }
       }
-    }
-    .onChange(of: offline) { _, offline in
-      if offline && account.owner == nil { bookAwaitingAccount = nil }
-    }
-    .onChange(of: library.loadFailure) { answer(door.errand) }
-    .safeAreaInset(edge: .bottom) {
-      if let story = player.story {
-        PlayerBar(story: story) { read(story, at: player.index) }.padding(.horizontal).padding(
-          .bottom, 5)
-      }
-    }
-    .fullScreenCover(item: $article) { original in
-      NavigationStack {
-        Reader(
-          story: binding(original), startAt: startAt, changeChapter: { read($0) },
-          openAccount: { url in
-            article = nil
-            visit(url)
-          }
-        )
-        .id(original.id)
-        .toolbar {
-          ToolbarItem(placement: .cancellationAction) {
-            Button("Back", systemImage: "chevron.backward") { article = nil }
-          }
+      .onChange(of: library.activeAccount) { old, key in
+        if let old, old != key {
+          if player.story?.accountID != nil { player.stop() }
+          if article?.accountID != nil { article = nil }
+          tab = .desk
         }
-        .safeAreaInset(edge: .bottom) {
-          if let story = player.story {
-            PlayerBar(story: story) { read(story, at: player.index) }.padding(.horizontal)
-          }
+        answer(door.errand)
+      }
+      .onChange(of: account.owner) { previous, current in
+        if previous == nil && current != nil && !account.reading {
+          offline = true
+          tab = .desk
+        }
+        destination = nil
+        showDownloads = false
+        if current != nil, let waiting = bookAwaitingAccount {
+          bookAwaitingAccount = nil
+          book = waiting
         }
       }
-    }
-    .sheet(item: $sheet) { item in
-      ImportView(account: item == .account)
-    }
-    .onChange(of: library.pending) { _, waiting in
-      let known = (try? JSONDecoder().decode([URL].self, from: waitingLinks)) ?? []
-      if waiting.contains(where: { !known.contains($0) }) && article == nil && !account.reading {
-        offline = true
+      .onChange(of: offline) { _, offline in
+        if offline && account.owner == nil { bookAwaitingAccount = nil }
       }
-      waitingLinks = (try? JSONEncoder().encode(waiting)) ?? Data()
-    }
-    .onChange(of: account.address) { saveError = nil }
-    .onChange(of: phase) { _, newValue in
-      if newValue == .active {
-        if account.failed { account.open(account.retryURL) }
-        account.queueSync()
+      .onChange(of: library.loadFailure) { answer(door.errand) }
+      .safeAreaInset(edge: .bottom) {
+        if let story = player.story {
+          PlayerBar(story: story) { read(story, at: player.index) }.padding(.horizontal).padding(
+            .bottom, 5)
+        }
       }
-    }
-    .environment(account)
+      .fullScreenCover(item: $article) { original in
+        NavigationStack {
+          Reader(
+            story: binding(original), startAt: startAt, changeChapter: { read($0) },
+            openAccount: { url in
+              article = nil
+              visit(url)
+            }
+          )
+          .id(original.id)
+          .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+              Button("Back", systemImage: "chevron.backward") { article = nil }
+            }
+          }
+          .safeAreaInset(edge: .bottom) {
+            if let story = player.story {
+              PlayerBar(story: story) { read(story, at: player.index) }.padding(.horizontal)
+            }
+          }
+        }
+      }
+      .sheet(item: $sheet) { item in
+        ImportView(account: item == .account)
+      }
+      .onChange(of: library.pending) { _, waiting in
+        let known = (try? JSONDecoder().decode([URL].self, from: waitingLinks)) ?? []
+        if waiting.contains(where: { !known.contains($0) }) && article == nil && !account.reading {
+          offline = true
+        }
+        waitingLinks = (try? JSONEncoder().encode(waiting)) ?? Data()
+      }
+      .onChange(of: account.address) { saveError = nil }
+      .onChange(of: phase) { _, newValue in
+        if newValue == .active {
+          if account.failed { account.open(account.retryURL) }
+          account.queueSync()
+        }
+      }
+      .environment(account)
   }
 
   private func arrive(_ url: URL) {
