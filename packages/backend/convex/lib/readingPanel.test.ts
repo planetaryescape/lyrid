@@ -3,6 +3,7 @@ import {
   type AnnotationResult,
   annotationCandidateSchema,
 } from "../actions/generateAnnotations";
+import { CHATGPT_RESPONSES_URL } from "./chatgpt";
 import { READING_PANEL } from "./providers";
 import { annotate } from "./readingPanel";
 import type { ProviderTarget } from "./router";
@@ -147,6 +148,73 @@ it("marks every property required for OpenAI, which rejects the schema otherwise
   expect(calls.map((call) => call.body.reasoning_effort)).toEqual(
     Array(4).fill("medium"),
   );
+});
+
+it("leaves time for the reader's key when the plan stalls", async () => {
+  vi.useFakeTimers();
+  try {
+    const key = withKey(READING_PANEL.readers[1]);
+    const planCalls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init: RequestInit) => {
+        if (url !== CHATGPT_RESPONSES_URL)
+          return Promise.resolve(
+            Response.json({
+              id: "fixture",
+              object: "chat.completion",
+              created: 1,
+              model: key.model,
+              choices: [
+                {
+                  index: 0,
+                  message: {
+                    role: "assistant",
+                    content: JSON.stringify(result("From the key")),
+                  },
+                  finish_reason: "stop",
+                },
+              ],
+            }),
+          );
+        planCalls.push(url);
+        return new Promise<Response>((_resolve, reject) =>
+          init.signal?.addEventListener("abort", () =>
+            reject(init.signal?.reason),
+          ),
+        );
+      }),
+    );
+    const answer = annotate<AnnotationResult>({
+      ai: {
+        chain: () => [],
+        panel: () => ({
+          readers: [
+            [
+              {
+                ...key,
+                id: "chatgpt:plan",
+                provider: "chatgpt" as const,
+                yields: true as const,
+              },
+              key,
+            ],
+          ],
+          editors: [key],
+        }),
+        noteFailure: async () => {},
+      },
+      schema: annotationCandidateSchema,
+      system: "House rules.",
+      prompt: "The article text.",
+      maxOutputTokens: 4_000,
+    });
+    await vi.advanceTimersByTimeAsync(150_000);
+    expect((await answer).object.annotations[0].content).toBe("From the key");
+    expect(planCalls).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("goes on with the readings it has when a reader fails", async () => {

@@ -67,6 +67,8 @@ export function planTwin(
   return chatgpt.find((plan) => plan.model === slug) ?? null;
 }
 
+export const MAX_CHAIN_TARGETS = 4;
+
 /** Providers that can make 1536-dimension `text-embedding-3-small` vectors, preferred first. */
 export const EMBEDDING_PROVIDERS = ["openai", "openrouter"] as const;
 export type EmbeddingProvider = (typeof EMBEDDING_PROVIDERS)[number];

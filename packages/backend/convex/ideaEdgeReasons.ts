@@ -16,6 +16,7 @@ import {
   pruneEdgeClaims,
   validEdgeReason,
 } from "./lib/edgeExplanations";
+import { MAX_CHAIN_TARGETS } from "./lib/providers";
 import { metadataLibraryActive } from "./lib/shelfCounts";
 
 export const edgeContext = internalQuery({
@@ -46,7 +47,7 @@ export const dispatchContext = internalMutation({
       context.input !== state.input ||
       args.snapshot !== context.routing.snapshot ||
       args.targets.length === 0 ||
-      args.targets.length > 2 ||
+      args.targets.length > MAX_CHAIN_TARGETS ||
       !args.targets.every((target) =>
         edgeTargetAvailable(target, context.routing.available),
       )

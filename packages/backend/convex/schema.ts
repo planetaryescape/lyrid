@@ -1818,6 +1818,7 @@ export default defineSchema({
     redirectUri: v.optional(v.string()),
     clientId: v.optional(v.string()),
     subject: v.optional(v.string()),
+    consumedAt: v.optional(v.number()),
   })
     .index("by_stateHash", ["stateHash"])
     .index("by_userId", ["userId"]),
