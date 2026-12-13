@@ -14,8 +14,9 @@ import {
   encryptProviderKey,
   validateProviderKey,
 } from "./lib/providerKeys";
-import { embeddingProvider, isChatGPTEnabled } from "./lib/providers";
+import { chatgptSignIn, embeddingProvider } from "./lib/providers";
 import {
+  chatgptPaused,
   readerProviders,
   savedCredentials,
   savedModelChoices,
@@ -64,7 +65,9 @@ export const capabilities = query({
       text: providers.length > 0,
       embeddings: embeddingProvider(providers) !== null,
       providers,
-      ...(isChatGPTEnabled() ? { chatgptAvailable: true as const } : {}),
+      chatgptAvailable: chatgptSignIn(ctx.readerId)
+        ? (true as const)
+        : undefined,
     };
   },
 });
@@ -162,5 +165,6 @@ export const routing = internalQuery({
     models: await savedModelChoices(ctx, args.userId),
     // The reader's ChatGPT plan models, when ChatGPT is on and connected
     chatgptModels: await usableChatGPTModels(ctx, args.userId),
+    chatgptPaused: await chatgptPaused(ctx, args.userId),
   }),
 });

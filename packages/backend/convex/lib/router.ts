@@ -17,18 +17,20 @@ import {
   type ModelRole,
   modelChain,
   panelChosen,
+  planTwin,
   READING_PANEL,
 } from "./providers";
 import type { TargetCredential } from "./providerTarget";
 
 /** For a ChatGPT model, `apiKey` is the reader's fresh plan access token. */
-export type ProviderTarget = CatalogModel & TargetCredential;
+export type ProviderTarget = CatalogModel &
+  TargetCredential & { yields?: true };
 
 export interface ReaderAI {
   providers: ModelProvider[];
   /** The models to try in order for a role; empty when the reader has no key. */
-  chain(role: ModelRole): ProviderTarget[];
-  panel(): { readers: ProviderTarget[]; editors: ProviderTarget[] } | null;
+  chain(role: ModelRole, options?: { plan?: boolean }): ProviderTarget[];
+  panel(): { readers: ProviderTarget[][]; editors: ProviderTarget[] } | null;
   /** Where to embed text, or null without an OpenAI or OpenRouter key. */
   embedder(): EmbeddingTarget | null;
   /** Records what a failed ChatGPT request says about the reader's connection. */
@@ -87,30 +89,39 @@ export async function loadReaderAI(
   };
   const providers = text ? availableProviders : [...keys.keys()];
   signal?.throwIfAborted();
+  const target = (model: CatalogModel): ProviderTarget =>
+    model.provider === "chatgpt"
+      ? { ...model, apiKey: "", resolveApiKey: resolvePlan }
+      : { ...model, apiKey: keys.get(model.provider) ?? "" };
+  const planFirst = (models: CatalogModel[]): ProviderTarget[] => {
+    const seen = new Set(models.map((model) => model.id));
+    return models.flatMap((model) => {
+      const twin =
+        providers.includes("chatgpt") && !routing.chatgptPaused
+          ? planTwin(model, chatgptModels)
+          : null;
+      if (!twin || seen.has(twin.id)) return [target(model)];
+      seen.add(twin.id);
+      return [{ ...target(twin), yields: true as const }, target(model)];
+    });
+  };
 
   return {
     providers,
-    chain: (role) =>
-      modelChain(routing.models[role], role, providers, chatgptModels).map(
-        (model) => {
-          const target: ProviderTarget = {
-            ...model,
-            apiKey: keys.get(model.provider) ?? "",
-          };
-          if (model.provider === "chatgpt") target.resolveApiKey = resolvePlan;
-          return target;
-        },
-      ),
+    chain: (role, { plan = true } = {}) => {
+      const models = modelChain(
+        routing.models[role],
+        role,
+        providers,
+        chatgptModels,
+      );
+      return plan ? planFirst(models) : models.map(target);
+    },
     panel: () => {
       if (!panelChosen(routing.models.annotations, providers)) return null;
-      const apiKey = keys.get(READING_PANEL.provider);
-      if (!apiKey) return null;
-      const target = (model: CatalogModel): ProviderTarget => ({
-        ...model,
-        apiKey,
-      });
+      if (!keys.has(READING_PANEL.provider)) return null;
       return {
-        readers: READING_PANEL.readers.map(target),
+        readers: READING_PANEL.readers.map((model) => planFirst([model])),
         editors: READING_PANEL.editors.map(target),
       };
     },
@@ -128,6 +139,8 @@ export async function loadReaderAI(
         await ctx.runMutation(internal.chatgpt.markReconnect, { userId });
       else if (error.kind === "not_eligible")
         await ctx.runMutation(internal.chatgpt.markPlanUnavailable, { userId });
+      else if (error.kind === "usage_limit")
+        await ctx.runMutation(internal.chatgpt.pausePlan, { userId });
     },
   };
 }

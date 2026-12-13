@@ -85,7 +85,7 @@ export async function streamWithFallback(
       options.timings?.mark(`attempt-${index + 1}-failed`);
       signal.throwIfAborted();
       await onFailure(error).catch(() => {});
-      if (isTerminalChatGPTError(error))
+      if (isTerminalChatGPTError(error) && !target.yields)
         return Response.json(
           { code: `chatgpt_${error.kind}`, error: error.readerMessage },
           { status: error.responseStatus },

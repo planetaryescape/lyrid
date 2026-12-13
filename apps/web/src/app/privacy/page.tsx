@@ -87,8 +87,16 @@ export default function PrivacyPage() {
         Providers apply their own privacy, retention and model-training terms.
         Do not submit sensitive material unless you are comfortable with those
         terms. Where enabled, optional web lookup also sends search queries to
-        external services. A connected ChatGPT account is used only where the
-        hosted integration is available.
+        external services. If you connect a ChatGPT plan, OpenAI models use it
+        before your API keys. Marginalia encrypts the connection on the server.
+        Disconnect it at any time.
+      </p>
+      <p>
+        When you are signed in to the iPhone or iPad app, it sends passages you
+        reach, with up to three related notes, to suggest thoughts in the
+        margin. At the end of a piece it also sends the piece for closing
+        questions. To stop both, turn off margin suggestions or choose This
+        device only in the app&apos;s Settings.
       </p>
       <p>
         Connecting Readwise imports documents and highlights. Reading and

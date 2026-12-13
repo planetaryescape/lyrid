@@ -230,7 +230,7 @@ export async function generateObjectWithFallback<T>(options: {
           await options.onFailure?.(error).catch(() => {});
           // The plan's own limits are the reader's to see, not a reason to
           // quietly spend one of their API keys instead
-          if (isTerminalChatGPTError(error))
+          if (isTerminalChatGPTError(error) && !target.yields)
             throw new ConvexError(error.readerMessage);
           if (!isLast) {
             console.error(`${target.id} failed`);
