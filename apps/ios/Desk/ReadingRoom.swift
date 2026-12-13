@@ -134,7 +134,7 @@ struct ReadingRoom: View {
   @ViewBuilder private var reports: some View {
     let args = date.arguments(period)
     RoomPanel("Reading time", "stats:readingRoom", args) { (report: RoomTime) in
-      RoomRhythm(report: report, visit: visit)
+      RoomRhythm(report: report, period: period, visit: visit)
     }
     RoomPanel(
       "Estimated pages", "readingPages:overview",
