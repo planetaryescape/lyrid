@@ -66,7 +66,7 @@ struct IdeaMapPanel: View {
         }.frame(maxWidth: 600, alignment: .leading).padding()
       }
       .disabled(working)
-      .navigationTitle(title)
+      .onPaper().navigationTitle(title)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {

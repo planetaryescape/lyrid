@@ -42,7 +42,7 @@ struct FeedRemoval: View {
 
   var body: some View {
     NavigationStack {
-      Form {
+      PaperForm {
         Section {
           Text(feed.title).font(.system(.title2, design: .serif))
           Text("New posts will stop arriving. What should happen to the articles you already have?")

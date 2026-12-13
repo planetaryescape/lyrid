@@ -111,7 +111,7 @@ struct ReadingRoom: View {
         }
       }
     }
-    .navigationTitle(dictionary ? "Dictionary" : "Your reading")
+    .onPaper().navigationTitle(dictionary ? "Dictionary" : "Your reading")
   }
 
   private func refresh() {

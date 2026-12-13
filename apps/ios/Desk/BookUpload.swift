@@ -201,7 +201,7 @@ struct BookUploadSheet: View {
         case .reading(let step): waiting(step)
         }
       }
-      .navigationTitle("Add a book").navigationBarTitleDisplayMode(.inline)
+      .onPaper().navigationTitle("Add a book").navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
       }

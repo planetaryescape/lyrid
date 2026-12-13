@@ -102,7 +102,7 @@ struct RoomGoal: View {
     }
     .sheet(isPresented: $editing) {
       NavigationStack {
-        Form {
+        PaperForm {
           Section {
             TextField("Pages a day", text: $draft).keyboardType(.numberPad)
             if RoomPages.parse(draft) == nil { Text("Enter a whole number from 1 to 1,000.") }

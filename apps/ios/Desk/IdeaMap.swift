@@ -13,7 +13,8 @@ struct IdeaMap: View {
         ContentUnavailableView("Sign in to explore ideas", systemImage: "person.crop.circle")
       }
     }
-    .navigationTitle("Map of ideas")
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .onPaper().navigationTitle("Map of ideas")
     .navigationBarTitleDisplayMode(.inline)
   }
 }

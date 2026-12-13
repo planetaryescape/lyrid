@@ -30,7 +30,7 @@ private struct FeedPanel: View {
   }
 
   var body: some View {
-    List {
+    PaperList {
       if let issue = model.refreshFailure {
         Section {
           Text(issue)
@@ -218,16 +218,18 @@ private struct FeedPanel: View {
       }
       if !progress.outcomes.isEmpty {
         NavigationLink("Import details") {
-          List(Array(progress.outcomes.enumerated()), id: \.offset) { _, result in
-            VStack(alignment: .leading) {
-              Text(result.url)
-              Text(
-                result.message
-                  ?? (result.status == .created
-                    ? "Subscribed"
-                    : result.status == .duplicate ? "Already subscribed" : "Invalid feed")
-              )
-              .font(.footnote).foregroundStyle(.secondary)
+          PaperList {
+            ForEach(Array(progress.outcomes.enumerated()), id: \.offset) { _, result in
+              VStack(alignment: .leading) {
+                Text(result.url)
+                Text(
+                  result.message
+                    ?? (result.status == .created
+                      ? "Subscribed"
+                      : result.status == .duplicate ? "Already subscribed" : "Invalid feed")
+                )
+                .font(.footnote).foregroundStyle(.secondary)
+              }
             }
           }.navigationTitle("Import details")
         }

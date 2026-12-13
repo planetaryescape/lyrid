@@ -82,7 +82,7 @@ struct BookChapters: View {
   var body: some View {
     let copies = OfflineCopies(library.stories).chapters(of: articleID)
     let chapters = Chapter.list(book, copies: copies)
-    List {
+    PaperList {
       if let failure {
         RetryRow(message: failure) { attempt += 1 }
       } else if account.owner == nil {

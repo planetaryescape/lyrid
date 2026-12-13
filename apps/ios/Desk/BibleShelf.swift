@@ -38,7 +38,7 @@ struct BibleShelf: View {
   @State private var openFailed = false
 
   var body: some View {
-    List {
+    PaperList {
       if loading {
         ProgressView("Loading Bibles…")
       } else if !enabled && !failed {
