@@ -80,7 +80,7 @@ struct PagesToday: View {
   @State private var started = false
 
   var body: some View {
-    Group {
+    ZStack(alignment: .leading) {
       if let pages, pages.visible {
         let day = pages.current
         let reached = day.goalWords.map { day.creditedWords >= $0 } ?? false

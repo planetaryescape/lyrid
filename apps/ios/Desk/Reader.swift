@@ -76,7 +76,7 @@ struct Reader: View {
         .horizontal, type.choice.width == 520 ? 35 : type.choice.width == 800 ? 14 : 23
       ).padding(.vertical, 16)
     }
-    .background(DeskColor.page).tint(DeskColor.ink)
+    .background(DeskColor.page).tint(DeskColor.ink).foregroundStyle(DeskColor.ink)
     .scrollPosition(id: $top, anchor: .top)
     .scrollDismissesKeyboard(.interactively)
   }

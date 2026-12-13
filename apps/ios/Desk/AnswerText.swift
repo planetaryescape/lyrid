@@ -63,7 +63,8 @@ struct AnswerView: View {
       ForEach(AnswerText.blocks(text)) { block in
         if !block.text.isEmpty {
           Text(AnswerText.inline(block.text))
-            .fontWeight(lead && block.id == 0 && block.items.isEmpty ? .medium : .regular)
+            .foregroundStyle(
+              lead && block.id > 0 ? AnyShapeStyle(DeskColor.soft) : AnyShapeStyle(DeskColor.ink))
         }
         ForEach(block.items.indices, id: \.self) { index in
           HStack(alignment: .firstTextBaseline, spacing: 10) {
