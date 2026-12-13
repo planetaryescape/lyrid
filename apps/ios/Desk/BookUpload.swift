@@ -29,7 +29,7 @@ import UniformTypeIdentifiers
     var failure: String?
   }
 
-  static let limit = 32 * 1024 * 1024
+  nonisolated static let limit = 32 * 1024 * 1024
   let file: URL
   private(set) var stage = Stage.sending
   @ObservationIgnored private var ticket: String?

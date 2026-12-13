@@ -8,7 +8,7 @@ The desk opens with a choice of 5, 10, 20 or 30+ minutes. It offers one piece at
 
 From build 3, opening an account article in the native reader saves a copy. In Library, open a book to download one chapter or the whole book. Leave the app open until the download finishes. If it stops, start it again to fetch the remaining chapters. Licensed Bible passages need a connection.
 
-In Safari, share a link with Marginalia and tap **Save for later**. Open Marginalia online to download the text. Check **Account → Downloads** before going offline. If a site needs a subscription or JavaScript, use **Add link or text → Text**. To send a downloaded link to your account, hold the article in Library, choose **Add to account…** and confirm in the finder.
+In Safari, share a link with Marginalia and tap **Save for later**. Open Marginalia online to download the text. Check **Account → Downloads** before going offline. If a site needs a subscription or JavaScript, choose **Open page** beside the failed download, then **Save**. To send a downloaded link to your account, hold the article in Library, choose **Add to account…** and confirm in the finder.
 
 Use the add menu to download up to 100 of your newest readable unread articles. This excludes books and Bible passages. If you use the separate importer while signed out, sign in with your password and, if prompted, your authenticator or recovery code. The importer uses HTML when it contains at least 90% of the plain text by character count, ignoring spaces and decoding entities. It keeps the plain text otherwise. It skips existing copies to preserve your notes.
 
@@ -50,6 +50,8 @@ Ask Siri to “Read to me with Marginalia” or “Find something to read in Mar
 Choose **Open PDF or EPUB** in the add menu to send an EPUB of up to 32 MiB to your account. You need to be signed in and connected. A PDF stays on your device.
 
 In Library, choose **Ask your library** to question the articles in your account. Tap a cited article to open it. This uses the AI provider in your account. The question and matching passages leave your device.
+
+Some sites only open in a browser. If a saved link can’t download, choose **Open page**, wait for the article and tap **Save**. The page then reads offline like any other article.
 
 The app asks iOS for time in the background to download saved links. iOS decides when that happens.
 

@@ -79,6 +79,7 @@ struct DeskView: View {
   let send: (URL) -> Void
   @State private var choosingPDF = false
   @State private var pendingRemoval: URL?
+  @State private var page: WaitingPage?
   @State private var results: [UUID] = []
   @State private var sheet: Sheet?
   @State private var shelf = Shelf.unread
@@ -124,6 +125,7 @@ struct DeskView: View {
                   Link(url.absoluteString, destination: url).lineLimit(2).truncationMode(.middle)
                   if let problem = library.failures[url] {
                     Text(problem).font(.footnote).foregroundStyle(.secondary)
+                    Button("Open page") { page = WaitingPage(url: url) }.buttonStyle(.borderless)
                     if let handoff = AccountReader.handoff(url) {
                       Button("Add to account…") { send(handoff) }.buttonStyle(.borderless)
                     }
@@ -276,6 +278,7 @@ struct DeskView: View {
       .sheet(item: $sheet) { item in
         ImportView(account: item == .account)
       }
+      .sheet(item: $page) { PageSave(url: $0.url) }
     }
   }
 
