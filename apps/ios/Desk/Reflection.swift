@@ -26,6 +26,8 @@ struct Reflection: View {
   @Binding var closing: Closing?
   let finish: () -> Void
   @Environment(Library.self) var library
+  @Environment(AccountReader.self) private var account
+  @AppStorage("marginSuggestions") private var suggestions = true
   @State private var thinking = false
 
   static let ratings = ["Not for me", "Meh", "Fine", "Good", "Loved it"]
@@ -105,9 +107,17 @@ struct Reflection: View {
   }
 
   func think() async {
-    guard closing == nil, Insights.available else { return }
+    guard closing == nil else { return }
+    let lines = story.paragraphs
+    let request = MarginThoughts.closingRequest(story)
+    let cloud: (() async throws -> Closing)? =
+      suggestions && account.canAnswer(story)
+      ? { try MarginThoughts.closing(try await account.companion(request)) } : nil
+    let device: (() async throws -> Closing)? =
+      Insights.available ? { try await Insights.close(lines) } : nil
+    guard cloud != nil || device != nil else { return }
     thinking = true
     defer { thinking = false }
-    closing = try? await Insights.close(story.paragraphs)
+    closing = try? await Companion.first(cloud: cloud, device: device).value
   }
 }

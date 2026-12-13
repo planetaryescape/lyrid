@@ -12,25 +12,39 @@ struct CompanionAnswer: Equatable {
     deviceOnly: Bool = UserDefaults.standard.bool(forKey: deviceOnlyKey),
     cloud: (() async throws -> String)?, device: (() async throws -> String)?
   ) async throws -> CompanionAnswer {
+    let reply = try await first(
+      deviceOnly: deviceOnly,
+      cloud: cloud.map { ask in
+        {
+          let text = try await ask().trimmingCharacters(in: .whitespacesAndNewlines)
+          guard !text.isEmpty else { throw ReaderError.service }
+          return text
+        }
+      }, device: device)
+    return CompanionAnswer(text: reply.value, onDevice: reply.onDevice)
+  }
+
+  static func first<Value>(
+    deviceOnly: Bool = UserDefaults.standard.bool(forKey: deviceOnlyKey),
+    cloud: (() async throws -> Value)?, device: (() async throws -> Value)?
+  ) async throws -> (value: Value, onDevice: Bool) {
     var refusal: Error = deviceOnly ? ReaderError.device : .companion
     if let cloud, !deviceOnly {
       do {
-        let text = try await cloud().trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { throw ReaderError.service }
-        return CompanionAnswer(text: text, onDevice: false)
+        return (try await cloud(), false)
       } catch {
         try Task.checkCancellation()
         refusal = ReaderError.unanswered
       }
     }
     guard let device else { throw refusal }
-    let text: String
-    do { text = try await device() } catch {
+    let value: Value
+    do { value = try await device() } catch {
       try Task.checkCancellation()
       throw refusal
     }
     try Task.checkCancellation()
-    return CompanionAnswer(text: text, onDevice: true)
+    return (value, true)
   }
 }
 
