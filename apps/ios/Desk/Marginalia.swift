@@ -367,7 +367,7 @@ struct ImportView: View {
         if library.busy { ProgressView("Downloading articles") }
       }
       .interactiveDismissDisabled(submitting)
-      .navigationTitle(account ? "Import unread" : "Add an article")
+      .onPaper().navigationTitle(account ? "Import unread" : "Add an article")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {

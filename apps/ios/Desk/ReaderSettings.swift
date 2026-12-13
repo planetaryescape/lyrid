@@ -153,7 +153,7 @@ struct ReaderSettings: View {
           "Build", value: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "—")
       }
     }
-    .navigationTitle("Settings")
+    .onPaper().navigationTitle("Settings")
     .task(id: account.owner) { await load() }
     .alert(
       "Couldn’t save this setting",

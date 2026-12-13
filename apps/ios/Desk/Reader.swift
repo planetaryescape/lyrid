@@ -240,7 +240,8 @@ struct Reader: View {
             Text("Even").tag(660.0)
             Text("Wide").tag(800.0)
           }
-        }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+        }.onPaper().tint(DeskColor.ink)
+          .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
       }
   }
 
