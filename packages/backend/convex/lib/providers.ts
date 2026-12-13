@@ -2,14 +2,16 @@
 // each one offers. Model IDs are namespaced ("provider:model") so the router
 // knows which API to call; `model` is the provider's own ID.
 
+import { DEFAULT_USER_ID } from "./constants";
+
 /** Providers a reader connects with an API key. */
 export const PROVIDERS = ["openrouter", "openai", "anthropic"] as const;
 export type Provider = (typeof PROVIDERS)[number];
 
 /**
  * Every provider a model can come from. "chatgpt" is a reader's ChatGPT plan,
- * connected with Sign in with ChatGPT; it exists only when the server enables
- * it (see isChatGPTEnabled) and its models come from the reader's account.
+ * connected with Sign in with ChatGPT; it exists only for readers the server
+ * offers it to (see chatgptSignIn) and its models come from their account.
  */
 export type ModelProvider = Provider | "chatgpt";
 
@@ -20,19 +22,24 @@ export const PROVIDER_NAMES: Record<ModelProvider, string> = {
   chatgpt: "ChatGPT",
 };
 
-/**
- * ChatGPT plan usage needs OpenAI's approval of this hosted app. Until the
- * deployment sets all three values it stays off: no models, no routes, no UI.
- */
-export function isChatGPTEnabled(): boolean {
-  if (process.env.CHATGPT_PLAN_ENABLED?.trim() !== "true") return false;
-  if (!process.env.CHATGPT_CLIENT_ID?.trim()) return false;
+const HOST_ID =
+  /^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+export function chatgptHostId(): string | null {
+  const id = process.env.CHATGPT_HOST_ID?.trim() ?? "";
+  return HOST_ID.test(id) ? id : null;
+}
+
+export function chatgptSignIn(userId: string): "browser" | "app" | null {
+  if (process.env.CHATGPT_PLAN_ENABLED?.trim() !== "true") return null;
+  if (!process.env.CHATGPT_CLIENT_ID?.trim())
+    return userId === DEFAULT_USER_ID && chatgptHostId() ? "app" : null;
   const redirect = process.env.CHATGPT_REDIRECT_URI?.trim();
-  if (!redirect) return false;
+  if (!redirect) return null;
   try {
-    return new URL(redirect).protocol === "https:";
+    return new URL(redirect).protocol === "https:" ? "browser" : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -46,6 +53,21 @@ export function chatgptModel(slug: string, name: string): CatalogModel {
     name,
   };
 }
+
+export function planTwin(
+  model: CatalogModel,
+  chatgpt: readonly CatalogModel[],
+): CatalogModel | null {
+  const slug =
+    model.provider === "openai"
+      ? model.model
+      : model.provider === "openrouter" && model.model.startsWith("openai/")
+        ? model.model.slice("openai/".length)
+        : null;
+  return chatgpt.find((plan) => plan.model === slug) ?? null;
+}
+
+export const MAX_CHAIN_TARGETS = 4;
 
 /** Providers that can make 1536-dimension `text-embedding-3-small` vectors, preferred first. */
 export const EMBEDDING_PROVIDERS = ["openai", "openrouter"] as const;

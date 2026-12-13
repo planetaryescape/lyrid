@@ -70,14 +70,8 @@ enum Insights {
     ).content
     let text = remark.text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty else { return nil }
-    switch remark.kind {
-    case .connection:
-      guard candidates.indices.contains(remark.note - 1) else { return nil }
-      return "Connection · \(candidates[remark.note - 1].label)\n\(text)"
-    case .pushback: return "Pushback · \(text)"
-    case .question: return "Question · \(text)"
-    case .nothing: return nil
-    }
+    return MarginThoughts.written(
+      remark.kind, note: remark.note, text: text, notes: candidates)
   }
 
   static func related(to passage: String, in notes: [OwnNote]) -> [OwnNote] {

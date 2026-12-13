@@ -55,13 +55,13 @@ struct ReaderSettings: View {
   let online: (URL) -> Void
 
   var body: some View {
-    Form {
+    PaperForm {
       Section("Reading") {
         Text("What stays with us when we close a book?")
           .font(.system(size: 20 * scale, design: serif ? .serif : .default))
           .padding(.vertical, 12)
           .listRowBackground(
-            warm ? Color.orange.opacity(0.1) : Color(uiColor: .secondarySystemGroupedBackground))
+            DeskColor.surface.overlay(warm ? Color.orange.opacity(0.08) : .clear))
         LabeledContent("Type size") {
           Slider(value: $scale, in: 0.8...1.6, step: 0.1).frame(maxWidth: 180)
             .accessibilityValue(scale.formatted(.percent))
@@ -109,9 +109,10 @@ struct ReaderSettings: View {
         Text("Ask and Define")
       } footer: {
         Text(
-          "Account models receive the passage and your question, and may use provider credit. If they can’t answer, this device does. Choose This device only to keep your text here."
+          "Account models receive the passage and your question, and may use provider credit. Margin suggestions also send passages you reach, the paragraphs around them, up to three related notes, and the finished piece for closing questions. If your models can’t answer, this device does. Choose This device only to keep your text here."
         )
       }
+      ChatGPTPlanSection(changed: load, online: online)
       if let models, !models.available.isEmpty {
         Section("Account models") {
           if !models.council { model("Annotations", role: "annotations", models) }
@@ -153,7 +154,7 @@ struct ReaderSettings: View {
           "Build", value: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "—")
       }
     }
-    .onPaper().navigationTitle("Settings")
+    .navigationTitle("Settings")
     .task(id: account.owner) { await load() }
     .alert(
       "Couldn’t save this setting",

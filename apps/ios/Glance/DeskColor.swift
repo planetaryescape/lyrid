@@ -7,6 +7,7 @@ enum DeskColor {
   static let soft = pair(0x3B3733, 0xDCD7D2)
   static let muted = pair(0x70675F, 0xA3968C)
   static let pencil = pair(0x5E5751, 0xBDB3AA)
+  static let track = pair(0x201D1B, 0x8A7D72)
   static let rule = ink.opacity(0.2)
   static let chip = ink.opacity(0.06)
 

@@ -3,11 +3,12 @@
 // refresh lease may spend one; everyone else waits for the new token.
 import { ConvexError } from "convex/values";
 import { internal } from "../_generated/api";
+import type { Id } from "../_generated/dataModel";
 import type { ActionCtx } from "../_generated/server";
 import {
   CHATGPT_CONFIG_ERROR,
-  chatgptConfig,
   isClientConfigError,
+  issuedClient,
   isUnusableRefresh,
   listPlanModels,
   MODELS_TTL_MS,
@@ -17,6 +18,7 @@ import {
   refreshTokens,
   type TokenSet,
 } from "./chatgpt";
+import { ChatGPTRequestError } from "./chatgptResponses";
 import { decryptProviderKey, encryptProviderKey } from "./providerKeys";
 import { CHATGPT_MODEL_PREFIX } from "./providers";
 
@@ -60,40 +62,64 @@ export async function planModels(accessToken: string) {
 const LEASE_WAIT_MS = 250;
 const LEASE_ATTEMPTS = 20;
 
+export interface PlanConnection {
+  id: Id<"chatgptConnections">;
+  version: number;
+}
+
+export interface PlanAccess {
+  token: string;
+  connection: PlanConnection;
+}
+
 /**
  * A usable access token for the reader's ChatGPT plan, refreshed when it
- * expires within two minutes. Null when the reader has no usable connection.
- * Throws a configuration error when OpenAI rejects this server's client.
+ * expires within two minutes, with the connection it came from. Null when the
+ * reader has no usable connection. Throws a configuration error when OpenAI
+ * rejects this server's client, and a temporary one when a refresh can't
+ * finish now.
  */
 export async function chatgptAccessToken(
   ctx: Runner,
   userId: string,
-): Promise<string | null> {
+): Promise<PlanAccess | null> {
   for (let attempt = 0; attempt < LEASE_ATTEMPTS; attempt++) {
     const row = await ctx.runQuery(internal.chatgpt.routingConnection, {
       userId,
     });
     if (!row?.sealed || !row.planEnabled) return null;
+    const connection = { id: row.id, version: row.version };
     let tokens: StoredTokens;
     try {
       tokens = await openTokens(userId, row.sealed);
     } catch {
       console.error("Couldn't open saved ChatGPT tokens");
+      await ctx.runMutation(internal.chatgpt.markReconnect, {
+        userId,
+        connection,
+      });
       return null;
     }
     if (row.expiresAt - Date.now() > REFRESH_MARGIN_MS)
-      return tokens.access_token;
+      return { token: tokens.access_token, connection };
 
     const leaseId = randomToken(16);
     const acquired: boolean = await ctx.runMutation(
       internal.chatgpt.acquireRefreshLease,
       { userId, version: row.version, leaseId },
     );
-    if (acquired) return refreshWithLease(ctx, userId, leaseId, tokens, row);
+    if (acquired) {
+      const refreshed = await refreshWithLease(ctx, userId, leaseId, tokens, {
+        ...row,
+        connection,
+      });
+      if (refreshed !== "stale") return refreshed;
+      continue;
+    }
     // Another request is refreshing; its new token arrives with a new version
     await new Promise((resolve) => setTimeout(resolve, LEASE_WAIT_MS));
   }
-  return null;
+  throw new ChatGPTRequestError(0, undefined);
 }
 
 async function refreshWithLease(
@@ -101,15 +127,24 @@ async function refreshWithLease(
   userId: string,
   leaseId: string,
   tokens: StoredTokens,
-  row: { expiresAt: number; modelsAt: number | null },
-): Promise<string | null> {
+  row: {
+    clientId: string;
+    expiresAt: number;
+    modelsAt: number | null;
+    connection: PlanConnection;
+  },
+): Promise<PlanAccess | "stale" | null> {
+  const { connection } = row;
   let next: TokenSet;
   try {
-    next = await refreshTokens(chatgptConfig(), tokens);
+    next = await refreshTokens(issuedClient(row.clientId), tokens);
   } catch (error) {
     if (isUnusableRefresh(error)) {
-      await ctx.runMutation(internal.chatgpt.markReconnect, { userId });
-      return null;
+      const marked: boolean = await ctx.runMutation(
+        internal.chatgpt.markReconnect,
+        { userId, connection, leaseId },
+      );
+      return marked ? null : "stale";
     }
     await ctx.runMutation(internal.chatgpt.releaseRefreshLease, {
       userId,
@@ -123,7 +158,9 @@ async function refreshWithLease(
     }
     console.error("ChatGPT token refresh failed", error);
     // A temporary failure: the current token may still have a little life
-    return row.expiresAt > Date.now() ? tokens.access_token : null;
+    if (row.expiresAt > Date.now())
+      return { token: tokens.access_token, connection };
+    throw new ChatGPTRequestError(0, undefined);
   }
 
   const planEnabled = next.scopes.includes(PLAN_SCOPE);
@@ -145,5 +182,11 @@ async function refreshWithLease(
       models,
     },
   );
-  return stored && planEnabled ? next.access_token : null;
+  if (!stored) return "stale";
+  return planEnabled
+    ? {
+        token: next.access_token,
+        connection: { id: connection.id, version: connection.version + 1 },
+      }
+    : null;
 }

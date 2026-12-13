@@ -53,6 +53,29 @@ it("saves a link through the account action and rejects other actions", async ()
   expect(client.action).toHaveBeenCalledTimes(1);
 });
 
+it("lets the app connect a ChatGPT plan without reaching its tokens", async () => {
+  const client = {
+    action: vi.fn().mockResolvedValue({ status: "connected" }),
+    query: vi.fn().mockResolvedValue("me"),
+    mutation: vi.fn(),
+  };
+  const send = readingClient(client, () => true);
+  for (const path of [
+    "chatgpt:start",
+    "chatgpt:complete",
+    "chatgpt:disconnect",
+  ])
+    await expect(send("me", "action", path, {})).resolves.toEqual({
+      status: "connected",
+    });
+  await expect(send("me", "query", "chatgpt:connection", {})).resolves.toBe(
+    "me",
+  );
+  await expect(
+    send("me", "query", "chatgpt:routingConnection", {}),
+  ).rejects.toThrow("Unknown reading request");
+});
+
 it("keeps downloads visible while offline or refreshing the account", () => {
   expect(confirmedSignOut(true, false, null)).toBe(false);
   expect(confirmedSignOut(false, true, null)).toBe(false);

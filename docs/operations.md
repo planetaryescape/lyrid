@@ -237,29 +237,35 @@ Without a usable key, marginalia are skipped (`annotationStatus: "skipped"`, `sk
 - Articles skipped before skip reasons were recorded aren't included. Open them and use **Re-annotate**.
 - `actions/embedReaderActivity:backfill` takes a `userId` and embeds only that library's highlights and threads, for running by hand.
 
-## ChatGPT plan (off by default)
+## ChatGPT plan
 
-Readers can answer with their ChatGPT plan through Sign in with ChatGPT, but only after OpenAI approves this hosted app. Until then, leave it off. With any of the values below missing, the reader shows no ChatGPT option, `/api/chatgpt/callback` completes nothing (signed-in readers get a 404) and AI requests behave exactly as before.
+Readers can answer with their ChatGPT plan through Sign in with ChatGPT. There are two ways to offer it. With neither set up, the reader shows no ChatGPT option, `/api/chatgpt/callback` completes nothing (signed-in readers get a 404) and AI requests behave as if the feature did not exist.
 
-OpenAI's open-source `dynamic_agent_client` flow needs a `127.0.0.1` loopback callback, so it can't serve a hosted reader and isn't used here. Apply through OpenAI's [interest form](https://openai.com/form/sign-in-with-chatgpt-interest/) to get a hosted client.
+`CHATGPT_PLAN_ENABLED=true` and `PROVIDER_KEYS_ENCRYPTION_KEY` are needed for both. ChatGPT tokens are sealed with that key, bound to the reader. Rotating it means every reader has to connect ChatGPT again. Set all values on the Convex deployment, not in Vercel.
 
-After approval, set these on the Convex deployment (not in Vercel):
+**The owner's own plan.** OpenAI lets [open-source and self-hosted apps](https://developers.openai.com/siwc/token-sharing-open-source) do this without an application. Set one more value:
 
 | Variable | Value |
 | --- | --- |
-| `CHATGPT_PLAN_ENABLED` | `true` |
+| `CHATGPT_HOST_ID` | `urn:uuid:` and a new lowercase UUIDv4. Generate it once for the deployment and keep it |
+
+The owner opens Settings in the iPhone or iPad app and chooses **Continue with ChatGPT**. The app catches OpenAI's answer on a `127.0.0.1` address on the device and passes the one-time code to the server. The server exchanges it and keeps the tokens; the device never sees them. OpenAI issues a client ID on the first sign-in, and the server reuses it. Every other reader is refused.
+
+**Every reader's plan.** A hosted app needs OpenAI's approval first. Apply through its [interest form](https://openai.com/form/sign-in-with-chatgpt-interest/). After approval, set these. They take over from `CHATGPT_HOST_ID`:
+
+| Variable | Value |
+| --- | --- |
 | `CHATGPT_CLIENT_ID` | The client ID OpenAI issues |
 | `CHATGPT_REDIRECT_URI` | The exact HTTPS callback registered with OpenAI: `https://reader.bhekani.com/api/chatgpt/callback` |
 | `CHATGPT_CLIENT_SECRET` | Optional. Only for a confidential client; it's sent by HTTP Basic auth to the token endpoint, never in a request body |
 
-`PROVIDER_KEYS_ENCRYPTION_KEY` must also be set: ChatGPT tokens are sealed with it, bound to the reader. Rotating it means every reader has to connect ChatGPT again.
-
 What readers get:
 
-- **Continue with ChatGPT** in Your account → AI providers. The callback finishes only for the signed-in reader who started it, within ten minutes.
+- **Continue with ChatGPT** in the app's Settings, or in Your account → AI providers once hosted sign-in is set up. The callback finishes only for the signed-in reader who started it, within ten minutes.
 - If they don't allow plan usage (`chatgpt.tokens.use.direct`), the connection is kept but never used for answers; the page offers to ask again.
+- When a plan lists the model a reader chose from OpenAI or OpenRouter, the plan answers first and the reader's key follows. This includes GPT in the council of readers. Deep study uses API keys only.
 - Answers, summaries, marginalia and search ranking can use the plan's models. Embeddings, and so Search and Ask your library, still need an OpenAI or OpenRouter key. Web search isn't offered through the plan.
-- When the plan's usage limit is reached, or the account isn't eligible, the reader sees that message with a link to [ChatGPT usage](https://chatgpt.com/settings/usage). The request doesn't silently move to their API keys. Network failures and OpenAI outages before the first word still fall back to their next model.
+- When the plan's usage limit is reached and the reader's key can use the same model, the key answers. The plan rests for 15 minutes, and settings show the limit with a link to [ChatGPT usage](https://chatgpt.com/settings/usage). A reader who chose a ChatGPT model itself, or has no key, sees the limit instead. Network failures and OpenAI outages before the first word still fall back to their next model.
 - **Disconnect** revokes the refresh token with OpenAI and deletes the tokens. If OpenAI doesn't confirm, the tokens are deleted anyway and the reader is told to disconnect in ChatGPT Settings too.
 - **Deleting an account** revokes that reader's refresh token too, best effort, before the purge removes the connection. It uses the client ID the token was issued to, so it still runs if ChatGPT has since been turned off. A failed revocation never blocks the deletion; after two minutes the purge removes the tokens regardless.
 

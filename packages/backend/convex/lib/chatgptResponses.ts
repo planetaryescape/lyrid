@@ -92,7 +92,12 @@ function failureKind(
   if (code === "subscription_sharing_usage_limit_exceeded")
     return "usage_limit";
   if (code === "subscription_sharing_user_not_eligible") return "not_eligible";
-  if (code === "invalid_user" || status === 401) return "reconnect";
+  if (
+    code === "invalid_user" ||
+    code === "subscription_sharing_invalid_user" ||
+    status === 401
+  )
+    return "reconnect";
   if (status === 0 || status === 429 || status >= 500) return "temporary";
   return "other";
 }

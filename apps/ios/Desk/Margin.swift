@@ -35,7 +35,7 @@ struct Margin: View {
 
   var body: some View {
     NavigationStack {
-      Form {
+      PaperForm {
         if let index {
           Section {
             Text(selection).font(.system(.body, design: .serif)).textSelection(
@@ -142,7 +142,6 @@ struct Margin: View {
           }
         }
       }
-      .onPaper()
       .navigationTitle(index == nil ? "Summary" : "In the margin")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar { Button("Done") { dismiss() } }

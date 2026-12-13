@@ -116,7 +116,7 @@ struct DeskView: View {
   var body: some View {
     let rows = filtered
     NavigationStack {
-      List {
+      PaperList(plain: true) {
         if !library.pending.isEmpty {
           Section("Waiting for download") {
             ForEach(library.pending, id: \.self) { url in
@@ -191,7 +191,7 @@ struct DeskView: View {
                 $0.finished.toggle()
                 if !$0.finished { $0.position = 0 }
               }
-            }.tint(.indigo)
+            }.tint(DeskColor.track)
           }
           .contextMenu {
             Button(
@@ -331,7 +331,7 @@ struct ImportView: View {
 
   var body: some View {
     NavigationStack {
-      Form {
+      PaperForm {
         if account {
           Section {
             TextField("Email", text: $input).textContentType(.username).keyboardType(.emailAddress)
@@ -367,7 +367,7 @@ struct ImportView: View {
         if library.busy { ProgressView("Downloading articles") }
       }
       .interactiveDismissDisabled(submitting)
-      .onPaper().navigationTitle(account ? "Import unread" : "Add an article")
+      .navigationTitle(account ? "Import unread" : "Add an article")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
