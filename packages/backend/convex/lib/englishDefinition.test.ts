@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { englishDefinition } from "./englishDefinition";
+import { dictionaryEvidence, englishDefinition } from "./englishDefinition";
 
 afterEach(() => vi.unstubAllGlobals());
 const entry = {
@@ -90,4 +90,11 @@ it("diagnoses rejection with only safe HTTP and body-bound signals", async () =>
   await expect(englishDefinition("comfort")).rejects.not.toThrow(
     "private-upstream-payload-canary",
   );
+});
+
+it("gives Define no evidence rather than an error when the dictionary is down", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
+  expect(
+    await dictionaryEvidence("crane", new AbortController().signal),
+  ).toEqual([]);
 });
