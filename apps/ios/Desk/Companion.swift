@@ -24,7 +24,11 @@ struct CompanionAnswer: Equatable {
       }
     }
     guard let device else { throw refusal }
-    let text = try await device()
+    let text: String
+    do { text = try await device() } catch {
+      try Task.checkCancellation()
+      throw refusal
+    }
     try Task.checkCancellation()
     return CompanionAnswer(text: text, onDevice: true)
   }

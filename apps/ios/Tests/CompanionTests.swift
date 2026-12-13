@@ -42,6 +42,18 @@ import XCTest
     ) { XCTAssertEqual($0 as? ReaderError, .companion) }
   }
 
+  func testSignedOutReadersAreToldToSignInWhenTheDeviceCannotAnswer() async {
+    await XCTAssertThrowsErrorAsync(
+      try await Companion.answer(
+        deviceOnly: false, cloud: nil, device: { throw ReaderError.service })
+    ) { XCTAssertEqual($0 as? ReaderError, .companion) }
+    await XCTAssertThrowsErrorAsync(
+      try await Companion.answer(
+        deviceOnly: false, cloud: { throw ReaderError.service },
+        device: { throw ReaderError.service })
+    ) { XCTAssertEqual($0 as? ReaderError, .unanswered) }
+  }
+
   func testStoppingNeverStartsTheDeviceModel() async {
     var asked = false
     let work = Task {

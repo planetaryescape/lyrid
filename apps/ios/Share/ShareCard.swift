@@ -25,7 +25,7 @@ import SwiftUI
   var detail: String {
     switch stage {
     case .saving: source
-    case .saved(let note): [source, note].filter { !$0.isEmpty }.joined(separator: " · ")
+    case .saved(let note): [source, note].filter { !$0.isEmpty }.joined(separator: "\n")
     case .failed(let reason): reason
     }
   }

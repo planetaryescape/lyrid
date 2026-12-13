@@ -82,6 +82,7 @@ struct Reader: View {
       ).padding(.vertical, 16)
     }
     .background(warm ? Color.orange.opacity(0.08) : .clear)
+    .background(DeskColor.page).tint(DeskColor.ink)
     .scrollPosition(id: $top, anchor: .top)
     .scrollDismissesKeyboard(.interactively)
   }
