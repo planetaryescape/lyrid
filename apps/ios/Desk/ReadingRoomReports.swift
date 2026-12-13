@@ -3,7 +3,6 @@ import SwiftUI
 struct RoomTime: Decodable {
   struct Split: Decodable {
     let short, middle, long: Int
-    var summary: String { "\(short) short · \(middle) medium · \(long) long" }
   }
   struct Feed: Decodable {
     let feedId, title: String
@@ -16,35 +15,6 @@ struct RoomTime: Decodable {
   let weekday, weekend: Split
   let partial, readsPartial: Bool
   let feeds: [Feed]
-
-  var description: String {
-    let minutes = Int((activeTimeMs / 60_000).rounded(.down))
-    guard readingDays > 0 else { return "No reading time recorded in this period." }
-    let amount =
-      minutes == 0
-      ? "less than a minute"
-      : Duration.seconds(minutes * 60).formatted(.units(allowed: [.hours, .minutes], width: .wide))
-    let days = readingDays == 1 ? "one day" : "\(readingDays) days"
-    let total = heat.reduce(0, +)
-    let bands = [
-      (5..<9, "before 9 am"), (9..<12, "in the morning"), (12..<18, "in the afternoon"),
-      (18..<22, "in the evening"), (22..<29, "late at night"),
-    ]
-    let amounts = bands.map { band in
-      heat.enumerated().reduce(0.0) { result, cell in
-        let hour = cell.offset % 24
-        return result + (band.0.contains(hour < 5 ? hour + 24 : hour) ? cell.element : 0)
-      }
-    }
-    var timing = ""
-    if total > 0, let peak = amounts.max(), peak > total / 2,
-      let index = amounts.firstIndex(of: peak)
-    {
-      timing = ", mostly \(bands[index].1)"
-    }
-    if partial && minutes == 0 { return "Part of your reading time is missing." }
-    return "You read for \(partial ? "at least " : "")\(amount) over \(days)\(timing)."
-  }
 }
 
 private struct PartialNotice: View {
@@ -59,6 +29,7 @@ private struct PartialNotice: View {
 
 struct RoomRhythm: View {
   let report: RoomTime
+  let period: RoomPeriod
   let visit: (URL) -> Void
   @State private var measure = 0
   @Environment(\.dynamicTypeSize) private var size
@@ -72,8 +43,15 @@ struct RoomRhythm: View {
   }
 
   var body: some View {
-    Text(report.description).font(.system(.title, design: .serif)).lineSpacing(4)
-    PartialNotice(partial: report.partial)
+    Text(ReadingWords.sentence(report, period)).font(.system(.title, design: .serif))
+      .lineSpacing(4)
+    if report.partial || report.readsPartial {
+      Text(
+        report.partial
+          ? "This period has more visits than the room reads, so it shows the most recent ones. Choose a shorter period for every visit."
+          : "Short against long counts your most recent reads only."
+      ).font(.footnote).foregroundStyle(DeskColor.muted)
+    }
     if report.readingDays > 0 {
       RoomSection(title: "When you read") {
         Picker("Show", selection: $measure) {
@@ -86,14 +64,7 @@ struct RoomRhythm: View {
           .font(
             .footnote
           ).foregroundStyle(DeskColor.muted)
-        Text("Weekdays").font(.headline)
-        Text(report.weekday.summary)
-        Text("Weekends").font(.headline)
-        Text(report.weekend.summary)
-        Text("Short reads take up to 10 minutes. Long reads take 20 minutes or more.").font(
-          .footnote
-        ).foregroundStyle(DeskColor.muted)
-        if report.readsPartial { Text("Some articles had no estimated length.").font(.footnote) }
+        ShortAndLong(weekday: report.weekday, weekend: report.weekend)
       }
     }
     if !report.feeds.isEmpty {
@@ -142,7 +113,7 @@ struct RoomRhythm: View {
               }
               ForEach(0..<24, id: \.self) { hour in
                 RoundedRectangle(cornerRadius: 2).fill(
-                  .tint.opacity(row[hour] == 0 ? 0.07 : 0.22 + 0.78 * row[hour] / peak)
+                  DeskColor.ink.opacity(row[hour] == 0 ? 0.07 : 0.22 + 0.78 * row[hour] / peak)
                 )
                 .frame(height: 21)
               }

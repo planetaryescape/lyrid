@@ -131,6 +131,7 @@ private struct IdeaBrowser: View {
             }
           )
           .id(graph.nodes.map(\.reference))
+          IdeaMapLegend(kinds: graph.kinds)
         }
         idea(centre, detail).id("detail")
         if graph.nodes.count == 1 && detail.canWrite {
@@ -158,8 +159,11 @@ private struct IdeaBrowser: View {
                   panel = .connection(graph, edge)
                 } label: {
                   Label(
-                    other?.key == centre.key
-                      ? "Why these connect" : "Connection to \(other?.label ?? "another idea")",
+                    [
+                      other?.key == centre.key
+                        ? "Why these connect" : "Connection to \(other?.label ?? "another idea")",
+                      edge.phrase,
+                    ].filter { !$0.isEmpty }.joined(separator: " · "),
                     systemImage: "link"
                   ).font(.subheadline).multilineTextAlignment(.leading)
                     .frame(minHeight: 44)

@@ -62,25 +62,21 @@ struct ReaderSettings: View {
     PaperForm {
       TypePanel()
       Section {
-        Picker("Speed", selection: Binding(get: { player.rate }, set: { player.rate = $0 })) {
-          ForEach(Narrator.speeds, id: \.self) { speed in
-            Text("\(speed.formatted())×").tag(speed)
+        LabeledContent("Speed, \(Narrator.name(player.rate))") {
+          Slider(
+            value: Binding(get: { player.rate }, set: { player.rate = Narrator.snapped($0) }),
+            in: Narrator.range, step: 0.05
+          ) {
+            Text("Speed")
           }
+          .frame(maxWidth: 190).tint(DeskColor.track)
+          .accessibilityValue(Narrator.name(player.rate))
         }
         if let voices {
-          Picker(
-            "Account voice",
-            selection: Binding(
-              get: { voices.selected },
-              set: { value in
-                change("userSettings:setSpeechVoice", ["voice": value]) {
-                  self.voices?.selected = value
-                }
-              })
-          ) {
-            ForEach(voices.voices) { voice in
-              Text("\(voice.name) · \(voice.character)").tag(voice.id)
-            }
+          NavigationLink {
+            VoicePicker(voices) { self.voices?.selected = $0 }
+          } label: {
+            LabeledContent("Account voice", value: voices.current?.name ?? "Choose")
           }.disabled(saving)
         }
       } header: {
@@ -148,7 +144,9 @@ struct ReaderSettings: View {
             NavigationLink("Delete my account") { AccountDeletion() }
           }
         }
+        if reader?.isOwner == true { OwnerSection() }
       }
+      FeedbackSection()
       Section {
         Link("Privacy policy", destination: AccountReader.root.appending(path: "privacy"))
         LabeledContent(

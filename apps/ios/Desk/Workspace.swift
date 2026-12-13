@@ -24,10 +24,12 @@ struct Workspace: View {
   @State private var libraryRequest: LibraryRequest?
   @State private var destination: Destination?
   @State private var book: BookUpload?
+  @State private var offered: URL?
   @State private var afterBook: Story?
   @State private var look = DeskLook.shared
+  @State private var celebration = PageCelebration()
   private let door = DeskDoor.shared
-  enum Destination: Hashable { case room, feeds, settings, bible, dictionary }
+  enum Destination: Hashable { case room, feeds, settings, bible, dictionary, readers, setup, display }
   enum Room { case desk, library, notes }
 
   private var entrance: some View {
@@ -36,7 +38,7 @@ struct Workspace: View {
         .accessibilityHidden(true)
       desk
     }
-    .documentImporter(isPresented: $choosingPDF) { book = BookUpload(file: $0) }
+    .documentImporter(isPresented: $choosingPDF, offered: $offered) { book = BookUpload(file: $0) }
     .onOpenURL(perform: arrive)
     .onContinueUserActivity(CSSearchableItemActionType) { activity in
       let id = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String
@@ -91,6 +93,7 @@ struct Workspace: View {
         Text(opening.failure ?? "")
       }
       .environment(account)
+      .environment(celebration)
       .toggleStyle(PaperSwitch())
       .preferredColorScheme(look.theme.scheme)
   }
@@ -136,6 +139,12 @@ struct Workspace: View {
           }
           .safeAreaInset(edge: .bottom) { listening }
         }
+        .celebrates(celebration)
+      }
+      .celebrates(celebration, when: article == nil)
+      .task(id: "\(account.owner ?? "")-\(phase == .active)-\(article != nil)") {
+        guard phase == .active else { return }
+        await celebration.follow(account, every: .seconds(article == nil ? 60 : 30))
       }
       .sheet(isPresented: $adding) { ImportView() }
       .sheet(
@@ -163,7 +172,12 @@ struct Workspace: View {
       signingIn = false
       book = BookUpload(file: url)
     } else {
-      Task { await library.openPDF(.success(url)) }
+      if account.owner != nil {
+        article = nil
+        adding = false
+        signingIn = false
+      }
+      offered = url
     }
   }
 
@@ -298,6 +312,9 @@ struct Workspace: View {
     case .feeds: show(.desk, .feeds)
     case .bible: show(.desk, .bible)
     case .settings: show(.desk, .settings)
+    case .readers: show(.desk, .readers)
+    case .setup: show(.desk, .setup)
+    case .display: show(.desk, .display)
     case .desk: home()
     }
   }
@@ -364,7 +381,8 @@ struct Workspace: View {
           NavigationStack {
             OfflineDesk(
               lastRead: lastRead, open: { read($0) }, add: { adding = true },
-              importAccount: downloadUnread, signIn: { signIn() }, visit: visit
+              importAccount: downloadUnread, signIn: { signIn() }, visit: visit,
+              choose: { choosingPDF = true }
             )
             .navigationTitle("Marginalia").navigationBarTitleDisplayMode(.inline)
             .navigationDestination(item: $destination) { choice in
@@ -375,6 +393,9 @@ struct Workspace: View {
               case .feeds: FeedSources()
               case .bible: BibleShelf(visit: visit)
               case .settings: ReaderSettings()
+              case .readers: ReaderAccessView()
+              case .setup: OwnerSetup()
+              case .display: ReadingDisplay(visit: visit)
               }
             }
             .toolbar {

@@ -55,6 +55,20 @@ struct IdeaMapCanvas: View {
               style: StrokeStyle(
                 lineWidth: edge.linked ? 1.5 : 1, dash: edge.needsAi ? [3, 4] : []))
           }
+          if width >= 180 {
+            for caption in graph.captions(slots) {
+              let (a, b) = (point(caption.from), point(caption.to))
+              let text = context.resolve(
+                Text(caption.text).font(.caption2).foregroundStyle(DeskColor.muted))
+              let size = text.measure(in: CGSize(width: width - 16, height: 16))
+              let middle = CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
+              let box = CGRect(
+                x: middle.x - size.width / 2 - 4, y: middle.y - size.height / 2,
+                width: size.width + 8, height: size.height)
+              context.fill(Path(box), with: .color(DeskColor.page))
+              context.draw(text, in: box.insetBy(dx: 4, dy: 0))
+            }
+          }
         }.accessibilityHidden(true)
         ForEach(graph.nodes) { node in
           if let slot = slots[node.key] {
@@ -82,12 +96,12 @@ struct IdeaMapCanvas: View {
         Text(node.label.isEmpty ? node.title : node.label)
           .font(
             .system(
-              .caption, design: node.kind == "answer" ? .default : .serif,
+              slot == 7 ? .subheadline : .caption, design: node.kind == "answer" ? .default : .serif,
               weight: slot == 7 ? .semibold : .regular)
           )
           .lineLimit(2).multilineTextAlignment(.center)
       }
-      .frame(width: max(44, width - 12), height: 68)
+      .frame(width: max(44, width - (slot == 7 ? 4 : 16)), height: slot == 7 ? 76 : 64)
       .background(DeskColor.page, in: .rect(cornerRadius: 12))
       .overlay {
         if slot == 7 {
@@ -97,6 +111,7 @@ struct IdeaMapCanvas: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
+    .opacity(node.hop == 2 ? 0.55 : 1)
     .accessibilityLabel("\(node.title). \(node.label)")
     .accessibilityAddTraits(slot == 7 ? .isSelected : [])
     .accessibilityHint(slot == 7 ? "Read this idea" : "Show this idea and its connections")

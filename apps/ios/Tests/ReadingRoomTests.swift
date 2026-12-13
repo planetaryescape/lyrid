@@ -53,19 +53,6 @@ import XCTest
     XCTAssertEqual(RoomPages.format(29), "<0.1")
   }
 
-  func testReadingSummaryUsesLocalHourAcrossTheWeekAndMarksPartialTotals() {
-    var heat = [Double](repeating: 0, count: 168)
-    heat[6 * 24 + 8] = 12
-    heat[3 * 24 + 7] = 13
-    heat[12] = 15
-    let split = RoomTime.Split(short: 1, middle: 0, long: 1)
-    let report = RoomTime(
-      activeTimeMs: 40 * 60_000, readingDays: 3, heat: heat, shortSlots: [],
-      longSlots: [], weekday: split, weekend: split, partial: true, readsPartial: false, feeds: [])
-    XCTAssertTrue(report.description.contains("at least"))
-    XCTAssertTrue(report.description.hasSuffix("over 3 days, mostly before 9 am."))
-  }
-
   func testGoalOnlyAcceptsWholePagesInRange() {
     XCTAssertEqual(RoomPages.parse("1"), 1)
     XCTAssertEqual(RoomPages.parse(" 1000 "), 1000)
