@@ -270,8 +270,12 @@ describe("models from the reader's own providers", () => {
       "openrouter:google/gemini-3.8-flash",
       "openrouter:anthropic/claude-sonnet-5.5",
       "openrouter:~openai/gpt-terra-latest",
+      "openrouter:google/gemini-4-neon",
+      "openrouter:anthropic/claude-opus-5.5",
+      "openrouter:openai/gpt-6.3-astra",
       "openai:gpt-6-luna",
       "openai:gpt-6.1-sol",
+      "openai:gpt-6.3-astra",
     ]);
     await t.mutation(api.userSettings.setModel, {
       role: "quick",
@@ -293,6 +297,11 @@ describe("models from the reader's own providers", () => {
       available: [
         { id: "openai:gpt-6-luna", name: "GPT-6 Luna", provider: "openai" },
         { id: "openai:gpt-6.1-sol", name: "GPT-6.1 Sol", provider: "openai" },
+        {
+          id: "openai:gpt-6.3-astra",
+          name: "GPT-6.3 Astra",
+          provider: "openai",
+        },
       ],
       panels: [],
     });
@@ -302,6 +311,22 @@ describe("models from the reader's own providers", () => {
         model: "openrouter:google/gemini-3.8-flash",
       }),
     ).rejects.toThrow("isn't available");
+  });
+
+  it.each([
+    "openrouter:google/gemini-4-neon",
+    "openrouter:anthropic/claude-opus-5.5",
+    "openrouter:openai/gpt-6.3-astra",
+  ])("lets a reader choose %s on its own for every role", async (model) => {
+    const t = await ownerTest(modules);
+    await saveTestCredential(t, OWNER, "openrouter", READER_OPENROUTER);
+    for (const role of ["annotations", "quick", "deep"] as const)
+      await t.mutation(api.userSettings.setModel, { role, model });
+    expect((await t.query(api.userSettings.getModels, {})).selected).toEqual({
+      annotations: model,
+      quick: model,
+      deep: model,
+    });
   });
 
   it("lets an operator choose one library's model under the same checks", async () => {
