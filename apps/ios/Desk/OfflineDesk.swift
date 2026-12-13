@@ -30,6 +30,7 @@ struct OfflineDesk: View {
   @State private var visible = false
   @State private var fetching: URL?
   @State private var failure: String?
+  @State private var page: WaitingPage?
   @FocusState private var typing: Bool
   private let door = DeskDoor.shared
 
@@ -124,6 +125,12 @@ struct OfflineDesk: View {
     .animation(motion, value: typing)
     .sensoryFeedback(.selection, trigger: time)
     .pdfDrop(isEnabled: !bibleOnly)
+    .sheet(item: $page) { waiting in
+      PageSave(url: waiting.url) { story in
+        query = ""
+        read(story)
+      }
+    }
     .onAppear { visible = true }
     .onDisappear { visible = false }
     .onChange(of: door.errand, initial: true) { _, errand in
@@ -343,6 +350,10 @@ struct OfflineDesk: View {
       .buttonStyle(DeskButton(primary: true))
       .disabled(fetching != nil)
       .padding(.top, 16)
+      if failure != nil {
+        Button("Open page") { page = WaitingPage(url: url) }
+          .buttonStyle(DeskLink()).disabled(fetching != nil)
+      }
       if account.owner != nil {
         Button("Save to account and read") {
           Task {

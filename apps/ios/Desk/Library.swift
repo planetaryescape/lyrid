@@ -103,8 +103,8 @@ struct Story: Identifiable, Codable, Equatable {
   static func download(_ url: URL) async throws -> Story {
     let (bytes, response) = try await URLSession.shared.bytes(from: url.secured)
     defer { bytes.task.cancel() }
-    guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode)
-    else { throw ReaderError.unavailable }
+    guard let http = response as? HTTPURLResponse else { throw ReaderError.unavailable }
+    guard (200..<300).contains(http.statusCode) else { throw ReaderError(status: http.statusCode) }
     let pdf = http.mimeType == "application/pdf"
     guard pdf || http.mimeType == "text/html" else { throw ReaderError.format }
     let limit = pdf ? PDFText.maxBytes : 8_000_000
@@ -197,6 +197,7 @@ enum ReaderError: String, LocalizedError {
     "This book section has changed. Your download is safe. Open the current section in your account."
   case licensed = "Read this licensed passage in your account. It can’t be downloaded."
   case unavailable = "The site couldn’t serve this page. Try again or open the original."
+  case blocked = "This site only opens in a browser. Choose Open page, then save the article."
   case format = "This link isn’t a web page. Paste the text to read it offline."
   case size = "This page is too large to download. Paste the text instead."
   case empty = "No readable text found. Open the original and paste the article text."
@@ -205,6 +206,8 @@ enum ReaderError: String, LocalizedError {
   case downloading = "This article is downloading. Remove it when the download stops."
   case invalid = "Enter a web address that starts with https:// or paste article text."
   var errorDescription: String? { rawValue }
+
+  init(status: Int) { self = [401, 403, 429, 503].contains(status) ? .blocked : .unavailable }
 }
 
 @MainActor @Observable final class Library {
