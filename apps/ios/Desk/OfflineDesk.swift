@@ -5,7 +5,8 @@ struct OfflineDesk: View {
   let open: (Story) -> Void
   let add: () -> Void
   let importAccount: () -> Void
-  let online: () -> Void
+  let signIn: () -> Void
+  let visit: (URL) -> Void
 
   @Environment(Library.self) private var library
   @Environment(AccountReader.self) private var account
@@ -20,10 +21,9 @@ struct OfflineDesk: View {
   @State private var query = ""
   @State private var picks = AccountPicks()
   @State private var spread: Spread?
-  @State private var visit = 0
+  @State private var reading = 0
   @State private var opening: String?
   @State private var problem: (id: String, text: String)?
-  @AppStorage("accountSeen") private var known = false
   @State private var index = 0
   @State private var direction = 0.0
   @State private var height = 0.0
@@ -36,13 +36,15 @@ struct OfflineDesk: View {
 
   init(
     lastRead: String, open: @escaping (Story) -> Void, add: @escaping () -> Void,
-    importAccount: @escaping () -> Void, online: @escaping () -> Void
+    importAccount: @escaping () -> Void, signIn: @escaping () -> Void,
+    visit: @escaping (URL) -> Void
   ) {
     self.lastRead = lastRead
     self.open = open
     self.add = add
     self.importAccount = importAccount
-    self.online = online
+    self.signIn = signIn
+    self.visit = visit
   }
 
   private struct Request: Equatable {
@@ -81,7 +83,7 @@ struct OfflineDesk: View {
   private var ask: AccountAsk? {
     guard !bibleOnly else { return nil }
     return account.owner.map {
-      AccountAsk(owner: $0, time: time, topic: link == nil ? trimmed : "", visit: visit)
+      AccountAsk(owner: $0, time: time, topic: link == nil ? trimmed : "", visit: reading)
     }
   }
   private var current: DeskOffer? {
@@ -143,12 +145,9 @@ struct OfflineDesk: View {
       choose(choice)
     }
     .onChange(of: query) { failure = nil; if trimmed.isEmpty { bibleQuestion = "" } }
-    .onChange(of: account.owner, initial: true) { _, owner in
-      if owner != nil { known = true }
-    }
     .onChange(of: phase) { _, value in
       guard value == .active, let ask else { return }
-      if ask.resting || picks.deal.phase == .failed { visit += 1 }
+      if ask.resting || picks.deal.phase == .failed { reading += 1 }
     }
     .task(id: "\(account.owner ?? "")-\(account.preferenceRevision)") {
       bibleOnly = false
@@ -211,14 +210,14 @@ struct OfflineDesk: View {
   private var slot: some View {
     ZStack(alignment: .topLeading) {
       if bibleOnly {
-        BibleChoice(time: time, question: bibleQuestion, online: online)
+        BibleChoice(time: time, question: bibleQuestion, visit: visit)
           .id("\(time?.rawValue ?? 0)-\(bibleQuestion)")
       } else if let link {
         linkCard(link).transition(.opacity)
       } else if let spread {
         if let revisit = picks.deal.revisit, ask?.resting == true, current?.role != .resume, index == 0 {
           RevisitChoice(item: revisit, open: open) {
-            visit += 1
+            reading += 1
           }.id(revisit.articleId)
         } else if spread.pending {
           waiting(spread.hand).transition(.opacity)
@@ -395,13 +394,14 @@ struct OfflineDesk: View {
           ? "This searches your account and this device."
           : "This searches the articles on this device."
       ) {
-        Button("Open Marginalia online", action: online).buttonStyle(DeskButton())
+        Button("Clear the search") { query = "" }.buttonStyle(DeskButton())
       }
     } else if connected, hand.time != nil {
       message(
         "You have read everything waiting.", "New articles arrive as your sources update."
       ) {
-        Button("Open Marginalia online", action: online).buttonStyle(DeskButton())
+        Button("Manage sources") { visit(AccountReader.root.appending(path: "feeds")) }
+          .buttonStyle(DeskButton())
       }
     } else if connected {
       message(
@@ -411,13 +411,13 @@ struct OfflineDesk: View {
       message("Your articles are downloading.", "The first one appears here when it is ready.") {}
     } else if library.stories.isEmpty, let problem = library.loadFailure {
       message("Your saved articles did not open.", problem) {
-        Button("Open Marginalia online", action: online).buttonStyle(DeskButton())
+        Button("Try again") { Task { await library.receive() } }.buttonStyle(DeskButton())
       }
     } else if library.stories.isEmpty, account.owner != nil {
       message(
         "Your account did not load.", "Try again, or paste a link in the field below."
       ) {
-        Button("Retry") { visit += 1 }.buttonStyle(DeskButton(primary: true))
+        Button("Retry") { reading += 1 }.buttonStyle(DeskButton(primary: true))
         others
       }
     } else if library.stories.isEmpty {
@@ -425,7 +425,7 @@ struct OfflineDesk: View {
         "Start with your account.",
         "Your desk then offers one article for the time you have. You can also paste a link in the field below."
       ) {
-        Button(known ? "Open your account" : "Sign in", action: online)
+        Button("Sign in", action: signIn)
           .buttonStyle(DeskButton(primary: true))
         HStack(spacing: 24) {
           Button("Add an article", action: add)
@@ -444,25 +444,21 @@ struct OfflineDesk: View {
     if account.owner == nil {
       if !library.stories.isEmpty {
         Button(
-          known ? "Open your account for more picks" : "Sign in for picks from your account",
-          action: online
+          "Sign in for picks from your account", action: signIn
         )
         .buttonStyle(DeskLink()).padding(.top, 6)
       }
     } else if picks.deal.phase == .failed, !library.stories.isEmpty {
       HStack(spacing: 16) {
         Text("Your account did not load.").font(.subheadline).foregroundStyle(DeskColor.pencil)
-        Button("Retry") { visit += 1 }.buttonStyle(DeskLink())
+        Button("Retry") { reading += 1 }.buttonStyle(DeskLink())
           .accessibilityLabel("Retry your account")
       }.padding(.top, 6)
     }
   }
 
   private var others: some View {
-    HStack(spacing: 24) {
-      Button("Add an article", action: add)
-      Button("Open online", action: online)
-    }.buttonStyle(DeskLink())
+    Button("Add an article", action: add).buttonStyle(DeskLink())
   }
 
   private func message<Actions: View>(
@@ -546,7 +542,7 @@ struct OfflineDesk: View {
 
   private func choose(_ choice: DeskTime?) {
     direction = 0
-    visit += 1
+    reading += 1
     time = choice
   }
 
@@ -770,7 +766,7 @@ struct DeskButton: ButtonStyle {
   }
 }
 
-private struct DeskLink: ButtonStyle {
+struct DeskLink: ButtonStyle {
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
       .font(.subheadline)

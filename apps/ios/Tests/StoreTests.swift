@@ -242,7 +242,7 @@ import XCTest
     XCTAssertEqual(
       Story.paragraphs(
         html: "<h1>Title</h1><p>First.</p><blockquote>Second.</blockquote>",
-        text: "Title First. Second.", title: "Title"),
+        text: "Title First. Second.", title: "Title").lines,
       ["First.", "Second."])
   }
 
@@ -250,7 +250,7 @@ import XCTest
     let text = "First paragraph.\nSecond paragraph."
     let expected = ["First paragraph.", "Second paragraph."]
     for html in [nil, "", "<img src='page.png'>", "<p>First paragraph.</p>"] {
-      XCTAssertEqual(Story.paragraphs(html: html, text: text, title: "Title"), expected)
+      XCTAssertEqual(Story.paragraphs(html: html, text: text, title: "Title").lines, expected)
     }
   }
 

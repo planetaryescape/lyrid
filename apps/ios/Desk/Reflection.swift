@@ -46,7 +46,7 @@ struct Reflection: View {
           "A question for you", closing?.question, "What would you need to see to change your mind?"
         )
         if thinking {
-          Text("Thinking alongside you…").font(.caption).foregroundStyle(.secondary)
+          Text("Thinking alongside you…").font(.caption).foregroundStyle(DeskColor.muted)
         }
       }
       VStack(alignment: .leading, spacing: 12) {
@@ -67,7 +67,7 @@ struct Reflection: View {
       Button(
         story.finished ? "Mark unread" : "Done",
         systemImage: story.finished ? "arrow.uturn.backward" : "checkmark", action: finish
-      ).buttonStyle(.glassProminent).frame(maxWidth: .infinity)
+      ).buttonStyle(DeskButton(primary: true)).frame(maxWidth: .infinity)
     }
     .padding(.vertical, 24)
     .modifier(Autosave(value: story.reflection))
@@ -85,14 +85,14 @@ struct Reflection: View {
             .font(.title3).frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .foregroundStyle(value <= (story.rating ?? 0) ? Color.accentColor : .secondary)
+        .foregroundStyle(value <= (story.rating ?? 0) ? DeskColor.ink : DeskColor.muted)
         .accessibilityLabel(
           "\(value) \(value == 1 ? "star" : "stars"), \(Self.ratings[value - 1])"
         )
         .accessibilityAddTraits(story.rating == value ? .isSelected : [])
       }
       if let rating = story.rating, Self.ratings.indices.contains(rating - 1) {
-        Text(Self.ratings[rating - 1]).font(.subheadline).foregroundStyle(.secondary)
+        Text(Self.ratings[rating - 1]).font(.subheadline).foregroundStyle(DeskColor.muted)
           .padding(.leading, 8).accessibilityHidden(true)
       }
     }
@@ -103,7 +103,7 @@ struct Reflection: View {
     VStack(alignment: .leading, spacing: 4) {
       Text(label).font(.caption.weight(.semibold))
       Text(remark ?? question).font(.system(.callout, design: .serif)).textSelection(.enabled)
-    }.foregroundStyle(.secondary)
+    }.foregroundStyle(DeskColor.muted)
   }
 
   func think() async {

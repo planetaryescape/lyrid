@@ -6,9 +6,9 @@ import XCTest
 
 @MainActor final class LiveAccountTests: XCTestCase {
   func testHiddenBrowserReadsASiteThatRefusesDownloads() async throws {
-    let address = try XCTUnwrap(
-      ProcessInfo.processInfo.environment["MARGINALIA_ARTICLE_URL"].flatMap(URL.init)
-        ?? { throw XCTSkip("Set MARGINALIA_ARTICLE_URL") }())
+    guard
+      let address = ProcessInfo.processInfo.environment["MARGINALIA_ARTICLE_URL"].flatMap(URL.init)
+    else { throw XCTSkip("Set MARGINALIA_ARTICLE_URL") }
     let began = ContinuousClock.now
     let story = try await Story.collect(address)
     print("Read “\(story.title)”, \(story.wordCount) words, in \(ContinuousClock.now - began)")
@@ -62,16 +62,19 @@ import XCTest
     defaults.set("previous", forKey: "downloadOwner")
     let reader = AccountReader(configuration: config, preferences: defaults)
     let browser = reader.browser
-    browser.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
-    reader.open()
+    reader.connect()
     for _ in 0..<80 {
       try await Task.sleep(for: .milliseconds(300))
-      let text = try? await browser.evaluateJavaScript("document.body.innerText") as? String
-      if text?.contains("Continue with a passkey") == true && reader.offlineOwner == nil { return }
-      if text?.contains("Reload to try again") == true { break }
+      let ready = try? await browser.evaluateJavaScript("typeof window.marginaliaGuest") as? String
+      if ready == "function" && reader.offlineOwner == nil {
+        let offer: PasskeyOffer = try await reader.auth("/passkey/generate-authenticate-options")
+        XCTAssertEqual(offer.rpId, "reader.bhekani.com")
+        XCTAssertFalse(offer.challenge.isEmpty)
+        return
+      }
     }
     let failures = try? await browser.evaluateJavaScript("window.failures")
-    XCTFail("Sign-in did not render. \(String(describing: failures))")
+    XCTFail("The account page did not answer. \(String(describing: failures))")
   }
 }
 

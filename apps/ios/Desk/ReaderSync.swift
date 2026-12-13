@@ -54,8 +54,7 @@ struct AccountArticle: Decodable {
     let contentHtml: String?
     let finishedAt: Double?
     let uploadedFileName: String?
-    struct Bible: Decodable { var displayVersionId: Int? }
-    let bible: Bible?
+    let bible: Scripture?
   }
   var article: Content?
   var unitIndex: Int?
@@ -65,17 +64,19 @@ struct AccountArticle: Decodable {
 
   func download(for owner: String) throws -> Story {
     guard let article else { throw ReaderError.empty }
-    guard article.bible?.displayVersionId == nil else { throw ReaderError.licensed }
-    let lines = Story.paragraphs(
-      html: article.contentHtml, text: article.content, title: article.title)
-    guard !lines.isEmpty else { throw ReaderError.empty }
+    let text = Story.paragraphs(
+      html: article.contentHtml, text: article.content, title: article.title,
+      base: article.url.flatMap { URL(string: $0) })
+    guard !text.lines.isEmpty else { throw ReaderError.empty }
     let url = article.url.flatMap { URL(string: $0) }.flatMap {
       $0.isArticle && article.uploadedFileName == nil ? $0 : nil
     }
     let id = article._id + (unitIndex.map { "?unit=\($0)" } ?? "")
     var story = Story(
-      title: article.title, url: url, paragraphs: lines, author: article.author,
+      title: article.title, url: url, paragraphs: text.lines, author: article.author,
       remoteID: id, accountID: owner, bookPart: unitTitle)
+    story.looks = text.looks
+    story.scripture = article.bible
     story.finished = !isBook && article.finishedAt != nil
     story.sync = ReaderSync(
       article: article._id, unit: unitIndex, unitKey: unitKey, finished: story.finished)

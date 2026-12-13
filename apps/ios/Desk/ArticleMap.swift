@@ -59,11 +59,11 @@ struct ArticleMap: View {
                     if story.markedParagraphs.contains(i) {
                       Image(systemName: "highlighter").accessibilityLabel("Marked")
                     }
-                  }.font(.caption).foregroundStyle(.secondary)
+                  }.font(.caption).foregroundStyle(DeskColor.muted)
                   Text(story.paragraphs[i]).font(.system(.body, design: .serif)).lineLimit(3)
                   if let note = story.notes[i] { Text(note).font(.callout).lineLimit(2) }
                   if let answer = story.keptAnswers?[i] {
-                    Text(answer).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                    Text(answer).font(.footnote).foregroundStyle(DeskColor.muted).lineLimit(2)
                   }
                 }
               }.buttonStyle(.plain).id(i)

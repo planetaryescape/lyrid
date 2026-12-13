@@ -55,7 +55,8 @@ struct RoomDate: Equatable {
 struct ReadingRoom: View {
   @Environment(AccountReader.self) private var account
   let open: (Story) -> Void
-  let online: (URL) -> Void
+  let visit: (URL) -> Void
+  let signIn: () -> Void
   @State private var dictionary = false
   @State private var date = RoomDate()
   @State private var period = RoomPeriod.month
@@ -68,7 +69,7 @@ struct ReadingRoom: View {
         ScrollView {
           VStack(alignment: .leading, spacing: 24) {
             if dictionary {
-              RoomDictionary(date: date, open: open, online: online)
+              RoomDictionary(date: date, open: open, visit: visit)
             } else {
               Picker("Reading period", selection: $period) {
                 ForEach(RoomPeriod.allCases, id: \.self) { period in
@@ -107,7 +108,7 @@ struct ReadingRoom: View {
         } description: {
           Text("Connect your Marginalia account to see your reading history and dictionary.")
         } actions: {
-          Button("Sign in") { online(AccountReader.root) }
+          Button("Sign in", action: signIn)
         }
       }
     }
@@ -122,7 +123,7 @@ struct ReadingRoom: View {
   @ViewBuilder private var reports: some View {
     let args = date.arguments(period)
     RoomPanel("Reading time", "stats:readingRoom", args) { (report: RoomTime) in
-      RoomRhythm(report: report, online: online)
+      RoomRhythm(report: report, visit: visit)
     }
     RoomPanel(
       "Estimated pages", "readingPages:overview",
@@ -136,7 +137,7 @@ struct ReadingRoom: View {
       habits.report
     }
     RoomPanel("Topics", "stats:readingTopics", args) { (topics: [RoomTopic]) in
-      RoomTopics(topics: topics, online: online)
+      RoomTopics(topics: topics, visit: visit)
     }
     RoomPanel("Topic suggestions", "tagMerge:pending", [:]) { (merges: [RoomMerge]) in
       if let suggestion = merges.first {
@@ -147,7 +148,7 @@ struct ReadingRoom: View {
       linger.report
     }
     RoomPanel("Marks and notes", "stats:readingEngagement", args) { (activity: RoomActivity) in
-      activity.report(open: open, online: online)
+      activity.report(open: open, visit: visit)
     }
   }
 }
@@ -195,7 +196,7 @@ struct RoomPanel<Value: Decodable, Content: View>: View {
       } else if let failure = load.failure {
         VStack(alignment: .leading) {
           Text("Couldn’t load \(title.lowercased()).").font(.headline)
-          Text(failure).foregroundStyle(.secondary)
+          Text(failure).foregroundStyle(DeskColor.muted)
           Button("Try again") { attempt += 1 }.frame(minHeight: 44)
         }
       } else {
@@ -228,7 +229,7 @@ struct RoomArticle: View {
   let title: String
   let place: Notebook.Place
   let open: (Story) -> Void
-  let online: (URL) -> Void
+  let visit: (URL) -> Void
   @State private var loading = false
   @State private var failure: String?
 
@@ -243,8 +244,8 @@ struct RoomArticle: View {
         }
       }.disabled(loading)
       if let failure {
-        Text(failure).foregroundStyle(.secondary)
-        Button("Open on the web") { online(place.url) }.frame(minHeight: 44)
+        Text(failure).foregroundStyle(DeskColor.muted)
+        Button("Try again") { loading = true }.frame(minHeight: 44)
       }
     }
     .task(id: loading) {
@@ -256,8 +257,6 @@ struct RoomArticle: View {
         try Task.checkCancellation()
         story.position = place.index(in: story)
         open(story)
-      } catch ReaderError.licensed {
-        if !Task.isCancelled { online(place.url) }
       } catch {
         if !Task.isCancelled { failure = error.localizedDescription }
       }

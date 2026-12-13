@@ -75,9 +75,9 @@ struct RoomGoal: View {
         pages.pendingGoalWords != day.goalWords
       {
         if let next = pages.pendingGoalWords {
-          Text("\(RoomPages.format(next)) pages a day from \(start)").foregroundStyle(.secondary)
+          Text("\(RoomPages.format(next)) pages a day from \(start)").foregroundStyle(DeskColor.muted)
         } else {
-          Text("Daily goal off from \(start)").foregroundStyle(.secondary)
+          Text("Daily goal off from \(start)").foregroundStyle(DeskColor.muted)
         }
       }
       Button(pages.visible ? "Edit daily goal" : "Set a daily goal") {
@@ -88,12 +88,12 @@ struct RoomGoal: View {
       Text(
         "One page is 300 words. Downloads count when their paragraphs match the web article. Visible article text counts once, even if you stop partway through. Rereading, listening alone and books don’t add pages."
       )
-      .font(.footnote).foregroundStyle(.secondary)
+      .font(.footnote).foregroundStyle(DeskColor.muted)
       Text(
         pages.trackedFrom.map { "Tracking began \($0) in \(pages.timeZone)." }
           ?? "Page tracking hasn’t started yet."
       )
-      .font(.footnote).foregroundStyle(.secondary)
+      .font(.footnote).foregroundStyle(DeskColor.muted)
       DisclosureGroup("Daily history") {
         ForEach(pages.days(period), id: \.self) { day in
           LabeledContent(day, value: pages.summary(day)).padding(.vertical, 4)

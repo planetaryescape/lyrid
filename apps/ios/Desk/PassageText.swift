@@ -2,15 +2,18 @@ import SwiftUI
 
 struct PassageText: UIViewRepresentable {
   let line: String
+  var look: LineLook?
+  let choice: TypeChoice
   let size: CGFloat
-  let serif: Bool
-  let spacing: Double
-  let justified: Bool
-  let marks: [PassageInk]
-  let openMargin: () -> Void
-  let mark: (NSRange, String, String) -> Void
-  let define: (NSRange) -> Void
-  let ask: (NSRange) -> Void
+  var opening = false
+  var theme = DeskLook.shared.theme
+  var marks = [PassageInk]()
+  var wash: UIColor?
+  var openMargin: () -> Void = {}
+  var mark: (NSRange, String, String) -> Void = { _, _, _ in }
+  var define: (NSRange) -> Void = { _ in }
+  var ask: (NSRange) -> Void = { _ in }
+  var visit: ((URL) -> Void)?
 
   func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -39,42 +42,85 @@ struct PassageText: UIViewRepresentable {
   func updateUIView(_ view: UITextView, context: Context) {
     let previous = context.coordinator.item
     context.coordinator.item = self
-    guard
-      view.attributedText.length == 0 || previous.line != line || previous.size != size
-        || previous.spacing != spacing || previous.serif != serif || previous.justified != justified
-        || previous.marks != marks
-    else { return }
-    let style = NSMutableParagraphStyle()
-    style.lineSpacing = size * spacing
-    style.alignment = justified ? .justified : .natural
-    let font = UIFont.systemFont(ofSize: size)
-    let type =
-      serif
-      ? UIFont(
-        descriptor: font.fontDescriptor.withDesign(.serif) ?? font.fontDescriptor, size: size)
-      : font
-    let body = NSMutableAttributedString(
-      string: line,
-      attributes: [.font: type, .foregroundColor: UIColor.label, .paragraphStyle: style])
-    for ink in marks {
-      guard let range = ink.range(in: line) else { continue }
-      let tint = PassageInk.tint(ink.color)
-      if ink.kind == "highlight" {
-        body.addAttribute(.backgroundColor, value: tint.withAlphaComponent(0.32), range: range)
-      } else {
-        body.addAttributes(
-          [.underlineStyle: NSUnderlineStyle.single.rawValue, .underlineColor: tint], range: range)
-      }
+    guard view.attributedText.length == 0 || !previous.same(as: self) else { return }
+    view.linkTextAttributes = [
+      .underlineStyle: NSUnderlineStyle.single.rawValue, .underlineColor: UIColor(DeskColor.muted),
+    ]
+    view.attributedText = setting.written()
+    place(initial: view)
+  }
+
+  private func same(as other: Self) -> Bool {
+    line == other.line && look == other.look && choice == other.choice && size == other.size
+      && opening == other.opening && theme == other.theme && marks == other.marks
+      && wash == other.wash
+  }
+
+  private var setting: Typesetter {
+    Typesetter(
+      line: line, look: look ?? LineLook(), choice: choice, size: size, marks: marks, wash: wash,
+      initial: initial)
+  }
+
+  private var initial: Character? {
+    guard opening, choice.dropCap != .off, look?.block ?? .body == .body,
+      line.utf16.count > 40, let first = line.first, first.isLetter
+    else { return nil }
+    return first
+  }
+
+  private func place(initial view: UITextView) {
+    let badge = view.viewWithTag(Typesetter.initialTag) as? UILabel
+    guard let initial else {
+      badge?.removeFromSuperview()
+      view.textContainer.exclusionPaths = []
+      return
     }
-    view.attributedText = body
+    let label = badge ?? UILabel()
+    let height = size * (1.2 + choice.spacing) * CGFloat(choice.dropLines)
+    label.tag = Typesetter.initialTag
+    label.isAccessibilityElement = false
+    label.text = String(initial)
+    label.textColor = UIColor(DeskColor.ink)
+    label.font = choice.dropCap.font(height * 0.98, face: choice.face)
+    label.sizeToFit()
+    label.frame = CGRect(x: 0, y: 0, width: label.bounds.width, height: height)
+    label.baselineAdjustment = .alignCenters
+    if badge == nil { view.addSubview(label) }
+    view.textContainer.exclusionPaths = [
+      UIBezierPath(
+        rect: CGRect(x: 0, y: 0, width: label.bounds.width + size * 0.3, height: height - size * 0.3))
+    ]
   }
 
   @MainActor final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate {
     var item: PassageText
     init(_ item: PassageText) { self.item = item }
     @objc func tapped(_ tap: UITapGestureRecognizer) {
-      guard let view = tap.view as? UITextView, view.selectedRange.length == 0 else { return }
+      guard let view = tap.view as? UITextView, view.selectedRange.length == 0,
+        !onLink(tap.location(in: view), in: view)
+      else { return }
       item.openMargin()
+    }
+
+    private func onLink(_ point: CGPoint, in view: UITextView) -> Bool {
+      guard let place = view.closestPosition(to: point),
+        let range = view.tokenizer.rangeEnclosingPosition(
+          place, with: .character, inDirection: .layout(.left)),
+        view.firstRect(for: range).insetBy(dx: -8, dy: -8).contains(point)
+      else { return false }
+      let index = view.offset(from: view.beginningOfDocument, to: range.start)
+      return index < view.attributedText.length
+        && view.attributedText.attribute(.link, at: index, effectiveRange: nil) != nil
+    }
+
+    func textView(
+      _ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction
+    ) -> UIAction? {
+      guard case .link(let url) = textItem.content, let visit = item.visit else {
+        return defaultAction
+      }
+      return UIAction { _ in visit(url) }
     }
 
     func gestureRecognizer(
@@ -142,7 +188,7 @@ struct PassageMarks: View {
       VStack(alignment: .leading, spacing: 6) {
         Text(stroke.text).font(.system(.body, design: .serif)).lineLimit(4)
         if stroke.imported {
-          Label("From Readwise", systemImage: "book").font(.footnote).foregroundStyle(.secondary)
+          Label("From Readwise", systemImage: "book").font(.footnote).foregroundStyle(DeskColor.muted)
         } else {
           HStack {
             Menu {

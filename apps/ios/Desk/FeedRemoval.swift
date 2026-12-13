@@ -57,7 +57,7 @@ struct FeedRemoval: View {
               Text(
                 "These counts cover only part of this feed. Your choice applies to the whole feed."
               )
-              .font(.footnote).foregroundStyle(.secondary)
+              .font(.footnote).foregroundStyle(DeskColor.muted)
             }
           } else if failed {
             Button("Couldn’t count articles. Try again") { Task { await load() } }
@@ -70,7 +70,7 @@ struct FeedRemoval: View {
             Button("Unsubscribe", role: .destructive) { Task { await remove() } }
             if removeFailed {
               Text("Couldn’t confirm removal. Check your sources before trying again.")
-                .foregroundStyle(.red)
+                .foregroundStyle(DeskColor.loud)
             }
           }
         }
