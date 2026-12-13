@@ -16,6 +16,8 @@ import {
   type ModelProvider,
   type ModelRole,
   modelChain,
+  panelChosen,
+  READING_PANEL,
 } from "./providers";
 import type { TargetCredential } from "./providerTarget";
 
@@ -26,6 +28,7 @@ export interface ReaderAI {
   providers: ModelProvider[];
   /** The models to try in order for a role; empty when the reader has no key. */
   chain(role: ModelRole): ProviderTarget[];
+  panel(): { readers: ProviderTarget[]; editors: ProviderTarget[] } | null;
   /** Where to embed text, or null without an OpenAI or OpenRouter key. */
   embedder(): EmbeddingTarget | null;
   /** Records what a failed ChatGPT request says about the reader's connection. */
@@ -98,6 +101,19 @@ export async function loadReaderAI(
           return target;
         },
       ),
+    panel: () => {
+      if (!panelChosen(routing.models.annotations, providers)) return null;
+      const apiKey = keys.get(READING_PANEL.provider);
+      if (!apiKey) return null;
+      const target = (model: CatalogModel): ProviderTarget => ({
+        ...model,
+        apiKey,
+      });
+      return {
+        readers: READING_PANEL.readers.map(target),
+        editors: READING_PANEL.editors.map(target),
+      };
+    },
     embedder: () => {
       const provider = embeddingProvider(providers);
       const apiKey = provider && keys.get(provider);

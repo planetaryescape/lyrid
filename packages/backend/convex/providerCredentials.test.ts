@@ -10,7 +10,11 @@ import {
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { KEY_NOT_CONFIGURED } from "./lib/providerKeys";
-import { NO_EMBEDDINGS_MESSAGE, NO_PROVIDER_MESSAGE } from "./lib/providers";
+import {
+  NO_EMBEDDINGS_MESSAGE,
+  NO_PROVIDER_MESSAGE,
+  READING_PANEL,
+} from "./lib/providers";
 
 const modules = import.meta.glob("./**/*.ts");
 const OWNER = "default_user";
@@ -290,6 +294,7 @@ describe("models from the reader's own providers", () => {
         { id: "openai:gpt-6-luna", name: "GPT-6 Luna", provider: "openai" },
         { id: "openai:gpt-6.1-sol", name: "GPT-6.1 Sol", provider: "openai" },
       ],
+      panels: [],
     });
     await expect(
       t.mutation(api.userSettings.setModel, {
@@ -297,6 +302,38 @@ describe("models from the reader's own providers", () => {
         model: "openrouter:google/gemini-3.8-flash",
       }),
     ).rejects.toThrow("isn't available");
+  });
+
+  it("offers the reading panel for marginalia only, and only with an OpenRouter key", async () => {
+    const t = await ownerTest(modules);
+    await saveTestCredential(t, OWNER, "openai", OWNER_OPENAI);
+    const panel = { model: READING_PANEL.id };
+    expect((await t.query(api.userSettings.getModels, {})).panels).toEqual([]);
+    await expect(
+      t.mutation(api.userSettings.setModel, { role: "annotations", ...panel }),
+    ).rejects.toThrow("isn't available");
+
+    await saveTestCredential(t, OWNER, "openrouter", READER_OPENROUTER);
+    await expect(
+      t.mutation(api.userSettings.setModel, { role: "deep", ...panel }),
+    ).rejects.toThrow("isn't available");
+    await t.mutation(api.userSettings.setModel, {
+      role: "annotations",
+      ...panel,
+    });
+    const chosen = await t.query(api.userSettings.getModels, {});
+    expect(chosen.panels.map((option) => option.id)).toEqual([
+      READING_PANEL.id,
+    ]);
+    expect(chosen.selected.annotations).toBe(READING_PANEL.id);
+    expect(chosen.available.map((m) => m.id)).not.toContain(READING_PANEL.id);
+
+    await t.mutation(api.providerCredentials.remove, {
+      provider: "openrouter",
+    });
+    expect(
+      (await t.query(api.userSettings.getModels, {})).selected.annotations,
+    ).toBe("openai:gpt-6-luna");
   });
 
   it("offers text but not search with only an Anthropic key", async () => {
