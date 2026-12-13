@@ -30,10 +30,13 @@
     ANY $pdf.registeredTypeIdentifiers UTI-CONFORMS-TO "com.adobe.pdf"
   ).@count == 1 OR SUBQUERY($item.attachments, $attachment,
     ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.plain-text"
+    OR ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "com.apple.property-list"
     OR (ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.url"
         AND NOT (ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.file-url"))
   ).@count &gt; 0
 ).@count == 1</string>
+			<key>NSExtensionJavaScriptPreprocessingFile</key>
+			<string>SharePage</string>
 		</dict>
 		<key>NSExtensionPointIdentifier</key>
 		<string>com.apple.share-services</string>

@@ -94,16 +94,18 @@ struct DefinitionContext: Equatable {
       term, in: bounded, before: String.Index(utf16Offset: at - start + (start > 0 ? 1 : 0), in: bounded))
   }
 
-  func request(title: String, sync: ReaderSync) throws -> [String: Any] {
+  func request(title: String, sync: ReaderSync?) throws -> [String: Any] {
     guard paragraph < 4000 else { throw ReaderError.invalid }
-    return [
-      "mode": "define", "articleId": sync.article,
+    var args: [String: Any] = [
+      "mode": "define",
       "title": Self.window(title, around: 0, limit: 500).0,
       "selection": word, "sentence": sentence, "occurrence": occurrence,
       "paragraphIndex": paragraph, "paragraphIndices": [paragraph],
       "paragraphs": [excerpt], "contextOccurrence": contextOccurrence,
       "history": [[String: String]](), "web": false,
     ]
+    if let sync { args["articleId"] = sync.article }
+    return args
   }
 
   static func sense(_ answer: String) -> String {

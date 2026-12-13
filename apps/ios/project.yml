@@ -74,7 +74,7 @@ targets:
   Save:
     type: app-extension
     platform: iOS
-    sources: [Share, Shared]
+    sources: [Share, Shared, Glance/DeskColor.swift, Glance/DeskErrand.swift]
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: xyz.planetaryescape.Marginalia.Share
       SKIP_INSTALL: YES
@@ -92,12 +92,14 @@ targets:
           NSExtensionPointIdentifier: com.apple.share-services
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareController
           NSExtensionAttributes:
+            NSExtensionJavaScriptPreprocessingFile: SharePage
             NSExtensionActivationRule: >-
               SUBQUERY(extensionItems, $item,
                 SUBQUERY($item.attachments, $pdf,
                   ANY $pdf.registeredTypeIdentifiers UTI-CONFORMS-TO "com.adobe.pdf"
                 ).@count == 1 OR SUBQUERY($item.attachments, $attachment,
                   ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.plain-text"
+                  OR ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "com.apple.property-list"
                   OR (ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.url"
                       AND NOT (ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.file-url"))
                 ).@count > 0

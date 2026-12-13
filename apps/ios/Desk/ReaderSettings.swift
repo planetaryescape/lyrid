@@ -19,6 +19,8 @@ struct ModelCatalogue: Decodable {
   }
   var selected: [String: String?]
   let available: [Model]
+  var panels: [Model]?
+  var council: Bool { panels?.contains { $0.id == selected["annotations"] ?? nil } == true }
 }
 
 struct ScripturePreferences: Decodable {
@@ -38,7 +40,9 @@ struct ReaderSettings: View {
   @AppStorage("serif") private var serif = true
   @AppStorage("warm") private var warm = false
   @AppStorage("scale") private var scale = 1.0
+  @AppStorage("singleReader") private var singleReader = ""
   @AppStorage("marginSuggestions") private var suggestions = true
+  @AppStorage(Companion.deviceOnlyKey) private var deviceOnly = false
   @State private var voices: VoiceCatalogue?
   @State private var models: ModelCatalogue?
   @State private var scripture: ScripturePreferences?
@@ -95,21 +99,38 @@ struct ReaderSettings: View {
         )
       }
       Section {
+        Picker("Answer with", selection: $deviceOnly) {
+          Text("Account models").tag(false)
+          Text("This device only").tag(true)
+        }
         Toggle("Suggest thoughts in the margin", isOn: $suggestions)
         LabeledContent("Apple Intelligence", value: Insights.available ? "Ready" : "Unavailable")
       } header: {
-        Text("On this device")
+        Text("Ask and Define")
       } footer: {
         Text(
-          "The local companion uses Apple Intelligence. You can write notes and reflect without it."
+          "Account models receive the passage and your question, and may use provider credit. If they can’t answer, this device does. Choose This device only to keep your text here."
         )
       }
       if let models, !models.available.isEmpty {
         Section("Account models") {
-          model("Annotations", role: "annotations", models)
+          if !models.council { model("Annotations", role: "annotations", models) }
           model("Quick answers", role: "quick", models)
           model("Deep study", role: "deep", models)
         }.disabled(saving)
+        if let panel = models.panels?.first {
+          Section {
+            Toggle(
+              "Council of readers",
+              isOn: Binding(
+                get: { models.council },
+                set: { council(on: $0, panel: panel, models) }))
+          } footer: {
+            Text(
+              "\(panel.name). Each one reads the piece, then Gemini checks what they found and writes the margin. It costs several times more than one model."
+            )
+          }.disabled(saving)
+        }
       }
       if let scripture { bible(scripture).disabled(saving) }
       if account.owner != nil {
@@ -162,6 +183,16 @@ struct ReaderSettings: View {
         })
     ) {
       ForEach(catalogue.available) { model in Text(model.name).tag(model.id) }
+    }
+  }
+
+  private func council(on: Bool, panel: ModelCatalogue.Model, _ catalogue: ModelCatalogue) {
+    if on { singleReader = (catalogue.selected["annotations"] ?? nil) ?? "" }
+    let single =
+      catalogue.available.first { $0.id == singleReader }?.id ?? catalogue.available[0].id
+    let chosen = on ? panel.id : single
+    change("userSettings:setModel", ["role": "annotations", "model": chosen]) {
+      models?.selected["annotations"] = chosen
     }
   }
 

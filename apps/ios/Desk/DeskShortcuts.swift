@@ -8,7 +8,14 @@ struct StoryEntity: AppEntity {
   let id: UUID
   let title: String
   let source: String
-  let minutes: Int
+  let minutes: Int?
+
+  init(locked id: UUID) {
+    self.id = id
+    title = "Locked article"
+    source = "Open Marginalia to unlock it"
+    minutes = nil
+  }
 
   init(_ story: Story) {
     id = story.id
@@ -18,15 +25,22 @@ struct StoryEntity: AppEntity {
   }
 
   var displayRepresentation: DisplayRepresentation {
-    DisplayRepresentation(title: "\(title)", subtitle: "\(source) · \(minutes) min")
+    DisplayRepresentation(
+      title: "\(title)", subtitle: "\(minutes.map { "\(source) · \($0) min" } ?? source)")
   }
 }
 
 struct StoryQuery: EntityStringQuery {
   @MainActor func entities(for ids: [UUID]) async throws -> [StoryEntity] {
-    let found = Dictionary(
-      Library.shared.stories.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-    return ids.compactMap { found[$0].map(StoryEntity.init) }
+    Self.entities(ids, in: Library.shared.stories, settled: DeskEntrance.shared.settled)
+  }
+
+  static func entities(_ ids: [UUID], in stories: [Story], settled: Bool) -> [StoryEntity] {
+    let found = Dictionary(stories.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    return ids.compactMap { id in
+      if let story = found[id] { return StoryEntity(story) }
+      return settled ? nil : StoryEntity(locked: id)
+    }
   }
 
   @MainActor func entities(matching term: String) async throws -> [StoryEntity] {

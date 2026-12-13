@@ -53,13 +53,13 @@ import SwiftUI
     exchanges.suffix(10).flatMap {
       [
         ["role": "user", "content": $0.question],
-        ["role": "assistant", "content": String($0.answer.prefix(12_000))],
+        ["role": "assistant", "content": $0.answer.clipped(to: 12_000)],
       ]
     }
   }
 
   func ask(_ question: String, account: AccountReader) async {
-    let question = String(question.trimmingCharacters(in: .whitespacesAndNewlines).prefix(2000))
+    let question = question.trimmingCharacters(in: .whitespacesAndNewlines).clipped(to: 2000)
     guard !question.isEmpty, waiting == nil else { return }
     waiting = question
     problem = nil
@@ -76,6 +76,7 @@ import SwiftUI
       let ids = Self.cited(text)
       if !ids.isEmpty {
         let rows: [Cited]? = try? await account.query("citedArticles:byIds", ["ids": ids])
+        try Task.checkCancellation()
         exchange.articles = (rows ?? []).map(\.row)
       }
       exchanges.append(exchange)
@@ -84,6 +85,15 @@ import SwiftUI
         problem = "Couldn’t reach your librarian. Check your connection and try again."
       }
     }
+  }
+}
+
+extension String {
+  func clipped(to limit: Int) -> String {
+    guard utf16.count > limit else { return self }
+    var end = utf16.index(startIndex, offsetBy: limit)
+    while String.Index(end, within: self) == nil { end = utf16.index(before: end) }
+    return String(self[..<end])
   }
 }
 
@@ -235,12 +245,20 @@ struct LibraryAsk: View {
   }
 
   private func select(_ id: String, title: String) {
+    let copies = OfflineCopies(library.stories)
+    guard copies.chapters(of: id).isEmpty else {
+      opening.cancel()
+      path.append(BookRoute(id: id, title: title))
+      return
+    }
     opening.begin(id) {
-      let lookup: BookLookup = try await account.query("books:get", ["articleId": id])
-      try Task.checkCancellation()
-      if lookup.book != nil {
-        path.append(BookRoute(id: id, title: title))
-        return
+      if copies.copy(of: id, unit: nil) == nil {
+        let lookup: BookLookup = try await account.query("books:get", ["articleId": id])
+        try Task.checkCancellation()
+        if lookup.book != nil {
+          path.append(BookRoute(id: id, title: title))
+          return
+        }
       }
       try await AccountCopy.open(
         id, signedIn: account.owner != nil, stories: library.stories,

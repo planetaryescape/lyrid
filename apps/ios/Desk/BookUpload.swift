@@ -32,7 +32,7 @@ import UniformTypeIdentifiers
   nonisolated static let limit = 32 * 1024 * 1024
   let file: URL
   private(set) var stage = Stage.sending
-  @ObservationIgnored private var ticket: String?
+  @ObservationIgnored private var ticket: (owner: String, id: String)?
   @ObservationIgnored private var task: Task<Void, Never>?
   @ObservationIgnored private let post: (URLRequest, Data) async throws -> (Data, URLResponse)
   @ObservationIgnored private let pause: Duration
@@ -73,12 +73,18 @@ import UniformTypeIdentifiers
   }
 
   func run(_ account: AccountReader) async throws {
-    guard account.owner != nil else {
+    guard let owner = account.owner else {
       throw StoreError(
         errorDescription: "Sign in first. Your account prepares the chapters of a book.")
     }
+    if let ticket, ticket.owner == owner {
+      stage = .reading("Reading the chapters")
+      try await follow(ticket.id, owner, account)
+      return
+    }
     let file = file
     let (data, digest) = try await Task.detached { try Self.read(file) }.value
+    guard account.owner == owner else { throw ReaderError.login }
     let address: String = try await account.mutate(
       "documentImports:generateUploadUrl",
       ["sha256": digest, "size": data.count, "format": "epub"])
@@ -92,21 +98,23 @@ import UniformTypeIdentifiers
       throw StoreError(errorDescription: "The upload didn’t finish. Try again.")
     }
     let stored = try JSONDecoder().decode(Stored.self, from: body)
+    guard account.owner == owner else { throw ReaderError.login }
     let receipt: Receipt = try await account.mutate(
       "documentImports:start",
       ["storageId": stored.storageId, "fileName": file.lastPathComponent, "format": "epub"])
-    guard receipt.ok, let ticket = receipt.importId else {
+    guard receipt.ok, let id = receipt.importId else {
       throw StoreError(errorDescription: receipt.error ?? "The upload didn’t finish. Try again.")
     }
-    self.ticket = ticket
+    ticket = (owner, id)
     stage = .reading("Reading the chapters")
-    try await follow(ticket, account)
+    try await follow(id, owner, account)
   }
 
-  private func follow(_ ticket: String, _ account: AccountReader) async throws {
+  private func follow(_ id: String, _ owner: String, _ account: AccountReader) async throws {
     var misses = 0
     for _ in 0..<400 {
       try await Task.sleep(for: pause)
+      guard account.owner == owner else { throw ReaderError.login }
       let latest: Progress?
       do {
         latest = try await account.query("documentImports:latest")
@@ -116,7 +124,8 @@ import UniformTypeIdentifiers
         guard misses < 8 else { throw error }
         continue
       }
-      guard let latest, latest._id == ticket else {
+      guard let latest, latest._id == id else {
+        ticket = nil
         throw StoreError(
           errorDescription: "Another import started. Find this book in Library when it’s ready.")
       }
@@ -125,7 +134,9 @@ import UniformTypeIdentifiers
         guard let article = latest.articleId else { throw ReaderError.service }
         stage = .ready(article: article, title: latest.title ?? file.lastPathComponent)
         return
-      case "failed": throw StoreError(errorDescription: Self.explain(latest.failure))
+      case "failed":
+        ticket = nil
+        throw StoreError(errorDescription: Self.explain(latest.failure))
       default: stage = .reading(Self.describe(latest))
       }
     }
@@ -142,8 +153,8 @@ import UniformTypeIdentifiers
   }
 
   func clear(_ account: AccountReader) async {
-    guard let ticket else { return }
-    try? await account.send("documentImports:dismiss", ["importId": ticket])
+    guard let ticket, ticket.owner == account.owner else { return }
+    try? await account.send("documentImports:dismiss", ["importId": ticket.id])
   }
 
   nonisolated static func read(_ file: URL) throws -> (Data, String) {

@@ -5,6 +5,7 @@ import Foundation
 protocol SpotlightIndex: Sendable {
   func add(_ items: [CSSearchableItem]) async throws
   func remove(_ ids: [String]) async throws
+  func clear() async throws
 }
 
 struct DeviceSpotlight: SpotlightIndex {
@@ -14,6 +15,10 @@ struct DeviceSpotlight: SpotlightIndex {
 
   func remove(_ ids: [String]) async throws {
     try await CSSearchableIndex.default().deleteSearchableItems(withIdentifiers: ids)
+  }
+
+  func clear() async throws {
+    try await CSSearchableIndex.default().deleteAllSearchableItems()
   }
 }
 
@@ -26,6 +31,7 @@ actor SpotlightShelf {
   private let index: SpotlightIndex
   private let file: URL
   private let build: String
+  private var last: Task<Void, Error>?
 
   init(
     index: SpotlightIndex = DeviceSpotlight(),
@@ -38,6 +44,16 @@ actor SpotlightShelf {
   }
 
   func update(_ stories: [Story]) async throws {
+    let before = last
+    let turn = Task {
+      _ = await before?.result
+      try await self.apply(stories)
+    }
+    last = turn
+    try await turn.value
+  }
+
+  private func apply(_ stories: [Story]) async throws {
     let saved = (try? Data(contentsOf: file)).flatMap {
       try? JSONDecoder().decode(Record.self, from: $0)
     }
@@ -51,10 +67,17 @@ actor SpotlightShelf {
       if saved?.build != build || known[id] != digest { changed.append(story) }
     }
     let gone = known.keys.filter { next[$0] == nil }
-    guard !changed.isEmpty || !gone.isEmpty else { return }
+    guard saved == nil || !changed.isEmpty || !gone.isEmpty else { return }
+    if saved == nil { try await index.clear() }
+    let touched = changed.map { ($0.id.uuidString, "") }
+    try record(known.merging(touched) { _, new in new })
     if !gone.isEmpty { try await index.remove(gone) }
     if !changed.isEmpty { try await index.add(changed.map(Self.item)) }
-    try JSONEncoder().encode(Record(build: build, digests: next)).write(
+    try record(next)
+  }
+
+  private func record(_ digests: [String: String]) throws {
+    try JSONEncoder().encode(Record(build: build, digests: digests)).write(
       to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
   }
 

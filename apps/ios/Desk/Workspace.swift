@@ -24,6 +24,7 @@ struct Workspace: View {
   @State private var destination: Destination?
   @State private var book: BookUpload?
   @State private var afterBook: Story?
+  @State private var bookAwaitingAccount: BookUpload?
   private let door = DeskDoor.shared
   enum Destination: Hashable { case room, feeds, settings, bible, dictionary }
   enum Room { case desk, library, notes }
@@ -52,16 +53,20 @@ struct Workspace: View {
           book = nil
         },
         signIn: {
+          bookAwaitingAccount = upload
           book = nil
           offline = false
         })
     }
     .overlay {
-      if library.importingPDF {
-        ProgressView("Reading PDF…").padding().background(
-          .regularMaterial, in: .rect(cornerRadius: 16))
+      if library.importingPDF || arriving {
+        ProgressView(arriving ? "Opening your article" : "Reading PDF")
+          .padding(20).background(DeskColor.surface, in: .rect(cornerRadius: 10))
+          .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(DeskColor.rule) }
       }
     }
+    .onChange(of: library.stories.map(\.id)) { if arriving { answer(door.errand) } }
+    .onChange(of: library.failures) { if arriving { answer(door.errand) } }
     .onChange(of: library.pdfToOpen, initial: true) { _, id in
       guard let id, let story = library.stories.first(where: { $0.id == id }) else { return }
       library.pdfToOpen = nil
@@ -88,7 +93,15 @@ struct Workspace: View {
       }
       destination = nil
       showDownloads = false
+      if current != nil, let waiting = bookAwaitingAccount {
+        bookAwaitingAccount = nil
+        book = waiting
+      }
     }
+    .onChange(of: offline) { _, offline in
+      if offline && account.owner == nil { bookAwaitingAccount = nil }
+    }
+    .onChange(of: library.loadFailure) { answer(door.errand) }
     .safeAreaInset(edge: .bottom) {
       if let story = player.story {
         PlayerBar(story: story) { read(story, at: player.index) }.padding(.horizontal).padding(
@@ -178,6 +191,26 @@ struct Workspace: View {
     case .resume: meet(nil, listening: false)
     case .story(let id): meet(id, listening: false)
     case .listen(let id): meet(id, listening: true)
+    case .saved(let url): arrive(at: url)
+    }
+  }
+
+  private var arriving: Bool { if case .saved = door.errand { true } else { false } }
+
+  private func arrive(at url: URL) {
+    let saved = library.stories.first { $0.accountID == nil && $0.url?.secured == url.secured }
+    if let saved {
+      door.errand = nil
+      home()
+      read(saved)
+    } else if library.failures[url] != nil {
+      door.errand = nil
+      home()
+      tab = .library
+      showDownloads = true
+    } else {
+      if (try? Inbox.links())?.contains(url) != true { door.errand = nil }
+      home()
     }
   }
 

@@ -8,6 +8,7 @@ enum DeskErrand: Equatable, Sendable {
   case time(Int)
   case story(UUID)
   case pdf
+  case saved(URL)
 
   static let scheme = "marginalia"
 
@@ -27,6 +28,9 @@ enum DeskErrand: Equatable, Sendable {
       parts.host = "story"
       parts.path = "/" + id.uuidString
     case .pdf: parts.host = "pdf"
+    case .saved(let link):
+      parts.host = "saved"
+      parts.queryItems = [URLQueryItem(name: "url", value: link.absoluteString)]
     }
     return parts.url ?? URL(filePath: "/")
   }
@@ -50,6 +54,12 @@ enum DeskErrand: Equatable, Sendable {
       guard let id else { return nil }
       self = .story(id)
     case "pdf": self = .pdf
+    case "saved":
+      guard
+        let link = parts.queryItems?.first(where: { $0.name == "url" })?.value
+          .flatMap(URL.init(string:)), ["http", "https"].contains(link.scheme)
+      else { return nil }
+      self = .saved(link)
     default: return nil
     }
   }

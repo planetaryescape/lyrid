@@ -197,12 +197,16 @@ enum ReaderError: String, LocalizedError {
     "This book section has changed. Your download is safe. Open the current section in your account."
   case licensed = "Read this licensed passage in your account. It can’t be downloaded."
   case unavailable = "The site couldn’t serve this page. Try again or open the original."
-  case blocked = "This site only opens in a browser. Choose Open page, then save the article."
+  case blocked = "This site wants to check something with you first. Choose Open page and the article saves itself."
   case format = "This link isn’t a web page. Paste the text to read it offline."
   case size = "This page is too large to download. Paste the text instead."
   case empty = "No readable text found. Open the original and paste the article text."
   case login = "Sign in to Marginalia with your email and password."
   case service = "The reading desk could not load your articles. Try again later."
+  case companion =
+    "Sign in for answers, or turn on Apple Intelligence to get them from this device."
+  case unanswered =
+    "No answer came back. Check your connection and your model in Settings, then try again."
   case downloading = "This article is downloading. Remove it when the download stops."
   case invalid = "Enter a web address that starts with https:// or paste article text."
   var errorDescription: String? { rawValue }
@@ -237,7 +241,7 @@ enum ReaderError: String, LocalizedError {
 
   init(
     directory: URL = .applicationSupportDirectory,
-    download: @escaping (URL) async throws -> Story = Story.download
+    download: @escaping (URL) async throws -> Story = { try await Story.collect($0) }
   ) {
     self.directory = directory
     self.download = download
@@ -313,7 +317,10 @@ enum ReaderError: String, LocalizedError {
 
   func receive() async {
     if store == nil { load() }
-    if store != nil { await receivePDFs() }
+    if store != nil {
+      await receivePDFs()
+      await receivePages()
+    }
     do {
       pending = try Inbox.links()
       failures = failures.filter { pending.contains($0.key) }
