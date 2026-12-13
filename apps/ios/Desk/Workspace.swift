@@ -153,6 +153,7 @@ struct Workspace: View {
         }
       }
       .environment(account)
+      .toggleStyle(PaperSwitch())
   }
 
   private func arrive(_ url: URL) {
@@ -520,31 +521,33 @@ struct LocalNotes: View {
         || $0.reflection?.isEmpty == false
     }
     NavigationStack {
-      List(marked) { story in
-        Section(story.title) {
-          ForEach(
-            story.markedParagraphs.union(story.notes.keys).union(
-              story.keptAnswers?.keys.map { $0 } ?? []
-            )
-            .sorted(), id: \.self
-          ) { index in
-            if story.paragraphs.indices.contains(index) {
-              Button {
-                open(story, index)
-              } label: {
-                VStack(alignment: .leading, spacing: 8) {
-                  if let note = story.notes[index] { Text(note).foregroundStyle(.indigo) }
-                  Text(story.paragraphs[index]).font(.system(.body, design: .serif)).italic()
-                    .lineLimit(3)
-                  if let answer = story.keptAnswers?[index] {
-                    Text("Marginalia · " + answer).font(.callout).foregroundStyle(.secondary)
+      PaperList(plain: true) {
+        ForEach(marked) { story in
+          Section(story.title) {
+            ForEach(
+              story.markedParagraphs.union(story.notes.keys).union(
+                story.keptAnswers?.keys.map { $0 } ?? []
+              )
+              .sorted(), id: \.self
+            ) { index in
+              if story.paragraphs.indices.contains(index) {
+                Button {
+                  open(story, index)
+                } label: {
+                  VStack(alignment: .leading, spacing: 8) {
+                    if let note = story.notes[index] { Text(note).foregroundStyle(.indigo) }
+                    Text(story.paragraphs[index]).font(.system(.body, design: .serif)).italic()
+                      .lineLimit(3)
+                    if let answer = story.keptAnswers?[index] {
+                      Text("Marginalia · " + answer).font(.callout).foregroundStyle(.secondary)
+                    }
                   }
-                }
-              }.buttonStyle(.plain)
+                }.buttonStyle(.plain)
+              }
             }
-          }
-          if let reflection = story.reflection, !reflection.isEmpty {
-            Button(reflection) { open(story, story.paragraphs.count) }
+            if let reflection = story.reflection, !reflection.isEmpty {
+              Button(reflection) { open(story, story.paragraphs.count) }
+            }
           }
         }
       }.listStyle(.plain).navigationTitle("Notes")

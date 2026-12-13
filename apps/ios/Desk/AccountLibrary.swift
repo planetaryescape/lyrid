@@ -97,7 +97,7 @@ private struct AccountShelves: View {
 
   var body: some View {
     let copies = OfflineCopies(library.stories)
-    List {
+    PaperList(plain: true) {
       if let archived {
         HStack {
           Text("Archived “\(archived.title)”").lineLimit(2).font(.subheadline)
