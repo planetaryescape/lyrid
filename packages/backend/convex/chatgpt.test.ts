@@ -311,6 +311,7 @@ describe("ChatGPT off by default", () => {
     expect(models.available.map((m) => m.provider)).toEqual([
       "openai",
       "openai",
+      "openai",
     ]);
     await expect(
       t.mutation(api.userSettings.setModel, {
