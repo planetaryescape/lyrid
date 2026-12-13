@@ -1,81 +1,142 @@
+import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
 final class ShareController: UIViewController {
-  private var started = false
+  private let save = ShareSave()
+  private var work: Task<Void, Never>?
 
-  override func viewDidAppear(_ animated: Bool) {
-    super.viewDidAppear(animated)
-    guard !started else { return }
-    started = true
-    view.backgroundColor = .systemBackground
+  override func viewDidLoad() {
+    super.viewDidLoad()
+    view.backgroundColor = UIColor(DeskColor.page)
+    save.close = { [weak self] in self?.finish() }
+    let card = UIHostingController(rootView: ShareCard(save: save))
+    card.view.backgroundColor = .clear
+    addChild(card)
+    card.view.frame = view.bounds
+    card.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    view.addSubview(card.view)
+    card.didMove(toParent: self)
+    work = Task { await keep() }
+  }
+
+  private func finish() {
+    work?.cancel()
+    extensionContext?.completeRequest(returningItems: nil)
+  }
+
+  private func keep() async {
     let items = extensionContext?.inputItems as? [NSExtensionItem] ?? []
     let providers = items.flatMap { $0.attachments ?? [] }
-    if let pdf = providers.first(where: {
-      $0.hasItemConformingToTypeIdentifier(UTType.pdf.identifier)
-    }) {
-      offerPDF(pdf)
-      return
-    }
-    Task {
-      var failed = false
-      for type in [UTType.url, .plainText] {
-        for provider in providers where provider.hasItemConformingToTypeIdentifier(type.identifier)
-        {
-          do {
-            let item = try await provider.loadItem(forTypeIdentifier: type.identifier, options: nil)
-            if let link = item as? URL, link.isArticle {
-              confirm(link)
-              return
-            }
-            if let text = item as? String {
-              let detector = try NSDataDetector(
-                types: NSTextCheckingResult.CheckingType.link.rawValue)
-              if let url = detector.matches(in: text, range: NSRange(text.startIndex..., in: text))
-                .compactMap(\.url).first(where: \.isArticle)
-              {
-                confirm(url)
-                return
-              }
-            }
-          } catch { failed = true }
-        }
+    do {
+      if let pdf = providers.first(where: {
+        $0.hasItemConformingToTypeIdentifier(UTType.pdf.identifier)
+      }) {
+        try await keepPDF(pdf)
+      } else {
+        let hint = items.lazy.compactMap { $0.attributedTitle ?? $0.attributedContentText }
+          .first?.string
+        try await keepLink(providers, hint: hint)
       }
-      confirm(nil, failed: failed)
-    }
+    } catch { if !Task.isCancelled { save.stage = .failed(error.localizedDescription) } }
   }
 
-  private func confirm(_ url: URL?, failed: Bool = false) {
-    let valid = url?.isArticle == true
-    let alert = UIAlertController(
-      title: valid ? "Save to Marginalia?" : "Share a web link",
-      message: valid
-        ? (url?.absoluteString ?? "") + "\n\nOpen Marginalia while online to download the text."
-        : (failed
-          ? "Couldn’t read this link. Try sharing again." : "This selection has no article link."),
-      preferredStyle: .alert)
-    if let url, valid {
-      alert.addAction(
-        UIAlertAction(title: "Save for later", style: .default) { _ in
-          do {
-            try Inbox.save(url)
-            self.extensionContext?.completeRequest(returningItems: nil)
-          } catch {
-            let failure = UIAlertController(
-              title: "Link wasn’t saved", message: error.localizedDescription,
-              preferredStyle: .alert)
-            failure.addAction(
-              UIAlertAction(title: "OK", style: .default) { _ in
-                self.extensionContext?.cancelRequest(withError: error)
-              })
-            self.dismiss(animated: true) { self.present(failure, animated: true) }
-          }
-        })
+  private func keepPDF(_ provider: NSItemProvider) async throws {
+    save.title = provider.suggestedName ?? "PDF"
+    let name = provider.suggestedName
+    let _: Void = try await withCheckedThrowingContinuation { done in
+      provider.loadFileRepresentation(forTypeIdentifier: UTType.pdf.identifier) { url, error in
+        done.resume(
+          with: Result {
+            if let error { throw error }
+            guard let url else { throw PDFReadError.damaged }
+            try PDFInbox().save(try PDFText.read(url, name: name))
+          })
+      }
     }
-    alert.addAction(
-      UIAlertAction(title: "Cancel", style: .cancel) { _ in
-        self.extensionContext?.completeRequest(returningItems: nil)
-      })
-    present(alert, animated: true)
+    save.read = { [weak self] in self?.open(.desk) }
+    save.stage = .saved("Ready to read offline")
   }
+
+  private func keepLink(_ providers: [NSItemProvider], hint: String?) async throws {
+    let page = try? await capture(providers)
+    var link = page?.url
+    if link == nil { link = try await address(providers) }
+    guard let link else { throw ShareProblem.noLink }
+    save.source = (link.host() ?? "").replacing(/^www\./, with: "")
+    save.title = Self.title(page?.title ?? hint, for: link)
+    try Inbox.save(link)
+    var ready = false
+    if let page {
+      let copy = SharedPage(url: link, html: page.html)
+      ready = await Task.detached { (try? SharedPage.inbox.save(copy)) != nil }.value
+    }
+    save.undo = { [weak self] in self?.forget(link) }
+    save.read = { [weak self] in self?.open(.saved(link)) }
+    save.stage = .saved(ready ? "Ready to read offline" : "Downloads when you open Marginalia")
+  }
+
+  private func forget(_ link: URL) {
+    do {
+      try SharedPage.discard(link)
+      try Inbox.remove(link)
+      finish()
+    } catch { save.stage = .failed(error.localizedDescription) }
+  }
+
+  private func capture(_ providers: [NSItemProvider]) async throws
+    -> (url: URL, title: String?, html: String)?
+  {
+    let type = UTType.propertyList.identifier
+    for provider in providers where provider.hasItemConformingToTypeIdentifier(type) {
+      let item = try await provider.loadItem(forTypeIdentifier: type, options: nil)
+      guard let found = item as? [String: Any],
+        let page = found[NSExtensionJavaScriptPreprocessingResultsKey] as? [String: Any],
+        let url = (page["url"] as? String).flatMap(URL.init), url.isArticle,
+        let html = page["html"] as? String, html.utf8.count <= 8_000_000
+      else { continue }
+      return (url, page["title"] as? String, html)
+    }
+    return nil
+  }
+
+  private func address(_ providers: [NSItemProvider]) async throws -> URL? {
+    for type in [UTType.url, .plainText] {
+      for provider in providers where provider.hasItemConformingToTypeIdentifier(type.identifier) {
+        let item = try await provider.loadItem(forTypeIdentifier: type.identifier, options: nil)
+        if let link = item as? URL, link.isArticle { return link }
+        guard let text = item as? String else { continue }
+        let detector = try NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+        let found = detector.matches(in: text, range: NSRange(text.startIndex..., in: text))
+        if let url = found.compactMap(\.url).first(where: \.isArticle) { return url }
+      }
+    }
+    return nil
+  }
+
+  static func title(_ given: String?, for link: URL) -> String {
+    let given = given?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    if !given.isEmpty, URL(string: given)?.scheme == nil { return String(given.prefix(200)) }
+    let words = link.deletingPathExtension().lastPathComponent
+      .split(whereSeparator: { "-_".contains($0) }).joined(separator: " ")
+    guard words.contains(" ") else { return link.host() ?? "Your link" }
+    return words.prefix(1).uppercased() + words.dropFirst()
+  }
+
+  private func open(_ errand: DeskErrand) {
+    var responder: UIResponder? = self
+    while let current = responder {
+      if let app = current as? UIApplication {
+        app.open(errand.url, options: [:]) { [weak self] _ in self?.finish() }
+        return
+      }
+      responder = current.next
+    }
+    finish()
+  }
+}
+
+enum ShareProblem: LocalizedError {
+  case noLink
+  var errorDescription: String? { "There’s no article link here. Share a web page or a PDF." }
 }

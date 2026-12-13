@@ -11,7 +11,7 @@ export default function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy Policy"
-      updatedAt={{ dateTime: "2026-12-12", label: "12 December 2026" }}
+      updatedAt={{ dateTime: "2026-12-13", label: "13 December 2026" }}
     >
       <p>
         Marginalia is a free, invite-only reading app operated by Bhekani
@@ -141,6 +141,18 @@ export default function PrivacyPage() {
         and question. Definitions for account articles sync the word, sentence
         and meaning to your account. Apple Dictionary results stay outside
         Marginalia.
+      </p>
+      <p>
+        From build 8, Ask, Explain, Summarize and Define use your account
+        providers first while you are signed in, for articles saved only on the
+        device too, and use the device when they cannot answer. Choose This
+        device only in Settings to keep that text on the device. Define also
+        looks up a single English word, without the sentence or your identity,
+        at dictionaryapi.dev. When you share a page from Safari, the share
+        extension holds its compressed text in the Keychain until Marginalia
+        opens. If a site refuses a download, the app opens the page in a hidden
+        browser on your device. If you save that page to your account, the app
+        sends the page to Marginalia.
       </p>
       <p>
         From build 4, the app also sends which parts of an account article were

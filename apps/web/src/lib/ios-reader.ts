@@ -7,6 +7,8 @@ import { useEffect } from "react";
 import { sanitizeHtml } from "./sanitize";
 
 const queries = new Set([
+  "documentImports:latest",
+  "citedArticles:byIds",
   "scriptureKeeps:page",
   "tags:articlesForTopic",
   "userNotes:getPreviewById",
@@ -67,6 +69,7 @@ const queries = new Set([
 ]);
 
 const actions = new Set([
+  "library:ask",
   "library:find",
   "companion:respond",
   "actions/explainIdeaEdge:explain",
@@ -82,6 +85,9 @@ const actions = new Set([
 ]);
 
 const mutations = new Set([
+  "documentImports:generateUploadUrl",
+  "documentImports:start",
+  "documentImports:dismiss",
   "scriptureKeeps:remove",
   "articles:archive",
   "lookups:record",
@@ -164,7 +170,11 @@ export function readingClient(
     if (owner !== (await client.query(identity, {})) || !active())
       throw new Error("Account changed");
     signal?.throwIfAborted();
-    if (path === "library:find" || path === "companion:respond") {
+    if (
+      path === "library:find" ||
+      path === "library:ask" ||
+      path === "companion:respond"
+    ) {
       const requestSignal = signal ?? new AbortController().signal;
       const current = async () => {
         requestSignal.throwIfAborted();
@@ -192,9 +202,29 @@ export function readingClient(
         await current();
         return result;
       }
-      const { streamFromConvex } = await import("./companion");
+      const { streamFromConvex, ReaderRequestError } = await import(
+        "./companion"
+      );
       await current();
       let reply = "";
+      if (path === "library:ask") {
+        try {
+          await streamFromConvex("/api/library", args, {
+            signal: requestSignal,
+            transport,
+            onModel: () => {},
+            onText: (chunk) => {
+              reply += chunk;
+            },
+          });
+        } catch (error) {
+          if (error instanceof ReaderRequestError && error.code)
+            return { problem: error.message };
+          throw error;
+        }
+        await current();
+        return { text: reply.trim() };
+      }
       await streamFromConvex("/api/companion", args, {
         signal: requestSignal,
         transport,

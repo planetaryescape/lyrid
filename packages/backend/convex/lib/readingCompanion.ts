@@ -499,6 +499,7 @@ export function buildCompanionPrompt(
   retrieved?: BudgetedSelection | null,
   /** For Ask about a passage: cited or matching text from elsewhere in the article. */
   related?: BudgetedSelection | null,
+  dictionary: readonly string[] = [],
 ): {
   system: string;
   messages: { role: "user" | "assistant"; content: string }[];
@@ -574,6 +575,15 @@ export function buildCompanionPrompt(
       : []),
     ...passage,
     ...usage,
+    ...(request.mode === "define" && dictionary.length
+      ? [
+          "<general_dictionary>",
+          "What a general dictionary lists for this word without seeing the sentence. Use it as one more piece of information, never as the answer. It can be incomplete, dated or about another sense. Decide the meaning yourself from the article.",
+          ...dictionary,
+          "</general_dictionary>",
+          "",
+        ]
+      : []),
     TASKS[request.mode],
     request.question ? `\nReader's question: ${request.question}` : "",
   ].join("\n");

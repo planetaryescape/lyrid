@@ -8,7 +8,7 @@ The desk opens with a choice of 5, 10, 20 or 30+ minutes. It offers one piece at
 
 From build 3, opening an account article in the native reader saves a copy. In Library, open a book to download one chapter or the whole book. Leave the app open until the download finishes. If it stops, start it again to fetch the remaining chapters. Licensed Bible passages need a connection.
 
-In Safari, share a link with Marginalia and tap **Save for later**. Open Marginalia online to download the text. Check **Account → Downloads** before going offline. If a site needs a subscription or JavaScript, use **Add link or text → Text**. To send a downloaded link to your account, hold the article in Library, choose **Add to account…** and confirm in the finder.
+Share a page with Marginalia from any app. It saves as soon as the share card opens. From Safari, the card keeps the page you are looking at, so the article is ready offline, including pages you are signed in to. Other apps share only the link, so Marginalia downloads the text the next time it opens or iOS gives it time in the background. Choose **Read now** to open the article, or **Don’t keep this** to undo. To send a downloaded link to your account, hold the article in Library, choose **Add to account…** and confirm in the finder.
 
 Use the add menu to download up to 100 of your newest readable unread articles. This excludes books and Bible passages. If you use the separate importer while signed out, sign in with your password and, if prompted, your authenticator or recovery code. The importer uses HTML when it contains at least 90% of the plain text by character count, ignoring spaces and decoding entities. It keeps the plain text otherwise. It skips existing copies to preserve your notes.
 
@@ -19,7 +19,7 @@ Use the add menu to download up to 100 of your newest readable unread articles. 
 - Choose **Find in article** or press Command-F to search the text and your notes. Use **Back to my place** after exploring. Reading style includes focus, paragraph numbers, spacing, width and alignment.
 - Tap **Listen** to resume. The player remembers its place separately from the page. Use its menu to change speed or stop.
 - Use the type controls to adjust size, switch fonts or use warm paper.
-- The local companion needs a compatible device with Apple Intelligence enabled and its model downloaded. Kept answers stay separate from your writing. You can reflect and rate a piece without the model.
+- Ask, Explain, Summarize and Define use your account models first. If they can’t answer, the device does, when Apple Intelligence is on and its model is downloaded. Choose **This device only** in Settings to keep the text on the device. Kept answers stay separate from your writing. You can reflect and rate a piece without the model.
 
 When you reconnect, the app syncs account reading positions, highlights, notes, kept answers, reflections, ratings and saved items. Signing out hides account downloads. If you reopen the app offline, choose **Unlock offline downloads** and confirm with Face ID, Touch ID or your device passcode. The app uses WebKit for sign-in, licensed Bible reading and account tools such as provider keys.
 
@@ -37,13 +37,29 @@ Earlier downloads, pasted text and links saved only on this device remain visibl
 
 Choose **Open PDF** in the add menu, drop a PDF on the desk or share one from Files. Marginalia saves selectable text and page numbers on the device. It leaves the original file in place. A scan needs a text layer. The file limit is 60 MiB and the extracted text limit is 6 MiB. If the compressed text exceeds 1.5 MiB, use Open PDF instead of Share.
 
-Define offers Apple Dictionary, on-device explanations where available and an optional account companion for account articles. Marginalia keeps completed companion definitions from local articles in Device dictionary. Definitions for account articles sync to the reading room. Apple Dictionary results stay in Apple Dictionary.
+Define answers as soon as you choose it, from the word, its sentence and the passage. Your account model also sees what a general dictionary lists for the word, as one more piece of information. Apple Dictionary appears only when no model can answer. iOS lets an app show Apple Dictionary but not read it. Marginalia keeps completed companion definitions from local articles in Device dictionary. Definitions for account articles sync to the reading room. Apple Dictionary results stay in Apple Dictionary.
 
 In Library, open an article’s actions to save, love, archive or restore it. Saved includes Bible passages. Topic search needs a connection.
 
+## Read from outside the app in build 8
+
+Add the **Continue reading** widget to your Home or Lock Screen to return to your place. On the Home Screen, tap the headphones to hear the article. The **How much time?** widget opens the desk with one piece that fits. Add **Read aloud** and **Reading desk** to Control Center.
+
+Ask Siri to “Read to me with Marginalia” or “Find something to read in Marginalia”. Shortcuts can also open, play or save an article. Hold the app icon to continue, listen or open a file. Articles on your device appear in iPhone search. Signing out removes account articles from search and the widgets.
+
+Choose **Open PDF or EPUB** in the add menu to send an EPUB of up to 32 MiB to your account. You need to be signed in and connected. A PDF stays on your device.
+
+In Library, choose **Ask your library** to question the articles in your account. Tap a cited article to open it. This uses the AI provider in your account. The question and matching passages leave your device.
+
+Some sites refuse downloads and only open in a browser. Marginalia then opens the page in a hidden browser on your device and saves the article itself. If the site asks a person to do something first, choose **Open page** and do it there. The article saves when it appears.
+
+**Council of readers** in Settings is off by default. When you turn it on, three models read each new piece and Gemini writes the margin from their findings. It costs several times more than one model.
+
+The app asks iOS for time in the background to download saved links. iOS decides when that happens.
+
 ## Check an upgrade and release
 
-Run `xcodegen generate` from this directory. Open the Marginalia scheme and run the tests on an iPhone simulator with signing enabled. The share extension and app need the same Keychain access group. If you change teams, update the prefix in Shared/Inbox.swift and the web domain association file too. The first upgrade from build 1 copies the old JSON library into SQLite, verifies the rows and keeps the original file.
+Run `xcodegen generate` from this directory. Open the Marginalia scheme and run the tests on an iPhone simulator with signing enabled. To check the hidden browser against a real site, set `TEST_RUNNER_MARGINALIA_ARTICLE_URL` to an article that refuses downloads. The app, share extension and widgets need the same Keychain access group. If you change teams, update the prefix in Shared/Inbox.swift and the web domain association file too. The first upgrade from build 1 copies the old JSON library into SQLite, verifies the rows and keeps the original file.
 
 Increment the build number in the project specification, regenerate and archive for a generic iOS device. Distribute to internal TestFlight. Check [Personal](https://appstoreconnect.apple.com/apps/6846271739/testflight/ios) for the correct build, tester, VALID processing state and IN_BETA_TESTING status.
 
