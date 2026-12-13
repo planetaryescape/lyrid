@@ -119,6 +119,7 @@ private struct FeedPanel: View {
       model.failure = "You already subscribe to this feed."
       return
     }
+    Feedback.shared.tap()
     Task {
       await model.perform("Couldn’t add this feed. Check the URL and your subscriptions.") {
         let batch = FeedImport(entries: [entry], owner: model.owner)
@@ -144,7 +145,10 @@ private struct FeedPanel: View {
         ProgressView("Checking feeds…")
       }
     } else {
-      Button("Check now", systemImage: "arrow.clockwise") { Task { await model.check() } }
+      Button("Check now", systemImage: "arrow.clockwise") {
+        Feedback.shared.tap()
+        Task { await model.check() }
+      }
         .disabled(model.busy)
     }
   }

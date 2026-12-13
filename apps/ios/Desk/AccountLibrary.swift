@@ -244,6 +244,7 @@ private struct AccountShelves: View {
 
   private func undo(_ row: ShelfRow) {
     guard !undoing else { return }
+    Feedback.shared.tap()
     undoing = true
     Task {
       defer { undoing = false }
@@ -259,6 +260,7 @@ private struct AccountShelves: View {
 
   private func archive(_ row: ShelfRow) {
     guard !undoing else { return }
+    Feedback.shared.tap()
     undoing = true
     Task {
       defer { undoing = false }

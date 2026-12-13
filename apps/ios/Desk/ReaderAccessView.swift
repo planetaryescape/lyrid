@@ -63,6 +63,7 @@ struct ReaderAccessView: View {
         .textSelection(.enabled).accessibilityLabel("Invite link")
       Button(copied ? "Copied" : "Copy link", systemImage: copied ? "checkmark" : "doc.on.doc") {
         UIPasteboard.general.url = link.url
+        Feedback.shared.tap()
         copied = true
       }
       ShareLink("Share link", item: link.url)
@@ -89,9 +90,12 @@ struct ReaderAccessView: View {
           Text("Asked \(ReaderAccess.day(request.createdAt))").font(.footnote)
             .foregroundStyle(DeskColor.muted)
           HStack(spacing: 10) {
-            Button("Approve") { Task { await model.approve(request, account) } }
-              .buttonStyle(DeskButton(primary: true))
-              .accessibilityLabel("Approve \(request.name)")
+            Button("Approve") {
+              Feedback.shared.tap()
+              Task { await model.approve(request, account) }
+            }
+            .buttonStyle(DeskButton(primary: true))
+            .accessibilityLabel("Approve \(request.name)")
             Button("Decline") { declining = request }.buttonStyle(DeskButton())
               .accessibilityLabel("Decline \(request.name)")
           }.padding(.top, 6)
