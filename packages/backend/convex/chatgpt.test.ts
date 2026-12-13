@@ -633,7 +633,51 @@ async function expireSoon(t: Pick<Client, "run">) {
   });
 }
 
+async function moveOn(t: Pick<Client, "run">) {
+  await t.run(async (ctx) => {
+    const [row] = await ctx.db.query("chatgptConnections").take(1);
+    await ctx.db.patch(row._id, {
+      version: row.version + 1,
+      refreshLease: undefined,
+      expiresAt: Date.now() + 3_600_000,
+    });
+  });
+}
+
 describe("refreshing ChatGPT tokens", () => {
+  it("keeps the connection when OpenAI can't refresh an expired token for now", async () => {
+    enable();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const t = await ownerTest(modules);
+    await connect(t);
+    await t.run(async (ctx) => {
+      const [row] = await ctx.db.query("chatgptConnections").take(1);
+      await ctx.db.patch(row._id, { expiresAt: Date.now() - 1 });
+    });
+    const [before] = await connectionRows(t);
+    mockOpenAI({ [TOKEN_URL]: () => new Response("down", { status: 503 }) });
+    expect((await companion(t)).ok).toBe(false);
+    expect((await connectionRows(t))[0]).toEqual(before);
+  });
+
+  it("uses the new sign-in when an older token's refresh is refused", async () => {
+    enable();
+    const t = await ownerTest(modules);
+    await connect(t);
+    await expireSoon(t);
+    const mock = mockOpenAI({
+      [TOKEN_URL]: async () => {
+        await moveOn(t);
+        return Response.json({ error: "invalid_grant" }, { status: 400 });
+      },
+    });
+    expect(await (await companion(t)).text()).toBe("From your plan.");
+    expect(mock.calls.filter((call) => call.url === TOKEN_URL)).toHaveLength(1);
+    const [row] = await connectionRows(t);
+    expect(row.status).toBe("connected");
+    expect(row.ciphertext).toBeDefined();
+  });
+
   it("Stop abandons a waiter but lets a rotating refresh finish for another request", async () => {
     enable();
     const t = await ownerTest(modules);
@@ -1135,7 +1179,48 @@ describe("answering with a ChatGPT plan", () => {
   });
 });
 
+describe("a late failure from an older connection", () => {
+  it.each([
+    [429, "subscription_sharing_usage_limit_exceeded"],
+    [403, "subscription_sharing_user_not_eligible"],
+    [401, "invalid_user"],
+  ])("leaves the new connection alone after %s %s", async (status, code) => {
+    enable();
+    const t = await ownerTest(modules);
+    await connect(t);
+    mockOpenAI({
+      [RESPONSES_URL]: async () => {
+        await moveOn(t);
+        return Response.json({ error: { code } }, { status });
+      },
+    });
+    expect((await companion(t)).status).toBe(status);
+    const [row] = await connectionRows(t);
+    expect(row).toMatchObject({ status: "connected", planEnabled: true });
+    expect(row.pausedUntil).toBeUndefined();
+    expect(row.ciphertext).toBeDefined();
+  });
+});
+
 describe("disconnecting ChatGPT", () => {
+  it("cancels a sign-in that is still finishing and revokes its token", async () => {
+    enable();
+    const t = await ownerTest(modules);
+    const mock = mockOpenAI();
+    const { state, nonce } = await begin(t);
+    mock.routes[TOKEN_URL] = async (call) => {
+      await t.action(api.chatgpt.disconnect, {});
+      return tokenResponse(nonce)(call);
+    };
+    expect(
+      await t.action(api.chatgpt.complete, { state, code: "code-fixture" }),
+    ).toEqual({ status: "expired" });
+    expect(await connectionRows(t)).toEqual([]);
+    expect(mock.calls.filter((call) => call.url === REVOKE_URL)).toHaveLength(
+      1,
+    );
+  });
+
   it("revokes the refresh token and deletes the connection", async () => {
     enable();
     const t = await ownerTest(modules);
@@ -1379,6 +1464,30 @@ describe("the owner's own plan on their own server", () => {
     const resting = mockOpenAI({ [OPENROUTER_URL]: answered });
     expect(await (await companion(t)).text()).toBe("From your key.");
     expect(resting.calls.map((call) => call.url)).toEqual([OPENROUTER_URL]);
+  });
+
+  it("tries the plan once in a chain after its limit is reached", async () => {
+    const t = await ownerTest(modules);
+    await saveTestCredential(t, OWNER, "openai", READER_OPENAI);
+    await appConnect(t);
+    await t.mutation(api.userSettings.setModel, {
+      role: "quick",
+      model: "openai:gpt-6-luna",
+    });
+    const url = "https://api.openai.com/v1/chat/completions";
+    const mock = mockOpenAI({
+      [RESPONSES_URL]: () => Response.json(LIMIT, { status: 429 }),
+      [url]: (call) =>
+        call.body.model === "gpt-6-luna"
+          ? new Response("down", { status: 500 })
+          : answered(),
+    });
+    expect(await (await companion(t)).text()).toBe("From your key.");
+    expect(mock.calls.map((call) => call.url)).toEqual([
+      RESPONSES_URL,
+      url,
+      url,
+    ]);
   });
 
   it("leaves a web question to the model that can search", async () => {

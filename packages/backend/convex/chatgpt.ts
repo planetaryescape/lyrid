@@ -1,9 +1,9 @@
 // Sign in with ChatGPT, so a reader can answer with their ChatGPT plan. Every
 // public function here refuses to do anything unless the deployment offers it
 // to this reader (lib/providers.ts chatgptSignIn).
-import { ConvexError, v } from "convex/values";
+import { ConvexError, type Infer, v } from "convex/values";
 import { internal } from "./_generated/api";
-import type { QueryCtx } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import {
   action,
   internalAction,
@@ -46,12 +46,34 @@ const REFRESH_LEASE_MS = 30_000;
 const LIMIT_PAUSE_MS = 15 * 60_000;
 
 const modelList = v.array(v.object({ id: v.string(), name: v.string() }));
+const usedConnection = v.object({
+  id: v.id("chatgptConnections"),
+  version: v.number(),
+});
 
 async function connectionRow(ctx: Pick<QueryCtx, "db">, userId: string) {
   return ctx.db
     .query("chatgptConnections")
     .withIndex("by_userId", (q) => q.eq("userId", userId))
     .unique();
+}
+
+async function currentConnection(
+  ctx: Pick<QueryCtx, "db">,
+  userId: string,
+  used: Infer<typeof usedConnection>,
+) {
+  const row = await connectionRow(ctx, userId);
+  return row?._id === used.id && row.version === used.version ? row : null;
+}
+
+async function deleteAttempts(ctx: Pick<MutationCtx, "db">, userId: string) {
+  const attempts = await ctx.db
+    .query("chatgptAuthAttempts")
+    .withIndex("by_userId", (q) => q.eq("userId", userId))
+    .take(20);
+  for (const row of attempts)
+    await ctx.db.delete("chatgptAuthAttempts", row._id);
 }
 
 /**
@@ -265,17 +287,25 @@ export const complete = action({
           return [];
         })
       : [];
-    await ctx.runMutation(internal.chatgpt.storeConnection, {
-      userId,
-      subject: identity.subject,
-      email: identity.email,
-      clientId: config.clientId,
-      ...(await sealTokens(tokens, userId)),
-      scopes: tokens.scopes,
-      planEnabled,
-      expiresAt: tokens.expiresAt,
-      models,
-    });
+    const stored: boolean = await ctx.runMutation(
+      internal.chatgpt.storeConnection,
+      {
+        userId,
+        attemptId: attempt.id,
+        subject: identity.subject,
+        email: identity.email,
+        clientId: config.clientId,
+        ...(await sealTokens(tokens, userId)),
+        scopes: tokens.scopes,
+        planEnabled,
+        expiresAt: tokens.expiresAt,
+        models,
+      },
+    );
+    if (!stored) {
+      await revokeRefreshToken(config, tokens.refresh_token);
+      return { status: "expired" as const };
+    }
     return {
       status: planEnabled ? ("connected" as const) : ("plan_disabled" as const),
     };
@@ -283,8 +313,8 @@ export const complete = action({
 });
 
 /**
- * Revokes the refresh token with OpenAI, then deletes the connection either
- * way. `revoked: false` means the reader should also disconnect in ChatGPT.
+ * Deletes the connection and any sign-in still under way, then revokes the
+ * refresh token with OpenAI. `revoked: false` means the reader should also disconnect in ChatGPT.
  */
 export const disconnect = action({
   args: {},
@@ -294,7 +324,7 @@ export const disconnect = action({
     const row: {
       clientId: string;
       sealed: { ciphertext: string; iv: string } | null;
-    } | null = await ctx.runQuery(internal.chatgpt.routingConnection, {
+    } | null = await ctx.runMutation(internal.chatgpt.removeConnection, {
       userId,
     });
     if (!row) return { revoked: true };
@@ -310,7 +340,6 @@ export const disconnect = action({
         revoked = false;
       }
     }
-    await ctx.runMutation(internal.chatgpt.removeConnection, { userId });
     return { revoked };
   },
 });
@@ -330,23 +359,23 @@ export const createAttempt = internalMutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     // One pending sign-in per reader: a new one replaces the last
-    const pending = await ctx.db
-      .query("chatgptAuthAttempts")
-      .withIndex("by_userId", (q) => q.eq("userId", args.userId))
-      .take(20);
-    for (const row of pending)
-      await ctx.db.delete("chatgptAuthAttempts", row._id);
+    await deleteAttempts(ctx, args.userId);
     await ctx.db.insert("chatgptAuthAttempts", args);
     return null;
   },
 });
 
-/** The attempt for this state, deleted on use. Another reader's state is ignored. */
+/**
+ * The attempt for this state, usable once. It stays until the connection is
+ * stored, so Disconnect or a newer sign-in can still cancel it. Another
+ * reader's state is ignored.
+ */
 export const consumeAttempt = internalMutation({
   args: { userId: v.string(), stateHash: v.string() },
   returns: v.union(
     v.null(),
     v.object({
+      id: v.id("chatgptAuthAttempts"),
       nonce: v.string(),
       verifierCiphertext: v.string(),
       verifierIv: v.string(),
@@ -360,10 +389,15 @@ export const consumeAttempt = internalMutation({
       .query("chatgptAuthAttempts")
       .withIndex("by_stateHash", (q) => q.eq("stateHash", args.stateHash))
       .unique();
-    if (!row || row.userId !== args.userId) return null;
-    await ctx.db.delete("chatgptAuthAttempts", row._id);
-    if (row.expiresAt <= Date.now()) return null;
+    if (!row || row.userId !== args.userId || row.consumedAt) return null;
+    const now = Date.now();
+    if (row.expiresAt <= now) {
+      await ctx.db.delete("chatgptAuthAttempts", row._id);
+      return null;
+    }
+    await ctx.db.patch("chatgptAuthAttempts", row._id, { consumedAt: now });
     return {
+      id: row._id,
       nonce: row.nonce,
       verifierCiphertext: row.verifierCiphertext,
       verifierIv: row.verifierIv,
@@ -394,6 +428,7 @@ export const registration = internalQuery({
 export const storeConnection = internalMutation({
   args: {
     userId: v.string(),
+    attemptId: v.id("chatgptAuthAttempts"),
     subject: v.string(),
     email: v.optional(v.string()),
     clientId: v.string(),
@@ -404,8 +439,11 @@ export const storeConnection = internalMutation({
     expiresAt: v.number(),
     models: modelList,
   },
-  returns: v.null(),
+  returns: v.boolean(),
   handler: async (ctx, args) => {
+    const attempt = await ctx.db.get("chatgptAuthAttempts", args.attemptId);
+    if (attempt?.userId !== args.userId) return false;
+    await ctx.db.delete("chatgptAuthAttempts", attempt._id);
     const now = Date.now();
     const existing = await connectionRow(ctx, args.userId);
     const fields = {
@@ -439,7 +477,7 @@ export const storeConnection = internalMutation({
         version: 1,
         createdAt: now,
       });
-    return null;
+    return true;
   },
 });
 
@@ -452,6 +490,7 @@ export const routingConnection = internalQuery({
   returns: v.union(
     v.null(),
     v.object({
+      id: v.id("chatgptConnections"),
       clientId: v.string(),
       status: v.union(
         v.literal("connected"),
@@ -472,6 +511,7 @@ export const routingConnection = internalQuery({
     const row = await connectionRow(ctx, args.userId);
     if (!row) return null;
     return {
+      id: row._id,
       clientId: row.clientId,
       status: row.status,
       planEnabled: row.planEnabled && row.status === "connected",
@@ -548,13 +588,21 @@ export const releaseRefreshLease = internalMutation({
   },
 });
 
-/** The tokens can't be used again: clear them and ask the reader to reconnect. */
+/**
+ * The tokens can't be used again: clear them and ask the reader to reconnect.
+ * False when the connection has moved on from the tokens that failed.
+ */
 export const markReconnect = internalMutation({
-  args: { userId: v.string() },
-  returns: v.null(),
+  args: {
+    userId: v.string(),
+    connection: usedConnection,
+    leaseId: v.optional(v.string()),
+  },
+  returns: v.boolean(),
   handler: async (ctx, args) => {
-    const row = await connectionRow(ctx, args.userId);
-    if (!row) return null;
+    const row = await currentConnection(ctx, args.userId, args.connection);
+    if (!row || (args.leaseId && row.refreshLease?.id !== args.leaseId))
+      return false;
     await ctx.db.patch("chatgptConnections", row._id, {
       ciphertext: undefined,
       iv: undefined,
@@ -564,16 +612,16 @@ export const markReconnect = internalMutation({
       version: row.version + 1,
       updatedAt: Date.now(),
     });
-    return null;
+    return true;
   },
 });
 
 /** OpenAI says this reader's plan can't be used here. */
 export const markPlanUnavailable = internalMutation({
-  args: { userId: v.string() },
+  args: { userId: v.string(), connection: usedConnection },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const row = await connectionRow(ctx, args.userId);
+    const row = await currentConnection(ctx, args.userId, args.connection);
     if (!row) return null;
     await ctx.db.patch("chatgptConnections", row._id, {
       planEnabled: false,
@@ -586,10 +634,10 @@ export const markPlanUnavailable = internalMutation({
 });
 
 export const pausePlan = internalMutation({
-  args: { userId: v.string() },
+  args: { userId: v.string(), connection: usedConnection },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const row = await connectionRow(ctx, args.userId);
+    const row = await currentConnection(ctx, args.userId, args.connection);
     if (row)
       await ctx.db.patch("chatgptConnections", row._id, {
         pausedUntil: Date.now() + LIMIT_PAUSE_MS,
@@ -653,10 +701,27 @@ export const revokeForDeletion = internalAction({
 
 export const removeConnection = internalMutation({
   args: { userId: v.string() },
-  returns: v.null(),
+  returns: v.union(
+    v.null(),
+    v.object({
+      clientId: v.string(),
+      sealed: v.union(
+        v.null(),
+        v.object({ ciphertext: v.string(), iv: v.string() }),
+      ),
+    }),
+  ),
   handler: async (ctx, args) => {
+    await deleteAttempts(ctx, args.userId);
     const row = await connectionRow(ctx, args.userId);
-    if (row) await ctx.db.delete("chatgptConnections", row._id);
-    return null;
+    if (!row) return null;
+    await ctx.db.delete("chatgptConnections", row._id);
+    return {
+      clientId: row.clientId,
+      sealed:
+        row.ciphertext && row.iv
+          ? { ciphertext: row.ciphertext, iv: row.iv }
+          : null,
+    };
   },
 });

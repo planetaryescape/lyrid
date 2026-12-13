@@ -6,8 +6,11 @@
 import { ConvexError } from "convex/values";
 import { internal } from "../_generated/api";
 import type { ActionCtx } from "../_generated/server";
-import { ChatGPTRequestError } from "./chatgptResponses";
-import { chatgptAccessToken } from "./chatgptTokens";
+import {
+  ChatGPTRequestError,
+  isTerminalChatGPTError,
+} from "./chatgptResponses";
+import { chatgptAccessToken, type PlanConnection } from "./chatgptTokens";
 import { type EmbeddingTarget, embedTexts } from "./embeddings";
 import { decryptProviderKey } from "./providerKeys";
 import {
@@ -74,6 +77,8 @@ export async function loadReaderAI(
   // Deliberately not tied to caller cancellation: rotating refresh tokens must
   // finish publishing under their lease even when the caller presses Stop.
   let planToken: Promise<string> | undefined;
+  let planConnection: PlanConnection | undefined;
+  let planFailure: ChatGPTRequestError | undefined;
   const resolvePlan = () => {
     planToken ??= chatgptAccessToken(ctx, userId)
       .catch((error) => {
@@ -81,11 +86,16 @@ export async function loadReaderAI(
           throw new ChatGPTRequestError(401, "invalid_client");
         throw error;
       })
-      .then((token) => {
-        if (!token) throw new ChatGPTRequestError(401, "invalid_user");
-        return token;
+      .then((access) => {
+        if (!access) throw new ChatGPTRequestError(401, "invalid_user");
+        planConnection = access.connection;
+        return access.token;
       });
     return planToken;
+  };
+  const resolvePlanFirst = async () => {
+    if (planFailure) throw planFailure;
+    return resolvePlan();
   };
   const providers = text ? availableProviders : [...keys.keys()];
   signal?.throwIfAborted();
@@ -102,7 +112,14 @@ export async function loadReaderAI(
           : null;
       if (!twin || seen.has(twin.id)) return [target(model)];
       seen.add(twin.id);
-      return [{ ...target(twin), yields: true as const }, target(model)];
+      return [
+        {
+          ...target(twin),
+          resolveApiKey: resolvePlanFirst,
+          yields: true as const,
+        },
+        target(model),
+      ];
     });
   };
 
@@ -134,13 +151,16 @@ export async function loadReaderAI(
       return target;
     },
     noteFailure: async (error) => {
-      if (!(error instanceof ChatGPTRequestError)) return;
+      if (!isTerminalChatGPTError(error) || error === planFailure) return;
+      planFailure = error;
+      if (!planConnection) return;
+      const used = { userId, connection: planConnection };
       if (error.kind === "reconnect")
-        await ctx.runMutation(internal.chatgpt.markReconnect, { userId });
+        await ctx.runMutation(internal.chatgpt.markReconnect, used);
       else if (error.kind === "not_eligible")
-        await ctx.runMutation(internal.chatgpt.markPlanUnavailable, { userId });
+        await ctx.runMutation(internal.chatgpt.markPlanUnavailable, used);
       else if (error.kind === "usage_limit")
-        await ctx.runMutation(internal.chatgpt.pausePlan, { userId });
+        await ctx.runMutation(internal.chatgpt.pausePlan, used);
     },
   };
 }
