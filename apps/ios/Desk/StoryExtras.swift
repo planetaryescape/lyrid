@@ -109,9 +109,11 @@ extension AccountReader {
     if let prompts {
       let story = library.stories[index]
       library.stories[index].prompts = prompts.value
-      if story.response == story.sync?.response {
-        library.stories[index].response = prompts.value?.userResponse
-        library.stories[index].sync?.response = prompts.value?.userResponse
+      if let written = prompts.value?.userResponse, story.response == story.sync?.response {
+        library.stories[index].response = written
+        library.stories[index].sync?.response = written
+      } else if prompts.value != nil, prompts.value?.userResponse == nil {
+        library.stories[index].sync?.response = nil
       }
     }
     library.save()

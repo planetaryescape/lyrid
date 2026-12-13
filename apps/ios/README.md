@@ -70,10 +70,11 @@ Sign-in, provider keys, sources, readers and Bible reading are all in the app no
 - The summary at the top of an article gives its one point, a short version and a map of its ideas. Tap a paragraph number to go to that passage.
 - Marginalia’s notes sit beside the text, and a coloured underline shows the words each one is about. Tap a note to reply, hide it or open the article it mentions.
 - Answers appear as they are written. Ask follow-up questions, stop an answer or ask again. Choose **Keep** to send one to your account. The reader keeps your last 20 other answers on this device.
-- Notes keep bold, italic, lists and quotes, the same as on the website. Choose **Notes** in the article menu to write one about the whole article.
+- Notes keep their links, lists, quotes, code and other formatting, the same as on the website. Choose **Notes** in the article menu to write one about the whole article.
 - Tap a link in an article to read it here, save it for later or open the original page.
 - In a Bible passage, choose **Study this passage** or **Word study**. Both need a connection.
 - At the end, answer the closing question, choose words for your impression, or go to the next part of a book.
+- If you write offline and also change the same impression or answer on the website, the app keeps both texts.
 
 Licensed Bible editions need a connection, and Marginalia never saves their wording. Your highlights in them cover whole verses, because your marks are stored against the World English Bible. Listening reads the World English Bible too.
 

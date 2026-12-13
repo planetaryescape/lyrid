@@ -32,6 +32,10 @@ import XCTest
   private func quiet(_ path: String) -> Data {
     switch path {
     case "impressions:getByArticle", "readingActivity:furthestPlace": Data("null".utf8)
+    case "reflections:getByArticle":
+      Data(
+        #"{"_id":"r1","strongestPoint":"S","weakestAssumption":"W","credibleCounterview":"C","questionForYou":"Q"}"#
+          .utf8)
     case "savedArticles:isSaved", "lovedArticles:isLoved": Data("false".utf8)
     case "readerBootstrap:get":
       Data(

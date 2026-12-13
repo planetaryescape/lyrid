@@ -92,10 +92,11 @@ extension Story {
 
   func native(_ paragraph: Int?) -> Int? {
     guard let paragraph else { return nil }
-    guard let indices = pageSource?.nativeIndices, indices.indices.contains(paragraph) else {
-      return paragraph
+    var index = paragraph
+    if let indices = pageSource?.nativeIndices, indices.indices.contains(paragraph) {
+      index = indices[paragraph]
     }
-    return indices[paragraph] < 0 ? nil : indices[paragraph]
+    return paragraphs.indices.contains(index) ? index : nil
   }
 
   var markedParagraphs: Set<Int> {
@@ -180,7 +181,8 @@ extension AccountReader {
       else { throw ReaderError.login }
       let retry = interrupted?.id == id ? interrupted : nil
       let line = story.paragraphs[local.paragraph]
-      let paragraph = retry?.sentParagraph
+      let paragraph =
+        retry?.sentParagraph
         ?? story.shared(local.paragraph)
       let occurrence = retry?.sentOccurrence ?? local.occurrence(in: line)
       if let existing = rows.first(where: {
@@ -191,7 +193,8 @@ extension AccountReader {
             .map { NSRange($0, in: line) } == local.range(in: line)
       }) {
         if existing.color != local.color {
-          try await send("highlights:setColor", ["highlightId": existing._id, "color": local.color])
+          try await send(
+            "highlights:setColor", ["highlightId": existing._id, "color": local.color])
         }
         local.remote = existing._id
       } else {
@@ -226,7 +229,8 @@ extension AccountReader {
     }
     for row in rows where !used.contains(row._id) {
       guard let i = story.anchor(row.text, at: story.native(row.paragraphIndex)),
-        let range = PassageInk.selection(row.text, in: story.paragraphs[i], occurrence: row.occurrence)
+        let range = PassageInk.selection(
+          row.text, in: story.paragraphs[i], occurrence: row.occurrence)
       else { continue }
       let mark = PassageInk(
         remote: row._id, paragraph: i, text: String(story.paragraphs[i][range]),

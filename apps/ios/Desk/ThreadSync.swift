@@ -1,9 +1,9 @@
 import Foundation
 
 extension AccountReader {
-  func exchangeThreads(_ story: inout Story, state: inout ReaderSync, rows: [AccountAnswer])
-    async throws
-  {
+  func exchangeThreads(
+    _ story: inout Story, state: inout ReaderSync, rows: [AccountAnswer], older: Set<String> = []
+  ) async throws {
     let dropped = Set(state.droppedThreads ?? [])
     for id in dropped where rows.contains(where: { $0._id == id }) {
       try await send("companionThreads:remove", ["threadId": id])
@@ -11,15 +11,26 @@ extension AccountReader {
     state.droppedThreads = nil
     var threads = story.threads ?? []
     var sent = Set<String>()
+    var apart = [AnswerThread]()
     for index in threads.indices where threads[index].kept && threads[index].dirty {
       let row = rows.first { $0._id == threads[index].remoteID }
       do {
         threads[index].remoteID = try await write(threads[index], over: row, in: story)
         if let id = threads[index].remoteID { sent.insert(id) }
-      } catch is Refusal where row != nil { threads[index].turns = [] }
+      } catch is Refusal where row != nil {
+        var copy = threads[index]
+        copy.id += "-\(copy.turns.count)"
+        copy.remoteID = nil
+        copy.remoteID = try await write(copy, over: nil, in: story)
+        copy.dirty = false
+        if let id = copy.remoteID { sent.insert(id) }
+        apart.append(copy)
+        threads[index].turns = []
+      }
       threads[index].dirty = false
     }
-    let legacy = Set(state.answerIDs.values)
+    threads += apart.filter { copy in !threads.contains { $0.id == copy.id } }
+    let legacy = Set(state.answerIDs.values).union(older)
     for row in rows
     where !legacy.contains(row._id) && !dropped.contains(row._id) && !sent.contains(row._id) {
       let remote = row.thread(in: story)

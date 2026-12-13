@@ -30,7 +30,7 @@ import Observation
         try await account.stream("companion:respond", request) { self?.hear($0, id) }
       } : nil
     let device: (() async throws -> String)? =
-      Insights.available
+      Insights.available && thread.allowsDevice(for: history)
       ? { [weak self] in
         self?.live[id]?.text = ""
         self?.live[id]?.model = nil

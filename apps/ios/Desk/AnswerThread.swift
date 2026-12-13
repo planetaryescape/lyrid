@@ -104,6 +104,10 @@ extension AnswerThread {
     return args
   }
 
+  func allowsDevice(for history: [Turn]) -> Bool {
+    !kept || onDevice || history.count >= turns.count
+  }
+
   func onDevice(_ story: Story, history: [Turn]) async throws -> String {
     let asked =
       history.last(where: { !$0.answers })?.content ?? question

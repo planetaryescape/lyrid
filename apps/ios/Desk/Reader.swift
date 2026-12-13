@@ -150,11 +150,16 @@ struct Reader: View {
 
   var body: some View {
     playback
-      .task(id: EditionKey(story: story.id, other: edition.comparing, study: edition.studyText, retry: edition.problem == nil, owner: account.owner, active: phase != .background)) {
+      .task(
+        id: EditionKey(
+          story: story.id, other: edition.comparing, study: edition.studyText,
+          retry: edition.problem == nil, owner: account.owner, active: phase != .background)
+      ) {
         guard story.scripture != nil, phase != .background, edition.problem == nil else { return }
         await edition.show(story, with: account)
       }
       .onDisappear { edition.clear() }
+      .onChange(of: phase) { if phase == .background { edition.clear() } }
       .onKeyPress(.return) {
         let i = currentLine ?? max(0, place)
         guard story.paragraphs.indices.contains(i), readingText else { return .ignored }
@@ -199,6 +204,7 @@ struct Reader: View {
           library.save()
         }
       }
+    case .passage(let passage) where !story.paragraphs.indices.contains(passage.id): EmptyView()
     case .passage(let passage):
       Margin(
         story: $story, index: passage.id, selected: passage.selected,
@@ -440,7 +446,9 @@ struct Reader: View {
       if let pages = story.pdfPages, pages.indices.contains(i), i == 0 || pages[i - 1] != pages[i] {
         Text("Page \(pages[i])").font(.caption).foregroundStyle(DeskColor.muted)
       }
-      if numbers { Text("¶ \(i+1)").font(.caption.monospacedDigit()).foregroundStyle(DeskColor.muted) }
+      if numbers {
+        Text("¶ \(i+1)").font(.caption.monospacedDigit()).foregroundStyle(DeskColor.muted)
+      }
       PassageLine(
         story: story, index: i, size: base * type.choice.scale, opening: i == firstLine,
         verse: edition.verses[i], speaking: speaking,
