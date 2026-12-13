@@ -89,7 +89,7 @@ function run(panel = true) {
       panel: () =>
         panel
           ? {
-              readers: READING_PANEL.readers.map(withKey),
+              readers: READING_PANEL.readers.map((model) => [withKey(model)]),
               editors: READING_PANEL.editors.map(withKey),
             }
           : null,

@@ -6,8 +6,8 @@ import { internal } from "../_generated/api";
 import type { ActionCtx } from "../_generated/server";
 import {
   CHATGPT_CONFIG_ERROR,
-  chatgptConfig,
   isClientConfigError,
+  issuedClient,
   isUnusableRefresh,
   listPlanModels,
   MODELS_TTL_MS,
@@ -101,11 +101,11 @@ async function refreshWithLease(
   userId: string,
   leaseId: string,
   tokens: StoredTokens,
-  row: { expiresAt: number; modelsAt: number | null },
+  row: { clientId: string; expiresAt: number; modelsAt: number | null },
 ): Promise<string | null> {
   let next: TokenSet;
   try {
-    next = await refreshTokens(chatgptConfig(), tokens);
+    next = await refreshTokens(issuedClient(row.clientId), tokens);
   } catch (error) {
     if (isUnusableRefresh(error)) {
       await ctx.runMutation(internal.chatgpt.markReconnect, { userId });

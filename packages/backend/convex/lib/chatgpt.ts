@@ -1,6 +1,6 @@
 // Sign in with ChatGPT: OAuth 2.0 with PKCE and OpenID Connect against
 // OpenAI's hosted accounts service, and the ChatGPT plan's model list. Only
-// used when isChatGPTEnabled() (lib/providers.ts) is true.
+// used for readers chatgptSignIn() (lib/providers.ts) offers it to.
 // See https://developers.openai.com/siwc
 import { ConvexError } from "convex/values";
 import { createLocalJWKSet, jwtVerify } from "jose";
@@ -44,6 +44,8 @@ export const CHATGPT_RECONNECT =
   "Your ChatGPT connection has expired. Reconnect ChatGPT in Your account.";
 export const CHATGPT_PLAN_NOT_ENABLED =
   "ChatGPT didn't allow this reader to use your plan. Connect again and allow plan usage to use it here.";
+export const CHATGPT_USE_APP =
+  "Connect ChatGPT from Settings in the Marginalia app on your iPhone or iPad.";
 export const CHATGPT_CONFIG_ERROR =
   "This server's ChatGPT sign-in is misconfigured. Ask the reader's owner to check it.";
 
@@ -53,13 +55,36 @@ export interface ChatGPTConfig {
   clientSecret?: string;
 }
 
-/** The deployment's client registration. Call only after isChatGPTEnabled(). */
+/** The deployment's client registration, when chatgptSignIn() is "browser". */
 export function chatgptConfig(): ChatGPTConfig {
   const clientId = process.env.CHATGPT_CLIENT_ID?.trim();
   const redirectUri = process.env.CHATGPT_REDIRECT_URI?.trim();
   if (!clientId || !redirectUri) throw new ConvexError(CHATGPT_UNAVAILABLE);
   const clientSecret = process.env.CHATGPT_CLIENT_SECRET?.trim() || undefined;
   return { clientId, redirectUri, clientSecret };
+}
+
+export const NEW_AGENT = "dynamic_agent_client";
+const APP_CALLBACK = /^http:\/\/127\.0\.0\.1:([0-9]{4,5})\/auth\/callback$/;
+
+export function isAppCallback(uri: string | undefined): uri is string {
+  const port = Number(uri?.match(APP_CALLBACK)?.[1]);
+  return port >= 1024 && port <= 65_535;
+}
+
+export function isIssuedClient(id: string | undefined): id is string {
+  return id !== undefined && id !== NEW_AGENT && /^[\w.-]{1,200}$/.test(id);
+}
+
+export function issuedClient(clientId: string): ChatGPTConfig {
+  const configured = process.env.CHATGPT_CLIENT_ID?.trim() === clientId;
+  return {
+    clientId,
+    redirectUri: "",
+    clientSecret: configured
+      ? process.env.CHATGPT_CLIENT_SECRET?.trim() || undefined
+      : undefined,
+  };
 }
 
 export function base64Url(bytes: Uint8Array): string {
@@ -91,12 +116,14 @@ export function authorizeUrl(
     codeChallenge,
     loginHint,
     consent,
+    hostId,
   }: {
     state: string;
     nonce: string;
     codeChallenge: string;
     loginHint?: string;
     consent?: boolean;
+    hostId?: string;
   },
 ): string {
   const url = new URL(CHATGPT_OAUTH.authorizationEndpoint);
@@ -113,6 +140,8 @@ export function authorizeUrl(
   };
   if (loginHint) params.login_hint = loginHint;
   if (consent) params.prompt = "consent";
+  if (hostId) params.ext_agent_host_id = hostId;
+  if (config.clientId === NEW_AGENT) params.agent_name_hint = "Marginalia";
   for (const [key, value] of Object.entries(params))
     url.searchParams.set(key, value);
   return url.toString();

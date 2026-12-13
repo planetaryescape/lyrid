@@ -511,7 +511,7 @@ http.route({
         return { ai, book, article, nearby };
       }),
     ]);
-    const targets = ai.chain(parsed.data.depth);
+    const targets = ai.chain(parsed.data.depth, { plan: !parsed.data.web });
     if (!targets.length) return setupNeeded("no_provider");
     timings.mark("retrieve");
     if (article)
@@ -872,7 +872,7 @@ async function searchLibrary(
         if (request.signal.aborted) break;
         console.error(`Library search: ${target.id} failed`);
         await ai.noteFailure(error).catch(() => {});
-        if (isTerminalChatGPTError(error))
+        if (isTerminalChatGPTError(error) && !target.yields)
           return new Response(
             JSON.stringify({
               code: `chatgpt_${error.kind}`,
