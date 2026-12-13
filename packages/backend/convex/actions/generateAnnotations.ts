@@ -4,7 +4,6 @@ import { z } from "zod";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { type ActionCtx, internalAction } from "../_generated/server";
-import { generateObjectWithFallback } from "../lib/aiModels";
 import { annotationBudget, gateNotes } from "../lib/annotationGate";
 import { KIND_FAMILIES } from "../lib/annotationKinds";
 import { annotationOutputTokens } from "../lib/annotationOutputBudget";
@@ -16,6 +15,7 @@ import {
   buildMarginaliaContext,
   MAX_ARTICLE_CHARS,
 } from "../lib/marginaliaContext";
+import { annotate } from "../lib/readingPanel";
 import { loadReaderAI } from "../lib/router";
 import { MAX_TAGS_PER_ARTICLE, normaliseTag } from "../lib/tagMatching";
 
@@ -475,8 +475,7 @@ async function annotateArticle(
   const ai = await loadReaderAI(ctx, article.userId, {
     roles: ["annotations"],
   });
-  const targets = ai.chain("annotations");
-  if (!targets.length) {
+  if (!ai.chain("annotations").length) {
     console.warn(
       `Skipped marginalia for ${args.articleId}: no AI provider key`,
     );
@@ -542,19 +541,17 @@ async function annotateArticle(
       wordCount,
       vocabulary: vocabulary.map((tag) => tag.name),
     };
-    const { object, modelId } =
-      await generateObjectWithFallback<AnnotationResult>({
-        schema: article.bible
-          ? scriptureAnnotationCandidateSchema
-          : annotationCandidateSchema,
-        system: article.bible ? SCRIPTURE_SYSTEM_PROMPT : SYSTEM_PROMPT,
-        prompt: article.bible
-          ? buildScriptureUserPrompt(promptInput)
-          : buildUserPrompt(promptInput),
-        targets,
-        maxOutputTokens: annotationOutputTokens(wordCount),
-        onFailure: ai.noteFailure,
-      });
+    const { object, modelId } = await annotate<AnnotationResult>({
+      ai: args.repairReflection ? { ...ai, panel: () => null } : ai,
+      schema: article.bible
+        ? scriptureAnnotationCandidateSchema
+        : annotationCandidateSchema,
+      system: article.bible ? SCRIPTURE_SYSTEM_PROMPT : SYSTEM_PROMPT,
+      prompt: article.bible
+        ? buildScriptureUserPrompt(promptInput)
+        : buildUserPrompt(promptInput),
+      maxOutputTokens: annotationOutputTokens(wordCount),
+    });
 
     if (args.repairReflection) {
       await ctx.runMutation(internal.reflections.insertMissing, {

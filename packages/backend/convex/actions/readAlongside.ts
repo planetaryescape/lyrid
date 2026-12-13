@@ -5,12 +5,12 @@ import type { z } from "zod";
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { internalAction } from "../_generated/server";
-import { generateObjectWithFallback } from "../lib/aiModels";
 import { alreadySaid, buildAlongsidePrompt } from "../lib/alongsidePrompt";
 import { annotationBudget, gateNotes } from "../lib/annotationGate";
 import { annotationOutputTokens } from "../lib/annotationOutputBudget";
 import { buildMarginaliaContext } from "../lib/marginaliaContext";
 import { hashSources } from "../lib/marginaliaFingerprint";
+import { annotate } from "../lib/readingPanel";
 import { beyondImportPass, sectionRanges } from "../lib/readingSections";
 import { loadReaderAI } from "../lib/router";
 import {
@@ -76,8 +76,7 @@ export const pass = internalAction({
         return;
       }
       const ai = await loadReaderAI(ctx, userId, { roles: ["annotations"] });
-      const targets = ai.chain("annotations");
-      if (!targets.length) {
+      if (!ai.chain("annotations").length) {
         console.log(`Skipped reading pass for ${label}: no AI provider key`);
         await settleWith("skipped");
         return;
@@ -130,9 +129,8 @@ export const pass = internalAction({
         );
         return;
       }
-      const { object, modelId } = await generateObjectWithFallback<
-        z.infer<typeof passSchema>
-      >({
+      const { object, modelId } = await annotate<z.infer<typeof passSchema>>({
+        ai,
         schema: passSchema,
         system: SYSTEM_PROMPT,
         prompt: buildAlongsidePrompt({
@@ -148,9 +146,7 @@ export const pass = internalAction({
           said: alreadySaid(said, section),
           wordCount: words,
         }),
-        targets,
         maxOutputTokens: annotationOutputTokens(words),
-        onFailure: ai.noteFailure,
       });
 
       const { notes, rejected } = gateNotes(object.annotations, {

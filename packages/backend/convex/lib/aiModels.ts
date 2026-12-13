@@ -184,6 +184,7 @@ export async function generateObjectWithFallback<T>(options: {
   targets: ProviderTarget[];
   /** Bound output reservation for tasks that need only a short response. */
   maxOutputTokens?: number;
+  reasoningEffort?: "low" | "medium" | "high";
   /** Opt in to OpenRouter's deny-data-collection provider routing policy. */
   denyDataCollection?: boolean;
   /** Told about each failure, so a ChatGPT connection can record its state. */
@@ -307,6 +308,7 @@ async function generateParsedObject<T>(
     prompt?: string;
     system?: string;
     maxOutputTokens?: number;
+    reasoningEffort?: "low" | "medium" | "high";
     maxParseAttempts?: 1 | 2;
     onGeneration?: (event: GenerationTelemetry) => void;
     signal: AbortSignal;
@@ -324,6 +326,13 @@ async function generateParsedObject<T>(
         prompt: options.prompt ?? "",
         system: options.system,
         maxOutputTokens: options.maxOutputTokens,
+        ...(options.reasoningEffort
+          ? {
+              providerOptions: {
+                openai: { reasoningEffort: options.reasoningEffort },
+              },
+            }
+          : {}),
         abortSignal: options.signal,
         // The application owns fallback and parse retry; avoid hidden SDK spend.
         maxRetries: 0,

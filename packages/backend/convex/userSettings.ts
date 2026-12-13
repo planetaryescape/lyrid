@@ -4,6 +4,8 @@ import {
   availableModels,
   MODEL_ROLES,
   type ModelRole,
+  panelChosen,
+  READING_PANEL,
   selectModel,
 } from "./lib/providers";
 import {
@@ -39,6 +41,9 @@ export const getModels = query({
     available: v.array(
       v.object({ id: v.string(), name: v.string(), provider: v.string() }),
     ),
+    panels: v.array(
+      v.object({ id: v.string(), name: v.string(), provider: v.string() }),
+    ),
   }),
   handler: async (ctx) => {
     const { providers, chatgptModels } = await readerProviders(
@@ -52,6 +57,8 @@ export const getModels = query({
         selectModel(chosen[r], r, providers, chatgptModels)?.id ?? null,
       ]),
     ) as Record<ModelRole, string | null>;
+    if (panelChosen(chosen.annotations, providers))
+      selected.annotations = READING_PANEL.id;
     return {
       selected,
       available: availableModels(providers, chatgptModels).map(
@@ -61,6 +68,15 @@ export const getModels = query({
           provider,
         }),
       ),
+      panels: providers.includes(READING_PANEL.provider)
+        ? [
+            {
+              id: READING_PANEL.id,
+              name: READING_PANEL.name,
+              provider: READING_PANEL.provider,
+            },
+          ]
+        : [],
     };
   },
 });
@@ -74,6 +90,7 @@ export const setModel = mutation({
       ctx.readerId,
     );
     if (
+      !(args.role === "annotations" && panelChosen(args.model, providers)) &&
       !availableModels(providers, chatgptModels).some(
         (m) => m.id === args.model,
       )

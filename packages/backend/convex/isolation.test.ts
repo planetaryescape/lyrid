@@ -267,6 +267,7 @@ describe("separate reader libraries", () => {
     expect(readerModels).toEqual({
       selected: { annotations: null, quick: null, deep: null },
       available: [],
+      panels: [],
     });
     expect(await reader.query(api.providerCredentials.list, {})).toEqual([]);
     expect(await reader.query(api.home.overview, {})).toMatchObject({

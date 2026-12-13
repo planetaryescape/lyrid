@@ -53,6 +53,7 @@ beforeEach(() => {
     .mockReset()
     .mockResolvedValue({
       providers: ["openai"],
+      panel: () => null,
       chain: () => [],
       noteFailure: async () => {},
       embedder: () => ({ provider: "openai", apiKey: "fixture-only" }),
@@ -571,6 +572,7 @@ describe("readable publication and durable optional indexing", () => {
     );
     vi.mocked(loadReaderAI).mockResolvedValueOnce({
       providers: [],
+      panel: () => null,
       chain: () => [],
       embedder: () => null,
       noteFailure: async () => {},
