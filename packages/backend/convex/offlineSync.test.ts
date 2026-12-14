@@ -1,8 +1,9 @@
 /// <reference types="vite/client" />
+import type { FunctionReturnType } from "convex/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { metadataContext } from "../test/metadata";
 import { secondReaderTest } from "../test/owner";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 
 const modules = import.meta.glob("./**/*.ts");
 
@@ -12,6 +13,50 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+type Reader = Awaited<ReturnType<typeof secondReaderTest>>["owner"];
+
+async function wholeManifest(reader: Reader, numItems = 25) {
+  const entries = [];
+  let cursor: string | null = null;
+  while (true) {
+    const page: FunctionReturnType<typeof api.offlineSync.manifest> =
+      await reader.query(api.offlineSync.manifest, {
+        paginationOpts: { numItems, cursor },
+      });
+    entries.push(...page.page);
+    if (page.isDone) return entries;
+    cursor = page.continueCursor;
+  }
+}
+
+const essay = {
+  userId: "default_user",
+  guid: "https://example.com/essay",
+  url: "https://example.com/essay",
+  title: "Essay",
+  content: "Sentence one.",
+  contentHtml: "<p>Sentence one.</p>",
+  extractionStatus: "extracted" as const,
+  annotationStatus: "annotated" as const,
+  createdAt: 1000,
+};
+
+const book = (index: number) => ({
+  ...essay,
+  guid: `upload:${index}`,
+  url: `upload:${index}`,
+  title: `Book ${index}`,
+  content: undefined,
+  contentHtml: undefined,
+  annotationStatus: "skipped" as const,
+  bookUnitCount: 2,
+  bookOutline: [
+    { title: "Part 1", minutes: 10 },
+    { title: "Part 2", minutes: 10 },
+  ],
+  createdAt: 1000 + index,
 });
 
 describe("offlineSync", () => {
@@ -132,10 +177,8 @@ describe("offlineSync", () => {
       };
     });
 
-    const result = await owner.query(api.offlineSync.manifest, {
-      paginationOpts: { numItems: 25, cursor: null },
-    });
-    const returnedIds = result.page.map((entry) => entry._id);
+    const entries = await wholeManifest(owner);
+    const returnedIds = entries.map((entry) => entry._id);
     expect(returnedIds).toContain(ids.unreadArticle);
     expect(returnedIds).toContain(ids.bookArticle);
     expect(returnedIds).not.toContain(ids.finishedArticle);
@@ -147,9 +190,7 @@ describe("offlineSync", () => {
     });
     expect(publicBibleBundle?.article.title).toBe("Psalm 23 (WEB)");
 
-    const bookEntry = result.page.find(
-      (entry) => entry._id === ids.bookArticle,
-    );
+    const bookEntry = entries.find((entry) => entry._id === ids.bookArticle);
     expect(bookEntry?.isBook).toBe(true);
     expect(bookEntry?.bookProgress?.nextUnit).toBe(1);
     expect(bookEntry?.bookProgress?.scroll).toBe(35);
@@ -189,10 +230,9 @@ describe("offlineSync", () => {
       return first;
     });
 
-    const result = await owner.query(api.offlineSync.manifest, {
-      paginationOpts: { numItems: 25, cursor: null },
-    });
-    expect(result.page.map((entry) => entry._id)).toEqual([reading]);
+    expect((await wholeManifest(owner)).map((entry) => entry._id)).toEqual([
+      reading,
+    ]);
   });
 
   it("loads complete article and book unit bundles, blocks licensed Bible and cross-reader reads", async () => {
@@ -428,5 +468,336 @@ describe("offlineSync", () => {
 
     const notes = await owner.query(api.userNotes.listByArticle, { articleId });
     expect(notes).toHaveLength(1);
+  });
+
+  it("lists every unfinished book, however many there are", async () => {
+    const { t, owner } = await secondReaderTest(modules);
+    await t.run(async (rawCtx) => {
+      const ctx = metadataContext(rawCtx);
+      for (let index = 0; index < 60; index++)
+        await ctx.db.insert("books", {
+          userId: "default_user",
+          articleId: await ctx.db.insert("articles", book(index)),
+          unitCount: 2,
+          finishedThrough: -1,
+          furthestUnit: -1,
+          furthestScroll: 0,
+          finished: false,
+          createdAt: 1000 + index,
+        });
+      await ctx.db.insert("articles", essay);
+    });
+
+    const titles = (await wholeManifest(owner)).map((entry) => entry.title);
+
+    expect(new Set(titles).size).toBe(61);
+    expect(titles).toContain("Book 0");
+    expect(titles).toContain("Essay");
+  });
+
+  it("gives an item a new version when a note, highlight or kept answer changes", async () => {
+    const { t, owner } = await secondReaderTest(modules);
+    const articleId = await t.run((rawCtx) =>
+      metadataContext(rawCtx).db.insert("articles", essay),
+    );
+    const version = async () =>
+      (await wholeManifest(owner))[0]?.contentVersion as string;
+    const seen = [await version()];
+    const changed = async () => {
+      const next = await version();
+      expect(seen).not.toContain(next);
+      seen.push(next);
+    };
+
+    const highlightId = await owner.mutation(api.highlights.create, {
+      articleId,
+      kind: "highlight",
+      color: "yellow",
+      text: "Sentence one.",
+    });
+    await changed();
+    await owner.mutation(api.highlights.setColor, {
+      highlightId,
+      color: "pink",
+    });
+    await changed();
+    const noteId = await owner.mutation(api.userNotes.create, {
+      articleId,
+      selectedText: "Sentence one.",
+      content: "<p>First</p>",
+      contentPlain: "First",
+    });
+    await changed();
+    await owner.mutation(api.userNotes.update, {
+      noteId,
+      content: "<p>Second</p>",
+      contentPlain: "Second",
+    });
+    await changed();
+    await owner.mutation(api.userNotes.remove, { noteId });
+    await changed();
+    await t.run((rawCtx) =>
+      metadataContext(rawCtx).db.insert("companionThreads", {
+        articleId,
+        userId: "default_user",
+        mode: "explain",
+        selection: "Sentence one.",
+        turns: [{ role: "assistant", content: "An answer." }],
+        createdAt: 1,
+        updatedAt: 1,
+      }),
+    );
+    await changed();
+  });
+
+  it("keeps the version when a change does not reach the offline copy", async () => {
+    const { t, owner } = await secondReaderTest(modules);
+    const { articleId, annotationId, noteId } = await t.run(async (rawCtx) => {
+      const ctx = metadataContext(rawCtx);
+      const articleId = await ctx.db.insert("articles", essay);
+      return {
+        articleId,
+        annotationId: await ctx.db.insert("annotations", {
+          articleId,
+          userId: "default_user",
+          type: "context",
+          anchorText: "Sentence",
+          anchorStartOffset: 0,
+          anchorEndOffset: 8,
+          content: "Context",
+          relevanceScore: 0.9,
+          wasViewed: false,
+          wasDismissed: false,
+          createdAt: 1,
+        }),
+        noteId: await ctx.db.insert("userNotes", {
+          articleId,
+          userId: "default_user",
+          selectedText: "Sentence",
+          content: "<p>Note</p>",
+          contentPlain: "Note",
+          createdAt: 1,
+          updatedAt: 1,
+        }),
+      };
+    });
+    const before = (await wholeManifest(owner))[0]?.contentVersion;
+
+    await t.run(async (rawCtx) => {
+      const ctx = metadataContext(rawCtx);
+      await ctx.db.patch(annotationId, { wasViewed: true });
+      await ctx.db.patch(noteId, { embedding: [1, 2], embeddedAt: 5 });
+      await ctx.db.patch(articleId, { embeddedAt: 5 });
+    });
+
+    expect((await wholeManifest(owner))[0]?.contentVersion).toBe(before);
+  });
+
+  it("names the one part of a book that changed", async () => {
+    const { t, owner } = await secondReaderTest(modules);
+    const articleId = await t.run(async (rawCtx) => {
+      const ctx = metadataContext(rawCtx);
+      const articleId = await ctx.db.insert("articles", book(1));
+      for (const index of [0, 1])
+        await ctx.db.insert("bookUnits", {
+          userId: "default_user",
+          articleId,
+          index,
+          title: `Part ${index + 1}`,
+          content: "Text",
+          contentHtml: "<p>Text</p>",
+          wordCount: 1,
+          estimatedReadMinutes: 1,
+          annotationStatus: "annotated",
+        });
+      return articleId;
+    });
+    await owner.mutation(api.highlights.create, {
+      articleId,
+      unitIndex: 1,
+      kind: "highlight",
+      color: "yellow",
+      text: "Text",
+    });
+
+    const bundle = await owner.query(api.offlineSync.articleBundle, {
+      articleId,
+    });
+    expect(bundle?.unitRevisions).toEqual([{ unitIndex: 1, revision: 1 }]);
+    const part = (unitIndex: number) =>
+      owner.query(api.offlineSync.bookUnitBundle, { articleId, unitIndex });
+    expect((await part(0))?.revision).toBe(0);
+    expect((await part(1))?.revision).toBe(1);
+  });
+
+  it("moves a part's version once for one save and again for the next", async () => {
+    const { t, owner } = await secondReaderTest(modules);
+    const articleId = await t.run(async (rawCtx) => {
+      const ctx = metadataContext(rawCtx);
+      const articleId = await ctx.db.insert("articles", book(1));
+      await ctx.db.insert("bookUnits", {
+        userId: "default_user",
+        articleId,
+        index: 0,
+        title: "Part 1",
+        content: "Text",
+        contentHtml: "<p>Text</p>",
+        wordCount: 1,
+        estimatedReadMinutes: 1,
+        annotationStatus: "annotated",
+      });
+      return articleId;
+    });
+    const mark = (text: string) => ({
+      userId: "default_user",
+      articleId,
+      unitIndex: 0,
+      kind: "highlight" as const,
+      color: "yellow" as const,
+      text,
+      createdAt: 1,
+    });
+    const revision = async () =>
+      (
+        await owner.query(api.offlineSync.bookUnitBundle, {
+          articleId,
+          unitIndex: 0,
+        })
+      )?.revision;
+
+    await t.run(async (rawCtx) => {
+      const { db } = metadataContext(rawCtx);
+      for (const text of ["one", "two", "three"])
+        await db.insert("highlights", mark(text));
+    });
+    expect(await revision()).toBe(1);
+    await t.run((rawCtx) =>
+      metadataContext(rawCtx).db.insert("highlights", mark("four")),
+    );
+    expect(await revision()).toBe(2);
+  });
+
+  it("moves the version of an older article that has no card yet", async () => {
+    const { t, owner } = await secondReaderTest(modules);
+    const [articleId, othersId] = await t.run(async (ctx) => [
+      await ctx.db.insert("articles", essay),
+      await ctx.db.insert("articles", { ...essay, userId: "someone_else" }),
+    ]);
+    await owner.mutation(api.highlights.create, {
+      articleId,
+      kind: "highlight",
+      color: "yellow",
+      text: "Sentence one.",
+    });
+    await t.run((rawCtx) =>
+      metadataContext(rawCtx).db.insert("highlights", {
+        userId: "default_user",
+        articleId: othersId,
+        kind: "highlight",
+        color: "yellow",
+        text: "Sentence one.",
+        createdAt: 1,
+      }),
+    );
+    expect(
+      (await t.run((ctx) => ctx.db.query("offlineRevisions").collect())).map(
+        ({ userId, articleId, revision }) => ({ userId, articleId, revision }),
+      ),
+    ).toEqual([{ userId: "default_user", articleId, revision: 1 }]);
+  });
+
+  it("forgets an article's versions when the article is deleted", async () => {
+    const { t, owner } = await secondReaderTest(modules);
+    const articleId = await t.run((rawCtx) =>
+      metadataContext(rawCtx).db.insert("articles", essay),
+    );
+    const highlightId = await owner.mutation(api.highlights.create, {
+      articleId,
+      kind: "highlight",
+      color: "yellow",
+      text: "Sentence one.",
+    });
+    await t.run(async (rawCtx) => {
+      const ctx = metadataContext(rawCtx);
+      await ctx.db.delete(articleId);
+      await ctx.db.delete(highlightId);
+    });
+    expect(
+      await t.run((ctx) => ctx.db.query("offlineRevisions").collect()),
+    ).toEqual([]);
+  });
+
+  it("pages the notes of an article that holds more than one answer can carry", async () => {
+    const { t, owner, reader } = await secondReaderTest(modules);
+    const words = "x".repeat(90_000);
+    const articleId = await t.run(async (rawCtx) => {
+      const ctx = metadataContext(rawCtx);
+      const articleId = await ctx.db.insert("articles", essay);
+      for (let index = 0; index < 30; index++)
+        await ctx.db.insert("userNotes", {
+          articleId,
+          userId: "default_user",
+          selectedText: String(index),
+          content: `<p>${words}</p>`,
+          contentPlain: words,
+          createdAt: index,
+          updatedAt: index,
+        });
+      return articleId;
+    });
+
+    const bundle = await owner.query(api.offlineSync.articleBundle, {
+      articleId,
+      paged: true,
+    });
+    expect(bundle?.marginaliaComplete).toBe(false);
+    expect(bundle?.notes.length).toBeLessThan(30);
+
+    const unpaged = await owner.query(api.offlineSync.articleBundle, {
+      articleId,
+    });
+    expect(unpaged?.marginaliaComplete).toBe(true);
+    expect(unpaged?.notes).toHaveLength(30);
+
+    const found: string[] = [];
+    let cursor: string | null = null;
+    while (true) {
+      const page: FunctionReturnType<typeof api.offlineSync.marginaliaPage> =
+        await owner.query(api.offlineSync.marginaliaPage, {
+          articleId,
+          kind: "notes",
+          paginationOpts: { numItems: 12, cursor },
+        });
+      for (const note of page.page)
+        if ("selectedText" in note) found.push(note.selectedText);
+      if (page.isDone) break;
+      cursor = page.continueCursor;
+    }
+    expect(new Set(found).size).toBe(30);
+
+    const other = await reader.query(api.offlineSync.marginaliaPage, {
+      articleId,
+      kind: "notes",
+      paginationOpts: { numItems: 12, cursor: null },
+    });
+    expect(other).toMatchObject({ page: [], isDone: true });
+  });
+
+  it("offers a picture only to the reader whose article shows it", async () => {
+    const { t, readerLibraryId } = await secondReaderTest(modules);
+    const articleId = await t.run((rawCtx) =>
+      metadataContext(rawCtx).db.insert("articles", {
+        ...essay,
+        contentHtml: '<img src="https://cdn.example.com/a.png?w=1&amp;h=2">',
+      }),
+    );
+    const shows = (userId: string, url: string) =>
+      t.query(internal.offlineSync.showsImage, { userId, articleId, url });
+    const url = "https://cdn.example.com/a.png?w=1&h=2";
+    expect(await shows("default_user", url)).toBe(true);
+    expect(await shows("default_user", "https://cdn.example.com/b.png")).toBe(
+      false,
+    );
+    expect(await shows(readerLibraryId, url)).toBe(false);
   });
 });

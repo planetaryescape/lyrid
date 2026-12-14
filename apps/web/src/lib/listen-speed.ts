@@ -17,7 +17,8 @@ export function clampSpeed(value: number): number {
 
 /** The preset after `speed`; a speed between presets goes to the next one up, else back to 1×. */
 export function nextSpeed(speed: number): number {
-  const at = SPEED_PRESETS.findIndex((preset) => preset === speed);
+  const presets: readonly number[] = SPEED_PRESETS;
+  const at = presets.indexOf(speed);
   if (at !== -1) return SPEED_PRESETS[(at + 1) % SPEED_PRESETS.length];
   return SPEED_PRESETS.find((preset) => preset > speed) ?? SPEED_PRESETS[0];
 }

@@ -5,6 +5,7 @@ import { dayKey } from "@marginalia/backend/reading-pages";
 import { useMutation } from "convex/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { drainCheckpoints, queueCheckpoints } from "./checkpoint-queue";
+import { useOffline } from "./offline/context";
 import { type PageCoverageConfig, visiblePageCells } from "./page-coverage";
 import { observeParagraphsInView } from "./paragraph-dwell";
 import {
@@ -39,6 +40,11 @@ export function useEngagementTracker({
   timeZone?: string;
 }) {
   const checkpoint = useMutation(api.readingActivity.checkpoint);
+  const { readerId, rememberPlace } = useOffline();
+  const device = useRef({ readerId, rememberPlace });
+  useEffect(() => {
+    device.current = { readerId, rememberPlace };
+  }, [readerId, rememberPlace]);
   const clockRef = useRef<ReadingClock | null>(null);
   const flushRef = useRef<((finish?: boolean) => Promise<void>) | null>(null);
   const finishOfflineRef = useRef<(() => ReadingCheckpoint[]) | null>(null);
@@ -127,6 +133,16 @@ export function useEngagementTracker({
           finished: (finish || finishRequested) && i === all.length - 1,
         }));
     };
+    const keepOnDevice = (snapshots: ReadingCheckpoint[]) => {
+      queueCheckpoints(snapshots, device.current.readerId);
+      const latest = snapshots.at(-1);
+      if (latest)
+        device.current.rememberPlace(articleId, {
+          percent: latest.maxScrollPercent,
+          paragraphIndex: latest.paragraphIndex,
+          readAt: latest.updatedAt,
+        });
+    };
     const flush = (finish = false): Promise<void> => {
       if (finished) return Promise.resolve();
       // Periodic signals coalesce. Done never joins a non-finishing snapshot:
@@ -134,9 +150,10 @@ export function useEngagementTracker({
       if (draining && !finish) return draining;
       if (finish) finishRequested = true;
       const snapshots = samples(finish);
-      queueCheckpoints(snapshots);
+      keepOnDevice(snapshots);
       const work = drainCheckpoints(
         sendCheckpoint,
+        device.current.readerId,
         finish ? snapshots : undefined,
       ).then(
         () => {
@@ -158,7 +175,7 @@ export function useEngagementTracker({
     };
     flushRef.current = flush;
     finishOfflineRef.current = () => {
-      queueCheckpoints(samples());
+      keepOnDevice(samples());
       if (mounted) setSaveError(false);
       return samples(true);
     };
@@ -200,14 +217,14 @@ export function useEngagementTracker({
         performance.now(),
       );
       if (document.hidden) {
-        queueCheckpoints(samples());
+        keepOnDevice(samples());
         if (navigator.onLine !== false) void flush().catch(() => {});
       } else backgroundFlush();
     };
     const leave = () => {
       if (finished) return;
       const snapshots = samples();
-      queueCheckpoints(snapshots);
+      keepOnDevice(snapshots);
       for (const s of snapshots)
         navigator.sendBeacon?.(
           "/api/engagement",
@@ -240,7 +257,7 @@ export function useEngagementTracker({
       mounted = false;
       clock.configurePages(undefined);
       if (!finished) {
-        queueCheckpoints(samples());
+        keepOnDevice(samples());
         if (navigator.onLine !== false && !document.hidden)
           void flush().catch(() => {});
       }

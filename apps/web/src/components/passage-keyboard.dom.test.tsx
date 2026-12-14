@@ -64,11 +64,7 @@ function Prose() {
   return (
     <>
       <article ref={ref}>
-        <div
-          data-article-body
-          // biome-ignore lint/security/noDangerouslySetInnerHtml: fixed test markup
-          dangerouslySetInnerHTML={{ __html: PROSE }}
-        />
+        <div data-article-body dangerouslySetInnerHTML={{ __html: PROSE }} />
       </article>
       <SelectionToolbar
         containerRef={ref}
@@ -112,11 +108,7 @@ function Bible() {
   return (
     <>
       <article ref={ref}>
-        <div
-          data-article-body
-          // biome-ignore lint/security/noDangerouslySetInnerHtml: fixed test markup
-          dangerouslySetInnerHTML={{ __html: VERSES }}
-        />
+        <div data-article-body dangerouslySetInnerHTML={{ __html: VERSES }} />
       </article>
       <SelectionToolbar
         containerRef={ref}

@@ -1,5 +1,10 @@
+import { articleImageUrls } from "@marginalia/backend/article-images";
 import type { ReadingCheckpoint } from "@marginalia/backend/reading-activity";
-import { bookUnitKey, OFFLINE_IMAGES_CACHE, type OfflineStore } from "./db";
+import { FINAL_REFUSALS, SIGN_IN } from "@marginalia/backend/refusals";
+import { ConvexError } from "convex/values";
+import { z } from "zod";
+import { bookUnitKey, type OfflineStore } from "./db";
+import type { OfflineImageCache } from "./images";
 import {
   isOfflineTempId,
   markSending,
@@ -26,7 +31,8 @@ import type {
 const STALE_BUNDLE_MS = 7 * 24 * 60 * 60_000;
 const MANIFEST_PAGE_SIZE = 25;
 const MAX_CONCURRENT_FETCHES = 2;
-const IMAGE_TIMEOUT_MS = 30_000;
+const MARGINALIA_PAGE_SIZE = 500;
+const BOOK_IMAGE_PAGE_SIZE = 200;
 
 export interface ManifestEntry {
   _id: string;
@@ -45,7 +51,7 @@ export interface ManifestEntry {
   finishedAt?: number;
   resume: OfflineArticleResume | null;
   bookProgress: OfflineBookProgress | null;
-  version: string;
+  contentVersion: string;
 }
 
 export interface ManifestPage {
@@ -55,7 +61,22 @@ export interface ManifestPage {
   readingTimeZone?: string;
 }
 
-export interface ArticleBundleResponse {
+export interface OfflineMarginalia {
+  annotations: OfflineAnnotation[];
+  highlights: OfflineHighlight[];
+  notes: OfflineNote[];
+  threads: OfflineThread[];
+}
+
+export type MarginaliaKind = keyof OfflineMarginalia;
+
+export interface Page<T> {
+  page: T[];
+  isDone: boolean;
+  continueCursor: string;
+}
+
+export interface ArticleBundleResponse extends OfflineMarginalia {
   article: OfflineArticleData;
   feed: OfflineFeed | null;
   readingTimeZone?: string;
@@ -64,17 +85,16 @@ export interface ArticleBundleResponse {
   bookSummaries: (string | null)[] | null;
   bookProgress: OfflineBookProgress | null;
   imageUrls: string[];
+  imagesComplete: boolean;
+  unitRevisions: { unitIndex: number; revision: number }[];
   resume: OfflineArticleResume | null;
   isLoved: boolean;
   summary: unknown | null;
   reflection: unknown | null;
-  annotations: OfflineAnnotation[];
-  highlights: OfflineHighlight[];
-  notes: OfflineNote[];
-  threads: OfflineThread[];
+  marginaliaComplete: boolean;
 }
 
-export interface BookUnitBundleResponse {
+export interface BookUnitBundleResponse extends OfflineMarginalia {
   articleId: string;
   unitIndex: number;
   unitKey: string;
@@ -86,10 +106,8 @@ export interface BookUnitBundleResponse {
   wordCount: number;
   estimatedReadMinutes: number;
   annotationStatus: OfflineArticleData["annotationStatus"];
-  annotations: OfflineAnnotation[];
-  highlights: OfflineHighlight[];
-  notes: OfflineNote[];
-  threads: OfflineThread[];
+  revision: number;
+  marginaliaComplete: boolean;
 }
 
 export interface OfflineSyncAdapter {
@@ -102,6 +120,18 @@ export interface OfflineSyncAdapter {
     articleId: string,
     unitIndex: number,
   ): Promise<BookUnitBundleResponse | null>;
+  fetchMarginaliaPage<K extends MarginaliaKind>(args: {
+    articleId: string;
+    unitIndex: number | undefined;
+    kind: K;
+    cursor: string | null;
+    numItems: number;
+  }): Promise<Page<OfflineMarginalia[K][number]>>;
+  fetchBookImagePage(
+    articleId: string,
+    cursor: string | null,
+    numItems: number,
+  ): Promise<Page<string>>;
   createHighlight(args: {
     articleId: string;
     kind: "highlight" | "underline";
@@ -149,7 +179,7 @@ export interface OfflineSyncAdapter {
     paragraphIndex?: number;
   }): Promise<void>;
   drainCheckpoints(): Promise<void>;
-  cacheImageUrls?(urls: string[], signal?: AbortSignal): Promise<void>;
+  imageCache(): OfflineImageCache;
   warmShellRoutes?(): Promise<void>;
 }
 
@@ -159,18 +189,15 @@ function messageOf(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 
-function isPermanentFailure(message: string) {
-  const text = message.toLowerCase();
-  return (
-    text.includes("not found") ||
-    text.includes("has changed") ||
-    text.includes("status changed") ||
-    text.includes("that part isn't in this book")
-  );
-}
+const refusalMark = z.union([
+  z.string(),
+  z.object({ code: z.string() }).transform(({ code }) => code),
+]);
 
-function isSignedOutFailure(message: string) {
-  return message.includes("Sign in to your private reader");
+function refusalOf(error: unknown) {
+  if (!(error instanceof ConvexError)) return null;
+  const parsed = refusalMark.safeParse(error.data);
+  return parsed.success ? parsed.data : null;
 }
 
 async function sendMutation(
@@ -307,7 +334,8 @@ export async function flushOfflineOutbox(
       });
     } catch (failure) {
       const message = messageOf(failure);
-      const permanent = isPermanentFailure(message);
+      const refusal = refusalOf(failure);
+      const permanent = refusal !== null && FINAL_REFUSALS.has(refusal);
       publish(
         await store.changeOutbox((state) =>
           permanent
@@ -316,36 +344,107 @@ export async function flushOfflineOutbox(
         ),
       );
       if (!permanent) error = CHANGES_WAITING;
-      if (isSignedOutFailure(message)) break;
+      if (refusal === SIGN_IN) break;
     }
   }
 
   return { remaining, synced, touched: [...touched.values()], error };
 }
 
-export async function defaultCacheImageUrls(
-  urls: string[],
-  signal?: AbortSignal,
-) {
-  if (typeof caches === "undefined" || urls.length === 0) return;
-  try {
-    const cache = await caches.open(OFFLINE_IMAGES_CACHE);
-    for (const url of urls) {
-      if (signal?.aborted) return;
-      const existing = await cache.match(url);
-      if (existing) continue;
-      try {
-        const response = await fetch(url, {
-          mode: "cors",
-          signal: AbortSignal.timeout(IMAGE_TIMEOUT_MS),
-        });
-        if (response.ok && !signal?.aborted) await cache.put(url, response);
-      } catch {}
-    }
-  } catch {}
+async function everyPage<T>(
+  fetchPage: (cursor: string | null) => Promise<Page<T>>,
+  signal: AbortSignal | undefined,
+): Promise<T[]> {
+  const rows: T[] = [];
+  let cursor: string | null = null;
+  while (true) {
+    signal?.throwIfAborted();
+    const { page, isDone, continueCursor }: Page<T> = await fetchPage(cursor);
+    rows.push(...page);
+    if (isDone) return rows;
+    cursor = continueCursor;
+  }
 }
 
-function bundleFields(bundle: ArticleBundleResponse) {
+async function wholeMarginalia(
+  adapter: OfflineSyncAdapter,
+  articleId: string,
+  unitIndex: number | undefined,
+  bundle: OfflineMarginalia & { marginaliaComplete: boolean },
+  signal: AbortSignal | undefined,
+): Promise<OfflineMarginalia> {
+  const { annotations, highlights, notes, threads } = bundle;
+  if (bundle.marginaliaComplete)
+    return { annotations, highlights, notes, threads };
+  const every = <K extends MarginaliaKind>(kind: K) =>
+    everyPage<OfflineMarginalia[K][number]>(
+      (cursor) =>
+        adapter.fetchMarginaliaPage({
+          articleId,
+          unitIndex,
+          kind,
+          cursor,
+          numItems: MARGINALIA_PAGE_SIZE,
+        }),
+      signal,
+    );
+  return {
+    annotations: await every("annotations"),
+    highlights: await every("highlights"),
+    notes: await every("notes"),
+    threads: await every("threads"),
+  };
+}
+
+async function wholeImageUrls(
+  adapter: OfflineSyncAdapter,
+  articleId: string,
+  bundle: ArticleBundleResponse,
+  signal: AbortSignal | undefined,
+) {
+  if (!bundle.isBook) return articleImageUrls(bundle.article.contentHtml ?? "");
+  if (bundle.imagesComplete) return bundle.imageUrls;
+  return everyPage(
+    (cursor) =>
+      adapter.fetchBookImagePage(articleId, cursor, BOOK_IMAGE_PAGE_SIZE),
+    signal,
+  );
+}
+
+type StoredPlace = Pick<OfflineArticleRecord, "resume" | "bookProgress">;
+
+function newerPlace(
+  device: StoredPlace | null | undefined,
+  server: StoredPlace,
+): StoredPlace {
+  return {
+    resume:
+      (device?.resume?.lastActivityAt ?? 0) >
+      (server.resume?.lastActivityAt ?? 0)
+        ? (device?.resume ?? null)
+        : server.resume,
+    bookProgress:
+      (device?.bookProgress?.lastReadAt ?? 0) >
+      (server.bookProgress?.lastReadAt ?? 0)
+        ? (device?.bookProgress ?? null)
+        : server.bookProgress,
+  };
+}
+
+const samePlace = (a: StoredPlace, b: StoredPlace) =>
+  JSON.stringify([a.resume, a.bookProgress]) ===
+  JSON.stringify([b.resume, b.bookProgress]);
+
+async function downloadArticle(
+  adapter: OfflineSyncAdapter,
+  articleId: string,
+  bundle: ArticleBundleResponse,
+  signal: AbortSignal | undefined,
+) {
+  const [marginalia, imageUrls] = await Promise.all([
+    wholeMarginalia(adapter, articleId, undefined, bundle, signal),
+    wholeImageUrls(adapter, articleId, bundle, signal),
+  ]);
   return {
     article: bundle.article,
     feed: bundle.feed,
@@ -353,29 +452,30 @@ function bundleFields(bundle: ArticleBundleResponse) {
     bookOutline: bundle.bookOutline,
     bookSummaries: bundle.bookSummaries,
     bookProgress: bundle.bookProgress,
-    imageUrls: bundle.imageUrls,
+    imageUrls,
     resume: bundle.resume,
     isLoved: bundle.isLoved,
     summary: bundle.summary,
     reflection: bundle.reflection,
-    annotations: bundle.annotations,
-    highlights: bundle.highlights,
-    notes: bundle.notes,
-    threads: bundle.threads,
+    ...marginalia,
   };
 }
 
-function unitRecord(
-  bundle: BookUnitBundleResponse,
-  articleId: string,
+async function downloadUnit(
+  adapter: OfflineSyncAdapter,
   readerId: string,
+  articleId: string,
+  unitIndex: number,
   syncedAt: number,
-): OfflineBookUnitRecord {
+  signal: AbortSignal | undefined,
+): Promise<OfflineBookUnitRecord | null> {
+  const bundle = await adapter.fetchBookUnitBundle(articleId, unitIndex);
+  if (!bundle) return null;
   return {
-    id: bookUnitKey(articleId, bundle.unitIndex),
+    id: bookUnitKey(articleId, unitIndex),
     readerId,
     articleId,
-    unitIndex: bundle.unitIndex,
+    unitIndex,
     unitKey: bundle.unitKey,
     unitTitle: bundle.unitTitle,
     chapter: bundle.chapter,
@@ -385,10 +485,8 @@ function unitRecord(
     wordCount: bundle.wordCount,
     estimatedReadMinutes: bundle.estimatedReadMinutes,
     annotationStatus: bundle.annotationStatus,
-    annotations: bundle.annotations,
-    highlights: bundle.highlights,
-    notes: bundle.notes,
-    threads: bundle.threads,
+    revision: bundle.revision,
+    ...(await wholeMarginalia(adapter, articleId, unitIndex, bundle, signal)),
     syncedAt,
   };
 }
@@ -405,25 +503,27 @@ export async function refreshOfflineItem(
   const [bundle, unit] = await Promise.all([
     adapter.fetchArticleBundle(articleId),
     existing.isBook && unitIndex !== undefined
-      ? adapter.fetchBookUnitBundle(articleId, unitIndex)
+      ? downloadUnit(
+          adapter,
+          readerId,
+          articleId,
+          unitIndex,
+          Date.now(),
+          signal,
+        )
       : null,
   ]);
+  const fields = bundle
+    ? await downloadArticle(adapter, articleId, bundle, signal)
+    : null;
   if (signal?.aborted) return;
-  if (unit)
-    await store.putBookUnit(unitRecord(unit, articleId, readerId, Date.now()));
-  if (signal?.aborted) return;
-  if (bundle) await store.putArticle({ ...existing, ...bundleFields(bundle) });
-}
-
-function unitsReadBetween(
-  before: OfflineBookProgress | null | undefined,
-  after: OfflineBookProgress | null,
-) {
-  const places = [before, after].flatMap((progress) =>
-    progress ? [progress.unit, progress.nextUnit] : [],
-  );
-  if (places.length === 0) return { first: 0, last: 1 };
-  return { first: Math.min(...places), last: Math.max(...places) + 1 };
+  if (unit) await store.putBookUnit(unit);
+  if (signal?.aborted || !fields) return;
+  await store.updateArticle(readerId, articleId, (record) => ({
+    ...record,
+    ...fields,
+    ...newerPlace(record, fields),
+  }));
 }
 
 function downloadRank(entry: ManifestEntry) {
@@ -513,6 +613,7 @@ export async function syncUnreadLibrary(
   let syncedBooks = 0;
 
   const toFetch: ManifestEntry[] = [];
+  const placesOnly: ManifestEntry[] = [];
   for (const entry of manifestEntries) {
     const existing = existingById.get(entry._id);
     const complete =
@@ -521,12 +622,22 @@ export async function syncUnreadLibrary(
     if (
       existing &&
       complete &&
-      existing.manifestVersion === entry.version &&
+      existing.manifestVersion === entry.contentVersion &&
       now - existing.syncedAt < STALE_BUNDLE_MS
     ) {
       syncedCount += 1;
       if (entry.isBook) syncedBooks += 1;
+      placesOnly.push(entry);
     } else toFetch.push(entry);
+  }
+  for (const entry of placesOnly) {
+    if (options.signal?.aborted) break;
+    const before = existingById.get(entry._id);
+    if (before && samePlace(before, newerPlace(before, entry))) continue;
+    await store.updateArticle(readerId, entry._id, (record) => ({
+      ...record,
+      ...newerPlace(record, entry),
+    }));
   }
   toFetch.sort((a, b) => downloadRank(a) - downloadRank(b));
 
@@ -540,53 +651,65 @@ export async function syncUnreadLibrary(
   report();
 
   const syncBookUnits = async (
-    entry: ManifestEntry,
+    articleId: string,
     bundle: ArticleBundleResponse,
   ) => {
-    const before = existingById.get(entry._id);
-    const sameBook =
-      before !== undefined &&
-      JSON.stringify(before.bookOutline) === JSON.stringify(bundle.bookOutline);
-    const read = unitsReadBetween(before?.bookProgress, bundle.bookProgress);
+    const revisions = new Map(
+      bundle.unitRevisions.map(({ unitIndex, revision }) => [
+        unitIndex,
+        revision,
+      ]),
+    );
     const unitCount = bundle.article.bookUnitCount ?? 0;
     for (let unitIndex = 0; unitIndex < unitCount; unitIndex += 1) {
       if (options.signal?.aborted) return;
-      const cached = await store.getBookUnit(entry._id, unitIndex);
-      const fresh =
-        cached !== null &&
-        cached.readerId === readerId &&
-        sameBook &&
-        (unitIndex < read.first || unitIndex > read.last) &&
-        now - cached.syncedAt < STALE_BUNDLE_MS;
-      if (fresh) continue;
-      const unit = await adapter.fetchBookUnitBundle(entry._id, unitIndex);
+      const cached = await store.getBookUnit(articleId, unitIndex);
+      if (
+        cached?.readerId === readerId &&
+        cached.revision === (revisions.get(unitIndex) ?? 0) &&
+        now - cached.syncedAt < STALE_BUNDLE_MS
+      )
+        continue;
+      const unit = await downloadUnit(
+        adapter,
+        readerId,
+        articleId,
+        unitIndex,
+        now,
+        options.signal,
+      );
       if (!unit) throw new Error("A part of this book didn't download.");
       if (options.signal?.aborted) return;
-      await store.putBookUnit(unitRecord(unit, entry._id, readerId, now));
+      await store.putBookUnit(unit);
     }
-    if (options.signal?.aborted) return;
-    await (adapter.cacheImageUrls ?? defaultCacheImageUrls)(
-      bundle.imageUrls,
-      options.signal,
-    );
   };
 
   const syncOne = async (entry: ManifestEntry) => {
     const bundle = await adapter.fetchArticleBundle(entry._id);
     if (!bundle) return;
-    if (bundle.isBook) await syncBookUnits(entry, bundle);
+    const fields = await downloadArticle(
+      adapter,
+      entry._id,
+      bundle,
+      options.signal,
+    );
+    if (bundle.isBook) await syncBookUnits(entry._id, bundle);
     if (options.signal?.aborted) return;
-    await store.putArticle({
-      ...bundleFields(bundle),
+    const downloaded = {
+      ...fields,
       articleId: entry._id,
       readerId,
-      manifestVersion: entry.version,
+      manifestVersion: entry.contentVersion,
       source: entry.source,
       excerpt: entry.excerpt,
       createdAt: entry.createdAt,
       syncedAt: now,
       readingTimeZone: bundle.readingTimeZone ?? readingTimeZone,
-    });
+    };
+    await store.putArticle(downloaded, (stored) => ({
+      ...downloaded,
+      ...newerPlace(stored, fields),
+    }));
     syncedCount += 1;
     if (bundle.isBook) syncedBooks += 1;
     report();
@@ -611,6 +734,7 @@ export async function syncUnreadLibrary(
       syncedCount,
       totalCount,
       syncedBooks,
+      imagesPending: true,
       readingTimeZone,
     });
     void adapter.warmShellRoutes?.().catch(() => {});

@@ -1,6 +1,7 @@
 "use client";
 import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
 import type { NarrationKind } from "@marginalia/backend/narration";
+import { SIGN_IN } from "@marginalia/backend/refusals";
 import { ConvexHttpClient } from "convex/browser";
 import { makeFunctionReference } from "convex/server";
 import { ConvexError } from "convex/values";
@@ -60,7 +61,7 @@ export function createTextPreparer(
     signal.throwIfAborted();
     if (tokenSessionGeneration() !== generation)
       throw new DOMException("The reader session changed.", "AbortError");
-    if (!token) throw new ConvexError("Sign in to your private reader.");
+    if (!token) throw new ConvexError(SIGN_IN);
     const lang = document.documentElement.lang || "en";
     const key = JSON.stringify([generation, lang, kind, text]);
     let prepared = cache.get(key);

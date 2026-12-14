@@ -16,6 +16,12 @@ import {
 import { MAX_ANNOTATION_RETRIES } from "./lib/annotationPolicy";
 import { advanceProgress, nextUnitIndex } from "./lib/bookPicks";
 import { readerProviders } from "./lib/readerAI";
+import {
+  BOOK_NOT_FOUND,
+  missing,
+  PART_CHANGED,
+  PART_MISSING,
+} from "./lib/refusals";
 import { queueLibraryIndex } from "./libraryIndex";
 import { spendReaderLimit } from "./limits";
 import { updateQueueStats } from "./readingQueue";
@@ -295,14 +301,14 @@ export const recordProgress = mutation({
   handler: async (ctx, args) => {
     const article = await ownedArticle(ctx, args.articleId, ctx.readerId);
     const book = article ? await bookRow(ctx, ctx.readerId, article._id) : null;
-    if (!article || !book) throw new Error("Book not found");
+    if (!article || !book) throw missing(BOOK_NOT_FOUND);
     if (
       !Number.isInteger(args.unitIndex) ||
       args.unitIndex < 0 ||
       args.unitIndex >= book.unitCount ||
       !Number.isFinite(args.scrollPercent)
     )
-      throw new ConvexError("That part isn't in this book.");
+      throw new ConvexError(PART_MISSING);
     const scrollPercent = Math.min(100, Math.max(0, args.scrollPercent));
     const current = await unitMetadata(
       ctx,
@@ -311,9 +317,7 @@ export const recordProgress = mutation({
       args.unitIndex,
     );
     if (args.unitKey !== undefined && current?.unitId !== args.unitKey)
-      throw new ConvexError(
-        "This part has changed. Reopen it to save your place.",
-      );
+      throw new ConvexError(PART_CHANGED);
 
     const next = advanceProgress(book, {
       unitIndex: args.unitIndex,
