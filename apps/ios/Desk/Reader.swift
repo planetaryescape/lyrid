@@ -20,6 +20,7 @@ struct Reader: View {
   @Environment(\.horizontalSizeClass) private var breadth
   @State private var width = 0.0
   @State private var cursor: Int?
+  @State private var stepped: String?
   @State var visibleCells = [Int: Range<Int>]()
   var readingText: Bool {
     !scrolling && panels.current == nil
@@ -73,25 +74,7 @@ struct Reader: View {
         header.padding(.leading, spread.lead).padding(.trailing, spread.side).id(-1)
         ForEach(rows, id: \.[0]) { row in
           let index = row[0]
-          line(row, wide: spread.wide)
-            .frame(maxWidth: spread.wide ? .infinity : nil, alignment: .leading)
-            .overlay(alignment: .leading) {
-              if cursor.map(row.contains) == true {
-                Rectangle().fill(DeskColor.ink).frame(width: 2).offset(x: -12)
-                  .accessibilityHidden(true)
-              }
-            }
-            .frame(
-              minHeight: spread.wide && row.contains(where: hasNotes) ? 92 : nil, alignment: .top
-            )
-            .padding(.trailing, spread.side)
-            .overlay(alignment: .topTrailing) {
-              if spread.wide {
-                SideNotes(
-                  story: story, indices: row, conversations: conversations, panels: panels
-                ).frame(width: spread.column)
-              }
-            }
+          beside(row, spread)
             .padding(.leading, spread.lead)
             .onGeometryChange(for: Bool.self) { proxy in
               guard let height = proxy.bounds(of: .scrollView)?.height else { return false }
@@ -156,7 +139,21 @@ struct Reader: View {
     return first...last
   }
 
-  private func hasNotes(_ index: Int) -> Bool { !story.beside(index).isEmpty }
+  @ViewBuilder private func beside(_ row: [Int], _ spread: PageSpread) -> some View {
+    let text = line(row, wide: spread.wide).overlay(alignment: .leading) {
+      if cursor.map(row.contains) == true {
+        Rectangle().fill(DeskColor.ink).frame(width: 2).offset(x: -12).accessibilityHidden(true)
+      }
+    }
+    if spread.wide {
+      SpreadRow(column: spread.column) {
+        text
+        SideNotes(story: story, indices: row, conversations: conversations, panels: panels)
+      }
+    } else {
+      text
+    }
+  }
 
   private func wayBack(_ index: Int) -> some View {
     Button(wayBackTitle(index), systemImage: "arrow.uturn.backward", action: goBack)
@@ -374,14 +371,13 @@ struct Reader: View {
   }
 
   private func stepNote(_ direction: Int) {
-    let notes = story.remarksInOrder
-    let next =
-      direction > 0
-      ? notes.first { $0.paragraph > here || cursor == nil && $0.paragraph == here }
-      : notes.last { $0.paragraph < here }
-    guard let next else { return }
+    guard
+      let next = story.remark(
+        after: stepped, at: here, including: cursor == nil, direction: direction)
+    else { return }
     jump(to: next.paragraph)
     cursor = next.paragraph
+    stepped = next.id
     panels.show(.remark(next))
   }
 
@@ -790,6 +786,7 @@ struct Reader: View {
     top = story.lead(index)
     place = index
     cursor = nil
+    stepped = nil
     moved = true
   }
 

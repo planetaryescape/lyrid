@@ -153,7 +153,7 @@ import XCTest
     option("Map and search")
     settled("find")
     tap("Close")
-    tap("Listen")
+    option("Listen from here")
     settled("listening")
     answer("Cancel")
     XCTAssertTrue(app.navigationBars.buttons["Reading style"].isHittable)

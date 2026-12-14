@@ -156,6 +156,7 @@ struct Workspace: View {
         if let owner = account.owner { library.activate(owner) }
         #if DEBUG
           Rehearsal.current?.begin(account)
+          if let file = Rehearsal.current?.arrival { arrive(file) }
         #endif
         account.reconnect()
         library.onSave = { [weak account = account] in account?.queueSync() }

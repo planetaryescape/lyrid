@@ -114,7 +114,7 @@ Licensed Bible editions need a connection, and Marginalia never saves their word
 - Every prompt uses your theme and has a way to cancel.
 - Privacy policy and Terms of service open inside the app. They need a connection.
 
-## Use the whole screen in build 14
+## Use the whole screen in build 15
 
 On an iPad, when the app’s window is at least 800 points wide:
 

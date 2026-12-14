@@ -149,9 +149,10 @@ extension Annotation {
       $0.components(separatedBy: "\n").map { "> " + $0 }.joined(separator: "\n")
     }.joined(separator: "\n>\n")
     let source = link.map { "— [\(name)](\($0))" } ?? "— \(title)"
-    let credit = address.map {
-      "<a href=\"\(safe($0.absoluteString))\">\(safe(title))</a>"
-    } ?? safe(title)
+    let credit =
+      address.map {
+        "<a href=\"\(safe($0.absoluteString))\">\(safe(title))</a>"
+      } ?? safe(title)
     return (
       ([quote] + parts(content) + [source]).joined(separator: "\n\n"),
       "<blockquote>\(markup(parts(anchorText)))</blockquote>\(markup(parts(content)))<p>— \(credit)</p>"
@@ -164,6 +165,18 @@ extension Story {
     (remarks ?? []).filter { paragraphs.indices.contains($0.paragraph) }
       .map { ($0, $0.range(in: paragraphs[$0.paragraph])?.location ?? 0) }
       .sorted { ($0.0.paragraph, $0.1) < ($1.0.paragraph, $1.1) }.map(\.0)
+  }
+
+  func remark(after last: String?, at place: Int, including here: Bool, direction: Int)
+    -> Annotation?
+  {
+    let notes = remarksInOrder
+    if let at = notes.firstIndex(where: { $0.id == last }) {
+      return notes.indices.contains(at + direction) ? notes[at + direction] : nil
+    }
+    return direction > 0
+      ? notes.first { $0.paragraph > place || here && $0.paragraph == place }
+      : notes.last { $0.paragraph < place }
   }
 }
 
