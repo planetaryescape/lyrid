@@ -57,6 +57,11 @@ let pendingTimer = 0;
 export const singleKeysOff = () =>
   document.documentElement.dataset.keyboardShortcuts === "off";
 
+export const overlayOpen = () =>
+  document.querySelector(
+    "dialog[open], [aria-modal='true'], [data-radix-popper-content-wrapper]",
+  ) !== null;
+
 export function isTypingTarget(target: EventTarget | null): boolean {
   return (
     target instanceof HTMLElement &&
@@ -106,9 +111,7 @@ function onKeyDown(event: KeyboardEvent) {
     return;
   }
   if (
-    document.querySelector(
-      "dialog[open], [aria-modal='true'], [data-radix-popper-content-wrapper]",
-    ) ||
+    overlayOpen() ||
     (event.target instanceof HTMLElement &&
       event.target.closest("[role='dialog'], [role='menu']"))
   ) {
