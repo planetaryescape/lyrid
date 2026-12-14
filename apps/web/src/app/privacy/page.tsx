@@ -139,11 +139,24 @@ export default function PrivacyPage() {
       <h2>Cookies and your device</h2>
       <p>
         Authentication uses cookies to keep you signed in. Browser storage
-        remembers reading and interface preferences and may temporarily queue
-        reading progress. The installed web app caches a fallback page for
-        offline use. It does not download your library. Marginalia does not use
-        advertising cookies. Clearing local storage does not delete your
-        server-side account or library.
+        remembers reading and interface preferences. Marginalia does not use
+        advertising cookies.
+      </p>
+      <p>
+        While you are signed in, the website keeps your unread articles and
+        unfinished books on your device, so you can read them without a
+        connection. The copy includes their pictures, margin notes, highlights,
+        notes and kept answers. Your browser asks each publisher for the
+        pictures, and the backend fetches those that the publisher refuses to
+        your browser. Licensed Bible editions are never downloaded.
+      </p>
+      <p>
+        Changes you make without a connection wait on the device until they are
+        sent, also after you sign out. Signing out removes the downloaded
+        library. If it cannot, the website tells you to clear its data in your
+        browser settings. To turn downloads off, open Your account, then Offline
+        reading. Clearing this site&apos;s data does not delete your server-side
+        account or library, but changes that were not sent are lost.
       </p>
 
       <h2>Reading on iPhone and iPad</h2>
