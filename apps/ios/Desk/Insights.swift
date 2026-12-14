@@ -35,7 +35,12 @@ struct OwnNote: Sendable {
 }
 
 enum Insights {
-  static var available: Bool { SystemLanguageModel.default.isAvailable }
+  static var available: Bool {
+    #if DEBUG
+      if Rehearsal.current?.silent == true { return false }
+    #endif
+    return SystemLanguageModel.default.isAvailable
+  }
 
   static func answer(_ question: String, text: String) async throws -> String {
     let session = LanguageModelSession(

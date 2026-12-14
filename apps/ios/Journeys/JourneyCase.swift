@@ -48,14 +48,23 @@ import XCTest
     return found
   }
 
+  private func scroll(down: Bool) {
+    guard XCUIDevice.shared.orientation.isLandscape else {
+      if down { app.swipeUp(velocity: .slow) } else { app.swipeDown(velocity: .slow) }
+      return
+    }
+    let ends = [0.65, 0.35].map { app.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: $0)) }
+    ends[down ? 0 : 1].press(forDuration: 0.05, thenDragTo: ends[down ? 1 : 0])
+  }
+
   func reach(_ label: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
     let bar = app.navigationBars.buttons[label]
     if bar.exists && bar.isHittable { return bar }
     let button = app.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] %@", label))
       .firstMatch
     _ = button.waitForExistence(timeout: 6)
-    for _ in 0..<12 where !(button.exists && button.isHittable) { app.swipeUp(velocity: .slow) }
-    for _ in 0..<16 where !(button.exists && button.isHittable) { app.swipeDown(velocity: .slow) }
+    for _ in 0..<12 where !(button.exists && button.isHittable) { scroll(down: true) }
+    for _ in 0..<16 where !(button.exists && button.isHittable) { scroll(down: false) }
     XCTAssertTrue(
       button.wait(for: \.isHittable, toEqual: true, timeout: 4), "\(label) can’t be reached",
       file: file, line: line)
@@ -95,7 +104,10 @@ import XCTest
 
   func option(_ label: String, tapping: Bool = true) {
     app.navigationBars.buttons["Article options"].tap()
-    let item = app.collectionViews.buttons[label].firstMatch
+    let short = label.replacingOccurrences(of: "Open original", with: "Original")
+    let item = app.collectionViews.buttons.matching(
+      NSPredicate(format: "label IN %@", [label, short])
+    ).firstMatch
     _ = item.waitForExistence(timeout: 4)
     for _ in 0..<8 where !(item.exists && item.isHittable) {
       app.collectionViews.firstMatch.swipeUp(velocity: .slow)

@@ -128,6 +128,11 @@ import XCTest
     see("The table was printed for the quay")
     settled("margin-answer")
     app.navigationBars.buttons["Done"].tap()
+    XCTAssertTrue(app.navigationBars.buttons["Reading style"].waitForExistence(timeout: 12))
+    let note = app.descendants(matching: .any).matching(
+      NSPredicate(format: "label CONTAINS %@", "Both records count.")
+    ).firstMatch
+    for _ in 0..<4 where !note.exists { app.swipeUp(velocity: .slow) }
     see("Both records count.")
     settled("article-noted")
     for _ in 0..<3 { app.swipeUp(velocity: .slow) }

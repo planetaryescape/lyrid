@@ -21,7 +21,11 @@ extension View {
     ]
     UINavigationBar.appearance().standardAppearance = bar
     UINavigationBar.appearance().compactAppearance = bar
-    UINavigationBar.appearance().scrollEdgeAppearance = bar
+    let top = UINavigationBarAppearance(barAppearance: bar)
+    top.configureWithTransparentBackground()
+    top.titleTextAttributes = bar.titleTextAttributes
+    top.largeTitleTextAttributes = bar.largeTitleTextAttributes
+    UINavigationBar.appearance().scrollEdgeAppearance = top
     UISearchTextField.appearance().backgroundColor = UIColor {
       UIColor(DeskColor.chip).resolvedColor(with: $0)
     }
