@@ -86,6 +86,7 @@ async function send(input: unknown): Promise<CardState | null> {
 }
 
 function close() {
+  generation += 1;
   if (dismiss !== undefined) clearTimeout(dismiss);
   host?.remove();
   host = null;
