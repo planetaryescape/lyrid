@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Marginalia</title>
+    <link rel="stylesheet" href="options.css">
+  </head>
+  <body>
+    <main>
+      <p class="wordmark">Marginalia</p>
+      <h1>Save what you read.</h1>
+      <p class="lede">One click on any article sends it to your library. The icon shows a tick when the page is already there.</p>
+
+      <section id="setup">
+        <form id="connect-form">
+          <label for="origin">Your reader</label>
+          <div class="field">
+            <input id="origin" type="url" spellcheck="false" autocomplete="url" placeholder="https://reader.bhekani.com" required>
+            <button id="connect" type="submit" class="primary">Connect</button>
+          </div>
+        </form>
+        <p id="message" class="message" role="status" aria-live="polite"></p>
+        <p class="fine">You sign in on your reader. Marginalia keeps one token for this browser, in this extension only.</p>
+      </section>
+
+      <section id="connected" hidden>
+        <p class="state"><span class="tick" aria-hidden="true">✓</span> Connected to <strong id="reader"></strong></p>
+        <p class="lede">Click the Marginalia icon on any article. Or press <span id="shortcut">Alt+Shift+S</span> without reaching for the mouse.</p>
+        <p id="message-connected" class="message" role="status" aria-live="polite"></p>
+        <h2>Waiting to send</h2>
+        <p id="empty" class="fine">Nothing waiting. Saves arrive as you make them, and wait here when you're offline.</p>
+        <ul id="items"></ul>
+        <button id="disconnect" type="button" class="quiet">Disconnect this browser</button>
+      </section>
+
+      <footer>
+        <p>Marginalia keeps the article you chose, not your browsing history. <a href="https://reader.bhekani.com/privacy" id="privacy">Privacy</a></p>
+      </footer>
+    </main>
+    <script src="options.js"></script>
+  </body>
+</html>

@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "config": {
+    "origin": "https://reader.example.com",
+    "token": "mrg_v1Fixture",
+    "binding": "0d3795403a32b4fbf9140dc629a95b9bdcae9d63fd14e7547a3f1c1d42205b59"
+  },
+  "items": [
+    {
+      "kind": "pending",
+      "article": {
+        "externalId": "marginalia:chromium:v1-fixture",
+        "title": "Retained before Effect migration",
+        "html": "<p>Original private reading content</p>",
+        "url": "https://example.com/article"
+      },
+      "binding": "0d3795403a32b4fbf9140dc629a95b9bdcae9d63fd14e7547a3f1c1d42205b59",
+      "attempts": 2,
+      "nextAt": 1800000600000,
+      "problem": "rate"
+    }
+  ],
+  "authBlocked": false,
+  "blockedUntil": 1800000600000
+}

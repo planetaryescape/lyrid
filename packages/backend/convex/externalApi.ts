@@ -1,8 +1,9 @@
 import { v } from "convex/values";
 import { ownedArticleCard } from "./access";
-import { internalQuery } from "./functions";
+import { internalMutation, internalQuery } from "./functions";
 import { findImportArticle } from "./lib/articleIdentity";
-import { externalGuid } from "./lib/externalApi";
+import { EXTENSION_GUID_PREFIX, externalGuid } from "./lib/externalApi";
+import { articleUse, deleteArticle } from "./lib/feedRemoval";
 
 export const articleByExternalId = internalQuery({
   args: { userId: v.string(), externalId: v.string() },
@@ -42,5 +43,57 @@ export const highlightsForArticle = internalQuery({
           createdAt: row.createdAt,
         })),
     };
+  },
+});
+
+/** What the extension needs to say a page is already in the library. */
+export const savedByUrl = internalQuery({
+  args: { userId: v.string(), url: v.string() },
+  handler: async (ctx, args) => {
+    const article = await ctx.db
+      .query("articles")
+      .withIndex("by_user_url", (q) =>
+        q.eq("userId", args.userId).eq("url", args.url),
+      )
+      .first();
+    if (!article) return null;
+    const [notes, marks] = await Promise.all([
+      ctx.db
+        .query("userNotes")
+        .withIndex("by_article", (q) => q.eq("articleId", article._id))
+        .take(100),
+      ctx.db
+        .query("highlights")
+        .withIndex("by_userId_and_articleId", (q) =>
+          q.eq("userId", args.userId).eq("articleId", article._id),
+        )
+        .take(500),
+    ]);
+    return {
+      saved: true as const,
+      articleId: article._id,
+      title: article.title,
+      notes: notes.filter((note) => note.userId === args.userId).length,
+      marks: marks.filter((mark) => mark.userId === args.userId).length,
+    };
+  },
+});
+
+/** Undoes an extension save. Refuses once the reader has written on it. */
+export const deleteExternalArticle = internalMutation({
+  args: { userId: v.string(), articleId: v.string() },
+  handler: async (ctx, args) => {
+    const id = ctx.db.normalizeId("articles", args.articleId);
+    const article = id ? await ctx.db.get(id) : null;
+    if (
+      !article ||
+      article.userId !== args.userId ||
+      !article.guid.startsWith(EXTENSION_GUID_PREFIX)
+    )
+      return { ok: false as const, reason: "not_found" as const };
+    if ((await articleUse(ctx, article)).marked)
+      return { ok: false as const, reason: "has_notes" as const };
+    await deleteArticle(ctx, article);
+    return { ok: true as const };
   },
 });

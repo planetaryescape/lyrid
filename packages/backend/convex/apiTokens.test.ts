@@ -187,3 +187,114 @@ describe("reading highlights back", () => {
     expect((await highlights(t, mine.token, "not-an-id")).status).toBe(404);
   });
 });
+
+describe("knowing and undoing an extension save", () => {
+  const EXTENSION_ARTICLE = {
+    ...ARTICLE,
+    externalId: "marginalia:chromium:test-1",
+  };
+
+  function savedByUrl(t: Fixture["t"], token: string, url: string) {
+    return t.fetch(`/api/v1/saved?url=${encodeURIComponent(url)}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+  }
+
+  function undo(t: Fixture["t"], token: string, articleId: string) {
+    return t.fetch(`/api/v1/articles/${articleId}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+  }
+
+  it("says a page is saved, with the reader's own marks on it", async () => {
+    const { t, reader } = await secondReaderTest(modules);
+    const { token } = await reader.action(api.apiTokens.create, {
+      name: "App",
+    });
+    expect((await savedByUrl(t, token, ARTICLE.url)).status).toBe(200);
+    expect(await (await savedByUrl(t, token, ARTICLE.url)).json()).toEqual({
+      saved: false,
+    });
+
+    const { articleId } = await (
+      await send(t, token, EXTENSION_ARTICLE)
+    ).json();
+    await reader.mutation(api.highlights.create, {
+      articleId,
+      kind: "highlight",
+      text: "shipped the same window",
+      paragraphIndex: 0,
+    });
+    await reader.mutation(api.userNotes.create, {
+      articleId,
+      selectedText: "shipped the same window",
+      content: "<p>Every reader copied the window.</p>",
+      contentPlain: "Every reader copied the window.",
+    });
+
+    const found = await (await savedByUrl(t, token, ARTICLE.url)).json();
+    expect(found).toEqual({
+      saved: true,
+      articleId,
+      title: ARTICLE.title,
+      notes: 1,
+      marks: 1,
+      readUrl: expect.stringMatching(/\/read\/[a-zA-Z0-9_-]+$/),
+    });
+    expect((await savedByUrl(t, token, "not a url")).status).toBe(400);
+  });
+
+  it("undoes an extension save and nothing else", async () => {
+    const { t, reader, readerLibraryId } = await secondReaderTest(modules);
+    const { token } = await reader.action(api.apiTokens.create, {
+      name: "App",
+    });
+    const { articleId } = await (
+      await send(t, token, EXTENSION_ARTICLE)
+    ).json();
+    expect((await undo(t, token, articleId)).status).toBe(200);
+    expect(await (await savedByUrl(t, token, ARTICLE.url)).json()).toEqual({
+      saved: false,
+    });
+    expect((await undo(t, token, articleId)).status).toBe(404);
+
+    const other = await (
+      await send(t, token, { ...ARTICLE, externalId: "some-other-app:1" })
+    ).json();
+    expect((await undo(t, token, other.articleId)).status).toBe(404);
+    expect(await t.run((ctx) => ctx.db.get(other.articleId))).not.toBeNull();
+  });
+
+  it("keeps an article once the reader has written on it", async () => {
+    const { t, reader } = await secondReaderTest(modules);
+    const { token } = await reader.action(api.apiTokens.create, {
+      name: "App",
+    });
+    const { articleId } = await (
+      await send(t, token, EXTENSION_ARTICLE)
+    ).json();
+    await reader.mutation(api.userNotes.create, {
+      articleId,
+      selectedText: "shipped the same window",
+      content: "<p>Mine.</p>",
+      contentPlain: "Mine.",
+    });
+    expect((await undo(t, token, articleId)).status).toBe(409);
+    expect(await t.run((ctx) => ctx.db.get(articleId))).not.toBeNull();
+  });
+
+  it("keeps one reader's save out of another's reach", async () => {
+    const { t, owner, reader } = await secondReaderTest(modules);
+    const mine = await reader.action(api.apiTokens.create, { name: "App" });
+    const theirs = await owner.action(api.apiTokens.create, { name: "App" });
+    const { articleId } = await (
+      await send(t, mine.token, EXTENSION_ARTICLE)
+    ).json();
+    expect((await undo(t, theirs.token, articleId)).status).toBe(404);
+    expect(
+      await (await savedByUrl(t, theirs.token, ARTICLE.url)).json(),
+    ).toEqual({ saved: false });
+    expect((await undo(t, mine.token, articleId)).status).toBe(200);
+  });
+});

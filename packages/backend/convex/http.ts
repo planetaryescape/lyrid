@@ -16,6 +16,7 @@ import { DEFAULT_USER_ID } from "./lib/constants";
 import { readerOrigins, readerPreflight, withReaderCors } from "./lib/cors";
 import { dictionaryEvidence } from "./lib/englishDefinition";
 import {
+  articlePathId,
   bearerToken,
   externalArticleSchema,
   highlightsPathArticleId,
@@ -1014,6 +1015,64 @@ http.route({
       articleId: result.articleId,
       readUrl: `${siteUrl()}/read/${result.articleId}`,
       created: result.created,
+    });
+  }),
+});
+
+http.route({
+  path: "/api/v1/saved",
+  method: "GET",
+  handler: httpAction(async (ctx, request) => {
+    const caller = await apiCaller(ctx, request);
+    if ("response" in caller) return caller.response;
+    const url = new URL(request.url).searchParams.get("url")?.trim() ?? "";
+    let valid = false;
+    try {
+      const parsed = new URL(url);
+      valid =
+        ["https:", "http:"].includes(parsed.protocol) && url.length <= 2048;
+    } catch {
+      valid = false;
+    }
+    if (!valid)
+      return apiJson(400, {
+        code: "invalid_request",
+        error: "Send ?url= with the page's address.",
+      });
+    const found = await ctx.runQuery(internal.externalApi.savedByUrl, {
+      userId: caller.userId,
+      url,
+    });
+    if (!found) return apiJson(200, { saved: false });
+    return apiJson(200, {
+      ...found,
+      readUrl: `${siteUrl()}/read/${found.articleId}`,
+    });
+  }),
+});
+
+http.route({
+  pathPrefix: "/api/v1/articles/",
+  method: "DELETE",
+  handler: httpAction(async (ctx, request) => {
+    const articleId = articlePathId(new URL(request.url).pathname);
+    if (!articleId)
+      return apiJson(404, { code: "not_found", error: "Not found." });
+    const caller = await apiCaller(ctx, request);
+    if ("response" in caller) return caller.response;
+    const result = await ctx.runMutation(
+      internal.externalApi.deleteExternalArticle,
+      { userId: caller.userId, articleId },
+    );
+    if (result.ok) return apiJson(200, { deleted: true });
+    if (result.reason === "has_notes")
+      return apiJson(409, {
+        code: "has_notes",
+        error: "You have written on this article, so it stays in your library.",
+      });
+    return apiJson(404, {
+      code: "not_found",
+      error: "No article this app saved with that ID.",
     });
   }),
 });
