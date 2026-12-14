@@ -304,7 +304,7 @@ The eye lands on the question, then on the one article already chosen. Time choi
 ### Reader, wide
 
 ```
- ← Desk                                                              Aa   ★   ♡   ⋯
+ ← Desk                                                                      Aa   ⋯
                                                   (title here once the heading scrolls away)
  ▕▔▔                The quiet cost of interruptions
  ▕▔▔▔               example.com · 7 min
