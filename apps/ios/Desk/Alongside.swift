@@ -9,16 +9,19 @@ struct ReadingSections {
   init(_ text: String) {
     let units = Array(text.utf16)
     let limit = 12
-    let size = max(3000, Int((Double(units.count) / Double(limit)).rounded(.up)))
+    let most = 120_000
+    let size = min(most, max(3000, Int((Double(units.count) / Double(limit)).rounded(.up))))
     let newline = UInt16(10)
     let stop = UInt16(46)
     let space = UInt16(32)
     var starts = [Int]()
     var ends = [Int]()
     var start = 0
-    while start < units.count && starts.count < limit {
+    while start < units.count {
       var end = min(units.count, start + size)
-      if end < units.count {
+      if starts.count >= limit - 1 && units.count - start <= most {
+        end = units.count
+      } else if end < units.count {
         let floor = start + Int(Double(size) * 0.7)
         let cut = (floor..<end).last { index in
           units[index] == newline
@@ -26,7 +29,6 @@ struct ReadingSections {
         }
         if let cut, cut > floor { end = cut + 1 }
       }
-      if starts.count == limit - 1 { end = units.count }
       starts.append(start)
       ends.append(end)
       start = end

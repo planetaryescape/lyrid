@@ -183,7 +183,7 @@ describe("splitIntoSections", () => {
     ).toHaveLength(1);
   });
 
-  it("caps long articles at 12 sections and keeps every sentence", () => {
+  it("cuts the text of an import pass into at most 12 sections and keeps every sentence", () => {
     const text = Array.from(
       { length: 2000 },
       (_, i) => `Sentence number ${i}.`,
