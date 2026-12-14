@@ -6,11 +6,9 @@ import { addReader, ownerTest, secondReaderTest } from "../test/owner";
 import { api, internal } from "./_generated/api";
 import authSchema from "./betterAuth/schema";
 import { articleProjection } from "./lib/articleMetadata";
-import {
-  ARTICLE_NOT_FOUND,
-  type ReadingCheckpoint,
-} from "./lib/readingActivity";
+import type { ReadingCheckpoint } from "./lib/readingActivity";
 import { initializeEmptyResume } from "./lib/readingResume";
+import { ARTICLE_NOT_FOUND, SESSION_NOT_FOUND } from "./lib/refusals";
 import { purgeReadingResumes } from "./readingResume";
 import schema from "./schema";
 
@@ -180,6 +178,23 @@ describe("compact Continue", () => {
     const tied = await t.query(api.sessions.getContinue, {});
     await t.mutation(api.readingActivity.checkpoint, newer);
     expect(await t.query(api.sessions.getContinue, {})).toEqual(tied);
+  });
+
+  it("refuses a checkpoint whose session is gone with a code", async () => {
+    const t = await ownerTest(modules);
+    const id = await t.run((ctx) =>
+      metadataContext(ctx).db.insert("articles", article()),
+    );
+    const sessionId = await t.mutation(api.sessions.create, {
+      requestedMinutes: 10,
+    });
+    await t.run((ctx) => ctx.db.delete(sessionId));
+    await expect(
+      t.mutation(api.readingActivity.checkpoint, {
+        ...snapshot(id),
+        sessionId,
+      }),
+    ).rejects.toMatchObject({ data: { code: SESSION_NOT_FOUND } });
   });
 
   it("honours source finish/reopen/removal and does not let late checkpoints revive finished articles", async () => {

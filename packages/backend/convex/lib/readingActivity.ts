@@ -1,8 +1,6 @@
 import { z } from "zod";
 import { MAX_PAGE_CELLS, unionCoverage } from "./readingPages";
 
-export const ARTICLE_NOT_FOUND = "ARTICLE_NOT_FOUND";
-
 export const pageCreditSchema = z.object({
   sourceId: z.string().min(1).max(100),
   coverage: z

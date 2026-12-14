@@ -193,6 +193,7 @@ import type * as lib_readingSections from "../lib/readingSections.js";
 import type * as lib_readingSession from "../lib/readingSession.js";
 import type * as lib_readwise from "../lib/readwise.js";
 import type * as lib_reflectionProtection from "../lib/reflectionProtection.js";
+import type * as lib_refusals from "../lib/refusals.js";
 import type * as lib_reportingTags from "../lib/reportingTags.js";
 import type * as lib_requestControl from "../lib/requestControl.js";
 import type * as lib_router from "../lib/router.js";
@@ -480,6 +481,7 @@ declare const fullApi: ApiFromModules<{
   "lib/readingSession": typeof lib_readingSession;
   "lib/readwise": typeof lib_readwise;
   "lib/reflectionProtection": typeof lib_reflectionProtection;
+  "lib/refusals": typeof lib_refusals;
   "lib/reportingTags": typeof lib_reportingTags;
   "lib/requestControl": typeof lib_requestControl;
   "lib/router": typeof lib_router;
