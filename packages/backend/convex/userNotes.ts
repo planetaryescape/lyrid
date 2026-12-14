@@ -22,6 +22,7 @@ import {
   validateIndex,
   validateNote,
 } from "./lib/readerBodies";
+import { ANNOTATION_NOT_FOUND, missing, NOTE_NOT_FOUND } from "./lib/refusals";
 
 export const create = mutation({
   args: {
@@ -34,6 +35,7 @@ export const create = mutation({
     prompt: v.optional(v.string()),
     content: v.string(),
     contentPlain: v.string(),
+    clientKey: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const article = await requireArticle(ctx, args.articleId, ctx.readerId);
@@ -41,6 +43,22 @@ export const create = mutation({
     assertBytes(args.selectedText, 32_000, "Selection");
     if (args.prompt) assertBytes(args.prompt, 16_000, "Prompt");
     validateIndex(args.unitIndex, "unit");
+    const { clientKey } = args;
+    if (clientKey !== undefined) {
+      if (!clientKey || clientKey.length > 128)
+        throw new Error("Invalid note key");
+      const existing = await ctx.db
+        .query("userNotes")
+        .withIndex("by_user_client_key", (q) =>
+          q.eq("userId", ctx.readerId).eq("clientKey", clientKey),
+        )
+        .unique();
+      if (existing) {
+        if (existing.articleId !== args.articleId)
+          throw new Error("Note key already used for a different article");
+        return existing._id;
+      }
+    }
     let annotationId = args.annotationId;
     if (annotationId) {
       // The annotation may since have been replaced, but never another reader's
@@ -51,7 +69,7 @@ export const create = mutation({
           annotation.articleId !== args.articleId ||
           annotation.unitIndex !== args.unitIndex)
       )
-        throw new Error("Annotation not found");
+        throw missing(ANNOTATION_NOT_FOUND);
       // Replaced while the reader was writing: keep the note as their own,
       // anchored by its passage, so it still sits beside its line
       if (!annotation) annotationId = undefined;
@@ -62,6 +80,7 @@ export const create = mutation({
       articleId: args.articleId,
       selectedText: args.selectedText,
       licensedQuote: article.bible?.displayVersionId ? true : undefined,
+      clientKey: args.clientKey,
       selectedStartOffset: args.selectedStartOffset,
       selectedEndOffset: args.selectedEndOffset,
       unitIndex: args.unitIndex,
@@ -86,7 +105,7 @@ export const update = mutation({
   },
   handler: async (ctx, args) => {
     const note = await ctx.db.get("userNotes", args.noteId);
-    if (note?.userId !== ctx.readerId) throw new Error("Note not found");
+    if (note?.userId !== ctx.readerId) throw missing(NOTE_NOT_FOUND);
     validateNote(args.content, args.contentPlain);
     const inputChanged =
       noteIndexInput(note) !== noteIndexInput({ ...note, ...args });
@@ -110,7 +129,7 @@ export const remove = mutation({
   args: { noteId: v.id("userNotes") },
   handler: async (ctx, args) => {
     const note = await ctx.db.get("userNotes", args.noteId);
-    if (note?.userId !== ctx.readerId) throw new Error("Note not found");
+    if (note?.userId !== ctx.readerId) throw missing(NOTE_NOT_FOUND);
     await cancelIndexWake(ctx, note);
     await ctx.db.delete(args.noteId);
     // Its links go in small batches of their own, so a heavily linked note
@@ -314,7 +333,7 @@ export const retryIndex = mutation({
   handler: async (ctx, args) => {
     const note = await ctx.db.get(args.noteId);
     if (note?.userId !== ctx.readerId || !(await activeNote(ctx, note)))
-      throw new Error("Note not found");
+      throw missing(NOTE_NOT_FOUND);
     if (
       note.noteIndex?.status === "failed" ||
       note.noteIndex?.status === "unavailable"

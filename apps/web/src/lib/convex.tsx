@@ -6,6 +6,7 @@ import { AuthGate } from "@/components/auth-gate";
 import { authClient } from "./auth-client";
 import { fetchTokenWithRetry, useAuthNonce } from "./auth-retry";
 import { rememberConvexToken, setTokenSession } from "./convex-token";
+import { confirmedSignOut, IOSReader } from "./ios-reader";
 
 const convex = new ConvexReactClient(
   process.env.NEXT_PUBLIC_CONVEX_URL as string,
@@ -17,10 +18,18 @@ const convex = new ConvexReactClient(
 export function ConvexClientProvider({ children }: { children: ReactNode }) {
   return (
     <ConvexProviderWithAuth client={convex} useAuth={useReaderAuth}>
+      <ReaderConnection />
       <MotionConfig reducedMotion="user">
-        <AuthGate>{children}</AuthGate>
+        <AuthGate convexClient={convex}>{children}</AuthGate>
       </MotionConfig>
     </ConvexProviderWithAuth>
+  );
+}
+
+function ReaderConnection() {
+  const { data, isPending, error } = authClient.useSession();
+  return (
+    <IOSReader signedOut={confirmedSignOut(Boolean(data), isPending, error)} />
   );
 }
 

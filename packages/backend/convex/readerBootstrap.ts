@@ -5,6 +5,7 @@ import { query } from "./functions";
 import { unitFormat } from "./lib/bookFormat";
 import { nextUnitIndex } from "./lib/bookPicks";
 import { readerArticle } from "./lib/readerArticle";
+import { withUnitText } from "./lib/sharedText";
 
 export const readerKey = query({ args: {}, handler: (ctx) => ctx.readerId });
 
@@ -53,7 +54,7 @@ export const get = query({
     }
     if (!Number.isInteger(index) || index < 0)
       throw new Error("Invalid book part");
-    const unit = await ctx.db
+    const row = await ctx.db
       .query("bookUnits")
       .withIndex("by_userId_and_articleId_and_index", (q) =>
         q
@@ -62,6 +63,7 @@ export const get = query({
           .eq("index", index),
       )
       .unique();
+    const unit = row && (await withUnitText(ctx, row));
     return {
       feed,
       readingTimeZone,

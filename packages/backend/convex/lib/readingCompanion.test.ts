@@ -413,6 +413,27 @@ describe("readingCompanion", () => {
       ).not.toContain("selected usage");
     });
 
+    it("offers Define the dictionary's senses as evidence, and no other tool", () => {
+      const senses = ["noun: a tall wading bird"];
+      const prompt = (mode: "define" | "explain") =>
+        buildCompanionPrompt(
+          companionRequestSchema.parse({
+            mode,
+            title: "Docks",
+            paragraphs: ["The crane lifted the steel."],
+            selection: "crane",
+            paragraphIndex: 0,
+          }),
+          null,
+          null,
+          null,
+          null,
+          senses,
+        ).messages[0].content;
+      expect(prompt("define")).toContain(senses[0]);
+      expect(prompt("define")).toContain("never as the answer");
+      expect(prompt("explain")).not.toContain(senses[0]);
+    });
     it("adds the summary as background when there is one", () => {
       const { messages } = buildCompanionPrompt(request({}), {
         thesis: "Prices drive demand.",

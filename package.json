@@ -40,6 +40,7 @@
     "typescript": "^5.9.3"
   },
   "patchedDependencies": {
-    "css-tree@3.1.0": "patches/css-tree@3.1.0.patch"
+    "css-tree@3.1.0": "patches/css-tree@3.1.0.patch",
+    "convex-test@0.0.54": "patches/convex-test@0.0.54.patch"
   }
 }

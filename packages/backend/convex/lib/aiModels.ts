@@ -21,6 +21,7 @@ import { resolveTarget } from "./providerTarget";
 import { interruptible, requestAttempt } from "./requestControl";
 import type { ProviderTarget } from "./router";
 
+const YIELD_DEADLINE_MS = 140_000;
 const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 
 export interface GenerationTelemetry {
@@ -184,6 +185,7 @@ export async function generateObjectWithFallback<T>(options: {
   targets: ProviderTarget[];
   /** Bound output reservation for tasks that need only a short response. */
   maxOutputTokens?: number;
+  reasoningEffort?: "low" | "medium" | "high";
   /** Opt in to OpenRouter's deny-data-collection provider routing policy. */
   denyDataCollection?: boolean;
   /** Told about each failure, so a ChatGPT connection can record its state. */
@@ -201,9 +203,10 @@ export async function generateObjectWithFallback<T>(options: {
   let lastError: unknown;
   for (const [index, target] of options.targets.entries()) {
     options.signal?.throwIfAborted();
+    const deadlineMs = options.deadlineMs ?? 240_000;
     const attempt = requestAttempt(
       options.signal,
-      options.deadlineMs ?? 240_000,
+      target.yields ? Math.min(deadlineMs, YIELD_DEADLINE_MS) : deadlineMs,
     );
     try {
       const isLast = index === options.targets.length - 1;
@@ -229,7 +232,7 @@ export async function generateObjectWithFallback<T>(options: {
           await options.onFailure?.(error).catch(() => {});
           // The plan's own limits are the reader's to see, not a reason to
           // quietly spend one of their API keys instead
-          if (isTerminalChatGPTError(error))
+          if (isTerminalChatGPTError(error) && !target.yields)
             throw new ConvexError(error.readerMessage);
           if (!isLast) {
             console.error(`${target.id} failed`);
@@ -307,6 +310,7 @@ async function generateParsedObject<T>(
     prompt?: string;
     system?: string;
     maxOutputTokens?: number;
+    reasoningEffort?: "low" | "medium" | "high";
     maxParseAttempts?: 1 | 2;
     onGeneration?: (event: GenerationTelemetry) => void;
     signal: AbortSignal;
@@ -324,6 +328,13 @@ async function generateParsedObject<T>(
         prompt: options.prompt ?? "",
         system: options.system,
         maxOutputTokens: options.maxOutputTokens,
+        ...(options.reasoningEffort
+          ? {
+              providerOptions: {
+                openai: { reasoningEffort: options.reasoningEffort },
+              },
+            }
+          : {}),
         abortSignal: options.signal,
         // The application owns fallback and parse retry; avoid hidden SDK spend.
         maxRetries: 0,

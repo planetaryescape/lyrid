@@ -283,6 +283,7 @@ describe("narration.prepare", () => {
     const router = await import("./lib/router");
     vi.spyOn(router, "loadReaderAI").mockResolvedValueOnce({
       providers: ["chatgpt", "openrouter"],
+      panel: () => null,
       chain: () => [
         {
           id: "chatgpt:fixture",
@@ -308,6 +309,36 @@ describe("narration.prepare", () => {
     expect(model.generate).not.toHaveBeenCalled();
   });
 
+  it("prepares speech with the chosen key while a plan is connected", async () => {
+    const f = await fixture();
+    const router = await import("./lib/router");
+    const key = {
+      id: "openrouter:openai/gpt-6-luna",
+      model: "openai/gpt-6-luna",
+      name: "Key",
+      provider: "openrouter" as const,
+      apiKey: KEY,
+    };
+    const plan = {
+      id: "chatgpt:gpt-6-luna",
+      model: "gpt-6-luna",
+      name: "Plan",
+      provider: "chatgpt" as const,
+      apiKey: "",
+      yields: true as const,
+    };
+    vi.spyOn(router, "loadReaderAI").mockResolvedValueOnce({
+      providers: ["chatgpt", "openrouter"],
+      panel: () => null,
+      chain: (_role, options) =>
+        options?.plan === false ? [key] : [plan, key],
+      embedder: () => null,
+      noteFailure: async () => {},
+    });
+    await f.call();
+    expect(model.generate.mock.calls[0][0].targets).toEqual([key]);
+  });
+
   it("removes uncapped fallbacks and truncates even an oversized future chain to two dispatches", async () => {
     const f = await fixture();
     const router = await import("./lib/router");
@@ -320,6 +351,7 @@ describe("narration.prepare", () => {
     };
     vi.spyOn(router, "loadReaderAI").mockResolvedValueOnce({
       providers: ["openrouter"],
+      panel: () => null,
       chain: () => [target, { ...target, provider: "chatgpt" }, target, target],
       embedder: () => null,
       noteFailure: async () => {},

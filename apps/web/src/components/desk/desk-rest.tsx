@@ -7,6 +7,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { BookPosition } from "@/components/book-position";
+import { useOffline } from "@/lib/offline/context";
+import { offlineContinueItem } from "@/lib/offline/library";
 import { useShortcuts } from "@/lib/shortcuts";
 
 const LABEL =
@@ -41,8 +43,13 @@ function continueHref(item: {
 /** `c` opens the article in progress, even while a chosen time covers its card. */
 export function ContinueShortcut() {
   const router = useRouter();
+  const { status, articles, outbox } = useOffline();
   const resume = useQuery(api.sessions.getContinue);
-  const inProgress = resume?.ready ? resume.item : undefined;
+  const inProgress = status.isOfflineMode
+    ? offlineContinueItem(articles, outbox)
+    : resume?.ready
+      ? resume.item
+      : undefined;
   useShortcuts(
     {
       c: () => {
@@ -58,14 +65,23 @@ export function ContinueShortcut() {
 /** What the slot holds when no time is chosen. Never a count of the pile. */
 export function DeskRest({ showKeys }: { showKeys: boolean }) {
   const reduced = useReducedMotion();
+  const { status, articles, outbox } = useOffline();
   const resume = useQuery(api.sessions.getContinue);
-  const inProgress = resume?.ready ? resume.item : undefined;
-  const overview = useQuery(api.home.counts, inProgress === null ? {} : "skip");
+  const inProgress = status.isOfflineMode
+    ? offlineContinueItem(articles, outbox)
+    : resume?.ready
+      ? resume.item
+      : undefined;
+  const overview = useQuery(
+    api.home.counts,
+    !status.isOfflineMode && inProgress === null ? {} : "skip",
+  );
   const dueForReview = useQuery(
     api.lovedArticles.getDueForReview,
-    inProgress === null ? {} : "skip",
+    !status.isOfflineMode && inProgress === null ? {} : "skip",
   );
   const onboarding =
+    !status.isOfflineMode &&
     inProgress === null &&
     dueForReview?.length === 0 &&
     overview?.annotatedTotal === 0;
@@ -74,14 +90,15 @@ export function DeskRest({ showKeys }: { showKeys: boolean }) {
   const advanceReview = useMutation(api.lovedArticles.advanceReview);
   const snoozeReview = useMutation(api.lovedArticles.snooze);
 
-  if (resume && !resume.ready)
+  if (!status.isOfflineMode && resume && !resume.ready)
     return (
       <p className="text-[15px] text-[var(--ink-soft)]">
         Preparing your saved reading place…
       </p>
     );
   if (inProgress === undefined) return null;
-  if (!inProgress && dueForReview === undefined) return null;
+  if (!status.isOfflineMode && !inProgress && dueForReview === undefined)
+    return null;
   const revisit = dueForReview?.find((entry) => entry !== null) ?? null;
 
   let content: ReactNode = null;

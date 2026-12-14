@@ -156,11 +156,16 @@ function ProviderRow({
 
 const CHATGPT_USAGE_URL = "https://chatgpt.com/settings/usage";
 
+const CHATGPT_IN_APP =
+  "To connect your plan, open Settings in the Marginalia app on your iPhone or iPad.";
+
 const CHATGPT_RESULTS: Record<string, string> = {
   connected: "ChatGPT connected.",
   plan_disabled:
     "ChatGPT connected, but plan usage wasn't allowed, so your plan can't answer here yet.",
   denied: "ChatGPT sign-in was cancelled.",
+  different_account:
+    "That's a different ChatGPT account. Disconnect the current one first.",
   expired: "That ChatGPT sign-in expired. Try again.",
   failed: "Couldn't connect ChatGPT. Try again.",
 };
@@ -193,6 +198,7 @@ function ChatGPTPlan({
 
   if (!state) return null;
   const connection = state.connection;
+  const inApp = state.signIn === "app";
 
   async function connect(consent = false) {
     setConfirming(null);
@@ -257,8 +263,19 @@ function ChatGPTPlan({
           {connection.message && (
             <p className="mt-2 text-sm">{connection.message}</p>
           )}
+          {connection.status === "connected" &&
+            connection.limit &&
+            connection.limit.until > Date.now() && (
+              <p className="mt-2 text-sm">
+                {connection.limit.message} OpenAI models use your API keys for
+                now, if you have any.
+              </p>
+            )}
           <div className="mt-2 flex flex-wrap items-center gap-3 text-sm">
-            {connection.status === "reconnect" && (
+            {inApp && connection.status !== "connected" && (
+              <span>{CHATGPT_IN_APP}</span>
+            )}
+            {!inApp && connection.status === "reconnect" && (
               <button
                 className={primaryControl}
                 disabled={busy}
@@ -267,7 +284,7 @@ function ChatGPTPlan({
                 Continue with ChatGPT
               </button>
             )}
-            {connection.status === "plan_disabled" && (
+            {!inApp && connection.status === "plan_disabled" && (
               <button
                 className={quietControl}
                 disabled={busy}
@@ -282,7 +299,7 @@ function ChatGPTPlan({
               rel="noreferrer"
               className={textControl}
             >
-              ChatGPT usage
+              Manage usage
             </a>
           </div>
         </>
@@ -292,17 +309,21 @@ function ChatGPTPlan({
             <span className="font-medium">ChatGPT plan</span>
             <span className="text-[var(--reader-muted)]">
               {" "}
-              · Answers, summaries and marginalia from your ChatGPT plan. Search
-              still needs an OpenAI or OpenRouter key.
+              · OpenAI models use your ChatGPT plan first, then your API keys.
+              Search still needs an OpenAI or OpenRouter key.
             </span>
           </p>
-          <button
-            className={`${quietControl} mt-2`}
-            disabled={busy}
-            onClick={() => void connect()}
-          >
-            {busy ? "Opening ChatGPT…" : "Continue with ChatGPT"}
-          </button>
+          {inApp ? (
+            <p className="mt-2 text-sm">{CHATGPT_IN_APP}</p>
+          ) : (
+            <button
+              className={`${quietControl} mt-2`}
+              disabled={busy}
+              onClick={() => void connect()}
+            >
+              {busy ? "Opening ChatGPT…" : "Continue with ChatGPT"}
+            </button>
+          )}
         </div>
       )}
       {error && (

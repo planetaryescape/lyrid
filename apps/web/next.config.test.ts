@@ -60,3 +60,11 @@ describe("legacy Vercel alias redirect", () => {
     expect(location).not.toContain(fragment);
   });
 });
+
+it("serves the Apple domain association as JSON on the reader domain", async () => {
+  const response = await responseFor(
+    "https://reader.bhekani.com/.well-known/apple-app-site-association",
+  );
+  expect(response.headers.get("content-type")).toBe("application/json");
+  expect(response.headers.get("location")).toBeNull();
+});

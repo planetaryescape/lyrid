@@ -53,7 +53,7 @@ export const generate = internalAction({
       const ai = await loadReaderAI(ctx, claim.userId, {
         signal: attempt.signal,
       });
-      const target = ai.chain("deep")[0];
+      const target = ai.chain("deep", { plan: false })[0];
       if (
         !target ||
         target.id !== claim.modelId ||

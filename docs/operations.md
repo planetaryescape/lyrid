@@ -45,6 +45,8 @@ Better Auth rate-limits every auth route at 100 requests a minute per client, wi
 
 `convex/accountArchive.ts` exposes only internal administrator functions, not a public upload or signup endpoint. `inspect` checks a projected article without writing; `importOne` restores that article, its Reader highlights, available recent interactions and saved position in one transaction. The caller must pin the destination origin and verify the complete source archive checksum before applying a plan. A claimed destination owner is required; restored records belong to the owner's existing library.
 
+An article that shares its text with another entry has a `bodyId` and no `content` in a raw snapshot. A projection for this importer must take `content` and `contentHtml` from the `sharedTexts` row that `bodyId` names, because the parser rejects an article without text.
+
 The version-one parser deliberately supports the observed article/Reader-highlight export. Unsupported nonempty notes, annotations, saved items and other collections are rejected, not silently discarded. This is not a general replacement for a Convex database snapshot.
 
 Original document IDs are remapped. Reader document IDs identify duplicates; different Reader documents remain separate even when URL normalization groups them together. An existing matching article with different text is a conflict, not an overwrite. Existing matching metadata and library preferences remain intact. Source timestamps are retained in application fields; destination system IDs and creation timestamps are new.
@@ -104,6 +106,24 @@ Include owner/auth component records in backups. Rolling back only the frontend 
 
 ## Current deployment
 
+**2026-12-14 Keep without a connection:** the backend and the Vercel frontend `dpl_Gm7C5htqes3ngMzSA1YPywjNxCuP` both run `5eecb2c9` (#145), live from 17:13:36 UTC. The snapshot before that backend update is `marginalia-before-keep-offline.zip`. To roll back, promote `dpl_4MbYTAjBYKCxd636benqMrAr8Km3` and leave the backend as it is. See [the release](releases/2026-12-14-keep-offline.md).
+
+**Earlier on 2026-12-14, More margin notes in long texts:** the backend and the Vercel frontend `dpl_4MbYTAjBYKCxd636benqMrAr8Km3` both ran `73d706c1` (#144), live from 16:56:24 UTC. The snapshot before that backend update is `marginalia-before-more-notes-long-texts.zip`. To roll back, promote `dpl_CSASJzZ8QtZujQ6eonhF2oTieimc`. The backend can stay, because the older website does not send the new optional argument. See [the release](releases/2026-12-14-more-notes-long-texts.md).
+
+**Earlier on 2026-12-14, shared library, More margin notes, Copy and note stepping:** the backend and the Vercel frontend `dpl_CSASJzZ8QtZujQ6eonhF2oTieimc` both ran `99205fbf` (#142, which includes #140), live from 15:36:51 UTC. The snapshot before that backend update is `marginalia-before-shared-library.zip`. `sharedTextBackfill:run` ran once after the update and does not need another run. To roll back, promote `dpl_34FSDmZKQkRa33GmZGdP6LwjQ49r` and leave the backend as it is. See [the release](releases/2026-12-14-shared-library.md).
+
+**Earlier on 2026-12-14, keep a margin note:** the backend and the Vercel frontend `dpl_34FSDmZKQkRa33GmZGdP6LwjQ49r` both ran `d98b22a1` (#139), live from 12:50:08 UTC. The snapshot before that backend update is `marginalia-before-keep-margin-note.zip`. The frontend before it was `dpl_7j9dEyWKXqjahbQmUsLBSFa34L58`. See [the release](releases/2026-12-14-keep-margin-note.md).
+
+**Earlier on 2026-12-14, lint clean-up:** the Vercel frontend `dpl_7j9dEyWKXqjahbQmUsLBSFa34L58` ran `38595b62` (#136), live from 11:47:37 UTC. It was a website-only change with no change in behaviour. The frontend before it was `dpl_Gj7pzUL4jaisTDQbxMqVrAFREEW6`.
+
+**Earlier on 2026-12-14, shared sign-in sentence:** the Vercel frontend `dpl_Gj7pzUL4jaisTDQbxMqVrAFREEW6` ran `1546256d` (#134), live from 11:15:11 UTC. It was a website-only change with no change in behaviour. The frontend before it was `dpl_6y96LBdkER58rZMqMyg6WjuQjMqZ`.
+
+**Earlier on 2026-12-14, outbox refusal codes:** the backend and the Vercel frontend `dpl_6y96LBdkER58rZMqMyg6WjuQjMqZ` both ran `a471db79` (#132). The snapshot before that backend update is `marginalia-before-outbox-refusal-codes.zip`. See [the release](releases/2026-12-14-outbox-refusal-codes.md).
+
+**Earlier on 2026-12-14, offline copy gaps:** the backend and the Vercel frontend `dpl_8rUL6SNcvMBTaouRGugW4uFuuYKd` both ran `d33b649e` (#129). The snapshot before that backend update is `marginalia-before-offline-gaps.zip`. See [the release](releases/2026-12-14-offline-copy-gaps.md).
+
+**Earlier on 2026-12-14, offline reading:** the backend and the Vercel frontend `dpl_2ddNBsvrVqhvwiNFLh7fgN6Qkise` both ran `4fd4eed5` (#127, which includes #126). The snapshot before that backend update is `marginalia-before-offline-reading.zip`. See [the release](releases/2026-12-14-offline-reading.md), which also records 24 seconds of failed sign-in. Releases between 2026-10-29 and this one are not recorded here.
+
 **2026-10-29 topic text-match first card:** the backend and the Vercel frontend `dpl_AfKTmZHwj33QF2ygw8t8q3LHdau7` both run `8d02cce`, the Deep Study release below plus #82. The snapshot before that backend update is `marginalia-before-main-781ff29.zip`. See [the release](releases/2026-10-29-topic-text-first-card.md), which also records a wrong website served from 17:53 to 17:57.
 
 **2026-10-29 Deep study quality:** backend `stoic-hare-718` and frontend `dpl_CKLTAKHC65y9HrKHYyyNbrx9KEAM` run merged source `cec94f5` (#81). The live owner-contract study/follow-up and supplemental-source readback passed on Gemini 3.8 Flash. Signed-in Dia checks passed saved-study reopening, supplemental citations after reload and Stop during refresh. A blinded quality comparison remains unverified. See [the release](releases/2026-10-29-deep-study-quality.md).
@@ -160,14 +180,36 @@ cd packages/backend
 bunx convex dev --once
 ```
 
-Set `NEXT_PUBLIC_CONVEX_URL` and `NEXT_PUBLIC_CONVEX_SITE_URL` in Vercel to the chosen backend URLs. Never include backend provider keys in Vercel public variables. From the repository root:
+Set `NEXT_PUBLIC_CONVEX_URL` and `NEXT_PUBLIC_CONVEX_SITE_URL` in Vercel to the chosen backend URLs. Never include backend provider keys in Vercel public variables. The commands below name the existing reader's Vercel project and scope. For a new installation, replace both with your own in every command. From the repository root:
 
 ```bash
-vercel deploy --prod --yes
-vercel ls --scope planetaryescape
+vercel link --yes --project marginalia --scope planetaryescape
+vercel pull --yes --environment=production --scope planetaryescape
+grep -E '^NEXT_PUBLIC_[A-Z_]+=.*\[SENSITIVE\]' .vercel/.env.production.local
 ```
 
-These commands upload and change the public app. `vercel.json` installs with Bun, builds `apps/web` and serves `apps/web/.next`. `.vercelignore` keeps local caches, dependencies and populated env files out of uploads; inspect inputs with `vercel deploy --dry --format=json` if an upload is unexpectedly large. Turbo's build outputs exclude the running dev server's `.next/dev` cache.
+Vercel hides sensitive variables from `vercel pull` and writes `[SENSITIVE]` in their place. A build accepts that text as the value of a public variable without an error. A server-only secret can stay hidden, because the build does not read it, so the `grep` looks only at `NEXT_PUBLIC_` variables. It must find nothing. The existing reader's two Convex addresses are saved as readable variables since 2026-12-14. If the `grep` finds a variable, save it again in Vercel as a readable one (`vercel env add <name> production --no-sensitive --force`) and pull again. A variable that is already set in the shell replaces the pulled value, so the build command removes both Convex URLs from its environment. Build, then check the output:
+
+```bash
+env -u NEXT_PUBLIC_CONVEX_URL -u NEXT_PUBLIC_CONVEX_SITE_URL vercel build --yes --prod
+grep -rlF '[SENSITIVE]' .vercel/output
+grep -rhoE 'https://[a-z0-9.-]+\.convex\.(cloud|site)' .vercel/output | sort -u
+```
+
+The first `grep` must find nothing. The second must list the chosen backend's `.convex.cloud` and `.convex.site` addresses. The only other address is `happy-otter-123`, an example inside the Convex library. Then upload without moving the reader domain:
+
+```bash
+vercel deploy --prebuilt --prod --skip-domain --yes --scope planetaryescape
+vercel curl /api/auth/get-session --deployment <new-url> -- -s -i
+```
+
+The auth request must return 200. Only then move the reader domain:
+
+```bash
+vercel promote <new-url> --yes --scope planetaryescape
+```
+
+`vercel link` and `vercel pull` can change `.gitignore`; discard that change. These commands upload and change the public app. `vercel.json` installs with Bun, builds `apps/web` and serves `apps/web/.next`. `.vercelignore` keeps local caches, dependencies and populated env files out of uploads; inspect inputs with `vercel deploy --dry --format=json` if an upload is unexpectedly large. Turbo's build outputs exclude the running dev server's `.next/dev` cache.
 
 After deploy, verify the reader domain, not just the generated deployment URL:
 
@@ -237,29 +279,35 @@ Without a usable key, marginalia are skipped (`annotationStatus: "skipped"`, `sk
 - Articles skipped before skip reasons were recorded aren't included. Open them and use **Re-annotate**.
 - `actions/embedReaderActivity:backfill` takes a `userId` and embeds only that library's highlights and threads, for running by hand.
 
-## ChatGPT plan (off by default)
+## ChatGPT plan
 
-Readers can answer with their ChatGPT plan through Sign in with ChatGPT, but only after OpenAI approves this hosted app. Until then, leave it off. With any of the values below missing, the reader shows no ChatGPT option, `/api/chatgpt/callback` completes nothing (signed-in readers get a 404) and AI requests behave exactly as before.
+Readers can answer with their ChatGPT plan through Sign in with ChatGPT. There are two ways to offer it. With neither set up, the reader shows no ChatGPT option, `/api/chatgpt/callback` completes nothing (signed-in readers get a 404) and AI requests behave as if the feature did not exist.
 
-OpenAI's open-source `dynamic_agent_client` flow needs a `127.0.0.1` loopback callback, so it can't serve a hosted reader and isn't used here. Apply through OpenAI's [interest form](https://openai.com/form/sign-in-with-chatgpt-interest/) to get a hosted client.
+`CHATGPT_PLAN_ENABLED=true` and `PROVIDER_KEYS_ENCRYPTION_KEY` are needed for both. ChatGPT tokens are sealed with that key, bound to the reader. Rotating it means every reader has to connect ChatGPT again. Set all values on the Convex deployment, not in Vercel.
 
-After approval, set these on the Convex deployment (not in Vercel):
+**The owner's own plan.** OpenAI lets [open-source and self-hosted apps](https://developers.openai.com/siwc/token-sharing-open-source) do this without an application. Set one more value:
 
 | Variable | Value |
 | --- | --- |
-| `CHATGPT_PLAN_ENABLED` | `true` |
+| `CHATGPT_HOST_ID` | `urn:uuid:` and a new lowercase UUIDv4. Generate it once for the deployment and keep it |
+
+The owner opens Settings in the iPhone or iPad app and chooses **Continue with ChatGPT**. The app catches OpenAI's answer on a `127.0.0.1` address on the device and passes the one-time code to the server. The server exchanges it and keeps the tokens; the device never sees them. OpenAI issues a client ID on the first sign-in, and the server reuses it. Every other reader is refused.
+
+**Every reader's plan.** A hosted app needs OpenAI's approval first. Apply through its [interest form](https://openai.com/form/sign-in-with-chatgpt-interest/). After approval, set these. They take over from `CHATGPT_HOST_ID`:
+
+| Variable | Value |
+| --- | --- |
 | `CHATGPT_CLIENT_ID` | The client ID OpenAI issues |
 | `CHATGPT_REDIRECT_URI` | The exact HTTPS callback registered with OpenAI: `https://reader.bhekani.com/api/chatgpt/callback` |
 | `CHATGPT_CLIENT_SECRET` | Optional. Only for a confidential client; it's sent by HTTP Basic auth to the token endpoint, never in a request body |
 
-`PROVIDER_KEYS_ENCRYPTION_KEY` must also be set: ChatGPT tokens are sealed with it, bound to the reader. Rotating it means every reader has to connect ChatGPT again.
-
 What readers get:
 
-- **Continue with ChatGPT** in Your account → AI providers. The callback finishes only for the signed-in reader who started it, within ten minutes.
+- **Continue with ChatGPT** in the app's Settings, or in Your account → AI providers once hosted sign-in is set up. The callback finishes only for the signed-in reader who started it, within ten minutes.
 - If they don't allow plan usage (`chatgpt.tokens.use.direct`), the connection is kept but never used for answers; the page offers to ask again.
+- When a plan lists the model a reader chose from OpenAI or OpenRouter, the plan answers first and the reader's key follows. This includes GPT in the council of readers. Deep study uses API keys only.
 - Answers, summaries, marginalia and search ranking can use the plan's models. Embeddings, and so Search and Ask your library, still need an OpenAI or OpenRouter key. Web search isn't offered through the plan.
-- When the plan's usage limit is reached, or the account isn't eligible, the reader sees that message with a link to [ChatGPT usage](https://chatgpt.com/settings/usage). The request doesn't silently move to their API keys. Network failures and OpenAI outages before the first word still fall back to their next model.
+- When the plan's usage limit is reached and the reader's key can use the same model, the key answers. The plan rests for 15 minutes, and settings show the limit with a link to [ChatGPT usage](https://chatgpt.com/settings/usage). A reader who chose a ChatGPT model itself, or has no key, sees the limit instead. Network failures and OpenAI outages before the first word still fall back to their next model.
 - **Disconnect** revokes the refresh token with OpenAI and deletes the tokens. If OpenAI doesn't confirm, the tokens are deleted anyway and the reader is told to disconnect in ChatGPT Settings too.
 - **Deleting an account** revokes that reader's refresh token too, best effort, before the purge removes the connection. It uses the client ID the token was issued to, so it still runs if ChatGPT has since been turned off. A failed revocation never blocks the deletion; after two minutes the purge removes the tokens regardless.
 

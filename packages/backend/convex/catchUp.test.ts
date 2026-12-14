@@ -30,7 +30,7 @@ afterEach(() => {
 
 /** Answers key checks, embeddings and annotation requests; records each call. */
 function mockProviders() {
-  const calls: { url: string; auth: string | null }[] = [];
+  const calls: { url: string; auth: string | null; personal: boolean }[] = [];
   vi.stubGlobal(
     "fetch",
     async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -38,6 +38,7 @@ function mockProviders() {
       calls.push({
         url,
         auth: new Headers(init?.headers).get("Authorization"),
+        personal: String(init?.body).includes("You add the personal notes"),
       });
       const request = init?.body ? JSON.parse(String(init.body)) : {};
       if (url.endsWith("/embeddings"))
@@ -78,7 +79,8 @@ function mockProviders() {
   );
   return {
     calls,
-    chats: () => calls.filter((c) => c.url.endsWith("/chat/completions")),
+    chats: () =>
+      calls.filter((c) => c.url.endsWith("/chat/completions") && !c.personal),
     embeds: () => calls.filter((c) => c.url.endsWith("/embeddings")),
   };
 }

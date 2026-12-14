@@ -153,9 +153,9 @@ export const run = internalAction({
         const storageId = await ctx.storage.store(
           new Blob([Uint8Array.from(image.bytes)], { type }),
         );
-        let url: string | null;
+        let stored: { url: string; adopted: boolean } | null;
         try {
-          url = await ctx.runMutation(internal.bookImages.register, {
+          stored = await ctx.runMutation(internal.bookImages.register, {
             ...args,
             articleId,
             storageId,
@@ -165,8 +165,8 @@ export const run = internalAction({
           await ctx.storage.delete(storageId);
           throw error;
         }
-        if (!url) {
-          await ctx.storage.delete(storageId);
+        if (!stored || stored.adopted) await ctx.storage.delete(storageId);
+        if (!stored) {
           await ctx.runMutation(internal.documentImports.fail, {
             ...args,
             failure: "unreadable",
@@ -178,7 +178,7 @@ export const run = internalAction({
           });
           return;
         }
-        urls.set(image.href, url);
+        urls.set(image.href, stored.url);
       }
       stage = "publish";
       for (let at = 0; at < book.units.length; at += 1) {

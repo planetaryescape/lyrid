@@ -4,6 +4,7 @@ import { useMutation } from "convex/react";
 import { motion } from "framer-motion";
 import { type MutableRefObject, useEffect, useRef, useState } from "react";
 import { createNoteAutosave } from "@/lib/note-autosave";
+import { useOffline } from "@/lib/offline/context";
 
 interface Reflection {
   _id: string;
@@ -46,6 +47,7 @@ const PROMPTS = [
 ];
 
 export function ReflectionBox({ reflection, flushRef }: ReflectionBoxProps) {
+  const { isOfflineMode } = useOffline().status;
   const [response, setResponse] = useState(reflection.userResponse ?? "");
   const [status, setStatus] = useState<"idle" | "saving" | "saved" | "error">(
     "idle",
@@ -60,6 +62,10 @@ export function ReflectionBox({ reflection, flushRef }: ReflectionBoxProps) {
   const autosave = useRef<ReturnType<typeof createNoteAutosave> | null>(null);
   if (!autosave.current)
     autosave.current = createNoteAutosave(async ({ plain }) => {
+      if (navigator.onLine === false) {
+        setStatus("error");
+        return false;
+      }
       setStatus("saving");
       try {
         await saveRef.current({
@@ -136,10 +142,13 @@ export function ReflectionBox({ reflection, flushRef }: ReflectionBoxProps) {
               ? "Saved"
               : status === "error"
                 ? "Couldn't save. Try again."
-                : ""}
+                : isOfflineMode
+                  ? "Connect to the internet to write here."
+                  : ""}
         </div>
         <textarea
           aria-label="Your reflection"
+          disabled={isOfflineMode}
           value={response}
           onChange={(e) => {
             const value = e.target.value;

@@ -286,7 +286,7 @@ describe("importing a book", () => {
     );
     // every unit is a row of its own, well under the 1 MiB document limit
     expect(
-      Math.max(...units.map((u) => u.content.length + u.contentHtml.length)),
+      Math.max(...units.map((u) => `${u.content}${u.contentHtml}`.length)),
     ).toBeLessThan(200_000);
     // the outline's minutes are the units' minutes
     for (const u of units)

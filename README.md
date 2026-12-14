@@ -2,7 +2,7 @@
 
 A personal reading desk with contextual AI marginalia, notes and a searchable library.
 
-Choose a reading window, continue an article, or find something by asking for it. While reading, explain a passage, follow connections to your notes, save highlights, or record what stayed with you. RSS, pasted links, optional Readwise Reader sync and articles sent from other apps feed the same library.
+Choose a reading window, continue an article, or find something by asking for it. While reading, explain a passage, follow connections to your notes, save highlights, or record what stayed with you. RSS, pasted links, optional Readwise Reader sync and articles sent from other apps feed the same library. The website keeps your unread library on each device, so you can [read and annotate without a connection](docs/mobile-and-pwa.md#read-and-write-offline).
 
 Readers sign in with a passkey or password, and each sees only their own library. Signup is closed: people request access and the owner approves them under **Readers**, which issues a one-time invite. Read [access control](docs/operations.md#access-control) before deploying your own copy.
 
@@ -48,7 +48,8 @@ bun run build
 - [Send articles in from other apps](docs/api.md)
 - [Import an Apple Books EPUB, highlights and notes](docs/apple-books-import.md)
 - [Use the reader and keyboard shortcuts](docs/reader-guide.md)
-- [Use your phone and install the PWA](docs/mobile-and-pwa.md)
+- [Use your phone, install the PWA and read offline in the browser](docs/mobile-and-pwa.md)
+- [Read and listen offline with the native iOS app](apps/ios/README.md)
 - [Understand the architecture](ARCHITECTURE.md)
 - [Product boundaries](PRODUCT.md) and [recorded decisions](docs/decisions.md)
 - [Web design conventions](apps/web/DESIGN.md)

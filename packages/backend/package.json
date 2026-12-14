@@ -7,12 +7,15 @@
   "main": "./convex/_generated/api.js",
   "types": "./convex/_generated/dataModel.d.ts",
   "exports": {
+    "./article-images": "./convex/lib/articleImages.ts",
     "./bible": "./convex/lib/bible.ts",
+    "./book-picks": "./convex/lib/bookPicks.ts",
     "./english-definition": "./convex/lib/englishDefinition.ts",
     "./scripture-study": "./convex/lib/scriptureStudy.ts",
     "./scripture-references": "./convex/lib/scriptureReferences.ts",
     "./reading-activity": "./convex/lib/readingActivity.ts",
     "./reading-pages": "./convex/lib/readingPages.ts",
+    "./refusals": "./convex/lib/refusals.ts",
     "./library-search": "./convex/lib/librarySearch.ts",
     "./local-context": "./convex/lib/localContext.ts",
     "./prepared-representation": "./convex/lib/preparedRepresentation.ts",
@@ -55,6 +58,7 @@
     "@edge-runtime/vm": "5.0.0",
     "@types/node": "^25.0.9",
     "convex-test": "0.0.54",
+    "happy-dom": "20.14.5",
     "typescript": "^5.9.3",
     "vite": "8.3.2",
     "vitest": "^4.1.2"

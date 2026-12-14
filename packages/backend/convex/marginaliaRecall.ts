@@ -12,6 +12,7 @@ import {
   recallHash,
   textBytes,
 } from "./lib/marginaliaRecallBudget";
+import { articleWithText } from "./lib/sharedText";
 
 const ref = v.union(
   v.object({ kind: v.literal("chunk"), id: v.id("noteChunks") }),
@@ -81,13 +82,15 @@ function compact(
         .join("\n");
     } else if ("turns" in row) {
       source = `thread:${row._id}:${row.updatedAt}`;
-      const action = {
-        ask: "Asked about",
-        explain: "Asked to explain",
-        simplify: "Asked to simplify",
-        define: "Asked to define in context",
-        article: "Asked about the article",
-      }[row.mode];
+      const action = row.annotation
+        ? "Kept a margin note on"
+        : {
+            ask: "Asked about",
+            explain: "Asked to explain",
+            simplify: "Asked to simplify",
+            define: "Asked to define in context",
+            article: "Asked about the article",
+          }[row.mode];
       const answer =
         row.turns.find((t) => t.role === "assistant")?.content ?? "";
       // Bound while accumulating; never transport or join the full history.
@@ -107,7 +110,7 @@ function compact(
         row.question ? `Question: ${clipRecallText(row.question, 2048)}` : "",
         followUps ? `Follow-ups: ${followUps}` : "",
         answer
-          ? `Answer began: ${answer.split(/\n{2,}/, 1)[0].slice(0, 300)}`
+          ? `${row.annotation ? "Note" : "Answer"} began: ${answer.split(/\n{2,}/, 1)[0].slice(0, 300)}`
           : "",
       ]
         .filter(Boolean)
@@ -160,7 +163,7 @@ export const article = internalQuery({
   args: { userId: v.string(), articleId: v.id("articles") },
   handler: async (ctx, args) => {
     if (!(await active(ctx, args.userId))) return null;
-    const row = await ctx.db.get("articles", args.articleId);
+    const row = await articleWithText(ctx, args.articleId);
     if (!row || row.userId !== args.userId) return null;
     const excerpt = (row.excerpt ?? row.content ?? "")
       .replace(/\s+/g, " ")

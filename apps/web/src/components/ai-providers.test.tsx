@@ -45,11 +45,54 @@ describe("ChatGPT plan in AI providers", () => {
         ...capabilities,
         chatgptAvailable: true,
       },
-      "chatgpt:connection": { connection: null },
+      "chatgpt:connection": { signIn: "browser", connection: null },
     };
     expect(renderToStaticMarkup(<AiProviders />)).toContain(
       "Continue with ChatGPT",
     );
+  });
+
+  it("sends the owner to the app when only the app can connect a plan", () => {
+    fixture.results = {
+      "providerCredentials:list": [],
+      "providerCredentials:capabilities": {
+        ...capabilities,
+        chatgptAvailable: true,
+      },
+      "chatgpt:connection": { signIn: "app", connection: null },
+    };
+    const html = renderToStaticMarkup(<AiProviders />);
+    expect(html).toContain("open Settings in the Marginalia app");
+    expect(html).not.toContain("Continue with ChatGPT");
+  });
+
+  it("says when the plan reached its limit and what answers instead", () => {
+    fixture.results = {
+      "providerCredentials:list": [],
+      "providerCredentials:capabilities": {
+        ...capabilities,
+        chatgptAvailable: true,
+      },
+      "chatgpt:connection": {
+        signIn: "app",
+        connection: {
+          email: null,
+          status: "connected",
+          message: null,
+          limit: {
+            message: "Usage limit reached.",
+            until: Date.now() + 60_000,
+          },
+          models: 3,
+          connectedAt: 1,
+        },
+      },
+    };
+    const html = renderToStaticMarkup(<AiProviders />);
+    expect(html).toContain(
+      "Usage limit reached. OpenAI models use your API keys",
+    );
+    expect(html).toContain("Manage usage");
   });
 
   it("shows the connected account, plan status, usage link and Disconnect", () => {
@@ -60,10 +103,12 @@ describe("ChatGPT plan in AI providers", () => {
         chatgptAvailable: true,
       },
       "chatgpt:connection": {
+        signIn: "browser",
         connection: {
           email: "plan@example.com",
           status: "plan_disabled",
           message: "Plan usage wasn't allowed.",
+          limit: null,
           models: 0,
           connectedAt: 1,
         },

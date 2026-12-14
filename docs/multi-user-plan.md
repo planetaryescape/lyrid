@@ -7,7 +7,7 @@ Marginalia currently serves one owner. This plan opens it to a small set of appr
 - **Access:** a waitlist. People request access; the owner approves them, which issues a one-time invite. Public signup stays closed.
 - **AI credentials:** each reader adds an OpenRouter, OpenAI or Anthropic key. Available models follow the keys they provided. Marginalia never falls back to the owner's keys for another reader.
 - **Search and related notes:** these need embeddings, which only OpenAI and OpenRouter keys provide here. Without one of those keys, search explains what to add; reading, notes and highlights still work.
-- **Sign in with ChatGPT:** built as an optional provider that stays off. OpenAI currently offers ChatGPT plan usage to open-source and locally hosted apps; a hosted app like this one must apply through OpenAI's [interest form](https://openai.com/form/sign-in-with-chatgpt-interest/) first. See [OpenAI's overview](https://developers.openai.com/siwc/token-sharing-open-source).
+- **Sign in with ChatGPT:** built as an optional provider. The owner can connect their own plan, because OpenAI offers ChatGPT plan usage to open-source and self-hosted apps. Other readers wait for OpenAI's approval of the hosted app. See [its status](issues/chatgpt-plan-approval.md) and [OpenAI's overview](https://developers.openai.com/siwc/token-sharing-open-source).
 
 ## Phase 1: separate libraries
 
@@ -15,7 +15,7 @@ Every table already carries a `userId`, but every function writes and reads the 
 
 - Resolve the signed-in reader's library ID on the server, never from a request argument. The owner keeps the existing `default_user` library ID, so no personal rows are rewritten.
 - Check ownership on every lookup by document ID (articles, notes, highlights, threads, sessions, summaries) and on every list.
-- Scope feeds, Readwise state, queue counters, reports and vault chunks per reader. Duplicate URLs are deduplicated within a library, not across readers.
+- Scope feeds, Readwise state, queue counters, reports and vault chunks per reader. Duplicate URLs are deduplicated within a library, not across readers. The [shared library plan](shared-library-plan.md) later added one shared AI reading, and one stored copy of the text, for readers who bring the same text.
 - Add cross-reader tests: a second reader cannot read, list, change or search the first reader's content.
 
 The owner remains the only account at the end of this phase, so behavior is unchanged.
@@ -37,7 +37,7 @@ The owner remains the only account at the end of this phase, so behavior is unch
 ## Phase 4: ChatGPT plan provider (off by default)
 
 - Implement OAuth with PKCE and the Responses API adapter: streaming only, `store: false`, no output-token cap, history sent each time.
-- Keep it behind a flag until OpenAI approves this hosted app.
+- Offer it to the owner only until OpenAI approves this hosted app.
 
 ## Rollout safeguards
 

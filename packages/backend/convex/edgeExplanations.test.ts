@@ -14,6 +14,7 @@ import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { ActionCtx } from "./_generated/server";
 import { explainEdge } from "./actions/explainIdeaEdge";
+import { sealTokens } from "./lib/chatgptTokens";
 import {
   EDGE_JOIN_MS,
   EDGE_JOIN_READS,
@@ -22,6 +23,7 @@ import {
   purgeEdgeExplanations,
 } from "./lib/edgeExplanations";
 import { pairKey } from "./lib/ideaGraph";
+import { MAX_CHAIN_TARGETS } from "./lib/providers";
 import { loadReaderAI } from "./lib/router";
 import schema from "./schema";
 import { purgeMetadata } from "./vaultFiles";
@@ -173,6 +175,44 @@ async function setReaderStatus(
 }
 
 describe("generated edge single flight", () => {
+  it("explains with the reader's plan ahead of two models", async () => {
+    vi.stubEnv("CHATGPT_PLAN_ENABLED", "true");
+    vi.stubEnv("CHATGPT_CLIENT_ID", "app_fixture");
+    vi.stubEnv(
+      "CHATGPT_REDIRECT_URI",
+      "https://reader.example.com/api/chatgpt/callback",
+    );
+    const f = await fixture(false);
+    await saveTestCredential(f.t, f.readerLibraryId, "openai", "fixture-key");
+    const sealed = await sealTokens(
+      { access_token: "access", refresh_token: "refresh", id_token: "id" },
+      f.readerLibraryId,
+    );
+    await f.t.run((ctx) =>
+      ctx.db.insert("chatgptConnections", {
+        userId: f.readerLibraryId,
+        subject: "subject",
+        clientId: "app_fixture",
+        ...sealed,
+        scopes: [],
+        planEnabled: true,
+        expiresAt: Date.now() + 3_600_000,
+        status: "connected",
+        models: [
+          { id: "chatgpt:gpt-6-luna", name: "Luna" },
+          { id: "chatgpt:gpt-6.1-sol", name: "Sol" },
+        ],
+        version: 1,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      }),
+    );
+    expect(await f.explain()).toMatchObject({ source: "generated", reason });
+    const { targets } = model.generate.mock.calls[0][0];
+    expect(targets).toHaveLength(MAX_CHAIN_TARGETS);
+    expect(targets[0].provider).toBe("chatgpt");
+  });
+
   it("reader disabled after admission but before dispatch cannot buy model work", async () => {
     const f = await fixture();
     let release = () => {};

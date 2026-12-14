@@ -3,6 +3,7 @@ import { api } from "@marginalia/backend/convex/_generated/api";
 import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
 import { formatPages } from "@marginalia/backend/reading-pages";
 import { useAction, useMutation, useQuery } from "convex/react";
+import { ConvexError } from "convex/values";
 import {
   Check,
   Headphones,
@@ -11,7 +12,7 @@ import {
   RotateCcw,
 } from "lucide-react";
 import Link from "next/link";
-import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { AnnotationCard } from "@/components/annotation-card";
@@ -58,6 +59,7 @@ import { SelectionToolbar } from "@/components/selection-toolbar";
 import { Sidenotes } from "@/components/sidenotes";
 import { SummaryPanel } from "@/components/summary-panel";
 import { FINISH_ARTICLE } from "@/components/view-transition";
+import { marksInOrder, openMark, stepFrom } from "@/lib/annotation-steps";
 import { readerMeta } from "@/lib/article-meta";
 import { mapBibleAnnotations } from "@/lib/bible-display";
 import {
@@ -66,6 +68,7 @@ import {
   studyVerseElement,
 } from "@/lib/bible-study-selection";
 import { rangesOverlap } from "@/lib/bible-verses";
+import { queuedPlace } from "@/lib/checkpoint-queue";
 import {
   companionNeedsPane,
   useCompanion,
@@ -73,9 +76,16 @@ import {
 } from "@/lib/companion";
 import { isSummarySelection } from "@/lib/companion-context";
 import { sweepHighlight } from "@/lib/highlight-sweep";
-import { findMark, type MarkKind, useHighlights } from "@/lib/highlights";
+import {
+  findMark,
+  type MarkKind,
+  markOccurrence,
+  useHighlights,
+} from "@/lib/highlights";
 import { nextSpeed } from "@/lib/listen-speed";
 import { defaultColor, type MarkColor, markColor } from "@/lib/mark-colours";
+import { useOffline } from "@/lib/offline/context";
+import { isOfflineTempId } from "@/lib/offline/overlay";
 import { paragraphGeometry } from "@/lib/paragraph-geometry";
 import {
   getArticleBody,
@@ -88,6 +98,7 @@ import { escapeGoesBack } from "@/lib/reader-escape";
 import { revealImpression } from "@/lib/reader-impression";
 import { attachLeavingLinks, type LeavingLink } from "@/lib/reader-links";
 import {
+  annotationInMargin,
   answerNotesFromPreviews,
   articleHistoryFromPreviews,
 } from "@/lib/reader-previews";
@@ -106,9 +117,11 @@ import { sanitizeHtml } from "@/lib/sanitize";
 import { type PassageSource, useSavedPassages } from "@/lib/saved-passages";
 import { emitCommand, isOnControl, useShortcuts } from "@/lib/shortcuts";
 import { splitLeading, spokenBlock } from "@/lib/spoken-text";
+import { textProgress } from "@/lib/text-place";
 import { findOccurrenceRange, rangeText } from "@/lib/text-range";
 import { markFinished } from "@/lib/title-handoff";
 import { invalidateTopicSearchCache } from "@/lib/topic-search-cache";
+import { useArticleId } from "@/lib/use-article-id";
 import { useBookProgress, useReadable } from "@/lib/use-book-reading";
 import { useEngagementTracker } from "@/lib/use-engagement-tracker";
 import { useEpubFragment } from "@/lib/use-epub-fragment";
@@ -138,7 +151,7 @@ import { useVerseCursor } from "@/lib/use-verse-cursor";
 import { cn } from "@/lib/utils";
 
 export default function ReadPage() {
-  const { articleId } = useParams<{ articleId: string }>();
+  const articleId = useArticleId();
   // SAFETY: Convex validates this route-supplied article ID at every query/mutation boundary.
   const articleKey = articleId as Id<"articles">;
   const searchParams = useSearchParams();
@@ -151,6 +164,7 @@ export default function ReadPage() {
     searchParams.get("session") ?? backgroundSession?.sessionId ?? null;
   const router = useRouter();
 
+  const offline = useOffline();
   // A book is read a part at a time: `article` carries the part on screen
   const {
     article,
@@ -169,6 +183,7 @@ export default function ReadPage() {
     furthest,
     missingUnit,
     scopeReady,
+    offlineRecord,
   } = useReadable(articleKey, searchParams.get("unit"));
   // What a book's marks, notes and kept answers are filed under; absent for an article
   const unit = unitIndex ?? undefined;
@@ -192,18 +207,36 @@ export default function ReadPage() {
           bibleDisplay.anchors,
         )
       : storedAnnotations;
-  const reflection = useQuery(api.reflections.getByArticle, {
+  const marginThreads = useMemo(
+    () =>
+      savedThreads?.filter(
+        (t) => !isOfflineTempId(t._id) && !annotationInMargin(t, annotations),
+      ),
+    [savedThreads, annotations],
+  );
+  const liveReflection = useQuery(api.reflections.getByArticle, {
     articleId: articleKey,
   });
+  const reflection =
+    liveReflection ??
+    (offline.status.isOfflineMode
+      ? ((offlineRecord?.reflection ?? null) as typeof liveReflection)
+      : undefined);
   const impression = useQuery(api.impressions.getByArticle, {
     articleId: articleKey,
   });
-  const isLoved = useQuery(api.lovedArticles.isLoved, {
+  const liveLoved = useQuery(api.lovedArticles.isLoved, {
     articleId: articleKey,
   });
+  const isLoved =
+    liveLoved ??
+    (offline.status.isOfflineMode
+      ? (offlineRecord?.isLoved ?? false)
+      : undefined);
   const loveArticle = useMutation(api.lovedArticles.love);
   const unloveArticle = useMutation(api.lovedArticles.unlove);
   const reannotate = useAction(api.articles.requestReannotate);
+  const moreNotes = useAction(api.actions.moreNotes.add);
 
   const [finishing, setFinishing] = useState(false);
   const [notesPanelOpen, setNotesPanelOpen] = useState(false);
@@ -283,6 +316,7 @@ export default function ReadPage() {
   const frontMatterInView = useIsIntersecting(summaryOpen ? frontMatter : null);
 
   const createNote = useMutation(api.userNotes.create);
+  const keepAnnotation = useMutation(api.companionThreads.keepAnnotation);
   const { settings, update: updateSettings, resetText } = useReaderSettings();
   const setMarkDefault = useSetMarkDefault();
   const { colors: legacyMarkDefaults } = useLegacyMarkDefaults();
@@ -304,10 +338,17 @@ export default function ReadPage() {
   );
   // Reopening an unfinished article, or a book's part, returns to where the reader stopped.
   // A link that names a passage lands there instead.
-  const articleProgressSaved = useQuery(
+  const liveArticleProgressSaved = useQuery(
     api.readingActivity.furthestPlace,
     isBook ? "skip" : { articleId: articleId as any },
   );
+  const deviceProgress = useMemo(() => {
+    if (!offlineRecord || isBook) return undefined;
+    const synced = offlineRecord.resume;
+    const queued = queuedPlace(articleId, offline.readerId);
+    return queued && queued.percent > (synced?.percent ?? 0) ? queued : synced;
+  }, [offlineRecord, isBook, articleId, offline.readerId]);
+  const articleProgressSaved = liveArticleProgressSaved ?? deviceProgress;
   const saved = isBook
     ? furthest && furthest.unit === unitIndex
       ? { percent: furthest.scroll, paragraphIndex: furthest.paragraph }
@@ -333,9 +374,14 @@ export default function ReadPage() {
     paragraphs.version,
   );
   const position = useReadingPosition(articleRef, paragraphs.layoutVersion);
-  const summary = useQuery(api.summaries.getByArticle, {
+  const liveSummary = useQuery(api.summaries.getByArticle, {
     articleId: articleKey,
   });
+  const summary =
+    liveSummary ??
+    (offline.status.isOfflineMode
+      ? ((offlineRecord?.summary ?? null) as typeof liveSummary)
+      : undefined);
   const companion = useCompanion({
     articleId: articleKey,
     unitIndex: unitIndex,
@@ -353,7 +399,16 @@ export default function ReadPage() {
   });
   const savedAnswer = useSavedAnswerBody(
     { articleId: articleKey, unitIndex: unit },
-    companion.open,
+    (body) => {
+      const annotationId = body.annotation?.id;
+      if (
+        annotationId &&
+        body.turns.length === 1 &&
+        annotations?.some((a) => a._id === annotationId)
+      )
+        handleAnnotationSelect(annotationId);
+      else companion.open(body);
+    },
   );
   const [wideAnswerId, setWideAnswerId] = useState<string | null>(null);
   const [answerDrafts, setAnswerDrafts] = useState(
@@ -523,6 +578,7 @@ export default function ReadPage() {
   const {
     trackAnnotationOpen,
     finish,
+    finishOffline,
     retry,
     saveError,
     progress: scrollPercent,
@@ -646,7 +702,7 @@ export default function ReadPage() {
         occurrence: a.occurrence,
         marked: Boolean(a.savedId || a.legacyId) || marginMode !== "sidenotes",
       })),
-      ...(savedThreads ?? [])
+      ...(marginThreads ?? [])
         .filter(
           (doc) =>
             !companion.answers.some(
@@ -705,16 +761,26 @@ export default function ReadPage() {
     async (kind: MarkKind, range: Range, color: MarkColor) => {
       // Sweeps at once; the saved mark takes over when the doc arrives
       if (kind === "highlight") sweepHighlight(range, color);
-      await createHighlight({
-        articleId: articleId as any,
+      const mark = {
+        clientKey: crypto.randomUUID(),
         kind,
         color,
         text: rangeText(range),
+        occurrence: markOccurrence(range),
         paragraphIndex: paragraphIndexOf(range.startContainer) ?? undefined,
         unitIndex: unit,
-      });
+      };
+      if (offline.status.isOfflineMode || navigator.onLine === false) {
+        await offline.enqueueMutation({
+          type: "highlight.create",
+          articleId,
+          ...mark,
+        });
+        return;
+      }
+      await createHighlight({ articleId: articleId as any, ...mark });
     },
-    [createHighlight, articleId, unit],
+    [createHighlight, articleId, unit, offline],
   );
 
   // A failed toolbar or mark action is shown under the toolbar with Retry, not as a toast
@@ -740,6 +806,49 @@ export default function ReadPage() {
     },
     [],
   );
+  const addMoreNotes = useCallback(async (): Promise<void> => {
+    const waiting = toast.loading("Looking for more to note…");
+    const reading = getParagraphs(getArticleBody(articleRef.current))[
+      position.current ?? position.firstVisible ?? -1
+    ];
+    try {
+      const added = await moreNotes({
+        articleId: articleId as any,
+        unitIndex: unit,
+        progress: textProgress(
+          article?.content ?? "",
+          reading?.textContent ?? "",
+          scrollPercent / 100,
+        ),
+      });
+      toast.dismiss(waiting);
+      setToolbarFailure(null);
+      if (added === 0) toast("Nothing more here earned a note.");
+      else
+        toast.success(
+          added === 1
+            ? "1 more note in the margin"
+            : `${added} more notes in the margin`,
+        );
+    } catch (error) {
+      toast.dismiss(waiting);
+      setToolbarFailure({
+        message:
+          error instanceof ConvexError && typeof error.data === "string"
+            ? error.data
+            : "Couldn't add more notes.",
+        retry: addMoreNotes,
+      });
+    }
+  }, [
+    moreNotes,
+    articleId,
+    unit,
+    scrollPercent,
+    article?.content,
+    position.current,
+    position.firstVisible,
+  ]);
   // The heart in the bar and the `v` key take the same path, so a failed love can be retried from the bar.
   const toggleLove = () =>
     void attemptToolbar("Couldn't update loved articles.", async () => {
@@ -751,10 +860,33 @@ export default function ReadPage() {
     (kind: MarkKind, range: Range) =>
       attemptToolbar("Couldn't save that.", async () => {
         const existing = findMark(marks, kind, range);
-        if (existing) await removeHighlight({ highlightId: existing.doc._id });
-        else await saveMark(kind, range, defaultColor(kind, settings));
+        if (existing) {
+          if (
+            offline.status.isOfflineMode ||
+            navigator.onLine === false ||
+            isOfflineTempId(existing.doc._id)
+          ) {
+            await offline.enqueueMutation({
+              type: "highlight.remove",
+              highlightId: existing.doc._id,
+              articleId,
+              unitIndex: unit,
+            });
+            return;
+          }
+          await removeHighlight({ highlightId: existing.doc._id });
+        } else await saveMark(kind, range, defaultColor(kind, settings));
       }),
-    [marks, removeHighlight, saveMark, settings, attemptToolbar],
+    [
+      marks,
+      removeHighlight,
+      saveMark,
+      settings,
+      attemptToolbar,
+      offline,
+      articleId,
+      unit,
+    ],
   );
 
   // Picking a colour marks the passage in it, or recolours the mark already
@@ -765,8 +897,23 @@ export default function ReadPage() {
       await attemptToolbar("Couldn't save that.", async () => {
         const existing = findMark(marks, kind, range);
         if (!existing) await saveMark(kind, range, color);
-        else if (markColor(existing.doc, legacyMarkDefaults) !== color)
+        else if (markColor(existing.doc, legacyMarkDefaults) !== color) {
+          if (
+            offline.status.isOfflineMode ||
+            navigator.onLine === false ||
+            isOfflineTempId(existing.doc._id)
+          ) {
+            await offline.enqueueMutation({
+              type: "highlight.setColor",
+              highlightId: existing.doc._id,
+              articleId,
+              unitIndex: unit,
+              color,
+            });
+            return;
+          }
           await recolourHighlight({ highlightId: existing.doc._id, color });
+        }
       });
     },
     [
@@ -776,6 +923,9 @@ export default function ReadPage() {
       setMarkDefault,
       legacyMarkDefaults,
       attemptToolbar,
+      offline,
+      articleId,
+      unit,
     ],
   );
 
@@ -962,8 +1112,8 @@ export default function ReadPage() {
     ],
   );
   const answers = useMemo(
-    () => answerNotesFromPreviews(companion.answers, savedThreads),
-    [companion.answers, savedThreads],
+    () => answerNotesFromPreviews(companion.answers, marginThreads),
+    [companion.answers, marginThreads],
   );
 
   // A link from Notes lands on its line, then opens the note or answer it was for, once.
@@ -1134,6 +1284,7 @@ export default function ReadPage() {
       r: () => rateArticle(),
       v: () => toggleLove(),
       n: () => void requestOpenNotes(),
+      m: (event) => stepAnnotation(event.shiftKey ? -1 : 1),
       ",": () => emitCommand("open-settings"),
       u: () => emitCommand("toggle-summary"),
       l: () => toggleListen(),
@@ -1192,6 +1343,7 @@ export default function ReadPage() {
         keys: [
           ["j  k", "Next and previous paragraph, or verse in the Bible"],
           ["o", "Open the note or conversation on this paragraph or verse"],
+          ["m  Shift+m", "Next and previous margin note"],
           ["r", "Rate the article"],
           ["v", "Love or unlove the article"],
           ["u", "Show or hide the summary"],
@@ -1261,7 +1413,16 @@ export default function ReadPage() {
       // Never navigate away from a reflection that failed its acknowledged save.
       if (reflectionFlush.current && !(await reflectionFlush.current()))
         throw new Error("Reflection wasn't saved");
-      await finish();
+      if (offline.status.isOfflineMode || navigator.onLine === false) {
+        await offline.enqueueMutation({
+          type: "article.finish",
+          articleId: articleKey,
+          finishedAt: Date.now(),
+          checkpoints: finishOffline(),
+        });
+      } else {
+        await finish();
+      }
       markFinished();
       const destination = doneDestination(back);
       if (destination.finishing)
@@ -1272,7 +1433,7 @@ export default function ReadPage() {
     } finally {
       setFinishing(false);
     }
-  }, [finish, finishing, router, back]);
+  }, [finish, finishOffline, finishing, router, back, offline, articleKey]);
   const doneError = doneFailed && (
     <InlineError
       message="Couldn't save your reading activity. Check your connection."
@@ -1285,10 +1446,18 @@ export default function ReadPage() {
   const handleRestore = useCallback(
     () =>
       attemptToolbar("Couldn't mark this unread.", async () => {
+        if (offline.status.isOfflineMode || navigator.onLine === false) {
+          await offline.enqueueMutation({
+            type: "article.restore",
+            articleId: articleKey,
+          });
+          toast.success("Back in Up next");
+          return;
+        }
         await restoreArticle({ articleId: articleKey });
         toast.success("Back in Up next");
       }),
-    [articleKey, restoreArticle, attemptToolbar],
+    [articleKey, restoreArticle, attemptToolbar, offline],
   );
 
   const handleAnnotationSelect = useCallback(
@@ -1319,6 +1488,64 @@ export default function ReadPage() {
   const openAnnotation = annotations?.find(
     (a) => a._id === activeAnnotation?.id,
   );
+  const stepAnnotation = (delta: 1 | -1) => {
+    const marks = marksInOrder(getArticleBody(articleRef.current));
+    const next = stepFrom(
+      marks.map((mark) => ({
+        id: mark.dataset.annotationId ?? "",
+        top: mark.getBoundingClientRect().top,
+      })),
+      activeAnnotation?.id,
+      delta,
+    );
+    if (next !== null) openMark(marks[next]);
+  };
+  const openMarks = openAnnotation
+    ? marksInOrder(getArticleBody(articleRef.current)).map(
+        (mark) => mark.dataset.annotationId,
+      )
+    : [];
+  const openPlace = {
+    index: openMarks.indexOf(openAnnotation?._id),
+    total: openMarks.length,
+  };
+  const copiedSource = article
+    ? { title: article.title, url: article.url }
+    : undefined;
+  const openAnnotationKept = Boolean(
+    openAnnotation &&
+      savedThreads?.some((t) => t.annotation?.id === openAnnotation._id),
+  );
+  const [keepingAnnotation, setKeepingAnnotation] = useState(false);
+  const handleKeepAnnotation = () => {
+    if (!openAnnotation || keepingAnnotation) return;
+    const annotationId = openAnnotation._id;
+    const paragraphIndex = activeAnnotation?.paragraphIndex ?? undefined;
+    const note =
+      storedAnnotations?.find((a) => a._id === annotationId) ?? openAnnotation;
+    void attemptToolbar("Couldn't keep that note.", async () => {
+      setKeepingAnnotation(true);
+      try {
+        if (offline.status.isOfflineMode || navigator.onLine === false)
+          await offline.enqueueMutation({
+            type: "marginNote.keep",
+            clientKey: crypto.randomUUID(),
+            annotationId,
+            articleId,
+            unitIndex: unit,
+            paragraphIndex,
+            kind: note.type,
+            fallacyName: note.fallacyName,
+            selection: note.anchorText,
+            content: note.content,
+          });
+        else await keepAnnotation({ annotationId, paragraphIndex });
+        toast.success("Kept in your notes");
+      } finally {
+        setKeepingAnnotation(false);
+      }
+    });
+  };
   const removeNote = useMutation(api.userNotes.remove);
 
   const handleReflect = useCallback(
@@ -1333,19 +1560,56 @@ export default function ReadPage() {
         .split(/\n{2,}/)
         .map((p) => `<p>${escapeHtml(p).replace(/\n/g, "<br>")}</p>`)
         .join("");
+      const content = `<blockquote><p>${escapeHtml(openAnnotation.content)}</p></blockquote>${paragraphs}`;
+      if (offline.status.isOfflineMode || navigator.onLine === false) {
+        await offline.enqueueMutation({
+          type: "note.create",
+          clientKey: crypto.randomUUID(),
+          articleId,
+          annotationId: openAnnotation._id,
+          prompt: openAnnotation.content,
+          selectedText: openAnnotation.anchorText,
+          unitIndex: unit,
+          content,
+          contentPlain: text,
+        });
+        invalidateTopicSearchCache();
+        return;
+      }
       await createNote({
         articleId: articleId as any,
         annotationId: openAnnotation._id as any,
         prompt: openAnnotation.content,
         selectedText: openAnnotation.anchorText,
         unitIndex: unit,
-        // Keep the prompt with the reflection so the note reads on its own in the Notes panel
-        content: `<blockquote><p>${escapeHtml(openAnnotation.content)}</p></blockquote>${paragraphs}`,
+        content,
         contentPlain: text,
+        clientKey: crypto.randomUUID(),
       });
       invalidateTopicSearchCache();
     },
-    [openAnnotation, createNote, articleId, unit],
+    [openAnnotation, createNote, articleId, unit, offline],
+  );
+
+  const handleDeleteReflection = useCallback(
+    (id: string) =>
+      void attemptToolbar("Couldn't delete your reflection.", async () => {
+        if (
+          offline.status.isOfflineMode ||
+          navigator.onLine === false ||
+          isOfflineTempId(id)
+        ) {
+          await offline.enqueueMutation({
+            type: "note.remove",
+            noteId: id,
+            articleId,
+            unitIndex: unit,
+          });
+          return;
+        }
+        await removeNote({ noteId: id as any });
+      }),
+    [attemptToolbar, removeNote, articleId, unit, offline],
   );
 
   const handleAddNote = useCallback(
@@ -1360,7 +1624,9 @@ export default function ReadPage() {
       return (
         <main className="mx-auto max-w-3xl px-6 pt-24 font-sans">
           <p className="text-[var(--reader-fg)]">
-            This article is no longer in your library.
+            {offline.status.isOfflineMode
+              ? "This reading is not available offline on this device. Licensed Bible editions and items not yet synced require a connection."
+              : "This article is no longer in your library."}
           </p>
           <Link
             href={back.href}
@@ -1533,6 +1799,11 @@ export default function ReadPage() {
                   await reannotate({ articleId: articleId as any });
                   toast.success("Re-annotating with latest vault…");
                 })
+        }
+        onMoreNotes={
+          article.bible || (!isBook && article.annotationStatus !== "annotated")
+            ? null
+            : () => void addMoreNotes()
         }
         settings={{
           settings,
@@ -1764,6 +2035,12 @@ export default function ReadPage() {
                 !article.uploadedFileName &&
                 "reader-dropcap",
             )}
+            data-reading-id={articleId}
+            data-reading-unit={isBook ? unitIndex : undefined}
+            data-reading-author={article.author}
+            data-reading-source={
+              article.uploadedFileName ? undefined : article.url
+            }
             data-dropcap-style={settings.dropCap}
             data-margin={marginMode}
             style={
@@ -2010,11 +2287,13 @@ export default function ReadPage() {
                 .filter((note) => note.annotationId === openAnnotation._id)
                 .sort((a, b) => a.createdAt - b.createdAt)}
               onReflect={handleReflect}
-              onDeleteReflection={(id) =>
-                removeNote({ noteId: id as any }).then(
-                  invalidateTopicSearchCache,
-                )
-              }
+              onDeleteReflection={handleDeleteReflection}
+              kept={openAnnotationKept}
+              keeping={keepingAnnotation}
+              onKeep={handleKeepAnnotation}
+              source={copiedSource}
+              place={openPlace}
+              onStep={stepAnnotation}
               containerRef={articleRef}
               layoutVersion={paragraphs.layoutVersion}
               onClose={closeAnnotation}
@@ -2065,6 +2344,12 @@ export default function ReadPage() {
               : null
           }
           sheetOpen={phoneSheet}
+          kept={openAnnotationKept}
+          keeping={keepingAnnotation}
+          onKeep={handleKeepAnnotation}
+          source={copiedSource}
+          place={openPlace}
+          onStep={stepAnnotation}
           onFold={closeAnnotation}
           onOpenCard={() => setPhoneSheet(true)}
         />
@@ -2085,9 +2370,13 @@ export default function ReadPage() {
               .filter((note) => note.annotationId === openAnnotation._id)
               .sort((a, b) => a.createdAt - b.createdAt)}
             onReflect={handleReflect}
-            onDeleteReflection={(id) =>
-              removeNote({ noteId: id as any }).then(invalidateTopicSearchCache)
-            }
+            onDeleteReflection={handleDeleteReflection}
+            kept={openAnnotationKept}
+            keeping={keepingAnnotation}
+            onKeep={handleKeepAnnotation}
+            source={copiedSource}
+            place={openPlace}
+            onStep={stepAnnotation}
             containerRef={articleRef}
             layoutVersion={paragraphs.layoutVersion}
             onClose={closeAnnotation}

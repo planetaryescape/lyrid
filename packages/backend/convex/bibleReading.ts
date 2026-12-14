@@ -1,4 +1,4 @@
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import { action } from "./functions";
 import { parseBibleReference } from "./lib/bible";
@@ -19,13 +19,15 @@ export const readComparison = action({
   handler: async (ctx, args) => {
     const ref = parseBibleReference(args.reference);
     if (!ref)
-      throw new Error("Use a reference such as John 3:16-21 or Romans 8.");
+      throw new ConvexError(
+        "Use a reference such as John 3:16-21 or Romans 8.",
+      );
     validateYouVersionReading(ref, args.versionIds);
     if (
       args.displayToken !== undefined &&
       !/^[0-9a-f-]{36}$/i.test(args.displayToken)
     )
-      throw new Error("Invalid Bible display request.");
+      throw new ConvexError("Invalid Bible display request.");
     const token = args.displayToken ?? crypto.randomUUID();
     // Opt-in, connection, rate limit and lease acquisition share one transaction.
     await ctx.runMutation(internal.bible.activateLicensedReading, {

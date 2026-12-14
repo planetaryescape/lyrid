@@ -64,7 +64,7 @@ export const prepare = action({
     let text: string;
     try {
       const ai = await loadReaderAI(ctx, ctx.readerId, { roles: ["quick"] });
-      const chain = ai.chain("quick");
+      const chain = ai.chain("quick", { plan: false });
       // Plan responses have no output cap. Never skip an explicitly selected
       // plan to spend an API key invisibly, even if its fallback has a cap.
       if (chain[0]?.provider === "chatgpt") throw new ConvexError(PLAN);

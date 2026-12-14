@@ -42,6 +42,12 @@ vi.mock("convex/react", () => ({
   },
   useMutation: () => mocks.annotate,
 }));
+const offline = vi.hoisted(() => ({
+  status: { isOfflineMode: false },
+  articles: [] as unknown[],
+  outbox: [],
+}));
+vi.mock("./offline/context", () => ({ useOffline: () => ({ ...offline }) }));
 let deck: SuggestionDeck;
 function Probe() {
   deck = useSuggestionDeck(10);
@@ -50,6 +56,7 @@ function Probe() {
 let root: Root;
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  offline.status = { isOfflineMode: false };
   mocks.queries = [];
   mocks.pages = [];
   mocks.head = ["a", "b", "c"].map((_id) => ({ _id, estimatedReadMinutes: 3 }));
@@ -81,4 +88,26 @@ it("starts continuation when the head has no fitting cards instead of hanging", 
   await render();
   expect(mocks.pages.at(-1)).toEqual({ requestedMinutes: 10 });
   expect(deck.view).toBe("loading");
+});
+
+it("starts the saved cards at the first one when the connection drops mid-browse", async () => {
+  offline.articles = ["x", "y"].map((id, i) => ({
+    articleId: id,
+    createdAt: 10 - i,
+    isBook: false,
+    article: { _id: id, title: id, url: id, estimatedReadMinutes: 4 },
+    resume: null,
+  }));
+  await render();
+  await act(async () => deck.advance(0));
+  await act(async () => deck.advance(1));
+  offline.status = { isOfflineMode: true };
+  await render();
+  expect(deck.index).toBe(0);
+  expect(deck.card).toBeDefined();
+  await act(async () => deck.advance(0));
+  expect(deck.index).toBe(1);
+  offline.status = { isOfflineMode: false };
+  await render();
+  expect(deck.index).toBe(2);
 });

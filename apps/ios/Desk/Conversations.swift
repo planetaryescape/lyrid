@@ -1,0 +1,102 @@
+import Foundation
+import Observation
+
+@MainActor @Observable final class Conversations {
+  struct Live: Equatable {
+    var text = ""
+    var model: String?
+    var modelName: String?
+    var working = true
+    var problem: String?
+    var history = [AnswerThread.Turn]()
+  }
+
+  private(set) var live = [String: Live]()
+  @ObservationIgnored private var jobs = [String: Task<Void, Never>]()
+
+  func working(_ id: String) -> Bool { live[id]?.working == true }
+
+  func begin(
+    _ thread: AnswerThread, history: [AnswerThread.Turn] = [], in story: Story,
+    library: Library, account: AccountReader, options: AnswerOptions = AnswerOptions()
+  ) {
+    jobs[thread.id]?.cancel()
+    live[thread.id] = Live(history: history)
+    let id = thread.id
+    if history.count > thread.turns.count, var asking = library.thread(id, in: story.id) {
+      asking.asked = history.last?.content
+      library.put(asking, in: story.id)
+    }
+    let request = thread.request(story, history: history, options: options)
+    let ask: (() async throws -> String)? =
+      account.canAnswer(story)
+      ? { [weak self] in
+        try await account.stream("companion:respond", request) { self?.hear($0, id) }
+      } : nil
+    let device: (() async throws -> String)? =
+      Insights.available && thread.allowsDevice(for: history)
+      ? { [weak self] in
+        self?.live[id]?.text = ""
+        self?.live[id]?.model = nil
+        self?.live[id]?.modelName = nil
+        return try await thread.onDevice(story, history: history)
+      } : nil
+    jobs[id] = Task { [weak self] in
+      do {
+        let reply = try await Companion.answer(cloud: ask, device: device)
+        try Task.checkCancellation()
+        guard let self else { return }
+        var done = library.thread(id, in: story.id) ?? thread
+        done.turns = history + [.answer(reply.text)]
+        if done.asked == history.last?.content { done.asked = nil }
+        done.model = reply.onDevice ? nil : self.live[id]?.model
+        done.modelName = reply.onDevice ? nil : self.live[id]?.modelName
+        done.onDevice = reply.onDevice
+        done.dirty = done.kept
+        library.put(done, in: story.id)
+        self.live[id] = nil
+      } catch {
+        guard let self, !Task.isCancelled else { return }
+        self.live[id]?.working = false
+        self.live[id]?.problem = error.plain
+      }
+    }
+  }
+
+  func stop(_ id: String) {
+    guard live[id]?.working == true else { return }
+    jobs[id]?.cancel()
+    live[id]?.working = false
+    live[id]?.problem = "Stopped."
+  }
+
+  func stopAll() {
+    for id in live.keys { stop(id) }
+  }
+
+  func forget(_ id: String) {
+    jobs[id]?.cancel()
+    live[id] = nil
+  }
+
+  private func hear(_ progress: ReplyProgress, _ id: String) {
+    guard live[id]?.working == true else { return }
+    if let model = progress.model {
+      live[id]?.model = model
+      live[id]?.modelName = progress.modelName
+    }
+    if let text = progress.text { live[id]?.text += text }
+  }
+}
+
+extension Library {
+  func thread(_ id: String, in story: UUID) -> AnswerThread? {
+    stories.first { $0.id == story }?.threads?.first { $0.id == id }
+  }
+
+  func put(_ thread: AnswerThread, in story: UUID) {
+    guard let index = stories.firstIndex(where: { $0.id == story }) else { return }
+    stories[index].put(thread)
+    save()
+  }
+}
