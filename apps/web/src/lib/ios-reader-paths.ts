@@ -99,6 +99,7 @@ export const readerPaths = {
     "actions/bible:suggest",
     "actions/explainIdeaEdge:explain",
     "actions/ideaNeighbours:similar",
+    "actions/moreNotes:add",
     "actions/summarize:generate",
     "apiTokens:create",
     "articles:requestReannotate",

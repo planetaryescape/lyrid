@@ -808,6 +808,7 @@ export default function ReadPage() {
       const added = await moreNotes({
         articleId: articleId as any,
         unitIndex: unit,
+        progress: scrollPercent / 100,
       });
       toast.dismiss(waiting);
       setToolbarFailure(null);
@@ -828,7 +829,7 @@ export default function ReadPage() {
         retry: addMoreNotes,
       });
     }
-  }, [moreNotes, articleId, unit]);
+  }, [moreNotes, articleId, unit, scrollPercent]);
   // The heart in the bar and the `v` key take the same path, so a failed love can be retried from the bar.
   const toggleLove = () =>
     void attemptToolbar("Couldn't update loved articles.", async () => {
