@@ -149,6 +149,20 @@ describe("the Notes page", () => {
     expect(host.textContent).toContain("tarn");
   });
 
+  it("names a kept margin note by its kind, as a note and not an answer", async () => {
+    mocks.listKept = [
+      thread({
+        mode: "explain",
+        annotation: { id: "a1", type: "fallacy", fallacyName: "straw man" },
+      }),
+    ];
+    await render();
+    expect(lines()[0].textContent).toContain(
+      "Marginalia’s note · Fallacy · straw man",
+    );
+    expect(host.textContent).not.toContain("Explain");
+  });
+
   it("puts the answer under the same article as the reader's notes, notes first", async () => {
     mocks.listAll = [note({})];
     mocks.listKept = [thread({})];

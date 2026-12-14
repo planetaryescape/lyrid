@@ -1,0 +1,947 @@
+import SwiftUI
+
+struct Passage: Identifiable {
+  let id: Int
+  var selected: NSRange?
+  var reach: PassageSpan?
+  var answer: String?
+  var asking: AnswerThread.Mode?
+}
+
+struct Reader: View {
+  @Binding var story: Story
+  var startAt: Int? = nil
+  var focusing: Notebook.Place? = nil
+  var changeChapter: (Story) -> Void
+  var visit: (URL) -> Void = { _ in }
+  var turn: (String, Int?) -> Void = { _, _ in }
+  @Environment(\.scenePhase) var phase
+  @Environment(\.dynamicTypeSize) private var size
+  @Environment(\.horizontalSizeClass) private var breadth
+  @State private var width = 0.0
+  @State private var cursor: Int?
+  @State private var stepped: String?
+  @State var visibleCells = [Int: Range<Int>]()
+  var readingText: Bool {
+    !scrolling && panels.current == nil
+  }
+  @State var lastActivity = Date()
+  @Environment(AccountReader.self) private var account
+  @AppStorage("marginSuggestions") private var suggestions = true
+  @State private var voiceStart: Int?
+  @Environment(Library.self) var library
+  @Environment(Narrator.self) var player
+  @Environment(\.dismiss) var dismiss
+  @State private var type = ReadingType.shared
+  @State private var edition = EditionDisplay()
+  @ScaledMetric private var base = 20.0
+  @State private var top: Int?
+  @AppStorage("paragraphNumbers") private var numbers = false
+  @AppStorage("readerFocus") private var focus = false
+  @AppStorage("readerMargins") private var margins = true
+  @State private var currentLine: Int?
+  @State private var panels = ReaderPanels()
+  @State private var conversations = Conversations()
+  @State private var alongside = Alongside()
+  @State private var summaryOpen = false
+  @State private var follow = false
+  @State private var trail = [Int]()
+  @State private var titleGone = false
+  @State private var titleHeight = 0.0
+  @AccessibilityFocusState private var spoken: Int?
+  @State private var place = 0
+  @State private var moved = false
+  @State private var scrolling = false
+  @State private var placed = false
+  @State private var questions = [Int: String]()
+  @State private var considered = Set<Int>()
+  @State private var cloudThoughts = 0
+  @State private var closing: Closing?
+  @State private var held: PassageInk?
+  @State private var tooLong = false
+
+  private var spread: PageSpread {
+    PageSpread(
+      width: width, choice: type.choice.width, beside: margins,
+      regular: breadth == .regular && !size.isAccessibilitySize)
+  }
+
+  private var paper: some View {
+    let spread = spread
+    let inset = type.choice.width == 520 ? 35.0 : type.choice.width == 800 ? 14 : 23
+    return ScrollView {
+      LazyVStack(alignment: .leading, spacing: gap) {
+        header.padding(.leading, spread.lead).padding(.trailing, spread.side).id(-1)
+        ForEach(rows, id: \.[0]) { row in
+          let index = row[0]
+          beside(row, spread)
+            .padding(.leading, spread.lead)
+            .onGeometryChange(for: Bool.self) { proxy in
+              guard let height = proxy.bounds(of: .scrollView)?.height else { return false }
+              let rect = proxy.frame(in: .scrollView)
+              return rect.minY <= height * 0.4 && rect.maxY + 22 > height * 0.4
+            } action: { active in
+              if active { currentLine = index }
+            }
+            .opacity(
+              focus && (currentLine ?? story.lead(max(0, place))) != index
+                && !(follow && row.contains(player.index))
+                ? 0.46 : 1)
+        }
+        if let scripture = story.scripture {
+          EditionCredit(scripture: scripture, display: edition)
+            .padding(.leading, spread.lead).padding(.trailing, spread.side)
+        }
+        Reflection(story: $story, closing: $closing, finish: finish)
+          .padding(.leading, spread.lead).padding(.trailing, spread.side)
+          .id(story.paragraphs.count)
+        BookFoot(story: story, contents: { panels.show(.chapters) }, open: changeChapter)
+          .padding(.leading, spread.lead).padding(.trailing, spread.side)
+      }
+      .scrollTargetLayout().frame(maxWidth: spread.lead + spread.text + spread.side)
+      .padding(.horizontal, spread.wide ? 0 : inset)
+      .padding(.vertical, 16).frame(maxWidth: .infinity)
+    }
+    .onGeometryChange(for: Double.self) {
+      $0.size.width
+    } action: {
+      width = $0
+    }
+    .background(DeskColor.page).tint(DeskColor.ink).foregroundStyle(DeskColor.ink)
+    .scrollPosition(id: $top, anchor: .top)
+    .onScrollGeometryChange(for: Bool.self) {
+      $0.contentOffset.y + $0.contentInsets.top > titleHeight + 8
+    } action: { _, gone in
+      titleGone = gone
+    }
+    .scrollDismissesKeyboard(.interactively)
+    .overlay(alignment: .leading) {
+      if spread.map {
+        ParagraphMap(
+          story: story, current: max(0, cursor ?? currentLine ?? place), visible: inView, jump: jump
+        )
+      }
+    }
+    .overlay(alignment: .top) { ReadingLine(share: story.share(before: max(0, place))) }
+    .overlay(alignment: .bottom) {
+      VStack(spacing: 10) {
+        if titleGone { word }
+        if let last = trail.last { wayBack(last) }
+      }.padding(.horizontal, 16).padding(.bottom, 12)
+    }
+    .safeAreaInset(edge: .bottom, spacing: 0) { if held != nil { reachBar } }
+  }
+
+  private var inView: ClosedRange<Int>? {
+    guard let first = visibleCells.keys.min(), let last = visibleCells.keys.max() else {
+      return nil
+    }
+    return first...last
+  }
+
+  @ViewBuilder private func beside(_ row: [Int], _ spread: PageSpread) -> some View {
+    let text = line(row, wide: spread.wide).overlay(alignment: .leading) {
+      if cursor.map(row.contains) == true {
+        Rectangle().fill(DeskColor.ink).frame(width: 2).offset(x: -12).accessibilityHidden(true)
+      }
+    }
+    if spread.wide {
+      SpreadRow(column: spread.column) {
+        text
+        SideNotes(story: story, indices: row, conversations: conversations, panels: panels)
+      }
+    } else {
+      text
+    }
+  }
+
+  private func wayBack(_ index: Int) -> some View {
+    Button(wayBackTitle(index), systemImage: "arrow.uturn.backward", action: goBack)
+      .font(.subheadline).foregroundStyle(DeskColor.pencil)
+      .buttonStyle(RoomyButton()).padding(.horizontal, 18).floating()
+  }
+
+  private func wayBackTitle(_ index: Int) -> String {
+    index <= 0
+      ? "Back to the beginning"
+      : story.paragraphs.indices.contains(index) ? "Back to ¶\(index + 1)" : "Back to the end"
+  }
+
+  @ViewBuilder private var word: some View {
+    if let text = alongside.problem ?? alongside.notice {
+      HStack(spacing: 4) {
+        Text(text).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+        Button("Dismiss", systemImage: "xmark") { alongside.settled() }.buttonStyle(RoomyIcon())
+      }.padding(.leading, 18).floating()
+    } else if alongside.adding {
+      HStack(spacing: 10) {
+        ProgressView()
+        Text("Looking for more to note…").font(.subheadline)
+      }.frame(minHeight: 44).padding(.horizontal, 18).floating()
+    }
+  }
+
+  private var reachBar: some View {
+    HStack(spacing: 14) {
+      Text(
+        tooLong
+          ? "That passage is too long. Select an earlier end."
+          : "Select the words where the passage ends."
+      ).font(.subheadline).foregroundStyle(DeskColor.ink)
+      Spacer()
+      Button("Cancel") { release() }.buttonStyle(DeskLink())
+    }
+    .padding(.horizontal, 20).padding(.vertical, 8).background(DeskColor.chip)
+    .accessibilityElement(children: .contain)
+  }
+
+  private var scrollingPaper: some View {
+    paper
+      .onScrollPhaseChange { _, phase in
+        if phase == .interacting {
+          follow = false
+          scrolling = true
+        }
+        if phase == .idle && scrolling {
+          scrolling = false
+          trail.removeAll { $0 == place }
+          remember()
+        }
+      }
+      .onChange(of: top) { _, value in
+        if scrolling, let value {
+          lastActivity = Date()
+          place = value
+          cursor = nil
+          moved = true
+        }
+      }
+      .onAppear {
+        guard !placed else { return }
+        placed = true
+        if startAt != nil && player.story?.id == story.id && startAt == player.index {
+          follow = true
+        }
+        let start = startAt ?? story.position
+        if !follow && start != story.position { trail = [story.position] }
+        place = (0...story.paragraphs.count).contains(start) ? start : 0
+        top = startAt == nil && place == 0 ? -1 : story.lead(place)
+        titleGone = place > 0
+      }
+      .task {
+        for pause in [80, 250, 700] {
+          guard (try? await Task.sleep(for: .milliseconds(pause))) != nil, !moved, !scrolling,
+            place > 0
+          else { return }
+          let row = story.lead(place)
+          top = nil
+          await Task.yield()
+          top = row
+        }
+      }
+      .task(id: account.owner) {
+        guard let sync = story.sync, sync.unit == nil, let owner = account.owner,
+          owner == story.accountID
+        else { return }
+        do {
+          let source: PageSource? = try await account.mutate(
+            "readingPages:prepareSource",
+            [
+              "articleId": sync.article, "timeZone": TimeZone.current.identifier,
+              "paragraphs": story.paragraphs,
+            ])
+          guard !Task.isCancelled, story.accountID == owner, story.sync?.article == sync.article
+          else { return }
+          story.pageSource = source
+        } catch { return }
+      }
+      .task(id: phase) { await measureReading() }
+      .onChange(of: phase) { if phase != .active { remember() } }
+      .onChange(of: panels.current?.id) { lastActivity = Date() }
+      .task(id: account.owner) {
+        guard account.canAnswer(story), story.sync != nil else { return }
+        await account.enrich(story.id)
+        await alongside.open(story, account: account)
+      }
+      .task(id: max(0, place)) {
+        guard (try? await Task.sleep(for: .seconds(2))) != nil else { return }
+        let here = story
+        let index = place
+        Task { await alongside.reached(index, in: here, account: account) }
+      }
+      .onDisappear {
+        conversations.stopAll()
+        story.tidyThreads()
+        remember()
+      }
+  }
+
+  var body: some View {
+    playback
+      .task(
+        id: EditionKey(
+          story: story.id, other: edition.comparing, study: edition.studyText,
+          retry: edition.problem == nil, owner: account.owner, active: phase != .background)
+      ) {
+        guard story.scripture != nil, phase != .background, edition.problem == nil else { return }
+        await edition.show(story, with: account)
+      }
+      .onDisappear { edition.clear() }
+      .onChange(of: phase) { if phase == .background { edition.clear() } }
+      .onKeyPress(.return) {
+        let i = currentLine ?? max(0, place)
+        guard story.paragraphs.indices.contains(i), readingText else { return .ignored }
+        panels.show(.passage(Passage(id: i)))
+        return .handled
+      }
+      .keys(actions, when: panels.current == nil && voiceStart == nil)
+      .task { arrive() }
+      .sheet(item: $panels.current, onDismiss: panels.closed) { panel in
+        sheet(panel).tint(DeskColor.ink).foregroundStyle(DeskColor.ink)
+          .onAppear(perform: panels.appeared)
+      }
+  }
+
+  private var here: Int {
+    min(max(0, cursor ?? currentLine ?? place), max(0, story.paragraphs.count - 1))
+  }
+
+  private var actions: [KeyAction] {
+    let speaking = player.story?.id == story.id
+    let ask = { (mode: AnswerThread.Mode?) in
+      panels.show(.passage(Passage(id: here, asking: mode)))
+    }
+    return [
+      KeyAction("Next paragraph", "j") { step(1) },
+      KeyAction("Previous paragraph", "k") { step(-1) },
+      KeyAction("Open the paragraph", .return) { ask(nil) },
+      KeyAction("Open the note beside it", "o") { openBeside() },
+      KeyAction("Next margin note", "m") { stepNote(1) },
+      KeyAction("Previous margin note", "m", .shift) { stepNote(-1) },
+      KeyAction("Explain", "e") { ask(.explain) },
+      KeyAction("Simplify", "s") { ask(.simplify) },
+      KeyAction("Define", "d") { panels.show(.define(Passage(id: here))) },
+      KeyAction("Ask about the paragraph", "a") { ask(nil) },
+      KeyAction("Highlight", "h") {
+        if story.marks.contains(here) { story.marks.remove(here) } else { story.marks.insert(here) }
+        library.save()
+      },
+      KeyAction("Summary", "u") {
+        summaryOpen.toggle()
+        if summaryOpen { jump(to: -1) }
+      },
+      KeyAction("Notes", "n") { panels.show(.notes) },
+      KeyAction("Love", "v") { choose(.love) },
+      KeyAction("Rate", "r") { choose(.rate) },
+      KeyAction("Reading style", ",") { panels.show(.style) },
+      KeyAction("Map and search", "/") { panels.show(.map) },
+      KeyAction("Map and search", "f", .command) { panels.show(.map) },
+      KeyAction("Back to where you were", .delete) { goBack() },
+      KeyAction("Listen", "l") { listen() },
+      KeyAction("Close the article", "[", .command) { dismiss() },
+    ]
+      + KeyAction.help { panels.show(.keys) }
+      + (speaking
+        ? [
+          KeyAction("Pause or resume", "p") { player.toggle() },
+          KeyAction("Previous paragraph read aloud", "[") { player.previous() },
+          KeyAction("Next paragraph read aloud", "]") { player.seek(player.index + 1) },
+        ] : [])
+  }
+
+  private func step(_ direction: Int) {
+    guard !story.paragraphs.isEmpty else { return }
+    let next = cursor == nil && place <= 0 && direction > 0 ? 0 : here + direction
+    guard story.paragraphs.indices.contains(next) else { return }
+    follow = false
+    move(to: next)
+    cursor = next
+    remember()
+    spoken = next
+  }
+
+  private func openBeside() {
+    switch story.beside(here).first {
+    case .remark(let remark): panels.show(.remark(remark))
+    case .note(let note): panels.show(.note(NoteDraft(note: note)))
+    case .thread(let thread): panels.show(.passage(Passage(id: here, answer: thread.id)))
+    case .own, .kept, .pencil: panels.show(.passage(Passage(id: here)))
+    case nil: return
+    }
+  }
+
+  private func stepNote(_ direction: Int) {
+    guard
+      let next = story.remark(
+        after: stepped, at: here, including: cursor == nil, direction: direction)
+    else { return }
+    jump(to: next.paragraph)
+    cursor = next.paragraph
+    stepped = next.id
+    panels.show(.remark(next))
+  }
+
+  @ViewBuilder private func sheet(_ panel: ReaderPanel) -> some View {
+    switch panel {
+    case .options:
+      ArticleOptions(choices: choices) { choice in
+        if case .show(let next) = choice {
+          panels.show(next)
+        } else {
+          panels.close { choose(choice) }
+        }
+      }
+    case .map: ArticleMap(story: story, position: max(0, place), jump: jump)
+    case .style: ReaderStyle()
+    case .chapters:
+      NavigationStack {
+        BookChapters(articleID: story.remoteID ?? "", title: story.title) { next in
+          panels.current = nil
+          changeChapter(next)
+        }.toolbar {
+          ToolbarItem(placement: .cancellationAction) {
+            Button("Close") { panels.current = nil }
+          }
+        }
+      }
+    case .keys: KeySheet()
+    case .ask:
+      ArticleAsk(
+        story: $story, conversations: conversations, question: question(-1), jump: jump,
+        visit: follow)
+    case .notes:
+      ArticleNotes(story: $story, jump: jump) { thread in
+        panels.show(thread.paragraph.map { .passage(Passage(id: $0, answer: thread.id)) } ?? .ask)
+      } visit: {
+        follow($0)
+      }
+    case .unsubscribe:
+      if let feed = story.feed, let owner = account.owner {
+        FeedRemoval(
+          feed: FeedSubscription(feed), model: FeedSubscriptions(account: account, owner: owner)
+        ) {
+          story.feed = nil
+          library.save()
+        }
+      }
+    case .passage(let passage) where !story.paragraphs.indices.contains(passage.id): EmptyView()
+    case .passage(let passage):
+      Margin(
+        story: $story, index: passage.id, selected: passage.selected, reach: passage.reach,
+        conversations: conversations, question: question(passage.id), answer: passage.answer,
+        asking: passage.asking,
+        jump: jump, visit: follow,
+        listen: { panels.close { listen(at: passage.id) } },
+        study: story.scripture != nil && story.sync != nil && account.canAnswer(story)
+          ? { panels.show(.word(passage)) } : nil)
+    case .define(let passage):
+      PassageDefinition(
+        story: story, paragraph: passage.id,
+        selection: chosen(passage) ?? "", offset: passage.selected?.location
+      ) { settle($0) }
+    case .study: DeepStudy(story: story, jump: jump)
+    case .word(let passage):
+      WordStudy(story: story, paragraph: passage.id, word: chosen(passage))
+    case .remark(let remark):
+      RemarkSheet(story: $story, remark: remark, jump: jump, visit: follow, reveal: reveal)
+    case .note(let draft): NoteEditor(story: $story, draft: draft)
+    case .link(let link): LinkSheet(link: link, open: visit)
+    case .summaryWord(let argument):
+      SummaryWord(argument: argument) { panels.show(.summaryMeaning($0)) }
+    case .summaryMeaning(let word):
+      SummaryMeaning(story: $story, word: word, conversations: conversations, visit: follow)
+    }
+  }
+
+  private func chosen(_ passage: Passage) -> String? {
+    passage.selected.map { (story.paragraphs[passage.id] as NSString).substring(with: $0) }
+  }
+
+  private func question(_ index: Int) -> Binding<String> {
+    Binding(get: { questions[index] ?? "" }, set: { questions[index] = $0.isEmpty ? nil : $0 })
+  }
+
+  private func settle(_ thread: AnswerThread) {
+    story.put(thread)
+    library.save()
+  }
+
+  private func follow(_ url: URL) {
+    if account.owner != nil, DeskRoute(url) == nil, url.isArticle {
+      panels.show(.link(LeavingLink(url: url)))
+    } else {
+      visit(url)
+    }
+  }
+
+  private func arrive() {
+    if let note = focusing?.note, let row = story.sync?.noteRows?.first(where: { $0._id == note }) {
+      panels.show(.note(NoteDraft(note: row)))
+    } else if let answer = focusing?.answer,
+      let thread = story.threads?.first(where: { $0.remoteID == answer })
+    {
+      if let remark = story.remark(copiedBy: thread) {
+        panels.show(.remark(remark))
+        return
+      }
+      panels.show(thread.paragraph.map { .passage(Passage(id: $0, answer: thread.id)) } ?? .ask)
+    }
+  }
+
+  private var playback: some View {
+    scrollingPaper
+      .onChange(of: player.completed) { _, id in
+        if follow && id == story.id { move(to: story.paragraphs.count) }
+      }
+      .question(
+        "Listen from this passage",
+        isPresented: Binding(get: { voiceStart != nil }, set: { if !$0 { voiceStart = nil } }),
+        presenting: voiceStart
+      ) { start in
+        Button("Account voice") { play(start, online: true) }
+        Button("Device voice") { play(start, online: false) }
+        Button("Cancel", role: .cancel) {}
+      } message: { _ in
+        Text(
+          "Account voice sends the article to the voice service in your settings, which may charge you. Device voice is free and works offline."
+        )
+      }
+      .onChange(of: player.followRequest) {
+        if player.story?.id == story.id {
+          follow = true
+          move(to: player.index)
+        }
+      }
+      .onChange(of: player.index) { _, value in
+        if follow && player.story?.id == story.id { move(to: value) }
+      }
+      .task(id: max(0, place) / 3) { await think() }
+      .onChange(of: story.favorite) { Feedback.shared.tap() }
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .principal) {
+          Text(story.title).font(.subheadline).foregroundStyle(DeskColor.soft).lineLimit(1)
+            .opacity(titleGone ? 1 : 0).accessibilityHidden(!titleGone)
+            .animation(.easeOut(duration: 0.15), value: titleGone)
+        }
+        ToolbarItemGroup(placement: .primaryAction) { readerControls }
+      }
+  }
+
+  private func landmarkTitle(_ index: Int) -> String {
+    let excerpt = String(story.paragraphs[index].prefix(30))
+    return "¶ \(index + 1)  \(excerpt)"
+  }
+
+  @ViewBuilder private var readerControls: some View {
+    Button("Reading style", systemImage: "textformat.size") { panels.show(.style) }
+    ArticleMenu(choices: choices, choose: choose).equatable()
+  }
+
+  private var choices: ArticleChoices {
+    ArticleChoices(
+      sheet: size.isAccessibilitySize, finished: story.finished, favorite: story.favorite,
+      saved: story.saved == true,
+      chapters: story.remoteID?.contains("?unit=") == true,
+      following: player.story?.id == story.id && !follow,
+      rewriting: story.sync.flatMap {
+        $0.unit == nil && account.owner == story.accountID ? alongside.writing : nil
+      },
+      adding: canAddNotes ? alongside.writing : nil,
+      article: story.sync?.article, url: story.url,
+      paragraphs: story.url == nil ? story.paragraphs : [], away: trail.last.map(wayBackTitle),
+      landmarks: landmarks.prefix(5).map { .init(id: $0, title: landmarkTitle($0)) })
+  }
+
+  private func choose(_ choice: ArticleChoice) {
+    switch choice {
+    case .finish: finish()
+    case .love:
+      story.favorite.toggle()
+      library.save()
+    case .save:
+      story.saved = !(story.saved ?? false)
+      library.save()
+    case .rate: jump(to: story.paragraphs.count)
+    case .rewrite:
+      let here = story
+      Task { await alongside.rewrite(here, account: account) }
+    case .more:
+      let here = story
+      let index = max(0, currentLine ?? place)
+      Task { await alongside.more(here, at: index, account: account) }
+    case .follow: listen()
+    case .listen: listen(at: max(0, place))
+    case .copy:
+      if let sync = story.sync { UIPasteboard.general.url = AccountCopy.address(sync.article) }
+    case .back: goBack()
+    case .show(let panel): panels.show(panel)
+    case .jump(let index): jump(to: index)
+    }
+  }
+
+  var header: some View {
+    VStack(alignment: .leading, spacing: 16) {
+      VStack(alignment: .leading, spacing: 16) {
+        Text(story.source).font(.subheadline.weight(.semibold)).foregroundStyle(DeskColor.muted)
+        Text(story.title).font(.system(.largeTitle, design: .serif, weight: .bold))
+          .accessibilityAddTraits(.isHeader)
+      }
+      .onGeometryChange(for: Double.self) {
+        $0.size.height
+      } action: {
+        titleHeight = $0
+      }
+      if let part = story.bookPart {
+        Button(part, systemImage: "list.bullet") { panels.show(.chapters) }
+          .buttonStyle(RoomyButton())
+      }
+      HStack(spacing: 14) {
+        Text(timeLeft + pageEstimate).foregroundStyle(DeskColor.muted)
+        Button(
+          player.story?.id == story.id
+            ? "Follow along" : canUseAccountVoice ? "Listen" : "Device voice",
+          systemImage: "headphones"
+        ) { listen() }.buttonStyle(RoomyButton())
+      }.font(.subheadline)
+      if story.scripture?.displayVersionId != nil {
+        Text("Listening reads the World English Bible.").font(.footnote)
+          .foregroundStyle(DeskColor.muted)
+      }
+      ArticleHead(
+        story: story, panels: panels, alongside: alongside, visit: visit,
+        rate: { jump(to: story.paragraphs.count) })
+      PagesToday(revision: max(0, place) / 5)
+      if story.scripture != nil {
+        let studies = account.canAnswer(story) && story.sync != nil
+        EditionBar(story: story, display: edition, turn: turn) {
+          if studies {
+            Button("Study this passage", systemImage: "text.magnifyingglass") {
+              panels.show(.study)
+            }
+            Button("Word study", systemImage: "character.book.closed") {
+              panels.show(.word(Passage(id: max(0, currentLine ?? place))))
+            }
+          }
+        }
+        if studies { PausedNotes(story: story) }
+      }
+      ArgumentPanel(story: $story, open: $summaryOpen, jump: jump) {
+        if let argument = story.argument { panels.show(.summaryWord(argument)) }
+      }
+      Divider()
+    }
+  }
+
+  private var timeLeft: String {
+    let place = max(0, place)
+    guard place > 0, place < story.paragraphs.count else { return "\(story.minutes) min read" }
+    return "About \(story.minutes(from: place)) min left"
+  }
+
+  private var pageEstimate: String {
+    guard story.accountID != nil, story.sync?.unit == nil else { return "" }
+    let words =
+      story.pageSource.map { $0.paragraphWords.reduce(0, +) }
+      ?? story.paragraphs.reduce(0) { $0 + $1.split(whereSeparator: \.isWhitespace).count }
+    return " · about \(RoomPages.format(words)) pages"
+  }
+
+  var gap: CGFloat { type.choice.indented ? 8 : 22 }
+
+  var firstLine: Int? {
+    story.paragraphs.indices.first {
+      (story.looks?[$0]?.block ?? .body) == .body && story.paragraphs[$0].count > 60
+    }
+  }
+
+  var rows: [[Int]] { LineLook.rows(story.looks, count: story.paragraphs.count) }
+
+  @ViewBuilder private func line(_ row: [Int], wide: Bool) -> some View {
+    if row.count == 1 {
+      paragraph(row[0], aside: wide)
+    } else {
+      VStack(alignment: .leading, spacing: 10) {
+        TableRow(story: story, cells: row) { paragraph($0, cell: true) }
+        if margins && !wide {
+          ForEach(row, id: \.self) { index in
+            BesideText(story: story, index: index, conversations: conversations, panels: panels)
+          }
+        }
+      }
+    }
+  }
+
+  private func hold(_ i: Int, _ range: NSRange) {
+    tooLong = false
+    held = PassageInk(
+      paragraph: i, text: (story.paragraphs[i] as NSString).substring(with: range),
+      offset: range.location, kind: "underline", color: "graphite")
+  }
+
+  private func release() {
+    held = nil
+    tooLong = false
+  }
+
+  private func span(to i: Int, _ range: NSRange) -> PassageSpan? {
+    guard let held, let first = held.range(in: story.paragraphs[held.paragraph]) else { return nil }
+    let span = PassageSpan(held.paragraph, first, through: i, range)
+    guard story.words(in: span).utf8.count <= 32_000 else {
+      tooLong = true
+      return nil
+    }
+    release()
+    return span
+  }
+
+  private func mark(_ i: Int, _ range: NSRange, _ kind: String, _ color: String) {
+    if held == nil {
+      story.mark(i, range: range, kind: kind, color: color)
+    } else if let span = span(to: i, range) {
+      story.mark(span, kind: kind, color: color)
+    }
+    library.save()
+  }
+
+  private func ask(_ i: Int, _ range: NSRange) {
+    if held == nil {
+      panels.show(.passage(Passage(id: i, selected: range)))
+    } else if let span = span(to: i, range) {
+      panels.show(
+        .passage(
+          Passage(
+            id: span.start, selected: span.range(in: span.start, of: story), reach: span)))
+    }
+  }
+
+  func paragraph(_ i: Int, cell: Bool = false, aside: Bool = false) -> some View {
+    let marked = story.marks.contains(i)
+    let speaking = player.story?.id == story.id && player.index == i
+    return VStack(alignment: .leading, spacing: 10) {
+      let words = story.pageSource?.nativeWords ?? story.pageSource?.paragraphWords
+      let count = words?.indices.contains(i) == true ? words?[i] ?? 0 : 0
+      if let pages = story.pdfPages, pages.indices.contains(i), i == 0 || pages[i - 1] != pages[i] {
+        Text("Page \(pages[i])").font(.caption).foregroundStyle(DeskColor.muted)
+      }
+      if numbers && !cell {
+        Text("¶ \(i+1)").font(.caption.monospacedDigit()).foregroundStyle(DeskColor.muted)
+      }
+      PassageLine(
+        story: story, index: i, size: base * type.choice.scale, opening: i == firstLine,
+        verse: edition.verses[i], speaking: speaking,
+        remarks: margins ? story.remarks(at: i) : [],
+        openMargin: { panels.show(.passage(Passage(id: i))) },
+        mark: { mark(i, $0, $1, $2) },
+        define: { panels.show(.define(Passage(id: i, selected: $0))) },
+        ask: { ask(i, $0) }, visit: follow, held: held, extend: { hold(i, $0) }
+      )
+      .fixedSize(horizontal: false, vertical: true)
+      .onGeometryChange(for: Range<Int>.self) { proxy in
+        PageClock.visible(
+          words: count, rect: proxy.frame(in: .scrollView),
+          height: proxy.bounds(of: .scrollView)?.height ?? 0)
+      } action: { cells in
+        visibleCells[i] = cells.isEmpty ? nil : cells
+      }
+      .onDisappear { visibleCells[i] = nil }
+      if let verse = edition.beside[i] {
+        VStack(alignment: .leading, spacing: 4) {
+          Text(verse.text).font(Font(type.choice.face.font(base * type.choice.scale * 0.86)))
+            .lineSpacing(5).foregroundStyle(DeskColor.soft)
+          Text(edition.other?.abbreviation ?? "").font(.caption2).foregroundStyle(DeskColor.muted)
+        }
+        .padding(.leading, 16)
+        .overlay(alignment: .leading) { Rectangle().fill(DeskColor.rule).frame(width: 1) }
+      }
+      if margins && !cell && !aside {
+        BesideText(story: story, index: i, conversations: conversations, panels: panels)
+      }
+    }
+    .contentShape(Rectangle())
+    .onTapGesture { panels.show(.passage(Passage(id: i))) }
+    .accessibilityAddTraits(.isButton).accessibilityFocused($spoken, equals: i)
+    .accessibilityHint("Add a note, highlight or ask about this passage")
+    .accessibilityAction(named: "Define") { panels.show(.define(Passage(id: i))) }
+    .accessibilityActions {
+      Button(marked ? "Remove highlight" : "Highlight", systemImage: "highlighter") {
+        if marked { story.marks.remove(i) } else { story.marks.insert(i) }
+        library.save()
+      }
+      Button("Listen from here", systemImage: "headphones") { listen(at: i) }
+      Button("Copy", systemImage: "doc.on.doc") {
+        UIPasteboard.general.string = story.paragraphs[i]
+      }
+      ShareLink(item: story.paragraphs[i])
+    }
+  }
+
+  var landmarks: [Int] {
+    story.landmarks
+      .filter { story.paragraphs.indices.contains($0) }.sorted()
+  }
+
+  func move(to index: Int) {
+    scrolling = false
+    top = story.lead(index)
+    place = index
+    cursor = nil
+    stepped = nil
+    moved = true
+  }
+
+  func jump(to index: Int) {
+    let here = max(0, place)
+    if here != max(0, index), trail.last != here { trail = (trail + [here]).suffix(5) }
+    follow = false
+    move(to: index)
+    remember()
+    spoken = index
+  }
+
+  private func reveal(_ index: Int) {
+    if trail.isEmpty, place != index { trail = [max(0, place)] }
+    follow = false
+    move(to: index)
+    remember()
+  }
+
+  private func goBack() {
+    guard let last = trail.popLast() else { return }
+    follow = false
+    move(to: last)
+    remember()
+    spoken = last
+  }
+
+  private var canAddNotes: Bool {
+    story.scripture == nil && account.canAnswer(story) && story.sync != nil
+      && story.remarks?.isEmpty == false
+  }
+
+  var canUseAccountVoice: Bool {
+    story.sync != nil && account.owner != nil && story.accountID == account.owner
+  }
+
+  func listen(at index: Int? = nil) {
+    if player.story?.id == story.id && index == nil {
+      follow = true
+      player.resume()
+      move(to: player.index)
+      return
+    }
+    let target = index ?? (story.audioPosition > 0 ? story.audioPosition : max(0, place))
+    if canUseAccountVoice { voiceStart = target } else { play(target, online: false) }
+  }
+
+  func play(_ target: Int, online: Bool) {
+    follow = true
+    player.start(story, at: target, account: online ? account : nil)
+    move(to: player.index)
+  }
+
+  func remember() {
+    if moved && !story.paragraphs.isEmpty {
+      story.position = min(max(0, place), story.paragraphs.count - 1)
+    }
+    library.save()
+  }
+
+  func finish() {
+    remember()
+    moved = false
+    scrolling = false
+    follow = false
+    story.finished.toggle()
+    if !story.finished { story.position = 0 }
+    library.save()
+    dismiss()
+  }
+
+  func think() async {
+    guard margins, suggestions, Insights.available || account.canAnswer(story),
+      (try? await Task.sleep(for: .seconds(1.5))) != nil
+    else {
+      return
+    }
+    let start = place <= 0 ? 0 : place + 1
+    let used = considered.union((story.pencil ?? [:]).keys)
+    let ahead = (start..<start + 6).filter { index in
+      story.paragraphs.indices.contains(index) && story.paragraphs[index].count >= 120
+        && !used.contains { abs($0 - index) < 3 }
+    }
+    guard let index = ahead.max(by: { story.paragraphs[$0].count < story.paragraphs[$1].count })
+    else { return }
+    considered.insert(index)
+    let lines = story.paragraphs
+    let notes = Insights.related(to: lines[index], in: ownNotes(except: index))
+    let request = MarginThoughts.remarkRequest(
+      lines, at: index, title: story.title, notes: notes)
+    let cloud: (() async throws -> String?)? =
+      account.canAnswer(story) && cloudThoughts < MarginThoughts.cloudLimit
+      ? {
+        cloudThoughts += 1
+        return try MarginThoughts.remark(try await account.companion(request), notes: notes)
+      } : nil
+    let device: (() async throws -> String?)? =
+      Insights.available
+      ? { try await Insights.consider(lines, at: index, notes: notes) } : nil
+    do {
+      let remark = try await Companion.first(cloud: cloud, device: device).value
+      guard let remark, story.pencil?[index] == nil else { return }
+      var pencil = story.pencil ?? [:]
+      pencil[index] = remark
+      story.pencil = pencil
+      library.save()
+    } catch {
+      if Task.isCancelled { considered.remove(index) }
+    }
+  }
+
+  func ownNotes(except index: Int) -> [OwnNote] {
+    library.stories.flatMap { item in
+      var own = item.notes.filter { item.id != story.id || $0.key != index }.sorted {
+        $0.key < $1.key
+      }.map { OwnNote(label: "your note on “\(item.title)” ¶\($0.key + 1)", text: $0.value) }
+      if let reflection = item.reflection {
+        own.append(OwnNote(label: "your reflection on “\(item.title)”", text: reflection))
+      }
+      return own
+    }
+  }
+}
+
+struct ReadingLine: View {
+  let share: Double
+
+  var body: some View {
+    GeometryReader { space in
+      Rectangle().fill(DeskColor.muted).opacity(0.7).frame(width: space.size.width * share)
+    }
+    .frame(height: 2).animation(.easeOut(duration: 0.15), value: share)
+    .accessibilityHidden(true)
+  }
+}
+
+extension Story {
+  func lead(_ index: Int) -> Int {
+    guard case .cell = looks?[index]?.block else { return index }
+    return LineLook.rows(looks, count: paragraphs.count).first { $0.contains(index) }?.first
+      ?? index
+  }
+
+  func share(before index: Int) -> Double {
+    let total = paragraphs.reduce(0) { $0 + $1.utf8.count }
+    guard total > 0 else { return 0 }
+    return Double(paragraphs.prefix(index).reduce(0) { $0 + $1.utf8.count }) / Double(total)
+  }
+}
+
+private struct EditionKey: Hashable {
+  let story: UUID
+  let other: Int?
+  let study: Bool
+  let retry: Bool
+  let owner: String?
+  let active: Bool
+}

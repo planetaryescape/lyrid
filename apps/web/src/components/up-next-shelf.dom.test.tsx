@@ -13,8 +13,10 @@ const state = vi.hoisted(() => ({
   queryCalls: [] as string[],
   calls: [] as { name: string; args: unknown }[],
   fail: false,
+  changed: true,
   toast: vi.fn(),
   toastError: vi.fn(),
+  enqueue: vi.fn(async (_payload: Record<string, unknown>) => {}),
 }));
 
 vi.mock("convex/react", async () => {
@@ -39,9 +41,19 @@ vi.mock("convex/react", async () => {
     useMutation: (fn: unknown) => async (args: unknown) => {
       state.calls.push({ name: getFunctionName(fn as never), args });
       if (state.fail) throw new Error("no");
+      if (getFunctionName(fn as never) === "articles:archive")
+        return { changed: state.changed, finishedAt: 17 };
     },
   };
 });
+vi.mock("@/lib/offline/context", () => ({
+  useOffline: () => ({
+    status: { isOfflineMode: false },
+    articles: [],
+    outbox: [],
+    enqueueMutation: state.enqueue,
+  }),
+}));
 vi.mock("sonner", () => ({
   toast: Object.assign((...a: unknown[]) => state.toast(...a), {
     error: (...a: unknown[]) => state.toastError(...a),
@@ -101,6 +113,7 @@ beforeEach(() => {
   state.loadMore = vi.fn();
   state.calls = [];
   state.fail = false;
+  state.changed = true;
   state.toast = vi.fn();
   state.toastError = vi.fn();
   root = createRoot(document.body.appendChild(document.createElement("div")));
@@ -201,6 +214,20 @@ describe("Up next shelf", () => {
     expect(rows[1].textContent).not.toContain("Reading");
   });
 
+  it("does not offer Undo for an archive made elsewhere", async () => {
+    state.changed = false;
+    await render();
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>(
+          'button[aria-label="Archive First piece"]',
+        )
+        ?.click(),
+    );
+    expect(state.calls).toHaveLength(1);
+    expect(state.toast).not.toHaveBeenCalled();
+  });
+
   it("archives with an Undo that restores", async () => {
     await render();
     const archive = document.querySelector<HTMLButtonElement>(
@@ -217,7 +244,7 @@ describe("Up next shelf", () => {
     await act(async () => options.action.onClick());
     expect(state.calls[1]).toEqual({
       name: "articles:restore",
-      args: { articleId: "a" },
+      args: { articleId: "a", expectedFinishedAt: 17 },
     });
   });
 
@@ -245,7 +272,7 @@ describe("Up next shelf", () => {
     );
     expect(state.calls.at(-1)).toEqual({
       name: "articles:restore",
-      args: { articleId: "a" },
+      args: { articleId: "a", expectedFinishedAt: 17 },
     });
     expect(document.querySelector('[role="alert"]')).toBeNull();
   });
@@ -354,11 +381,33 @@ describe("Up next shelf", () => {
       await press("u");
       expect(state.calls[1]).toEqual({
         name: "articles:restore",
-        args: { articleId: "a" },
+        args: { articleId: "a", expectedFinishedAt: 17 },
       });
       // Nothing left to undo
       await press("u");
       expect(state.calls).toHaveLength(2);
+    });
+
+    it("undoes an archive in the place it was made, online or offline", async () => {
+      await render();
+      await press("j");
+      await press("x");
+      const connection = vi
+        .spyOn(navigator, "onLine", "get")
+        .mockReturnValue(false);
+      await press("u");
+      expect(state.enqueue).toHaveBeenLastCalledWith({
+        type: "article.restore",
+        articleId: "a",
+        expectedFinishedAt: 17,
+      });
+      await press("x");
+      await press("u");
+      const { expectedFinishedAt, ...undo } =
+        state.enqueue.mock.lastCall?.[0] ?? {};
+      expect(undo.type).toBe("article.restore");
+      expect(expectedFinishedAt).toBeUndefined();
+      connection.mockRestore();
     });
 
     it("s saves the focused row, and unsaves one already saved", async () => {

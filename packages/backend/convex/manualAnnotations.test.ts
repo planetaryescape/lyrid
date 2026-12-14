@@ -11,6 +11,7 @@ import {
 } from "../test/owner";
 import { api, internal } from "./_generated/api";
 import { MANUAL_ANNOTATION_LEASE_MS } from "./lib/manualAnnotations";
+import { buildMarginaliaContext } from "./lib/marginaliaContext";
 import schema from "./schema";
 
 const model = vi.hoisted(() => ({ generate: vi.fn(), version: 3 }));
@@ -358,30 +359,82 @@ describe("manual reannotation consuming lifecycle", () => {
     expect(await f.state()).toBeNull();
   });
 
+  it("rewrites only the personal notes when the library changed and the text did not", async () => {
+    const f = await fixture();
+    const alone = "One more sentence stands alone.";
+    const text = `${content}${alone}`;
+    await f.t.run((ctx) => ctx.db.patch(f.articleId, { content: text }));
+    // Exercise the deployed ready-stamp path as well as legacy fixtures.
+    for (let page = 0; page < 8; page++) {
+      const { complete } = await f.t.mutation(
+        internal.fingerprintMetadata.backfill,
+        { userId: f.readerLibraryId },
+      );
+      if (complete) break;
+    }
+    expect(
+      await f.t.query(internal.fingerprintMetadata.verify, {
+        userId: f.readerLibraryId,
+      }),
+    ).toEqual({ ready: true, matches: true });
+    await f.request();
+    await f.run();
+    const general = (await f.margin()).notes;
+    expect(general).toMatchObject([{ commentaryId: expect.any(String) }]);
+    await f.t.run((ctx) =>
+      metadataContext(ctx).db.insert("userNotes", {
+        userId: f.readerLibraryId,
+        articleId: f.articleId,
+        selectedText: "Claim",
+        content: "New context",
+        contentPlain: "New context",
+        createdAt: Date.now(),
+        updatedAt: Date.now() + 1,
+      }),
+    );
+    vi.mocked(buildMarginaliaContext).mockResolvedValueOnce({
+      articleText: text,
+      contextText: "Their note: New context",
+      vaultPaths: [],
+      libraryCandidates: [],
+      sources: ["note:new:1"],
+    });
+    model.generate.mockResolvedValueOnce({
+      modelId: "fixture",
+      object: {
+        annotations: [
+          {
+            type: "tension",
+            anchorText: alone,
+            content: "Your note gives new context that cuts against this.",
+            relevanceScore: 0.9,
+            reasoning: "Their own note",
+          },
+        ],
+      },
+    });
+    await f.t.action(internal.actions.generateAnnotations.generateForArticle, {
+      articleId: f.articleId,
+    });
+    expect(model.generate).toHaveBeenCalledTimes(2);
+    expect(model.generate.mock.calls[0][0].prompt).not.toContain("New context");
+    expect(model.generate.mock.calls[1][0].prompt).toContain("New context");
+    expect(model.generate.mock.calls[1][0].prompt).toContain(alone);
+    const { notes } = await f.margin();
+    expect(notes).toHaveLength(2);
+    expect(notes).toEqual(expect.arrayContaining(general));
+    expect(notes.find((note) => !note.commentaryId)).toMatchObject({
+      type: "tension",
+      anchorStartOffset: content.length,
+    });
+    expect(await f.state()).toMatchObject({ run: 2, status: "complete" });
+  });
+
   it.each([
     "source",
-    "fingerprint",
     "version",
   ])("lets a fresh queued legacy payload acquire a current token after %s changes", async (change) => {
     const f = await fixture();
-    if (change === "fingerprint") {
-      // Exercise the deployed ready-stamp path as well as legacy fixtures.
-      for (let page = 0; page < 8; page++) {
-        if (
-          (
-            await f.t.mutation(internal.fingerprintMetadata.backfill, {
-              userId: f.readerLibraryId,
-            })
-          ).complete
-        )
-          break;
-      }
-      expect(
-        await f.t.query(internal.fingerprintMetadata.verify, {
-          userId: f.readerLibraryId,
-        }),
-      ).toEqual({ ready: true, matches: true });
-    }
     await f.request();
     await f.run();
     if (change === "source")
@@ -393,18 +446,6 @@ describe("manual reannotation consuming lifecycle", () => {
         wordCount: 700,
         estimatedReadMinutes: 4,
       });
-    if (change === "fingerprint")
-      await f.t.run((ctx) =>
-        metadataContext(ctx).db.insert("userNotes", {
-          userId: f.readerLibraryId,
-          articleId: f.articleId,
-          selectedText: "Claim",
-          content: "New context",
-          contentPlain: "New context",
-          createdAt: Date.now(),
-          updatedAt: Date.now() + 1,
-        }),
-      );
     let claim: number | undefined;
     if (change === "version") {
       model.version = 4;

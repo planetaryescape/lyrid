@@ -7,6 +7,7 @@ import {
 } from "./lib/appleBooksImport";
 import { DEFAULT_USER_ID } from "./lib/constants";
 import { colorFitsKind } from "./lib/markColours";
+import { withUnitText } from "./lib/sharedText";
 import { sha256Hex } from "./lib/tokens";
 
 export const importAnnotations = internalMutation({
@@ -78,7 +79,9 @@ export const importAnnotations = internalMutation({
           )
           .unique();
         const quote = normalizeAppleQuote(original.text);
-        const content = unit ? normalizeAppleQuote(unit.content) : "";
+        const content = unit
+          ? normalizeAppleQuote((await withUnitText(ctx, unit)).content)
+          : "";
         const offset = content.indexOf(quote);
         if (!unit || offset < 0 || content.lastIndexOf(quote) !== offset)
           throw new ConvexError(

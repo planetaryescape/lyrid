@@ -20,7 +20,7 @@ import { occurrencesBefore, senseOf, sentenceAround, termOf } from "./lookups";
 import { paragraphIndexOf } from "./paragraphs";
 import { preparedAsk } from "./prepared-ask";
 import { type ReaderSettings, webSearchEnabled } from "./reader-settings";
-import { postReaderRequest } from "./reader-transport";
+import { postReaderRequest, type ReaderTransport } from "./reader-transport";
 import { rangeText } from "./text-range";
 
 /** "article" is a question about the whole piece, with no highlighted passage. */
@@ -70,6 +70,7 @@ export interface CompanionThread {
   doneTurns?: CompanionTurn[];
   /** A thread saved before answers became temporary: shown as a temporary copy until kept. */
   legacyId?: Id<"companionThreads">;
+  annotation?: Doc<"companionThreads">["annotation"];
 }
 
 /** Unplaced definitions cannot use a paragraph-anchored margin card. This also
@@ -115,6 +116,7 @@ export async function streamFromConvex(
   body: Record<string, unknown>,
   handlers: {
     signal: AbortSignal;
+    transport?: ReaderTransport;
     onModel: (model: string | null) => void;
     onText: (chunk: string) => void;
   },
@@ -123,6 +125,7 @@ export async function streamFromConvex(
     path.replace(/^\/api\//, ""),
     body,
     handlers.signal,
+    handlers.transport,
   );
   if (!res.ok || !res.body)
     throw await readerRequestError(res, handlers.signal);
@@ -207,6 +210,7 @@ type ReopenThread = Pick<
   | "turns"
   | "model"
   | "keptAt"
+  | "annotation"
 >;
 
 const fromDoc = (doc: ReopenThread): CompanionThread => ({
@@ -223,6 +227,7 @@ const fromDoc = (doc: ReopenThread): CompanionThread => ({
   occurrence: doc.occurrence,
   paragraphEnd: doc.paragraphEnd,
   summaryDefinition: doc.summaryDefinition,
+  annotation: doc.annotation,
   turns: doc.turns,
   doneTurns: doc.turns,
   status: "done",

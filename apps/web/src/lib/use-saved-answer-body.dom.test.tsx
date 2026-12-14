@@ -48,6 +48,7 @@ const body: SavedAnswerBody = {
   paragraphEnd: undefined,
   summaryDefinition: undefined,
   unitIndex: 0,
+  annotation: undefined,
   turns: [],
   model: undefined,
   keptAt: undefined,

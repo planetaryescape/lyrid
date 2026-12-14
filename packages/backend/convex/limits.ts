@@ -91,6 +91,11 @@ export const READER_LIMITS = {
     windowMs: 60_000,
     message: "Listening preparation is paused for a minute. Wait, then Retry.",
   },
+  offlineImages: {
+    max: 600,
+    windowMs: 60_000,
+    message: "Downloading pictures is paused for a minute.",
+  },
 } as const;
 
 export type LimitBucket = keyof typeof READER_LIMITS;
@@ -110,6 +115,7 @@ const bucket = v.union(
   v.literal("bookIndex"),
   v.literal("speech"),
   v.literal("speechPreparation"),
+  v.literal("offlineImages"),
 );
 
 /** Spends one request from the reader's bucket; false when it's used up. */

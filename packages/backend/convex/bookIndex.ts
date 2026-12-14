@@ -12,6 +12,7 @@
 //
 //   bunx convex run bookIndex:backfill '{"userId":"default_user"}'
 //   bunx convex run bookIndex:status '{"userId":"default_user"}'
+
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -37,6 +38,7 @@ import {
 } from "./lib/bookIndex";
 import { embeddingProvider } from "./lib/providers";
 import { readerProviders } from "./lib/readerAI";
+import { withUnitText } from "./lib/sharedText";
 import { spendReaderLimit } from "./limits";
 
 type Db = Pick<QueryCtx, "db">;
@@ -846,7 +848,7 @@ export const unitForJob = internalQuery({
     if (args.userId !== undefined && args.userId !== userId) return null;
     const found = await claimedJob(ctx, { ...args, userId });
     if (!found?.state.running) return null;
-    const { unit } = found;
+    const unit = await withUnitText(ctx, found.unit);
     return {
       userId,
       bookTitle: article.title,

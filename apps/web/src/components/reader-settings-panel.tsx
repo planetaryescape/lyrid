@@ -42,6 +42,7 @@ type ModelRole = "annotations" | "quick" | "deep";
 type ModelSettings = {
   selected: Record<ModelRole, string | null>;
   available: { id: string; name: string; provider: string }[];
+  panels: { id: string; name: string; provider: string }[];
 };
 
 const PROVIDER_LABELS: Record<string, string> = {
@@ -75,6 +76,12 @@ function ModelRow({
           aria-label={`${label} model`}
           className="w-full h-8 appearance-none rounded-[10px] bg-[var(--reader-chip)] pl-3 pr-8 text-[12.5px] text-[var(--reader-fg)] outline-none focus-visible:ring-1 focus-visible:ring-[var(--reader-focus)] cursor-pointer disabled:opacity-50"
         >
+          {role === "annotations" &&
+            models?.panels.map((panel) => (
+              <option key={panel.id} value={panel.id}>
+                {panel.name}
+              </option>
+            ))}
           {models?.available.map((model) => (
             <option key={model.id} value={model.id}>
               {model.name}
@@ -757,6 +764,16 @@ export function ReaderSettingsPanel({
                     writes. If a model fails, another of your models steps in.
                     The list comes from the keys in Your account.
                   </p>
+                  {models?.panels.some(
+                    (panel) => panel.id === models.selected.annotations,
+                  ) && (
+                    <p className="text-[11.5px] leading-relaxed text-[var(--reader-muted)]">
+                      Three models read each piece. Gemini 4 Neon checks what
+                      they found and writes the final notes, summary and idea
+                      map. Notes and the full summary each make four calls
+                      instead of one, to more expensive models.
+                    </p>
+                  )}
                 </>
               )}
               <div className="h-px bg-[var(--reader-border)]" />

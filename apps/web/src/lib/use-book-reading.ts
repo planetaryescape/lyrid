@@ -3,7 +3,12 @@ import { api } from "@marginalia/backend/convex/_generated/api";
 import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
 import { useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useOffline, useOfflineArticle } from "./offline/context";
+import {
+  applyArticleFinishOverlay,
+  applyBookProgressOverlay,
+} from "./offline/overlay";
 import { observeParagraphGeometry } from "./paragraph-geometry";
 import { useBibleDisplay } from "./use-bible-display";
 
@@ -25,6 +30,7 @@ export function useReadable(
   unitParam: string | null,
 ) {
   const requested = parseUnit(unitParam);
+  const { status, outbox } = useOffline();
   type Bootstrap = NonNullable<
     FunctionReturnType<typeof api.readerBootstrap.get>
   >;
@@ -35,16 +41,72 @@ export function useReadable(
   } | null>(null);
   const chosen =
     requested ?? (first?.id === articleId ? first.unit : undefined);
+  const offline = useOfflineArticle(articleId, chosen ?? null);
   const fetched = useQuery(api.readerBootstrap.get, {
     articleId,
     unitIndex: chosen,
   });
-  // Locking the default changes query arguments, not the already readable text.
-  // A missing/revoked result (null), unlike a pending subscription, never reuses it.
-  const result =
+
+  const offlineBootstrap = useMemo<Bootstrap | null | undefined>(() => {
+    if (offline.record === undefined) return undefined;
+    if (offline.record === null) return null;
+    const record = offline.record;
+    if (record.article.bible?.displayVersionId !== undefined) return null;
+    const overlaidArticle = applyArticleFinishOverlay(record.article, outbox);
+    if (!record.isBook) {
+      return {
+        article: overlaidArticle,
+        feed: record.feed,
+        readingTimeZone: record.readingTimeZone,
+        isBook: false,
+        bookFormat: undefined,
+        unitIndex: null,
+        unitKey: null,
+        unitTitle: null,
+        missingUnit: false,
+      } as unknown as Bootstrap;
+    }
+    if (offline.unit === undefined) return undefined;
+    const unit = offline.unit;
+    return {
+      feed: record.feed,
+      readingTimeZone: record.readingTimeZone,
+      article: unit
+        ? {
+            ...overlaidArticle,
+            content: unit.content,
+            contentHtml: unit.contentHtml,
+            wordCount: unit.wordCount,
+            estimatedReadMinutes: unit.estimatedReadMinutes,
+            annotationStatus: unit.annotationStatus,
+          }
+        : null,
+      isBook: true,
+      bookFormat: unit ? unit.bookFormat : undefined,
+      unitIndex: offline.unitIndex,
+      unitKey: unit?.unitKey ?? null,
+      unitTitle: unit?.unitTitle ?? null,
+      missingUnit: unit === null,
+    } as unknown as Bootstrap;
+  }, [offline.record, offline.unit, offline.unitIndex, outbox]);
+
+  const liveOrFrozen =
     fetched === undefined && first?.id === articleId && chosen === first.unit
       ? first.data
       : fetched;
+
+  const rawResult =
+    liveOrFrozen === undefined && status.isOfflineMode
+      ? offlineBootstrap
+      : liveOrFrozen;
+
+  const result = useMemo<Bootstrap | null | undefined>(() => {
+    if (!rawResult?.article) return rawResult;
+    const overlaid = applyArticleFinishOverlay(rawResult.article, outbox);
+    if (overlaid === rawResult.article) return rawResult;
+    return { ...rawResult, article: overlaid } as Bootstrap;
+  }, [rawResult, outbox]);
+
   // Freeze the default in render as soon as the first text arrives. Progress
   // updates cannot select another part between effects or after finishing it.
   if (result?.isBook && result.unitIndex !== null && first?.id !== articleId)
@@ -54,10 +116,45 @@ export function useReadable(
     api.readerBootstrap.outline,
     isBook ? { articleId } : "skip",
   );
-  const furthest = useQuery(
+  const furthestLive = useQuery(
     api.readerBootstrap.progress,
     isBook ? { articleId } : "skip",
   );
+  const effectiveOutline =
+    book?.outline ?? offline.record?.bookOutline ?? undefined;
+  const effectiveSummaries =
+    book?.summaries ?? offline.record?.bookSummaries ?? undefined;
+  const effectiveFurthest = useMemo(() => {
+    const base = furthestLive
+      ? {
+          unit: furthestLive.unit,
+          scroll: furthestLive.scroll,
+          paragraph: furthestLive.paragraph,
+          finishedThrough: -1,
+          nextUnit: Math.max(0, furthestLive.unit),
+        }
+      : (offline.record?.bookProgress ?? null);
+    const unitCount = result?.article?.bookUnitCount ?? 0;
+    const overlaid = applyBookProgressOverlay(
+      base,
+      outbox,
+      articleId,
+      unitCount,
+    );
+    return overlaid
+      ? {
+          unit: overlaid.unit,
+          scroll: overlaid.scroll,
+          paragraph: overlaid.paragraph,
+        }
+      : undefined;
+  }, [
+    furthestLive,
+    offline.record?.bookProgress,
+    outbox,
+    articleId,
+    result?.article?.bookUnitCount,
+  ]);
   const bibleDisplay = useBibleDisplay(result?.article);
 
   return {
@@ -74,13 +171,12 @@ export function useReadable(
     unitTitle: result?.unitTitle ?? undefined,
     /** Identity of the part whose text is on screen */
     unitKey: result?.unitKey ?? undefined,
-    outline: book?.outline,
-    /** The part and percent the reader got furthest to, for resuming within it */
-    furthest: furthest ?? undefined,
-    /** Each part's one-line summary by part, null until written */
-    summaries: book?.summaries,
+    outline: effectiveOutline,
+    furthest: effectiveFurthest,
+    summaries: effectiveSummaries,
     /** A part that doesn't exist (a stale link): the reader falls back to the first. */
     missingUnit: result?.missingUnit ?? false,
+    offlineRecord: offline.record ?? null,
   };
 }
 
@@ -104,6 +200,13 @@ export function useBookProgress(
   containerRef: React.RefObject<HTMLElement | null>,
 ) {
   const record = useMutation(api.books.recordProgress);
+  const { status, enqueueMutation, rememberPlace } = useOffline();
+  const rememberRef = useRef(rememberPlace);
+  rememberRef.current = rememberPlace;
+  const offlineRef = useRef(status.isOfflineMode);
+  offlineRef.current = status.isOfflineMode;
+  const enqueueRef = useRef(enqueueMutation);
+  enqueueRef.current = enqueueMutation;
   const measureRef = useRef(measure);
   measureRef.current = measure;
   useEffect(() => {
@@ -116,20 +219,60 @@ export function useBookProgress(
       // Nothing is recorded until the part's text has been measured
       if (at === null) return;
       const { percent, paragraphIndex } = at;
+      const readAt = Date.now();
       const step = Math.min(100, Math.floor(percent / 5) * 5);
       if (step === last) return;
       const sent = last;
       last = step;
+      if (offlineRef.current || navigator.onLine === false) {
+        void enqueueRef
+          .current({
+            type: "book.recordProgress",
+            articleId,
+            unitIndex,
+            unitKey,
+            scrollPercent: step,
+            paragraphIndex,
+          })
+          .catch(() => {
+            if (last === step) last = sent;
+          });
+        return;
+      }
       record({
         articleId,
         unitIndex,
         unitKey,
         scrollPercent: step,
         paragraphIndex,
-      }).catch(() => {
-        // Reading goes on; the next step tries again
-        if (last === step) last = sent;
-      });
+      })
+        .then(() =>
+          rememberRef.current(articleId, {
+            unitIndex,
+            percent: step,
+            paragraphIndex,
+            readAt,
+          }),
+        )
+        .catch(() => {
+          if (navigator.onLine === false) {
+            void enqueueRef
+              .current({
+                type: "book.recordProgress",
+                articleId,
+                unitIndex,
+                unitKey,
+                scrollPercent: step,
+                paragraphIndex,
+              })
+              .catch(() => {
+                if (last === step) last = sent;
+              });
+            return;
+          }
+          // Reading goes on; the next step tries again
+          if (last === step) last = sent;
+        });
     };
     // After the part's text has been laid out
     const stop = observeParagraphGeometry(containerRef.current, send);

@@ -1,5 +1,5 @@
 "use node";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { z } from "zod";
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
@@ -45,7 +45,7 @@ async function openStudySource(
   await ctx.runQuery(internal.bible.requireEnabled, { userId: ctx.readerId });
   const ref = parseBibleReference(reference);
   if (!ref)
-    throw new Error("Use a reference such as John 3:16-21 or Romans 8.");
+    throw new ConvexError("Use a reference such as John 3:16-21 or Romans 8.");
   const existing = await ctx.runQuery(internal.bible.findPassage, {
     userId: ctx.readerId,
     reference: ref.reference,
@@ -89,7 +89,7 @@ export const openReading = action({
     }
     if (versionId !== undefined) {
       const ref = parseBibleReference(args.reference);
-      if (!ref) throw new Error("Use a valid Bible reference.");
+      if (!ref) throw new ConvexError("Use a valid Bible reference.");
       // Do not download and discard a passage before the reader fetches it.
       // Existing WEB sources can open without any external requests here.
       validateYouVersionReading(ref, [versionId]);
@@ -112,14 +112,14 @@ export const openPassage = action({
     });
     const ref = parseBibleReference(args.reference);
     if (!ref)
-      throw new Error(
+      throw new ConvexError(
         "Use a reference such as John 3:16-21 or Romans 8 (up to three chapters).",
       );
     const translation = requireTranslation(
       args.translation ?? prefs.translation,
     );
     if (translation !== "web")
-      throw new Error(
+      throw new ConvexError(
         "Open this translation in the reading-only Bible reader.",
       );
     const existing = await ctx.runQuery(internal.bible.findPassage, {
@@ -170,13 +170,15 @@ export const readComparison = action({
     await ctx.runQuery(internal.bible.requireEnabled, { userId: ctx.readerId });
     const ref = parseBibleReference(args.reference);
     if (!ref)
-      throw new Error("Use a reference such as John 3:16-21 or Romans 8.");
+      throw new ConvexError(
+        "Use a reference such as John 3:16-21 or Romans 8.",
+      );
     await requireReaderLimit(ctx, ctx.readerId, "api");
     if (
       args.displayToken !== undefined &&
       !/^[0-9a-f-]{36}$/i.test(args.displayToken)
     )
-      throw new Error("Invalid Bible display request.");
+      throw new ConvexError("Invalid Bible display request.");
     const token = args.displayToken ?? crypto.randomUUID();
     await ctx.runMutation(internal.bible.activateLicensedReading, {
       userId: ctx.readerId,
@@ -213,7 +215,8 @@ export const originalWords = action({
   handler: async (ctx, args) => {
     await ctx.runQuery(internal.bible.requireEnabled, { userId: ctx.readerId });
     const ref = parseBibleReference(args.reference);
-    if (!ref) throw new Error("Choose a single verse, such as John 3:16.");
+    if (!ref)
+      throw new ConvexError("Choose a single verse, such as John 3:16.");
     await requireReaderLimit(ctx, ctx.readerId, "api");
     const study = await wordStudy(ref);
     await ctx.runQuery(internal.bible.requireEnabled, { userId: ctx.readerId });
@@ -232,7 +235,9 @@ export const explainOriginalWord = action({
       args.wordIndex < 0 ||
       args.wordIndex >= 300
     )
-      throw new Error("Choose an original-language word from a single verse.");
+      throw new ConvexError(
+        "Choose an original-language word from a single verse.",
+      );
     await requireReaderLimit(ctx, ctx.readerId, "ai");
     const [study, publicText] = await Promise.all([
       wordStudy(ref),
@@ -240,11 +245,11 @@ export const explainOriginalWord = action({
     ]);
     const word = study.words[args.wordIndex];
     if (!word)
-      throw new Error("That word is not present in the verified verse.");
+      throw new ConvexError("That word is not present in the verified verse.");
     const ai = await loadReaderAI(ctx, ctx.readerId);
     const targets = ai.chain("quick");
     if (!targets.length)
-      throw new Error(
+      throw new ConvexError(
         "Connect an AI provider in Your account for an explanation. Original words and dictionary entries work without AI.",
       );
     const { object } = await generateObjectWithFallback<{
@@ -292,7 +297,7 @@ export const suggest = action({
     await ctx.runQuery(internal.bible.requireEnabled, { userId: ctx.readerId });
     const question = args.question.trim();
     if (question.length > 2000)
-      throw new Error("Keep the topic under 2,000 characters.");
+      throw new ConvexError("Keep the topic under 2,000 characters.");
     const timeMatch = /\b(\d{1,3})\s*(?:min(?:ute)?s?)\b/i.exec(question);
     const minutes =
       args.minutes ?? (timeMatch ? Number(timeMatch[1]) : undefined);
@@ -300,7 +305,7 @@ export const suggest = action({
       minutes !== undefined &&
       (!Number.isFinite(minutes) || minutes < 1 || minutes > 180)
     )
-      throw new Error("Choose between 1 and 180 minutes.");
+      throw new ConvexError("Choose between 1 and 180 minutes.");
     const direct = parseBibleSearchReference(question);
     if (direct)
       return {

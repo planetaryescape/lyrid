@@ -4,9 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { startImport } from "../test/imports";
 import { metadataContext } from "../test/metadata";
 import { addReader, saveTestCredential, secondReaderTest } from "../test/owner";
+import { placeCommentary } from "../test/sharedCommentary";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import authSchema from "./betterAuth/schema";
+import { BOOK_NOT_FOUND, PART_CHANGED, PART_MISSING } from "./lib/refusals";
 import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -95,7 +97,14 @@ describe("a book in picks", () => {
         unitKey: boot?.unitKey ?? "missing",
         scrollPercent: 95,
       }),
-    ).rejects.toThrow("part has changed");
+    ).rejects.toMatchObject({ data: PART_CHANGED });
+    await expect(
+      f.owner.mutation(api.books.recordProgress, {
+        articleId: id,
+        unitIndex: 3,
+        scrollPercent: 10,
+      }),
+    ).rejects.toMatchObject({ data: PART_MISSING });
     expect(
       await f.owner.query(api.readerBootstrap.get, {
         articleId: id,
@@ -301,7 +310,7 @@ describe("books belong to their reader", () => {
         unitIndex: 0,
         scrollPercent: 100,
       }),
-    ).rejects.toThrow("Book not found");
+    ).rejects.toMatchObject({ data: { code: BOOK_NOT_FOUND } });
     const row = await f.t.run((ctx) => ctx.db.query("books").first());
     expect(row).toMatchObject({ finishedThrough: -1, furthestUnit: -1 });
   });
@@ -586,7 +595,24 @@ describe("marking a book unread", () => {
       },
     );
 
-    await f.owner.mutation(api.articles.restore, { articleId: id });
+    const expectedFinishedAt = await f.t.run(
+      async (ctx) => (await ctx.db.get(id))?.finishedAt,
+    );
+    expect(expectedFinishedAt).toBeDefined();
+    const restore = () =>
+      f.owner.mutation(api.articles.restore, {
+        articleId: id,
+        expectedFinishedAt,
+      });
+    expect(await restore()).toEqual({ changed: true, resetChapters: true });
+    expect(await restore()).toMatchObject({
+      changed: false,
+      resetChapters: true,
+    });
+    expect(
+      (await f.owner.query(api.books.get, { articleId: id }))
+        ?.furthestParagraph,
+    ).toBeUndefined();
     expect(await f.t.run((ctx) => ctx.db.query("books").first())).toMatchObject(
       {
         finished: false,
@@ -595,6 +621,17 @@ describe("marking a book unread", () => {
       },
     );
     expect((await picks(f.owner, 30))[0].book).toMatchObject({ unitIndex: 0 });
+    await f.owner.mutation(api.books.recordProgress, {
+      articleId: id,
+      unitIndex: 0,
+      scrollPercent: 10,
+      paragraphIndex: 3,
+    });
+    expect(await restore()).toMatchObject({
+      changed: false,
+      resetChapters: true,
+      progress: { unit: 0, paragraph: 3, scroll: 10 },
+    });
   });
 
   it("keeps the place of a book that was only archived", async () => {
@@ -607,7 +644,9 @@ describe("marking a book unread", () => {
     });
     await f.owner.mutation(api.articles.archive, { articleId: id });
     expect(await picks(f.owner, 30)).toEqual([]);
-    await f.owner.mutation(api.articles.restore, { articleId: id });
+    expect(
+      await f.owner.mutation(api.articles.restore, { articleId: id }),
+    ).toEqual({ changed: true, resetChapters: false });
     expect((await picks(f.owner, 30))[0].book).toMatchObject({ unitIndex: 1 });
   });
 });
@@ -638,11 +677,10 @@ describe("a unit whose margin did not arrive", () => {
       ctx.db.query("bookUnitStatus").first(),
     );
     expect(pending).toMatchObject({ annotationStatus: "pending" });
-    await t.mutation(internal.annotations.replaceForUnit, {
+    await placeCommentary(t, {
       userId: libraryId,
       articleId,
-      unitIndex: 0,
-      notes: [],
+      part: { scope: "unit", index: 0 },
     });
     const status = await t.run((ctx) => ctx.db.query("bookUnitStatus").first());
     expect(status).toMatchObject({
@@ -784,27 +822,38 @@ describe("a margin written for a reader who is leaving", () => {
   it("is refused once the library is no longer active", async () => {
     const f = await secondReaderTest(modules);
     const id = await seedBook(f, f.readerLibraryId, [4, 6]);
+    const part = { scope: "unit" as const, index: 0 };
+    const content = await f.t.run(
+      async (ctx) =>
+        (await ctx.db.query("bookUnits").collect()).find((u) => u.index === 0)
+          ?.content ?? "",
+    );
+    const note = {
+      type: "context" as const,
+      anchorText: content.slice(0, 4),
+      content: "late note",
+      relevanceScore: 0.9,
+    };
     await f.t.run(async (ctx) => {
       const row = await ctx.db.query("readers").first();
       if (row) await ctx.db.patch("readers", row._id, { status: "disabled" });
     });
-    await expect(
-      f.t.mutation(internal.annotations.replaceForUnit, {
+    expect(
+      await placeCommentary(f.t, {
         userId: f.readerLibraryId,
         articleId: id,
-        unitIndex: 0,
-        notes: [
-          {
-            type: "context",
-            anchorText: "Text",
-            anchorStartOffset: 0,
-            anchorEndOffset: 4,
-            content: "late note",
-            relevanceScore: 0.9,
-          },
-        ],
+        part,
+        margin: { notes: [{ ...note, start: 0 }] },
       }),
-    ).rejects.toThrow("no longer active");
+    ).toBeNull();
+    expect(
+      await f.t.mutation(internal.annotations.replacePersonal, {
+        userId: f.readerLibraryId,
+        articleId: id,
+        part,
+        notes: [{ ...note, anchorStartOffset: 0, anchorEndOffset: 4 }],
+      }),
+    ).toBe(false);
     expect(
       await f.t.run((ctx) => ctx.db.query("annotations").collect()),
     ).toEqual([]);

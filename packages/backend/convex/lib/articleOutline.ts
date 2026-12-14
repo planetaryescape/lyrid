@@ -1,7 +1,7 @@
 // The headings an article has past the annotation window, so the margin notes
 // on its opening know the shape of the rest. Pure functions: the article's
 // stored HTML gives the headings and the stored plain text gives the sizes.
-import { htmlToPlainText } from "./ingest";
+import { htmlToPlainText } from "./importContent";
 
 // Headings are read at the levels the PDF import uses (h1 to h3), so a chapter
 // and its sections are both listed while nested markup doesn't flood the outline.

@@ -1,7 +1,7 @@
 // @vitest-environment node
 /// <reference types="vite/client" />
 
-import { extract } from "@extractus/article-extractor";
+import { extract, extractFromHtml } from "@extractus/article-extractor";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { secondReaderTest } from "../test/owner";
 import { api, internal } from "./_generated/api";
@@ -15,7 +15,10 @@ import {
 } from "./lib/importJobs";
 import { loadReaderAI } from "./lib/router";
 
-vi.mock("@extractus/article-extractor", () => ({ extract: vi.fn() }));
+vi.mock("@extractus/article-extractor", () => ({
+  extract: vi.fn(),
+  extractFromHtml: vi.fn(),
+}));
 vi.mock("./lib/router", () => ({ loadReaderAI: vi.fn() }));
 vi.mock("./lib/embeddings", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./lib/embeddings")>()),
@@ -53,6 +56,7 @@ beforeEach(() => {
     .mockReset()
     .mockResolvedValue({
       providers: ["openai"],
+      panel: () => null,
       chain: () => [],
       noteFailure: async () => {},
       embedder: () => ({ provider: "openai", apiKey: "fixture-only" }),
@@ -401,6 +405,63 @@ describe("readable publication and durable optional indexing", () => {
     expect(extract).toHaveBeenCalledTimes(1);
     expect(embedTexts).not.toHaveBeenCalled();
   });
+  it("uses the page the reader's device opened instead of fetching the site", async () => {
+    const f = await secondReaderTest(modules);
+    vi.mocked(extractFromHtml).mockResolvedValue({
+      title: input.title,
+      content: input.contentHtml,
+    });
+    const html = "<article>From the device</article>";
+    const added = await f.owner.action(api.actions.addArticleByUrl.add, {
+      url: input.url,
+      html,
+    });
+    expect(extractFromHtml).toHaveBeenCalledWith(html, input.url);
+    expect(extract).not.toHaveBeenCalled();
+    expect(await row(f, added.articleId)).toMatchObject({
+      content: input.content,
+    });
+  });
+  it("keeps pasted text once per reader, as plain paragraphs", async () => {
+    const f = await secondReaderTest(modules);
+    const text = {
+      title: " Tea ",
+      text: "Leaves & water <hot>\r\n\r\n  Wait four minutes.  ",
+      author: "Ada",
+    };
+    const { articleId } = await f.owner.action(api.actions.addText.add, text);
+    expect(await row(f, articleId)).toMatchObject({
+      title: "Tea",
+      author: "Ada",
+      url: "",
+      contentHtml:
+        "<p>Leaves &amp; water &lt;hot&gt;</p><p>Wait four minutes.</p>",
+      extractionStatus: "extracted",
+    });
+    expect(await f.owner.action(api.actions.addText.add, text)).toEqual({
+      articleId,
+    });
+    const other = await f.owner.action(api.actions.addText.add, {
+      ...text,
+      text: "Another text.",
+    });
+    expect(other.articleId).not.toBe(articleId);
+    const theirs = await f.reader.action(api.actions.addText.add, text);
+    expect(theirs.articleId).not.toBe(articleId);
+    expect(extract).not.toHaveBeenCalled();
+  });
+  it("says why pasted text can't be kept", async () => {
+    const f = await secondReaderTest(modules);
+    await expect(
+      f.owner.action(api.actions.addText.add, { title: "Tea", text: " \n " }),
+    ).rejects.toThrow("There's no text to save.");
+    await expect(
+      f.owner.action(api.actions.addText.add, {
+        title: "Tea",
+        text: "word ".repeat(200_000),
+      }),
+    ).rejects.toThrow("too long to keep in your account");
+  });
   it("caps paid indexing concurrency per library and wakes waiting articles without consuming a retry", async () => {
     const f = await secondReaderTest(modules);
     const ids = await Promise.all(
@@ -571,6 +632,7 @@ describe("readable publication and durable optional indexing", () => {
     );
     vi.mocked(loadReaderAI).mockResolvedValueOnce({
       providers: [],
+      panel: () => null,
       chain: () => [],
       embedder: () => null,
       noteFailure: async () => {},

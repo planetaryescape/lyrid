@@ -16,7 +16,17 @@ import {
 } from "react";
 import { InlineError } from "@/components/in-place";
 import { type KeptPreview, splitPreviewNotes } from "@/lib/kept-answers";
-import { MODE_LABELS } from "@/lib/margin-answers";
+import { answerLabel, answerSource } from "@/lib/margin-answers";
+import { useOffline, useOfflineArticle } from "@/lib/offline/context";
+import {
+  applyNoteOverlay,
+  applyThreadOverlay,
+  isOfflineTempId,
+  mutationTarget,
+  offlineTempId,
+  resolveOfflineNoteBody,
+} from "@/lib/offline/overlay";
+import type { OfflineNote } from "@/lib/offline/types";
 import { sanitizeHtml } from "@/lib/sanitize";
 import { invalidateTopicSearchCache } from "@/lib/topic-search-cache";
 import { LazyKeptTranscript } from "./kept-transcript";
@@ -49,12 +59,27 @@ const NoteHtml = memo(function NoteHtml({
 
 const LazyNoteHtml = memo(function LazyNoteHtml({
   id,
+  cachedNotes,
   legacy = false,
 }: {
   id: Id<"userNotes">;
+  cachedNotes: readonly OfflineNote[];
   legacy?: boolean;
 }) {
-  const body = useQuery(api.userNotes.getBody, { noteId: id });
+  const { status, outbox } = useOffline();
+  const localBody = useMemo(
+    () => resolveOfflineNoteBody(id, cachedNotes, outbox),
+    [id, cachedNotes, outbox],
+  );
+  const unsynced =
+    isOfflineTempId(id) || outbox.some((entry) => mutationTarget(entry) === id);
+  const remoteBody = useQuery(
+    api.userNotes.getBody,
+    isOfflineTempId(id) ? "skip" : { noteId: id },
+  );
+  const body = unsynced
+    ? localBody
+    : (remoteBody ?? (status.isOfflineMode ? localBody : remoteBody));
   if (body === undefined) return <p role="status">Loading note…</p>;
   if (body === null)
     return <p role="status">This note is no longer available.</p>;
@@ -76,6 +101,7 @@ const NoteRow = memo(function NoteRow({
   selectedText,
   contentPlain,
   createdAt,
+  cachedNotes,
   onDelete,
   initiallyOpen,
 }: {
@@ -83,6 +109,7 @@ const NoteRow = memo(function NoteRow({
   selectedText: string;
   contentPlain: string;
   createdAt: number;
+  cachedNotes: readonly OfflineNote[];
   onDelete: (id: Id<"userNotes">) => void;
   initiallyOpen: boolean;
 }) {
@@ -103,7 +130,7 @@ const NoteRow = memo(function NoteRow({
       >
         {open ? "Fold note" : contentPlain || "Open note"}
       </button>
-      {open && <LazyNoteHtml id={id} />}
+      {open && <LazyNoteHtml id={id} cachedNotes={cachedNotes} />}
       <div className="flex items-center justify-between mt-2">
         <span className="text-[11px] font-sans text-[var(--reader-muted)]">
           {new Date(createdAt).toLocaleDateString("en-US", {
@@ -171,6 +198,25 @@ export function NotesPanel({
   initialNoteId,
   onRegisterRequestClose,
 }: NotesPanelProps) {
+  const offlineCtx = useOffline();
+  const offlineData = useOfflineArticle(articleId, unitIndex ?? null);
+  const cachedSource = useMemo(() => {
+    if (!offlineData.record) return null;
+    if (offlineData.record.isBook) return offlineData.unit ?? null;
+    return offlineData.record;
+  }, [offlineData.record, offlineData.unit]);
+  const cachedNotes = cachedSource?.notes ?? [];
+  const cachedThreads = useMemo(
+    () =>
+      applyThreadOverlay(
+        cachedSource?.threads ?? [],
+        offlineCtx.outbox,
+        articleId,
+        unitIndex,
+      ),
+    [cachedSource, offlineCtx.outbox, articleId, unitIndex],
+  );
+
   const notes = usePaginatedQuery(
     api.userNotes.listPreviewsByArticle,
     isOpen
@@ -195,7 +241,7 @@ export function NotesPanel({
   );
   const linkedNote = useQuery(
     api.userNotes.getPreviewById,
-    isOpen && initialNoteId
+    isOpen && initialNoteId && !isOfflineTempId(initialNoteId)
       ? {
           // SAFETY: a Notes-page route identifier; Convex validates the table and ownership.
           noteId: initialNoteId as Id<"userNotes">,
@@ -313,6 +359,64 @@ export function NotesPanel({
     const scope = draftScope.current;
     setStatus("saving");
     const queued = saving.current.then(async (id) => {
+      const saveOffline = async () => {
+        if (!plainText.trim()) {
+          if (id) {
+            await offlineCtx.enqueueMutation({
+              type: "note.remove",
+              noteId: id,
+              articleId: scope.articleId,
+              unitIndex: scope.unitIndex,
+            });
+          }
+          setDraftId(null);
+          setStatus("idle");
+          return { id: null, ok: true };
+        }
+        if (id) {
+          await offlineCtx.enqueueMutation({
+            type: "note.update",
+            noteId: id,
+            articleId: scope.articleId,
+            unitIndex: scope.unitIndex,
+            content,
+            contentPlain: plainText,
+          });
+          setStatus("saved");
+          return { id, ok: true };
+        }
+        const clientKey = crypto.randomUUID();
+        await offlineCtx.enqueueMutation({
+          type: "note.create",
+          clientKey,
+          articleId: scope.articleId,
+          unitIndex: scope.unitIndex,
+          selectedText: selection?.text ?? "",
+          selectedStartOffset: selection?.startOffset,
+          selectedEndOffset: selection?.endOffset,
+          content,
+          contentPlain: plainText,
+        });
+        const tempId = offlineTempId("note", clientKey) as Id<"userNotes">;
+        setDraftId(tempId);
+        setStatus("saved");
+        return { id: tempId, ok: true };
+      };
+
+      const useLocal =
+        offlineCtx.status.isOfflineMode ||
+        navigator.onLine === false ||
+        (id !== null && isOfflineTempId(id));
+
+      if (useLocal) {
+        try {
+          return await saveOffline();
+        } catch {
+          setStatus("error");
+          return { id, ok: false };
+        }
+      }
+
       try {
         if (!plainText.trim()) {
           // Emptied the editor: drop the draft rather than keep a blank note
@@ -339,12 +443,18 @@ export function NotesPanel({
           unitIndex: scope.unitIndex,
           content,
           contentPlain: plainText,
+          clientKey: crypto.randomUUID(),
         });
         invalidateTopicSearchCache();
         setDraftId(created);
         setStatus("saved");
         return { id: created, ok: true };
       } catch {
+        if (navigator.onLine === false) {
+          try {
+            return await saveOffline();
+          } catch {}
+        }
         // The editor shows the failure and its Retry
         setStatus("error");
         return { id, ok: false };
@@ -365,15 +475,46 @@ export function NotesPanel({
   };
 
   const { mine, answers } = useMemo(() => {
-    const rows =
+    const baseNotes =
+      offlineCtx.status.isOfflineMode && notes.status === "LoadingFirstPage"
+        ? (cachedNotes as unknown as typeof notes.results)
+        : notes.results;
+    const linkedRows =
       linkedNote &&
       linkedNote.articleId === articleId &&
       linkedNote.unitIndex === unitIndex &&
-      !notes.results.some((note) => note._id === linkedNote._id)
-        ? [linkedNote, ...notes.results]
-        : notes.results;
-    return splitPreviewNotes(rows, threads.results);
-  }, [notes.results, threads.results, linkedNote, articleId, unitIndex]);
+      !baseNotes.some((note) => note._id === linkedNote._id)
+        ? [linkedNote, ...baseNotes]
+        : baseNotes;
+    const rows = applyNoteOverlay(
+      linkedRows,
+      offlineCtx.outbox,
+      articleId,
+      unitIndex,
+    );
+    const baseThreads =
+      offlineCtx.status.isOfflineMode && threads.status === "LoadingFirstPage"
+        ? (cachedThreads as unknown as typeof threads.results)
+        : applyThreadOverlay(
+            threads.results,
+            offlineCtx.outbox,
+            articleId,
+            unitIndex,
+          );
+    return splitPreviewNotes(rows, baseThreads);
+  }, [
+    notes.results,
+    notes.status,
+    threads.results,
+    threads.status,
+    cachedNotes,
+    cachedThreads,
+    offlineCtx.status.isOfflineMode,
+    offlineCtx.outbox,
+    linkedNote,
+    articleId,
+    unitIndex,
+  ]);
 
   // A failed delete stays in the list with Retry, and the row stays where it was
   const [deleteFailure, setDeleteFailure] = useState<{
@@ -397,18 +538,43 @@ export function NotesPanel({
   const handleDeleteAnswer = (answer: KeptPreview) =>
     attemptDelete("Couldn't delete the answer.", async () => {
       if (answer.kind === "thread") {
-        await removeThread({ threadId: answer.thread._id });
-        onAnswerDeleted?.(answer.thread._id);
+        const threadId = answer.thread._id;
+        if (
+          offlineCtx.status.isOfflineMode ||
+          navigator.onLine === false ||
+          isOfflineTempId(threadId)
+        )
+          await offlineCtx.enqueueMutation({
+            type: "answer.remove",
+            threadId,
+            articleId,
+            unitIndex,
+          });
+        else await removeThread({ threadId });
+        onAnswerDeleted?.(threadId);
       } else await removeNote({ noteId: answer.note._id });
     });
 
   const handleDelete = useCallback(
     (noteId: Id<"userNotes">) => {
       void attemptDelete("Couldn't delete the note.", async () => {
+        if (
+          offlineCtx.status.isOfflineMode ||
+          navigator.onLine === false ||
+          isOfflineTempId(noteId)
+        ) {
+          await offlineCtx.enqueueMutation({
+            type: "note.remove",
+            noteId,
+            articleId,
+            unitIndex,
+          });
+          return;
+        }
         await removeNote({ noteId });
       });
     },
-    [attemptDelete, removeNote],
+    [attemptDelete, removeNote, offlineCtx, articleId, unitIndex],
   );
 
   return (
@@ -503,8 +669,9 @@ export function NotesPanel({
                 />
               </div>
             )}
-            {notes.status !== "LoadingFirstPage" &&
-              threads.status !== "LoadingFirstPage" &&
+            {(offlineCtx.status.isOfflineMode ||
+              (notes.status !== "LoadingFirstPage" &&
+                threads.status !== "LoadingFirstPage")) &&
               mine.length === 0 &&
               answers.length === 0 &&
               !showEditor && (
@@ -527,6 +694,7 @@ export function NotesPanel({
                   selectedText={note.selectedText}
                   contentPlain={note.contentPlain}
                   createdAt={note.createdAt}
+                  cachedNotes={cachedNotes}
                   onDelete={handleDelete}
                   initiallyOpen={note._id === initialNoteId}
                 />
@@ -534,6 +702,10 @@ export function NotesPanel({
 
             {answers.map((answer) => {
               const open = expanded.has(answer.id);
+              const source =
+                answer.kind === "thread"
+                  ? answer.thread
+                  : { mode: answer.mode };
               const quote =
                 answer.kind === "thread"
                   ? answer.thread.selection
@@ -558,8 +730,7 @@ export function NotesPanel({
                   >
                     <span aria-hidden="true">{open ? "▾" : "▸"}</span>
                     <span className="shrink-0">
-                      Marginalia&rsquo;s answer &middot;{" "}
-                      {MODE_LABELS[answer.mode]}
+                      {answerSource(source)} &middot; {answerLabel(source)}
                     </span>
                     {/* What it answered, so a closed row says what it is about */}
                     {quote && (
@@ -578,10 +749,15 @@ export function NotesPanel({
                       {answer.kind === "thread" ? (
                         <LazyKeptTranscript
                           threadId={answer.thread._id}
+                          cachedThreads={cachedThreads}
                           onJump={onJump}
                         />
                       ) : (
-                        <LazyNoteHtml id={answer.note._id} legacy />
+                        <LazyNoteHtml
+                          id={answer.note._id}
+                          cachedNotes={cachedNotes}
+                          legacy
+                        />
                       )}
                       <div className="flex items-center justify-between mt-2">
                         <span className="text-[11px] font-sans text-[var(--reader-muted)]">

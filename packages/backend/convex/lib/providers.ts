@@ -2,14 +2,16 @@
 // each one offers. Model IDs are namespaced ("provider:model") so the router
 // knows which API to call; `model` is the provider's own ID.
 
+import { DEFAULT_USER_ID } from "./constants";
+
 /** Providers a reader connects with an API key. */
 export const PROVIDERS = ["openrouter", "openai", "anthropic"] as const;
 export type Provider = (typeof PROVIDERS)[number];
 
 /**
  * Every provider a model can come from. "chatgpt" is a reader's ChatGPT plan,
- * connected with Sign in with ChatGPT; it exists only when the server enables
- * it (see isChatGPTEnabled) and its models come from the reader's account.
+ * connected with Sign in with ChatGPT; it exists only for readers the server
+ * offers it to (see chatgptSignIn) and its models come from their account.
  */
 export type ModelProvider = Provider | "chatgpt";
 
@@ -20,19 +22,24 @@ export const PROVIDER_NAMES: Record<ModelProvider, string> = {
   chatgpt: "ChatGPT",
 };
 
-/**
- * ChatGPT plan usage needs OpenAI's approval of this hosted app. Until the
- * deployment sets all three values it stays off: no models, no routes, no UI.
- */
-export function isChatGPTEnabled(): boolean {
-  if (process.env.CHATGPT_PLAN_ENABLED?.trim() !== "true") return false;
-  if (!process.env.CHATGPT_CLIENT_ID?.trim()) return false;
+const HOST_ID =
+  /^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+export function chatgptHostId(): string | null {
+  const id = process.env.CHATGPT_HOST_ID?.trim() ?? "";
+  return HOST_ID.test(id) ? id : null;
+}
+
+export function chatgptSignIn(userId: string): "browser" | "app" | null {
+  if (process.env.CHATGPT_PLAN_ENABLED?.trim() !== "true") return null;
+  if (!process.env.CHATGPT_CLIENT_ID?.trim())
+    return userId === DEFAULT_USER_ID && chatgptHostId() ? "app" : null;
   const redirect = process.env.CHATGPT_REDIRECT_URI?.trim();
-  if (!redirect) return false;
+  if (!redirect) return null;
   try {
-    return new URL(redirect).protocol === "https:";
+    return new URL(redirect).protocol === "https:" ? "browser" : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -46,6 +53,21 @@ export function chatgptModel(slug: string, name: string): CatalogModel {
     name,
   };
 }
+
+export function planTwin(
+  model: CatalogModel,
+  chatgpt: readonly CatalogModel[],
+): CatalogModel | null {
+  const slug =
+    model.provider === "openai"
+      ? model.model
+      : model.provider === "openrouter" && model.model.startsWith("openai/")
+        ? model.model.slice("openai/".length)
+        : null;
+  return chatgpt.find((plan) => plan.model === slug) ?? null;
+}
+
+export const MAX_CHAIN_TARGETS = 4;
 
 /** Providers that can make 1536-dimension `text-embedding-3-small` vectors, preferred first. */
 export const EMBEDDING_PROVIDERS = ["openai", "openrouter"] as const;
@@ -65,22 +87,72 @@ function entry(provider: Provider, model: string, name: string): CatalogModel {
   return { id: `${provider}:${model}`, provider, model, name };
 }
 
+const GEMINI_NEON = entry(
+  "openrouter",
+  "google/gemini-4-neon",
+  "Gemini 4 Neon",
+);
+const CLAUDE_OPUS = entry(
+  "openrouter",
+  "anthropic/claude-opus-5.5",
+  "Claude Opus 5.5",
+);
+const GPT_ASTRA = entry("openrouter", "openai/gpt-6.3-astra", "GPT-6.3 Astra");
+
 // Keep this short and current. Correct a provider's model ID here only.
 export const MODEL_CATALOG: readonly CatalogModel[] = [
   entry("openrouter", "anthropic/claude-haiku-5.5", "Claude Haiku 5.5"),
   entry("openrouter", "deepseek/deepseek-v4.1-flash", "DeepSeek V4.1 Flash"),
   entry("openrouter", "openai/gpt-6-luna", "GPT-6 Luna"),
-  entry("openrouter", "google/gemini-3.8-flash", "Gemini 3.8 Flash"),
   // Stronger and slower, for readers who want depth over speed
   entry("openrouter", "anthropic/claude-sonnet-5.5", "Claude Sonnet 5.5"),
   // OpenRouter has no GPT-6 Terra yet; this alias always runs the newest
   // Terra (GPT-5.6 Terra on 2026-10-16) and moves up when 6 Terra lands
   entry("openrouter", "~openai/gpt-terra-latest", "GPT Terra (latest)"),
+  GEMINI_NEON,
+  CLAUDE_OPUS,
+  GPT_ASTRA,
   entry("openai", "gpt-6-luna", "GPT-6 Luna"),
   entry("openai", "gpt-6.1-sol", "GPT-6.1 Sol"),
+  entry("openai", "gpt-6.3-astra", "GPT-6.3 Astra"),
   entry("anthropic", "claude-haiku-5-5", "Claude Haiku 5.5"),
   entry("anthropic", "claude-sonnet-5-5", "Claude Sonnet 5.5"),
+  entry("anthropic", "claude-opus-5-5", "Claude Opus 5.5"),
 ];
+
+export const READING_PANEL = {
+  id: "panel:neon-opus-astra",
+  name: "Gemini 4 Neon, Opus 5.5 and GPT-6.3 Astra together",
+  provider: "openrouter" as const,
+  readers: [GEMINI_NEON, CLAUDE_OPUS, GPT_ASTRA],
+  editors: [GEMINI_NEON, CLAUDE_OPUS],
+};
+
+export function panelChosen(
+  chosen: string | undefined,
+  providers: readonly ModelProvider[],
+): boolean {
+  return (
+    chosen === READING_PANEL.id && providers.includes(READING_PANEL.provider)
+  );
+}
+
+export const COUNCIL_RANK = 4;
+
+const MODEL_RANKS: Record<string, number> = {
+  "gemini-4-neon": 3,
+  "claude-opus-5-5": 3,
+  "gpt-6-3-astra": 3,
+  "claude-sonnet-5-5": 2,
+  "gpt-terra-latest": 2,
+  "gpt-6-1-sol": 2,
+};
+
+export function modelRank(id: string): number {
+  const model = id.slice(id.indexOf(":") + 1);
+  const bare = model.slice(model.lastIndexOf("/") + 1).replaceAll(".", "-");
+  return MODEL_RANKS[bare] ?? 1;
+}
 
 // First available wins. OpenRouter's picks match the defaults before
 // reader-supplied keys, so the owner's answers don't change.
@@ -107,8 +179,8 @@ const ROLE_DEFAULTS: Record<ModelRole, string[]> = {
 
 /** Tried when the chosen model fails (rate limit, outage), first available wins. */
 const FALLBACKS = [
-  "openrouter:google/gemini-3.8-flash",
   "openrouter:anthropic/claude-haiku-5.5",
+  "openrouter:openai/gpt-6-luna",
   "openai:gpt-6-luna",
   "anthropic:claude-haiku-5-5",
   "openai:gpt-6.1-sol",
@@ -123,10 +195,15 @@ export function isProvider(value: string): value is Provider {
   return (PROVIDERS as readonly string[]).includes(value);
 }
 
+const REPLACED_MODELS: Record<string, string> = {
+  "openrouter:google/gemini-3.8-flash": "openrouter:anthropic/claude-haiku-5.5",
+};
+
 /** Settings saved before keys were per reader hold bare OpenRouter IDs. */
 export function normalizeModelId(id: string | undefined): string | undefined {
   if (!id) return undefined;
-  return id.includes(":") ? id : `openrouter:${id}`;
+  const full = id.includes(":") ? id : `openrouter:${id}`;
+  return REPLACED_MODELS[full] ?? full;
 }
 
 /**
@@ -150,6 +227,8 @@ export function selectModel(
   providers: readonly ModelProvider[],
   chatgpt: readonly CatalogModel[] = [],
 ): CatalogModel | null {
+  if (role === "annotations" && panelChosen(chosen, providers))
+    return GEMINI_NEON;
   const available = availableModels(providers, chatgpt);
   const byId = (id: string | undefined) =>
     available.find((model) => model.id === id);

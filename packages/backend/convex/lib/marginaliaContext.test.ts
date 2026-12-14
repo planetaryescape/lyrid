@@ -183,7 +183,7 @@ describe("splitIntoSections", () => {
     ).toHaveLength(1);
   });
 
-  it("caps long articles at 12 sections and keeps every sentence", () => {
+  it("cuts the text of an import pass into at most 12 sections and keeps every sentence", () => {
     const text = Array.from(
       { length: 2000 },
       (_, i) => `Sentence number ${i}.`,
@@ -854,12 +854,6 @@ describe("bounded private marginalia recall", () => {
           });
         const prompt = JSON.stringify(request.messages);
         prompts.push(prompt);
-        expect(prompt).toContain("two to four sentences");
-        expect(prompt).toContain("Vault evidence challenges the claim.");
-        expect(prompt).toContain("My reflection questions the sample.");
-        expect(prompt).toContain(
-          "The sampling frame excludes counterexamples.",
-        );
         return Response.json({
           id: "fixture",
           created: 1,
@@ -916,7 +910,18 @@ describe("bounded private marginalia recall", () => {
         .withIndex("by_article", (q) => q.eq("articleId", f.target))
         .collect(),
     );
-    expect(prompts).toHaveLength(1);
+    expect(prompts).toHaveLength(2);
+    const reading = [
+      "Vault evidence challenges the claim.",
+      "My reflection questions the sample.",
+      "The sampling frame excludes counterexamples.",
+    ];
+    for (const prompt of prompts)
+      expect(prompt).toContain("two to four sentences");
+    for (const text of reading) {
+      expect(prompts[0]).not.toContain(text);
+      expect(prompts[1]).toContain(text);
+    }
     expect(notes).toHaveLength(3);
     expect(
       notes.every(

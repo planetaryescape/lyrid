@@ -35,6 +35,7 @@ const handlers = {
   onToggleListen: vi.fn(),
   onToggleSummary: vi.fn(),
   onReannotate: vi.fn(),
+  onMoreNotes: vi.fn(),
 };
 
 function props(over: Partial<ReaderToolbarProps> = {}): ReaderToolbarProps {
@@ -217,16 +218,34 @@ describe("overflow menu", () => {
       "Copy link",
       "Open original",
       "Mark unread",
+      "More margin notes",
       "Re-annotate with latest vault",
     ]);
     const original = menuItems().find((el) => label(el) === "Open original");
     expect(original?.getAttribute("href")).toBe("https://example.com/post");
-    // Re-annotate is last, after a hairline
+    // The two margin actions are last, after a hairline
     const separators = document.querySelectorAll("[role=separator]");
     expect(separators).toHaveLength(2);
     expect(separators[1].nextElementSibling?.textContent).toBe(
+      "More margin notes",
+    );
+    expect(menuItems().at(-1)?.textContent).toBe(
       "Re-annotate with latest vault",
     );
+  });
+
+  it("asks for more margin notes, and offers neither margin action where none applies", async () => {
+    await render();
+    await key(trigger(), "Enter");
+    const more = menuItems().find((el) => label(el) === "More margin notes");
+    if (!more) throw new Error("More margin notes is missing");
+    await key(more, "Enter");
+    expect(handlers.onMoreNotes).toHaveBeenCalledTimes(1);
+
+    await render({ onMoreNotes: null, onReannotate: null });
+    await key(trigger(), "Enter");
+    expect(menuItems().map(label)).not.toContain("More margin notes");
+    expect(document.querySelectorAll("[role=separator]")).toHaveLength(1);
   });
 
   it("rates from the menu with its key in the tooltip, and loves", async () => {

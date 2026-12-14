@@ -10,7 +10,14 @@ import {
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { KEY_NOT_CONFIGURED } from "./lib/providerKeys";
-import { NO_EMBEDDINGS_MESSAGE, NO_PROVIDER_MESSAGE } from "./lib/providers";
+import {
+  MODEL_ROLES,
+  modelChain,
+  NO_EMBEDDINGS_MESSAGE,
+  NO_PROVIDER_MESSAGE,
+  READING_PANEL,
+  selectModel,
+} from "./lib/providers";
 
 const modules = import.meta.glob("./**/*.ts");
 const OWNER = "default_user";
@@ -263,18 +270,21 @@ describe("models from the reader's own providers", () => {
       "openrouter:anthropic/claude-haiku-5.5",
       "openrouter:deepseek/deepseek-v4.1-flash",
       "openrouter:openai/gpt-6-luna",
-      "openrouter:google/gemini-3.8-flash",
       "openrouter:anthropic/claude-sonnet-5.5",
       "openrouter:~openai/gpt-terra-latest",
+      "openrouter:google/gemini-4-neon",
+      "openrouter:anthropic/claude-opus-5.5",
+      "openrouter:openai/gpt-6.3-astra",
       "openai:gpt-6-luna",
       "openai:gpt-6.1-sol",
+      "openai:gpt-6.3-astra",
     ]);
     await t.mutation(api.userSettings.setModel, {
       role: "quick",
-      model: "openrouter:google/gemini-3.8-flash",
+      model: "openrouter:anthropic/claude-haiku-5.5",
     });
     expect((await t.query(api.userSettings.getModels, {})).selected.quick).toBe(
-      "openrouter:google/gemini-3.8-flash",
+      "openrouter:anthropic/claude-haiku-5.5",
     );
 
     await t.mutation(api.providerCredentials.remove, {
@@ -289,14 +299,107 @@ describe("models from the reader's own providers", () => {
       available: [
         { id: "openai:gpt-6-luna", name: "GPT-6 Luna", provider: "openai" },
         { id: "openai:gpt-6.1-sol", name: "GPT-6.1 Sol", provider: "openai" },
+        {
+          id: "openai:gpt-6.3-astra",
+          name: "GPT-6.3 Astra",
+          provider: "openai",
+        },
       ],
+      panels: [],
     });
     await expect(
       t.mutation(api.userSettings.setModel, {
         role: "quick",
-        model: "openrouter:google/gemini-3.8-flash",
+        model: "openrouter:anthropic/claude-haiku-5.5",
       }),
     ).rejects.toThrow("isn't available");
+  });
+
+  it.each([
+    "openrouter:google/gemini-4-neon",
+    "openrouter:anthropic/claude-opus-5.5",
+    "openrouter:openai/gpt-6.3-astra",
+  ])("lets a reader choose %s on its own for every role", async (model) => {
+    const t = await ownerTest(modules);
+    await saveTestCredential(t, OWNER, "openrouter", READER_OPENROUTER);
+    for (const role of ["annotations", "quick", "deep"] as const)
+      await t.mutation(api.userSettings.setModel, { role, model });
+    expect((await t.query(api.userSettings.getModels, {})).selected).toEqual({
+      annotations: model,
+      quick: model,
+      deep: model,
+    });
+  });
+
+  it("moves a saved Gemini 3.8 Flash choice to Haiku 5.5 in every role", () => {
+    for (const role of MODEL_ROLES)
+      for (const saved of [
+        "google/gemini-3.8-flash",
+        "openrouter:google/gemini-3.8-flash",
+      ])
+        expect(selectModel(saved, role, ["openrouter"])?.id).toBe(
+          "openrouter:anthropic/claude-haiku-5.5",
+        );
+  });
+
+  it("backs up Haiku 5.5 with a different model on the same key", () => {
+    expect(
+      modelChain(undefined, "annotations", ["openrouter"]).map((m) => m.id),
+    ).toEqual([
+      "openrouter:anthropic/claude-haiku-5.5",
+      "openrouter:openai/gpt-6-luna",
+    ]);
+  });
+
+  it("lets an operator choose one library's model under the same checks", async () => {
+    const t = await ownerTest(modules);
+    const choice = {
+      userId: OWNER,
+      role: "annotations" as const,
+      model: READING_PANEL.id,
+    };
+    await expect(
+      t.mutation(internal.userSettings.assignModel, choice),
+    ).rejects.toThrow("isn't available");
+    await saveTestCredential(t, OWNER, "openrouter", READER_OPENROUTER);
+    await t.mutation(internal.userSettings.assignModel, choice);
+    expect(
+      (await t.query(api.userSettings.getModels, {})).selected.annotations,
+    ).toBe(READING_PANEL.id);
+    const rows = await t.run((ctx) => ctx.db.query("userSettings").collect());
+    expect(rows.map((row) => row.userId)).toEqual([OWNER]);
+  });
+
+  it("offers the reading panel for marginalia only, and only with an OpenRouter key", async () => {
+    const t = await ownerTest(modules);
+    await saveTestCredential(t, OWNER, "openai", OWNER_OPENAI);
+    const panel = { model: READING_PANEL.id };
+    expect((await t.query(api.userSettings.getModels, {})).panels).toEqual([]);
+    await expect(
+      t.mutation(api.userSettings.setModel, { role: "annotations", ...panel }),
+    ).rejects.toThrow("isn't available");
+
+    await saveTestCredential(t, OWNER, "openrouter", READER_OPENROUTER);
+    await expect(
+      t.mutation(api.userSettings.setModel, { role: "deep", ...panel }),
+    ).rejects.toThrow("isn't available");
+    await t.mutation(api.userSettings.setModel, {
+      role: "annotations",
+      ...panel,
+    });
+    const chosen = await t.query(api.userSettings.getModels, {});
+    expect(chosen.panels.map((option) => option.id)).toEqual([
+      READING_PANEL.id,
+    ]);
+    expect(chosen.selected.annotations).toBe(READING_PANEL.id);
+    expect(chosen.available.map((m) => m.id)).not.toContain(READING_PANEL.id);
+
+    await t.mutation(api.providerCredentials.remove, {
+      provider: "openrouter",
+    });
+    expect(
+      (await t.query(api.userSettings.getModels, {})).selected.annotations,
+    ).toBe("openai:gpt-6-luna");
   });
 
   it("offers text but not search with only an Anthropic key", async () => {

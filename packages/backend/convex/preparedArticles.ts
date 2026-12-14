@@ -15,6 +15,7 @@ import {
   representationHash,
   sourceHash,
 } from "./lib/preparedRepresentation";
+import { withText, withUnitText } from "./lib/sharedText";
 
 const scopeArgs = {
   userId: v.string(),
@@ -62,17 +63,19 @@ async function liveSource(
           .eq("index", args.unitIndex ?? -1),
       )
       .unique();
-    return unit
+    const text = unit && (await withUnitText(ctx, unit));
+    return text
       ? {
           articleId: article._id,
-          hash: await sourceHash(unit.content, unit.contentHtml),
+          hash: await sourceHash(text.content, text.contentHtml),
         }
       : null;
   }
   if (article.bookUnitCount) return null;
+  const text = await withText(ctx, article);
   return {
     articleId: article._id,
-    hash: await sourceHash(article.content, article.contentHtml),
+    hash: await sourceHash(text.content, text.contentHtml),
   };
 }
 

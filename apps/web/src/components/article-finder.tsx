@@ -274,7 +274,13 @@ export function ArticleFinder({
   useEffect(() => {
     const url = new URL(window.location.href);
     const requested = consumeFinderRequest();
-    if (!requested && url.searchParams.get("find") !== "1") return;
+    const shared = new URLSearchParams(url.hash.slice(1)).get("article");
+    const prefill = shared && shared.length <= 2000 && URL_PATTERN.test(shared);
+    if (prefill) {
+      url.hash = "";
+      setQuery(shared);
+    }
+    if (!requested && url.searchParams.get("find") !== "1" && !prefill) return;
     url.searchParams.delete("find");
     window.history.replaceState(window.history.state, "", url);
     setOpen(true);

@@ -5,12 +5,12 @@ import type { z } from "zod";
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { internalAction } from "../_generated/server";
-import { generateObjectWithFallback } from "../lib/aiModels";
 import { alreadySaid, buildAlongsidePrompt } from "../lib/alongsidePrompt";
 import { annotationBudget, gateNotes } from "../lib/annotationGate";
 import { annotationOutputTokens } from "../lib/annotationOutputBudget";
 import { buildMarginaliaContext } from "../lib/marginaliaContext";
 import { hashSources } from "../lib/marginaliaFingerprint";
+import { annotate } from "../lib/readingPanel";
 import { beyondImportPass, sectionRanges } from "../lib/readingSections";
 import { loadReaderAI } from "../lib/router";
 import {
@@ -18,6 +18,7 @@ import {
   resolveNotePath,
   SYSTEM_PROMPT,
 } from "./generateAnnotations";
+import { personalNotes, readShared } from "./sharedCommentary";
 
 type SettleNotes = FunctionArgs<typeof internal.alongside.settle>["notes"];
 
@@ -75,15 +76,50 @@ export const pass = internalAction({
         await settleWith("skipped");
         return;
       }
-      const ai = await loadReaderAI(ctx, userId, { roles: ["annotations"] });
-      const targets = ai.chain("annotations");
-      if (!targets.length) {
-        console.log(`Skipped reading pass for ${label}: no AI provider key`);
+      const words = section.text.split(/\s+/).length;
+      const target = {
+        userId,
+        articleId: article._id,
+        part: { scope: "section" as const, index: args.sectionIndex },
+      };
+      const shared = beyondImportPass(section, row)
+        ? await readShared(ctx, target, { place: true })
+        : null;
+      if (shared && shared.state !== "placed") {
+        console.log(`No shared notes yet for ${label}: ${shared.state}`);
         await settleWith("skipped");
         return;
       }
-
-      const words = section.text.split(/\s+/).length;
+      if (shared && !(await owns())) return;
+      const ai = await loadReaderAI(ctx, userId, { roles: ["annotations"] });
+      if (!ai.chain("annotations").length) {
+        console.log(`Skipped reading pass for ${label}: no AI provider key`);
+        await settleWith(
+          "skipped",
+          shared ? { contextHash: await hashSources([]) } : {},
+        );
+        return;
+      }
+      if (shared) {
+        const margin = await ctx.runQuery(
+          internal.annotations.marginInput,
+          target,
+        );
+        const personal = await personalNotes(
+          ctx,
+          ai,
+          { ...article, content: section.text, wordCount: words },
+          {
+            offset: section.start,
+            said: alreadySaid(margin?.said ?? [], section),
+          },
+        );
+        await settleWith(shared.wrote || personal.notes ? "done" : "skipped", {
+          contextHash: await hashSources(personal.sources),
+          notes: personal.notes,
+        });
+        return;
+      }
       const {
         articleText,
         contextText,
@@ -96,9 +132,7 @@ export const pass = internalAction({
         ai.embedder(),
       );
       const contextHash = await hashSources(sources);
-      // Text the import pass never read has no earlier pass to compare with
-      const unread = beyondImportPass(section, row);
-      if (!unread && row.contextHash === contextHash) {
+      if (row.contextHash === contextHash) {
         console.log(
           `Skipped reading pass for ${label}: the material it would draw on is unchanged (${sources.length} items)`,
         );
@@ -109,7 +143,7 @@ export const pass = internalAction({
       // only something it retrieved that the import did not see is worth a call.
       // An article annotated before this was recorded has no baseline, so any
       // retrieved material counts.
-      if (!unread && !row.contextHash) {
+      if (!row.contextHash) {
         const known = new Set(article.marginaliaSources);
         const fresh = article.marginaliaSources
           ? sources.filter((source) => !known.has(source))
@@ -130,9 +164,8 @@ export const pass = internalAction({
         );
         return;
       }
-      const { object, modelId } = await generateObjectWithFallback<
-        z.infer<typeof passSchema>
-      >({
+      const { object, modelId } = await annotate<z.infer<typeof passSchema>>({
+        ai,
         schema: passSchema,
         system: SYSTEM_PROMPT,
         prompt: buildAlongsidePrompt({
@@ -148,9 +181,7 @@ export const pass = internalAction({
           said: alreadySaid(said, section),
           wordCount: words,
         }),
-        targets,
         maxOutputTokens: annotationOutputTokens(words),
-        onFailure: ai.noteFailure,
       });
 
       const { notes, rejected } = gateNotes(object.annotations, {

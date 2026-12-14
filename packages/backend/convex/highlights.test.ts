@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { ownerTest, secondReaderTest } from "../test/owner";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
+import { ARTICLE_NOT_FOUND, HIGHLIGHT_NOT_FOUND } from "./lib/refusals";
 
 const modules = import.meta.glob("./**/*.ts");
 const OWNER = "default_user";
@@ -174,6 +175,17 @@ describe("mark colours", () => {
     expect(rows.find((r) => r._id === id)?.color).toBeUndefined();
   });
 
+  it("refuses a mark on an article that is not the reader's with a code", async () => {
+    const { reader, ownerArticle } = await fixture();
+    await expect(
+      reader.mutation(api.highlights.create, {
+        articleId: ownerArticle,
+        kind: "highlight",
+        text: "x",
+      }),
+    ).rejects.toMatchObject({ data: { code: ARTICLE_NOT_FOUND } });
+  });
+
   it("refuses a pen colour on a highlight and the reverse", async () => {
     const { reader, readerArticle, readerOld, readerUnder } = await fixture();
     await expect(
@@ -211,7 +223,7 @@ describe("mark colours", () => {
         highlightId: ownerMark,
         color: "green",
       }),
-    ).rejects.toThrow("Highlight not found");
+    ).rejects.toMatchObject({ data: { code: HIGHLIGHT_NOT_FOUND } });
     expect(
       (await t.run((ctx) => ctx.db.get(ownerMark)))?.color,
     ).toBeUndefined();
@@ -221,7 +233,7 @@ describe("mark colours", () => {
         highlightId: readerOld,
         color: "green",
       }),
-    ).rejects.toThrow("Highlight not found");
+    ).rejects.toMatchObject({ data: { code: HIGHLIGHT_NOT_FOUND } });
   });
 });
 
@@ -277,4 +289,44 @@ describe("changing a tool's default colour", () => {
       }),
     ).rejects.toThrow();
   });
+});
+
+it("retries the selected occurrence once and keeps adjacent identical quotes distinct", async () => {
+  const { reader, readerArticle } = await fixture();
+  const args = {
+    articleId: readerArticle,
+    kind: "highlight" as const,
+    text: "tea",
+    paragraphIndex: 0,
+    occurrence: 1,
+    clientKey: "second",
+  };
+  const id = await reader.mutation(api.highlights.create, args);
+  await reader.mutation(api.highlights.setColor, {
+    highlightId: id,
+    color: "blue",
+  });
+  expect(await reader.mutation(api.highlights.create, args)).toBe(id);
+  await expect(
+    reader.mutation(api.highlights.create, { ...args, occurrence: 0 }),
+  ).rejects.toThrow("different passage");
+  await expect(
+    reader.mutation(api.highlights.create, { ...args, occurrence: -1 }),
+  ).rejects.toThrow("Invalid mark occurrence");
+  await reader.mutation(api.highlights.create, {
+    ...args,
+    occurrence: 0,
+    clientKey: "first",
+  });
+  const page = await reader.query(api.highlights.listPresentationByArticle, {
+    articleId: readerArticle,
+    paginationOpts: first(),
+  });
+  const matches = page.page.filter((r) => r.text === "tea");
+  expect(matches.map((r) => r.occurrence).sort()).toEqual([0, 1]);
+  expect(matches.find((r) => r._id === id)?.color).toBe("blue");
+  const rows = await reader.query(api.highlights.listByArticle, {
+    articleId: readerArticle,
+  });
+  expect(rows.find((r) => r._id === id)?.clientKey).toBe("second");
 });

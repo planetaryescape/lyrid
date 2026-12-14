@@ -18,6 +18,7 @@ import {
   NOTE_INDEX_LEASE_MS,
   NOTE_INDEX_MAX_ATTEMPTS,
 } from "./lib/noteIndex";
+import { NOTE_NOT_FOUND } from "./lib/refusals";
 import * as router from "./lib/router";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -665,13 +666,13 @@ describe("note indexing failure, lease and privacy fences", () => {
         content: "stolen",
         contentPlain: "stolen",
       }),
-    ).rejects.toThrow("Note not found");
+    ).rejects.toMatchObject({ data: { code: NOTE_NOT_FOUND } });
     await expect(
       reader.mutation(api.userNotes.retryIndex, { noteId: ownerNote }),
-    ).rejects.toThrow("Note not found");
+    ).rejects.toMatchObject({ data: { code: NOTE_NOT_FOUND } });
     await expect(
       reader.mutation(api.userNotes.remove, { noteId: ownerNote }),
-    ).rejects.toThrow("Note not found");
+    ).rejects.toMatchObject({ data: { code: NOTE_NOT_FOUND } });
     expect(
       await reader.query(api.userNotes.getBody, { noteId: ownerNote }),
     ).toBeNull();

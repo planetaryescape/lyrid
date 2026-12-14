@@ -14,6 +14,7 @@
 //
 //   bunx convex run reannotateBackfill:start '{"userId":"default_user"}'
 //   bunx convex run reannotateBackfill:status '{"userId":"default_user"}'
+
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
@@ -25,6 +26,7 @@ import { metadataReady } from "./lib/articleMetadata";
 import { WORDS_PER_MINUTE } from "./lib/constants";
 import { embeddingProvider } from "./lib/providers";
 import { readerProviders } from "./lib/readerAI";
+import { hasText } from "./lib/sharedText";
 
 /** Unread articles longer than this wait until they are picked (D-DES-056). */
 export const MAX_BACKFILL_MINUTES = 20;
@@ -65,7 +67,7 @@ export async function needsBackfill(
   if (
     !candidateMayNeedBackfill({
       ...article,
-      hasContent: Boolean(article.content),
+      hasContent: hasText(article),
     })
   )
     return false;

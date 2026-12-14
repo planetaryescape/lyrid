@@ -4,7 +4,6 @@ import { z } from "zod";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { type ActionCtx, internalAction } from "../_generated/server";
-import { generateObjectWithFallback } from "../lib/aiModels";
 import { annotationBudget, gateNotes } from "../lib/annotationGate";
 import { KIND_FAMILIES } from "../lib/annotationKinds";
 import { annotationOutputTokens } from "../lib/annotationOutputBudget";
@@ -16,8 +15,19 @@ import {
   buildMarginaliaContext,
   MAX_ARTICLE_CHARS,
 } from "../lib/marginaliaContext";
+import {
+  ANCHOR_RULES,
+  BALANCE,
+  OVERVIEW,
+  PUSHBACK_KINDS,
+  REFLECTION,
+  SCORES,
+  SUPPORT_KINDS,
+} from "../lib/marginPrompt";
+import { annotate } from "../lib/readingPanel";
 import { loadReaderAI } from "../lib/router";
 import { MAX_TAGS_PER_ARTICLE, normaliseTag } from "../lib/tagMatching";
+import { annotateWhole } from "./sharedCommentary";
 
 export type AnnotationResult = z.infer<typeof annotationCandidateSchema>;
 
@@ -189,23 +199,16 @@ Treat items 3 to 5 as a picture of what this reader knows, cares about and has s
 
 Pushback (slows premature agreement):
 - tension: a genuine conflict between the article and something in the user's notes, or between its claims and a well-known counterargument. Specific, not "there are different perspectives."
-- fallacy: a reasoning error. Name the specific fallacy in fallacyName (false dilemma, survivorship bias, post hoc, equivocation, appeal to authority, straw man, hasty generalisation...). Only when the passage really commits it.
-- assumption: an unstated premise the argument needs and might not hold.
-- unsupported: a claim stated as fact with no evidence, or evidence that is too thin for the weight put on it.
-- other_explanation: another cause that fits the same facts equally well.
+${PUSHBACK_KINDS}
 
-Support (says what survives, so the pushback is credible):
-- strong_point: where the argument is well made, and why.
-- crux: the claim the rest of the argument depends on. If it falls, so does the piece.
+${SUPPORT_KINDS}
 
 Connection (relates the passage to the reader's world):
 - cross_reference: connect a specific claim to a specific vault note (give notePath and noteExcerpt), or to another article in the reader's library (give articleRefId, copied exactly from the list). Only when the link is meaningful, not vague topic overlap.
 - context: context that enriches understanding of a concept, person, place, or idea mentioned, only when it adds something the reader wouldn't already know. Mind the dates: if something the article describes may have changed, say so rather than presenting it as current.
 - question: a probing question grounded in a tension with the user's notes, an unstated assumption, or an implication the article never follows through on.
 
-## Balance
-
-Lean toward pushback, close to balance: roughly 55 to 60 percent of the notes should be pushback, and the rest support and connection. Include support whenever something earns it, since it is what makes the pushback believable. Never invent pushback to reach the share; if the piece is sound, say so with strong_point and crux and push back less.
+${BALANCE}
 
 ## How many, and how long
 
@@ -215,20 +218,16 @@ Each note must say enough to be worth stopping for: what you noticed, and why it
 
 ## Rules
 
-1. anchorText MUST be an EXACT verbatim substring from the article. Copy-paste, do not paraphrase.
-2. Anchor to sentences or meaningful clauses, not single common words.
+${ANCHOR_RULES}
 3. cross_reference notes MUST cite either a vault note (notePath and noteExcerpt from the provided notes) or a library article (articleRefId from the provided list). Never invent either.
 4. Score relevanceScore on this scale, honestly. Anything under 0.5 is not shown.
-   - 0.9–1.0: essential; it changes how the reader understands the passage
-   - 0.7–0.9: a strong, specific connection or insight
-   - 0.5–0.7: specific and useful; the reader would be glad to see it
-   - below 0.5: generic, obvious, or a stretch
+${SCORES}
 5. Do NOT annotate every paragraph. Most paragraphs should have no note.
 6. The reader is intelligent. Don't explain obvious things.
 
 ## The one point and the short summary
 
-Also return thesis (the main point in one sentence) and gist (two or three sentences). They are shown to the reader before they read, so be faithful to the article: no outside facts, no praise.
+${OVERVIEW}
 
 ## Tags
 
@@ -236,11 +235,7 @@ Give the article one to three topic tags. You are shown the reader's existing ta
 
 ## Reflection Box
 
-The reflection box appears after the article. Its job is to slow down premature agreement — the reader may be impressed by the author and needs intellectual brakes.
-
-- strongestPoint: What's actually well-argued, not just what sounds good
-- weakestAssumption: Something the argument depends on that could be wrong
-- credibleCounterview: What would a smart, informed critic say? Not a strawman.
+${REFLECTION}
 - questionForYou: Grounded in the reader's notes, past reflections and questions, or the article's implications. Not generic.`;
 
 export const SCRIPTURE_SYSTEM_PROMPT = `You are a careful reader of the supplied Bible study text, writing sparse margin notes that help this reader understand the passage. Read it according to its supplied literary genre and immediate context. A poem, prayer, lament, narrative, law, prophecy and letter call for different questions; do not force an argument critique onto a passage that is doing something else.
@@ -412,6 +407,20 @@ export const generateForArticle = internalAction({
       });
       if (!begun) return;
       generation = begun.generation ?? undefined;
+      const { article } = begun;
+      if (
+        article.content &&
+        !article.bible &&
+        !args.repairReflection &&
+        (article.wordCount ?? 0) >= 100
+      ) {
+        await annotateWhole(ctx, {
+          article,
+          generation,
+          asked: args.generation !== undefined,
+        });
+        return;
+      }
       await annotateArticle(
         ctx,
         {
@@ -419,7 +428,7 @@ export const generateForArticle = internalAction({
           generation,
           repairReflection: args.repairReflection,
         },
-        begun.article,
+        article,
       );
     } finally {
       if (generation)
@@ -475,8 +484,7 @@ async function annotateArticle(
   const ai = await loadReaderAI(ctx, article.userId, {
     roles: ["annotations"],
   });
-  const targets = ai.chain("annotations");
-  if (!targets.length) {
+  if (!ai.chain("annotations").length) {
     console.warn(
       `Skipped marginalia for ${args.articleId}: no AI provider key`,
     );
@@ -542,19 +550,17 @@ async function annotateArticle(
       wordCount,
       vocabulary: vocabulary.map((tag) => tag.name),
     };
-    const { object, modelId } =
-      await generateObjectWithFallback<AnnotationResult>({
-        schema: article.bible
-          ? scriptureAnnotationCandidateSchema
-          : annotationCandidateSchema,
-        system: article.bible ? SCRIPTURE_SYSTEM_PROMPT : SYSTEM_PROMPT,
-        prompt: article.bible
-          ? buildScriptureUserPrompt(promptInput)
-          : buildUserPrompt(promptInput),
-        targets,
-        maxOutputTokens: annotationOutputTokens(wordCount),
-        onFailure: ai.noteFailure,
-      });
+    const { object, modelId } = await annotate<AnnotationResult>({
+      ai: args.repairReflection ? { ...ai, panel: () => null } : ai,
+      schema: article.bible
+        ? scriptureAnnotationCandidateSchema
+        : annotationCandidateSchema,
+      system: article.bible ? SCRIPTURE_SYSTEM_PROMPT : SYSTEM_PROMPT,
+      prompt: article.bible
+        ? buildScriptureUserPrompt(promptInput)
+        : buildUserPrompt(promptInput),
+      maxOutputTokens: annotationOutputTokens(wordCount),
+    });
 
     if (args.repairReflection) {
       await ctx.runMutation(internal.reflections.insertMissing, {

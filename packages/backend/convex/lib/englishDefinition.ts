@@ -93,3 +93,25 @@ export async function englishDefinition(
       ),
   };
 }
+
+export async function dictionaryEvidence(
+  selection: string,
+  signal: AbortSignal,
+): Promise<string[]> {
+  try {
+    const { entries } = await englishDefinition(
+      selection,
+      AbortSignal.any([signal, AbortSignal.timeout(1_500)]),
+    );
+    return entries
+      .flatMap((entry) =>
+        entry.meanings.flatMap(({ partOfSpeech, definitions }) =>
+          definitions.map((meaning) => `${partOfSpeech}: ${meaning}`),
+        ),
+      )
+      .slice(0, 12)
+      .map((line) => line.slice(0, 400));
+  } catch {
+    return [];
+  }
+}

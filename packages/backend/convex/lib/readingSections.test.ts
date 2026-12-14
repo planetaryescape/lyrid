@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   beyondImportPass,
   MAX_ARTICLE_CHARS,
+  sectionPastImportAt,
   sectionRanges,
   sectionToQueueFrom,
 } from "./readingSections";
@@ -90,9 +91,80 @@ describe("an article longer than the import pass reads", () => {
     );
   });
 
+  it("names the section at the reader's place only past what the import pass read", () => {
+    const ranges = sectionRanges(long);
+    const share = (offset: number) => offset / long.length;
+    const straddling = ranges.find(
+      (s) => s.start < MAX_ARTICLE_CHARS && s.end > MAX_ARTICLE_CHARS,
+    );
+    expect(straddling).toBeDefined();
+    expect(sectionPastImportAt(long, 0)).toBeNull();
+    expect(sectionPastImportAt(long, share(MAX_ARTICLE_CHARS - 1))).toBeNull();
+    expect(sectionPastImportAt(long, share(MAX_ARTICLE_CHARS + 1))).toBe(
+      straddling?.index,
+    );
+    expect(sectionPastImportAt(long, 1)).toBe(ranges.length - 1);
+    expect(sectionPastImportAt(long, 7)).toBe(ranges.length - 1);
+    expect(sectionPastImportAt(long, Number.NaN)).toBeNull();
+    expect(sectionPastImportAt(text, 1)).toBeNull();
+  });
+
   it("treats a section a finished pass drew on as read", () => {
     const [last] = sectionRanges(long).slice(-1);
     expect(beyondImportPass(last, { contextHash: "h" })).toBe(false);
     expect(beyondImportPass(last, {})).toBe(true);
+  });
+});
+
+describe("a text with a section longer than one reading shows", () => {
+  const lines = (count: number, length: number) =>
+    Array.from({ length: count }, () =>
+      "claim ".repeat(length).slice(0, length - 1),
+    ).join("\n");
+  const earlyCuts = lines(16, 26_250);
+  const huge = Array.from(
+    { length: 46_000 },
+    (_, i) => `Claim ${i} holds in this setting.`,
+  ).join(" ");
+  const whole = (content: string) => {
+    const ranges = sectionRanges(content);
+    for (const section of ranges)
+      expect(content.slice(section.start, section.end)).toBe(section.text);
+    expect(ranges[0].start).toBe(0);
+    expect(ranges.at(-1)?.end).toBe(content.length);
+    for (const [i, section] of ranges.entries())
+      expect(content.slice(ranges[i - 1]?.end ?? 0, section.start).trim()).toBe(
+        "",
+      );
+    return ranges;
+  };
+
+  it("cuts what is left after eleven sections again when it is too long", () => {
+    expect(earlyCuts.length).toBe(419_999);
+    const ranges = whole(earlyCuts);
+    expect(ranges).toHaveLength(13);
+    expect(ranges.slice(0, 12).map((s) => s.end)).toEqual(
+      Array.from({ length: 12 }, (_, i) => (i + 1) * 26_250 - 1),
+    );
+    expect(Math.max(...ranges.map((s) => s.text.length))).toBeLessThanOrEqual(
+      MAX_ARTICLE_CHARS,
+    );
+    expect(sectionPastImportAt(earlyCuts, 1)).toBe(12);
+    expect(sectionToQueueFrom(ranges, 0.74, earlyCuts.length)).toBe(11);
+  });
+
+  it("uses more than twelve sections when twelve would each be too long", () => {
+    expect(huge.length).toBeGreaterThan(12 * MAX_ARTICLE_CHARS);
+    const ranges = whole(huge);
+    expect(ranges.length).toBeGreaterThan(12);
+    expect(Math.max(...ranges.map((s) => s.text.length))).toBeLessThanOrEqual(
+      MAX_ARTICLE_CHARS,
+    );
+  });
+
+  it("keeps twelve sections when the last one fits", () => {
+    const ranges = whole(lines(16, 24_000));
+    expect(ranges).toHaveLength(12);
+    expect(ranges.at(-1)?.text.length).toBe(MAX_ARTICLE_CHARS - 1);
   });
 });

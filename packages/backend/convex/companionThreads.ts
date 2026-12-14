@@ -3,6 +3,7 @@ import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import { ownedArticleCard as ownedArticle, requireArticle } from "./access";
 import { internalMutation, internalQuery, mutation, query } from "./functions";
+import { annotationType } from "./lib/annotationKinds";
 import {
   assertBytes,
   MAX_STORED_TURNS,
@@ -11,6 +12,11 @@ import {
   validateIndex,
   validateTranscript,
 } from "./lib/readerBodies";
+import {
+  ANNOTATION_NOT_FOUND,
+  ANSWER_NOT_FOUND,
+  missing,
+} from "./lib/refusals";
 
 const turnValidator = v.object({
   role: v.union(v.literal("user"), v.literal("assistant")),
@@ -233,6 +239,73 @@ export const keep = mutation({
   },
 });
 
+export const keepAnnotation = mutation({
+  args: {
+    annotationId: v.id("annotations"),
+    paragraphIndex: v.optional(v.number()),
+    copy: v.optional(
+      v.object({
+        articleId: v.id("articles"),
+        unitIndex: v.optional(v.number()),
+        type: annotationType,
+        fallacyName: v.optional(v.string()),
+        selection: v.string(),
+        content: v.string(),
+      }),
+    ),
+  },
+  handler: async (ctx, { annotationId, paragraphIndex, copy }) => {
+    validateIndex(paragraphIndex, "paragraph");
+    const stored = await ctx.db.get("annotations", annotationId);
+    if (stored && stored.userId !== ctx.readerId)
+      throw missing(ANNOTATION_NOT_FOUND);
+    const note = stored ? { ...stored, selection: stored.anchorText } : copy;
+    if (!note) throw missing(ANNOTATION_NOT_FOUND);
+    const { articleId, unitIndex, type, fallacyName, selection } = note;
+    await requireArticle(ctx, articleId, ctx.readerId);
+    const turns = [{ role: "assistant" as const, content: note.content }];
+    if (!stored) {
+      validateIndex(unitIndex, "unit");
+      validateTranscript(turns);
+      assertBytes(selection, 32_000, "Selection");
+      if (fallacyName) assertBytes(fallacyName, 512, "Fallacy name");
+    }
+    const answerId = `annotation:${annotationId}`;
+    const existing = await ctx.db
+      .query("companionThreads")
+      .withIndex("by_userId_and_articleId_and_unitIndex_and_answerId", (q) =>
+        q
+          .eq("userId", ctx.readerId)
+          .eq("articleId", articleId)
+          .eq("unitIndex", unitIndex)
+          .eq("answerId", answerId),
+      )
+      .first();
+    if (existing) return existing._id;
+    const now = Date.now();
+    const threadId = await ctx.db.insert("companionThreads", {
+      userId: ctx.readerId,
+      articleId,
+      unitIndex,
+      answerId,
+      mode: "explain",
+      annotation: { id: annotationId, type, fallacyName },
+      selection,
+      paragraphIndex,
+      turns,
+      keptAt: now,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await ctx.scheduler.runAfter(
+      0,
+      internal.actions.embedReaderActivity.embedThread,
+      { threadId },
+    );
+    return threadId;
+  },
+});
+
 export const updateTurns = mutation({
   args: {
     threadId: v.id("companionThreads"),
@@ -278,7 +351,7 @@ export const remove = mutation({
   args: { threadId: v.id("companionThreads") },
   handler: async (ctx, args) => {
     const thread = await ctx.db.get("companionThreads", args.threadId);
-    if (thread?.userId !== ctx.readerId) throw new Error("Thread not found");
+    if (thread?.userId !== ctx.readerId) throw missing(ANSWER_NOT_FOUND);
     await ctx.db.delete("companionThreads", args.threadId);
   },
 });
@@ -355,6 +428,7 @@ export const getBody = query({
       paragraphEnd: row.paragraphEnd,
       summaryDefinition: row.summaryDefinition,
       unitIndex: row.unitIndex,
+      annotation: row.annotation,
       turns: row.turns,
       model: row.model,
       keptAt: row.keptAt,

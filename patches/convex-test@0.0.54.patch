@@ -1,0 +1,13 @@
+diff --git a/dist/index.js b/dist/index.js
+index 4aaed44325732f08b6fa1857011e68e10134f9c9..cf50af8174c2a2c840c182eeb9b019eb07a48bb8 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -678,6 +678,8 @@ function evaluateSearchFilter(document, filter) {
+                 .toLowerCase()
+                 .split(/\s+/)
+                 .filter((term) => term.length > 0);
++            if (typeof result !== "string")
++                return false;
+             const documentWords = result
+                 .split(/\s+/)
+                 .map((word) => word.toLowerCase());

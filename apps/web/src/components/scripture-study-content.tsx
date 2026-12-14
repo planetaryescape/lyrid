@@ -4,6 +4,7 @@ import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
 import type { StudyTeaching } from "@marginalia/backend/scripture-study";
 import { useMutation, useQuery } from "convex/react";
 import { useEffect, useRef, useState } from "react";
+import { failureSentence } from "@/lib/failure-copy";
 import { Skeleton, SkeletonBar } from "./in-place";
 import { ScriptureStudyFollowUps } from "./scripture-study-follow-ups";
 import {
@@ -66,9 +67,7 @@ export function ScriptureStudyContent({
     } catch (cause) {
       if (mounted.current)
         setError(
-          cause instanceof Error
-            ? cause.message
-            : "The study could not start. Try again.",
+          failureSentence(cause, "The study could not start. Try again."),
         );
     } finally {
       operation.current = false;

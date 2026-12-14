@@ -6,7 +6,7 @@ Marginalia is a personal reading app: find something worth reading, read it with
 
 Use Home as a reading desk rather than a scrolling feed. Choose a time window, resume a piece, revisit a loved article, or search the library in natural language. Open an article to read, not to manage a queue.
 
-The implemented inputs are RSS/Atom feeds, OPML subscriptions, pasted article URLs, optional Readwise Reader sync and articles other apps send through the [API](docs/api.md), including the unpacked [Chromium capture client](docs/capture.md). The optional vault indexer adds Markdown notes to the contextual retrieval corpus; it does not edit the original vault.
+The implemented inputs are RSS/Atom feeds, OPML subscriptions, pasted article URLs, PDF and EPUB files, text pasted in the iPhone and iPad app, optional Readwise Reader sync, pages saved from a Chromium browser with the [extension](docs/capture.md) and articles other apps send through the [API](docs/api.md). The optional vault indexer adds Markdown notes to the contextual retrieval corpus; it does not edit the original vault.
 
 Try the core path: **Home → search or time window → article → highlight or note → Notes/Library**.
 
@@ -25,7 +25,7 @@ Verify these through [the reader guide](docs/reader-guide.md), the desk-layout t
 ## Implemented capabilities
 
 - Reading: extracted article content, adjustable typography, themes, focus mode, paragraph navigation and Listen with natural voices through the reader's own OpenRouter key (the browser's speech synthesis stays as a named fallback the reader chooses).
-- Context: cross-reference, context, tension and question annotations; passage Explain/Simplify/Define/Ask; whole-article questions; summaries and idea maps.
+- Context: margin notes of ten kinds, from cross-references and questions to fallacies and the crux of an argument; passage Explain/Simplify/Define/Ask; whole-article questions; summaries and idea maps.
 - Memory: highlights, pen marks, notes, annotation reflections, saved companion conversations, loved articles and revisit scheduling.
 - Library: semantic retrieval, conversational answers and explained search results.
 - Impressions: a 1–5 rating, quick tags and a short personal note.

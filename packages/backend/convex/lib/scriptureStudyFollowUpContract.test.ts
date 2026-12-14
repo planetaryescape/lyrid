@@ -17,10 +17,10 @@ it.each([
     id:
       provider === "openai"
         ? "openai:gpt-6"
-        : "openrouter:google/gemini-3.8-flash",
+        : "openrouter:google/gemini-4-neon",
     name: "Public transport fixture",
     provider,
-    model: provider === "openai" ? "gpt-6" : "google/gemini-3.8-flash",
+    model: provider === "openai" ? "gpt-6" : "google/gemini-4-neon",
     apiKey: "fixture-key",
   };
   const local = studyFollowUpResponseSchema(["web-1"]);

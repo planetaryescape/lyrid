@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ownerTest } from "../test/owner";
 import { api, internal } from "./_generated/api";
+import { STATUS_CHANGED } from "./lib/refusals";
 
 vi.mock("./lib/router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./lib/router")>()),
@@ -236,4 +237,26 @@ describe("Reader archive sync", () => {
       imported: 0,
     });
   });
+});
+
+it("offers undo only to the archive that changed the article and rejects a stale undo", async () => {
+  const { t, articleId } = await fixture();
+  const saved = await t.mutation(api.articles.archive, { articleId });
+  expect(saved.changed).toBe(true);
+  expect(await t.mutation(api.articles.archive, { articleId })).toEqual({
+    ...saved,
+    changed: false,
+  });
+  await t.run((ctx) =>
+    ctx.db.patch(articleId, { finishedAt: saved.finishedAt + 1 }),
+  );
+  await expect(
+    t.mutation(api.articles.restore, {
+      articleId,
+      expectedFinishedAt: saved.finishedAt,
+    }),
+  ).rejects.toMatchObject({ data: STATUS_CHANGED });
+  expect(
+    await t.run(async (ctx) => (await ctx.db.get(articleId))?.finishedAt),
+  ).toBe(saved.finishedAt + 1);
 });

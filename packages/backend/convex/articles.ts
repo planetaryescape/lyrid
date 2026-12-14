@@ -3,7 +3,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { ownedArticle, ownedArticleCard, requireArticle } from "./access";
 import { wakeExtraction } from "./articleExtraction";
-import { syncBookFinished } from "./books";
+import { bookResetProgress, syncBookFinished } from "./books";
 import { liveImport, markImportReady } from "./documentImports";
 import {
   action,
@@ -31,6 +31,8 @@ import {
   annotationGeneration,
   annotationPublicationAllowed,
 } from "./lib/manualAnnotations";
+import { STATUS_CHANGED } from "./lib/refusals";
+import { articleWithText, readerCopy } from "./lib/sharedText";
 import { unreadQueue } from "./lib/unreadQueue";
 import { queueLibraryIndex } from "./libraryIndex";
 import { READER_LIMITS, spendReaderLimit } from "./limits";
@@ -40,7 +42,8 @@ import { CLAIM_TTL_MS } from "./reannotateBackfill";
 export const getById = query({
   args: { articleId: v.id("articles") },
   handler: async (ctx, args) => {
-    return ownedArticle(ctx, args.articleId, ctx.readerId);
+    const article = await ownedArticle(ctx, args.articleId, ctx.readerId);
+    return article && readerCopy(ctx, article);
   },
 });
 
@@ -103,7 +106,8 @@ export const listAnnotated = query({
 export const listUnread = query({
   args: {},
   handler: async (ctx) => {
-    return unreadQueue(ctx, 100);
+    const articles = await unreadQueue(ctx, 100);
+    return Promise.all(articles.map((article) => readerCopy(ctx, article)));
   },
 });
 
@@ -112,8 +116,10 @@ export const archive = mutation({
   args: { articleId: v.id("articles") },
   handler: async (ctx, args) => {
     const before = await requireArticle(ctx, args.articleId, ctx.readerId);
-    if (before.finishedAt !== undefined) return;
-    await ctx.db.patch(before._id, { finishedAt: Date.now() });
+    if (before.finishedAt !== undefined)
+      return { changed: false, finishedAt: before.finishedAt };
+    const finishedAt = Date.now();
+    await ctx.db.patch(before._id, { finishedAt });
     const after = await ctx.db.get(before._id);
     if (after) await updateQueueStats(ctx, before, after);
     if (before.bookUnitCount !== undefined)
@@ -123,25 +129,58 @@ export const archive = mutation({
       internal.actions.readwiseSync.archiveArticle,
       { userId: ctx.readerId, articleId: before._id },
     );
+    return { changed: true, finishedAt };
   },
 });
 
 /** Puts a finished or archived article back in the queue. Reading history stays. */
 export const restore = mutation({
-  args: { articleId: v.id("articles") },
+  args: {
+    articleId: v.id("articles"),
+    expectedFinishedAt: v.optional(v.number()),
+  },
   handler: async (ctx, args) => {
     const before = await requireArticle(ctx, args.articleId, ctx.readerId);
-    if (before.finishedAt === undefined) return;
+    if (before.finishedAt === undefined) {
+      const progress =
+        before.bookUnitCount !== undefined &&
+        args.expectedFinishedAt !== undefined
+          ? await bookResetProgress(
+              ctx,
+              ctx.readerId,
+              before._id,
+              args.expectedFinishedAt,
+            )
+          : null;
+      return {
+        changed: false,
+        resetChapters: progress !== null,
+        ...(progress ? { progress } : {}),
+      };
+    }
+    if (
+      args.expectedFinishedAt !== undefined &&
+      args.expectedFinishedAt !== before.finishedAt
+    )
+      throw new ConvexError(STATUS_CHANGED);
     await ctx.db.patch(before._id, { finishedAt: undefined });
     const after = await ctx.db.get(before._id);
     if (after) await updateQueueStats(ctx, before, after);
-    if (before.bookUnitCount !== undefined)
-      await syncBookFinished(ctx, ctx.readerId, before._id, false);
+    const resetChapters =
+      before.bookUnitCount !== undefined &&
+      (await syncBookFinished(
+        ctx,
+        ctx.readerId,
+        before._id,
+        false,
+        before.finishedAt,
+      )) === true;
     await ctx.scheduler.runAfter(
       0,
       internal.actions.readwiseSync.unarchiveArticle,
       { userId: ctx.readerId, articleId: before._id },
     );
+    return { changed: true, resetChapters };
   },
 });
 
@@ -169,7 +208,7 @@ export const getByGuid = internalQuery({
 export const getByIdInternal = internalQuery({
   args: { articleId: v.id("articles") },
   handler: async (ctx, args) => {
-    return ctx.db.get(args.articleId);
+    return articleWithText(ctx, args.articleId);
   },
 });
 
@@ -310,8 +349,8 @@ export const updateExtracted = internalMutation({
   // (pending here can mean annotation is underway).
   returns: v.boolean(),
   handler: async (ctx, args) => {
-    const { articleId, extractionRun, userId, ...updates } = args;
-    const before = await ctx.db.get(articleId);
+    const { articleId, extractionRun, userId, ...extracted } = args;
+    const before = await articleWithText(ctx, articleId);
     if (!before || !(await importLibraryActive(ctx, before.userId))) {
       if (userId) await wakeExtraction(ctx, userId);
       return false;
@@ -327,13 +366,18 @@ export const updateExtracted = internalMutation({
       await wakeExtraction(ctx, before.userId);
       return false;
     }
-    validateArticleSize({ ...before, ...updates });
+    validateArticleSize({ ...before, ...extracted });
+    const { content, contentHtml, ...rest } = extracted;
+    const updates =
+      before.content === content && before.contentHtml === contentHtml
+        ? rest
+        : extracted;
     const firstExtraction = before?.extractionStatus === "pending";
     const annotateNow =
       firstExtraction && annotatesAtImport(args.estimatedReadMinutes);
     await ctx.db.patch(articleId, {
       ...updates,
-      ...(before.content !== updates.content && !updates.embedding
+      ...(before.content !== content && !updates.embedding
         ? { embedding: undefined, embeddedAt: undefined }
         : {}),
       ...(updates.embedding ? { embeddedAt: Date.now() } : {}),
@@ -397,12 +441,11 @@ export const findByUrl = query({
 
 export const requestReannotate = action({
   args: { articleId: v.id("articles") },
-  handler: async (ctx, args) => {
+  handler: async (ctx, args): Promise<string> =>
     await ctx.runMutation(internal.manualAnnotations.request, {
       articleId: args.articleId,
       userId: ctx.readerId,
-    });
-  },
+    }),
 });
 
 const insertExtractedArgs = {

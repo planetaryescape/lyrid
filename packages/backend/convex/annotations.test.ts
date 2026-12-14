@@ -4,6 +4,7 @@ import { secondReaderTest } from "../test/owner";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
+import { ANSWER_NOT_FOUND } from "./lib/refusals";
 
 const modules = import.meta.glob("./**/*.ts");
 const OWNER = "default_user";
@@ -378,5 +379,186 @@ describe("older margins", () => {
     });
     expect(listed).toHaveLength(4);
     expect(listed.every((a) => a.articleRefId === undefined)).toBe(true);
+  });
+});
+
+describe("companionThreads.keepAnnotation", () => {
+  async function withNote() {
+    const f = await setup();
+    const annotationId = await f.t.run((ctx) =>
+      ctx.db.insert("annotations", {
+        ...note({ fallacyName: "straw man", content: "Critics say less." }),
+        type: "fallacy",
+        articleId: f.articleId,
+        userId: OWNER,
+        wasViewed: false,
+        wasDismissed: false,
+        createdAt: 1,
+      }),
+    );
+    return { ...f, annotationId };
+  }
+
+  it("keeps one copy with its passage and kind, however often Keep is pressed", async () => {
+    const f = await withNote();
+    const args = { annotationId: f.annotationId, paragraphIndex: 2 };
+    const first = await f.owner.mutation(
+      api.companionThreads.keepAnnotation,
+      args,
+    );
+    const again = await f.owner.mutation(
+      api.companionThreads.keepAnnotation,
+      args,
+    );
+    expect(again).toBe(first);
+    const { page } = await f.owner.query(
+      api.companionThreads.listKeptPreviews,
+      {
+        paginationOpts: { numItems: 10, cursor: null },
+      },
+    );
+    expect(page).toHaveLength(1);
+    expect(page[0]).toMatchObject({
+      articleId: f.articleId,
+      selection: "anchor",
+      paragraphIndex: 2,
+      preview: "Critics say less.",
+      annotation: {
+        id: f.annotationId,
+        type: "fallacy",
+        fallacyName: "straw man",
+      },
+    });
+  });
+
+  it("survives the margin being rewritten", async () => {
+    const f = await withNote();
+    const threadId = await f.owner.mutation(
+      api.companionThreads.keepAnnotation,
+      { annotationId: f.annotationId },
+    );
+    await f.t.mutation(internal.annotations.replaceForArticle, {
+      articleId: f.articleId,
+      userId: OWNER,
+      notes: [],
+      reflection,
+    });
+    expect(await notesOf(f.t, f.articleId)).toHaveLength(0);
+    const body = await f.owner.query(api.companionThreads.getBody, {
+      threadId,
+    });
+    expect(body?.turns).toEqual([
+      { role: "assistant", content: "Critics say less." },
+    ]);
+  });
+
+  const copyOf = (articleId: Id<"articles">) => ({
+    articleId,
+    type: "fallacy" as const,
+    fallacyName: "false dilemma",
+    selection: "the passage on the device",
+    content: "The words on the device.",
+  });
+
+  it("keeps the words sent with it when the margin was rewritten first", async () => {
+    const f = await withNote();
+    await f.t.run((ctx) => ctx.db.delete("annotations", f.annotationId));
+    const args = {
+      annotationId: f.annotationId,
+      paragraphIndex: 2,
+      copy: copyOf(f.articleId),
+    };
+    const threadId = await f.owner.mutation(
+      api.companionThreads.keepAnnotation,
+      args,
+    );
+    expect(
+      await f.owner.mutation(api.companionThreads.keepAnnotation, args),
+    ).toBe(threadId);
+    expect(
+      await f.owner.query(api.companionThreads.getBody, { threadId }),
+    ).toMatchObject({
+      articleId: f.articleId,
+      selection: "the passage on the device",
+      paragraphIndex: 2,
+      annotation: {
+        id: f.annotationId,
+        type: "fallacy",
+        fallacyName: "false dilemma",
+      },
+      turns: [{ role: "assistant", content: "The words on the device." }],
+    });
+    await expect(
+      f.reader.mutation(api.companionThreads.keepAnnotation, args),
+    ).rejects.toThrow("Article not found");
+  });
+
+  it("uses the stored note, not the words sent with it, while it exists", async () => {
+    const f = await withNote();
+    const threadId = await f.owner.mutation(
+      api.companionThreads.keepAnnotation,
+      { annotationId: f.annotationId, copy: copyOf(f.articleId) },
+    );
+    expect(
+      await f.owner.query(api.companionThreads.getBody, { threadId }),
+    ).toMatchObject({
+      selection: "anchor",
+      turns: [{ role: "assistant", content: "Critics say less." }],
+    });
+  });
+
+  it("marks a delete of an answer that is gone as final", async () => {
+    const f = await withNote();
+    const threadId = await f.owner.mutation(
+      api.companionThreads.keepAnnotation,
+      { annotationId: f.annotationId },
+    );
+    await f.owner.mutation(api.companionThreads.remove, { threadId });
+    await expect(
+      f.owner.mutation(api.companionThreads.remove, { threadId }),
+    ).rejects.toMatchObject({ data: { code: ANSWER_NOT_FOUND } });
+  });
+
+  it("can be kept again after it is deleted from Notes", async () => {
+    const f = await withNote();
+    const args = { annotationId: f.annotationId };
+    const threadId = await f.owner.mutation(
+      api.companionThreads.keepAnnotation,
+      args,
+    );
+    await f.owner.mutation(api.companionThreads.remove, { threadId });
+    const again = await f.owner.mutation(
+      api.companionThreads.keepAnnotation,
+      args,
+    );
+    expect(again).not.toBe(threadId);
+  });
+
+  it("refuses another reader's margin note", async () => {
+    const f = await withNote();
+    await expect(
+      f.reader.mutation(api.companionThreads.keepAnnotation, {
+        annotationId: f.annotationId,
+      }),
+    ).rejects.toThrow("Annotation not found");
+    expect(
+      await f.t.run((ctx) => ctx.db.query("companionThreads").collect()),
+    ).toHaveLength(0);
+  });
+
+  it("tells later margins it was a kept note, not a question the reader asked", async () => {
+    const f = await withNote();
+    await f.owner.mutation(api.companionThreads.keepAnnotation, {
+      annotationId: f.annotationId,
+    });
+    const { items } = await f.t.query(internal.marginaliaRecall.ownThreads, {
+      userId: OWNER,
+      articleId: f.articleId,
+      cursor: null,
+      limit: 8,
+    });
+    expect(items[0].body).toBe(
+      'Kept a margin note on: "anchor"\nNote began: Critics say less.',
+    );
   });
 });

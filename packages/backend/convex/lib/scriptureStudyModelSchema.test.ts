@@ -11,7 +11,7 @@ import {
 afterEach(() => vi.unstubAllGlobals());
 it.each([
   "openai:gpt-6",
-  "openrouter:google/gemini-3.8-flash",
+  "openrouter:google/gemini-4-neon",
 ])("serializes the refined follow-up schema for %s without losing local citation checks", (model) => {
   const local = studyFollowUpSchema(["web-1"]);
   expect(() => studyObjectProviderSchema(model, local)).not.toThrow();
@@ -59,7 +59,7 @@ it("completes a Study through the real SDK when Gemini rejects nested array caps
         id: "fixture",
         object: "chat.completion",
         created: 1,
-        model: "google/gemini-3.8-flash",
+        model: "google/gemini-4-neon",
         choices: [
           {
             index: 0,
@@ -76,13 +76,13 @@ it("completes a Study through the real SDK when Gemini rejects nested array caps
   await expect(
     generateObjectWithFallback({
       schema: resultSchema,
-      providerSchema: studyProviderSchema("openrouter:google/gemini-3.8-flash"),
+      providerSchema: studyProviderSchema("openrouter:google/gemini-4-neon"),
       targets: [
         {
-          id: "openrouter:google/gemini-3.8-flash",
-          name: "Gemini 3.8 Flash",
+          id: "openrouter:google/gemini-4-neon",
+          name: "Gemini 4 Neon",
           provider: "openrouter",
-          model: "google/gemini-3.8-flash",
+          model: "google/gemini-4-neon",
           apiKey: "fixture-key",
         },
       ],
@@ -148,7 +148,7 @@ it.each([
           id: "fixture",
           object: "chat.completion",
           created: 1,
-          model: "google/gemini-3.8-flash",
+          model: "google/gemini-4-neon",
           choices: [
             {
               index: 0,
@@ -165,13 +165,13 @@ it.each([
   await expect(
     generateObjectWithFallback({
       schema: resultSchema,
-      providerSchema: studyProviderSchema("openrouter:google/gemini-3.8-flash"),
+      providerSchema: studyProviderSchema("openrouter:google/gemini-4-neon"),
       targets: [
         {
-          id: "openrouter:google/gemini-3.8-flash",
-          name: "Gemini 3.8 Flash",
+          id: "openrouter:google/gemini-4-neon",
+          name: "Gemini 4 Neon",
           provider: "openrouter",
-          model: "google/gemini-3.8-flash",
+          model: "google/gemini-4-neon",
           apiKey: "fixture-key",
         },
       ],

@@ -1,3 +1,4 @@
+import { ConvexError } from "convex/values";
 import type { QueryCtx } from "../_generated/server";
 import type { ReadingScope } from "./bible";
 
@@ -19,6 +20,6 @@ export async function biblePreferences(
 export async function requireBible(ctx: Pick<QueryCtx, "db">, userId: string) {
   const prefs = await biblePreferences(ctx, userId);
   if (!prefs.enabled)
-    throw new Error("Enable Bible reading in Your account first.");
+    throw new ConvexError("Enable Bible reading in Your account first.");
   return prefs;
 }

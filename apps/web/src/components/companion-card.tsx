@@ -14,9 +14,11 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import type { CompanionThread } from "@/lib/companion";
+import { answerLabel } from "@/lib/margin-answers";
 import { modelName } from "@/lib/models";
 import { CompanionAnswer } from "./companion-answer";
 import { InlineError } from "./in-place";
+import { KeepButton } from "./keep-button";
 import { CardQuote, cardIconButton, MarginCard } from "./margin-card";
 import { ReaderPane } from "./reader-pane";
 
@@ -82,8 +84,11 @@ export function CompanionCard({
   const [copied, setCopied] = useState(false);
 
   const { Icon } = MODES[thread.mode];
-  const label =
-    thread.mode === "article" && isBook ? "Book" : MODES[thread.mode].label;
+  const label = thread.annotation
+    ? answerLabel(thread)
+    : thread.mode === "article" && isBook
+      ? "Book"
+      : MODES[thread.mode].label;
   const streaming = thread.status === "streaming";
   const kept = Boolean(thread.savedId);
   // Kept now, or saved automatically before answers became temporary
@@ -187,7 +192,11 @@ export function CompanionCard({
     <>
       <div className="flex items-center gap-1 px-4 pb-2 pt-1">
         <span className="truncate font-mono text-[10px] text-[var(--reader-muted)] opacity-80">
-          {thread.model ? modelName(thread.model) : "…"}
+          {thread.model
+            ? modelName(thread.model)
+            : thread.annotation
+              ? ""
+              : "…"}
         </span>
         <div className="ml-auto flex items-center">
           {streaming && onStop && (
@@ -199,29 +208,23 @@ export function CompanionCard({
               Stop
             </button>
           )}
-          <button
-            type="button"
-            onClick={onKeep}
-            disabled={
-              kept || streaming || thread.keeping || thread.status !== "done"
-            }
-            title={
-              kept ? "Kept in your notes" : "Keep this answer in your notes"
-            }
-            className="mr-1 flex h-11 items-center gap-1 rounded-md px-2 text-[12px] font-medium text-[var(--reader-fg-soft)] transition-colors hover:bg-[var(--reader-chip)] hover:text-[var(--reader-fg)] disabled:pointer-events-none disabled:opacity-60 sm:h-7"
-          >
-            {kept && <Check size={13} aria-hidden />}
-            {kept ? "Kept" : "Keep"}
-          </button>
-          <button
-            type="button"
-            onClick={onRegenerate}
-            className={cardIconButton}
-            disabled={streaming}
-            title="Regenerate"
-          >
-            <RotateCcw size={14} />
-          </button>
+          <KeepButton
+            kept={kept}
+            disabled={streaming || thread.keeping || thread.status !== "done"}
+            thing="answer"
+            onKeep={onKeep}
+          />
+          {!(thread.annotation && thread.turns.length === 1) && (
+            <button
+              type="button"
+              onClick={onRegenerate}
+              className={cardIconButton}
+              disabled={streaming}
+              title="Regenerate"
+            >
+              <RotateCcw size={14} />
+            </button>
+          )}
           <button
             type="button"
             onClick={copy}

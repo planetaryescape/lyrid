@@ -6,7 +6,7 @@ import {
   type CatalogModel,
   CHATGPT_MODEL_PREFIX,
   chatgptModel,
-  isChatGPTEnabled,
+  chatgptSignIn,
   type ModelProvider,
   type ModelRole,
   type Provider,
@@ -29,7 +29,7 @@ export async function usableChatGPTModels(
   ctx: Db,
   userId: string,
 ): Promise<CatalogModel[] | null> {
-  if (!isChatGPTEnabled()) return null;
+  if (!chatgptSignIn(userId)) return null;
   const row = await ctx.db
     .query("chatgptConnections")
     .withIndex("by_userId", (q) => q.eq("userId", userId))
@@ -41,6 +41,14 @@ export async function usableChatGPTModels(
     .map((model) =>
       chatgptModel(model.id.slice(CHATGPT_MODEL_PREFIX.length), model.name),
     );
+}
+
+export async function chatgptPaused(ctx: Db, userId: string) {
+  const row = await ctx.db
+    .query("chatgptConnections")
+    .withIndex("by_userId", (q) => q.eq("userId", userId))
+    .unique();
+  return (row?.pausedUntil ?? 0) > Date.now();
 }
 
 export async function keyProviders(
