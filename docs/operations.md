@@ -104,7 +104,9 @@ Include owner/auth component records in backups. Rolling back only the frontend 
 
 ## Current deployment
 
-**2026-12-14 outbox refusal codes:** the backend and the Vercel frontend `dpl_6y96LBdkER58rZMqMyg6WjuQjMqZ` both run `a471db79` (#132). The snapshot before that backend update is `marginalia-before-outbox-refusal-codes.zip`. See [the release](releases/2026-12-14-outbox-refusal-codes.md).
+**2026-12-14 shared sign-in sentence:** the Vercel frontend `dpl_Gj7pzUL4jaisTDQbxMqVrAFREEW6` runs `1546256d` (#134), live from 11:15:11 UTC. It is a website-only change with no change in behaviour. The backend still runs `a471db79`; no backend file differs between the two commits. To roll back, promote `dpl_6y96LBdkER58rZMqMyg6WjuQjMqZ`.
+
+**Earlier on 2026-12-14, outbox refusal codes:** the backend and the Vercel frontend `dpl_6y96LBdkER58rZMqMyg6WjuQjMqZ` both ran `a471db79` (#132). The snapshot before that backend update is `marginalia-before-outbox-refusal-codes.zip`. See [the release](releases/2026-12-14-outbox-refusal-codes.md).
 
 **Earlier on 2026-12-14, offline copy gaps:** the backend and the Vercel frontend `dpl_8rUL6SNcvMBTaouRGugW4uFuuYKd` both ran `d33b649e` (#129). The snapshot before that backend update is `marginalia-before-offline-gaps.zip`. See [the release](releases/2026-12-14-offline-copy-gaps.md).
 
