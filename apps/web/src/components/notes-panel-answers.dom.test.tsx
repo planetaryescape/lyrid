@@ -2,6 +2,7 @@
 import { act, type PropsWithChildren, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { OfflineMutation } from "@/lib/offline/types";
 import * as sanitizer from "@/lib/sanitize";
 import { NotesPanel } from "./notes-panel";
 
@@ -13,10 +14,24 @@ const mocks = vi.hoisted(() => ({
   bodyCalls: [] as string[],
   bodyVersion: 0,
   bodyListeners: new Set<() => void>(),
+  outbox: [] as OfflineMutation[],
+  enqueue: vi.fn(async () => {}),
+}));
+
+vi.mock("@/lib/offline/context", () => ({
+  useOffline: () => ({
+    status: { isOfflineMode: false },
+    outbox: mocks.outbox,
+    enqueueMutation: mocks.enqueue,
+  }),
+  useOfflineArticle: () => ({ record: null, unitIndex: null, unit: null }),
 }));
 
 vi.mock("convex/react", () => ({
-  useQuery: (ref: string, args: { noteId?: string; threadId?: string }) => {
+  useQuery: (
+    ref: string,
+    args: "skip" | { noteId?: string; threadId?: string },
+  ) => {
     useSyncExternalStore(
       (listener) => {
         mocks.bodyListeners.add(listener);
@@ -24,6 +39,7 @@ vi.mock("convex/react", () => ({
       },
       () => mocks.bodyVersion,
     );
+    if (args === "skip") return undefined;
     const id = args.noteId ?? args.threadId;
     if (id) mocks.bodyCalls.push(id);
     const rows = ref === "noteBody" ? mocks.notes : mocks.threads;
@@ -104,6 +120,8 @@ afterEach(async () => {
   mocks.notes = [];
   mocks.bodyCalls = [];
   mocks.threads = [];
+  mocks.outbox = [];
+  mocks.enqueue.mockClear();
   mocks.removeThread.mockReset();
   mocks.removeNote.mockReset();
   vi.restoreAllMocks();
@@ -321,6 +339,44 @@ describe("notes pane: your notes and Marginalia's kept answers", () => {
     await render();
     expect(answerLines()).toHaveLength(0);
     expect(host.textContent).toContain("Read chapter two.");
+  });
+
+  it("reads and deletes a margin note that is still waiting to be sent", async () => {
+    mocks.outbox = [
+      {
+        type: "marginNote.keep",
+        id: "m1",
+        readerId: "default_user",
+        createdAt: 5000,
+        attempts: 0,
+        clientKey: "k1",
+        annotationId: "note-1",
+        articleId: "a1",
+        kind: "fallacy",
+        fallacyName: "straw man",
+        selection: "Critics say more.",
+        content: "Critics say less.",
+      },
+    ];
+    await render();
+    const [line] = answerLines();
+    expect(line.textContent).toContain(
+      "Marginalia’s note · Fallacy · straw man",
+    );
+    await act(async () => line.click());
+    expect(host.textContent).toContain("Critics say less.");
+    expect(mocks.bodyCalls).toEqual([]);
+    const remove = [...host.querySelectorAll("button")].find(
+      (button) => button.textContent === "Delete",
+    );
+    await act(async () => remove?.click());
+    expect(mocks.removeThread).not.toHaveBeenCalled();
+    expect(mocks.enqueue).toHaveBeenCalledWith({
+      type: "answer.remove",
+      threadId: "offline:answer:k1",
+      articleId: "a1",
+      unitIndex: undefined,
+    });
   });
 
   it("deletes a kept answer by removing its thread and tells the margin", async () => {

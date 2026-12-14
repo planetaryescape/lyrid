@@ -208,7 +208,10 @@ export default function ReadPage() {
         )
       : storedAnnotations;
   const marginThreads = useMemo(
-    () => savedThreads?.filter((t) => !annotationInMargin(t, annotations)),
+    () =>
+      savedThreads?.filter(
+        (t) => !isOfflineTempId(t._id) && !annotationInMargin(t, annotations),
+      ),
     [savedThreads, annotations],
   );
   const liveReflection = useQuery(api.reflections.getByArticle, {
@@ -1518,12 +1521,25 @@ export default function ReadPage() {
     if (!openAnnotation || keepingAnnotation) return;
     const annotationId = openAnnotation._id;
     const paragraphIndex = activeAnnotation?.paragraphIndex ?? undefined;
+    const note =
+      storedAnnotations?.find((a) => a._id === annotationId) ?? openAnnotation;
     void attemptToolbar("Couldn't keep that note.", async () => {
-      if (offline.status.isOfflineMode || navigator.onLine === false)
-        throw new Error("Keeping a note needs a connection");
       setKeepingAnnotation(true);
       try {
-        await keepAnnotation({ annotationId, paragraphIndex });
+        if (offline.status.isOfflineMode || navigator.onLine === false)
+          await offline.enqueueMutation({
+            type: "marginNote.keep",
+            clientKey: crypto.randomUUID(),
+            annotationId,
+            articleId,
+            unitIndex: unit,
+            paragraphIndex,
+            kind: note.type,
+            fallacyName: note.fallacyName,
+            selection: note.anchorText,
+            content: note.content,
+          });
+        else await keepAnnotation({ annotationId, paragraphIndex });
         toast.success("Kept in your notes");
       } finally {
         setKeepingAnnotation(false);

@@ -251,6 +251,24 @@ export type OfflineMutationPayload =
       unitIndex?: number;
     }
   | {
+      type: "marginNote.keep";
+      clientKey: string;
+      annotationId: string;
+      articleId: string;
+      unitIndex?: number;
+      paragraphIndex?: number;
+      kind: AnnotationKind;
+      fallacyName?: string;
+      selection: string;
+      content: string;
+    }
+  | {
+      type: "answer.remove";
+      threadId: string;
+      articleId: string;
+      unitIndex?: number;
+    }
+  | {
       type: "article.finish";
       articleId: string;
       finishedAt: number;
