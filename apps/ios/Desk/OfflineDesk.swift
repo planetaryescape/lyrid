@@ -134,56 +134,56 @@ struct OfflineDesk: View {
       .padding(.top, 6)
       .padding(.bottom, 12)
       .frame(maxWidth: .infinity)
-    }.scrollEdgeEffectStyle(.hard, for: .top)
-      .scrollBounceBehavior(.basedOnSize)
-      .scrollDismissesKeyboard(.interactively)
-      .background(DeskColor.page.ignoresSafeArea())
-      .foregroundStyle(DeskColor.ink)
-      .tint(DeskColor.ink)
-      .onGeometryChange(for: Double.self) {
-        Double($0.size.height)
-      } action: {
-        height = $0
-      }
-      .animation(motion, value: typing)
-      .onChange(of: time) { Feedback.shared.tap() }
-      .documentDrop(isEnabled: !bibleOnly, receive: receive)
-      .sheet(item: $page) { waiting in
-        PageSave(url: waiting.url) { story in
-          query = ""
-          read(story)
-        }
-      }
-      .onAppear { visible = true }
-      .onDisappear { visible = false }
-      .onChange(of: door.errand, initial: true) { _, errand in
-        guard case .time(let minutes) = errand, let choice = DeskTime(rawValue: minutes) else {
-          return
-        }
-        door.errand = nil
-        typing = false
+    }
+    .scrollBounceBehavior(.basedOnSize)
+    .scrollDismissesKeyboard(.interactively)
+    .background(DeskColor.page.ignoresSafeArea())
+    .foregroundStyle(DeskColor.ink)
+    .tint(DeskColor.ink)
+    .onGeometryChange(for: Double.self) {
+      Double($0.size.height)
+    } action: {
+      height = $0
+    }
+    .animation(motion, value: typing)
+    .onChange(of: time) { Feedback.shared.tap() }
+    .documentDrop(isEnabled: !bibleOnly, receive: receive)
+    .sheet(item: $page) { waiting in
+      PageSave(url: waiting.url) { story in
         query = ""
-        choose(choice)
+        read(story)
       }
-      .onChange(of: query) { failure = nil }
-      .onChange(of: phase) { _, value in
-        guard value == .active, let ask else { return }
-        if ask.resting || picks.deal.phase == .failed { reading += 1 }
+    }
+    .onAppear { visible = true }
+    .onDisappear { visible = false }
+    .onChange(of: door.errand, initial: true) { _, errand in
+      guard case .time(let minutes) = errand, let choice = DeskTime(rawValue: minutes) else {
+        return
       }
-      .task(id: "\(account.owner ?? "")-\(account.preferenceRevision)") {
-        await sources.load(account)
+      door.errand = nil
+      typing = false
+      query = ""
+      choose(choice)
+    }
+    .onChange(of: query) { failure = nil }
+    .onChange(of: phase) { _, value in
+      guard value == .active, let ask else { return }
+      if ask.resting || picks.deal.phase == .failed { reading += 1 }
+    }
+    .task(id: "\(account.owner ?? "")-\(account.preferenceRevision)") {
+      await sources.load(account)
+    }
+    .task(id: "\(account.owner ?? "")-\(phase == .active && resting)") {
+      if phase == .active, resting { await imports.follow(account) }
+    }
+    .task(id: picks.deal.rest) {
+      while picks.deal.rest.waits, !Task.isCancelled {
+        try? await Task.sleep(for: .seconds(10))
+        if phase == .active { await picks.recheck(from: account) }
       }
-      .task(id: "\(account.owner ?? "")-\(phase == .active && resting)") {
-        if phase == .active, resting { await imports.follow(account) }
-      }
-      .task(id: picks.deal.rest) {
-        while picks.deal.rest.waits, !Task.isCancelled {
-          try? await Task.sleep(for: .seconds(10))
-          if phase == .active { await picks.recheck(from: account) }
-        }
-      }
-      .task(id: ask) { await picks.load(ask, from: account) }
-      .task(id: request) { await deal(request) }
+    }
+    .task(id: ask) { await picks.load(ask, from: account) }
+    .task(id: request) { await deal(request) }
   }
 
   private var question: some View {

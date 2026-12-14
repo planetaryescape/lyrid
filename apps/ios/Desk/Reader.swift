@@ -4,6 +4,7 @@ struct Passage: Identifiable {
   let id: Int
   var selected: NSRange?
   var reach: PassageSpan?
+  var answer: String?
 }
 
 struct Reader: View {
@@ -80,12 +81,12 @@ struct Reader: View {
       .scrollTargetLayout().frame(maxWidth: type.choice.width).padding(
         .horizontal, type.choice.width == 520 ? 35 : type.choice.width == 800 ? 14 : 23
       ).padding(.vertical, 16).frame(maxWidth: .infinity)
-    }.scrollEdgeEffectStyle(.hard, for: .top)
-      .background(DeskColor.page).tint(DeskColor.ink).foregroundStyle(DeskColor.ink)
-      .scrollPosition(id: $top, anchor: .top)
-      .scrollDismissesKeyboard(.interactively)
-      .overlay(alignment: .top) { ReadingLine(share: story.share(before: max(0, place))) }
-      .safeAreaInset(edge: .bottom, spacing: 0) { if held != nil { reachBar } }
+    }
+    .background(DeskColor.page).tint(DeskColor.ink).foregroundStyle(DeskColor.ink)
+    .scrollPosition(id: $top, anchor: .top)
+    .scrollDismissesKeyboard(.interactively)
+    .overlay(alignment: .top) { ReadingLine(share: story.share(before: max(0, place))) }
+    .safeAreaInset(edge: .bottom, spacing: 0) { if held != nil { reachBar } }
   }
 
   private var reachBar: some View {
@@ -227,7 +228,7 @@ struct Reader: View {
         visit: follow)
     case .notes:
       ArticleNotes(story: $story, jump: jump) { thread in
-        panels.show(thread.paragraph.map { .passage(Passage(id: $0)) } ?? .ask)
+        panels.show(thread.paragraph.map { .passage(Passage(id: $0, answer: thread.id)) } ?? .ask)
       } visit: {
         follow($0)
       }
@@ -244,7 +245,8 @@ struct Reader: View {
     case .passage(let passage):
       Margin(
         story: $story, index: passage.id, selected: passage.selected, reach: passage.reach,
-        conversations: conversations, question: question(passage.id), jump: jump, visit: follow,
+        conversations: conversations, question: question(passage.id), answer: passage.answer,
+        jump: jump, visit: follow,
         listen: { panels.close { listen(at: passage.id) } },
         study: story.scripture != nil && story.sync != nil && account.canAnswer(story)
           ? { panels.show(.word(passage)) } : nil)
@@ -294,7 +296,7 @@ struct Reader: View {
     } else if let answer = focusing?.answer,
       let thread = story.threads?.first(where: { $0.remoteID == answer })
     {
-      panels.show(thread.paragraph.map { .passage(Passage(id: $0)) } ?? .ask)
+      panels.show(thread.paragraph.map { .passage(Passage(id: $0, answer: thread.id)) } ?? .ask)
     }
   }
 

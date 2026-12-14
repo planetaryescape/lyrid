@@ -18,7 +18,7 @@ struct BesideText: View {
     }
     ForEach(story.threads(at: index)) { thread in
       ThreadNote(thread: thread, working: conversations.working(thread.id)) {
-        panels.show(.passage(Passage(id: index)))
+        panels.show(.passage(Passage(id: index, answer: thread.id)))
       }
     }
     if let kept = story.keptAnswers?[index] {

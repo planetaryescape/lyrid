@@ -134,17 +134,17 @@ struct LibraryAsk: View {
             }
           }
           .frame(maxWidth: 712, alignment: .leading).padding(24).frame(maxWidth: .infinity)
-        }.scrollEdgeEffectStyle(.hard, for: .top)
-          .scrollDismissesKeyboard(.interactively)
-          .onChange(of: thread.waiting) { _, waiting in
-            withAnimation {
-              if waiting != nil {
-                proxy.scrollTo("waiting", anchor: .top)
-              } else if let last = thread.exchanges.last, thread.problem == nil {
-                proxy.scrollTo(last.id, anchor: .top)
-              }
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .onChange(of: thread.waiting) { _, waiting in
+          withAnimation {
+            if waiting != nil {
+              proxy.scrollTo("waiting", anchor: .top)
+            } else if let last = thread.exchanges.last, thread.problem == nil {
+              proxy.scrollTo(last.id, anchor: .top)
             }
           }
+        }
       }
       .background(DeskColor.page.ignoresSafeArea())
       .safeAreaInset(edge: .bottom) { bar }
