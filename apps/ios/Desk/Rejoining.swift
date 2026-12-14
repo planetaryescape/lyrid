@@ -168,12 +168,15 @@ extension Story {
 extension Library {
   func delete(_ id: UUID) {
     guard let index = stories.firstIndex(where: { $0.id == id }) else { return }
-    let shelf = stories.remove(at: index).shelf
+    let story = stories.remove(at: index)
+    let shelf = story.shelf
     if let shelf, let there = twins.firstIndex(where: { $0.shelf == shelf && $0.holdsUnsentWords })
     {
       stories.append(twins.remove(at: there))
       message =
         "This article has another copy here with notes that haven’t reached your account. Marginalia kept that copy so you can read them."
+    } else {
+      onDelete?(story)
     }
     save()
   }

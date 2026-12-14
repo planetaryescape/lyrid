@@ -15,6 +15,7 @@ import WebKit
   @ObservationIgnored var refusals = [UUID: Int]()
   var syncing = false
   @ObservationIgnored weak var library: Library?
+  let offline: OfflineLibrary
   @ObservationIgnored var transport: ((String, String, [String: Any]) async throws -> Data)?
   @ObservationIgnored var scheduled: Task<Void, Never>?
   @ObservationIgnored var inFlight = Set<UUID>()
@@ -32,6 +33,7 @@ import WebKit
   {
     let configuration = supplied ?? WKWebViewConfiguration()
     self.preferences = preferences
+    offline = OfflineLibrary(preferences: preferences)
     offlineOwner = preferences.string(forKey: "downloadOwner")
     configuration.allowsInlineMediaPlayback = true
     let channel = AccountChannel()
@@ -40,6 +42,8 @@ import WebKit
     configuration.userContentController.add(replies, name: "readingReply")
     browser = WKWebView(frame: .zero, configuration: configuration)
     super.init()
+    offline.account = self
+    offline.load(offlineOwner)
     channel.reader = self
     replies.reader = self
     browser.navigationDelegate = self

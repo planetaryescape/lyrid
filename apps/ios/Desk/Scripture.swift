@@ -6,6 +6,8 @@ struct Scripture: Codable, Equatable {
   var translation: String?
   var copyright: String?
   var displayVersionId: Int?
+
+  var licensed: Bool { displayVersionId != nil }
 }
 
 struct BibleBook: Equatable {
