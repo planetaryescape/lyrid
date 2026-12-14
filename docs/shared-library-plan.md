@@ -145,7 +145,7 @@ The reader menu has **More margin notes**, for an article and for a book part. T
 - The reading keeps the rank and the model name of its first writer. A stronger model can still rewrite it, and that replaces the added notes too.
 - An old article with no shared reading gets the usual shared reading written first. Its old notes stay, and new notes on the same passages are dropped. A second request then adds to that reading.
 
-The first 120,000 characters of a long article are one reading. A request for more notes adds to that part only ([issue](issues/more-notes-late-sections.md)).
+The first 120,000 characters of a long article are one reading, and each section past them is a reading of its own. The reader page sends how far through the text the reader is. A request from the first 120,000 characters adds to the first reading. The page finds the opening words of the paragraph at the reading line in the text, and falls back to the scroll position when it cannot find them. A request from past the first 120,000 characters adds to the reading of the section at that place. The end of a section that is itself longer than 120,000 characters is out of reach ([issue](issues/long-section-tail-has-no-notes.md)). If that section has no shared reading yet, the request writes the usual one first, and a second request adds to it.
 
 ## Other products support shared commentary, with limits
 
