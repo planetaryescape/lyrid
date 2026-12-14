@@ -17,8 +17,7 @@ Send it as a bearer token:
 Authorization: Bearer mrg_…
 ```
 
-A token can only call the two endpoints below, and only on its own reader's
-library. Each library gets 60 API requests a minute; over that the API
+A token can only call the endpoints below, and only on its own reader's library. Each library gets 60 API requests a minute; over that the API
 answers `429` with `Retry-After: 60`.
 
 The base URL is the reader's site, for example `https://reader.bhekani.com`.
@@ -67,7 +66,55 @@ own AI keys.
 Errors use `{ "code": "…", "error": "…" }`: `400 invalid_request`,
 `401 unauthorized`, `413 too_large` and `429 rate_limited`.
 
-## Read an article's highlights
+## Know whether a page is saved
+
+```
+GET /api/v1/saved?url=https%3A%2F%2Fexample.com%2Fthree-pane
+```
+
+```json
+{
+  "saved": true,
+  "articleId": "k57…",
+  "title": "The quiet death of the three-pane layout",
+  "readUrl": "https://reader.bhekani.com/read/k57…",
+  "notes": 1,
+  "marks": 3,
+  "latestNote": {
+    "text": "Every reader copied the window.",
+    "updatedAt": 1760000000000
+  }
+}
+```
+
+`url` is the exact address stored with the article, up to 2,048 characters; the
+extension sends the page address without its fragment. A URL that is missing or
+not `http`/`https` answers `400 invalid_request`. An address not in this
+library answers `200 { "saved": false }`. `notes` counts this reader's notes on
+the article (at most 100 are counted), `marks` counts highlights and underlines
+(at most 500), and `latestNote` is the most recently updated note's plain text
+trimmed to 240 characters.
+
+## Undo an app's article
+
+```
+DELETE /api/v1/articles/{articleId}
+```
+
+```
+200 { "deleted": true }
+```
+
+Only an article this app saved can be removed: the article's external ID must
+start with `marginalia:chromium:`. An article this reader wrote on — a note, a
+highlight, an impression, an answered reflection, a saved mark — is kept and
+answers `409 has_notes`, because deleting it would destroy the reader's words.
+An article that does not exist or belongs to another library answers
+`404 not_found`, and the same is true for an article another app added. Removal
+also clears the article's tags, summaries, reflections and saved marker. It
+does not revoke the token.
+
+
 
 ```
 GET /api/v1/articles/{articleId}/highlights

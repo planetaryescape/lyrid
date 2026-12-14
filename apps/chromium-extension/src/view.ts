@@ -14,7 +14,7 @@ export function view(state: State): View {
         return {
           id: item.externalId,
           title: item.title,
-          status: "Saved to reader. AI processing may still be pending.",
+          status: "In your library.",
           readUrl:
             current && state.config
               ? safeReadUrl(item.receipt, state.config.origin)
@@ -22,27 +22,23 @@ export function view(state: State): View {
           canRetry: false,
         };
       }
-      let status = "Queued locally, waiting to send.";
+      let status = "Waiting to send.";
       if (item.binding !== state.config?.binding)
-        status =
-          "Paused: restore original reader and token, or remove this capture.";
-      else if (state.authBlocked)
-        status =
-          "Authorization refused. Check or replace the token in settings. Replacing it will not rebind old captures.";
+        status = "Saved with different reader settings, so it stays here.";
+      else if (state.authBlocked) status = "Waiting for you to sign in again.";
       else if (item.problem === "auth")
-        status =
-          "Authorization refused. Save valid original credentials, then retry.";
+        status = "The reader asked for a new sign-in.";
       else if (item.problem === "rejected")
-        status =
-          "Reader refused this request. Check reader/API compatibility before retrying.";
+        status = "The reader refused this page.";
       else if (item.problem === "response")
         status =
-          "Unrecognized reader response. May already be saved; retry preserves identity.";
+          "The reader's reply wasn't understood. It may already be saved.";
       else if (item.attempts >= MAX_ATTEMPTS)
-        status =
-          "Automatic retries exhausted. Capture retained. Retry manually or remove.";
-      else if (item.problem === "rate" || item.problem === "network")
-        status = `Queued locally. Retry after ${new Date(item.nextAt).toLocaleString()}.`;
+        status = "Not sent after several tries. Try again or remove it.";
+      else if (item.problem === "network" && item.attempts > 0)
+        status = "Waiting for a connection.";
+      else if (item.problem === "rate" && item.nextAt > Date.now())
+        status = "Waiting a moment before the next try.";
       return {
         id: item.article.externalId,
         title: item.article.title,

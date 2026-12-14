@@ -1,6 +1,7 @@
 import {
   articleSchema,
   parseReaderOrigin,
+  type SavedPage,
   strict,
 } from "@marginalia/capture/contract";
 import { CaptureDelivery } from "@marginalia/capture/delivery";
@@ -68,6 +69,8 @@ export class Controller extends Context.Service<
           });
         }
         let message = "";
+        let saved: SavedPage | null | undefined;
+        let undone: "removed" | "kept" | "failed" | undefined;
         switch (command.type) {
           case "status":
             break;
@@ -92,6 +95,7 @@ export class Controller extends Context.Service<
               ...state,
               config: { origin, token: command.token, binding },
               authBlocked: false,
+              blockedUntil: 0,
             };
             message =
               "Settings saved. Older captures remain bound to their original credentials.";
@@ -131,7 +135,84 @@ export class Controller extends Context.Service<
             message = "Queued locally. Not yet saved to the reader.";
             break;
           }
-          case "retry":
+          case "lookup": {
+            const config = state.config;
+            if (!config) {
+              return yield* new CommandRefused({
+                message: "Connect Marginalia to check your library.",
+              });
+            }
+            if (!(yield* permission.contains(config.origin))) {
+              return yield* new CommandRefused({
+                message: "Allow access to this reader first.",
+              });
+            }
+            const result = yield* delivery.lookup(config, command.url);
+            if (result.kind === "auth") {
+              state = { ...state, authBlocked: true };
+              message =
+                "Marginalia refused the saved token. Sign in again from the extension's settings.";
+            } else if (result.kind === "failed") {
+              message = "The reader could not be reached.";
+            } else {
+              saved = result.kind === "found" ? result.page : null;
+            }
+            break;
+          }
+          case "undo": {
+            const config = state.config;
+            const item = state.items.find(
+              (value) =>
+                (value.kind === "pending"
+                  ? value.article.externalId
+                  : value.externalId) === command.id,
+            );
+            if (!item) {
+              message = "Nothing to undo.";
+              undone = "removed";
+              break;
+            }
+            if (!config || item.binding !== config.binding) {
+              message =
+                "This save belongs to different reader settings, so it can't be undone here.";
+              undone = "kept";
+              break;
+            }
+            if (item.kind === "pending") {
+              state = {
+                ...state,
+                items: state.items.filter((value) => value !== item),
+              };
+              message =
+                "Removed from the queue. It never reached your library.";
+              undone = "removed";
+              break;
+            }
+            const result = yield* delivery.undo(config, item.receipt.articleId);
+            if (result === "deleted" || result === "missing") {
+              state = {
+                ...state,
+                items: state.items.filter((value) => value !== item),
+              };
+              message = "Removed from your library.";
+              undone = "removed";
+            } else if (result === "has_notes") {
+              message =
+                "You've written on this article, so it stays in your library.";
+              undone = "kept";
+            } else if (result === "auth") {
+              state = { ...state, authBlocked: true };
+              message =
+                "Marginalia refused the saved token. Sign in again, then undo.";
+              undone = "failed";
+            } else {
+              message =
+                "Couldn't reach the reader. The article is still there.";
+              undone = "failed";
+            }
+            break;
+          }
+          case "retry": {
             state = {
               ...state,
               items: state.items.map((item) => {
@@ -146,6 +227,7 @@ export class Controller extends Context.Service<
             };
             message = "Retry requested with the original payload and identity.";
             break;
+          }
           case "remove":
             state = {
               ...state,
@@ -206,7 +288,13 @@ export class Controller extends Context.Service<
         }
         if (command.type !== "status")
           yield* storage.write(state).pipe(Effect.uninterruptible);
-        return { ok: true, message, view: view(state) };
+        return {
+          ok: true,
+          message,
+          view: view(state),
+          ...(saved !== undefined ? { saved } : {}),
+          ...(undone !== undefined ? { undo: undone } : {}),
+        };
       }, serial.withPermit);
 
       return Controller.of({ execute });

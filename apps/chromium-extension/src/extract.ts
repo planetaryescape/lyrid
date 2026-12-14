@@ -1,24 +1,42 @@
 import { Readability } from "@mozilla/readability";
 
-const copy = document.cloneNode(true);
-if (!(copy instanceof Document)) throw new Error("Document clone unavailable");
-const article = new Readability(copy, {
-  maxElemsToParse: 50_000,
-  charThreshold: 200,
-}).parse();
+const url = location.href;
 
-if (article?.content && (article.textContent?.trim().length ?? 0) >= 200) {
+function fail(reason: "pdf" | "short") {
   chrome.runtime
-    .sendMessage({
-      type: "extracted",
-      page: {
-        title: (article.title || document.title).slice(0, 500),
-        html: article.content,
-        url: location.href,
-        author: article.byline?.slice(0, 200) || undefined,
-      },
-    })
+    .sendMessage({ type: "extractionFailed", url, reason })
     .catch(() => {});
+}
+
+if (document.contentType === "application/pdf") {
+  fail("pdf");
 } else {
-  chrome.runtime.sendMessage({ type: "extractionFailed" }).catch(() => {});
+  let article: ReturnType<Readability["parse"]> = null;
+  try {
+    const copy = document.cloneNode(true);
+    if (copy instanceof Document)
+      article = new Readability(copy, {
+        maxElemsToParse: 50_000,
+        charThreshold: 200,
+      }).parse();
+  } catch {
+    article = null;
+  }
+  const text = article?.textContent?.trim() ?? "";
+  if (article?.content && text.length >= 200) {
+    chrome.runtime
+      .sendMessage({
+        type: "extracted",
+        url,
+        page: {
+          title: (article.title || document.title).slice(0, 500),
+          html: article.content,
+          url,
+          author: article.byline?.slice(0, 200) || undefined,
+        },
+      })
+      .catch(() => {});
+  } else {
+    fail("short");
+  }
 }
