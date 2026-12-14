@@ -396,6 +396,37 @@ describe("stepping to the next margin note", () => {
     expect(onStep).toHaveBeenCalledTimes(2);
   });
 
+  it("leaves m alone while a modal or a menu is open, or another handler took the key", async () => {
+    const onStep = vi.fn();
+    await show({ index: 1, total: 3 }, onStep);
+    const press = (init: KeyboardEventInit, taken = false) =>
+      act(async () => {
+        const event = new KeyboardEvent("keydown", {
+          bubbles: true,
+          cancelable: true,
+          ...init,
+        });
+        if (taken) event.preventDefault();
+        step("Next margin note")?.dispatchEvent(event);
+      });
+    for (const overlay of [
+      { name: "aria-modal", value: "true" },
+      { name: "data-radix-popper-content-wrapper", value: "" },
+    ]) {
+      const open = document.createElement("div");
+      open.setAttribute(overlay.name, overlay.value);
+      document.body.append(open);
+      await press({ key: "m" });
+      open.remove();
+    }
+    await press({ key: "m" }, true);
+    await press({ key: "m", isComposing: true });
+    expect(onStep).not.toHaveBeenCalled();
+
+    await press({ key: "m" });
+    expect(onStep.mock.calls).toEqual([[1]]);
+  });
+
   it("stops at the first and the last note", async () => {
     await show({ index: 0, total: 2 });
     expect(step("Previous margin note")?.disabled).toBe(true);
