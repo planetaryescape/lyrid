@@ -121,10 +121,11 @@ struct RoomGoal: View {
               TextField("Pages a day", text: $draft, prompt: .quiet("1")).keyboardType(.numberPad)
                 .multilineTextAlignment(.trailing)
             }
-            if RoomPages.parse(draft) == nil { Text("Enter a whole number from 1 to 1,000.") }
           } footer: {
             Text(
-              "Your first goal starts today. Changes start tomorrow. Turning off your goal hides it now and keeps your history."
+              RoomPages.parse(draft) == nil && !draft.isEmpty
+                ? "Enter a whole number from 1 to 1,000."
+                : "Your first goal starts today. Changes start tomorrow. Turning off your goal hides it now and keeps your history."
             ).foregroundStyle(DeskColor.muted)
           }
           if let failure { Text(failure) }
@@ -192,13 +193,12 @@ struct RoomMergeChoice: View {
         Button("Review suggestion") { confirming = true }.buttonStyle(RoomyButton()).disabled(
           saving
         )
-        .confirmationDialog(
-          "Merge “\(suggestion.from)” into “\(suggestion.into)”?", isPresented: $confirming,
-          titleVisibility: .visible
+        .question(
+          "Merge “\(suggestion.from)” into “\(suggestion.into)”?", isPresented: $confirming
         ) {
           Button("Merge topics", role: .destructive) { decide(merge: true) }
           Button("Keep both") { decide(merge: false) }
-          Button("Cancel", role: .cancel) {}
+          Button("Decide later", role: .cancel) {}
         } message: {
           Text(
             "Merging moves article links to “\(suggestion.into)” and can’t be undone. Keeping both dismisses this suggestion for good."

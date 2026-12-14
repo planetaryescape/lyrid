@@ -33,7 +33,7 @@ struct ReaderAccessView: View {
     .task(id: account.owner) { await model.follow(account) }
     .refreshable { await model.load(account) }
     .onChange(of: model.link) { copied = false }
-    .alert(
+    .question(
       "Disable \(blocking?.email ?? "this reader")?",
       isPresented: shows($blocking), presenting: blocking
     ) { person in
@@ -44,7 +44,7 @@ struct ReaderAccessView: View {
     } message: { _ in
       Text("They’re signed out everywhere until you enable them again.")
     }
-    .alert(
+    .question(
       "Revoke the invite for \(revoking?.email ?? "this person")?",
       isPresented: shows($revoking), presenting: revoking
     ) { invite in
@@ -53,7 +53,7 @@ struct ReaderAccessView: View {
     } message: { _ in
       Text("Their link stops working, and the request goes back to the list.")
     }
-    .alert(
+    .question(
       "Decline the request from \(declining?.email ?? "this person")?",
       isPresented: shows($declining), presenting: declining
     ) { request in

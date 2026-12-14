@@ -117,7 +117,7 @@ private struct PDFImporter: ViewModifier {
         offered = nil
         open(pdf)
       }
-      .alert(
+      .question(
         "Where should “\(offered?.title ?? "")” go?",
         isPresented: Binding(
           get: { offered != nil && account.signedIn }, set: { if !$0 { offered = nil } }),

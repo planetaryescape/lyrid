@@ -16,7 +16,7 @@ struct BesideText: View {
     ForEach(story.remarks(at: index)) { remark in
       AnnotationNote(remark: remark) { panels.show(.remark(remark)) }
     }
-    ForEach(story.threads(at: index)) { thread in
+    ForEach(story.threads(beside: index)) { thread in
       ThreadNote(thread: thread, working: conversations.working(thread.id)) {
         panels.show(.passage(Passage(id: index, answer: thread.id)))
       }
@@ -29,7 +29,7 @@ struct BesideText: View {
 
   private func own(_ note: String) -> some View {
     Text(note).font(.callout).padding(.leading, 12)
-      .overlay(alignment: .leading) { Rectangle().fill(DeskColor.ink).frame(width: 2) }
+      .overlay(alignment: .leading) { Rectangle().fill(MarkColor.named("cobalt")).frame(width: 2) }
       .accessibilityLabel("Your note: \(note)")
   }
 

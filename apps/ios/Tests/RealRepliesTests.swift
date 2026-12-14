@@ -38,7 +38,10 @@ import XCTest
       calls.append((kind, path, args))
       if let text = instead[path] { return Data(text.utf8) }
       let key = "\(kind) \(path)"
-      let wanted = args["similar"] == nil ? variant : "similar"
+      let page = (args["paginationOpts"] as? [String: Any])?["cursor"] as? String
+      let wanted =
+        path == "offlineSync:manifest"
+        ? page == nil ? "" : "articles" : args["similar"] == nil ? variant : "similar"
       guard let reply = replies["\(key) (\(wanted))"] ?? replies[key] else {
         unknown.append(key)
         throw ReaderError.service
@@ -50,7 +53,7 @@ import XCTest
   override func tearDown() async throws {
     account.scheduled?.cancel()
     account.preferences.removePersistentDomain(forName: folder.lastPathComponent)
-    try FileManager.default.removeItem(at: folder)
+    try? FileManager.default.removeItem(at: folder)
     XCTAssertEqual(unknown, [])
   }
 
@@ -133,9 +136,11 @@ import XCTest
     XCTAssertEqual(remarks[2].noteExcerpt, "A gauge is a promise to look again.")
 
     let threads = story.threads ?? []
-    XCTAssertEqual(threads.map(\.mode), [.ask, .simplify])
-    XCTAssertEqual(threads.map(\.paragraph), [4, 5])
-    XCTAssertEqual(threads.map(\.modelName), ["GPT-6 Luna", nil])
+    XCTAssertEqual(threads.map(\.label), ["Ask", "Simplify", "Crux"])
+    XCTAssertEqual(threads.map(\.paragraph), [4, 5, 4])
+    XCTAssertEqual(threads.map(\.modelName), ["GPT-6 Luna", nil, nil])
+    XCTAssertEqual(threads.last.flatMap(story.remark(copiedBy:)), remarks[0])
+    XCTAssertEqual(story.threads(beside: 4).map(\.label), ["Ask"])
     XCTAssertTrue(threads.allSatisfy(\.kept))
     XCTAssertEqual(threads[0].title, "Why did the table miss the sill?")
     XCTAssertEqual(threads[0].turns.count, 4)
@@ -211,13 +216,30 @@ import XCTest
     XCTAssertEqual(story.feed?.isActive, true)
   }
 
-  func testEveryUnreadArticleDownloads() async throws {
-    let added = try await account.downloadUnread()
-    XCTAssertEqual(added, 12)
-    XCTAssertEqual(
-      library.stories.filter { $0.title.hasPrefix("Notes from lock number") }.count, 3)
-    XCTAssertTrue(
-      library.stories.allSatisfy { !$0.paragraphs.isEmpty && $0.accountID == Self.owner })
+  func testTheOfflineLibraryUnderstandsTheRealList() async throws {
+    let books: OfflinePage = try reply("query offlineSync:manifest")
+    let articles: OfflinePage = try reply("query offlineSync:manifest (articles)")
+    XCTAssertEqual(books.page.map(\.isBook), [true])
+    XCTAssertEqual(books.page.first?.place?.unit, 1)
+    XCTAssertEqual(articles.page.count, 12)
+    XCTAssertTrue(articles.page.allSatisfy { !$0.isBook && !$0.contentVersion.isEmpty })
+    XCTAssertTrue(articles.isDone)
+
+    variant = "book"
+    account.offline.sync(manual: true)
+    await account.offline.wait()
+    account.scheduled?.cancel()
+    XCTAssertNil(account.offline.problem)
+    XCTAssertEqual(account.offline.record.total, 13)
+    XCTAssertEqual(account.offline.record.books, 1)
+    let part = try XCTUnwrap(library.stories.first)
+    XCTAssertEqual(library.stories.count, 1)
+    XCTAssertEqual(part.title, Self.valley)
+    XCTAssertEqual(part.sync?.unit, 1)
+    XCTAssertEqual(part.stamp?.version, "4")
+    XCTAssertEqual(part.stamp?.automatic, true)
+    XCTAssertEqual(part.position, 2)
+    XCTAssertEqual(Set(calls.map(\.kind)), ["query"])
   }
 
   func testPageCountsMatchTheParagraphsOnThePhone() async throws {
@@ -450,12 +472,12 @@ import XCTest
     XCTAssertNil(book.failure)
     XCTAssertFalse(book.hasMore)
     XCTAssertEqual(book.notes.rows.count, 4)
-    XCTAssertEqual(book.answers.rows.map(\.mode), ["explain", "simplify", "ask"])
+    XCTAssertEqual(book.answers.rows.map(\.label), ["Explain", "Crux", "Simplify", "Ask"])
     XCTAssertEqual(book.marks.rows.map(\.color), ["blue", "pink", "cobalt", "green"])
     XCTAssertEqual(book.groups.count, 3)
     let harbour = try article(Self.harbour)
     XCTAssertEqual(book.headers[harbour]?.article?.title, Self.harbour)
-    XCTAssertEqual(book.groups.first { $0.article == harbour }?.items.count, 6)
+    XCTAssertEqual(book.groups.first { $0.article == harbour }?.items.count, 7)
     XCTAssertEqual(book.notes.rows.first?.unitIndex, 1)
 
     await book.search("clerk")
@@ -474,7 +496,7 @@ import XCTest
     await book.delete(.note(note))
     await book.delete(.answer(answer))
     XCTAssertNil(book.failure)
-    XCTAssertEqual(book.groups.flatMap(\.items).count, 9)
+    XCTAssertEqual(book.groups.flatMap(\.items).count, 10)
   }
 
   func testTheIdeaMapOpensAndLeadsBackToTheArticle() async throws {

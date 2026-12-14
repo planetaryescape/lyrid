@@ -50,7 +50,7 @@ struct StudyPage: View {
       if phase == .active { await session.watch(account) }
     }
     .task(id: session.published?.runId) { await session.loadResult(account) }
-    .alert(
+    .question(
       "Delete this study?", isPresented: $deleting
     ) {
       Button("Delete", role: .destructive) {

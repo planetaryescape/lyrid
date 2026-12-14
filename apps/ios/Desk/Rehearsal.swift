@@ -30,6 +30,7 @@
       if let domain = Bundle.main.bundleIdentifier {
         UserDefaults.standard.removePersistentDomain(forName: domain)
       }
+      UserDefaults.standard.set(false, forKey: OfflineLibrary.switchKey)
       if let theme = environment["MARGINALIA_THEME"] {
         UserDefaults.standard.set(theme, forKey: DeskLook.key)
       }

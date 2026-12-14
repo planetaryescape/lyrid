@@ -10,7 +10,11 @@ From build 3, opening an account article in the native reader saves a copy. In L
 
 Share a page with Marginalia from any app. It saves as soon as the share card opens. From Safari, the card keeps the page you are looking at, so the article is ready offline, including pages you are signed in to. Other apps share only the link, so Marginalia downloads the text the next time it opens or iOS gives it time in the background. Choose **Read now** to open the article, or **Don’t keep this** to undo. To send a downloaded link to your account, hold the article in Library, choose **Add to account…** and confirm in the finder.
 
-Use the add menu to download up to 100 of your newest readable unread articles. This excludes books and Bible passages. If you use the separate importer while signed out, sign in with your password and, if prompted, your authenticator or recovery code. The importer uses HTML when it contains at least 90% of the plain text by character count, ignoring spaces and decoding entities. It keeps the plain text otherwise. It skips existing copies to preserve your notes.
+Marginalia also keeps your unread library on the device for you. While the app is open and online, it downloads all unread articles and unfinished books, pictures included, and checks again every 15 minutes. A later check downloads only the articles and book parts that changed. When you finish or archive an item, its automatic copy leaves the device. An article you downloaded yourself, a copy you are reading and anything with unsent changes stay.
+
+The controls are at the top of **Downloads** and in **Settings → Offline reading**. They show how much is on the device, the last sync and anything that did not download. **Sync now** checks at once. **Clear local copy** removes your account’s copies after it asks, but keeps articles that exist only on this device and anything with unsent changes. Turn off **Keep unread items on this device** to stop the downloads and remove the automatic copies. The choice applies to this device only.
+
+If a download stops, the app goes on from the missing items the next time you open it. After a failure it waits longer before each new try, up to 15 minutes. In Low Data Mode it waits until you turn the mode off. Licensed Bible editions are never downloaded this way. If you delete a download, it stays away until you open it again. **Sync now** does not bring it back. For a book, turn the switch off and on again.
 
 ## Read a download
 
@@ -95,6 +99,20 @@ Licensed Bible editions need a connection, and Marginalia never saves their word
 - If you leave a note before you save it, your words stay with the article. Choose **Finish your note** beside the passage, or find them under **Not saved yet** in the article’s Notes. They are not in your account until you save them.
 - If you change a note here while the website’s version changes too, the app keeps both.
 - If you delete a download that has another copy with unsent notes, Marginalia keeps that copy and tells you.
+
+## Work with margin notes in build 13
+
+- Tap one of Marginalia’s notes beside the text and choose **Keep in your notes**. You can do this offline. The app sends it when you reconnect.
+- A kept note appears in Notes under its own name, such as Crux. The article still shows it once.
+- Choose **Copy this note** to copy the passage, the note and a link to the article. The arrows at the bottom open the previous and the next note.
+- Choose **More margin notes** in the article menu to add notes to the article. It needs a connection and can take a minute.
+
+## Keep your place in build 13
+
+- A part-read article opens at your place. After a jump, **Back to ¶13** at the bottom of the page takes you back to where you were, and shows that paragraph’s number.
+- The article’s title stays at the top while you scroll.
+- Every prompt uses your theme and has a way to cancel.
+- Privacy policy and Terms of service open inside the app. They need a connection.
 
 ## Check an upgrade and release
 

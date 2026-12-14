@@ -159,11 +159,11 @@ struct ReaderSettings: View {
           NavigationLink("AI provider keys") { ProviderKeys(changed: load) }
           NavigationLink("Reading sources") { FeedSources() }
           Button("Sign out") { leaving = true }
-            .confirmationDialog(
-              "Sign out of Marginalia on this device?", isPresented: $leaving,
-              titleVisibility: .visible
+            .question(
+              "Sign out of Marginalia on this device?", isPresented: $leaving
             ) {
               Button("Sign out", role: .destructive, action: signOut)
+              Button("Cancel", role: .cancel) {}
             } message: {
               Text("Your account downloads stay here, locked, until you sign in again.")
             }
@@ -183,15 +183,28 @@ struct ReaderSettings: View {
           }
         }
       }
+      if account.signedIn {
+        Section {
+          OfflineControls()
+        } header: {
+          Text("Offline reading")
+        } footer: {
+          Text(
+            "Marginalia keeps your unread articles and unfinished books on this device, with their pictures, highlights and notes. Finished items leave this device. If you turn this off, the automatic copies leave too. Articles you downloaded yourself and unsent changes stay. Licensed Bible editions need a connection."
+          ).foregroundStyle(DeskColor.muted)
+        }
+      }
       FeedbackSection()
       Section {
-        ForEach(LegalPage.allCases, id: \.self) { Link($0.rawValue, destination: $0.address) }
+        ForEach(LegalPage.allCases, id: \.self) { page in
+          NavigationLink(page.rawValue) { LegalText(page: page) }
+        }
         LabeledContent(
           "Build", value: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "—")
       }
     }
     .navigationTitle("Settings").environment(\.inSettings, true)
-    .alert(
+    .question(
       "You’re still signed in",
       isPresented: Binding(get: { stuck != nil }, set: { if !$0 { stuck = nil } })
     ) {
@@ -201,7 +214,7 @@ struct ReaderSettings: View {
       Text(stuck ?? "")
     }
     .task(id: account.owner) { await load() }
-    .alert(
+    .question(
       "Couldn’t save this setting",
       isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })
     ) {
@@ -209,7 +222,7 @@ struct ReaderSettings: View {
     } message: {
       Text(problem ?? "")
     }
-    .alert(
+    .question(
       "Turn off Bible reading and stop pending studies?", isPresented: $disabling
     ) {
       Button("Turn off Bible reading", role: .destructive) { setBible("enabled", false) }

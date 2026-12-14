@@ -49,6 +49,7 @@ struct ReadingSections {
 
 @MainActor @Observable final class Alongside {
   private(set) var writing = false
+  private(set) var adding = false
   private(set) var problem: String?
   private(set) var notice: String?
   @ObservationIgnored private var asked = Set<Int>()
@@ -107,6 +108,39 @@ struct ReadingSections {
       if busy.isEmpty { break }
     }
     try? await account.reconcile(story.id, refresh: true)
+  }
+
+  func settled() {
+    problem = nil
+    notice = nil
+  }
+
+  func more(_ story: Story, at index: Int = 0, account: AccountReader) async {
+    guard let sync = story.sync, !writing else { return }
+    var asked = sync.scope
+    asked["progress"] = story.share(before: index)
+    settled()
+    writing = true
+    adding = true
+    defer {
+      writing = false
+      adding = false
+    }
+    do {
+      let added: Int = try await account.invoke("action", "actions/moreNotes:add", asked)
+      if added > 0 {
+        try? await account.reconcile(story.id, refresh: true)
+        await account.enrich(story.id)
+      }
+      notice =
+        switch added {
+        case 0: "Nothing more here earned a note."
+        case 1: "1 more note in the margin."
+        default: "\(added) more notes in the margin."
+        }
+    } catch {
+      problem = error.told("Couldn’t add more notes. Try again.")
+    }
   }
 
   func rewrite(_ story: Story, account: AccountReader, every pause: Duration = Alongside.pause)

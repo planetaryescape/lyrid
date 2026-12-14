@@ -133,7 +133,7 @@ extension AccountReader {
       }
       state.position = updated.position
       let remarks: [AccountRemark] = try await query("annotations:listByArticle", scope)
-      updated.remarks = remarks.compactMap { $0.annotation(in: start) }
+      updated.remarks = await Self.place(remarks, in: start)
       let written = Set(remarks.map(\.content))
       updated.pencil = updated.pencil?.filter { !written.contains($0.value) }
     }
@@ -182,12 +182,16 @@ extension AccountReader {
     updated.audioPosition = now.audioPosition
     updated.sync = state
     library.stories[index] = updated.holdingOnlyItsOwnWords()
-    try library.persist()
+    try await library.persistAside()
     if updated.dictionaryLookups?.isEmpty == false { try await flushDefinitions(id) }
     if let latest = library.stories.first(where: { $0.id == id }), state.pending(latest) {
       queueSync()
     }
   }
+
+  nonisolated private static func place(_ remarks: [AccountRemark], in story: Story) async
+    -> [Annotation]
+  { remarks.compactMap { $0.annotation(in: story) } }
 
   func stillHeld(_ scope: [String: Any]) async throws {
     let current: AccountArticle? = try await query("readerBootstrap:get", scope)

@@ -12,7 +12,7 @@ import XCTest
   }
 
   override func tearDown() async throws {
-    try FileManager.default.removeItem(at: directory)
+    try? FileManager.default.removeItem(at: directory)
   }
 
   private func library(
@@ -263,5 +263,13 @@ import XCTest
     story.finished = true
     XCTAssertEqual(story.remainingMinutes, 0)
     XCTAssertEqual(Story(title: "Short", paragraphs: [words(210)]).minutes, 1)
+  }
+
+  func testWordsAreSplitByEveryKindOfSpace() {
+    let expected = [
+      "": 0, "  \n\t ": 0, "one": 1, " one  two\r\nthree ": 3, "a\u{A0}b\u{2003}c\u{3000}d": 4,
+      "caf\u{E9} \u{1F600} \u{65E5}\u{672C}": 3, "well-known isn\u{2019}t": 2,
+    ]
+    for (text, count) in expected { XCTAssertEqual(Story.words(text), count, text) }
   }
 }

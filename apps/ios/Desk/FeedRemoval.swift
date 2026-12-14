@@ -10,7 +10,7 @@ struct FeedPreview: Decodable {
       switch self {
       case .keep: "Keep all articles"
       case .unread: "Remove unopened articles"
-      case .all: "Remove all unmarked articles"
+      case .all: "Remove all without highlights or notes"
       }
     }
   }

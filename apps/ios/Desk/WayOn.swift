@@ -140,7 +140,7 @@ private struct Notices: ViewModifier {
 
   func body(content: Content) -> some View {
     content
-      .alert(
+      .question(
         "Marginalia",
         isPresented: Binding(
           get: { showing && library.message != nil }, set: { if !$0 { library.message = nil } })

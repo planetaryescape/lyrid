@@ -86,7 +86,7 @@ private struct FeedPanel: View {
         }
       }
     }
-    .alert(
+    .question(
       "Sources",
       isPresented: Binding(get: { model.failure != nil }, set: { if !$0 { model.failure = nil } })
     ) {
@@ -318,11 +318,14 @@ private struct FeedPanel: View {
       if model.readwise?.source == "saved" {
         Button("Disconnect Readwise", role: .destructive) { disconnecting = true }
           .disabled(model.busy)
-          .confirmationDialog(
-            "Disconnect Readwise? Articles already imported stay in your library.",
-            isPresented: $disconnecting, titleVisibility: .visible
+          .question(
+            "Disconnect Readwise?",
+            isPresented: $disconnecting
           ) {
             Button("Disconnect", role: .destructive) { Task { await model.disconnectReadwise() } }
+            Button("Cancel", role: .cancel) {}
+          } message: {
+            Text("Articles already imported stay in your library.")
           }
       }
     }

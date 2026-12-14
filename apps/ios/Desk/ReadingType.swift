@@ -55,7 +55,7 @@ struct TypeChoice: Codable, Equatable {
   var width = 660.0
   var justified = false
   var indented = false
-  var dropCap = DropCap.off
+  var dropCap = DropCap.text
   var dropLines = 3
 }
 

@@ -45,16 +45,17 @@ final class ShareController: UIViewController {
   private func keepPDF(_ provider: NSItemProvider) async throws {
     save.title = provider.suggestedName ?? "PDF"
     let name = provider.suggestedName
-    let _: Void = try await withCheckedThrowingContinuation { done in
+    let kept: PDFInbox.Delivery = try await withCheckedThrowingContinuation { done in
       provider.loadFileRepresentation(forTypeIdentifier: UTType.pdf.identifier) { url, error in
         done.resume(
           with: Result {
             if let error { throw error }
             guard let url else { throw PDFReadError.damaged }
-            try PDFInbox().save(try PDFText.read(url, name: name))
+            return try PDFInbox().save(try PDFText.read(url, name: name))
           })
       }
     }
+    save.undo = { [weak self] in self?.save.forget { try PDFInbox().remove(kept) } }
     save.read = { [weak self] in self?.open(.desk) }
     save.stage = .saved("Ready to read offline")
   }

@@ -30,6 +30,7 @@ private struct SearchInk: UIViewControllerRepresentable {
 
     override func viewDidAppear(_ animated: Bool) {
       super.viewDidAppear(animated)
+      navigationController?.navigationBar.sizeToFit()
       paint()
     }
 

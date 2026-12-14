@@ -147,8 +147,8 @@ struct NoteEditor: View {
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           Button("Cancel") { if changed { leaving = true } else { finish() } }
-            .confirmationDialog(
-              "Discard your changes?", isPresented: $leaving, titleVisibility: .visible
+            .question(
+              "Discard your changes?", isPresented: $leaving
             ) {
               Button("Discard", role: .destructive, action: finish)
               Button("Keep writing", role: .cancel) {}
@@ -157,9 +157,12 @@ struct NoteEditor: View {
         if draft.note != nil {
           ToolbarItem(placement: .primaryAction) {
             Button("Delete note", systemImage: "trash") { deleting = true }
-              .confirmationDialog(
-                "Delete this note?", isPresented: $deleting, titleVisibility: .visible
-              ) { Button("Delete", role: .destructive) { save(deleting: true) } }
+              .question(
+                "Delete this note?", isPresented: $deleting
+              ) {
+                Button("Delete", role: .destructive) { save(deleting: true) }
+                Button("Cancel", role: .cancel) {}
+              }
           }
         }
         ToolbarItem(placement: .confirmationAction) {

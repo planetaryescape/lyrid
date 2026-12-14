@@ -146,13 +146,15 @@ struct AccountAnswer: Decodable {
   let modelName: String?
   let paragraphEnd: Int?
   let summaryDefinition: Bool?
+  let annotation: MarginKind?
 
   func thread(in story: Story) -> AnswerThread {
     let mode = mode.flatMap(AnswerThread.Mode.init) ?? .ask
     let hint = story.native(paragraphIndex)
     let unplaced = mode == .article || (mode == .define && hint == nil)
     return AnswerThread(
-      id: answerId ?? _id, remoteID: _id, mode: mode, selection: selection, question: question,
+      id: answerId ?? _id, remoteID: _id, mode: mode, annotation: annotation, selection: selection,
+      question: question,
       paragraph: unplaced ? nil : story.anchor(selection, at: hint) ?? hint,
       paragraphEnd: paragraphEnd.flatMap { story.native($0) }, inSummary: summaryDefinition,
       turns: turns, model: model, modelName: modelName,
@@ -248,22 +250,8 @@ extension Story {
 
 extension AccountReader {
   func readArticle(_ articleID: String, unit: Int? = nil) async throws -> Story {
+    let (id, response) = try await bring(articleID, unit: unit)
     guard let owner, let library else { throw ReaderError.login }
-    let scope = ReaderSync(article: articleID, unit: unit).scope
-    let answer: AccountArticle? = try await query("readerBootstrap:get", scope)
-    guard let response = answer else { throw ReaderError.gone }
-    guard response.article?._id == articleID,
-      unit == nil || unit == response.unitIndex
-    else { throw ReaderError.empty }
-    let copy = try await Task.detached { try response.download(for: owner) }.value
-    try Task.checkCancellation()
-    guard self.owner == owner else { throw ReaderError.login }
-    let prior = library.stories.first { $0.remoteID == copy.remoteID && $0.accountID == owner }
-    if let prior, prior.sync?.unitKey != copy.sync?.unitKey {
-      throw ReaderError.changed
-    }
-    if prior == nil { try library.add(copy) }
-    let id = prior?.id ?? copy.id
     do {
       try await reconcile(id, refresh: true, bootstrap: response)
       lastRefresh = (id, Date())
@@ -273,6 +261,52 @@ extension AccountReader {
     guard self.owner == owner, let story = library.stories.first(where: { $0.id == id })
     else { throw ReaderError.login }
     return story
+  }
+
+  func bring(_ articleID: String, unit: Int?, automatic: Bool = false) async throws -> (
+    id: UUID, response: AccountArticle
+  ) {
+    guard let owner, let library else { throw ReaderError.login }
+    let scope = ReaderSync(article: articleID, unit: unit).scope
+    let answer: AccountArticle? = try await query("readerBootstrap:get", scope)
+    guard let response = answer else { throw ReaderError.gone }
+    guard response.article?._id == articleID,
+      unit == nil || unit == response.unitIndex
+    else { throw ReaderError.empty }
+    if automatic, response.isBook != (unit != nil) || response.article?.bible?.licensed == true {
+      throw ReaderError.empty
+    }
+    let copy = try await Task.detached { try response.download(for: owner) }.value
+    try Task.checkCancellation()
+    guard self.owner == owner else { throw ReaderError.login }
+    let held = library.stories.firstIndex {
+      $0.remoteID == copy.remoteID && $0.accountID == owner
+    }
+    guard let held else {
+      if automatic {
+        guard library.activeAccount == owner else { throw ReaderError.login }
+        var copy = copy
+        copy.stamp = OfflineStamp(automatic: true)
+        library.stories.insert(copy, at: 0)
+      } else {
+        try library.add(copy)
+      }
+      return (copy.id, response)
+    }
+    let prior = library.stories[held]
+    let moved = prior.sync?.unitKey != copy.sync?.unitKey
+    if automatic {
+      guard !inFlight.contains(prior.id) else { throw ShelfAction.Busy() }
+      if moved || prior.paragraphs != copy.paragraphs {
+        guard !library.reading.contains(prior.id) else { throw ShelfAction.Busy() }
+        if library.canRelease(prior) {
+          library.stories[held] = copy.replacing(prior)
+          return (prior.id, response)
+        }
+      }
+    }
+    if moved { throw ReaderError.changed }
+    return (prior.id, response)
   }
 
   func queueSync() {
