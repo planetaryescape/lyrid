@@ -106,7 +106,9 @@ Include owner/auth component records in backups. Rolling back only the frontend 
 
 ## Current deployment
 
-**2026-12-14 More margin notes in long texts:** the backend and the Vercel frontend `dpl_4MbYTAjBYKCxd636benqMrAr8Km3` both run `73d706c1` (#144), live from 16:56:24 UTC. The snapshot before that backend update is `marginalia-before-more-notes-long-texts.zip`. To roll back, promote `dpl_CSASJzZ8QtZujQ6eonhF2oTieimc`. The backend can stay, because the older website does not send the new optional argument. See [the release](releases/2026-12-14-more-notes-long-texts.md).
+**2026-12-14 Keep without a connection:** the backend and the Vercel frontend `dpl_Gm7C5htqes3ngMzSA1YPywjNxCuP` both run `5eecb2c9` (#145), live from 17:13:36 UTC. The snapshot before that backend update is `marginalia-before-keep-offline.zip`. To roll back, promote `dpl_4MbYTAjBYKCxd636benqMrAr8Km3` and leave the backend as it is. See [the release](releases/2026-12-14-keep-offline.md).
+
+**Earlier on 2026-12-14, More margin notes in long texts:** the backend and the Vercel frontend `dpl_4MbYTAjBYKCxd636benqMrAr8Km3` both ran `73d706c1` (#144), live from 16:56:24 UTC. The snapshot before that backend update is `marginalia-before-more-notes-long-texts.zip`. To roll back, promote `dpl_CSASJzZ8QtZujQ6eonhF2oTieimc`. The backend can stay, because the older website does not send the new optional argument. See [the release](releases/2026-12-14-more-notes-long-texts.md).
 
 **Earlier on 2026-12-14, shared library, More margin notes, Copy and note stepping:** the backend and the Vercel frontend `dpl_CSASJzZ8QtZujQ6eonhF2oTieimc` both ran `99205fbf` (#142, which includes #140), live from 15:36:51 UTC. The snapshot before that backend update is `marginalia-before-shared-library.zip`. `sharedTextBackfill:run` ran once after the update and does not need another run. To roll back, promote `dpl_34FSDmZKQkRa33GmZGdP6LwjQ49r` and leave the backend as it is. See [the release](releases/2026-12-14-shared-library.md).
 
