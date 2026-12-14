@@ -51,10 +51,21 @@ struct BesideNote: View {
   let index: Int
   let conversations: Conversations
   let panels: ReaderPanels
+  var short = false
 
   var body: some View {
     switch note {
-    case .own(let words): own(words)
+    case .own(let words):
+      if short {
+        Button {
+          panels.show(.passage(Passage(id: index)))
+        } label: {
+          own(words).lineLimit(8)
+        }
+        .buttonStyle(.plain).accessibilityHint("Opens the passage")
+      } else {
+        own(words)
+      }
     case .note(let note): NoteRow(note: note) { panels.show(.note(NoteDraft(note: note))) }
     case .remark(let remark): AnnotationNote(remark: remark) { panels.show(.remark(remark)) }
     case .thread(let thread):

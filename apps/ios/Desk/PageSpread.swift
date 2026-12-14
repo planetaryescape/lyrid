@@ -36,38 +36,81 @@ struct PageSpread: Equatable {
   var wide: Bool { column > 0 }
 }
 
+struct SpreadRow: Layout {
+  let column: Double
+
+  private func sizes(_ width: Double, _ subviews: Subviews) -> [CGSize] {
+    let text = subviews[0].sizeThatFits(
+      ProposedViewSize(width: max(0, width - column - PageSpread.gap), height: nil))
+    let rest = subviews.dropFirst().map {
+      $0.sizeThatFits(ProposedViewSize(width: column, height: text.height))
+    }
+    return [text] + rest
+  }
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    let width = proposal.replacingUnspecifiedDimensions().width
+    return CGSize(width: width, height: sizes(width, subviews).map(\.height).max() ?? 0)
+  }
+
+  func placeSubviews(
+    in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+  ) {
+    let text = sizes(bounds.width, subviews)[0]
+    subviews[0].place(
+      at: bounds.origin, proposal: ProposedViewSize(width: text.width, height: text.height))
+    for side in subviews.dropFirst() {
+      side.place(
+        at: CGPoint(x: bounds.maxX - column, y: bounds.minY),
+        proposal: ProposedViewSize(width: column, height: text.height))
+    }
+  }
+}
+
 struct SideNotes: View {
+  private struct Entry: Identifiable {
+    let index: Int
+    let note: Beside
+    var id: String { "\(index)-\(note.id)" }
+  }
+
   let story: Story
   let indices: [Int]
   let conversations: Conversations
   let panels: ReaderPanels
 
-  private var notes: [(index: Int, note: Beside)] {
-    indices.flatMap { index in story.beside(index).map { (index, $0) } }
+  private var notes: [Entry] {
+    indices.flatMap { index in story.beside(index).map { Entry(index: index, note: $0) } }
   }
 
   var body: some View {
     let notes = notes
-    if let last = notes.last {
+    if !notes.isEmpty {
       ViewThatFits(in: .vertical) {
         ForEach(Array(stride(from: notes.count, through: 1, by: -1)), id: \.self) { shown in
           VStack(alignment: .leading, spacing: 10) {
-            ForEach(notes.prefix(shown), id: \.note.id) { entry in
+            ForEach(notes.prefix(shown)) { entry in
               BesideNote(
-                note: entry.note, index: entry.index, conversations: conversations, panels: panels)
+                note: entry.note, index: entry.index, conversations: conversations, panels: panels,
+                short: true)
             }
-            if shown < notes.count {
-              Button("\(notes.count - shown) more here") {
-                panels.show(.passage(Passage(id: last.index)))
-              }
-              .font(.caption).foregroundStyle(DeskColor.muted).buttonStyle(RoomyButton())
-            }
+            more(notes.dropFirst(shown).map(\.index))
           }
           .fixedSize(horizontal: false, vertical: true)
         }
       }
       .frame(maxWidth: .infinity, alignment: .topLeading)
       .accessibilityElement(children: .contain).accessibilityIdentifier("beside")
+    }
+  }
+
+  private func more(_ hidden: [Int]) -> some View {
+    ForEach(indices.filter(hidden.contains), id: \.self) { index in
+      let count = hidden.count { $0 == index }
+      Button(indices.count > 1 ? "\(count) more at ¶\(index + 1)" : "\(count) more here") {
+        panels.show(.passage(Passage(id: index)))
+      }
+      .font(.caption).foregroundStyle(DeskColor.muted).buttonStyle(RoomyButton())
     }
   }
 }
