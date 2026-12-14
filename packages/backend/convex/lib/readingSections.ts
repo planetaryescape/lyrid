@@ -66,6 +66,17 @@ export function beyondImportPass(
   return section.end > MAX_ARTICLE_CHARS && !pass?.contextHash;
 }
 
+export function sectionPastImportAt(
+  text: string,
+  progress: number,
+): number | null {
+  if (text.length <= MAX_ARTICLE_CHARS) return null;
+  const at = Math.min(Math.max(progress, 0), 1) * text.length;
+  if (at < MAX_ARTICLE_CHARS) return null;
+  const section = sectionRanges(text).findLast((one) => one.start <= at);
+  return section && section.end > MAX_ARTICLE_CHARS ? section.index : null;
+}
+
 export function splitIntoSections(text: string): string[] {
   return sectionRanges(text).map((section) => section.text);
 }
