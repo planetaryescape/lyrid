@@ -47,7 +47,7 @@ struct ThreadCard: View {
         if live == nil, !thread.turns.isEmpty { question(thread) }
       } header: {
         Text(
-          thread.mode.label
+          thread.label
             + (!thread.kept ? "" : thread.refused == true ? " · kept on this device" : " · kept"))
       }
       .alert(
@@ -104,11 +104,13 @@ struct ThreadCard: View {
           Button(thread.kept ? "Kept" : "Keep") { keep(thread) }
             .disabled(thread.kept).buttonStyle(RoomyButton()).padding(.trailing, 8)
         }
-        icon(
-          live == nil && !thread.turns.isEmpty ? "Answer again" : "Try again",
-          "arrow.counterclockwise"
-        ) {
-          again(thread)
+        if !thread.copiesNote {
+          icon(
+            live == nil && !thread.turns.isEmpty ? "Answer again" : "Try again",
+            "arrow.counterclockwise"
+          ) {
+            again(thread)
+          }
         }
         if !thread.turns.isEmpty {
           icon(copied ? "Copied" : "Copy answer", copied ? "checkmark" : "doc.on.doc") {
@@ -186,7 +188,7 @@ struct ThreadNote: View {
         Text(
           thread.turns.isEmpty && !working
             ? "Your question · not answered yet"
-            : "Marginalia’s answer · " + thread.mode.label + (thread.kept ? " · kept" : "")
+            : thread.source + " · " + thread.label + (thread.kept ? " · kept" : "")
         ).font(.caption).foregroundStyle(DeskColor.muted)
         Text(working ? "Writing" : thread.preview.isEmpty ? thread.title : thread.preview)
           .font(.system(.footnote, design: .serif)).foregroundStyle(DeskColor.pencil)

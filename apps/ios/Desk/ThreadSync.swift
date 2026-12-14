@@ -80,6 +80,15 @@ extension AccountReader {
       try await send("companionThreads:updateTurns", args)
       return row._id
     }
+    if row == nil, let note = thread.annotation {
+      var args: [String: Any] = ["annotationId": note.id]
+      if let paragraph = thread.paragraph { args["paragraphIndex"] = story.shared(paragraph) }
+      let id: String = try await mutate("companionThreads:keepAnnotation", args)
+      if turns.count > 1 {
+        try await send("companionThreads:updateTurns", ["threadId": id, "turns": turns])
+      }
+      return id
+    }
     var args = story.sync?.scope ?? [:]
     args["answerId"] = thread.id
     if let row { args["legacyId"] = row._id }

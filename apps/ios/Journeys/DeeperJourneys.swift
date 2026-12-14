@@ -139,6 +139,9 @@ import XCTest
     see("The ridge road kept the same kind").tap()
     see("In the margin")
     settled("annotation")
+    tap("Keep in your notes")
+    see("Kept in your notes")
+    picture("annotation-kept")
   }
 
   func testPassagesEditionsAndStudiesOpen() throws {

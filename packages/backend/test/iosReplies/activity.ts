@@ -280,6 +280,12 @@ export async function readArticles(account: SampleAccount, library: Library) {
       { role: "assistant", content: "They kept the number and the story." },
     ],
   });
+  await reply("mutation", "companionThreads:keepAnnotation", {
+    annotationId: remark("crux"),
+    paragraphIndex: text.findIndex((line) =>
+      line.includes("will a loaded barge touch the sill?"),
+    ),
+  });
 
   const reflection = await call<{ _id: Id<"reflections"> }>(
     "query",

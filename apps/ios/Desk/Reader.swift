@@ -296,6 +296,10 @@ struct Reader: View {
     } else if let answer = focusing?.answer,
       let thread = story.threads?.first(where: { $0.remoteID == answer })
     {
+      if let remark = story.remark(copiedBy: thread) {
+        panels.show(.remark(remark))
+        return
+      }
       panels.show(thread.paragraph.map { .passage(Passage(id: $0, answer: thread.id)) } ?? .ask)
     }
   }

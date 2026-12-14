@@ -1,18 +1,12 @@
 import SwiftUI
 import UIKit
 
-struct Annotation: Codable, Equatable, Identifiable {
+struct MarginKind: Codable, Equatable {
   enum Family: String { case pushback, support, connection }
 
   let id: String
   let type: String
   var fallacyName: String?
-  var articleRefId: String?
-  let anchorText: String
-  let content: String
-  var notePath: String?
-  var noteExcerpt: String?
-  var paragraph: Int
 
   private static let kinds: [String: (name: String, family: Family)] = [
     "tension": ("tension", .pushback), "fallacy": ("fallacy", .pushback),
@@ -31,6 +25,28 @@ struct Annotation: Codable, Equatable, Identifiable {
     return type == "fallacy"
       ? [name, fallacyName].compactMap { $0 }.joined(separator: " · ") : name
   }
+}
+
+struct Annotation: Codable, Equatable, Identifiable {
+  let id: String
+  let type: String
+  var fallacyName: String?
+  var articleRefId: String?
+  let anchorText: String
+  let content: String
+  var notePath: String?
+  var noteExcerpt: String?
+  var paragraph: Int
+
+  var kind: MarginKind { MarginKind(id: id, type: type, fallacyName: fallacyName) }
+  var family: MarginKind.Family? { kind.family }
+  var label: String { kind.label }
+
+  var copy: AnswerThread {
+    AnswerThread(
+      id: "annotation:" + id, mode: .explain, annotation: kind, selection: anchorText,
+      paragraph: paragraph, turns: [.answer(content)], kept: true, dirty: true)
+  }
 
   var place: String {
     switch type {
@@ -47,7 +63,7 @@ struct Annotation: Codable, Equatable, Identifiable {
 
   var tint: UIColor { Self.tint(family, question: type == "question") }
 
-  static func tint(_ family: Family?, question: Bool) -> UIColor {
+  static func tint(_ family: MarginKind.Family?, question: Bool) -> UIColor {
     let (light, dark): (UInt32, UInt32) =
       switch family {
       case .pushback: (0xA5492F, 0xE39A82)
@@ -152,6 +168,7 @@ struct AnnotationSheet: View {
         } header: {
           Text([remark.label, remark.place].filter { !$0.isEmpty }.joined(separator: " · "))
         }
+        keeping
         if account.holds(story) { CitedPassages(text: remark.content, annotation: remark.id) }
         if let reference { library(reference) }
         if remark.noteExcerpt != nil || remark.notePath != nil { vault }
@@ -201,6 +218,18 @@ struct AnnotationSheet: View {
     .onChange(of: draft) { keep() }
     .modifier(Autosave(value: draft))
     .task { await load() }
+  }
+
+  private var keeping: some View {
+    Section {
+      Button(
+        story.keeps(remark) ? "Kept in your notes" : "Keep in your notes",
+        systemImage: story.keeps(remark) ? "checkmark" : "tray.and.arrow.down"
+      ) {
+        story.put(remark.copy)
+        library.save()
+      }.disabled(story.keeps(remark))
+    }
   }
 
   private var note: NoteDraft {

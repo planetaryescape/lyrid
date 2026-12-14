@@ -27,6 +27,7 @@ struct AnswerThread: Codable, Equatable, Identifiable {
   var id = UUID().uuidString.lowercased()
   var remoteID: String?
   let mode: Mode
+  var annotation: MarginKind?
   var selection = ""
   var question: String?
   var asked: String?
@@ -41,7 +42,10 @@ struct AnswerThread: Codable, Equatable, Identifiable {
   var dirty = false
   var refused: Bool?
 
-  var title: String { question ?? (mode == .define ? selection : mode.label) }
+  var label: String { annotation?.label ?? mode.label }
+  var source: String { annotation == nil ? "Marginalia’s answer" : "Marginalia’s note" }
+  var copiesNote: Bool { annotation != nil && turns.count < 2 }
+  var title: String { question ?? (mode == .define ? selection : label) }
   var preview: String { turns.last(where: \.answers).map { AnswerText.plain($0.content) } ?? "" }
   var transcript: String {
     turns.filter(\.answers).map { $0.content.trimmed }.joined(separator: "\n\n")
@@ -137,6 +141,19 @@ extension AnswerThread {
 extension Story {
   func threads(at index: Int) -> [AnswerThread] {
     (threads ?? []).filter { $0.mode != .article && $0.paragraph == index }
+  }
+
+  func threads(beside index: Int) -> [AnswerThread] {
+    threads(at: index).filter { remark(copiedBy: $0) == nil }
+  }
+
+  func remark(copiedBy thread: AnswerThread) -> Annotation? {
+    guard thread.copiesNote else { return nil }
+    return remarks?.first { $0.id == thread.annotation?.id }
+  }
+
+  func keeps(_ remark: Annotation) -> Bool {
+    keptThreads.contains { $0.annotation?.id == remark.id }
   }
 
   var conversations: [AnswerThread] {
