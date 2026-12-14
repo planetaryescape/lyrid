@@ -53,9 +53,15 @@ extension AccountReader {
   nonisolated private static let log = Logger(
     subsystem: "xyz.planetaryescape.Marginalia", category: "account")
   nonisolated private static let slow: Set = [
-    "library:ask", "library:search", "companion:respond", "actions/summarize:generate",
+    "library:ask", "library:search", "companion:respond",
     "actions/bible:defineEnglishWord", "actions/bible:explainOriginalWord",
   ]
+
+  nonisolated private static func wait(_ kind: String, _ path: String) -> Int {
+    if path == "actions/summarize:generate" { return 600_000 }
+    if slow.contains(path) { return 120_000 }
+    return kind == "action" ? 45_000 : 20_000
+  }
 
   func connected(_ key: String?, leaving: Bool = false) {
     if owner != key {
@@ -177,7 +183,7 @@ extension AccountReader {
         let timer;
         const timeout = new Promise((_, reject) => {
           controller.signal.addEventListener('abort', () => reject(Error('Offline')));
-          timer = setTimeout(() => controller.abort(), slow ? 120000 : kind === "action" ? 45000 : 20000);
+          timer = setTimeout(() => controller.abort(), wait);
         });
         try {
           const heard = progress => window.webkit.messageHandlers.readingReply.postMessage({ticket, ...progress});
@@ -197,7 +203,7 @@ extension AccountReader {
             script,
             arguments: [
               "kind": kind, "path": path, "input": args, "account": owner, "ticket": ticket,
-              "slow": Self.slow.contains(path),
+              "wait": Self.wait(kind, path),
             ], in: nil, contentWorld: .page)
         } onCancel: {
           guard !ticket.isEmpty else { return }

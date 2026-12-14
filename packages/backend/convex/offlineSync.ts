@@ -26,6 +26,7 @@ import {
   threadPreview,
 } from "./lib/readerBodies";
 import { furthestPlace as pickFurthestPlace } from "./lib/readingActivity";
+import { articleWithText, withUnitText } from "./lib/sharedText";
 
 const MAX_MANIFEST_PAGE = 25;
 const MANIFEST_PAGE_BYTES = 3_000_000;
@@ -584,7 +585,7 @@ export const bookUnitBundle = query({
     if (!doc || doc.bookUnitCount === undefined || isLicensedBible(doc))
       return null;
 
-    const unit = await ctx.db
+    const row = await ctx.db
       .query("bookUnits")
       .withIndex("by_userId_and_articleId_and_index", (q) =>
         q
@@ -593,7 +594,8 @@ export const bookUnitBundle = query({
           .eq("index", args.unitIndex),
       )
       .unique();
-    if (!unit) return null;
+    if (!row) return null;
+    const unit = await withUnitText(ctx, row);
 
     const [marginalia, revision] = await Promise.all([
       loadMarginalia(
@@ -702,7 +704,7 @@ export const showsImage = internalQuery({
   returns: v.boolean(),
   handler: async (ctx, { userId, articleId, url }) => {
     const id = ctx.db.normalizeId("articles", articleId);
-    const article = id ? await ctx.db.get(id) : null;
+    const article = id ? await articleWithText(ctx, id) : null;
     return (
       article?.userId === userId &&
       articleImageUrls(article.contentHtml ?? "").includes(url)

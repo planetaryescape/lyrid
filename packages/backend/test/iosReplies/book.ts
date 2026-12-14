@@ -2,6 +2,7 @@ import { internal } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { storedSha256AsHex } from "../../convex/lib/uploadFingerprint";
 import { makeEpub } from "../epub";
+import { placeCommentary } from "../sharedCommentary";
 import { at, OWNER, type SampleAccount } from "./harness";
 import { CHAPTERS } from "./text";
 
@@ -77,21 +78,21 @@ export async function importBook(
         });
   });
   const quote = "they correct the paper";
-  const anchorStartOffset = CHAPTERS[1].content.indexOf(quote);
-  await t.mutation(internal.annotations.replaceForUnit, {
+  await placeCommentary(t, {
     userId,
     articleId,
-    unitIndex: 1,
-    notes: [
-      {
-        type: "strong_point",
-        anchorText: quote,
-        anchorStartOffset,
-        anchorEndOffset: anchorStartOffset + quote.length,
-        content: "The map gives way to the ground here.",
-        relevanceScore: 0.81,
-      },
-    ],
+    part: { scope: "unit", index: 1 },
+    margin: {
+      notes: [
+        {
+          type: "strong_point",
+          anchorText: quote,
+          start: CHAPTERS[1].content.indexOf(quote),
+          content: "The map gives way to the ground here.",
+          relevanceScore: 0.81,
+        },
+      ],
+    },
   });
   const part = await call<{ unitKey: string }>("query", "readerBootstrap:get", {
     articleId,

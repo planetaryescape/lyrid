@@ -76,7 +76,7 @@ function expected(rows: Doc<"articles">[]) {
     if (a.annotationStatus === "pending") counts.pending++;
     if (
       a.extractionStatus !== "extracted" ||
-      !a.content ||
+      !(a.content || a.bodyId) ||
       a.bookUnitCount !== undefined ||
       !["annotated", "deferred", "skipped"].includes(a.annotationStatus)
     )

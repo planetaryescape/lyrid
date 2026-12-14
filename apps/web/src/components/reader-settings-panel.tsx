@@ -769,8 +769,9 @@ export function ReaderSettingsPanel({
                   ) && (
                     <p className="text-[11.5px] leading-relaxed text-[var(--reader-muted)]">
                       Three models read each piece. Gemini 4 Neon checks what
-                      they found and writes the final notes. This makes four
-                      calls instead of one, to more expensive models.
+                      they found and writes the final notes, summary and idea
+                      map. Notes and the full summary each make four calls
+                      instead of one, to more expensive models.
                     </p>
                   )}
                 </>

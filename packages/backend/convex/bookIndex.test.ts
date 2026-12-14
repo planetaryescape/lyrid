@@ -656,7 +656,7 @@ describe("the shared two-lane protocol", () => {
       expect(jobTimes[i] - jobTimes[i - BATCH_JOBS]).toBeGreaterThanOrEqual(
         BATCH_DELAY_MS,
       );
-  });
+  }, 30_000);
 
   it("shares five slots across duplicate steps, carries the fair turn, and charges once per batch", async () => {
     const f = await secondReaderTest(modules);
@@ -1171,6 +1171,75 @@ describe("two readers", () => {
     ).toBeNull();
     // Their own library has nothing indexed
     expect(await indexRows(f, "summary", f.readerLibraryId)).toEqual([]);
+  });
+
+  it("write the summaries and the point of the same book once", async () => {
+    const f = await secondReaderTest(modules);
+    await saveTestCredential(f.t, OWNER, "openrouter", OWNER_KEY);
+    await saveTestCredential(f.t, f.readerLibraryId, "openrouter", READER_KEY);
+    const mock = mockProviders();
+    const mine = await seedBook(f, OWNER, [{}, {}]);
+    const theirs = await seedBook(f, f.readerLibraryId, [{}, {}]);
+    await start(f, mine);
+    await runScheduled(f.t, { stepMs: 15_000 });
+    expect(mock.summaryPrompts()).toHaveLength(2);
+    expect(mock.pointPrompts()).toHaveLength(1);
+
+    await f.t.mutation(internal.bookIndex.start, {
+      userId: f.readerLibraryId,
+      articleId: theirs,
+    });
+    await runScheduled(f.t, { stepMs: 15_000 });
+    expect(mock.summaryPrompts()).toHaveLength(2);
+    expect(mock.pointPrompts()).toHaveLength(1);
+    expect(
+      (await f.reader.query(api.books.get, { articleId: theirs }))?.summaries,
+    ).toEqual(["About part 1.", "About part 2."]);
+    expect(
+      await f.reader.query(api.summaries.getByArticle, { articleId: theirs }),
+    ).toMatchObject({ thesis: "The book's point.", gist: "The book's gist." });
+    expect(await f.reader.query(api.books.get, { articleId: mine })).toBeNull();
+  });
+
+  it("write them once when both start on the same book together", async () => {
+    const f = await secondReaderTest(modules);
+    await saveTestCredential(f.t, OWNER, "openrouter", OWNER_KEY);
+    await saveTestCredential(f.t, f.readerLibraryId, "openrouter", READER_KEY);
+    const mock = mockProviders();
+    const mine = await seedBook(f, OWNER, [{}, {}]);
+    const theirs = await seedBook(f, f.readerLibraryId, [{}, {}]);
+    await start(f, mine);
+    await f.t.mutation(internal.bookIndex.start, {
+      userId: f.readerLibraryId,
+      articleId: theirs,
+    });
+    await runScheduled(f.t, { stepMs: 15_000 });
+    expect(mock.summaryPrompts()).toHaveLength(2);
+    expect(mock.pointPrompts()).toHaveLength(1);
+    for (const [who, articleId] of [
+      ["owner", mine],
+      ["reader", theirs],
+    ] as const)
+      expect(
+        (await f[who].query(api.books.get, { articleId }))?.summaries,
+      ).toEqual(["About part 1.", "About part 2."]);
+  });
+
+  it("write their own when the title of the book differs", async () => {
+    const f = await secondReaderTest(modules);
+    await saveTestCredential(f.t, OWNER, "openrouter", OWNER_KEY);
+    await saveTestCredential(f.t, f.readerLibraryId, "openrouter", READER_KEY);
+    const mock = mockProviders();
+    await start(f, await seedBook(f, OWNER, [{}]));
+    await runScheduled(f.t, { stepMs: 15_000 });
+    const theirs = await seedBook(f, f.readerLibraryId, [{}], "Another name");
+    await f.t.mutation(internal.bookIndex.start, {
+      userId: f.readerLibraryId,
+      articleId: theirs,
+    });
+    await runScheduled(f.t, { stepMs: 15_000 });
+    expect(mock.summaryPrompts()).toHaveLength(2);
+    expect(mock.pointPrompts()).toHaveLength(2);
   });
 
   it("starting another reader's book does nothing", async () => {

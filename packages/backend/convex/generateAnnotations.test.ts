@@ -446,13 +446,20 @@ describe("generateForArticle", () => {
       notesMax: 0,
     });
 
-    // The prompt offered this library's neighbour and nothing of the owner's
-    expect(result.prompts).toHaveLength(1);
-    expect(result.prompts[0]).toContain(result.neighbour);
-    expect(result.prompts[0]).toContain("Title neighbour");
-    expect(result.prompts[0]).not.toContain("Secret owner article");
-    expect(result.prompts[0]).not.toContain(result.foreign);
-    expect(result.prompts[0]).toContain("Aim for about 2 notes");
+    expect(result.prompts).toHaveLength(2);
+    const [shared, personal] = result.prompts;
+    expect(shared).toContain(SENTENCES[0]);
+    expect(shared).toContain("Aim for about 2 notes");
+    expect(shared).not.toContain(result.neighbour);
+    expect(shared).not.toContain("Title neighbour");
+    expect(shared).not.toContain("Title target");
+    expect(shared).not.toContain("example.com");
+    expect(personal).toContain(result.neighbour);
+    expect(personal).toContain("Title neighbour");
+    for (const prompt of result.prompts) {
+      expect(prompt).not.toContain("Secret owner article");
+      expect(prompt).not.toContain(result.foreign);
+    }
     const ordinaryRequest = JSON.stringify(result.requests[0]);
     expect(ordinaryRequest).toContain(
       "The article's main point in one sentence, under 25 words. Always give one.",
@@ -494,7 +501,7 @@ describe("generateForArticle", () => {
     const result = await run(
       () => ({
         annotations: [],
-        tags: [{ name: "Hiring" }, { name: "invented, no reason" }],
+        tags: [{ name: "Hiring" }],
         reflection,
       }),
       {
@@ -520,7 +527,7 @@ describe("generateForArticle", () => {
         },
       },
     );
-    expect(result.prompts[0]).toContain("hiring");
+    for (const prompt of result.prompts) expect(prompt).not.toContain("hiring");
     const links = await result.t.run((ctx) =>
       ctx.db.query("articleTags").collect(),
     );
