@@ -88,7 +88,7 @@ import XCTest
     tap("Read now")
     see("not answered yet").tap()
     XCTAssertTrue(
-      see("Not answered yet").wait(for: \.isHittable, toEqual: true, timeout: 6),
+      app.staticTexts["Not answered yet"].wait(for: \.isHittable, toEqual: true, timeout: 6),
       "The margin does not open at the question")
     picture("question-waiting")
     tap("Try again")
@@ -102,7 +102,9 @@ import XCTest
     XCTAssertTrue(safari.webViews.staticTexts.firstMatch.waitForExistence(timeout: 30))
     let share = safari.buttons["Share"].firstMatch
     if !share.waitForExistence(timeout: 4) {
-      safari.buttons.matching(NSPredicate(format: "label CONTAINS %@", "More")).firstMatch.tap()
+      safari.buttons.matching(
+        NSPredicate(format: "label CONTAINS %@ OR identifier BEGINSWITH %@", "More", "MoreMenu")
+      ).firstMatch.tap()
     }
     share.tap()
     let app = safari.cells["Marginalia"].firstMatch

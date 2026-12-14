@@ -51,6 +51,7 @@ struct Margin: View {
       ScrollViewReader { view in
         PaperForm {
           passage
+          cards { $0 == answer }
           notes
           remarks
           if canAsk {
@@ -71,11 +72,7 @@ struct Margin: View {
               Problem(account.silence(deviceOnly: deviceOnly))
             }
           }
-          ForEach(story.threads(at: index).reversed()) { thread in
-            ThreadCard(
-              story: $story, id: thread.id, conversations: conversations,
-              quoted: thread.selection != story.paragraphs[index], jump: leave, visit: leave)
-          }
+          cards { $0 != answer }
           older
         }
         .onChange(of: newest) { _, id in
@@ -156,6 +153,14 @@ struct Margin: View {
           sharing
         }
       }.labelStyle(SnugLabel()).buttonStyle(RoomyButton())
+    }
+  }
+
+  private func cards(_ shown: (String) -> Bool) -> some View {
+    ForEach(story.threads(at: index).reversed().filter { shown($0.id) }) { thread in
+      ThreadCard(
+        story: $story, id: thread.id, conversations: conversations,
+        quoted: thread.selection != story.paragraphs[index], jump: leave, visit: leave)
     }
   }
 
