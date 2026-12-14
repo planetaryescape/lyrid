@@ -7,6 +7,7 @@ struct ReaderSync: Codable, Equatable {
   var notes: [Int: String] = [:]
   var sendingNotes: [Int: String]?
   var noteKeys: [Int: UUID]?
+  var noteTries: [Int: [String]]?
   var markKeys: [Int: UUID]?
   var ignoreOldPlace: Bool?
   var resetFromFinishedAt: Double?
@@ -34,6 +35,11 @@ struct ReaderSync: Codable, Equatable {
     var result: [String: Any] = ["articleId": article]
     if let unit { result["unitIndex"] = unit }
     return result
+  }
+
+  mutating func settleNote(_ index: Int) {
+    noteKeys?[index] = nil
+    noteTries?[index] = nil
   }
 
   func pending(_ story: Story) -> Bool {
@@ -113,6 +119,7 @@ struct AccountNote: Codable, Equatable {
   var content: String?
   var annotationId: String?
   var createdAt: Double?
+  var clientKey: String?
 }
 
 struct AccountMark: Decodable {
@@ -197,6 +204,13 @@ struct AccountImpression: Decodable {
 
 extension Story {
   func anchor(_ text: String, at hint: Int? = nil) -> Int? {
+    if let place = place(of: text, at: hint) { return place }
+    guard let first = text.split(whereSeparator: \.isNewline).first.map(String.init), first != text
+    else { return nil }
+    return anchor(first, at: hint)
+  }
+
+  func place(of text: String, at hint: Int? = nil) -> Int? {
     let target = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     guard !target.isEmpty else { return nil }
     if let hint, paragraphs.indices.contains(hint),
@@ -208,18 +222,14 @@ extension Story {
     let whole = paragraphs.firstIndex {
       $0.split(whereSeparator: \.isWhitespace).joined(separator: " ").contains(target)
     }
-    let first = text.split(whereSeparator: \.isNewline).first.map(String.init)
-    if let whole { return whole }
-    if let span = span(of: text, near: hint) { return span.start }
-    guard let first, first != text else { return nil }
-    return anchor(first, at: hint)
+    return whole ?? span(of: text, near: hint)?.start
   }
 
   func holdingOnlyItsOwnWords() -> Story {
     guard scripture != nil, let rows = sync?.noteRows else { return self }
     var copy = self
     copy.sync?.noteRows = rows.map { row in
-      guard !row.selectedText.isEmpty, anchor(row.selectedText) == nil else { return row }
+      guard !row.selectedText.isEmpty, place(of: row.selectedText) == nil else { return row }
       var row = row
       row.selectedText = ""
       return row

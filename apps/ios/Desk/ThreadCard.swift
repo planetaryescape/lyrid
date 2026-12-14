@@ -36,7 +36,11 @@ struct ThreadCard: View {
               Text(turns[index].content).font(.body.weight(.medium))
             }
           }
-          if let live { reply(live) }
+          if let live {
+            reply(live)
+          } else if thread.turns.isEmpty {
+            Text("Not answered yet").font(.subheadline).foregroundStyle(DeskColor.muted)
+          }
           actions(thread)
         }
         .padding(.vertical, 6).id(Self.place(id))
@@ -100,7 +104,10 @@ struct ThreadCard: View {
           Button(thread.kept ? "Kept" : "Keep") { keep(thread) }
             .disabled(thread.kept).buttonStyle(RoomyButton()).padding(.trailing, 8)
         }
-        icon(live == nil ? "Answer again" : "Try again", "arrow.counterclockwise") {
+        icon(
+          live == nil && !thread.turns.isEmpty ? "Answer again" : "Try again",
+          "arrow.counterclockwise"
+        ) {
           again(thread)
         }
         if !thread.turns.isEmpty {
@@ -134,6 +141,7 @@ struct ThreadCard: View {
       }
       .font(.title2).buttonStyle(RoomyIcon()).disabled(followUp.trimmed.isEmpty)
     }
+    .onAppear { if followUp.isEmpty { followUp = thread.asked ?? "" } }
   }
 
   private func keep(_ thread: AnswerThread) {
@@ -170,7 +178,9 @@ struct ThreadNote: View {
     Button(action: open) {
       VStack(alignment: .leading, spacing: 3) {
         Text(
-          "Marginalia’s answer · " + thread.mode.label + (thread.kept ? " · kept" : "")
+          thread.turns.isEmpty && !working
+            ? "Your question · not answered yet"
+            : "Marginalia’s answer · " + thread.mode.label + (thread.kept ? " · kept" : "")
         ).font(.caption).foregroundStyle(DeskColor.muted)
         Text(working ? "Writing" : thread.preview.isEmpty ? thread.title : thread.preview)
           .font(.system(.footnote, design: .serif)).foregroundStyle(DeskColor.pencil)
@@ -210,7 +220,7 @@ struct AnswerSettings: View {
 struct AskField: View {
   let prompt: String
   @Binding var text: String
-  let send: (String) -> Void
+  let send: (String) -> Bool
   @State private var tuning = false
   @FocusState private var writing: Bool
   @Environment(\.dynamicTypeSize) private var size
@@ -222,10 +232,8 @@ struct AskField: View {
     ).lineLimit(1...6).accessibilityLabel(prompt).focused($writing)
     HStack {
       Button("Ask") {
-        let asked = text.trimmed
-        text = ""
         writing = false
-        send(asked)
+        if send(text.trimmed) { text = "" }
       }
       .buttonStyle(DeskButton(primary: true)).disabled(text.trimmed.isEmpty)
       Spacer()

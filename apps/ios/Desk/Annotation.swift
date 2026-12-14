@@ -287,6 +287,11 @@ struct AnnotationSheet: View {
       args["annotationId"] = remark.id
       args["content"] = NoteMarkup.html(words)
       args["contentPlain"] = NoteMarkup.plain(words)
+      attempt.saving = {
+        keep()
+        library.save()
+      }
+      defer { attempt.saving = {} }
       do { _ = try await account.createNote(args, after: attempt) } catch {
         keep()
         throw error

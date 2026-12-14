@@ -39,6 +39,13 @@ import XCTest
         gone = true
         rows = [:]
       }
+      if path == "highlights:create",
+        let there = rows["highlights"]?.first(where: {
+          $0["clientKey"] as? String == args["clientKey"] as? String
+        }), there["paragraphIndex"] as? Int != args["paragraphIndex"] as? Int
+      {
+        throw ReaderError.service
+      }
       if late.remove(path) != nil {
         let table = path == "userNotes:create" ? "notes" : "highlights"
         _ = change(path, args)
@@ -717,6 +724,54 @@ import XCTest
     library.stories[0].marks = []
     try await reader.reconcile(story.id, refresh: true)
     XCTAssertEqual(words("highlights", "text"), [])
+    XCTAssertNil(library.stories[0].ink)
+    XCTAssertTrue(library.stories[0].marks.isEmpty)
+  }
+
+  func testALateHighlightIsFoundAfterItsParagraphIsRenumbered() async throws {
+    late = ["highlights:create"]
+    var story = article()
+    story.marks = [1]
+    try open(story)
+    await reader.flush()
+    rows["highlights"] = unseen["highlights"]?.map { $0.merging(["paragraphIndex": 7]) { $1 } }
+    unseen = [:]
+    await reader.flush()
+    XCTAssertEqual(rows["highlights"]?.count, 1)
+    XCTAssertEqual(library.stories[0].sync?.marks[1], rows["highlights"]?[0]["_id"] as? String)
+    XCTAssertNil(reader.syncIssue)
+  }
+
+  func testAMarginNoteThatFailsTwiceIsSavedOnce() async throws {
+    late = ["userNotes:create"]
+    var story = article()
+    story.notes = [0: "First"]
+    try open(story)
+    await reader.flush()
+    library.stories[0].notes[0] = "First and more"
+    refused = ["userNotes:getBody"]
+    await reader.flush()
+    refused = []
+    for _ in 0..<2 { await reader.flush() }
+    XCTAssertEqual(words("notes", "contentPlain"), ["First and more"])
+    XCTAssertEqual(library.stories[0].notes, [0: "First and more"])
+    XCTAssertNil(reader.syncIssue)
+  }
+
+  func testAMarginNoteYouClearedDoesNotArriveLate() async throws {
+    late = ["userNotes:create"]
+    var story = article()
+    story.notes = [0: "First"]
+    try open(story)
+    await reader.flush()
+    library.stories[0].notes[0] = nil
+    try await reader.reconcile(story.id, refresh: true)
+    rows["notes"] = unseen["notes"]
+    unseen = [:]
+    try await reader.reconcile(story.id, refresh: true)
+    XCTAssertEqual(words("notes", "contentPlain"), [])
+    XCTAssertEqual(library.stories[0].notes, [:])
+    XCTAssertEqual(library.stories[0].sync?.noteRows, [])
   }
 
   func testAnArticleWithManyMarksKeepsSyncing() async throws {
@@ -780,6 +835,58 @@ import XCTest
     XCTAssertEqual(
       now.resuming(NoteDraft(quote: "Two"))?.words, "Stored words\n\nShown words")
     XCTAssertEqual(now.resuming(NoteDraft())?.words, "Whole")
+  }
+
+  func testADiscardedNoteStaysDiscardedWhenTheConnectionDropped() async throws {
+    var shown = article()
+    let draft = NoteDraft(quote: "Two")
+    shown.keep("Mine", for: draft, after: NoteAttempt.Record())
+    try reopen(shown, over: article())
+    allowed = 1
+    await reader.flush()
+    XCTAssertEqual(library.twins.count, 1)
+    XCTAssertEqual(library.stories[0].resuming(draft)?.words, "Mine")
+    library.stories[0].finish(draft)
+    allowed = .max
+    for _ in 0..<3 { await reader.flush() }
+    XCTAssertTrue(library.twins.isEmpty)
+    XCTAssertNil(library.stories[0].drafts)
+  }
+
+  func testJoiningUnfinishedNotesKeepsShortWordsAndEveryAttempt() {
+    let draft = NoteDraft(quote: "Two")
+    let first = NoteAttempt()
+    first.record("<p>No</p>", seen: ["a"])
+    let second = NoteAttempt()
+    second.record("<p>Not now</p>", seen: ["b"])
+    var stored = article()
+    stored.keep("No", for: draft, after: first.record)
+    var shown = article()
+    shown.keep("Not now", for: draft, after: second.record)
+    let kept = stored.following(shown).resuming(draft)
+    XCTAssertEqual(kept?.words, "No\n\nNot now")
+    XCTAssertEqual(kept?.attempt.sent.map(\.content), ["<p>No</p>", "<p>Not now</p>"])
+    XCTAssertEqual(kept?.attempt.seen, ["a", "b"])
+  }
+
+  func testAnUnansweredFollowUpSurvivesAJoinAndARefresh() async throws {
+    var shown = article()
+    var asked = thread("talk", ["Why?", "Because."], remote: "row")
+    asked.asked = "And then?"
+    shown.threads = [asked]
+    var stored = article()
+    stored.threads = [thread("talk", ["Why?", "Because."], remote: "row")]
+    rows["threads"] = [
+      [
+        "_id": "row", "answerId": "talk", "selection": "Two", "paragraphIndex": 1, "mode": "ask",
+        "keptAt": 1,
+        "turns": [
+          ["role": "user", "content": "Why?"], ["role": "assistant", "content": "Because."],
+        ],
+      ]
+    ]
+    try await settle(shown, over: stored)
+    XCTAssertEqual(library.stories[0].threads?.map(\.asked), ["And then?"])
   }
 
   func testAnotherAccountsCopyIsNeverPaired() throws {

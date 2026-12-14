@@ -51,16 +51,16 @@ extension Story {
 
   func joining(_ others: [String: KeptDraft]?) -> [String: KeptDraft]? {
     let all = (drafts ?? [:]).merging(others ?? [:]) { mine, theirs in
-      if theirs.words.contains(mine.words) { return theirs }
-      if mine.words.contains(theirs.words) { return mine }
       var both = theirs
-      both.words = mine.words + "\n\n" + theirs.words
+      if mine.words != theirs.words { both.words = mine.words + "\n\n" + theirs.words }
+      both.attempt.seen.formUnion(mine.attempt.seen)
+      both.attempt.sent = mine.attempt.sent + theirs.attempt.sent
       return both
     }
     return all.isEmpty ? nil : all
   }
 
   private func ownWords(_ quote: String) -> String {
-    scripture == nil || quote.isEmpty || anchor(quote) != nil ? quote : ""
+    scripture == nil || quote.isEmpty || place(of: quote) != nil ? quote : ""
   }
 }

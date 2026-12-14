@@ -156,13 +156,15 @@ extension Story {
 }
 
 extension AccountReader {
-  func exchangeInk(_ story: inout Story, state: inout ReaderSync, rows: [AccountMark]) async throws
-  {
+  func exchangeInk(
+    _ story: inout Story, state: inout ReaderSync, rows: [AccountMark], removed: Set<String> = []
+  ) async throws {
     var old = state.ink ?? [:]
     let interrupted = state.sendingStroke
     var result = story.ink ?? [:]
     var used = Set(state.marks.values).union(story.sync?.marks.values.map { $0 } ?? [])
     used.formUnion(old.values.compactMap(\.remote))
+    used.formUnion(removed)
     if var pending = state.sendingStroke {
       if let row = rows.first(where: {
         if pending.sentOccurrence != nil { return $0.clientKey == pending.id.uuidString }
