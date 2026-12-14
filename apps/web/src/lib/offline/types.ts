@@ -15,6 +15,7 @@ export interface OfflineMeta {
   syncedCount: number;
   totalCount: number;
   syncedBooks: number;
+  imagesPending?: boolean;
   readingTimeZone?: string;
 }
 
@@ -140,6 +141,13 @@ export interface OfflineArticleResume {
   lastActivityAt: number;
 }
 
+export interface ReadPlace {
+  unitIndex?: number;
+  percent: number;
+  paragraphIndex?: number;
+  readAt: number;
+}
+
 export interface OfflineArticleRecord {
   articleId: string;
   readerId: string;
@@ -180,6 +188,7 @@ export interface OfflineBookUnitRecord {
   wordCount: number;
   estimatedReadMinutes: number;
   annotationStatus: "pending" | "annotated" | "failed" | "skipped" | "deferred";
+  revision?: number;
   annotations: OfflineAnnotation[];
   highlights: OfflineHighlight[];
   notes: OfflineNote[];
@@ -282,7 +291,9 @@ export interface OfflineOutboxState {
 export interface OfflineSyncStatus {
   isOnline: boolean;
   isOfflineMode: boolean;
+  downloadsOn: boolean;
   syncing: boolean;
+  savingImages: boolean;
   syncedCount: number;
   totalCount: number;
   syncedBooks: number;

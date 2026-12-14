@@ -1,11 +1,14 @@
 import { advanceProgress, nextUnitIndex } from "@marginalia/backend/book-picks";
+import { furthestParagraph } from "@marginalia/backend/reading-activity";
 import type {
   OfflineArticleData,
+  OfflineArticleRecord,
   OfflineBookProgress,
   OfflineHighlight,
   OfflineMutation,
   OfflineNote,
   OfflineOutboxState,
+  ReadPlace,
 } from "./types";
 
 const HIGHLIGHT_TEMP_PREFIX = "offline:highlight:";
@@ -481,42 +484,92 @@ export function applyArticleFinishOverlay<
     : { ...article, finishedAt };
 }
 
+function advanceBookProgress(
+  progress: OfflineBookProgress | null,
+  at: {
+    unitIndex: number;
+    scrollPercent: number;
+    paragraphIndex?: number;
+    readAt: number;
+  },
+  unitCount: number,
+): OfflineBookProgress {
+  const before = progress ?? {
+    unit: -1,
+    scroll: 0,
+    paragraph: undefined,
+    finishedThrough: -1,
+    nextUnit: 0,
+    lastReadAt: at.readAt,
+  };
+  const next = advanceProgress(
+    {
+      finishedThrough: before.finishedThrough,
+      furthestUnit: before.unit,
+      furthestScroll: before.scroll,
+    },
+    at,
+  );
+  const moved =
+    next.furthestUnit !== before.unit || next.furthestScroll !== before.scroll;
+  return {
+    unit: next.furthestUnit,
+    scroll: next.furthestScroll,
+    paragraph: moved ? at.paragraphIndex : before.paragraph,
+    finishedThrough: next.finishedThrough,
+    nextUnit: Math.min(nextUnitIndex(next), Math.max(0, unitCount - 1)),
+    lastReadAt: Math.max(before.lastReadAt ?? 0, at.readAt),
+  };
+}
+
 export function applyBookProgressOverlay(
   base: OfflineBookProgress | null,
   outbox: readonly OfflineMutation[],
   articleId: string,
   unitCount: number,
 ): OfflineBookProgress | null {
-  let current = base ? { ...base } : null;
-  for (const entry of outbox) {
-    if (entry.type !== "book.recordProgress" || entry.articleId !== articleId)
-      continue;
-    const prev = current ?? {
-      unit: -1,
-      scroll: 0,
-      paragraph: undefined,
-      finishedThrough: -1,
-      nextUnit: 0,
-      lastReadAt: entry.createdAt,
-    };
-    const next = advanceProgress(
-      {
-        finishedThrough: prev.finishedThrough,
-        furthestUnit: prev.unit,
-        furthestScroll: prev.scroll,
-      },
-      entry,
-    );
-    const moved =
-      next.furthestUnit !== prev.unit || next.furthestScroll !== prev.scroll;
-    current = {
-      unit: next.furthestUnit,
-      scroll: next.furthestScroll,
-      paragraph: moved ? entry.paragraphIndex : prev.paragraph,
-      finishedThrough: next.finishedThrough,
-      nextUnit: Math.min(nextUnitIndex(next), Math.max(0, unitCount - 1)),
-      lastReadAt: Math.max(prev.lastReadAt ?? 0, entry.createdAt),
-    };
-  }
+  let current = base;
+  for (const entry of outbox)
+    if (entry.type === "book.recordProgress" && entry.articleId === articleId)
+      current = advanceBookProgress(
+        current,
+        { ...entry, readAt: entry.createdAt },
+        unitCount,
+      );
   return current;
+}
+
+export function withReadPlace(
+  record: OfflineArticleRecord,
+  place: ReadPlace,
+): OfflineArticleRecord {
+  const { unitIndex, percent, paragraphIndex, readAt } = place;
+  if (record.isBook)
+    return unitIndex === undefined
+      ? record
+      : {
+          ...record,
+          bookProgress: advanceBookProgress(
+            record.bookProgress,
+            { unitIndex, scrollPercent: percent, paragraphIndex, readAt },
+            record.article.bookUnitCount ?? 0,
+          ),
+        };
+  const before = record.resume;
+  if (percent <= 0 || (before && before.lastActivityAt >= readAt))
+    return record;
+  return {
+    ...record,
+    resume: {
+      percent: Math.max(before?.percent ?? 0, percent),
+      paragraphIndex: furthestParagraph(
+        before && {
+          maxScrollPercent: before.percent,
+          paragraphIndex: before.paragraphIndex,
+        },
+        { maxScrollPercent: percent, paragraphIndex },
+      ),
+      lastActivityAt: readAt,
+    },
+  };
 }

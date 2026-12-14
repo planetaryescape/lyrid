@@ -34,6 +34,7 @@ import {
   librarySearchRequestSchema,
   parseLibrarySearch,
 } from "./lib/librarySearch";
+import { fetchPublisherImage, offlineImageRequest } from "./lib/offlineImage";
 import {
   MAX_PREPARED_BYTES,
   prepareRequestSchema,
@@ -181,6 +182,45 @@ http.route({
         headers: CORS_HEADERS,
       });
     }
+  }),
+});
+
+http.route({
+  path: "/api/offline/image",
+  method: "OPTIONS",
+  handler: httpAction(async (_ctx, request) => readerPreflight(request)),
+});
+http.route({
+  path: "/api/offline/image",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const answer = (response: Response) => withReaderCors(request, response);
+    const refuse = (status: number) => answer(new Response(null, { status }));
+    const origin = request.headers.get("Origin");
+    if (origin && !readerOrigins().includes(origin)) return refuse(403);
+    const userId = await signedInReader(ctx);
+    if (!userId) return refuse(401);
+    const parsed = offlineImageRequest.safeParse(
+      await readerJson(request, 10_000).catch(() => null),
+    );
+    if (!parsed.success) return refuse(400);
+    if (
+      !(await ctx.runQuery(internal.offlineSync.showsImage, {
+        ...parsed.data,
+        userId,
+      }))
+    )
+      return refuse(404);
+    const allowed: boolean = await ctx.runMutation(internal.limits.spend, {
+      userId,
+      bucket: "offlineImages",
+    });
+    if (!allowed) return refuse(429);
+    return answer(
+      await fetchPublisherImage(parsed.data.url, request.signal).catch(
+        () => new Response(null, { status: 502 }),
+      ),
+    );
   }),
 });
 

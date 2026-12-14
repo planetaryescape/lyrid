@@ -1,12 +1,21 @@
 import {
+  ARTICLE_NOT_FOUND,
   furthestParagraph,
   mergeDwell,
   mergePageCredit,
   type ReadingCheckpoint,
   readingCheckpointSchema,
 } from "@marginalia/backend/reading-activity";
+import { ConvexError } from "convex/values";
+import { z } from "zod";
+import { tokenSessionGeneration } from "./convex-token";
 
-export function parseCheckpoints(raw: string | null): ReadingCheckpoint[] {
+const queuedCheckpointSchema = readingCheckpointSchema.extend({
+  readerId: z.string().min(1).optional().catch(undefined),
+});
+export type QueuedCheckpoint = z.infer<typeof queuedCheckpointSchema>;
+
+export function parseCheckpoints(raw: string | null): QueuedCheckpoint[] {
   let value: unknown;
   try {
     value = JSON.parse(raw ?? "[]");
@@ -15,7 +24,7 @@ export function parseCheckpoints(raw: string | null): ReadingCheckpoint[] {
   }
   return Array.isArray(value)
     ? value.flatMap((entry) => {
-        const parsed = readingCheckpointSchema.safeParse(entry);
+        const parsed = queuedCheckpointSchema.safeParse(entry);
         return parsed.success ? [parsed.data] : [];
       })
     : [];
@@ -27,13 +36,14 @@ const sameVisitDay = (a: ReadingCheckpoint, b: ReadingCheckpoint) =>
   a.startedAt === b.startedAt;
 
 export function mergeCheckpoint(
-  queue: ReadingCheckpoint[],
-  snapshot: ReadingCheckpoint,
-) {
+  queue: QueuedCheckpoint[],
+  snapshot: QueuedCheckpoint,
+): QueuedCheckpoint[] {
   const old = queue.find((entry) => sameVisitDay(entry, snapshot));
   const merged = old
     ? {
         ...old,
+        readerId: snapshot.readerId ?? old.readerId,
         sessionId: snapshot.sessionId ?? old.sessionId,
         sessionKey: snapshot.sessionKey ?? old.sessionKey,
         requestedMinutes: snapshot.requestedMinutes ?? old.requestedMinutes,
@@ -65,7 +75,7 @@ const dwellAhead = (
 ) => Object.entries(entry ?? {}).some(([key, ms]) => ms > (sent?.[key] ?? 0));
 
 export function acknowledgeCheckpoint(
-  queue: ReadingCheckpoint[],
+  queue: QueuedCheckpoint[],
   sent: ReadingCheckpoint,
 ) {
   return queue.filter(
@@ -93,26 +103,29 @@ export function acknowledgeCheckpoint(
   );
 }
 
-// V2 prevents a stale V1 tab from stripping new optional coverage while draining.
-const QUEUE_KEY = "marginalia-reading-checkpoints-v2";
-let fallback: ReadingCheckpoint[] = [];
+const QUEUE_KEY = "marginalia-reading-checkpoints-v3";
+const OLDER_QUEUE_KEYS = [
+  "marginalia-reading-checkpoints-v1",
+  "marginalia-reading-checkpoints-v2",
+];
+const UNCLAIMED_MS = 30 * 24 * 60 * 60_000;
+const refusedThisVisit = new Set<string>();
+const refusalKey = (readerId: string | null, entry: ReadingCheckpoint) =>
+  `${readerId}:${entry.visitId}:${entry.day}:${entry.articleId}`;
+let fallback: QueuedCheckpoint[] = [];
 let tail: Promise<void> = Promise.resolve();
 let priorityPending = 0;
 
 function readQueue() {
   try {
-    const legacy = parseCheckpoints(
-      localStorage.getItem("marginalia-reading-checkpoints-v1"),
-    );
-    return [
-      ...legacy,
-      ...parseCheckpoints(localStorage.getItem(QUEUE_KEY)),
-    ].reduce(mergeCheckpoint, fallback);
+    return [...OLDER_QUEUE_KEYS, QUEUE_KEY]
+      .flatMap((key) => parseCheckpoints(localStorage.getItem(key)))
+      .reduce(mergeCheckpoint, fallback);
   } catch {
     return fallback;
   }
 }
-function writeQueue(queue: ReadingCheckpoint[]) {
+function writeQueue(queue: QueuedCheckpoint[]) {
   fallback = queue;
   try {
     localStorage.setItem(QUEUE_KEY, JSON.stringify(queue));
@@ -120,8 +133,12 @@ function writeQueue(queue: ReadingCheckpoint[]) {
     /* Live in-memory delivery still works. */
   }
 }
-export function queuedPlace(articleId: string) {
+const belongsTo = (readerId: string | null) => (entry: QueuedCheckpoint) =>
+  !entry.readerId || entry.readerId === readerId;
+
+export function queuedPlace(articleId: string, readerId: string | null) {
   return readQueue()
+    .filter(belongsTo(readerId))
     .filter((entry) => entry.articleId === articleId)
     .reduce<{ percent: number; paragraphIndex?: number } | null>(
       (furthest, entry) =>
@@ -134,9 +151,44 @@ export function queuedPlace(articleId: string) {
       null,
     );
 }
-export function queueCheckpoints(snapshots: ReadingCheckpoint[]) {
-  writeQueue(snapshots.reduce(mergeCheckpoint, readQueue()));
+export function queueCheckpoints(
+  snapshots: ReadingCheckpoint[],
+  readerId: string | null,
+) {
+  writeQueue(
+    snapshots
+      .map((snapshot) => (readerId ? { ...snapshot, readerId } : snapshot))
+      .reduce(mergeCheckpoint, readQueue()),
+  );
 }
+
+function changeOlderQueues(
+  change: (queue: QueuedCheckpoint[]) => QueuedCheckpoint[],
+) {
+  try {
+    for (const key of OLDER_QUEUE_KEYS) {
+      const older = localStorage.getItem(key);
+      if (older)
+        localStorage.setItem(
+          key,
+          JSON.stringify(change(parseCheckpoints(older))),
+        );
+    }
+  } catch {
+    /* The in-memory queue still retains unsent work. */
+  }
+}
+
+export function forgetCheckpoints(readerId: string) {
+  const others = (queue: QueuedCheckpoint[]) =>
+    queue.filter((entry) => entry.readerId !== readerId);
+  writeQueue(others(readQueue()));
+  changeOlderQueues(others);
+}
+
+const articleGone = z.object({ code: z.literal(ARTICLE_NOT_FOUND) });
+const articleIsGone = (error: unknown) =>
+  error instanceof ConvexError && articleGone.safeParse(error.data).success;
 
 /** One foreground sender across startup, online, periodic, cleanup and Done.
  * Done sends its own cumulative snapshots first, never a backlog of other visits.
@@ -144,9 +196,12 @@ export function queueCheckpoints(snapshots: ReadingCheckpoint[]) {
  */
 export function drainCheckpoints(
   send: (entry: ReadingCheckpoint) => Promise<void>,
+  readerId: string | null,
   priority?: ReadingCheckpoint[],
 ) {
   if (priority) priorityPending++;
+  const session = tokenSessionGeneration();
+  const sameSession = () => tokenSessionGeneration() === session;
   const run = tail
     .catch(() => {})
     .then(async () => {
@@ -154,34 +209,36 @@ export function drainCheckpoints(
         throw new Error(
           "Reading activity is saved on this device. Reconnect to finish.",
         );
-      const batch = priority ?? readQueue();
+      const batch: QueuedCheckpoint[] =
+        priority ??
+        readQueue()
+          .filter(belongsTo(readerId))
+          .filter(
+            (entry) => !refusedThisVisit.has(refusalKey(readerId, entry)),
+          );
       const acknowledged: ReadingCheckpoint[] = [];
       try {
         for (const entry of batch) {
-          if (!priority && priorityPending) break;
-          await send(entry);
-          acknowledged.push(entry);
+          if ((!priority && priorityPending) || !sameSession()) break;
+          const { readerId: owner, ...checkpoint } = entry;
+          try {
+            await send(checkpoint);
+          } catch (error) {
+            if (priority || !articleIsGone(error) || !sameSession())
+              throw error;
+            if (!owner && Date.now() - entry.updatedAt < UNCLAIMED_MS) {
+              refusedThisVisit.add(refusalKey(readerId, entry));
+              continue;
+            }
+          }
+          acknowledged.push(checkpoint);
         }
       } finally {
         if (acknowledged.length) {
           writeQueue(acknowledged.reduce(acknowledgeCheckpoint, readQueue()));
-          try {
-            const legacy = localStorage.getItem(
-              "marginalia-reading-checkpoints-v1",
-            );
-            if (legacy)
-              localStorage.setItem(
-                "marginalia-reading-checkpoints-v1",
-                JSON.stringify(
-                  acknowledged.reduce(
-                    acknowledgeCheckpoint,
-                    parseCheckpoints(legacy),
-                  ),
-                ),
-              );
-          } catch {
-            /* The V2 in-memory queue still retains unsent work. */
-          }
+          changeOlderQueues((queue) =>
+            acknowledged.reduce(acknowledgeCheckpoint, queue),
+          );
         }
       }
     });
