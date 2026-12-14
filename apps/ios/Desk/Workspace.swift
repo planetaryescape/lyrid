@@ -20,6 +20,7 @@ struct Workspace: View {
   @State private var wanted: Notebook.Place?
   @State private var showDownloads = false
   @State private var unlocking = false
+  @State private var showingKeys = false
   @State private var reviewing = false
   @Environment(\.scenePhase) private var phase
   @Environment(\.verticalSizeClass) private var vertical
@@ -511,7 +512,8 @@ struct Workspace: View {
             OfflineDesk(
               lastRead: lastRead, open: { read($0) }, add: { adding = true },
               importAccount: keepUnread, signIn: { signIn() }, visit: visit,
-              choose: { choosingPDF = true }, unlock: unlockDownloads, receive: arrive
+              choose: { choosingPDF = true }, unlock: unlockDownloads, receive: arrive,
+              keyed: clear && tab == .desk && destination == nil
             )
             .navigationTitle("Marginalia").navigationBarTitleDisplayMode(.inline)
             .navigationDestination(item: $destination) { choice in
@@ -615,8 +617,35 @@ struct Workspace: View {
             .safeAreaInset(edge: .bottom) { listening }
         }
       }.tint(DeskColor.ink)
+        .keys(rooms, when: clear)
+        .sheet(isPresented: $showingKeys) { KeySheet() }
         .tabBarMinimizeBehavior(vertical == .compact ? .onScrollDown : .automatic)
     }
+  }
+
+  private var clear: Bool {
+    article == nil && book == nil && offered == nil && !adding && !signingIn && !showingKeys
+      && !reviewing
+  }
+
+  private var rooms: [KeyAction] {
+    let go = { (room: Room) in
+      destination = nil
+      tab = room
+    }
+    return [
+      KeyAction("Desk", "1", .command) { go(.desk) },
+      KeyAction("Library", "2", .command) {
+        showDownloads = false
+        go(.library)
+      },
+      KeyAction("Notes", "3", .command) { go(.notes) },
+      KeyAction("Reading room", "4", .command) {
+        guard account.owner != nil else { return }
+        tab = .desk
+        destination = .room
+      },
+    ] + KeyAction.help { showingKeys = true }
   }
 
   private func binding(_ original: Story) -> Binding<Story> {

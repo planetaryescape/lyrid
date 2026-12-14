@@ -179,7 +179,7 @@ import XCTest
   func testListeningInTheAccountVoiceHasItsControls() throws {
     try start()
     read()
-    tap("Listen")
+    option("Listen from here")
     answer("Account voice")
     _ = app.buttons["Next paragraph"].waitForExistence(timeout: 12)
     settled("account-player")

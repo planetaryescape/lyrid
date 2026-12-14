@@ -1,5 +1,38 @@
 import SwiftUI
 
+enum Beside: Identifiable {
+  case own(String)
+  case note(AccountNote)
+  case remark(Annotation)
+  case thread(AnswerThread)
+  case kept(String)
+  case pencil(String)
+
+  var id: String {
+    switch self {
+    case .own: "own"
+    case .note(let note): "note:" + note._id
+    case .remark(let remark): "remark:" + remark.id
+    case .thread(let thread): "thread:" + thread.id
+    case .kept: "kept"
+    case .pencil: "pencil"
+    }
+  }
+}
+
+extension Story {
+  func beside(_ index: Int) -> [Beside] {
+    var all = [Beside]()
+    if let note = notes[index] { all.append(.own(note)) }
+    all += accountNotes(at: index).map(Beside.note)
+    all += remarks(at: index).map(Beside.remark)
+    all += threads(beside: index).map(Beside.thread)
+    if let kept = keptAnswers?[index] { all.append(.kept(kept)) }
+    if let remark = pencil?[index] { all.append(.pencil(remark)) }
+    return all
+  }
+}
+
 struct BesideText: View {
   let story: Story
   let index: Int
@@ -7,24 +40,30 @@ struct BesideText: View {
   let panels: ReaderPanels
 
   var body: some View {
-    if let note = story.notes[index] {
-      own(note)
+    ForEach(story.beside(index)) { note in
+      BesideNote(note: note, index: index, conversations: conversations, panels: panels)
     }
-    ForEach(story.accountNotes(at: index), id: \._id) { note in
-      NoteRow(note: note) { panels.show(.note(NoteDraft(note: note))) }
-    }
-    ForEach(story.remarks(at: index)) { remark in
-      AnnotationNote(remark: remark) { panels.show(.remark(remark)) }
-    }
-    ForEach(story.threads(beside: index)) { thread in
+  }
+}
+
+struct BesideNote: View {
+  let note: Beside
+  let index: Int
+  let conversations: Conversations
+  let panels: ReaderPanels
+
+  var body: some View {
+    switch note {
+    case .own(let words): own(words)
+    case .note(let note): NoteRow(note: note) { panels.show(.note(NoteDraft(note: note))) }
+    case .remark(let remark): AnnotationNote(remark: remark) { panels.show(.remark(remark)) }
+    case .thread(let thread):
       ThreadNote(thread: thread, working: conversations.working(thread.id)) {
         panels.show(.passage(Passage(id: index, answer: thread.id)))
       }
+    case .kept(let kept): pencil(AnswerText.plain(kept), label: "Marginalia’s answer", lines: 5)
+    case .pencil(let remark): pencil(remark, label: "Marginalia", lines: 4)
     }
-    if let kept = story.keptAnswers?[index] {
-      pencil(AnswerText.plain(kept), label: "Marginalia’s answer", lines: 5)
-    }
-    if let remark = story.pencil?[index] { pencil(remark, label: "Marginalia", lines: 4) }
   }
 
   private func own(_ note: String) -> some View {

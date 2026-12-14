@@ -90,6 +90,52 @@ import XCTest
     settled("annotation-more")
   }
 
+  func testAWideScreenKeepsNotesBesideTheTextAndFollowsTheKeyboard() throws {
+    try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Only for iPad")
+    XCUIDevice.shared.orientation = .landscapeLeft
+    defer { XCUIDevice.shared.orientation = .portrait }
+    try start()
+    see("How much time do you have?")
+    app.typeKey("2", modifierFlags: .command)
+    see("Up next")
+    app.typeKey("1", modifierFlags: .command)
+    see("How much time do you have?")
+    app.typeKey("/", modifierFlags: .command)
+    see("Your reading room")
+    settled("keys")
+    app.buttons["Done"].firstMatch.tap()
+    read()
+    let beside = app.descendants(matching: .any)["beside"].firstMatch
+    XCTAssertTrue(beside.waitForExistence(timeout: 8), "There are no notes beside the text")
+    let text = passage("A gauge is precise")
+    XCTAssertGreaterThan(beside.frame.minX, text.frame.maxX)
+    settled("wide-reader")
+    let map = app.descendants(matching: .any)["paragraph-map"].firstMatch
+    XCTAssertTrue(map.exists, "There is no paragraph map")
+    XCTAssertLessThan(map.frame.maxX, text.frame.minX)
+    app.typeKey("m", modifierFlags: [])
+    see("In the margin")
+    app.navigationBars["In the margin"].buttons["Done"].tap()
+    app.typeKey("j", modifierFlags: [])
+    app.typeKey("j", modifierFlags: [])
+    settled("wide-cursor")
+    app.typeKey("d", modifierFlags: [])
+    settled("wide-define")
+    app.buttons["Done"].firstMatch.tap()
+    map.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.9)).tap()
+    settled("wide-jumped")
+    XCUIDevice.shared.orientation = .portrait
+    settled("tall-reader")
+    XCTAssertTrue(app.descendants(matching: .any)["beside"].firstMatch.exists)
+    write("Does a mud map help, or a sound?", in: "What stayed with you?")
+    let typed = NSPredicate(format: "value CONTAINS %@", "Does a mud map help, or a sound?")
+    XCTAssertTrue(
+      app.descendants(matching: .any).matching(typed).firstMatch.waitForExistence(timeout: 4),
+      "A shortcut took a letter while typing")
+    XCTAssertTrue(app.navigationBars.buttons["Reading style"].isHittable)
+    settled("typed")
+  }
+
   func testAWordIsDefinedInsideTheApp() throws {
     try start()
     read()

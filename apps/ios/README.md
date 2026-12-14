@@ -114,6 +114,19 @@ Licensed Bible editions need a connection, and Marginalia never saves their word
 - Every prompt uses your theme and has a way to cancel.
 - Privacy policy and Terms of service open inside the app. They need a connection.
 
+## Use the whole screen in build 14
+
+On an iPad, when the app’s window is at least 800 points wide:
+
+- Your notes, answers and Marginalia’s remarks sit in a column beside the paragraph they belong to. If they don’t fit, choose **more here** to open the rest.
+- When there is room on the left, a map shows every paragraph, your marks and the part on screen. Tap it or drag along it to move through the article.
+
+With a keyboard:
+
+- Press ⌘1 to ⌘4 for the Desk, Library, Notes and, when you are signed in, the reading room. Press ⌘/ for the full list of shortcuts, or open it from Settings.
+- In an article, press J and K to move between paragraphs and M to go to the next margin note. One key explains, simplifies, defines or highlights the paragraph.
+- To turn off single-key shortcuts, use the switch at the end of the list. Those with ⌘ still work.
+
 ## Check an upgrade and release
 
 Run `xcodegen generate` from this directory. Open the Marginalia scheme and run the tests on an iPhone simulator with signing enabled. `JourneyTests` opens every screen with recorded replies. Its share sheet test opens example.com in Safari, so it needs a connection. On iPad the journeys leave out the two audits that change the text size, because they freeze Apple’s tab bar on iPadOS 26.1. Changing the text size in Settings does not freeze it. Set `TEST_RUNNER_JOURNEY_THEME` to `paper`, `sepia` or `ink` to choose the theme, `TEST_RUNNER_JOURNEY_TEXT` to a content size category for large text, and `TEST_RUNNER_JOURNEY_AUDIT=1` for an accessibility audit. To check the hidden browser against a real site, set `TEST_RUNNER_MARGINALIA_ARTICLE_URL` to an article that refuses downloads. The app, share extension and widgets need the same Keychain access group. If you change teams, update the prefix in Shared/Inbox.swift and the web domain association file too. The first upgrade from build 1 copies the old JSON library into SQLite, verifies the rows and keeps the original file.

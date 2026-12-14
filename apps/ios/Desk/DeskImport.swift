@@ -161,6 +161,26 @@ struct DeskImportCard: View {
   let item: ImportedDocument
   let visit: (URL) -> Void
   let choose: () -> Void
+  let keyed: Bool
+
+  private var actions: [KeyAction] {
+    guard item.status == "ready", !model.busy, let article = item.articleId else { return [] }
+    return [
+      KeyAction("Start reading", "o") { start(article) },
+      KeyAction("Save for later", "s") { if !model.saved { save() } },
+    ]
+  }
+
+  private func start(_ article: String) {
+    Feedback.shared.tap()
+    visit(AccountCopy.address(article))
+    Task { await model.dismiss(account) }
+  }
+
+  private func save() {
+    Feedback.shared.tap()
+    Task { await model.save(account) }
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
@@ -171,6 +191,7 @@ struct DeskImportCard: View {
       }
       if let problem = model.problem { Problem(problem) }
     }
+    .keys(actions, when: keyed)
   }
 
   private var reading: some View {
@@ -200,17 +221,10 @@ struct DeskImportCard: View {
     Text(item.opening).font(.subheadline).foregroundStyle(DeskColor.pencil)
     HStack(spacing: 10) {
       if let article = item.articleId {
-        Button("Start reading") {
-          Feedback.shared.tap()
-          visit(AccountCopy.address(article))
-          Task { await model.dismiss(account) }
-        }
-        .buttonStyle(DeskButton(primary: true))
-        Button(model.saved ? "Saved" : "Save for later") {
-          Feedback.shared.tap()
-          Task { await model.save(account) }
-        }
-        .buttonStyle(DeskButton()).disabled(model.saved)
+        Button("Start reading") { start(article) }
+          .buttonStyle(DeskButton(primary: true))
+        Button(model.saved ? "Saved" : "Save for later", action: save)
+          .buttonStyle(DeskButton()).disabled(model.saved)
       }
     }
     .disabled(model.busy).padding(.top, 6)
