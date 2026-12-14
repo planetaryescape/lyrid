@@ -27,6 +27,17 @@ describe("a copied margin note", () => {
     );
   });
 
+  it("keeps a link whole when the address has a bracket in it", () => {
+    const copy = marginNoteCopy(note, {
+      title: "Wiki",
+      url: "https://example.com/a)b_(c)",
+    });
+    expect(copy.text).toContain("— [Wiki](https://example.com/a%29b_%28c%29)");
+    expect(copy.html).toContain(
+      '<a href="https://example.com/a)b_(c)">Wiki</a>',
+    );
+  });
+
   it("quotes every line of a passage that runs over paragraphs", () => {
     const copy = marginNoteCopy({
       anchorText: "First line\nsecond line\n\nNext paragraph",

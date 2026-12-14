@@ -374,6 +374,23 @@ describe("stepping to the next margin note", () => {
     expect(onStep.mock.calls).toEqual([[1], [-1]]);
   });
 
+  it("steps with m and Shift+m from a control in the card, but not while typing", async () => {
+    const onStep = vi.fn();
+    await show({ index: 1, total: 3 }, onStep);
+    const press = (target: Element | null, init: KeyboardEventInit) =>
+      act(async () => {
+        target?.dispatchEvent(
+          new KeyboardEvent("keydown", { bubbles: true, ...init }),
+        );
+      });
+    await press(step("Next margin note"), { key: "m" });
+    await press(step("Next margin note"), { key: "M", shiftKey: true });
+    await press(step("Next margin note"), { key: "m", metaKey: true });
+    await press(card()?.querySelector("textarea") ?? null, { key: "m" });
+    expect(card()?.querySelector("textarea")).not.toBeNull();
+    expect(onStep.mock.calls).toEqual([[1], [-1]]);
+  });
+
   it("stops at the first and the last note", async () => {
     await show({ index: 0, total: 2 });
     expect(step("Previous margin note")?.disabled).toBe(true);

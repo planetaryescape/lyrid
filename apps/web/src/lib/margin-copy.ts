@@ -30,7 +30,7 @@ export function marginNoteCopy(
   const from = !title
     ? null
     : address
-      ? `— [${title.replace(/([[\]])/g, "\\$1")}](${address})`
+      ? `— [${title.replace(/([[\]])/g, "\\$1")}](${address.replace(/\(/g, "%28").replace(/\)/g, "%29")})`
       : `— ${title}`;
   const fromHtml = !title
     ? ""
