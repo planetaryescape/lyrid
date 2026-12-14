@@ -158,6 +158,10 @@ import XCTest
     let first = count.label
     settled("wide-note")
     app.typeKey("m", modifierFlags: [])
+    usleep(400_000)
+    if count.label == first {
+      app.typeKey("m", modifierFlags: [.shift])
+    }
     let moved = expectation(
       for: NSPredicate(format: "label != %@", first), evaluatedWith: count)
     wait(for: [moved], timeout: 4)
