@@ -130,7 +130,7 @@ struct StudyPage: View {
           .buttonStyle(DeskButton()).disabled(session.busy)
           if session.refused { fresh(study.selection) }
         }
-        Text("A new run uses your AI provider and can cost money.").font(.footnote)
+        Text("A new run can cost money.").font(.footnote)
           .foregroundStyle(DeskColor.muted)
       }
       if let problem = session.problem ?? desk.problem { Problem(problem) }

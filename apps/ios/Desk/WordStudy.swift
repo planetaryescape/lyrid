@@ -49,7 +49,7 @@ struct WordStudy: View {
       }
       .navigationTitle(word?.trimmed.nonEmpty.map { "Word study · \($0)" } ?? "Word study")
       .navigationBarTitleDisplayMode(.inline)
-      .toolbar { Button("Done") { dismiss() } }
+      .toolbar { Button("Done") { dismiss() } }.escape { dismiss() }
     }
     .tint(DeskColor.ink).foregroundStyle(DeskColor.ink).presentationBackground(DeskColor.page)
     .task(id: account.owner) {

@@ -125,7 +125,14 @@ With a keyboard:
 
 - Press ⌘1 to ⌘4 for the Desk, Library, Notes and, when you are signed in, the reading room. Press ⌘/ for the full list of shortcuts, or open it from Settings.
 - In an article, press J and K to move between paragraphs and M to go to the next margin note. One key explains, simplifies, defines or highlights the paragraph.
+- Press Return to open the paragraph. Then one key explains it, underlines it, copies it or starts a note. Press Esc to close it.
 - To turn off single-key shortcuts, use the switch at the end of the list. Those with ⌘ still work.
+
+## Keep your notes open in build 16
+
+- On an iPad, choose **Notes** in the article menu or press N. Your notes stay open beside the article while you read. On an iPhone they cover the lower half of the screen, and you can scroll the article above them.
+- **Replace margin notes…** writes a new set. It asks first, because it removes the notes that you have not answered or kept. **Hide this note** also asks, because you can’t bring a hidden note back.
+- After a jump, the way back to your place is in a strip under the text.
 
 ## Check an upgrade and release
 

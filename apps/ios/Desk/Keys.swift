@@ -53,10 +53,20 @@ struct KeyHelp: Identifiable {
         ("O", "Open the note or answer beside it"), ("M  ⇧ M", "Next and previous margin note"),
         ("E", "Explain the paragraph"), ("S", "Simplify it"), ("D", "Define its words"),
         ("A", "Ask about it"), ("H", "Highlight it"), ("U", "Show or hide the summary"),
-        ("N", "Open notes"), ("V", "Love the article"), ("R", "Rate it"),
+        ("N", "Open or close your notes"), ("V", "Love the article"), ("R", "Rate it"),
         (",", "Reading style"), ("/  ⌘ F", "Map and search"), ("Delete", "Back to where you were"),
         ("⌘ [", "Close the article"),
       ]),
+    KeyHelp(
+      group: "With a paragraph open",
+      keys: [
+        ("E  S  D", "Explain, simplify or define it"), ("A", "Write a question"),
+        ("H", "Highlight it"), ("P", "Underline it"), ("N", "Write a note"), ("C", "Copy it"),
+        ("T", "Study the words of a verse"), ("Esc  ⌘ .", "Close it"),
+      ]),
+    KeyHelp(
+      group: "With a margin note open",
+      keys: [("M  ⇧ M", "Next and previous margin note"), ("Esc  ⌘ .", "Close it")]),
     KeyHelp(
       group: "While listening",
       keys: [
@@ -75,7 +85,11 @@ private struct Keyed: ViewModifier {
     content.background {
       ZStack {
         if active {
-          ForEach(actions.filter { single || !$0.modifiers.subtracting(.shift).isEmpty }) {
+          ForEach(
+            actions.filter {
+              single || $0.key == .escape || !$0.modifiers.subtracting(.shift).isEmpty
+            }
+          ) {
             action in
             Button(action: action.run) { Color.clear.frame(width: 1, height: 1) }
               .keyboardShortcut(action.key, modifiers: action.modifiers)
@@ -91,6 +105,10 @@ private struct Keyed: ViewModifier {
 extension View {
   func keys(_ actions: [KeyAction], when active: Bool = true) -> some View {
     modifier(Keyed(actions: actions, active: active))
+  }
+
+  func escape(_ close: @escaping () -> Void) -> some View {
+    keys([KeyAction("Close", .escape, run: close)])
   }
 }
 
@@ -121,7 +139,7 @@ struct KeySheet: View {
         }
       }
       .navigationTitle("Keyboard shortcuts").navigationBarTitleDisplayMode(.inline)
-      .toolbar { Button("Done") { dismiss() }.keyboardShortcut(.cancelAction) }
+      .toolbar { Button("Done") { dismiss() } }.escape { dismiss() }
     }
     .tint(DeskColor.ink).foregroundStyle(DeskColor.ink).presentationBackground(DeskColor.page)
     .toggleStyle(PaperSwitch())

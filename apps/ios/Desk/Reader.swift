@@ -59,6 +59,10 @@ struct Reader: View {
   @State private var closing: Closing?
   @State private var held: PassageInk?
   @State private var tooLong = false
+  @State private var rewriting = false
+  @State private var notesOpen = false
+  @State private var notesHeight = PresentationDetent.medium
+  @State private var onScreen = Set<Int>()
 
   private var spread: PageSpread {
     PageSpread(
@@ -68,14 +72,12 @@ struct Reader: View {
 
   private var paper: some View {
     let spread = spread
-    let inset = type.choice.width == 520 ? 35.0 : type.choice.width == 800 ? 14 : 23
     return ScrollView {
       LazyVStack(alignment: .leading, spacing: gap) {
-        header.padding(.leading, spread.lead).padding(.trailing, spread.side).id(-1)
+        across(header, spread).id(-1)
         ForEach(rows, id: \.[0]) { row in
           let index = row[0]
-          beside(row, spread)
-            .padding(.leading, spread.lead)
+          across(beside(row, spread), spread, whole: true)
             .onGeometryChange(for: Bool.self) { proxy in
               guard let height = proxy.bounds(of: .scrollView)?.height else { return false }
               let rect = proxy.frame(in: .scrollView)
@@ -89,18 +91,14 @@ struct Reader: View {
                 ? 0.46 : 1)
         }
         if let scripture = story.scripture {
-          EditionCredit(scripture: scripture, display: edition)
-            .padding(.leading, spread.lead).padding(.trailing, spread.side)
+          across(EditionCredit(scripture: scripture, display: edition), spread)
         }
-        Reflection(story: $story, closing: $closing, finish: finish)
-          .padding(.leading, spread.lead).padding(.trailing, spread.side)
+        across(Reflection(story: $story, closing: $closing, finish: finish), spread)
           .id(story.paragraphs.count)
-        BookFoot(story: story, contents: { panels.show(.chapters) }, open: changeChapter)
-          .padding(.leading, spread.lead).padding(.trailing, spread.side)
+        across(
+          BookFoot(story: story, contents: { panels.show(.chapters) }, open: changeChapter), spread)
       }
-      .scrollTargetLayout().frame(maxWidth: spread.lead + spread.text + spread.side)
-      .padding(.horizontal, spread.wide ? 0 : inset)
-      .padding(.vertical, 16).frame(maxWidth: .infinity)
+      .scrollTargetLayout().padding(.vertical, 16)
     }
     .onGeometryChange(for: Double.self) {
       $0.size.width
@@ -118,24 +116,28 @@ struct Reader: View {
     .overlay(alignment: .leading) {
       if spread.map {
         ParagraphMap(
-          story: story, current: max(0, cursor ?? currentLine ?? place), visible: inView, jump: jump
-        )
+          story: story, current: max(0, cursor ?? currentLine ?? place), visible: inView,
+          jump: jump
+        ) { index in
+          reveal(index)
+          cursor = index
+        }
       }
     }
     .overlay(alignment: .top) { ReadingLine(share: story.share(before: max(0, place))) }
-    .overlay(alignment: .bottom) {
-      VStack(spacing: 10) {
-        if titleGone { word }
-        if let last = trail.last { wayBack(last) }
-      }.padding(.horizontal, 16).padding(.bottom, 12)
-    }
-    .safeAreaInset(edge: .bottom, spacing: 0) { if held != nil { reachBar } }
+    .safeAreaInset(edge: .bottom, spacing: 0) { foot }
+  }
+
+  private func across(_ block: some View, _ spread: PageSpread, whole: Bool = false) -> some View {
+    let inset = type.choice.width == 520 ? 35.0 : type.choice.width == 800 ? 14 : 23
+    return block.frame(maxWidth: .infinity, alignment: .leading)
+      .padding(.leading, spread.lead).padding(.trailing, whole ? 0 : spread.side)
+      .frame(maxWidth: spread.lead + spread.text + spread.side)
+      .padding(.horizontal, spread.wide ? 0 : inset).frame(maxWidth: .infinity)
   }
 
   private var inView: ClosedRange<Int>? {
-    guard let first = visibleCells.keys.min(), let last = visibleCells.keys.max() else {
-      return nil
-    }
+    guard let first = onScreen.min(), let last = onScreen.max() else { return nil }
     return first...last
   }
 
@@ -155,10 +157,29 @@ struct Reader: View {
     }
   }
 
+  @ViewBuilder private var foot: some View {
+    let telling = titleGone && alongside.telling
+    if held != nil {
+      reachBar
+    } else if telling || !trail.isEmpty {
+      VStack(alignment: .leading, spacing: 0) {
+        if telling { word }
+        if let last = trail.last { wayBack(last) }
+      }
+      .padding(.leading, 20).padding(.trailing, 8).padding(.vertical, 2)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .foregroundStyle(DeskColor.ink).background(DeskColor.page)
+      .overlay(alignment: .top) { Rectangle().fill(DeskColor.rule).frame(height: 1) }
+    }
+  }
+
   private func wayBack(_ index: Int) -> some View {
-    Button(wayBackTitle(index), systemImage: "arrow.uturn.backward", action: goBack)
-      .font(.subheadline).foregroundStyle(DeskColor.pencil)
-      .buttonStyle(RoomyButton()).padding(.horizontal, 18).floating()
+    HStack(spacing: 4) {
+      Button(wayBackTitle(index), systemImage: "arrow.uturn.backward", action: goBack)
+        .buttonStyle(RoomyButton())
+      Spacer(minLength: 8)
+      Button("Stay here", systemImage: "xmark") { trail = [] }.buttonStyle(RoomyIcon())
+    }.font(.subheadline).foregroundStyle(DeskColor.pencil)
   }
 
   private func wayBackTitle(_ index: Int) -> String {
@@ -170,14 +191,15 @@ struct Reader: View {
   @ViewBuilder private var word: some View {
     if let text = alongside.problem ?? alongside.notice {
       HStack(spacing: 4) {
-        Text(text).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+        Text(text).fixedSize(horizontal: false, vertical: true)
+        Spacer(minLength: 8)
         Button("Dismiss", systemImage: "xmark") { alongside.settled() }.buttonStyle(RoomyIcon())
-      }.padding(.leading, 18).floating()
+      }.font(.subheadline)
     } else if alongside.adding {
       HStack(spacing: 10) {
         ProgressView()
         Text("Looking for more to note…").font(.subheadline)
-      }.frame(minHeight: 44).padding(.horizontal, 18).floating()
+      }.frame(minHeight: 44)
     }
   }
 
@@ -276,8 +298,52 @@ struct Reader: View {
       }
   }
 
+  private var docks: Bool { breadth == .regular && !size.isAccessibilitySize }
+
+  private var desk: some View {
+    HStack(spacing: 0) {
+      playback
+      if docks && notesOpen {
+        Rectangle().fill(DeskColor.rule).frame(width: 1).ignoresSafeArea()
+        notesPane(docked: true) { notesOpen = false }.frame(width: 360)
+          .accessibilityElement(children: .contain).accessibilityIdentifier("notes-pane")
+      }
+    }
+  }
+
+  private func openNotes() {
+    if docks { notesOpen.toggle() } else { panels.show(.notes) }
+  }
+
+  private func notesPane(docked: Bool = false, close: @escaping () -> Void) -> some View {
+    ArticleNotes(story: $story, docked: docked, close: close) { index in
+      notesHeight = .medium
+      jump(to: index)
+    } openThread: { thread in
+      panels.show(thread.paragraph.map { .passage(Passage(id: $0, answer: thread.id)) } ?? .ask)
+    } visit: {
+      follow($0)
+    }
+  }
+
   var body: some View {
-    playback
+    desk
+      .onChange(of: docks) {
+        guard !docks, notesOpen else { return }
+        notesOpen = false
+        panels.show(.notes)
+      }
+      .question("Write new margin notes?", isPresented: $rewriting) {
+        Button("Write new notes", role: .destructive) {
+          let here = story
+          Task { await alongside.rewrite(here, account: account) }
+        }
+        Button("Keep these", role: .cancel) {}
+      } message: {
+        Text(
+          "The notes you have not answered are replaced. Notes you answered or kept stay."
+        )
+      }
       .task(
         id: EditionKey(
           story: story.id, other: edition.comparing, study: edition.studyText,
@@ -294,7 +360,7 @@ struct Reader: View {
         panels.show(.passage(Passage(id: i)))
         return .handled
       }
-      .keys(actions, when: panels.current == nil && voiceStart == nil)
+      .keys(actions, when: panels.current == nil && voiceStart == nil && !rewriting)
       .task { arrive() }
       .sheet(item: $panels.current, onDismiss: panels.closed) { panel in
         sheet(panel).tint(DeskColor.ink).foregroundStyle(DeskColor.ink)
@@ -330,7 +396,7 @@ struct Reader: View {
         summaryOpen.toggle()
         if summaryOpen { jump(to: -1) }
       },
-      KeyAction("Notes", "n") { panels.show(.notes) },
+      KeyAction("Notes", "n") { openNotes() },
       KeyAction("Love", "v") { choose(.love) },
       KeyAction("Rate", "r") { choose(.rate) },
       KeyAction("Reading style", ",") { panels.show(.style) },
@@ -402,7 +468,7 @@ struct Reader: View {
           ToolbarItem(placement: .cancellationAction) {
             Button("Close") { panels.current = nil }
           }
-        }
+        }.escape { panels.current = nil }
       }
     case .keys: KeySheet()
     case .ask:
@@ -410,11 +476,10 @@ struct Reader: View {
         story: $story, conversations: conversations, question: question(-1), jump: jump,
         visit: follow)
     case .notes:
-      ArticleNotes(story: $story, jump: jump) { thread in
-        panels.show(thread.paragraph.map { .passage(Passage(id: $0, answer: thread.id)) } ?? .ask)
-      } visit: {
-        follow($0)
-      }
+      notesPane { panels.current = nil }
+        .presentationDetents([.medium, .large], selection: $notesHeight)
+        .presentationDragIndicator(.visible)
+        .presentationBackgroundInteraction(.enabled(upThrough: .medium))
     case .unsubscribe:
       if let feed = story.feed, let owner = account.owner {
         FeedRemoval(
@@ -563,9 +628,7 @@ struct Reader: View {
       story.saved = !(story.saved ?? false)
       library.save()
     case .rate: jump(to: story.paragraphs.count)
-    case .rewrite:
-      let here = story
-      Task { await alongside.rewrite(here, account: account) }
+    case .rewrite: rewriting = true
     case .more:
       let here = story
       let index = max(0, currentLine ?? place)
@@ -575,6 +638,7 @@ struct Reader: View {
     case .copy:
       if let sync = story.sync { UIPasteboard.general.url = AccountCopy.address(sync.article) }
     case .back: goBack()
+    case .show(.notes): openNotes()
     case .show(let panel): panels.show(panel)
     case .jump(let index): jump(to: index)
     }
@@ -744,7 +808,13 @@ struct Reader: View {
       } action: { cells in
         visibleCells[i] = cells.isEmpty ? nil : cells
       }
-      .onDisappear { visibleCells[i] = nil }
+      .onScrollVisibilityChange(threshold: 0.01) { shown in
+        if shown { onScreen.insert(i) } else { onScreen.remove(i) }
+      }
+      .onDisappear {
+        visibleCells[i] = nil
+        onScreen.remove(i)
+      }
       if let verse = edition.beside[i] {
         VStack(alignment: .leading, spacing: 4) {
           Text(verse.text).font(Font(type.choice.face.font(base * type.choice.scale * 0.86)))

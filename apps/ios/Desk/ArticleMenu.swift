@@ -55,7 +55,7 @@ struct ArticleOptions: View {
         Section("Go to") { ArticlePlaces(choices: choices, choose: choose) }
       }
       .navigationTitle("Article options").navigationBarTitleDisplayMode(.inline)
-      .toolbar { Button("Close") { dismiss() } }
+      .toolbar { Button("Close") { dismiss() } }.escape { dismiss() }
     }.tint(DeskColor.ink).presentationBackground(DeskColor.page)
   }
 }
@@ -79,14 +79,15 @@ private struct ArticleItems: View {
     Button("Ask the article", systemImage: "text.bubble") { choose(.show(.ask)) }
     Button("Notes", systemImage: "note.text") { choose(.show(.notes)) }
     Button("Rate this article", systemImage: "star") { choose(.rate) }
-    if let rewriting = choices.rewriting {
-      Button("New margin notes", systemImage: "arrow.counterclockwise") {
-        choose(.rewrite)
-      }.disabled(rewriting)
-    }
-    if let adding = choices.adding {
-      Button("More margin notes", systemImage: "text.badge.plus") { choose(.more) }
-        .disabled(adding)
+    if choices.rewriting == true || choices.adding == true {
+      Button("Writing margin notes…", systemImage: "hourglass") {}.disabled(true)
+    } else {
+      if choices.adding != nil {
+        Button("More margin notes", systemImage: "text.badge.plus") { choose(.more) }
+      }
+      if choices.rewriting != nil {
+        Button("Replace margin notes…", systemImage: "arrow.counterclockwise") { choose(.rewrite) }
+      }
     }
     if choices.following {
       Button("Follow along", systemImage: "headphones") { choose(.follow) }
@@ -101,12 +102,12 @@ private struct ArticleItems: View {
       systemImage: choices.finished ? "arrow.uturn.backward" : "checkmark"
     ) { choose(.finish) }.accessibilityLabel(choices.finished ? "Mark unread" : "Done")
     Button(
-      choices.favorite ? (spread ? "Remove from Loved" : "Loved") : "Love",
+      choices.favorite ? (spread ? "Remove from Loved" : "Unlove") : "Love",
       systemImage: choices.favorite ? "heart.fill" : "heart"
     ) { choose(.love) }.accessibilityLabel(choices.favorite ? "Remove from Loved" : "Love")
     Button(
       choices.saved
-        ? (spread ? "Remove from Saved" : "Saved") : (spread ? "Save for later" : "Save"),
+        ? (spread ? "Remove from Saved" : "Unsave") : (spread ? "Save for later" : "Save"),
       systemImage: choices.saved ? "bookmark.fill" : "bookmark"
     ) { choose(.save) }.accessibilityLabel(choices.saved ? "Remove from Saved" : "Save for later")
   }

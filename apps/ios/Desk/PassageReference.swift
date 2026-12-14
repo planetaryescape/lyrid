@@ -67,6 +67,12 @@ struct PassageReference: Equatable, Identifiable {
     return start == end ? start : "\(start)-\(end)"
   }
 
+  static func named(in text: String) -> String {
+    text.replacing(/\b[A-Z1-3][A-Z]{2}\.\d+\.\d+(?:-[A-Z1-3][A-Z]{2}\.\d+\.\d+)?\b/) {
+      label(String($0.output))
+    }
+  }
+
   static func label(_ key: String) -> String { PassageReference(key: key)?.label ?? key }
 
   static func cited(in text: String) -> [PassageReference] {

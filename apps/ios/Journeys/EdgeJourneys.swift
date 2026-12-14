@@ -84,9 +84,6 @@ import XCTest
     see("Who keeps the second one?")
     picture("question-failed")
     tap("Done")
-    back()
-    tab("Library")
-    see("The harbour that learned").tap()
     see("not answered yet").tap()
     XCTAssertTrue(
       app.staticTexts["Not answered yet"].wait(for: \.isHittable, toEqual: true, timeout: 6),
