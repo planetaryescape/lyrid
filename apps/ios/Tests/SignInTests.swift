@@ -105,7 +105,8 @@ import XCTest
     let offer = try JSONDecoder().decode(
       PasskeyOffer.self,
       from: Data(
-        #"{"challenge":"-_8","rpId":"reader.bhekani.com","allowCredentials":[{"id":"AQID"}]}"#.utf8))
+        #"{"challenge":"-_8","rpId":"reader.bhekani.com","allowCredentials":[{"id":"AQID"}]}"#.utf8)
+    )
     XCTAssertNoThrow(try offer.signIn())
     XCTAssertThrowsError(try offer.enrol())
     XCTAssertEqual(Data(passkey: "-_8"), Data([0xFB, 0xFF]))
@@ -151,7 +152,8 @@ import XCTest
   func testTheServersOwnReasonReachesTheReader() async {
     let ring = ProviderKeyring()
     let saved = await ring.save(
-      "bad", for: ProviderKeyring.providers[0], account([:], refuse: "OpenRouter refused this key."))
+      "bad", for: ProviderKeyring.providers[0], account([:], refuse: "OpenRouter refused this key.")
+    )
     XCTAssertFalse(saved)
     XCTAssertEqual(ring.problem?.text, "OpenRouter refused this key.")
   }
@@ -190,6 +192,34 @@ final class DeskRouteTests: XCTestCase {
     XCTAssertEqual(
       route("/read/abc?p=4&unit=2&quote=tea%20time"),
       .article(Notebook.Place(article: "abc", quote: "tea time", paragraph: 4, unit: 2)))
+  }
+
+  func testSavedLinksNameTheirShelf() {
+    for (path, shelf) in [
+      ("/saved", AccountShelf.saved), ("/library?shelf=saved", .saved),
+      ("/library?shelf=loved", .loved), ("/library?shelf=finished", .finished),
+    ] {
+      guard case .library(let request) = route(path) else { return XCTFail(path) }
+      XCTAssertEqual(request.shelf, shelf, path)
+      XCTAssertEqual(request.text, "", path)
+    }
+    guard case .library(let search) = route("/library?shelf=saved&q=tea") else {
+      return XCTFail("Expected a search")
+    }
+    XCTAssertNil(search.shelf)
+    XCTAssertEqual(search.text, "tea")
+  }
+
+  func testStudyHelpAndSessionLinksStayInTheApp() {
+    XCTAssertEqual(route("/help/deep-study"), .studyHelp)
+    XCTAssertNil(route("/help/deep-study/other"))
+    XCTAssertEqual(route("/session/abc"), .desk)
+    XCTAssertEqual(route("/session/abc?m=10"), .time(10))
+    XCTAssertEqual(route("/session/abc?m=25"), .time(20))
+    XCTAssertEqual(route("/?m=3&session=abc"), .time(5))
+    XCTAssertEqual(route("/?m=90"), .time(30))
+    XCTAssertEqual(route("/?m=soon"), .desk)
+    XCTAssertEqual(route("/?m=-4"), .desk)
   }
 
   func testLegalPagesAndOtherSitesLeaveTheApp() {

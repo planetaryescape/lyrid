@@ -18,7 +18,7 @@ import XCTest
       try XCTUnwrap(LibraryRequest(URL(string: "https://reader.bhekani.com/library?q=Time")!))
         .tagged)
     XCTAssertNil(LibraryRequest(URL(string: "https://example.com/library?q=Time")!))
-    XCTAssertNil(LibraryRequest(URL(string: "https://reader.bhekani.com/library?shelf=loved")!))
+    XCTAssertNil(LibraryRequest(URL(string: "https://reader.bhekani.com/library?shelf=other")!))
   }
 
   func testTopicMatchesSupplementDirectHitsWithoutRepeatingAnAddress() async {
@@ -161,7 +161,8 @@ import XCTest
         return Data(#"{"changed":false,"finishedAt":17}"#.utf8)
       }
       XCTAssertEqual(args["expectedFinishedAt"] as? Double, 17)
-      return Data(#"{"changed":false,"resetChapters":true,"progress":{"unit":1,"paragraph":2}}"#.utf8)
+      return Data(
+        #"{"changed":false,"resetChapters":true,"progress":{"unit":1,"paragraph":2}}"#.utf8)
     }
     let stamp = try await ShelfAction.archive.apply(
       "book", owner: "owner", account: account, library: library)
