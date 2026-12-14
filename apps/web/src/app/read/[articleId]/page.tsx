@@ -117,6 +117,7 @@ import { sanitizeHtml } from "@/lib/sanitize";
 import { type PassageSource, useSavedPassages } from "@/lib/saved-passages";
 import { emitCommand, isOnControl, useShortcuts } from "@/lib/shortcuts";
 import { splitLeading, spokenBlock } from "@/lib/spoken-text";
+import { textProgress } from "@/lib/text-place";
 import { findOccurrenceRange, rangeText } from "@/lib/text-range";
 import { markFinished } from "@/lib/title-handoff";
 import { invalidateTopicSearchCache } from "@/lib/topic-search-cache";
@@ -207,7 +208,10 @@ export default function ReadPage() {
         )
       : storedAnnotations;
   const marginThreads = useMemo(
-    () => savedThreads?.filter((t) => !annotationInMargin(t, annotations)),
+    () =>
+      savedThreads?.filter(
+        (t) => !isOfflineTempId(t._id) && !annotationInMargin(t, annotations),
+      ),
     [savedThreads, annotations],
   );
   const liveReflection = useQuery(api.reflections.getByArticle, {
@@ -804,10 +808,18 @@ export default function ReadPage() {
   );
   const addMoreNotes = useCallback(async (): Promise<void> => {
     const waiting = toast.loading("Looking for more to note…");
+    const reading = getParagraphs(getArticleBody(articleRef.current))[
+      position.current ?? position.firstVisible ?? -1
+    ];
     try {
       const added = await moreNotes({
         articleId: articleId as any,
         unitIndex: unit,
+        progress: textProgress(
+          article?.content ?? "",
+          reading?.textContent ?? "",
+          scrollPercent / 100,
+        ),
       });
       toast.dismiss(waiting);
       setToolbarFailure(null);
@@ -828,7 +840,15 @@ export default function ReadPage() {
         retry: addMoreNotes,
       });
     }
-  }, [moreNotes, articleId, unit]);
+  }, [
+    moreNotes,
+    articleId,
+    unit,
+    scrollPercent,
+    article?.content,
+    position.current,
+    position.firstVisible,
+  ]);
   // The heart in the bar and the `v` key take the same path, so a failed love can be retried from the bar.
   const toggleLove = () =>
     void attemptToolbar("Couldn't update loved articles.", async () => {
@@ -1501,12 +1521,25 @@ export default function ReadPage() {
     if (!openAnnotation || keepingAnnotation) return;
     const annotationId = openAnnotation._id;
     const paragraphIndex = activeAnnotation?.paragraphIndex ?? undefined;
+    const note =
+      storedAnnotations?.find((a) => a._id === annotationId) ?? openAnnotation;
     void attemptToolbar("Couldn't keep that note.", async () => {
-      if (offline.status.isOfflineMode || navigator.onLine === false)
-        throw new Error("Keeping a note needs a connection");
       setKeepingAnnotation(true);
       try {
-        await keepAnnotation({ annotationId, paragraphIndex });
+        if (offline.status.isOfflineMode || navigator.onLine === false)
+          await offline.enqueueMutation({
+            type: "marginNote.keep",
+            clientKey: crypto.randomUUID(),
+            annotationId,
+            articleId,
+            unitIndex: unit,
+            paragraphIndex,
+            kind: note.type,
+            fallacyName: note.fallacyName,
+            selection: note.anchorText,
+            content: note.content,
+          });
+        else await keepAnnotation({ annotationId, paragraphIndex });
         toast.success("Kept in your notes");
       } finally {
         setKeepingAnnotation(false);

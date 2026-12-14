@@ -1248,6 +1248,67 @@ describe("a reader who asks for more notes", () => {
     expect(shared()).toHaveLength(2);
   });
 
+  it("adds notes where the reader is in a text longer than the first reading covers", async () => {
+    const f = await fixture();
+    await f.key(OWNER);
+    const body = Array.from(
+      { length: 3600 },
+      (_, i) => `Line ${i} of the long essay adds fact ${i * 3}.`,
+    ).join(" ");
+    const content = `${FIRST} ${body} ${LAST}`;
+    const early = "Line 40 of the long essay adds fact 120";
+    const late = "Line 3590 of the long essay adds fact 10770";
+    expect(content.indexOf(late)).toBeGreaterThan(MAX_ARTICLE_CHARS);
+    const articleId = await f.add(OWNER, { content });
+    await f.read(articleId);
+    expect(await f.contents(articleId)).toEqual([`First by ${HAIKU}`]);
+    model.generate.mockImplementation(async (request) =>
+      isMore(request)
+        ? {
+            modelId: HAIKU,
+            object: {
+              annotations: [
+                note(early, "More near the start"),
+                note(late, "More near the end"),
+              ],
+            },
+          }
+        : answer(request),
+    );
+    const more = (progress: number) =>
+      f.owner.action(api.actions.moreNotes.add, { articleId, progress });
+    const at = async (text: string) =>
+      (await f.margin(articleId)).find((row) => row.content === text)
+        ?.anchorStartOffset;
+
+    expect(await more(0.99)).toBe(1);
+    expect(shared().some(isMore)).toBe(false);
+    expect(await f.contents(articleId)).toEqual([
+      `First by ${HAIKU}`,
+      `Last by ${HAIKU}`,
+    ]);
+
+    expect(await more(0.99)).toBe(1);
+    const [asked] = shared().filter(isMore);
+    expect(asked.prompt).toContain(late);
+    expect(asked.prompt).not.toContain(early);
+    expect(asked.prompt).toContain(`Last by ${HAIKU}`);
+    expect(await at("More near the end")).toBe(content.indexOf(late));
+    expect(await at("More near the start")).toBeUndefined();
+
+    expect(await more(0.01)).toBe(1);
+    const opening = shared().filter(isMore)[1];
+    expect(opening.prompt).toContain(early);
+    expect(opening.prompt).not.toContain(late);
+    expect(await at("More near the start")).toBe(content.indexOf(early));
+    expect((await f.contents(articleId)).sort()).toEqual([
+      `First by ${HAIKU}`,
+      `Last by ${HAIKU}`,
+      "More near the end",
+      "More near the start",
+    ]);
+  });
+
   it("refuses a reader whose model is weaker than the one that wrote the reading", async () => {
     const f = await bothRead(OPUS, HAIKU);
     await expect(f.more("reader")).rejects.toThrow(/stronger settings/);

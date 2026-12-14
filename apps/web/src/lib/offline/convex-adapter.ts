@@ -140,6 +140,21 @@ export function createConvexOfflineAdapter(
       });
     },
 
+    async keepMarginNote({ annotationId, paragraphIndex, copy }) {
+      const id = await convex.mutation(api.companionThreads.keepAnnotation, {
+        annotationId: annotationId as Id<"annotations">,
+        paragraphIndex,
+        copy: { ...copy, articleId: copy.articleId as Id<"articles"> },
+      });
+      return String(id);
+    },
+
+    async removeAnswer(args) {
+      await convex.mutation(api.companionThreads.remove, {
+        threadId: args.threadId as Id<"companionThreads">,
+      });
+    },
+
     async archiveArticle(args) {
       await convex.mutation(api.articles.archive, {
         articleId: args.articleId as Id<"articles">,

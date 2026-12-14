@@ -4,6 +4,7 @@ import { secondReaderTest } from "../test/owner";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
+import { ANSWER_NOT_FOUND } from "./lib/refusals";
 
 const modules = import.meta.glob("./**/*.ts");
 const OWNER = "default_user";
@@ -449,6 +450,73 @@ describe("companionThreads.keepAnnotation", () => {
     expect(body?.turns).toEqual([
       { role: "assistant", content: "Critics say less." },
     ]);
+  });
+
+  const copyOf = (articleId: Id<"articles">) => ({
+    articleId,
+    type: "fallacy" as const,
+    fallacyName: "false dilemma",
+    selection: "the passage on the device",
+    content: "The words on the device.",
+  });
+
+  it("keeps the words sent with it when the margin was rewritten first", async () => {
+    const f = await withNote();
+    await f.t.run((ctx) => ctx.db.delete("annotations", f.annotationId));
+    const args = {
+      annotationId: f.annotationId,
+      paragraphIndex: 2,
+      copy: copyOf(f.articleId),
+    };
+    const threadId = await f.owner.mutation(
+      api.companionThreads.keepAnnotation,
+      args,
+    );
+    expect(
+      await f.owner.mutation(api.companionThreads.keepAnnotation, args),
+    ).toBe(threadId);
+    expect(
+      await f.owner.query(api.companionThreads.getBody, { threadId }),
+    ).toMatchObject({
+      articleId: f.articleId,
+      selection: "the passage on the device",
+      paragraphIndex: 2,
+      annotation: {
+        id: f.annotationId,
+        type: "fallacy",
+        fallacyName: "false dilemma",
+      },
+      turns: [{ role: "assistant", content: "The words on the device." }],
+    });
+    await expect(
+      f.reader.mutation(api.companionThreads.keepAnnotation, args),
+    ).rejects.toThrow("Article not found");
+  });
+
+  it("uses the stored note, not the words sent with it, while it exists", async () => {
+    const f = await withNote();
+    const threadId = await f.owner.mutation(
+      api.companionThreads.keepAnnotation,
+      { annotationId: f.annotationId, copy: copyOf(f.articleId) },
+    );
+    expect(
+      await f.owner.query(api.companionThreads.getBody, { threadId }),
+    ).toMatchObject({
+      selection: "anchor",
+      turns: [{ role: "assistant", content: "Critics say less." }],
+    });
+  });
+
+  it("marks a delete of an answer that is gone as final", async () => {
+    const f = await withNote();
+    const threadId = await f.owner.mutation(
+      api.companionThreads.keepAnnotation,
+      { annotationId: f.annotationId },
+    );
+    await f.owner.mutation(api.companionThreads.remove, { threadId });
+    await expect(
+      f.owner.mutation(api.companionThreads.remove, { threadId }),
+    ).rejects.toMatchObject({ data: { code: ANSWER_NOT_FOUND } });
   });
 
   it("can be kept again after it is deleted from Notes", async () => {

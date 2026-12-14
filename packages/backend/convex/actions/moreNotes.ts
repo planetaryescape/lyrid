@@ -26,18 +26,29 @@ const REFUSALS = {
 };
 
 export const add = action({
-  args: { articleId: v.id("articles"), unitIndex: v.optional(v.number()) },
+  args: {
+    articleId: v.id("articles"),
+    unitIndex: v.optional(v.number()),
+    progress: v.optional(v.number()),
+  },
   handler: async (ctx, args): Promise<number> => {
     await requireReaderLimit(ctx, ctx.readerId, "ai");
-    const part =
-      args.unitIndex === undefined
-        ? { scope: "article" as const, index: 0 }
-        : { scope: "unit" as const, index: args.unitIndex };
-    const target = { userId: ctx.readerId, articleId: args.articleId, part };
-    const turn = await ctx.runMutation(
-      internal.sharedCommentary.openMore,
-      target,
-    );
+    const asked = {
+      userId: ctx.readerId,
+      articleId: args.articleId,
+      part:
+        args.unitIndex === undefined
+          ? { scope: "article" as const, index: 0 }
+          : { scope: "unit" as const, index: args.unitIndex },
+    };
+    const turn = await ctx.runMutation(internal.sharedCommentary.openMore, {
+      ...asked,
+      progress: args.progress,
+    });
+    if (turn.state !== "first" && turn.state !== "claimed")
+      throw new ConvexError(REFUSALS[turn.state]);
+    const { part } = turn;
+    const target = { ...asked, part };
     if (turn.state === "first") {
       const read = await readShared(ctx, target, { place: false });
       if (read.state === "waiting") throw new ConvexError(REFUSALS.busy);
@@ -45,7 +56,6 @@ export const add = action({
         throw new ConvexError(REFUSALS[read.state]);
       return ctx.runMutation(internal.sharedCommentary.placeMore, target);
     }
-    if (turn.state !== "claimed") throw new ConvexError(REFUSALS[turn.state]);
 
     const claim = { commentaryId: turn.commentaryId, run: turn.run };
     try {

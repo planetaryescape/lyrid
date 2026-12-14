@@ -4,6 +4,7 @@ import {
   applyBookProgressOverlay,
   applyHighlightOverlay,
   applyNoteOverlay,
+  applyThreadOverlay,
   compactOutbox,
   offlineTempId,
   resolveOfflineNoteBody,
@@ -15,6 +16,7 @@ import type {
   OfflineMutation,
   OfflineMutationPayload,
   OfflineNote,
+  OfflineThread,
 } from "./types";
 
 function mutation(
@@ -194,6 +196,63 @@ describe("offline outbox compaction and overlays", () => {
     expect(
       resolveOfflineNoteBody("srv-note", cachedNotes, editedQueue)?.content,
     ).toBe("<p>Updated offline</p>");
+  });
+
+  describe("a margin note kept offline", () => {
+    const keep = (changes: Partial<OfflineMutation> = {}) =>
+      ({
+        ...mutation({
+          type: "marginNote.keep",
+          clientKey: "k1",
+          annotationId: "n1",
+          articleId: "a1",
+          paragraphIndex: 2,
+          kind: "fallacy",
+          fallacyName: "straw man",
+          selection: "Critics say more.",
+          content: "Critics say less.",
+        }),
+        ...changes,
+      }) as OfflineMutation;
+    const tempId = offlineTempId("answer", "k1");
+    const remove = mutation({
+      type: "answer.remove",
+      threadId: tempId,
+      articleId: "a1",
+    });
+    const shown = (base: OfflineThread[], outbox: OfflineMutation[]) =>
+      applyThreadOverlay(base, outbox, "a1", undefined);
+    const [saved] = shown([], [keep()]).map((thread) => ({
+      ...thread,
+      _id: "srv-t-1",
+    }));
+
+    it("is listed with its words until the saved copy arrives", () => {
+      expect(shown([], [keep()])).toMatchObject([
+        {
+          _id: tempId,
+          selection: "Critics say more.",
+          annotation: { id: "n1", type: "fallacy", fallacyName: "straw man" },
+          turns: [{ role: "assistant", content: "Critics say less." }],
+        },
+      ]);
+      expect(shown([saved], [keep()])).toEqual([saved]);
+      expect(applyThreadOverlay([], [keep()], "a1", 4)).toEqual([]);
+    });
+
+    it("is never sent when it is deleted before it was sent", () => {
+      expect(compactOutbox([keep()], remove)).toEqual([]);
+    });
+
+    it("stays hidden after a delete when the server may already have it", () => {
+      const outbox = compactOutbox([keep({ attempts: 1 })], remove);
+      expect(outbox.map((entry) => entry.type)).toEqual([
+        "marginNote.keep",
+        "answer.remove",
+      ]);
+      expect(shown([], outbox)).toEqual([]);
+      expect(shown([saved], outbox)).toEqual([]);
+    });
   });
 
   it("applies article finish/restore and monotonic book progress overlays", () => {
