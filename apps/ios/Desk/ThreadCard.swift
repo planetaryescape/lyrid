@@ -142,6 +142,12 @@ struct ThreadCard: View {
       .font(.title2).buttonStyle(RoomyIcon()).disabled(followUp.trimmed.isEmpty)
     }
     .onAppear { if followUp.isEmpty { followUp = thread.asked ?? "" } }
+    .onChange(of: followUp) {
+      guard live == nil else { return }
+      var typed = thread
+      typed.asked = followUp.isEmpty ? nil : followUp
+      story.put(typed)
+    }
   }
 
   private func keep(_ thread: AnswerThread) {

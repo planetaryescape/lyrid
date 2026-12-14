@@ -165,6 +165,11 @@ import XCTest
     XCTAssertEqual(library.thread(thread.id, in: id)?.turns, [.answer("Because.")])
     talk.stop(thread.id)
     reader.transport = { _, _, _ in Data("\"Then tea.\"".utf8) }
+    talk.begin(thread, in: library.stories[0], library: library, account: reader)
+    for _ in 0..<200 where talk.live[thread.id] != nil {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTAssertEqual(library.thread(thread.id, in: id)?.asked, "And then?")
     talk.begin(
       thread, history: thread.turns + [.reader("And then?")], in: library.stories[0],
       library: library, account: reader)

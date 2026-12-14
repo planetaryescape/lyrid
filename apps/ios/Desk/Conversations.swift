@@ -48,7 +48,7 @@ import Observation
         guard let self else { return }
         var done = library.thread(id, in: story.id) ?? thread
         done.turns = history + [.answer(reply.text)]
-        done.asked = nil
+        if done.asked == history.last?.content { done.asked = nil }
         done.model = reply.onDevice ? nil : self.live[id]?.model
         done.modelName = reply.onDevice ? nil : self.live[id]?.modelName
         done.onDevice = reply.onDevice

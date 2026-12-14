@@ -751,6 +751,7 @@ import XCTest
     library.stories[0].notes[0] = "First and more"
     refused = ["userNotes:getBody"]
     await reader.flush()
+    XCTAssertEqual(library.stories[0].sync?.noteTries?[0], ["First", "First and more"])
     refused = []
     for _ in 0..<2 { await reader.flush() }
     XCTAssertEqual(words("notes", "contentPlain"), ["First and more"])
