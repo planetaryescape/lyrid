@@ -106,7 +106,9 @@ Include owner/auth component records in backups. Rolling back only the frontend 
 
 ## Current deployment
 
-**2026-12-14 keep a margin note:** the backend and the Vercel frontend `dpl_removed` both run `d98b22a1` (#139), live from 12:50:08 UTC. The snapshot before that backend update is `marginalia-before-keep-margin-note.zip`. To roll back, promote `dpl_removed` and leave the backend as it is. See [the release](releases/2026-12-14-keep-margin-note.md).
+**2026-12-14 shared library, More margin notes, Copy and note stepping:** the backend and the Vercel frontend `dpl_removed` both run `99205fbf` (#142, which includes #140), live from 15:36:51 UTC. The snapshot before that backend update is `marginalia-before-shared-library.zip`. `sharedTextBackfill:run` ran once after the update and does not need another run. To roll back, promote `dpl_removed` and leave the backend as it is. See [the release](releases/2026-12-14-shared-library.md).
+
+**Earlier on 2026-12-14, keep a margin note:** the backend and the Vercel frontend `dpl_removed` both ran `d98b22a1` (#139), live from 12:50:08 UTC. The snapshot before that backend update is `marginalia-before-keep-margin-note.zip`. The frontend before it was `dpl_removed`. See [the release](releases/2026-12-14-keep-margin-note.md).
 
 **Earlier on 2026-12-14, lint clean-up:** the Vercel frontend `dpl_removed` ran `38595b62` (#136), live from 11:47:37 UTC. It was a website-only change with no change in behaviour. The frontend before it was `dpl_removed`.
 
