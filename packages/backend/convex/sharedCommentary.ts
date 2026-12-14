@@ -11,7 +11,10 @@ import {
   type MutationCtx,
   type QueryCtx,
 } from "./functions";
-import { CURRENT_ANNOTATION_VERSION } from "./lib/annotationGate";
+import {
+  CURRENT_ANNOTATION_VERSION,
+  moreNotesBudget,
+} from "./lib/annotationGate";
 import { DEFAULT_USER_ID } from "./lib/constants";
 import {
   annotationGeneration,
@@ -516,6 +519,19 @@ async function marginRows(
     .collect();
 }
 
+const noteKey = (
+  note: Pick<
+    Located,
+    "anchorStartOffset" | "anchorEndOffset" | "type" | "content"
+  >,
+) =>
+  JSON.stringify([
+    note.anchorStartOffset,
+    note.anchorEndOffset,
+    note.type,
+    note.content,
+  ]);
+
 async function replaceNotes(
   ctx: MutationCtx,
   article: Doc<"articles">,
@@ -523,8 +539,10 @@ async function replaceNotes(
   commentary: Commentary,
   notes: Located[],
   text: string,
+  keepEarlier: boolean,
 ) {
   const existing = await marginRows(ctx, article._id, part);
+  const unchanged = new Set(notes.map(noteKey));
   const answered = await answeredNotes(ctx, article._id);
   const sections = new Set<string>();
   if (part.scope === "article")
@@ -536,9 +554,13 @@ async function replaceNotes(
       if (reader.placed) sections.add(reader.placed.commentaryId);
   const wholeMargin = part.scope !== "section";
   const firstCommentary =
-    wholeMargin && !existing.some((row) => row.commentaryId !== undefined);
+    wholeMargin &&
+    !keepEarlier &&
+    !existing.some((row) => row.commentaryId !== undefined);
   const stays = (row: Doc<"annotations">) => {
     if (answered.has(row._id)) return true;
+    if (row.commentaryId === commentary._id && unchanged.has(noteKey(row)))
+      return true;
     if (!wholeMargin) return row.commentaryId !== commentary._id;
     if (
       text.slice(row.anchorStartOffset, row.anchorEndOffset) !== row.anchorText
@@ -620,6 +642,7 @@ async function placeMargin(
   ctx: MutationCtx,
   article: Doc<"articles">,
   part: CommentaryPart,
+  keepEarlier = false,
 ) {
   const found = await materialFor(ctx, article, part);
   if (!found) return null;
@@ -652,6 +675,7 @@ async function placeMargin(
       best,
       locate(margin, found.text, found.offset),
       found.text,
+      keepEarlier,
     );
     if (part.scope === "article" && margin.reflection)
       await replaceReflection(ctx, article, margin.reflection);
@@ -728,6 +752,7 @@ async function beingRewritten(ctx: MutationCtx, article: Doc<"articles">) {
 async function placeForHolder(
   ctx: MutationCtx,
   holder: Pick<CommentaryReader, "userId" | "articleId" | "part">,
+  keepEarlier = false,
 ) {
   const article = await ownedArticle(ctx, holder.articleId, holder.userId);
   if (
@@ -736,7 +761,7 @@ async function placeForHolder(
     (await beingRewritten(ctx, article))
   )
     return null;
-  return placeMargin(ctx, article, holder.part);
+  return placeMargin(ctx, article, holder.part, keepEarlier);
 }
 
 export const deliver = internalMutation({
@@ -911,6 +936,128 @@ async function joinEarlierMargin(
     target,
   );
 }
+
+const more = {
+  userId: v.string(),
+  articleId: v.id("articles"),
+  part: commentaryPart,
+};
+
+async function placeKeepingEarlier(
+  ctx: MutationCtx,
+  target: { userId: string; articleId: Id<"articles">; part: CommentaryPart },
+) {
+  const before = await marginRows(ctx, target.articleId, target.part);
+  await placeForHolder(ctx, target, true);
+  const after = await marginRows(ctx, target.articleId, target.part);
+  return Math.max(0, after.length - before.length);
+}
+
+export const openMore = internalMutation({
+  args: more,
+  handler: async (ctx, args) => {
+    const article = await ownedArticle(ctx, args.articleId, args.userId);
+    const found =
+      article &&
+      (await annotationSourceActive(ctx, article)) &&
+      (await earlierMargin(ctx, article, args.part))
+        ? await materialFor(ctx, article, args.part)
+        : null;
+    if (!article || !found) return { state: "unavailable" as const };
+    const { best, running } = await commentariesFor(ctx, found);
+    if (running || (await beingRewritten(ctx, article)))
+      return { state: "busy" as const };
+    const rank = await readerRank(ctx, args.userId);
+    if (rank === null) return { state: "no_provider" as const };
+    if (!best?.margin) return { state: "first" as const };
+    if (rank < best.rank) return { state: "weaker" as const };
+    const add = moreNotesBudget(found.words, best.margin.notes.length);
+    if (!add) return { state: "full" as const };
+    const run = best.run + 1;
+    await ctx.db.patch("sharedCommentaries", best._id, {
+      run,
+      runningUntil: Date.now() + COMMENTARY_LEASE_MS,
+    });
+    return {
+      state: "claimed" as const,
+      commentaryId: best._id,
+      run,
+      add,
+      said: best.margin.notes.map(({ type, anchorText, content }) => ({
+        type,
+        anchorText,
+        content,
+      })),
+      material: {
+        shown: found.shown,
+        truncated: found.truncated,
+        background: found.background,
+        words: found.words,
+      },
+    };
+  },
+});
+
+export const publishMore = internalMutation({
+  args: {
+    ...more,
+    commentaryId: v.id("sharedCommentaries"),
+    run: v.number(),
+    rank: v.number(),
+    notes: commentaryMargin.fields.notes,
+  },
+  handler: async (ctx, args) => {
+    const row = await claimed(ctx, args);
+    if (!row?.margin) return { state: "busy" as const };
+    const article = await ownedArticle(ctx, args.articleId, args.userId);
+    const found = article && (await materialFor(ctx, article, args.part));
+    const weaker = args.rank < row.rank;
+    const taken = found ? locate(row.margin, found.text, 0) : [];
+    const added =
+      found && !weaker
+        ? args.notes
+            .filter(
+              (note) =>
+                !taken.some(
+                  (other) =>
+                    note.start < other.anchorEndOffset &&
+                    note.start + note.anchorText.length >
+                      other.anchorStartOffset,
+                ),
+            )
+            .slice(0, moreNotesBudget(found.words, row.margin.notes.length))
+        : [];
+    await ctx.db.patch("sharedCommentaries", row._id, {
+      runningUntil: undefined,
+      ...(added.length
+        ? {
+            version: row.version + 1,
+            margin: { ...row.margin, notes: [...row.margin.notes, ...added] },
+          }
+        : {}),
+    });
+    if (weaker) return { state: "weaker" as const };
+    return {
+      state: "added" as const,
+      added: await placeKeepingEarlier(ctx, args),
+    };
+  },
+});
+
+export const endMore = internalMutation({
+  args: { commentaryId: v.id("sharedCommentaries"), run: v.number() },
+  handler: async (ctx, args) => {
+    if (await claimed(ctx, args))
+      await ctx.db.patch("sharedCommentaries", args.commentaryId, {
+        runningUntil: undefined,
+      });
+  },
+});
+
+export const placeMore = internalMutation({
+  args: more,
+  handler: async (ctx, args) => placeKeepingEarlier(ctx, args),
+});
 
 async function refreshSummary(ctx: MutationCtx, holder: CommentaryReader) {
   const commentary = await ctx.db.get(

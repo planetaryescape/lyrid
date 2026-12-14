@@ -8,7 +8,7 @@ import {
   secondReaderTest,
   TEST_ENCRYPTION_KEY,
 } from "../test/owner";
-import { storeCommentary } from "../test/sharedCommentary";
+import { placeCommentary, storeCommentary } from "../test/sharedCommentary";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { COUNCIL_RANK, READING_PANEL } from "./lib/providers";
@@ -48,6 +48,10 @@ const shared = () =>
 const personal = () => requests().filter(isPersonal);
 const tagging = () => requests().filter(isTagging);
 
+const MORE = "Sentence number 20 adds detail 140";
+const isMore = (request: Request) =>
+  request.prompt.includes("A reader asked for more notes");
+
 const note = (anchorText: string, content: string, type = "strong_point") => ({
   type,
   anchorText,
@@ -81,6 +85,11 @@ function answer(request: Request) {
           note("Sentence number 5 adds detail 35", "Your own note.", "tension"),
         ],
       },
+    };
+  if (isMore(request))
+    return {
+      modelId,
+      object: { annotations: [note(MORE, `More by ${modelId}`)] },
     };
   return {
     modelId,
@@ -688,51 +697,52 @@ describe("the full summary", () => {
 describe("long works", () => {
   const unitText = (index: number) => `Part ${index}. ${TEXT}`;
 
+  const book = (f: Awaited<ReturnType<typeof fixture>>, userId: string) =>
+    f.t.run(async (raw) => {
+      const ctx = metadataContext(raw);
+      const articleId = await ctx.db.insert("articles", {
+        userId,
+        guid: `upload:${userId}`,
+        url: `upload:${userId}`,
+        title: `Book of ${userId}`,
+        embedding: vector,
+        extractionStatus: "extracted",
+        annotationStatus: "skipped",
+        bookUnitCount: 2,
+        bookOutline: [0, 1].map((i) => ({ title: `Part ${i}`, minutes: 5 })),
+        estimatedReadMinutes: 10,
+        createdAt: Date.now(),
+      });
+      await ctx.db.insert("books", {
+        userId,
+        articleId,
+        unitCount: 2,
+        finishedThrough: -1,
+        furthestUnit: -1,
+        furthestScroll: 0,
+        finished: false,
+        createdAt: Date.now(),
+      });
+      for (const index of [0, 1])
+        await ctx.db.insert("bookUnits", {
+          userId,
+          articleId,
+          index,
+          title: `Part ${index}`,
+          content: unitText(index),
+          contentHtml: "",
+          wordCount: 900,
+          estimatedReadMinutes: 5,
+          annotationStatus: "deferred",
+        });
+      return articleId;
+    });
+
   it("share the margin of a book part, and leave the parts nobody reached", async () => {
     const f = await fixture();
     await f.key(OWNER);
-    const book = (userId: string) =>
-      f.t.run(async (raw) => {
-        const ctx = metadataContext(raw);
-        const articleId = await ctx.db.insert("articles", {
-          userId,
-          guid: `upload:${userId}`,
-          url: `upload:${userId}`,
-          title: `Book of ${userId}`,
-          embedding: vector,
-          extractionStatus: "extracted",
-          annotationStatus: "skipped",
-          bookUnitCount: 2,
-          bookOutline: [0, 1].map((i) => ({ title: `Part ${i}`, minutes: 5 })),
-          estimatedReadMinutes: 10,
-          createdAt: Date.now(),
-        });
-        await ctx.db.insert("books", {
-          userId,
-          articleId,
-          unitCount: 2,
-          finishedThrough: -1,
-          furthestUnit: -1,
-          furthestScroll: 0,
-          finished: false,
-          createdAt: Date.now(),
-        });
-        for (const index of [0, 1])
-          await ctx.db.insert("bookUnits", {
-            userId,
-            articleId,
-            index,
-            title: `Part ${index}`,
-            content: unitText(index),
-            contentHtml: "",
-            wordCount: 900,
-            estimatedReadMinutes: 5,
-            annotationStatus: "deferred",
-          });
-        return articleId;
-      });
-    const first = await book(OWNER);
-    const second = await book(f.second);
+    const first = await book(f, OWNER);
+    const second = await book(f, f.second);
     for (const articleId of [first, second])
       await f.t.action(internal.actions.annotateUnit.generate, {
         articleId,
@@ -754,6 +764,36 @@ describe("long works", () => {
         .filter((unit) => unit.userId === f.second)
         .map((unit) => unit.annotationStatus),
     ).toEqual(["deferred", "annotated"]);
+  });
+
+  it("take more notes on one book part when its reader asks", async () => {
+    const f = await fixture();
+    await f.key(OWNER);
+    const articleId = await book(f, OWNER);
+    await f.t.action(internal.actions.annotateUnit.generate, {
+      articleId,
+      unitIndex: 1,
+    });
+    expect(
+      await f.owner.action(api.actions.moreNotes.add, {
+        articleId,
+        unitIndex: 1,
+      }),
+    ).toBe(1);
+    const rows = await f.margin(articleId);
+    expect(rows.map((row) => row.content).sort()).toEqual([
+      ...byHaiku,
+      `More by ${HAIKU}`,
+    ]);
+    for (const row of rows) {
+      expect(row.unitIndex).toBe(1);
+      expect(
+        unitText(1).slice(row.anchorStartOffset, row.anchorEndOffset),
+      ).toBe(row.anchorText);
+    }
+    await expect(
+      f.owner.action(api.actions.moreNotes.add, { articleId, unitIndex: 0 }),
+    ).rejects.toThrow(/no margin notes to add to yet/);
   });
 
   it("place a late section at its own position, and keep it when the opening is rewritten", async () => {
@@ -997,6 +1037,25 @@ describe("an old article that is opened", () => {
     return articleId;
   }
 
+  it("keeps its old notes when its reader asks for more, and gets the shared reading written", async () => {
+    const f = await fixture();
+    await f.key(OWNER);
+    const articleId = await old(f, OWNER, HAIKU);
+    const more = () => f.owner.action(api.actions.moreNotes.add, { articleId });
+    expect(await more()).toBe(2);
+    expect(await f.contents(articleId)).toEqual([...byHaiku, OLD]);
+    expect(shared()).toHaveLength(1);
+    expect(shared().some(isMore)).toBe(false);
+    expect(personal()).toHaveLength(0);
+
+    expect(await more()).toBe(1);
+    expect(await f.contents(articleId)).toEqual([
+      ...byHaiku,
+      `More by ${HAIKU}`,
+      OLD,
+    ]);
+  });
+
   it("takes the reading another reader paid for, without a model call of its own", async () => {
     const f = await fixture();
     await f.key(f.second);
@@ -1139,6 +1198,126 @@ describe("an old article that is opened", () => {
     await f.visit("owner", mine);
     expect(shared()).toHaveLength(calls);
     expect(await f.contents(mine)).toEqual([OLD]);
+  });
+});
+
+describe("a reader who asks for more notes", () => {
+  async function bothRead(firstModel = HAIKU, secondModel = HAIKU) {
+    const f = await fixture();
+    await f.key(OWNER);
+    await f.key(f.second);
+    await f.choose("owner", firstModel);
+    await f.choose("reader", secondModel);
+    const first = await f.add(OWNER);
+    const second = await f.add(f.second);
+    await f.read(first);
+    await f.read(second);
+    const more = (who: "owner" | "reader") =>
+      f[who].action(api.actions.moreNotes.add, {
+        articleId: who === "owner" ? first : second,
+      });
+    return { ...f, first, secondArticle: second, more };
+  }
+  const withMore = [...byHaiku, `More by ${HAIKU}`];
+
+  it("adds to the reading every reader of the text has, and each keeps what they did with the old notes", async () => {
+    const f = await bothRead();
+    const [hidden] = await f.margin(f.first);
+    await f.owner.mutation(api.annotations.markDismissed, {
+      annotationId: hidden._id,
+    });
+
+    expect(await f.more("owner")).toBe(1);
+    const asked = shared().filter(isMore);
+    expect(asked).toHaveLength(1);
+    expect(asked[0].prompt).toContain(`First by ${HAIKU}`);
+    expect(asked[0].prompt).not.toContain("Title given by");
+    expect(asked[0].prompt).not.toContain("private-token");
+    expect(await f.contents(f.first)).toEqual(withMore);
+    const kept = (await f.margin(f.first)).find(
+      (row) => row._id === hidden._id,
+    );
+    expect(kept?.wasDismissed).toBe(true);
+    const [row] = await f.commentaries();
+    expect(row.version).toBe(2);
+    expect(row.runningUntil).toBeUndefined();
+
+    expect(await f.contents(f.secondArticle)).toEqual(byHaiku);
+    await f.visit("reader", f.secondArticle);
+    expect(await f.contents(f.secondArticle)).toEqual(withMore);
+    expect(shared()).toHaveLength(2);
+  });
+
+  it("refuses a reader whose model is weaker than the one that wrote the reading", async () => {
+    const f = await bothRead(OPUS, HAIKU);
+    await expect(f.more("reader")).rejects.toThrow(/stronger settings/);
+    expect(shared().some(isMore)).toBe(false);
+    expect(await f.more("owner")).toBe(1);
+    expect(await f.contents(f.first)).toEqual([...byOpus, `More by ${OPUS}`]);
+  });
+
+  it("adds nothing on a passage that has a note, and frees the reading for the next request", async () => {
+    const f = await bothRead();
+    model.generate.mockImplementation(async (request) =>
+      isMore(request)
+        ? {
+            modelId: request.targets[0].id,
+            object: { annotations: [note(FIRST, "The same passage again")] },
+          }
+        : answer(request),
+    );
+    expect(await f.more("owner")).toBe(0);
+    expect(await f.contents(f.first)).toEqual(byHaiku);
+    const [row] = await f.commentaries();
+    expect(row.version).toBe(1);
+    expect(row.runningUntil).toBeUndefined();
+  });
+
+  it("frees the reading when the request fails", async () => {
+    const f = await bothRead();
+    model.generate.mockRejectedValue(new Error("provider down"));
+    await expect(f.more("owner")).rejects.toThrow();
+    model.generate.mockImplementation(async (request) => answer(request));
+    expect(await f.more("owner")).toBe(1);
+  });
+
+  it("waits while the reading is being written", async () => {
+    const f = await bothRead();
+    const [row] = await f.commentaries();
+    await f.t.run((ctx) =>
+      ctx.db.patch("sharedCommentaries", row._id, {
+        runningUntil: Date.now() + 60_000,
+      }),
+    );
+    await expect(f.more("owner")).rejects.toThrow(/being written/);
+    expect(shared().some(isMore)).toBe(false);
+  });
+
+  it("stops at twice the notes a text of that length is given", async () => {
+    const f = await fixture();
+    await f.key(OWNER);
+    const articleId = await f.add(OWNER);
+    await placeCommentary(f.t, {
+      userId: OWNER,
+      articleId,
+      part: { scope: "article", index: 0 },
+      margin: {
+        notes: Array.from({ length: 10 }, (_, i) => {
+          const anchorText = `Sentence number ${30 + i} adds`;
+          return {
+            type: "context" as const,
+            anchorText,
+            start: TEXT.indexOf(anchorText),
+            content: `Note ${i}`,
+            relevanceScore: 0.9,
+          };
+        }),
+      },
+    });
+    await expect(
+      f.owner.action(api.actions.moreNotes.add, { articleId }),
+    ).rejects.toThrow(/as many notes/);
+    expect(shared()).toHaveLength(0);
   });
 });
 
