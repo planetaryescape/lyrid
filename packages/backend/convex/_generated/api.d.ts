@@ -244,6 +244,7 @@ import type * as marginaliaRecall from "../marginaliaRecall.js";
 import type * as narration from "../narration.js";
 import type * as noteChunks from "../noteChunks.js";
 import type * as notesSearch from "../notesSearch.js";
+import type * as offlineSync from "../offlineSync.js";
 import type * as ownerSetup from "../ownerSetup.js";
 import type * as preAnnotate from "../preAnnotate.js";
 import type * as preparedArticles from "../preparedArticles.js";
@@ -524,6 +525,7 @@ declare const fullApi: ApiFromModules<{
   narration: typeof narration;
   noteChunks: typeof noteChunks;
   notesSearch: typeof notesSearch;
+  offlineSync: typeof offlineSync;
   ownerSetup: typeof ownerSetup;
   preAnnotate: typeof preAnnotate;
   preparedArticles: typeof preparedArticles;

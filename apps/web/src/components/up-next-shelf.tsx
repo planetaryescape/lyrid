@@ -5,11 +5,13 @@ import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { Archive, Bookmark } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { InlineError } from "@/components/in-place";
 import { deskScroller } from "@/lib/desk-scroll";
 import { useListKeys } from "@/lib/list-nav";
+import { useOffline } from "@/lib/offline/context";
+import { offlineUpNextRows } from "@/lib/offline/library";
 import { invalidateTopicSearchCache } from "@/lib/topic-search-cache";
 
 // The server ends a page at 8 articles, so asking for more gains nothing
@@ -21,11 +23,22 @@ const PAGE = 8;
  */
 export function UpNextShelf() {
   const reduced = useReducedMotion();
-  const { results, status, loadMore } = usePaginatedQuery(
-    api.home.upNextPage,
-    {},
-    { initialNumItems: PAGE },
+  const offline = useOffline();
+  const isOffline = offline.status.isOfflineMode;
+  const {
+    results: liveResults,
+    status: liveStatus,
+    loadMore,
+  } = usePaginatedQuery(api.home.upNextPage, isOffline ? "skip" : {}, {
+    initialNumItems: PAGE,
+  });
+  const offlineResults = useMemo(
+    () =>
+      isOffline ? offlineUpNextRows(offline.articles, offline.outbox) : [],
+    [isOffline, offline.articles, offline.outbox],
   );
+  const results = isOffline ? offlineResults : liveResults;
+  const status = isOffline ? "Exhausted" : liveStatus;
   const archiveArticle = useMutation(api.articles.archive);
   const restoreArticle = useMutation(api.articles.restore);
   const saveArticle = useMutation(api.savedArticles.save);
@@ -58,7 +71,14 @@ export function UpNextShelf() {
 
   const undo = (change: Archive): Promise<void> => {
     if (lastArchived.current === change) lastArchived.current = null;
-    return restoreArticle(change).then(
+    const restored =
+      isOffline || navigator.onLine === false
+        ? offline.enqueueMutation({
+            type: "article.restore",
+            articleId: change.articleId,
+          })
+        : restoreArticle(change);
+    return restored.then(
       () => {
         invalidateTopicSearchCache();
         setFailure(null);
@@ -73,7 +93,17 @@ export function UpNextShelf() {
   const archive = async (articleId: Id<"articles">, title: string) => {
     let change: Archive;
     try {
-      const result = await archiveArticle({ articleId });
+      const finishedAt = Date.now();
+      const result =
+        isOffline || navigator.onLine === false
+          ? await offline
+              .enqueueMutation({
+                type: "article.archive",
+                articleId,
+                finishedAt,
+              })
+              .then(() => ({ changed: true, finishedAt }))
+          : await archiveArticle({ articleId });
       invalidateTopicSearchCache();
       setFailure(null);
       if (!result?.changed) return;

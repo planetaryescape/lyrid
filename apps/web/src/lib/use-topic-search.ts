@@ -5,10 +5,12 @@ import {
   librarySearchResponseSchema,
 } from "@marginalia/backend/library-search";
 import { useConvex } from "convex/react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { authClient } from "@/lib/auth-client";
 import { ReaderRequestError, readerRequestError } from "@/lib/companion";
 import { discoveryInvalidation } from "@/lib/discovery-invalidation";
+import { useOffline } from "@/lib/offline/context";
+import { offlineSearchMatches } from "@/lib/offline/library";
 import {
   strongTitleMatch,
   type TopicMatch,
@@ -79,6 +81,8 @@ export function useTopicSearch(
 ) {
   const [state, setState] = useState<TopicSearch>(idle);
   const [stateScope, setStateScope] = useState<string | null>(null);
+  const offline = useOffline();
+  const isOffline = offline.status.isOfflineMode;
   const convex = useConvex();
   const { data: session } = authClient.useSession();
   const sessionId = session?.session.id;
@@ -104,7 +108,7 @@ export function useTopicSearch(
   }, []);
 
   useEffect(() => {
-    if (!enabled || !sessionId || !revision.settled) return;
+    if (!enabled || isOffline || !sessionId || !revision.settled) return;
     // Bind the committed request too: an abandoned concurrent render must not
     // leave the singleton cache scoped to another session at reservation time.
     cache.forScope(scope);
@@ -308,9 +312,35 @@ export function useTopicSearch(
       window.clearTimeout(timer);
       controller.abort();
     };
-    // A changed epoch is deliberately NOT an effect dependency. Only initial
-    // registration waits for the first signal; receipt never restarts providers.
-  }, [enabled, text, retry, convex, mode, scope, sessionId, revision.settled]);
+  }, [
+    enabled,
+    isOffline,
+    text,
+    retry,
+    convex,
+    mode,
+    scope,
+    sessionId,
+    revision.settled,
+  ]);
 
+  const offlineResult = useMemo<TopicSearch>(() => {
+    if (!enabled || !isOffline) return idle;
+    const matches = offlineSearchMatches(
+      offline.articles,
+      offline.outbox,
+      text,
+    );
+    return {
+      query: text,
+      status: "ready",
+      matches,
+      more: false,
+      reasons: {},
+      explained: true,
+    };
+  }, [enabled, isOffline, offline.articles, offline.outbox, text]);
+
+  if (isOffline) return offlineResult;
   return enabled && sessionId && stateScope === scope ? state : idle;
 }

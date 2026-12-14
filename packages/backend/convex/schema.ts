@@ -1398,6 +1398,7 @@ export default defineSchema({
   userNotes: defineTable({
     importedDocument: v.optional(importedDocumentProvenance),
     licensedQuote: v.optional(v.boolean()),
+    clientKey: v.optional(v.string()),
     userId: v.string(),
     articleId: v.id("articles"),
     // The text the user highlighted when creating the note
@@ -1430,6 +1431,7 @@ export default defineSchema({
     .index("by_article", ["articleId"])
     .index("by_articleId_and_annotationId", ["articleId", "annotationId"])
     .index("by_article_and_unitIndex", ["articleId", "unitIndex"])
+    .index("by_user_client_key", ["userId", "clientKey"])
     .index("by_user_recent", ["userId", "updatedAt"])
     .searchIndex("search_content", {
       searchField: "contentPlain",

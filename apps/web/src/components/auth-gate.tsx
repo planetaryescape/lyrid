@@ -1,5 +1,6 @@
 "use client";
 import { api } from "@marginalia/backend/convex/_generated/api";
+import type { ConvexReactClient } from "convex/react";
 import { useConvexAuth, useMutation, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
 import { Fingerprint, LockKeyhole } from "lucide-react";
@@ -12,12 +13,14 @@ import {
   useCallback,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
 } from "react";
 import { toast } from "sonner";
 import { AuthPasswordField } from "@/components/auth-password-field";
 import { LegalFooter } from "@/components/legal-footer";
+import { OfflineStatusBanner } from "@/components/offline-status-banner";
 import { OwnerOnboardingGate } from "@/components/owner-onboarding-gate";
 import { OwnerRegistration } from "@/components/owner-registration";
 import { PageGoalCelebration } from "@/components/page-goal";
@@ -32,6 +35,10 @@ import {
   registrationPasswordIssue,
 } from "@/lib/auth-registration";
 import { rearmAuth } from "@/lib/auth-retry";
+import { OfflineProvider, signOutAndClearOffline } from "@/lib/offline/context";
+import { idbOfflineStore, readOfflineSessionHint } from "@/lib/offline/db";
+import type { OfflineSession } from "@/lib/offline/types";
+import { useIsOnline } from "@/lib/offline/use-is-online";
 import {
   LINE_HEIGHTS,
   MAX_WIDTHS,
@@ -83,7 +90,13 @@ export function takeFragmentTokens(
   };
 }
 
-export function AuthGate({ children }: { children: ReactNode }) {
+export function AuthGate({
+  children,
+  convexClient = null,
+}: {
+  children: ReactNode;
+  convexClient?: ConvexReactClient | null;
+}) {
   const { settings } = useReaderSettings();
   useReaderTheme(settings);
   const pathname = usePathname();
@@ -102,6 +115,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     return children;
   return (
     <ReaderAccessGate
+      convexClient={convexClient}
       requestDraft={requestDraft}
       onRequestDraftChange={setRequestDraft}
     >
@@ -110,14 +124,26 @@ export function AuthGate({ children }: { children: ReactNode }) {
   );
 }
 
+const RECONNECT_EVERY_MS = 10_000;
+const OPEN_SAVED_COPY_AFTER_MS = 6_000;
+
 function ReaderAccessGate({
   children,
+  convexClient,
   requestDraft,
   onRequestDraftChange,
-}: { children: ReactNode } & AccessRequestDraftState) {
+}: {
+  children: ReactNode;
+  convexClient: ConvexReactClient | null;
+} & AccessRequestDraftState) {
   const pathname = usePathname();
   const { settings } = useReaderSettings();
   const { isAuthenticated, isLoading } = useConvexAuth();
+  const isOnline = useIsOnline();
+  const [cachedSession, setCachedSession] = useState<OfflineSession | null>(
+    null,
+  );
+  useEffect(() => setCachedSession(readOfflineSessionHint()), []);
   useEffect(() => {
     if (isAuthenticated) onRequestDraftChange(null);
   }, [isAuthenticated, onRequestDraftChange]);
@@ -135,6 +161,46 @@ function ReaderAccessGate({
     api.auth.currentReader,
     isAuthenticated ? {} : "skip",
   );
+  const cachedEmail = cachedSession?.email;
+  const cachedReaderId = cachedSession?.readerId;
+  const liveReaderSession = useMemo<OfflineSession | null>(() => {
+    if (!isAuthenticated || !reader) return null;
+    const readerId = reader.isOwner
+      ? "default_user"
+      : (session?.user?.id ??
+        (cachedReaderId && cachedEmail === reader.email
+          ? cachedReaderId
+          : reader.email));
+    return {
+      readerId,
+      isOwner: reader.isOwner,
+      email: reader.email,
+      name: reader.name,
+      lastVerifiedAt: Date.now(),
+    };
+  }, [isAuthenticated, reader, session?.user?.id, cachedEmail, cachedReaderId]);
+  useEffect(() => {
+    if (liveReaderSession) {
+      setCachedSession(liveReaderSession);
+      return;
+    }
+    const explicitlySignedOut =
+      isOnline &&
+      ((!isLoading && !isAuthenticated && !session) ||
+        (isAuthenticated && reader === null));
+    if (explicitlySignedOut && cachedSession) {
+      setCachedSession(null);
+      void idbOfflineStore.clearLibrary().catch(() => {});
+    }
+  }, [
+    liveReaderSession,
+    isOnline,
+    isLoading,
+    isAuthenticated,
+    session,
+    reader,
+    cachedSession,
+  ]);
   // Stripped on every load, signed in or not; only sign-up uses them
   const [fragment, setFragment] = useState<FragmentTokens | null>(null);
   const fragmentCaptured = useRef(false);
@@ -152,6 +218,48 @@ function ReaderAccessGate({
     checked.current = true;
     if (isAuthenticated) setFragment(null);
   }, [fragment, isLoading, isAuthenticated]);
+  const openedOffline = useRef(false);
+  if (liveReaderSession) openedOffline.current = false;
+  const [unreachable, setUnreachable] = useState(false);
+  const waitingForSession =
+    liveReaderSession === null && cachedSession !== null;
+  useEffect(() => {
+    setUnreachable(false);
+    if (!waitingForSession) return;
+    const timer = window.setTimeout(
+      () => setUnreachable(true),
+      OPEN_SAVED_COPY_AFTER_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [waitingForSession]);
+  const canUnlockOffline =
+    cachedSession !== null &&
+    !(isAuthenticated && reader === null) &&
+    (!isOnline || unreachable || openedOffline.current);
+  useEffect(() => {
+    if (!isOnline || liveReaderSession || !openedOffline.current) return;
+    retryStartup();
+    const timer = window.setInterval(retryStartup, RECONNECT_EVERY_MS);
+    return () => window.clearInterval(timer);
+  }, [isOnline, liveReaderSession, retryStartup]);
+  const openReader =
+    liveReaderSession ?? (canUnlockOffline ? cachedSession : null);
+  if (openReader) {
+    if (!liveReaderSession) openedOffline.current = true;
+    return (
+      <OfflineProvider
+        client={convexClient}
+        reader={openReader}
+        offlineMode={!liveReaderSession}
+      >
+        <OwnerOnboardingGate owner={liveReaderSession?.isOwner ?? false}>
+          {children}
+        </OwnerOnboardingGate>
+        {liveReaderSession && <PageGoalCelebration />}
+        <OfflineStatusBanner />
+      </OfflineProvider>
+    );
+  }
   if (stalled) return <Reconnect />;
   if (isLoading || (isAuthenticated && reader === undefined)) {
     const readerRoute = pathname.startsWith("/read/");
@@ -203,15 +311,6 @@ function ReaderAccessGate({
       />
     );
   }
-  if (isAuthenticated && reader)
-    return (
-      <>
-        <OwnerOnboardingGate owner={reader.isOwner}>
-          {children}
-        </OwnerOnboardingGate>
-        <PageGoalCelebration />
-      </>
-    );
   if (isAuthenticated)
     return (
       <main className="auth-screen">
@@ -224,7 +323,7 @@ function ReaderAccessGate({
           </p>
           <button
             className="app-button w-full"
-            onClick={() => authClient.signOut()}
+            onClick={() => void signOutAndClearOffline()}
           >
             Sign out
           </button>
@@ -304,7 +403,7 @@ function Reconnect() {
         <button
           type="button"
           className="mt-4 w-full text-sm text-[var(--reader-muted)] underline decoration-[var(--pencil-rule)] underline-offset-4"
-          onClick={() => authClient.signOut()}
+          onClick={() => void signOutAndClearOffline()}
         >
           Sign out
         </button>
