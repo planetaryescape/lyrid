@@ -1,4 +1,8 @@
-import { extractedSchema, httpUrlSchema } from "@marginalia/capture/contract";
+import {
+  extractedSchema,
+  httpUrlSchema,
+  savedPageSchema,
+} from "@marginalia/capture/contract";
 import { Schema } from "effect";
 
 export const commandSchema = Schema.Union([
@@ -13,6 +17,8 @@ export const commandSchema = Schema.Union([
     page: extractedSchema,
     binding: Schema.String,
   }),
+  Schema.Struct({ type: Schema.Literal("lookup"), url: httpUrlSchema }),
+  Schema.Struct({ type: Schema.Literal("undo"), id: Schema.String }),
   Schema.Struct({ type: Schema.Literal("retry"), id: Schema.String }),
   Schema.Struct({ type: Schema.Literal("remove"), id: Schema.String }),
   Schema.Struct({ type: Schema.Literal("clear") }),
@@ -41,10 +47,43 @@ export const replySchema = Schema.Struct({
   ok: Schema.Boolean,
   message: Schema.String,
   view: Schema.optionalKey(viewSchema),
+  saved: Schema.optionalKey(Schema.NullOr(savedPageSchema)),
+  undo: Schema.optionalKey(Schema.Literals(["removed", "kept", "failed"])),
 });
 export type Reply = typeof replySchema.Type;
 
 export const extractionMessage = Schema.Union([
-  Schema.Struct({ type: Schema.Literal("extracted"), page: extractedSchema }),
-  Schema.Struct({ type: Schema.Literal("extractionFailed") }),
+  Schema.Struct({
+    type: Schema.Literal("extracted"),
+    url: httpUrlSchema,
+    page: extractedSchema,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("extractionFailed"),
+    url: httpUrlSchema,
+    reason: Schema.Literals(["pdf", "short"]),
+  }),
 ]);
+
+export type ExtractionMessage = typeof extractionMessage.Type;
+
+export type CardState =
+  | { kind: "saving"; title: string }
+  | { kind: "saved"; id: string; title: string; readUrl: string }
+  | { kind: "queued"; id: string; title: string; detail: string }
+  | {
+      kind: "already";
+      title: string;
+      readUrl: string;
+      notes: number;
+      marks: number;
+      latestNote: string | null;
+    }
+  | {
+      kind: "unsupported";
+      title: string;
+      detail: string;
+      readerUrl?: string;
+    }
+  | { kind: "removed"; message: string }
+  | { kind: "error"; message: string; readerUrl?: string };

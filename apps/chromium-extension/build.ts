@@ -1,18 +1,43 @@
-import { copyFile, mkdir } from "node:fs/promises";
+import { copyFile, mkdir, readdir, rm } from "node:fs/promises";
 import { dirname } from "node:path";
 
+await rm(`${import.meta.dir}/dist`, { recursive: true, force: true });
 await mkdir(`${import.meta.dir}/dist`, { recursive: true });
 const result = await Bun.build({
-  entrypoints: ["src/background.ts", "src/popup.ts", "src/extract.ts"],
+  entrypoints: [
+    "src/background.ts",
+    "src/card.ts",
+    "src/extract.ts",
+    "src/options.ts",
+  ],
   outdir: "dist",
   target: "browser",
   format: "iife",
   minify: true,
 });
 if (!result.success) throw new Error("Extension bundle failed");
-for (const name of ["manifest.json", "popup.html", "popup.css"]) {
+for (const name of ["manifest.json", "options.html", "options.css"]) {
   await copyFile(
     `${import.meta.dir}/${name}`,
+    `${import.meta.dir}/dist/${name}`,
+  );
+}
+for (const name of await readdir(`${import.meta.dir}/fonts`)) {
+  await copyFile(
+    `${import.meta.dir}/fonts/${name}`,
+    `${import.meta.dir}/dist/${name}`,
+  );
+}
+for (const name of await readdir(`${import.meta.dir}/icons`)) {
+  if (!name.endsWith(".png")) continue;
+  await copyFile(
+    `${import.meta.dir}/icons/${name}`,
+    `${import.meta.dir}/dist/${name}`,
+  );
+}
+for (const name of await readdir(`${import.meta.dir}/licenses`)) {
+  await copyFile(
+    `${import.meta.dir}/licenses/${name}`,
     `${import.meta.dir}/dist/${name}`,
   );
 }

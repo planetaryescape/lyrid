@@ -1,6 +1,6 @@
 # Effect capture migration smoke evidence
 
-This directory is separate from the pre-migration screenshots in its parent.
+The popup screenshots from before this migration were removed when the extension's interface was replaced; this directory records only the queue migration.
 The migration was checked on Linux with Chromium 157.0.8103.78 and Effect 4.1.5,
 using the built unpacked extension, a disposable profile and the loopback
 fixture API. No production reader, real token or personal article was used.

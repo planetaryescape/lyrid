@@ -39,6 +39,7 @@ async function scenario() {
     | "stall"
     | "oversize"
     | "empty"
+    | "notes"
     | "unsafe" = "ok";
   let failFinalWrite = false;
   let failWrites = false;
@@ -54,12 +55,38 @@ async function scenario() {
   const started = Promise.withResolvers<void>();
   const cancelled = Promise.withResolvers<void>();
   const articles = new Map<string, string>();
+  const byUrl = new Map<string, { id: string; title: string }>();
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     async fetch(request): Promise<Response> {
       const body = await request.text();
       bodies.push(body);
+      const where = new URL(request.url);
+      if (where.pathname === "/api/v1/saved") {
+        const page = byUrl.get(where.searchParams.get("url") ?? "");
+        return page
+          ? Response.json({
+              saved: true,
+              articleId: page.id,
+              title: page.title,
+              readUrl: `${server.url.origin}/read/${page.id}`,
+              notes: 0,
+              marks: 0,
+              latestNote: null,
+            })
+          : Response.json({ saved: false });
+      }
+      if (request.method === "DELETE") {
+        if (mode === "notes") return new Response("", { status: 409 });
+        const id = where.pathname.split("/").at(-1);
+        const found = [...articles.entries()].find(([, value]) => value === id);
+        if (!found) return new Response("", { status: 404 });
+        articles.delete(found[0]);
+        for (const [key, value] of byUrl)
+          if (value.id === id) byUrl.delete(key);
+        return Response.json({ deleted: true });
+      }
       if (mode === "stall") {
         request.signal.addEventListener("abort", () => cancelled.resolve(), {
           once: true,
@@ -113,6 +140,7 @@ async function scenario() {
       const existing = articles.get(article.externalId);
       const id = existing ?? `fixture${articles.size + 1}`;
       articles.set(article.externalId, id);
+      if (article.url) byUrl.set(article.url, { id, title: article.title });
       if (mode === "lost")
         return new Response("response lost", { status: 502 });
       return Response.json(
@@ -231,6 +259,7 @@ async function scenario() {
     configure,
     bodies,
     articles,
+    byUrl,
     file,
     started: started.promise,
     cancelled: cancelled.promise,
@@ -292,7 +321,7 @@ test("persist before acceptance, restart discovery and lost-response deduplicati
   expect(s.bodies).toHaveLength(2);
   expect(s.bodies[0]).toBe(s.bodies[1]);
   expect(s.articles.size).toBe(1);
-  expect(reply.view?.items[0]?.status).toContain("Saved to reader");
+  expect(reply.view?.items[0]?.status).toContain("In your library.");
   expect(await readFile(s.file, "utf8")).not.toContain("<p>");
 });
 
@@ -305,7 +334,7 @@ test("a missing local success acknowledgement replays the exact saved identity",
   await s.restart();
   await s.advance();
   const reply = await s.command({ type: "pump" });
-  expect(reply.view?.items[0]?.status).toContain("Saved to reader");
+  expect(reply.view?.items[0]?.status).toContain("In your library.");
   expect(s.articles.size).toBe(1);
   expect(s.bodies[0]).toBe(s.bodies[1]);
 });
@@ -327,7 +356,7 @@ test("authorization stops the whole outbox, and token changes never rebind captu
   expect(s.bodies).toHaveLength(1);
   expect(
     (await s.command({ type: "status" })).view?.items[0]?.status,
-  ).toContain("restore original");
+  ).toContain("Saved with different reader settings");
   await s.configure();
   await s.command({ type: "retry", id: queued.view?.items[0]?.id });
   await s.command({ type: "pump" });
@@ -362,7 +391,7 @@ test("transient attempts are bounded and manually redriven without losing the pa
   expect(s.bodies).toHaveLength(6);
   expect(
     (await s.command({ type: "status" })).view?.items[0]?.status,
-  ).toContain("exhausted");
+  ).toContain("Not sent after several tries");
   await s.command({ type: "retry", id: queued.view?.items[0]?.id });
   s.mode("ok");
   await s.command({ type: "pump" });
@@ -376,14 +405,16 @@ test("unsafe receipts stay pending, private capture removal and unreadable stora
   s.mode("unsafe");
   const result = await s.command({ type: "pump" });
   expect(result.view?.items[0]?.readUrl).toBeNull();
-  expect(result.view?.items[0]?.status).toContain("Unrecognized");
+  expect(result.view?.items[0]?.status).toContain(
+    "The reader's reply wasn't understood",
+  );
   const serialized = JSON.stringify(result);
   expect(serialized).not.toContain("mrg_fixture");
   expect(serialized).not.toContain("<p>");
   s.mode("empty");
   await s.command({ type: "retry", id: queued.view?.items[0]?.id });
   expect((await s.command({ type: "pump" })).view?.items[0]?.status).toContain(
-    "Unrecognized",
+    "The reader's reply wasn't understood",
   );
   await s.command({ type: "remove", id: queued.view?.items[0]?.id });
   expect((await s.command({ type: "status" })).view?.items).toHaveLength(0);
@@ -480,7 +511,9 @@ test("a stalled response body is cancelled at the Effect deadline and retains it
   const pumping = s.command({ type: "pump" });
   await s.started;
   await s.advance(20_000);
-  expect((await pumping).view?.items[0]?.status).toContain("Retry after");
+  expect((await pumping).view?.items[0]?.status).toContain(
+    "Waiting for a connection.",
+  );
   await s.cancelled;
   await s.restart();
   s.mode("ok");
@@ -488,7 +521,7 @@ test("a stalled response body is cancelled at the Effect deadline and retains it
   expect(s.bodies).toHaveLength(1);
   await s.advance(40_000);
   expect((await s.command({ type: "pump" })).view?.items[0]?.status).toContain(
-    "Saved to reader",
+    "In your library.",
   );
   expect(s.bodies[0]).toBe(s.bodies[1]);
 });
@@ -508,12 +541,12 @@ test("caller cancellation releases serialization without erasing an uncertain at
   await s.cancelled;
   expect(
     (await s.command({ type: "status" })).view?.items[0]?.status,
-  ).toContain("Retry after");
+  ).toContain("Waiting for a connection.");
   await s.restart();
   await s.advance();
   s.mode("ok");
   expect((await s.command({ type: "pump" })).view?.items[0]?.status).toContain(
-    "Saved to reader",
+    "In your library.",
   );
   expect(s.bodies[0]).toBe(s.bodies[1]);
 });
@@ -523,7 +556,7 @@ test("oversized receipts park durably and persisted credentials cannot be silent
   await s.queue();
   s.mode("oversize");
   expect((await s.command({ type: "pump" })).view?.items[0]?.status).toContain(
-    "Unrecognized",
+    "The reader's reply wasn't understood",
   );
   await s.restart();
   await s.advance();
@@ -590,4 +623,49 @@ test("cancelling a non-abortable storage write cannot release serialization befo
   await queued;
   expect((await cleared).ok).toBe(true);
   expect((await s.command({ type: "status" })).view?.items).toHaveLength(0);
+});
+
+test("a page already in the library is recognised without saving it again", async () => {
+  const s = await scenario();
+  const url = "https://example.com/article";
+  expect((await s.command({ type: "lookup", url })).saved).toBeNull();
+  await s.queue();
+  await s.command({ type: "pump" });
+  const after = await s.command({ type: "lookup", url });
+  expect(after.saved?.title).toBe("A readable article");
+  expect(after.saved?.readUrl).toContain("/read/");
+  expect(s.articles.size).toBe(1);
+});
+
+test("undo removes a queued capture before it is sent", async () => {
+  const s = await scenario();
+  const queued = await s.queue();
+  const id = queued.view?.items[0]?.id;
+  const undone = await s.command({ type: "undo", id });
+  expect(undone.undo).toBe("removed");
+  expect(undone.view?.items).toHaveLength(0);
+  expect(s.bodies).toHaveLength(0);
+});
+
+test("undo deletes a saved article and keeps one the reader wrote on", async () => {
+  const s = await scenario();
+  const queued = await s.queue();
+  const id = queued.view?.items[0]?.id;
+  await s.command({ type: "pump" });
+  expect(
+    (await s.command({ type: "status" })).view?.items[0]?.readUrl,
+  ).toBeTruthy();
+  s.mode("notes");
+  const kept = await s.command({ type: "undo", id });
+  expect(kept.undo).toBe("kept");
+  expect(kept.view?.items).toHaveLength(1);
+  s.mode("ok");
+  const undone = await s.command({ type: "undo", id });
+  expect(undone.undo).toBe("removed");
+  expect(undone.view?.items).toHaveLength(0);
+  expect(s.articles.size).toBe(0);
+  expect(
+    (await s.command({ type: "lookup", url: "https://example.com/article" }))
+      .saved,
+  ).toBeNull();
 });

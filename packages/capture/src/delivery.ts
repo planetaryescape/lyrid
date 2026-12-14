@@ -7,11 +7,31 @@ import {
   type Scope,
   Stream,
 } from "effect";
-import { HttpClient, HttpClientRequest } from "effect/http";
-import { receiptSchema, safeReadUrl, strict } from "./contract";
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import {
+  receiptSchema,
+  type SavedPage,
+  safeReadUrl,
+  savedLookupSchema,
+  strict,
+} from "./contract";
 import type { Delivery, Pending } from "./outbox";
 
 const DELIVERY_TIMEOUT = 20_000;
+const READER_TIMEOUT = 10_000;
+
+export type Lookup =
+  | { readonly kind: "found"; readonly page: SavedPage }
+  | { readonly kind: "none" }
+  | { readonly kind: "auth" }
+  | { readonly kind: "failed" };
+
+export type Undone = "deleted" | "has_notes" | "missing" | "auth" | "failed";
+
+export interface ReaderConfig {
+  readonly origin: string;
+  readonly token: Redacted.Redacted<string>;
+}
 
 class NetworkUnavailable extends Schema.TaggedError<NetworkUnavailable>()(
   "Capture.NetworkUnavailable",
@@ -28,12 +48,17 @@ export class CaptureDelivery extends Context.Service<
   {
     readonly send: (
       item: Pending,
-      config: {
-        readonly origin: string;
-        readonly token: Redacted.Redacted<string>;
-      },
+      config: ReaderConfig,
       now: number,
     ) => Effect.Effect<Delivery>;
+    readonly lookup: (
+      config: ReaderConfig,
+      url: string,
+    ) => Effect.Effect<Lookup>;
+    readonly undo: (
+      config: ReaderConfig,
+      articleId: string,
+    ) => Effect.Effect<Undone>;
   }
 >()("@marginalia/capture/Delivery") {
   static readonly layer = Layer.effect(
@@ -41,12 +66,78 @@ export class CaptureDelivery extends Context.Service<
     Effect.gen(function* () {
       const client = (yield* HttpClient.HttpClient).pipe(HttpClient.withScope);
 
+      const lookup = Effect.fn("CaptureDelivery.lookup")(function* (
+        config: ReaderConfig,
+        url: string,
+      ): Effect.fn.Return<Lookup> {
+        const exchange = Effect.gen(function* (): Effect.fn.Return<
+          Lookup,
+          NetworkUnavailable | InvalidReceipt,
+          Scope.Scope
+        > {
+          const request = HttpClientRequest.get(
+            `${config.origin}/api/v1/saved?url=${encodeURIComponent(url)}`,
+          ).pipe(HttpClientRequest.bearerToken(config.token));
+          const response = yield* client
+            .execute(request)
+            .pipe(Effect.mapError(() => new NetworkUnavailable()));
+          if (response.status === 401 || response.status === 403)
+            return { kind: "auth" };
+          if (response.status !== 200) return { kind: "failed" };
+          const body = yield* HttpClientResponse.schemaBodyJson(
+            savedLookupSchema,
+            strict,
+          )(response).pipe(Effect.mapError(() => new InvalidReceipt()));
+          return body.saved ? { kind: "found", page: body } : { kind: "none" };
+        });
+        return yield* exchange.pipe(
+          Effect.scoped,
+          Effect.timeout(READER_TIMEOUT),
+          Effect.catchTags({
+            "Capture.InvalidReceipt": () =>
+              Effect.succeed<Lookup>({ kind: "failed" }),
+            "Capture.NetworkUnavailable": () =>
+              Effect.succeed<Lookup>({ kind: "failed" }),
+            TimeoutError: () => Effect.succeed<Lookup>({ kind: "failed" }),
+          }),
+        );
+      });
+
+      const undo = Effect.fn("CaptureDelivery.undo")(function* (
+        config: ReaderConfig,
+        articleId: string,
+      ): Effect.fn.Return<Undone> {
+        const exchange = Effect.gen(function* (): Effect.fn.Return<
+          Undone,
+          NetworkUnavailable,
+          Scope.Scope
+        > {
+          const request = HttpClientRequest.make("DELETE")(
+            `${config.origin}/api/v1/articles/${encodeURIComponent(articleId)}`,
+          ).pipe(HttpClientRequest.bearerToken(config.token));
+          const response = yield* client
+            .execute(request)
+            .pipe(Effect.mapError(() => new NetworkUnavailable()));
+          if (response.status === 401 || response.status === 403) return "auth";
+          if (response.status === 200) return "deleted";
+          if (response.status === 409) return "has_notes";
+          if (response.status === 404) return "missing";
+          return "failed";
+        });
+        return yield* exchange.pipe(
+          Effect.scoped,
+          Effect.timeout(READER_TIMEOUT),
+          Effect.catchTags({
+            "Capture.NetworkUnavailable": () =>
+              Effect.succeed<Undone>("failed"),
+            TimeoutError: () => Effect.succeed<Undone>("failed"),
+          }),
+        );
+      });
+
       const send = Effect.fn("CaptureDelivery.send")(function* (
         item: Pending,
-        config: {
-          readonly origin: string;
-          readonly token: Redacted.Redacted<string>;
-        },
+        config: ReaderConfig,
         now: number,
       ): Effect.fn.Return<Delivery> {
         const nextAt =
@@ -140,7 +231,11 @@ export class CaptureDelivery extends Context.Service<
           }),
         );
       });
-      return CaptureDelivery.of({ send });
+      return CaptureDelivery.of({
+        send,
+        lookup,
+        undo,
+      });
     }),
   );
 }

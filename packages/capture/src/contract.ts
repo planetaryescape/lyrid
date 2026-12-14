@@ -35,6 +35,8 @@ export const extractedSchema = Schema.Struct({
   author: articleSchema.fields.author,
 });
 
+export type Extracted = typeof extractedSchema.Type;
+
 export const receiptSchema = Schema.Struct({
   articleId: Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{1,200}$/)),
   readUrl: httpUrlSchema,
@@ -42,6 +44,28 @@ export const receiptSchema = Schema.Struct({
 });
 
 export type Receipt = typeof receiptSchema.Type;
+
+export const savedPageSchema = Schema.Struct({
+  saved: Schema.Literal(true),
+  articleId: receiptSchema.fields.articleId,
+  title: Schema.String.check(Schema.isMaxLength(500)),
+  readUrl: httpUrlSchema,
+  notes: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  marks: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  latestNote: Schema.NullOr(
+    Schema.Struct({
+      text: Schema.String.check(Schema.isMaxLength(240)),
+      updatedAt: Schema.Finite,
+    }),
+  ),
+});
+
+export type SavedPage = typeof savedPageSchema.Type;
+
+export const savedLookupSchema = Schema.Union([
+  Schema.Struct({ saved: Schema.Literal(false) }),
+  savedPageSchema,
+]);
 
 export const strict = {
   onExcessProperty: "error",
@@ -51,26 +75,7 @@ export function byteLength(value: unknown): number {
   return new TextEncoder().encode(JSON.stringify(value)).byteLength;
 }
 
-export function parseReaderOrigin(value: string): string | null {
-  try {
-    const url = new URL(value);
-    const local = ["localhost", "127.0.0.1"].includes(url.hostname);
-    if (
-      (url.protocol !== "https:" && !(local && url.protocol === "http:")) ||
-      url.username ||
-      url.password ||
-      url.pathname !== "/" ||
-      url.search ||
-      url.hash ||
-      url.hostname.includes("*")
-    ) {
-      return null;
-    }
-    return url.origin;
-  } catch {
-    return null;
-  }
-}
+export { parseReaderOrigin } from "./origin";
 
 export function safeReadUrl(receipt: Receipt, origin: string): string | null {
   const url = new URL(receipt.readUrl);
