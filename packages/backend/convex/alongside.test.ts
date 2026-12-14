@@ -895,6 +895,24 @@ describe("the pass", () => {
       expect(f.prompts).toHaveLength(1);
     });
 
+    it("reads the end of a text in a thirteenth section when twelve cannot hold it", async () => {
+      const size = 26_249;
+      const filler = "claim ".repeat(size);
+      const end = "The last claim holds at the very end.";
+      const lines = Array.from({ length: 16 }, () => filler.slice(0, size));
+      lines[15] = `${filler.slice(0, size - end.length - 1)} ${end}`;
+      const content = lines.join("\n");
+      expect(sectionRanges(content)).toHaveLength(13);
+      const f = await run(
+        () => ({ annotations: [candidate(end, "A point from the very end.")] }),
+        { content },
+      );
+      expect(await f.request(11)).toBe("scheduled");
+      const [note] = await f.notes();
+      expect(note.anchorStartOffset).toBe(content.indexOf(end));
+      expect(await f.request(12)).toBe("ineligible");
+    });
+
     it("still skips a section the import pass read, when nothing has changed", async () => {
       const f = await run(() => ({ annotations: [] }), { content: LONG });
       expect(LONG_SECTIONS[1].end).toBeLessThan(120_000);
