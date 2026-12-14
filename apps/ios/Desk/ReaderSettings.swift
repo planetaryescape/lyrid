@@ -183,6 +183,17 @@ struct ReaderSettings: View {
           }
         }
       }
+      if account.signedIn {
+        Section {
+          OfflineControls()
+        } header: {
+          Text("Offline reading")
+        } footer: {
+          Text(
+            "Marginalia keeps your unread articles and unfinished books on this device, with their pictures, highlights and notes. Finished items leave this device. If you turn this off, the automatic copies leave too. Articles you downloaded yourself and unsent changes stay. Licensed Bible editions need a connection."
+          ).foregroundStyle(DeskColor.muted)
+        }
+      }
       FeedbackSection()
       Section {
         ForEach(LegalPage.allCases, id: \.self) { page in

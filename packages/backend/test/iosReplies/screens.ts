@@ -38,7 +38,6 @@ export async function openScreens(
   for (const path of [
     "apiTokens:list",
     "articleMetadata:counts",
-    "articles:listUnread",
     "auth:currentReader",
     "bible:activeLicensedReading",
     "bible:preferences",
@@ -99,6 +98,18 @@ export async function openScreens(
     "userNotes:listByArticle",
   ])
     await query(path, part, "book");
+  await query("offlineSync:manifest", page(25));
+  await query(
+    "offlineSync:manifest",
+    {
+      paginationOpts: { numItems: 25, cursor: "offline-articles-v1:" },
+    },
+    "articles",
+  );
+  await query("offlineSync:articleBundle", {
+    articleId: book.articleId,
+    paged: true,
+  });
   await query("readerBootstrap:get", { articleId: bible.articleId }, "bible");
   await query("readerBootstrap:get", { articleId: library.tide[1] }, "feed");
   await query(

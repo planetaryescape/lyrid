@@ -116,6 +116,9 @@ extension AccountReader {
         library.stories[index].sync?.response = nil
       }
     }
-    library.save()
+    do {
+      try await library.persistAside()
+      library.onSave?()
+    } catch { library.message = error.plain }
   }
 }
