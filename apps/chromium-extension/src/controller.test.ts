@@ -73,7 +73,6 @@ async function scenario() {
               readUrl: `${server.url.origin}/read/${page.id}`,
               notes: 0,
               marks: 0,
-              latestNote: null,
             })
           : Response.json({ saved: false });
       }
@@ -643,8 +642,9 @@ test("undo removes a queued capture before it is sent", async () => {
   const id = queued.view?.items[0]?.id;
   const undone = await s.command({ type: "undo", id });
   expect(undone.undo).toBe("removed");
+  expect(undone.message).toContain("never reached your library");
   expect(undone.view?.items).toHaveLength(0);
-  expect(s.bodies).toHaveLength(0);
+  expect(s.articles.size).toBe(0);
 });
 
 test("undo deletes a saved article and keeps one the reader wrote on", async () => {
@@ -668,4 +668,30 @@ test("undo deletes a saved article and keeps one the reader wrote on", async () 
     (await s.command({ type: "lookup", url: "https://example.com/article" }))
       .saved,
   ).toBeNull();
+});
+
+test("undo of a queued save checks the reader when its reply was lost", async () => {
+  const s = await scenario();
+  const queued = await s.queue();
+  const id = queued.view?.items[0]?.id;
+  s.mode("lost");
+  await s.command({ type: "pump" });
+  expect(s.articles.size).toBe(1);
+  const undone = await s.command({ type: "undo", id });
+  expect(undone.undo).toBe("removed");
+  expect(undone.message).toContain("Removed from your library");
+  expect(s.articles.size).toBe(0);
+  expect(undone.view?.items).toHaveLength(0);
+});
+
+test("manual retry sends the capture whose card was used", async () => {
+  const s = await scenario();
+  await s.queue("First article");
+  const second = await s.queue("Second article");
+  const id = second.view?.items[1]?.id;
+  await s.command({ type: "retry", id });
+  await s.command({ type: "pump", id });
+  expect(s.bodies).toHaveLength(1);
+  expect(JSON.parse(s.bodies[0] ?? "{}").title).toBe("Second article");
+  expect(s.articles.size).toBe(1);
 });

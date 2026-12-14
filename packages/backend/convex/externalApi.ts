@@ -69,20 +69,12 @@ export const savedByUrl = internalQuery({
         )
         .take(500),
     ]);
-    const own = notes.filter((note) => note.userId === args.userId);
-    const latest = own.sort((a, b) => b.updatedAt - a.updatedAt)[0];
     return {
       saved: true as const,
       articleId: article._id,
       title: article.title,
-      notes: own.length,
+      notes: notes.filter((note) => note.userId === args.userId).length,
       marks: marks.filter((mark) => mark.userId === args.userId).length,
-      latestNote: latest
-        ? {
-            text: latest.contentPlain.slice(0, 240),
-            updatedAt: latest.updatedAt,
-          }
-        : null,
     };
   },
 });

@@ -179,13 +179,58 @@ export class Controller extends Context.Service<
               break;
             }
             if (item.kind === "pending") {
-              state = {
-                ...state,
-                items: state.items.filter((value) => value !== item),
+              const remove = () => {
+                state = {
+                  ...state,
+                  items: state.items.filter((value) => value !== item),
+                };
               };
-              message =
-                "Removed from the queue. It never reached your library.";
-              undone = "removed";
+              if (!item.article.url) {
+                remove();
+                message = "Removed from the queue. It had no web address.";
+                undone = "removed";
+                break;
+              }
+              const found = yield* delivery.lookup(config, item.article.url);
+              if (found.kind === "none") {
+                remove();
+                message =
+                  "Removed from the queue. It never reached your library.";
+                undone = "removed";
+                break;
+              }
+              if (found.kind === "auth") {
+                state = { ...state, authBlocked: true };
+                message =
+                  "Marginalia refused the saved token. Sign in again, then undo.";
+                undone = "failed";
+                break;
+              }
+              if (found.kind === "failed") {
+                message =
+                  "Couldn't check your library. The queued save is still here.";
+                undone = "failed";
+                break;
+              }
+              const result = yield* delivery.undo(config, found.page.articleId);
+              if (result === "deleted" || result === "missing") {
+                remove();
+                message = "Removed from your library.";
+                undone = "removed";
+              } else if (result === "has_notes") {
+                message =
+                  "You've written on this article, so it stays in your library.";
+                undone = "kept";
+              } else if (result === "auth") {
+                state = { ...state, authBlocked: true };
+                message =
+                  "Marginalia refused the saved token. Sign in again, then undo.";
+                undone = "failed";
+              } else {
+                message =
+                  "Couldn't reach the reader. The article may still be there.";
+                undone = "failed";
+              }
               break;
             }
             const result = yield* delivery.undo(config, item.receipt.articleId);
@@ -255,8 +300,12 @@ export class Controller extends Context.Service<
             const now = yield* Clock.currentTimeMillis;
             if (!config || state.authBlocked || state.blockedUntil > now) break;
             if (!(yield* permission.contains(config.origin))) break;
-            const index = state.items.findIndex((item) =>
-              eligible(item, config.binding, now),
+            const index = state.items.findIndex(
+              (item) =>
+                eligible(item, config.binding, now) &&
+                (command.id === undefined ||
+                  (item.kind === "pending" &&
+                    item.article.externalId === command.id)),
             );
             const item = state.items[index];
             if (!item || item.kind !== "pending") break;

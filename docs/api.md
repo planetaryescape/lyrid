@@ -79,11 +79,7 @@ GET /api/v1/saved?url=https%3A%2F%2Fexample.com%2Fthree-pane
   "title": "The quiet death of the three-pane layout",
   "readUrl": "https://reader.bhekani.com/read/k57…",
   "notes": 1,
-  "marks": 3,
-  "latestNote": {
-    "text": "Every reader copied the window.",
-    "updatedAt": 1760000000000
-  }
+  "marks": 3
 }
 ```
 
@@ -91,9 +87,8 @@ GET /api/v1/saved?url=https%3A%2F%2Fexample.com%2Fthree-pane
 extension sends the page address without its fragment. A URL that is missing or
 not `http`/`https` answers `400 invalid_request`. An address not in this
 library answers `200 { "saved": false }`. `notes` counts this reader's notes on
-the article (at most 100 are counted), `marks` counts highlights and underlines
-(at most 500), and `latestNote` is the most recently updated note's plain text
-trimmed to 240 characters.
+the article (at most 100 are counted) and `marks` counts highlights and
+underlines (at most 500). The response carries no note text.
 
 ## Undo an app's article
 

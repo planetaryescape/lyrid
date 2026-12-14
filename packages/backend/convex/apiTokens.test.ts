@@ -241,10 +241,6 @@ describe("knowing and undoing an extension save", () => {
       notes: 1,
       marks: 1,
       readUrl: expect.stringMatching(/\/read\/[a-zA-Z0-9_-]+$/),
-      latestNote: {
-        text: "Every reader copied the window.",
-        updatedAt: expect.any(Number),
-      },
     });
     expect((await savedByUrl(t, token, "not a url")).status).toBe(400);
   });
