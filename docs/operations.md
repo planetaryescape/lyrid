@@ -162,7 +162,7 @@ cd packages/backend
 bunx convex dev --once
 ```
 
-Set `NEXT_PUBLIC_CONVEX_URL` and `NEXT_PUBLIC_CONVEX_SITE_URL` in Vercel to the chosen backend URLs. Never include backend provider keys in Vercel public variables. From the repository root:
+Set `NEXT_PUBLIC_CONVEX_URL` and `NEXT_PUBLIC_CONVEX_SITE_URL` in Vercel to the chosen backend URLs. Never include backend provider keys in Vercel public variables. The commands below name the existing reader's Vercel project and scope. For a new installation, replace both with your own in every command. From the repository root:
 
 ```bash
 vercel link --yes --project marginalia --scope planetaryescape
@@ -170,16 +170,22 @@ vercel pull --yes --environment=production --scope planetaryescape
 grep -F '[SENSITIVE]' .vercel/.env.production.local
 ```
 
-Vercel hides sensitive variables from `vercel pull`, and a build accepts the placeholder without an error. If the `grep` finds `NEXT_PUBLIC_CONVEX_SITE_URL`, replace the placeholder in that ignored file with the backend's `.convex.site` address. Then build, and upload without moving the reader domain:
+Vercel hides sensitive variables from `vercel pull`, and a build accepts the placeholder without an error. If the `grep` finds `NEXT_PUBLIC_CONVEX_SITE_URL`, replace the placeholder in that ignored file with the backend's `.convex.site` address. A variable that is already set in the shell replaces the pulled value, so the build command removes both Convex URLs from its environment. Build, then check the output:
 
 ```bash
-vercel build --yes --prod
+env -u NEXT_PUBLIC_CONVEX_URL -u NEXT_PUBLIC_CONVEX_SITE_URL vercel build --yes --prod
 grep -rlF '[SENSITIVE]' .vercel/output
+grep -rhoE 'https://[a-z0-9.-]+\.convex\.(cloud|site)' .vercel/output | sort -u
+```
+
+The first `grep` must find nothing. The second must list the chosen backend's `.convex.cloud` and `.convex.site` addresses. The only other address is `happy-otter-123`, an example inside the Convex library. Then upload without moving the reader domain:
+
+```bash
 vercel deploy --prebuilt --prod --skip-domain --yes --scope planetaryescape
 vercel curl /api/auth/get-session --deployment <new-url> -- -s -i
 ```
 
-The second `grep` must find nothing and the auth request must return 200. Only then move the reader domain:
+The auth request must return 200. Only then move the reader domain:
 
 ```bash
 vercel promote <new-url> --yes --scope planetaryescape
