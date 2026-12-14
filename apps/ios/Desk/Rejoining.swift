@@ -110,6 +110,8 @@ extension Story {
       }
       if let match {
         let held = all[match]
+        all[match].asked = held.asked ?? thread.asked
+        thread.asked = all[match].asked
         if held.turns.starts(with: thread.turns) { continue }
         if thread.turns.starts(with: held.turns) {
           let unsent = held.dirty || (held.kept && !thread.onAccount)
@@ -185,6 +187,7 @@ extension Library {
     stories[here] = stored.following(shown)
     shown.id = stored.id
     shown.threads = shown.threads?.filter(\.onAccount)
+    shown.drafts = nil
     twins[there] = shown
   }
 

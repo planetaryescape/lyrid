@@ -48,8 +48,8 @@ extension AccountReader {
       if rows.isEmpty, !state.marks.isEmpty || state.ink?.isEmpty == false {
         try await stillHeld(scope)
       }
-      try await exchangeMarks(&updated, state: &state, rows: rows)
-      try await exchangeInk(&updated, state: &state, rows: rows)
+      let removed = try await exchangeMarks(&updated, state: &state, rows: rows)
+      try await exchangeInk(&updated, state: &state, rows: rows, removed: removed)
     }
     if refresh || (start.keptAnswers ?? [:]) != state.answers || state.threadsWaiting(start) {
       let rows: [AccountAnswer] = try await query("companionThreads:listByArticle", scope)
@@ -277,6 +277,7 @@ extension AccountReader {
     library.stories[i].sync?.notes[index] = state.notes[index]
     library.stories[i].sync?.sendingNotes = state.sendingNotes
     library.stories[i].sync?.noteKeys = state.noteKeys
+    library.stories[i].sync?.noteTries = state.noteTries
     try library.persist()
   }
 
@@ -285,17 +286,22 @@ extension AccountReader {
   {
     var removed = Set<String>()
     let indices = Set(state.notes.keys).union(story.notes.keys).union(
-      (state.sendingNotes ?? [:]).keys)
+      (state.sendingNotes ?? [:]).keys
+    ).union((state.noteKeys ?? [:]).keys)
     for i in indices where story.paragraphs.indices.contains(i) {
       let attempted = state.sendingNotes?[i]
-      if let attempted {
-        if let accepted = rows.first(where: {
-          $0.selectedText == story.paragraphs[i] && $0.contentPlain == attempted
-            && $0.content == Self.noteHTML(attempted)
+      let key = state.noteKeys?[i]
+      if attempted != nil || key != nil {
+        let tries = state.noteTries?[i] ?? [attempted].compactMap { $0 }
+        if let accepted = rows.first(where: { row in
+          if let key, row.clientKey == key.uuidString { return true }
+          return row.selectedText == story.paragraphs[i] && row.contentPlain == attempted
+            && row.content == attempted.map(Self.noteHTML)
         }) {
           state.noteIDs[i] = accepted._id
-          state.notes[i] = attempted
-          state.noteKeys?[i] = nil
+          state.notes[i] =
+            tries.first { accepted.content == Self.noteHTML($0) } ?? attempted ?? tries.last
+          state.settleNote(i)
         }
         state.sendingNotes?[i] = nil
         try recordNote(i, in: story, state: state)
@@ -306,7 +312,7 @@ extension AccountReader {
       if local == old {
         story.notes[i] = row?.contentPlain
         if row == nil { state.noteIDs[i] = nil }
-        state.noteKeys?[i] = nil
+        if local != nil { state.settleNote(i) }
         continue
       }
       if let local,
@@ -316,7 +322,7 @@ extension AccountReader {
         })
       {
         state.noteIDs[i] = existing._id
-        state.noteKeys?[i] = nil
+        state.settleNote(i)
         continue
       }
       let unchanged =
@@ -326,9 +332,10 @@ extension AccountReader {
         state.sendingNotes?[i] = local
         let updating = unchanged && row != nil
         let earlier = updating ? nil : state.noteKeys?[i]
+        let tries = earlier == nil ? [] : state.noteTries?[i] ?? []
         if !updating {
-          state.noteKeys = state.noteKeys ?? [:]
-          state.noteKeys?[i] = earlier ?? UUID()
+          state.noteKeys = (state.noteKeys ?? [:]).merging([i: earlier ?? UUID()]) { $1 }
+          state.noteTries = (state.noteTries ?? [:]).merging([i: tries + [local]]) { $1 }
         }
         try recordNote(i, in: story, state: state)
         var args: [String: Any] = ["contentPlain": local, "content": Self.noteHTML(local)]
@@ -339,7 +346,7 @@ extension AccountReader {
           args.merge(state.scope) { _, b in b }
           args["selectedText"] = story.paragraphs[i]
           state.noteIDs[i] = try await createNote(
-            args, key: state.noteKeys?[i], again: earlier != nil, after: attempted)
+            args, key: state.noteKeys?[i], again: earlier != nil, after: tries)
         }
       } else {
         if unchanged, let row {
@@ -350,7 +357,7 @@ extension AccountReader {
       }
       state.notes[i] = local
       state.sendingNotes?[i] = nil
-      state.noteKeys?[i] = nil
+      state.settleNote(i)
       try recordNote(i, in: story, state: state)
     }
     state.notes = story.notes
@@ -359,7 +366,7 @@ extension AccountReader {
     }
   }
 
-  private func createNote(_ args: [String: Any], key: UUID?, again: Bool, after attempted: String?)
+  private func createNote(_ args: [String: Any], key: UUID?, again: Bool, after tries: [String])
     async throws -> String
   {
     struct Body: Decodable { let content: String }
@@ -369,7 +376,7 @@ extension AccountReader {
     guard again else { return id }
     let kept: Body? = try await query("userNotes:getBody", ["noteId": id])
     guard let kept, kept.content != args["content"] as? String else { return id }
-    guard let attempted, kept.content == Self.noteHTML(attempted) else {
+    guard tries.contains(where: { kept.content == Self.noteHTML($0) }) else {
       return try await mutate("userNotes:create", args)
     }
     let words = args.filter { ["content", "contentPlain"].contains($0.key) }
@@ -378,18 +385,21 @@ extension AccountReader {
   }
 
   func changeUnlisted(_ path: String, _ args: [String: Any]) async throws -> Bool {
-    do {
-      try await send(path, args)
-      return true
-    } catch {
-      guard error is Refusal || error as? ReaderError == .service else { throw error }
-      return false
+    for _ in 0..<2 {
+      do {
+        try await send(path, args)
+        return true
+      } catch {
+        guard error is Refusal || error as? ReaderError == .service else { throw error }
+      }
     }
+    return false
   }
 
   private func exchangeMarks(_ story: inout Story, state: inout ReaderSync, rows: [AccountMark])
-    async throws
+    async throws -> Set<String>
   {
+    var removed = Set<String>()
     let owned = Set(state.marks.values)
     for (i, id) in state.marks {
       let listed = rows.contains { $0._id == id }
@@ -408,12 +418,15 @@ extension AccountReader {
     for (i, key) in state.markKeys ?? [:] where !story.marks.contains(i) {
       guard let late = rows.first(where: { $0.clientKey == key.uuidString }) else { continue }
       try await send("highlights:remove", ["highlightId": late._id])
+      removed.insert(late._id)
       state.markKeys?[i] = nil
     }
     for i in story.marks where state.marks[i] == nil && story.paragraphs.indices.contains(i) {
       let text = story.paragraphs[i]
+      let key = state.markKeys?[i]
       if let same = rows.first(where: { row in
-        story.native(row.paragraphIndex) == i && row.text == text && row.kind == "highlight"
+        if let key, row.clientKey == key.uuidString { return true }
+        return story.native(row.paragraphIndex) == i && row.text == text && row.kind == "highlight"
           && row.source != "reader"
           && !(state.ink ?? [:]).values.contains(where: { ink in ink.remote == row._id })
       }) {
@@ -422,7 +435,7 @@ extension AccountReader {
         guard let library, owner == story.accountID,
           let place = library.stories.firstIndex(where: { $0.id == story.id })
         else { throw ReaderError.login }
-        let key = state.markKeys?[i] ?? UUID()
+        let key = key ?? UUID()
         state.markKeys = state.markKeys ?? [:]
         state.markKeys?[i] = key
         library.stories[place].sync?.markKeys = state.markKeys
@@ -442,6 +455,7 @@ extension AccountReader {
         if owned.contains(row._id) || state.marks.values.contains(row._id) { return nil }
         return story.anchor(row.text, at: story.native(row.paragraphIndex))
       })
+    return removed
   }
 
   private func exchangeAnswers(_ story: inout Story, state: inout ReaderSync, rows: [AccountAnswer])

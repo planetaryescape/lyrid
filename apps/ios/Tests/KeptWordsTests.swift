@@ -482,6 +482,40 @@ import XCTest
     XCTAssertNil(library.stories[0].drafts)
   }
 
+  func testANoteIsOnDiskBeforeItsFirstSaveLeaves() async throws {
+    try library.add(story())
+    let draft = NoteDraft(quote: "Second line")
+    let attempt = NoteAttempt()
+    var held = [String]()
+    attempt.saving = { [unowned self] in
+      library.stories[0].keep("Yes", for: draft, after: attempt.record)
+      library.save()
+    }
+    reader.transport = { [unowned self] _, path, _ in
+      guard path == "userNotes:create" else { return Data("[]".utf8) }
+      let reopened = Library(directory: folder)
+      reopened.activate("a")
+      held = reopened.stories.first?.resuming(draft)?.attempt.sent.map(\.content) ?? []
+      throw ReaderError.service
+    }
+    try? await reader.write("Yes", draft: draft, in: library.stories[0].id, after: attempt)
+    XCTAssertEqual(held, ["<p>Yes</p>"])
+  }
+
+  func testAPassageThatOnlyStartsLikeThisEditionIsNotKept() {
+    var passage = story()
+    passage.scripture = Scripture(reference: "John 1", displayVersionId: 1)
+    let quote = "First line\nLicensed wording"
+    passage.keep("Mine", for: NoteDraft(quote: quote), after: NoteAttempt.Record())
+    XCTAssertEqual(passage.unfinished.map(\.draft.quote), [""])
+    var sync = ReaderSync(article: "article")
+    sync.noteRows = [AccountNote(_id: "n", selectedText: quote, contentPlain: "Mine")]
+    passage.sync = sync
+    XCTAssertEqual(passage.holdingOnlyItsOwnWords().sync?.noteRows?.map(\.selectedText), [""])
+    passage.keep("Both", for: NoteDraft(quote: "First line\nSecond line"), after: .init())
+    XCTAssertTrue(passage.unfinished.contains { $0.draft.quote == "First line\nSecond line" })
+  }
+
   func testAnUnfinishedNoteNeverKeepsLicensedWording() {
     var passage = story()
     passage.scripture = Scripture(reference: "John 1", displayVersionId: 1)

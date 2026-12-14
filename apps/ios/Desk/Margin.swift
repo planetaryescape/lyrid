@@ -230,10 +230,10 @@ struct Margin: View {
     library.save()
   }
 
-  private func ask(_ mode: AnswerThread.Mode, _ asked: String? = nil) {
+  @discardableResult private func ask(_ mode: AnswerThread.Mode, _ asked: String? = nil) -> Bool {
     guard selection.utf16.count <= 4000 || (selected == nil && end == index) else {
       failure = "Select a shorter passage to ask about."
-      return
+      return false
     }
     failure = nil
     writing = false
@@ -243,5 +243,6 @@ struct Margin: View {
     story.put(thread)
     conversations.begin(thread, in: story, library: library, account: account)
     newest = thread.id
+    return true
   }
 }

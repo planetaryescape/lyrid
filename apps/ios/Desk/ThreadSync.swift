@@ -49,7 +49,9 @@ extension AccountReader {
         guard threads[index].refused != true,
           threads[index].turns.count <= remote.turns.count || threads[index].kept
         else { continue }
+        let asked = threads[index].asked
         threads[index] = remote
+        threads[index].asked = asked
       } else {
         threads.append(remote)
       }

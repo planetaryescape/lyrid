@@ -13,6 +13,7 @@ import SwiftUI
   }
 
   private(set) var record: Record
+  var saving: () -> Void = {}
   let resumed: Bool
 
   nonisolated init(_ record: Record? = nil) {
@@ -25,6 +26,7 @@ import SwiftUI
   func record(_ content: String, for words: String? = nil, seen: Set<String>) {
     if sent.isEmpty { record.seen = seen }
     record.sent.append(Record.Sent(words: words ?? content, content: content))
+    saving()
   }
 
   func key(on quote: String) -> String {
@@ -114,6 +116,9 @@ struct NoteEditor: View {
   ]
 
   private var source: NoteDraft { opened ?? draft }
+  private var changed: Bool {
+    text != start || (source.note != nil && !attempt.sent.isEmpty)
+  }
   private var quote: String { source.note?.selectedText ?? source.quote }
 
   var body: some View {
@@ -141,7 +146,7 @@ struct NoteEditor: View {
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button("Cancel") { if text == start { dismiss() } else { leaving = true } }
+          Button("Cancel") { if changed { leaving = true } else { finish() } }
             .confirmationDialog(
               "Discard your changes?", isPresented: $leaving, titleVisibility: .visible
             ) {
@@ -158,13 +163,13 @@ struct NoteEditor: View {
           }
         }
         ToolbarItem(placement: .confirmationAction) {
-          Button("Save") { save() }.disabled(text.trimmed.isEmpty || text == start)
+          Button("Save") { save() }.disabled(text.trimmed.isEmpty || !changed)
         }
       }
       .disabled(busy)
     }
     .tint(DeskColor.ink).foregroundStyle(DeskColor.ink).presentationBackground(DeskColor.page)
-    .interactiveDismissDisabled(busy || text != start)
+    .interactiveDismissDisabled(busy || changed)
     .onAppear(perform: open)
     .onChange(of: text) { if opened != nil { keep() } }
     .modifier(Autosave(value: text))
@@ -186,7 +191,7 @@ struct NoteEditor: View {
   }
 
   private func keep() {
-    if text == start && attempt.sent.isEmpty {
+    if text.trimmed.isEmpty || !changed {
       story.finish(source)
     } else {
       story.keep(text, for: source, after: attempt.record)
@@ -233,8 +238,15 @@ struct NoteEditor: View {
     guard !busy else { return }
     busy = true
     problem = nil
+    attempt.saving = {
+      keep()
+      library.save()
+    }
     Task {
-      defer { busy = false }
+      defer {
+        attempt.saving = {}
+        busy = false
+      }
       do {
         try await account.write(
           deleting ? nil : text, draft: source, in: story.id, after: attempt)

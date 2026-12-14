@@ -147,6 +147,34 @@ import XCTest
     XCTAssertEqual(item.threads?.last?.transcript, "22")
   }
 
+  func testAQuestionWithoutAnAnswerIsKept() async throws {
+    try library.add(story())
+    let id = library.stories[0].id
+    let talk = Conversations()
+    reader.transport = { _, _, _ in throw ReaderError.unreachable }
+    var thread = AnswerThread(mode: .ask, selection: "First line", question: "Why?", paragraph: 0)
+    library.stories[0].put(thread)
+    library.stories[0].tidyThreads()
+    XCTAssertEqual(library.stories[0].threads?.map(\.question), ["Why?"])
+    thread.turns = [.answer("Because.")]
+    library.put(thread, in: id)
+    talk.begin(
+      thread, history: thread.turns + [.reader("And then?")], in: library.stories[0],
+      library: library, account: reader)
+    XCTAssertEqual(library.thread(thread.id, in: id)?.asked, "And then?")
+    XCTAssertEqual(library.thread(thread.id, in: id)?.turns, [.answer("Because.")])
+    talk.stop(thread.id)
+    reader.transport = { _, _, _ in Data("\"Then tea.\"".utf8) }
+    talk.begin(
+      thread, history: thread.turns + [.reader("And then?")], in: library.stories[0],
+      library: library, account: reader)
+    for _ in 0..<200 where talk.live[thread.id] != nil {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTAssertNil(library.thread(thread.id, in: id)?.asked)
+    XCTAssertEqual(library.thread(thread.id, in: id)?.turns.count, 3)
+  }
+
   func testANoteIsWrittenEditedAndDeletedFromTheReader() async throws {
     try library.add(story())
     let id = library.stories[0].id
