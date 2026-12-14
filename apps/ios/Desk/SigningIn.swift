@@ -29,7 +29,7 @@ import SwiftUI
   private(set) var email = ""
   private(set) var codesOn = false
   private(set) var loaded = false
-  private(set) var failed = false
+  private(set) var failure: String?
   private(set) var busy = false
   var setup: Authenticator?
   var problem: String?
@@ -37,7 +37,7 @@ import SwiftUI
   var notice: String?
 
   func load(_ account: AccountReader) async {
-    failed = false
+    failure = nil
     do {
       let session: Session? = try await account.auth("/get-session")
       guard let session else { throw ReaderError.login }
@@ -45,7 +45,7 @@ import SwiftUI
       email = session.user.email ?? ""
       codesOn = session.user.twoFactorEnabled == true
       loaded = true
-    } catch { if !Task.isCancelled { failed = true } }
+    } catch { if !Task.isCancelled { failure = error.blocking("Couldn’t load your sign-in methods.") } }
   }
 
   func add(
@@ -166,11 +166,8 @@ struct SigningIn: View {
         } footer: {
           Text("Use your password when a passkey isn’t available.").foregroundStyle(DeskColor.muted)
         }
-      } else if methods.failed {
-        Section {
-          Problem("Couldn’t load your sign-in methods.")
-          Button("Try again") { Task { await methods.load(account) } }
-        }
+      } else if let failure = methods.failure {
+        Section { RetryRow(message: failure) { Task { await methods.load(account) } } }
       } else {
         ProgressView("Loading…")
       }

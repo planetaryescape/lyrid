@@ -311,15 +311,20 @@ struct OfflineCopies {
   var failure: String?
   private(set) var failedID: String?
   private(set) var retriable = false
+  private(set) var subject = "article"
   @ObservationIgnored private var task: Task<Void, Never>?
   @ObservationIgnored private var work: (@MainActor () async throws -> Void)?
 
   func again() {
-    if let failedID, let work { begin(failedID, work) }
+    if let failedID, let work { begin(failedID, of: subject, work) }
   }
 
-  func begin(_ id: String, _ work: @escaping @MainActor () async throws -> Void) {
+  func begin(
+    _ id: String, of subject: String = "article",
+    _ work: @escaping @MainActor () async throws -> Void
+  ) {
     guard active != id else { return }
+    self.subject = subject
     self.work = work
     task?.cancel()
     active = id

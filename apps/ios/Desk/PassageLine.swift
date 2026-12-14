@@ -25,7 +25,7 @@ struct PassageLine: View {
   }
 
   private var wash: UIColor? {
-    if story.marks.contains(index) { return PassageInk.tint("yellow").withAlphaComponent(0.28) }
+    if story.marks.contains(index) { return PassageInk.tint("yellow") }
     return speaking ? UIColor(DeskColor.lit) : nil
   }
 
@@ -87,8 +87,15 @@ struct PassageLine: View {
         Text(verse.text).font(Font(type.choice.face.font(size)))
           .lineSpacing(size * type.choice.spacing).foregroundStyle(DeskColor.ink)
           .background(wash.map { Color(uiColor: $0) } ?? .clear)
-          .underline(story.strokes(index).contains { $0.kind != "highlight" })
           .textSelection(.enabled)
+      }
+      ForEach(story.strokes(index)) { stroke in
+        Label {
+          Text("Your \(stroke.kind) in the World English Bible: “\(stroke.text)”").lineLimit(2)
+        } icon: {
+          Circle().fill(Color(uiColor: PassageInk.tint(stroke.color))).frame(width: 8, height: 8)
+        }
+        .font(.caption).foregroundStyle(DeskColor.soft)
       }
       ForEach(verse.notes, id: \.self) { note in
         Text(note).font(.caption).foregroundStyle(DeskColor.muted)

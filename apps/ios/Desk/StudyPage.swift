@@ -32,8 +32,9 @@ struct StudyPage: View {
           if let run = session.published { result(run) }
           controls
         } else if session.failed {
-          Problem("This saved study could not load. Check your connection and try again.")
-          Button("Try again") { Task { await session.load(account) } }.buttonStyle(DeskButton())
+          RetryRow(message: "This saved study could not load. Check your connection.") {
+            Task { await session.load(account) }
+          }
         } else {
           ProgressView("Opening the study…")
         }
@@ -102,13 +103,12 @@ struct StudyPage: View {
         open: { evidence = StudyCitation(run: run.runId, source: $0) })
       StudyCoverage(run: run)
     } else if session.resultFailed {
-      Problem("The findings could not load. Check your connection and try again.")
-      Button("Try again") {
+      RetryRow(message: "The findings could not load. Check your connection.") {
         Task {
           await session.load(account)
           await session.loadResult(account)
         }
-      }.buttonStyle(DeskButton())
+      }
     } else {
       ProgressView("Loading the findings…")
     }
@@ -130,7 +130,7 @@ struct StudyPage: View {
           .buttonStyle(DeskButton()).disabled(session.busy)
           if session.refused { fresh(study.selection) }
         }
-        Text("A new run uses your AI provider and can cost money.").font(.footnote)
+        Text("A new run can cost money.").font(.footnote)
           .foregroundStyle(DeskColor.muted)
       }
       if let problem = session.problem ?? desk.problem { Problem(problem) }

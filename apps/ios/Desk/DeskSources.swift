@@ -63,9 +63,9 @@ struct DeskSourceMenu: View {
       .accessibilityLabel("Look in")
       .accessibilityValue(sources.scope.label)
       if let refused = sources.refused {
-        Problem("Your account didn’t save this choice.")
-        Button("Try again") { Task { await sources.choose(refused, account) } }
-          .buttonStyle(DeskLink())
+        RetryRow(message: "Your account didn’t save this choice. Check your connection.") {
+          Task { await sources.choose(refused, account) }
+        }
       }
     }
   }

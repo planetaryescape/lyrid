@@ -72,23 +72,19 @@ struct ReadingRoom: View {
             if dictionary {
               RoomDictionary(date: date, open: open, visit: visit)
             } else {
-              Picker("Reading period", selection: $period) {
+              PaperMenu(title: "Reading period", shown: period.label, selection: $period) {
                 ForEach(RoomPeriod.allCases, id: \.self) { period in
                   Text(period.label).tag(period)
                 }
-              }.pickerStyle(.menu).frame(minHeight: 44)
+              }
               if celebration.failed {
-                VStack(alignment: .leading, spacing: 4) {
-                  Problem("Daily page tracking could not start.")
-                  Button("Try again") { Task { await celebration.check(account) } }
-                    .buttonStyle(DeskButton())
+                RetryRow(message: "Daily page tracking could not start. Check your connection.") {
+                  Task { await celebration.check(account) }
                 }
               }
               if trouble.widespread {
-                VStack(alignment: .leading, spacing: 4) {
-                  Problem("Couldn’t load your reading. Check your connection and try again.")
-                  Button("Try again", action: refresh).buttonStyle(DeskButton())
-                }
+                RetryRow(
+                  message: "Couldn’t load your reading. Check your connection.", retry: refresh)
               }
               reports.id(period)
               if !trouble.widespread {
@@ -222,11 +218,7 @@ struct RoomPanel<Value: Decodable, Content: View>: View {
         content(value)
       } else if let failure = load.failure {
         if trouble?.widespread != true {
-          VStack(alignment: .leading) {
-            Text("Couldn’t load \(title.lowercased()).").font(.headline)
-            Text(failure).foregroundStyle(DeskColor.muted)
-            Button("Try again") { attempt += 1 }.buttonStyle(RoomyButton())
-          }
+          RetryRow(message: "Couldn’t load \(title.lowercased()). \(failure)") { attempt += 1 }
         }
       } else {
         ProgressView(title)
@@ -278,8 +270,7 @@ struct RoomArticle: View {
         }
       }.buttonStyle(RoomyButton()).disabled(loading)
       if let failure {
-        Text(failure).foregroundStyle(DeskColor.muted)
-        Button("Try again") { loading = true }.buttonStyle(RoomyButton())
+        RetryRow(message: failure) { loading = true }
       }
     }
     .task(id: loading) {

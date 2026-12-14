@@ -62,7 +62,7 @@ struct PageSave: View {
             } description: {
               Text("Check your connection, then try again.")
             } actions: {
-              Button("Try again") { attempt += 1 }.buttonStyle(DeskButton(primary: true))
+              Button("Try again") { attempt += 1 }.buttonStyle(DeskButton())
             }
             .background(DeskColor.page)
           }

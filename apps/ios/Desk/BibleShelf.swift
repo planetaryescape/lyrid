@@ -33,7 +33,7 @@ struct BibleShelf: View {
   @State private var search = ""
   @State private var language = ""
   @State private var opening: Int?
-  @State private var failed = false
+  @State private var failure: String?
   @State private var retry: Int?
   @State private var openFailed = false
   @State private var reason: String?
@@ -44,7 +44,7 @@ struct BibleShelf: View {
     PaperList {
       if loading {
         ProgressView("Loading Bibles…")
-      } else if !enabled && !failed {
+      } else if !enabled && failure == nil {
         Section {
           NavigationLink("Enable Bible reading in Settings") { ReaderSettings() }
         }
@@ -67,11 +67,8 @@ struct BibleShelf: View {
             "Enter a reference and choose an edition. Study notes and summaries use the public-domain World English Bible. Licensed text stays online."
           ).foregroundStyle(DeskColor.muted)
         }
-        if failed {
-          Section {
-            Problem("Couldn’t load your Bibles.")
-            Button("Try again") { Task { await load() } }
-          }
+        if let failure {
+          Section { RetryRow(message: failure) { Task { await load() } } }
         } else {
           Section {
             Picker("Language", selection: $language) {
@@ -151,7 +148,7 @@ struct BibleShelf: View {
 
   private func load() async {
     loading = true
-    failed = false
+    failure = nil
     defer { loading = false }
     do {
       let settings: ScripturePreferences = try await account.query("bible:preferences")
@@ -161,6 +158,8 @@ struct BibleShelf: View {
           "action", "actions/bible:catalogue", [:])
         editions = BibleEdition.sorted(items)
       }
-    } catch { if !Task.isCancelled { failed = true } }
+    } catch {
+      if !Task.isCancelled { failure = error.blocking("Couldn’t load your Bibles.") }
+    }
   }
 }

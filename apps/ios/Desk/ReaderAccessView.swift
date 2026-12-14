@@ -14,8 +14,11 @@ struct ReaderAccessView: View {
       if let problem = model.problem { Section { Problem(problem) } }
       if let failure = model.failure {
         Section {
-          Problem(failure)
-          if !model.forbidden { Button("Try again") { Task { await model.load(account) } } }
+          if model.forbidden {
+            Problem(failure)
+          } else {
+            RetryRow(message: failure) { Task { await model.load(account) } }
+          }
         }
       }
       if model.loaded {

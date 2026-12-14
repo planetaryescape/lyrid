@@ -15,6 +15,16 @@ extension Error {
     return self is URLError ? ReaderError.unreachable.rawValue : ReaderError.service.rawValue
   }
 
+  func blocking(_ outcome: String) -> String {
+    switch self as? ReaderError {
+    case .login: plain
+    case .unreachable: "\(outcome) Marginalia can’t be reached. Check your connection."
+    case .service: "\(outcome) Marginalia couldn’t answer. Wait a moment, then try again."
+    case nil where self is URLError: ReaderError.unreachable.blocking(outcome)
+    default: "\(outcome) \(plain)"
+    }
+  }
+
   func told(_ fallback: String) -> String {
     if self as? ReaderError == .login { return "You’re signed out. Sign in, then try again." }
     return (self as? Refusal)?.reason ?? fallback
@@ -108,7 +118,7 @@ struct SignedOutBlank: View {
       }
     } actions: {
       if account.away {
-        Button("Try again") { account.reconnect() }.buttonStyle(DeskButton(primary: true))
+        Button("Try again") { account.reconnect() }.buttonStyle(DeskButton())
       } else if account.loading {
         ProgressView("Connecting…")
       } else {

@@ -20,9 +20,10 @@ import XCTest
 
   func start(
     theme chosen: String = "paper", signedIn: Bool = true, scene: String? = nil,
-    broken: Bool = false, failing: String? = nil, arrival: URL? = nil
+    broken: Bool = false, failing: String? = nil, arrival: URL? = nil,
+    automatic: Bool = false
   ) throws {
-    let theme = mode["JOURNEY_THEME"] ?? chosen
+    let theme = automatic ? "auto" : mode["JOURNEY_THEME"] ?? chosen
     let replies = try XCTUnwrap(
       Bundle(for: JourneyCase.self).url(forResource: "account", withExtension: "json"))
     app.launchEnvironment = ["MARGINALIA_REHEARSAL": replies.path, "MARGINALIA_THEME": theme]
@@ -108,8 +109,8 @@ import XCTest
       NSPredicate(format: "label CONTAINS[c] %@ OR value CONTAINS[c] %@", words, words)
     ).firstMatch
     _ = found.waitForExistence(timeout: 4)
-    for _ in 0..<12 where !(found.exists && found.isHittable) { scroll(down: false) }
-    for _ in 0..<12 where !(found.exists && found.isHittable) { scroll(down: true) }
+    for _ in 0..<30 where !(found.exists && found.isHittable) { scroll(down: false) }
+    for _ in 0..<30 where !(found.exists && found.isHittable) { scroll(down: true) }
     XCTAssertTrue(
       found.exists && found.isHittable, "\(words) can’t be reached", file: file, line: line)
     return found
@@ -185,6 +186,29 @@ import XCTest
     tap("20 minutes")
     tap("Read now")
     XCTAssertTrue(app.navigationBars.buttons["Reading style"].waitForExistence(timeout: 12))
+  }
+
+  func closeNotes(file: StaticString = #filePath, line: UInt = #line) {
+    let pane = app.descendants(matching: .any)["notes-pane"].firstMatch
+    if pane.waitForExistence(timeout: 3) {
+      let shut = pane.buttons["Close notes"].firstMatch
+      if shut.exists {
+        shut.tap()
+      } else {
+        app.typeKey("n", modifierFlags: [])
+      }
+      XCTAssertTrue(
+        pane.waitForNonExistence(timeout: 4), "The notes stayed open", file: file, line: line)
+      return
+    }
+    let sheet = app.navigationBars["Notes"]
+    if sheet.exists {
+      sheet.buttons["Done"].tap()
+      XCTAssertTrue(
+        sheet.waitForNonExistence(timeout: 4), "The notes stayed open", file: file, line: line)
+      return
+    }
+    app.typeKey("n", modifierFlags: [])
   }
 
   func back() { app.navigationBars.buttons.element(boundBy: 0).tap() }

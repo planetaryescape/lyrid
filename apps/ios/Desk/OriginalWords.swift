@@ -28,7 +28,7 @@ struct OriginalWords: View {
   @ViewBuilder private func words(_ verse: OriginalVerse) -> some View {
     VStack(alignment: .leading, spacing: 2) {
       Text("\(verse.reference) · \(verse.edition)")
-      Text("Original verse: \(verse.originalId)")
+      Text("Original verse: \(PassageReference.label(verse.originalId))")
     }.font(.footnote).foregroundStyle(DeskColor.muted)
     LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 8)], spacing: 8) {
       ForEach(verse.words.indices, id: \.self) { index in token(index, in: verse) }

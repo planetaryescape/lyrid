@@ -67,6 +67,7 @@ struct RoomDictionary: View {
   @State private var revision = 0
   @State private var preparing = false
   @State private var failure: String?
+  @FocusState private var typing: Bool
 
   private var args: [String: Any] {
     ["monthStart": date.monthStart, "monthEnd": date.monthEnd]
@@ -80,6 +81,7 @@ struct RoomDictionary: View {
       .autocorrectionDisabled().textInputAutocapitalization(.never)
       .padding(.horizontal, 16).frame(minHeight: 46).background(DeskColor.chip, in: .capsule)
       .submitLabel(.search).onSubmit { settled = query }
+      .focused($typing)
       .task(id: query) {
         do {
           try await Task.sleep(for: .milliseconds(300))
@@ -96,12 +98,15 @@ struct RoomDictionary: View {
         } else {
           RoomWordCount(summary: summary, args: args)
           if summary.complete {
-            Picker("Initial letter", selection: $letter) {
+            PaperMenu(
+              title: "Initial letter", shown: letter.isEmpty ? "All letters" : letter,
+              selection: $letter
+            ) {
               Text("All letters").tag("")
               ForEach(summary.letters.filter(\.hasWords), id: \.letter) { value in
                 Text(value.letter).tag(value.letter)
               }
-            }.pickerStyle(.menu).frame(minHeight: 44)
+            }
           } else {
             Text("Your older words aren’t sorted yet. Search covers only the page below.")
             Button("Sort more words") { prepare() }.buttonStyle(RoomyButton()).disabled(
@@ -123,6 +128,7 @@ struct RoomDictionary: View {
         }
       }.id(revision)
     }
+    .listKeys(search: $typing)
   }
 
   private func prepare() {
@@ -205,6 +211,12 @@ private struct RoomHeads: View {
   let open: (Story) -> Void
   let visit: (URL) -> Void
   @State private var cursors = [String]()
+  @State private var cursor: String?
+  @State private var expanded = Set<String>()
+
+  private func unfold(_ word: String) {
+    if expanded.remove(word) == nil { expanded.insert(word) }
+  }
 
   var body: some View {
     var args: [String: Any] = ["query": query, "after": (cursors.last as Any?) ?? NSNull()]
@@ -221,12 +233,21 @@ private struct RoomHeads: View {
         }
         ForEach(index.page, id: \.wordKey) { head in
           Divider()
-          RoomEntry(head: head, open: open, visit: visit)
+          RoomEntry(
+            head: head, open: open, visit: visit,
+            expanded: Binding(
+              get: { expanded.contains(head.wordKey) }, set: { _ in unfold(head.wordKey) })
+          )
+          .listCursor(cursor == head.wordKey).id(head.wordKey)
         }
         RoomPaging(
           cursors: $cursors, next: index.done ? nil : index.after,
           label: query.isEmpty ? "Next words" : "Keep searching")
       }
+      .listKeys(
+        index.page.map { head in
+          ListStop(id: head.wordKey) { gently { unfold(head.wordKey) } }
+        }, at: $cursor)
     }.id(cursors.last)
   }
 }
@@ -235,7 +256,7 @@ private struct RoomEntry: View {
   let head: RoomWords.Head
   let open: (Story) -> Void
   let visit: (URL) -> Void
-  @State private var expanded = false
+  @Binding var expanded: Bool
 
   var body: some View {
     DisclosureGroup(isExpanded: $expanded) {

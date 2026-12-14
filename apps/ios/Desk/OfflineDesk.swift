@@ -468,7 +468,7 @@ struct OfflineDesk: View {
   @ViewBuilder private func nothing(_ hand: DeskHand) -> some View {
     if let trouble = picks.deal.found.trouble, ask?.topic.isEmpty == false {
       message(trouble, "Your words stay in the field below.") {
-        Button("Try again") { reading += 1 }.buttonStyle(DeskButton(primary: true))
+        Button("Try again") { reading += 1 }.buttonStyle(DeskButton())
       }
     } else if !hand.topic.isEmpty, sources.scope != .articles {
       message(
@@ -516,7 +516,7 @@ struct OfflineDesk: View {
       message(
         "Your account did not load.", "Try again, or paste a link in the field below."
       ) {
-        Button("Try again") { reading += 1 }.buttonStyle(DeskButton(primary: true))
+        Button("Try again") { reading += 1 }.buttonStyle(DeskButton())
         others
       }
     } else if library.stories.isEmpty, account.signedOut, account.offlineOwner != nil {
@@ -541,11 +541,11 @@ struct OfflineDesk: View {
           : "Unlock your downloads to read without a connection."
       ) {
         if unlocked || account.offlineOwner == nil {
-          Button("Try again") { account.reconnect() }.buttonStyle(DeskButton(primary: true))
+          Button("Try again") { account.reconnect() }.buttonStyle(DeskButton())
           others
         } else {
           Button("Unlock my downloads", action: unlock).buttonStyle(DeskButton(primary: true))
-          Button("Try again") { account.reconnect() }.buttonStyle(DeskLink())
+          Button("Try again") { account.reconnect() }.buttonStyle(DeskButton())
         }
       }
     } else if library.stories.isEmpty, account.offlineOwner != nil {
@@ -597,7 +597,7 @@ struct OfflineDesk: View {
         EmptyView()
       } else if account.away {
         notice("You’re offline. Your downloads still work.") {
-          Button("Try again") { account.reconnect() }
+          Button("Try again") { account.reconnect() }.buttonStyle(DeskButton())
         }
       } else if account.signedOut, account.offlineOwner != nil {
         notice("You’re signed out. Your downloads still work.") {
@@ -608,7 +608,9 @@ struct OfflineDesk: View {
           .buttonStyle(DeskLink()).padding(.top, 6)
       }
     } else if picks.deal.phase == .failed, !library.stories.isEmpty {
-      notice("Your account did not load.") { Button("Try again") { reading += 1 } }
+      notice("Your account did not load.") {
+        Button("Try again") { reading += 1 }.buttonStyle(DeskButton())
+      }
     }
   }
 

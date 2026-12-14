@@ -68,8 +68,9 @@ struct ChatGPTPlanSection: View {
       } else if unavailable {
         Section("ChatGPT plan") {
           if let problem { Text(problem).foregroundStyle(DeskColor.pencil) }
-          Text("Couldn’t check your ChatGPT plan.").foregroundStyle(DeskColor.pencil)
-          Button("Try again") { Task { await load() } }
+          RetryRow(message: "Couldn’t check your ChatGPT plan. Check your connection.") {
+            Task { await load() }
+          }
         }
       }
     }

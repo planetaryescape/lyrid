@@ -44,6 +44,7 @@ struct PassageDefinition: View {
         Spacer()
         Button("Done") { dismiss() }.font(.subheadline.weight(.medium)).buttonStyle(RoomyButton())
       }
+      .escape { dismiss() }
       .padding(.horizontal, 24).padding(.top, 12)
       ScrollView {
         VStack(alignment: .leading, spacing: 18) {
@@ -114,7 +115,7 @@ struct PassageDefinition: View {
     if let problem {
       Problem(problem)
       HStack(spacing: 10) {
-        Button("Try again") { attempt += 1 }.buttonStyle(DeskButton(primary: true))
+        Button("Try again") { attempt += 1 }.buttonStyle(DeskButton())
         Button("Apple Dictionary") { showDictionary = true }.buttonStyle(DeskButton())
       }
     }
