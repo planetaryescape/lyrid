@@ -10,7 +10,7 @@ import SwiftUI
   private struct Status: Decodable { let step: Step }
 
   private(set) var step: Step?
-  private(set) var failed = false
+  private(set) var failure: String?
   private(set) var busy = false
   private(set) var problem: String?
 
@@ -20,8 +20,12 @@ import SwiftUI
       let status: Status = try await account.query("ownerSetup:status")
       guard account.owner == owner, !Task.isCancelled else { return }
       step = status.step
-      failed = false
-    } catch { if account.owner == owner, !Task.isCancelled { failed = true } }
+      failure = nil
+    } catch {
+      if account.owner == owner, !Task.isCancelled {
+        failure = error.blocking("Couldn’t open owner setup.")
+      }
+    }
   }
 
   func trouble(_ error: Error) { problem = error.plain }
@@ -79,10 +83,12 @@ struct OwnerSetup: View {
       VStack(alignment: .leading, spacing: 16) {
         switch steps.step {
         case _ where account.owner == nil: SignedOutBlank("Sign in to finish setup")
-        case nil where steps.failed:
-          Problem("Couldn’t open owner setup.")
-          Button("Try again") { Task { await steps.load(account) } }.buttonStyle(DeskButton())
-        case nil: ProgressView("Opening owner setup…")
+        case nil:
+          if let failure = steps.failure {
+            RetryRow(message: failure) { Task { await steps.load(account) } }
+          } else {
+            ProgressView("Opening owner setup…")
+          }
         case .guest: guest
         case .available: available
         case .security: security

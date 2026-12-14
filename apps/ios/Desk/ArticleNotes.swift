@@ -132,7 +132,7 @@ struct ArticleNotes: View {
       }.buttonStyle(.plain).accessibilityHint("Goes to this passage")
       if let note = story.notes[index] {
         Text(note).font(.callout).padding(.leading, 12)
-          .overlay(alignment: .leading) { Rectangle().fill(DeskColor.ink).frame(width: 2) }
+          .overlay(alignment: .leading) { Rectangle().fill(MarkColor.pen).frame(width: 2) }
       }
       ForEach(story.accountNotes(at: index), id: \._id) { note in
         NoteRow(note: note) { editing = NoteDraft(note: note) }

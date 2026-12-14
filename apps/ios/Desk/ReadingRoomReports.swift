@@ -32,6 +32,7 @@ struct RoomRhythm: View {
   let period: RoomPeriod
   let visit: (URL) -> Void
   @State private var measure = 0
+  private static let measures = ["Minutes", "Short reads", "Long reads"]
   @Environment(\.dynamicTypeSize) private var size
 
   private var slots: [Double] {
@@ -54,11 +55,9 @@ struct RoomRhythm: View {
     }
     if report.readingDays > 0 {
       RoomSection(title: "When you read") {
-        Picker("Show", selection: $measure) {
-          Text("Minutes").tag(0)
-          Text("Short reads").tag(1)
-          Text("Long reads").tag(2)
-        }.pickerStyle(.menu).frame(minHeight: 44)
+        PaperMenu(title: "Show", shown: Self.measures[measure], selection: $measure) {
+          ForEach(Self.measures.indices, id: \.self) { Text(Self.measures[$0]).tag($0) }
+        }
         heatMap
         Text("Stronger color means more activity. Each visit counts toward the hour it began.")
           .font(

@@ -24,17 +24,17 @@ import SwiftUI
 
   private(set) var tokens = [Token]()
   private(set) var loaded = false
-  private(set) var failed = false
+  private(set) var failure: String?
   private(set) var busy = false
   var created: Created?
   var problem: String?
 
   func load(_ account: AccountReader) async {
-    failed = false
+    failure = nil
     do {
       tokens = try await account.query("apiTokens:list")
       loaded = true
-    } catch { if !Task.isCancelled { failed = true } }
+    } catch { if !Task.isCancelled { failure = error.blocking("Couldn’t load your tokens.") } }
   }
 
   func create(_ name: String, _ account: AccountReader) async -> Bool {
@@ -104,11 +104,8 @@ struct ConnectedApps: View {
           "A token lets another app add articles to your library and read your highlights on them. It can’t read anything else or change your account."
         ).foregroundStyle(DeskColor.muted)
       }
-      if model.failed {
-        Section {
-          Problem("Couldn’t load your tokens.")
-          Button("Try again") { Task { await model.load(account) } }
-        }
+      if let failure = model.failure {
+        Section { RetryRow(message: failure) { Task { await model.load(account) } } }
       } else if !model.loaded {
         ProgressView("Loading…")
       } else if !model.tokens.isEmpty {

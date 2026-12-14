@@ -250,6 +250,7 @@ extension AccountReader: NotesSource {}
   private(set) var loading = false
   private(set) var loadingMore = false
   private(set) var failure: Failure?
+  private(set) var trouble: String?
   private(set) var searched = ""
   private(set) var searchFailed = false
   private var hits: [Hit] = []
@@ -329,7 +330,7 @@ extension AccountReader: NotesSource {}
       failure = nil
       try await name(groups.map(\.article))
     } catch {
-      if mine == turn && !Self.cancelled(error) { failure = .loading }
+      if mine == turn && !Self.cancelled(error) { fail(.loading, error) }
     }
   }
 
@@ -351,7 +352,7 @@ extension AccountReader: NotesSource {}
       failure = nil
       try await name(groups.map(\.article).filter { headers[$0] == nil })
     } catch {
-      if mine == turn && !Self.cancelled(error) { failure = .more }
+      if mine == turn && !Self.cancelled(error) { fail(.more, error) }
     }
   }
 
@@ -368,8 +369,13 @@ extension AccountReader: NotesSource {}
       removed.insert(item.id)
       if failure == .deleting(item) { failure = nil }
     } catch {
-      failure = .deleting(item)
+      fail(.deleting(item), error)
     }
+  }
+
+  private func fail(_ failure: Failure, _ error: Error) {
+    self.failure = failure
+    trouble = error.blocking(failure.message)
   }
 
   func retry() async {
@@ -491,6 +497,9 @@ private struct Commonplace: View {
   @State private var deleting: Notebook.Item?
   @State private var local = false
   @State private var chosen: (story: Story, index: Int)?
+  @State private var cursor: String?
+  @State private var expanded = Set<String>()
+  @FocusState private var typing: Bool
 
   init(
     account: AccountReader, owner: String, open: @escaping (Story, Int, Notebook.Place?) -> Void,
@@ -534,8 +543,8 @@ private struct Commonplace: View {
     let groups = notebook.groups(matching: text)
     let hits = notebook.hits(for: text, beyond: groups)
     return PaperList(plain: true) {
-      if let failure = notebook.failure, notebook.loaded {
-        retry(failure.message) { await notebook.retry() }
+      if let trouble = notebook.trouble, notebook.failure != nil, notebook.loaded {
+        RetryRow(message: trouble) { Task { await notebook.retry() } }
       }
       ForEach(groups) { group in
         section(group)
@@ -544,11 +553,13 @@ private struct Commonplace: View {
         Section {
           Text("Also in your notes").font(.system(.title3, design: .serif))
             .accessibilityAddTraits(.isHeader).listRowSeparator(.hidden)
-          ForEach(hits) { hit in found(hit) }
+          ForEach(hits) { hit in found(hit).listCursor(cursor == hit.id) }
         }
       }
       if notebook.searchFailed {
-        retry("Couldn’t search your older notes.") { await notebook.search(text) }
+        RetryRow(message: "Couldn’t search your older notes. Check your connection.") {
+          Task { await notebook.search(text) }
+        }
       }
       if notebook.hasMore {
         if !query.isEmpty && groups.isEmpty && hits.isEmpty && notebook.settled(text) {
@@ -561,7 +572,8 @@ private struct Commonplace: View {
     .listStyle(.plain)
     .overlay { empty(groups.isEmpty && hits.isEmpty) }
     .navigationTitle("Notes")
-    .searching($text, prompt: "Search your notes")
+    .searching($text, prompt: "Search your notes", focus: $typing)
+    .listKeys(stops(groups, hits), at: $cursor, search: $typing) { _ in list = false }
     .refreshable { await notebook.refresh() }
     .toolbar {
       ToolbarItemGroup(placement: .primaryAction) {
@@ -573,6 +585,24 @@ private struct Commonplace: View {
         }
       }
     }
+  }
+
+  private func stops(_ groups: [Notebook.Group], _ hits: [Notebook.Hit]) -> [ListStop] {
+    groups.flatMap { group -> [ListStop] in
+      let readable = notebook.headers[group.article]?.article != nil
+      let title = ListStop(id: Self.title(group)) { go(to: Notebook.Place(article: group.article)) }
+      return (readable ? [title] : [])
+        + group.items.compactMap { item in
+          if case .answer = item { return ListStop(id: item.id) { unfold(item.id) } }
+          return readable ? ListStop(id: item.id) { go(to: item.place) } : nil
+        }
+    } + hits.map { hit in ListStop(id: hit.id) { go(to: hit.place) } }
+  }
+
+  private static func title(_ group: Notebook.Group) -> String { "title:" + group.article }
+
+  private func unfold(_ id: String) {
+    if expanded.remove(id) == nil { expanded.insert(id) }
   }
 
   private var live: some View {
@@ -625,9 +655,10 @@ private struct Commonplace: View {
     let header = notebook.headers[group.article]
     let readable = header?.article != nil
     return Section {
-      title(group, header: header).listRowSeparator(.hidden).padding(.top, 12)
+      title(group, header: header).listCursor(cursor == Self.title(group))
+        .listRowSeparator(.hidden).padding(.top, 12).id(Self.title(group))
       ForEach(group.items) { item in
-        row(item, readable: readable)
+        row(item, readable: readable).listCursor(cursor == item.id)
           .listRowSeparator(.hidden)
           .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             if item.rank != 1 {
@@ -685,7 +716,10 @@ private struct Commonplace: View {
         }
       }
     case .answer(let answer):
-      KeptAnswer(answer: answer, notebook: notebook) {
+      KeptAnswer(
+        answer: answer, notebook: notebook, expanded: expanded.contains(answer.id),
+        unfold: { unfold(answer.id) }
+      ) {
         if let place {
           opens(place) {
             Text(answer.selection.isEmpty ? "Open the article" : answer.selection)
@@ -755,24 +789,19 @@ private struct Commonplace: View {
     .listRowSeparator(.hidden)
   }
 
-  private func retry(_ message: String, run: @escaping () async -> Void) -> some View {
-    HStack {
-      Text(message).font(.subheadline)
-      Spacer()
-      Button("Try again") { Task { await run() } }.buttonStyle(RoomyButton())
-    }
-    .frame(minHeight: 44)
-  }
-
   @ViewBuilder private func empty(_ nothing: Bool) -> some View {
     if nothing {
       if !notebook.loaded {
-        if let failure = notebook.failure {
+        if let trouble = notebook.trouble, notebook.failure != nil {
           PaperBlank {
-            Label(failure.message, systemImage: "wifi.slash")
+            Label("Your notes didn’t load", systemImage: "wifi.slash")
+          } description: {
+            Text(trouble)
           } actions: {
-            Button("Try again") { Task { await notebook.refresh() } }
-            if hasLocal { Button("Notes on this device") { local = true } }
+            Button("Try again") { Task { await notebook.refresh() } }.buttonStyle(DeskButton())
+            if hasLocal {
+              Button("Notes on this device") { local = true }.buttonStyle(DeskButton())
+            }
           }
         } else {
           ProgressView("Loading notes")
@@ -820,7 +849,7 @@ private struct NoteText: View {
       Text(text).font(.body).multilineTextAlignment(.leading)
         .padding(.leading, 12)
         .overlay(alignment: .leading) {
-          Rectangle().fill(MarkColor.named("cobalt")).frame(width: 2)
+          Rectangle().fill(MarkColor.pen).frame(width: 2)
         }
         .accessibilityLabel("Your note: \(text)")
     }
@@ -879,14 +908,13 @@ private struct MarkText: View {
 private struct KeptAnswer<Quote: View>: View {
   let answer: Notebook.Answer
   let notebook: Notebook
+  let expanded: Bool
+  let unfold: () -> Void
   @ViewBuilder let quote: Quote
-  @State private var expanded = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
-      Button {
-        expanded.toggle()
-      } label: {
+      Button(action: unfold) {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
           Image(systemName: expanded ? "chevron.down" : "chevron.right").font(.caption2)
             .accessibilityHidden(true)
@@ -969,12 +997,8 @@ private struct Fetched<Value, Content: View>: View {
       if let value {
         content(value)
       } else if failed {
-        HStack {
-          Text("Couldn’t load the full text.").font(.subheadline)
-          Spacer()
-          Button("Try again") { attempt += 1 }.buttonStyle(RoomyButton())
-        }
-        .frame(minHeight: 44).padding(.horizontal, 4)
+        RetryRow(message: "Couldn’t load the full text. Check your connection.") { attempt += 1 }
+          .padding(.horizontal, 4)
       } else if finished {
         Text(gone).font(.subheadline)
       } else {
@@ -994,6 +1018,8 @@ private struct Fetched<Value, Content: View>: View {
 }
 
 enum MarkColor {
+  static var pen: Color { named("cobalt") }
+
   static func named(_ name: String) -> Color {
     switch name {
     case "green": pair(0x78C870, 0.4, 0x78C870, 0.26)

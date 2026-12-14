@@ -18,7 +18,7 @@ struct SavedPassage: Decodable, Identifiable, Equatable {
   private(set) var items: [SavedPassage] = []
   private(set) var cursor: String?
   private(set) var loading = false
-  private(set) var failed = false
+  private(set) var failure: String?
   private(set) var loaded = false
   private(set) var busy: String?
   private(set) var actionError: String?
@@ -31,7 +31,7 @@ struct SavedPassage: Decodable, Identifiable, Equatable {
     generation += 1
     let current = generation
     loading = true
-    failed = false
+    failure = nil
     retryMore = more
     defer { if current == generation { loading = false } }
     do {
@@ -43,7 +43,9 @@ struct SavedPassage: Decodable, Identifiable, Equatable {
       cursor = result.isDone ? nil : result.continueCursor
       loaded = true
     } catch {
-      if current == generation && !Task.isCancelled { failed = true }
+      if current == generation && !Task.isCancelled {
+        failure = error.blocking("Couldn’t load your saved Bible passages.")
+      }
     }
   }
 
@@ -85,6 +87,7 @@ struct PassageShelf: View {
   @Environment(AccountReader.self) private var account
   let owner: String
   let passages: SavedPassages
+  let cursor: String?
   let visit: (URL) -> Void
   @State private var removing: SavedPassage?
 
@@ -95,6 +98,7 @@ struct PassageShelf: View {
           HStack {
             Button(item.reference) { perform(item, removing: false) }
               .font(.system(.title3, design: .serif)).buttonStyle(RoomyButton())
+              .listCursor(cursor == item.id)
             Spacer()
             if item.id == passages.busy { ProgressView() }
             Button("Remove", systemImage: "bookmark.slash") { removing = item }
@@ -133,8 +137,8 @@ struct PassageShelf: View {
       }
       if passages.loading {
         ProgressView("Loading passages")
-      } else if passages.failed {
-        RetryRow(message: "Couldn’t load saved Bible passages.") {
+      } else if let failure = passages.failure {
+        RetryRow(message: failure) {
           Task { await passages.load(owner, from: account, more: passages.retryMore) }
         }
       } else if passages.cursor != nil {

@@ -47,10 +47,14 @@ enum AnswerText {
       let label = String(match.0).replacing(/\s/, with: "")
       return "[\(label)](\(passage):\(match.1))"
     }
-    return
-      (try? AttributedString(
-        markdown: cited, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-      ?? AttributedString(text)
+    guard
+      var written = try? AttributedString(
+        markdown: cited, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
+    else { return AttributedString(text) }
+    for run in written.runs where run.link != nil {
+      written[run.range].underlineStyle = .single
+    }
+    return written
   }
 
   static func plain(_ text: String) -> String {

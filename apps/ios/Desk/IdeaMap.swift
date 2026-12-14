@@ -25,6 +25,8 @@ private struct IdeaBrowser: View {
   let visit: (URL) -> Void
   @Environment(AccountReader.self) private var account
   @Environment(\.dynamicTypeSize) private var typeSize
+  @Environment(\.verticalSizeClass) private var vertical
+  @AppStorage("notesList") private var list = false
   @State private var model = IdeaMapModel()
   @State private var query = ""
   @State private var matches = [IdeaGraph.Node]()
@@ -39,23 +41,23 @@ private struct IdeaBrowser: View {
   @FocusState private var focused: Bool
 
   private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+  private var drawn: IdeaGraph? {
+    guard let graph = model.graph, graph.nodes.count > 1, model.detail != nil,
+      !typeSize.isAccessibilitySize
+    else { return nil }
+    return graph
+  }
+  private var split: Bool { vertical == .compact && drawn != nil && term.isEmpty }
 
   var body: some View {
-    ScrollViewReader { proxy in
-      ScrollView {
-        VStack(alignment: .leading, spacing: 18) {
-          search.id("top")
-          if !term.isEmpty { results } else { map }
-        }
-        .frame(maxWidth: 700, alignment: .leading)
-        .padding()
-        .frame(maxWidth: .infinity)
+    HStack(spacing: 0) {
+      if split, let drawn {
+        ScrollView { canvas(drawn).padding(.horizontal) }
+          .defaultScrollAnchor(.center).scrollBounceBehavior(.basedOnSize).padding(.bottom, 1)
       }
-      .onChange(of: model.graph?.current?.reference) { _, _ in proxy.scrollTo("top", anchor: .top)
-      }
-      .onChange(of: reading) { _, _ in proxy.scrollTo("detail", anchor: .top) }
-      .scrollDismissesKeyboard(.interactively)
+      page
     }
+    .listKeys(search: $focused) { _ in list = true }
     .onDisappear { trip?.cancel() }
     .task { if model.graph == nil { await model.load(account) } }
     .task(id: [term, String(searchRetry)]) { await find(term) }
@@ -76,6 +78,34 @@ private struct IdeaBrowser: View {
       Button("Try again") { visit(url) }
       Button("Cancel", role: .cancel) {}
     }
+  }
+
+  private var page: some View {
+    ScrollViewReader { proxy in
+      ScrollView {
+        VStack(alignment: .leading, spacing: 18) {
+          search.id("top")
+          if !term.isEmpty { results } else { map }
+        }
+        .frame(maxWidth: 700, alignment: .leading)
+        .padding()
+        .frame(maxWidth: .infinity)
+      }
+      .onChange(of: model.graph?.current?.reference) { _, _ in proxy.scrollTo("top", anchor: .top)
+      }
+      .onChange(of: reading) { _, _ in proxy.scrollTo("detail", anchor: .top) }
+      .scrollDismissesKeyboard(.interactively)
+    }
+  }
+
+  private func canvas(_ graph: IdeaGraph) -> some View {
+    IdeaMapCanvas(
+      graph: graph, select: select, explain: { panel = .connection(graph, $0) },
+      connect: { a, b in
+        panel = .connection(graph, graph.edge(between: a, and: b), explain: false)
+      }
+    )
+    .id(graph.nodes.map(\.reference)).disabled(model.loading || opening)
   }
 
   private var search: some View {
@@ -108,7 +138,7 @@ private struct IdeaBrowser: View {
     } else if searching {
       ProgressView("Finding ideas")
     } else if searchFailed {
-      Button("Try searching again") { searchRetry += 1 }
+      RetryRow(message: "Couldn’t search your ideas. Check your connection.") { searchRetry += 1 }
     } else if matches.isEmpty {
       PaperBlank(search: term)
     } else {
@@ -118,22 +148,13 @@ private struct IdeaBrowser: View {
 
   @ViewBuilder private var map: some View {
     if let issue = model.issue {
-      VStack(alignment: .leading) {
-        Problem(issue)
-        Button("Try again") { Task { await model.retry(account) } }.buttonStyle(DeskButton())
-      }
+      RetryRow(message: issue) { Task { await model.retry(account) } }
     }
     if model.loading { ProgressView("Opening ideas") }
     if let graph = model.graph, let centre = graph.current, let detail = model.detail {
       Group {
-        if graph.nodes.count > 1 && !typeSize.isAccessibilitySize {
-          IdeaMapCanvas(
-            graph: graph, select: select, explain: { panel = .connection(graph, $0) },
-            connect: { a, b in
-              panel = .connection(graph, graph.edge(between: a, and: b), explain: false)
-            }
-          )
-          .id(graph.nodes.map(\.reference))
+        if let drawn, !split {
+          canvas(drawn)
           IdeaMapLegend(kinds: graph.kinds)
         }
         idea(centre, detail).id("detail")
@@ -175,6 +196,7 @@ private struct IdeaBrowser: View {
             }
           }
         }
+        if split { IdeaMapLegend(kinds: graph.kinds) }
       }.disabled(model.loading || opening)
     } else if !model.loading && model.issue == nil {
       PaperBlank(
@@ -209,7 +231,7 @@ private struct IdeaBrowser: View {
         .lineSpacing(5).textSelection(.enabled)
         .padding(.leading, node.kind == "note" ? 12 : 0)
         .overlay(alignment: .leading) {
-          if node.kind == "note" { Rectangle().fill(DeskColor.pencil).frame(width: 2) }
+          if node.kind == "note" { Rectangle().fill(MarkColor.pen).frame(width: 2) }
         }
       if let path = detail.filePath { Text(path).font(.caption).foregroundStyle(DeskColor.muted) }
       Text(Date(timeIntervalSince1970: detail.createdAt / 1000), style: .date)

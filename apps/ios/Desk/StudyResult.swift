@@ -113,25 +113,38 @@ struct CitedParagraph: View {
     text.evidenceIds.contains { id in !sources.contains { $0.evidenceId == id } }
   }
 
+  static func marked(_ text: String, _ numbers: [Int]) -> AttributedString {
+    var written = AttributedString(text)
+    for number in numbers {
+      var mark = AttributedString("[\(number)]")
+      mark.link = URL(string: "\(scheme):\(number)")
+      mark.underlineStyle = .single
+      mark.font = .footnote
+      written += AttributedString("\u{00A0}") + mark
+    }
+    return written
+  }
+
+  private static let scheme = "marginalia-source"
+
+  private func follow(_ url: URL) -> OpenURLAction.Result {
+    guard url.scheme == Self.scheme,
+      let item = cited.first(where: { url.absoluteString == "\(Self.scheme):\($0.number)" })
+    else { return .systemAction }
+    open(item.source)
+    return .handled
+  }
+
   var body: some View {
     VStack(alignment: .leading, spacing: 2) {
-      Text(text.text).font(.system(.body, design: .serif)).lineSpacing(6).textSelection(.enabled)
-      if !cited.isEmpty {
-        ScrollView(.horizontal) {
-          HStack(spacing: 4) {
-            ForEach(cited, id: \.number) { item in
-              Button {
-                open(item.source)
-              } label: {
-                Text("[\(item.number)]").font(.footnote).underline()
-                  .foregroundStyle(DeskColor.pencil).frame(minWidth: 44, minHeight: 44)
-                  .contentShape(Rectangle())
-              }.buttonStyle(.plain)
-                .accessibilityLabel("Source \(item.number): \(item.source.label)")
-            }
+      Text(Self.marked(text.text, cited.map(\.number)))
+        .font(.system(.body, design: .serif)).lineSpacing(6).textSelection(.enabled)
+        .tint(DeskColor.pencil).environment(\.openURL, OpenURLAction(handler: follow))
+        .accessibilityActions {
+          ForEach(cited, id: \.number) { item in
+            Button("Source \(item.number): \(item.source.label)") { open(item.source) }
           }
-        }.scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-      }
+        }
       if missing {
         Text("Saved source unavailable").font(.footnote).foregroundStyle(DeskColor.muted)
       }

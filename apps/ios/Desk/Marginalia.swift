@@ -133,7 +133,7 @@ struct DeskView: View {
             Text(failure)
           } actions: {
             Button("Try again") { Task { await library.receive() } }
-              .buttonStyle(DeskButton(primary: true))
+              .buttonStyle(DeskButton())
           }.listRowSeparator(.hidden)
         }
         if !library.pending.isEmpty {

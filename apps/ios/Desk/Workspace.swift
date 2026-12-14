@@ -94,7 +94,7 @@ struct Workspace: View {
   private func opens(_ content: some View, when showing: Bool) -> some View {
     content
       .question(
-        "Couldn’t open this article",
+        "Couldn’t open this \(opening.subject)",
         isPresented: Binding(
           get: { showing && opening.failure != nil }, set: { if !$0 { opening.failure = nil } })
       ) {
@@ -486,7 +486,7 @@ struct Workspace: View {
       signIn { turn(reference, version) }
       return
     }
-    opening.begin(reference) {
+    opening.begin(reference, of: "passage") {
       var args: [String: Any] = ["reference": reference]
       if let version { args["versionId"] = version } else { args["translation"] = "web" }
       let id: String = try await account.invoke("action", "actions/bible:openReading", args)
@@ -619,6 +619,7 @@ struct Workspace: View {
         }
       }.tint(DeskColor.ink)
         .keys(rooms + KeyAction.help { showingKeys = true }, when: clear)
+        .environment(\.listKeys, clear)
         .sheet(isPresented: $showingKeys) { KeySheet() }
         .tabBarMinimizeBehavior(vertical == .compact ? .onScrollDown : .automatic)
     }

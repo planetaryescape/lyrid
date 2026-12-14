@@ -22,6 +22,8 @@ private struct FeedPanel: View {
   @State private var token = ""
   @State private var disconnecting = false
   @State private var removal: FeedSubscription?
+  @State private var managing: FeedSubscription?
+  @State private var cursor: String?
   @Environment(\.scenePhase) private var phase
 
   init(account: AccountReader, owner: String) {
@@ -32,9 +34,7 @@ private struct FeedPanel: View {
     PaperList {
       if let issue = model.refreshFailure {
         Section {
-          Problem(issue)
-          Button("Try again") { Task { await model.refresh() } }
-            .disabled(model.refreshing)
+          RetryRow(message: issue) { Task { await model.refresh() } }.disabled(model.refreshing)
         }
       }
       if model.refreshFailure == nil {
@@ -62,6 +62,20 @@ private struct FeedPanel: View {
       Section {
         NavigationLink("Sending from other apps") { ConnectedApps() }
       }
+    }
+    .listKeys(
+      model.busy || model.refreshFailure != nil
+        ? [] : (model.feeds ?? []).map { feed in ListStop(id: feed.id) { managing = feed } },
+      at: $cursor
+    )
+    .question(
+      managing?.title ?? "",
+      isPresented: Binding(get: { managing != nil }, set: { if !$0 { managing = nil } }),
+      presenting: managing
+    ) { feed in
+      Button(feed.isActive ? "Pause" : "Resume") { toggle(feed) }
+      Button("Unsubscribe…") { removal = feed }
+      Button("Cancel", role: .cancel) {}
     }
     .sheet(item: $removal) { FeedRemoval(feed: $0, model: model) }
     .fileImporter(
@@ -158,12 +172,23 @@ private struct FeedPanel: View {
     }
   }
 
+  private func toggle(_ feed: FeedSubscription) {
+    Task {
+      await model.perform(
+        "Couldn’t confirm the change to \(feed.title). Check its state here, then try again."
+      ) {
+        try await model.account.send("feeds:toggleActive", ["feedId": feed.id])
+        return nil
+      }
+    }
+  }
+
   private func subscription(_ feed: FeedSubscription) -> some View {
     let checking = feed.isActive && (model.checking || model.starting)
     return VStack(alignment: .leading, spacing: 6) {
       HStack(alignment: .top) {
         VStack(alignment: .leading, spacing: 6) {
-          Text(feed.title).font(.headline)
+          Text(feed.title).font(.headline).listCursor(cursor == feed.id)
           if let host = URL(string: feed.url)?.host() {
             Text(host).foregroundStyle(DeskColor.muted).textSelection(.enabled)
           }
@@ -174,16 +199,9 @@ private struct FeedPanel: View {
         Menu {
           Button(feed.isActive ? "Pause" : "Resume", systemImage: feed.isActive ? "pause" : "play")
           {
-            Task {
-              await model.perform(
-                "Couldn’t confirm the change to \(feed.title). Check its state here, then try again."
-              ) {
-                try await model.account.send("feeds:toggleActive", ["feedId": feed.id])
-                return nil
-              }
-            }
+            toggle(feed)
           }
-          Button("Unsubscribe…", systemImage: "minus.circle", role: .destructive) { removal = feed }
+          Button("Unsubscribe…", systemImage: "minus.circle") { removal = feed }
         } label: {
           Image(systemName: "ellipsis.circle").font(.title3).frame(minWidth: 44, minHeight: 44)
         }

@@ -32,7 +32,7 @@ struct Typesetter {
       guard let range = ink.range(in: line) else { continue }
       let tint = PassageInk.tint(ink.color)
       if ink.kind == "highlight" {
-        body.addAttribute(.backgroundColor, value: tint.withAlphaComponent(0.32), range: range)
+        body.addAttribute(.backgroundColor, value: tint, range: range)
       } else {
         body.addAttributes(
           [.underlineStyle: NSUnderlineStyle.single.rawValue, .underlineColor: tint], range: range)

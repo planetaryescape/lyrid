@@ -33,16 +33,7 @@ struct PassageInk: Identifiable, Codable, Equatable {
   }
 
   static func tint(_ name: String) -> UIColor {
-    switch name {
-    case "green": .systemGreen
-    case "cobalt", "blue": .systemBlue
-    case "pink": .systemPink
-    case "purple": .systemPurple
-    case "vermilion": .systemRed
-    case "forest": .systemTeal
-    case "graphite": .secondaryLabel
-    default: .systemYellow
-    }
+    UIColor(MarkColor.named(name))
   }
 
   static func matches(_ quote: String, in line: String) -> [NSRange] {

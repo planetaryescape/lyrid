@@ -92,7 +92,7 @@ struct BookChapters: View {
             : "Your account isn’t connected. You can read the chapters on this device."
         ).foregroundStyle(DeskColor.muted)
         if account.away {
-          Button("Try again") { account.reconnect() }
+          Button("Try again") { account.reconnect() }.buttonStyle(DeskButton())
         } else {
           SignInButton()
         }
@@ -262,10 +262,9 @@ struct RetryRow: View {
   let retry: () -> Void
 
   var body: some View {
-    HStack {
-      Text(message).font(.footnote).foregroundStyle(DeskColor.muted)
-      Spacer()
+    VStack(alignment: .leading, spacing: 10) {
+      Problem(message)
       Button("Try again", action: retry).buttonStyle(DeskButton())
-    }
+    }.padding(.vertical, 4)
   }
 }

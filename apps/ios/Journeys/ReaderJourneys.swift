@@ -28,7 +28,7 @@ import XCTest
     try start(scene: "bible", failing: "actions/bible:openReading")
     read()
     tap("Next chapter")
-    XCTAssertTrue(question.staticTexts["Couldn’t open this article"].waitForExistence(timeout: 10))
+    XCTAssertTrue(question.staticTexts["Couldn’t open this passage"].waitForExistence(timeout: 10))
     picture("turn-failed")
     XCTAssertTrue(question.buttons["Try again"].exists)
     answer("Cancel")
@@ -190,6 +190,53 @@ import XCTest
     settled("typed")
     app.typeKey("2", modifierFlags: .command)
     see("Up next")
+  }
+
+  func testTheLibraryFollowsTheKeyboard() throws {
+    try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Only for iPad")
+    try start()
+    tab("Library")
+    see("Daily round-up")
+    let here = app.collectionViews.buttons.matching(NSPredicate(format: "selected == true"))
+    settled("list-start")
+    XCTAssertEqual(here.count, 0)
+    app.typeKey("j", modifierFlags: [])
+    XCTAssertTrue(here.firstMatch.waitForExistence(timeout: 4), "J shows no cursor")
+    let first = here.firstMatch.label
+    app.typeKey("j", modifierFlags: [])
+    settled("list-cursor")
+    XCTAssertEqual(here.count, 1)
+    let second = here.firstMatch.label
+    XCTAssertNotEqual(second, first)
+    app.typeKey("k", modifierFlags: [])
+    XCTAssertTrue(here.firstMatch.wait(for: \.label, toEqual: first, timeout: 4))
+    app.typeKey("]", modifierFlags: [])
+    settled("list-next-shelf")
+    XCTAssertFalse(app.buttons[first].exists, "] stayed on the same shelf")
+    app.typeKey("[", modifierFlags: [])
+    XCTAssertTrue(app.buttons[first].waitForExistence(timeout: 4))
+    app.typeKey("j", modifierFlags: [])
+    app.typeKey("j", modifierFlags: [])
+    XCTAssertTrue(here.firstMatch.wait(for: \.label, toEqual: second, timeout: 4))
+    app.typeKey("\n", modifierFlags: [])
+    let style = app.navigationBars.buttons["Reading style"]
+    XCTAssertTrue(style.waitForExistence(timeout: 12), "Return opened nothing")
+    app.typeKey("[", modifierFlags: .command)
+    XCTAssertTrue(style.waitForNonExistence(timeout: 6))
+    XCTAssertTrue(here.firstMatch.label.hasPrefix(second), "The list lost its place")
+    app.navigationBars.buttons["Ask your library"].tap()
+    let close = app.buttons["Close"].firstMatch
+    XCTAssertTrue(close.waitForExistence(timeout: 6))
+    app.typeKey("k", modifierFlags: [])
+    close.tap()
+    XCTAssertTrue(close.waitForNonExistence(timeout: 6))
+    XCTAssertTrue(here.firstMatch.label.hasPrefix(second), "A key moved the list under a sheet")
+    app.typeKey("/", modifierFlags: [])
+    let field = app.searchFields.firstMatch
+    settled("list-searching")
+    app.typeText("jk gauge\n")
+    XCTAssertEqual(field.value as? String, "jk gauge", "/ missed the search")
+    settled("list-search")
   }
 
   func testAWordIsDefinedInsideTheApp() throws {

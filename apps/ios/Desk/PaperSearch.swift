@@ -7,6 +7,13 @@ extension View {
     )
     .background { SearchInk(prompt: prompt, text: text.wrappedValue).accessibilityHidden(true) }
   }
+
+  func searching(
+    _ text: Binding<String>, prompt: String, focus: FocusState<Bool>.Binding
+  ) -> some View {
+    searching(text, prompt: prompt).searchFocused(focus)
+      .onSubmit(of: .search) { focus.wrappedValue = false }
+  }
 }
 
 private struct SearchInk: UIViewControllerRepresentable {

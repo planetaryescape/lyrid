@@ -108,7 +108,7 @@ struct ReaderSettings: View {
         Text("Listen")
       } footer: {
         Text(
-          "Device voice works offline. Your account voice uses OpenRouter credit when you choose it in an article."
+          "Device voice is free and works offline. Your account voice costs about 3 cents an hour, plus a little to prepare each passage. You choose it in an article."
         ).foregroundStyle(DeskColor.muted)
       }
       Section {
@@ -151,8 +151,9 @@ struct ReaderSettings: View {
         if loading { ProgressView("Loading preferences…") }
         if failed, !loading {
           Section {
-            Problem("Some of your account settings didn’t load.")
-            Button("Try again") { Task { await load() } }
+            RetryRow(message: "Some of your account settings didn’t load. Check your connection.") {
+              Task { await load() }
+            }
           }
         }
         Section(reader.map { $0.email + ($0.isOwner ? " · Owner" : "") } ?? "Account") {
@@ -178,7 +179,7 @@ struct ReaderSettings: View {
           if account.away {
             Text("You’re offline. Your account settings need a connection.")
               .foregroundStyle(DeskColor.muted)
-            Button("Try again") { account.reconnect() }
+            Button("Try again") { account.reconnect() }.buttonStyle(DeskButton())
           } else {
             SignInButton()
           }

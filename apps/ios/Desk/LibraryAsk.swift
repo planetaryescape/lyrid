@@ -146,7 +146,7 @@ struct LibraryAsk: View {
           }
         }
       }
-      .background(DeskColor.page.ignoresSafeArea())
+      .onPaper()
       .safeAreaInset(edge: .bottom) { bar }
       .navigationTitle("Ask your library").navigationBarTitleDisplayMode(.inline)
       .toolbar {
