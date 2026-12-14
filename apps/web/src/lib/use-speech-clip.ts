@@ -1,6 +1,7 @@
 "use client";
 import { api } from "@marginalia/backend/convex/_generated/api";
 import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
+import { SIGN_IN } from "@marginalia/backend/refusals";
 import { ConvexHttpClient } from "convex/browser";
 import { ConvexError } from "convex/values";
 import { useMemo } from "react";
@@ -15,9 +16,6 @@ type SpeechClipArgs = {
   voice?: string;
 };
 type SpeechClip = (args: SpeechClipArgs) => Promise<ArrayBuffer>;
-
-// The sentence the action's own auth check gives a signed-out caller
-const SIGN_IN = "Sign in to your private reader.";
 
 /**
  * Calls the speech action over HTTP, not the websocket client: the client's

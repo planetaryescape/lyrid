@@ -7,8 +7,10 @@ import {
   compactOutbox,
   offlineTempId,
   resolveOfflineNoteBody,
+  withReadPlace,
 } from "./overlay";
 import type {
+  OfflineArticleRecord,
   OfflineHighlight,
   OfflineMutation,
   OfflineMutationPayload,
@@ -273,5 +275,55 @@ describe("offline outbox compaction and overlays", () => {
       );
     expect(at(2, 1)).toMatchObject({ unit: 0, scroll: 60, nextUnit: 0 });
     expect(at(2, 30)).toMatchObject({ unit: 2, scroll: 30, nextUnit: 2 });
+  });
+});
+
+describe("the place kept on this device", () => {
+  const record = (fields: Partial<OfflineArticleRecord>) =>
+    ({
+      articleId: "a1",
+      isBook: false,
+      resume: null,
+      bookProgress: null,
+      article: { bookUnitCount: 3 },
+      ...fields,
+    }) as OfflineArticleRecord;
+
+  it("moves forward with reading and never back", () => {
+    const at40 = withReadPlace(record({}), {
+      percent: 40,
+      paragraphIndex: 4,
+      readAt: 10,
+    });
+    expect(at40.resume).toEqual({
+      percent: 40,
+      paragraphIndex: 4,
+      lastActivityAt: 10,
+    });
+    expect(
+      withReadPlace(at40, { percent: 5, paragraphIndex: 0, readAt: 20 }).resume,
+    ).toEqual({ percent: 40, paragraphIndex: 4, lastActivityAt: 20 });
+    expect(
+      withReadPlace(at40, { percent: 40, paragraphIndex: 6, readAt: 20 })
+        .resume,
+    ).toEqual({ percent: 40, paragraphIndex: 6, lastActivityAt: 20 });
+    expect(withReadPlace(at40, { percent: 40, readAt: 20 }).resume).toEqual({
+      percent: 40,
+      paragraphIndex: 4,
+      lastActivityAt: 20,
+    });
+    expect(withReadPlace(at40, { percent: 90, readAt: 5 })).toBe(at40);
+  });
+
+  it("opens the next part of a book once this one is read", () => {
+    const book = record({ isBook: true });
+    const next = withReadPlace(book, { unitIndex: 0, percent: 95, readAt: 10 });
+    expect(next.bookProgress).toMatchObject({
+      unit: 0,
+      finishedThrough: 0,
+      nextUnit: 1,
+      lastReadAt: 10,
+    });
+    expect(withReadPlace(book, { percent: 95, readAt: 10 })).toBe(book);
   });
 });

@@ -20,6 +20,7 @@ import { manualAnnotationState } from "./lib/manualAnnotations";
 import { marginaliaFingerprint } from "./lib/marginaliaFingerprint";
 import { markColor } from "./lib/markColours";
 import { noteIndexState } from "./lib/noteIndex";
+import { offlineRevisions } from "./lib/offlineRevisionSchema";
 import { scriptureKeepTables } from "./lib/scriptureKeepsSchema";
 import {
   contextSummaryValidator,
@@ -173,6 +174,7 @@ export default defineSchema({
   }).index("by_userId", ["userId"]),
   ...currentReportingTables,
   discoveryEpochs,
+  offlineRevisions,
   ...legacyReportingTables,
   ...feedPollTables,
   ...feedStatusTables,

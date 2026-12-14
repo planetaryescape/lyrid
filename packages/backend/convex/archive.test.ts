@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ownerTest } from "../test/owner";
 import { api, internal } from "./_generated/api";
+import { STATUS_CHANGED } from "./lib/refusals";
 
 vi.mock("./lib/router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./lib/router")>()),
@@ -254,7 +255,7 @@ it("offers undo only to the archive that changed the article and rejects a stale
       articleId,
       expectedFinishedAt: saved.finishedAt,
     }),
-  ).rejects.toThrow("reading status changed");
+  ).rejects.toMatchObject({ data: STATUS_CHANGED });
   expect(
     await t.run(async (ctx) => (await ctx.db.get(articleId))?.finishedAt),
   ).toBe(saved.finishedAt + 1);

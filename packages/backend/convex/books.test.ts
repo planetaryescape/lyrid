@@ -7,6 +7,7 @@ import { addReader, saveTestCredential, secondReaderTest } from "../test/owner";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import authSchema from "./betterAuth/schema";
+import { BOOK_NOT_FOUND, PART_CHANGED, PART_MISSING } from "./lib/refusals";
 import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -95,7 +96,14 @@ describe("a book in picks", () => {
         unitKey: boot?.unitKey ?? "missing",
         scrollPercent: 95,
       }),
-    ).rejects.toThrow("part has changed");
+    ).rejects.toMatchObject({ data: PART_CHANGED });
+    await expect(
+      f.owner.mutation(api.books.recordProgress, {
+        articleId: id,
+        unitIndex: 3,
+        scrollPercent: 10,
+      }),
+    ).rejects.toMatchObject({ data: PART_MISSING });
     expect(
       await f.owner.query(api.readerBootstrap.get, {
         articleId: id,
@@ -301,7 +309,7 @@ describe("books belong to their reader", () => {
         unitIndex: 0,
         scrollPercent: 100,
       }),
-    ).rejects.toThrow("Book not found");
+    ).rejects.toMatchObject({ data: { code: BOOK_NOT_FOUND } });
     const row = await f.t.run((ctx) => ctx.db.query("books").first());
     expect(row).toMatchObject({ finishedThrough: -1, furthestUnit: -1 });
   });

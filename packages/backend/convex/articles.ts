@@ -31,6 +31,7 @@ import {
   annotationGeneration,
   annotationPublicationAllowed,
 } from "./lib/manualAnnotations";
+import { STATUS_CHANGED } from "./lib/refusals";
 import { unreadQueue } from "./lib/unreadQueue";
 import { queueLibraryIndex } from "./libraryIndex";
 import { READER_LIMITS, spendReaderLimit } from "./limits";
@@ -158,9 +159,7 @@ export const restore = mutation({
       args.expectedFinishedAt !== undefined &&
       args.expectedFinishedAt !== before.finishedAt
     )
-      throw new ConvexError(
-        "The reading status changed. Refresh your library before restoring.",
-      );
+      throw new ConvexError(STATUS_CHANGED);
     await ctx.db.patch(before._id, { finishedAt: undefined });
     const after = await ctx.db.get(before._id);
     if (after) await updateQueueStats(ctx, before, after);

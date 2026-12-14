@@ -269,11 +269,7 @@ const markup = (html: string) => {
 vi.mock("@/components/article-renderer", () => ({
   ArticleRenderer: () =>
     state.html ? (
-      <div
-        data-article-body
-        // biome-ignore lint/security/noDangerouslySetInnerHtml: fixed test markup
-        dangerouslySetInnerHTML={markup(state.html)}
-      />
+      <div data-article-body dangerouslySetInnerHTML={markup(state.html)} />
     ) : (
       <div data-article-body>
         <p>

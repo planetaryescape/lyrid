@@ -104,7 +104,15 @@ Include owner/auth component records in backups. Rolling back only the frontend 
 
 ## Current deployment
 
-**2026-12-14 offline reading:** the backend and the Vercel frontend `dpl_removed` both run `4fd4eed5` (#127, which includes #126). The snapshot before that backend update is `marginalia-before-offline-reading.zip`. See [the release](releases/2026-12-14-offline-reading.md), which also records 24 seconds of failed sign-in. Releases between 2026-10-29 and this one are not recorded here.
+**2026-12-14 lint clean-up:** the Vercel frontend `dpl_removed` runs `38595b62` (#136), live from 11:47:37 UTC. It is a website-only change with no change in behaviour. The backend still runs `a471db79`; no backend file differs between the two commits. To roll back, promote `dpl_removed`.
+
+**Earlier on 2026-12-14, shared sign-in sentence:** the Vercel frontend `dpl_removed` ran `1546256d` (#134), live from 11:15:11 UTC. It was a website-only change with no change in behaviour. The frontend before it was `dpl_removed`.
+
+**Earlier on 2026-12-14, outbox refusal codes:** the backend and the Vercel frontend `dpl_removed` both ran `a471db79` (#132). The snapshot before that backend update is `marginalia-before-outbox-refusal-codes.zip`. See [the release](releases/2026-12-14-outbox-refusal-codes.md).
+
+**Earlier on 2026-12-14, offline copy gaps:** the backend and the Vercel frontend `dpl_removed` both ran `d33b649e` (#129). The snapshot before that backend update is `marginalia-before-offline-gaps.zip`. See [the release](releases/2026-12-14-offline-copy-gaps.md).
+
+**Earlier on 2026-12-14, offline reading:** the backend and the Vercel frontend `dpl_removed` both ran `4fd4eed5` (#127, which includes #126). The snapshot before that backend update is `marginalia-before-offline-reading.zip`. See [the release](releases/2026-12-14-offline-reading.md), which also records 24 seconds of failed sign-in. Releases between 2026-10-29 and this one are not recorded here.
 
 **2026-10-29 topic text-match first card:** the backend and the Vercel frontend `dpl_removed` both run `8d02cce`, the Deep Study release below plus #82. The snapshot before that backend update is `marginalia-before-main-781ff29.zip`. See [the release](releases/2026-10-29-topic-text-first-card.md), which also records a wrong website served from 17:53 to 17:57.
 
@@ -167,10 +175,10 @@ Set `NEXT_PUBLIC_CONVEX_URL` and `NEXT_PUBLIC_CONVEX_SITE_URL` in Vercel to the 
 ```bash
 vercel link --yes --project marginalia --scope planetaryescape
 vercel pull --yes --environment=production --scope planetaryescape
-grep -F '[SENSITIVE]' .vercel/.env.production.local
+grep -E '^NEXT_PUBLIC_[A-Z_]+=.*\[SENSITIVE\]' .vercel/.env.production.local
 ```
 
-Vercel hides sensitive variables from `vercel pull`, and a build accepts the placeholder without an error. If the `grep` finds `NEXT_PUBLIC_CONVEX_SITE_URL`, replace the placeholder in that ignored file with the backend's `.convex.site` address. A variable that is already set in the shell replaces the pulled value, so the build command removes both Convex URLs from its environment. Build, then check the output:
+Vercel hides sensitive variables from `vercel pull` and writes `[SENSITIVE]` in their place. A build accepts that text as the value of a public variable without an error. A server-only secret can stay hidden, because the build does not read it, so the `grep` looks only at `NEXT_PUBLIC_` variables. It must find nothing. The existing reader's two Convex addresses are saved as readable variables since 2026-12-14. If the `grep` finds a variable, save it again in Vercel as a readable one (`vercel env add <name> production --no-sensitive --force`) and pull again. A variable that is already set in the shell replaces the pulled value, so the build command removes both Convex URLs from its environment. Build, then check the output:
 
 ```bash
 env -u NEXT_PUBLIC_CONVEX_URL -u NEXT_PUBLIC_CONVEX_SITE_URL vercel build --yes --prod
