@@ -166,6 +166,7 @@ export const SummaryPanel = memo(function SummaryPanel({
   // A stored summary starts folded on later visits; a fresh one opens
   const [expanded, setExpanded] = useState(false);
   const requestEpoch = useRef(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a different article or text drops the request in flight
   useEffect(() => {
     requestEpoch.current++;
     setLoading(false);
