@@ -40,29 +40,29 @@ struct StudyPage: View {
       }
       .frame(maxWidth: 620, alignment: .leading).padding(24)
       .frame(maxWidth: .infinity)
-    }.scrollEdgeEffectStyle(.hard, for: .top)
-      .background(DeskColor.page.ignoresSafeArea())
-      .scrollDismissesKeyboard(.interactively)
-      .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
-      .sheet(item: $evidence) { StudySourceSheet(citation: $0) }
-      .task { await session.load(account) }
-      .task(id: session.running && phase == .active) {
-        if phase == .active { await session.watch(account) }
-      }
-      .task(id: session.published?.runId) { await session.loadResult(account) }
-      .alert(
-        "Delete this study?", isPresented: $deleting
-      ) {
-        Button("Delete", role: .destructive) {
-          Task {
-            await session.remove(account)
-            if session.removed { removed() }
-          }
+    }
+    .background(DeskColor.page.ignoresSafeArea())
+    .scrollDismissesKeyboard(.interactively)
+    .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+    .sheet(item: $evidence) { StudySourceSheet(citation: $0) }
+    .task { await session.load(account) }
+    .task(id: session.running && phase == .active) {
+      if phase == .active { await session.watch(account) }
+    }
+    .task(id: session.published?.runId) { await session.loadResult(account) }
+    .alert(
+      "Delete this study?", isPresented: $deleting
+    ) {
+      Button("Delete", role: .destructive) {
+        Task {
+          await session.remove(account)
+          if session.removed { removed() }
         }
-        Button("Cancel", role: .cancel) {}
-      } message: {
-        Text("Your notes and marks stay.")
       }
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text("Your notes and marks stay.")
+    }
   }
 
   @ViewBuilder private var progress: some View {

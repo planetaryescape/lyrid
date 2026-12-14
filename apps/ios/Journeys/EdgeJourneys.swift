@@ -87,7 +87,9 @@ import XCTest
     back()
     tap("Read now")
     see("not answered yet").tap()
-    see("Not answered yet")
+    XCTAssertTrue(
+      see("Not answered yet").wait(for: \.isHittable, toEqual: true, timeout: 6),
+      "The margin does not open at the question")
     picture("question-waiting")
     tap("Try again")
   }

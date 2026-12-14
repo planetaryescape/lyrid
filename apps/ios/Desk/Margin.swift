@@ -7,6 +7,7 @@ struct Margin: View {
   var reach: PassageSpan?
   let conversations: Conversations
   @Binding var question: String
+  var answer: String?
   let jump: (Int) -> Void
   let visit: (URL) -> Void
   let listen: () -> Void
@@ -82,6 +83,12 @@ struct Margin: View {
           withAnimation(still ? nil : .snappy) {
             view.scrollTo(ThreadCard.place(id), anchor: .center)
           }
+        }
+        .task {
+          guard answer != nil, (try? await Task.sleep(for: .milliseconds(350))) != nil else {
+            return
+          }
+          newest = answer
         }
       }
       .navigationTitle("In the margin").navigationBarTitleDisplayMode(.inline)

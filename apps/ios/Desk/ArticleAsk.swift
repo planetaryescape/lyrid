@@ -103,10 +103,10 @@ struct SummaryWord: View {
             choose(term)
           }
         }.padding(24).frame(maxWidth: 660).frame(maxWidth: .infinity)
-      }.scrollEdgeEffectStyle(.hard, for: .top)
-        .background(DeskColor.page.ignoresSafeArea())
-        .navigationTitle("Which word?").navigationBarTitleDisplayMode(.inline)
-        .toolbar { Button("Done") { dismiss() } }
+      }
+      .background(DeskColor.page.ignoresSafeArea())
+      .navigationTitle("Which word?").navigationBarTitleDisplayMode(.inline)
+      .toolbar { Button("Done") { dismiss() } }
     }.tint(DeskColor.ink).foregroundStyle(DeskColor.ink)
   }
 }

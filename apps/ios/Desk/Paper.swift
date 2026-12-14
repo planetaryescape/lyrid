@@ -3,7 +3,6 @@ import SwiftUI
 extension View {
   func onPaper() -> some View {
     scrollContentBackground(.hidden).background(DeskColor.page.ignoresSafeArea())
-      .scrollEdgeEffectStyle(.hard, for: .top)
       .labelStyle(HangingLabel())
       .disclosureGroupStyle(PaperFold()).foregroundStyle(DeskColor.ink)
   }
@@ -12,10 +11,17 @@ extension View {
 @MainActor enum PaperBar {
   static func dress() {
     let ink = UIColor { UIColor(DeskColor.ink).resolvedColor(with: $0) }
-    UINavigationBar.appearance().titleTextAttributes = [.foregroundColor: ink]
-    UINavigationBar.appearance().largeTitleTextAttributes = [
+    let bar = UINavigationBarAppearance()
+    bar.configureWithOpaqueBackground()
+    bar.backgroundColor = UIColor { UIColor(DeskColor.page).resolvedColor(with: $0) }
+    bar.shadowColor = .clear
+    bar.titleTextAttributes = [.foregroundColor: ink]
+    bar.largeTitleTextAttributes = [
       .foregroundColor: ink, .font: largeTitle, .kern: -0.6,
     ]
+    UINavigationBar.appearance().standardAppearance = bar
+    UINavigationBar.appearance().compactAppearance = bar
+    UINavigationBar.appearance().scrollEdgeAppearance = bar
     UISearchTextField.appearance().backgroundColor = UIColor {
       UIColor(DeskColor.chip).resolvedColor(with: $0)
     }
