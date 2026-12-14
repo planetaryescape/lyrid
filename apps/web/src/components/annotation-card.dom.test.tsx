@@ -49,12 +49,18 @@ function Card({
   kept = false,
   keeping = false,
   onKeep = () => {},
+  source,
+  place,
+  onStep,
 }: {
   annotation: AnnotationCardData;
   reflections?: Reflection[];
   kept?: boolean;
   keeping?: boolean;
   onKeep?: () => void;
+  source?: { title: string; url?: string };
+  place?: { index: number; total: number };
+  onStep?: (delta: 1 | -1) => void;
 }) {
   const ref = useRef<HTMLElement>(null);
   return (
@@ -69,6 +75,9 @@ function Card({
         kept={kept}
         keeping={keeping}
         onKeep={onKeep}
+        source={source}
+        place={place}
+        onStep={onStep}
         paragraphIndex={2}
         containerRef={ref}
         layoutVersion={0}
@@ -292,5 +301,142 @@ describe("keeping a margin note", () => {
     );
     expect(keepButton("Kept").disabled).toBe(true);
     expect(keepButton("Kept").title).toBe("Kept in your notes");
+  });
+});
+
+describe("copying a margin note", () => {
+  const annotation: AnnotationCardData = {
+    _id: "a1",
+    type: "fallacy",
+    anchorText: "the quoted passage",
+    content: "What the note says.",
+  };
+  const copyButton = () =>
+    document.querySelector<HTMLButtonElement>(
+      "button[aria-label='Copy the passage and this note']",
+    );
+  const show = () =>
+    act(async () =>
+      root.render(
+        <Card
+          annotation={annotation}
+          source={{ title: "An essay", url: "https://example.com/essay" }}
+        />,
+      ),
+    );
+
+  it("copies the passage, the note and a link to the article", async () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    await show();
+    await act(async () => copyButton()?.click());
+    expect(writeText).toHaveBeenCalledWith(
+      "> the quoted passage\n\nWhat the note says.\n\n— [An essay](https://example.com/essay)",
+    );
+  });
+
+  it("says so in place when the browser refuses the copy", async () => {
+    const writeText = vi
+      .fn<() => Promise<void>>()
+      .mockRejectedValueOnce(new Error("denied"))
+      .mockResolvedValue();
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    await show();
+    await act(async () => copyButton()?.click());
+    expect(card()?.textContent).toContain("Couldn't copy this note.");
+    await act(async () => button("Retry")?.click());
+    expect(card()?.textContent).not.toContain("Couldn't copy this note.");
+  });
+});
+
+describe("stepping to the next margin note", () => {
+  const annotation: AnnotationCardData = {
+    _id: "a1",
+    type: "assumption",
+    anchorText: "anchor",
+    content: "A short note.",
+  };
+  const step = (name: string) =>
+    document.querySelector<HTMLButtonElement>(`button[aria-label='${name}']`);
+  const show = (place: { index: number; total: number }, onStep = vi.fn()) =>
+    act(async () =>
+      root.render(
+        <Card annotation={annotation} place={place} onStep={onStep} />,
+      ),
+    );
+
+  it("says which note this is and steps both ways", async () => {
+    const onStep = vi.fn();
+    await show({ index: 1, total: 3 }, onStep);
+    expect(card()?.textContent).toContain("2 of 3");
+    await act(async () => step("Next margin note")?.click());
+    await act(async () => step("Previous margin note")?.click());
+    expect(onStep.mock.calls).toEqual([[1], [-1]]);
+  });
+
+  it("steps with m and Shift+m from a control in the card, but not while typing or with single keys off", async () => {
+    const onStep = vi.fn();
+    await show({ index: 1, total: 3 }, onStep);
+    const press = (target: Element | null, init: KeyboardEventInit) =>
+      act(async () => {
+        target?.dispatchEvent(
+          new KeyboardEvent("keydown", { bubbles: true, ...init }),
+        );
+      });
+    await press(step("Next margin note"), { key: "m" });
+    await press(step("Next margin note"), { key: "M", shiftKey: true });
+    await press(step("Next margin note"), { key: "m", metaKey: true });
+    await press(card()?.querySelector("textarea") ?? null, { key: "m" });
+    expect(card()?.querySelector("textarea")).not.toBeNull();
+    expect(onStep.mock.calls).toEqual([[1], [-1]]);
+
+    document.documentElement.dataset.keyboardShortcuts = "off";
+    await press(step("Next margin note"), { key: "m" });
+    delete document.documentElement.dataset.keyboardShortcuts;
+    expect(onStep).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves m alone while a modal or a menu is open, or another handler took the key", async () => {
+    const onStep = vi.fn();
+    await show({ index: 1, total: 3 }, onStep);
+    const press = (init: KeyboardEventInit, taken = false) =>
+      act(async () => {
+        const event = new KeyboardEvent("keydown", {
+          bubbles: true,
+          cancelable: true,
+          ...init,
+        });
+        if (taken) event.preventDefault();
+        step("Next margin note")?.dispatchEvent(event);
+      });
+    for (const overlay of [
+      { name: "aria-modal", value: "true" },
+      { name: "data-radix-popper-content-wrapper", value: "" },
+    ]) {
+      const open = document.createElement("div");
+      open.setAttribute(overlay.name, overlay.value);
+      document.body.append(open);
+      await press({ key: "m" });
+      open.remove();
+    }
+    await press({ key: "m" }, true);
+    await press({ key: "m", isComposing: true });
+    expect(onStep).not.toHaveBeenCalled();
+
+    await press({ key: "m" });
+    expect(onStep.mock.calls).toEqual([[1]]);
+  });
+
+  it("stops at the first and the last note", async () => {
+    await show({ index: 0, total: 2 });
+    expect(step("Previous margin note")?.disabled).toBe(true);
+    expect(step("Next margin note")?.disabled).toBe(false);
+    await show({ index: 1, total: 2 });
+    expect(step("Next margin note")?.disabled).toBe(true);
+  });
+
+  it("shows no steps for the only note of a text", async () => {
+    await show({ index: 0, total: 1 });
+    expect(step("Next margin note")).toBeNull();
   });
 });
