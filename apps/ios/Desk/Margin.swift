@@ -140,6 +140,15 @@ struct Margin: View {
     library.save()
   }
 
+  private var underlines: [PassageInk] {
+    story.strokes(index).filter { $0.kind == "underline" }
+  }
+
+  private func removeUnderlines() {
+    for mark in underlines { story.ink?[mark.id] = nil }
+    library.save()
+  }
+
   private func underline() {
     let color = PassageInk.chosen("underline")
     let range = selected.flatMap { $0.length > 0 ? $0 : nil }
@@ -185,6 +194,9 @@ struct Margin: View {
         isOn: Binding(
           get: { story.marks.contains(index) },
           set: { highlight($0) }))
+      Button(underlines.isEmpty ? "Underline paragraph" : "Remove underline") {
+        if underlines.isEmpty { underline() } else { removeUnderlines() }
+      }.buttonStyle(RoomyButton())
       PassageMarks(story: $story, index: index)
       ViewThatFits(in: .horizontal) {
         HStack {

@@ -354,12 +354,7 @@ struct Reader: View {
       }
       .onDisappear { edition.clear() }
       .onChange(of: phase) { if phase == .background { edition.clear() } }
-      .onKeyPress(.return) {
-        let i = currentLine ?? max(0, place)
-        guard story.paragraphs.indices.contains(i), readingText else { return .ignored }
-        panels.show(.passage(Passage(id: i)))
-        return .handled
-      }
+      .onKeyPress(.return) { openPassage() ? .handled : .ignored }
       .keys(actions, when: panels.current == nil && voiceStart == nil && !rewriting)
       .task { arrive() }
       .sheet(item: $panels.current, onDismiss: panels.closed) { panel in
@@ -370,6 +365,14 @@ struct Reader: View {
 
   private var here: Int {
     min(max(0, cursor ?? currentLine ?? place), max(0, story.paragraphs.count - 1))
+  }
+
+  private func openPassage() -> Bool {
+    guard panels.current == nil, voiceStart == nil else { return false }
+    let i = currentLine ?? max(0, place)
+    guard story.paragraphs.indices.contains(i) else { return false }
+    panels.show(.passage(Passage(id: i)))
+    return true
   }
 
   private var actions: [KeyAction] {

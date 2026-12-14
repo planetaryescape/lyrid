@@ -188,6 +188,22 @@ import XCTest
     XCTAssertTrue(app.navigationBars.buttons["Reading style"].waitForExistence(timeout: 12))
   }
 
+  func closeNotes(file: StaticString = #filePath, line: UInt = #line) {
+    let pane = app.descendants(matching: .any)["notes-pane"].firstMatch
+    if pane.exists {
+      let shut = pane.buttons["Close notes"].firstMatch
+      if shut.exists {
+        shut.tap()
+      } else {
+        app.typeKey("n", modifierFlags: [])
+      }
+      XCTAssertTrue(
+        pane.waitForNonExistence(timeout: 4), "The notes stayed open", file: file, line: line)
+    } else {
+      tap("Done", file: file, line: line)
+    }
+  }
+
   func back() { app.navigationBars.buttons.element(boundBy: 0).tap() }
 
   func account(_ label: String) {

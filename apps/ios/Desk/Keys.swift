@@ -82,6 +82,18 @@ struct KeyHelp: Identifiable {
   ]
 }
 
+private struct Shortcut: ViewModifier {
+  let action: KeyAction
+
+  @ViewBuilder func body(content: Content) -> some View {
+    if action.key == .return && action.modifiers.isEmpty {
+      content.keyboardShortcut(.defaultAction)
+    } else {
+      content.keyboardShortcut(action.key, modifiers: action.modifiers)
+    }
+  }
+}
+
 private struct Keyed: ViewModifier {
   @AppStorage(KeyHelp.switchKey) private var single = true
   let actions: [KeyAction]
@@ -98,7 +110,7 @@ private struct Keyed: ViewModifier {
           ) {
             action in
             Button(action: action.run) { Color.clear.frame(width: 1, height: 1) }
-              .keyboardShortcut(action.key, modifiers: action.modifiers)
+              .modifier(Shortcut(action: action))
               .accessibilityHidden(true)
           }
         }

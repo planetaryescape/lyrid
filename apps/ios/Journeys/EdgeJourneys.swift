@@ -68,7 +68,7 @@ import XCTest
     option("Notes")
     see("Not saved yet")
     settled("notes-unfinished")
-    tap("Done")
+    closeNotes()
     passage("Every harbour keeps two records").tap()
     tap("Finish your note")
     XCTAssertTrue(editor.waitForExistence(timeout: 6))
