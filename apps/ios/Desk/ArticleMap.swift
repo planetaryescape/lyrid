@@ -98,9 +98,7 @@ struct ArticleMap: View {
       }
       .navigationTitle("Article map").navigationBarTitleDisplayMode(.inline)
       .searching(
-        $query, prompt: "Find text or notes",
-        placement: UIDevice.current.userInterfaceIdiom == .pad
-          ? .navigationBarDrawer(displayMode: .always) : .automatic
+        $query, prompt: "Find text or notes"
       )
       .toolbar { Button("Close") { dismiss() } }
     }

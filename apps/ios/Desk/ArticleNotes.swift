@@ -22,12 +22,29 @@ struct ArticleNotes: View {
   var body: some View {
     NavigationStack {
       PaperList {
+        if !story.unfinished.isEmpty {
+          Section("Not saved yet") {
+            ForEach(story.unfinished, id: \.id) { item in
+              Button {
+                editing = NoteDraft(
+                  note: item.draft.note, quote: item.draft.quote,
+                  annotationId: item.draft.annotationId, kept: item.id)
+              } label: {
+                Text(item.draft.words).font(.system(.body, design: .serif)).lineLimit(3)
+                  .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+              }.buttonStyle(.plain).accessibilityHint("Opens your words so you can save them")
+            }
+          }
+        }
         Section("About the whole \(story.bookPart == nil ? "article" : "part")") {
           ForEach(story.articleNotes, id: \._id) { note in
             NoteRow(note: note, quoted: true) { editing = NoteDraft(note: note) }
           }
           if story.sync != nil, account.owner == story.accountID {
-            Button("Write a note", systemImage: "plus") { editing = NoteDraft() }
+            Button(
+              story.resuming(NoteDraft()) == nil ? "Write a note" : "Finish your note",
+              systemImage: "plus"
+            ) { editing = NoteDraft() }
           } else {
             wholeNote
           }

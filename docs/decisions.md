@@ -47,6 +47,8 @@ Replay these paths with [the reader guide](reader-guide.md) before changing them
 | Validate search IDs and embedding responses | Provider output is not trusted merely because it is valid JSON | Search and embedding parser tests |
 | Whole-file atomic vault replacement | A failed upload must not destroy the previous complete index | `noteChunks.replaceFile` and mutation tests |
 | Retain failed note drafts in the editor | Closing should wait for an acknowledged save. Superseded in part on 14 December 2026: without a connection the note goes to the offline outbox and counts as saved (see "Offline-capable PWA with automatic unread sync") | Autosave queue tests and reader panel |
+| Keep unfinished notes with the article on the phone | Closing the app or the editor cannot lose words; quotes from a licensed Bible edition are left out of the saved draft | `KeptDraft.swift`, `KeptWordsTests.swift`, `RejoiningTests.swift` |
+| Name each new note and highlight before sending it | A save that arrives late is found again instead of duplicated | `ReadingChanges.swift`, `NoteEditor.swift`, `userNotes.create` |
 | Reader sync imports unread text queues only | Avoid importing the entire Reader archive or unsupported document formats | `actions/readwiseSync.ts` |
 | Leased, paced Reader pages and durable checkpoints | Avoid overlapping syncs, silent page truncation and uncontrolled annotation bursts; five documents per minute trades speed for predictable load | `readwiseSyncState.ts`, Reader action regression tests |
 | Transactional whole-library Home counts | Separate accurate totals from bounded suggestions; initialize old articles/finishes in small idempotent pages | `readingQueue.ts`, queue count regression tests |

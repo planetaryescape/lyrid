@@ -11,6 +11,7 @@
     private let broken: Bool
     private let scene: String
     private let failing: String?
+    let silent: Bool
 
     private init?(_ environment: [String: String]) {
       guard let path = environment["MARGINALIA_REHEARSAL"],
@@ -22,6 +23,7 @@
       broken = environment["MARGINALIA_BROKEN"] != nil
       scene = environment["MARGINALIA_SCENE"] ?? ""
       failing = environment["MARGINALIA_FAILING"]
+      silent = failing == "companion:respond"
       let folder = URL.temporaryDirectory.appending(path: "rehearsal")
       try? FileManager.default.removeItem(at: folder)
       library = Library(directory: folder)

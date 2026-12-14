@@ -1,25 +1,41 @@
 import SwiftUI
 
-struct NoteDraft: Identifiable {
-  var note: AccountNote?
-  var quote = ""
-  var id: String { note?._id ?? "new:" + quote }
-}
-
 @MainActor final class NoteAttempt {
-  private(set) var seen = Set<String>()
-  private(set) var sent = [(words: String, content: String)]()
+  struct Record: Codable, Equatable {
+    struct Sent: Codable, Equatable {
+      let words: String
+      let content: String
+    }
 
-  nonisolated init() {}
+    var id = UUID()
+    var seen = Set<String>()
+    var sent = [Sent]()
+  }
+
+  private(set) var record: Record
+  var saving: () -> Void = {}
+  let resumed: Bool
+
+  nonisolated init(_ record: Record? = nil) {
+    self.record = record ?? Record()
+    resumed = record != nil
+  }
+
+  var sent: [Record.Sent] { record.sent }
 
   func record(_ content: String, for words: String? = nil, seen: Set<String>) {
-    if sent.isEmpty { self.seen = seen }
-    sent.append((words ?? content, content))
+    if sent.isEmpty { record.seen = seen }
+    record.sent.append(Record.Sent(words: words ?? content, content: content))
+    saving()
+  }
+
+  func key(on quote: String) -> String {
+    record.id.uuidString + "-" + NoteDraft.key(quote)
   }
 
   func landed(in rows: [AccountNote], on quote: String) -> AccountNote? {
     rows.first { row in
-      !seen.contains(row._id) && row.selectedText == quote
+      !record.seen.contains(row._id) && row.selectedText == quote
         && sent.contains { $0.content == row.content }
     }
   }
@@ -88,6 +104,7 @@ struct NoteEditor: View {
   @State private var leaving = false
   @State private var attempt = NoteAttempt()
   @State private var start = ""
+  @State private var opened: NoteDraft?
   @FocusState private var writing: Bool
 
   private static let tools: [(String, String, String)] = [
@@ -98,7 +115,11 @@ struct NoteEditor: View {
     ("Numbered list", "list.number", "1. "), ("Quote", "text.quote", "> "),
   ]
 
-  private var quote: String { draft.note?.selectedText ?? draft.quote }
+  private var source: NoteDraft { opened ?? draft }
+  private var changed: Bool {
+    text != start || (source.note != nil && !attempt.sent.isEmpty)
+  }
+  private var quote: String { source.note?.selectedText ?? source.quote }
 
   var body: some View {
     NavigationStack {
@@ -125,11 +146,11 @@ struct NoteEditor: View {
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button("Cancel") { if text == start { dismiss() } else { leaving = true } }
+          Button("Cancel") { if changed { leaving = true } else { finish() } }
             .confirmationDialog(
               "Discard your changes?", isPresented: $leaving, titleVisibility: .visible
             ) {
-              Button("Discard", role: .destructive) { dismiss() }
+              Button("Discard", role: .destructive, action: finish)
               Button("Keep writing", role: .cancel) {}
             }
         }
@@ -142,18 +163,45 @@ struct NoteEditor: View {
           }
         }
         ToolbarItem(placement: .confirmationAction) {
-          Button("Save") { save() }.disabled(text.trimmed.isEmpty || text == start)
+          Button("Save") { save() }.disabled(text.trimmed.isEmpty || !changed)
         }
       }
       .disabled(busy)
     }
     .tint(DeskColor.ink).foregroundStyle(DeskColor.ink).presentationBackground(DeskColor.page)
-    .interactiveDismissDisabled(busy || text != start)
-    .onAppear {
-      start = draft.note.map { $0.content.map(NoteMarkup.text) ?? $0.contentPlain } ?? ""
-      text = start
-      writing = true
+    .interactiveDismissDisabled(busy || changed)
+    .onAppear(perform: open)
+    .onChange(of: text) { if opened != nil { keep() } }
+    .modifier(Autosave(value: text))
+  }
+
+  private func open() {
+    guard opened == nil else { return }
+    let kept = story.resuming(draft)
+    var source = draft
+    if let kept {
+      source.kept = draft.id
+      if let content = kept.note?.content { source.note?.content = content }
+      attempt = NoteAttempt(kept.attempt)
     }
+    start = source.note.map { $0.content.map(NoteMarkup.text) ?? $0.contentPlain } ?? ""
+    text = kept?.words ?? start
+    opened = source
+    writing = true
+  }
+
+  private func keep() {
+    if text.trimmed.isEmpty || !changed {
+      story.finish(source)
+    } else {
+      story.keep(text, for: source, after: attempt.record)
+    }
+  }
+
+  private func finish() {
+    story.finish(source)
+    library.save()
+    dismiss()
   }
 
   private func tool(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
@@ -190,13 +238,21 @@ struct NoteEditor: View {
     guard !busy else { return }
     busy = true
     problem = nil
+    attempt.saving = {
+      keep()
+      library.save()
+    }
     Task {
-      defer { busy = false }
+      defer {
+        attempt.saving = {}
+        busy = false
+      }
       do {
         try await account.write(
-          deleting ? nil : text, draft: draft, in: story.id, after: attempt)
-        dismiss()
+          deleting ? nil : text, draft: source, in: story.id, after: attempt)
+        finish()
       } catch {
+        if !deleting { keep() }
         problem = error.told(
           deleting
             ? "Couldn’t delete the note. Try again."
@@ -215,13 +271,16 @@ extension AccountReader {
   }
 
   func createNote(_ fields: [String: Any], after attempt: NoteAttempt) async throws -> String {
+    struct Current: Decodable { let content: String }
     let content = fields["content"] as? String ?? ""
+    let quote = fields["selectedText"] as? String ?? ""
+    let words = fields.filter { ["content", "contentPlain"].contains($0.key) }
+    let earlier = attempt.sent.map(\.content)
     if !attempt.sent.isEmpty {
       let scope = fields.filter { ["articleId", "unitIndex"].contains($0.key) }
       let rows: [AccountNote] = try await query("userNotes:listByArticle", scope)
-      if let landed = attempt.landed(in: rows, on: fields["selectedText"] as? String ?? "") {
+      if let landed = attempt.landed(in: rows, on: quote) {
         if landed.content != content {
-          let words = fields.filter { ["content", "contentPlain"].contains($0.key) }
           attempt.record(content, seen: [])
           try await send(
             "userNotes:update", words.merging(["noteId": landed._id]) { word, _ in word })
@@ -230,7 +289,16 @@ extension AccountReader {
       }
     }
     attempt.record(content, seen: seenNotes)
-    return try await mutate("userNotes:create", fields)
+    let id: String = try await mutate(
+      "userNotes:create", fields.merging(["clientKey": attempt.key(on: quote)]) { _, key in key })
+    guard !earlier.isEmpty || attempt.resumed else { return id }
+    let kept: Current? = try await query("userNotes:getBody", ["noteId": id])
+    guard let kept, kept.content != content else { return id }
+    guard earlier.contains(kept.content) else {
+      return try await mutate("userNotes:create", fields)
+    }
+    try await send("userNotes:update", words.merging(["noteId": id]) { word, _ in word })
+    return id
   }
 
   private func editNote(_ note: AccountNote, to text: String, after attempt: NoteAttempt)
@@ -272,11 +340,14 @@ extension AccountReader {
         var fields: [String: Any] = ["content": content, "contentPlain": plain]
         fields.merge(sync.scope) { _, scope in scope }
         fields["selectedText"] = quote
-        if let remark = draft.note?.annotationId { fields["annotationId"] = remark }
+        if let remark = draft.note?.annotationId ?? draft.annotationId {
+          fields["annotationId"] = remark
+        }
         let created = try await createNote(fields, after: attempt)
         saved = AccountNote(
           _id: created, selectedText: quote, contentPlain: plain, content: content,
-          annotationId: draft.note?.annotationId, createdAt: Date().timeIntervalSince1970 * 1000)
+          annotationId: draft.note?.annotationId ?? draft.annotationId,
+          createdAt: Date().timeIntervalSince1970 * 1000)
       }
     } else if let note = draft.note {
       try await send("userNotes:remove", ["noteId": note._id])

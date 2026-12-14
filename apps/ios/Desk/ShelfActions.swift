@@ -116,6 +116,17 @@ enum ShelfAction: Equatable {
       try await account.send(path, args)
     }
     guard account.owner == owner else { throw ReaderError.login }
+    if resetChapters {
+      for index in library.twins.indices
+      where library.twins[index].accountID == owner && library.twins[index].sync?.article == id
+        && library.twins[index].sync?.unit != nil
+        && (expectedFinishedAt == nil
+          || library.twins[index].sync?.resetFromFinishedAt != expectedFinishedAt)
+      {
+        update(&library.twins[index], resetChapters: true)
+        library.twins[index].sync?.resetFromFinishedAt = expectedFinishedAt
+      }
+    }
     for index in library.stories.indices
     where library.stories[index].accountID == owner && library.stories[index].sync?.article == id {
       if resetChapters, let unit = library.stories[index].sync?.unit {
