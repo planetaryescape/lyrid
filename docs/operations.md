@@ -106,7 +106,9 @@ Include owner/auth component records in backups. Rolling back only the frontend 
 
 ## Current deployment
 
-**2026-12-14 no section longer than one reading:** the backend and the Vercel frontend `dpl_BdA7AffkjbxmzyAkWzcqiDfSwtQq` both run `59363eaf` (#151), live from 19:26:56 UTC. The snapshot before that backend update is `marginalia-before-long-sections.zip`. To roll back, promote `dpl_Gm7C5htqes3ngMzSA1YPywjNxCuP` and leave the backend as it is. See [the release](releases/2026-12-14-long-sections.md).
+**2026-12-14 Privacy page and install panel:** the Vercel frontend `dpl_68cng2iWevJKGsZ8sDSPMva2TLMF` runs `8f44e8e6` (#152), live from 19:35:29 UTC. It is a website-only change of text: both places now say that the website keeps unread articles and unfinished books on the device. The backend stays at `59363eaf`. To roll back, promote `dpl_BdA7AffkjbxmzyAkWzcqiDfSwtQq`.
+
+**Earlier on 2026-12-14, no section longer than one reading:** the backend and the Vercel frontend `dpl_BdA7AffkjbxmzyAkWzcqiDfSwtQq` both ran `59363eaf` (#151), live from 19:26:56 UTC. The snapshot before that backend update is `marginalia-before-long-sections.zip`. To roll back, promote `dpl_Gm7C5htqes3ngMzSA1YPywjNxCuP` and leave the backend as it is. See [the release](releases/2026-12-14-long-sections.md).
 
 **Earlier on 2026-12-14, Keep without a connection:** the backend and the Vercel frontend `dpl_Gm7C5htqes3ngMzSA1YPywjNxCuP` both ran `5eecb2c9` (#145), live from 17:13:36 UTC. The snapshot before that backend update is `marginalia-before-keep-offline.zip`. To roll back, promote `dpl_4MbYTAjBYKCxd636benqMrAr8Km3` and leave the backend as it is. See [the release](releases/2026-12-14-keep-offline.md).
 
