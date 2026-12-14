@@ -79,13 +79,17 @@ let downloads: { current: AbortController | null } | null = null;
 
 async function leaveDevice(clear: () => Promise<void>) {
   downloads?.current?.abort();
+  const session = await idbOfflineStore.getSession().catch(() => null);
   await clear().catch(() => {
     toast.error(
       "Couldn't remove the downloaded library from this device. Clear this site's data in your browser settings.",
     );
   });
   const result = await authClient.signOut();
-  if (result?.error && downloads) downloads.current = new AbortController();
+  if (result?.error) {
+    if (session) await idbOfflineStore.saveSession(session).catch(() => {});
+    if (downloads) downloads.current = new AbortController();
+  }
   return result;
 }
 
