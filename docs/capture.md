@@ -68,11 +68,11 @@ token can only go to the reader itself.
 
 - It does not save a **selected passage** as a highlight or note. Anchoring a
   browser selection to the reader's paragraph model is separate work; see
-  [chromium-selected-passage](../issues/chromium-selected-passage.md).
-- It does not save **PDF text**; see [chromium-pdf-saves](../issues/chromium-pdf-saves.md).
+  [chromium-selected-passage](issues/chromium-selected-passage.md).
+- It does not save **PDF text**; see [chromium-pdf-saves](issues/chromium-pdf-saves.md).
 - It does not save a **link without opening it**, because that needs either
   broad host access or URL-only ingestion. See
-  [chromium-link-save](../issues/chromium-link-save.md).
+  [chromium-link-save](issues/chromium-link-save.md).
 - It is Chromium only. Firefox and Safari need their own packaging.
 - It does not prove AI processing finished; **Open** shows the reader's page,
   where that work continues.
