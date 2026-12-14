@@ -204,8 +204,10 @@ actor PictureShelf {
   static let shared = PictureShelf()
   private static let limit = 12_000_000
   private let session: URLSession
+  private let cache: URLCache
 
   init(cache: URLCache = URLCache(memoryCapacity: 24_000_000, diskCapacity: 300_000_000)) {
+    self.cache = cache
     let settings = URLSessionConfiguration.default
     settings.urlCache = cache
     settings.requestCachePolicy = .returnCacheDataElseLoad
@@ -224,6 +226,16 @@ actor PictureShelf {
       for picture in look.before + look.after {
         guard !Task.isCancelled else { return }
         _ = try? await session.data(from: picture.url)
+      }
+    }
+  }
+
+  func forget(_ stories: [Story]) {
+    for story in stories {
+      for look in (story.looks ?? [:]).values {
+        for picture in look.before + look.after {
+          cache.removeCachedResponse(for: URLRequest(url: picture.url))
+        }
       }
     }
   }

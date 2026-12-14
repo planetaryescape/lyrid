@@ -9,7 +9,7 @@ struct StoreFault: Error {
   let detail: String
 }
 
-final class StoryStore {
+final class StoryStore: @unchecked Sendable {
   private enum Value {
     case text(String)
     case integer(Int)
@@ -18,6 +18,8 @@ final class StoryStore {
 
   private(set) var saved: [Story] = []
   private var database: OpaquePointer?
+  private var latest = 0
+  private let lock = NSLock()
 
   init(directory: URL) throws {
     do {
@@ -37,8 +39,17 @@ final class StoryStore {
 
   deinit { close() }
 
-  func commit(_ additions: [Story]) throws {
+  func commit(_ additions: [Story], turn: Int? = nil) throws {
     let stories = additions.map { $0.holdingOnlyItsOwnWords() }
+    lock.lock()
+    defer { lock.unlock() }
+    let turn = turn ?? latest + 1
+    guard turn > latest else { return }
+    try write(stories)
+    latest = turn
+  }
+
+  private func write(_ stories: [Story]) throws {
     guard stories != saved else { return }
     let previous = Dictionary(
       saved.enumerated().map { ($1.id, (rank: saved.count - $0, story: $1)) },
@@ -100,7 +111,7 @@ final class StoryStore {
       }
     }
     saved = try read()
-    try? commit(saved)
+    try? write(saved.map { $0.holdingOnlyItsOwnWords() })
   }
 
   private func read() throws -> [Story] {

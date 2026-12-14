@@ -31,8 +31,10 @@ struct DeskDeck: Equatable, Sendable {
 
   init(stories: [Story], time: DeskTime? = nil, topic: String = "", lastRead: String = "") {
     let topic = topic.trimmingCharacters(in: .whitespacesAndNewlines)
+    let parts = topic.isEmpty ? Self.nextParts(stories, lastRead: lastRead) : nil
     let candidates = stories.enumerated().compactMap { order, story -> Candidate? in
       guard !story.finished, !story.paragraphs.isEmpty else { return nil }
+      if let parts, story.sync?.unit != nil, !parts.contains(story.id) { return nil }
       var match: Match?
       if !topic.isEmpty {
         guard let found = Match(story, topic: topic) else { return nil }
@@ -65,6 +67,20 @@ struct DeskDeck: Equatable, Sendable {
       fitting.isEmpty
       ? candidates.min { ($0.minutes, $0.order) < ($1.minutes, $1.order) }?
         .pick(.longer, time: time) : nil
+  }
+
+  private static func nextParts(_ stories: [Story], lastRead: String) -> Set<UUID> {
+    var next = [String: Story]()
+    func score(_ story: Story) -> (Int, Int) {
+      let begun = story.id.uuidString == lastRead ? 2 : story.position > 0 ? 1 : 0
+      return (begun, -(story.sync?.unit ?? 0))
+    }
+    for story in stories where !story.finished && !story.paragraphs.isEmpty {
+      guard let sync = story.sync, sync.unit != nil else { continue }
+      if let held = next[sync.article], score(held) >= score(story) { continue }
+      next[sync.article] = story
+    }
+    return Set(next.values.map(\.id))
   }
 
   private struct Candidate {

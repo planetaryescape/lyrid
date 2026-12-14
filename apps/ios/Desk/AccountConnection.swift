@@ -65,6 +65,7 @@ extension AccountReader {
 
   func connected(_ key: String?, leaving: Bool = false) {
     if owner != key {
+      offline.stop()
       syncIssue = nil
       gone = []
       lastRefresh = nil
@@ -74,9 +75,14 @@ extension AccountReader {
     if key == nil, !leaving, offlineOwner != nil { return }
     offlineOwner = key
     preferences.set(key, forKey: "downloadOwner")
+    offline.load(key)
     library?.activate(key)
     if key != nil { queueSync() }
   }
+
+  nonisolated private static func decode<T: Decodable>(_ type: T.Type, _ data: Data) async throws
+    -> T
+  { try JSONDecoder().decode(type, from: data) }
 
   func query<T: Decodable>(_ path: String, _ args: [String: Any] = [:]) async throws -> T {
     try await invoke("query", path, args)
@@ -133,24 +139,6 @@ extension AccountReader {
     guard let story = try? await readArticle(article) else { return nil }
     settle([story.id])
     return story
-  }
-
-  func downloadUnread() async throws -> Int {
-    guard let owner, let library else { throw ReaderError.login }
-    let items: [DeskService.Item] = try await query("articles:listUnread")
-    var copies = await Story.importing(items)
-    guard self.owner == owner else { throw ReaderError.login }
-    try Task.checkCancellation()
-    for i in copies.indices {
-      guard let key = copies[i].remoteID else { continue }
-      copies[i].accountID = owner
-      copies[i].sync = ReaderSync(article: key)
-    }
-    let before = library.stories.count
-    let held = Set(library.stories.map(\.id))
-    try library.insert(copies.reversed())
-    settle(library.stories.map(\.id).filter { !held.contains($0) })
-    return library.stories.count - before
   }
 
   func stream<T: Decodable>(
@@ -221,7 +209,12 @@ extension AccountReader {
     }
     guard self.owner == owner else { throw ReaderError.login }
     if kind == "query" { try Task.checkCancellation() }
-    do { return try JSONDecoder().decode(T.self, from: data) } catch {
+    do {
+      guard data.count > 64_000 else { return try JSONDecoder().decode(T.self, from: data) }
+      let reply = try await Self.decode(T.self, data)
+      guard self.owner == owner else { throw ReaderError.login }
+      return reply
+    } catch ReaderError.login { throw ReaderError.login } catch {
       Self.log.error(
         "Reply to \(path, privacy: .public) was not understood: \(String(describing: error), privacy: .private)"
       )

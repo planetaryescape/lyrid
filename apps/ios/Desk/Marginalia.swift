@@ -80,6 +80,7 @@ struct DeskView: View {
   @State private var shelf = Shelf.unread
   @State private var search = ""
   @State private var removal: Story?
+  @State private var leaving: ShelfRow?
   @AppStorage("lastRead") private var lastRead = ""
 
   private struct SearchKey: Equatable {
@@ -108,8 +109,21 @@ struct DeskView: View {
     return result
   }
 
+  private func books(in rows: [Story]) -> [ShelfRow] {
+    guard search.isEmpty, let owner = library.activeAccount else { return [] }
+    let all = OfflineCopies(library.stories)
+    return OfflineCopies(rows).shelf(adding: [], owner: owner).compactMap { book in
+      let parts = all.chapters(of: book.id).values
+      if shelf == .finished, parts.contains(where: { !$0.finished }) { return nil }
+      var book = book
+      book.details = ["Book", parts.count == 1 ? "1 part" : "\(parts.count) parts"]
+      return book
+    }
+  }
+
   var body: some View {
     let rows = filtered
+    let books = books(in: rows)
     NavigationStack {
       PaperList(plain: true) {
         if let failure = library.loadFailure {
@@ -159,6 +173,21 @@ struct DeskView: View {
             ForEach(Shelf.allCases, id: \.self) { Text($0.rawValue) }
           }.pickerStyle(.segmented).listRowSeparator(.hidden)
         }
+        if account.signedIn, search.isEmpty { OfflineFold().listRowSeparator(.hidden) }
+        ForEach(books) { book in
+          NavigationLink(value: BookRoute(id: book.id, title: book.title)) {
+            VStack(alignment: .leading, spacing: 9) {
+              Text(book.details.joined(separator: " · ")).font(.subheadline)
+                .foregroundStyle(DeskColor.muted)
+              Text(book.title).font(.system(.title2, design: .serif, weight: .semibold))
+            }.padding(.vertical, 12)
+          }
+          .contextMenu {
+            Button("Delete offline copy", systemImage: "trash", role: .destructive) {
+              leaving = book
+            }
+          }
+        }
         if rows.isEmpty, library.loadFailure == nil {
           PaperBlank {
             Label(
@@ -168,17 +197,19 @@ struct DeskView: View {
           } description: {
             Text(
               library.stories.isEmpty
-                ? "Share a link, open a PDF, paste text or bring in your unread list."
+                ? "Share a link, open a PDF or paste text. Unread articles and books from your account arrive on their own."
                 : "Try another shelf or search your library.")
           } actions: {
             if library.stories.isEmpty {
               Button("Add an article") { adding = true }.buttonStyle(DeskButton(primary: true))
               Button("Open PDF") { choosingPDF = true }.buttonStyle(DeskButton())
-              Button("Import unread articles") { importAccount() }.buttonStyle(DeskButton())
+              Button(account.signedIn ? "Sync now" : "Sign in to get your library") {
+                importAccount()
+              }.buttonStyle(DeskButton())
             }
           }.listRowSeparator(.hidden)
         }
-        ForEach(rows) { story in
+        ForEach(search.isEmpty ? rows.filter { $0.sync?.unit == nil } : rows) { story in
           Button {
             open(story)
           } label: {
@@ -285,6 +316,22 @@ struct DeskView: View {
       } message: { _ in
         Text(
           "If you saved this to your account, that copy stays there. You’ll lose your local notes.")
+      }
+      .navigationDestination(for: BookRoute.self) { book in
+        BookChapters(articleID: book.id, title: book.title, open: open)
+      }
+      .alert(
+        "Delete this book from this device?",
+        isPresented: Binding(get: { leaving != nil }, set: { if !$0 { leaving = nil } }),
+        presenting: leaving
+      ) { book in
+        Button("Delete offline copy", role: .destructive) {
+          Task { await account.offline.remove(book: book.id) }
+        }
+        Button("Cancel", role: .cancel) {}
+      } message: { _ in
+        Text(
+          "It stays in your account. Parts with changes your account doesn’t have yet stay here too.")
       }
       .sheet(isPresented: $adding) { ImportView() }
       .sheet(item: $pasting) { ImportView(replacing: $0.url) }
