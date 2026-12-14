@@ -1,4 +1,5 @@
 import {
+  ANSWER_NOT_FOUND,
   ARTICLE_NOT_FOUND,
   FINAL_REFUSALS,
   HIGHLIGHT_NOT_FOUND,
@@ -161,6 +162,28 @@ const highlightCreate = (clientKey: string) =>
     text: "Highlight me",
   }) as const;
 
+const marginNoteKeep = (clientKey: string) =>
+  ({
+    type: "marginNote.keep",
+    clientKey,
+    annotationId: "n1",
+    articleId: "a1",
+    unitIndex: 3,
+    paragraphIndex: 2,
+    kind: "fallacy",
+    fallacyName: "straw man",
+    selection: "Critics say more.",
+    content: "Critics say less.",
+  }) as const;
+
+const answerRemove = (threadId: string) =>
+  ({
+    type: "answer.remove",
+    threadId,
+    articleId: "a1",
+    unitIndex: 3,
+  }) as const;
+
 const finishCheckpoint = {
   articleId: "a1",
   visitId: "00000000-0000-4000-8000-000000000001",
@@ -204,6 +227,8 @@ function createFakeAdapter(
     createNote: vi.fn(async () => "srv-n-1"),
     updateNote: vi.fn(async () => {}),
     removeNote: vi.fn(async () => {}),
+    keepMarginNote: vi.fn(async () => "srv-t-1"),
+    removeAnswer: vi.fn(async () => {}),
     archiveArticle: vi.fn(async () => {}),
     restoreArticle: vi.fn(async () => {}),
     sendCheckpoint: vi.fn(async () => {}),
@@ -963,6 +988,78 @@ describe("offline outbox", () => {
     expect(adapter.removeHighlight).toHaveBeenCalledWith({
       highlightId: "srv-h-1",
     });
+  });
+
+  it("sends a margin note kept offline with its own words, in case the margin changed", async () => {
+    const store = createMemoryStore();
+    await enqueue(store, marginNoteKeep("k1"));
+    const adapter = createFakeAdapter();
+
+    const result = await flushOfflineOutbox(store, adapter, "default_user");
+
+    expect(result).toMatchObject({
+      error: null,
+      remaining: [],
+      touched: [{ articleId: "a1", unitIndex: 3 }],
+    });
+    expect(adapter.keepMarginNote).toHaveBeenCalledWith({
+      annotationId: "n1",
+      paragraphIndex: 2,
+      copy: {
+        articleId: "a1",
+        unitIndex: 3,
+        type: "fallacy",
+        fallacyName: "straw man",
+        selection: "Critics say more.",
+        content: "Critics say less.",
+      },
+    });
+  });
+
+  it("deletes a kept margin note that the server may have saved before the answer was lost", async () => {
+    const store = createMemoryStore();
+    await enqueue(store, marginNoteKeep("k1"));
+    const lost = createFakeAdapter({
+      keepMarginNote: vi.fn(async () => {
+        throw new Error("Connection lost");
+      }),
+    });
+    await flushOfflineOutbox(store, lost, "default_user");
+    await enqueue(store, answerRemove(offlineTempId("answer", "k1")));
+    const adapter = createFakeAdapter();
+
+    const result = await flushOfflineOutbox(store, adapter, "default_user");
+
+    expect(result.remaining).toEqual([]);
+    expect(adapter.removeAnswer).toHaveBeenCalledWith({ threadId: "srv-t-1" });
+  });
+
+  it("keeps a margin note again after the first copy was deleted", async () => {
+    const store = createMemoryStore();
+    await enqueue(store, marginNoteKeep("k1"));
+    await flushOfflineOutbox(store, createFakeAdapter(), "default_user");
+    await enqueue(store, answerRemove(offlineTempId("answer", "k1")));
+    await enqueue(store, marginNoteKeep("k2"));
+    const adapter = createFakeAdapter();
+
+    await flushOfflineOutbox(store, adapter, "default_user");
+
+    expect(adapter.removeAnswer).toHaveBeenCalledWith({ threadId: "srv-t-1" });
+    expect(adapter.keepMarginNote).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops deleting an answer that is already gone", async () => {
+    const store = createMemoryStore();
+    await enqueue(store, answerRemove("srv-t-9"));
+    const adapter = createFakeAdapter({
+      removeAnswer: vi.fn(async () => {
+        throw missing(ANSWER_NOT_FOUND);
+      }),
+    });
+
+    const result = await flushOfflineOutbox(store, adapter, "default_user");
+
+    expect(result).toMatchObject({ error: null, remaining: [] });
   });
 
   it("finishes an article from its own saved place, whatever the reading queue does", async () => {
