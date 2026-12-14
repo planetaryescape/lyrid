@@ -5,9 +5,9 @@ Released 2026-12-14 to https://reader.bhekani.com through [PR #129](https://gith
 ## What changed for readers
 
 - A note, highlight or other change made on another device arrives at the next sync, not after up to seven days. Only the changed article or book part downloads again.
-- Every unfinished book downloads, with all its marks and pictures. The earlier limits of 50 books and a fixed number of marks are gone.
+- Every unfinished book downloads, with all its marks and pictures. The earlier limits of 50 books and a fixed number of marks are gone. A licensed Bible edition is the exception: it [stays online-only](../mobile-and-pwa.md#read-and-write-offline).
 - Pictures in web articles show offline. See [the limits](../limitations.md).
-- The reading place on the device is the newest one, for articles and books.
+- The device records the reading place as you read, for articles and books, so the offline copy no longer opens at the place from the last download. A later place from another device arrives at the next sync. A place is the furthest point read, as it is online.
 - A reading place that waits to be sent belongs to its reader and is never sent for another reader of the same device.
 - **Your account → Offline reading → Keep unread items on this device** turns downloads off for one device and removes its copy.
 
@@ -16,7 +16,7 @@ Released 2026-12-14 to https://reader.bhekani.com through [PR #129](https://gith
 ## Rollback
 
 - The snapshot before the backend update is `marginalia-before-offline-gaps.zip` in `~/.local/share/marginalia-backups/`, with file storage, owner-only and ZIP-tested. Its timestamp is `1797239815632086448`.
-- The previous website is `dpl_2ddNBsvrVqhvwiNFLh7fgN6Qkise`. It works with the new backend: the manifest still carries `version`, and a bundle asked for without `paged: true` has the earlier row limits and is complete.
+- The previous website is `dpl_2ddNBsvrVqhvwiNFLh7fgN6Qkise`. It works with the new backend as it did before: the manifest still carries `version`, and a bundle asked for without `paged: true` has the earlier row limits (200 annotations, 200 highlights, 100 notes and 50 kept answers for one article or book part). On that website, marks past those limits are missing offline again, although the bundle's `marginaliaComplete` is `true`.
 - The new backend adds the table `offlineRevisions` and changes no existing table. No data was migrated.
 
 ## Live checks
