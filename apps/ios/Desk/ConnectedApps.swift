@@ -72,6 +72,7 @@ struct ConnectedApps: View {
   @Environment(AccountReader.self) private var account
   @State private var model = AppTokens()
   @State private var name = ""
+  @FocusState private var naming: Bool
   @State private var revoking: AppTokens.Token?
 
   var body: some View {
@@ -94,7 +95,7 @@ struct ConnectedApps: View {
           "App name, for example mail on my laptop", text: $name,
           prompt: .quiet("App name, for example mail on my laptop")
         )
-        .autocorrectionDisabled().onSubmit(create)
+        .autocorrectionDisabled().focused($naming).onSubmit(create)
         Button(model.busy ? "Creating…" : "Create token", action: create)
           .disabled(name.trimmed.isEmpty)
         if let problem = model.problem { Problem(problem) }
@@ -145,6 +146,7 @@ struct ConnectedApps: View {
   private func create() {
     let wanted = name.trimmed
     guard !wanted.isEmpty else { return }
+    naming = false
     Task { if await model.create(wanted, account) { name = "" } }
   }
 }

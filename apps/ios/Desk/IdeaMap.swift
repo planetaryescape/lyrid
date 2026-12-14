@@ -50,10 +50,11 @@ private struct IdeaBrowser: View {
         .frame(maxWidth: 700, alignment: .leading)
         .padding()
         .frame(maxWidth: .infinity)
-      }
-      .onChange(of: model.graph?.current?.reference) { _, _ in proxy.scrollTo("top", anchor: .top) }
-      .onChange(of: reading) { _, _ in proxy.scrollTo("detail", anchor: .top) }
-      .scrollDismissesKeyboard(.interactively)
+      }.scrollEdgeEffectStyle(.hard, for: .top)
+        .onChange(of: model.graph?.current?.reference) { _, _ in proxy.scrollTo("top", anchor: .top)
+        }
+        .onChange(of: reading) { _, _ in proxy.scrollTo("detail", anchor: .top) }
+        .scrollDismissesKeyboard(.interactively)
     }
     .onDisappear { trip?.cancel() }
     .task { if model.graph == nil { await model.load(account) } }

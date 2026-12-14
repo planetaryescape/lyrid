@@ -194,27 +194,27 @@ struct SignIn: View {
         .frame(maxWidth: 420, alignment: .leading)
         .padding(.horizontal, 24).padding(.vertical, 32)
         .frame(maxWidth: .infinity)
-      }
-      .scrollDismissesKeyboard(.interactively)
-      .background(DeskColor.page.ignoresSafeArea())
-      .foregroundStyle(DeskColor.ink)
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
-      }
-      .onSubmit(next)
-      .onChange(of: form.step) { _, step in
-        focus =
-          switch step {
-          case .password: .email
-          case .code, .recovery: .code
-          case .invite: .link
-          case .request: .name
-          case .passkey, .sent, .refused: nil
-          }
-      }
-      .onChange(of: form.problem) { _, problem in
-        if let problem { AccessibilityNotification.Announcement(problem).post() }
-      }
+      }.scrollEdgeEffectStyle(.hard, for: .top)
+        .scrollDismissesKeyboard(.interactively)
+        .background(DeskColor.page.ignoresSafeArea())
+        .foregroundStyle(DeskColor.ink)
+        .toolbar {
+          ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+        }
+        .onSubmit(next)
+        .onChange(of: form.step) { _, step in
+          focus =
+            switch step {
+            case .password: .email
+            case .code, .recovery: .code
+            case .invite: .link
+            case .request: .name
+            case .passkey, .sent, .refused: nil
+            }
+        }
+        .onChange(of: form.problem) { _, problem in
+          if let problem { AccessibilityNotification.Announcement(problem).post() }
+        }
     }
     .tint(DeskColor.ink)
     .interactiveDismissDisabled(form.busy)

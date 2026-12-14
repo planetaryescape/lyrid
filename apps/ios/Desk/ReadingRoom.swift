@@ -101,26 +101,27 @@ struct ReadingRoom: View {
           .frame(maxWidth: .infinity)
           .id(revision).id(owner)
           .environment(trouble).environment(\.refreshRoom, refresh)
-        }
-        .refreshable { refresh() }
-        .onChange(of: phase) { _, value in
-          if value == .active && date != RoomDate() { refresh() }
-        }
-        .onReceive(
-          NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)
-        ) { _ in
-          refresh()
-        }
-        .toolbar {
-          ToolbarItem(placement: .topBarTrailing) {
-            Button(
-              dictionary ? "Your reading" : "Dictionary",
-              systemImage: dictionary ? "chart.bar" : "character.book.closed"
-            ) {
-              dictionary.toggle()
-            }.labelStyle(.titleOnly)
+        }.scrollEdgeEffectStyle(.hard, for: .top)
+          .refreshable { refresh() }
+          .onChange(of: phase) { _, value in
+            if value == .active && date != RoomDate() { refresh() }
           }
-        }
+          .onReceive(
+            NotificationCenter.default.publisher(
+              for: UIApplication.significantTimeChangeNotification)
+          ) { _ in
+            refresh()
+          }
+          .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+              Button(
+                dictionary ? "Your reading" : "Dictionary",
+                systemImage: dictionary ? "chart.bar" : "character.book.closed"
+              ) {
+                dictionary.toggle()
+              }.labelStyle(.titleOnly)
+            }
+          }
       } else {
         SignedOutBlank("Sign in to see your reading", systemImage: "book.closed")
       }

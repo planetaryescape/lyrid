@@ -65,27 +65,27 @@ struct IdeaMapPanel: View {
               .font(.callout).foregroundStyle(DeskColor.muted)
           }
         }.frame(maxWidth: 600, alignment: .leading).padding().frame(maxWidth: .infinity)
-      }
-      .disabled(working)
-      .onPaper().navigationTitle(title)
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) {
-          Button("Close") {
-            if plain.isEmpty { dismiss() } else { discard = true }
-          }.disabled(working)
-            .confirmationDialog(
-              "Discard this note?", isPresented: $discard, titleVisibility: .visible
-            ) {
-              Button("Discard", role: .destructive) { dismiss() }
+      }.scrollEdgeEffectStyle(.hard, for: .top)
+        .disabled(working)
+        .onPaper().navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+          ToolbarItem(placement: .cancellationAction) {
+            Button("Close") {
+              if plain.isEmpty { dismiss() } else { discard = true }
+            }.disabled(working)
+              .confirmationDialog(
+                "Discard this note?", isPresented: $discard, titleVisibility: .visible
+              ) {
+                Button("Discard", role: .destructive) { dismiss() }
+              }
+          }
+          if case .compose = panel {
+            ToolbarItem(placement: .confirmationAction) {
+              Button("Save") { save() }.disabled(working || plain.isEmpty)
             }
-        }
-        if case .compose = panel {
-          ToolbarItem(placement: .confirmationAction) {
-            Button("Save") { save() }.disabled(working || plain.isEmpty)
           }
         }
-      }
     }
     .interactiveDismissDisabled(working || !plain.isEmpty)
   }

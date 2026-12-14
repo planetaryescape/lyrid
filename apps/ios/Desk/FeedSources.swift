@@ -162,7 +162,14 @@ private struct FeedPanel: View {
     let checking = feed.isActive && (model.checking || model.starting)
     return VStack(alignment: .leading, spacing: 6) {
       HStack(alignment: .top) {
-        Text(feed.title).font(.headline)
+        VStack(alignment: .leading, spacing: 6) {
+          Text(feed.title).font(.headline)
+          if let host = URL(string: feed.url)?.host() {
+            Text(host).foregroundStyle(DeskColor.muted).textSelection(.enabled)
+          }
+          if !feed.isActive { Label("Paused", systemImage: "pause.fill") }
+          if let count = feed.articleCount { Text("\(count) in your library") }
+        }
         Spacer()
         Menu {
           Button(feed.isActive ? "Pause" : "Resume", systemImage: feed.isActive ? "pause" : "play")
@@ -183,11 +190,6 @@ private struct FeedPanel: View {
         .accessibilityLabel("Manage \(feed.title)")
         .disabled(model.busy || model.refreshFailure != nil)
       }
-      if let host = URL(string: feed.url)?.host() {
-        Text(host).foregroundStyle(DeskColor.muted).textSelection(.enabled)
-      }
-      if !feed.isActive { Label("Paused", systemImage: "pause.fill") }
-      if let count = feed.articleCount { Text("\(count) in your library") }
       if let ms = feed.lastFetchedAt {
         Text("Fetched \(Date(timeIntervalSince1970: ms / 1000), style: .relative) ago")
       }

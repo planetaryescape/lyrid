@@ -93,39 +93,39 @@ struct OwnerSetup: View {
       }
       .disabled(steps.busy || methods.busy)
       .frame(maxWidth: 560, alignment: .leading).padding(24).frame(maxWidth: .infinity)
-    }
-    .onPaper().foregroundStyle(DeskColor.ink)
-    .navigationTitle("Owner setup").navigationBarTitleDisplayMode(.inline)
-    .task(id: account.owner) { await steps.load(account) }
-    .navigationDestination(isPresented: $sources) { FeedSources() }
-    .sheet(isPresented: $adding) { ImportView() }
-    .fileImporter(isPresented: $choosing, allowedContentTypes: [.pdf, .epub]) { result in
-      do { upload = BookUpload(file: try result.get()) } catch { steps.trouble(error) }
-    }
-    .sheet(
-      isPresented: $signingIn,
-      onDismiss: {
-        if account.owner != nil { upload = waiting }
-        waiting = nil
+    }.scrollEdgeEffectStyle(.hard, for: .top)
+      .onPaper().foregroundStyle(DeskColor.ink)
+      .navigationTitle("Owner setup").navigationBarTitleDisplayMode(.inline)
+      .task(id: account.owner) { await steps.load(account) }
+      .navigationDestination(isPresented: $sources) { FeedSources() }
+      .sheet(isPresented: $adding) { ImportView() }
+      .fileImporter(isPresented: $choosing, allowedContentTypes: [.pdf, .epub]) { result in
+        do { upload = BookUpload(file: try result.get()) } catch { steps.trouble(error) }
       }
-    ) { SignIn() }
-    .sheet(item: $upload) { file in
-      BookUploadSheet(
-        upload: file,
-        open: { story in
-          upload = nil
-          DeskDoor.shared.errand = .story(story.id)
-        },
-        signIn: {
-          waiting = file
-          upload = nil
-          signingIn = true
-        },
-        choose: {
-          upload = nil
-          choosing = true
-        })
-    }
+      .sheet(
+        isPresented: $signingIn,
+        onDismiss: {
+          if account.owner != nil { upload = waiting }
+          waiting = nil
+        }
+      ) { SignIn() }
+      .sheet(item: $upload) { file in
+        BookUploadSheet(
+          upload: file,
+          open: { story in
+            upload = nil
+            DeskDoor.shared.errand = .story(story.id)
+          },
+          signIn: {
+            waiting = file
+            upload = nil
+            signingIn = true
+          },
+          choose: {
+            upload = nil
+            choosing = true
+          })
+      }
   }
 
   @ViewBuilder private var guest: some View {

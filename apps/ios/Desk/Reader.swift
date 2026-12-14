@@ -80,12 +80,12 @@ struct Reader: View {
       .scrollTargetLayout().frame(maxWidth: type.choice.width).padding(
         .horizontal, type.choice.width == 520 ? 35 : type.choice.width == 800 ? 14 : 23
       ).padding(.vertical, 16).frame(maxWidth: .infinity)
-    }
-    .background(DeskColor.page).tint(DeskColor.ink).foregroundStyle(DeskColor.ink)
-    .scrollPosition(id: $top, anchor: .top)
-    .scrollDismissesKeyboard(.interactively)
-    .overlay(alignment: .top) { ReadingLine(share: story.share(before: max(0, place))) }
-    .safeAreaInset(edge: .bottom, spacing: 0) { if held != nil { reachBar } }
+    }.scrollEdgeEffectStyle(.hard, for: .top)
+      .background(DeskColor.page).tint(DeskColor.ink).foregroundStyle(DeskColor.ink)
+      .scrollPosition(id: $top, anchor: .top)
+      .scrollDismissesKeyboard(.interactively)
+      .overlay(alignment: .top) { ReadingLine(share: story.share(before: max(0, place))) }
+      .safeAreaInset(edge: .bottom, spacing: 0) { if held != nil { reachBar } }
   }
 
   private var reachBar: some View {

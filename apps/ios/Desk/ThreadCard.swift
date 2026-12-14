@@ -13,6 +13,8 @@ struct ThreadCard: View {
   @State private var copied = false
   @State private var deleting = false
 
+  static func place(_ id: String) -> String { "answer " + id }
+
   private var thread: AnswerThread? { story.threads?.first { $0.id == id } }
   private var live: Conversations.Live? { conversations.live[id] }
   private var working: Bool { conversations.working(id) }
@@ -37,7 +39,7 @@ struct ThreadCard: View {
           if let live { reply(live) }
           actions(thread)
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, 6).id(Self.place(id))
         if live == nil, !thread.turns.isEmpty { question(thread) }
       } header: {
         Text(
@@ -210,17 +212,19 @@ struct AskField: View {
   @Binding var text: String
   let send: (String) -> Void
   @State private var tuning = false
+  @FocusState private var writing: Bool
   @Environment(\.dynamicTypeSize) private var size
 
   var body: some View {
     TextField(
       prompt, text: $text, prompt: .quiet(size.isAccessibilitySize ? "Your question" : prompt),
       axis: .vertical
-    ).lineLimit(1...6).accessibilityLabel(prompt)
+    ).lineLimit(1...6).accessibilityLabel(prompt).focused($writing)
     HStack {
       Button("Ask") {
         let asked = text.trimmed
         text = ""
+        writing = false
         send(asked)
       }
       .buttonStyle(DeskButton(primary: true)).disabled(text.trimmed.isEmpty)
