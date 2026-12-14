@@ -182,6 +182,7 @@ struct AnnotationSheet: View {
       .navigationTitle("In the margin").navigationBarTitleDisplayMode(.inline)
       .toolbar {
         Button("Done") { if draft.trimmed.isEmpty { finish() } else { leaving = true } }
+          .disabled(busy)
           .confirmationDialog(
             "You have not saved your words.", isPresented: $leaving, titleVisibility: .visible
           ) {
@@ -287,6 +288,7 @@ struct AnnotationSheet: View {
       args["annotationId"] = remark.id
       args["content"] = NoteMarkup.html(words)
       args["contentPlain"] = NoteMarkup.plain(words)
+      let attempt = attempt
       attempt.saving = {
         keep()
         library.save()
@@ -296,7 +298,7 @@ struct AnnotationSheet: View {
         keep()
         throw error
       }
-      attempt = NoteAttempt()
+      self.attempt = NoteAttempt()
       draft = ""
       await refreshReplies()
     }

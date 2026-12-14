@@ -332,10 +332,11 @@ extension AccountReader {
         state.sendingNotes?[i] = local
         let updating = unchanged && row != nil
         let earlier = updating ? nil : state.noteKeys?[i]
-        let tries = earlier == nil ? [] : state.noteTries?[i] ?? []
+        let tries = earlier == nil ? [] : state.noteTries?[i] ?? [attempted].compactMap { $0 }
+        let sending = tries.filter { $0 != local } + [local]
         if !updating {
           state.noteKeys = (state.noteKeys ?? [:]).merging([i: earlier ?? UUID()]) { $1 }
-          state.noteTries = (state.noteTries ?? [:]).merging([i: tries + [local]]) { $1 }
+          state.noteTries = (state.noteTries ?? [:]).merging([i: sending]) { $1 }
         }
         try recordNote(i, in: story, state: state)
         var args: [String: Any] = ["contentPlain": local, "content": Self.noteHTML(local)]

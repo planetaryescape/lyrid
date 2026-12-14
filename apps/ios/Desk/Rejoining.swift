@@ -186,7 +186,11 @@ extension Library {
     let stored = twins[there]
     stories[here] = stored.following(shown)
     shown.id = stored.id
-    shown.threads = shown.threads?.filter(\.onAccount)
+    shown.threads = shown.threads?.filter(\.onAccount).map { thread in
+      var thread = thread
+      thread.asked = nil
+      return thread
+    }
     shown.drafts = nil
     twins[there] = shown
   }
