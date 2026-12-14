@@ -138,7 +138,7 @@ import XCTest
     app.typeKey("j", modifierFlags: [])
     app.typeKey("j", modifierFlags: [])
     settled("wide-cursor")
-    text.tap()
+    passage("A gauge is precise").tap()
     see("In the margin")
     see("Highlight paragraph")
     settled("wide-open")
