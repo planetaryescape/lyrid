@@ -132,6 +132,7 @@ export const readerPaths = {
     "bible:setPreferences",
     "books:recordProgress",
     "companionThreads:keep",
+    "companionThreads:keepAnnotation",
     "companionThreads:remove",
     "companionThreads:updateTurns",
     "dictionary:preparePage",

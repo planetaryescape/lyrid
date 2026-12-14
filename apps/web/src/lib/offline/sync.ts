@@ -3,6 +3,7 @@ import type { ReadingCheckpoint } from "@marginalia/backend/reading-activity";
 import { FINAL_REFUSALS, SIGN_IN } from "@marginalia/backend/refusals";
 import { ConvexError } from "convex/values";
 import { z } from "zod";
+import type { AnnotationKind } from "../margin-kinds";
 import { bookUnitKey, type OfflineStore } from "./db";
 import type { OfflineImageCache } from "./images";
 import {
@@ -165,6 +166,19 @@ export interface OfflineSyncAdapter {
     contentPlain: string;
   }): Promise<void>;
   removeNote(args: { noteId: string }): Promise<void>;
+  keepMarginNote(args: {
+    annotationId: string;
+    paragraphIndex?: number;
+    copy: {
+      articleId: string;
+      unitIndex?: number;
+      type: AnnotationKind;
+      fallacyName?: string;
+      selection: string;
+      content: string;
+    };
+  }): Promise<string>;
+  removeAnswer(args: { threadId: string }): Promise<void>;
   archiveArticle(args: { articleId: string }): Promise<void>;
   restoreArticle(args: {
     articleId: string;
@@ -247,6 +261,22 @@ async function sendMutation(
       return null;
     case "note.remove":
       await adapter.removeNote({ noteId: entry.noteId });
+      return null;
+    case "marginNote.keep":
+      return adapter.keepMarginNote({
+        annotationId: entry.annotationId,
+        paragraphIndex: entry.paragraphIndex,
+        copy: {
+          articleId: entry.articleId,
+          unitIndex: entry.unitIndex,
+          type: entry.kind,
+          fallacyName: entry.fallacyName,
+          selection: entry.selection,
+          content: entry.content,
+        },
+      });
+    case "answer.remove":
+      await adapter.removeAnswer({ threadId: entry.threadId });
       return null;
     case "article.archive":
       await adapter.archiveArticle({ articleId: entry.articleId });

@@ -12,6 +12,7 @@ export const BOOK_NOT_FOUND = "BOOK_NOT_FOUND";
 export const HIGHLIGHT_NOT_FOUND = "HIGHLIGHT_NOT_FOUND";
 export const NOTE_NOT_FOUND = "NOTE_NOT_FOUND";
 export const ANNOTATION_NOT_FOUND = "ANNOTATION_NOT_FOUND";
+export const ANSWER_NOT_FOUND = "ANSWER_NOT_FOUND";
 export const SESSION_NOT_FOUND = "SESSION_NOT_FOUND";
 
 const MISSING = {
@@ -20,6 +21,7 @@ const MISSING = {
   [HIGHLIGHT_NOT_FOUND]: "Highlight not found",
   [NOTE_NOT_FOUND]: "Note not found",
   [ANNOTATION_NOT_FOUND]: "Annotation not found",
+  [ANSWER_NOT_FOUND]: "Thread not found",
   [SESSION_NOT_FOUND]: "Session not found",
 } as const;
 

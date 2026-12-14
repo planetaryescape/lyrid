@@ -8,20 +8,28 @@ import type {
   OfflineMutation,
   OfflineNote,
   OfflineOutboxState,
+  OfflineThread,
   ReadPlace,
 } from "./types";
 
 const HIGHLIGHT_TEMP_PREFIX = "offline:highlight:";
 const NOTE_TEMP_PREFIX = "offline:note:";
+const ANSWER_TEMP_PREFIX = "offline:answer:";
+const TEMP_PREFIXES = {
+  highlight: HIGHLIGHT_TEMP_PREFIX,
+  note: NOTE_TEMP_PREFIX,
+  answer: ANSWER_TEMP_PREFIX,
+} as const;
 
-export function offlineTempId(kind: "highlight" | "note", clientKey: string) {
-  return `${kind === "highlight" ? HIGHLIGHT_TEMP_PREFIX : NOTE_TEMP_PREFIX}${clientKey}`;
+export function offlineTempId(
+  kind: keyof typeof TEMP_PREFIXES,
+  clientKey: string,
+) {
+  return `${TEMP_PREFIXES[kind]}${clientKey}`;
 }
 
 export function isOfflineTempId(id: string) {
-  return (
-    id.startsWith(HIGHLIGHT_TEMP_PREFIX) || id.startsWith(NOTE_TEMP_PREFIX)
-  );
+  return Object.values(TEMP_PREFIXES).some((prefix) => id.startsWith(prefix));
 }
 
 function previewText(text: string, max = 360) {
@@ -159,6 +167,22 @@ export function compactOutbox(
     return [...filtered, incoming];
   }
 
+  if (incoming.type === "answer.remove") {
+    const others = existing.filter(
+      (item) =>
+        !(item.type === "answer.remove" && item.threadId === incoming.threadId),
+    );
+    const unsent = others.filter(
+      (item) =>
+        !(
+          item.type === "marginNote.keep" &&
+          !mayBeSaved(item) &&
+          offlineTempId("answer", item.clientKey) === incoming.threadId
+        ),
+    );
+    return unsent.length < others.length ? unsent : [...others, incoming];
+  }
+
   if (
     incoming.type === "article.finish" ||
     incoming.type === "article.archive" ||
@@ -202,6 +226,7 @@ export function mutationTarget(entry: OfflineMutation): string | null {
     return entry.highlightId;
   if (entry.type === "note.update" || entry.type === "note.remove")
     return entry.noteId;
+  if (entry.type === "answer.remove") return entry.threadId;
   return null;
 }
 
@@ -210,6 +235,8 @@ function createdTempId(entry: OfflineMutation): string | null {
     return offlineTempId("highlight", entry.clientKey);
   if (entry.type === "note.create")
     return offlineTempId("note", entry.clientKey);
+  if (entry.type === "marginNote.keep")
+    return offlineTempId("answer", entry.clientKey);
   return null;
 }
 
@@ -224,6 +251,7 @@ function withServerId(
     return { ...entry, highlightId: serverId };
   if (entry.type === "note.update" || entry.type === "note.remove")
     return { ...entry, noteId: serverId };
+  if (entry.type === "answer.remove") return { ...entry, threadId: serverId };
   return entry;
 }
 
@@ -412,6 +440,65 @@ export function applyNoteOverlay<
   }
 
   return [...byId.values()].sort((a, b) => b.createdAt - a.createdAt);
+}
+
+export function applyThreadOverlay<
+  T extends Pick<OfflineThread, "_id" | "annotation">,
+>(
+  base: T[],
+  outbox: readonly OfflineMutation[],
+  articleId: string,
+  unitIndex: number | undefined,
+): T[] {
+  const relevant = outbox.filter(
+    (entry) =>
+      (entry.type === "marginNote.keep" || entry.type === "answer.remove") &&
+      sameScope(entry.articleId, entry.unitIndex, articleId, unitIndex),
+  );
+  if (relevant.length === 0) return base;
+  let threads = [...base];
+  const keptNotes = new Map<string, string>();
+  for (const entry of relevant) {
+    if (entry.type === "answer.remove") {
+      const annotationId = keptNotes.get(entry.threadId);
+      threads = threads.filter(
+        (thread) =>
+          thread._id !== entry.threadId &&
+          (annotationId === undefined ||
+            thread.annotation?.id !== annotationId),
+      );
+    } else if (entry.type === "marginNote.keep") {
+      const tempId = offlineTempId("answer", entry.clientKey);
+      keptNotes.set(tempId, entry.annotationId);
+      if (
+        threads.some((thread) => thread.annotation?.id === entry.annotationId)
+      )
+        continue;
+      const kept: OfflineThread = {
+        _id: tempId,
+        articleId: entry.articleId,
+        unitIndex: entry.unitIndex,
+        mode: "explain",
+        annotation: {
+          id: entry.annotationId,
+          type: entry.kind,
+          fallacyName: entry.fallacyName,
+        },
+        selection: entry.selection,
+        paragraphIndex: entry.paragraphIndex,
+        preview: previewText(entry.content),
+        turnCount: 1,
+        questionCount: 1,
+        legacyCopies: [],
+        keptAt: entry.createdAt,
+        createdAt: entry.createdAt,
+        updatedAt: entry.createdAt,
+        turns: [{ role: "assistant", content: entry.content }],
+      };
+      threads.push(kept as unknown as T);
+    }
+  }
+  return threads;
 }
 
 export function resolveOfflineNoteBody(
