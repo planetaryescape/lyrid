@@ -11,6 +11,15 @@ struct PassageInk: Identifiable, Codable, Equatable {
   var imported = false
   var sentParagraph: Int?
   var sentOccurrence: Int?
+  var pieces: [Piece]?
+
+  struct Piece: Codable, Equatable {
+    let paragraph: Int
+    let offset: Int
+    let length: Int
+  }
+
+  var paragraphs: [Int] { pieces?.map(\.paragraph) ?? [paragraph] }
 
   static func palette(_ kind: String) -> [String] {
     kind == "highlight"
@@ -100,12 +109,30 @@ extension Story {
   }
 
   var markedParagraphs: Set<Int> {
-    marks.union((ink ?? [:]).values.map(\.paragraph))
+    marks.union((ink ?? [:]).values.flatMap(\.paragraphs))
   }
 
   func strokes(_ i: Int) -> [PassageInk] {
-    (ink ?? [:]).values.filter { $0.paragraph == i }.sorted {
+    (ink ?? [:]).values.compactMap { piece(of: $0, in: i) }.sorted {
       ($0.offset, $0.kind, $0.id.uuidString) < ($1.offset, $1.kind, $1.id.uuidString)
+    }
+  }
+
+  private func piece(of ink: PassageInk, in index: Int) -> PassageInk? {
+    guard let pieces = ink.pieces else { return ink.paragraph == index ? ink : nil }
+    guard paragraphs.indices.contains(index),
+      let piece = pieces.first(where: { $0.paragraph == index }),
+      let range = Range(
+        NSRange(location: piece.offset, length: piece.length), in: paragraphs[index])
+    else { return nil }
+    return PassageInk(
+      id: ink.id, remote: ink.remote, paragraph: index, text: String(paragraphs[index][range]),
+      offset: piece.offset, kind: ink.kind, color: ink.color, imported: ink.imported)
+  }
+
+  mutating func mark(_ span: PassageSpan, kind: String, color: String) {
+    for index in span.start...span.end {
+      mark(index, range: span.range(in: index, of: self), kind: kind, color: color)
     }
   }
 
@@ -228,19 +255,27 @@ extension AccountReader {
       try library.persist()
     }
     for row in rows where !used.contains(row._id) {
-      guard let i = story.anchor(row.text, at: story.native(row.paragraphIndex)),
+      let hint = story.native(row.paragraphIndex)
+      let color = row.color ?? (row.kind == "highlight" ? "yellow" : "cobalt")
+      if let i = story.anchor(row.text, at: hint),
         let range = PassageInk.selection(
           row.text, in: story.paragraphs[i], occurrence: row.occurrence)
-      else { continue }
-      let mark = PassageInk(
-        remote: row._id, paragraph: i, text: String(story.paragraphs[i][range]),
-        offset: NSRange(range, in: story.paragraphs[i]).location, kind: row.kind,
-        color: row.color ?? (row.kind == "highlight" ? "yellow" : "cobalt"),
-        imported: row.source == "reader")
-      result[mark.id] = mark
+      {
+        let mark = PassageInk(
+          remote: row._id, paragraph: i, text: String(story.paragraphs[i][range]),
+          offset: NSRange(range, in: story.paragraphs[i]).location, kind: row.kind,
+          color: color, imported: row.source == "reader")
+        result[mark.id] = mark
+      } else if let span = story.span(of: row.text, near: hint) {
+        let mark = PassageInk(
+          remote: row._id, paragraph: span.start, text: story.words(in: span), offset: span.from,
+          kind: row.kind, color: color, imported: row.source == "reader",
+          pieces: span.pieces(of: story))
+        result[mark.id] = mark
+      }
     }
     story.ink = result.isEmpty ? nil : result
     state.ink = result.isEmpty ? nil : result
-    state.otherMarks = Set(result.values.map(\.paragraph))
+    state.otherMarks = Set(result.values.flatMap(\.paragraphs))
   }
 }

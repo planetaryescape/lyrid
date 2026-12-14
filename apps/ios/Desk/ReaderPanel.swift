@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum ReaderPanel: Identifiable {
-  case map, style, chapters, ask, notes, unsubscribe, study
+  case options, map, style, chapters, ask, notes, unsubscribe, study
   case passage(Passage)
   case define(Passage)
   case remark(Annotation)
@@ -13,6 +13,7 @@ enum ReaderPanel: Identifiable {
 
   var id: String {
     switch self {
+    case .options: "options"
     case .map: "map"
     case .style: "style"
     case .chapters: "chapters"
@@ -34,6 +35,7 @@ enum ReaderPanel: Identifiable {
 
 @MainActor @Observable final class ReaderPanels {
   var current: ReaderPanel?
+  @ObservationIgnored private var afterwards: (() -> Void)?
   @ObservationIgnored private var showing = false
   @ObservationIgnored private var waiting: ReaderPanel?
 
@@ -52,24 +54,36 @@ enum ReaderPanel: Identifiable {
     showing = false
     current = waiting
     waiting = nil
+    afterwards?()
+    afterwards = nil
+  }
+
+  func close(then next: @escaping () -> Void) {
+    afterwards = next
+    current = nil
   }
 }
 
 struct ReaderStyle: View {
+  @Environment(\.dismiss) private var dismiss
   @AppStorage("paragraphNumbers") private var numbers = false
   @AppStorage("readerFocus") private var focus = false
   @AppStorage("readerMargins") private var margins = true
 
   var body: some View {
-    PaperForm {
-      TypePanel()
-      Section("Page") {
-        Toggle("Focus on the current paragraph", isOn: $focus)
-        Toggle("Paragraph numbers", isOn: $numbers)
-        Toggle("Show the margins", isOn: $margins)
+    NavigationStack {
+      PaperForm {
+        TypePanel()
+        Section("Page") {
+          Toggle("Focus on the current paragraph", isOn: $focus)
+          Toggle("Paragraph numbers", isOn: $numbers)
+          Toggle("Show the margins", isOn: $margins)
+        }
+        Section("Answers") { AnswerSettings() }
       }
-      Section("Answers") { AnswerSettings() }
-    }.tint(DeskColor.ink)
+      .navigationTitle("Reading style").navigationBarTitleDisplayMode(.inline)
+      .toolbar { Button("Done") { dismiss() } }
+    }.tint(DeskColor.ink).presentationBackground(DeskColor.page)
       .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
   }
 }

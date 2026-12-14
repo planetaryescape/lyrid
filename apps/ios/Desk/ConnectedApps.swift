@@ -86,19 +86,22 @@ struct ConnectedApps: View {
         } header: {
           Text("Copy this now")
         } footer: {
-          Text("This token isn’t shown again.")
+          Text("This token isn’t shown again.").foregroundStyle(DeskColor.muted)
         }
       }
       Section {
-        TextField("App name, for example mail on my laptop", text: $name)
-          .autocorrectionDisabled().onSubmit(create)
+        TextField(
+          "App name, for example mail on my laptop", text: $name,
+          prompt: .quiet("App name, for example mail on my laptop")
+        )
+        .autocorrectionDisabled().onSubmit(create)
         Button(model.busy ? "Creating…" : "Create token", action: create)
           .disabled(name.trimmed.isEmpty)
         if let problem = model.problem { Problem(problem) }
       } footer: {
         Text(
           "A token lets another app add articles to your library and read your highlights on them. It can’t read anything else or change your account."
-        )
+        ).foregroundStyle(DeskColor.muted)
       }
       if model.failed {
         Section {
@@ -127,12 +130,15 @@ struct ConnectedApps: View {
     .navigationBarTitleDisplayMode(.inline)
     .disabled(model.busy)
     .task { await model.load(account) }
-    .confirmationDialog(
-      "Revoke the token for \(revoking?.name ?? "this app")? That app stops working with your library. Articles it added stay.",
+    .alert(
+      "Revoke the token for \(revoking?.name ?? "this app")?",
       isPresented: Binding(get: { revoking != nil }, set: { if !$0 { revoking = nil } }),
-      titleVisibility: .visible, presenting: revoking
+      presenting: revoking
     ) { token in
       Button("Revoke", role: .destructive) { Task { await model.revoke(token, account) } }
+      Button("Cancel", role: .cancel) {}
+    } message: { _ in
+      Text("That app stops working with your library. Articles it added stay.")
     }
   }
 

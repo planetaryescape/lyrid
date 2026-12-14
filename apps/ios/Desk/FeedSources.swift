@@ -9,7 +9,7 @@ struct FeedSources: View {
       if let owner = account.owner {
         FeedPanel(account: account, owner: owner).id(owner)
       } else {
-        ContentUnavailableView("Sign in to manage sources", systemImage: "person.crop.circle")
+        SignedOutBlank("Sign in to manage sources").onPaper()
       }
     }.navigationTitle("Sources")
   }
@@ -32,13 +32,17 @@ private struct FeedPanel: View {
     PaperList {
       if let issue = model.refreshFailure {
         Section {
-          Text(issue)
+          Problem(issue)
           Button("Try again") { Task { await model.refresh() } }
             .disabled(model.refreshing)
         }
       }
-      Section {
-        SourceHealthRow(readwise: model.readwise, refreshing: model.refreshing)
+      if model.refreshFailure == nil {
+        Section {
+          SourceHealthRow(readwise: model.readwise, refreshing: model.refreshing) {
+            Task { await model.refresh() }
+          }
+        }
       }
       addSection
       if let progress = model.progress { importSection(progress) }
@@ -94,7 +98,7 @@ private struct FeedPanel: View {
 
   private var addSection: some View {
     Section {
-      TextField("Feed URL", text: $input)
+      TextField("Feed URL", text: $input, prompt: .quiet("Feed URL"))
         .keyboardType(.URL).textContentType(.URL).autocorrectionDisabled()
         .textInputAutocapitalization(.never).submitLabel(.done).onSubmit { add() }
       Button("Add feed", systemImage: "plus") { add() }
@@ -106,6 +110,7 @@ private struct FeedPanel: View {
       Text("Feeds")
     } footer: {
       Text("New posts join your library. Marginalia will offer them when you sit down to read.")
+        .foregroundStyle(DeskColor.muted)
     }
     .disabled(model.busy)
   }
@@ -149,7 +154,7 @@ private struct FeedPanel: View {
         Feedback.shared.tap()
         Task { await model.check() }
       }
-        .disabled(model.busy)
+      .disabled(model.busy)
     }
   }
 
@@ -164,7 +169,7 @@ private struct FeedPanel: View {
           {
             Task {
               await model.perform(
-                "Couldn’t confirm the change to \(feed.title). Refresh before trying again."
+                "Couldn’t confirm the change to \(feed.title). Check its state here, then try again."
               ) {
                 try await model.account.send("feeds:toggleActive", ["feedId": feed.id])
                 return nil
@@ -178,7 +183,9 @@ private struct FeedPanel: View {
         .accessibilityLabel("Manage \(feed.title)")
         .disabled(model.busy || model.refreshFailure != nil)
       }
-      Text(feed.url).lineLimit(2).textSelection(.enabled)
+      if let host = URL(string: feed.url)?.host() {
+        Text(host).foregroundStyle(DeskColor.muted).textSelection(.enabled)
+      }
       if !feed.isActive { Label("Paused", systemImage: "pause.fill") }
       if let count = feed.articleCount { Text("\(count) in your library") }
       if let ms = feed.lastFetchedAt {
@@ -188,7 +195,7 @@ private struct FeedPanel: View {
         Text("Waiting to check…")
       } else if checking && feed.checkingSince != nil {
         ProgressView("Checking…")
-      } else if let error = feed.lastError {
+      } else if let error = feed.trouble {
         Text(error).foregroundStyle(DeskColor.ink)
       }
       if feed.isActive, let hint = model.suggestions.first(where: { $0.feedId == feed.id }) {
@@ -249,11 +256,17 @@ private struct FeedPanel: View {
   private func connect() {
     let key = token.trimmed
     guard !key.isEmpty else { return }
-    token = ""
-    Task { await model.connectReadwise(key) }
+    Task {
+      await model.connectReadwise(key)
+      if model.failure == nil { token = "" }
+    }
   }
 
-  private var readwiseSection: some View {
+  @ViewBuilder private var readwiseSection: some View {
+    if model.readwise != nil { readwiseDetails }
+  }
+
+  private var readwiseDetails: some View {
     Section("Readwise Reader") {
       if let reader = model.readwise {
         if reader.connected {
@@ -266,7 +279,7 @@ private struct FeedPanel: View {
           if let date = reader.checkedAt ?? reader.syncedAt {
             Text("Last checked \(Date(timeIntervalSince1970: date / 1000), style: .relative) ago")
           }
-          if let error = reader.error { Text(error).foregroundStyle(DeskColor.ink) }
+          if let trouble = reader.trouble { Problem(trouble) }
           if let progress = reader.progress {
             if syncing { ProgressView(progress.phase) }
             Text(
@@ -279,23 +292,28 @@ private struct FeedPanel: View {
           if let pending = reader.pendingAnnotations {
             Text("\(pending) articles awaiting annotation across your library.").font(.footnote)
           }
-          Button(reader.error == nil ? "Sync now" : "Retry sync") { Task { await model.sync() } }
-            .disabled(model.busy || syncing)
+          if !reader.refused {
+            Button(reader.error == nil ? "Sync now" : "Sync again") {
+              Task { await model.sync() }
+            }.disabled(model.busy || syncing)
+          }
         } else {
           Text(
             "Bring in your Inbox, Later and Shortlist. Highlights sync both ways. Finishing a piece archives it in Reader."
           )
         }
       }
-      if let reader = model.readwise, reader.source != "saved" {
+      if let reader = model.readwise, reader.source != "saved" || reader.refused {
         if reader.source == "deployment" {
           Text("This uses the reader’s shared Readwise token. Connect your own to replace it.")
             .font(.footnote).foregroundStyle(DeskColor.pencil)
         }
-        SecureField("Readwise access token", text: $token).plainInput().onSubmit(connect)
+        SecureField("Readwise access token", text: $token, prompt: .quiet("Readwise access token"))
+          .plainInput().onSubmit(connect)
         Button("Connect Readwise", action: connect).disabled(model.busy || token.trimmed.isEmpty)
         Link("Get your token", destination: URL(string: "https://readwise.io/access_token")!)
-      } else if model.readwise?.source == "saved" {
+      }
+      if model.readwise?.source == "saved" {
         Button("Disconnect Readwise", role: .destructive) { disconnecting = true }
           .disabled(model.busy)
           .confirmationDialog(

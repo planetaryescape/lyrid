@@ -10,6 +10,8 @@ import WebKit
   let preferences: UserDefaults
   var offlineOwner: String?
   var syncIssue: String?
+  var signedOut = false
+  @ObservationIgnored var gone = Set<UUID>()
   var syncing = false
   @ObservationIgnored weak var library: Library?
   @ObservationIgnored var transport: ((String, String, [String: Any]) async throws -> Data)?
@@ -17,14 +19,16 @@ import WebKit
   @ObservationIgnored var inFlight = Set<UUID>()
   @ObservationIgnored var lastRefresh: (id: UUID, date: Date)?
   @ObservationIgnored var anotherPass = false
-  @ObservationIgnored var door: ((String, [String: Any]?, [String: String]) async throws -> DoorReply)?
+  @ObservationIgnored var door:
+    ((String, [String: Any]?, [String: String]) async throws -> DoorReply)?
   @ObservationIgnored var listeners = [String: (ReplyProgress) -> Void]()
   @ObservationIgnored private var retry: Task<Void, Never>?
   @ObservationIgnored private var failures = 0
   var failed = false
   var loading = false
 
-  init(configuration supplied: WKWebViewConfiguration? = nil, preferences: UserDefaults = .standard) {
+  init(configuration supplied: WKWebViewConfiguration? = nil, preferences: UserDefaults = .standard)
+  {
     let configuration = supplied ?? WKWebViewConfiguration()
     self.preferences = preferences
     offlineOwner = preferences.string(forKey: "downloadOwner")
@@ -55,7 +59,19 @@ import WebKit
   }
 
   func reconnect() {
+    guard transport == nil else { return }
     if failed || browser.url == nil && !loading { connect() }
+  }
+
+  var signedIn: Bool { owner != nil || offlineOwner != nil }
+
+  func ready(within limit: Duration = .seconds(15)) async throws {
+    if owner == nil, signedIn, !signedOut { reconnect() }
+    let end = ContinuousClock.now + limit
+    while owner == nil, signedIn, !signedOut, !failed, .now < end {
+      try await Task.sleep(for: .milliseconds(100))
+    }
+    if owner == nil { throw signedIn && !signedOut ? ReaderError.unreachable : .login }
   }
 
   func webView(
@@ -63,7 +79,9 @@ import WebKit
     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
   ) {
     let page = action.targetFrame?.isMainFrame == true
-    let allowed = action.request.url.map { $0.path == Self.connection.path && Self.internalPage($0) }
+    let allowed = action.request.url.map {
+      $0.path == Self.connection.path && Self.internalPage($0)
+    }
     decisionHandler(page && allowed == true ? .allow : .cancel)
   }
 

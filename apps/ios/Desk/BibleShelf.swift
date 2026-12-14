@@ -36,6 +36,9 @@ struct BibleShelf: View {
   @State private var failed = false
   @State private var retry: Int?
   @State private var openFailed = false
+  @State private var reason: String?
+  @State private var asked = false
+  @FocusState private var typing: Bool
 
   var body: some View {
     PaperList {
@@ -45,18 +48,30 @@ struct BibleShelf: View {
         Section {
           NavigationLink("Enable Bible reading in Settings") { ReaderSettings() }
         }
+      } else if account.owner == nil {
+        SignedOutBlank("Sign in to read the Bible", systemImage: "book.closed")
+          .listRowBackground(Color.clear)
       } else {
         Section {
-          TextField("Passage, for example John 3:16–21", text: $reference)
-            .autocorrectionDisabled()
+          TextField(
+            "Passage, for example John 3:16–21", text: $reference,
+            prompt: .quiet("Passage, for example John 3:16–21")
+          )
+          .autocorrectionDisabled().focused($typing)
+          if asked && reference.trimmed.isEmpty {
+            Problem("Type a passage first, then choose an edition.")
+          }
           if enabled { editionRow(title: "World English Bible", id: 0, subtitle: "WEB · English") }
         } footer: {
           Text(
             "Enter a reference and choose an edition. Study notes and summaries use the public-domain World English Bible. Licensed text stays online."
-          )
+          ).foregroundStyle(DeskColor.muted)
         }
         if failed {
-          Button("Try loading available Bibles again") { Task { await load() } }
+          Section {
+            Problem("Couldn’t load your Bibles.")
+            Button("Try again") { Task { await load() } }
+          }
         } else {
           Section {
             Picker("Language", selection: $language) {
@@ -65,10 +80,13 @@ struct BibleShelf: View {
                 Text(Locale.current.localizedString(forIdentifier: code) ?? code).tag(code)
               }
             }
-            TextField("Find an edition", text: $search).autocorrectionDisabled()
+            TextField("Find an edition", text: $search, prompt: .quiet("Find an edition"))
+              .autocorrectionDisabled()
           }
           let matches = editions.filter { $0.matches(search, language: language) }
-          if matches.isEmpty { Text("No editions match your search.").foregroundStyle(DeskColor.muted) }
+          if matches.isEmpty {
+            Text("No editions match your search.").foregroundStyle(DeskColor.muted)
+          }
           ForEach(matches) { edition in
             editionRow(
               title: edition.title, id: edition.id,
@@ -81,10 +99,10 @@ struct BibleShelf: View {
     .task(id: account.preferenceRevision) { await load() }
     .onDisappear { opening = nil }
     .alert("Couldn’t open this passage", isPresented: $openFailed) {
-      Button("Retry") { if let retry { read(retry) } }
+      Button("Try again") { if let retry { read(retry) } }
       Button("Cancel", role: .cancel) {}
     } message: {
-      Text("Check your reference and connection or choose another edition.")
+      Text(reason ?? "Check your passage and connection, or choose another edition.")
     }
   }
 
@@ -100,11 +118,16 @@ struct BibleShelf: View {
         Spacer()
         if opening == id { ProgressView() }
       }
-    }.disabled(opening != nil || reference.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }.disabled(opening != nil)
   }
 
   private func read(_ id: Int) {
     guard let owner = account.owner, opening == nil else { return }
+    guard !reference.trimmed.isEmpty else {
+      asked = true
+      typing = true
+      return
+    }
     opening = id
     let passage = reference.trimmingCharacters(in: .whitespacesAndNewlines)
     Task {
@@ -119,6 +142,7 @@ struct BibleShelf: View {
       } catch {
         if opening == id {
           retry = id
+          reason = (error as? Refusal)?.reason
           openFailed = true
         }
       }

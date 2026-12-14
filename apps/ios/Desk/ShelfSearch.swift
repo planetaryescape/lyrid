@@ -1,12 +1,23 @@
 import SwiftUI
 
 struct LibraryRequest: Equatable {
-  let text: String
-  let tagged: Bool
+  var text = ""
+  var tagged = false
+  var shelf: AccountShelf?
+
+  private static let shelves: [String: AccountShelf] = [
+    "saved": .saved, "loved": .loved, "finished": .finished,
+  ]
 
   init?(_ url: URL) {
     guard url.scheme == AccountReader.root.scheme, url.host == AccountReader.root.host,
-      url.port == nil || url.port == 443, url.path == "/library",
+      url.port == nil || url.port == 443
+    else { return nil }
+    if url.path == "/saved" {
+      shelf = .saved
+      return
+    }
+    guard url.path == "/library",
       let items = URLComponents(url: url, resolvingAgainstBaseURL: true)?.queryItems
     else { return nil }
     for key in ["q", "topic"] {
@@ -18,7 +29,8 @@ struct LibraryRequest: Equatable {
         return
       }
     }
-    return nil
+    shelf = items.first { $0.name == "shelf" }?.value.flatMap { Self.shelves[$0] }
+    if shelf == nil { return nil }
   }
 }
 
@@ -133,9 +145,11 @@ struct ShelfMatches<Row: View>: View {
         if results.searching {
           ProgressView(results.rows.isEmpty ? "Searching" : "Finding related articles")
         } else if results.failed {
-          RetryRow(message: "Some searches failed. Results may be incomplete.") { Task { await load() } }
+          RetryRow(message: "Some searches failed. Results may be incomplete.") {
+            Task { await load() }
+          }
         } else if results.rows.isEmpty {
-          ContentUnavailableView.search(text: term)
+          PaperBlank(search: term)
         } else if results.partial {
           Text("These are the closest matches. Add more detail to narrow the search.")
             .font(.footnote).foregroundStyle(DeskColor.muted)

@@ -89,8 +89,7 @@ enum ShelfAction: Equatable {
   @discardableResult @MainActor func apply(
     _ id: String, owner: String, account: AccountReader, library: Library,
     expectedFinishedAt: Double? = nil
-  ) async throws -> Double?
-  {
+  ) async throws -> Double? {
     guard account.owner == owner else { throw ReaderError.login }
     let copies = Set(
       library.stories.filter { $0.accountID == owner && $0.sync?.article == id }.map(\.id))
@@ -120,7 +119,9 @@ enum ShelfAction: Equatable {
     for index in library.stories.indices
     where library.stories[index].accountID == owner && library.stories[index].sync?.article == id {
       if resetChapters, let unit = library.stories[index].sync?.unit {
-        if let expectedFinishedAt, library.stories[index].sync?.resetFromFinishedAt == expectedFinishedAt {
+        if let expectedFinishedAt,
+          library.stories[index].sync?.resetFromFinishedAt == expectedFinishedAt
+        {
           continue
         }
         update(&library.stories[index], resetChapters: true)
@@ -142,7 +143,9 @@ enum ShelfAction: Equatable {
         try library.persist()
         library.onSave?()
       } catch {
-        library.message = "Your account changed, but this device couldn’t save the update. " + error.localizedDescription
+        library.message =
+          "Your account changed, but this device couldn’t save the update. "
+          + error.plain
       }
     }
     return archivedAt
@@ -206,12 +209,13 @@ struct ShelfActions: View {
             Button("Close") { dismiss() }.disabled(busy)
           }
         }
-        .confirmationDialog(
+        .alert(
           question,
           isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }),
-          titleVisibility: .visible, presenting: confirm
+          presenting: confirm
         ) { action in
           Button(label(action), role: .destructive) { change(action) }
+          Button("Cancel", role: .cancel) {}
         }
     }
     .presentationDetents([.medium, .large])
@@ -221,7 +225,7 @@ struct ShelfActions: View {
       do {
         membership = try await ShelfMembership.read(
           row.id, owner: owner, account: account, stories: library.stories)
-      } catch { if !Task.isCancelled { failure = error.localizedDescription } }
+      } catch { if !Task.isCancelled { failure = error.plain } }
     }
   }
 
@@ -257,7 +261,7 @@ struct ShelfActions: View {
           expectedFinishedAt: membership?.finishedAt)
         changed(action, archivedAt)
         dismiss()
-      } catch { failure = error.localizedDescription }
+      } catch { failure = error.plain }
     }
   }
 }

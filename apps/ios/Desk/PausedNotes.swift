@@ -9,12 +9,13 @@ import SwiftUI
       case .none: nil
       case .bibleOff:
         "Margin notes are paused because Bible reading is off. Turn it on in Settings to resume."
-      case .paused: "Margin notes are paused because Bible reading was off when you opened this passage."
+      case .paused:
+        "Margin notes are paused because Bible reading was off when you opened this passage."
       case .noProvider:
         "Margin notes are paused because no AI provider is connected. Connect one in Settings."
       case .unfinished: "Margin notes stopped before the closing question was ready."
       case .preparing: "Preparing margin notes. You can keep reading."
-      case .ready: "Margin notes are ready. Open this passage again to see them."
+      case .ready: "Margin notes are ready."
       }
     }
     var canResume: Bool { self == .paused || self == .unfinished }
@@ -60,6 +61,17 @@ import SwiftUI
     }
   }
 
+  func show(_ story: Story, _ account: AccountReader) async {
+    guard !busy, state == .ready else { return }
+    busy = true
+    problem = nil
+    defer { busy = false }
+    do {
+      try await account.reconcile(story.id, refresh: true)
+      state = .none
+    } catch { problem = error.plain }
+  }
+
   private func find(_ article: String, _ account: AccountReader) async throws -> State {
     guard let source = try await account.studySource(article).article else { return .none }
     switch (source.annotationStatus, source.skipReason) {
@@ -90,10 +102,15 @@ struct PausedNotes: View {
       if let reason = margin.state.reason {
         Text(reason).font(.footnote).foregroundStyle(DeskColor.muted)
           .fixedSize(horizontal: false, vertical: true)
+        WayOnButton(reason)
         if margin.state.canResume {
           Button(margin.busy ? "Resuming…" : "Resume margin notes") {
             Task { await margin.resume(story, account) }
           }.buttonStyle(DeskLink()).disabled(margin.busy)
+        }
+        if margin.state == .ready {
+          Button("Show them") { Task { await margin.show(story, account) } }
+            .buttonStyle(DeskLink()).disabled(margin.busy)
         }
         if let problem = margin.problem { Problem(problem) }
       }

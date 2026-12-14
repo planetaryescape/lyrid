@@ -7,7 +7,8 @@ struct BibleReference: Equatable, Sendable {
   init?(_ text: String) {
     guard text.count <= 160,
       let match = text.trimmed.lowercased().wholeMatch(
-        of: #/([1-3]?\s*[a-z][a-z .]*?)\s*(\d{1,3})(?::(\d{1,3})(?:\s*[-–]\s*(\d{1,3}))?|\s*[-–]\s*(\d{1,3}))?/#
+        of:
+          #/([1-3]?\s*[a-z][a-z .]*?)\s*(\d{1,3})(?::(\d{1,3})(?:\s*[-–]\s*(\d{1,3}))?|\s*[-–]\s*(\d{1,3}))?/#
       ), let book = Book.named(String(match.1)), let chapter = Int(match.2)
     else { return nil }
     let last = match.5.flatMap { Int($0) } ?? chapter

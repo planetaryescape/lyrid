@@ -8,9 +8,14 @@ struct PlayerBar: View {
   var body: some View {
     VStack(spacing: 2) {
       if let failure = player.failure {
-        Text(failure).font(.footnote).frame(maxWidth: .infinity, alignment: .leading).padding(
-          .trailing, 14
-        ).padding(.top, 6)
+        VStack(alignment: .leading, spacing: 0) {
+          Text(failure).font(.footnote).fixedSize(horizontal: false, vertical: true)
+          if player.natural {
+            Button("Use device voice") { player.start(story, at: player.index) }
+              .buttonStyle(DeskLink())
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 14).padding(.top, 6)
       }
       HStack(spacing: 0) {
         Button(action: open) {
@@ -21,19 +26,20 @@ struct PlayerBar: View {
                 + "\(player.index + 1) of \(story.paragraphs.count)"
             ).font(.caption)
               .foregroundStyle(DeskColor.muted)
-          }.frame(maxWidth: .infinity, alignment: .leading)
+          }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
         }
         Button("Previous paragraph", systemImage: "backward.end.fill") {
           player.previous()
         }
-        .frame(width: 44, height: 48)
+        .buttonStyle(RoomyIcon())
         Button(
           player.playing ? "Pause" : "Play",
           systemImage: player.playing ? "pause.fill" : "play.fill"
         ) { player.toggle() }
-        .frame(width: 44, height: 48)
+        .buttonStyle(RoomyIcon())
         Button("Next paragraph", systemImage: "forward.end.fill") { player.seek(player.index + 1) }
-          .disabled(player.index == story.paragraphs.count - 1).frame(width: 44, height: 48)
+          .disabled(player.index == story.paragraphs.count - 1).buttonStyle(RoomyIcon())
         Menu {
           Button("Follow along", systemImage: "text.line.first.and.arrowtriangle.forward") {
             open()
@@ -53,8 +59,9 @@ struct PlayerBar: View {
           }
           Button("Stop listening", systemImage: "stop.fill") { player.stop() }
         } label: {
-          Image(systemName: "ellipsis").frame(width: 44, height: 48).accessibilityLabel(
-            "More listening options")
+          Image(systemName: "ellipsis").frame(width: 44, height: 48).contentShape(Rectangle())
+            .accessibilityLabel(
+              "More listening options")
         }
       }
     }

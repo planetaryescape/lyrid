@@ -15,13 +15,15 @@ struct ReaderAccessView: View {
       if let failure = model.failure {
         Section {
           Problem(failure)
-          Button("Try again") { Task { await model.load(account) } }
+          if !model.forbidden { Button("Try again") { Task { await model.load(account) } } }
         }
       }
       if model.loaded {
         requests
         invites
         people
+      } else if account.owner == nil {
+        SignedOutBlank("Sign in to manage readers")
       } else if model.failure == nil {
         ProgressView("Loading…")
       }
@@ -31,25 +33,32 @@ struct ReaderAccessView: View {
     .task(id: account.owner) { await model.follow(account) }
     .refreshable { await model.load(account) }
     .onChange(of: model.link) { copied = false }
-    .confirmationDialog(
-      "Disable \(blocking?.email ?? "this reader")? They’re signed out everywhere until you enable them again.",
-      isPresented: shows($blocking), titleVisibility: .visible, presenting: blocking
+    .alert(
+      "Disable \(blocking?.email ?? "this reader")?",
+      isPresented: shows($blocking), presenting: blocking
     ) { person in
       Button("Disable", role: .destructive) {
         Task { await model.allow(false, person, account) }
       }
+      Button("Cancel", role: .cancel) {}
+    } message: { _ in
+      Text("They’re signed out everywhere until you enable them again.")
     }
-    .confirmationDialog(
-      "Revoke the invite for \(revoking?.email ?? "this person")? Their link stops working, and the request goes back to the list.",
-      isPresented: shows($revoking), titleVisibility: .visible, presenting: revoking
+    .alert(
+      "Revoke the invite for \(revoking?.email ?? "this person")?",
+      isPresented: shows($revoking), presenting: revoking
     ) { invite in
       Button("Revoke", role: .destructive) { Task { await model.revoke(invite, account) } }
+      Button("Cancel", role: .cancel) {}
+    } message: { _ in
+      Text("Their link stops working, and the request goes back to the list.")
     }
-    .confirmationDialog(
+    .alert(
       "Decline the request from \(declining?.email ?? "this person")?",
-      isPresented: shows($declining), titleVisibility: .visible, presenting: declining
+      isPresented: shows($declining), presenting: declining
     ) { request in
       Button("Decline", role: .destructive) { Task { await model.decline(request, account) } }
+      Button("Cancel", role: .cancel) {}
     }
   }
 
@@ -73,7 +82,7 @@ struct ReaderAccessView: View {
     } footer: {
       Text(
         "Copy it now. It isn’t shown again. If it’s lost, revoke the invite and approve the request again."
-      )
+      ).foregroundStyle(DeskColor.muted)
     }
   }
 
@@ -113,7 +122,7 @@ struct ReaderAccessView: View {
     } footer: {
       Text(
         "Approve a request to create a one-time invite link, valid for 7 days. Send it to the person yourself. It’s shown only once."
-      )
+      ).foregroundStyle(DeskColor.muted)
     }
   }
 

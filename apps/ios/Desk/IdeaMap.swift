@@ -10,7 +10,7 @@ struct IdeaMap: View {
       if let owner = account.owner {
         IdeaBrowser(owner: owner, open: open, visit: visit).id(owner)
       } else {
-        ContentUnavailableView("Sign in to explore ideas", systemImage: "person.crop.circle")
+        SignedOutBlank("Sign in to explore ideas")
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -33,6 +33,7 @@ private struct IdeaBrowser: View {
   @State private var searchRetry = 0
   @State private var panel: IdeaPanel?
   @State private var opening = false
+  @State private var trip: Task<Void, Never>?
   @State private var problem: URL?
   @State private var reading = false
   @FocusState private var focused: Bool
@@ -54,6 +55,7 @@ private struct IdeaBrowser: View {
       .onChange(of: reading) { _, _ in proxy.scrollTo("detail", anchor: .top) }
       .scrollDismissesKeyboard(.interactively)
     }
+    .onDisappear { trip?.cancel() }
     .task { if model.graph == nil { await model.load(account) } }
     .task(id: [term, String(searchRetry)]) { await find(term) }
     .sheet(item: $panel) { sheet in
@@ -80,18 +82,18 @@ private struct IdeaBrowser: View {
       if !model.history.isEmpty && term.isEmpty {
         Button("Previous idea", systemImage: "arrow.uturn.backward") {
           Task { await model.back(account) }
-        }.labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44).disabled(model.loading)
+        }.buttonStyle(RoomyIcon()).disabled(model.loading)
       }
       HStack {
         Image(systemName: "magnifyingglass").foregroundStyle(DeskColor.muted)
-        TextField("Find an idea", text: $query).focused($focused)
+        TextField("Find an idea", text: $query, prompt: .quiet("Find an idea")).focused($focused)
           .textInputAutocapitalization(.never).autocorrectionDisabled()
         if !query.isEmpty {
           Button("Clear search", systemImage: "xmark.circle.fill") {
             query = ""
             focused = false
           }
-          .labelStyle(.iconOnly).foregroundStyle(DeskColor.muted).frame(minHeight: 44)
+          .buttonStyle(RoomyIcon()).foregroundStyle(DeskColor.muted)
         }
       }
       .padding(.horizontal, 14).frame(minHeight: 46)
@@ -107,7 +109,7 @@ private struct IdeaBrowser: View {
     } else if searchFailed {
       Button("Try searching again") { searchRetry += 1 }
     } else if matches.isEmpty {
-      ContentUnavailableView.search(text: term)
+      PaperBlank(search: term)
     } else {
       ForEach(matches) { node in nodeButton(node) }
     }
@@ -116,8 +118,8 @@ private struct IdeaBrowser: View {
   @ViewBuilder private var map: some View {
     if let issue = model.issue {
       VStack(alignment: .leading) {
-        Text(issue)
-        Button("Retry") { Task { await model.retry(account) } }.frame(minHeight: 44)
+        Problem(issue)
+        Button("Try again") { Task { await model.retry(account) } }.buttonStyle(RoomyButton())
       }
     }
     if model.loading { ProgressView("Opening ideas") }
@@ -166,8 +168,7 @@ private struct IdeaBrowser: View {
                     ].filter { !$0.isEmpty }.joined(separator: " · "),
                     systemImage: "link"
                   ).font(.subheadline).multilineTextAlignment(.leading)
-                    .frame(minHeight: 44)
-                }
+                }.buttonStyle(RoomyButton())
               }
               Divider()
             }
@@ -175,7 +176,7 @@ private struct IdeaBrowser: View {
         }
       }.disabled(model.loading || opening)
     } else if !model.loading && model.issue == nil {
-      ContentUnavailableView(
+      PaperBlank(
         "No notes yet", systemImage: "pencil.line",
         description: Text("Write a note as you read, or search for a highlight or a kept answer."))
     }
@@ -187,7 +188,8 @@ private struct IdeaBrowser: View {
     } label: {
       HStack {
         VStack(alignment: .leading, spacing: 4) {
-          Label(node.title, systemImage: node.symbol).font(.caption).foregroundStyle(DeskColor.muted)
+          Label(node.title, systemImage: node.symbol).font(.caption).foregroundStyle(
+            DeskColor.muted)
           Text(node.label).font(.system(.body, design: .serif)).multilineTextAlignment(.leading)
         }
         Spacer()
@@ -216,8 +218,8 @@ private struct IdeaBrowser: View {
           go(detail)
         } label: {
           Label(detail.articleTitle ?? "Open article", systemImage: "book.pages")
-            .multilineTextAlignment(.leading).frame(minHeight: 44)
-        }
+            .multilineTextAlignment(.leading)
+        }.buttonStyle(RoomyButton())
         if opening { ProgressView("Opening article") }
       }
       if detail.canWrite {
@@ -264,7 +266,7 @@ private struct IdeaBrowser: View {
   private func go(_ detail: IdeaGraph.Detail) {
     guard !opening, let article = detail.articleId else { return }
     opening = true
-    Task {
+    trip = Task {
       defer { opening = false }
       guard account.owner == owner else { return }
       var place = Notebook.Place(article: article)
@@ -272,9 +274,9 @@ private struct IdeaBrowser: View {
         place = try await detail.place(using: account)
         guard account.owner == owner else { return }
         let story = try await account.readArticle(article, unit: place.unit)
-        if account.owner == owner { open(story, place.index(in: story)) }
+        if account.owner == owner, !Task.isCancelled { open(story, place.index(in: story)) }
       } catch {
-        if account.owner == owner { problem = place.url }
+        if account.owner == owner, !Task.isCancelled { problem = place.url }
       }
     }
   }

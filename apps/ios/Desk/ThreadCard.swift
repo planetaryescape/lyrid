@@ -40,12 +40,15 @@ struct ThreadCard: View {
         .padding(.vertical, 6)
         if live == nil, !thread.turns.isEmpty { question(thread) }
       } header: {
-        Text(thread.mode.label + (thread.kept ? " · kept" : ""))
+        Text(
+          thread.mode.label
+            + (!thread.kept ? "" : thread.refused == true ? " · kept on this device" : " · kept"))
       }
-      .confirmationDialog(
-        "Delete this kept answer?", isPresented: $deleting, titleVisibility: .visible
+      .alert(
+        "Delete this kept answer?", isPresented: $deleting
       ) {
         Button("Delete", role: .destructive) { drop(thread) }
+        Button("Cancel", role: .cancel) {}
       } message: {
         Text("This deletes it from your notes.")
       }
@@ -89,11 +92,11 @@ struct ThreadCard: View {
       .font(.caption).foregroundStyle(DeskColor.muted).lineLimit(1)
       Spacer(minLength: 8)
       if working {
-        Button("Stop") { conversations.stop(id) }.frame(minHeight: 44)
+        Button("Stop") { conversations.stop(id) }.buttonStyle(RoomyButton())
       } else {
         if !thread.turns.isEmpty && live == nil {
           Button(thread.kept ? "Kept" : "Keep") { keep(thread) }
-            .disabled(thread.kept).frame(minHeight: 44).padding(.trailing, 8)
+            .disabled(thread.kept).buttonStyle(RoomyButton()).padding(.trailing, 8)
         }
         icon(live == nil ? "Answer again" : "Try again", "arrow.counterclockwise") {
           again(thread)
@@ -109,24 +112,25 @@ struct ThreadCard: View {
         }
       }
     }
-    .buttonStyle(.borderless).font(.subheadline)
+    .font(.subheadline)
   }
 
   private func icon(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
-    Button(title, systemImage: symbol, action: action).labelStyle(.iconOnly)
-      .frame(width: 44, height: 44)
+    Button(title, systemImage: symbol, action: action).buttonStyle(RoomyIcon())
   }
 
   private func question(_ thread: AnswerThread) -> some View {
     HStack {
-      TextField("Ask a follow-up", text: $followUp, axis: .vertical).lineLimit(1...5)
+      TextField(
+        "Ask a follow-up", text: $followUp, prompt: .quiet("Ask a follow-up"), axis: .vertical
+      )
+      .lineLimit(1...5)
       Button("Send", systemImage: "arrow.up.circle.fill") {
         let asked = followUp.trimmed
         followUp = ""
         begin(thread, history: thread.turns + [.reader(asked.clipped(to: 12_000))])
       }
-      .labelStyle(.iconOnly).font(.title2).frame(width: 44, height: 44).buttonStyle(.borderless)
-      .disabled(followUp.trimmed.isEmpty).opacity(followUp.trimmed.isEmpty ? 0.35 : 1)
+      .font(.title2).buttonStyle(RoomyIcon()).disabled(followUp.trimmed.isEmpty)
     }
   }
 
@@ -206,9 +210,13 @@ struct AskField: View {
   @Binding var text: String
   let send: (String) -> Void
   @State private var tuning = false
+  @Environment(\.dynamicTypeSize) private var size
 
   var body: some View {
-    TextField(prompt, text: $text, axis: .vertical).lineLimit(1...6)
+    TextField(
+      prompt, text: $text, prompt: .quiet(size.isAccessibilitySize ? "Your question" : prompt),
+      axis: .vertical
+    ).lineLimit(1...6).accessibilityLabel(prompt)
     HStack {
       Button("Ask") {
         let asked = text.trimmed
@@ -218,8 +226,7 @@ struct AskField: View {
       .buttonStyle(DeskButton(primary: true)).disabled(text.trimmed.isEmpty)
       Spacer()
       Button("Answer options", systemImage: "slider.horizontal.3") { tuning.toggle() }
-        .labelStyle(.iconOnly).frame(width: 44, height: 44).buttonStyle(.borderless)
-        .accessibilityValue(tuning ? "Shown" : "Hidden")
+        .buttonStyle(RoomyIcon()).accessibilityValue(tuning ? "Shown" : "Hidden")
     }
     if tuning { AnswerSettings() }
   }

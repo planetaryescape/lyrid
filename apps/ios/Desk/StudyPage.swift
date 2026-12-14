@@ -50,9 +50,8 @@ struct StudyPage: View {
       if phase == .active { await session.watch(account) }
     }
     .task(id: session.published?.runId) { await session.loadResult(account) }
-    .confirmationDialog(
-      "Delete this study? Your notes and marks will stay.", isPresented: $deleting,
-      titleVisibility: .visible
+    .alert(
+      "Delete this study?", isPresented: $deleting
     ) {
       Button("Delete", role: .destructive) {
         Task {
@@ -60,6 +59,9 @@ struct StudyPage: View {
           if session.removed { removed() }
         }
       }
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text("Your notes and marks stay.")
     }
   }
 
@@ -125,7 +127,7 @@ struct StudyPage: View {
             session.busy
               ? "Starting…" : session.published == nil ? "Retry study" : "Refresh study"
           ) { Task { await session.refresh(account) } }
-            .buttonStyle(DeskButton()).disabled(session.busy)
+          .buttonStyle(DeskButton()).disabled(session.busy)
           if session.refused { fresh(study.selection) }
         }
         Text("A new run uses your AI provider and can cost money.").font(.footnote)
@@ -144,6 +146,6 @@ struct StudyPage: View {
         if desk.problem == nil { await session.load(account) }
       }
     }
-      .buttonStyle(DeskButton(primary: true)).disabled(desk.starting || session.busy)
+    .buttonStyle(DeskButton(primary: true)).disabled(desk.starting || session.busy)
   }
 }

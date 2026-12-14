@@ -13,6 +13,9 @@ struct ChatGPTPlan: Decodable {
     let message: String?
     let limit: Limit?
   }
+  struct Start: Decodable { let url: URL }
+  struct Finish: Decodable { let status: String }
+  struct Ending: Decodable { let revoked: Bool }
   let signIn: String
   let connection: Connection?
 
@@ -39,6 +42,7 @@ struct ChatGPTPlanSection: View {
   @State private var plan: ChatGPTPlan?
   @State private var unavailable = false
   @State private var busy = false
+  @State private var leaving = false
   @State private var problem: String?
   @State private var welcome = false
   let changed: () async -> Void
@@ -59,7 +63,7 @@ struct ChatGPTPlanSection: View {
         } footer: {
           Text(
             "OpenAI models use your ChatGPT plan first, then your API keys. Search and account voices still need a key."
-          )
+          ).foregroundStyle(DeskColor.muted)
         }
       } else if unavailable {
         Section("ChatGPT plan") {
@@ -96,7 +100,14 @@ struct ChatGPTPlanSection: View {
       signIn("Continue with ChatGPT")
     }
     Link("Manage usage", destination: ChatGPTPlan.usage)
-    Button("Disconnect ChatGPT", role: .destructive) { disconnect() }.disabled(busy)
+    Button("Disconnect ChatGPT", role: .destructive) { leaving = true }.disabled(busy)
+      .confirmationDialog(
+        "Disconnect your ChatGPT plan?", isPresented: $leaving, titleVisibility: .visible
+      ) {
+        Button("Disconnect", role: .destructive) { disconnect() }
+      } message: {
+        Text("OpenAI models use your API keys until you connect again.")
+      }
   }
 
   private func signIn(_ title: String, consent: Bool = false) -> some View {
@@ -120,22 +131,20 @@ struct ChatGPTPlanSection: View {
   }
 
   private func connect(consent: Bool) {
-    struct Start: Decodable { let url: URL }
-    struct Finish: Decodable { let status: String }
     let first = plan?.connection == nil
     run("Couldn’t connect ChatGPT. Try again.") {
       let listener = plan?.signIn == "app" ? ChatGPTCallback() : nil
       defer { listener?.close() }
       var request: [String: Any] = ["consent": consent]
       if let listener { request["callback"] = try await listener.open().absoluteString }
-      let start: Start = try await account.invoke("action", "chatgpt:start", request)
+      let start: ChatGPTPlan.Start = try await account.invoke("action", "chatgpt:start", request)
       let reply = try await browser.authenticate(
         using: start.url,
         callback: listener == nil
           ? .https(host: AccountReader.root.host() ?? "", path: ChatGPTCallback.page)
           : .customScheme(ChatGPTCallback.scheme),
         additionalHeaderFields: [:])
-      let finish: Finish = try await account.invoke(
+      let finish: ChatGPTPlan.Finish = try await account.invoke(
         "action", "chatgpt:complete", ChatGPTCallback.completion(reply))
       problem = ChatGPTPlan.problem(finish.status)
       welcome = first && finish.status == "connected"
@@ -143,9 +152,8 @@ struct ChatGPTPlanSection: View {
   }
 
   private func disconnect() {
-    struct Result: Decodable { let revoked: Bool }
     run("Couldn’t disconnect ChatGPT. Try again.") {
-      let result: Result = try await account.invoke("action", "chatgpt:disconnect", [:])
+      let result: ChatGPTPlan.Ending = try await account.invoke("action", "chatgpt:disconnect", [:])
       if !result.revoked {
         problem =
           "Disconnected here, but ChatGPT didn’t confirm it. Disconnect Marginalia in ChatGPT settings too."

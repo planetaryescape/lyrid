@@ -51,8 +51,16 @@ struct ArgumentPanel: View {
         withAnimation(.snappy) { open.toggle() }
       } label: {
         HStack {
-          Text("Summary").fontWeight(.semibold)
-          Text(count(argument)).foregroundStyle(DeskColor.muted)
+          ViewThatFits(in: .horizontal) {
+            HStack {
+              Text("Summary").fontWeight(.semibold)
+              Text(count(argument)).foregroundStyle(DeskColor.muted)
+            }.fixedSize()
+            VStack(alignment: .leading, spacing: 2) {
+              Text("Summary").fontWeight(.semibold)
+              Text(count(argument)).foregroundStyle(DeskColor.muted)
+            }.multilineTextAlignment(.leading)
+          }
           Spacer()
           Image(systemName: "chevron.down").rotationEffect(.degrees(open ? 180 : 0))
             .foregroundStyle(DeskColor.muted).accessibilityHidden(true)
@@ -70,12 +78,14 @@ struct ArgumentPanel: View {
         layer("The map", $map)
         if map { connections(argument) }
         HStack {
-          Text([argument.modelName, "\(words.formatted()) words"].compactMap { $0 }
-            .joined(separator: " · ")).font(.caption).foregroundStyle(DeskColor.muted)
+          Text(
+            [argument.modelName, "\(words.formatted()) words"].compactMap { $0 }
+              .joined(separator: " · ")
+          ).font(.caption).foregroundStyle(DeskColor.muted)
           Spacer()
           Button("Define a word", action: define)
           if canWrite { Button("Redo", action: write).padding(.leading, 12) }
-        }.buttonStyle(.borderless).frame(minHeight: 44)
+        }.buttonStyle(RoomyButton())
       }
     }
     .padding(.horizontal, 16).padding(.vertical, 4)

@@ -100,6 +100,12 @@ struct IdeaGraph: Decodable {
     let text: String
   }
 
+  struct Explanation: Decodable {
+    let reason: String?
+    let reasons: [Reason]?
+    var text: String? { reason ?? reasons?.map(\.text).joined(separator: "\n") }
+  }
+
   struct Edge: Decodable, Identifiable {
     let id: String
     let a: String
