@@ -117,6 +117,7 @@ import { sanitizeHtml } from "@/lib/sanitize";
 import { type PassageSource, useSavedPassages } from "@/lib/saved-passages";
 import { emitCommand, isOnControl, useShortcuts } from "@/lib/shortcuts";
 import { splitLeading, spokenBlock } from "@/lib/spoken-text";
+import { textProgress } from "@/lib/text-place";
 import { findOccurrenceRange, rangeText } from "@/lib/text-range";
 import { markFinished } from "@/lib/title-handoff";
 import { invalidateTopicSearchCache } from "@/lib/topic-search-cache";
@@ -804,11 +805,18 @@ export default function ReadPage() {
   );
   const addMoreNotes = useCallback(async (): Promise<void> => {
     const waiting = toast.loading("Looking for more to note…");
+    const reading = getParagraphs(getArticleBody(articleRef.current))[
+      position.current ?? position.firstVisible ?? -1
+    ];
     try {
       const added = await moreNotes({
         articleId: articleId as any,
         unitIndex: unit,
-        progress: scrollPercent / 100,
+        progress: textProgress(
+          article?.content ?? "",
+          reading?.textContent ?? "",
+          scrollPercent / 100,
+        ),
       });
       toast.dismiss(waiting);
       setToolbarFailure(null);
@@ -829,7 +837,15 @@ export default function ReadPage() {
         retry: addMoreNotes,
       });
     }
-  }, [moreNotes, articleId, unit, scrollPercent]);
+  }, [
+    moreNotes,
+    articleId,
+    unit,
+    scrollPercent,
+    article?.content,
+    position.current,
+    position.firstVisible,
+  ]);
   // The heart in the bar and the `v` key take the same path, so a failed love can be retried from the bar.
   const toggleLove = () =>
     void attemptToolbar("Couldn't update loved articles.", async () => {
