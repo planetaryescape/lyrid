@@ -75,6 +75,23 @@ import XCTest
     XCTAssertEqual(editor.value as? String, "The lock keeps its own time.")
   }
 
+  func testAQuestionWaitsForItsAnswer() throws {
+    try start(failing: "companion:respond")
+    read()
+    see("Every harbour keeps two records").tap()
+    write("Who keeps the second one?", in: "Ask about this passage")
+    tap("Ask")
+    see("Who keeps the second one?")
+    picture("question-failed")
+    tap("Done")
+    back()
+    tap("Read now")
+    see("not answered yet").tap()
+    see("Not answered yet")
+    picture("question-waiting")
+    tap("Try again")
+  }
+
   func testTheShareCardSavesAPage() throws {
     try start()
     let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
