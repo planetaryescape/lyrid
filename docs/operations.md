@@ -169,10 +169,10 @@ Set `NEXT_PUBLIC_CONVEX_URL` and `NEXT_PUBLIC_CONVEX_SITE_URL` in Vercel to the 
 ```bash
 vercel link --yes --project marginalia --scope planetaryescape
 vercel pull --yes --environment=production --scope planetaryescape
-grep -F '[SENSITIVE]' .vercel/.env.production.local
+grep -E '^NEXT_PUBLIC_[A-Z_]+=.*\[SENSITIVE\]' .vercel/.env.production.local
 ```
 
-Vercel hides sensitive variables from `vercel pull`, and a build accepts the placeholder without an error. The existing reader's two Convex addresses are saved as readable variables since 2026-12-14, so the `grep` must find nothing. If it finds a public variable, save that variable again in Vercel as a readable one (`vercel env add <name> production --no-sensitive --force`) and pull again. A variable that is already set in the shell replaces the pulled value, so the build command removes both Convex URLs from its environment. Build, then check the output:
+Vercel hides sensitive variables from `vercel pull` and writes `[SENSITIVE]` in their place. A build accepts that text as the value of a public variable without an error. A server-only secret can stay hidden, because the build does not read it, so the `grep` looks only at `NEXT_PUBLIC_` variables. It must find nothing. The existing reader's two Convex addresses are saved as readable variables since 2026-12-14. If the `grep` finds a variable, save it again in Vercel as a readable one (`vercel env add <name> production --no-sensitive --force`) and pull again. A variable that is already set in the shell replaces the pulled value, so the build command removes both Convex URLs from its environment. Build, then check the output:
 
 ```bash
 env -u NEXT_PUBLIC_CONVEX_URL -u NEXT_PUBLIC_CONVEX_SITE_URL vercel build --yes --prod
