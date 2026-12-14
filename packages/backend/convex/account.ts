@@ -20,6 +20,7 @@ import { purgeFullSummaries } from "./lib/fullSummaries";
 import { purgeHighlightIdentities } from "./lib/highlightIdentity";
 import { purgeLegacyReporting } from "./lib/legacyReporting";
 import { purgeManualAnnotations } from "./lib/manualAnnotations";
+import { purgeOfflineRevisions } from "./lib/offlineRevision";
 import { purgeTagAliases } from "./lib/tagAliases";
 import { purgeTagVectors } from "./lib/tagVectors";
 import { purgeTagVocabulary } from "./lib/tagVocabulary";
@@ -345,6 +346,8 @@ const STEPS: Step[] = [
       return currentReporting.removed;
     const removed = await purgeArticleMetadata(ctx, userId);
     if (removed) return removed;
+    const offline = await purgeOfflineRevisions(ctx, userId);
+    if (offline) return offline;
     const manual = await purgeManualAnnotations(ctx, userId);
     if (manual) return manual;
     const identities = await purgeHighlightIdentities(ctx, userId);

@@ -1,10 +1,11 @@
-import { paginationOptsValidator } from "convex/server";
-import { v } from "convex/values";
+import { type GenericDocument, paginationOptsValidator } from "convex/server";
+import { getDocumentSize, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
 import { ownedArticle, ownedArticleCard } from "./access";
 import { unitSummaries } from "./bookIndex";
-import { query } from "./functions";
+import { internalQuery, query } from "./functions";
+import { articleImageUrls } from "./lib/articleImages";
 import {
   type ArticleCard,
   cardPagination,
@@ -15,6 +16,7 @@ import {
 import { unitFormat } from "./lib/bookFormat";
 import { nextUnitIndex } from "./lib/bookPicks";
 import type { MarkKind } from "./lib/markColours";
+import { offlineRevision, offlineUnitRevisions } from "./lib/offlineRevision";
 import { readerArticle } from "./lib/readerArticle";
 import {
   markPresentation,
@@ -27,13 +29,18 @@ import { furthestPlace as pickFurthestPlace } from "./lib/readingActivity";
 
 const MAX_MANIFEST_PAGE = 25;
 const MANIFEST_PAGE_BYTES = 3_000_000;
-const MAX_BOOKS = 50;
-const MAX_ANNOTATIONS = 200;
-const MAX_HIGHLIGHTS = 200;
-const MAX_NOTES = 100;
-const MAX_THREADS = 50;
+const MARGINALIA_BYTES = 4 * 1024 * 1024;
+const MARGINALIA_PAGE = 500;
 const MAX_BOOK_IMAGES = 200;
+const BOOKS_CURSOR = "offline-books-v1:";
+const ARTICLES_CURSOR = "offline-articles-v1:";
 const encoder = new TextEncoder();
+const marginaliaKind = v.union(
+  v.literal("annotations"),
+  v.literal("highlights"),
+  v.literal("notes"),
+  v.literal("threads"),
+);
 
 function isLicensedBible(
   article: Pick<Doc<"articles">, "bible"> | Pick<ArticleCard, "bible">,
@@ -86,43 +93,8 @@ async function presentMarks(
   );
 }
 
-async function loadUnitOrArticleMarginalia(
-  ctx: Pick<QueryCtx, "db">,
-  userId: string,
-  articleId: Id<"articles">,
-  unitIndex: number | undefined,
-) {
-  const [annotationRows, highlightRows, noteRows, threadRows] =
-    await Promise.all([
-      ctx.db
-        .query("annotations")
-        .withIndex("by_article_and_unitIndex", (q) =>
-          q.eq("articleId", articleId).eq("unitIndex", unitIndex),
-        )
-        .take(MAX_ANNOTATIONS),
-      ctx.db
-        .query("highlights")
-        .withIndex("by_article_and_unitIndex", (q) =>
-          q.eq("articleId", articleId).eq("unitIndex", unitIndex),
-        )
-        .take(MAX_HIGHLIGHTS),
-      ctx.db
-        .query("userNotes")
-        .withIndex("by_article_and_unitIndex", (q) =>
-          q.eq("articleId", articleId).eq("unitIndex", unitIndex),
-        )
-        .order("desc")
-        .take(MAX_NOTES),
-      ctx.db
-        .query("companionThreads")
-        .withIndex("by_article_and_unitIndex", (q) =>
-          q.eq("articleId", articleId).eq("unitIndex", unitIndex),
-        )
-        .order("desc")
-        .take(MAX_THREADS),
-    ]);
-
-  const annotations = annotationRows
+function presentAnnotations(userId: string, rows: Doc<"annotations">[]) {
+  return rows
     .filter((row) => row.userId === userId)
     .map((row) => ({
       _id: row._id,
@@ -137,11 +109,11 @@ async function loadUnitOrArticleMarginalia(
       notePath: row.notePath,
       noteExcerpt: row.noteExcerpt,
     }));
+}
 
-  const highlights = await presentMarks(ctx, userId, highlightRows);
-
-  const notes = await Promise.all(
-    noteRows
+function presentNotes(userId: string, rows: Doc<"userNotes">[]) {
+  return Promise.all(
+    rows
       .filter((row) => row.userId === userId)
       .map(async (row) => {
         const preview = await notePreview(row);
@@ -155,9 +127,11 @@ async function loadUnitOrArticleMarginalia(
         };
       }),
   );
+}
 
-  const threads = await Promise.all(
-    threadRows
+function presentThreads(userId: string, rows: Doc<"companionThreads">[]) {
+  return Promise.all(
+    rows
       .filter((row) => row.userId === userId)
       .map(async (row) => {
         const preview = await threadPreview(row);
@@ -168,8 +142,87 @@ async function loadUnitOrArticleMarginalia(
         };
       }),
   );
+}
 
-  return { annotations, highlights, notes, threads };
+function marginaliaSources(
+  ctx: Pick<QueryCtx, "db">,
+  articleId: Id<"articles">,
+  unitIndex: number | undefined,
+) {
+  return {
+    annotations: () =>
+      ctx.db
+        .query("annotations")
+        .withIndex("by_article_and_unitIndex", (q) =>
+          q.eq("articleId", articleId).eq("unitIndex", unitIndex),
+        )
+        .order("asc"),
+    highlights: () =>
+      ctx.db
+        .query("highlights")
+        .withIndex("by_article_and_unitIndex", (q) =>
+          q.eq("articleId", articleId).eq("unitIndex", unitIndex),
+        )
+        .order("asc"),
+    notes: () =>
+      ctx.db
+        .query("userNotes")
+        .withIndex("by_article_and_unitIndex", (q) =>
+          q.eq("articleId", articleId).eq("unitIndex", unitIndex),
+        )
+        .order("desc"),
+    threads: () =>
+      ctx.db
+        .query("companionThreads")
+        .withIndex("by_article_and_unitIndex", (q) =>
+          q.eq("articleId", articleId).eq("unitIndex", unitIndex),
+        )
+        .order("desc"),
+  };
+}
+
+async function loadMarginalia(
+  ctx: Pick<QueryCtx, "db">,
+  userId: string,
+  articleId: Id<"articles">,
+  unitIndex: number | undefined,
+) {
+  let bytes = 0;
+  let marginaliaComplete = true;
+  const within = async <T extends GenericDocument>(
+    rows: AsyncIterable<T>,
+  ): Promise<T[]> => {
+    const read: T[] = [];
+    if (!marginaliaComplete) return read;
+    for await (const row of rows) {
+      if (bytes >= MARGINALIA_BYTES) {
+        marginaliaComplete = false;
+        break;
+      }
+      bytes += getDocumentSize(row);
+      read.push(row);
+    }
+    return read;
+  };
+  const source = marginaliaSources(ctx, articleId, unitIndex);
+  const annotations = await within(source.annotations());
+  const highlights = await within(source.highlights());
+  const notes = await within(source.notes());
+  const threads = await within(source.threads());
+  return {
+    annotations: presentAnnotations(userId, annotations),
+    highlights: await presentMarks(ctx, userId, highlights),
+    notes: await presentNotes(userId, notes),
+    threads: await presentThreads(userId, threads),
+    marginaliaComplete,
+  };
+}
+
+async function storageUrls(ctx: QueryCtx, rows: Doc<"bookImages">[]) {
+  const urls = await Promise.all(
+    rows.map((row) => ctx.storage.getUrl(row.storageId)),
+  );
+  return urls.filter((url): url is string => Boolean(url));
 }
 
 async function resolveArticleResume(
@@ -209,129 +262,40 @@ async function resolveArticleResume(
   };
 }
 
-export const manifest = query({
-  args: { paginationOpts: paginationOptsValidator },
-  handler: async (ctx, { paginationOpts }) => {
-    const paging = await cardPagination(ctx, ctx.readerId, paginationOpts);
-    if (paging.legacy) reserveLegacyPage(ctx, MANIFEST_PAGE_BYTES);
-    const result = paging.wrap(
-      await (
-        await unreadSource(ctx, ctx.readerId, undefined, paging.legacy)
-      ).paginate({
-        ...paging.opts,
-        numItems: Math.min(paginationOpts.numItems, MAX_MANIFEST_PAGE),
-        maximumBytesRead: MANIFEST_PAGE_BYTES,
-      }),
-    );
+type ManifestPaging = {
+  cursor: string | null;
+  numItems: number;
+};
 
-    const cards = (await resolveArticleCards(ctx, result.page)).filter(
-      (card) => !isLicensedBible(card) && card.bookUnitCount === undefined,
-    );
-
-    const bookItems: {
-      article: ArticleCard;
-      book: Doc<"books">;
-    }[] = [];
-    if (paginationOpts.cursor === null) {
-      const books = await ctx.db
-        .query("books")
-        .withIndex("by_userId_and_finished", (q) =>
-          q.eq("userId", ctx.readerId).eq("finished", false),
-        )
-        .order("desc")
-        .take(MAX_BOOKS);
-      for (const book of books) {
-        const article = await ownedArticleCard(
-          ctx,
-          book.articleId,
-          ctx.readerId,
-        );
-        if (
-          article &&
-          article.finishedAt === undefined &&
-          !isLicensedBible(article)
-        ) {
-          bookItems.push({ article, book });
-        }
-      }
-    }
-
-    const settings =
-      paginationOpts.cursor === null
-        ? await ctx.db
-            .query("userSettings")
-            .withIndex("by_user", (q) => q.eq("userId", ctx.readerId))
-            .unique()
-        : null;
-
-    const articleEntries = await Promise.all(
-      cards.map(async (article) => {
-        const resume = await resolveArticleResume(
-          ctx,
-          ctx.readerId,
-          article._id,
-        );
-        const version = [
-          article.annotationStatus,
-          article.annotationVersion ?? 0,
-          article.finishedAt ?? 0,
-          resume?.percent ?? 0,
-          resume?.paragraphIndex ?? -1,
-          resume?.lastActivityAt ?? 0,
-        ].join(":");
-        return {
-          _id: article._id,
-          title: article.title,
-          author: article.author,
-          url: article.url,
-          source: article.uploadedFileName ? "PDF" : hostOf(article.url),
-          excerpt: article.excerpt?.slice(0, 240),
-          estimatedReadMinutes: article.estimatedReadMinutes,
-          wordCount: article.wordCount,
-          uploadedFileName: article.uploadedFileName,
-          annotationStatus: article.annotationStatus,
-          isBook: false,
-          bookUnitCount: undefined as number | undefined,
-          createdAt: article.createdAt,
-          finishedAt: article.finishedAt,
-          resume,
-          bookProgress: null as {
-            unit: number;
-            scroll: number;
-            paragraph?: number;
-            finishedThrough: number;
-            nextUnit: number;
-            lastReadAt?: number;
-          } | null,
-          version,
-        };
-      }),
-    );
-
-    const bookEntries = bookItems.map(({ article, book }) => {
+async function bookManifest(
+  ctx: QueryCtx & { readerId: string },
+  { cursor, numItems }: ManifestPaging,
+) {
+  const result = await ctx.db
+    .query("books")
+    .withIndex("by_userId_and_finished", (q) =>
+      q.eq("userId", ctx.readerId).eq("finished", false),
+    )
+    .order("desc")
+    .paginate({ cursor, numItems: Math.min(numItems, MAX_MANIFEST_PAGE) });
+  const entries = await Promise.all(
+    result.page.map(async (book) => {
+      const article = await ownedArticleCard(ctx, book.articleId, ctx.readerId);
+      if (
+        !article ||
+        article.finishedAt !== undefined ||
+        isLicensedBible(article)
+      )
+        return null;
       const unitCount = article.bookUnitCount ?? book.unitCount;
       const nextUnit = Math.min(
         nextUnitIndex(book),
         Math.max(0, unitCount - 1),
       );
-      const bookProgress = {
-        unit: book.furthestUnit,
-        scroll: book.furthestScroll,
-        paragraph: book.furthestParagraph,
-        finishedThrough: book.finishedThrough,
-        nextUnit,
-        lastReadAt: book.lastReadAt,
-      };
-      const version = [
-        "book",
-        unitCount,
-        article.finishedAt ?? 0,
-        book.finishedThrough,
-        book.furthestUnit,
-        book.furthestScroll,
-        book.furthestParagraph ?? -1,
-        book.lastReadAt ?? 0,
-      ].join(":");
+      const revision = await offlineRevision(ctx, {
+        userId: ctx.readerId,
+        articleId: article._id,
+      });
       return {
         _id: article._id,
         title: article.title,
@@ -348,16 +312,120 @@ export const manifest = query({
         createdAt: article.createdAt,
         finishedAt: article.finishedAt,
         resume: null,
-        bookProgress,
-        version,
+        bookProgress: {
+          unit: book.furthestUnit,
+          scroll: book.furthestScroll,
+          paragraph: book.furthestParagraph,
+          finishedThrough: book.finishedThrough,
+          nextUnit,
+          lastReadAt: book.lastReadAt,
+        },
+        version: [
+          "book",
+          unitCount,
+          article.finishedAt ?? 0,
+          book.finishedThrough,
+          book.furthestUnit,
+          book.furthestScroll,
+          book.furthestParagraph ?? -1,
+          book.lastReadAt ?? 0,
+          revision,
+        ].join(":"),
+        contentVersion: ["book", unitCount, revision].join(":"),
       };
-    });
+    }),
+  );
+  return {
+    page: entries.filter((entry) => entry !== null),
+    isDone: false,
+    continueCursor: result.isDone
+      ? ARTICLES_CURSOR
+      : BOOKS_CURSOR + result.continueCursor,
+  };
+}
 
-    return {
-      ...result,
-      readingTimeZone: settings?.pageTimeZone,
-      page: [...bookEntries, ...articleEntries],
-    };
+async function articleManifest(
+  ctx: QueryCtx & { readerId: string },
+  { cursor, numItems }: ManifestPaging,
+) {
+  const paging = await cardPagination(ctx, ctx.readerId, { cursor, numItems });
+  if (paging.legacy) reserveLegacyPage(ctx, MANIFEST_PAGE_BYTES);
+  const result = paging.wrap(
+    await (
+      await unreadSource(ctx, ctx.readerId, undefined, paging.legacy)
+    ).paginate({
+      ...paging.opts,
+      numItems: Math.min(numItems, MAX_MANIFEST_PAGE),
+      maximumBytesRead: MANIFEST_PAGE_BYTES,
+    }),
+  );
+  const cards = (await resolveArticleCards(ctx, result.page)).filter(
+    (card) => !isLicensedBible(card) && card.bookUnitCount === undefined,
+  );
+  const page = await Promise.all(
+    cards.map(async (article) => {
+      const [resume, revision] = await Promise.all([
+        resolveArticleResume(ctx, ctx.readerId, article._id),
+        offlineRevision(ctx, { userId: ctx.readerId, articleId: article._id }),
+      ]);
+      const contentVersion = [
+        article.annotationStatus,
+        article.annotationVersion ?? 0,
+        article.finishedAt ?? 0,
+        revision,
+      ].join(":");
+      return {
+        _id: article._id,
+        title: article.title,
+        author: article.author,
+        url: article.url,
+        source: article.uploadedFileName ? "PDF" : hostOf(article.url),
+        excerpt: article.excerpt?.slice(0, 240),
+        estimatedReadMinutes: article.estimatedReadMinutes,
+        wordCount: article.wordCount,
+        uploadedFileName: article.uploadedFileName,
+        annotationStatus: article.annotationStatus,
+        isBook: false,
+        bookUnitCount: undefined,
+        createdAt: article.createdAt,
+        finishedAt: article.finishedAt,
+        resume,
+        bookProgress: null,
+        version: [
+          contentVersion,
+          resume?.percent ?? 0,
+          resume?.paragraphIndex ?? -1,
+          resume?.lastActivityAt ?? 0,
+        ].join(":"),
+        contentVersion,
+      };
+    }),
+  );
+  return {
+    page,
+    isDone: result.isDone,
+    continueCursor: result.continueCursor,
+  };
+}
+
+export const manifest = query({
+  args: { paginationOpts: paginationOptsValidator },
+  handler: async (ctx, { paginationOpts: { cursor, numItems } }) => {
+    if (cursor !== null && !cursor.startsWith(BOOKS_CURSOR))
+      return articleManifest(ctx, {
+        cursor: cursor === ARTICLES_CURSOR ? null : cursor,
+        numItems,
+      });
+    const books = await bookManifest(ctx, {
+      cursor: cursor?.slice(BOOKS_CURSOR.length) ?? null,
+      numItems,
+    });
+    if (cursor !== null) return books;
+    const settings = await ctx.db
+      .query("userSettings")
+      .withIndex("by_user", (q) => q.eq("userId", ctx.readerId))
+      .unique();
+    return { ...books, readingTimeZone: settings?.pageTimeZone };
   },
 });
 
@@ -401,7 +469,7 @@ export const articleBundle = query({
       reflection?.userId === ctx.readerId ? reflection : null;
 
     if (isBook) {
-      const [book, summaries, imageRows] = await Promise.all([
+      const [book, summaries, imageRows, unitRevisions] = await Promise.all([
         ctx.db
           .query("books")
           .withIndex("by_userId_and_articleId", (q) =>
@@ -414,14 +482,9 @@ export const articleBundle = query({
           .withIndex("by_userId_and_articleId", (q) =>
             q.eq("userId", ctx.readerId).eq("articleId", doc._id),
           )
-          .take(MAX_BOOK_IMAGES),
+          .take(MAX_BOOK_IMAGES + 1),
+        offlineUnitRevisions(ctx, ctx.readerId, doc._id),
       ]);
-      const resolvedUrls = await Promise.all(
-        imageRows.map((row) => ctx.storage.getUrl(row.storageId)),
-      );
-      const imageUrls = resolvedUrls.filter(
-        (url): url is string => typeof url === "string" && url.length > 0,
-      );
       const unitCount = doc.bookUnitCount ?? 0;
       const bookProgress = book
         ? {
@@ -441,7 +504,9 @@ export const articleBundle = query({
         bookOutline: doc.bookOutline ?? null,
         bookSummaries: summaries,
         bookProgress,
-        imageUrls,
+        imageUrls: await storageUrls(ctx, imageRows.slice(0, MAX_BOOK_IMAGES)),
+        imagesComplete: imageRows.length <= MAX_BOOK_IMAGES,
+        unitRevisions,
         resume: null,
         isLoved: Boolean(loved),
         summary: ownedSummary,
@@ -450,11 +515,12 @@ export const articleBundle = query({
         highlights: [],
         notes: [],
         threads: [],
+        marginaliaComplete: true,
       };
     }
 
     const [marginalia, resume] = await Promise.all([
-      loadUnitOrArticleMarginalia(ctx, ctx.readerId, doc._id, undefined),
+      loadMarginalia(ctx, ctx.readerId, doc._id, undefined),
       resolveArticleResume(ctx, ctx.readerId, doc._id),
     ]);
 
@@ -467,6 +533,8 @@ export const articleBundle = query({
       bookSummaries: null,
       bookProgress: null,
       imageUrls: [],
+      imagesComplete: true,
+      unitRevisions: [],
       resume,
       isLoved: Boolean(loved),
       summary: ownedSummary,
@@ -495,12 +563,14 @@ export const bookUnitBundle = query({
       .unique();
     if (!unit) return null;
 
-    const marginalia = await loadUnitOrArticleMarginalia(
-      ctx,
-      ctx.readerId,
-      doc._id,
-      args.unitIndex,
-    );
+    const [marginalia, revision] = await Promise.all([
+      loadMarginalia(ctx, ctx.readerId, doc._id, args.unitIndex),
+      offlineRevision(ctx, {
+        userId: ctx.readerId,
+        articleId: doc._id,
+        unitIndex: args.unitIndex,
+      }),
+    ]);
 
     return {
       articleId: doc._id,
@@ -514,7 +584,90 @@ export const bookUnitBundle = query({
       wordCount: unit.wordCount,
       estimatedReadMinutes: unit.estimatedReadMinutes,
       annotationStatus: unit.annotationStatus,
+      revision,
       ...marginalia,
     };
+  },
+});
+
+export const marginaliaPage = query({
+  args: {
+    articleId: v.id("articles"),
+    unitIndex: v.optional(v.number()),
+    kind: marginaliaKind,
+    paginationOpts: paginationOptsValidator,
+  },
+  handler: async (ctx, { articleId, unitIndex, kind, paginationOpts }) => {
+    const card = await ownedArticleCard(ctx, articleId, ctx.readerId);
+    if (!card || isLicensedBible(card))
+      return { page: [], isDone: true, continueCursor: "" };
+    const source = marginaliaSources(ctx, articleId, unitIndex);
+    const opts = {
+      cursor: paginationOpts.cursor,
+      numItems: Math.min(paginationOpts.numItems, MARGINALIA_PAGE),
+      maximumBytesRead: MARGINALIA_BYTES,
+    };
+    switch (kind) {
+      case "annotations": {
+        const result = await source.annotations().paginate(opts);
+        return {
+          ...result,
+          page: presentAnnotations(ctx.readerId, result.page),
+        };
+      }
+      case "highlights": {
+        const result = await source.highlights().paginate(opts);
+        return {
+          ...result,
+          page: await presentMarks(ctx, ctx.readerId, result.page),
+        };
+      }
+      case "notes": {
+        const result = await source.notes().paginate(opts);
+        return {
+          ...result,
+          page: await presentNotes(ctx.readerId, result.page),
+        };
+      }
+      case "threads": {
+        const result = await source.threads().paginate(opts);
+        return {
+          ...result,
+          page: await presentThreads(ctx.readerId, result.page),
+        };
+      }
+    }
+  },
+});
+
+export const bookImagePage = query({
+  args: {
+    articleId: v.id("articles"),
+    paginationOpts: paginationOptsValidator,
+  },
+  handler: async (ctx, { articleId, paginationOpts }) => {
+    const result = await ctx.db
+      .query("bookImages")
+      .withIndex("by_userId_and_articleId", (q) =>
+        q.eq("userId", ctx.readerId).eq("articleId", articleId),
+      )
+      .paginate({
+        cursor: paginationOpts.cursor,
+        numItems: Math.min(paginationOpts.numItems, MAX_BOOK_IMAGES),
+      });
+    return { ...result, page: await storageUrls(ctx, result.page) };
+  },
+});
+
+export const showsImage = internalQuery({
+  args: { userId: v.string(), articleId: v.string(), url: v.string() },
+  returns: v.boolean(),
+  handler: async (ctx, { userId, articleId, url }) => {
+    const id = ctx.db.normalizeId("articles", articleId);
+    const article = id ? await ctx.db.get(id) : null;
+    return (
+      article?.userId === userId &&
+      articleImageUrls(article.contentHtml ?? "").includes(url)
+    );
   },
 });

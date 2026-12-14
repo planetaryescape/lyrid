@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { articleCard, bookUnitKey, type OfflineStore } from "./db";
+import type { ImageLedger } from "./images";
 import { enqueueInOutbox, offlineTempId } from "./overlay";
 import {
   type ArticleBundleResponse,
@@ -22,6 +23,7 @@ import type {
 function createMemoryStore(): OfflineStore {
   let session: OfflineSession | null = null;
   let meta: OfflineMeta | null = null;
+  let ledger: ImageLedger | null = null;
   const articles = new Map<string, OfflineArticleRecord>();
   const bookUnits = new Map<string, OfflineBookUnitRecord>();
   let outbox: OfflineOutboxState = { entries: [], ids: {} };
@@ -50,6 +52,17 @@ function createMemoryStore(): OfflineStore {
     async putArticle(record) {
       articles.set(record.articleId, record);
     },
+    async updateArticle(readerId, articleId, change) {
+      const record = articles.get(articleId);
+      if (record?.readerId === readerId)
+        articles.set(articleId, change(record));
+    },
+    async getImageLedger(readerId) {
+      return ledger?.readerId === readerId ? ledger : null;
+    },
+    async saveImageLedger(next) {
+      ledger = structuredClone(next);
+    },
     async deleteArticle(articleId) {
       articles.delete(articleId);
       for (const key of [...bookUnits.keys()]) {
@@ -77,6 +90,7 @@ function createMemoryStore(): OfflineStore {
     async clearLibrary() {
       session = null;
       meta = null;
+      ledger = null;
       articles.clear();
       bookUnits.clear();
     },
@@ -159,6 +173,16 @@ function createFakeAdapter(
     ),
     fetchArticleBundle: vi.fn(async () => null),
     fetchBookUnitBundle: vi.fn(async () => null),
+    fetchMarginaliaPage: vi.fn(async () => ({
+      page: [],
+      isDone: true,
+      continueCursor: "",
+    })),
+    fetchBookImagePage: vi.fn(async () => ({
+      page: [],
+      isDone: true,
+      continueCursor: "",
+    })),
     createHighlight: vi.fn(async () => "srv-h-1"),
     setHighlightColor: vi.fn(async () => {}),
     removeHighlight: vi.fn(async () => {}),
@@ -170,7 +194,11 @@ function createFakeAdapter(
     sendCheckpoint: vi.fn(async () => {}),
     recordBookProgress: vi.fn(async () => {}),
     drainCheckpoints: vi.fn(async () => {}),
-    cacheImageUrls: vi.fn(async () => {}),
+    imageCache: () => ({
+      savedUrls: async () => new Set(),
+      remove: async () => {},
+      save: async () => "later",
+    }),
     warmShellRoutes: vi.fn(async () => {}),
     ...overrides,
   };
@@ -225,6 +253,9 @@ describe("offline sync engine", () => {
       bookSummaries: null,
       bookProgress: null,
       imageUrls: [],
+      imagesComplete: true,
+      unitRevisions: [],
+      marginaliaComplete: true,
       resume: null,
       isLoved: false,
       summary: null,
@@ -259,6 +290,9 @@ describe("offline sync engine", () => {
         nextUnit: 0,
       },
       imageUrls: ["https://storage.example/img1.png"],
+      imagesComplete: true,
+      unitRevisions: [],
+      marginaliaComplete: true,
       resume: null,
       isLoved: false,
       summary: null,
@@ -280,6 +314,8 @@ describe("offline sync engine", () => {
       wordCount: 500,
       estimatedReadMinutes: 5,
       annotationStatus: "annotated",
+      revision: 0,
+      marginaliaComplete: true,
       annotations: [],
       highlights: [],
       notes: [],
@@ -299,7 +335,7 @@ describe("offline sync engine", () => {
             createdAt: 2000,
             resume: null,
             bookProgress: bundleBook.bookProgress,
-            version: "book:2:0",
+            contentVersion: "book:2:0",
           },
           {
             _id: "a1",
@@ -310,7 +346,7 @@ describe("offline sync engine", () => {
             createdAt: 1900,
             resume: null,
             bookProgress: null,
-            version: "annotated:1:0",
+            contentVersion: "annotated:1:0",
           },
         ],
         isDone: true,
@@ -331,16 +367,16 @@ describe("offline sync engine", () => {
     expect(await store.getArticle("stale-finished")).toBeNull();
     expect((await store.getArticle("a1"))?.article.title).toBe("Fresh Article");
     expect(await store.countBookUnits("b1")).toBe(2);
-    expect(adapter.cacheImageUrls).toHaveBeenCalledWith(
-      ["https://storage.example/img1.png"],
-      undefined,
-    );
+    expect((await store.getArticle("b1"))?.imageUrls).toEqual([
+      "https://storage.example/img1.png",
+    ]);
+    expect((await store.getMeta())?.imagesPending).toBe(true);
     expect(adapter.warmShellRoutes).toHaveBeenCalledTimes(1);
   });
 
   const entryFor = (
     id: string,
-    version: string,
+    contentVersion: string,
     book?: { unit: number; nextUnit: number; units: number },
   ): ManifestPage["page"][number] => ({
     _id: id,
@@ -359,7 +395,7 @@ describe("offline sync engine", () => {
           nextUnit: book.nextUnit,
         }
       : null,
-    version,
+    contentVersion,
   });
 
   const library = (entries: ManifestPage["page"]) =>
@@ -388,6 +424,9 @@ describe("offline sync engine", () => {
             bookSummaries: null,
             bookProgress: entry.bookProgress,
             imageUrls: [],
+            imagesComplete: true,
+            unitRevisions: [],
+            marginaliaComplete: true,
             resume: null,
             isLoved: false,
             summary: null,
@@ -411,6 +450,8 @@ describe("offline sync engine", () => {
           wordCount: 1,
           estimatedReadMinutes: 1,
           annotationStatus: "annotated",
+          revision: 0,
+          marginaliaComplete: true,
           annotations: [],
           highlights: [],
           notes: [],
@@ -437,7 +478,7 @@ describe("offline sync engine", () => {
     expect(later.fetchBookUnitBundle).not.toHaveBeenCalled();
   });
 
-  it("refreshes only the parts around the new place when a book moves on", async () => {
+  it("takes a new reading place from the library list without downloading the book again", async () => {
     const store = createMemoryStore();
     await syncUnreadLibrary(
       store,
@@ -446,12 +487,156 @@ describe("offline sync engine", () => {
       { now: 0 },
     );
     const moved = library([
-      entryFor("b1", "v2", { unit: 5, nextUnit: 6, units: 10 }),
+      entryFor("b1", "v1", { unit: 5, nextUnit: 6, units: 10 }),
     ]);
     await syncUnreadLibrary(store, moved, "default_user", { now: 1000 });
+    expect(moved.fetchArticleBundle).not.toHaveBeenCalled();
+    expect(moved.fetchBookUnitBundle).not.toHaveBeenCalled();
+    expect((await store.getArticle("b1"))?.bookProgress).toMatchObject({
+      unit: 5,
+      nextUnit: 6,
+    });
+  });
+
+  it("keeps the place on this device when the server's is older", async () => {
+    const store = createMemoryStore();
+    const at = (percent: number, lastActivityAt: number, version = "v1") => ({
+      ...entryFor("a1", version),
+      resume: { percent, lastActivityAt },
+    });
+    await syncUnreadLibrary(store, library([at(10, 100)]), "default_user", {
+      now: 0,
+    });
+    await store.updateArticle("default_user", "a1", (record) => ({
+      ...record,
+      resume: { percent: 60, lastActivityAt: 300 },
+    }));
+
+    await syncUnreadLibrary(store, library([at(20, 200)]), "default_user");
+    expect((await store.getArticle("a1"))?.resume?.percent).toBe(60);
+    await syncUnreadLibrary(
+      store,
+      library([at(20, 200, "v2")]),
+      "default_user",
+    );
+    expect((await store.getArticle("a1"))?.resume?.percent).toBe(60);
+    await syncUnreadLibrary(
+      store,
+      library([at(80, 400, "v2")]),
+      "default_user",
+    );
+    expect((await store.getArticle("a1"))?.resume?.percent).toBe(80);
+  });
+
+  it("downloads only the book part that changed on another device", async () => {
+    const store = createMemoryStore();
+    const book = { unit: 0, nextUnit: 0, units: 10 };
+    await syncUnreadLibrary(
+      store,
+      library([entryFor("b1", "v1", book)]),
+      "default_user",
+      { now: 0 },
+    );
+    const changed = library([entryFor("b1", "v2", book)]);
+    const fetchBundle = changed.fetchArticleBundle;
+    changed.fetchArticleBundle = async (id) => {
+      const bundle = await fetchBundle(id);
+      return (
+        bundle && { ...bundle, unitRevisions: [{ unitIndex: 7, revision: 3 }] }
+      );
+    };
+    await syncUnreadLibrary(store, changed, "default_user", { now: 1000 });
     expect(
-      vi.mocked(moved.fetchBookUnitBundle).mock.calls.map(([, unit]) => unit),
-    ).toEqual([4, 5, 6, 7]);
+      vi.mocked(changed.fetchBookUnitBundle).mock.calls.map(([, unit]) => unit),
+    ).toEqual([7]);
+  });
+
+  it("continues a book that stopped partway instead of starting again", async () => {
+    const store = createMemoryStore();
+    const entries = [entryFor("b1", "v1", { unit: 0, nextUnit: 0, units: 4 })];
+    const broken = library(entries);
+    const fetchUnit = broken.fetchBookUnitBundle;
+    broken.fetchBookUnitBundle = async (id, unit) => {
+      if (unit === 2) throw new Error("Connection lost");
+      return fetchUnit(id, unit);
+    };
+    const first = await syncUnreadLibrary(store, broken, "default_user", {
+      now: 0,
+    });
+    expect(first.failedCount).toBe(1);
+    const later = library(entries);
+    await syncUnreadLibrary(store, later, "default_user", { now: 1000 });
+    expect(
+      vi.mocked(later.fetchBookUnitBundle).mock.calls.map(([, unit]) => unit),
+    ).toEqual([2, 3]);
+  });
+
+  it("pages through every mark when they don't fit in one answer", async () => {
+    const store = createMemoryStore();
+    const adapter = library([entryFor("a1", "v1")]);
+    const fetchBundle = adapter.fetchArticleBundle;
+    adapter.fetchArticleBundle = async (id) => {
+      const bundle = await fetchBundle(id);
+      return bundle && { ...bundle, marginaliaComplete: false };
+    };
+    const mark = (id: string) => ({
+      _id: id,
+      articleId: "a1",
+      kind: "highlight" as const,
+      text: id,
+      createdAt: 1,
+    });
+    adapter.fetchMarginaliaPage = (async ({
+      kind,
+      cursor,
+    }: {
+      kind: string;
+      cursor: string | null;
+    }) => ({
+      page: kind === "highlights" ? [mark(cursor ?? "first")] : [],
+      isDone: cursor !== null,
+      continueCursor: "second",
+    })) as OfflineSyncAdapter["fetchMarginaliaPage"];
+
+    await syncUnreadLibrary(store, adapter, "default_user");
+
+    expect(
+      (await store.getArticle("a1"))?.highlights.map(({ _id }) => _id),
+    ).toEqual(["first", "second"]);
+  });
+
+  it("lists every picture of an article and of a book with many", async () => {
+    const store = createMemoryStore();
+    const adapter = library([
+      entryFor("a1", "v1"),
+      entryFor("b1", "v1", { unit: 0, nextUnit: 0, units: 1 }),
+    ]);
+    const fetchBundle = adapter.fetchArticleBundle;
+    adapter.fetchArticleBundle = async (id) => {
+      const bundle = await fetchBundle(id);
+      if (!bundle) return null;
+      return id === "b1"
+        ? { ...bundle, imageUrls: ["one"], imagesComplete: false }
+        : {
+            ...bundle,
+            article: {
+              ...bundle.article,
+              contentHtml: '<img src="http://news.example/a.png?x=1&amp;y=2">',
+            },
+          };
+    };
+    adapter.fetchBookImagePage = async (_id, cursor) => ({
+      page: [cursor ?? "one"],
+      isDone: cursor !== null,
+      continueCursor: "two",
+    });
+
+    await syncUnreadLibrary(store, adapter, "default_user");
+
+    expect((await store.getArticle("a1"))?.imageUrls).toEqual([
+      "https://news.example/a.png?x=1&y=2",
+    ]);
+    expect((await store.getArticle("b1"))?.imageUrls).toEqual(["one", "two"]);
   });
 
   it("keeps the rest of the library when one item fails to download", async () => {
@@ -482,7 +667,6 @@ describe("offline sync engine", () => {
     });
 
     expect(await store.listArticleCards()).toEqual([]);
-    expect(adapter.cacheImageUrls).not.toHaveBeenCalled();
     expect(await store.getMeta()).toBeNull();
   });
 
