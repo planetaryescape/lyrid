@@ -6,7 +6,10 @@ import { addReader, ownerTest, secondReaderTest } from "../test/owner";
 import { api, internal } from "./_generated/api";
 import authSchema from "./betterAuth/schema";
 import { articleProjection } from "./lib/articleMetadata";
-import type { ReadingCheckpoint } from "./lib/readingActivity";
+import {
+  ARTICLE_NOT_FOUND,
+  type ReadingCheckpoint,
+} from "./lib/readingActivity";
 import { initializeEmptyResume } from "./lib/readingResume";
 import { purgeReadingResumes } from "./readingResume";
 import schema from "./schema";
@@ -202,7 +205,7 @@ describe("compact Continue", () => {
     expect((await t.query(api.sessions.getContinue, {})).item).toBeNull();
     await expect(
       t.mutation(api.readingActivity.checkpoint, cp),
-    ).rejects.toThrow("Article not found");
+    ).rejects.toMatchObject({ data: { code: ARTICLE_NOT_FOUND } });
     expect(
       await t.run((ctx) => ctx.db.query("readingResumes").take(10)),
     ).toHaveLength(0);

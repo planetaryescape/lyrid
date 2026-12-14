@@ -1,4 +1,5 @@
 import { advanceProgress, nextUnitIndex } from "@marginalia/backend/book-picks";
+import { furthestParagraph } from "@marginalia/backend/reading-activity";
 import type {
   OfflineArticleData,
   OfflineArticleRecord,
@@ -559,9 +560,16 @@ export function withReadPlace(
     return record;
   return {
     ...record,
-    resume:
-      before && before.percent >= percent
-        ? { ...before, lastActivityAt: readAt }
-        : { percent, paragraphIndex, lastActivityAt: readAt },
+    resume: {
+      percent: Math.max(before?.percent ?? 0, percent),
+      paragraphIndex: furthestParagraph(
+        before && {
+          maxScrollPercent: before.percent,
+          paragraphIndex: before.paragraphIndex,
+        },
+        { maxScrollPercent: percent, paragraphIndex },
+      ),
+      lastActivityAt: readAt,
+    },
   };
 }

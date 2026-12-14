@@ -25,6 +25,7 @@ export type ImageOutcome =
 
 export interface OfflineImageCache {
   savedUrls(): Promise<Set<string>>;
+  savedBytes(url: string): Promise<number>;
   remove(urls: string[]): Promise<void>;
   save(image: OfflineImage, signal?: AbortSignal): Promise<ImageOutcome>;
 }
@@ -87,6 +88,14 @@ export async function syncOfflineImages(
     ),
     retryAt: keep(previous?.retryAt ?? {}, (url) => wanted.has(url)),
   };
+  const unlisted = [...saved].filter(
+    (url) => wanted.get(url)?.fromPublisher && ledger.bytes[url] === undefined,
+  );
+  const sizes = await Promise.all(unlisted.map((url) => cache.savedBytes(url)));
+  unlisted.forEach((url, index) => {
+    ledger.bytes[url] = sizes[index] ?? 0;
+  });
+  if (signal?.aborted) return { finished: false };
   let publisherBytes = Object.entries(ledger.bytes).reduce(
     (total, [url, bytes]) =>
       wanted.get(url)?.fromPublisher ? total + bytes : total,
@@ -148,6 +157,31 @@ async function deviceIsFull() {
   return estimate.quota - (estimate.usage ?? 0) < FREE_BYTES;
 }
 
+async function bodyWithin(response: Response, limit: number) {
+  const type = response.headers.get("content-type") ?? "";
+  if (Number(response.headers.get("content-length")) > limit) {
+    await response.body?.cancel();
+    return null;
+  }
+  if (!response.body) {
+    const whole = await response.blob();
+    return whole.size > limit ? null : whole;
+  }
+  const reader = response.body.getReader();
+  const parts: Uint8Array<ArrayBuffer>[] = [];
+  let bytes = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) return new Blob(parts, { type });
+    bytes += value.byteLength;
+    if (bytes > limit) {
+      await reader.cancel();
+      return null;
+    }
+    parts.push(value);
+  }
+}
+
 export function browserImageCache(
   askServer: (image: OfflineImage, signal: AbortSignal) => Promise<Response>,
 ): OfflineImageCache {
@@ -183,6 +217,12 @@ export function browserImageCache(
       return new Set((await cache.keys()).map((request) => request.url));
     },
 
+    async savedBytes(url) {
+      const cache = await caches.open(OFFLINE_IMAGES_CACHE);
+      const saved = await cache.match(url, { ignoreVary: true });
+      return saved ? (await saved.blob()).size : 0;
+    },
+
     async remove(urls) {
       if (typeof caches === "undefined" || urls.length === 0) return;
       const cache = await caches.open(OFFLINE_IMAGES_CACHE);
@@ -206,12 +246,14 @@ export function browserImageCache(
           return "stop";
         if (response.status >= 500) return "later";
         if (!response.ok) return "missing";
-        body = await response.blob();
+        const read = image.fromPublisher
+          ? await bodyWithin(response, PUBLISHER_IMAGE_BYTES)
+          : await response.blob();
+        if (!read) return "missing";
+        body = read;
       } catch {
         return signal?.aborted || disconnected() ? "stop" : "later";
       }
-      if (image.fromPublisher && body.size > PUBLISHER_IMAGE_BYTES)
-        return "missing";
       if (signal?.aborted) return "stop";
       try {
         const cache = await caches.open(OFFLINE_IMAGES_CACHE);

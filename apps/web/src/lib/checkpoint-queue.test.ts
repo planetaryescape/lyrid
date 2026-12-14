@@ -1,4 +1,9 @@
+import { ARTICLE_NOT_FOUND } from "@marginalia/backend/reading-activity";
+import { ConvexError } from "convex/values";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("./auth-client", () => ({ authClient: {} }));
+
 import {
   acknowledgeCheckpoint,
   drainCheckpoints,
@@ -8,6 +13,10 @@ import {
   queueCheckpoints,
   queuedPlace,
 } from "./checkpoint-queue";
+import { setTokenSession } from "./convex-token";
+
+const gone = () =>
+  new ConvexError({ code: ARTICLE_NOT_FOUND, message: "Article not found" });
 
 const snapshot = {
   articleId: "fixture",
@@ -197,6 +206,7 @@ describe("readers who share a device", () => {
   afterEach(() => {
     forgetCheckpoints("ann");
     forgetCheckpoints("ben");
+    setTokenSession(null);
     vi.unstubAllGlobals();
   });
 
@@ -220,7 +230,7 @@ describe("readers who share a device", () => {
   it("drops a place in a deleted article and still sends the rest", async () => {
     queueCheckpoints([visit(1, "deleted"), visit(2, "kept")], "ann");
     const send = vi.fn(async (entry: { articleId: string }) => {
-      if (entry.articleId === "deleted") throw new Error("Article not found");
+      if (entry.articleId === "deleted") throw gone();
     });
     await drainCheckpoints(send, "ann");
     await drainCheckpoints(send, "ann");
@@ -228,6 +238,34 @@ describe("readers who share a device", () => {
       "deleted",
       "kept",
     ]);
+  });
+
+  it("keeps a reader's places when another reader signs in while they are sent", async () => {
+    setTokenSession("ann-session");
+    queueCheckpoints([visit(1, "first"), visit(2, "second")], "ann");
+    const asBen = vi.fn(async () => {
+      setTokenSession("ben-session");
+      throw gone();
+    });
+    await expect(drainCheckpoints(asBen, "ann")).rejects.toThrow();
+    expect(asBen).toHaveBeenCalledTimes(1);
+
+    const sent: string[] = [];
+    await drainCheckpoints(async (entry) => {
+      sent.push(entry.articleId);
+    }, "ann");
+    expect(sent).toEqual(["first", "second"]);
+  });
+
+  it("sends nothing once the session has changed", async () => {
+    setTokenSession("ann-session");
+    queueCheckpoints([visit(1, "first")], "ann");
+    const send = vi.fn(async () => {});
+    const waiting = drainCheckpoints(send, "ann");
+    setTokenSession("ben-session");
+    await waiting;
+    expect(send).not.toHaveBeenCalled();
+    expect(queuedPlace("first", "ann")?.percent).toBe(40);
   });
 
   it("keeps an older place with no name on it for the reader it belongs to", async () => {
@@ -238,7 +276,7 @@ describe("readers who share a device", () => {
     queueCheckpoints([visit(2, "ben-article")], "ben");
     const sendAs = (own: string) =>
       vi.fn(async (entry: { articleId: string }) => {
-        if (entry.articleId !== own) throw new Error("Article not found");
+        if (entry.articleId !== own) throw gone();
       });
     const ben = sendAs("ben-article");
     await drainCheckpoints(ben, "ben");

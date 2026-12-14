@@ -149,6 +149,7 @@ export function OfflineProvider({
   } | null>(null);
   const imagesInFlight = useRef<Promise<void>>(Promise.resolve());
   const flushQueue = useRef<Promise<void>>(Promise.resolve());
+  const clearing = useRef<Promise<void>>(Promise.resolve());
   const refreshTimers = useRef(new Map<string, number>());
   const abortRef = useRef<AbortController | null>(null);
   const adapter = useMemo(
@@ -347,6 +348,11 @@ export function OfflineProvider({
     async (manual = false) => {
       if (manual) setLastError(null);
       await flush();
+      let pending: Promise<void> | undefined;
+      while (pending !== clearing.current) {
+        pending = clearing.current;
+        await pending;
+      }
       await download(manual);
       void saveImages();
     },
@@ -429,25 +435,29 @@ export function OfflineProvider({
     [readerId],
   );
 
-  const clearLocalLibrary = useCallback(async () => {
+  const clearLocalLibrary = useCallback(() => {
     abortRef.current?.abort();
     abortRef.current = new AbortController();
-    try {
-      await idbOfflineStore.clearLibrary();
-    } catch {
-      setLastError("Couldn't clear the copy on this device. Try again.");
-      return;
-    }
-    if (reader && !offlineMode) {
-      await idbOfflineStore.saveSession(reader);
-    }
-    setArticles([]);
-    setSyncedCount(0);
-    setTotalCount(0);
-    setSyncedBooks(0);
-    setLastSyncedAt(null);
-    setLastError(null);
-    setRevision((value) => value + 1);
+    const run = clearing.current.then(async () => {
+      try {
+        await idbOfflineStore.clearLibrary();
+      } catch {
+        setLastError("Couldn't clear the copy on this device. Try again.");
+        return;
+      }
+      if (reader && !offlineMode) {
+        await idbOfflineStore.saveSession(reader);
+      }
+      setArticles([]);
+      setSyncedCount(0);
+      setTotalCount(0);
+      setSyncedBooks(0);
+      setLastSyncedAt(null);
+      setLastError(null);
+      setRevision((value) => value + 1);
+    });
+    clearing.current = run.catch(() => {});
+    return run;
   }, [reader, offlineMode]);
 
   const setDownloadsOn = useCallback(

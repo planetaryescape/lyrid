@@ -677,6 +677,35 @@ describe("offlineSync", () => {
     expect(await revision()).toBe(2);
   });
 
+  it("moves the version of an older article that has no card yet", async () => {
+    const { t, owner } = await secondReaderTest(modules);
+    const [articleId, othersId] = await t.run(async (ctx) => [
+      await ctx.db.insert("articles", essay),
+      await ctx.db.insert("articles", { ...essay, userId: "someone_else" }),
+    ]);
+    await owner.mutation(api.highlights.create, {
+      articleId,
+      kind: "highlight",
+      color: "yellow",
+      text: "Sentence one.",
+    });
+    await t.run((rawCtx) =>
+      metadataContext(rawCtx).db.insert("highlights", {
+        userId: "default_user",
+        articleId: othersId,
+        kind: "highlight",
+        color: "yellow",
+        text: "Sentence one.",
+        createdAt: 1,
+      }),
+    );
+    expect(
+      (await t.run((ctx) => ctx.db.query("offlineRevisions").collect())).map(
+        ({ userId, articleId, revision }) => ({ userId, articleId, revision }),
+      ),
+    ).toEqual([{ userId: "default_user", articleId, revision: 1 }]);
+  });
+
   it("forgets an article's versions when the article is deleted", async () => {
     const { t, owner } = await secondReaderTest(modules);
     const articleId = await t.run((rawCtx) =>
@@ -719,8 +748,16 @@ describe("offlineSync", () => {
 
     const bundle = await owner.query(api.offlineSync.articleBundle, {
       articleId,
+      paged: true,
     });
     expect(bundle?.marginaliaComplete).toBe(false);
+    expect(bundle?.notes.length).toBeLessThan(30);
+
+    const unpaged = await owner.query(api.offlineSync.articleBundle, {
+      articleId,
+    });
+    expect(unpaged?.marginaliaComplete).toBe(true);
+    expect(unpaged?.notes).toHaveLength(30);
 
     const found: string[] = [];
     let cursor: string | null = null;

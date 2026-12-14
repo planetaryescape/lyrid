@@ -44,7 +44,8 @@ export async function advanceOfflineRevision(ctx: MutationCtx, place: Place) {
       .query("articleMetadata")
       .withIndex("by_articleId", (q) => q.eq("articleId", articleId))
       .unique();
-    if (card?.userId !== userId) return;
+    const owner = card ?? (await ctx.db.get("articles", articleId));
+    if (owner?.userId !== userId) return;
     await bump(ctx, { userId, articleId });
     advanced.add(wholeArticle);
   }

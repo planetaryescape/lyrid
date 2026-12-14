@@ -303,6 +303,15 @@ describe("the place kept on this device", () => {
     expect(
       withReadPlace(at40, { percent: 5, paragraphIndex: 0, readAt: 20 }).resume,
     ).toEqual({ percent: 40, paragraphIndex: 4, lastActivityAt: 20 });
+    expect(
+      withReadPlace(at40, { percent: 40, paragraphIndex: 6, readAt: 20 })
+        .resume,
+    ).toEqual({ percent: 40, paragraphIndex: 6, lastActivityAt: 20 });
+    expect(withReadPlace(at40, { percent: 40, readAt: 20 }).resume).toEqual({
+      percent: 40,
+      paragraphIndex: 4,
+      lastActivityAt: 20,
+    });
     expect(withReadPlace(at40, { percent: 90, readAt: 5 })).toBe(at40);
   });
 
