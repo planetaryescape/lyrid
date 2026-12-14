@@ -81,13 +81,15 @@ function compact(
         .join("\n");
     } else if ("turns" in row) {
       source = `thread:${row._id}:${row.updatedAt}`;
-      const action = {
-        ask: "Asked about",
-        explain: "Asked to explain",
-        simplify: "Asked to simplify",
-        define: "Asked to define in context",
-        article: "Asked about the article",
-      }[row.mode];
+      const action = row.annotation
+        ? "Kept a margin note on"
+        : {
+            ask: "Asked about",
+            explain: "Asked to explain",
+            simplify: "Asked to simplify",
+            define: "Asked to define in context",
+            article: "Asked about the article",
+          }[row.mode];
       const answer =
         row.turns.find((t) => t.role === "assistant")?.content ?? "";
       // Bound while accumulating; never transport or join the full history.
@@ -107,7 +109,7 @@ function compact(
         row.question ? `Question: ${clipRecallText(row.question, 2048)}` : "",
         followUps ? `Follow-ups: ${followUps}` : "",
         answer
-          ? `Answer began: ${answer.split(/\n{2,}/, 1)[0].slice(0, 300)}`
+          ? `${row.annotation ? "Note" : "Answer"} began: ${answer.split(/\n{2,}/, 1)[0].slice(0, 300)}`
           : "",
       ]
         .filter(Boolean)

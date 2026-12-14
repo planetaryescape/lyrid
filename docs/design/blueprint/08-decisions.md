@@ -331,3 +331,11 @@ Change a decision only by adding a new entry that replaces the old one.
 - **Cost:** no embedding, no AI call, no new endpoint; one more Convex query per uncached search. The extra index is a second search index on `articles` (now `search_title` and `search_content`), and it indexes the full extracted text, so its storage and indexing write cost grow with the size of the library's text. That size is not measured. Convex backfills it on deploy, and every later change to `content` also updates it.
 - **Why:** the title card covers a title the reader remembers; most first-time topics name a subject instead, and the embedding is the whole wait. Where every word is in one article, text search finds it without waiting.
 - **Not changed:** queries whose words are not all in one article (a paraphrase, a concept the article never names) still wait for the embedding, 0.8–1.4 s. Repeated queries still use the cache.
+
+### D-DES-073: A margin note can be kept in Notes, like an answer. (BK, 2026-12-14)
+- **BK, 2026-12-14:** "I want to be able to save an annotation into my notes. [...] there's no way for me to save it into my notes besides me maybe copying it by hand"
+- **Decision:** an open margin note has **Keep**, with the same button and wording as an answer (D-DES-045). On a phone, Keep is also in the row under the unfolded note. Notes lists the kept note in pencil as "Marginalia's note · Fallacy · straw man".
+- **It is a kept answer, not one of BK's notes.** `companionThreads.keepAnnotation` copies the note's text, passage and kind into a `companionThreads` row. A `userNotes` row would show Marginalia's words in pen and pass them to later margins as BK's own view (D-DES-018, D-DES-020).
+- **The copy stands alone.** Writing a margin again deletes notes that BK has not answered. The kept copy stays, and takes the note's place in the margin. While the original note is there, the margin shows only the original, and a link from Notes opens it.
+- **The stored mode is `explain`, with an added `annotation` field.** A new mode would break a web tab that is still open on the previous version, and the iPhone app would label it "Ask".
+- **Not copied:** a connection's vault excerpt and its library article. They stay on the original note.

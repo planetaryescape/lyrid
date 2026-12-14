@@ -136,6 +136,9 @@ export function NoteUnfold({
   annotation,
   paragraph,
   sheetOpen,
+  kept,
+  keeping,
+  onKeep,
   onFold,
   onOpenCard,
 }: {
@@ -148,6 +151,9 @@ export function NoteUnfold({
   paragraph: number | null;
   /** The sheet with sources and follow-up is open over the unfold. */
   sheetOpen: boolean;
+  kept: boolean;
+  keeping: boolean;
+  onKeep: () => void;
   onFold: () => void;
   onOpenCard: () => void;
 }) {
@@ -198,6 +204,10 @@ export function NoteUnfold({
         )}
         <button type="button" onClick={onOpenCard}>
           Ask a follow-up
+        </button>
+        <span aria-hidden="true">·</span>
+        <button type="button" onClick={onKeep} disabled={kept || keeping}>
+          {kept ? "Kept" : "Keep"}
         </button>
       </div>
     </div>,

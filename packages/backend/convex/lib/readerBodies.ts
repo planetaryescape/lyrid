@@ -110,6 +110,7 @@ export async function threadPreview(row: Doc<"companionThreads">) {
     paragraphIndex: row.paragraphIndex,
     occurrence: row.occurrence,
     unitIndex: row.unitIndex,
+    annotation: row.annotation,
     preview: preview(
       row.turns.find((turn) => turn.role === "assistant" && turn.content.trim())
         ?.content ?? "",

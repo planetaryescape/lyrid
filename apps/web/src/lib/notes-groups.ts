@@ -11,6 +11,7 @@ export type KeptThread = Pick<
   | "question"
   | "paragraphIndex"
   | "unitIndex"
+  | "annotation"
   | "keptAt"
   | "createdAt"
   | "updatedAt"
