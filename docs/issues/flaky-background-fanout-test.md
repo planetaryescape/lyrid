@@ -20,9 +20,9 @@ Three full backend runs on 2026-10-28, under load, failed only in large-data tes
 
 ## A speech retry test timed out at 5 s, 2026-12-14
 
-The `check` job on `main` at `33e0ab7` failed in `convex/speech.test.ts:373`, the test "retries a rate-limited request after 1 s and then 3 s, and succeeds". The runner's only error was "Test timed out in 5000ms"; the log endpoint needs admin rights, so no more detail could be read. The same file passed on the pull request's own run at `2bf8e05`, and the whole file passes in 1.79 s locally (44 tests at `33e0ab7`).
+The `check` job on `main` at `33e0ab7` failed in `convex/speech.test.ts:373`, the start of the test "gives up on rate limits after two retries". The runner's only error was "Test timed out in 5000ms"; the log endpoint needs admin rights, so no more detail could be read. The same file passed on the pull request's own run at `2bf8e05`, and the whole file passes in 1.79 s locally (44 tests at `33e0ab7`).
 
-That test and the two next to it ("spends one budget unit per call, not per retry" and "gives up on rate limits after two retries") now pass an explicit 15 s timeout. They use fake timers, so the 4 s of retry delays is simulated; the `settled` helper advances the clock in up to 1000 steps and returns the action's promise even if it has not settled. Whether the failure was that loop running out under load or a real stall is not proven.
+That test and the two before it ("spends one budget unit per call, not per retry" and "retries a rate-limited request after 1 s and then 3 s, and succeeds") now pass an explicit 15 s timeout. They use fake timers, so the 4 s of retry delays is simulated; the `settled` helper advances the clock in up to 1000 steps and returns the action's promise even if it has not settled. Whether the failure was that loop running out under load or a real stall is not proven.
 
 ## Next step
 
