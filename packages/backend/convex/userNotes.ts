@@ -34,6 +34,7 @@ export const create = mutation({
     prompt: v.optional(v.string()),
     content: v.string(),
     contentPlain: v.string(),
+    clientKey: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const article = await requireArticle(ctx, args.articleId, ctx.readerId);
@@ -41,6 +42,22 @@ export const create = mutation({
     assertBytes(args.selectedText, 32_000, "Selection");
     if (args.prompt) assertBytes(args.prompt, 16_000, "Prompt");
     validateIndex(args.unitIndex, "unit");
+    const { clientKey } = args;
+    if (clientKey !== undefined) {
+      if (!clientKey || clientKey.length > 128)
+        throw new Error("Invalid note key");
+      const existing = await ctx.db
+        .query("userNotes")
+        .withIndex("by_user_client_key", (q) =>
+          q.eq("userId", ctx.readerId).eq("clientKey", clientKey),
+        )
+        .unique();
+      if (existing) {
+        if (existing.articleId !== args.articleId)
+          throw new Error("Note key already used for a different article");
+        return existing._id;
+      }
+    }
     let annotationId = args.annotationId;
     if (annotationId) {
       // The annotation may since have been replaced, but never another reader's
@@ -62,6 +79,7 @@ export const create = mutation({
       articleId: args.articleId,
       selectedText: args.selectedText,
       licensedQuote: article.bible?.displayVersionId ? true : undefined,
+      clientKey: args.clientKey,
       selectedStartOffset: args.selectedStartOffset,
       selectedEndOffset: args.selectedEndOffset,
       unitIndex: args.unitIndex,
