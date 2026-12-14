@@ -3,8 +3,17 @@ import { api } from "@marginalia/backend/convex/_generated/api";
 import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
 import { citedScriptureReferences } from "@marginalia/backend/scripture-references";
 import { useMutation, useQuery } from "convex/react";
-import { ArrowUp, ArrowUpRight, Trash2 } from "lucide-react";
+import {
+  ArrowUp,
+  ArrowUpRight,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Trash2,
+} from "lucide-react";
 import { useState } from "react";
+import { type CopiedSource, copyMarginNote } from "@/lib/margin-copy";
 import { type AnnotationKind, kindLabel, kindOf } from "@/lib/margin-kinds";
 import { invalidateTopicSearchCache } from "@/lib/topic-search-cache";
 import { cn, obsidianLink } from "@/lib/utils";
@@ -118,6 +127,41 @@ export function ConnectedArticle({
   );
 }
 
+function NoteSteps({
+  place,
+  onStep,
+}: {
+  place: { index: number; total: number };
+  onStep: (delta: 1 | -1) => void;
+}) {
+  if (place.index === -1 || place.total < 2) return null;
+  return (
+    <span className="-ml-1.5 flex items-center text-[11px] tabular-nums text-[var(--reader-muted)]">
+      <button
+        type="button"
+        onClick={() => onStep(-1)}
+        disabled={place.index === 0}
+        className={cardIconButton}
+        aria-label="Previous margin note"
+        title="Previous margin note (Shift+m)"
+      >
+        <ChevronUp size={14} />
+      </button>
+      {place.index + 1} of {place.total}
+      <button
+        type="button"
+        onClick={() => onStep(1)}
+        disabled={place.index === place.total - 1}
+        className={cardIconButton}
+        aria-label="Next margin note"
+        title="Next margin note (m)"
+      >
+        <ChevronDown size={14} />
+      </button>
+    </span>
+  );
+}
+
 export function AnnotationCard({
   annotation,
   paragraphIndex,
@@ -131,6 +175,9 @@ export function AnnotationCard({
   kept,
   keeping,
   onKeep,
+  source,
+  place,
+  onStep,
   inline = false,
   scripture = false,
 }: {
@@ -141,6 +188,9 @@ export function AnnotationCard({
   kept: boolean;
   keeping: boolean;
   onKeep: () => void;
+  source?: CopiedSource;
+  place?: { index: number; total: number };
+  onStep?: (delta: 1 | -1) => void;
   paragraphIndex: number | null;
   containerRef: React.RefObject<HTMLElement | null>;
   layoutVersion: number;
@@ -158,6 +208,19 @@ export function AnnotationCard({
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
+
+  const copy = async () => {
+    try {
+      await copyMarginNote(annotation, source);
+      setCopyFailed(false);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      setCopyFailed(true);
+    }
+  };
 
   const submit = async () => {
     const text = draft.trim();
@@ -261,14 +324,34 @@ export function AnnotationCard({
 
   const footer = (
     <>
-      <div className="flex justify-end px-3 pt-1">
-        <KeepButton
-          kept={kept}
-          disabled={keeping}
-          thing="note"
-          onKeep={onKeep}
-        />
+      <div className="flex items-center px-3 pt-1">
+        {place && onStep && <NoteSteps place={place} onStep={onStep} />}
+        <span className="ml-auto flex items-center">
+          <KeepButton
+            kept={kept}
+            disabled={keeping}
+            thing="note"
+            onKeep={onKeep}
+          />
+          <button
+            type="button"
+            onClick={() => void copy()}
+            className={cardIconButton}
+            title="Copy the passage and this note"
+            aria-label="Copy the passage and this note"
+          >
+            {copied ? <Check size={14} /> : <Copy size={14} />}
+          </button>
+        </span>
       </div>
+      {copyFailed && (
+        <div className="mx-3 mt-1">
+          <InlineError
+            message="Couldn't copy this note."
+            onRetry={() => void copy()}
+          />
+        </div>
+      )}
       {failed && (
         <div className="mx-3 mt-1">
           <InlineError

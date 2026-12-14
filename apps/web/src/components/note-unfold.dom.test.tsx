@@ -8,6 +8,7 @@ let root: Root;
 const note: UnfoldAnnotation = {
   _id: "a1",
   type: "question",
+  anchorText: "annotated phrase",
   content:
     "Which **interruptions** do you invite? See [source](https://example.org). ¶14",
   notePath: "Reading/attention.md",
@@ -19,6 +20,8 @@ function Phone({
   sheetOpen = false,
   kept = false,
   onKeep = () => {},
+  place,
+  onStep,
   onFold = () => {},
   onOpenCard = () => {},
 }: {
@@ -27,6 +30,8 @@ function Phone({
   sheetOpen?: boolean;
   kept?: boolean;
   onKeep?: () => void;
+  place?: { index: number; total: number };
+  onStep?: (delta: 1 | -1) => void;
   onFold?: () => void;
   onOpenCard?: () => void;
 }) {
@@ -55,6 +60,9 @@ function Phone({
         kept={kept}
         keeping={false}
         onKeep={onKeep}
+        source={{ title: "An essay", url: "https://example.com/essay" }}
+        place={place}
+        onStep={onStep}
         onFold={onFold}
         onOpenCard={onOpenCard}
       />
@@ -164,6 +172,7 @@ describe("NoteUnfold", () => {
       "Sources",
       "Ask a follow-up",
       "Keep",
+      "Copy",
     ]);
     await act(async () => buttons[0].click());
     await act(async () => buttons[1].click());
@@ -185,11 +194,46 @@ describe("NoteUnfold", () => {
     expect(keep()?.disabled).toBe(true);
   });
 
+  const pressable = (name: string) =>
+    [...(host()?.querySelectorAll("button") ?? [])].find(
+      (b) => b.textContent === name,
+    );
+
+  it("copies the passage, the note and a link to the article, and says so", async () => {
+    const writeText = vi
+      .fn<(text: string) => Promise<void>>()
+      .mockResolvedValueOnce()
+      .mockRejectedValue(new Error("denied"));
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    await render(<Phone />);
+    await act(async () => pressable("Copy")?.click());
+    expect(writeText.mock.calls[0][0]).toBe(
+      `> annotated phrase\n\n${note.content}\n\n— [An essay](https://example.com/essay)`,
+    );
+    expect(pressable("Copied")).toBeDefined();
+    await act(async () => pressable("Copied")?.click());
+    expect(pressable("Couldn't copy")).toBeDefined();
+  });
+
+  it("steps to the note before and after, and stops at the ends", async () => {
+    const onStep = vi.fn();
+    await render(<Phone place={{ index: 1, total: 3 }} onStep={onStep} />);
+    expect(host()?.textContent).toContain("2 of 3");
+    await act(async () => pressable("Next note")?.click());
+    await act(async () => pressable("Previous note")?.click());
+    expect(onStep.mock.calls).toEqual([[1], [-1]]);
+    await render(<Phone place={{ index: 0, total: 2 }} onStep={onStep} />);
+    expect(pressable("Previous note")?.disabled).toBe(true);
+    expect(pressable("Next note")?.disabled).toBe(false);
+    await render(<Phone place={{ index: 0, total: 1 }} onStep={onStep} />);
+    expect(pressable("Next note")).toBeUndefined();
+  });
+
   it("only offers Sources when the note has some", async () => {
     await render(<Phone annotation={{ ...note, notePath: undefined }} />);
     expect(
       [...(host()?.querySelectorAll("button") ?? [])].map((b) => b.textContent),
-    ).toEqual(["Ask a follow-up", "Keep"]);
+    ).toEqual(["Ask a follow-up", "Keep", "Copy"]);
   });
 });
 
@@ -211,7 +255,7 @@ describe("NoteUnfold kinds", () => {
     kinds,
   )("unfolds %s in its family and colour", async (type, family) => {
     await render(
-      <Phone annotation={{ _id: "a1", type, content: "A short note." }} />,
+      <Phone annotation={{ ...note, type, content: "A short note." }} />,
     );
     const label = host()?.querySelector<HTMLElement>(".sidenote-kind");
     expect(label?.getAttribute("data-family")).toBe(family);
@@ -228,6 +272,7 @@ describe("NoteUnfold kinds", () => {
       <Phone
         annotation={{
           _id: "a1",
+          anchorText: "annotated phrase",
           type: "fallacy",
           fallacyName: "false dilemma",
           content: "Leaves out hybrid.",
@@ -239,6 +284,7 @@ describe("NoteUnfold kinds", () => {
       <Phone
         annotation={{
           _id: "a1",
+          anchorText: "annotated phrase",
           type: "cross_reference",
           articleRefId: "art1",
           content: "Argues the opposite.",
@@ -255,6 +301,7 @@ describe("NoteUnfold kinds", () => {
       <Phone
         annotation={{
           _id: "a1",
+          anchorText: "annotated phrase",
           type: "something_new" as never,
           content: "From a newer backend.",
         }}
