@@ -253,8 +253,11 @@ import XCTest
       return Data("\(added)".utf8)
     }
     let alongside = Alongside()
-    await alongside.more(library.stories[0], account: reader)
+    let lines = item.paragraphs.count
+    XCTAssertGreaterThan(lines, 1)
+    await alongside.more(library.stories[0], at: lines - 1, account: reader)
     XCTAssertEqual(asked["articleId"] as? String, item.sync?.article)
+    XCTAssertEqual(asked["progress"] as? Double, item.share(before: lines - 1))
     XCTAssertEqual(library.stories[0].remarks?.map(\.id), ["old", "new"])
     XCTAssertEqual(alongside.notice, "2 more notes in the margin.")
     XCTAssertFalse(alongside.writing || alongside.adding)

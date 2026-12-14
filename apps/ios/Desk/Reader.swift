@@ -437,7 +437,8 @@ struct Reader: View {
       Task { await alongside.rewrite(here, account: account) }
     case .more:
       let here = story
-      Task { await alongside.more(here, account: account) }
+      let index = max(0, currentLine ?? place)
+      Task { await alongside.more(here, at: index, account: account) }
     case .follow: listen()
     case .listen: listen(at: max(0, place))
     case .copy:
