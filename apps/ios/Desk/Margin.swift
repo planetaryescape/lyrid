@@ -7,6 +7,7 @@ struct Margin: View {
   var reach: PassageSpan?
   let conversations: Conversations
   @Binding var question: String
+  var answer: String?
   let jump: (Int) -> Void
   let visit: (URL) -> Void
   let listen: () -> Void
@@ -14,6 +15,7 @@ struct Margin: View {
   @Environment(AccountReader.self) private var account
   @Environment(Library.self) private var library
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.accessibilityReduceMotion) private var still
   @AppStorage(Companion.deviceOnlyKey) private var deviceOnly = false
   @FocusState private var writing: Bool
   @State private var defining = false
@@ -22,6 +24,7 @@ struct Margin: View {
   @State private var editing: NoteDraft?
   @State private var remark: Annotation?
   @State private var removing = false
+  @State private var newest: String?
 
   private var canAsk: Bool {
     !deviceOnly && account.canAnswer(story) || Insights.available
@@ -45,34 +48,45 @@ struct Margin: View {
 
   var body: some View {
     NavigationStack {
-      PaperForm {
-        passage
-        notes
-        remarks
-        if canAsk {
-          Section("Ask Marginalia") {
-            HStack {
-              Button("Explain") { ask(.explain) }
-              Spacer()
-              Button("Simplify") { ask(.simplify) }
-              Spacer()
-              Button("Define") { defining = true }
-            }.buttonStyle(RoomyButton())
-            if let study { Button("Study the words of this verse", action: study) }
-            AskField(prompt: "Ask about this passage", text: $question) { ask(.ask, $0) }
-            if let failure { Problem(failure) }
+      ScrollViewReader { view in
+        PaperForm {
+          passage
+          cards { $0 == answer }
+          notes
+          remarks
+          if canAsk {
+            Section("Ask Marginalia") {
+              HStack {
+                Button("Explain") { ask(.explain) }
+                Spacer()
+                Button("Simplify") { ask(.simplify) }
+                Spacer()
+                Button("Define") { defining = true }
+              }.buttonStyle(RoomyButton())
+              if let study { Button("Study the words of this verse", action: study) }
+              AskField(prompt: "Ask about this passage", text: $question) { ask(.ask, $0) }
+              if let failure { Problem(failure) }
+            }
+          } else {
+            Section {
+              Problem(account.silence(deviceOnly: deviceOnly))
+            }
           }
-        } else {
-          Section {
-            Problem(account.silence(deviceOnly: deviceOnly))
+          cards { $0 != answer }
+          older
+        }
+        .onChange(of: newest) { _, id in
+          guard let id else { return }
+          withAnimation(still ? nil : .snappy) {
+            view.scrollTo(ThreadCard.place(id), anchor: .center)
           }
         }
-        ForEach(story.threads(at: index).reversed()) { thread in
-          ThreadCard(
-            story: $story, id: thread.id, conversations: conversations,
-            quoted: thread.selection != story.paragraphs[index], jump: leave, visit: leave)
+        .task {
+          guard answer != nil, (try? await Task.sleep(for: .milliseconds(350))) != nil else {
+            return
+          }
+          newest = answer
         }
-        older
       }
       .navigationTitle("In the margin").navigationBarTitleDisplayMode(.inline)
       .toolbar { Button("Done") { dismiss() } }
@@ -142,6 +156,14 @@ struct Margin: View {
     }
   }
 
+  private func cards(_ shown: (String) -> Bool) -> some View {
+    ForEach(story.threads(at: index).reversed().filter { shown($0.id) }) { thread in
+      ThreadCard(
+        story: $story, id: thread.id, conversations: conversations,
+        quoted: thread.selection != story.paragraphs[index], jump: leave, visit: leave)
+    }
+  }
+
   private var notes: some View {
     Section("Your notes") {
       TextField(
@@ -155,9 +177,11 @@ struct Margin: View {
         NoteRow(note: note) { editing = NoteDraft(note: note) }
       }
       if story.sync != nil, account.owner == story.accountID {
-        Button("Add another note", systemImage: "plus") {
-          editing = NoteDraft(quote: selection)
-        }
+        let draft = NoteDraft(quote: selection)
+        Button(
+          story.resuming(draft) == nil ? "Add another note" : "Finish your note",
+          systemImage: "plus"
+        ) { editing = draft }
       }
     }
   }
@@ -218,16 +242,19 @@ struct Margin: View {
     library.save()
   }
 
-  private func ask(_ mode: AnswerThread.Mode, _ asked: String? = nil) {
+  @discardableResult private func ask(_ mode: AnswerThread.Mode, _ asked: String? = nil) -> Bool {
     guard selection.utf16.count <= 4000 || (selected == nil && end == index) else {
       failure = "Select a shorter passage to ask about."
-      return
+      return false
     }
     failure = nil
+    writing = false
     let thread = AnswerThread(
       mode: mode, selection: selection, question: asked, paragraph: index,
       paragraphEnd: end > index ? end : nil)
     story.put(thread)
     conversations.begin(thread, in: story, library: library, account: account)
+    newest = thread.id
+    return true
   }
 }

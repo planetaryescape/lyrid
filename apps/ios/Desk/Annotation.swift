@@ -169,8 +169,9 @@ struct AnnotationSheet: View {
                 ) { Button("Delete", role: .destructive) { delete(reply) } }
             }
           }
-          TextField(remark.invitation, text: $draft, axis: .vertical).lineLimit(2...10)
-            .disabled(busy)
+          TextField(
+            remark.invitation, text: $draft, prompt: .quiet(remark.invitation), axis: .vertical
+          ).lineLimit(2...10).disabled(busy)
           Button("Save", action: reply).disabled(busy || draft.trimmed.isEmpty)
           if let problem { Problem(problem) }
         }
@@ -180,18 +181,44 @@ struct AnnotationSheet: View {
       }
       .navigationTitle("In the margin").navigationBarTitleDisplayMode(.inline)
       .toolbar {
-        Button("Done") { if draft.trimmed.isEmpty { dismiss() } else { leaving = true } }
+        Button("Done") { if draft.trimmed.isEmpty { finish() } else { leaving = true } }
+          .disabled(busy)
           .confirmationDialog(
             "You have not saved your words.", isPresented: $leaving, titleVisibility: .visible
           ) {
-            Button("Discard", role: .destructive) { dismiss() }
+            Button("Discard", role: .destructive, action: finish)
             Button("Keep writing", role: .cancel) {}
           }
       }
     }
     .interactiveDismissDisabled(!draft.trimmed.isEmpty)
     .tint(DeskColor.ink).foregroundStyle(DeskColor.ink).presentationBackground(DeskColor.page)
+    .onAppear {
+      guard let kept = story.resuming(note) else { return }
+      draft = kept.words
+      attempt = NoteAttempt(kept.attempt)
+    }
+    .onChange(of: draft) { keep() }
+    .modifier(Autosave(value: draft))
     .task { await load() }
+  }
+
+  private var note: NoteDraft {
+    NoteDraft(quote: remark.anchorText, annotationId: remark.id)
+  }
+
+  private func keep() {
+    if draft.trimmed.isEmpty {
+      story.finish(note)
+    } else {
+      story.keep(draft, for: note, after: attempt.record)
+    }
+  }
+
+  private func finish() {
+    story.finish(note)
+    library.save()
+    dismiss()
   }
 
   private func library(_ reference: Reference) -> some View {
@@ -261,8 +288,17 @@ struct AnnotationSheet: View {
       args["annotationId"] = remark.id
       args["content"] = NoteMarkup.html(words)
       args["contentPlain"] = NoteMarkup.plain(words)
-      _ = try await account.createNote(args, after: attempt)
-      attempt = NoteAttempt()
+      let attempt = attempt
+      attempt.saving = {
+        keep()
+        library.save()
+      }
+      defer { attempt.saving = {} }
+      do { _ = try await account.createNote(args, after: attempt) } catch {
+        keep()
+        throw error
+      }
+      self.attempt = NoteAttempt()
       draft = ""
       await refreshReplies()
     }

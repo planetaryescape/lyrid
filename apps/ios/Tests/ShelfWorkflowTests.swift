@@ -178,6 +178,28 @@ import XCTest
     XCTAssertEqual(library.stories.first?.position, 1)
   }
 
+  func testMarkingABookUnreadAlsoResetsItsStoredCopy() async throws {
+    let account = reader()
+    let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    func chapter(finished: Bool) -> Story {
+      Story(
+        title: "Part 2", paragraphs: ["First", "Second", "Third"], remoteID: "book?unit=1",
+        accountID: "owner", sync: ReaderSync(article: "book", unit: 1, finished: finished),
+        position: 2, finished: finished)
+    }
+    try StoryStore(directory: folder).commit([chapter(finished: false), chapter(finished: true)])
+    let library = Library(directory: folder)
+    library.activate("owner")
+    XCTAssertEqual(library.twins.count, 1)
+    account.transport = { _, _, _ in Data(#"{"changed":true,"resetChapters":true}"#.utf8) }
+    try await ShelfAction.restore(reset: true).apply(
+      "book", owner: "owner", account: account, library: library)
+    library.swapTwin(of: library.stories[0].id)
+    XCTAssertFalse(library.stories[0].finished)
+    XCTAssertEqual(library.stories[0].position, 0)
+  }
+
   func testBookArchiveAndRestoreKeepChapterProgressUntilReadThrough() {
     var copy = Story(
       title: "Part 2", paragraphs: ["First", "Second"],

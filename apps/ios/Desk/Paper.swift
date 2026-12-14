@@ -3,17 +3,29 @@ import SwiftUI
 extension View {
   func onPaper() -> some View {
     scrollContentBackground(.hidden).background(DeskColor.page.ignoresSafeArea())
-      .foregroundStyle(DeskColor.ink)
+      .labelStyle(HangingLabel())
+      .disclosureGroupStyle(PaperFold()).foregroundStyle(DeskColor.ink)
   }
 }
 
 @MainActor enum PaperBar {
   static func dress() {
     let ink = UIColor { UIColor(DeskColor.ink).resolvedColor(with: $0) }
-    UINavigationBar.appearance().titleTextAttributes = [.foregroundColor: ink]
-    UINavigationBar.appearance().largeTitleTextAttributes = [
+    let bar = UINavigationBarAppearance()
+    bar.configureWithOpaqueBackground()
+    bar.backgroundColor = UIColor { UIColor(DeskColor.page).resolvedColor(with: $0) }
+    bar.shadowColor = .clear
+    bar.titleTextAttributes = [.foregroundColor: ink]
+    bar.largeTitleTextAttributes = [
       .foregroundColor: ink, .font: largeTitle, .kern: -0.6,
     ]
+    UINavigationBar.appearance().standardAppearance = bar
+    UINavigationBar.appearance().compactAppearance = bar
+    let top = UINavigationBarAppearance(barAppearance: bar)
+    top.configureWithTransparentBackground()
+    top.titleTextAttributes = bar.titleTextAttributes
+    top.largeTitleTextAttributes = bar.largeTitleTextAttributes
+    UINavigationBar.appearance().scrollEdgeAppearance = top
     UISearchTextField.appearance().backgroundColor = UIColor {
       UIColor(DeskColor.chip).resolvedColor(with: $0)
     }
@@ -149,6 +161,21 @@ struct Problem: View {
         .overlay(alignment: .leading) { Rectangle().fill(DeskColor.pencil).frame(width: 2) }
         .fixedSize(horizontal: false, vertical: true)
       WayOnButton(text)
+    }
+  }
+}
+
+struct HangingLabel: LabelStyle {
+  @Environment(\.dynamicTypeSize) private var size
+
+  func makeBody(configuration: Configuration) -> some View {
+    if size.isAccessibilitySize {
+      HStack(alignment: .firstTextBaseline, spacing: 14) {
+        configuration.icon.accessibilityHidden(true)
+        configuration.title.multilineTextAlignment(.leading)
+      }
+    } else {
+      Label(configuration)
     }
   }
 }

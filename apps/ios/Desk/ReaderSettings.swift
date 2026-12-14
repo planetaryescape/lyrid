@@ -27,6 +27,10 @@ struct ModelCatalogue: Decodable {
     "chatgpt": "ChatGPT plan",
   ]
 
+  func short(_ model: Model) -> String {
+    available.filter { $0.name == model.name }.count > 1 ? name(model) : model.name
+  }
+
   func name(_ model: Model) -> String {
     guard Set(available.map(\.provider)).count > 1 else { return model.name }
     return "\(model.name) · \(Self.providers[model.provider] ?? model.provider)"
@@ -136,7 +140,7 @@ struct ReaderSettings: View {
                 set: { council(on: $0, panel: panel, models) }))
           } footer: {
             Text(
-              "\(panel.name). Each one reads the piece, then Gemini checks what they found and writes the margin. It costs several times more than one model."
+              "\(panel.name). Each one reads the piece, then one of them checks what they found and writes the margin. It costs several times more than one model."
             ).foregroundStyle(DeskColor.muted)
           }.disabled(saving)
         }
@@ -214,10 +218,10 @@ struct ReaderSettings: View {
   }
 
   private func model(_ name: String, role: String, _ catalogue: ModelCatalogue) -> some View {
-    Picker(
-      name,
+    let chosen = (catalogue.selected[role] ?? nil) ?? ""
+    return Picker(
       selection: Binding<String>(
-        get: { (catalogue.selected[role] ?? nil) ?? "" },
+        get: { chosen },
         set: { value in
           change("userSettings:setModel", ["role": role, "model": value]) {
             models?.selected[role] = value
@@ -225,6 +229,10 @@ struct ReaderSettings: View {
         })
     ) {
       ForEach(catalogue.available) { model in Text(catalogue.name(model)).tag(model.id) }
+    } label: {
+      Text(name)
+    } currentValueLabel: {
+      Text(catalogue.available.first { $0.id == chosen }.map(catalogue.short) ?? "Choose")
     }
   }
 

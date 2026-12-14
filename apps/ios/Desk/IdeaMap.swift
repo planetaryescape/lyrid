@@ -51,7 +51,8 @@ private struct IdeaBrowser: View {
         .padding()
         .frame(maxWidth: .infinity)
       }
-      .onChange(of: model.graph?.current?.reference) { _, _ in proxy.scrollTo("top", anchor: .top) }
+      .onChange(of: model.graph?.current?.reference) { _, _ in proxy.scrollTo("top", anchor: .top)
+      }
       .onChange(of: reading) { _, _ in proxy.scrollTo("detail", anchor: .top) }
       .scrollDismissesKeyboard(.interactively)
     }

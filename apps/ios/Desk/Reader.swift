@@ -4,6 +4,7 @@ struct Passage: Identifiable {
   let id: Int
   var selected: NSRange?
   var reach: PassageSpan?
+  var answer: String?
 }
 
 struct Reader: View {
@@ -227,7 +228,7 @@ struct Reader: View {
         visit: follow)
     case .notes:
       ArticleNotes(story: $story, jump: jump) { thread in
-        panels.show(thread.paragraph.map { .passage(Passage(id: $0)) } ?? .ask)
+        panels.show(thread.paragraph.map { .passage(Passage(id: $0, answer: thread.id)) } ?? .ask)
       } visit: {
         follow($0)
       }
@@ -244,7 +245,8 @@ struct Reader: View {
     case .passage(let passage):
       Margin(
         story: $story, index: passage.id, selected: passage.selected, reach: passage.reach,
-        conversations: conversations, question: question(passage.id), jump: jump, visit: follow,
+        conversations: conversations, question: question(passage.id), answer: passage.answer,
+        jump: jump, visit: follow,
         listen: { panels.close { listen(at: passage.id) } },
         study: story.scripture != nil && story.sync != nil && account.canAnswer(story)
           ? { panels.show(.word(passage)) } : nil)
@@ -294,7 +296,7 @@ struct Reader: View {
     } else if let answer = focusing?.answer,
       let thread = story.threads?.first(where: { $0.remoteID == answer })
     {
-      panels.show(thread.paragraph.map { .passage(Passage(id: $0)) } ?? .ask)
+      panels.show(thread.paragraph.map { .passage(Passage(id: $0, answer: thread.id)) } ?? .ask)
     }
   }
 

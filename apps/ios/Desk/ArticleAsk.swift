@@ -25,6 +25,7 @@ struct ArticleAsk: View {
               let thread = AnswerThread(mode: .article, question: asked)
               story.put(thread)
               conversations.begin(thread, in: story, library: library, account: account)
+              return true
             }
           }
         } else {

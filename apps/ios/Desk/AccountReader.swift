@@ -12,6 +12,7 @@ import WebKit
   var syncIssue: String?
   var signedOut = false
   @ObservationIgnored var gone = Set<UUID>()
+  @ObservationIgnored var refusals = [UUID: Int]()
   var syncing = false
   @ObservationIgnored weak var library: Library?
   @ObservationIgnored var transport: ((String, String, [String: Any]) async throws -> Data)?

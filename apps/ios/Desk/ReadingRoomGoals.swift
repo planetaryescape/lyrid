@@ -117,8 +117,10 @@ struct RoomGoal: View {
       NavigationStack {
         PaperForm {
           Section {
-            TextField("Pages a day", text: $draft, prompt: .quiet("Pages a day")).keyboardType(
-              .numberPad)
+            LabeledContent("Pages a day") {
+              TextField("Pages a day", text: $draft, prompt: .quiet("1")).keyboardType(.numberPad)
+                .multilineTextAlignment(.trailing)
+            }
             if RoomPages.parse(draft) == nil { Text("Enter a whole number from 1 to 1,000.") }
           } footer: {
             Text(
