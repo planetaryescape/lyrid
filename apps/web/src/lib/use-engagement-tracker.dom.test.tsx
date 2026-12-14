@@ -630,6 +630,19 @@ describe("paragraph dwell in the reader", () => {
     expect(sent.every((s) => s.articleId === "b" && !s.dwell)).toBe(true);
   });
 
+  it("gives an offline Done its own finished place and leaves the queue unfinished", async () => {
+    await act(async () => root.render(<Reader articleId="a" />));
+    await advance(1000);
+    let saved: ReadingCheckpoint[] = [];
+    await act(async () => {
+      saved = tracker.finishOffline();
+    });
+    expect(saved.at(-1)).toMatchObject({ articleId: "a", finished: true });
+    const queued = await leave();
+    expect(queued.length).toBeGreaterThan(0);
+    expect(queued.every((entry) => !entry.finished)).toBe(true);
+  });
+
   it("stops observing on unmount", async () => {
     await act(async () => root.render(<Reader articleId="a" />));
     await advance(100);

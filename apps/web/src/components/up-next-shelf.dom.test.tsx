@@ -16,6 +16,7 @@ const state = vi.hoisted(() => ({
   changed: true,
   toast: vi.fn(),
   toastError: vi.fn(),
+  enqueue: vi.fn(async (_payload: Record<string, unknown>) => {}),
 }));
 
 vi.mock("convex/react", async () => {
@@ -45,6 +46,14 @@ vi.mock("convex/react", async () => {
     },
   };
 });
+vi.mock("@/lib/offline/context", () => ({
+  useOffline: () => ({
+    status: { isOfflineMode: false },
+    articles: [],
+    outbox: [],
+    enqueueMutation: state.enqueue,
+  }),
+}));
 vi.mock("sonner", () => ({
   toast: Object.assign((...a: unknown[]) => state.toast(...a), {
     error: (...a: unknown[]) => state.toastError(...a),
@@ -377,6 +386,28 @@ describe("Up next shelf", () => {
       // Nothing left to undo
       await press("u");
       expect(state.calls).toHaveLength(2);
+    });
+
+    it("undoes an archive in the place it was made, online or offline", async () => {
+      await render();
+      await press("j");
+      await press("x");
+      const connection = vi
+        .spyOn(navigator, "onLine", "get")
+        .mockReturnValue(false);
+      await press("u");
+      expect(state.enqueue).toHaveBeenLastCalledWith({
+        type: "article.restore",
+        articleId: "a",
+        expectedFinishedAt: 17,
+      });
+      await press("x");
+      await press("u");
+      const { expectedFinishedAt, ...undo } =
+        state.enqueue.mock.lastCall?.[0] ?? {};
+      expect(undo.type).toBe("article.restore");
+      expect(expectedFinishedAt).toBeUndefined();
+      connection.mockRestore();
     });
 
     it("s saves the focused row, and unsaves one already saved", async () => {
