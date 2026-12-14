@@ -55,14 +55,14 @@ export const activateLicensedReading = internalMutation({
       process.env.YOUVERSION_READING_ENABLED !== "true" ||
       !process.env.YOUVERSION_APP_KEY?.trim()
     )
-      throw new Error("The licensed Bible connection is not enabled.");
+      throw new ConvexError("The licensed Bible connection is not enabled.");
     const row = await ctx.db
       .query("bibleReadingSessions")
       .withIndex("by_userId", (q) => q.eq("userId", args.userId))
       .unique();
     if (args.onlyIfCurrent) {
       if (row?.token !== args.token)
-        throw new Error(
+        throw new ConvexError(
           "Another passage was opened while this was loading. Please retry here if needed.",
         );
       return;
@@ -93,7 +93,7 @@ export const setPreferences = mutation({
       (args.translation !== undefined ||
         (args.scope && args.scope !== "articles"))
     )
-      throw new Error("Enable Bible reading first.");
+      throw new ConvexError("Enable Bible reading first.");
     if (args.translation) requireTranslation(args.translation);
     const row = await ctx.db
       .query("userSettings")
@@ -190,7 +190,7 @@ async function resumePausedAnnotations(
   await requireBible(ctx, userId);
   const article = await ctx.db.get(articleId);
   if (article?.userId !== userId || !article.bible)
-    throw new Error("Bible passage not found.");
+    throw new ConvexError("Bible passage not found.");
   const paused =
     article.annotationStatus === "skipped" &&
     article.skipReason === "bible_disabled";
@@ -252,10 +252,12 @@ export const savePassage = internalMutation({
     await requireBible(ctx, args.userId);
     const translation = requireTranslation(args.translation);
     if (translation !== "web")
-      throw new Error("Licensed Bible text cannot be saved as an article.");
+      throw new ConvexError(
+        "Licensed Bible text cannot be saved as an article.",
+      );
     const ref = parseBibleReference(args.reference);
     if (!ref || ref.reference !== args.reference)
-      throw new Error("Invalid Bible reference.");
+      throw new ConvexError("Invalid Bible reference.");
     const guid = `bible:${translation}:${ref.reference}${args.displayVersionId ? `:display:${args.displayVersionId}` : ""}`;
     const existing = await ctx.db
       .query("articles")

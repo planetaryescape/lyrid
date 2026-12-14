@@ -1,4 +1,4 @@
-import { type Infer, v } from "convex/values";
+import { ConvexError, type Infer, v } from "convex/values";
 import { zodToConvex } from "convex-helpers/server/zod4";
 import { z } from "zod";
 import { BIBLE_BOOKS, parseBibleReference } from "./bible";
@@ -294,7 +294,7 @@ export function selectedReference(
     start[2] !== end[2] ||
     selection.versificationId !== "web"
   )
-    throw new Error("Select verses in one WEB chapter.");
+    throw new ConvexError("Select verses in one WEB chapter.");
   const book = BIBLE_BOOKS.find(([id]) => id === start[1]);
   const ref =
     book && parseBibleReference(`${book[1]} ${start[2]}:${start[3]}-${end[3]}`);
@@ -312,9 +312,13 @@ export function selectedReference(
         ref.endVerse > (article.endVerse ?? article.verse))) ||
     ref.endVerse - ref.verse + 1 > STUDY_LIMITS.verses
   )
-    throw new Error("Selection is outside this passage or exceeds 40 verses.");
+    throw new ConvexError(
+      "Selection is outside this passage or exceeds 40 verses.",
+    );
   if (selection.referenceKey !== ref.passageId)
-    throw new Error("The selected reference does not match its verse IDs.");
+    throw new ConvexError(
+      "The selected reference does not match its verse IDs.",
+    );
   return { ...ref, verse: ref.verse, endVerse: ref.endVerse };
 }
 
@@ -347,9 +351,9 @@ export function selectedVerses(
         verse.id !== `${ref.bookId}.${ref.chapter}.${ref.verse + i}`,
     )
   )
-    throw new Error("Saved WEB verse mapping is incomplete.");
+    throw new ConvexError("Saved WEB verse mapping is incomplete.");
   if (JSON.stringify(verses).length > STUDY_LIMITS.sourceChars)
-    throw new Error("Selection exceeds the study source limit.");
+    throw new ConvexError("Selection exceeds the study source limit.");
   return verses;
 }
 

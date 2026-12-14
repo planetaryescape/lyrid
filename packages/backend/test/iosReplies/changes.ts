@@ -1,0 +1,142 @@
+import { internal } from "../../convex/_generated/api";
+import type { readArticles } from "./activity";
+import { at, OWNER, type SampleAccount } from "./harness";
+import type { admitPeople } from "./people";
+import type { Opened, Sample } from "./screens";
+
+type Read = Awaited<ReturnType<typeof readArticles>>;
+
+export async function keepBusy(
+  account: SampleAccount,
+  { feeds, library }: Sample,
+) {
+  const { t, reply } = account;
+  at("2026-05-13", "07:58");
+  await t.mutation(internal.feeds.updateError, {
+    feedId: feeds.quiet,
+    error: "The feed answered with an error (503)",
+  });
+  await reply("mutation", "alongside:requestAhead", {
+    articleId: library.harbour,
+    currentSection: 0,
+  });
+  await reply("mutation", "articles:annotateAhead", {
+    articleIds: library.busy.slice(8, 10),
+  });
+  await reply("action", "feeds:pollNow");
+}
+
+export async function changeThings(
+  account: SampleAccount,
+  { feeds, library, book, bible }: Sample,
+  read: Read,
+  { centre, other }: Opened,
+) {
+  const { t, reply, call } = account;
+  await t.mutation(internal.readwise.recordSync, {
+    userId: OWNER,
+    syncedAt: Date.now(),
+  });
+  await reply("query", "readwise:status", {}, "synced");
+  await t.run(async (ctx) => {
+    const plan = await ctx.db.query("chatgptConnections").first();
+    if (plan)
+      await ctx.db.patch(plan._id, { pausedUntil: Date.now() + 1_800_000 });
+  });
+  await reply("query", "chatgpt:connection", {}, "limit");
+  at("2026-05-14", "09:00");
+  const change = <T = unknown>(path: string, args = {}) =>
+    reply<T>("mutation", path, args);
+  const { harbour, lanterns } = library;
+
+  await change("ideaLinks:link", { from: centre.key, to: other.key });
+  await change("ideaLinks:unlink", { a: centre.key, b: other.key });
+  await change("ideaLinks:writeConnected", {
+    from: centre.key,
+    content: "<p>Ask first, then measure.</p>",
+    contentPlain: "Ask first, then measure.",
+  });
+  const [pair] = await call<{ suggestionId: string }[]>(
+    "query",
+    "tagMerge:pending",
+  );
+  await change("tagMerge:keepBoth", { suggestionId: pair.suggestionId });
+  const accepted = await t.run((ctx) =>
+    ctx.db.query("tagMergeSuggestions").first(),
+  );
+  await change("tagMerge:accept", {
+    suggestionId: accepted?._id ?? pair.suggestionId,
+  });
+
+  const { available } = await call<{ available: { id: string }[] }>(
+    "query",
+    "userSettings:getModels",
+  );
+  await change("userSettings:setModel", {
+    role: "annotations",
+    model: available[0].id,
+  });
+  await change("userSettings:setSpeechVoice", {
+    voice: "openrouter:hexgrad/kokoro-82m#bm_george",
+  });
+  await change("feedSuggestions:keep", { feedId: feeds.busy });
+  await change("feeds:toggleActive", { feedId: feeds.quiet });
+  await change("feeds:remove", { feedId: feeds.quiet, articles: "keep" });
+  await change("lovedArticles:snooze", { articleId: harbour });
+  await change("lovedArticles:advanceReview", { articleId: lanterns });
+  await change("lovedArticles:unlove", { articleId: lanterns });
+  await change("savedArticles:unsave", { articleId: lanterns });
+  await change("highlights:remove", { highlightId: read.mark });
+  await change("userNotes:remove", { noteId: read.note });
+  await change("companionThreads:remove", { threadId: read.answer });
+  await change("annotations:markDismissed", {
+    annotationId: read.remark("fallacy"),
+  });
+  await change("documentImports:dismiss", { importId: book.importId });
+  await change("bible:resumeAnnotations", { articleId: bible.articleId });
+  await reply("action", "articles:requestReannotate", { articleId: harbour });
+
+  const { studyId, runId } = bible;
+  const asked = await call("mutation", "scriptureStudyFollowUps:ask", {
+    runId,
+    requestKey: crypto.randomUUID(),
+    question: "What follows the second line?",
+  });
+  await change("scriptureStudyFollowUps:cancel", { id: asked });
+  await change("scriptureStudy:refresh", {
+    studyId,
+    publishedRunId: runId,
+    requestKey: crypto.randomUUID(),
+  });
+  await change("scriptureStudy:cancel", { studyId, runId });
+  await change("scriptureStudy:remove", { studyId });
+  await change("scriptureKeeps:remove", { keepId: bible.keepId });
+
+  const readers = await call<{ _id: string }[]>("query", "readers:list");
+  await change("readers:setStatus", {
+    readerId: readers[0]._id,
+    status: "active",
+  });
+  const invites = await call<{ _id: string }[]>(
+    "query",
+    "waitlist:listInvites",
+  );
+  await change("waitlist:revokeInvite", { inviteId: invites[0]._id });
+  const tokens = await call<{ id: string }[]>("query", "apiTokens:list");
+  await change("apiTokens:revoke", { tokenId: tokens[0].id });
+  await reply("action", "chatgpt:disconnect");
+  await change("readwise:disconnect");
+  await change("providerCredentials:remove", { provider: "openrouter" });
+  await reply("action", "actions/addText:add", {
+    title: "Tea",
+    text: "Green tea.\nBlack tea.",
+  });
+}
+
+export async function leave(
+  { reply, signIn }: SampleAccount,
+  guest: Awaited<ReturnType<typeof admitPeople>>,
+) {
+  signIn(guest.client, guest.libraryId);
+  await reply("mutation", "account:deleteMine", { confirmation: "DELETE" });
+}
