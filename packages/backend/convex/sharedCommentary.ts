@@ -29,6 +29,7 @@ import {
   panelChosen,
 } from "./lib/providers";
 import { readerProviders, settingsRow } from "./lib/readerAI";
+import { sectionPastImportAt } from "./lib/readingSections";
 import {
   ARTICLE_PART,
   BOOK_SUMMARY_LEASE_MS,
@@ -53,7 +54,7 @@ import {
   SUMMARY_PART,
   stronger,
 } from "./lib/sharedCommentary";
-import { heldByAnother } from "./lib/sharedText";
+import { heldByAnother, withText } from "./lib/sharedText";
 import { sha256Hex } from "./lib/tokens";
 import { placeOverview } from "./summaries";
 
@@ -943,6 +944,20 @@ const more = {
   part: commentaryPart,
 };
 
+type MarginPart = { scope: "article" | "section" | "unit"; index: number };
+
+async function partAt(
+  ctx: MutationCtx,
+  article: Doc<"articles">,
+  part: MarginPart,
+  progress: number | undefined,
+): Promise<MarginPart> {
+  if (part.scope !== "article" || progress === undefined) return part;
+  const { content } = await withText(ctx, article);
+  const index = content ? sectionPastImportAt(content, progress) : null;
+  return index === null ? part : { scope: "section", index };
+}
+
 async function placeKeepingEarlier(
   ctx: MutationCtx,
   target: { userId: string; articleId: Id<"articles">; part: CommentaryPart },
@@ -954,14 +969,23 @@ async function placeKeepingEarlier(
 }
 
 export const openMore = internalMutation({
-  args: more,
+  args: { ...more, progress: v.optional(v.number()) },
   handler: async (ctx, args) => {
+    const { scope, index } = args.part;
+    if (scope !== "article" && scope !== "unit")
+      return { state: "unavailable" as const };
+    const asked = { scope, index };
     const article = await ownedArticle(ctx, args.articleId, args.userId);
+    const part = article
+      ? await partAt(ctx, article, asked, args.progress)
+      : asked;
     const found =
       article &&
       (await annotationSourceActive(ctx, article)) &&
-      (await earlierMargin(ctx, article, args.part))
-        ? await materialFor(ctx, article, args.part)
+      (part.scope === "section"
+        ? article.annotationStatus === "annotated"
+        : await earlierMargin(ctx, article, part))
+        ? await materialFor(ctx, article, part)
         : null;
     if (!article || !found) return { state: "unavailable" as const };
     const { best, running } = await commentariesFor(ctx, found);
@@ -969,7 +993,7 @@ export const openMore = internalMutation({
       return { state: "busy" as const };
     const rank = await readerRank(ctx, args.userId);
     if (rank === null) return { state: "no_provider" as const };
-    if (!best?.margin) return { state: "first" as const };
+    if (!best?.margin) return { state: "first" as const, part };
     if (rank < best.rank) return { state: "weaker" as const };
     const add = moreNotesBudget(found.words, best.margin.notes.length);
     if (!add) return { state: "full" as const };
@@ -980,6 +1004,7 @@ export const openMore = internalMutation({
     });
     return {
       state: "claimed" as const,
+      part,
       commentaryId: best._id,
       run,
       add,
