@@ -140,6 +140,23 @@ function transactionDone(tx: IDBTransaction): Promise<void> {
   });
 }
 
+async function saveWhileSignedIn(
+  storeName: string,
+  readerId: string,
+  value: object,
+) {
+  const db = await writableDb();
+  const tx = db.transaction([STORE_META, storeName], "readwrite");
+  const done = transactionDone(tx);
+  const session = (await requestPromise(
+    tx.objectStore(STORE_META).get("session"),
+  )) as { key: string; value: OfflineSession } | undefined;
+  const signedIn = session?.value.readerId === readerId;
+  if (signedIn) tx.objectStore(storeName).put(value);
+  await done;
+  if (!signedIn) throw new Error("This reader signed out on this device.");
+}
+
 export function bookUnitKey(articleId: string, unitIndex: number) {
   return `${articleId}:${unitIndex}`;
 }
@@ -218,11 +235,10 @@ export const idbOfflineStore: OfflineStore = {
   },
 
   async saveMeta(meta) {
-    const db = await openOfflineDb();
-    if (!db) return;
-    const tx = db.transaction(STORE_META, "readwrite");
-    tx.objectStore(STORE_META).put({ key: "sync", value: meta });
-    await transactionDone(tx);
+    await saveWhileSignedIn(STORE_META, meta.readerId, {
+      key: "sync",
+      value: meta,
+    });
   },
 
   async getArticle(articleId) {
@@ -258,10 +274,7 @@ export const idbOfflineStore: OfflineStore = {
   },
 
   async putArticle(record) {
-    const db = await writableDb();
-    const tx = db.transaction(STORE_ARTICLES, "readwrite");
-    tx.objectStore(STORE_ARTICLES).put(record);
-    await transactionDone(tx);
+    await saveWhileSignedIn(STORE_ARTICLES, record.readerId, record);
   },
 
   async deleteArticle(articleId) {
@@ -297,10 +310,7 @@ export const idbOfflineStore: OfflineStore = {
   },
 
   async putBookUnit(record) {
-    const db = await writableDb();
-    const tx = db.transaction(STORE_BOOK_UNITS, "readwrite");
-    tx.objectStore(STORE_BOOK_UNITS).put(record);
-    await transactionDone(tx);
+    await saveWhileSignedIn(STORE_BOOK_UNITS, record.readerId, record);
   },
 
   async listOutbox() {
