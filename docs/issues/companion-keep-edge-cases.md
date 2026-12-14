@@ -21,7 +21,7 @@ One fix is to make `updateTurns` append only the turns the record does not have,
 
 ## Found in review of `3d2e26d`
 
-Logged on 2026-10-16, not fixed.
+Logged on 2026-10-16.
 
 - **Fixed 2026-10-29: occurrences collapse after punctuation normalisation.** The client now numbers a Define for the lookup log by the term without its surrounding punctuation, as the key is built, so "bass," and "bass." in one sentence are the first and second "bass" and stay two lookups; a retry, or "Bass," for the same place, is still one. A lookup made earlier with punctuation in the selection may be logged once more the first time it's defined again. Before that: `wordKeyOf` strips edge punctuation, so "bass," and "bass." in one sentence share a key; with the same sentence, paragraph and occurrence index they merge (`packages/backend/convex/lookups.ts`, the repeat check). The occurrence index tells them apart only when the client counts them as different matches, and the client matches on the normalised text.
 - **Fixed 2026-10-28: keep drops `occurrence` and `paragraphEnd`.** `companionThreads.keep` now stores both, also on a row kept before, `getBody` returns both, and the article previews return `occurrence`. Before that, it stored neither, so a reopened kept answer that is regenerated or extended is asked against the first occurrence of its words and loses the short-block context a multi-paragraph selection had (`apps/web/src/lib/companion.ts`, `fromDoc` and `keep`). Both fields would need to be added to the record.
