@@ -17,7 +17,10 @@ Chromium with the built extension loaded on 2026-12-14
 2. **A save is one action.** The toolbar icon or `Alt+Shift+S` saves the active
    page and shows a card in the page. There is no popup and no second step.
 3. **A page already in the library says so.** The card says **In your library**
-   with your note and mark counts, and the toolbar icon shows a tick.
+   with your note and mark counts, and the toolbar icon shows a tick for the tab
+   you saved. On a newly opened page from another site Chromium does not let the
+   extension read the address until you click, so the card, not the icon, is the
+   confirmation there.
 4. **Undo takes it back.** The card's **Undo** removes the article the
    extension just saved. Once you have written on it, it stays.
 5. **Offline saves wait and then send.** The card says **Saved for later**; the
@@ -54,7 +57,8 @@ token can only go to the reader itself.
   is invented and nothing is queued.
 - **Know it is there.** Before saving, the extension asks
   `GET /api/v1/saved?url=` whether the page is already in your library, and
-  shows your note and mark counts with the latest note.
+  shows your note and mark counts. The note text stays in the reader; only
+  counts reach the page.
 - **Undo.** `DELETE /api/v1/articles/{id}` removes an article this extension
   saved, if it has no notes, highlights, impressions or saved mark. A refusal
   says the article stays.

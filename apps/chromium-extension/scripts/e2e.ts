@@ -209,15 +209,17 @@ async function cardText(page: Page) {
 }
 
 async function clickCard(page: Page, label: string) {
-  return page.evaluate((wanted) => {
+  const box = await page.evaluate((wanted) => {
     const root = document.getElementById("marginalia-capture-card")?.shadowRoot;
     const button = [...(root?.querySelectorAll("button") ?? [])].find(
       (value) => value.textContent === wanted,
     );
-    if (!(button instanceof HTMLButtonElement))
+    if (!(button instanceof HTMLElement))
       throw new Error(`No ${wanted} button`);
-    button.click();
+    const rect = button.getBoundingClientRect();
+    return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
   }, label);
+  await page.mouse.click(box.x, box.y);
 }
 
 async function tokenOf(options: Page) {
