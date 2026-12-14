@@ -1,12 +1,13 @@
 # Architecture
 
-Follow a reading action through the web client, Convex data and external services. The system has three workspace packages and one shared dependency:
+Follow a reading action through the web client, Convex data and external services. The system has three workspace packages, a native app and one shared dependency:
 
 | Package | Owns | Entry points |
 | --- | --- | --- |
 | `apps/web` | Next.js App Router UI, reading interactions, browser preferences | `src/app`, `src/components`, `src/lib` |
 | `@planetaryescape/reader` (dependency, not a workspace package) | Article rendering, paragraph numbering, quote highlights, the reader settings model and theme CSS | Pinned as a git tag in `apps/web/package.json` |
 | `packages/backend` | Convex schema, queries/mutations/actions, AI, ingestion and sync | `convex/schema.ts`, `convex/http.ts`, `convex/crons.ts` |
+| `apps/ios` (Swift, not a workspace package) | The iPhone and iPad app, its share extension and widgets; calls the same Convex functions, limited to the paths in `apps/web/src/lib/ios-reader-paths.ts` | `Desk/`, [its README](apps/ios/README.md) |
 | `packages/vault-indexer` | Optional local Markdown chunking, embedding and index upload | `src/index.ts` |
 
 Inspect these entry points rather than treating generated Convex bindings as handwritten application code.
@@ -31,15 +32,23 @@ Reading candidates require extracted, nonempty content and exclude finished sour
 
 Articles render through `@planetaryescape/reader`. The package inserts whatever HTML its `sanitize` callback returns, so Marginalia's trust policy lives in `components/article-renderer.tsx` (DOMPurify via `lib/sanitize.ts`). Saved highlights and companion passages are re-anchored against article text; paragraph navigation uses the rendered article body. `lib/paragraphs.ts`, `lib/text-range.ts`, `lib/highlights.ts` and `lib/reader-settings.ts` re-export the package so app imports stay stable. Change article markup or anchoring in the package, then bump its tag in `apps/web/package.json`.
 
-### EPUB backend import, not deployed
+### EPUB import
 
-`documentImports.generateUploadUrl` and `start` accept an optional format; omitted format keeps the existing PDF path. Both paths bind uploads to the reader's SHA-256 and byte-size grant. Admission and start independently enforce the EPUB parser's 32 MiB ZIP ceiling; PDF keeps its 60 MiB ceiling. `actions/importEpub.ts` parses EPUB bytes through `lib/epub/parse.ts` and always creates a book, using the same claim, pending article, guarded unit writes and atomic publication lifecycle as PDF books. EPUBs have no fabricated page count. Unit `sourceSpans` retain half-open UTF-16 ranges in normalized spine text, not raw XHTML or reader paragraph offsets.
+`documentImports.generateUploadUrl` and `start` accept an optional format; omitted format keeps the existing PDF path. Both paths bind uploads to the reader's SHA-256 and byte-size grant. Admission and start independently enforce the EPUB parser's 32 MiB ZIP ceiling; PDF keeps its 60 MiB ceiling. `actions/importEpub.ts` parses EPUB bytes through `lib/epub/engineAdapter.ts` and always creates a book, using the same claim, pending article, guarded unit writes and atomic publication lifecycle as PDF books. EPUBs have no fabricated page count. Unit `sourceSpans` retain half-open UTF-16 ranges in normalized spine text, not raw XHTML or reader paragraph offsets.
 
 The action stores supported raster resources and registers each file in `bookImages` before any unit references its URL. Registration checks the live import and pending owned article in one mutation. Missing or unsupported images become escaped alt text. Unit writes are bounded by count and serialized bytes, and final HTML plus text is checked after URL replacement. Publication marks the book and import ready together and removes the uploaded EPUB.
 
 `documentImports.sweepUploads` preserves storage claimed by either an import or a book image. A file stored just before an action dies remains unclaimed and is removed after the existing orphan grace period. Failed/expired imports use `books.discardBook`; article deletion and account deletion also drain image rows and blobs in bounded batches. Account deletion keeps its existing numeric purge-step positions.
 
-This is backend support, not the desk EPUB picker or token upload API. The desk remains PDF-only and excludes EPUB import events from its status and auto-open logic. Publisher layout reduction, semantic footnotes and Apple Books annotation placement remain later work. See the [EPUB blueprint](docs/epub/blueprint/README.md) and [limits](docs/limitations.md#epub-backend-import-not-deployed).
+The desk accepts PDFs and DRM-free EPUBs. The token API takes articles only, not books. Apple Books highlights and notes come in through [a local import](docs/apple-books-import.md). Publisher layout reduction and semantic footnotes remain later work. See the [EPUB blueprint](docs/epub/blueprint/README.md) and [limits](docs/limitations.md#epub-import-and-reading).
+
+### One stored text for several readers
+
+When two readers add the same text, each keeps an `articles` row and the text moves to one `sharedTexts` row. `sharedCommentary.ts` writes the first margin notes, summary and idea map once, from the text alone, and copies them into each reader's own rows. A reader's notes, highlights and kept answers are never shared. See [the sharing rules](docs/shared-library-plan.md).
+
+### The website's copy on the device
+
+`public/sw.js` caches the app shell. `apps/web/src/lib/offline/` keeps unread items in IndexedDB, fetched through `convex/offlineSync.ts`, and holds an outbox of changes made without a connection. `overlay.ts` shows those changes over the stored copy, and `sync.ts` sends them when the connection returns. A change leaves the outbox when it is saved or when the server refuses it with a mark from `convex/lib/refusals.ts`. See [read and write offline](docs/mobile-and-pwa.md#read-and-write-offline).
 
 ## Estimated-page accounting
 
