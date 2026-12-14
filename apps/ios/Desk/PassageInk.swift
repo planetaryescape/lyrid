@@ -173,7 +173,7 @@ extension AccountReader {
         pending.remote = row._id
         old[pending.id] = pending
         result[pending.id]?.remote = row._id
-      } else if rows.count >= 500 {
+      } else if rows.count >= 500, pending.sentOccurrence == nil {
         throw ReaderError.incompleteMarks
       }
       state.sendingStroke = nil
@@ -184,8 +184,15 @@ extension AccountReader {
       guard let row = rows.first(where: { $0._id == remote }) else {
         if rows.count < 500 {
           result[id] = nil
-        } else if result[id] != base {
-          throw ReaderError.incompleteMarks
+        } else if let local = result[id] {
+          if local.color != base.color, !base.imported,
+            try await !changeUnlisted(
+              "highlights:setColor", ["highlightId": remote, "color": local.color])
+          {
+            result[id] = nil
+          }
+        } else if !base.imported {
+          _ = try await changeUnlisted("highlights:remove", ["highlightId": remote])
         }
         continue
       }

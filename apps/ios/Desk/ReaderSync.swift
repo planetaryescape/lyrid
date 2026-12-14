@@ -6,8 +6,11 @@ struct ReaderSync: Codable, Equatable {
   var unitKey: String?
   var notes: [Int: String] = [:]
   var sendingNotes: [Int: String]?
+  var noteKeys: [Int: UUID]?
+  var markKeys: [Int: UUID]?
   var ignoreOldPlace: Bool?
   var resetFromFinishedAt: Double?
+  var writer: UUID?
   var noteIDs: [Int: String] = [:]
   var marks: [Int: String] = [:]
   var ink: [UUID: PassageInk]?
@@ -256,7 +259,6 @@ extension AccountReader {
       lastRefresh = (id, Date())
     } catch is CancellationError {
       throw CancellationError()
-      syncIssue = nil
     } catch { syncIssue = error.plain }
     guard self.owner == owner, let story = library.stories.first(where: { $0.id == id })
     else { throw ReaderError.login }
@@ -297,11 +299,21 @@ extension AccountReader {
     for id in work {
       guard self.owner == owner, !Task.isCancelled else { return }
       do { try await reconcile(id, refresh: false) } catch {
+        let error = await explained(error, for: id)
         if error as? ReaderError == .gone { gone.insert(id) }
         issue = error.plain
       }
     }
     let left = await rejoin()
     syncIssue = issue ?? left
+  }
+
+  private func explained(_ error: Error, for id: UUID) async -> Error {
+    guard error as? ReaderError == .service,
+      let scope = library?.stories.first(where: { $0.id == id })?.sync?.scope
+    else { return error }
+    do { try await stillHeld(scope) } catch ReaderError.gone { return ReaderError.gone } catch {
+    }
+    return error
   }
 }

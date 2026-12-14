@@ -14,6 +14,9 @@ import XCTest
   private var allowed = Int.max
   private var during: (() -> Void)?
   private var refused = Set<String>()
+  private var late = Set<String>()
+  private var unseen = [String: [[String: Any]]]()
+  private var leaves = false
   private var count = 0
   private let paragraphs = ["One line of tea", "Two", "Three"]
 
@@ -32,7 +35,17 @@ import XCTest
       }
       if offline || refreshes > allowed { throw ReaderError.unreachable }
       if refused.contains(path) { throw ReaderError.service }
-      let reply = kind == "query" ? answer(path) : change(path, args)
+      if leaves, path == "userNotes:listByArticle" {
+        gone = true
+        rows = [:]
+      }
+      if late.remove(path) != nil {
+        let table = path == "userNotes:create" ? "notes" : "highlights"
+        _ = change(path, args)
+        unseen[table] = rows[table]?.popLast().map { [$0] }
+        throw ReaderError.unreachable
+      }
+      let reply = kind == "query" ? answer(path, args) : change(path, args)
       return try JSONSerialization.data(withJSONObject: reply, options: .fragmentsAllowed)
     }
   }
@@ -106,6 +119,7 @@ import XCTest
     }
     var shown = marked()
     shown.notes = [1: "Note"]
+    XCTAssertEqual(article().following(marked()).ink?.values.map(\.remote), ["stroke"])
     try await settle(shown, over: marked())
     XCTAssertEqual(words("highlights", "text"), ["One"])
     XCTAssertEqual(library.stories[0].ink?.values.map(\.remote), ["stroke"])
@@ -490,6 +504,284 @@ import XCTest
     XCTAssertTrue(library.stories.isEmpty)
   }
 
+  func testDeletingAnArticleKeepsAnotherCopyWithUnsentWords() throws {
+    var stored = article()
+    stored.notes = [1: "Written offline"]
+    let shown = article()
+    try reopen(shown, over: stored)
+    library.delete(shown.id)
+    XCTAssertEqual(library.stories.map(\.notes), [[1: "Written offline"]])
+    XCTAssertNotNil(library.message)
+    library = Library(directory: folder)
+    library.activate("a")
+    XCTAssertEqual(library.stories.map(\.notes), [[1: "Written offline"]])
+    library.delete(stored.id)
+    XCTAssertTrue(Library(directory: folder).stories.isEmpty)
+  }
+
+  func testDeletingAnArticleLeavesNoCopyWithoutWriting() throws {
+    let shown = article()
+    try reopen(shown, over: article())
+    library.delete(shown.id)
+    XCTAssertTrue(library.stories.isEmpty)
+    XCTAssertNil(library.message)
+  }
+
+  func testARemovedArticleNeverEmptiesItsOwnCopy() async throws {
+    gone = true
+    var story = article()
+    let strokes = [0, 1].map {
+      PassageInk(
+        remote: "stroke-\($0)", paragraph: $0, text: paragraphs[$0], offset: 0,
+        kind: "underline", color: "yellow")
+    }
+    story.sync?.ink = Dictionary(uniqueKeysWithValues: strokes.map { ($0.id, $0) })
+    story.ink = [strokes[0].id: strokes[0]]
+    story.notes = [0: "Synced"]
+    story.sync?.notes = [0: "Synced", 1: "Deleted here"]
+    story.sync?.noteIDs = [0: "first", 1: "second"]
+    story.threads = [thread("one", ["Why?", "Because."], remote: "kept")]
+    story.threads?.append(thread("two", ["Here?", "Yes."], remote: "other"))
+    story.threads?[1].dirty = true
+    try StoryStore(directory: folder).commit([story])
+    library = Library(directory: folder)
+    reader.library = library
+    library.activate("a")
+    for _ in 0..<2 { await reader.flush() }
+    XCTAssertEqual(library.stories[0].ink, story.ink)
+    XCTAssertEqual(library.stories[0].notes, story.notes)
+    XCTAssertEqual(library.stories[0].threads?.count, 2)
+    XCTAssertEqual(reader.syncIssue, nil)
+    XCTAssertTrue(reader.gone.contains(story.id))
+  }
+
+  func testARemovedArticleSaysSoWhenItsNewNoteIsRefused() async throws {
+    gone = true
+    refused = ["userNotes:create"]
+    var story = article()
+    story.notes = [0: "New"]
+    try StoryStore(directory: folder).commit([story])
+    library = Library(directory: folder)
+    reader.library = library
+    library.activate("a")
+    await reader.flush()
+    XCTAssertEqual(reader.syncIssue, ReaderError.gone.plain)
+  }
+
+  func testBothCopiesOfARemovedArticleStopAskingToTryAgain() async throws {
+    gone = true
+    refused = ["userNotes:create"]
+    var stored = article()
+    stored.notes = [1: "Written offline"]
+    try reopen(article(), over: stored)
+    await reader.flush()
+    XCTAssertEqual(reader.syncIssue, ReaderError.gone.plain)
+    count = 0
+    await reader.flush()
+    XCTAssertNil(reader.syncIssue)
+    XCTAssertEqual(count, 0)
+  }
+
+  func testAWholeParagraphHighlightedInBothCopiesIsSentOnce() async throws {
+    rows["highlights"] = [
+      [
+        "_id": "stroke", "text": paragraphs[0], "paragraphIndex": 0, "kind": "highlight",
+        "color": "yellow", "source": "marginalia", "occurrence": 0,
+      ]
+    ]
+    var stored = article()
+    stored.marks = [0]
+    var shown = article()
+    let stroke = PassageInk(
+      remote: "stroke", paragraph: 0, text: paragraphs[0], offset: 0, kind: "highlight",
+      color: "yellow")
+    shown.ink = [stroke.id: stroke]
+    shown.sync?.ink = shown.ink
+    try await settle(shown, over: stored)
+    XCTAssertEqual(words("highlights", "text"), [paragraphs[0]])
+    XCTAssertEqual(library.stories[0].marks, [0])
+  }
+
+  func testMarksAndKeptAnswersOfTheShownCopyStayInView() {
+    var shown = article()
+    shown.marks = [2]
+    shown.sync?.marks = [2: "mark"]
+    shown.keptAnswers = [1: "Because."]
+    shown.sync?.answers = [1: "Because."]
+    shown.sync?.answerIDs = [1: "answer"]
+    let next = article().following(shown)
+    XCTAssertEqual(next.marks, [2])
+    XCTAssertEqual(next.sync?.marks, [2: "mark"])
+    XCTAssertEqual(next.keptAnswers, [1: "Because."])
+    XCTAssertEqual(next.sync?.answerIDs, [1: "answer"])
+    XCTAssertEqual(next.sync?.pending(next), false)
+    var stored = article()
+    stored.sync?.marks = [2: "mark"]
+    stored.keptAnswers = [1: "Mine."]
+    let own = stored.following(shown)
+    XCTAssertTrue(own.marks.isEmpty)
+    XCTAssertEqual(own.keptAnswers, [1: "Mine."])
+  }
+
+  func testARefusedCopyLetsTheOtherOneShow() async throws {
+    refused = ["userNotes:create"]
+    var stored = article()
+    stored.notes = [1: "Written offline"]
+    var shown = article()
+    shown.notes = [2: "Refused"]
+    try reopen(shown, over: stored)
+    for _ in 0..<2 { await reader.flush() }
+    XCTAssertEqual(library.stories.count, 1)
+    await reader.flush()
+    XCTAssertEqual(library.stories.map(\.notes), [[2: "Refused"], [1: "Written offline"]])
+    XCTAssertTrue(library.twins.isEmpty)
+  }
+
+  func testAnOutageNeverPartsTheCopies() async throws {
+    refused = ["userNotes:create", "readerBootstrap:get"]
+    var stored = article()
+    stored.notes = [1: "Written offline"]
+    try reopen(article(), over: stored)
+    for _ in 0..<5 { await reader.flush() }
+    XCTAssertEqual(library.stories.count, 1)
+    XCTAssertEqual(library.twins.count, 1)
+  }
+
+  func testAKeptAnswerSentTwiceKeepsItsName() async throws {
+    var stored = article()
+    stored.keptAnswers = [0: "Because."]
+    rows["threads"] = [
+      [
+        "_id": "row", "answerId": stored.id.uuidString + "-0", "selection": paragraphs[0],
+        "paragraphIndex": 0, "mode": "ask", "keptAt": 1,
+        "turns": [["role": "assistant", "content": "Because."]],
+      ]
+    ]
+    try await settle(article(), over: stored)
+    XCTAssertEqual(rows["threads"]?.count, 1)
+  }
+
+  func testAWebsiteEditThatArrivesWhileYouTypeStays() async throws {
+    for typed in ["A phone", nil] {
+      rows["notes"] = [note("n", "A site")]
+      refreshes = 0
+      var story = article()
+      story.notes = [0: "A"]
+      story.sync?.notes = [0: "A"]
+      story.sync?.noteIDs = [0: "n"]
+      try open(story)
+      during = { [unowned self] in library.stories[0].notes[0] = typed }
+      try await reader.reconcile(story.id, refresh: true)
+      for _ in 0..<2 { await reader.flush() }
+      XCTAssertEqual(words("notes", "contentPlain"), [typed, "A site"].compactMap { $0 })
+      XCTAssertEqual(library.stories[0].notes[0], typed)
+      XCTAssertEqual(library.stories[0].sync?.noteRows?.map(\.contentPlain), ["A site"])
+    }
+  }
+
+  func testALateMarginNoteIsUpdatedInsteadOfSavedTwice() async throws {
+    late = ["userNotes:create"]
+    var story = article()
+    story.notes = [0: "First"]
+    try open(story)
+    await reader.flush()
+    XCTAssertNotNil(library.stories[0].sync?.noteKeys?[0])
+    library.stories[0].notes[0] = "First and more"
+    for _ in 0..<2 { await reader.flush() }
+    XCTAssertEqual(words("notes", "contentPlain"), ["First and more"])
+    XCTAssertTrue(unseen.isEmpty)
+    XCTAssertNil(reader.syncIssue)
+    XCTAssertNil(library.stories[0].sync?.noteKeys?[0])
+  }
+
+  func testALateHighlightIsNotSavedTwice() async throws {
+    late = ["highlights:create"]
+    var story = article()
+    story.marks = [1]
+    try open(story)
+    for _ in 0..<3 { await reader.flush() }
+    XCTAssertEqual(words("highlights", "text"), ["Two"])
+    XCTAssertTrue(unseen.isEmpty)
+    XCTAssertEqual(library.stories[0].marks, [1])
+    XCTAssertNil(reader.syncIssue)
+  }
+
+  func testALateHighlightYouRemovedIsTakenOffTheAccount() async throws {
+    late = ["highlights:create"]
+    var story = article()
+    story.marks = [1]
+    try open(story)
+    await reader.flush()
+    rows["highlights"] = unseen["highlights"]
+    unseen = [:]
+    library.stories[0].marks = []
+    try await reader.reconcile(story.id, refresh: true)
+    XCTAssertEqual(words("highlights", "text"), [])
+  }
+
+  func testAnArticleWithManyMarksKeepsSyncing() async throws {
+    rows["highlights"] = (0..<500).map {
+      [
+        "_id": "h\($0)", "text": "Elsewhere \($0)", "kind": "highlight", "color": "yellow",
+        "source": "marginalia",
+      ]
+    }
+    var story = article()
+    story.sync?.marks = [1: "beyond"]
+    var sending = PassageInk(
+      paragraph: 0, text: "tea", offset: 12, kind: "highlight", color: "yellow")
+    story.ink = [sending.id: sending]
+    sending.sentOccurrence = 0
+    sending.sentParagraph = 0
+    story.sync?.sendingStroke = sending
+    try open(story)
+    for _ in 0..<2 { await reader.flush() }
+    XCTAssertNil(reader.syncIssue)
+    XCTAssertEqual(rows["highlights"]?.count, 501)
+    let now = library.stories[0]
+    XCTAssertTrue(now.marks.isEmpty)
+    XCTAssertEqual(now.sync?.pending(now), false)
+  }
+
+  func testAnArticleRemovedDuringARefreshKeepsItsWords() async throws {
+    rows["notes"] = [note("n", "Mine")]
+    leaves = true
+    var story = article()
+    story.notes = [0: "Mine"]
+    story.sync?.notes = [0: "Mine"]
+    story.sync?.noteIDs = [0: "n"]
+    try open(story)
+    do {
+      try await reader.reconcile(story.id, refresh: true)
+      XCTFail("The refresh must stop")
+    } catch { XCTAssertEqual(error as? ReaderError, .gone) }
+    XCTAssertEqual(library.stories[0].notes, [0: "Mine"])
+  }
+
+  func testAFollowUpToAKeptAnswerIsSentAfterTheCopiesJoin() {
+    var stored = article()
+    stored.threads = [thread("one", ["Why?", "Because."], remote: "row")]
+    var shown = article()
+    shown.threads = [thread("one", ["Why?", "Because.", "And?", "So."], remote: nil)]
+    let next = stored.following(shown)
+    XCTAssertEqual(next.threads?.map(\.turns.count), [4])
+    XCTAssertEqual(next.threads?.map(\.dirty), [true])
+  }
+
+  func testUnfinishedNotesFromBothCopiesStay() async throws {
+    var stored = article()
+    stored.keep("Stored words", for: NoteDraft(quote: "Two"), after: NoteAttempt.Record())
+    var shown = article()
+    shown.keep("Shown words", for: NoteDraft(quote: "Two"), after: NoteAttempt.Record())
+    shown.keep("Whole", for: NoteDraft(), after: NoteAttempt.Record())
+    XCTAssertTrue(stored.holdsUnsentWords)
+    try await settle(shown, over: stored)
+    let now = library.stories[0]
+    XCTAssertEqual(
+      now.resuming(NoteDraft(quote: "Two"))?.words, "Stored words\n\nShown words")
+    XCTAssertEqual(now.resuming(NoteDraft())?.words, "Whole")
+  }
+
   func testAnotherAccountsCopyIsNeverPaired() throws {
     var other = article()
     other.accountID = "b"
@@ -509,7 +801,12 @@ import XCTest
   }
 
   private func reopen(_ shown: Story, over stored: Story) throws {
-    try StoryStore(directory: folder).commit([shown, stored])
+    try open(shown, stored)
+  }
+
+  private func open(_ stories: Story...) throws {
+    try? FileManager.default.removeItem(at: folder)
+    try StoryStore(directory: folder).commit(stories)
     library = Library(directory: folder)
     reader.library = library
     library.activate("a")
@@ -539,7 +836,7 @@ import XCTest
     (rows[table] ?? []).compactMap { $0[field] as? String }.sorted()
   }
 
-  private func answer(_ path: String) -> Any {
+  private func answer(_ path: String, _ args: [String: Any]) -> Any {
     switch path {
     case "readerBootstrap:get":
       if gone { return NSNull() }
@@ -549,6 +846,9 @@ import XCTest
         ], "isBook": false,
       ] as [String: Any]
     case "userNotes:listByArticle": return rows["notes"] ?? []
+    case "userNotes:getBody":
+      let row = rows["notes"]?.first { $0["_id"] as? String == args["noteId"] as? String }
+      return row ?? NSNull()
     case "highlights:listByArticle": return rows["highlights"] ?? []
     case "companionThreads:listByArticle": return rows["threads"] ?? []
     case "annotations:listByArticle": return [Any]()
@@ -562,6 +862,18 @@ import XCTest
   private func change(_ path: String, _ args: [String: Any]) -> Any {
     count += 1
     let id = "made-\(count)"
+    if let key = args["clientKey"] as? String {
+      for table in ["notes", "highlights"] {
+        if let there = rows[table]?.first(where: { $0["clientKey"] as? String == key }) {
+          return there["_id"] ?? id
+        }
+        if let there = unseen[table]?.first(where: { $0["clientKey"] as? String == key }) {
+          rows[table, default: []].append(there)
+          unseen[table] = nil
+          return there["_id"] ?? id
+        }
+      }
+    }
     switch path {
     case "userNotes:create": rows["notes", default: []].append(args.merging(["_id": id]) { $1 })
     case "userNotes:update":
