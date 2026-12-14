@@ -279,8 +279,7 @@ struct DeskView: View {
       ) { item in
         Button("Delete offline copy", role: .destructive) {
           if player.story?.id == item.id { player.stop() }
-          library.stories.removeAll { $0.id == item.id }
-          library.save()
+          library.delete(item.id)
         }
         Button("Cancel", role: .cancel) {}
       } message: { _ in
