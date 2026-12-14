@@ -3,6 +3,7 @@ import { api } from "@marginalia/backend/convex/_generated/api";
 import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
 import { formatPages } from "@marginalia/backend/reading-pages";
 import { useAction, useMutation, useQuery } from "convex/react";
+import { ConvexError } from "convex/values";
 import {
   Check,
   Headphones,
@@ -231,6 +232,7 @@ export default function ReadPage() {
   const loveArticle = useMutation(api.lovedArticles.love);
   const unloveArticle = useMutation(api.lovedArticles.unlove);
   const reannotate = useAction(api.articles.requestReannotate);
+  const moreNotes = useAction(api.actions.moreNotes.add);
 
   const [finishing, setFinishing] = useState(false);
   const [notesPanelOpen, setNotesPanelOpen] = useState(false);
@@ -800,6 +802,33 @@ export default function ReadPage() {
     },
     [],
   );
+  const addMoreNotes = useCallback(async (): Promise<void> => {
+    const waiting = toast.loading("Looking for more to note…");
+    try {
+      const added = await moreNotes({
+        articleId: articleId as any,
+        unitIndex: unit,
+      });
+      toast.dismiss(waiting);
+      setToolbarFailure(null);
+      if (added === 0) toast("Nothing more here earned a note.");
+      else
+        toast.success(
+          added === 1
+            ? "1 more note in the margin"
+            : `${added} more notes in the margin`,
+        );
+    } catch (error) {
+      toast.dismiss(waiting);
+      setToolbarFailure({
+        message:
+          error instanceof ConvexError && typeof error.data === "string"
+            ? error.data
+            : "Couldn't add more notes.",
+        retry: addMoreNotes,
+      });
+    }
+  }, [moreNotes, articleId, unit]);
   // The heart in the bar and the `v` key take the same path, so a failed love can be retried from the bar.
   const toggleLove = () =>
     void attemptToolbar("Couldn't update loved articles.", async () => {
@@ -1737,6 +1766,11 @@ export default function ReadPage() {
                   await reannotate({ articleId: articleId as any });
                   toast.success("Re-annotating with latest vault…");
                 })
+        }
+        onMoreNotes={
+          article.bible || (!isBook && article.annotationStatus !== "annotated")
+            ? null
+            : () => void addMoreNotes()
         }
         settings={{
           settings,

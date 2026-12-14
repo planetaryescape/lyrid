@@ -26,7 +26,7 @@ describe("blinded study comparison integrity", () => {
       inputHash: snapshot.inputHash,
       evidenceHash: snapshot.evidenceHash,
       schemaHash: snapshot.schemaHash,
-      requestedModel: "openrouter:google/gemini-3.8-flash",
+      requestedModel: "openrouter:anthropic/claude-haiku-5.5",
       reasoningEffort: "provider-default/unknown",
       maxOutputTokens: 6000,
       state: "dispatch_failed",

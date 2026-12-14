@@ -64,6 +64,7 @@ export interface ReaderToolbarProps {
   onMarkUnread: (() => void) | null;
   /** Absent for a book, whose margin is written a part at a time. */
   onReannotate: (() => void) | null;
+  onMoreNotes: (() => void) | null;
   settings: Omit<ReaderSettingsPanelProps, "onOpenChange">;
 }
 
@@ -87,6 +88,7 @@ export function ReaderToolbar({
   onToggleSummary,
   onMarkUnread,
   onReannotate,
+  onMoreNotes,
   settings,
   tools,
   pageGoal,
@@ -251,15 +253,25 @@ export function ReaderToolbar({
                       Mark unread
                     </DropdownMenu.Item>
                   )}
-                  {onReannotate && (
+                  {(onMoreNotes || onReannotate) && (
                     <>
                       <DropdownMenu.Separator className="my-1 mx-1.5 h-px bg-[var(--reader-border)]" />
-                      <DropdownMenu.Item
-                        className={cn(MENU_ITEM, "text-[var(--ink-soft)]")}
-                        onSelect={onReannotate}
-                      >
-                        Re-annotate with latest vault
-                      </DropdownMenu.Item>
+                      {onMoreNotes && (
+                        <DropdownMenu.Item
+                          className={cn(MENU_ITEM, "text-[var(--ink-soft)]")}
+                          onSelect={onMoreNotes}
+                        >
+                          More margin notes
+                        </DropdownMenu.Item>
+                      )}
+                      {onReannotate && (
+                        <DropdownMenu.Item
+                          className={cn(MENU_ITEM, "text-[var(--ink-soft)]")}
+                          onSelect={onReannotate}
+                        >
+                          Re-annotate with latest vault
+                        </DropdownMenu.Item>
+                      )}
                     </>
                   )}
                 </DropdownMenu.Content>

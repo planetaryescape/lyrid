@@ -200,8 +200,8 @@ describe("deep study runner safety", () => {
       input_cache_write: "0.0000000416666666666667",
     };
     const result = parseOpenRouterPricingPayload(
-      { data: [{ id: "google/gemini-3.8-flash", pricing }] },
-      "google/gemini-3.8-flash",
+      { data: [{ id: "anthropic/claude-haiku-5.5", pricing }] },
+      "anthropic/claude-haiku-5.5",
     );
     assert.equal(result.prompt, 0.000000825);
     assert.equal(result.completion, 0.000004125);

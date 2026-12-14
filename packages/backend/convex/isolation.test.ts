@@ -261,7 +261,7 @@ describe("separate reader libraries", () => {
     );
     const readerModels = await reader.query(api.userSettings.getModels, {});
     expect(ownerModels.selected.quick).toBe(
-      "openrouter:google/gemini-3.8-flash",
+      "openrouter:anthropic/claude-haiku-5.5",
     );
     // The owner's deployment key never gives another reader any models
     expect(readerModels).toEqual({
@@ -623,7 +623,7 @@ describe("separate reader libraries", () => {
     });
     await reader.mutation(api.userSettings.setModel, {
       role: "quick",
-      model: "openrouter:google/gemini-3.8-flash",
+      model: "openrouter:anthropic/claude-haiku-5.5",
     });
 
     const rows = await t.run(async (ctx) => ({
@@ -683,7 +683,7 @@ describe("separate reader libraries", () => {
     ).rejects.toThrow(/not found/i);
     expect(
       (await owner.query(api.userSettings.getModels, {})).selected.quick,
-    ).toBe("openrouter:google/gemini-3.8-flash");
+    ).toBe("openrouter:anthropic/claude-haiku-5.5");
     expect(
       await t.run(async (ctx) =>
         ctx.db
