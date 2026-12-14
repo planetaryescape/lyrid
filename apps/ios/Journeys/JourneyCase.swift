@@ -148,6 +148,12 @@ import XCTest
     }
   }
 
+  func read() {
+    tap("20 minutes")
+    tap("Read now")
+    XCTAssertTrue(app.navigationBars.buttons["Reading style"].waitForExistence(timeout: 12))
+  }
+
   func back() { app.navigationBars.buttons.element(boundBy: 0).tap() }
 
   func account(_ label: String) {
@@ -157,7 +163,7 @@ import XCTest
   }
 
   func picture(_ name: String) {
-    let shot = XCTAttachment(screenshot: app.screenshot())
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
     shot.name = name
     shot.lifetime = .keepAlways
     add(shot)
