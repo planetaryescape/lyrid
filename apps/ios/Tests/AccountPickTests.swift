@@ -18,6 +18,10 @@ import XCTest
     try await answer(path, args)
   }
 
+  func invoke<T: Decodable>(_ kind: String, _ path: String, _ args: [String: Any]) async throws
+    -> T
+  { try await answer(path, args) }
+
   func readArticle(_ articleID: String, unit: Int?) async throws -> Story {
     opened.append((articleID, unit))
     return try download.get()
