@@ -1309,6 +1309,37 @@ describe("a reader who asks for more notes", () => {
     ]);
   });
 
+  it("adds notes at the end of a text whose last section was too long for one reading", async () => {
+    const f = await fixture();
+    await f.key(OWNER);
+    const size = 26_249;
+    const filler = "claim ".repeat(size);
+    const lines = Array.from({ length: 16 }, () => filler.slice(0, size));
+    lines[0] = `${FIRST} ${filler}`.slice(0, size);
+    lines[15] = `${filler.slice(0, size - LAST.length - 1)} ${LAST}`;
+    const content = lines.join("\n");
+    const eleven = 11 * (size + 1);
+    expect(content.length - eleven).toBeGreaterThan(MAX_ARTICLE_CHARS);
+    expect(content.indexOf(LAST)).toBeGreaterThan(eleven + MAX_ARTICLE_CHARS);
+    const articleId = await f.add(OWNER, { content });
+    await f.read(articleId);
+    expect(await f.contents(articleId)).toEqual([`First by ${HAIKU}`]);
+
+    expect(
+      await f.owner.action(api.actions.moreNotes.add, {
+        articleId,
+        progress: 0.99,
+      }),
+    ).toBe(1);
+    const last = (await f.margin(articleId)).find(
+      (row) => row.content === `Last by ${HAIKU}`,
+    );
+    expect(last?.anchorStartOffset).toBe(content.indexOf(LAST));
+    const asked = shared().at(-1);
+    expect(asked?.prompt).toContain("This is section 13 of 13.");
+    expect(asked?.prompt).toContain(LAST);
+  });
+
   it("refuses a reader whose model is weaker than the one that wrote the reading", async () => {
     const f = await bothRead(OPUS, HAIKU);
     await expect(f.more("reader")).rejects.toThrow(/stronger settings/);
