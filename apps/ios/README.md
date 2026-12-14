@@ -8,7 +8,7 @@ The desk opens with a choice of 5, 10, 20 or 30+ minutes. It offers one piece at
 
 From build 3, opening an account article in the native reader saves a copy. In Library, open a book to download one chapter or the whole book. Leave the app open until the download finishes. If it stops, start it again to fetch the remaining chapters. Licensed Bible passages need a connection.
 
-Share a page with Marginalia from any app. It saves as soon as the share card opens. From Safari, the card keeps the page you are looking at, so the article is ready offline, including pages you are signed in to. Other apps share only the link, so Marginalia downloads the text the next time it opens or iOS gives it time in the background. Choose **Read now** to open the article, or **Don’t keep this** to undo. To send a downloaded link to your account, hold the article in Library, choose **Add to account…** and confirm in the finder.
+Share a page with Marginalia from any app. It saves as soon as the share card opens. From Safari, the card keeps the page you are looking at, so the article is ready offline, including pages you are signed in to. Other apps share only the link, so Marginalia downloads the text the next time it opens or iOS gives it time in the background. Choose **Read now** to open the article, or **Don’t keep this** to undo. To send a downloaded link to your account, hold the article in **Downloads** and choose **Add to my account**.
 
 Marginalia also keeps your unread library on the device for you. While the app is open and online, it downloads all unread articles and unfinished books, pictures included, and checks again every 15 minutes. A later check downloads only the articles and book parts that changed. When you finish or archive an item, its automatic copy leaves the device. An article you downloaded yourself, a copy you are reading and anything with unsent changes stay.
 
@@ -20,7 +20,7 @@ If a download stops, the app goes on from the missing items the next time you op
 
 - Choose 5, 10, 20 or 30+ minutes. The desk offers one piece at a time. You can search by topic or ask for another.
 - Tap a paragraph for a note, a definition or playback. Select words to highlight, underline, define, copy, share or ask about them. Tap the paragraph to change the colour or remove your mark.
-- Choose **Map and search** or press Command-F to search the text and your notes. Use **Back to my place** after exploring. Reading style includes focus, paragraph numbers, spacing, width and alignment.
+- Choose **Map and search** or press Command-F to search the text and your notes. After exploring, use **Back to ¶13**, which shows the number of the paragraph you left. Reading style includes focus, paragraph numbers, spacing, width and alignment.
 - Tap **Listen** to resume. The player remembers its place separately from the page. Use its menu to change speed or stop.
 - Use the type controls to adjust size, switch fonts or use warm paper.
 - Ask, Explain, Summarize and Define use your account models first. If they can’t answer, the device does, when Apple Intelligence is on and its model is downloaded. Choose **This device only** in Settings to keep the text on the device. Kept answers stay separate from your writing. You can reflect and rate a piece without the model.
@@ -71,7 +71,7 @@ The margin remarks and the closing questions now come from your account models t
 
 ## Do everything in the app in build 10
 
-Sign-in, provider keys, sources, readers and Bible reading are all in the app now. The privacy notice and terms open in Safari.
+Sign-in, provider keys, sources, readers and Bible reading are all in the app now.
 
 - The summary at the top of an article gives its one point, a short version and a map of its ideas. Tap a paragraph number to go to that passage.
 - Marginalia’s notes sit beside the text, and a coloured underline shows the words each one is about. Tap a note to reply, hide it or open the article it mentions.
