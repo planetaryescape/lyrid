@@ -469,8 +469,15 @@ export function NotesPanel({
       offlineCtx.status.isOfflineMode && notes.status === "LoadingFirstPage"
         ? (cachedNotes as unknown as typeof notes.results)
         : notes.results;
-    const overlaidNotes = applyNoteOverlay(
-      baseNotes,
+    const linkedRows =
+      linkedNote &&
+      linkedNote.articleId === articleId &&
+      linkedNote.unitIndex === unitIndex &&
+      !baseNotes.some((note) => note._id === linkedNote._id)
+        ? [linkedNote, ...baseNotes]
+        : baseNotes;
+    const rows = applyNoteOverlay(
+      linkedRows,
       offlineCtx.outbox,
       articleId,
       unitIndex,
@@ -479,13 +486,6 @@ export function NotesPanel({
       offlineCtx.status.isOfflineMode && threads.status === "LoadingFirstPage"
         ? (cachedThreads as unknown as typeof threads.results)
         : threads.results;
-    const rows =
-      linkedNote &&
-      linkedNote.articleId === articleId &&
-      linkedNote.unitIndex === unitIndex &&
-      !overlaidNotes.some((note) => note._id === linkedNote._id)
-        ? [linkedNote, ...overlaidNotes]
-        : overlaidNotes;
     return splitPreviewNotes(rows, baseThreads);
   }, [
     notes.results,

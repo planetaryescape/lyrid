@@ -882,6 +882,9 @@ describe("opening the saved copy", () => {
     expect(document.body.textContent).not.toContain("Saved library");
     await act(async () => vi.advanceTimersByTime(6_000));
     expect(document.body.textContent).toContain("Saved library");
+    rearm.mockClear();
+    await act(async () => vi.advanceTimersByTime(60_000));
+    expect(rearm).toHaveBeenCalled();
   });
 
   it("stays closed once the server says the reader is signed out", async () => {

@@ -37,13 +37,13 @@ Marginalia automatically syncs your full unread library (unread articles, unfini
 
 While offline, you can launch the installed app, browse the reading desk and Library Up next, search synced titles locally, open synced articles and book parts, record reading progress, mark items done or unread, and create, recolour, edit, or delete highlights, pen marks, and notes. Changes queue locally in IndexedDB and sync back automatically when your connection returns.
 
-Licensed Bible editions stay online-only and are never cached for offline reading. Live AI tools (Ask, Explain, Simplify, Define, Deep study, and natural Listen voices) require a connection; device speech remains available offline. The Notes and account pages also need a connection.
+Licensed Bible editions stay online-only and are never cached for offline reading. Live AI tools (Ask, Explain, Simplify, Define, Deep study, and natural Listen voices) require a connection; device speech remains available offline. The Notes and account pages, and answers to the reflection questions, also need a connection. Images inside web articles show only if the browser still has them.
 
 If the device has a connection that does not answer, for example plane Wi-Fi, the saved copy opens after about ten seconds.
 
 A short notice appears when you go offline and each time the number of waiting changes changes. Then it clears, so it does not cover the text.
 
-Signing out removes the downloaded library and cached book images from the device. Changes that were not sent stay on the device, and are sent the next time you sign in to the same account there. If the server refuses a new note, for example because its article was deleted, the note stays in **Your account → Offline reading** until you discard it.
+Signing out removes the downloaded library and cached book images from the device. Changes that were not sent stay on the device, and are sent the next time you sign in to the same account there. If the server refuses a new or edited note, for example because its article was deleted, the note stays in **Your account → Offline reading** until you discard it.
 
 ## Verify a deployed PWA
 

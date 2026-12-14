@@ -1,3 +1,4 @@
+import type { ReadingCheckpoint } from "@marginalia/backend/reading-activity";
 import { bookUnitKey, OFFLINE_IMAGES_CACHE, type OfflineStore } from "./db";
 import {
   isOfflineTempId,
@@ -25,6 +26,7 @@ import type {
 const STALE_BUNDLE_MS = 7 * 24 * 60 * 60_000;
 const MANIFEST_PAGE_SIZE = 25;
 const MAX_CONCURRENT_FETCHES = 2;
+const IMAGE_TIMEOUT_MS = 30_000;
 
 export interface ManifestEntry {
   _id: string;
@@ -134,7 +136,11 @@ export interface OfflineSyncAdapter {
   }): Promise<void>;
   removeNote(args: { noteId: string }): Promise<void>;
   archiveArticle(args: { articleId: string }): Promise<void>;
-  restoreArticle(args: { articleId: string }): Promise<void>;
+  restoreArticle(args: {
+    articleId: string;
+    expectedFinishedAt?: number;
+  }): Promise<void>;
+  sendCheckpoint(checkpoint: ReadingCheckpoint): Promise<void>;
   recordBookProgress(args: {
     articleId: string;
     unitIndex: number;
@@ -143,7 +149,7 @@ export interface OfflineSyncAdapter {
     paragraphIndex?: number;
   }): Promise<void>;
   drainCheckpoints(): Promise<void>;
-  cacheImageUrls?(urls: string[]): Promise<void>;
+  cacheImageUrls?(urls: string[], signal?: AbortSignal): Promise<void>;
   warmShellRoutes?(): Promise<void>;
 }
 
@@ -158,6 +164,7 @@ function isPermanentFailure(message: string) {
   return (
     text.includes("not found") ||
     text.includes("has changed") ||
+    text.includes("status changed") ||
     text.includes("that part isn't in this book")
   );
 }
@@ -218,9 +225,14 @@ async function sendMutation(
       await adapter.archiveArticle({ articleId: entry.articleId });
       return null;
     case "article.restore":
-      await adapter.restoreArticle({ articleId: entry.articleId });
+      await adapter.restoreArticle({
+        articleId: entry.articleId,
+        expectedFinishedAt: entry.expectedFinishedAt,
+      });
       return null;
     case "article.finish":
+      for (const checkpoint of entry.checkpoints)
+        await adapter.sendCheckpoint(checkpoint);
       return null;
     case "book.recordProgress":
       await adapter.recordBookProgress({
@@ -253,10 +265,7 @@ export async function flushOfflineOutbox(
   touched: SyncedPlace[];
   error: string | null;
 }> {
-  const checkpointsDrained = await adapter.drainCheckpoints().then(
-    () => true,
-    () => false,
-  );
+  await adapter.drainCheckpoints().catch(() => {});
   const own = (entries: OfflineMutation[]) =>
     entries.filter((entry) => entry.readerId === readerId);
   const publish = (entries: OfflineMutation[]) => {
@@ -275,10 +284,6 @@ export async function flushOfflineOutbox(
     );
     if (!next) break;
     tried.add(next.id);
-    if (next.type === "article.finish" && !checkpointsDrained) {
-      error = CHANGES_WAITING;
-      continue;
-    }
     const target = mutationTarget(next);
     if (target !== null && isOfflineTempId(target)) continue;
 
@@ -318,16 +323,23 @@ export async function flushOfflineOutbox(
   return { remaining, synced, touched: [...touched.values()], error };
 }
 
-export async function defaultCacheImageUrls(urls: string[]) {
+export async function defaultCacheImageUrls(
+  urls: string[],
+  signal?: AbortSignal,
+) {
   if (typeof caches === "undefined" || urls.length === 0) return;
   try {
     const cache = await caches.open(OFFLINE_IMAGES_CACHE);
     for (const url of urls) {
+      if (signal?.aborted) return;
       const existing = await cache.match(url);
       if (existing) continue;
       try {
-        const response = await fetch(url, { mode: "cors" });
-        if (response.ok) await cache.put(url, response);
+        const response = await fetch(url, {
+          mode: "cors",
+          signal: AbortSignal.timeout(IMAGE_TIMEOUT_MS),
+        });
+        if (response.ok && !signal?.aborted) await cache.put(url, response);
       } catch {}
     }
   } catch {}
@@ -399,6 +411,7 @@ export async function refreshOfflineItem(
   if (signal?.aborted) return;
   if (unit)
     await store.putBookUnit(unitRecord(unit, articleId, readerId, Date.now()));
+  if (signal?.aborted) return;
   if (bundle) await store.putArticle({ ...existing, ...bundleFields(bundle) });
 }
 
@@ -551,7 +564,11 @@ export async function syncUnreadLibrary(
       if (options.signal?.aborted) return;
       await store.putBookUnit(unitRecord(unit, entry._id, readerId, now));
     }
-    await (adapter.cacheImageUrls ?? defaultCacheImageUrls)(bundle.imageUrls);
+    if (options.signal?.aborted) return;
+    await (adapter.cacheImageUrls ?? defaultCacheImageUrls)(
+      bundle.imageUrls,
+      options.signal,
+    );
   };
 
   const syncOne = async (entry: ManifestEntry) => {
@@ -596,7 +613,7 @@ export async function syncUnreadLibrary(
       syncedBooks,
       readingTimeZone,
     });
-    await adapter.warmShellRoutes?.().catch(() => {});
+    void adapter.warmShellRoutes?.().catch(() => {});
   }
 
   return { syncedCount, totalCount, syncedBooks, failedCount, readingTimeZone };

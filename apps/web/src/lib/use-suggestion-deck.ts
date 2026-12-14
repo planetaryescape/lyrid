@@ -60,6 +60,7 @@ export function useSuggestionDeck(requestedMinutes: number): SuggestionDeck {
   }, [live, head]);
 
   const [index, setIndex] = useState(0);
+  const [offlineIndex, setOfflineIndex] = useState(0);
   // Keep the warm head fast path; continuation starts only as its end nears.
   const continueDeck =
     !isOffline &&
@@ -126,8 +127,14 @@ export function useSuggestionDeck(requestedMinutes: number): SuggestionDeck {
 
   const effectiveDeck = isOffline ? offlineDeck : deck;
   const effectiveExhausted = isOffline ? true : exhausted;
+  const shownIndex = isOffline ? offlineIndex : index;
+  const setShownIndex = isOffline ? setOfflineIndex : setIndex;
   const view = isOffline
-    ? deckView({ length: effectiveDeck.length, index, exhausted: true })
+    ? deckView({
+        length: effectiveDeck.length,
+        index: shownIndex,
+        exhausted: true,
+      })
     : head === undefined
       ? "loading"
       : deckView({ length: deck.length, index, exhausted });
@@ -138,15 +145,17 @@ export function useSuggestionDeck(requestedMinutes: number): SuggestionDeck {
 
   return {
     view,
-    card: effectiveDeck[index],
-    index,
+    card: effectiveDeck[shownIndex],
+    index: shownIndex,
     size: effectiveDeck.length,
     exhausted: effectiveExhausted,
     shortest: isOffline ? offlineShortest : shortest,
     advance: (fromIndex) =>
-      setIndex((current) => (current === fromIndex ? current + 1 : current)),
+      setShownIndex((current) =>
+        current === fromIndex ? current + 1 : current,
+      ),
     back: (fromIndex) =>
-      setIndex((current) =>
+      setShownIndex((current) =>
         current === fromIndex ? Math.max(0, current - 1) : current,
       ),
   };

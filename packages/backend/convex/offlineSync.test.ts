@@ -111,7 +111,7 @@ describe("offlineSync", () => {
         lastReadAt: 1500,
         createdAt: 1300,
       });
-      await ctx.db.insert("articles", {
+      const otherReaderArticle = await ctx.db.insert("articles", {
         userId: readerLibraryId,
         guid: "https://example.com/other",
         url: "https://example.com/other",
@@ -128,6 +128,7 @@ describe("offlineSync", () => {
         licensedBible,
         publicBible,
         bookArticle,
+        otherReaderArticle,
       };
     });
 
@@ -139,6 +140,7 @@ describe("offlineSync", () => {
     expect(returnedIds).toContain(ids.bookArticle);
     expect(returnedIds).not.toContain(ids.finishedArticle);
     expect(returnedIds).not.toContain(ids.licensedBible);
+    expect(returnedIds).not.toContain(ids.otherReaderArticle);
 
     const publicBibleBundle = await owner.query(api.offlineSync.articleBundle, {
       articleId: ids.publicBible,
@@ -151,6 +153,46 @@ describe("offlineSync", () => {
     expect(bookEntry?.isBook).toBe(true);
     expect(bookEntry?.bookProgress?.nextUnit).toBe(1);
     expect(bookEntry?.bookProgress?.scroll).toBe(35);
+  });
+
+  it("lists an old unfinished book behind a long shelf of finished ones", async () => {
+    const { t, owner } = await secondReaderTest(modules);
+    const reading = await t.run(async (rawCtx) => {
+      const ctx = metadataContext(rawCtx);
+      const addBook = async (index: number, finished: boolean) => {
+        const articleId = await ctx.db.insert("articles", {
+          userId: "default_user",
+          guid: `upload:${index}`,
+          url: `upload:${index}`,
+          title: `Book ${index}`,
+          extractionStatus: "extracted",
+          annotationStatus: "skipped",
+          bookUnitCount: 1,
+          bookOutline: [{ title: "Part 1", minutes: 10 }],
+          finishedAt: finished ? 2000 : undefined,
+          createdAt: 1000 + index,
+        });
+        await ctx.db.insert("books", {
+          userId: "default_user",
+          articleId,
+          unitCount: 1,
+          finishedThrough: -1,
+          furthestUnit: 0,
+          furthestScroll: 10,
+          finished,
+          createdAt: 1000 + index,
+        });
+        return articleId;
+      };
+      const first = await addBook(0, false);
+      for (let index = 1; index <= 51; index++) await addBook(index, true);
+      return first;
+    });
+
+    const result = await owner.query(api.offlineSync.manifest, {
+      paginationOpts: { numItems: 25, cursor: null },
+    });
+    expect(result.page.map((entry) => entry._id)).toEqual([reading]);
   });
 
   it("loads complete article and book unit bundles, blocks licensed Bible and cross-reader reads", async () => {

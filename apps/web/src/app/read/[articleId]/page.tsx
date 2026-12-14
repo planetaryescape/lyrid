@@ -1347,11 +1347,11 @@ export default function ReadPage() {
       if (reflectionFlush.current && !(await reflectionFlush.current()))
         throw new Error("Reflection wasn't saved");
       if (offline.status.isOfflineMode || navigator.onLine === false) {
-        finishOffline();
         await offline.enqueueMutation({
           type: "article.finish",
           articleId: articleKey,
           finishedAt: Date.now(),
+          checkpoints: finishOffline(),
         });
       } else {
         await finish();
@@ -1464,6 +1464,27 @@ export default function ReadPage() {
       invalidateTopicSearchCache();
     },
     [openAnnotation, createNote, articleId, unit, offline],
+  );
+
+  const handleDeleteReflection = useCallback(
+    (id: string) =>
+      void attemptToolbar("Couldn't delete your reflection.", async () => {
+        if (
+          offline.status.isOfflineMode ||
+          navigator.onLine === false ||
+          isOfflineTempId(id)
+        ) {
+          await offline.enqueueMutation({
+            type: "note.remove",
+            noteId: id,
+            articleId,
+            unitIndex: unit,
+          });
+          return;
+        }
+        await removeNote({ noteId: id as any });
+      }),
+    [attemptToolbar, removeNote, articleId, unit, offline],
   );
 
   const handleAddNote = useCallback(
@@ -2136,11 +2157,7 @@ export default function ReadPage() {
                 .filter((note) => note.annotationId === openAnnotation._id)
                 .sort((a, b) => a.createdAt - b.createdAt)}
               onReflect={handleReflect}
-              onDeleteReflection={(id) =>
-                removeNote({ noteId: id as any }).then(
-                  invalidateTopicSearchCache,
-                )
-              }
+              onDeleteReflection={handleDeleteReflection}
               containerRef={articleRef}
               layoutVersion={paragraphs.layoutVersion}
               onClose={closeAnnotation}
@@ -2211,9 +2228,7 @@ export default function ReadPage() {
               .filter((note) => note.annotationId === openAnnotation._id)
               .sort((a, b) => a.createdAt - b.createdAt)}
             onReflect={handleReflect}
-            onDeleteReflection={(id) =>
-              removeNote({ noteId: id as any }).then(invalidateTopicSearchCache)
-            }
+            onDeleteReflection={handleDeleteReflection}
             containerRef={articleRef}
             layoutVersion={paragraphs.layoutVersion}
             onClose={closeAnnotation}

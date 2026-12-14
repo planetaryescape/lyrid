@@ -1,5 +1,6 @@
 import { api } from "@marginalia/backend/convex/_generated/api";
 import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
+import type { ReadingCheckpoint } from "@marginalia/backend/reading-activity";
 import type { ConvexReactClient } from "convex/react";
 import { drainCheckpoints } from "@/lib/checkpoint-queue";
 import type { MarkColor } from "@/lib/mark-colours";
@@ -12,9 +13,14 @@ import {
 } from "./sync";
 import { warmShellRoutes } from "./warm-shell";
 
+const CHECKPOINT_TIMEOUT_MS = 5_000;
+
 export function createConvexOfflineAdapter(
   convex: ConvexReactClient,
 ): OfflineSyncAdapter {
+  const sendCheckpoint = async (snapshot: ReadingCheckpoint) => {
+    await convex.mutation(api.readingActivity.checkpoint, snapshot);
+  };
   return {
     async fetchManifestPage(cursor, numItems) {
       const result = await convex.query(api.offlineSync.manifest, {
@@ -104,8 +110,11 @@ export function createConvexOfflineAdapter(
     async restoreArticle(args) {
       await convex.mutation(api.articles.restore, {
         articleId: args.articleId as Id<"articles">,
+        expectedFinishedAt: args.expectedFinishedAt,
       });
     },
+
+    sendCheckpoint,
 
     async recordBookProgress(args) {
       await convex.mutation(api.books.recordProgress, {
@@ -118,9 +127,17 @@ export function createConvexOfflineAdapter(
     },
 
     async drainCheckpoints() {
-      await drainCheckpoints(async (snapshot) => {
-        await convex.mutation(api.readingActivity.checkpoint, snapshot);
-      });
+      await drainCheckpoints((snapshot) =>
+        Promise.race([
+          sendCheckpoint(snapshot),
+          new Promise<never>((_resolve, reject) => {
+            setTimeout(
+              () => reject(new Error("Reading activity hasn't synced yet.")),
+              CHECKPOINT_TIMEOUT_MS,
+            );
+          }),
+        ]),
+      );
     },
 
     cacheImageUrls: defaultCacheImageUrls,

@@ -89,6 +89,7 @@ export function useSavedAnswerBody(
           unitIndex: found.unitIndex,
           turns: found.turns,
           keptAt: found.keptAt,
+          summaryDefinition: found.summaryDefinition,
           createdAt: found.createdAt,
           updatedAt: found.updatedAt,
         } as unknown as SavedAnswerBody;

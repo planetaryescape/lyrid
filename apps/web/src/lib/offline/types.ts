@@ -1,4 +1,5 @@
 import type { MarkColor, MarkKind } from "@marginalia/backend/mark-colours";
+import type { ReadingCheckpoint } from "@marginalia/backend/reading-activity";
 
 export interface OfflineSession {
   readerId: string;
@@ -82,6 +83,7 @@ export interface OfflineThread {
   questionCount: number;
   legacyCopies: string[];
   keptAt?: number;
+  summaryDefinition?: boolean;
   createdAt: number;
   updatedAt: number;
   turns: OfflineThreadTurn[];
@@ -241,6 +243,7 @@ export type OfflineMutationPayload =
       type: "article.finish";
       articleId: string;
       finishedAt: number;
+      checkpoints: ReadingCheckpoint[];
     }
   | {
       type: "article.archive";
@@ -250,6 +253,7 @@ export type OfflineMutationPayload =
   | {
       type: "article.restore";
       articleId: string;
+      expectedFinishedAt?: number;
     }
   | {
       type: "book.recordProgress";

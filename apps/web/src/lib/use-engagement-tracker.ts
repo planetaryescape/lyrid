@@ -41,7 +41,7 @@ export function useEngagementTracker({
   const checkpoint = useMutation(api.readingActivity.checkpoint);
   const clockRef = useRef<ReadingClock | null>(null);
   const flushRef = useRef<((finish?: boolean) => Promise<void>) | null>(null);
-  const finishOfflineRef = useRef<(() => void) | null>(null);
+  const finishOfflineRef = useRef<(() => ReadingCheckpoint[]) | null>(null);
   const [saveError, setSaveError] = useState(false);
   const [progress, setProgress] = useState(0);
   const [pendingPageWords, setPendingPageWords] = useState(0);
@@ -158,11 +158,9 @@ export function useEngagementTracker({
     };
     flushRef.current = flush;
     finishOfflineRef.current = () => {
-      if (finished) return;
-      finishRequested = true;
-      queueCheckpoints(samples(true));
-      finished = true;
+      queueCheckpoints(samples());
       if (mounted) setSaveError(false);
+      return samples(true);
     };
     const active = () => {
       pageVisibility();
@@ -314,7 +312,7 @@ export function useEngagementTracker({
   }, []);
   const finishOffline = useCallback(() => {
     if (!finishOfflineRef.current) throw new Error("Reader is still opening");
-    finishOfflineRef.current();
+    return finishOfflineRef.current();
   }, []);
   const retry = useCallback(async () => {
     await flushRef.current?.();
