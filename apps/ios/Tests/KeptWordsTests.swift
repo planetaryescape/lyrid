@@ -416,6 +416,12 @@ import XCTest
     XCTAssertEqual(kept.count, 1)
     XCTAssertEqual(kept.first?["annotationId"] as? String, "n9")
     XCTAssertEqual(kept.first?["paragraphIndex"] as? Int, 1)
+    let copy = kept.first?["copy"] as? [String: Any]
+    XCTAssertEqual(copy?["articleId"] as? String, item.sync?.article)
+    XCTAssertEqual(copy?["type"] as? String, remark.type)
+    XCTAssertEqual(copy?["fallacyName"] as? String, remark.fallacyName)
+    XCTAssertEqual(copy?["selection"] as? String, remark.anchorText)
+    XCTAssertEqual(copy?["content"] as? String, remark.content)
     XCTAssertEqual(library.stories[0].threads?.map(\.remoteID), ["kept-note"])
     XCTAssertFalse(library.stories[0].keptThreads.contains(where: \.dirty))
   }

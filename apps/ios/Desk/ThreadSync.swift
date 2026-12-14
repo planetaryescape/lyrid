@@ -81,7 +81,12 @@ extension AccountReader {
       return row._id
     }
     if row == nil, let note = thread.annotation {
-      var args: [String: Any] = ["annotationId": note.id]
+      var copy = story.sync?.scope ?? [:]
+      copy["type"] = note.type
+      copy["fallacyName"] = note.fallacyName
+      copy["selection"] = thread.selection
+      copy["content"] = thread.turns.first?.content
+      var args: [String: Any] = ["annotationId": note.id, "copy": copy]
       if let paragraph = thread.paragraph { args["paragraphIndex"] = story.shared(paragraph) }
       let id: String = try await mutate("companionThreads:keepAnnotation", args)
       if turns.count > 1 {

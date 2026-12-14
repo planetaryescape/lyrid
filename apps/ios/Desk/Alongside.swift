@@ -115,8 +115,10 @@ struct ReadingSections {
     notice = nil
   }
 
-  func more(_ story: Story, account: AccountReader) async {
+  func more(_ story: Story, at index: Int = 0, account: AccountReader) async {
     guard let sync = story.sync, !writing else { return }
+    var asked = sync.scope
+    asked["progress"] = story.share(before: index)
     settled()
     writing = true
     adding = true
@@ -125,7 +127,7 @@ struct ReadingSections {
       adding = false
     }
     do {
-      let added: Int = try await account.invoke("action", "actions/moreNotes:add", sync.scope)
+      let added: Int = try await account.invoke("action", "actions/moreNotes:add", asked)
       if added > 0 {
         try? await account.reconcile(story.id, refresh: true)
         await account.enrich(story.id)
