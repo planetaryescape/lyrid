@@ -67,6 +67,8 @@ const state = vi.hoisted(() => ({
   open: vi.fn(),
   stop: vi.fn(),
   loadMore: vi.fn(),
+  keepAnnotation: vi.fn(async () => {}),
+  threads: [] as unknown[],
   pages: [] as { name: string; args: unknown }[],
   params: "",
   scopeReady: true,
@@ -105,7 +107,10 @@ vi.mock("convex/react", () => ({
       return state.empty;
     return null;
   },
-  useMutation: () => state.asyncNoop,
+  useMutation: (ref: Parameters<typeof getFunctionName>[0]) =>
+    getFunctionName(ref) === "companionThreads:keepAnnotation"
+      ? state.keepAnnotation
+      : state.asyncNoop,
   useAction: (ref: Parameters<typeof getFunctionName>[0]) =>
     getFunctionName(ref) === "actions/summarize:generate"
       ? state.summarize
@@ -123,7 +128,9 @@ vi.mock("convex/react", () => ({
           ? state.empty
           : name === "annotations:listPresentationByArticle"
             ? annotations
-            : state.empty,
+            : name === "companionThreads:listPreviewsByArticle"
+              ? state.threads
+              : state.empty,
       status:
         args === "skip"
           ? "LoadingFirstPage"
@@ -379,6 +386,8 @@ beforeEach(() => {
   state.open.mockClear();
   state.stop.mockClear();
   state.loadMore.mockClear();
+  state.keepAnnotation.mockReset();
+  state.threads = [];
   state.pages = [];
   state.params = "";
   state.scopeReady = true;
@@ -544,6 +553,72 @@ it("hydrates a linked saved answer outside the preview page, without a model cal
   );
   expect(state.query.mock.calls[0][1]).toEqual({ threadId: "saved-answer" });
   expect(state.open).toHaveBeenCalledWith(body);
+});
+
+const keptNote = {
+  _id: "kept-note",
+  articleId: "article-1",
+  mode: "explain",
+  selection: "Invented prose.",
+  annotation: { id: "a1", type: "context" },
+  keptAt: 1,
+};
+const pressable = (name: string) =>
+  [...document.querySelectorAll("button")].find(
+    (node) => node.textContent === name,
+  );
+async function openKeptNote() {
+  state.params = "answer=kept-note&quote=Invented";
+  state.landed = true;
+  let arrive!: (body: unknown) => void;
+  state.query.mockReturnValue(
+    new Promise((done) => {
+      arrive = done;
+    }),
+  );
+  await act(async () => root.render(<ReadPage />));
+  await act(async () =>
+    arrive({
+      ...keptNote,
+      turns: [{ role: "assistant", content: "A margin note." }],
+    }),
+  );
+}
+
+it("opens the margin note itself for a link to its kept copy", async () => {
+  state.threads = [{ ...keptNote, preview: "A margin note.", turnCount: 1 }];
+  await openKeptNote();
+  expect(state.open).not.toHaveBeenCalled();
+  expect(pressable("Kept")?.disabled).toBe(true);
+  expect(document.querySelectorAll(".sidenote-hit")).toHaveLength(0);
+});
+
+it("opens the kept copy when the margin no longer has the note", async () => {
+  state.params = "answer=kept-note&quote=Invented";
+  state.landed = true;
+  const body = {
+    ...keptNote,
+    annotation: { id: "replaced", type: "context" },
+    turns: [{ role: "assistant", content: "A margin note." }],
+  };
+  state.query.mockResolvedValue(body);
+  await act(async () => root.render(<ReadPage />));
+  expect(state.open).toHaveBeenCalledWith(body);
+});
+
+it("keeps the open margin note, and offers Keep again after a failure", async () => {
+  await openKeptNote();
+  state.keepAnnotation.mockRejectedValueOnce(new Error("no connection"));
+  await act(async () => pressable("Keep")?.click());
+  expect(state.keepAnnotation).toHaveBeenCalledWith({
+    annotationId: "a1",
+    paragraphIndex: 0,
+  });
+  expect(document.body.textContent).toContain("Couldn't keep that note.");
+  expect(pressable("Keep")?.disabled).toBe(false);
+  await act(async () => pressable("Retry")?.click());
+  expect(state.keepAnnotation).toHaveBeenCalledTimes(2);
+  expect(document.body.textContent).not.toContain("Couldn't keep that note.");
 });
 
 it("hydrates a summary definition even when its quote cannot land in article-body text", async () => {

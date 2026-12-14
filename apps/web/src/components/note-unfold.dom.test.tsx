@@ -17,12 +17,16 @@ function Phone({
   annotation = note,
   version = 1,
   sheetOpen = false,
+  kept = false,
+  onKeep = () => {},
   onFold = () => {},
   onOpenCard = () => {},
 }: {
   annotation?: UnfoldAnnotation | null;
   version?: number;
   sheetOpen?: boolean;
+  kept?: boolean;
+  onKeep?: () => void;
   onFold?: () => void;
   onOpenCard?: () => void;
 }) {
@@ -48,6 +52,9 @@ function Phone({
         annotation={annotation}
         paragraph={2}
         sheetOpen={sheetOpen}
+        kept={kept}
+        keeping={false}
+        onKeep={onKeep}
         onFold={onFold}
         onOpenCard={onOpenCard}
       />
@@ -156,17 +163,33 @@ describe("NoteUnfold", () => {
     expect(buttons.map((b) => b.textContent)).toEqual([
       "Sources",
       "Ask a follow-up",
+      "Keep",
     ]);
     await act(async () => buttons[0].click());
     await act(async () => buttons[1].click());
     expect(onOpenCard).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps the note from the unfolded row, and says when it is kept", async () => {
+    const onKeep = vi.fn();
+    const keep = () =>
+      [...(host()?.querySelectorAll("button") ?? [])].find((b) =>
+        b.textContent?.startsWith("Ke"),
+      );
+    await render(<Phone onKeep={onKeep} />);
+    expect(keep()?.textContent).toBe("Keep");
+    await act(async () => keep()?.click());
+    expect(onKeep).toHaveBeenCalledTimes(1);
+    await render(<Phone kept onKeep={onKeep} />);
+    expect(keep()?.textContent).toBe("Kept");
+    expect(keep()?.disabled).toBe(true);
+  });
+
   it("only offers Sources when the note has some", async () => {
     await render(<Phone annotation={{ ...note, notePath: undefined }} />);
     expect(
       [...(host()?.querySelectorAll("button") ?? [])].map((b) => b.textContent),
-    ).toEqual(["Ask a follow-up"]);
+    ).toEqual(["Ask a follow-up", "Keep"]);
   });
 });
 
