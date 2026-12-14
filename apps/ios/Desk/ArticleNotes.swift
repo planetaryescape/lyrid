@@ -4,9 +4,12 @@ struct ArticleNotes: View {
   @Binding var story: Story
   let jump: (Int) -> Void
   let openThread: (AnswerThread) -> Void
+  let visit: (URL) -> Void
   @Environment(AccountReader.self) private var account
   @Environment(\.dismiss) private var dismiss
   @State private var editing: NoteDraft?
+  @State private var adding = false
+  @State private var problem: String?
 
   private var places: [Int] {
     let rows = (story.sync?.noteRows ?? []).compactMap { note in
@@ -26,7 +29,7 @@ struct ArticleNotes: View {
           if story.sync != nil, account.owner == story.accountID {
             Button("Write a note", systemImage: "plus") { editing = NoteDraft() }
           } else {
-            Text("Sign in to add a note about the whole article.").foregroundStyle(DeskColor.muted)
+            wholeNote
           }
         }
         if !places.isEmpty {
@@ -54,6 +57,35 @@ struct ArticleNotes: View {
     }
     .tint(DeskColor.ink).foregroundStyle(DeskColor.ink).presentationBackground(DeskColor.page)
     .sheet(item: $editing) { NoteEditor(story: $story, draft: $0) }
+  }
+
+  @ViewBuilder private var wholeNote: some View {
+    if account.owner == nil {
+      Text("Sign in to write a note about the whole article.").foregroundStyle(DeskColor.muted)
+      WayOnButton("Sign in")
+    } else {
+      Text("Notes about the whole article need a copy in your account.")
+        .foregroundStyle(DeskColor.muted)
+      if story.url?.isArticle == true {
+        Button(adding ? "Adding…" : "Add this article to my account") { Task { await add() } }
+          .disabled(adding)
+      } else {
+        Text("Until then, tap a paragraph to write beside it.").foregroundStyle(DeskColor.muted)
+      }
+    }
+    if let problem { Problem(problem) }
+  }
+
+  private func add() async {
+    guard !adding, let url = story.url else { return }
+    adding = true
+    problem = nil
+    defer { adding = false }
+    do {
+      let copy = try await account.saveLink(url)
+      dismiss()
+      visit(AccountCopy.address(copy.sync?.article ?? ""))
+    } catch { problem = error.plain }
   }
 
   private func place(_ index: Int) -> some View {

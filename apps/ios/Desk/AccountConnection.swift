@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 import WebKit
 
 @MainActor final class AccountChannel: NSObject, WKScriptMessageHandler {
@@ -38,6 +39,9 @@ struct ReplyProgress: Equatable {
 
 struct Refusal: LocalizedError, Equatable {
   let reason: String
+  init(reason: String) {
+    self.reason = reason.replacing("in Your account", with: "in Settings")
+  }
   var errorDescription: String? { reason }
 }
 
@@ -46,17 +50,22 @@ struct Acknowledgement: Decodable {
 }
 
 extension AccountReader {
+  nonisolated private static let log = Logger(
+    subsystem: "xyz.planetaryescape.Marginalia", category: "account")
   nonisolated private static let slow: Set = [
     "library:ask", "library:search", "companion:respond", "actions/summarize:generate",
     "actions/bible:defineEnglishWord", "actions/bible:explainOriginalWord",
   ]
 
-  func connected(_ key: String?) {
+  func connected(_ key: String?, leaving: Bool = false) {
     if owner != key {
       syncIssue = nil
+      gone = []
       lastRefresh = nil
     }
     owner = key
+    signedOut = key == nil
+    if key == nil, !leaving, offlineOwner != nil { return }
     offlineOwner = key
     preferences.set(key, forKey: "downloadOwner")
     library?.activate(key)
@@ -92,13 +101,32 @@ extension AccountReader {
     let added: Added
     do {
       added = try await invoke("action", path, ["url": url.absoluteString])
-    } catch where (error as? ReaderError) == .service || error is Refusal {
+    } catch  where [.service, .unreachable].contains(error as? ReaderError) || error is Refusal {
       guard let html = try await page(url) else { throw ReaderError.service }
       guard html.utf8.count <= 4_000_000 else { throw ReaderError.size }
       added = try await invoke("action", path, ["url": url.absoluteString, "html": html])
     }
     try await send("savedArticles:save", ["articleId": added.articleId])
     return added.articleId
+  }
+
+  func keepText(_ title: String, _ lines: [String], author: String? = nil) async throws -> String {
+    struct Added: Decodable { let articleId: String }
+    let text = lines.joined(separator: "\n")
+    guard text.utf8.count <= 1_000_000 else {
+      throw Refusal(reason: "This text is too long to keep in your account.")
+    }
+    var args = ["title": title, "text": text]
+    args["author"] = author
+    let added: Added = try await invoke("action", "actions/addText:add", args)
+    try await send("savedArticles:save", ["articleId": added.articleId])
+    return added.articleId
+  }
+
+  @discardableResult func collect(_ article: String) async -> Story? {
+    guard let story = try? await readArticle(article) else { return nil }
+    settle([story.id])
+    return story
   }
 
   func downloadUnread() async throws -> Int {
@@ -139,10 +167,10 @@ extension AccountReader {
     } else {
       guard let url = browser.url, Self.internalPage(url) else { throw ReaderError.login }
       let script = """
-        if (location.origin !== 'https://reader.bhekani.com') throw Error('Not connected');
+        if (location.origin !== 'https://reader.bhekani.com') return {lost: 'page'};
         for (let i = 0; i < 40 && !window.marginaliaReader; i++) await new Promise(done => setTimeout(done, 200));
-        if (!window.marginaliaReader) throw Error('Not connected');
-        if (!navigator.onLine) throw Error('Offline');
+        if (!window.marginaliaReader) return {lost: 'page'};
+        if (!navigator.onLine) return {lost: 'connection'};
         const controller = new AbortController();
         const requests = window.marginaliaRequests ??= {};
         if (ticket) requests[ticket] = controller;
@@ -158,6 +186,7 @@ extension AccountReader {
           return {value: JSON.stringify(result ?? null)};
         } catch (error) {
           if (typeof error?.data === 'string') return {refusal: error.data};
+          if (controller.signal.aborted || !navigator.onLine) return {lost: 'connection'};
           throw error;
         } finally { clearTimeout(timer); delete requests[ticket]; }
         """
@@ -179,12 +208,18 @@ extension AccountReader {
         }
         let reply = value as? [String: String]
         if let reason = reply?["refusal"] { throw Refusal(reason: reason) }
+        if reply?["lost"] != nil { throw ReaderError.unreachable }
         guard let json = reply?["value"] else { throw ReaderError.service }
         data = Data(json.utf8)
-      } catch let refusal as Refusal { throw refusal } catch { throw ReaderError.service }
+      } catch let known as any PlainError { throw known } catch { throw ReaderError.service }
     }
     guard self.owner == owner else { throw ReaderError.login }
     if kind == "query" { try Task.checkCancellation() }
-    return try JSONDecoder().decode(T.self, from: data)
+    do { return try JSONDecoder().decode(T.self, from: data) } catch {
+      Self.log.error(
+        "Reply to \(path, privacy: .public) was not understood: \(String(describing: error), privacy: .private)"
+      )
+      throw ReaderError.service
+    }
   }
 }

@@ -1,5 +1,6 @@
 import CoreFoundation
 import Foundation
+import OSLog
 import Observation
 import SwiftSoup
 
@@ -92,7 +93,8 @@ struct Story: Identifiable, Codable, Equatable {
     return reader.finish()
   }
 
-  static func paragraphs(html: String?, text: String?, title: String, base: URL? = nil) -> RichText {
+  static func paragraphs(html: String?, text: String?, title: String, base: URL? = nil) -> RichText
+  {
     let plain = RichText(lines: split(text ?? ""))
     guard let html, let body = try? SwiftSoup.parse(html, base?.absoluteString ?? "").body(),
       let length = try? body.text().filter({ !$0.isWhitespace }).count,
@@ -162,16 +164,19 @@ extension URL {
 }
 
 enum ReaderError: String, LocalizedError {
-  case incompleteMarks = "The account returned only the first 500 marks. Your changes are still on this device."
+  case incompleteMarks =
+    "The account returned only the first 500 marks. Your changes are still on this device."
   case changed =
     "This book section has changed. Your download is safe. Open the section again from Chapters."
   case unavailable = "The site couldn’t serve this page. Try again or open the original."
-  case blocked = "This site wants to check something with you first. Choose Open page and the article saves itself."
+  case blocked =
+    "This site wants to check something with you first. Choose Open page and the article saves itself."
   case format = "This link isn’t a web page. Paste the text to read it offline."
   case size = "This page is too large to download. Paste the text instead."
   case empty = "No readable text found. Open the original and paste the article text."
   case login = "Sign in to Marginalia first."
-  case service = "The reading desk could not load your articles. Try again later."
+  case gone = "This article is no longer in your library. The copy on this device is still here."
+  case service = "That didn’t go through. Try again."
   case companion =
     "Sign in for answers, or turn on Apple Intelligence to get them from this device."
   case device =
@@ -187,9 +192,17 @@ enum ReaderError: String, LocalizedError {
 }
 
 @MainActor @Observable final class Library {
-  static let shared = Library()
+  #if DEBUG
+    static let shared = Rehearsal.current?.library ?? Library()
+  #else
+    static let shared = Library()
+  #endif
   var stories: [Story] = []
   private var hidden: [Story] = []
+  @ObservationIgnored var twins: [Story] = []
+  @ObservationIgnored var reading = Set<UUID>() {
+    didSet { if !twins.isEmpty, reading != oldValue { onSave?() } }
+  }
   private(set) var activeAccount: String?
   @ObservationIgnored var onSave: (() -> Void)?
   func activate(_ account: String?) {
@@ -200,6 +213,7 @@ enum ReaderError: String, LocalizedError {
   }
   var pending: [URL] = []
   var pdfToOpen: UUID?
+  var sharedPDF: SharedPDF?
   var importingPDF = false
   var receivingPDFs = false
   var failures: [URL: String] = [:]
@@ -207,6 +221,8 @@ enum ReaderError: String, LocalizedError {
   var busy = false
   var loading = Set<URL>()
   private(set) var loadFailure: String?
+  nonisolated private static let log = Logger(
+    subsystem: "xyz.planetaryescape.Marginalia", category: "downloads")
   @ObservationIgnored private var store: StoryStore?
   private let directory: URL
   private let download: (URL) async throws -> Story
@@ -218,20 +234,33 @@ enum ReaderError: String, LocalizedError {
     self.directory = directory
     self.download = download
     load()
-    message = loadFailure
   }
 
   private func load() {
     do {
       let store = try StoryStore(directory: directory)
       self.store = store
-      stories = store.saved
+      let held = stories + hidden
+      let ids = Set(held.map(\.id))
+      var shelves = Set<[String]>()
+      stories = []
+      twins = []
       hidden = []
+      for story in held + store.saved.filter({ !ids.contains($0.id) }) {
+        if let shelf = story.shelf, !shelves.insert(shelf).inserted {
+          twins.append(story)
+        } else {
+          stories.append(story)
+        }
+      }
       activate(activeAccount)
       loadFailure = nil
+      if !held.isEmpty { save() }
     } catch {
+      Self.log.error("Downloads did not open: \(String(describing: error), privacy: .public)")
       loadFailure =
-        "Marginalia could not open your saved articles. The existing files are still on this device. You cannot save articles until the library opens. The app tries again each time you return to it. Details: \(error.localizedDescription)"
+        (error as? StoreError)?.errorDescription
+        ?? "Marginalia couldn’t open your downloads. The files are still on this device. You can’t save new ones until they open."
     }
   }
 
@@ -241,7 +270,20 @@ enum ReaderError: String, LocalizedError {
   }
 
   func persist() throws {
-    try opened().commit(stories + hidden)
+    let all = stories + hidden
+    if store == nil, !all.isEmpty, all.allSatisfy({ $0.accountID != nil }) { return }
+    let store = try opened()
+    let shelves = Set(all.compactMap(\.shelf))
+    let paired = twins.filter { $0.shelf.map(shelves.contains) == true }
+    do {
+      try store.commit(all + paired)
+      twins = paired
+    } catch {
+      Self.log.error("Downloads did not save: \(String(describing: error), privacy: .public)")
+      throw StoreError(
+        errorDescription:
+          "This device couldn’t save your change. Check its free space, then try again.")
+    }
   }
 
   func save() {
@@ -249,7 +291,7 @@ enum ReaderError: String, LocalizedError {
     do {
       try persist()
       onSave?()
-    } catch { message = error.localizedDescription }
+    } catch { message = error.plain }
   }
 
   func insert(_ additions: [Story]) throws {
@@ -278,8 +320,9 @@ enum ReaderError: String, LocalizedError {
       return stories.contains { $0.accountID == nil && $0.remoteID == remoteID }
     }
     return stories.contains {
-      $0.accountID == nil && ((url != nil && $0.url?.secured == url?.secured)
-        || (remoteID != nil && $0.remoteID == remoteID))
+      $0.accountID == nil
+        && ((url != nil && $0.url?.secured == url?.secured)
+          || (remoteID != nil && $0.remoteID == remoteID))
     }
   }
 
@@ -297,7 +340,7 @@ enum ReaderError: String, LocalizedError {
       pending = try Inbox.links()
       failures = failures.filter { pending.contains($0.key) }
       for url in pending where pending.contains(url) { await fetch(url) }
-    } catch { message = error.localizedDescription }
+    } catch { message = error.plain }
   }
 
   func fetch(_ url: URL) async {
@@ -314,7 +357,7 @@ enum ReaderError: String, LocalizedError {
       try discard(url)
     } catch {
       if !pending.contains(url) { pending.append(url) }
-      failures[url] = error.localizedDescription
+      failures[url] = error.plain
     }
   }
 

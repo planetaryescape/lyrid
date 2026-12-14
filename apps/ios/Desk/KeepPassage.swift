@@ -48,7 +48,8 @@ struct KeepPassage: View {
       } else {
         Button(model.saving ? "Keeping…" : "Keep for later") {
           Task { await model.keep(key, from: origin, account) }
-        }.buttonStyle(DeskLink()).disabled(model.saving).accessibilityLabel("Keep \(name) for later")
+        }.buttonStyle(DeskLink()).disabled(model.saving).accessibilityLabel(
+          "Keep \(name) for later")
       }
       if let problem = model.problem { Problem(problem) }
     }

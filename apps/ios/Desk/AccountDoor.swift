@@ -35,7 +35,10 @@ extension AccountReader {
   ) async throws -> T {
     let reply = try await knock(path, body, headers)
     guard 200..<300 ~= reply.status else { throw DoorFailure(reply) }
-    return try JSONDecoder().decode(T.self, from: reply.body)
+    guard let answer = try? JSONDecoder().decode(T.self, from: reply.body) else {
+      throw ReaderError.service
+    }
+    return answer
   }
 
   private func knock(_ path: String, _ body: [String: Any]?, _ headers: [String: String])
@@ -99,7 +102,7 @@ extension AccountReader {
 
   func signOut() async throws {
     let _: Acknowledgement = try await auth("/sign-out", [:])
-    connected(nil)
+    connected(nil, leaving: true)
     connect()
   }
 

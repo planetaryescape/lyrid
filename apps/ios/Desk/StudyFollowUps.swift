@@ -59,7 +59,7 @@ struct StudyFollowUps: View {
           text: Binding(
             get: { questions.draft },
             set: { questions.draft = $0.clipped(to: StudyQuestions.characterLimit) }),
-          axis: .vertical
+          prompt: .quiet("What would you like to understand better?"), axis: .vertical
         ).lineLimit(3...8).padding(.vertical, 12)
       }.disabled(questions.busy)
       Button(questions.busy ? "Sending…" : "Ask about this study") {

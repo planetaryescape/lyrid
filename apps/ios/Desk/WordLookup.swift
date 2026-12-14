@@ -134,7 +134,8 @@ extension String {
     explanation = ""
     explaining = false
     problem = nil
-    guard let place = PassageReference(reference), place.verse != nil, place.verse == place.lastVerse
+    guard let place = PassageReference(reference), place.verse != nil,
+      place.verse == place.lastVerse
     else {
       loading = false
       problem = "Enter one verse, such as John 3:16."

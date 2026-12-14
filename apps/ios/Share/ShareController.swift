@@ -8,6 +8,7 @@ final class ShareController: UIViewController {
 
   override func viewDidLoad() {
     super.viewDidLoad()
+    DeskLook.shared.follow()
     view.backgroundColor = UIColor(DeskColor.page)
     save.close = { [weak self] in self?.finish() }
     let card = UIHostingController(rootView: ShareCard(save: save))
@@ -38,7 +39,7 @@ final class ShareController: UIViewController {
           .first?.string
         try await keepLink(providers, hint: hint)
       }
-    } catch { if !Task.isCancelled { save.stage = .failed(error.localizedDescription) } }
+    } catch { if !Task.isCancelled { save.stage = .failed(Self.plain(error)) } }
   }
 
   private func keepPDF(_ provider: NSItemProvider) async throws {
@@ -77,11 +78,10 @@ final class ShareController: UIViewController {
   }
 
   private func forget(_ link: URL) {
-    do {
+    save.forget {
       try SharedPage.discard(link)
       try Inbox.remove(link)
-      finish()
-    } catch { save.stage = .failed(error.localizedDescription) }
+    }
   }
 
   private func capture(_ providers: [NSItemProvider]) async throws
@@ -112,6 +112,11 @@ final class ShareController: UIViewController {
       }
     }
     return nil
+  }
+
+  private static func plain(_ error: Error) -> String {
+    (error as? PDFReadError)?.rawValue ?? (error as? ShareProblem)?.errorDescription
+      ?? "Couldn’t save this. Close this card and share it again."
   }
 
   static func title(_ given: String?, for link: URL) -> String {

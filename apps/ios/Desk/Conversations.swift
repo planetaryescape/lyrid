@@ -53,7 +53,7 @@ import Observation
       } catch {
         guard let self, !Task.isCancelled else { return }
         self.live[id]?.working = false
-        self.live[id]?.problem = error.localizedDescription
+        self.live[id]?.problem = error.plain
       }
     }
   }

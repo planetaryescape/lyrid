@@ -25,7 +25,9 @@ struct FlowRow: Layout {
     var widest: CGFloat = 0
     for view in subviews {
       var size = view.sizeThatFits(.unspecified)
-      if size.width > width { size = view.sizeThatFits(ProposedViewSize(width: width, height: nil)) }
+      if size.width > width {
+        size = view.sizeThatFits(ProposedViewSize(width: width, height: nil))
+      }
       if x > 0, x + size.width > width {
         x = 0
         y += row + spacing

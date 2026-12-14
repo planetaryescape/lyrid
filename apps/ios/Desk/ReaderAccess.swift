@@ -62,6 +62,7 @@ import Observation
   private(set) var people = [Person]()
   private(set) var loaded = false
   private(set) var failure: String?
+  private(set) var forbidden = false
   private(set) var busy = false
   var link: Link?
   var problem: String?
@@ -84,14 +85,17 @@ import Observation
       self.people = people
       loaded = true
       failure = nil
+      forbidden = false
     } catch {
       guard account.owner == owner, !Task.isCancelled else { return }
-      failure = (error as? Refusal)?.reason ?? "Couldn’t load your readers."
+      forbidden = error is Refusal
+      failure =
+        forbidden ? "Only the owner can manage readers." : "Couldn’t load your readers."
     }
   }
 
   func follow(_ account: AccountReader, pause: Duration = .seconds(20)) async {
-    while !Task.isCancelled, account.owner != nil {
+    while !Task.isCancelled, account.owner != nil, !forbidden {
       if !busy { await load(account) }
       try? await Task.sleep(for: pause)
     }

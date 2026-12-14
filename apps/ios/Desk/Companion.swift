@@ -53,6 +53,12 @@ extension AccountReader {
     owner != nil && (story.accountID == nil || story.accountID == owner && story.sync != nil)
   }
 
+  func silence(deviceOnly: Bool) -> String {
+    let reason: ReaderError =
+      deviceOnly ? .device : away ? .unreachable : owner == nil ? .companion : .service
+    return reason.rawValue
+  }
+
   func companion(_ args: [String: Any]) async throws -> String {
     try await invoke("action", "companion:respond", args)
   }

@@ -69,7 +69,8 @@ import UniformTypeIdentifiers
 
   static func explain(_ failure: String?) -> String {
     switch failure {
-    case "protected": "This book is protected, so Marginalia can’t read it. Choose a copy without DRM."
+    case "protected":
+      "This book is protected, so Marginalia can’t read it. Choose a copy without DRM."
     case "not_epub": "This file isn’t a valid EPUB."
     case "too_long": "This book is larger or more complex than Marginalia can read."
     case "too_slow": "This book took too long to read. Try again."
@@ -83,13 +84,14 @@ import UniformTypeIdentifiers
     stage = .sending
     task = Task {
       do { try await run(account) } catch {
-        stage = .failed(error.localizedDescription)
+        stage = .failed(error.plain)
       }
       task = nil
     }
   }
 
   func run(_ account: AccountReader) async throws {
+    if account.signedIn { try await account.ready() }
     guard let owner = account.owner else {
       throw StoreError(
         errorDescription: "Sign in first. Your account prepares the \(kind.noun) for reading.")
@@ -147,7 +149,8 @@ import UniformTypeIdentifiers
       guard let latest, latest._id == id else {
         ticket = nil
         throw StoreError(
-          errorDescription: "Another import started. Find this \(kind.noun) in Library when it’s ready.")
+          errorDescription:
+            "Another import started. Find this \(kind.noun) in Library when it’s ready.")
       }
       switch latest.status {
       case "ready":
@@ -199,6 +202,7 @@ struct BookUploadSheet: View {
   let upload: BookUpload
   let open: (Story) -> Void
   let signIn: () -> Void
+  let choose: () -> Void
 
   var body: some View {
     NavigationStack {
@@ -214,15 +218,17 @@ struct BookUploadSheet: View {
           }
           .task { await upload.clear(account) }
         case .failed(let reason):
-          ContentUnavailableView {
+          PaperBlank {
             Label("This \(upload.kind.noun) wasn’t added", systemImage: "book.closed")
           } description: {
             Text(reason)
           } actions: {
-            if account.owner == nil {
+            if !account.signedIn || account.signedOut {
               Button("Sign in", action: signIn).buttonStyle(DeskButton(primary: true))
             } else {
-              Button("Try again") { upload.start(with: account) }.buttonStyle(DeskButton(primary: true))
+              Button("Try again") { upload.start(with: account) }
+                .buttonStyle(DeskButton(primary: true))
+              Button("Choose another file", action: choose).buttonStyle(DeskLink())
             }
           }
         case .sending: waiting("Sending the \(upload.kind.noun) to your account")

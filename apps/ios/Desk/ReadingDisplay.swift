@@ -121,7 +121,7 @@ struct ReadingDisplay: View {
         Text(board.today)
         Spacer()
         if account.owner == nil {
-          Text("Signed out")
+          SignInButton().buttonStyle(DeskLink())
         } else if board.failed {
           Text(board.pages == nil ? "Reconnecting…" : "Reconnecting · saved totals")
         }
@@ -179,6 +179,7 @@ struct ReadingDisplay: View {
             Text(bar.name).font(.caption).foregroundStyle(DeskColor.muted)
           }
           .lineLimit(1).minimumScaleFactor(0.6).frame(maxWidth: .infinity)
+          .dynamicTypeSize(...DynamicTypeSize.xLarge)
           .accessibilityElement(children: .ignore).accessibilityLabel(bar.spoken)
         }
       }
@@ -207,7 +208,9 @@ struct ReadingDisplay: View {
         .buttonStyle(DeskLink())
       Text(
         "300 words = 1 estimated page\(board.pages.map { " · \($0.timeZone)" } ?? ""). Only saved reading counts. "
-          + (board.pages?.trackedFrom.map { "Page tracking from \($0)." }
+          + (board.pages?.trackedFrom.map {
+            "Page tracking from \(DisplayBoard.text($0, .dateTime.day().month(.wide).year()))."
+          }
             ?? "Earlier pages weren’t tracked.")
       )
       .font(.footnote).foregroundStyle(DeskColor.muted)

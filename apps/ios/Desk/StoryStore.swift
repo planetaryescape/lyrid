@@ -5,6 +5,10 @@ struct StoreError: LocalizedError {
   let errorDescription: String?
 }
 
+struct StoreFault: Error {
+  let detail: String
+}
+
 final class StoryStore {
   private enum Value {
     case text(String)
@@ -23,6 +27,7 @@ final class StoryStore {
         | SQLITE_OPEN_FILEPROTECTION_COMPLETEUNTILFIRSTUSERAUTHENTICATION
       let file = directory.appending(path: "Library.sqlite")
       guard sqlite3_open_v2(file.path, &database, flags, nil) == SQLITE_OK else { throw failure() }
+      try run("PRAGMA secure_delete = ON")
       try migrate(directory.appending(path: "Library.json"))
     } catch {
       close()
@@ -32,7 +37,8 @@ final class StoryStore {
 
   deinit { close() }
 
-  func commit(_ stories: [Story]) throws {
+  func commit(_ additions: [Story]) throws {
+    let stories = additions.map { $0.holdingOnlyItsOwnWords() }
     guard stories != saved else { return }
     let previous = Dictionary(
       saved.enumerated().map { ($1.id, (rank: saved.count - $0, story: $1)) },
@@ -66,7 +72,10 @@ final class StoryStore {
     var version = 0
     try run("PRAGMA user_version") { version = Int(sqlite3_column_int64($0, 0)) }
     guard version <= 1 else {
-      throw StoreError(errorDescription: "A newer version of Marginalia saved this library.")
+      throw StoreError(
+        errorDescription:
+          "A newer version of Marginalia saved these downloads. Update Marginalia in the App Store to open them."
+      )
     }
     if version == 0 {
       let stories =
@@ -85,12 +94,13 @@ final class StoryStore {
             ])
         }
         guard try read() == stories else {
-          throw StoreError(errorDescription: "The existing library could not be copied in full.")
+          throw StoreFault(detail: "The existing library could not be copied in full.")
         }
         try run("PRAGMA user_version = 1")
       }
     }
     saved = try read()
+    try? commit(saved)
   }
 
   private func read() throws -> [Story] {
@@ -145,8 +155,8 @@ final class StoryStore {
     }
   }
 
-  private func failure() -> StoreError {
-    StoreError(errorDescription: String(cString: sqlite3_errmsg(database)))
+  private func failure() -> StoreFault {
+    StoreFault(detail: String(cString: sqlite3_errmsg(database)))
   }
 
   private func close() {

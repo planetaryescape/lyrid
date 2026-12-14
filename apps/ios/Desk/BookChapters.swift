@@ -88,9 +88,14 @@ struct BookChapters: View {
       } else if account.owner == nil {
         Text(
           copies.isEmpty
-            ? "Reconnect to your account to see the chapters."
+            ? "The chapters need your account."
             : "Your account isn’t connected. You can read the chapters on this device."
         ).foregroundStyle(DeskColor.muted)
+        if account.away {
+          Button("Try again") { account.reconnect() }
+        } else {
+          SignInButton()
+        }
       } else if missing {
         Text("This book isn’t in your account.").foregroundStyle(DeskColor.muted)
       }
@@ -211,7 +216,7 @@ struct BookChapters: View {
     } else if let owner = account.owner {
       Button("Download \(chapter.title)", systemImage: "arrow.down.circle") {
         save([chapter.id], owner: owner)
-      }.labelStyle(.iconOnly).buttonStyle(.borderless).frame(minWidth: 44, minHeight: 44)
+      }.buttonStyle(RoomyIcon())
     }
   }
 
@@ -247,7 +252,7 @@ struct BookChapters: View {
       book = result.book
       missing = result.book == nil
     } catch {
-      if !Task.isCancelled { failure = error.localizedDescription }
+      if !Task.isCancelled { failure = error.plain }
     }
   }
 }
@@ -260,7 +265,7 @@ struct RetryRow: View {
     HStack {
       Text(message).font(.footnote).foregroundStyle(DeskColor.muted)
       Spacer()
-      Button("Retry", action: retry).buttonStyle(DeskButton())
+      Button("Try again", action: retry).buttonStyle(DeskButton())
     }
   }
 }

@@ -33,6 +33,7 @@ import SwiftUI
   private(set) var busy = false
   var setup: Authenticator?
   var problem: String?
+  private(set) var stale = false
   var notice: String?
 
   func load(_ account: AccountReader) async {
@@ -95,6 +96,10 @@ import SwiftUI
     }
   }
 
+  func leave(_ account: AccountReader) async {
+    await run("Couldn’t sign out. Try again.") { try await account.signOut() }
+  }
+
   func change(from old: String, to new: String, _ account: AccountReader) async -> Bool {
     await run("Couldn’t change your password. Check the current one.") {
       let _: Acknowledgement = try await account.auth(
@@ -110,6 +115,7 @@ import SwiftUI
     guard !busy else { return false }
     busy = true
     problem = nil
+    stale = false
     notice = nil
     defer { busy = false }
     do {
@@ -119,12 +125,13 @@ import SwiftUI
       return false
     } catch {
       let refusal = error as? DoorFailure
+      stale = refusal?.stale == true
       problem =
         refusal?.stale == true
-        ? "For your security, sign out and sign in again, then add the passkey."
+        ? "For your security, sign in again before you add a passkey."
         : refusal?.limited == true
           ? "Too many attempts. Wait a minute and try again."
-          : error is ReaderError ? error.localizedDescription : failure
+          : error is ReaderError ? error.plain : failure
       return false
     }
   }
@@ -141,7 +148,14 @@ struct SigningIn: View {
       if let notice = methods.notice {
         Section { Text(notice).foregroundStyle(DeskColor.soft) }
       }
-      if let problem = methods.problem { Section { Problem(problem) } }
+      if let problem = methods.problem {
+        Section {
+          Problem(problem)
+          if methods.stale {
+            Button("Sign out now") { Task { await methods.leave(account) } }
+          }
+        }
+      }
       if methods.loaded {
         passkeys
         codes
@@ -150,7 +164,7 @@ struct SigningIn: View {
         } header: {
           Text("Password")
         } footer: {
-          Text("Use your password when a passkey isn’t available.")
+          Text("Use your password when a passkey isn’t available.").foregroundStyle(DeskColor.muted)
         }
       } else if methods.failed {
         Section {
@@ -164,12 +178,15 @@ struct SigningIn: View {
     .navigationTitle("Signing in")
     .disabled(methods.busy)
     .task { await methods.load(account) }
-    .confirmationDialog(
-      "Remove \(removing?.title ?? "this passkey")? You can still use your password.",
+    .alert(
+      "Remove \(removing?.title ?? "this passkey")?",
       isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-      titleVisibility: .visible, presenting: removing
+      presenting: removing
     ) { key in
       Button("Remove", role: .destructive) { Task { await methods.remove(key, account) } }
+      Button("Cancel", role: .cancel) {}
+    } message: { _ in
+      Text("You can still use your password.")
     }
   }
 
@@ -191,7 +208,8 @@ struct SigningIn: View {
     } header: {
       Text("Passkeys")
     } footer: {
-      Text("Sign in with Face ID or Touch ID. You stay signed in between visits.")
+      Text("Sign in with Face ID or Touch ID. You stay signed in between visits.").foregroundStyle(
+        DeskColor.muted)
     }
   }
 
@@ -204,6 +222,7 @@ struct SigningIn: View {
       }
     } footer: {
       Text("An extra check when you sign in with your password. Passkeys don’t need it.")
+        .foregroundStyle(DeskColor.muted)
     }
   }
 }
@@ -223,16 +242,24 @@ struct AuthenticatorCodes: View {
       if let setup = methods.setup {
         pairing(setup)
         recovery(setup)
-        Section("Check that it works") {
-          TextField("Six-digit code", text: $code).keyboardType(.numberPad)
-            .textContentType(.oneTimeCode)
+        Section {
+          TextField("Six-digit code", text: $code, prompt: .quiet("Six-digit code")).keyboardType(
+            .numberPad
+          )
+          .textContentType(.oneTimeCode)
           Button("Turn on codes") {
             Task { if await methods.verify(code: code.trimmed, account) { dismiss() } }
           }.disabled(code.trimmed.isEmpty || !saved)
+        } header: {
+          Text("Check that it works")
+        } footer: {
+          Text("Save your recovery codes, then type the code your authenticator shows.")
+            .foregroundStyle(DeskColor.muted)
         }
       } else {
         Section {
-          SecureField("Current password", text: $password).textContentType(.password)
+          SecureField("Current password", text: $password, prompt: .quiet("Current password"))
+            .textContentType(.password)
           if methods.codesOn {
             Button("Turn off codes", role: .destructive) {
               Task {
@@ -249,7 +276,7 @@ struct AuthenticatorCodes: View {
             }.disabled(password.isEmpty)
           }
         } footer: {
-          Text("Confirm your password first.")
+          Text("Confirm your password first.").foregroundStyle(DeskColor.muted)
         }
       }
     }
@@ -298,6 +325,7 @@ struct AuthenticatorCodes: View {
       Text("Recovery codes")
     } footer: {
       Text("Keep these in your password manager. Each works once if you lose your authenticator.")
+        .foregroundStyle(DeskColor.muted)
     }
   }
 
@@ -322,14 +350,17 @@ struct ChangePassword: View {
       Section {
         TextField("", text: .constant(methods.email)).textContentType(.username).disabled(true)
           .accessibilityLabel("Account")
-        SecureField("Current password", text: $current).textContentType(.password)
-        SecureField("New password", text: $next).textContentType(.newPassword)
+        SecureField("Current password", text: $current, prompt: .quiet("Current password"))
+          .textContentType(.password)
+        SecureField("New password", text: $next, prompt: .quiet("New password")).textContentType(
+          .newPassword)
         Button("Change password") {
           Task { if await methods.change(from: current, to: next, account) { dismiss() } }
         }.disabled(current.isEmpty || next.utf16.count < SignInForm.shortest)
       } footer: {
         Text(
-          "Use at least \(SignInForm.shortest) characters. This signs out your other devices.")
+          "Use at least \(SignInForm.shortest) characters. This signs out your other devices."
+        ).foregroundStyle(DeskColor.muted)
       }
     }
     .navigationTitle("Change password")

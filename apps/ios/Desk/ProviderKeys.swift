@@ -110,14 +110,17 @@ struct ProviderKeys: View {
     .navigationTitle("AI provider keys")
     .task { await keyring.load(account) }
     .task(id: keyring.saved) { await catchUp.follow(account) }
-    .confirmationDialog(
-      "Remove your \(removing?.name ?? "") key? Features that need it stop until you add a key again.",
+    .alert(
+      "Remove your \(removing?.name ?? "") key?",
       isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-      titleVisibility: .visible, presenting: removing
+      presenting: removing
     ) { provider in
       Button("Remove", role: .destructive) {
         Task { if await keyring.remove(provider, account) { await changed() } }
       }
+      Button("Cancel", role: .cancel) {}
+    } message: { _ in
+      Text("Features that need it stop until you add a key again.")
     }
   }
 
@@ -127,7 +130,10 @@ struct ProviderKeys: View {
         LabeledContent("Connected", value: "Key ending \(ending)")
         Button("Remove key", role: .destructive) { removing = provider }
       } else {
-        SecureField("\(provider.name) API key", text: draft(provider)).plainInput()
+        SecureField(
+          "\(provider.name) API key", text: draft(provider),
+          prompt: .quiet("\(provider.name) API key")
+        ).plainInput()
           .onSubmit { save(provider) }
         Button(keyring.busy == provider.id ? "Checking…" : "Save key") { save(provider) }
           .disabled(draft(provider).wrappedValue.trimmed.isEmpty)
@@ -137,7 +143,7 @@ struct ProviderKeys: View {
     } header: {
       Text(provider.name)
     } footer: {
-      Text(provider.hint)
+      Text(provider.hint).foregroundStyle(DeskColor.muted)
     }.disabled(keyring.busy != nil)
   }
 
@@ -148,7 +154,10 @@ struct ProviderKeys: View {
   private func save(_ provider: ProviderKeyring.Provider) {
     let key = draft(provider).wrappedValue.trimmed
     guard !key.isEmpty else { return }
-    drafts[provider.id] = nil
-    Task { if await keyring.save(key, for: provider, account) { await changed() } }
+    Task {
+      guard await keyring.save(key, for: provider, account) else { return }
+      drafts[provider.id] = nil
+      await changed()
+    }
   }
 }

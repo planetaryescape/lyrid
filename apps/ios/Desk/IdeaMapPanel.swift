@@ -26,7 +26,8 @@ struct IdeaMapPanel: View {
           case .compose(let node, let prompt):
             Text(prompt ?? node.label).font(.system(.body, design: .serif))
               .foregroundStyle(DeskColor.muted).lineLimit(6)
-            TextField("Your note", text: $draft, axis: .vertical).lineLimit(5...15)
+            TextField("Your note", text: $draft, prompt: .quiet("Your note"), axis: .vertical)
+              .lineLimit(5...15)
               .focused($focused).task { focused = true }
               .padding().background(DeskColor.chip, in: .rect(cornerRadius: 14))
           case .connection(let graph, let edge, let explain):
@@ -63,7 +64,7 @@ struct IdeaMapPanel: View {
             Text("Couldn’t confirm the change. Check the map before trying again.")
               .font(.callout).foregroundStyle(DeskColor.muted)
           }
-        }.frame(maxWidth: 600, alignment: .leading).padding()
+        }.frame(maxWidth: 600, alignment: .leading).padding().frame(maxWidth: .infinity)
       }
       .disabled(working)
       .onPaper().navigationTitle(title)
@@ -107,17 +108,13 @@ struct IdeaMapPanel: View {
         ProgressView("Looking at both ideas")
       }
     }.task(id: attempt) {
-      struct Explanation: Decodable {
-        let reason: String?
-        let reasons: [IdeaGraph.Reason]?
-      }
       explanationFailed = false
       do {
         guard account.owner == owner else { return }
-        let response: Explanation = try await account.invoke(
+        let response: IdeaGraph.Explanation = try await account.invoke(
           "action", "actions/explainIdeaEdge:explain", graph.explanationArguments(edge))
         guard !Task.isCancelled, account.owner == owner else { return }
-        explanation = response.reason ?? response.reasons?.map(\.text).joined(separator: "\n")
+        explanation = response.text
         explanationFailed = explanation == nil
       } catch { if !Task.isCancelled { explanationFailed = true } }
     }

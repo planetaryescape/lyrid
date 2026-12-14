@@ -12,7 +12,8 @@ enum Typeface: String, CaseIterable, Identifiable {
       switch self {
       case .serif: system.withDesign(.serif) ?? system
       case .sans: system
-      case .book: UIFontDescriptor(name: bold ? "Literata-Regular_Bold" : "Literata-Regular", size: size)
+      case .book:
+        UIFontDescriptor(name: bold ? "Literata-Regular_Bold" : "Literata-Regular", size: size)
       case .legible:
         UIFontDescriptor(
           name: bold ? "AtkinsonHyperlegible-Bold" : "AtkinsonHyperlegible-Regular", size: size)
