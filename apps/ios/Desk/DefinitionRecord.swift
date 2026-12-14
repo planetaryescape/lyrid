@@ -17,7 +17,8 @@ struct DefinitionContext: Equatable {
     text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
   }
 
-  private static func occurrences(_ word: String, in text: String, before end: String.Index) -> Int {
+  private static func occurrences(_ word: String, in text: String, before end: String.Index) -> Int
+  {
     var count = 0
     var start = text.startIndex
     while start < end,
@@ -91,7 +92,8 @@ struct DefinitionContext: Equatable {
     occurrence = Self.occurrences(term, in: text, before: found.lowerBound)
     excerpt = bounded
     contextOccurrence = Self.occurrences(
-      term, in: bounded, before: String.Index(utf16Offset: at - start + (start > 0 ? 1 : 0), in: bounded))
+      term, in: bounded,
+      before: String.Index(utf16Offset: at - start + (start > 0 ? 1 : 0), in: bounded))
   }
 
   func request(title: String, sync: ReaderSync?) throws -> [String: Any] {

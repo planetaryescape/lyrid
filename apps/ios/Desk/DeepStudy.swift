@@ -149,7 +149,7 @@ struct DeepStudy: View {
         return
       }
       path = [.study(id, selection.label)]
-    } catch { desk.refuse(error.localizedDescription) }
+    } catch { desk.refuse(error.plain) }
   }
 
   private func picked() throws -> StudySelection {

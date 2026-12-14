@@ -90,6 +90,7 @@ export const readerPaths = {
   ]),
   action: new Set([
     "actions/addArticleByUrl:add",
+    "actions/addText:add",
     "actions/bible:catalogue",
     "actions/bible:defineEnglishWord",
     "actions/bible:explainOriginalWord",

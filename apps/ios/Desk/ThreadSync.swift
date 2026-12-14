@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 extension AccountReader {
@@ -11,33 +12,43 @@ extension AccountReader {
     state.droppedThreads = nil
     var threads = story.threads ?? []
     var sent = Set<String>()
-    var apart = [AnswerThread]()
-    for index in threads.indices where threads[index].kept && threads[index].dirty {
-      let row = rows.first { $0._id == threads[index].remoteID }
-      do {
-        threads[index].remoteID = try await write(threads[index], over: row, in: story)
-        if let id = threads[index].remoteID { sent.insert(id) }
-      } catch is Refusal where row != nil {
-        var copy = threads[index]
-        copy.id += "-\(copy.turns.count)"
-        copy.remoteID = nil
-        copy.remoteID = try await write(copy, over: nil, in: story)
-        copy.dirty = false
-        if let id = copy.remoteID { sent.insert(id) }
-        apart.append(copy)
-        threads[index].turns = []
+    for thread in threads where thread.unsent {
+      let parts = thread.split(after: thread.row(in: rows)?.turns.count ?? 0)
+      guard parts.count > 1, let index = threads.firstIndex(where: { $0.id == thread.id }) else {
+        continue
       }
-      threads[index].dirty = false
+      threads[index].turns = parts[0].turns
+      threads.place(parts.dropFirst(), after: index)
     }
-    threads += apart.filter { copy in !threads.contains { $0.id == copy.id } }
+    var tried = Set<String>()
+    while let index = threads.firstIndex(where: { $0.unsent && !tried.contains($0.id) }) {
+      let thread = threads[index]
+      let row = thread.row(in: rows)
+      tried.insert(thread.id)
+      threads[index].dirty = false
+      threads[index].refused = nil
+      do {
+        let remote = try await write(thread, over: row, in: story)
+        threads[index].remoteID = remote
+        sent.insert(remote)
+      } catch is Refusal where row != nil {
+        threads[index].remoteID = row?._id
+        threads[index].turns = []
+        threads.place(thread.copied.split()[...], after: index)
+      } catch {
+        let stops: [ReaderError?] = [.login, .unreachable]
+        if error is CancellationError || stops.contains(error as? ReaderError) { throw error }
+        threads[index].refused = true
+      }
+    }
     let legacy = Set(state.answerIDs.values).union(older)
     for row in rows
     where !legacy.contains(row._id) && !dropped.contains(row._id) && !sent.contains(row._id) {
       let remote = row.thread(in: story)
       if let index = threads.firstIndex(where: { $0.remoteID == row._id || $0.id == remote.id }) {
-        guard threads[index].turns.count <= remote.turns.count || threads[index].kept else {
-          continue
-        }
+        guard threads[index].refused != true,
+          threads[index].turns.count <= remote.turns.count || threads[index].kept
+        else { continue }
         threads[index] = remote
       } else {
         threads.append(remote)
@@ -45,7 +56,9 @@ extension AccountReader {
     }
     if rows.count < 200 {
       let known = Set(rows.map(\.id)).union(sent)
-      threads.removeAll { thread in thread.remoteID.map { !known.contains($0) } ?? false }
+      threads.removeAll { thread in
+        thread.refused != true && thread.remoteID.map { !known.contains($0) } ?? false
+      }
     }
     story.threads = threads.isEmpty ? nil : threads
   }
@@ -56,6 +69,10 @@ extension AccountReader {
     let turns = thread.turns.map(\.fields)
     let model = thread.model ?? (thread.onDevice ? "Marginalia for iOS" : nil)
     if let row, row.keptAt != nil {
+      if row.turns.starts(with: thread.turns) { return row._id }
+      guard thread.fitting == thread.turns.count else {
+        throw Refusal(reason: "This conversation is too long to save in one piece.")
+      }
       var args: [String: Any] = ["threadId": row._id, "turns": turns]
       if let model { args["model"] = model }
       try await send("companionThreads:updateTurns", args)
@@ -73,6 +90,80 @@ extension AccountReader {
     if let model { args["model"] = model }
     args["turns"] = turns
     return try await mutate("companionThreads:keep", args)
+  }
+}
+
+extension AnswerThread {
+  private static let longest = (turns: 64, bytes: 256_000, question: 16_000)
+
+  var unsent: Bool { kept && (dirty || refused == true) }
+
+  func row(in rows: [AccountAnswer]) -> AccountAnswer? {
+    rows.first { remoteID == nil ? $0.answerId == id : $0._id == remoteID }
+  }
+
+  var fitting: Int {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .withoutEscapingSlashes
+    var bytes = 2
+    let fits = turns.prefix(Self.longest.turns).prefix { turn in
+      bytes += ((try? encoder.encode(turn).count) ?? 0) + 1
+      return bytes <= Self.longest.bytes
+    }
+    guard fits.count < turns.count else { return turns.count }
+    return fits.lastIndex(where: \.answers).map { $0 + 1 } ?? max(1, fits.count)
+  }
+
+  var copied: AnswerThread { branch(turns, from: turns[...]) }
+
+  func split(after held: Int = 0) -> [AnswerThread] {
+    let end = max(fitting, min(held, turns.count))
+    guard end < turns.count else { return [self] }
+    var first = self
+    first.turns = Array(turns[..<end])
+    var rest = turns[end...]
+    var next = branch(Array(rest), from: rest.prefix(2))
+    if rest.count > 1, let asked = rest.first, !asked.answers,
+      asked.content.utf8.count <= Self.longest.question
+    {
+      rest = rest.dropFirst()
+      next.question = asked.content
+      next.turns = Array(rest)
+    }
+    return [first] + next.split()
+  }
+
+  private func branch(_ turns: [Turn], from seed: ArraySlice<Turn>) -> AnswerThread {
+    let words = seed.map { $0.role + "\n" + $0.content }.joined(separator: "\n")
+    let digest = SHA256.hash(data: Data(words.utf8)).prefix(8)
+    var next = self
+    next.id += "-" + digest.map { String(format: "%02x", $0) }.joined()
+    next.remoteID = nil
+    next.turns = turns
+    next.dirty = true
+    next.refused = nil
+    return next
+  }
+}
+
+extension [AnswerThread] {
+  fileprivate mutating func place(_ parts: ArraySlice<AnswerThread>, after index: Int) {
+    var last = index
+    for part in parts {
+      var part = part
+      if let held = firstIndex(where: { $0.id == part.id }) {
+        if self[held].turns.starts(with: part.turns) { continue }
+        if part.turns.starts(with: self[held].turns) {
+          self[held].turns = part.turns
+          self[held].dirty = true
+          continue
+        }
+        part = part.copied
+        if contains(where: { $0.id == part.id }) { continue }
+      }
+      last += 1
+      insert(part, at: last)
+    }
   }
 }
 

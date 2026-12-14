@@ -105,7 +105,7 @@ struct AccountArticle: Decodable {
 
 struct AccountNote: Codable, Equatable {
   let _id: String
-  let selectedText: String
+  var selectedText: String
   var contentPlain: String
   var content: String?
   var annotationId: String?
@@ -206,8 +206,22 @@ extension Story {
       $0.split(whereSeparator: \.isWhitespace).joined(separator: " ").contains(target)
     }
     let first = text.split(whereSeparator: \.isNewline).first.map(String.init)
-    guard whole == nil, let first, first != text else { return whole }
+    if let whole { return whole }
+    if let span = span(of: text, near: hint) { return span.start }
+    guard let first, first != text else { return nil }
     return anchor(first, at: hint)
+  }
+
+  func holdingOnlyItsOwnWords() -> Story {
+    guard scripture != nil, let rows = sync?.noteRows else { return self }
+    var copy = self
+    copy.sync?.noteRows = rows.map { row in
+      guard !row.selectedText.isEmpty, anchor(row.selectedText) == nil else { return row }
+      var row = row
+      row.selectedText = ""
+      return row
+    }
+    return copy
   }
 
   func accountNotes(at index: Int) -> [AccountNote] {
@@ -223,8 +237,9 @@ extension AccountReader {
   func readArticle(_ articleID: String, unit: Int? = nil) async throws -> Story {
     guard let owner, let library else { throw ReaderError.login }
     let scope = ReaderSync(article: articleID, unit: unit).scope
-    let response: AccountArticle? = try await query("readerBootstrap:get", scope)
-    guard let response, response.article?._id == articleID,
+    let answer: AccountArticle? = try await query("readerBootstrap:get", scope)
+    guard let response = answer else { throw ReaderError.gone }
+    guard response.article?._id == articleID,
       unit == nil || unit == response.unitIndex
     else { throw ReaderError.empty }
     let copy = try await Task.detached { try response.download(for: owner) }.value
@@ -241,7 +256,8 @@ extension AccountReader {
       lastRefresh = (id, Date())
     } catch is CancellationError {
       throw CancellationError()
-    } catch { syncIssue = error.localizedDescription }
+      syncIssue = nil
+    } catch { syncIssue = error.plain }
     guard self.owner == owner, let story = library.stories.first(where: { $0.id == id })
     else { throw ReaderError.login }
     return story
@@ -274,13 +290,18 @@ extension AccountReader {
         queueSync()
       }
     }
-    let work = library.stories.filter { $0.accountID == owner && $0.sync?.pending($0) == true }.map(
-      \.id)
+    let work = library.stories.filter {
+      $0.accountID == owner && $0.sync?.pending($0) == true && !gone.contains($0.id)
+    }.map(\.id)
     var issue: String?
     for id in work {
       guard self.owner == owner, !Task.isCancelled else { return }
-      do { try await reconcile(id, refresh: false) } catch { issue = error.localizedDescription }
+      do { try await reconcile(id, refresh: false) } catch {
+        if error as? ReaderError == .gone { gone.insert(id) }
+        issue = error.plain
+      }
     }
-    if !work.isEmpty { syncIssue = issue }
+    let left = await rejoin()
+    syncIssue = issue ?? left
   }
 }

@@ -6,13 +6,21 @@ struct NoteDraft: Identifiable {
   var id: String { note?._id ?? "new:" + quote }
 }
 
-struct NoteAttempt {
-  let seen: Set<String>
-  let plain: String
+@MainActor final class NoteAttempt {
+  private(set) var seen = Set<String>()
+  private(set) var sent = [(words: String, content: String)]()
+
+  nonisolated init() {}
+
+  func record(_ content: String, for words: String? = nil, seen: Set<String>) {
+    if sent.isEmpty { self.seen = seen }
+    sent.append((words ?? content, content))
+  }
 
   func landed(in rows: [AccountNote], on quote: String) -> AccountNote? {
-    rows.first {
-      !seen.contains($0._id) && $0.contentPlain == plain && $0.selectedText == quote
+    rows.first { row in
+      !seen.contains(row._id) && row.selectedText == quote
+        && sent.contains { $0.content == row.content }
     }
   }
 }
@@ -56,7 +64,9 @@ struct NoteWords: View {
         } else {
           Text(
             AnswerText.inline(
-              String(line).replacing(/^(\s*)[-•]\s+/) { "\($0.1)•  " }.replacing(/<\/?u>/, with: "")
+              String(line).replacing(/^(\s*)[-•]\s+/) { "\($0.1)•  " }
+                .replacing(/(\\?)<\/?u>/) { $0.1.isEmpty ? "" : $0.0 }
+                .replacing(/^(\s*)\\•/) { "\($0.1)•" }
             ))
         }
       }
@@ -76,7 +86,7 @@ struct NoteEditor: View {
   @State private var problem: String?
   @State private var deleting = false
   @State private var leaving = false
-  @State private var attempt: NoteAttempt?
+  @State private var attempt = NoteAttempt()
   @State private var start = ""
   @FocusState private var writing: Bool
 
@@ -147,8 +157,8 @@ struct NoteEditor: View {
   }
 
   private func tool(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
-    Button(title, systemImage: symbol, action: action).labelStyle(.iconOnly)
-      .frame(maxWidth: .infinity, minHeight: 44)
+    Button(title, systemImage: symbol, action: action).buttonStyle(RoomyIcon())
+      .frame(maxWidth: .infinity)
   }
 
   private var chosen: Range<String.Index> {
@@ -178,22 +188,17 @@ struct NoteEditor: View {
 
   private func save(deleting: Bool = false) {
     guard !busy else { return }
-    let last = attempt
-    if !deleting, draft.note == nil, attempt == nil {
-      attempt = NoteAttempt(seen: account.seenNotes, plain: NoteMarkup.plain(text))
-    }
     busy = true
     problem = nil
     Task {
       defer { busy = false }
       do {
         try await account.write(
-          deleting ? nil : text.trimmed, draft: draft, in: story.id, after: last)
+          deleting ? nil : text, draft: draft, in: story.id, after: attempt)
         dismiss()
       } catch {
-        problem =
-          (error as? Refusal)?.reason
-          ?? (deleting
+        problem = error.told(
+          deleting
             ? "Couldn’t delete the note. Try again."
             : "Couldn’t save the note. Your words are still here.")
       }
@@ -209,59 +214,81 @@ extension AccountReader {
       })
   }
 
-  func createNote(_ fields: [String: Any], after attempt: NoteAttempt?) async throws -> String {
-    if let attempt {
+  func createNote(_ fields: [String: Any], after attempt: NoteAttempt) async throws -> String {
+    let content = fields["content"] as? String ?? ""
+    if !attempt.sent.isEmpty {
       let scope = fields.filter { ["articleId", "unitIndex"].contains($0.key) }
       let rows: [AccountNote] = try await query("userNotes:listByArticle", scope)
       if let landed = attempt.landed(in: rows, on: fields["selectedText"] as? String ?? "") {
-        if landed.contentPlain != fields["contentPlain"] as? String {
+        if landed.content != content {
           let words = fields.filter { ["content", "contentPlain"].contains($0.key) }
+          attempt.record(content, seen: [])
           try await send(
             "userNotes:update", words.merging(["noteId": landed._id]) { word, _ in word })
         }
         return landed._id
       }
     }
+    attempt.record(content, seen: seenNotes)
     return try await mutate("userNotes:create", fields)
   }
 
-  func write(_ text: String?, draft: NoteDraft, in id: UUID, after attempt: NoteAttempt? = nil)
-    async throws
+  private func editNote(_ note: AccountNote, to text: String, after attempt: NoteAttempt)
+    async throws -> AccountNote?
   {
+    struct Current: Decodable { let content: String }
+    let base = note.content ?? NoteMarkup.html(note.contentPlain)
+    let words = NoteMarkup.html(text, keeping: base)
+    let found: Current? = try await query("userNotes:getBody", ["noteId": note._id])
+    guard let current = found?.content else { return nil }
+    let start = attempt.sent.last { $0.content == current }?.words ?? base
+    let content =
+      current == start ? words : NoteMarkup.merged(words, since: start, with: current)
+    var saved = note
+    saved.content = content
+    saved.contentPlain = NoteMarkup.plain(html: content)
+    if current != content {
+      attempt.record(content, for: words, seen: seenNotes)
+      try await send(
+        "userNotes:update",
+        ["noteId": note._id, "content": content, "contentPlain": saved.contentPlain])
+    }
+    return saved
+  }
+
+  func write(
+    _ text: String?, draft: NoteDraft, in id: UUID, after attempt: NoteAttempt = NoteAttempt()
+  ) async throws {
     guard let owner, let library, let story = library.stories.first(where: { $0.id == id }),
       let sync = story.sync, story.accountID == owner
     else { throw ReaderError.login }
-    var saved = draft.note
+    var saved: AccountNote?
     if let text {
-      let content = NoteMarkup.html(text, keeping: draft.note?.content)
-      let plain = NoteMarkup.plain(text)
-      var fields: [String: Any] = ["content": content, "contentPlain": plain]
-      saved?.content = content
-      saved?.contentPlain = plain
-      if let note = draft.note {
-        fields["noteId"] = note._id
-        try await send("userNotes:update", fields)
-      } else {
+      if let note = draft.note { saved = try await editNote(note, to: text, after: attempt) }
+      if saved == nil {
+        let content = NoteMarkup.html(text, keeping: draft.note?.content)
+        let plain = NoteMarkup.plain(html: content)
+        let quote = draft.note?.selectedText ?? draft.quote
+        var fields: [String: Any] = ["content": content, "contentPlain": plain]
         fields.merge(sync.scope) { _, scope in scope }
-        fields["selectedText"] = draft.quote
+        fields["selectedText"] = quote
+        if let remark = draft.note?.annotationId { fields["annotationId"] = remark }
         let created = try await createNote(fields, after: attempt)
         saved = AccountNote(
-          _id: created, selectedText: draft.quote, contentPlain: plain,
-          content: content, createdAt: Date().timeIntervalSince1970 * 1000)
+          _id: created, selectedText: quote, contentPlain: plain, content: content,
+          annotationId: draft.note?.annotationId, createdAt: Date().timeIntervalSince1970 * 1000)
       }
     } else if let note = draft.note {
       try await send("userNotes:remove", ["noteId": note._id])
     }
-    guard self.owner == owner, let saved,
-      let index = library.stories.firstIndex(where: { $0.id == id })
+    guard self.owner == owner, let index = library.stories.firstIndex(where: { $0.id == id })
     else { return }
     var rows = library.stories[index].sync?.noteRows ?? []
-    if text == nil {
-      rows.removeAll { $0._id == saved._id }
-    } else if let place = rows.firstIndex(where: { $0._id == saved._id }) {
-      rows[place] = saved
-    } else {
-      rows.append(saved)
+    let place = rows.firstIndex { $0._id == draft.note?._id ?? saved?._id }
+    if let saved {
+      if let place { rows[place] = saved } else { rows.append(saved) }
+    } else if let place {
+      rows.remove(at: place)
     }
     library.stories[index].sync?.noteRows = rows
     library.save()

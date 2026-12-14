@@ -11,7 +11,7 @@ settings:
     DEVELOPMENT_TEAM: WAVMJLFY95
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "1.0"
-    CURRENT_PROJECT_VERSION: "10"
+    CURRENT_PROJECT_VERSION: "11"
     TARGETED_DEVICE_FAMILY: "1,2"
     CODE_SIGN_STYLE: Automatic
 targets:
@@ -75,7 +75,7 @@ targets:
   Save:
     type: app-extension
     platform: iOS
-    sources: [Share, Shared, Glance/DeskColor.swift, Glance/DeskErrand.swift]
+    sources: [Share, Shared, Glance/DeskColor.swift, Glance/DeskErrand.swift, Glance/DeskVault.swift]
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: xyz.planetaryescape.Marginalia.Share
       SKIP_INSTALL: YES
@@ -133,10 +133,22 @@ targets:
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: xyz.planetaryescape.Marginalia.Tests
       GENERATE_INFOPLIST_FILE: YES
+  JourneyTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - Journeys
+      - path: Tests/Fixtures/account.json
+        buildPhase: resources
+    dependencies:
+      - target: Marginalia
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: xyz.planetaryescape.Marginalia.Journeys
+      GENERATE_INFOPLIST_FILE: YES
 schemes:
   Marginalia:
     build:
       targets:
         Marginalia: all
     test:
-      targets: [ReaderTests]
+      targets: [ReaderTests, JourneyTests]

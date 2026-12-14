@@ -20,18 +20,21 @@ struct Workspace: View {
   @State private var wanted: Notebook.Place?
   @State private var showDownloads = false
   @State private var unlocking = false
+  @State private var reviewing = false
   @Environment(\.scenePhase) private var phase
   @Environment(\.openURL) private var openURL
   @State private var choosingPDF = false
   @State private var libraryRequest: LibraryRequest?
   @State private var destination: Destination?
   @State private var book: BookUpload?
-  @State private var offered: URL?
+  @State private var offered: IncomingPDF?
   @State private var afterBook: Story?
   @State private var look = DeskLook.shared
   @State private var celebration = PageCelebration()
   private let door = DeskDoor.shared
-  enum Destination: Hashable { case room, feeds, settings, bible, dictionary, readers, setup, display }
+  enum Destination: Hashable {
+    case room, feeds, settings, bible, dictionary, readers, setup, display, help
+  }
   enum Room { case desk, library, notes }
 
   private var entrance: some View {
@@ -40,7 +43,7 @@ struct Workspace: View {
         .accessibilityHidden(true)
       desk
     }
-    .documentImporter(isPresented: $choosingPDF, offered: $offered) { book = BookUpload(file: $0) }
+    .documentImporter(isPresented: $choosingPDF, offered: $offered, arrive: arrive, add: upload)
     .onOpenURL(perform: arrive)
     .onContinueUserActivity(CSSearchableItemActionType) { activity in
       let id = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String
@@ -61,18 +64,56 @@ struct Workspace: View {
         signIn: {
           book = nil
           signIn { book = upload }
+        },
+        choose: {
+          book = nil
+          choosingPDF = true
         })
     }
-    .overlay {
-      if library.importingPDF || arriving || opening.active != nil {
-        ProgressView(library.importingPDF ? "Reading PDF" : "Opening")
-          .font(.system(.body, design: .serif)).foregroundStyle(DeskColor.ink)
-          .padding(20).background(DeskColor.surface, in: .rect(cornerRadius: 10))
-          .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(DeskColor.rule) }
-      }
-    }
+    .overlay { progress }
     .onChange(of: library.stories.map(\.id)) { if arriving { answer(door.errand) } }
     .onChange(of: library.failures) { if arriving { answer(door.errand) } }
+  }
+
+  @ViewBuilder private var progress: some View {
+    if library.importingPDF || arriving || opening.active != nil {
+      VStack(spacing: 6) {
+        ProgressView(library.importingPDF ? "Reading PDF" : "Opening")
+        if opening.active != nil {
+          Button("Cancel") { opening.cancel() }.buttonStyle(DeskLink())
+        }
+      }
+      .font(.system(.body, design: .serif)).foregroundStyle(DeskColor.ink)
+      .padding(20).background(DeskColor.surface, in: .rect(cornerRadius: 10))
+      .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(DeskColor.rule) }
+    }
+  }
+
+  private func opens(_ content: some View, when showing: Bool) -> some View {
+    content
+      .alert(
+        "Couldn’t open this article",
+        isPresented: Binding(
+          get: { showing && opening.failure != nil }, set: { if !$0 { opening.failure = nil } })
+      ) {
+        if WayOn(opening.failure ?? "") == .signIn {
+          Button("Sign in") { signIn { opening.again() } }
+        } else if opening.retriable {
+          Button("Try again") { opening.again() }
+        }
+        Button("Cancel", role: .cancel) {}
+      } message: {
+        Text(opening.failure ?? "")
+      }
+      .sheet(
+        isPresented: Binding(
+          get: { showing && signingIn }, set: { if !$0 { signingIn = false } }),
+        onDismiss: {
+          let next = afterSignIn
+          afterSignIn = nil
+          if account.owner != nil { next?() }
+        }
+      ) { SignIn() }
   }
 
   @ViewBuilder private var listening: some View {
@@ -83,16 +124,12 @@ struct Workspace: View {
   }
 
   var body: some View {
-    covered
-      .alert(
-        "Couldn’t open this article",
-        isPresented: Binding(
-          get: { opening.failure != nil }, set: { if !$0 { opening.failure = nil } })
-      ) {
-        if let wanted { Button("Try again") { open(wanted) } }
-        Button("Cancel", role: .cancel) {}
+    opens(covered, when: article == nil)
+      .alert("Your changes haven’t synced", isPresented: $reviewing) {
+        Button("Try again") { Task { await account.flush() } }
+        Button("Not now", role: .cancel) {}
       } message: {
-        Text(opening.failure ?? "")
+        Text(account.syncIssue ?? "They’re safe on this device.")
       }
       .environment(account)
       .environment(celebration)
@@ -107,9 +144,17 @@ struct Workspace: View {
         library.pdfToOpen = nil
         read(story)
       }
+      .onChange(of: library.sharedPDF, initial: true) { _, pdf in
+        guard let pdf, let story = library.stories.first(where: { $0.id == pdf.id }) else { return }
+        library.sharedPDF = nil
+        offer(.shared(pdf, title: story.title))
+      }
       .onAppear {
         account.library = library
         if let owner = account.owner { library.activate(owner) }
+        #if DEBUG
+          Rehearsal.current?.begin(account)
+        #endif
         account.reconnect()
         library.onSave = { [weak account = account] in account?.queueSync() }
       }
@@ -122,41 +167,54 @@ struct Workspace: View {
         answer(door.errand)
       }
       .onChange(of: account.owner) { previous, _ in
-        guard previous != nil else { return }
+        guard previous != nil, account.owner != nil || account.offlineOwner == nil else { return }
         destination = nil
         showDownloads = false
       }
       .onChange(of: library.loadFailure) { answer(door.errand) }
+      .onChange(of: Set([article?.id, player.story?.id].compactMap(\.self)), initial: true) {
+        library.reading = $1
+      }
       .fullScreenCover(item: $article) { original in
-        NavigationStack {
-          Reader(
-            story: binding(original), startAt: startAt, focusing: focusing, changeChapter: { read($0) },
-            visit: visit, turn: turn
-          )
-          .id("\(original.id)\(visits)")
-          .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-              Button("Back", systemImage: "chevron.backward") { article = nil }
+        opens(
+          NavigationStack {
+            Reader(
+              story: binding(original), startAt: startAt, focusing: focusing,
+              changeChapter: { read($0) },
+              visit: visit, turn: turn
+            )
+            .id("\(original.id)\(visits)")
+            .toolbar {
+              ToolbarItem(placement: .cancellationAction) {
+                Button("Back", systemImage: "chevron.backward") { article = nil }
+              }
+            }
+            .safeAreaInset(edge: .bottom) {
+              VStack(spacing: 0) {
+                if account.owner == nil, original.accountID != nil {
+                  if library.loadFailure != nil {
+                    bar(
+                      "Your downloads won’t open, so new notes last only while Marginalia stays open. Connect to your account to keep them."
+                    )
+                  } else if account.signedOut {
+                    bar("You’re signed out. Your notes stay on this device until you sign in.")
+                  }
+                }
+                listening
+              }
             }
           }
-          .safeAreaInset(edge: .bottom) { listening }
-        }
-        .celebrates(celebration)
+          .overlay { progress }, when: true
+        )
+        .celebrates(celebration).notices()
       }
+      .notices(when: article == nil)
       .celebrates(celebration, when: article == nil)
       .task(id: "\(account.owner ?? "")-\(phase == .active)-\(article != nil)") {
         guard phase == .active else { return }
         await celebration.follow(account, every: .seconds(article == nil ? 60 : 30))
       }
       .sheet(isPresented: $adding) { ImportView() }
-      .sheet(
-        isPresented: $signingIn,
-        onDismiss: {
-          let next = afterSignIn
-          afterSignIn = nil
-          if account.owner != nil { next?() }
-        }
-      ) { SignIn() }
       .onChange(of: phase) { _, newValue in
         if newValue == .active {
           account.reconnect()
@@ -165,22 +223,76 @@ struct Workspace: View {
       }
   }
 
+  private func bar(_ words: String) -> some View {
+    HStack {
+      Text(words)
+        .font(.footnote).fixedSize(horizontal: false, vertical: true)
+      Spacer(minLength: 12)
+      SignInButton().buttonStyle(DeskLink())
+    }
+    .padding(.horizontal, 20).padding(.vertical, 8)
+    .background(DeskColor.surface).foregroundStyle(DeskColor.ink)
+  }
+
   private func arrive(_ url: URL) {
     if !url.isFileURL {
-      if let errand = DeskErrand(url) { door.errand = errand }
+      if let errand = DeskErrand(url) {
+        door.errand = errand
+      } else {
+        library.message = "This link doesn’t open anything in Marginalia."
+      }
     } else if BookUpload.isBook(url) {
       article = nil
       adding = false
       signingIn = false
       book = BookUpload(file: url)
     } else {
-      if account.owner != nil {
-        article = nil
-        adding = false
-        signingIn = false
-      }
-      offered = url
+      offer(.file(url))
     }
+  }
+
+  private func offer(_ pdf: IncomingPDF) {
+    if account.signedIn {
+      article = nil
+      adding = false
+      signingIn = false
+    }
+    offered = pdf
+  }
+
+  private func upload(_ pdf: IncomingPDF) {
+    switch pdf {
+    case .file(let url): book = BookUpload(file: url)
+    case .shared(let shared, _): adopt(shared)
+    }
+  }
+
+  private func adopt(_ pdf: SharedPDF) {
+    wanted = nil
+    opening.begin(pdf.id.uuidString) {
+      do { read(try await account.adopt(pdf)) } catch let error where !Task.isCancelled {
+        library.message =
+          "\(unsaved(error)) The PDF is still in Downloads. If it is long, use Open PDF or EPUB."
+      }
+    }
+  }
+
+  private func keepText(_ story: Story) {
+    guard account.owner != nil else {
+      signIn { keepText(story) }
+      return
+    }
+    wanted = nil
+    opening.begin(story.id.uuidString) {
+      do {
+        _ = try await account.adopt(SharedPDF(id: story.id, fresh: false))
+        library.message = "Saved to your account."
+      } catch let error where !Task.isCancelled { library.message = unsaved(error) }
+    }
+  }
+
+  private func unsaved(_ error: Error) -> String {
+    error.told("Your account didn’t save this. Check your connection and try again.")
   }
 
   private func openBook() {
@@ -199,7 +311,7 @@ struct Workspace: View {
   }
 
   private func answer(_ errand: DeskErrand?) {
-    guard let errand, library.loadFailure == nil else { return }
+    guard let errand else { return }
     switch errand {
     case .desk:
       door.errand = nil
@@ -242,13 +354,15 @@ struct Workspace: View {
       adding = false
       signingIn = false
       book = nil
-        if listening { player.start(story, at: story.audioPosition) }
+      if listening { player.start(story, at: story.audioPosition) }
       read(story, at: listening ? story.audioPosition : nil)
     case .empty:
       door.errand = nil
       home()
       if id != nil { library.message = "This article is no longer on this device." }
-    case .locked: home()
+    case .locked:
+      home()
+      if account.failed || account.signedOut { unlockDownloads() }
     }
   }
 
@@ -289,7 +403,7 @@ struct Workspace: View {
           count == 0
           ? "No new articles to download."
           : "Downloaded \(count) \(count == 1 ? "article" : "articles")."
-      } catch { library.message = error.localizedDescription }
+      } catch { library.message = error.plain }
     }
   }
 
@@ -317,6 +431,8 @@ struct Workspace: View {
     case .readers: show(.desk, .readers)
     case .setup: show(.desk, .setup)
     case .display: show(.desk, .display)
+    case .studyHelp: show(.desk, .help)
+    case .time(let minutes): door.errand = .time(minutes)
     case .desk: home()
     }
   }
@@ -371,35 +487,29 @@ struct Workspace: View {
     }
   }
 
-  @ViewBuilder private var desk: some View {
-    if let failure = library.loadFailure {
-      ContentUnavailableView {
-        Label("Couldn’t open your downloads", systemImage: "book.closed")
-      } description: {
-        Text(failure)
-      } actions: {
-        Button("Try again") { Task { await library.receive() } }.buttonStyle(DeskButton())
-      }
-    } else {
+  private var desk: some View {
+    Group {
       TabView(selection: $tab) {
         Tab("Desk", systemImage: "book", value: Room.desk) {
           NavigationStack {
             OfflineDesk(
               lastRead: lastRead, open: { read($0) }, add: { adding = true },
               importAccount: downloadUnread, signIn: { signIn() }, visit: visit,
-              choose: { choosingPDF = true }
+              choose: { choosingPDF = true }, unlock: unlockDownloads, receive: arrive
             )
             .navigationTitle("Marginalia").navigationBarTitleDisplayMode(.inline)
             .navigationDestination(item: $destination) { choice in
               switch choice {
               case .dictionary: DeviceDictionary(open: { read($0, at: $1) })
-              case .room: ReadingRoom(
-                  open: { read($0, at: $0.position) }, visit: visit, signIn: { signIn() })
+              case .room:
+                ReadingRoom(
+                  open: { read($0, at: $0.position) }, visit: visit)
               case .feeds: FeedSources()
               case .bible: BibleShelf(visit: visit)
               case .settings: ReaderSettings()
               case .readers: ReaderAccessView()
               case .setup: OwnerSetup()
+              case .help: DeepStudyHelp()
               case .display: ReadingDisplay(visit: visit)
               }
             }
@@ -448,15 +558,16 @@ struct Workspace: View {
               }
             }
             .safeAreaInset(edge: .bottom) {
-              if account.owner == nil && library.activeAccount == nil && account.offlineOwner != nil
+              if account.owner == nil, library.activeAccount == nil, account.offlineOwner != nil,
+                !library.stories.isEmpty
               {
                 Button(
                   "Unlock offline downloads", systemImage: "lock.open", action: unlockDownloads
                 )
                 .disabled(unlocking).font(.subheadline)
-              } else if let issue = account.syncIssue {
-                Button("Sync interrupted. Review") { library.message = issue }
-                  .font(.subheadline)
+              } else if account.owner != nil, account.syncIssue != nil {
+                Button("Some changes haven’t synced. Review") { reviewing = true }
+                  .buttonStyle(DeskLink())
               } else if !library.pending.isEmpty {
                 Button(
                   library.loading.isEmpty ? "Review waiting downloads" : "Downloading articles…"
@@ -473,14 +584,15 @@ struct Workspace: View {
           Group {
             if account.owner != nil && !showDownloads {
               AccountLibrary(
-                open: { read($0) }, downloads: { showDownloads = true }, visit: visit, signIn: { signIn() },
+                open: { read($0) }, downloads: { showDownloads = true }, visit: visit,
+                signIn: { signIn() },
                 request: $libraryRequest)
             } else {
               DeskView(
                 open: { read($0) },
                 showLibrary: {
                   if account.owner == nil { signIn() } else { showDownloads = false }
-                }, importAccount: downloadUnread, keep: keep,
+                }, importAccount: downloadUnread, keep: keep, keepText: keepText,
                 openCopy: { visit(AccountCopy.address($0)) })
             }
           }
@@ -523,7 +635,7 @@ struct Workspace: View {
     if story.accountID != nil && story.accountID == account.owner {
       Task {
         do { try await account.reconcile(story.id, refresh: true) } catch {
-          account.syncIssue = error.localizedDescription
+          if !(error is CancellationError) { account.syncIssue = error.plain }
         }
       }
     }
@@ -560,7 +672,8 @@ struct LocalNotes: View {
                         .foregroundStyle(DeskColor.muted)
                     }
                     if let answer = story.keptAnswers?[index] {
-                      Text("Marginalia · " + AnswerText.plain(answer)).font(.callout).foregroundStyle(DeskColor.muted)
+                      Text("Marginalia · " + AnswerText.plain(answer)).font(.callout)
+                        .foregroundStyle(DeskColor.muted)
                     }
                   }
                 }.buttonStyle(.plain)
@@ -582,7 +695,7 @@ struct LocalNotes: View {
       }.listStyle(.plain).navigationTitle("Notes")
         .overlay {
           if marked.isEmpty {
-            ContentUnavailableView(
+            PaperBlank(
               "No notes yet", systemImage: "pencil.line",
               description: Text("Tap a paragraph in a download to keep a thought."))
           }

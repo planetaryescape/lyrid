@@ -57,11 +57,11 @@ struct ReadingRoom: View {
   @Environment(PageCelebration.self) private var celebration
   let open: (Story) -> Void
   let visit: (URL) -> Void
-  let signIn: () -> Void
   @State private var dictionary = false
   @State private var date = RoomDate()
   @State private var period = RoomPeriod.month
   @State private var revision = UUID()
+  @State private var trouble = RoomTrouble()
   @Environment(\.scenePhase) private var phase
 
   var body: some View {
@@ -84,6 +84,12 @@ struct ReadingRoom: View {
                     .buttonStyle(DeskLink())
                 }
               }
+              if trouble.widespread {
+                VStack(alignment: .leading, spacing: 4) {
+                  Problem("Couldn’t load your reading. Check your connection and try again.")
+                  Button("Try again", action: refresh).buttonStyle(DeskLink())
+                }
+              }
               reports.id(period)
               Button("Open the quiet display") {
                 visit(AccountReader.root.appending(path: "display"))
@@ -92,7 +98,9 @@ struct ReadingRoom: View {
           }
           .frame(maxWidth: 660, alignment: .leading)
           .padding()
+          .frame(maxWidth: .infinity)
           .id(revision).id(owner)
+          .environment(trouble).environment(\.refreshRoom, refresh)
         }
         .refreshable { refresh() }
         .onChange(of: phase) { _, value in
@@ -114,13 +122,7 @@ struct ReadingRoom: View {
           }
         }
       } else {
-        ContentUnavailableView {
-          Label("Sign in to see your reading", systemImage: "book.closed")
-        } description: {
-          Text("Connect your Marginalia account to see your reading history and dictionary.")
-        } actions: {
-          Button("Sign in", action: signIn)
-        }
+        SignedOutBlank("Sign in to see your reading", systemImage: "book.closed")
       }
     }
     .onPaper().navigationTitle(dictionary ? "Dictionary" : "Your reading")
@@ -128,6 +130,7 @@ struct ReadingRoom: View {
 
   private func refresh() {
     date = RoomDate()
+    trouble.failed = []
     revision = UUID()
   }
 
@@ -164,6 +167,15 @@ struct ReadingRoom: View {
   }
 }
 
+@MainActor @Observable final class RoomTrouble {
+  var failed = Set<String>()
+  var widespread: Bool { failed.count > 2 }
+}
+
+extension EnvironmentValues {
+  @Entry var refreshRoom: @MainActor () -> Void = {}
+}
+
 @MainActor @Observable final class RoomLoad<Value: Decodable> {
   private(set) var value: Value?
   private(set) var failure: String?
@@ -176,7 +188,7 @@ struct ReadingRoom: View {
       try Task.checkCancellation()
       value = loaded
     } catch {
-      if !Task.isCancelled { failure = error.localizedDescription }
+      if !Task.isCancelled { failure = error.plain }
     }
   }
 }
@@ -187,6 +199,7 @@ struct RoomPanel<Value: Decodable, Content: View>: View {
   let path: String
   let args: [String: Any]
   let content: (Value) -> Content
+  @Environment(RoomTrouble.self) private var trouble: RoomTrouble?
   @State private var load = RoomLoad<Value>()
   @State private var attempt = 0
 
@@ -205,10 +218,12 @@ struct RoomPanel<Value: Decodable, Content: View>: View {
       if let value = load.value {
         content(value)
       } else if let failure = load.failure {
-        VStack(alignment: .leading) {
-          Text("Couldn’t load \(title.lowercased()).").font(.headline)
-          Text(failure).foregroundStyle(DeskColor.muted)
-          Button("Try again") { attempt += 1 }.frame(minHeight: 44)
+        if trouble?.widespread != true {
+          VStack(alignment: .leading) {
+            Text("Couldn’t load \(title.lowercased()).").font(.headline)
+            Text(failure).foregroundStyle(DeskColor.muted)
+            Button("Try again") { attempt += 1 }.buttonStyle(RoomyButton())
+          }
         }
       } else {
         ProgressView(title)
@@ -216,6 +231,11 @@ struct RoomPanel<Value: Decodable, Content: View>: View {
     }
     .task(id: attempt) {
       await load.fetch { try await account.query(path, args) }
+      if load.failure == nil {
+        trouble?.failed.remove(title)
+      } else {
+        trouble?.failed.insert(title)
+      }
     }
   }
 }
@@ -250,13 +270,13 @@ struct RoomArticle: View {
         loading = true
       } label: {
         HStack {
-          Text(title).multilineTextAlignment(.leading).frame(minHeight: 44)
+          Text(title).multilineTextAlignment(.leading)
           if loading { ProgressView() }
         }
-      }.disabled(loading)
+      }.buttonStyle(RoomyButton()).disabled(loading)
       if let failure {
         Text(failure).foregroundStyle(DeskColor.muted)
-        Button("Try again") { loading = true }.frame(minHeight: 44)
+        Button("Try again") { loading = true }.buttonStyle(RoomyButton())
       }
     }
     .task(id: loading) {
@@ -269,7 +289,7 @@ struct RoomArticle: View {
         story.position = place.index(in: story)
         open(story)
       } catch {
-        if !Task.isCancelled { failure = error.localizedDescription }
+        if !Task.isCancelled { failure = error.plain }
       }
     }
   }

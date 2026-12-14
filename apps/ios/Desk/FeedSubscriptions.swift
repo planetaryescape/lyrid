@@ -12,6 +12,17 @@ struct FeedSubscription: Decodable, Identifiable {
 }
 
 extension FeedSubscription {
+  var trouble: String? {
+    guard let lastError else { return nil }
+    if ["404", "410"].contains(where: lastError.contains) {
+      return "This feed is no longer at this address. Find its new address, or unsubscribe."
+    }
+    if ["401", "403", "429"].contains(where: lastError.contains) {
+      return "The site refused the last check. Marginalia tries again later."
+    }
+    return "The last check didn’t finish. Marginalia tries again later."
+  }
+
   init(_ feed: StoryFeed) {
     self.init(
       _id: feed._id, title: feed.title, url: "", isActive: feed.isActive, lastFetchedAt: nil,
@@ -52,6 +63,17 @@ struct FeedReadwise: Decodable {
   let checkedAt, syncedAt: Double?
   let pendingAnnotations: Int?
   let progress: Progress?
+
+  var refused: Bool {
+    guard let error = error?.lowercased() else { return false }
+    return ["401", "403", "token", "unauthor"].contains(where: error.contains)
+  }
+  var trouble: String? {
+    guard error != nil else { return nil }
+    return refused
+      ? "Readwise no longer accepts your token. Connect again with a new one."
+      : "The last sync stopped before the end. Your articles are safe."
+  }
 }
 
 @MainActor @Observable final class FeedSubscriptions {

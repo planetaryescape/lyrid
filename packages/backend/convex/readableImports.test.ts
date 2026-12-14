@@ -422,6 +422,46 @@ describe("readable publication and durable optional indexing", () => {
       content: input.content,
     });
   });
+  it("keeps pasted text once per reader, as plain paragraphs", async () => {
+    const f = await secondReaderTest(modules);
+    const text = {
+      title: " Tea ",
+      text: "Leaves & water <hot>\r\n\r\n  Wait four minutes.  ",
+      author: "Ada",
+    };
+    const { articleId } = await f.owner.action(api.actions.addText.add, text);
+    expect(await row(f, articleId)).toMatchObject({
+      title: "Tea",
+      author: "Ada",
+      url: "",
+      contentHtml:
+        "<p>Leaves &amp; water &lt;hot&gt;</p><p>Wait four minutes.</p>",
+      extractionStatus: "extracted",
+    });
+    expect(await f.owner.action(api.actions.addText.add, text)).toEqual({
+      articleId,
+    });
+    const other = await f.owner.action(api.actions.addText.add, {
+      ...text,
+      text: "Another text.",
+    });
+    expect(other.articleId).not.toBe(articleId);
+    const theirs = await f.reader.action(api.actions.addText.add, text);
+    expect(theirs.articleId).not.toBe(articleId);
+    expect(extract).not.toHaveBeenCalled();
+  });
+  it("says why pasted text can't be kept", async () => {
+    const f = await secondReaderTest(modules);
+    await expect(
+      f.owner.action(api.actions.addText.add, { title: "Tea", text: " \n " }),
+    ).rejects.toThrow("There's no text to save.");
+    await expect(
+      f.owner.action(api.actions.addText.add, {
+        title: "Tea",
+        text: "word ".repeat(200_000),
+      }),
+    ).rejects.toThrow("too long to keep in your account");
+  });
   it("caps paid indexing concurrency per library and wakes waiting articles without consuming a retry", async () => {
     const f = await secondReaderTest(modules);
     const ids = await Promise.all(

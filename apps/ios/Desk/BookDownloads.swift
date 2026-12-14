@@ -54,7 +54,8 @@ import Observation
         if reader == nil {
           stop(
             book,
-            "The download stopped because your account isn’t connected. Reconnect and try again.")
+            "The download stopped because your account isn’t connected. Try again when you’re online."
+          )
         } else {
           jobs[book] = nil
         }
@@ -68,7 +69,7 @@ import Observation
         switch error {
         case ReaderError.empty: readable = false
         default:
-          stop(book, error.localizedDescription)
+          stop(book, error.plain)
           return
         }
       }

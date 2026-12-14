@@ -11,7 +11,18 @@ extension View {
   static func dress() {
     let ink = UIColor { UIColor(DeskColor.ink).resolvedColor(with: $0) }
     UINavigationBar.appearance().titleTextAttributes = [.foregroundColor: ink]
-    UINavigationBar.appearance().largeTitleTextAttributes = [.foregroundColor: ink]
+    UINavigationBar.appearance().largeTitleTextAttributes = [
+      .foregroundColor: ink, .font: largeTitle, .kern: -0.6,
+    ]
+    UISearchTextField.appearance().backgroundColor = UIColor {
+      UIColor(DeskColor.chip).resolvedColor(with: $0)
+    }
+  }
+
+  private static var largeTitle: UIFont {
+    let plain = UIFont.systemFont(ofSize: 36, weight: .light)
+    let serif = plain.fontDescriptor.withDesign(.serif).map { UIFont(descriptor: $0, size: 36) }
+    return UIFontMetrics(forTextStyle: .largeTitle).scaledFont(for: serif ?? plain)
   }
 }
 
@@ -37,6 +48,66 @@ struct PaperForm<Rows: View>: View {
 
   var body: some View {
     Form { Group { rows }.listRowBackground(DeskColor.surface) }.onPaper()
+  }
+}
+
+struct PaperBlank<Name: View, Words: View, Choices: View>: View {
+  private let name: Name
+  private let words: Words
+  private let choices: Choices
+
+  init(
+    @ViewBuilder label: () -> Name, @ViewBuilder description: () -> Words,
+    @ViewBuilder actions: () -> Choices
+  ) {
+    name = label()
+    words = description()
+    choices = actions()
+  }
+
+  var body: some View {
+    VStack(spacing: 12) {
+      name.labelStyle(BlankLabel()).accessibilityAddTraits(.isHeader)
+      words.font(.subheadline).foregroundStyle(DeskColor.muted)
+      VStack(spacing: 14) { choices }.padding(.top, 6)
+    }
+    .multilineTextAlignment(.center)
+    .padding(.horizontal, 24).padding(.vertical, 40)
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+}
+
+extension PaperBlank where Words == EmptyView {
+  init(@ViewBuilder label: () -> Name, @ViewBuilder actions: () -> Choices) {
+    self.init(label: label, description: { EmptyView() }, actions: actions)
+  }
+}
+
+extension PaperBlank where Name == Label<Text, Image>, Words == Text?, Choices == EmptyView {
+  init(_ title: String, systemImage: String, description: Text? = nil) {
+    self.init {
+      Label(title, systemImage: systemImage)
+    } description: {
+      description
+    } actions: {
+      EmptyView()
+    }
+  }
+
+  init(search text: String) {
+    self.init(
+      text.trimmed.isEmpty ? "No results" : "No results for “\(text.trimmed)”",
+      systemImage: "magnifyingglass", description: Text("Check the spelling, or try other words."))
+  }
+}
+
+private struct BlankLabel: LabelStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    VStack(spacing: 14) {
+      configuration.icon.font(.system(size: 40, weight: .light)).foregroundStyle(DeskColor.muted)
+        .accessibilityHidden(true)
+      configuration.title.font(.system(.title2, design: .serif)).foregroundStyle(DeskColor.ink)
+    }
   }
 }
 
@@ -72,9 +143,64 @@ struct Problem: View {
   init(_ text: String) { self.text = text }
 
   var body: some View {
-    Text(text).font(.subheadline).foregroundStyle(DeskColor.ink)
-      .padding(.leading, 12)
-      .overlay(alignment: .leading) { Rectangle().fill(DeskColor.pencil).frame(width: 2) }
-      .fixedSize(horizontal: false, vertical: true)
+    VStack(alignment: .leading, spacing: 4) {
+      Text(text).font(.subheadline).foregroundStyle(DeskColor.ink)
+        .padding(.leading, 12)
+        .overlay(alignment: .leading) { Rectangle().fill(DeskColor.pencil).frame(width: 2) }
+        .fixedSize(horizontal: false, vertical: true)
+      WayOnButton(text)
+    }
+  }
+}
+
+struct SnugLabel: LabelStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    HStack(spacing: 10) {
+      configuration.icon.accessibilityHidden(true)
+      configuration.title.lineLimit(1).fixedSize()
+    }
+  }
+}
+
+struct PaperFold: DisclosureGroupStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Button {
+        withAnimation(.snappy) { configuration.isExpanded.toggle() }
+      } label: {
+        HStack(spacing: 12) {
+          configuration.label.multilineTextAlignment(.leading)
+          Spacer(minLength: 0)
+          Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+            .foregroundStyle(DeskColor.muted)
+            .rotationEffect(.degrees(configuration.isExpanded ? 90 : 0))
+            .accessibilityHidden(true)
+        }.frame(minHeight: 44).contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityValue(configuration.isExpanded ? "Open" : "Folded")
+      if configuration.isExpanded { configuration.content }
+    }
+  }
+}
+
+struct RoomyButton: ButtonStyle {
+  @Environment(\.isEnabled) private var enabled
+
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+      .contentShape(Rectangle())
+      .opacity(configuration.isPressed ? 0.55 : enabled ? 1 : 0.5)
+  }
+}
+
+struct RoomyIcon: ButtonStyle {
+  @Environment(\.isEnabled) private var enabled
+
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label.labelStyle(.iconOnly)
+      .frame(width: 44, height: 44).contentShape(Rectangle())
+      .opacity(configuration.isPressed ? 0.55 : enabled ? 1 : 0.5)
   }
 }

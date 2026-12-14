@@ -11,15 +11,18 @@ struct AccountDeletion: View {
   var body: some View {
     PaperForm {
       Section {
-        TextField("Type \(Self.confirmation) to confirm", text: $typed)
-          .autocorrectionDisabled().textInputAutocapitalization(.characters)
+        TextField(
+          "Type \(Self.confirmation) to confirm", text: $typed,
+          prompt: .quiet("Type \(Self.confirmation) to confirm")
+        )
+        .autocorrectionDisabled().textInputAutocapitalization(.characters)
         Button(busy ? "Deleting…" : "Delete my account", role: .destructive, action: remove)
           .disabled(typed != Self.confirmation)
         if let problem { Problem(problem) }
       } footer: {
         Text(
           "This removes your library, notes, highlights, saved keys, app tokens and Readwise connection, then your sign-in. It also removes your account articles from this device. This can’t be undone."
-        )
+        ).foregroundStyle(DeskColor.muted)
       }
     }
     .navigationTitle("Delete my account")
@@ -41,7 +44,7 @@ struct AccountDeletion: View {
       library.stories.removeAll { $0.accountID == owner }
       library.save()
       do { try await account.signOut() } catch {
-        account.connected(nil)
+        account.connected(nil, leaving: true)
         account.connect()
       }
     }

@@ -55,6 +55,22 @@ import XCTest
     XCTAssertEqual(AnswerText.plain("See [half](https://a.c"), "See half")
   }
 
+  func testAnAnswerHidesItsHeadingAndListMarks() {
+    let blocks = AnswerText.blocks(
+      "## Tea\n1. [Green](/read/a1)\n2) Black\n\n- Only one\n\n### Also\n* Salt\n* Rice\nAnd more.")
+    for block in blocks {
+      for text in [block.text] + block.items {
+        XCTAssertNil(text.firstMatch(of: /^\s*(#{1,6}|[-*•]|\d+[.)])\s/), text)
+      }
+    }
+    XCTAssertEqual(blocks.map(\.text), ["**Tea**", "", "", "**Also**", ""])
+    XCTAssertEqual(
+      blocks.map(\.items),
+      [[], ["[Green](/read/a1)", "Black"], ["Only one"], [], ["Salt", "Rice And more."]])
+    XCTAssertEqual(blocks.map(\.marks), [[], ["1.", "2."], ["•"], [], ["•", "•"]])
+    XCTAssertEqual(blocks.map(\.id), Array(0..<5))
+  }
+
   func testANoteKeepsItsFormattingThroughTheAccount() {
     let written = "# Why\nIt is **bold** & <odd>\n- one\n- two\n> said"
     let html = NoteMarkup.html(written)
@@ -136,6 +152,9 @@ import XCTest
     let id = library.stories[0].id
     var sent = [(String, [String: Any])]()
     reader.transport = { _, path, args in
+      if path == "userNotes:getBody" {
+        return Data(#"{"content":"<p><strong>Yes</strong></p>"}"#.utf8)
+      }
       sent.append((path, args))
       return Data("\"n1\"".utf8)
     }
@@ -238,7 +257,8 @@ import XCTest
     for _ in 0..<200 where conversations.live[thread.id] != nil {
       try await Task.sleep(for: .milliseconds(10))
     }
-    XCTAssertEqual(library.thread(thread.id, in: library.stories[0].id)?.transcript, "It means tea ¶2.")
+    XCTAssertEqual(
+      library.thread(thread.id, in: library.stories[0].id)?.transcript, "It means tea ¶2.")
     do {
       _ = try await Companion.answer(
         cloud: { throw Refusal(reason: "You have used today’s answers.") }, device: nil)

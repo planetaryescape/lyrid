@@ -23,18 +23,21 @@ struct GlanceProvider: TimelineProvider {
       progress: 0.4))
 
   func placeholder(in context: Context) -> GlanceEntry {
-    GlanceEntry(date: .now, glance: Self.sample)
+    entry(Self.sample)
+  }
+
+  private func entry(_ glance: DeskGlance) -> GlanceEntry {
+    DeskLook.shared.follow()
+    return GlanceEntry(date: .now, glance: glance)
   }
 
   func getSnapshot(in context: Context, completion: @escaping (GlanceEntry) -> Void) {
     let saved = DeskGlance.read()
-    completion(
-      GlanceEntry(
-        date: .now, glance: context.isPreview && saved.current == nil ? Self.sample : saved))
+    completion(entry(context.isPreview && saved.current == nil ? Self.sample : saved))
   }
 
   func getTimeline(in context: Context, completion: @escaping (Timeline<GlanceEntry>) -> Void) {
-    completion(Timeline(entries: [GlanceEntry(date: .now, glance: .read())], policy: .never))
+    completion(Timeline(entries: [entry(.read())], policy: .never))
   }
 }
 

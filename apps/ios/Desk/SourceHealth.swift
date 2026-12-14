@@ -11,14 +11,16 @@ struct SourceHealth: Decodable, Equatable {
   let failed: Double?
   let failingTitle: String?
 
-  static func report(_ feeds: SourceHealth?, _ readwise: FeedReadwise?, now: Date = .now) -> Report {
+  static func report(_ feeds: SourceHealth?, _ readwise: FeedReadwise?, now: Date = .now) -> Report
+  {
     if readwise?.error != nil { return Report(line: "Readwise sync failed.", failed: true) }
     guard let feeds, feeds.ready, let total = feeds.total, let readwise else {
       return Report(line: "Checking source status…")
     }
     let failed = Int(feeds.failed ?? 0)
     if failed == 1 {
-      return Report(line: "“\(feeds.failingTitle ?? "A source")” couldn’t be fetched.", failed: true)
+      return Report(
+        line: "“\(feeds.failingTitle ?? "A source")” couldn’t be fetched.", failed: true)
     }
     if failed > 1 { return Report(line: "\(failed) sources couldn’t be fetched.", failed: true) }
     let sync =
@@ -42,14 +44,16 @@ struct SourceHealthRow: View {
   @Environment(AccountReader.self) private var account
   let readwise: FeedReadwise?
   let refreshing: Bool
+  let again: () -> Void
   @State private var feeds: SourceHealth?
   @State private var unknown = false
 
   var body: some View {
     VStack(alignment: .leading) {
       if unknown {
-        Text("Source status unavailable. Pull down to check again.")
+        Text("Couldn’t check whether your sources work.")
           .font(.subheadline).foregroundStyle(DeskColor.pencil)
+        Button("Check again", action: again).buttonStyle(DeskLink())
       } else {
         let report = SourceHealth.report(feeds, readwise)
         if report.failed {

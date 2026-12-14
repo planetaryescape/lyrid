@@ -10,7 +10,11 @@ import SwiftUI
   static let shortest = 12
 
   var step = Step.passkey {
-    didSet { if step != oldValue { problem = nil } }
+    didSet {
+      guard step != oldValue else { return }
+      problem = nil
+      waiting = false
+    }
   }
   var email = ""
   var password = ""
@@ -21,6 +25,7 @@ import SwiftUI
   private(set) var busy = false
   var problem: String?
   private(set) var answer = ""
+  private(set) var waiting = false
 
   static func invitation(in text: String) -> String? {
     let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -34,7 +39,8 @@ import SwiftUI
   }
 
   var ready: Bool {
-    switch step {
+    if waiting { return true }
+    return switch step {
     case .passkey: true
     case .password: !email.trimmed.isEmpty && !password.isEmpty
     case .code, .recovery: !code.trimmed.isEmpty
@@ -46,6 +52,7 @@ import SwiftUI
 
   func submit(_ account: AccountReader) async -> Bool {
     await run {
+      if waiting { return await enter(account) }
       switch step {
       case .password:
         let entry: Entry = try await account.auth(
@@ -107,10 +114,13 @@ import SwiftUI
   }
 
   private func enter(_ account: AccountReader) async -> Bool {
+    waiting = false
     switch await account.admit() {
     case .welcome: return true
     case .refused: step = .refused
-    case .waiting: problem = "You’re signed in, but your library didn’t answer. Try again."
+    case .waiting:
+      waiting = true
+      problem = "You’re in, but your library didn’t answer. Try opening it again."
     }
     return false
   }
@@ -136,9 +146,10 @@ import SwiftUI
     guard let failure = error as? DoorFailure else {
       return error is ASAuthorizationError
         ? "Passkey sign-in didn’t finish. Try again or use your password."
-        : error.localizedDescription
+        : error.plain
     }
     if failure.limited { return "Too many attempts. Wait a minute and try again." }
+    if failure.status >= 500 { return ReaderError.service.rawValue }
     switch step {
     case .passkey:
       return failure.code == "PASSKEY_NOT_FOUND"
@@ -156,7 +167,7 @@ import SwiftUI
           ? "This invitation can’t be used. Check that you’re using the invited email, or ask for a new link."
           : "Couldn’t create your account. Try again, or ask for a new invitation."
       }
-    case .request, .sent, .refused: return ReaderError.unreachable.localizedDescription
+    case .request, .sent, .refused: return ReaderError.unreachable.rawValue
     }
   }
 }
@@ -207,6 +218,7 @@ struct SignIn: View {
     }
     .tint(DeskColor.ink)
     .interactiveDismissDisabled(form.busy)
+    .onChange(of: account.owner) { _, owner in if owner != nil, !form.busy { dismiss() } }
   }
 
   private var heading: some View {
@@ -238,7 +250,7 @@ struct SignIn: View {
       "Marginalia is a small, invite-only reader. Leave your details and the owner may send you an invite."
     case .sent: form.answer
     case .refused:
-      "This account can’t open the reader. It may be turned off, or it was never approved. Sign out to use a different account."
+      "This account can’t open the reader. It may be turned off, or it was never approved. Ask the owner who invited you, or sign out to use a different account."
     }
   }
 
@@ -272,6 +284,10 @@ struct SignIn: View {
       }
     case .passkey, .sent, .refused: EmptyView()
     }
+    if form.step == .password {
+      Text("Forgotten it? Use your passkey instead. Marginalia can’t reset a password yet.")
+        .font(.footnote).foregroundStyle(DeskColor.pencil)
+    }
     if let problem = form.problem { Problem(problem) }
   }
 
@@ -299,6 +315,7 @@ struct SignIn: View {
   @ViewBuilder private var actions: some View {
     VStack(alignment: .leading, spacing: 4) {
       switch form.step {
+      case _ where form.waiting: primary("Open my library", action: submit)
       case .passkey:
         primary("Continue with a passkey", symbol: "person.badge.key", action: passkey)
         link("Use email and password", .password)
@@ -359,6 +376,7 @@ struct SignIn: View {
   }
 
   private func submit() {
+    guard !form.busy else { return }
     focus = nil
     Task { if await form.submit(account) { dismiss() } }
   }

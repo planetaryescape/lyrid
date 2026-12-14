@@ -24,6 +24,11 @@ struct RoomPages: Decodable {
     return (Double(words) / 300).formatted(.number.precision(.fractionLength(0...1)))
   }
 
+  static func today(_ words: Int, of goal: Int? = nil) -> String {
+    let aim = goal.map { " of \(format($0))" } ?? ""
+    return format(words) + aim + ((goal ?? words) == 300 ? " page today" : " pages today")
+  }
+
   var current: Day {
     let scheduled = pendingGoalDay.map { $0 <= today } == true ? pendingGoalWords : goalWords
     return history.first { $0.day == today }
@@ -65,38 +70,46 @@ struct RoomGoal: View {
       let day = pages.current
       if pages.visible, let goal = day.goalWords, goal > 0 {
         ProgressView(value: Double(min(day.creditedWords, goal)), total: Double(goal)) {
-          Text("\(RoomPages.format(day.creditedWords)) of \(RoomPages.format(goal)) pages today")
+          Text(RoomPages.today(day.creditedWords, of: goal))
         }
         if day.creditedWords >= goal { Label("Goal reached", systemImage: "checkmark.circle") }
       } else {
-        Text("\(RoomPages.format(day.creditedWords)) pages today")
+        Text(RoomPages.today(day.creditedWords))
       }
       if let start = pages.pendingGoalDay, start > pages.today,
         pages.pendingGoalWords != day.goalWords
       {
         if let next = pages.pendingGoalWords {
-          Text("\(RoomPages.format(next)) pages a day from \(start)").foregroundStyle(DeskColor.muted)
+          Text(
+            "\(RoomPages.format(next)) pages a day from \(DisplayBoard.text(start, .dateTime.day().month(.wide)))"
+          ).foregroundStyle(
+            DeskColor.muted)
         } else {
-          Text("Daily goal off from \(start)").foregroundStyle(DeskColor.muted)
+          Text("Daily goal off from \(DisplayBoard.text(start, .dateTime.day().month(.wide)))")
+            .foregroundStyle(DeskColor.muted)
         }
       }
       Button(pages.visible ? "Edit daily goal" : "Set a daily goal") {
         draft = String((pages.pendingGoalWords ?? day.goalWords ?? 3000) / 300)
         failure = nil
         editing = true
-      }.frame(minHeight: 44)
+      }.buttonStyle(RoomyButton())
       Text(
         "One page is 300 words. Downloads count when their paragraphs match the web article. Visible article text counts once, even if you stop partway through. Rereading, listening alone and books don’t add pages."
       )
       .font(.footnote).foregroundStyle(DeskColor.muted)
       Text(
-        pages.trackedFrom.map { "Tracking began \($0) in \(pages.timeZone)." }
+        pages.trackedFrom.map {
+          "Tracking began \(DisplayBoard.text($0, .dateTime.day().month(.wide).year())) in \(pages.timeZone)."
+        }
           ?? "Page tracking hasn’t started yet."
       )
       .font(.footnote).foregroundStyle(DeskColor.muted)
       DisclosureGroup("Daily history") {
         ForEach(pages.days(period), id: \.self) { day in
-          LabeledContent(day, value: pages.summary(day)).padding(.vertical, 4)
+          LabeledContent(
+            DisplayBoard.text(day, .dateTime.day().month(.wide).year()), value: pages.summary(day)
+          ).padding(.vertical, 4)
         }
       }
     }
@@ -104,12 +117,13 @@ struct RoomGoal: View {
       NavigationStack {
         PaperForm {
           Section {
-            TextField("Pages a day", text: $draft).keyboardType(.numberPad)
+            TextField("Pages a day", text: $draft, prompt: .quiet("Pages a day")).keyboardType(
+              .numberPad)
             if RoomPages.parse(draft) == nil { Text("Enter a whole number from 1 to 1,000.") }
           } footer: {
             Text(
               "Your first goal starts today. Changes start tomorrow. Turning off your goal hides it now and keeps your history."
-            )
+            ).foregroundStyle(DeskColor.muted)
           }
           if let failure { Text(failure) }
           if saving { ProgressView("Saving goal") }
@@ -147,7 +161,7 @@ struct RoomGoal: View {
         editing = false
         refresh()
       } catch {
-        failure = "Couldn’t save your goal. \(error.localizedDescription)"
+        failure = "Couldn’t save your goal. \(error.plain)"
       }
     }
   }
@@ -170,22 +184,24 @@ struct RoomMergeChoice: View {
     RoomSection(title: "Related topics") {
       if suggestion.merging {
         Text("Merging “\(suggestion.from)” into “\(suggestion.into)”.")
-        Button("Refresh", action: refresh).frame(minHeight: 44)
+        Button("Refresh", action: refresh).buttonStyle(RoomyButton())
       } else {
         Text("Do “\(suggestion.from)” and “\(suggestion.into)” mean the same thing?")
-        Button("Review suggestion") { confirming = true }.frame(minHeight: 44).disabled(saving)
-          .confirmationDialog(
-            "Merge “\(suggestion.from)” into “\(suggestion.into)”?", isPresented: $confirming,
-            titleVisibility: .visible
-          ) {
-            Button("Merge topics", role: .destructive) { decide(merge: true) }
-            Button("Keep both") { decide(merge: false) }
-            Button("Cancel", role: .cancel) {}
-          } message: {
-            Text(
-              "Merging moves article links to “\(suggestion.into)” and can’t be undone. Keeping both dismisses this suggestion for good."
-            )
-          }
+        Button("Review suggestion") { confirming = true }.buttonStyle(RoomyButton()).disabled(
+          saving
+        )
+        .confirmationDialog(
+          "Merge “\(suggestion.from)” into “\(suggestion.into)”?", isPresented: $confirming,
+          titleVisibility: .visible
+        ) {
+          Button("Merge topics", role: .destructive) { decide(merge: true) }
+          Button("Keep both") { decide(merge: false) }
+          Button("Cancel", role: .cancel) {}
+        } message: {
+          Text(
+            "Merging moves article links to “\(suggestion.into)” and can’t be undone. Keeping both dismisses this suggestion for good."
+          )
+        }
         if saving { ProgressView("Saving your choice") }
         if let failure { Text(failure) }
       }
@@ -205,7 +221,7 @@ struct RoomMergeChoice: View {
         )
         if account.owner == owner { refresh() }
       } catch {
-        failure = "Couldn’t save your choice. \(error.localizedDescription)"
+        failure = "Couldn’t save your choice. \(error.plain)"
       }
     }
   }
