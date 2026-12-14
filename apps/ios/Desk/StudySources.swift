@@ -20,10 +20,12 @@ struct StudySourceList: View {
           Button {
             open(sources[index])
           } label: {
-            Text("[\(index + 1)] \(sources[index].label)").font(.subheadline)
-              .multilineTextAlignment(.leading).foregroundStyle(DeskColor.soft)
-              .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-              .contentShape(Rectangle())
+            Text("[\(index + 1)] \(PassageReference.named(in: sources[index].label))").font(
+              .subheadline
+            )
+            .multilineTextAlignment(.leading).foregroundStyle(DeskColor.soft)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
           }.buttonStyle(.plain).accessibilityHint("Shows the saved text and its license")
         }
         if run.usesAquifer { AquiferNotice() }
@@ -123,7 +125,7 @@ struct StudySourceSheet: View {
         .frame(maxWidth: 620, alignment: .leading).padding(24).frame(maxWidth: .infinity)
       }
       .navigationTitle("Source").navigationBarTitleDisplayMode(.inline)
-      .toolbar { Button("Done") { dismiss() } }
+      .toolbar { Button("Done") { dismiss() } }.escape { dismiss() }
     }
     .tint(DeskColor.ink).foregroundStyle(DeskColor.ink).presentationBackground(DeskColor.page)
     .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
@@ -131,8 +133,10 @@ struct StudySourceSheet: View {
   }
 
   @ViewBuilder private func detail(_ item: StudyEvidence) -> some View {
-    Text("\(item.source.title) · \(item.locator)").font(.subheadline.weight(.medium))
-    Text(item.excerpt).font(.system(.body, design: .serif)).lineSpacing(6)
+    Text("\(item.source.title) · \(PassageReference.named(in: item.locator))").font(
+      .subheadline.weight(.medium))
+    Text(PassageReference.named(in: item.excerpt)).font(.system(.body, design: .serif)).lineSpacing(
+      6)
     StudyLimits(items: item.limitations)
     VStack(alignment: .leading, spacing: 6) {
       Text("\(item.source.attribution) · \(item.source.rights)")

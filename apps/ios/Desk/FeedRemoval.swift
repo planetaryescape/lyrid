@@ -50,7 +50,7 @@ struct FeedRemoval: View {
           if let preview {
             Picker("Articles", selection: $choice) {
               ForEach(FeedPreview.Choice.allCases, id: \.self) { option in
-                Text(option.title).tag(option)
+                Text(option.title).foregroundStyle(DeskColor.ink).tag(option)
               }
             }.pickerStyle(.inline)
             Text(preview.detail(choice)).font(.callout)
@@ -69,6 +69,7 @@ struct FeedRemoval: View {
         if preview != nil {
           Section {
             Button("Unsubscribe", role: .destructive) { Task { await remove() } }
+              .foregroundStyle(DeskColor.loud)
             if removeFailed {
               Text("Couldn’t confirm removal. Check your sources before trying again.")
                 .foregroundStyle(DeskColor.loud)

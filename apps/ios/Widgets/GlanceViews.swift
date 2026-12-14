@@ -122,7 +122,7 @@ struct TimeView: View {
 
   private func choice(_ value: (minutes: Int, numeral: String)) -> some View {
     Link(destination: DeskErrand.time(value.minutes).url) {
-      HStack(alignment: .firstTextBaseline, spacing: 3) {
+      VStack(spacing: 0) {
         Text(value.numeral).font(.system(.title, design: .serif))
         Text("min").font(.caption2)
       }

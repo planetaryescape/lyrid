@@ -94,7 +94,7 @@ struct Workspace: View {
   private func opens(_ content: some View, when showing: Bool) -> some View {
     content
       .question(
-        "Couldn’t open this article",
+        "Couldn’t open this \(opening.subject)",
         isPresented: Binding(
           get: { showing && opening.failure != nil }, set: { if !$0 { opening.failure = nil } })
       ) {
@@ -212,7 +212,7 @@ struct Workspace: View {
               }
             }
           }
-          .overlay { progress }, when: true
+          .keys(rooms).overlay { progress }, when: true
         )
         .celebrates(celebration).notices()
       }
@@ -486,7 +486,7 @@ struct Workspace: View {
       signIn { turn(reference, version) }
       return
     }
-    opening.begin(reference) {
+    opening.begin(reference, of: "passage") {
       var args: [String: Any] = ["reference": reference]
       if let version { args["versionId"] = version } else { args["translation"] = "web" }
       let id: String = try await account.invoke("action", "actions/bible:openReading", args)
@@ -546,7 +546,7 @@ struct Workspace: View {
                       destination = .feeds
                     }
                     Button("Sync changes", systemImage: "arrow.triangle.2.circlepath") {
-                      Task { await account.flush() }
+                      Task { await sync() }
                     }
                   } else {
                     Button("Sign in", systemImage: "person.crop.circle") { signIn() }
@@ -618,10 +618,20 @@ struct Workspace: View {
             .safeAreaInset(edge: .bottom) { listening }
         }
       }.tint(DeskColor.ink)
-        .keys(rooms, when: clear)
+        .keys(rooms + KeyAction.help { showingKeys = true }, when: clear)
+        .environment(\.listKeys, clear)
         .sheet(isPresented: $showingKeys) { KeySheet() }
         .tabBarMinimizeBehavior(vertical == .compact ? .onScrollDown : .automatic)
     }
+  }
+
+  private func sync() async {
+    await account.flush()
+    guard account.syncIssue == nil else { return }
+    let waiting = library.stories.contains {
+      $0.accountID == account.owner && $0.sync?.pending($0) == true
+    }
+    library.message = waiting ? "Still syncing your changes." : "Everything is synced."
   }
 
   private var clear: Bool {
@@ -630,23 +640,23 @@ struct Workspace: View {
   }
 
   private var rooms: [KeyAction] {
-    let go = { (room: Room) in
-      destination = nil
+    let go = { (room: Room, place: Destination?) in
+      article = nil
+      destination = place
       tab = room
     }
     return [
-      KeyAction("Desk", "1", .command) { go(.desk) },
+      KeyAction("Desk", "1", .command) { go(.desk, nil) },
       KeyAction("Library", "2", .command) {
         showDownloads = false
-        go(.library)
+        go(.library, nil)
       },
-      KeyAction("Notes", "3", .command) { go(.notes) },
+      KeyAction("Notes", "3", .command) { go(.notes, nil) },
       KeyAction("Reading room", "4", .command) {
-        guard account.owner != nil else { return }
-        tab = .desk
-        destination = .room
+        guard account.owner != nil else { return signIn { go(.desk, .room) } }
+        go(.desk, .room)
       },
-    ] + KeyAction.help { showingKeys = true }
+    ]
   }
 
   private func binding(_ original: Story) -> Binding<Story> {

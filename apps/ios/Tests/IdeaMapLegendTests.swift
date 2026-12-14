@@ -49,4 +49,12 @@ final class IdeaMapLegendTests: XCTestCase {
     XCTAssertEqual(
       crossed.captions(["a": 7, "b": 3, "c": 4, "e": 6]).map(\.edge), ["ab"])
   }
+
+  func testACaptionSitsInTheGapBetweenTwoCards() {
+    let above = CGPoint(x: 100, y: 50)
+    let below = CGPoint(x: 300, y: 166)
+    let found = IdeaMapCanvas.caption(from: above, 80, to: below, 90)
+    XCTAssertEqual(found.y, 105.5)
+    XCTAssertEqual(found.x, 100 + 200 * 55.5 / 116, accuracy: 0.001)
+  }
 }

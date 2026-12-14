@@ -28,7 +28,7 @@ import XCTest
     try start(scene: "bible", failing: "actions/bible:openReading")
     read()
     tap("Next chapter")
-    XCTAssertTrue(question.staticTexts["Couldn’t open this article"].waitForExistence(timeout: 10))
+    XCTAssertTrue(question.staticTexts["Couldn’t open this passage"].waitForExistence(timeout: 10))
     picture("turn-failed")
     XCTAssertTrue(question.buttons["Try again"].exists)
     answer("Cancel")
@@ -88,6 +88,28 @@ import XCTest
       app.navigationBars.staticTexts["The harbour that learned to listen"].exists,
       "The bar lost the title")
     settled("annotation-more")
+    option("Replace margin notes…")
+    XCTAssertTrue(question.staticTexts["Write new margin notes?"].waitForExistence(timeout: 6))
+    settled("notes-replace")
+    answer("Keep these")
+    passage("The ridge road kept the same kind").tap()
+    tap("Hide this note")
+    XCTAssertTrue(question.staticTexts["Hide this note?"].waitForExistence(timeout: 6))
+    settled("note-hide")
+    answer("Cancel")
+    see("In the margin")
+  }
+
+  func testNotesStayOpenBesideTheArticle() throws {
+    try start()
+    read()
+    option("Notes")
+    see("About the whole article")
+    settled("notes-open")
+    let article = app.navigationBars.buttons["Reading style"].firstMatch
+    XCTAssertTrue(article.isHittable, "The notes block the article")
+    closeNotes()
+    XCTAssertTrue(article.isHittable, "Closing the notes left the article")
   }
 
   func testAWideScreenKeepsNotesBesideTheTextAndFollowsTheKeyboard() throws {
@@ -113,12 +135,43 @@ import XCTest
     let map = app.descendants(matching: .any)["paragraph-map"].firstMatch
     XCTAssertTrue(map.exists, "There is no paragraph map")
     XCTAssertLessThan(map.frame.maxX, text.frame.minX)
-    app.typeKey("m", modifierFlags: [])
-    see("In the margin")
-    app.navigationBars["In the margin"].buttons["Done"].tap()
     app.typeKey("j", modifierFlags: [])
     app.typeKey("j", modifierFlags: [])
     settled("wide-cursor")
+    passage("A gauge is precise").tap()
+    see("In the margin")
+    see("Highlight paragraph")
+    settled("wide-open")
+    tap("Underline paragraph")
+    see("Remove underline")
+    write("A note from the keys.", in: "Write a margin note")
+    see("A note from the keys.")
+    settled("wide-passage")
+    app.typeKey(".", modifierFlags: .command)
+    XCTAssertTrue(app.navigationBars["In the margin"].waitForNonExistence(timeout: 4))
+    app.typeKey("m", modifierFlags: [])
+    see("In the margin")
+    let count = app.staticTexts.matching(
+      NSPredicate(format: "label BEGINSWITH %@", "Note ")
+    ).firstMatch
+    XCTAssertTrue(count.waitForExistence(timeout: 4))
+    let first = count.label
+    settled("wide-note")
+    app.typeKey("m", modifierFlags: [])
+    let moved = expectation(
+      for: NSPredicate(format: "label != %@", first), evaluatedWith: count)
+    wait(for: [moved], timeout: 4)
+    app.typeKey(".", modifierFlags: .command)
+    XCTAssertTrue(app.navigationBars["In the margin"].waitForNonExistence(timeout: 4))
+    app.typeKey("n", modifierFlags: [])
+    let pane = app.descendants(matching: .any)["notes-pane"].firstMatch
+    XCTAssertTrue(pane.waitForExistence(timeout: 6), "The notes did not open beside the article")
+    settled("wide-notes")
+    let done = app.buttons["Done"].firstMatch
+    XCTAssertTrue(done.isHittable, "The notes cover the article")
+    XCTAssertLessThan(done.frame.maxX, pane.frame.minX)
+    app.typeKey("n", modifierFlags: [])
+    XCTAssertTrue(pane.waitForNonExistence(timeout: 4))
     app.typeKey("d", modifierFlags: [])
     settled("wide-define")
     app.buttons["Done"].firstMatch.tap()
@@ -134,6 +187,55 @@ import XCTest
       "A shortcut took a letter while typing")
     XCTAssertTrue(app.navigationBars.buttons["Reading style"].isHittable)
     settled("typed")
+    app.typeKey("2", modifierFlags: .command)
+    see("Up next")
+  }
+
+  func testTheLibraryFollowsTheKeyboard() throws {
+    try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Only for iPad")
+    try start()
+    tab("Library")
+    see("Daily round-up")
+    let here = app.collectionViews.buttons.matching(NSPredicate(format: "selected == true"))
+    settled("list-start")
+    XCTAssertEqual(here.count, 0)
+    app.typeKey("j", modifierFlags: [])
+    XCTAssertTrue(here.firstMatch.waitForExistence(timeout: 4), "J shows no cursor")
+    let first = here.firstMatch.label
+    app.typeKey("j", modifierFlags: [])
+    settled("list-cursor")
+    XCTAssertEqual(here.count, 1)
+    let second = here.firstMatch.label
+    XCTAssertNotEqual(second, first)
+    app.typeKey("k", modifierFlags: [])
+    XCTAssertTrue(here.firstMatch.wait(for: \.label, toEqual: first, timeout: 4))
+    app.typeKey("]", modifierFlags: [])
+    settled("list-next-shelf")
+    XCTAssertFalse(app.buttons[first].exists, "] stayed on the same shelf")
+    app.typeKey("[", modifierFlags: [])
+    XCTAssertTrue(app.buttons[first].waitForExistence(timeout: 4))
+    app.typeKey("j", modifierFlags: [])
+    app.typeKey("j", modifierFlags: [])
+    XCTAssertTrue(here.firstMatch.wait(for: \.label, toEqual: second, timeout: 4))
+    app.typeKey("\n", modifierFlags: [])
+    let style = app.navigationBars.buttons["Reading style"]
+    XCTAssertTrue(style.waitForExistence(timeout: 12), "Return opened nothing")
+    app.typeKey("[", modifierFlags: .command)
+    XCTAssertTrue(style.waitForNonExistence(timeout: 6))
+    XCTAssertTrue(here.firstMatch.label.hasPrefix(second), "The list lost its place")
+    app.navigationBars.buttons["Ask your library"].tap()
+    let close = app.buttons["Close"].firstMatch
+    XCTAssertTrue(close.waitForExistence(timeout: 6))
+    app.typeKey("k", modifierFlags: [])
+    close.tap()
+    XCTAssertTrue(close.waitForNonExistence(timeout: 6))
+    XCTAssertTrue(here.firstMatch.label.hasPrefix(second), "A key moved the list under a sheet")
+    app.typeKey("/", modifierFlags: [])
+    let field = app.searchFields.firstMatch
+    settled("list-searching")
+    app.typeText("jk gauge\n")
+    XCTAssertEqual(field.value as? String, "jk gauge", "/ missed the search")
+    settled("list-search")
   }
 
   func testAWordIsDefinedInsideTheApp() throws {

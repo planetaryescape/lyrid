@@ -226,8 +226,7 @@ struct BookUploadSheet: View {
             if !account.signedIn || account.signedOut {
               Button("Sign in", action: signIn).buttonStyle(DeskButton(primary: true))
             } else {
-              Button("Try again") { upload.start(with: account) }
-                .buttonStyle(DeskButton(primary: true))
+              Button("Try again") { upload.start(with: account) }.buttonStyle(DeskButton())
               Button("Choose another file", action: choose).buttonStyle(DeskLink())
             }
           }

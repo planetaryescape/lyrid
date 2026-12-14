@@ -217,8 +217,8 @@ struct IdeaGraph: Decodable {
       failedTarget = loading ? target : graph?.current?.reference
       failedPin = pin
       failedBack = goingBack && loading
-      issue =
-        loading ? "Couldn’t open the map." : "Couldn’t check for ideas with a similar meaning."
+      issue = error.blocking(
+        loading ? "Couldn’t open the map." : "Couldn’t check for ideas with a similar meaning.")
     }
   }
 }

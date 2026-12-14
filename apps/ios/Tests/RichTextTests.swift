@@ -106,6 +106,27 @@ final class TypeTests: XCTestCase {
     }
   }
 
+  func testWordsStayReadableOnEveryHighlight() {
+    let looks: [(DeskPalette, UIUserInterfaceStyle)] = [
+      (.paper, .light), (.sepia, .light), (.snow, .light), (.dusk, .dark), (.night, .dark),
+      (.midnight, .dark),
+    ]
+    for (palette, style) in looks {
+      for name in ["yellow", "green", "blue", "pink", "purple"] {
+        let tint = PassageInk.tint(name).resolvedColor(
+          with: UITraitCollection(userInterfaceStyle: style))
+        var (red, green, blue, alpha) = (CGFloat(0), CGFloat(0), CGFloat(0), CGFloat(0))
+        tint.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        let marked = zip([16, 8, 0], [red, green, blue]).reduce(UInt32(0)) { hex, part in
+          let page = CGFloat(palette.page >> UInt32(part.0) & 0xFF)
+          return hex | UInt32(page * (1 - alpha) + part.1 * 255 * alpha) << UInt32(part.0)
+        }
+        XCTAssertGreaterThanOrEqual(
+          contrast(palette.ink, marked), 4.5, "\(name) on \(String(palette.page, radix: 16))")
+      }
+    }
+  }
+
   private func contrast(_ a: UInt32, _ b: UInt32) -> Double {
     func light(_ hex: UInt32) -> Double {
       let parts = [16, 8, 0].map { shift -> Double in

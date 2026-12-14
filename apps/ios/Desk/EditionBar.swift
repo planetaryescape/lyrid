@@ -1,7 +1,11 @@
 import SwiftUI
 
 extension BibleEdition {
-  var tongue: String { Locale.current.localizedString(forIdentifier: language) ?? language }
+  var tongue: String { Self.tongue(language) }
+
+  static func tongue(_ language: String) -> String {
+    Locale.current.localizedString(forIdentifier: language) ?? language
+  }
 }
 
 struct EditionBar<Study: View>: View {
@@ -28,21 +32,27 @@ struct EditionBar<Study: View>: View {
       HStack {
         step("Previous chapter", "chevron.backward", to: place?.previous)
         Spacer()
-        Button(story.scripture?.reference ?? story.title) { choosing = .place }
-          .font(.system(.headline, design: .serif)).buttonStyle(RoomyButton())
-          .accessibilityHint("Choose another passage")
+        VStack(spacing: 0) {
+          Button(story.scripture?.reference ?? story.title) { choosing = .place }
+            .font(.system(.headline, design: .serif)).buttonStyle(RoomyButton())
+            .accessibilityHint("Choose another passage")
+          Menu {
+            Button("Change edition", systemImage: "book.closed") { choosing = .edition }
+            if display.comparing == nil {
+              Button("Compare editions", systemImage: "rectangle.split.2x1") { choosing = .compare }
+            } else {
+              Button("Stop comparing", systemImage: "rectangle") { display.comparing = nil }
+            }
+          } label: {
+            MenuWords(edition)
+          }
+          .font(.subheadline).foregroundStyle(DeskColor.soft).accessibilityLabel(edition)
+          .accessibilityHint("Change or compare editions")
+        }
         Spacer()
         step("Next chapter", "chevron.forward", to: place?.next)
       }.buttonStyle(.plain)
-      FlowRow(spacing: 10) {
-        Button(edition, systemImage: "book.closed") { choosing = .edition }
-        Button(
-          display.comparing == nil ? "Compare" : "Stop comparing", systemImage: "rectangle.split.2x1"
-        ) {
-          if display.comparing == nil { choosing = .compare } else { display.comparing = nil }
-        }
-        study
-      }.buttonStyle(DeskButton())
+      FlowRow(spacing: 10) { study }.buttonStyle(DeskButton())
       if display.loading { ProgressView("Opening this edition…").font(.subheadline) }
       if let problem = display.problem {
         Problem(problem)
@@ -70,7 +80,10 @@ struct EditionBar<Study: View>: View {
               turn(reference, story.scripture?.displayVersionId)
             }
           case .edition:
-            EditionPicker(title: "Read in", without: nil, study: true) { id in
+            EditionPicker(
+              title: "Read in", without: nil, study: true,
+              current: display.studyText ? nil : story.scripture?.displayVersionId
+            ) { id in
               choosing = nil
               if let reference = story.scripture?.reference { turn(reference, id) }
             }
@@ -143,11 +156,12 @@ struct EditionPicker: View {
   let title: String
   let without: Int?
   let study: Bool
+  var current: Int?
   let choose: (Int?) -> Void
   @Environment(AccountReader.self) private var account
   @State private var editions = [BibleEdition]()
   @State private var loading = true
-  @State private var failed = false
+  @State private var failure: String?
   @State private var search = ""
 
   private var found: [BibleEdition] {
@@ -157,23 +171,15 @@ struct EditionPicker: View {
   var body: some View {
     PaperList {
       if study {
-        Button("World English Bible") { choose(nil) }
+        row("World English Bible", "WEB · \(BibleEdition.tongue("en"))", id: nil)
       }
       if loading { ProgressView("Loading editions…") }
-      if failed { Button("Try loading editions again") { Task { await load() } } }
+      if let failure { RetryRow(message: failure) { Task { await load() } } }
       if !editions.isEmpty && found.isEmpty {
         PaperBlank(search: search).listRowSeparator(.hidden)
       }
       ForEach(found) { edition in
-        Button {
-          choose(edition.id)
-        } label: {
-          VStack(alignment: .leading, spacing: 4) {
-            Text(edition.title).font(.system(.body, design: .serif))
-            Text("\(edition.shortName) · \(edition.tongue)").font(.caption)
-              .foregroundStyle(DeskColor.muted)
-          }
-        }
+        row(edition.title, "\(edition.shortName) · \(edition.tongue)", id: edition.id)
       }
     }
     .searching(
@@ -183,14 +189,32 @@ struct EditionPicker: View {
     .task { await load() }
   }
 
+  private func row(_ title: String, _ detail: String, id: Int?) -> some View {
+    let chosen = study && id == current
+    return Button {
+      choose(id)
+    } label: {
+      HStack {
+        VStack(alignment: .leading, spacing: 4) {
+          Text(title).font(.system(.body, design: .serif))
+          Text(detail).font(.caption).foregroundStyle(DeskColor.muted)
+        }
+        Spacer()
+        if chosen { Image(systemName: "checkmark").accessibilityHidden(true) }
+      }.contentShape(Rectangle())
+    }.accessibilityAddTraits(chosen ? .isSelected : [])
+  }
+
   private func load() async {
     loading = true
-    failed = false
+    failure = nil
     defer { loading = false }
     do {
       let items: [BibleEdition] = try await account.invoke("action", "actions/bible:catalogue", [:])
       editions = BibleEdition.sorted(items)
-    } catch { failed = !Task.isCancelled }
+    } catch {
+      if !Task.isCancelled { failure = error.blocking("Couldn’t load the other editions.") }
+    }
   }
 }
 

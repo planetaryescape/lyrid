@@ -49,8 +49,7 @@ struct VoicePicker: View {
       Section {
         ForEach(choice.voices) { voice in row(voice) }
         if let failed = choice.failed {
-          Problem("Couldn’t change the voice. Check your connection.")
-          Button("Try again") { choose(failed) }
+          RetryRow(message: "Couldn’t change the voice. Check your connection.") { choose(failed) }
         }
         if let failure = samples.failure {
           Problem(failure.text)

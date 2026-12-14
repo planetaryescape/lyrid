@@ -39,7 +39,7 @@ struct DeepStudy: View {
         Section { NavigationLink("How Deep study works", value: StudyRoute.help) }
       }
       .navigationTitle("Deep study").navigationBarTitleDisplayMode(.inline)
-      .toolbar { Button("Done") { dismiss() } }
+      .toolbar { Button("Done") { dismiss() } }.escape { dismiss() }
       .navigationDestination(for: StudyRoute.self) { route in
         switch route {
         case .help: DeepStudyHelp()
@@ -93,7 +93,7 @@ struct DeepStudy: View {
       Text("Verses to study")
     } footer: {
       Text(
-        "A study reads the World English Bible, even when you read another edition. Each new study uses your AI provider and can cost money."
+        "A study reads the World English Bible, even when you read another edition. Each new study can cost money."
       ).foregroundStyle(DeskColor.muted)
     }
     .pickerStyle(.menu).tint(DeskColor.ink)
@@ -112,10 +112,8 @@ struct DeepStudy: View {
 
   private var history: some View {
     Section {
-      if desk.failed {
-        RetryRow(message: "Couldn’t load your saved studies.") {
-          Task { await desk.load(story, account) }
-        }
+      if let failure = desk.failure {
+        RetryRow(message: failure) { Task { await desk.load(story, account) } }
       } else if !desk.loaded {
         ProgressView("Loading saved studies…")
       } else if desk.past.isEmpty {

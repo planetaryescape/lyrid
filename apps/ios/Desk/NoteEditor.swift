@@ -55,7 +55,7 @@ struct NoteRow: View {
         }
         NoteWords(note: note).multilineTextAlignment(.leading)
           .padding(.leading, 12)
-          .overlay(alignment: .leading) { Rectangle().fill(DeskColor.ink).frame(width: 2) }
+          .overlay(alignment: .leading) { Rectangle().fill(MarkColor.pen).frame(width: 2) }
       }.contentShape(Rectangle())
     }
     .buttonStyle(.plain).accessibilityElement(children: .combine)

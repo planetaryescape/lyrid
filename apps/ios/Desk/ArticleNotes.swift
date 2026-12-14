@@ -2,11 +2,12 @@ import SwiftUI
 
 struct ArticleNotes: View {
   @Binding var story: Story
+  var docked = false
+  let close: () -> Void
   let jump: (Int) -> Void
   let openThread: (AnswerThread) -> Void
   let visit: (URL) -> Void
   @Environment(AccountReader.self) private var account
-  @Environment(\.dismiss) private var dismiss
   @State private var editing: NoteDraft?
   @State private var adding = false
   @State private var problem: String?
@@ -20,60 +21,76 @@ struct ArticleNotes: View {
   }
 
   var body: some View {
-    NavigationStack {
-      PaperList {
-        if !story.unfinished.isEmpty {
-          Section("Not saved yet") {
-            ForEach(story.unfinished, id: \.id) { item in
-              Button {
-                editing = NoteDraft(
-                  note: item.draft.note, quote: item.draft.quote,
-                  annotationId: item.draft.annotationId, kept: item.id)
-              } label: {
-                Text(item.draft.words).font(.system(.body, design: .serif)).lineLimit(3)
-                  .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
-              }.buttonStyle(.plain).accessibilityHint("Opens your words so you can save them")
-            }
-          }
+    Group {
+      if docked {
+        VStack(spacing: 0) {
+          HStack {
+            Text("Notes").font(.headline).accessibilityAddTraits(.isHeader)
+            Spacer()
+            Button("Close notes", systemImage: "xmark", action: close).buttonStyle(RoomyIcon())
+          }.padding(.leading, 20).padding(.trailing, 8).background(DeskColor.page)
+          list.contentMargins(.top, 8, for: .scrollContent)
         }
-        Section("About the whole \(story.bookPart == nil ? "article" : "part")") {
-          ForEach(story.articleNotes, id: \._id) { note in
-            NoteRow(note: note, quoted: true) { editing = NoteDraft(note: note) }
-          }
-          if story.sync != nil, account.owner == story.accountID {
-            Button(
-              story.resuming(NoteDraft()) == nil ? "Write a note" : "Finish your note",
-              systemImage: "plus"
-            ) { editing = NoteDraft() }
-          } else {
-            wholeNote
-          }
+      } else {
+        NavigationStack {
+          list.navigationTitle("Notes").navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Done", action: close) }
         }
-        if !places.isEmpty {
-          Section("Beside the text") { ForEach(places, id: \.self) { place($0) } }
-        }
-        if !story.keptThreads.isEmpty {
-          Section("Kept answers") {
-            ForEach(story.keptThreads) { thread in
-              Button {
-                dismiss()
-                openThread(thread)
-              } label: {
-                VStack(alignment: .leading, spacing: 4) {
-                  Text(thread.title).font(.body.weight(.medium)).lineLimit(2)
-                  Text(thread.preview).font(.system(.footnote, design: .serif)).lineLimit(3)
-                    .foregroundStyle(DeskColor.pencil)
-                }
-              }.buttonStyle(.plain)
-            }
+      }
+    }
+    .escape(close)
+    .tint(DeskColor.ink).foregroundStyle(DeskColor.ink).presentationBackground(DeskColor.page)
+    .sheet(item: $editing) { NoteEditor(story: $story, draft: $0) }
+  }
+
+  private var list: some View {
+    PaperList {
+      if !story.unfinished.isEmpty {
+        Section("Not saved yet") {
+          ForEach(story.unfinished, id: \.id) { item in
+            Button {
+              editing = NoteDraft(
+                note: item.draft.note, quote: item.draft.quote,
+                annotationId: item.draft.annotationId, kept: item.id)
+            } label: {
+              Text(item.draft.words).font(.system(.body, design: .serif)).lineLimit(3)
+                .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+            }.buttonStyle(.plain).accessibilityHint("Opens your words so you can save them")
           }
         }
       }
-      .navigationTitle("Notes").navigationBarTitleDisplayMode(.inline)
-      .toolbar { Button("Done") { dismiss() } }
+      Section("About the whole \(story.bookPart == nil ? "article" : "part")") {
+        ForEach(story.articleNotes, id: \._id) { note in
+          NoteRow(note: note, quoted: true) { editing = NoteDraft(note: note) }
+        }
+        if story.sync != nil, account.owner == story.accountID {
+          Button(
+            story.resuming(NoteDraft()) == nil ? "Write a note" : "Finish your note",
+            systemImage: "plus"
+          ) { editing = NoteDraft() }
+        } else {
+          wholeNote
+        }
+      }
+      if !places.isEmpty {
+        Section("Beside the text") { ForEach(places, id: \.self) { place($0) } }
+      }
+      if !story.keptThreads.isEmpty {
+        Section("Kept answers") {
+          ForEach(story.keptThreads) { thread in
+            Button {
+              openThread(thread)
+            } label: {
+              VStack(alignment: .leading, spacing: 4) {
+                Text(thread.title).font(.body.weight(.medium)).lineLimit(2)
+                Text(thread.preview).font(.system(.footnote, design: .serif)).lineLimit(3)
+                  .foregroundStyle(DeskColor.pencil)
+              }
+            }.buttonStyle(.plain)
+          }
+        }
+      }
     }
-    .tint(DeskColor.ink).foregroundStyle(DeskColor.ink).presentationBackground(DeskColor.page)
-    .sheet(item: $editing) { NoteEditor(story: $story, draft: $0) }
   }
 
   @ViewBuilder private var wholeNote: some View {
@@ -100,7 +117,7 @@ struct ArticleNotes: View {
     defer { adding = false }
     do {
       let copy = try await account.saveLink(url)
-      dismiss()
+      close()
       visit(AccountCopy.address(copy.sync?.article ?? ""))
     } catch { problem = error.plain }
   }
@@ -108,7 +125,6 @@ struct ArticleNotes: View {
   private func place(_ index: Int) -> some View {
     VStack(alignment: .leading, spacing: 8) {
       Button {
-        dismiss()
         jump(index)
       } label: {
         Text(story.paragraphs[index]).font(.system(.subheadline, design: .serif)).italic()
@@ -116,7 +132,7 @@ struct ArticleNotes: View {
       }.buttonStyle(.plain).accessibilityHint("Goes to this passage")
       if let note = story.notes[index] {
         Text(note).font(.callout).padding(.leading, 12)
-          .overlay(alignment: .leading) { Rectangle().fill(DeskColor.ink).frame(width: 2) }
+          .overlay(alignment: .leading) { Rectangle().fill(MarkColor.pen).frame(width: 2) }
       }
       ForEach(story.accountNotes(at: index), id: \._id) { note in
         NoteRow(note: note) { editing = NoteDraft(note: note) }

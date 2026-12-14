@@ -6,6 +6,8 @@ struct DeviceDictionary: View {
   let visit: (URL) -> Void
   @Environment(AccountReader.self) private var account
   @State private var query = ""
+  @State private var cursor: String?
+  @FocusState private var typing: Bool
 
   struct Entry: Identifiable {
     let story: Story
@@ -38,10 +40,9 @@ struct DeviceDictionary: View {
     let entries = Self.entries(library.stories, matching: query)
     let groups = Dictionary(
       grouping: entries, by: { String($0.lookup.word.prefix(1)).localizedUppercase })
+    let letters = groups.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     PaperList(plain: true) {
-      ForEach(
-        groups.keys.sorted(by: { $0.localizedStandardCompare($1) == .orderedAscending }), id: \.self
-      ) { letter in
+      ForEach(letters, id: \.self) { letter in
         Section(letter) {
           ForEach(groups[letter] ?? []) { item in
             Button {
@@ -55,15 +56,18 @@ struct DeviceDictionary: View {
                 Text(item.lookup.date, style: .date).font(.caption).foregroundStyle(DeskColor.muted)
               }.padding(.vertical, 6)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plain).listCursor(cursor == item.id.uuidString).id(item.id.uuidString)
             .accessibilityHint("Open the original passage")
           }
         }
       }
     }
     .listStyle(.plain)
-    .searching(
-      $query, prompt: "Word, meaning or article"
+    .searching($query, prompt: "Word, meaning or article", focus: $typing)
+    .listKeys(
+      letters.flatMap { groups[$0] ?? [] }.map { item in
+        ListStop(id: item.id.uuidString) { open(item.story, item.lookup.paragraph) }
+      }, at: $cursor, search: $typing
     )
     .navigationTitle("Device dictionary")
     .overlay {
