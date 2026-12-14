@@ -1,0 +1,31 @@
+[
+  {
+    "name": "created",
+    "status": 201,
+    "body": {
+      "articleId": "fixtureArticle123",
+      "readUrl": "https://reader.example.com/read/fixtureArticle123",
+      "created": true
+    }
+  },
+  {
+    "name": "replayed",
+    "status": 200,
+    "body": {
+      "articleId": "fixtureArticle123",
+      "readUrl": "https://reader.example.com/read/fixtureArticle123",
+      "created": false
+    }
+  },
+  {
+    "name": "unauthorized",
+    "status": 401,
+    "body": { "code": "unauthorized", "error": "Invalid API token" }
+  },
+  {
+    "name": "rate_limited",
+    "status": 429,
+    "headers": { "Retry-After": "60" },
+    "body": { "code": "rate_limited", "error": "Too many requests" }
+  }
+]

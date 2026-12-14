@@ -1,0 +1,22 @@
+[
+  {
+    "externalId": "marginalia:ios:fixture",
+    "title": "URL only",
+    "url": "https://example.com/article"
+  },
+  { "externalId": "", "title": "Empty identity", "html": "<p>Text</p>" },
+  { "externalId": "fixture", "title": "", "html": "<p>Text</p>" },
+  { "externalId": "fixture", "title": "Empty extraction", "html": "" },
+  {
+    "externalId": "fixture",
+    "title": "Unsafe URL",
+    "html": "<p>Text</p>",
+    "url": "file:///private/book"
+  },
+  {
+    "externalId": "fixture",
+    "title": "Invalid date",
+    "html": "<p>Text</p>",
+    "publishedAt": -1
+  }
+]
