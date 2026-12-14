@@ -54,6 +54,9 @@ export function useActiveShortcutHelp(): ShortcutHelp[] {
 let pending: string | null = null;
 let pendingTimer = 0;
 
+export const singleKeysOff = () =>
+  document.documentElement.dataset.keyboardShortcuts === "off";
+
 export function isTypingTarget(target: EventTarget | null): boolean {
   return (
     target instanceof HTMLElement &&
@@ -116,11 +119,7 @@ function onKeyDown(event: KeyboardEvent) {
     .sort((a, b) => rank(a) - rank(b))
     .map((ref) => ref.current);
   const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
-  if (
-    document.documentElement.dataset.keyboardShortcuts === "off" &&
-    key !== "?" &&
-    key !== "Escape"
-  ) {
+  if (singleKeysOff() && key !== "?" && key !== "Escape") {
     clearSequence();
     return;
   }
