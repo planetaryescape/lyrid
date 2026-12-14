@@ -17,7 +17,7 @@ Get the app running with [the README](../README.md#run-locally) first. Use your 
 | `VAULT_INDEXER_API_KEY` | Convex deployment and local indexer environment, matching values | Authenticated vault index uploads and hash reads |
 | `CONVEX_SITE_URL` | Local indexer environment | Vault HTTP endpoints, not the `.convex.cloud` URL |
 | `VAULT_PATH` | Local indexer environment, or `--vault` argument | Vault directory to index |
-| `READER_ORIGINS` | Convex deployment environment | The web origins that may call the backend's HTTP routes; see [operations](operations.md) |
+| `READER_ORIGINS` | Convex deployment environment | The web origins whose pages may call the companion, Library and offline picture routes from the browser. Signed-out requests are still refused. `/api/engagement` uses `SITE_URL` instead. See [operations](operations.md) |
 
 Only deployment URLs belong in public web variables. Never prefix provider keys with `NEXT_PUBLIC_`, put secrets in docs, or commit a populated environment file. Use your password manager to inject secrets, or an ignored local env file.
 
@@ -59,7 +59,7 @@ cp .env.example .env.local
 bun --env-file=.env.local run --cwd packages/vault-indexer index --vault /absolute/path/to/vault --dry-run
 ```
 
-Expected: lists of files that would be updated or removed from the remote index, ending with a line that starts with `Dry run (no embeddings or writes):` and gives the counts. Dry run needs the site URL and matching vault key, but not the provider key. Read the list before proceeding:
+Expected: lists of files that are new, changed or gone since the last run, ending with a line that starts with `Dry run (no embeddings or writes):` and gives the counts. Dry run needs the site URL and matching vault key, but not the provider key. It doesn't check the files' contents, so the real run can still refuse a file that it lists, for example an empty note. Read the list before proceeding:
 
 ```bash
 bun --env-file=.env.local run --cwd packages/vault-indexer index --vault /absolute/path/to/vault

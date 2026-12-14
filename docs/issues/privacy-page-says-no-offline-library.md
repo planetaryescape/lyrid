@@ -11,7 +11,7 @@ While a reader is signed in, the website keeps unread articles and unfinished bo
 
 Fix the privacy page first, because readers rely on it. The iPhone and iPad app shows the same page. Suggested text:
 
-- Privacy: "While you are signed in, the website keeps your unread articles and unfinished books on your device, with their pictures, highlights, notes and kept answers. It asks each publisher for the pictures. Changes you make without a connection wait on the device until they are sent, also after you sign out. Signing out removes the downloaded library. To turn downloads off, open Your account, then Offline reading."
+- Privacy: "While you are signed in, the website keeps your unread articles and unfinished books on your device, with their pictures, highlights, notes and kept answers. It asks each publisher for the pictures. Changes you make without a connection wait on the device until they are sent, also after you sign out. Signing out removes the downloaded library. If it can't, the website tells you to clear its data in your browser settings. To turn downloads off, open Your account, then Offline reading."
 - Install: "AI tools need a connection. Unread articles and unfinished books open without one after they sync to this device."
 
 This needs a website deploy. Check the date at the top of the privacy page at the same time.
