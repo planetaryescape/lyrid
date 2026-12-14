@@ -1,6 +1,6 @@
 # Shared library plan
 
-Status on 2026-12-14: all three steps are written and tested on a branch. They are not merged or deployed, and no real model has run the new prompts. The backfill that joins texts saved before this change is written and tested, and nobody ran it on the live library. Facts about the code before this change are from `4fd4eed`.
+Status on 2026-12-14: all three steps are merged (#142) and live since 15:36 UTC. The backfill that joins texts saved before this change ran once on the live library ([release](releases/2026-12-14-shared-library.md)). No real model has run the new prompts on the live site yet. Facts about the code before this change are from `4fd4eed`.
 
 When two readers add the same article, PDF or book, Marginalia stores one copy and serves it to both. The companion reads that copy once and writes one set of margin notes for both. Nothing else is shared.
 
@@ -180,10 +180,10 @@ When the reader opens the article, or the book part that they read next:
 
 A failed run is not tried again at every visit. Two nearly equal copies in one reader's library start nothing.
 
-## Work that remains before release
+## What the release did, and what remains
 
-- The live site still uses a development Convex deployment ([limitations](limitations.md)). The change adds tables, indexes and optional fields, and makes `bookUnits.content` optional. Separate the deployments and make a backup before the deploy.
-- Run `sharedTextBackfill.run` once after the deploy. It first records the SHA-256 of each picture of an old book, then links old entries with equal text. Until then, old entries with equal text stay separate, and an old article finds another reader only through an existing shared reading.
+- The live site still uses a development Convex deployment ([limitations](limitations.md)). The release on 2026-12-14 updated that deployment in place after a snapshot. The move to a separate production deployment is still open.
+- `sharedTextBackfill.run` ran once after the deploy and does not need another run. It first records the SHA-256 of each picture of an old book, then links old entries with equal text. On the live library it linked 41 articles to 16 shared texts.
 - After the backfill, a new copy of an old book uses the old book's picture files and shares its text. Two copies of one book that were both imported before this change keep their own picture files and stay separate. The live library had no book pictures on 2026-12-14, so it has no such pair.
 - A projection of a raw database export must read the text of an entry with a `bodyId` from `sharedTexts` ([operations](operations.md#account-archive-restoration)).
 - Account deletion removes the reader's entries, notes, marks, replies and personal notes, and their hold on each reading. A shared text and a book picture outlive the reader while another reader has them.
