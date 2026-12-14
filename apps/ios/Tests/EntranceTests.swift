@@ -17,7 +17,7 @@ import XCTest
 
   override func tearDown() async throws {
     preferences.removePersistentDomain(forName: suite)
-    try FileManager.default.removeItem(at: directory)
+    try? FileManager.default.removeItem(at: directory)
   }
 
   private func entrance(_ library: Library, index: SpotlightIndex = RecordedIndex())

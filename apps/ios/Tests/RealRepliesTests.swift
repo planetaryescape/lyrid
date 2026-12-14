@@ -53,7 +53,7 @@ import XCTest
   override func tearDown() async throws {
     account.scheduled?.cancel()
     account.preferences.removePersistentDomain(forName: folder.lastPathComponent)
-    try FileManager.default.removeItem(at: folder)
+    try? FileManager.default.removeItem(at: folder)
     XCTAssertEqual(unknown, [])
   }
 

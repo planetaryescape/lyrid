@@ -8,7 +8,7 @@ Released 2026-12-14 to https://reader.bhekani.com through [PR #142](https://gith
 - The reader menu has **More margin notes**. It adds notes on passages that have none, and every reader of that text gets them. It covers the first 120,000 characters of a text ([open issue](../issues/more-notes-late-sections.md)).
 - An open margin note has **Copy**. It copies the passage, the note and a link to the article, as Markdown and as formatted text.
 - An open margin note has arrows for the previous and the next note, with a count such as "3 of 12". `m` and `Shift+m` do the same from the keyboard.
-- The iPhone app has none of these three controls. See the open issues for [More margin notes](../issues/ios-more-margin-notes.md) and for [Copy and stepping](../issues/ios-copy-and-step-margin-notes.md).
+- The iPhone app had none of these three controls at this release. Build 13 adds them.
 
 ## The one-time backfill ran
 

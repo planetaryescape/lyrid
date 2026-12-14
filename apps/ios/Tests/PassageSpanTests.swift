@@ -24,7 +24,7 @@ import XCTest
   override func tearDown() async throws {
     reader.scheduled?.cancel()
     reader.preferences.removePersistentDomain(forName: folder.lastPathComponent)
-    try FileManager.default.removeItem(at: folder)
+    try? FileManager.default.removeItem(at: folder)
   }
 
   func testAWebsiteMarkAcrossParagraphsShowsInEachOne() async throws {

@@ -532,12 +532,12 @@ struct OfflineDesk: View {
           .buttonStyle(DeskButton(primary: true))
         HStack(spacing: 24) {
           Button("Add an article", action: add)
-          Button("Import unread articles", action: importAccount)
+          Button("Get my unread articles", action: importAccount)
         }.buttonStyle(DeskLink())
       }
     } else {
-      message("You have read everything here.", "Import again when you want something new.") {
-        Button("Import unread articles", action: importAccount).buttonStyle(DeskButton())
+      message("You have read everything here.", "New unread articles arrive here on their own.") {
+        Button("Check for new articles", action: importAccount).buttonStyle(DeskButton())
         others
       }
     }

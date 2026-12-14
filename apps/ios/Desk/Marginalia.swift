@@ -320,7 +320,7 @@ struct DeskView: View {
       .navigationDestination(for: BookRoute.self) { book in
         BookChapters(articleID: book.id, title: book.title, open: open)
       }
-      .alert(
+      .question(
         "Delete this book from this device?",
         isPresented: Binding(get: { leaving != nil }, set: { if !$0 { leaving = nil } }),
         presenting: leaving
