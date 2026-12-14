@@ -107,7 +107,8 @@ struct ReadingRoom: View {
           if value == .active && date != RoomDate() { refresh() }
         }
         .onReceive(
-          NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)
+          NotificationCenter.default.publisher(
+            for: UIApplication.significantTimeChangeNotification)
         ) { _ in
           refresh()
         }

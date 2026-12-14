@@ -13,6 +13,8 @@ struct ThreadCard: View {
   @State private var copied = false
   @State private var deleting = false
 
+  static func place(_ id: String) -> String { "answer " + id }
+
   private var thread: AnswerThread? { story.threads?.first { $0.id == id } }
   private var live: Conversations.Live? { conversations.live[id] }
   private var working: Bool { conversations.working(id) }
@@ -34,10 +36,14 @@ struct ThreadCard: View {
               Text(turns[index].content).font(.body.weight(.medium))
             }
           }
-          if let live { reply(live) }
+          if let live {
+            reply(live)
+          } else if thread.turns.isEmpty {
+            Text("Not answered yet").font(.subheadline).foregroundStyle(DeskColor.muted)
+          }
           actions(thread)
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, 6).id(Self.place(id))
         if live == nil, !thread.turns.isEmpty { question(thread) }
       } header: {
         Text(
@@ -98,7 +104,10 @@ struct ThreadCard: View {
           Button(thread.kept ? "Kept" : "Keep") { keep(thread) }
             .disabled(thread.kept).buttonStyle(RoomyButton()).padding(.trailing, 8)
         }
-        icon(live == nil ? "Answer again" : "Try again", "arrow.counterclockwise") {
+        icon(
+          live == nil && !thread.turns.isEmpty ? "Answer again" : "Try again",
+          "arrow.counterclockwise"
+        ) {
           again(thread)
         }
         if !thread.turns.isEmpty {
@@ -131,6 +140,13 @@ struct ThreadCard: View {
         begin(thread, history: thread.turns + [.reader(asked.clipped(to: 12_000))])
       }
       .font(.title2).buttonStyle(RoomyIcon()).disabled(followUp.trimmed.isEmpty)
+    }
+    .onAppear { if followUp.isEmpty { followUp = thread.asked ?? "" } }
+    .onChange(of: followUp) {
+      guard live == nil else { return }
+      var typed = thread
+      typed.asked = followUp.isEmpty ? nil : followUp
+      story.put(typed)
     }
   }
 
@@ -168,7 +184,9 @@ struct ThreadNote: View {
     Button(action: open) {
       VStack(alignment: .leading, spacing: 3) {
         Text(
-          "Marginalia’s answer · " + thread.mode.label + (thread.kept ? " · kept" : "")
+          thread.turns.isEmpty && !working
+            ? "Your question · not answered yet"
+            : "Marginalia’s answer · " + thread.mode.label + (thread.kept ? " · kept" : "")
         ).font(.caption).foregroundStyle(DeskColor.muted)
         Text(working ? "Writing" : thread.preview.isEmpty ? thread.title : thread.preview)
           .font(.system(.footnote, design: .serif)).foregroundStyle(DeskColor.pencil)
@@ -208,20 +226,20 @@ struct AnswerSettings: View {
 struct AskField: View {
   let prompt: String
   @Binding var text: String
-  let send: (String) -> Void
+  let send: (String) -> Bool
   @State private var tuning = false
+  @FocusState private var writing: Bool
   @Environment(\.dynamicTypeSize) private var size
 
   var body: some View {
     TextField(
       prompt, text: $text, prompt: .quiet(size.isAccessibilitySize ? "Your question" : prompt),
       axis: .vertical
-    ).lineLimit(1...6).accessibilityLabel(prompt)
+    ).lineLimit(1...6).accessibilityLabel(prompt).focused($writing)
     HStack {
       Button("Ask") {
-        let asked = text.trimmed
-        text = ""
-        send(asked)
+        writing = false
+        if send(text.trimmed) { text = "" }
       }
       .buttonStyle(DeskButton(primary: true)).disabled(text.trimmed.isEmpty)
       Spacer()

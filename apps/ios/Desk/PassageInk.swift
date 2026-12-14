@@ -156,13 +156,15 @@ extension Story {
 }
 
 extension AccountReader {
-  func exchangeInk(_ story: inout Story, state: inout ReaderSync, rows: [AccountMark]) async throws
-  {
+  func exchangeInk(
+    _ story: inout Story, state: inout ReaderSync, rows: [AccountMark], removed: Set<String> = []
+  ) async throws {
     var old = state.ink ?? [:]
     let interrupted = state.sendingStroke
     var result = story.ink ?? [:]
     var used = Set(state.marks.values).union(story.sync?.marks.values.map { $0 } ?? [])
     used.formUnion(old.values.compactMap(\.remote))
+    used.formUnion(removed)
     if var pending = state.sendingStroke {
       if let row = rows.first(where: {
         if pending.sentOccurrence != nil { return $0.clientKey == pending.id.uuidString }
@@ -173,7 +175,7 @@ extension AccountReader {
         pending.remote = row._id
         old[pending.id] = pending
         result[pending.id]?.remote = row._id
-      } else if rows.count >= 500 {
+      } else if rows.count >= 500, pending.sentOccurrence == nil {
         throw ReaderError.incompleteMarks
       }
       state.sendingStroke = nil
@@ -184,8 +186,15 @@ extension AccountReader {
       guard let row = rows.first(where: { $0._id == remote }) else {
         if rows.count < 500 {
           result[id] = nil
-        } else if result[id] != base {
-          throw ReaderError.incompleteMarks
+        } else if let local = result[id] {
+          if local.color != base.color, !base.imported,
+            try await !changeUnlisted(
+              "highlights:setColor", ["highlightId": remote, "color": local.color])
+          {
+            result[id] = nil
+          }
+        } else if !base.imported {
+          _ = try await changeUnlisted("highlights:remove", ["highlightId": remote])
         }
         continue
       }

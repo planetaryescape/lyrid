@@ -23,6 +23,10 @@ import Observation
     jobs[thread.id]?.cancel()
     live[thread.id] = Live(history: history)
     let id = thread.id
+    if history.count > thread.turns.count, var asking = library.thread(id, in: story.id) {
+      asking.asked = history.last?.content
+      library.put(asking, in: story.id)
+    }
     let request = thread.request(story, history: history, options: options)
     let ask: (() async throws -> String)? =
       account.canAnswer(story)
@@ -44,6 +48,7 @@ import Observation
         guard let self else { return }
         var done = library.thread(id, in: story.id) ?? thread
         done.turns = history + [.answer(reply.text)]
+        if done.asked == history.last?.content { done.asked = nil }
         done.model = reply.onDevice ? nil : self.live[id]?.model
         done.modelName = reply.onDevice ? nil : self.live[id]?.modelName
         done.onDevice = reply.onDevice

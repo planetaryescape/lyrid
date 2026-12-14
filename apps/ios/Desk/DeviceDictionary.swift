@@ -60,7 +60,9 @@ struct DeviceDictionary: View {
       }
     }
     .listStyle(.plain)
-    .searching($query, prompt: "Word, meaning or article")
+    .searching(
+      $query, prompt: "Word, meaning or article"
+    )
     .navigationTitle("Device dictionary")
     .overlay {
       if entries.isEmpty {

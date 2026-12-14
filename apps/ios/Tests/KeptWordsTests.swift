@@ -195,8 +195,10 @@ import XCTest
       "Yes, and", draft: NoteDraft(quote: "Second line"), in: id, after: attempt)
     XCTAssertEqual(sent.map(\.path), ["userNotes:update"])
     XCTAssertEqual(sent[0].args["noteId"] as? String, "n1")
+    replies["userNotes:getBody"] = "null"
     try await reader.write("Yes", draft: NoteDraft(quote: "First line"), in: id, after: attempt)
     XCTAssertEqual(sent.last?.path, "userNotes:create")
+    XCTAssertNotEqual(attempt.key(on: "First line"), attempt.key(on: "Second line"))
   }
 
   func testWebsiteFormattingSurvivesAnEditOnThePhone() {
@@ -459,6 +461,105 @@ import XCTest
     XCTAssertEqual(sent.last?.args["noteId"] as? String, "n1")
     XCTAssertEqual(sent.last?.args["content"] as? String, "<p>Yes, and more</p>")
     XCTAssertEqual(library.stories[0].sync?.noteRows?.map(\._id), ["n1"])
+  }
+
+  func testAnUnfinishedNoteSurvivesARestart() async throws {
+    try library.add(story())
+    let draft = NoteDraft(quote: "Second line")
+    let attempt = NoteAttempt()
+    attempt.record("<p>Yes</p>", seen: ["n0"])
+    library.stories[0].keep("Yes, and", for: draft, after: attempt.record)
+    library.save()
+    let reopened = Library(directory: folder)
+    reopened.activate("a")
+    let kept = try XCTUnwrap(reopened.stories.first?.resuming(draft))
+    XCTAssertEqual(kept.words, "Yes, and")
+    XCTAssertEqual(kept.quote, "Second line")
+    let again = NoteAttempt(kept.attempt)
+    XCTAssertEqual(again.key(on: "Second line"), attempt.key(on: "Second line"))
+    XCTAssertEqual(again.sent.map(\.content), ["<p>Yes</p>"])
+    library.stories[0].finish(draft)
+    XCTAssertNil(library.stories[0].drafts)
+  }
+
+  func testANoteIsOnDiskBeforeItsFirstSaveLeaves() async throws {
+    try library.add(story())
+    let draft = NoteDraft(quote: "Second line")
+    let attempt = NoteAttempt()
+    var held = [String]()
+    attempt.saving = { [unowned self] in
+      library.stories[0].keep("Yes", for: draft, after: attempt.record)
+      library.save()
+    }
+    reader.transport = { [unowned self] _, path, _ in
+      guard path == "userNotes:create" else { return Data("[]".utf8) }
+      let reopened = Library(directory: folder)
+      reopened.activate("a")
+      held = reopened.stories.first?.resuming(draft)?.attempt.sent.map(\.content) ?? []
+      throw ReaderError.service
+    }
+    try? await reader.write("Yes", draft: draft, in: library.stories[0].id, after: attempt)
+    XCTAssertEqual(held, ["<p>Yes</p>"])
+  }
+
+  func testAPassageThatOnlyStartsLikeThisEditionIsNotKept() {
+    var passage = story()
+    passage.scripture = Scripture(reference: "John 1", displayVersionId: 1)
+    let quote = "First line\nLicensed wording"
+    passage.keep("Mine", for: NoteDraft(quote: quote), after: NoteAttempt.Record())
+    XCTAssertEqual(passage.unfinished.map(\.draft.quote), [""])
+    var sync = ReaderSync(article: "article")
+    sync.noteRows = [AccountNote(_id: "n", selectedText: quote, contentPlain: "Mine")]
+    passage.sync = sync
+    XCTAssertEqual(passage.holdingOnlyItsOwnWords().sync?.noteRows?.map(\.selectedText), [""])
+    passage.keep("Both", for: NoteDraft(quote: "First line\nSecond line"), after: .init())
+    XCTAssertTrue(passage.unfinished.contains { $0.draft.quote == "First line\nSecond line" })
+  }
+
+  func testAnUnfinishedNoteNeverKeepsLicensedWording() {
+    var passage = story()
+    passage.scripture = Scripture(reference: "John 1", displayVersionId: 1)
+    passage.keep(
+      "Mine", for: NoteDraft(quote: "Licensed wording"), after: NoteAttempt.Record())
+    XCTAssertEqual(passage.unfinished.map(\.draft.quote), [""])
+    XCTAssertEqual(passage.resuming(NoteDraft(quote: "Licensed wording"))?.words, "Mine")
+    let saved = String(
+      decoding: (try? JSONEncoder().encode(passage.drafts)) ?? Data(), as: UTF8.self)
+    XCTAssertFalse(saved.contains("Licensed"))
+  }
+
+  func testALateFirstSaveIsUpdatedInsteadOfDuplicated() async throws {
+    try library.add(story())
+    let attempt = NoteAttempt()
+    var kept = [String: String]()
+    var fails = true
+    reader.transport = { [unowned self] kind, path, args in
+      switch path {
+      case "userNotes:listByArticle": return Data("[]".utf8)
+      case "userNotes:getBody":
+        return try JSONSerialization.data(withJSONObject: ["content": kept.values.first ?? ""])
+      case "userNotes:create":
+        let key = args["clientKey"] as? String ?? UUID().uuidString
+        kept[key] = kept[key] ?? args["content"] as? String
+        if fails { throw ReaderError.service }
+        return Data("\"n1\"".utf8)
+      default:
+        sent.append((path, args))
+        return Data("null".utf8)
+      }
+    }
+    let draft = NoteDraft(quote: "Second line")
+    let id = library.stories[0].id
+    do {
+      try await reader.write("Yes", draft: draft, in: id, after: attempt)
+      XCTFail("The save must fail")
+    } catch {}
+    fails = false
+    try await reader.write("Yes, and more", draft: draft, in: id, after: attempt)
+    XCTAssertEqual(kept.count, 1)
+    XCTAssertEqual(sent.map(\.path), ["userNotes:update"])
+    XCTAssertEqual(sent.last?.args["noteId"] as? String, "n1")
+    XCTAssertEqual(sent.last?.args["content"] as? String, "<p>Yes, and more</p>")
   }
 
   func testAnEditThatArrivedIsNotJoinedToItself() async throws {
