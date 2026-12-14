@@ -2,17 +2,34 @@
 import { api } from "@marginalia/backend/convex/_generated/api";
 import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
 import { useQuery } from "convex/react";
+import { useOffline } from "@/lib/offline/context";
+import type { OfflineThread } from "@/lib/offline/types";
 import { CompanionAnswer } from "./companion-answer";
 
 /** Mount only when expanded: no transcript subscription exists for closed rows. */
 export function LazyKeptTranscript({
   threadId,
+  cachedThreads,
   onJump,
 }: {
   threadId: Id<"companionThreads">;
+  cachedThreads?: readonly OfflineThread[];
   onJump: (index: number) => void;
 }) {
-  const body = useQuery(api.companionThreads.getBody, { threadId });
+  const { status } = useOffline();
+  const cached = cachedThreads?.find((thread) => thread._id === threadId);
+  const remoteBody = useQuery(api.companionThreads.getBody, { threadId });
+  const body =
+    remoteBody ??
+    (cached
+      ? {
+          question: cached.question,
+          turns: cached.turns,
+          legacyOversized: false,
+        }
+      : status.isOfflineMode
+        ? null
+        : undefined);
   if (body === undefined) return <p role="status">Loading answer…</p>;
   if (body === null)
     return <p role="status">This answer is no longer available.</p>;

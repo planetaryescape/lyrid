@@ -20,7 +20,7 @@ export function ConvexClientProvider({ children }: { children: ReactNode }) {
     <ConvexProviderWithAuth client={convex} useAuth={useReaderAuth}>
       <ReaderConnection />
       <MotionConfig reducedMotion="user">
-        <AuthGate>{children}</AuthGate>
+        <AuthGate convexClient={convex}>{children}</AuthGate>
       </MotionConfig>
     </ConvexProviderWithAuth>
   );

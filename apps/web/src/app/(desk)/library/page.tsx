@@ -23,6 +23,8 @@ import { UpNextShelf } from "@/components/up-next-shelf";
 import { answerBuffer } from "@/lib/answer-buffer";
 import { ReaderRequestError, streamFromConvex } from "@/lib/companion";
 import { useTabKeys } from "@/lib/list-nav";
+import { useOffline } from "@/lib/offline/context";
+import { offlineUnreadRecords } from "@/lib/offline/library";
 import { useShortcuts } from "@/lib/shortcuts";
 
 const EASE = [0.22, 1, 0.36, 1] as const;
@@ -240,14 +242,19 @@ function shelfFromUrl(value: string | null): ShelfId | "up-next" {
 
 function Shelves() {
   const params = useSearchParams();
+  const offline = useOffline();
+  const isOffline = offline.status.isOfflineMode;
   const shelf = shelfFromUrl(params.get("shelf"));
   const matchesFor = params.get("q")?.trim() ?? "";
   const topic = params.get("topic")?.trim() ?? "";
-  const shelfArgs = matchesFor || topic ? "skip" : {};
+  const shelfArgs = matchesFor || topic || isOffline ? "skip" : {};
   const overview = useQuery(api.home.counts, shelfArgs);
   const counts = useQuery(api.articleMetadata.counts, shelfArgs);
   const finished = useQuery(api.impressions.recentCount, shelfArgs);
   const keptCount = useQuery(api.scriptureKeeps.count, shelfArgs);
+  const offlineUnreadCount = isOffline
+    ? offlineUnreadRecords(offline.articles, offline.outbox).length
+    : null;
   const tabs: {
     id: ShelfId | "up-next";
     label: string;
@@ -258,7 +265,7 @@ function Shelves() {
       id: "up-next",
       label: "Up next",
       href: "/library",
-      count: overview?.waiting ?? null,
+      count: isOffline ? offlineUnreadCount : (overview?.waiting ?? null),
     },
     {
       id: "saved",

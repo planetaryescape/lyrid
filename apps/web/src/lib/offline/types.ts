@@ -1,0 +1,289 @@
+import type { MarkColor, MarkKind } from "@marginalia/backend/mark-colours";
+
+export interface OfflineSession {
+  readerId: string;
+  isOwner: boolean;
+  email?: string;
+  name?: string;
+  lastVerifiedAt: number;
+}
+
+export interface OfflineMeta {
+  readerId: string;
+  lastSyncedAt: number | null;
+  syncedCount: number;
+  totalCount: number;
+  syncedBooks: number;
+  readingTimeZone?: string;
+}
+
+export interface OfflineAnnotation {
+  _id: string;
+  type: "cross_reference" | "context" | "tension" | "question" | "fallacy";
+  fallacyName?: string;
+  articleRefId?: string;
+  anchorText: string;
+  anchorStartOffset: number;
+  anchorEndOffset: number;
+  relevanceScore: number;
+  content: string;
+  notePath?: string;
+  noteExcerpt?: string;
+}
+
+export interface OfflineHighlight {
+  _id: string;
+  articleId: string;
+  kind: MarkKind;
+  color?: MarkColor;
+  text: string;
+  occurrence?: number;
+  paragraphIndex?: number;
+  unitIndex?: number;
+  createdAt: number;
+}
+
+export interface OfflineNote {
+  _id: string;
+  articleId: string;
+  selectedText: string;
+  selectedStartOffset?: number;
+  selectedEndOffset?: number;
+  unitIndex?: number;
+  annotationId?: string;
+  prompt?: string;
+  contentPlain: string;
+  bodyDeferred?: boolean;
+  legacyCopy?: string;
+  content: string;
+  fullContentPlain: string;
+  legacyOversized?: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface OfflineThreadTurn {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface OfflineThread {
+  _id: string;
+  articleId: string;
+  answerId?: string;
+  mode: "explain" | "simplify" | "define" | "ask" | "article";
+  selection: string;
+  question?: string;
+  paragraphIndex?: number;
+  occurrence?: number;
+  unitIndex?: number;
+  preview: string;
+  turnCount: number;
+  questionCount: number;
+  legacyCopies: string[];
+  keptAt?: number;
+  createdAt: number;
+  updatedAt: number;
+  turns: OfflineThreadTurn[];
+}
+
+export interface OfflineArticleData {
+  _id: string;
+  title: string;
+  url: string;
+  author?: string;
+  content?: string;
+  contentHtml?: string;
+  wordCount?: number;
+  estimatedReadMinutes?: number;
+  annotationStatus: "pending" | "annotated" | "failed" | "skipped" | "deferred";
+  extractionStatus: "pending" | "extracted" | "failed";
+  uploadedFileName?: string;
+  bookUnitCount?: number;
+  finishedAt?: number;
+  bible?: {
+    reference: string;
+    translation: string;
+    copyright: string;
+    displayVersionId?: number;
+    displayVersionName?: string;
+  };
+  skipReason?: "no_provider" | "bible_disabled" | "licensed_bible_read_only";
+}
+
+export interface OfflineFeed {
+  _id: string;
+  title: string;
+  isActive: boolean;
+}
+
+export interface OfflineBookOutlineItem {
+  title: string;
+  minutes: number;
+  chapter?: string;
+}
+
+export interface OfflineBookProgress {
+  unit: number;
+  scroll: number;
+  paragraph?: number;
+  finishedThrough: number;
+  nextUnit: number;
+  lastReadAt?: number;
+}
+
+export interface OfflineArticleResume {
+  percent: number;
+  paragraphIndex?: number;
+  lastActivityAt: number;
+}
+
+export interface OfflineArticleRecord {
+  articleId: string;
+  readerId: string;
+  manifestVersion: string;
+  source?: string;
+  excerpt?: string;
+  createdAt: number;
+  syncedAt: number;
+  article: OfflineArticleData;
+  feed: OfflineFeed | null;
+  readingTimeZone?: string;
+  isBook: boolean;
+  bookOutline: OfflineBookOutlineItem[] | null;
+  bookSummaries: (string | null)[] | null;
+  bookProgress: OfflineBookProgress | null;
+  imageUrls: string[];
+  resume: OfflineArticleResume | null;
+  isLoved: boolean;
+  summary: unknown | null;
+  reflection: unknown | null;
+  annotations: OfflineAnnotation[];
+  highlights: OfflineHighlight[];
+  notes: OfflineNote[];
+  threads: OfflineThread[];
+}
+
+export interface OfflineBookUnitRecord {
+  id: string;
+  readerId: string;
+  articleId: string;
+  unitIndex: number;
+  unitKey: string;
+  unitTitle: string;
+  chapter?: string;
+  bookFormat: "pdf" | "epub";
+  content: string;
+  contentHtml: string;
+  wordCount: number;
+  estimatedReadMinutes: number;
+  annotationStatus: "pending" | "annotated" | "failed" | "skipped" | "deferred";
+  annotations: OfflineAnnotation[];
+  highlights: OfflineHighlight[];
+  notes: OfflineNote[];
+  threads: OfflineThread[];
+  syncedAt: number;
+}
+
+export type OfflineMutationPayload =
+  | {
+      type: "highlight.create";
+      clientKey: string;
+      articleId: string;
+      unitIndex?: number;
+      kind: MarkKind;
+      color: MarkColor;
+      text: string;
+      occurrence?: number;
+      paragraphIndex?: number;
+    }
+  | {
+      type: "highlight.setColor";
+      highlightId: string;
+      articleId: string;
+      unitIndex?: number;
+      color: MarkColor;
+    }
+  | {
+      type: "highlight.remove";
+      highlightId: string;
+      articleId: string;
+      unitIndex?: number;
+    }
+  | {
+      type: "note.create";
+      clientKey: string;
+      articleId: string;
+      unitIndex?: number;
+      selectedText: string;
+      selectedStartOffset?: number;
+      selectedEndOffset?: number;
+      annotationId?: string;
+      prompt?: string;
+      content: string;
+      contentPlain: string;
+    }
+  | {
+      type: "note.update";
+      noteId: string;
+      articleId: string;
+      unitIndex?: number;
+      content: string;
+      contentPlain: string;
+    }
+  | {
+      type: "note.remove";
+      noteId: string;
+      articleId: string;
+      unitIndex?: number;
+    }
+  | {
+      type: "article.finish";
+      articleId: string;
+      finishedAt: number;
+    }
+  | {
+      type: "article.archive";
+      articleId: string;
+      finishedAt: number;
+    }
+  | {
+      type: "article.restore";
+      articleId: string;
+    }
+  | {
+      type: "book.recordProgress";
+      articleId: string;
+      unitIndex: number;
+      unitKey?: string;
+      scrollPercent: number;
+      paragraphIndex?: number;
+    };
+
+export type OfflineMutation = OfflineMutationPayload & {
+  id: string;
+  readerId: string;
+  createdAt: number;
+  attempts: number;
+  lastError?: string;
+  sending?: boolean;
+  blocked?: boolean;
+};
+
+export interface OfflineOutboxState {
+  entries: OfflineMutation[];
+  ids: Record<string, string>;
+}
+
+export interface OfflineSyncStatus {
+  isOnline: boolean;
+  isOfflineMode: boolean;
+  syncing: boolean;
+  syncedCount: number;
+  totalCount: number;
+  syncedBooks: number;
+  pendingWrites: number;
+  isDetached: boolean;
+  lastSyncedAt: number | null;
+  lastError: string | null;
+}

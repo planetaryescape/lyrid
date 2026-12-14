@@ -13,6 +13,8 @@ import { ImportSlot } from "@/components/desk/import-slot";
 import { QueryBoundary } from "@/components/desk/query-boundary";
 import { type Fits, TimeChoices } from "@/components/desk/time-choices";
 import { parseDeskLink } from "@/lib/desk-link";
+import { useOffline } from "@/lib/offline/context";
+import { offlineDeskCounts } from "@/lib/offline/library";
 import { useShortcuts } from "@/lib/shortcuts";
 import { arrivedFromFinish } from "@/lib/title-handoff";
 import { useAltHint } from "@/lib/use-alt-hint";
@@ -35,8 +37,11 @@ const TIME_KEYS = { "1": 5, "2": 10, "3": 20, "4": 30 } as const;
 
 /** Counts of what fits each window, for the tooltips only. */
 function TimesWithFits(props: Omit<Parameters<typeof TimeChoices>[0], "fits">) {
+  const { status, articles, outbox } = useOffline();
   const overview = useQuery(api.home.counts, {});
-  const fits: Fits | undefined = overview?.fits;
+  const fits: Fits | undefined = status.isOfflineMode
+    ? offlineDeskCounts(articles, outbox)
+    : overview?.fits;
   return <TimeChoices {...props} fits={fits} />;
 }
 
@@ -48,6 +53,7 @@ export function Desk({
   documentImport: ReturnType<typeof useDocumentImport>;
 }) {
   const bible = useQuery(api.bible.preferences, {});
+  const { status: offlineStatus } = useOffline();
   const convex = useConvex();
   const params = useSearchParams();
   const showKeys = useAltHint();
@@ -224,6 +230,8 @@ export function Desk({
               <DeskRest showKeys={showKeys} />
             </ImportSlot>
           </QueryBoundary>
+        ) : offlineStatus.isOfflineMode && bible === undefined ? (
+          <DeskRest showKeys={showKeys} />
         ) : null}
       </section>
 

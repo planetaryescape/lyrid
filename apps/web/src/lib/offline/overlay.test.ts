@@ -1,0 +1,253 @@
+import { describe, expect, it } from "vitest";
+import {
+  applyArticleFinishOverlay,
+  applyBookProgressOverlay,
+  applyHighlightOverlay,
+  applyNoteOverlay,
+  compactOutbox,
+  offlineTempId,
+  resolveOfflineNoteBody,
+} from "./overlay";
+import type {
+  OfflineHighlight,
+  OfflineMutation,
+  OfflineMutationPayload,
+  OfflineNote,
+} from "./types";
+
+function mutation(
+  payload: OfflineMutationPayload,
+  createdAt = 1000,
+): OfflineMutation {
+  return {
+    ...payload,
+    id: `m-${createdAt}-${Math.random()}`,
+    readerId: "default_user",
+    createdAt,
+    attempts: 0,
+  };
+}
+
+describe("offline outbox compaction and overlays", () => {
+  it("compacts create, recolour, and delete on offline highlights cleanly", () => {
+    const created = mutation(
+      {
+        type: "highlight.create",
+        clientKey: "h1",
+        articleId: "a1",
+        kind: "highlight",
+        color: "yellow",
+        text: "Important sentence",
+      },
+      100,
+    );
+    const tempId = offlineTempId("highlight", "h1");
+    let queue = compactOutbox([], created);
+    queue = compactOutbox(
+      queue,
+      mutation(
+        {
+          type: "highlight.setColor",
+          highlightId: tempId,
+          articleId: "a1",
+          color: "blue",
+        },
+        200,
+      ),
+    );
+    expect(queue).toHaveLength(1);
+    expect(queue[0]?.type).toBe("highlight.create");
+    if (queue[0]?.type === "highlight.create") {
+      expect(queue[0].color).toBe("blue");
+    }
+
+    const overlaid = applyHighlightOverlay(
+      [] as OfflineHighlight[],
+      queue,
+      "a1",
+      undefined,
+    );
+    expect(overlaid).toHaveLength(1);
+    expect(overlaid[0]?.color).toBe("blue");
+
+    queue = compactOutbox(
+      queue,
+      mutation(
+        {
+          type: "highlight.remove",
+          highlightId: tempId,
+          articleId: "a1",
+        },
+        300,
+      ),
+    );
+    expect(queue).toHaveLength(0);
+  });
+
+  it("overlays server highlights with recolour and remove", () => {
+    const base: OfflineHighlight[] = [
+      {
+        _id: "srv-1",
+        articleId: "a1",
+        kind: "highlight",
+        color: "yellow",
+        text: "First",
+        createdAt: 50,
+      },
+      {
+        _id: "srv-2",
+        articleId: "a1",
+        kind: "underline",
+        color: "cobalt",
+        text: "Second",
+        createdAt: 60,
+      },
+    ];
+    const outbox = [
+      mutation(
+        {
+          type: "highlight.setColor",
+          highlightId: "srv-1",
+          articleId: "a1",
+          color: "green",
+        },
+        100,
+      ),
+      mutation(
+        {
+          type: "highlight.remove",
+          highlightId: "srv-2",
+          articleId: "a1",
+        },
+        110,
+      ),
+    ];
+    const result = applyHighlightOverlay(base, outbox, "a1", undefined);
+    expect(result).toHaveLength(1);
+    expect(result[0]?._id).toBe("srv-1");
+    expect(result[0]?.color).toBe("green");
+  });
+
+  it("compacts offline note create, update, and body resolution", () => {
+    const created = mutation(
+      {
+        type: "note.create",
+        clientKey: "n1",
+        articleId: "a1",
+        selectedText: "Quote",
+        content: "<p>Draft 1</p>",
+        contentPlain: "Draft 1",
+      },
+      100,
+    );
+    const tempId = offlineTempId("note", "n1");
+    let queue = compactOutbox([], created);
+    queue = compactOutbox(
+      queue,
+      mutation(
+        {
+          type: "note.update",
+          noteId: tempId,
+          articleId: "a1",
+          content: "<p>Draft 2</p>",
+          contentPlain: "Draft 2",
+        },
+        200,
+      ),
+    );
+    expect(queue).toHaveLength(1);
+
+    const list = applyNoteOverlay([] as OfflineNote[], queue, "a1", undefined);
+    expect(list).toHaveLength(1);
+    expect(list[0]?.contentPlain).toBe("Draft 2");
+
+    const body = resolveOfflineNoteBody(tempId, [], queue);
+    expect(body?.content).toBe("<p>Draft 2</p>");
+
+    const cachedNotes: OfflineNote[] = [
+      {
+        _id: "srv-note",
+        articleId: "a1",
+        selectedText: "Old",
+        contentPlain: "Old",
+        content: "<p>Old</p>",
+        fullContentPlain: "Old",
+        createdAt: 10,
+        updatedAt: 10,
+      },
+    ];
+    const editedQueue = compactOutbox(
+      queue,
+      mutation(
+        {
+          type: "note.update",
+          noteId: "srv-note",
+          articleId: "a1",
+          content: "<p>Updated offline</p>",
+          contentPlain: "Updated offline",
+        },
+        250,
+      ),
+    );
+    expect(
+      resolveOfflineNoteBody("srv-note", cachedNotes, editedQueue)?.content,
+    ).toBe("<p>Updated offline</p>");
+  });
+
+  it("applies article finish/restore and monotonic book progress overlays", () => {
+    const article = { _id: "a1", finishedAt: undefined as number | undefined };
+    const finishQueue = compactOutbox(
+      [],
+      mutation(
+        { type: "article.finish", articleId: "a1", finishedAt: 500 },
+        500,
+      ),
+    );
+    expect(applyArticleFinishOverlay(article, finishQueue).finishedAt).toBe(
+      500,
+    );
+
+    const restoreQueue = compactOutbox(
+      finishQueue,
+      mutation({ type: "article.restore", articleId: "a1" }, 600),
+    );
+    expect(restoreQueue).toHaveLength(1);
+    expect(
+      applyArticleFinishOverlay({ _id: "a1", finishedAt: 500 }, restoreQueue)
+        .finishedAt,
+    ).toBeUndefined();
+
+    let bookQueue = compactOutbox(
+      [],
+      mutation(
+        {
+          type: "book.recordProgress",
+          articleId: "b1",
+          unitIndex: 0,
+          scrollPercent: 40,
+          paragraphIndex: 3,
+        },
+        100,
+      ),
+    );
+    bookQueue = compactOutbox(
+      bookQueue,
+      mutation(
+        {
+          type: "book.recordProgress",
+          articleId: "b1",
+          unitIndex: 0,
+          scrollPercent: 95,
+          paragraphIndex: 9,
+        },
+        200,
+      ),
+    );
+    expect(bookQueue).toHaveLength(1);
+    const progress = applyBookProgressOverlay(null, bookQueue, "b1", 3);
+    expect(progress?.finishedThrough).toBe(0);
+    expect(progress?.nextUnit).toBe(1);
+    expect(progress?.scroll).toBe(95);
+    expect(progress?.paragraph).toBe(9);
+  });
+});

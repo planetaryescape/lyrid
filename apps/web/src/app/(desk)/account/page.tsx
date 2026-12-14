@@ -20,6 +20,11 @@ import {
 import { SettingsPage, SettingsSection } from "@/components/settings-section";
 import { SourceLink } from "@/components/source-link";
 import { authClient } from "@/lib/auth-client";
+import {
+  deleteAccountOfflineData,
+  signOutAndClearOffline,
+  useOffline,
+} from "@/lib/offline/context";
 
 export default function AccountPage() {
   const { data: session } = authClient.useSession();
@@ -324,7 +329,7 @@ export default function AccountPage() {
             <button
               type="button"
               className={quietControl}
-              onClick={() => authClient.signOut()}
+              onClick={() => void signOutAndClearOffline()}
             >
               Sign out
             </button>
@@ -334,6 +339,7 @@ export default function AccountPage() {
 
       <AiProviders />
       <FeedbackPreferences />
+      <OfflineLibrarySettings />
 
       {reader && !reader.isOwner && <DeleteAccount />}
       <SourceLink className="mt-16" />
@@ -353,7 +359,7 @@ function DeleteAccount() {
     setError("");
     try {
       await deleteMine({ confirmation: typed });
-      await authClient.signOut().catch(() => {});
+      await deleteAccountOfflineData().catch(() => {});
     } catch (e) {
       setError(
         e instanceof ConvexError && typeof e.data === "string"
@@ -390,6 +396,106 @@ function DeleteAccount() {
         </button>
       </div>
       {error && <InlineError message={error} busy={busy} onRetry={remove} />}
+    </SettingsSection>
+  );
+}
+
+function OfflineLibrarySettings() {
+  const { status, outbox, triggerSync, clearLocalLibrary, discardMutation } =
+    useOffline();
+  const [clearing, setClearing] = useState(false);
+
+  const unsavedNotes = outbox.flatMap((entry) =>
+    entry.blocked &&
+    (entry.type === "note.create" || entry.type === "note.update")
+      ? [entry]
+      : [],
+  );
+  const summary = status.syncing
+    ? status.totalCount > 0
+      ? `Syncing ${status.syncedCount} of ${status.totalCount} unread items…`
+      : "Syncing your unread library…"
+    : status.syncedCount > 0
+      ? `${status.syncedCount} unread ${status.syncedCount === 1 ? "item" : "items"} ready on this device${
+          status.syncedBooks > 0
+            ? ` (including ${status.syncedBooks} ${status.syncedBooks === 1 ? "book" : "books"})`
+            : ""
+        }.`
+      : "No unread items synced on this device yet.";
+
+  return (
+    <SettingsSection
+      title="Offline reading"
+      className="mt-16"
+      description="Your unread articles, books, annotations, highlights, and notes sync automatically to this device. Highlights, notes, progress, and finished items made offline sync back when you reconnect. Licensed Bible editions stay online-only."
+    >
+      <p className="text-sm text-[var(--ink-soft)]">{summary}</p>
+      {status.pendingWrites > 0 && (
+        <p className="text-sm text-[var(--ink)]">
+          {status.pendingWrites} offline{" "}
+          {status.pendingWrites === 1 ? "change" : "changes"} waiting to sync.
+        </p>
+      )}
+      {status.lastSyncedAt && (
+        <p className="text-xs text-[var(--ink-muted)]">
+          Last synced{" "}
+          {new Date(status.lastSyncedAt).toLocaleString(undefined, {
+            month: "short",
+            day: "numeric",
+            hour: "numeric",
+            minute: "2-digit",
+          })}
+          .
+        </p>
+      )}
+      {status.lastError && (
+        <p role="alert" className="text-sm text-[var(--ink)]">
+          {status.lastError}
+        </p>
+      )}
+      {unsavedNotes.map((note) => (
+        <div key={note.id} className="text-sm text-[var(--ink)]">
+          <p>
+            This note couldn't be saved because its article or note was deleted.
+            Copy anything you want to keep.
+          </p>
+          <blockquote className="my-2 whitespace-pre-wrap select-text text-[var(--ink-soft)]">
+            {note.contentPlain}
+          </blockquote>
+          <button
+            type="button"
+            className={quietControl}
+            onClick={() => void discardMutation(note.id)}
+          >
+            Discard
+          </button>
+        </div>
+      ))}
+      <div className="flex flex-wrap items-center gap-4">
+        <button
+          type="button"
+          className={quietControl}
+          disabled={status.syncing || !status.isOnline}
+          onClick={() => void triggerSync(true)}
+        >
+          {status.syncing ? "Syncing…" : "Sync now"}
+        </button>
+        <button
+          type="button"
+          className={quietControl}
+          disabled={clearing || status.syncing}
+          onClick={async () => {
+            setClearing(true);
+            try {
+              await clearLocalLibrary();
+            } finally {
+              setClearing(false);
+            }
+          }}
+        >
+          {clearing ? "Clearing…" : "Clear local copy"}
+        </button>
+      </div>
     </SettingsSection>
   );
 }

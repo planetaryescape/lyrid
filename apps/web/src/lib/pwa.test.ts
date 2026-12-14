@@ -8,28 +8,82 @@ const publicFile = (name: string) =>
 const source = readFileSync(publicFile("sw.js"), "utf8");
 
 interface WorkerEvent {
-  request: Pick<Request, "url" | "mode" | "method">;
-  waitUntil: (work: Promise<void>) => void;
+  request?: {
+    url: string;
+    mode: RequestMode;
+    method: string;
+    destination?: string;
+    headers?: Headers;
+  };
+  data?: unknown;
+  waitUntil: (work: Promise<unknown>) => void;
   respondWith: (response: Promise<Response>) => void;
 }
 
 function worker() {
   const listeners = new Map<string, (event: WorkerEvent) => void>();
-  const add = vi.fn().mockResolvedValue(undefined);
-  const fallback = new Response("offline fallback");
-  const caches = {
-    open: vi.fn().mockResolvedValue({ add }),
-    keys: vi
-      .fn()
-      .mockResolvedValue([
-        "another-app-cache",
-        "marginalia-offline-v0",
-        "marginalia-offline-v1",
-      ]),
-    delete: vi.fn().mockResolvedValue(true),
-    match: vi.fn().mockResolvedValue(fallback),
+  const store = new Map<string, Map<string, Response>>();
+  const cacheBucket = (name: string) => {
+    let bucket = store.get(name);
+    if (!bucket) {
+      bucket = new Map();
+      store.set(name, bucket);
+    }
+    return bucket;
   };
-  const fetch = vi.fn().mockResolvedValue(new Response("fresh page"));
+  const keyOf = (input: RequestInfo | URL) =>
+    typeof input === "string"
+      ? input
+      : input instanceof URL
+        ? input.href
+        : input.url;
+
+  const fallback = new Response("offline fallback");
+  cacheBucket("marginalia-offline-v2").set("/offline.html", fallback);
+
+  const add = vi.fn(async (req: RequestInfo | URL) => {
+    cacheBucket("marginalia-offline-v2").set(keyOf(req), fallback);
+  });
+  const put = vi.fn(
+    async (name: string, req: RequestInfo | URL, res: Response) => {
+      cacheBucket(name).set(keyOf(req), res);
+    },
+  );
+
+  const caches = {
+    open: vi.fn(async (name: string) => ({
+      add,
+      put: (req: RequestInfo | URL, res: Response) => put(name, req, res),
+    })),
+    keys: vi.fn(async () => [
+      "another-app-cache",
+      "marginalia-offline-v1",
+      "marginalia-offline-v2",
+      "marginalia-shell-v2",
+      "marginalia-assets-v2",
+      "marginalia-offline-images-v1",
+    ]),
+    delete: vi.fn(async (name: string) => store.delete(name)),
+    match: vi.fn(
+      async (req: RequestInfo | URL, opts?: { cacheName?: string }) => {
+        const key = keyOf(req);
+        if (opts?.cacheName) return store.get(opts.cacheName)?.get(key);
+        for (const bucket of store.values()) {
+          if (bucket.has(key)) return bucket.get(key);
+        }
+        return undefined;
+      },
+    ),
+  };
+
+  const fetch = vi.fn(
+    async () =>
+      new Response("<html>fresh page</html>", {
+        status: 200,
+        headers: { "content-type": "text/html; charset=utf-8" },
+      }),
+  );
+
   const self = {
     location: { origin: "https://reader.example" },
     skipWaiting: vi.fn().mockResolvedValue(undefined),
@@ -37,31 +91,47 @@ function worker() {
     addEventListener: (name: string, handler: (event: WorkerEvent) => void) =>
       listeners.set(name, handler),
   };
+
   class WorkerRequest extends Request {
     constructor(input: string, init?: RequestInit) {
       super(new URL(input, self.location.origin), init);
     }
   }
+
   runInNewContext(source, {
     self,
     caches,
     fetch,
     Request: WorkerRequest,
     Response,
+    Headers,
     URL,
+    setTimeout: (run: () => void) => setTimeout(run, 0),
   });
+
   const dispatch = async (
     name: string,
     url = "https://reader.example/",
     mode: RequestMode = "navigate",
     method = "GET",
+    extra: {
+      destination?: string;
+      headers?: Record<string, string>;
+      data?: unknown;
+    } = {},
   ) => {
     let result: Promise<Response> | undefined;
-    let work: Promise<void> | undefined;
-    // Native Node Request cannot represent browser navigation requests.
-    const request = { url, mode, method };
+    let work: Promise<unknown> | undefined;
+    const request = {
+      url,
+      mode,
+      method,
+      destination: extra.destination ?? "",
+      headers: new Headers(extra.headers),
+    };
     listeners.get(name)?.({
       request,
+      data: extra.data,
       waitUntil: (promise) => {
         work = promise;
       },
@@ -69,10 +139,12 @@ function worker() {
         result = promise;
       },
     });
+    if (result) return result;
     await work;
-    return result;
+    return undefined;
   };
-  return { dispatch, caches, add, fetch, self, fallback };
+
+  return { dispatch, caches, store, add, put, fetch, self, fallback };
 }
 
 describe("PWA resources", () => {
@@ -92,61 +164,135 @@ describe("PWA resources", () => {
     expect(app.icons?.some((icon) => icon.purpose === "maskable")).toBe(true);
   });
 
-  it("installs only a self-contained offline screen, not personal content", async () => {
+  it("installs a self-contained offline fallback page", async () => {
     const w = worker();
     await w.dispatch("install");
     expect(w.add).toHaveBeenCalledTimes(1);
-    expect(w.add.mock.calls[0][0].url).toMatch(/\/offline.html$/);
+    const firstArg = w.add.mock.calls[0]?.[0];
+    const reqUrl =
+      typeof firstArg === "string"
+        ? firstArg
+        : firstArg instanceof URL
+          ? firstArg.href
+          : firstArg?.url;
+    expect(reqUrl).toMatch(/\/offline.html$/);
     const html = readFileSync(publicFile("offline.html"), "utf8");
     expect(html).not.toMatch(/<(script|link|img)\b/);
-    expect(html).toContain("doesn’t download your reading library");
+    expect(html).toContain("sync your unread library");
   });
 
-  it("returns fresh navigation responses without caching them", async () => {
+  it("caches app shell HTML for /, /library, and /read/* and serves the cached /read/* shell offline for any article", async () => {
     const w = worker();
-    const response = await w.dispatch(
+    const online = await w.dispatch(
       "fetch",
-      "https://reader.example/read/private-article",
+      "https://reader.example/read/article-1",
     );
-    expect(await response?.text()).toBe("fresh page");
-    expect(w.caches.open).not.toHaveBeenCalled();
-    expect(w.caches.match).not.toHaveBeenCalled();
+    expect(await online?.text()).toBe("<html>fresh page</html>");
+    expect(w.store.get("marginalia-shell-v2")?.has("/read/_offline")).toBe(
+      true,
+    );
+
+    w.fetch.mockRejectedValue(new TypeError("Failed to fetch"));
+    const offline = await w.dispatch(
+      "fetch",
+      "https://reader.example/read/article-999",
+    );
+    expect(await offline?.text()).toBe("<html>fresh page</html>");
   });
 
-  it("uses the cached fallback when a navigation loses its connection", async () => {
+  it("opens the saved page when the network accepts the request and never answers", async () => {
+    const w = worker();
+    await w.dispatch("fetch", "https://reader.example/read/article-1");
+    w.fetch.mockReturnValue(new Promise<Response>(() => {}));
+    const saved = await w.dispatch(
+      "fetch",
+      "https://reader.example/read/article-2",
+    );
+    expect(await saved?.text()).toBe("<html>fresh page</html>");
+  });
+
+  it("falls back to offline.html when a navigation loses connection without a cached shell", async () => {
     const w = worker();
     w.fetch.mockRejectedValue(new TypeError("Failed to fetch"));
     const response = await w.dispatch("fetch", "https://reader.example/notes");
     expect(response).toBe(w.fallback);
-    expect(w.caches.match).toHaveBeenCalledWith("/offline.html", {
-      cacheName: "marginalia-offline-v1",
+  });
+
+  it("caches static Next.js assets and serves them from cache", async () => {
+    const w = worker();
+    w.fetch.mockResolvedValue(
+      new Response("console.log('chunk')", { status: 200 }),
+    );
+    const first = await w.dispatch(
+      "fetch",
+      "https://reader.example/_next/static/chunks/main.js",
+      "cors",
+      "GET",
+    );
+    expect(await first?.text()).toBe("console.log('chunk')");
+    expect(w.fetch).toHaveBeenCalledTimes(1);
+
+    const second = await w.dispatch(
+      "fetch",
+      "https://reader.example/_next/static/chunks/main.js",
+      "cors",
+      "GET",
+    );
+    expect(await second?.text()).toBe("console.log('chunk')");
+    expect(w.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("serves cached book images offline and clears user image cache on sign-out message", async () => {
+    const w = worker();
+    const cachedImage = new Response("png-bytes", { status: 200 });
+    w.store
+      .get("marginalia-offline-images-v1")
+      ?.set("https://convex.example/api/storage/1", cachedImage) ??
+      w.store.set(
+        "marginalia-offline-images-v1",
+        new Map([["https://convex.example/api/storage/1", cachedImage]]),
+      );
+
+    const hit = await w.dispatch(
+      "fetch",
+      "https://convex.example/api/storage/1",
+      "cors",
+      "GET",
+      { destination: "image" },
+    );
+    expect(hit).toBe(cachedImage);
+    expect(w.fetch).not.toHaveBeenCalled();
+
+    await w.dispatch("message", "https://reader.example/", "navigate", "GET", {
+      data: { type: "CLEAR_USER_CACHES" },
     });
+    expect(w.caches.delete).toHaveBeenCalledWith(
+      "marginalia-offline-images-v1",
+    );
   });
 
   it.each([
     ["https://reader.example/api/engagement", "cors", "POST"],
-    ["https://reader.example/_next/static/chunk.js", "cors", "GET"],
+    ["https://reader.example/api/library/search", "cors", "GET"],
     ["https://reader.example/read/private-article?_rsc=123", "cors", "GET"],
     ["https://backend.example/api/library", "cors", "POST"],
     ["https://other.example/", "navigate", "GET"],
-  ] as const)("leaves non-navigation and external traffic alone: %s", async (url, mode, method) => {
+  ] as const)("leaves API, RSC, and external non-image traffic alone: %s", async (url, mode, method) => {
     const w = worker();
     expect(await w.dispatch("fetch", url, mode, method)).toBeUndefined();
     expect(w.fetch).not.toHaveBeenCalled();
-    expect(w.caches.match).not.toHaveBeenCalled();
   });
 
   it("does not mask server errors as an offline page", async () => {
     const w = worker();
     w.fetch.mockResolvedValue(new Response("Server error", { status: 500 }));
     expect((await w.dispatch("fetch"))?.status).toBe(500);
-    expect(w.caches.match).not.toHaveBeenCalled();
   });
 
-  it("cleans up only obsolete Marginalia offline caches", async () => {
+  it("cleans up only obsolete Marginalia caches", async () => {
     const w = worker();
     await w.dispatch("activate");
-    expect(w.caches.delete.mock.calls).toEqual([["marginalia-offline-v0"]]);
+    expect(w.caches.delete.mock.calls).toEqual([["marginalia-offline-v1"]]);
     expect(w.self.clients.claim).toHaveBeenCalledOnce();
   });
 });

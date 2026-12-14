@@ -2,7 +2,12 @@
 import { api } from "@marginalia/backend/convex/_generated/api";
 import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useOffline } from "@/lib/offline/context";
+import {
+  offlineShortestUnread,
+  offlineSuggestionsForWindow,
+} from "@/lib/offline/library";
 import {
   annotateAheadIds,
   appendFitting,
@@ -39,10 +44,12 @@ export type SuggestionDeck = {
  * a previous browse leaks into the next.
  */
 export function useSuggestionDeck(requestedMinutes: number): SuggestionDeck {
+  const { status: offlineStatus, articles, outbox } = useOffline();
+  const isOffline = offlineStatus.isOfflineMode;
   const [captured, setCaptured] = useState(false);
   const live = useQuery(
     api.suggestions.forWindow,
-    captured ? "skip" : { requestedMinutes },
+    isOffline || captured ? "skip" : { requestedMinutes },
   );
   // Keep the first answer: a live update mustn't reshuffle cards mid-browse.
   // Seeded from the query's current value so a prefetched answer renders at once.
@@ -55,6 +62,7 @@ export function useSuggestionDeck(requestedMinutes: number): SuggestionDeck {
   const [index, setIndex] = useState(0);
   // Keep the warm head fast path; continuation starts only as its end nears.
   const continueDeck =
+    !isOffline &&
     head !== undefined &&
     (index > 0 ||
       head.filter((card) => card.estimatedReadMinutes <= requestedMinutes)
@@ -70,14 +78,23 @@ export function useSuggestionDeck(requestedMinutes: number): SuggestionDeck {
   const canLoadMore = status === "CanLoadMore";
   const exhausted = status === "Exhausted";
   useEffect(() => {
-    if (!head) return;
+    if (isOffline || !head) return;
     const next = appendFitting(deck, [...head, ...results], requestedMinutes);
     if (next.length !== deck.length) setDeck(next);
     // Judged on the deck after this merge, so one page doesn't trigger a second fetch
     if (shouldLoadMore({ length: next.length, index, canLoadMore })) {
       loadMore(PAGE_SIZE);
     }
-  }, [head, results, deck, index, canLoadMore, loadMore, requestedMinutes]);
+  }, [
+    isOffline,
+    head,
+    results,
+    deck,
+    index,
+    canLoadMore,
+    loadMore,
+    requestedMinutes,
+  ]);
 
   // Long articles are annotated only when they are about to be offered: the
   // card shown and the next two. Each id is asked for once per deck; one that
@@ -86,30 +103,46 @@ export function useSuggestionDeck(requestedMinutes: number): SuggestionDeck {
   const annotateAhead = useMutation(api.articles.annotateAhead);
   const requested = useRef(new Set<string>());
   useEffect(() => {
+    if (isOffline) return;
     const ids = annotateAheadIds(deck, index, requested.current);
     if (!ids.length) return;
     for (const id of ids) requested.current.add(id);
     annotateAhead({ articleIds: ids }).catch(() => {
       for (const id of ids) requested.current.delete(id);
     });
-  }, [deck, index, annotateAhead]);
+  }, [isOffline, deck, index, annotateAhead]);
 
-  const view =
-    head === undefined
+  const offlineDeck = useMemo(
+    () =>
+      isOffline
+        ? offlineSuggestionsForWindow(articles, outbox, requestedMinutes)
+        : [],
+    [isOffline, articles, outbox, requestedMinutes],
+  );
+  const offlineShortest = useMemo(
+    () => (isOffline ? offlineShortestUnread(articles, outbox) : undefined),
+    [isOffline, articles, outbox],
+  );
+
+  const effectiveDeck = isOffline ? offlineDeck : deck;
+  const effectiveExhausted = isOffline ? true : exhausted;
+  const view = isOffline
+    ? deckView({ length: effectiveDeck.length, index, exhausted: true })
+    : head === undefined
       ? "loading"
       : deckView({ length: deck.length, index, exhausted });
   const shortest = useQuery(
     api.suggestions.shortestUnread,
-    view === "empty" ? {} : "skip",
+    !isOffline && view === "empty" ? {} : "skip",
   );
 
   return {
     view,
-    card: deck[index],
+    card: effectiveDeck[index],
     index,
-    size: deck.length,
-    exhausted,
-    shortest,
+    size: effectiveDeck.length,
+    exhausted: effectiveExhausted,
+    shortest: isOffline ? offlineShortest : shortest,
     advance: (fromIndex) =>
       setIndex((current) => (current === fromIndex ? current + 1 : current)),
     back: (fromIndex) =>

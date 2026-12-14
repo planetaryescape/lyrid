@@ -1,0 +1,129 @@
+import { api } from "@marginalia/backend/convex/_generated/api";
+import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
+import type { ConvexReactClient } from "convex/react";
+import { drainCheckpoints } from "@/lib/checkpoint-queue";
+import type { MarkColor } from "@/lib/mark-colours";
+import {
+  type ArticleBundleResponse,
+  type BookUnitBundleResponse,
+  defaultCacheImageUrls,
+  type ManifestPage,
+  type OfflineSyncAdapter,
+} from "./sync";
+import { warmShellRoutes } from "./warm-shell";
+
+export function createConvexOfflineAdapter(
+  convex: ConvexReactClient,
+): OfflineSyncAdapter {
+  return {
+    async fetchManifestPage(cursor, numItems) {
+      const result = await convex.query(api.offlineSync.manifest, {
+        paginationOpts: { cursor, numItems },
+      });
+      return result as unknown as ManifestPage;
+    },
+
+    async fetchArticleBundle(articleId) {
+      const result = await convex.query(api.offlineSync.articleBundle, {
+        articleId: articleId as Id<"articles">,
+      });
+      return result as unknown as ArticleBundleResponse | null;
+    },
+
+    async fetchBookUnitBundle(articleId, unitIndex) {
+      const result = await convex.query(api.offlineSync.bookUnitBundle, {
+        articleId: articleId as Id<"articles">,
+        unitIndex,
+      });
+      return result as unknown as BookUnitBundleResponse | null;
+    },
+
+    async createHighlight(args) {
+      const id = await convex.mutation(api.highlights.create, {
+        articleId: args.articleId as Id<"articles">,
+        kind: args.kind,
+        color: args.color as MarkColor,
+        text: args.text,
+        occurrence: args.occurrence,
+        paragraphIndex: args.paragraphIndex,
+        unitIndex: args.unitIndex,
+        clientKey: args.clientKey,
+      });
+      return String(id);
+    },
+
+    async setHighlightColor(args) {
+      await convex.mutation(api.highlights.setColor, {
+        highlightId: args.highlightId as Id<"highlights">,
+        color: args.color as MarkColor,
+      });
+    },
+
+    async removeHighlight(args) {
+      await convex.mutation(api.highlights.remove, {
+        highlightId: args.highlightId as Id<"highlights">,
+      });
+    },
+
+    async createNote(args) {
+      const id = await convex.mutation(api.userNotes.create, {
+        articleId: args.articleId as Id<"articles">,
+        selectedText: args.selectedText,
+        selectedStartOffset: args.selectedStartOffset,
+        selectedEndOffset: args.selectedEndOffset,
+        unitIndex: args.unitIndex,
+        annotationId: args.annotationId as Id<"annotations"> | undefined,
+        prompt: args.prompt,
+        content: args.content,
+        contentPlain: args.contentPlain,
+        clientKey: args.clientKey,
+      });
+      return String(id);
+    },
+
+    async updateNote(args) {
+      await convex.mutation(api.userNotes.update, {
+        noteId: args.noteId as Id<"userNotes">,
+        content: args.content,
+        contentPlain: args.contentPlain,
+      });
+    },
+
+    async removeNote(args) {
+      await convex.mutation(api.userNotes.remove, {
+        noteId: args.noteId as Id<"userNotes">,
+      });
+    },
+
+    async archiveArticle(args) {
+      await convex.mutation(api.articles.archive, {
+        articleId: args.articleId as Id<"articles">,
+      });
+    },
+
+    async restoreArticle(args) {
+      await convex.mutation(api.articles.restore, {
+        articleId: args.articleId as Id<"articles">,
+      });
+    },
+
+    async recordBookProgress(args) {
+      await convex.mutation(api.books.recordProgress, {
+        articleId: args.articleId as Id<"articles">,
+        unitIndex: args.unitIndex,
+        unitKey: args.unitKey,
+        scrollPercent: args.scrollPercent,
+        paragraphIndex: args.paragraphIndex,
+      });
+    },
+
+    async drainCheckpoints() {
+      await drainCheckpoints(async (snapshot) => {
+        await convex.mutation(api.readingActivity.checkpoint, snapshot);
+      });
+    },
+
+    cacheImageUrls: defaultCacheImageUrls,
+    warmShellRoutes,
+  };
+}

@@ -843,3 +843,50 @@ describe("a start that never finishes", () => {
     expect(stalls.map((stall) => stall.phase)).toEqual(["onboarding"]);
   });
 });
+
+describe("opening the saved copy", () => {
+  const saved = {
+    readerId: "default_user",
+    isOwner: true,
+    email: "owner@example.com",
+    lastVerifiedAt: 1,
+  };
+  const key = "marginalia:offline-session-v1";
+  const gate = () =>
+    act(async () => root.render(<AuthGate>Saved library</AuthGate>));
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    const stored = new Map([[key, JSON.stringify(saved)]]);
+    vi.stubGlobal("localStorage", {
+      getItem: (name: string) => stored.get(name) ?? null,
+      setItem: (name: string, value: string) => stored.set(name, value),
+      removeItem: (name: string) => stored.delete(name),
+    });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("opens at once without a connection", async () => {
+    state.loading = true;
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    await gate();
+    expect(document.body.textContent).toContain("Saved library");
+  });
+
+  it("opens after a short wait when the network is up but nothing answers", async () => {
+    state.loading = true;
+    await gate();
+    expect(document.body.textContent).not.toContain("Saved library");
+    await act(async () => vi.advanceTimersByTime(6_000));
+    expect(document.body.textContent).toContain("Saved library");
+  });
+
+  it("stays closed once the server says the reader is signed out", async () => {
+    await gate();
+    await act(async () => vi.advanceTimersByTime(60_000));
+    expect(document.body.textContent).not.toContain("Saved library");
+  });
+});

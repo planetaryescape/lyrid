@@ -120,6 +120,20 @@ function writeQueue(queue: ReadingCheckpoint[]) {
     /* Live in-memory delivery still works. */
   }
 }
+export function queuedPlace(articleId: string) {
+  return readQueue()
+    .filter((entry) => entry.articleId === articleId)
+    .reduce<{ percent: number; paragraphIndex?: number } | null>(
+      (furthest, entry) =>
+        entry.maxScrollPercent > (furthest?.percent ?? 0)
+          ? {
+              percent: entry.maxScrollPercent,
+              paragraphIndex: entry.paragraphIndex,
+            }
+          : furthest,
+      null,
+    );
+}
 export function queueCheckpoints(snapshots: ReadingCheckpoint[]) {
   writeQueue(snapshots.reduce(mergeCheckpoint, readQueue()));
 }
