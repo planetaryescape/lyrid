@@ -3,7 +3,8 @@ import Foundation
 enum DeskRoute: Equatable {
   case library(LibraryRequest)
   case article(Notebook.Place)
-  case shelves, notes, room, feeds, bible, settings, readers, setup, display, desk
+  case time(Int)
+  case shelves, notes, room, feeds, bible, settings, readers, setup, display, desk, studyHelp
 
   init?(_ url: URL) {
     guard AccountReader.internalPage(url) else { return nil }
@@ -13,9 +14,11 @@ enum DeskRoute: Equatable {
     }
     let parts = url.pathComponents.filter { $0 != "/" }
     switch parts.first {
-    case nil, "page": self = .desk
+    case nil, "page": self = Self.window(url).map(Self.time) ?? .desk
+    case "session" where parts.count == 2: self = Self.window(url).map(Self.time) ?? .desk
+    case "help" where parts == ["help", "deep-study"]: self = .studyHelp
     case "read" where parts.count == 2: self = .article(Self.place(parts[1], in: url))
-    case "library", "saved": self = .shelves
+    case "library": self = .shelves
     case "notes": self = .notes
     case "reading": self = .room
     case "display": self = .display
@@ -26,6 +29,14 @@ enum DeskRoute: Equatable {
     case "setup": self = .setup
     default: return nil
     }
+  }
+
+  private static func window(_ url: URL) -> Int? {
+    let items = URLComponents(url: url, resolvingAgainstBaseURL: true)?.queryItems
+    guard let minutes = items?.first(where: { $0.name == "m" })?.value.flatMap(Double.init),
+      minutes > 0, minutes <= 180
+    else { return nil }
+    return (DeskTime.allCases.last { Double($0.rawValue) <= minutes } ?? .five).rawValue
   }
 
   private static func place(_ article: String, in url: URL) -> Notebook.Place {

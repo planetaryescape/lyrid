@@ -19,7 +19,9 @@ struct DeskMatches: View {
           .foregroundStyle(DeskColor.muted).padding(.bottom, 4)
           .accessibilityAddTraits(.isHeader)
         ForEach(notes) { note in
-          Button { visit(note.url) } label: {
+          Button {
+            visit(note.url)
+          } label: {
             VStack(alignment: .leading, spacing: 4) {
               Text(note.text).font(.system(.body, design: .serif)).italic()
                 .foregroundStyle(DeskColor.soft).lineLimit(2)

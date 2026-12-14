@@ -14,6 +14,8 @@ struct PassageText: UIViewRepresentable {
   var mark: (NSRange, String, String) -> Void = { _, _, _ in }
   var define: (NSRange) -> Void = { _ in }
   var ask: (NSRange) -> Void = { _ in }
+  var extending = false
+  var extend: (NSRange) -> Void = { _ in }
   var visit: ((URL) -> Void)?
 
   func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -36,8 +38,9 @@ struct PassageText: UIViewRepresentable {
   }
 
   func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
-    guard let width = proposal.width, width > 0 else { return nil }
-    return uiView.sizeThatFits(CGSize(width: width, height: CGFloat.greatestFiniteMagnitude))
+    if let width = proposal.width, width <= 0 { return nil }
+    let room = proposal.width ?? CGFloat.greatestFiniteMagnitude
+    return uiView.sizeThatFits(CGSize(width: room, height: CGFloat.greatestFiniteMagnitude))
   }
 
   func updateUIView(_ view: UITextView, context: Context) {
@@ -59,7 +62,8 @@ struct PassageText: UIViewRepresentable {
 
   private var setting: Typesetter {
     Typesetter(
-      line: line, look: look ?? LineLook(), choice: choice, size: size, marks: marks, remarks: remarks,
+      line: line, look: look ?? LineLook(), choice: choice, size: size, marks: marks,
+      remarks: remarks,
       wash: wash, initial: initial)
   }
 
@@ -90,7 +94,8 @@ struct PassageText: UIViewRepresentable {
     if badge == nil { view.addSubview(label) }
     view.textContainer.exclusionPaths = [
       UIBezierPath(
-        rect: CGRect(x: 0, y: 0, width: label.bounds.width + size * 0.3, height: height - size * 0.3))
+        rect: CGRect(
+          x: 0, y: 0, width: label.bounds.width + size * 0.3, height: height - size * 0.3))
     ]
   }
 
@@ -166,14 +171,25 @@ struct PassageText: UIViewRepresentable {
               children: choices))
         }
       }
-      actions.append(
-        UIAction(title: "Define", image: UIImage(systemName: "character.book.closed")) {
-          [weak self] _ in self?.item.define(range)
-        })
+      if !item.extending {
+        actions.append(
+          UIAction(title: "Define", image: UIImage(systemName: "character.book.closed")) {
+            [weak self] _ in self?.item.define(range)
+          })
+      }
       actions.append(
         UIAction(title: "Ask", image: UIImage(systemName: "text.bubble")) { [weak self] _ in
           self?.item.ask(range)
         })
+      if !item.extending {
+        actions.append(
+          UIAction(
+            title: "Extend to another paragraph", image: UIImage(systemName: "arrow.up.and.down")
+          ) { [weak self, weak textView] _ in
+            textView?.selectedRange = NSRange(location: 0, length: 0)
+            self?.item.extend(range)
+          })
+      }
       return UIMenu(children: actions + suggestedActions)
     }
   }
@@ -189,7 +205,8 @@ struct PassageMarks: View {
       VStack(alignment: .leading, spacing: 6) {
         Text(stroke.text).font(.system(.body, design: .serif)).lineLimit(4)
         if stroke.imported {
-          Label("From Readwise", systemImage: "book").font(.footnote).foregroundStyle(DeskColor.muted)
+          Label("From Readwise", systemImage: "book").font(.footnote).foregroundStyle(
+            DeskColor.muted)
         } else {
           HStack {
             Menu {

@@ -75,7 +75,9 @@ struct RoomRhythm: View {
             VStack(alignment: .leading) {
               Text(feed.title).font(.headline)
               Text("\(feed.offered) offered · \(feed.opened) opened · \(feed.finished) finished")
-              if feed.skipsMost { Text("You rarely open this source.").foregroundStyle(DeskColor.muted) }
+              if feed.skipsMost {
+                Text("You rarely open this source.").foregroundStyle(DeskColor.muted)
+              }
             }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
           }
           Button("Manage feeds") { visit(AccountReader.root.appending(path: "feeds")) }.frame(
@@ -212,8 +214,10 @@ struct RoomLinger: Decodable {
         VStack(alignment: .leading) {
           Text(topic.name).font(.headline)
           Text("\(topic.secondsPerParagraph.formatted()) seconds per paragraph")
-          Text("\(topic.paragraphs) paragraphs · \(topic.articles) articles").font(.footnote)
-            .foregroundStyle(DeskColor.muted)
+          Text("\(topic.paragraphs.of("paragraph")) · \(topic.articles.of("article"))").font(
+            .footnote
+          )
+          .foregroundStyle(DeskColor.muted)
         }
       }
       if topics.isEmpty { Text("No topics have enough paragraphs yet.") }
@@ -248,7 +252,7 @@ struct RoomActivity: Decodable {
           )
           .font(.system(.headline, design: .serif))
           Text(
-            "\(article.personalHighlights) highlights · \(article.personalUnderlines) underlines · \(article.notes) notes"
+            "\(article.personalHighlights.of("highlight")) · \(article.personalUnderlines.of("underline")) · \(article.notes.of("note"))"
           )
           if let density = article.personalMarksPerThousandWords, let words = article.wordCount {
             Text("\(density.formatted()) marks per 1,000 words · \(words) words")

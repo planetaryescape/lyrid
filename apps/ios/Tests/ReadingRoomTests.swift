@@ -51,6 +51,9 @@ import XCTest
     XCTAssertEqual(pages.summary("2024-02-29"), "1 of 1 · Reached")
     XCTAssertEqual(pages.summary("2024-03-01"), "0")
     XCTAssertEqual(RoomPages.format(29), "<0.1")
+    XCTAssertEqual(RoomPages.today(0, of: 300), "0 of 1 page today")
+    XCTAssertEqual(RoomPages.today(300), "1 page today")
+    XCTAssertEqual(RoomPages.today(300, of: 3000), "1 of 10 pages today")
   }
 
   func testGoalOnlyAcceptsWholePagesInRange() {

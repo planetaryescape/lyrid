@@ -23,7 +23,7 @@ import SwiftUI
     var row: ShelfRow {
       ShelfRow(
         id: articleId, title: title,
-        details: [source, ShelfRow.length(minutes)].compactMap { $0 })
+        details: [source?.nonEmpty, ShelfRow.length(minutes)].compactMap { $0 })
     }
   }
 
@@ -39,15 +39,6 @@ import SwiftUI
       if !ids.contains(id) { ids.append(id) }
     }
     return Array(ids.prefix(8))
-  }
-
-  static func styled(_ answer: String) -> AttributedString {
-    let text = answer.replacing(/(?m)^\s*[-*]\s+/, with: "•  ")
-    return
-      (try? AttributedString(
-        markdown: text,
-        options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-      ?? AttributedString(text)
   }
 
   var history: [[String: String]] {
@@ -107,6 +98,7 @@ struct LibraryAsk: View {
   @Environment(AccountReader.self) private var account
   @Environment(Library.self) private var library
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.openURL) private var openURL
   let open: (Story) -> Void
   @State private var thread = LibraryThread()
   @State private var draft = ""
@@ -163,15 +155,6 @@ struct LibraryAsk: View {
       .navigationDestination(for: BookRoute.self) { book in
         BookChapters(articleID: book.id, title: book.title, open: open)
       }
-      .environment(
-        \.openURL,
-        OpenURLAction { url in
-          guard url.host() == nil, url.path.hasPrefix("/read/") else { return .systemAction }
-          let id = url.lastPathComponent
-          let title = thread.exchanges.flatMap(\.articles).first { $0.id == id }?.title ?? ""
-          select(id, title: title)
-          return .handled
-        })
       .alert(
         "Couldn’t open this article",
         isPresented: Binding(
@@ -192,6 +175,7 @@ struct LibraryAsk: View {
     VStack(alignment: .leading, spacing: 18) {
       Text("What are you looking for?")
         .font(.system(.largeTitle, design: .serif, weight: .light))
+        .foregroundStyle(DeskColor.ink)
       Text("Your librarian knows what you saved, read, rated and noted.")
         .font(.subheadline).foregroundStyle(DeskColor.pencil)
       ForEach(Self.starters, id: \.self) { starter in
@@ -226,19 +210,24 @@ struct LibraryAsk: View {
   }
 
   private func answer(_ text: String) -> some View {
-    Text(LibraryThread.styled(text)).lineSpacing(5).textSelection(.enabled)
+    AnswerView(text: text, lead: false, jump: { _ in }, visit: follow)
       .padding(.leading, 14)
       .overlay(alignment: .leading) { Rectangle().fill(DeskColor.rule).frame(width: 2) }
   }
 
   private var bar: some View {
     HStack(spacing: 10) {
-      TextField("Ask about your reading", text: $draft, axis: .vertical).lineLimit(1...4)
-        .focused($typing).submitLabel(.send).onSubmit { send(draft) }
+      TextField(
+        "Ask about your reading", text: $draft, prompt: .quiet("Your question"),
+        axis: .vertical
+      )
+      .lineLimit(1...4)
+      .focused($typing).submitLabel(.send).onSubmit { send(draft) }
       if thread.waiting != nil {
-        Button("Stop") { asking?.cancel() }.font(.subheadline)
+        Button("Stop") { asking?.cancel() }.font(.subheadline).buttonStyle(RoomyButton())
       } else {
         Button("Ask") { send(draft) }.font(.subheadline.weight(.medium))
+          .buttonStyle(RoomyButton())
           .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
       }
     }
@@ -257,6 +246,15 @@ struct LibraryAsk: View {
       await thread.ask(question, account: account)
       if thread.problem != nil && draft.isEmpty { draft = question }
     }
+  }
+
+  private func follow(_ url: URL) {
+    guard case .article(let place) = DeskRoute(url) else {
+      openURL(url)
+      return
+    }
+    let title = thread.exchanges.flatMap(\.articles).first { $0.id == place.article }?.title
+    select(place.article, title: title ?? "")
   }
 
   private func select(_ id: String, title: String) {

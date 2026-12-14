@@ -211,8 +211,9 @@ import XCTest
   }
 
   func testAnswerLinksStayInsideTheApp() {
-    let text = LibraryThread.styled("* Read [Tea](/read/a1)")
-    XCTAssertTrue(String(text.characters).hasPrefix("•  Read Tea"))
+    let item = AnswerText.blocks("* Read [Tea](/read/a1)")[0].items[0]
+    let text = AnswerText.inline(item)
+    XCTAssertEqual(String(text.characters), "Read Tea")
     XCTAssertEqual(text.runs.compactMap(\.link).first?.path, "/read/a1")
   }
 }

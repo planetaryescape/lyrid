@@ -54,16 +54,32 @@ enum DeskTheme: String, CaseIterable, Identifiable {
   static let shared = DeskLook()
   static let key = "deskTheme"
   @ObservationIgnored private let preferences: UserDefaults
+  @ObservationIgnored private let vault: DeskVault
 
   var theme: DeskTheme {
     didSet { preferences.set(theme.rawValue, forKey: Self.key) }
   }
 
-  init(_ preferences: UserDefaults = .standard) {
+  init(_ preferences: UserDefaults = .standard, vault: DeskVault = DeskVault(key: "theme")) {
     self.preferences = preferences
+    self.vault = vault
     theme =
       preferences.string(forKey: Self.key).flatMap(DeskTheme.init)
       ?? (preferences.bool(forKey: "warm") ? .sepia : .auto)
+  }
+
+  func share() throws -> Bool {
+    let choice = Data(theme.rawValue.utf8)
+    guard vault.read() != choice else { return false }
+    try vault.write(choice)
+    return true
+  }
+
+  func follow() {
+    guard let choice = vault.read().flatMap({ String(data: $0, encoding: .utf8) }),
+      let shared = DeskTheme(rawValue: choice), shared != theme
+    else { return }
+    theme = shared
   }
 }
 

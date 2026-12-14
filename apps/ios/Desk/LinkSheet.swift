@@ -45,7 +45,7 @@ struct LeavingLink: Identifiable {
       saved = true
       return story.sync?.article
     } catch {
-      problem = error.localizedDescription
+      problem = error.plain
       return nil
     }
   }
@@ -69,8 +69,12 @@ struct LinkSheet: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
-      VStack(alignment: .leading, spacing: 4) {
+      HStack(alignment: .firstTextBaseline) {
         Text(peek.match?.title ?? host).font(.system(.title3, design: .serif)).lineLimit(3)
+        Spacer()
+        Button("Close") { dismiss() }.buttonStyle(DeskLink())
+      }
+      VStack(alignment: .leading, spacing: 4) {
         Text(
           [
             peek.match == nil ? peek.url.path() : host,
@@ -84,19 +88,25 @@ struct LinkSheet: View {
           Button(peek.saved ? "Saved" : "Save for later") { Task { await peek.save(account) } }
             .buttonStyle(DeskButton()).disabled(peek.saved)
         }.disabled(peek.busy || !peek.looked)
+      } else if !account.away {
+        SignInButton(title: "Sign in to read it here").buttonStyle(DeskButton(primary: true))
       }
       Button("Open the original page") {
         dismiss()
         openURL(peek.url)
       }.buttonStyle(DeskLink())
-      if peek.busy { ProgressView("Adding this page") }
+      if peek.busy {
+        ProgressView("Adding this page")
+      } else if account.owner != nil, !peek.looked {
+        ProgressView("Looking in your library")
+      }
       if let problem = peek.problem { Problem(problem) }
     }
     .padding(24).frame(maxWidth: .infinity, alignment: .leading)
     .tint(DeskColor.ink).foregroundStyle(DeskColor.ink)
     .presentationBackground(DeskColor.page).presentationDetents([.medium])
     .presentationDragIndicator(.visible)
-    .task { if account.owner != nil { await peek.look(account) } }
+    .task(id: account.owner) { if account.owner != nil { await peek.look(account) } }
   }
 
   private func read() {

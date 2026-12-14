@@ -40,7 +40,7 @@ struct ArticleMap: View {
           if searching {
             ProgressView("Searching…")
           } else if let results, results.isEmpty {
-            ContentUnavailableView("No matching passages", systemImage: "magnifyingglass")
+            PaperBlank("No matching passages", systemImage: "magnifyingglass")
           } else {
             ForEach(results ?? Array(story.paragraphs.indices), id: \.self) { i in
               Button {
@@ -97,7 +97,11 @@ struct ArticleMap: View {
         }
       }
       .navigationTitle("Article map").navigationBarTitleDisplayMode(.inline)
-      .searchable(text: $query, prompt: "Find in text and notes")
+      .searching(
+        $query, prompt: "Find text or notes",
+        placement: UIDevice.current.userInterfaceIdiom == .pad
+          ? .navigationBarDrawer(displayMode: .always) : .automatic
+      )
       .toolbar { Button("Close") { dismiss() } }
     }
   }

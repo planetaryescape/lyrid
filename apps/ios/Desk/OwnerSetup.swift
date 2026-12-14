@@ -24,6 +24,8 @@ import SwiftUI
     } catch { if account.owner == owner, !Task.isCancelled { failed = true } }
   }
 
+  func trouble(_ error: Error) { problem = error.plain }
+
   func begin(_ account: AccountReader) async {
     await move(
       "ownerSetup:begin", "Couldn’t open setup. Try again. Your existing account is unchanged.",
@@ -67,11 +69,16 @@ struct OwnerSetup: View {
   @State private var methods = SignInMethods()
   @State private var sources = false
   @State private var adding = false
+  @State private var choosing = false
+  @State private var upload: BookUpload?
+  @State private var waiting: BookUpload?
+  @State private var signingIn = false
 
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 16) {
         switch steps.step {
+        case _ where account.owner == nil: SignedOutBlank("Sign in to finish setup")
         case nil where steps.failed:
           Problem("Couldn’t open owner setup.")
           Button("Try again") { Task { await steps.load(account) } }.buttonStyle(DeskButton())
@@ -92,6 +99,33 @@ struct OwnerSetup: View {
     .task(id: account.owner) { await steps.load(account) }
     .navigationDestination(isPresented: $sources) { FeedSources() }
     .sheet(isPresented: $adding) { ImportView() }
+    .fileImporter(isPresented: $choosing, allowedContentTypes: [.pdf, .epub]) { result in
+      do { upload = BookUpload(file: try result.get()) } catch { steps.trouble(error) }
+    }
+    .sheet(
+      isPresented: $signingIn,
+      onDismiss: {
+        if account.owner != nil { upload = waiting }
+        waiting = nil
+      }
+    ) { SignIn() }
+    .sheet(item: $upload) { file in
+      BookUploadSheet(
+        upload: file,
+        open: { story in
+          upload = nil
+          DeskDoor.shared.errand = .story(story.id)
+        },
+        signIn: {
+          waiting = file
+          upload = nil
+          signingIn = true
+        },
+        choose: {
+          upload = nil
+          choosing = true
+        })
+    }
   }
 
   @ViewBuilder private var guest: some View {
@@ -137,6 +171,7 @@ struct OwnerSetup: View {
     Button("Import from Readwise Reader") { finish { sources = true } }
       .buttonStyle(DeskButton(primary: true))
     Button("Add an article") { finish { adding = true } }.buttonStyle(DeskButton())
+    Button("Add a PDF or EPUB") { finish { choosing = true } }.buttonStyle(DeskButton())
     Button("Start empty") { finish { dismiss() } }.buttonStyle(DeskLink())
     text("Already have a library here? These choices won’t replace it.")
   }

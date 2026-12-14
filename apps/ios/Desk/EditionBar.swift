@@ -13,7 +13,9 @@ struct EditionBar: View {
 
   private var place: BiblePlace? { story.scripture.flatMap { BiblePlace($0.reference) } }
   private var edition: String {
-    if display.studyText || story.scripture?.displayVersionId == nil { return "World English Bible" }
+    if display.studyText || story.scripture?.displayVersionId == nil {
+      return "World English Bible"
+    }
     return display.primary?.title ?? "Your chosen edition"
   }
 
@@ -23,7 +25,7 @@ struct EditionBar: View {
         step("Previous chapter", "chevron.backward", to: place?.previous)
         Spacer()
         Button(story.scripture?.reference ?? story.title) { choosing = .place }
-          .font(.system(.headline, design: .serif)).frame(minHeight: 44)
+          .font(.system(.headline, design: .serif)).buttonStyle(RoomyButton())
           .accessibilityHint("Choose another passage")
         Spacer()
         step("Next chapter", "chevron.forward", to: place?.next)
@@ -105,6 +107,8 @@ struct BookPicker: View {
     PaperList {
       if BiblePlace(search) != nil {
         Button("Open \(search.trimmed)") { choose(search.trimmed) }
+      } else if books.isEmpty {
+        PaperBlank(search: search).listRowSeparator(.hidden)
       }
       ForEach(books, id: \.id) { book in
         DisclosureGroup(book.name) {
@@ -121,7 +125,7 @@ struct BookPicker: View {
         }.font(.system(.body, design: .serif))
       }
     }
-    .searchable(text: $search, prompt: "Book or passage, such as John 3:16")
+    .searching($search, prompt: "Book or passage, such as John 3:16")
     .navigationTitle("Choose a passage").navigationBarTitleDisplayMode(.inline)
   }
 }
@@ -137,6 +141,10 @@ struct EditionPicker: View {
   @State private var failed = false
   @State private var search = ""
 
+  private var found: [BibleEdition] {
+    editions.filter { $0.id != without && $0.matches(search, language: "") }
+  }
+
   var body: some View {
     PaperList {
       if study {
@@ -144,7 +152,10 @@ struct EditionPicker: View {
       }
       if loading { ProgressView("Loading editions…") }
       if failed { Button("Try loading editions again") { Task { await load() } } }
-      ForEach(editions.filter { $0.id != without && $0.matches(search, language: "") }) { edition in
+      if !editions.isEmpty && found.isEmpty {
+        PaperBlank(search: search).listRowSeparator(.hidden)
+      }
+      ForEach(found) { edition in
         Button {
           choose(edition.id)
         } label: {
@@ -156,7 +167,7 @@ struct EditionPicker: View {
         }
       }
     }
-    .searchable(text: $search, prompt: "Find an edition")
+    .searching($search, prompt: "Find an edition")
     .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
     .task { await load() }
   }

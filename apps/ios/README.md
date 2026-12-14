@@ -16,7 +16,7 @@ Use the add menu to download up to 100 of your newest readable unread articles. 
 
 - Choose 5, 10, 20 or 30+ minutes. The desk offers one piece at a time. You can search by topic or ask for another.
 - Tap a paragraph for a note, a definition or playback. Select words to highlight, underline, define, copy, share or ask about them. Tap the paragraph to change the colour or remove your mark.
-- Choose **Find in article** or press Command-F to search the text and your notes. Use **Back to my place** after exploring. Reading style includes focus, paragraph numbers, spacing, width and alignment.
+- Choose **Map and search** or press Command-F to search the text and your notes. Use **Back to my place** after exploring. Reading style includes focus, paragraph numbers, spacing, width and alignment.
 - Tap **Listen** to resume. The player remembers its place separately from the page. Use its menu to change speed or stop.
 - Use the type controls to adjust size, switch fonts or use warm paper.
 - Ask, Explain, Summarize and Define use your account models first. If they can’t answer, the device does, when Apple Intelligence is on and its model is downloaded. Choose **This device only** in Settings to keep the text on the device. Kept answers stay separate from your writing. You can reflect and rate a piece without the model.
@@ -29,13 +29,15 @@ Open the Account menu on the desk to manage sources, choose a Bible translation 
 
 Open Notes for the idea map. Switch to the list to search your notes, highlights and kept answers.
 
-For account articles, Listen offers device voice or natural narration. Natural narration needs a connection and uses OpenRouter credit. Use device voice when you plan to go offline.
+For account articles, Listen offers device voice or natural narration. Natural narration needs a connection and uses OpenRouter credit. Use device voice when you plan to go offline. If the natural voice stops, device voice carries on from the same paragraph.
+
+**Add link or text** saves to your account when you are signed in. Set **Keep in** to **This device only** to keep an article off your account.
 
 Earlier downloads, pasted text and links saved only on this device remain visible after sign-out. Device backups may include all copies. Deleting the app can lose local notes and edits waiting to sync. Deleting a download leaves the account copy alone.
 
 ## Open a PDF or look up a word in build 5
 
-Choose **Open PDF** in the add menu, drop a PDF on the desk or share one from Files. Marginalia saves selectable text and page numbers on the device. It leaves the original file in place. A scan needs a text layer. The file limit is 60 MiB and the extracted text limit is 6 MiB. If the compressed text exceeds 1.5 MiB, use Open PDF instead of Share.
+Choose **Open PDF or EPUB** in the add menu, drop a PDF on the desk or share one from Files. If you keep the PDF on this device, Marginalia saves its selectable text and page numbers. It leaves the original file in place. A scan needs a text layer. The file limit is 60 MiB and the extracted text limit is 6 MiB. If the compressed text exceeds 1.5 MiB, use Open PDF instead of Share.
 
 Define answers as soon as you choose it, from the word, its sentence and the passage. Your account model also sees what a general dictionary lists for the word, as one more piece of information. Apple Dictionary appears only when no model can answer. iOS lets an app show Apple Dictionary but not read it. Marginalia keeps completed companion definitions from local articles in Device dictionary. Definitions for account articles sync to the reading room. Apple Dictionary results stay in Apple Dictionary.
 
@@ -47,7 +49,7 @@ Add the **Continue reading** widget to your Home or Lock Screen to return to you
 
 Ask Siri to “Read to me with Marginalia” or “Find something to read in Marginalia”. Shortcuts can also open, play or save an article. Hold the app icon to continue, listen or open a file. Articles on your device appear in iPhone search. Signing out removes account articles from search and the widgets.
 
-Choose **Open PDF or EPUB** in the add menu to send an EPUB of up to 32 MiB to your account. You need to be signed in and connected. A PDF stays on your device.
+Choose **Open PDF or EPUB** in the add menu to send an EPUB of up to 32 MiB to your account. You need to be signed in and connected. When you are signed in and open, drop or share a PDF, Marginalia asks where it should go. Choose your account to get margin notes and read it anywhere. Choose this device and the file isn’t uploaded. A shared PDF reaches your account as text, without page numbers. When you are signed out, a PDF stays on your device.
 
 In Library, choose **Ask your library** to question the articles in your account. Tap a cited article to open it. This uses the AI provider in your account. The question and matching passages leave your device.
 
@@ -78,9 +80,21 @@ Sign-in, provider keys, sources, readers and Bible reading are all in the app no
 
 Licensed Bible editions need a connection, and Marginalia never saves their wording. Your highlights in them cover whole verses, because your marks are stored against the World English Bible. Listening reads the World English Bible too.
 
+## Find your way out of every problem in build 11
+
+- When something fails, the message says what happened and shows the button that fixes it: **Try again**, **Sign in** or **Open Settings**.
+- If your session ends, your downloads stay. Sign in again to send what you wrote.
+- Links, pasted text and PDFs go to your account when you are signed in. Choose **This device only** or **Open on this device only** to keep one private to the phone.
+- If a waiting link isn’t a web page, or the page is too large, choose **Paste the text** beside it.
+- The app asks before it discards an article or a note you started.
+- The share sheet and widgets use your theme.
+- If your account voice stops, the device voice reads on from the same place.
+
 ## Check an upgrade and release
 
-Run `xcodegen generate` from this directory. Open the Marginalia scheme and run the tests on an iPhone simulator with signing enabled. To check the hidden browser against a real site, set `TEST_RUNNER_MARGINALIA_ARTICLE_URL` to an article that refuses downloads. The app, share extension and widgets need the same Keychain access group. If you change teams, update the prefix in Shared/Inbox.swift and the web domain association file too. The first upgrade from build 1 copies the old JSON library into SQLite, verifies the rows and keeps the original file.
+Run `xcodegen generate` from this directory. Open the Marginalia scheme and run the tests on an iPhone simulator with signing enabled. `JourneyTests` opens every screen with recorded replies. Set `TEST_RUNNER_JOURNEY_THEME` to `paper`, `sepia` or `ink` to choose the theme, `TEST_RUNNER_JOURNEY_TEXT` to a content size category for large text, and `TEST_RUNNER_JOURNEY_AUDIT=1` for an accessibility audit. To check the hidden browser against a real site, set `TEST_RUNNER_MARGINALIA_ARTICLE_URL` to an article that refuses downloads. The app, share extension and widgets need the same Keychain access group. If you change teams, update the prefix in Shared/Inbox.swift and the web domain association file too. The first upgrade from build 1 copies the old JSON library into SQLite, verifies the rows and keeps the original file.
+
+`Tests/Fixtures/account.json` holds replies from the real Convex handlers, and `RealRepliesTests` reads them through the app's own code. The backend tests fail when the file is out of date. To write it again, run `bunx vitest run convex/iosReplies.test.ts --update=all` in `packages/backend`, then run the iOS tests.
 
 Increment the build number in the project specification, regenerate and archive for a generic iOS device. Distribute to internal TestFlight. Check [Personal](https://appstoreconnect.apple.com/apps/6846271739/testflight/ios) for the correct build, tester, VALID processing state and IN_BETA_TESTING status.
 

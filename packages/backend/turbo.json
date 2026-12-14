@@ -1,0 +1,14 @@
+{
+  "$schema": "https://turbo.build/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "test": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/ios/Desk/**",
+        "$TURBO_ROOT$/apps/ios/Tests/Fixtures/**",
+        "$TURBO_ROOT$/apps/web/src/lib/**"
+      ]
+    }
+  }
+}

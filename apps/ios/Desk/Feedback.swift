@@ -94,7 +94,7 @@ struct FeedbackSection: View {
     } footer: {
       Text(
         "A brief response to your main actions, on this device only. There is none while Reduce Motion is on."
-      )
+      ).foregroundStyle(DeskColor.muted)
     }
   }
 }

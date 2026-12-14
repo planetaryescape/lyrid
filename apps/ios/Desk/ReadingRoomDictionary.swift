@@ -74,21 +74,25 @@ struct RoomDictionary: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 18) {
-      TextField("Search words and meanings", text: $query)
-        .textFieldStyle(.roundedBorder).autocorrectionDisabled().textInputAutocapitalization(.never)
-        .submitLabel(.search).onSubmit { settled = query }
-        .task(id: query) {
-          do {
-            try await Task.sleep(for: .milliseconds(300))
-            settled = query
-          } catch {}
-        }
+      TextField(
+        "Search words and meanings", text: $query, prompt: .quiet("Search words and meanings")
+      )
+      .autocorrectionDisabled().textInputAutocapitalization(.never)
+      .padding(.horizontal, 16).frame(minHeight: 46).background(DeskColor.chip, in: .capsule)
+      .submitLabel(.search).onSubmit { settled = query }
+      .task(id: query) {
+        do {
+          try await Task.sleep(for: .milliseconds(300))
+          settled = query
+        } catch {}
+      }
       RoomPanel("Dictionary", "dictionary:summary", args) { (summary: RoomWords) in
         if summary.complete && summary.total == 0 {
-          ContentUnavailableView(
+          PaperBlank(
             "No words yet", systemImage: "character.book.closed",
             description: Text(
-              "Choose Define while reading an account article to save a word with its original sentence."))
+              "Choose Define while reading an account article to save a word with its original sentence."
+            ))
         } else {
           RoomWordCount(summary: summary, args: args)
           if summary.complete {
@@ -99,14 +103,14 @@ struct RoomDictionary: View {
               }
             }.pickerStyle(.menu).frame(minHeight: 44)
           } else {
-            Text("Older entries are still being indexed. Search covers only the page below.")
-            Button("Index the next group of words") { prepare() }.frame(minHeight: 44).disabled(
+            Text("Your older words aren’t sorted yet. Search covers only the page below.")
+            Button("Sort more words") { prepare() }.buttonStyle(RoomyButton()).disabled(
               preparing)
-            if preparing { ProgressView("Indexing words") }
+            if preparing { ProgressView("Sorting words") }
             if let failure { Text(failure) }
           }
           if query.utf8.count > 256 {
-            Text("Shorten your search to 256 bytes or fewer.")
+            Text("Shorten your search.")
           } else if query != settled {
             ProgressView("Searching")
           } else if summary.complete {
@@ -132,13 +136,25 @@ struct RoomDictionary: View {
         try await account.send("dictionary:preparePage", [:])
         if account.owner == owner { revision += 1 }
       } catch {
-        failure = "Couldn’t index your words. \(error.localizedDescription)"
+        failure = "Couldn’t sort your words. \(error.plain)"
       }
     }
   }
 }
 
+private struct RoomPartial: View {
+  @Environment(\.refreshRoom) private var refreshRoom
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Text("Some words may be missing.").foregroundStyle(DeskColor.muted)
+      Button("Check again", action: refreshRoom).buttonStyle(DeskLink())
+    }
+  }
+}
+
 private struct RoomWordCount: View {
+  @Environment(\.refreshRoom) private var refreshRoom
   @Environment(AccountReader.self) private var account
   let summary: RoomWords
   let args: [String: Any]
@@ -157,7 +173,7 @@ private struct RoomWordCount: View {
       .font(.system(.title3, design: .serif))
       if summary.complete && !complete {
         if let cursor = count == nil ? summary.monthCursor : count?.cursor {
-          Button("Count more words") { loading = true }.frame(minHeight: 44).disabled(loading)
+          Button("Count more words") { loading = true }.buttonStyle(RoomyButton()).disabled(loading)
             .task(id: loading) {
               guard loading else { return }
               defer { loading = false }
@@ -171,13 +187,13 @@ private struct RoomWordCount: View {
                 count = next
                 extra += next.count
               } catch {
-                if !Task.isCancelled { failure = error.localizedDescription }
+                if !Task.isCancelled { failure = error.plain }
               }
             }
           if loading { ProgressView("Counting") }
           if let failure { Text(failure) }
         } else {
-          Text("Pull down to refresh the count.")
+          Button("Count again", action: refreshRoom).buttonStyle(RoomyButton())
         }
       }
     }
@@ -195,7 +211,7 @@ private struct RoomHeads: View {
     if !letter.isEmpty { args["letter"] = letter }
     return RoomPanel("Words", "dictionary:headwords", args) { (index: RoomWords.Index) in
       VStack(alignment: .leading, spacing: 16) {
-        if index.partial { Text("The index is incomplete. Pull down to refresh.") }
+        if index.partial { RoomPartial() }
         if index.page.isEmpty {
           if index.noMatches {
             Text(cursors.isEmpty ? "No words or meanings match." : "No further matches.")
@@ -231,9 +247,10 @@ private struct RoomEntry: View {
         Text(head.wordKey).font(.system(.title2, design: .serif, weight: .semibold))
         if !expanded { Text(head.preview).foregroundStyle(DeskColor.muted).lineLimit(3) }
         if head.occurrences > 1 {
-          Text("Looked up \(head.occurrences) times").font(.footnote).foregroundStyle(DeskColor.muted)
+          Text("Looked up \(head.occurrences) times").font(.footnote).foregroundStyle(
+            DeskColor.muted)
         }
-      }.frame(minHeight: 44)
+      }.multilineTextAlignment(.leading).frame(minHeight: 44)
     }
   }
 }
@@ -254,7 +271,7 @@ private struct RoomSenses: View {
     return RoomPanel("Definitions", path, args) { (page: RoomWords.Page) in
       let entries = page.page.filter { $0.matches(query) }
       VStack(alignment: .leading, spacing: 16) {
-        if page.partial == true { Text("Some entries may be missing. Pull down to refresh.") }
+        if page.partial == true { RoomPartial() }
         if entries.isEmpty { Text("No matching definitions on this page.") }
         ForEach(entries, id: \._id) { entry in
           VStack(alignment: .leading, spacing: 8) {
@@ -297,10 +314,10 @@ private struct RoomPaging: View {
 
   @ViewBuilder private var buttons: some View {
     if !cursors.isEmpty {
-      Button("Previous") { if !cursors.isEmpty { cursors.removeLast() } }.frame(minHeight: 44)
+      Button("Previous") { if !cursors.isEmpty { cursors.removeLast() } }.buttonStyle(RoomyButton())
     }
     if let next {
-      Button(label) { cursors.append(next) }.frame(minHeight: 44)
+      Button(label) { cursors.append(next) }.buttonStyle(RoomyButton())
     }
   }
 }

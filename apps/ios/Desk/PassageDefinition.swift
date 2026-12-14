@@ -42,7 +42,7 @@ struct PassageDefinition: View {
         Text("Define").font(.caption.weight(.medium)).textCase(.uppercase).tracking(0.9)
           .foregroundStyle(DeskColor.muted)
         Spacer()
-        Button("Done") { dismiss() }.font(.subheadline.weight(.medium)).frame(minHeight: 44)
+        Button("Done") { dismiss() }.font(.subheadline.weight(.medium)).buttonStyle(RoomyButton())
       }
       .padding(.horizontal, 24).padding(.top, 12)
       ScrollView {
@@ -112,7 +112,7 @@ struct PassageDefinition: View {
       }
     }
     if let problem {
-      Text(problem).font(.subheadline).foregroundStyle(DeskColor.pencil)
+      Problem(problem)
       HStack(spacing: 10) {
         Button("Try again") { attempt += 1 }.buttonStyle(DeskButton(primary: true))
         Button("Apple Dictionary") { showDictionary = true }.buttonStyle(DeskButton())
@@ -172,8 +172,8 @@ struct PassageDefinition: View {
     } catch {
       guard !Task.isCancelled else { return }
       problem =
-        error is ReaderError
-        ? error.localizedDescription : ReaderError.unanswered.localizedDescription
+        error is PlainError
+        ? error.plain : ReaderError.unanswered.rawValue
     }
   }
 }

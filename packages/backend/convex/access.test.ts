@@ -235,6 +235,9 @@ describe("private reader access", () => {
         url: "https://example.com/article",
       }),
     ).rejects.toThrow("Sign in");
+    await expect(
+      t.action(api.actions.addText.add, { title: "Tea", text: "Tea" }),
+    ).rejects.toThrow("Sign in");
     const provider = vi.fn();
     vi.stubGlobal("fetch", provider);
     for (const path of [

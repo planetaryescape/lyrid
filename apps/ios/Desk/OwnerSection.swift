@@ -38,7 +38,8 @@ struct OwnerSection: View {
       Text(
         duties.unfinished
           ? "Owner setup reviews your sign-in options and first library choices. Your account and reading stay as they are."
-          : "Approve people who ask to join, and turn access on or off.")
+          : "Approve people who ask to join, and turn access on or off."
+      ).foregroundStyle(DeskColor.muted)
     }
   }
 }

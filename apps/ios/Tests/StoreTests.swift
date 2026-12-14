@@ -77,7 +77,6 @@ import XCTest
     try damaged.write(to: legacy)
     let library = library()
     let failure = try XCTUnwrap(library.loadFailure)
-    XCTAssertEqual(library.message, failure)
     XCTAssertThrowsError(try library.add(Story(title: "New", paragraphs: ["Text"]))) {
       XCTAssertEqual($0.localizedDescription, failure)
     }

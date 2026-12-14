@@ -36,13 +36,14 @@ extension Library {
       pdfToOpen = try storePDF(document)
     } catch let error as CocoaError where error.code == .userCancelled {
       return
-    } catch { message = error.localizedDescription }
+    } catch { message = error.plain }
   }
 
   func receivePDFs(from inbox: PDFInbox = PDFInbox()) async {
     guard !receivingPDFs else { return }
     receivingPDFs = true
     defer { receivingPDFs = false }
+    let held = Set(stories.map(\.id))
     var latest: UUID?
     do {
       let waiting = try await Task.detached { try inbox.pending() }.value
@@ -51,13 +52,46 @@ extension Library {
           let document = try await Task.detached { try inbox.read(item) }.value
           latest = try storePDF(document)
           try await Task.detached { try inbox.remove(item) }.value
-        } catch PDFReadError.missing {
-          message = PDFReadError.missing.localizedDescription
+        } catch  where error is PDFReadError || error is DecodingError {
+          message = PDFReadError.missing.rawValue
           try await Task.detached { try inbox.remove(item) }.value
-        } catch { message = error.localizedDescription }
+        }
       }
-    } catch { message = error.localizedDescription }
-    if let latest { pdfToOpen = latest }
+    } catch { message = error.plain }
+    if let latest { sharedPDF = SharedPDF(id: latest, fresh: !held.contains(latest)) }
+  }
+}
+
+struct SharedPDF: Equatable {
+  let id: UUID
+  let fresh: Bool
+}
+
+enum IncomingPDF: Equatable {
+  case file(URL)
+  case shared(SharedPDF, title: String)
+
+  var title: String {
+    switch self {
+    case .file(let url): url.deletingPathExtension().lastPathComponent
+    case .shared(_, let title): title
+    }
+  }
+}
+
+extension AccountReader {
+  func adopt(_ pdf: SharedPDF) async throws -> Story {
+    guard let library, let local = library.stories.first(where: { $0.id == pdf.id }) else {
+      throw PDFReadError.missing
+    }
+    try await ready()
+    let article = try await keepText(local.title, local.paragraphs, author: local.author)
+    guard let story = await collect(article) else { return local }
+    if pdf.fresh, library.stories.contains(local) {
+      library.stories.removeAll { $0.id == local.id }
+      library.save()
+    }
+    return story
   }
 }
 
@@ -65,8 +99,9 @@ private struct PDFImporter: ViewModifier {
   @Environment(Library.self) private var library
   @Environment(AccountReader.self) private var account
   @Binding var isPresented: Bool
-  @Binding var offered: URL?
-  let upload: (URL) -> Void
+  @Binding var offered: IncomingPDF?
+  let arrive: (URL) -> Void
+  let add: (IncomingPDF) -> Void
 
   func body(content: Content) -> some View {
     content
@@ -75,67 +110,101 @@ private struct PDFImporter: ViewModifier {
           Task { await library.openPDF(result) }
           return
         }
-        if BookUpload.isBook(url) { upload(url) } else { offered = url }
+        arrive(url)
       }
-      .onChange(of: offered) { _, url in
-        guard let url, account.owner == nil else { return }
+      .onChange(of: offered, initial: true) { _, pdf in
+        guard let pdf, !account.signedIn else { return }
         offered = nil
-        Task { await library.openPDF(.success(url)) }
+        open(pdf)
       }
-      .confirmationDialog(
-        "Where should “\(offered?.deletingPathExtension().lastPathComponent ?? "")” go?",
+      .alert(
+        "Where should “\(offered?.title ?? "")” go?",
         isPresented: Binding(
-          get: { offered != nil && account.owner != nil }, set: { if !$0 { offered = nil } }),
-        titleVisibility: .visible, presenting: offered
-      ) { url in
-        Button("Add to your account") { upload(url) }
-        Button("Open on this device only") { Task { await library.openPDF(.success(url)) } }
+          get: { offered != nil && account.signedIn }, set: { if !$0 { offered = nil } }),
+        presenting: offered
+      ) { pdf in
+        Button("Add to your account") { add(pdf) }
+        Button("Open on this device only") { open(pdf) }
+        Button("Cancel", role: .cancel) {}
       } message: { _ in
         Text(
           "In your account, Marginalia writes margin notes and you can read it anywhere. On this device, the file isn’t uploaded."
         )
       }
   }
+
+  private func open(_ pdf: IncomingPDF) {
+    switch pdf {
+    case .file(let url): Task { await library.openPDF(.success(url)) }
+    case .shared(let shared, _): library.pdfToOpen = shared.id
+    }
+  }
 }
 
 extension View {
   func documentImporter(
-    isPresented: Binding<Bool>, offered: Binding<URL?>, upload: @escaping (URL) -> Void
+    isPresented: Binding<Bool>, offered: Binding<IncomingPDF?>, arrive: @escaping (URL) -> Void,
+    add: @escaping (IncomingPDF) -> Void
   ) -> some View {
-    modifier(PDFImporter(isPresented: isPresented, offered: offered, upload: upload))
+    modifier(PDFImporter(isPresented: isPresented, offered: offered, arrive: arrive, add: add))
   }
 }
 
-private struct DroppedPDF: Transferable {
-  let text: Result<PDFText, Error>
+enum DroppedDocument {
+  static let types: [UTType] = [.pdf, .epub]
+  private static let shelf = URL.temporaryDirectory.appending(path: "dropped")
 
-  static var transferRepresentation: some TransferRepresentation {
-    FileRepresentation(importedContentType: .pdf) { received in
-      DroppedPDF(text: Result { try PDFText.read(received.file) })
+  static func take(
+    _ provider: NSItemProvider, _ done: @escaping @Sendable (Result<URL, Error>) -> Void
+  ) {
+    let type = types.first { provider.hasItemConformingToTypeIdentifier($0.identifier) }
+    guard let type, let ending = type.preferredFilenameExtension else {
+      done(.failure(PDFReadError.damaged))
+      return
+    }
+    let name = provider.suggestedName
+    provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { file, error in
+      done(
+        Result {
+          if let error { throw error }
+          guard let file else { throw PDFReadError.damaged }
+          let title = URL(filePath: name ?? file.lastPathComponent).lastPathComponent
+          let named = title.lowercased().hasSuffix("." + ending)
+          try? FileManager.default.removeItem(at: shelf)
+          try FileManager.default.createDirectory(at: shelf, withIntermediateDirectories: true)
+          let copy = shelf.appending(path: named ? title : title + "." + ending)
+          try FileManager.default.copyItem(at: file, to: copy)
+          return copy
+        })
     }
   }
 }
 
-private struct PDFDrop: ViewModifier {
+private struct DocumentDrop: ViewModifier {
   @Environment(Library.self) private var library
   let isEnabled: Bool
+  let receive: (URL) -> Void
 
   func body(content: Content) -> some View {
-    content.dropDestination(for: DroppedPDF.self, isEnabled: isEnabled && !library.importingPDF) {
-      items, _ in
-      guard items.count == 1, let item = items.first else {
-        library.message = "Drop one PDF at a time."
-        return
+    content.onDrop(
+      of: isEnabled && !library.importingPDF ? DroppedDocument.types : [], isTargeted: nil
+    ) { providers in
+      guard providers.count == 1, let provider = providers.first else {
+        library.message = "Drop one file at a time."
+        return false
       }
-      do { library.pdfToOpen = try library.storePDF(item.text.get()) } catch {
-        library.message = error.localizedDescription
+      DroppedDocument.take(provider) { result in
+        Task { @MainActor in
+          do { receive(try result.get()) } catch { library.message = error.plain }
+        }
       }
+      return true
     }
   }
 }
 
 extension View {
-  func pdfDrop(isEnabled: Bool = true) -> some View {
-    modifier(PDFDrop(isEnabled: isEnabled))
+  func documentDrop(isEnabled: Bool = true, receive: @escaping (URL) -> Void) -> some View {
+    modifier(DocumentDrop(isEnabled: isEnabled, receive: receive))
   }
 }

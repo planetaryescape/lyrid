@@ -22,4 +22,27 @@ final class ReaderSettingsTests: XCTestCase {
     XCTAssertTrue(catalogue.available.isEmpty)
     XCTAssertEqual(catalogue.selected.count, 3)
   }
+
+  func testModelsNameTheirProviderOnlyWhenThereIsAChoice() throws {
+    func names(_ providers: [String]) throws -> [String] {
+      let rows = providers.map { #"{"id":"\#($0)","name":"Reader","provider":"\#($0)"}"# }
+      let catalogue = try JSONDecoder().decode(
+        ModelCatalogue.self,
+        from: Data(#"{"selected":{},"available":[\#(rows.joined(separator: ","))]}"#.utf8))
+      return catalogue.available.map(catalogue.name)
+    }
+    XCTAssertEqual(try names(["openai"]), ["Reader"])
+    XCTAssertEqual(
+      try names(["openrouter", "openai", "anthropic", "chatgpt", "other"]),
+      [
+        "Reader · OpenRouter", "Reader · OpenAI", "Reader · Anthropic", "Reader · ChatGPT plan",
+        "Reader · other",
+      ])
+  }
+
+  func testSettingsLinkToBothLegalPages() {
+    XCTAssertEqual(
+      LegalPage.allCases.map(\.address.absoluteString),
+      ["https://reader.bhekani.com/privacy", "https://reader.bhekani.com/terms"])
+  }
 }

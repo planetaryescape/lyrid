@@ -111,7 +111,7 @@ struct AnnotationNote: View {
 }
 
 struct AnnotationSheet: View {
-  private struct Reference: Decodable {
+  struct Reference: Decodable {
     let _id: String
     let title: String
     let estimatedReadMinutes: Double?
@@ -131,7 +131,9 @@ struct AnnotationSheet: View {
   @State private var draft = ""
   @State private var busy = false
   @State private var problem: String?
-  @State private var attempt: NoteAttempt?
+  @State private var attempt = NoteAttempt()
+  @State private var leaving = false
+  @State private var deleting: AccountNote?
 
   var body: some View {
     NavigationStack {
@@ -157,11 +159,18 @@ struct AnnotationSheet: View {
           ForEach(replies, id: \._id) { reply in
             VStack(alignment: .leading, spacing: 6) {
               Text(reply.contentPlain).font(.system(.body, design: .serif))
-              Button("Delete", role: .destructive) { delete(reply) }
+              Button("Delete", role: .destructive) { deleting = reply }
                 .font(.footnote).buttonStyle(.borderless).tint(DeskColor.loud)
+                .confirmationDialog(
+                  "Delete this note?",
+                  isPresented: Binding(
+                    get: { deleting?._id == reply._id }, set: { if !$0 { deleting = nil } }),
+                  titleVisibility: .visible
+                ) { Button("Delete", role: .destructive) { delete(reply) } }
             }
           }
           TextField(remark.invitation, text: $draft, axis: .vertical).lineLimit(2...10)
+            .disabled(busy)
           Button("Save", action: reply).disabled(busy || draft.trimmed.isEmpty)
           if let problem { Problem(problem) }
         }
@@ -170,8 +179,17 @@ struct AnnotationSheet: View {
         }
       }
       .navigationTitle("In the margin").navigationBarTitleDisplayMode(.inline)
-      .toolbar { Button("Done") { dismiss() } }
+      .toolbar {
+        Button("Done") { if draft.trimmed.isEmpty { dismiss() } else { leaving = true } }
+          .confirmationDialog(
+            "You have not saved your words.", isPresented: $leaving, titleVisibility: .visible
+          ) {
+            Button("Discard", role: .destructive) { dismiss() }
+            Button("Keep writing", role: .cancel) {}
+          }
+      }
     }
+    .interactiveDismissDisabled(!draft.trimmed.isEmpty)
     .tint(DeskColor.ink).foregroundStyle(DeskColor.ink).presentationBackground(DeskColor.page)
     .task { await load() }
   }
@@ -229,24 +247,22 @@ struct AnnotationSheet: View {
     guard let notes else { return }
     let mine = Set((story.sync?.noteIDs ?? [:]).values)
     story.sync?.noteRows = notes.filter { !mine.contains($0._id) }
+    story = story.holdingOnlyItsOwnWords()
     library.save()
     replies = notes.filter { $0.annotationId == remark.id }
   }
 
   private func reply() {
     let words = draft.trimmed
-    let last = attempt
-    if attempt == nil {
-      attempt = NoteAttempt(seen: account.seenNotes, plain: NoteMarkup.plain(words))
-    }
     run("Couldn’t save your reflection. Your words are still here.") {
+      guard account.owner != nil else { throw ReaderError.login }
       var args = story.sync?.scope ?? [:]
       args["selectedText"] = remark.anchorText
       args["annotationId"] = remark.id
       args["content"] = NoteMarkup.html(words)
       args["contentPlain"] = NoteMarkup.plain(words)
-      _ = try await account.createNote(args, after: last)
-      attempt = nil
+      _ = try await account.createNote(args, after: attempt)
+      attempt = NoteAttempt()
       draft = ""
       await refreshReplies()
     }
@@ -275,7 +291,7 @@ struct AnnotationSheet: View {
     problem = nil
     Task {
       defer { busy = false }
-      do { try await work() } catch { problem = (error as? Refusal)?.reason ?? failure }
+      do { try await work() } catch { problem = error.told(failure) }
     }
   }
 }

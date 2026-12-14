@@ -24,10 +24,11 @@ import WebKit
   }
 }
 
-@MainActor final class ArticlePage {
+@MainActor @Observable final class ArticlePage {
   nonisolated static let limit = 8_000_000
   let page: WebPage
-  private let gate = ArticleGate()
+  private(set) var failed = false
+  @ObservationIgnored private let gate = ArticleGate()
 
   init() { page = WebPage(navigationDecider: gate) }
 
@@ -41,7 +42,14 @@ import WebKit
   }
 
   func article(_ url: URL, within time: Duration) async throws -> String? {
-    page.load(URLRequest(url: url.secured))
+    failed = false
+    let arrival = page.load(URLRequest(url: url.secured))
+    let watch = Task {
+      do { for try await _ in arrival {} } catch {
+        if !Task.isCancelled, page.url == nil || !gate.served { failed = true }
+      }
+    }
+    defer { watch.cancel() }
     let end = ContinuousClock.now + time
     var last = 0
     while ContinuousClock.now < end {

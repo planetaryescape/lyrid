@@ -11,13 +11,11 @@ import Observation
   func readArticle(_ articleID: String, unit: Int?) async throws -> Story
 }
 
-extension DeskSource {
+extension AccountReader: DeskSource {
   func invoke<T: Decodable>(_ kind: String, _ path: String, _ args: [String: Any]) async throws
     -> T
-  { throw ReaderError.service }
+  { try await invoke(kind, path, args, ticket: "") }
 }
-
-extension AccountReader: DeskSource {}
 
 struct AccountCard: Equatable, Sendable {
   let article: String
