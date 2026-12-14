@@ -1,4 +1,4 @@
-import { ConvexError, v } from "convex/values";
+import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { libraryIsActive, ownedArticleCard } from "./access";
@@ -12,7 +12,6 @@ import {
 } from "./functions";
 import { WORDS_PER_MINUTE } from "./lib/constants";
 import {
-  ARTICLE_NOT_FOUND,
   capDwell,
   furthestParagraph,
   hasReadArticle,
@@ -23,6 +22,7 @@ import {
 } from "./lib/readingActivity";
 import { initializeEmptyResume, mergeResume } from "./lib/readingResume";
 import { ensureReadingSession } from "./lib/readingSession";
+import { ARTICLE_NOT_FOUND, missing, SESSION_NOT_FOUND } from "./lib/refusals";
 import { savePageCredit } from "./readingPages";
 import { updateQueueStats } from "./readingQueue";
 import { queueTasteRefresh } from "./taste";
@@ -71,11 +71,7 @@ async function saveCheckpoint(
     throw new Error("Check your device clock and try again.");
   const articleId = ctx.db.normalizeId("articles", s.articleId);
   const article = articleId ? await ctx.db.get(articleId) : null;
-  if (!article || article.userId !== userId)
-    throw new ConvexError({
-      code: ARTICLE_NOT_FOUND,
-      message: "Article not found",
-    });
+  if (!article || article.userId !== userId) throw missing(ARTICLE_NOT_FOUND);
   const keyedSessionId = s.sessionKey
     ? await ensureReadingSession(
         ctx,
@@ -92,7 +88,7 @@ async function saveCheckpoint(
   if (s.sessionId && !sessionId) throw new Error("Invalid session");
   const session = sessionId ? await ctx.db.get(sessionId) : null;
   if (sessionId && (!session || session.userId !== userId))
-    throw new Error("Session not found");
+    throw missing(SESSION_NOT_FOUND);
   if (session?.articleId && session.articleId !== article._id)
     throw new Error("Session belongs to another article");
   const old = await ctx.db

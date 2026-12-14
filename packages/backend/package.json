@@ -15,6 +15,7 @@
     "./scripture-references": "./convex/lib/scriptureReferences.ts",
     "./reading-activity": "./convex/lib/readingActivity.ts",
     "./reading-pages": "./convex/lib/readingPages.ts",
+    "./refusals": "./convex/lib/refusals.ts",
     "./library-search": "./convex/lib/librarySearch.ts",
     "./local-context": "./convex/lib/localContext.ts",
     "./prepared-representation": "./convex/lib/preparedRepresentation.ts",
