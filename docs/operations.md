@@ -104,6 +104,8 @@ Include owner/auth component records in backups. Rolling back only the frontend 
 
 ## Current deployment
 
+**2026-12-14 offline reading:** the backend and the Vercel frontend `dpl_removed` both run `4fd4eed5` (#127, which includes #126). The snapshot before that backend update is `marginalia-before-offline-reading.zip`. See [the release](releases/2026-12-14-offline-reading.md), which also records 24 seconds of failed sign-in. Releases between 2026-10-29 and this one are not recorded here.
+
 **2026-10-29 topic text-match first card:** the backend and the Vercel frontend `dpl_removed` both run `8d02cce`, the Deep Study release below plus #82. The snapshot before that backend update is `marginalia-before-main-781ff29.zip`. See [the release](releases/2026-10-29-topic-text-first-card.md), which also records a wrong website served from 17:53 to 17:57.
 
 **2026-10-29 Deep study quality:** backend `stoic-hare-718` and frontend `dpl_removed` run merged source `cec94f5` (#81). The live owner-contract study/follow-up and supplemental-source readback passed on Gemini 3.8 Flash. Signed-in Dia checks passed saved-study reopening, supplemental citations after reload and Stop during refresh. A blinded quality comparison remains unverified. See [the release](releases/2026-10-29-deep-study-quality.md).
@@ -160,14 +162,36 @@ cd packages/backend
 bunx convex dev --once
 ```
 
-Set `NEXT_PUBLIC_CONVEX_URL` and `NEXT_PUBLIC_CONVEX_SITE_URL` in Vercel to the chosen backend URLs. Never include backend provider keys in Vercel public variables. From the repository root:
+Set `NEXT_PUBLIC_CONVEX_URL` and `NEXT_PUBLIC_CONVEX_SITE_URL` in Vercel to the chosen backend URLs. Never include backend provider keys in Vercel public variables. The commands below name the existing reader's Vercel project and scope. For a new installation, replace both with your own in every command. From the repository root:
 
 ```bash
-vercel deploy --prod --yes
-vercel ls --scope planetaryescape
+vercel link --yes --project marginalia --scope planetaryescape
+vercel pull --yes --environment=production --scope planetaryescape
+grep -F '[SENSITIVE]' .vercel/.env.production.local
 ```
 
-These commands upload and change the public app. `vercel.json` installs with Bun, builds `apps/web` and serves `apps/web/.next`. `.vercelignore` keeps local caches, dependencies and populated env files out of uploads; inspect inputs with `vercel deploy --dry --format=json` if an upload is unexpectedly large. Turbo's build outputs exclude the running dev server's `.next/dev` cache.
+Vercel hides sensitive variables from `vercel pull`, and a build accepts the placeholder without an error. If the `grep` finds `NEXT_PUBLIC_CONVEX_SITE_URL`, replace the placeholder in that ignored file with the backend's `.convex.site` address. A variable that is already set in the shell replaces the pulled value, so the build command removes both Convex URLs from its environment. Build, then check the output:
+
+```bash
+env -u NEXT_PUBLIC_CONVEX_URL -u NEXT_PUBLIC_CONVEX_SITE_URL vercel build --yes --prod
+grep -rlF '[SENSITIVE]' .vercel/output
+grep -rhoE 'https://[a-z0-9.-]+\.convex\.(cloud|site)' .vercel/output | sort -u
+```
+
+The first `grep` must find nothing. The second must list the chosen backend's `.convex.cloud` and `.convex.site` addresses. The only other address is `happy-otter-123`, an example inside the Convex library. Then upload without moving the reader domain:
+
+```bash
+vercel deploy --prebuilt --prod --skip-domain --yes --scope planetaryescape
+vercel curl /api/auth/get-session --deployment <new-url> -- -s -i
+```
+
+The auth request must return 200. Only then move the reader domain:
+
+```bash
+vercel promote <new-url> --yes --scope planetaryescape
+```
+
+`vercel link` and `vercel pull` can change `.gitignore`; discard that change. These commands upload and change the public app. `vercel.json` installs with Bun, builds `apps/web` and serves `apps/web/.next`. `.vercelignore` keeps local caches, dependencies and populated env files out of uploads; inspect inputs with `vercel deploy --dry --format=json` if an upload is unexpectedly large. Turbo's build outputs exclude the running dev server's `.next/dev` cache.
 
 After deploy, verify the reader domain, not just the generated deployment URL:
 
