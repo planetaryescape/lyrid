@@ -81,7 +81,7 @@ import XCTest
     for item in ["Ask the article", "Notes"] {
       option(item)
       settled("panel " + item)
-      tap("Done")
+      if item == "Notes" { closeNotes() } else { tap("Done") }
     }
     option("Open original", tapping: false)
     leave()

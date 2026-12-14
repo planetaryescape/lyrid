@@ -133,6 +133,8 @@ With a keyboard:
 - On an iPad, choose **Notes** in the article menu or press N. Your notes stay open beside the article while you read. On an iPhone they cover the lower half of the screen, and you can scroll the article above them.
 - **Replace margin notes…** writes a new set. It asks first, because it removes the notes that you have not answered or kept. **Hide this note** also asks, because you can’t bring a hidden note back.
 - After a jump, the way back to your place is in a strip under the text.
+- In Library, Notes, Sources and the dictionary, press J and K to move through the list, Return to open an item, `/` to search and `[` or `]` to change shelf or tab.
+- In a Bible passage, the edition and the comparison now sit under the passage name, so the first verse is closer. The edition picker marks the one you are reading.
 
 ## Check an upgrade and release
 
