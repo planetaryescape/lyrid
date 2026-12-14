@@ -78,7 +78,7 @@ Run at the repository root:
 | `bun run lint` | Biome formatting, imports and lint checks |
 | `bun run lint:fix` | Applies safe lint and formatting fixes; inspect the diff |
 | `bun run typecheck` | All workspace TypeScript, including generated Next routes |
-| `bun run test` | Web tests, backend pure/mutation tests and indexer tests |
+| `bun run test` | Script tests (`scripts/deep-study`, `scripts/owner-setup`, `scripts/apple-books`), then web tests, backend pure/mutation tests and indexer tests |
 | `bun run check` | Lint → typecheck → tests |
 | `bun run build` | Production Next.js build |
 
