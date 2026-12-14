@@ -31,13 +31,19 @@ In **Your account → Touch feedback**, choose haptics and optional quiet sounds
 
 Tap **Test feedback** on your iPhone with haptics enabled, then try navigation and a reader action. Test Safari and the installed PWA separately. The tap should not move focus, change reader settings, vibrate continuously or play sounds unless you enabled them. If silent, check Reduce Motion and device haptic settings; soft tap sounds remain optional. Safari's [switch control](https://webkit.org/blog/15054/an-html-switch-control/) arrived in 17.4, but its use for haptics is a workaround, not a platform guarantee.
 
-## Keep a connection for reading and saves
+## Read and write offline
 
-The PWA caches only a small, self-contained offline screen. It does **not** download articles, persist note drafts, queue offline note writes, cache AI answers or provide background sync. Reading-time checkpoints have their own bounded retry queue; this does not make notes or articles available offline.
+Marginalia automatically syncs your full unread library (unread articles, unfinished PDF and EPUB books, book images, existing annotations, highlights, notes, kept answers, summaries, and reading places) to IndexedDB on your device when you are signed in online.
 
-If you lose your connection with a note open, keep that window open. Reconnect, use **Retry** if shown, and wait for **Saved**. Do not reload, close the app or navigate away with unsaved text. A phone may discard a background app without showing the browser's tab-close warning.
+While offline, you can launch the installed app, browse the reading desk and Library Up next, search synced titles locally, open synced articles and book parts, record reading progress, mark items done or unread, and create, recolour, edit, or delete highlights, pen marks, and notes. Changes queue locally in IndexedDB and sync back automatically when your connection returns.
 
-A full navigation or reload that cannot reach the frontend shows **You're offline** instead of a blank app. After restoring the connection, tap **Try the reading desk again**. Navigation inside an already-open app may still show its normal loading state until the backend reconnects.
+Licensed Bible editions stay online-only and are never cached for offline reading. Live AI tools (Ask, Explain, Simplify, Define, Deep study, and natural Listen voices) require a connection; device speech remains available offline. The Notes and account pages, and answers to the reflection questions, also need a connection. Images inside web articles show only if the browser still has them.
+
+If the device has a connection that does not answer, for example plane Wi-Fi, the saved copy opens after about ten seconds.
+
+A short notice appears when you go offline and each time the number of waiting changes changes. Then it clears, so it does not cover the text.
+
+Signing out removes the downloaded library and cached book images from the device. Changes that were not sent stay on the device, and are sent the next time you sign in to the same account there. If the server refuses a new or edited note, for example because its article was deleted, the note stays in **Your account → Offline reading** until you discard it.
 
 ## Verify a deployed PWA
 
@@ -49,11 +55,11 @@ bun run build
 bun run --cwd apps/web start
 ```
 
-Use HTTPS for a deployed app; browsers also allow service workers on localhost. Check `/manifest.webmanifest`, `/sw.js`, `/offline.html` and the manifest's PNG icons on that same origin. In DevTools → Application, confirm the worker controls the page and the cache contains only `/offline.html`.
+Use HTTPS for a deployed app; browsers also allow service workers on localhost. Check `/manifest.webmanifest`, `/sw.js`, `/offline.html` and the manifest's PNG icons on that same origin. In DevTools → Application, confirm the worker controls the page and caches the app shell, static assets, and `/offline.html`.
 
-For an offline test, first visit online and wait for worker activation. Disconnect or stop the local frontend, then reload an article URL. The offline screen should appear. Restore the frontend/connection and retry. Some browser-automation offline switches affect only the page, not the worker's network; stopping the test server verifies the fallback without that ambiguity.
+For an offline test, first visit online while signed in and wait for the unread library sync in **Your account → Offline reading** to finish. Disconnect or stop the local frontend, then reload `/` or an article URL. The synced desk and unread articles open from local storage; highlights, notes, and Done actions queue and sync back once the connection returns. Uncached routes that have never been visited still show `/offline.html`.
 
-The worker never caches the Next app shell, articles or API responses, so frontend updates continue to use the network. If you change `offline.html`, bump the cache version in `public/sw.js`. To retire the worker, first ship a replacement at the same `/sw.js` URL that deletes its own caches and unregisters itself; removing registration code alone leaves previously installed workers active.
+The worker uses network-first for app-shell HTML navigations so online visits receive fresh deploys. If the network does not answer in 4 seconds, it serves the saved page. It is cache-first for content-hashed `/_next/static/*` assets. API routes (`/api/*`) and Next RSC requests are never cached in the service worker. All article addresses share one cached page, so the reader takes the article id from the address. Signing out clears the downloaded library and `marginalia-offline-images-v1`, and keeps the outbox. To retire the worker, ship a replacement at `/sw.js` that deletes its caches and unregisters itself.
 
 ## What was tested
 

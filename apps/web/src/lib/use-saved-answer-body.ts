@@ -11,6 +11,8 @@ import {
   useState,
 } from "react";
 
+import { useOffline } from "./offline/context";
+
 export type SavedAnswerBody = NonNullable<
   FunctionReturnType<typeof api.companionThreads.getBody>
 >;
@@ -22,6 +24,7 @@ export function useSavedAnswerBody(
   onOpen: (body: SavedAnswerBody) => void,
 ) {
   const convex = useConvex();
+  const { status, getArticle, getBookUnit } = useOffline();
   const { articleId, unitIndex } = scope;
   const scopeKey = `${articleId}:${unitIndex ?? ""}`;
   const epoch = useRef(0);
@@ -63,10 +66,40 @@ export function useSavedAnswerBody(
         mounted.current &&
         epoch.current === request &&
         scopeRef.current.key === requestedScope.key;
+      const loadOfflineBody = async () => {
+        const record = await getArticle(requestedScope.articleId);
+        const source =
+          record?.isBook && requestedScope.unitIndex !== undefined
+            ? await getBookUnit(
+                requestedScope.articleId,
+                requestedScope.unitIndex,
+              )
+            : record;
+        const found = source?.threads.find((thread) => thread._id === threadId);
+        if (!found) return null;
+        return {
+          _id: found._id as Id<"companionThreads">,
+          articleId: found.articleId as Id<"articles">,
+          answerId: found.answerId,
+          mode: found.mode,
+          selection: found.selection,
+          question: found.question,
+          paragraphIndex: found.paragraphIndex,
+          occurrence: found.occurrence,
+          unitIndex: found.unitIndex,
+          turns: found.turns,
+          keptAt: found.keptAt,
+          summaryDefinition: found.summaryDefinition,
+          createdAt: found.createdAt,
+          updatedAt: found.updatedAt,
+        } as unknown as SavedAnswerBody;
+      };
       try {
-        const body = await convex.query(api.companionThreads.getBody, {
-          threadId,
-        });
+        const body = status.isOfflineMode
+          ? await loadOfflineBody()
+          : await convex.query(api.companionThreads.getBody, {
+              threadId,
+            });
         if (!current()) return;
         if (
           body &&
@@ -76,13 +109,18 @@ export function useSavedAnswerBody(
           onOpenRef.current(body);
         else setError("This answer is no longer available.");
       } catch {
-        if (current())
+        const cached = await loadOfflineBody().catch(() => null);
+        if (!current()) return;
+        if (cached) {
+          onOpenRef.current(cached);
+        } else {
           setError("Couldn't load the answer. Try opening it again.");
+        }
       } finally {
         if (current()) setPendingId(null);
       }
     },
-    [convex],
+    [convex, status.isOfflineMode, getArticle, getBookUnit],
   );
   return {
     open,
