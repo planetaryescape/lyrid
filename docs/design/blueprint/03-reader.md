@@ -37,6 +37,7 @@ An **open note** appears on click, Enter, or `o` on the current paragraph:
 - It gains a raised surface (`--surface-raised`, 10 px radius) because it now floats.
 - The connector thickens to 1.5 px and the note's line gets a soft `--surface` wash in the text.
 - Only one note is open at a time. Esc or a click on the page collapses it.
+- The last row has arrows to the previous and the next margin note (`Shift+m` and `m`) with the note's place in the list, then **Keep** (D-DES-073) and Copy, which takes the passage and the note.
 
 Your own notes and marks show in the margin too, in your pen. A note you wrote about a line gets a pen-coloured connector and your first line. A highlight or underline gets a 6 px pen tick at the line's height, so the margin is a record of both hands.
 
@@ -74,14 +75,17 @@ Hovering the map shows "about 6 min left" in a tooltip. That replaces the toolba
 Wide screens, top right:
 
 ```
- ← Desk                                                   Aa   ★   ♡   ⋯
+ ← Desk                                                           Aa   ⋯
 ```
 
 - **← Back:** names where it returns to ("Desk", "Library", "Notes"), the place you came from.
 - **Aa:** reading settings.
-- **★:** rate. It opens the impression in the back matter, scrolled into view, rather than a popover.
-- **♡:** love.
-- **⋯:** Notes (also `n`), Summary, Listen, Mark unread, Copy link, Re-annotate (D-DES-023), Open original. Notes keeps its `n` key and its badge count; it moves into the overflow on wide screens because the margin now shows your notes in place.
+- **⋯:** three groups.
+  - Notes (`n`), Summary (`u`), Listen (`l`), Rate this article (`r`) and Love this article (`v`). Rate opens the impression in the back matter, scrolled into view. Once you have rated or loved the piece, the item says so.
+  - Copy link, Open original, and Mark unread once the piece is finished.
+  - More margin notes, and Re-annotate with latest vault (D-DES-023). Each shows only where it can be used.
+
+  Notes keeps its `n` key and its badge count; it moves into the overflow on wide screens because the margin now shows your notes in place.
 - **Removed:** the GitHub link (D-DES-022) and the time-left counter (it moves to the map).
 
 The toolbar stays visible at every width and scroll position. Once the article's heading has scrolled up under the bar, its title appears in the bar's middle slot, between Back and the tools, in `--ink-soft` at `text-sm`, one line with an ellipsis. It fades in and out over `--motion-quick` (opacity only, so nothing shifts), and drops to an instant change under reduced motion. While the heading is on screen the slot is empty, so the title never shows twice. The thin progress line at the very top stays, in `--ink-muted`, not pen.
