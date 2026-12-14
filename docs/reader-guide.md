@@ -26,7 +26,7 @@ The article and answer panes scroll independently on a wide screen. Below 1024px
 
 You can keep a cited Bible reference from a saved Study finding or an owned active WEB margin note. Keeping records the reference, why it was cited and its source link; it does not fetch the target passage or make a model request. Find saved references in the existing **Library** shelf and remove them there. A kept reference may appear in an eligible Bible recommendation with its reason. It will not open automatically. Article-only discovery and opted-out Bible recommendations do not include Keeps.
 
-Open Notes with `n`. A new editor receives focus immediately. Notes save after a short pause, on blur and before the editor/panel closes. If saving fails, the editor keeps the draft visible with Retry; do not leave the page until it saves. A tab-close warning is best-effort, not offline backup.
+Open Notes with `n`. A new editor receives focus immediately. Notes save after a short pause, on blur and before the editor/panel closes. If saving fails, the editor keeps the draft visible with Retry; do not leave the page until it saves. Without a connection, the note is kept on the device, the editor shows Saved, and the note is sent when the connection returns; see [read and write offline](mobile-and-pwa.md#read-and-write-offline). The tab-close warning is best-effort.
 
 Rate the article in the impression panel at its end, with `r`, or from **More actions** in the reader header, where **Love this article** is too. The header itself keeps only Back, reading settings and More actions, so nothing competes with the text. Stars have meaningful labels; impressions can also include quick tags and a short thought. Saved articles form a queue; loved articles can return as revisits.
 
@@ -69,7 +69,7 @@ The avatar at the right of the header opens the account menu:
 - Your email, whether you own this library, and one line of source status. When a source fails, the avatar shows a small red dot and the line says what failed.
 - **Sources:** add feeds, import OPML, pause subscriptions and manage Readwise Reader sync. A new feed is fetched on the next 30-minute poll, or straight away with **Check now**, and brings in at most its three newest posts from the last 30 days. Later checks also skip posts older than 30 days, so resuming a quiet feed won't import its archive. Feeds without usable dates contribute only their first three entries per check. Posts you already have from Reader or a pasted URL aren't added twice. **Check now** clears the previous errors while feeds wait or run. A progress strip stays visible as you scroll, and each feed shows whether it is waiting or being checked. The bar shimmers until the total is known, then fills from the real count. A failed check shows its new error beside the feed. Removing a feed asks what to do with its articles: keep them, remove the ones you never opened, or remove all of them. Articles with your highlights or notes always stay. Removed articles that are also in Readwise Reader are deleted there too.
 - **Readers** (owner only): approve access requests, copy invite links and disable readers. The menu shows how many requests are waiting.
-- **Account:** sign-in methods, AI provider keys, connected apps, touch feedback and account deletion.
+- **Account:** sign-in methods, AI provider keys, connected apps, touch feedback, offline reading and account deletion. **Offline reading** shows what is saved on this device and holds **Keep unread items on this device**, **Sync now** and **Clear local copy**.
 - **Install app**, **Keyboard shortcuts** (`?`) and **About Marginalia**, which links to the source repository.
 
 The menu opens with Enter or Space, moves with the arrow keys, and closes with Escape, which returns focus to the avatar.
@@ -100,4 +100,4 @@ Press `?` for the current shortcut sheet. Single-key shortcuts pause while typin
 | Reader | `Backspace`, `Escape` | Back to where you were, back to the room you came from |
 | Library | `/` | Focus the Library question input |
 
-Keyboard shortcut badges can be hidden from the sheet. Native Tab navigation remains available. AI and content loading require a connection; consult [limitations](limitations.md) before relying on this app for offline reading or confidential material.
+Keyboard shortcut badges can be hidden from the sheet. Native Tab navigation remains available. AI tools need a connection. Unread articles and unfinished books that have synced to the device open without one; see [read and write offline](mobile-and-pwa.md#read-and-write-offline). Consult [limitations](limitations.md) before relying on this app for offline reading or confidential material.
