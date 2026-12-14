@@ -12,6 +12,7 @@
     private let scene: String
     private let failing: String?
     let silent: Bool
+    let arrival: URL?
 
     private init?(_ environment: [String: String]) {
       guard let path = environment["MARGINALIA_REHEARSAL"],
@@ -24,6 +25,7 @@
       scene = environment["MARGINALIA_SCENE"] ?? ""
       failing = environment["MARGINALIA_FAILING"]
       silent = failing == "companion:respond"
+      arrival = environment["MARGINALIA_ARRIVAL"].flatMap(URL.init)
       let folder = URL.temporaryDirectory.appending(path: "rehearsal")
       try? FileManager.default.removeItem(at: folder)
       library = Library(directory: folder)
@@ -60,6 +62,7 @@
           if kind == "mutation" { return Data("null".utf8) }
           throw ReaderError.service
         }
+        if path == "documentImports:generateUploadUrl" { reply = "http://127.0.0.1:9/upload" }
         if path == Self.opening, let asked, var opened = reply as? [String: Any],
           var article = opened["article"] as? [String: Any]
         {

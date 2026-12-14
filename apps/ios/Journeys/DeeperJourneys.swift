@@ -166,6 +166,9 @@ import XCTest
     app.swipeUp()
     app.swipeUp()
     settled("study-below")
+    tap("[1]")
+    settled("study-source")
+    tap("Done")
     leave("John 1:1–2")
     tap("How Deep study works")
     settled("study-help")
@@ -179,7 +182,7 @@ import XCTest
   func testListeningInTheAccountVoiceHasItsControls() throws {
     try start()
     read()
-    tap("Listen")
+    option("Listen from here")
     answer("Account voice")
     _ = app.buttons["Next paragraph"].waitForExistence(timeout: 12)
     settled("account-player")

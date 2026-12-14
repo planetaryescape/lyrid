@@ -10,6 +10,7 @@ struct OfflineDesk: View {
   let choose: () -> Void
   let unlock: () -> Void
   let receive: (URL) -> Void
+  let keyed: Bool
 
   @Environment(Library.self) private var library
   @Environment(AccountReader.self) private var account
@@ -43,7 +44,8 @@ struct OfflineDesk: View {
     lastRead: String, open: @escaping (Story) -> Void, add: @escaping () -> Void,
     importAccount: @escaping () -> Void, signIn: @escaping () -> Void,
     visit: @escaping (URL) -> Void, choose: @escaping () -> Void,
-    unlock: @escaping () -> Void, receive: @escaping (URL) -> Void
+    unlock: @escaping () -> Void, receive: @escaping (URL) -> Void,
+    keyed: Bool
   ) {
     self.lastRead = lastRead
     self.open = open
@@ -54,6 +56,7 @@ struct OfflineDesk: View {
     self.choose = choose
     self.unlock = unlock
     self.receive = receive
+    self.keyed = keyed
   }
 
   private struct Request: Equatable {
@@ -159,6 +162,7 @@ struct OfflineDesk: View {
       height = $0
     }
     .animation(motion, value: typing)
+    .keys(actions, when: keyed && !typing && page == nil)
     .onChange(of: time) { Feedback.shared.tap() }
     .documentDrop(isEnabled: !bibleOnly, receive: receive)
     .sheet(item: $page) { waiting in
@@ -197,6 +201,34 @@ struct OfflineDesk: View {
     }
     .task(id: ask) { await picks.load(ask, from: account) }
     .task(id: request) { await deal(request) }
+  }
+
+  private var actions: [KeyAction] {
+    let times = zip(DeskTime.allCases, ["1", "2", "3", "4"] as [KeyEquivalent]).map { time, key in
+      KeyAction(time.spoken, key) { choose(self.time == time ? nil : time) }
+    }
+    return times + [
+      KeyAction("Search", "/") { typing = true }
+    ]
+      + (offering
+        ? [
+          KeyAction("Read it", "o") {
+            if let shown, opening == nil { Task { await read(shown) } }
+          },
+          KeyAction("Show another", "n") { if current != nil { move(1) } },
+          KeyAction("Previous", "b") { if index > 0 { move(-1) } },
+          KeyAction("Save for later", "s") {
+            if let shown, shown.card?.passage != true { toggleSaved(shown) }
+          },
+        ] : [])
+  }
+
+  private var revisiting: Bool {
+    picks.deal.revisit != nil && ask?.resting == true && current?.role != .resume && index == 0
+  }
+  private var offering: Bool {
+    link == nil && !(bibleOnly && trimmed.isEmpty) && !(resting && imports.latest != nil)
+      && spread?.pending == false && !revisiting
   }
 
   private var question: some View {
@@ -259,11 +291,10 @@ struct OfflineDesk: View {
       } else if bibleOnly, trimmed.isEmpty {
         BibleChoice(time: time, visit: visit).id(time)
       } else if resting, let item = imports.latest {
-        DeskImportCard(model: imports, item: item, visit: visit, choose: choose)
+        DeskImportCard(
+          model: imports, item: item, visit: visit, choose: choose, keyed: keyed && !typing)
       } else if let spread {
-        if let revisit = picks.deal.revisit, ask?.resting == true, current?.role != .resume,
-          index == 0
-        {
+        if let revisit = picks.deal.revisit, revisiting {
           RevisitChoice(item: revisit, open: open) {
             reading += 1
           }.id(revisit.articleId)
