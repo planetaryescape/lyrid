@@ -8,6 +8,7 @@ import { biblePreferences } from "./bibleSettings";
 import { computeFingerprint } from "./marginaliaFingerprint";
 import { modelChain } from "./providers";
 import { readerProviders, savedCredentials, settingsRow } from "./readerAI";
+import { withText } from "./sharedText";
 import { sha256Hex } from "./tokens";
 
 // Longer than Convex's maximum action runtime. Recovery is reader initiated,
@@ -62,7 +63,8 @@ export function annotationSource(article: Doc<"articles">) {
   return JSON.stringify(SOURCE_FIELDS.map((field) => article[field]));
 }
 
-export async function annotationInput(ctx: Db, article: Doc<"articles">) {
+export async function annotationInput(ctx: Db, entry: Doc<"articles">) {
+  const article = await withText(ctx, entry);
   const [fingerprint, settings, credentials, routing, connection] =
     await Promise.all([
       computeFingerprint(ctx, article.userId),

@@ -29,6 +29,14 @@ export function annotationBudget(wordCount: number) {
   return { target, cap };
 }
 
+export function moreNotesBudget(wordCount: number, have: number) {
+  const { target, cap } = annotationBudget(wordCount);
+  return Math.max(
+    0,
+    Math.min(Math.max(MIN_NOTES, Math.ceil(target / 2)), cap * 2 - have),
+  );
+}
+
 /** What the model returns for one note, before it is trusted. */
 export interface CandidateNote {
   type: string;

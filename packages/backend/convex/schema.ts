@@ -37,6 +37,8 @@ import {
   followUpSourceOutcomeValidator,
   studyAnswerValidator,
 } from "./lib/scriptureStudyFollowUps";
+import { commentaryReaders, sharedCommentaries } from "./lib/sharedCommentary";
+import { sharedTextFields, sharedTexts } from "./lib/sharedText";
 import { tagAliasTables } from "./lib/tagAliasSchema";
 import { tagVectorTables } from "./lib/tagVectorSchema";
 import { tagVocabularyTables } from "./lib/tagVocabularySchema";
@@ -317,6 +319,8 @@ export default defineSchema({
     publishedAt: v.optional(v.number()),
     content: v.optional(v.string()),
     contentHtml: v.optional(v.string()),
+    ...sharedTextFields,
+    searchWords: v.optional(v.string()),
     excerpt: v.optional(v.string()),
     wordCount: v.optional(v.number()),
     estimatedReadMinutes: v.optional(v.number()),
@@ -451,6 +455,8 @@ export default defineSchema({
       "extractionStatus",
       "extractionLeaseUntil",
     ])
+    .index("by_textHash", ["textHash"])
+    .index("by_bodyId_and_userId", ["bodyId", "userId"])
     .index("by_user_embeddedAt", ["userId", "embeddedAt"])
     .index("by_feed", ["feedId"])
     .index("by_user_feed", ["userId", "feedId"])
@@ -495,6 +501,10 @@ export default defineSchema({
     // The picker's text match: the first card for a topic that names no title
     .searchIndex("search_content", {
       searchField: "content",
+      filterFields: ["userId", "extractionStatus"],
+    })
+    .searchIndex("search_words", {
+      searchField: "searchWords",
       filterFields: ["userId", "extractionStatus"],
     })
     .vectorIndex("by_embedding", {
@@ -620,6 +630,10 @@ export default defineSchema({
     ready: v.boolean(),
   }).index("by_userId", ["userId"]),
 
+  sharedCommentaries,
+  commentaryReaders,
+  sharedTexts,
+
   annotations: defineTable({
     articleId: v.id("articles"),
     userId: v.string(),
@@ -640,6 +654,7 @@ export default defineSchema({
     wasDismissed: v.boolean(),
     // The reading unit the anchor offsets belong to, for a note on a book
     unitIndex: v.optional(v.number()),
+    commentaryId: v.optional(v.id("sharedCommentaries")),
     createdAt: v.number(),
   })
     .index("by_article", ["articleId"])
@@ -799,8 +814,9 @@ export default defineSchema({
     index: v.number(),
     title: v.string(),
     chapter: v.optional(v.string()),
-    content: v.string(),
-    contentHtml: v.string(),
+    content: v.optional(v.string()),
+    contentHtml: v.optional(v.string()),
+    ...sharedTextFields,
     wordCount: v.number(),
     estimatedReadMinutes: v.number(),
     annotationStatus: v.union(
@@ -814,20 +830,25 @@ export default defineSchema({
     skipReason: v.optional(v.literal("no_provider")),
     // Retries started for a failed unit, capped like an article's
     annotationRetries: v.optional(v.number()),
-  }).index("by_userId_and_articleId_and_index", [
-    "userId",
-    "articleId",
-    "index",
-  ]),
+  })
+    .index("by_userId_and_articleId_and_index", [
+      "userId",
+      "articleId",
+      "index",
+    ])
+    .index("by_textHash", ["textHash"])
+    .index("by_bodyId_and_userId", ["bodyId", "userId"]),
 
   bookImages: defineTable({
     userId: v.string(),
     articleId: v.id("articles"),
     storageId: v.id("_storage"),
     href: v.string(),
+    sha256: v.optional(v.string()),
   })
     .index("by_userId_and_articleId", ["userId", "articleId"])
-    .index("by_storageId", ["storageId"]),
+    .index("by_storageId", ["storageId"])
+    .index("by_sha256", ["sha256"]),
 
   // Where a book's indexing has got (bookIndex.ts): summaries and passages
   // share a paced queue; the book's one point waits for settled summaries.
@@ -1728,6 +1749,7 @@ export default defineSchema({
       ),
     ),
     model: v.string(),
+    commentaryId: v.optional(v.id("sharedCommentaries")),
     createdAt: v.number(),
   })
     .index("by_article", ["articleId"])

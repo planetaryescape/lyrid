@@ -1,11 +1,17 @@
 import { ConvexError, v } from "convex/values";
+import type { Id } from "./_generated/dataModel";
 import {
   libraryIsActive,
   ownedArticle,
   ownedArticleCard,
   requireArticle,
 } from "./access";
-import { internalMutation, internalQuery, query } from "./functions";
+import {
+  internalMutation,
+  internalQuery,
+  type MutationCtx,
+  query,
+} from "./functions";
 import { legacyOverviewClaim } from "./lib/bookIndex";
 import {
   SUMMARY_ATTEMPTS,
@@ -20,7 +26,9 @@ import {
   annotationPublicationAllowed,
 } from "./lib/manualAnnotations";
 import { representationHash, sourceHash } from "./lib/preparedRepresentation";
+import { readerOf, SUMMARY_PART, summaryFields } from "./lib/sharedCommentary";
 import { sha256Hex } from "./lib/tokens";
+import { redoIsPointless } from "./sharedCommentary";
 
 export const getByArticle = query({
   args: { articleId: v.id("articles") },
@@ -122,6 +130,9 @@ export const claimFull = internalMutation({
       throw new Error(
         "Summary changed. Use the latest visible map to redo it.",
       );
+    const redo = Boolean(current?.ideas?.length);
+    if (redo && !article.bible && (await redoIsPointless(ctx, args)))
+      return { kind: "best" as const, run: old?.run ?? 0 };
     const attempts =
       sameInput && old.status !== "complete" ? old.attempts + 1 : 1;
     if (attempts > SUMMARY_ATTEMPTS)
@@ -139,7 +150,11 @@ export const claimFull = internalMutation({
     };
     if (old) await ctx.db.replace(old._id, row);
     else await ctx.db.insert("fullSummaryState", row);
-    return { kind: "claimed" as const, run: row.run };
+    return {
+      kind: "claimed" as const,
+      run: row.run,
+      redo,
+    };
   },
 });
 
@@ -185,37 +200,9 @@ export const save = internalMutation({
   args: {
     userId: v.string(),
     articleId: v.id("articles"),
-    gist: v.string(),
-    thesis: v.string(),
-    ideas: v.array(
-      v.object({
-        id: v.string(),
-        label: v.string(),
-        detail: v.string(),
-        role: v.union(
-          v.literal("premise"),
-          v.literal("evidence"),
-          v.literal("claim"),
-          v.literal("counterpoint"),
-          v.literal("conclusion"),
-        ),
-        paragraphs: v.array(v.number()),
-      }),
-    ),
-    links: v.array(
-      v.object({
-        from: v.string(),
-        to: v.string(),
-        relation: v.union(
-          v.literal("supports"),
-          v.literal("leads_to"),
-          v.literal("contrasts"),
-          v.literal("illustrates"),
-        ),
-      }),
-    ),
-    flow: v.string(),
+    ...summaryFields,
     model: v.string(),
+    commentaryId: v.optional(v.id("sharedCommentaries")),
     generation: v.optional(summaryGeneration),
   },
   handler: async (ctx, args) => {
@@ -245,6 +232,14 @@ export const save = internalMutation({
       createdAt: Date.now(),
     });
     if (claim) await ctx.db.patch(claim._id, { status: "complete", resultId });
+    const commentary =
+      args.commentaryId &&
+      (await ctx.db.get("sharedCommentaries", args.commentaryId));
+    const reader = await readerOf(ctx, args.articleId, SUMMARY_PART);
+    if (commentary && reader)
+      await ctx.db.patch("commentaryReaders", reader._id, {
+        placed: { commentaryId: commentary._id, version: commentary.version },
+      });
     return resultId;
   },
 });
@@ -271,33 +266,60 @@ export const saveOverview = internalMutation({
     if (!article) throw new Error("Article not found");
     if (!(await annotationPublicationAllowed(ctx, article, args.generation)))
       return null;
-    const thesis = args.thesis.trim();
-    const gist = args.gist.trim();
-    if (!thesis || !gist) return null;
-    const existing = await ctx.db
-      .query("summaries")
-      .withIndex("by_article", (q) => q.eq("articleId", args.articleId))
-      .first();
-    if (!existing)
-      return ctx.db.insert("summaries", {
-        userId: args.userId,
-        articleId: args.articleId,
-        thesis,
-        gist,
-        model: args.model,
-        createdAt: Date.now(),
-      });
-    if (existing.thesis?.trim()) return null;
-    const hasMap = Boolean(existing.ideas?.length || existing.claims?.length);
-    // An older summary with a map keeps its own gist
-    const keepGist = hasMap && existing.gist.trim() !== "";
-    await ctx.db.patch("summaries", existing._id, {
-      thesis,
-      gist: keepGist ? existing.gist : gist,
+    return placeOverview(ctx, {
+      userId: args.userId,
+      articleId: args.articleId,
+      thesis: args.thesis,
+      gist: args.gist,
+      model: args.model,
     });
-    return existing._id;
   },
 });
+
+export async function placeOverview(
+  ctx: MutationCtx,
+  args: {
+    userId: string;
+    articleId: Id<"articles">;
+    thesis: string;
+    gist: string;
+    model: string;
+    commentaryId?: Id<"sharedCommentaries">;
+  },
+) {
+  const thesis = args.thesis.trim();
+  const gist = args.gist.trim();
+  if (!thesis || !gist) return null;
+  const existing = await ctx.db
+    .query("summaries")
+    .withIndex("by_article", (q) => q.eq("articleId", args.articleId))
+    .first();
+  if (!existing)
+    return ctx.db.insert("summaries", {
+      ...args,
+      thesis,
+      gist,
+      createdAt: Date.now(),
+    });
+  const hasMap = Boolean(existing.ideas?.length || existing.claims?.length);
+  if (args.commentaryId && existing.commentaryId && !hasMap) {
+    await ctx.db.patch("summaries", existing._id, {
+      thesis,
+      gist,
+      model: args.model,
+      commentaryId: args.commentaryId,
+    });
+    return existing._id;
+  }
+  if (existing.thesis?.trim()) return null;
+  // An older summary with a map keeps its own gist
+  const keepGist = hasMap && existing.gist.trim() !== "";
+  await ctx.db.patch("summaries", existing._id, {
+    thesis,
+    gist: keepGist ? existing.gist : gist,
+  });
+  return existing._id;
+}
 
 /**
  * A book's one point and short summary written from its section summaries.
@@ -374,6 +396,7 @@ export const saveBookOverview = internalMutation({
       thesis,
       gist,
       model: args.model,
+      commentaryId: undefined,
     });
     return existing._id;
   },

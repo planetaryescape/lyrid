@@ -9,6 +9,7 @@ import type { ActionCtx } from "./_generated/server";
 import { purgeImages } from "./bookImages";
 import { EPUB_LIMITS } from "./lib/epub/archive";
 import { deleteArticle } from "./lib/feedRemoval";
+import { withUnitText } from "./lib/sharedText";
 import { storedSha256AsHex } from "./lib/uploadFingerprint";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -394,7 +395,7 @@ it("stores only referenced images from a large manifest and reuses repeated refe
   expect(images).toHaveLength(1);
   expect(images[0]?.href).toBe("OPS/chart.png");
   const unit = await f.t.run((ctx) => ctx.db.query("bookUnits").first());
-  expect(unit?.contentHtml.match(/<img src=/gu)).toHaveLength(2);
+  expect(unit?.contentHtml?.match(/<img src=/gu)).toHaveLength(2);
   expect(unit?.contentHtml).not.toContain("data-epub-image");
 });
 
@@ -754,12 +755,21 @@ it("publishes generated near-budget units within argument and transaction limits
     status: "ready",
     units: 14,
   });
-  const units = await f.t.run((ctx) => ctx.db.query("bookUnits").take(20));
+  const units = await f.t.run(async (ctx) =>
+    Promise.all(
+      (await ctx.db.query("bookUnits").take(20)).map((unit) =>
+        withUnitText(ctx, unit),
+      ),
+    ),
+  );
   expect(units).toHaveLength(14);
+  expect(
+    await f.t.run((ctx) => ctx.db.query("sharedTexts").collect()),
+  ).toHaveLength(1);
   expect(
     units.every(
       (unit) =>
-        new TextEncoder().encode(unit.contentHtml + unit.content).length >
+        new TextEncoder().encode(`${unit.contentHtml}${unit.content}`).length >
         380_000,
     ),
   ).toBe(true);
@@ -886,4 +896,91 @@ it("purges more than one image batch during account deletion without touching an
   expect(await f.t.run((ctx) => ctx.db.system.get(kept))).not.toBeNull();
   for (const storageId of removed)
     expect(await f.t.run((ctx) => ctx.storage.get(storageId))).toBeNull();
+});
+
+it("lets a new copy share a book that was imported before pictures were matched", async () => {
+  const f = await secondReaderTest(modules);
+  const bring = async (client: typeof f.owner) => {
+    const input = await start(f, makeEpub(), client);
+    await f.t.action(internal.actions.importEpub.run, {
+      importId: input.importId,
+    });
+  };
+  const images = () => f.t.run((ctx) => ctx.db.query("bookImages").take(5));
+  await bring(f.owner);
+  await f.t.run(async (ctx) => {
+    for (const image of await ctx.db.query("bookImages").take(5))
+      await ctx.db.patch("bookImages", image._id, { sha256: undefined });
+  });
+
+  await f.t.mutation(internal.sharedTextBackfill.run, { table: "bookImages" });
+  expect((await images()).map((image) => image.sha256)).toEqual([
+    expect.stringMatching(/^[a-f0-9]{64}$/),
+  ]);
+  await bring(f.reader);
+  const [old, added] = await images();
+  expect(added?.storageId).toBe(old?.storageId);
+  expect(
+    await f.t.run((ctx) => ctx.db.system.query("_storage").take(10)),
+  ).toHaveLength(1);
+  expect(
+    await f.t.run((ctx) => ctx.db.query("sharedTexts").take(5)),
+  ).toHaveLength(1);
+});
+
+it("stores the text and the pictures of a book once when two readers bring the same file", async () => {
+  const f = await secondReaderTest(modules);
+  const articleIds: Id<"articles">[] = [];
+  for (const client of [f.owner, f.reader]) {
+    const input = await start(f, makeEpub(), client);
+    await f.t.action(internal.actions.importEpub.run, {
+      importId: input.importId,
+    });
+    const row = await f.t.run((ctx) => ctx.db.get(input.importId));
+    if (!row?.articleId) throw new Error("Missing book");
+    articleIds.push(row.articleId);
+  }
+  const [mine, theirs] = articleIds;
+  if (!mine || !theirs) throw new Error("Missing book");
+
+  const images = await f.t.run((ctx) => ctx.db.query("bookImages").take(5));
+  expect(images.map((image) => image.userId).sort()).toEqual(
+    ["default_user", f.readerLibraryId].sort(),
+  );
+  const storageId = images[0]?.storageId;
+  if (!storageId) throw new Error("Missing image");
+  expect(images[1]?.storageId).toBe(storageId);
+  const files = await f.t.run((ctx) =>
+    ctx.db.system.query("_storage").take(10),
+  );
+  expect(files.map((file) => file._id)).toEqual([storageId]);
+  expect(
+    await f.t.run((ctx) => ctx.db.query("sharedTexts").take(5)),
+  ).toHaveLength(1);
+  const part = await f.reader.query(api.books.unit, {
+    articleId: theirs,
+    index: 0,
+  });
+  expect(part?.contentHtml).toContain("<img src=");
+  expect(part?.contentHtml).toBe(
+    (await f.owner.query(api.books.unit, { articleId: mine, index: 0 }))
+      ?.contentHtml,
+  );
+
+  await f.t.run(async (ctx) => {
+    for (const job of await ctx.db.system
+      .query("_scheduled_functions")
+      .take(100))
+      await ctx.scheduler.cancel(job._id);
+  });
+  await f.reader.mutation(api.account.deleteMine, { confirmation: "DELETE" });
+  await runScheduled(f.t, { maxSteps: 300 });
+  expect(await f.t.run((ctx) => ctx.db.get(theirs))).toBeNull();
+  expect(await f.t.run((ctx) => ctx.db.system.get(storageId))).not.toBeNull();
+  expect(
+    (await f.owner.query(api.books.unit, { articleId: mine, index: 0 }))
+      ?.contentHtml,
+  ).toContain("<img src=");
+  await f.t.run((ctx) => purgeImages(ctx, "default_user"));
+  expect(await f.t.run((ctx) => ctx.db.system.get(storageId))).toBeNull();
 });

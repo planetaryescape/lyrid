@@ -247,7 +247,7 @@ describe("physical article metadata", () => {
       await t.run((raw) =>
         metadataContext(raw).db.insert("articles", {
           ...article("default_user", `Delete ${i}`),
-          content: "x".repeat(990_000),
+          content: `${i}`.padEnd(990_000, "x"),
         }),
       );
     // Operational raw patches fit; the trigger helper additionally reads its
