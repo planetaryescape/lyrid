@@ -70,7 +70,10 @@ import XCTest
     ).matching(NSPredicate(format: "elementType IN %@", Self.fields)).firstMatch
     XCTAssertTrue(
       field.waitForExistence(timeout: 15), "\(label) is missing", file: file, line: line)
-    for _ in 0..<8 where !field.isHittable { app.swipeUp(velocity: .slow) }
+    let end = app.frame.maxY - 60
+    for _ in 0..<8 where !field.isHittable || field.frame.maxY > end {
+      app.swipeUp(velocity: .slow)
+    }
     field.tap()
     field.typeText(words)
   }
