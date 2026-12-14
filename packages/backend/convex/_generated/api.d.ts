@@ -12,6 +12,7 @@ import type * as access from "../access.js";
 import type * as account from "../account.js";
 import type * as accountArchive from "../accountArchive.js";
 import type * as actions_addArticleByUrl from "../actions/addArticleByUrl.js";
+import type * as actions_addText from "../actions/addText.js";
 import type * as actions_annotateUnit from "../actions/annotateUnit.js";
 import type * as actions_bible from "../actions/bible.js";
 import type * as actions_embedArticle from "../actions/embedArticle.js";
@@ -292,6 +293,7 @@ declare const fullApi: ApiFromModules<{
   account: typeof account;
   accountArchive: typeof accountArchive;
   "actions/addArticleByUrl": typeof actions_addArticleByUrl;
+  "actions/addText": typeof actions_addText;
   "actions/annotateUnit": typeof actions_annotateUnit;
   "actions/bible": typeof actions_bible;
   "actions/embedArticle": typeof actions_embedArticle;
