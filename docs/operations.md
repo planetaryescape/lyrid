@@ -104,7 +104,9 @@ Include owner/auth component records in backups. Rolling back only the frontend 
 
 ## Current deployment
 
-**2026-12-14 offline reading:** the backend and the Vercel frontend `dpl_2ddNBsvrVqhvwiNFLh7fgN6Qkise` both run `4fd4eed5` (#127, which includes #126). The snapshot before that backend update is `marginalia-before-offline-reading.zip`. See [the release](releases/2026-12-14-offline-reading.md), which also records 24 seconds of failed sign-in. Releases between 2026-10-29 and this one are not recorded here.
+**2026-12-14 offline copy gaps:** the backend and the Vercel frontend `dpl_8rUL6SNcvMBTaouRGugW4uFuuYKd` both run `d33b649e` (#129). The snapshot before that backend update is `marginalia-before-offline-gaps.zip`. See [the release](releases/2026-12-14-offline-copy-gaps.md).
+
+**Earlier on 2026-12-14, offline reading:** the backend and the Vercel frontend `dpl_2ddNBsvrVqhvwiNFLh7fgN6Qkise` both ran `4fd4eed5` (#127, which includes #126). The snapshot before that backend update is `marginalia-before-offline-reading.zip`. See [the release](releases/2026-12-14-offline-reading.md), which also records 24 seconds of failed sign-in. Releases between 2026-10-29 and this one are not recorded here.
 
 **2026-10-29 topic text-match first card:** the backend and the Vercel frontend `dpl_AfKTmZHwj33QF2ygw8t8q3LHdau7` both run `8d02cce`, the Deep Study release below plus #82. The snapshot before that backend update is `marginalia-before-main-781ff29.zip`. See [the release](releases/2026-10-29-topic-text-first-card.md), which also records a wrong website served from 17:53 to 17:57.
 
@@ -170,7 +172,7 @@ vercel pull --yes --environment=production --scope planetaryescape
 grep -F '[SENSITIVE]' .vercel/.env.production.local
 ```
 
-Vercel hides sensitive variables from `vercel pull`, and a build accepts the placeholder without an error. If the `grep` finds `NEXT_PUBLIC_CONVEX_SITE_URL`, replace the placeholder in that ignored file with the backend's `.convex.site` address. A variable that is already set in the shell replaces the pulled value, so the build command removes both Convex URLs from its environment. Build, then check the output:
+Vercel hides sensitive variables from `vercel pull`, and a build accepts the placeholder without an error. The existing reader's two Convex addresses are saved as readable variables since 2026-12-14, so the `grep` must find nothing. If it finds a public variable, save that variable again in Vercel as a readable one (`vercel env add <name> production --no-sensitive --force`) and pull again. A variable that is already set in the shell replaces the pulled value, so the build command removes both Convex URLs from its environment. Build, then check the output:
 
 ```bash
 env -u NEXT_PUBLIC_CONVEX_URL -u NEXT_PUBLIC_CONVEX_SITE_URL vercel build --yes --prod
