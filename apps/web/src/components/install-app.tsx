@@ -111,8 +111,8 @@ export function InstallAppContent({
           </div>
         )}
         <p className="mt-3 text-xs leading-relaxed text-[var(--reader-muted)]">
-          Reading, notes and AI still need a connection. Installing doesn’t
-          download your library.
+          Unread articles and unfinished books open without a connection after
+          they sync to this device. AI tools need a connection.
         </p>
       </Popover.Content>
     </Popover.Portal>
