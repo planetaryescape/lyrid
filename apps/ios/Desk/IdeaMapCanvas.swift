@@ -33,55 +33,67 @@ struct IdeaMapCanvas: View {
   let connect: (IdeaGraph.Node, IdeaGraph.Node) -> Void
   @Environment(\.verticalSizeClass) private var vertical
   @ScaledMetric(relativeTo: .caption) private var tall = 98.0
-  private var row: Double { vertical == .compact ? tall * 0.84 : tall }
+  @ScaledMetric(relativeTo: .caption2) private var band = 18.0
+  @State private var width = 0.0
   @State private var dragScope = UUID().uuidString
+
+  private var captioned: Bool { width >= 180 }
+  private var card: Double { vertical == .compact ? tall * 0.84 : tall }
+  private var row: Double { card + (captioned ? band : 0) }
+
+  static func caption(from a: CGPoint, _ high: Double, to b: CGPoint, _ low: Double) -> CGPoint {
+    let y = (a.y + high / 2 + b.y - low / 2) / 2
+    return CGPoint(x: a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y), y: y)
+  }
+
+  private func height(_ slot: Int) -> Double { card - (slot == 7 ? 8 : 18) }
 
   var body: some View {
     let slots = graph.slots
     let top = (slots.values.min() ?? 7) / 3
     let bottom = (slots.values.max() ?? 7) / 3
-    GeometryReader { proxy in
-      let width = proxy.size.width / 3
-      let point: (Int) -> CGPoint = { slot in
-        CGPoint(x: (CGFloat(slot % 3) + 0.5) * width, y: (Double(slot / 3 - top) + 0.5) * row)
-      }
-      ZStack {
-        Canvas { context, _ in
-          for edge in graph.edges {
-            guard let a = slots[edge.a], let b = slots[edge.b] else { continue }
-            var line = Path()
-            line.move(to: point(a))
-            line.addLine(to: point(b))
-            let alpha: Double = edge.linked ? 0.65 : (a == 7 || b == 7 ? 0.4 : 0.2)
-            context.stroke(
-              line, with: .color(DeskColor.ink.opacity(alpha)),
-              style: StrokeStyle(
-                lineWidth: edge.linked ? 1.5 : 1, dash: edge.needsAi ? [3, 4] : []))
+    let point: (Int) -> CGPoint = { slot in
+      CGPoint(x: (CGFloat(slot % 3) + 0.5) * width, y: (Double(slot / 3 - top) + 0.5) * row)
+    }
+    ZStack {
+      Canvas { context, _ in
+        for edge in graph.edges {
+          guard let a = slots[edge.a], let b = slots[edge.b] else { continue }
+          var line = Path()
+          line.move(to: point(a))
+          line.addLine(to: point(b))
+          let alpha: Double = edge.linked ? 0.65 : (a == 7 || b == 7 ? 0.4 : 0.2)
+          context.stroke(
+            line, with: .color(DeskColor.ink.opacity(alpha)),
+            style: StrokeStyle(
+              lineWidth: edge.linked ? 1.5 : 1, dash: edge.needsAi ? [3, 4] : []))
+        }
+        if captioned {
+          for caption in graph.captions(slots) {
+            let above = min(caption.from, caption.to)
+            let below = max(caption.from, caption.to)
+            let text = context.resolve(
+              Text(caption.text).font(.caption2).foregroundStyle(DeskColor.muted))
+            let size = text.measure(in: CGSize(width: width - 16, height: band))
+            let middle = Self.caption(
+              from: point(above), height(above), to: point(below), height(below))
+            let box = CGRect(
+              x: middle.x - size.width / 2 - 4, y: middle.y - size.height / 2,
+              width: size.width + 8, height: size.height)
+            context.fill(Path(box), with: .color(DeskColor.page))
+            context.draw(text, in: box.insetBy(dx: 4, dy: 0))
           }
-          if width >= 180 {
-            for caption in graph.captions(slots) {
-              let (a, b) = (point(caption.from), point(caption.to))
-              let text = context.resolve(
-                Text(caption.text).font(.caption2).foregroundStyle(DeskColor.muted))
-              let size = text.measure(in: CGSize(width: width - 16, height: 16))
-              let middle = CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
-              let box = CGRect(
-                x: middle.x - size.width / 2 - 4, y: middle.y - size.height / 2,
-                width: size.width + 8, height: size.height)
-              context.fill(Path(box), with: .color(DeskColor.page))
-              context.draw(text, in: box.insetBy(dx: 4, dy: 0))
-            }
-          }
-        }.accessibilityHidden(true)
-        ForEach(graph.nodes) { node in
-          if let slot = slots[node.key] {
-            idea(node, slot: slot, width: width, slots: slots)
-              .position(point(slot))
-          }
+        }
+      }.accessibilityHidden(true)
+      ForEach(graph.nodes) { node in
+        if let slot = slots[node.key] {
+          idea(node, slot: slot, width: width, slots: slots)
+            .position(point(slot))
         }
       }
     }
-    .frame(height: Double(bottom - top + 1) * row)
+    .frame(maxWidth: .infinity).frame(height: Double(bottom - top + 1) * row)
+    .onGeometryChange(for: Double.self) { $0.size.width / 3 } action: { width = $0 }
   }
 
   private func idea(_ node: IdeaGraph.Node, slot: Int, width: CGFloat, slots: [String: Int])
@@ -96,7 +108,7 @@ struct IdeaMapCanvas: View {
           .foregroundStyle(
             node.hop == 2
               ? DeskColor.muted
-              : node.kind == "note" || node.kind == "highlight" ? DeskColor.pencil : DeskColor.ink)
+              : node.kind == "note" || node.kind == "highlight" ? MarkColor.pen : DeskColor.ink)
         Text(node.label.isEmpty ? node.title : node.label)
           .font(
             .system(
@@ -107,7 +119,7 @@ struct IdeaMapCanvas: View {
           .lineLimit(slot == 7 && vertical != .compact ? 3 : 2).multilineTextAlignment(.center)
           .foregroundStyle(node.hop == 2 ? DeskColor.muted : DeskColor.ink)
       }
-      .frame(width: max(44, width - (slot == 7 ? 4 : 16)), height: row - (slot == 7 ? 8 : 18))
+      .frame(width: max(44, width - (slot == 7 ? 4 : 16)), height: height(slot))
       .background(DeskColor.page, in: .rect(cornerRadius: 12))
       .overlay {
         if slot == 7 {

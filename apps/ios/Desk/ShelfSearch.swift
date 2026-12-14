@@ -115,6 +115,7 @@ struct ShelfMatches<Row: View>: View {
   let term: String
   let tagged: Bool
   let attempt: Int
+  let found: ([ShelfRow]) -> Void
   let row: (ShelfRow) -> Row
   @State private var results = ShelfSearch()
   @State private var list = ShelfList()
@@ -156,6 +157,7 @@ struct ShelfMatches<Row: View>: View {
         }
       }
     }
+    .onChange(of: tagged ? list.rows : results.rows, initial: true) { found($1) }
     .task(id: attempt) {
       guard (try? await Task.sleep(for: .milliseconds(350))) != nil else { return }
       await load()

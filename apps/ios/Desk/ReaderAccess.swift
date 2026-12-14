@@ -90,7 +90,8 @@ import Observation
       guard account.owner == owner, !Task.isCancelled else { return }
       forbidden = error is Refusal
       failure =
-        forbidden ? "Only the owner can manage readers." : "Couldn’t load your readers."
+        forbidden
+        ? "Only the owner can manage readers." : error.blocking("Couldn’t load your readers.")
     }
   }
 

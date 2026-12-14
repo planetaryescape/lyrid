@@ -112,10 +112,8 @@ struct DeepStudy: View {
 
   private var history: some View {
     Section {
-      if desk.failed {
-        RetryRow(message: "Couldn’t load your saved studies.") {
-          Task { await desk.load(story, account) }
-        }
+      if let failure = desk.failure {
+        RetryRow(message: failure) { Task { await desk.load(story, account) } }
       } else if !desk.loaded {
         ProgressView("Loading saved studies…")
       } else if desk.past.isEmpty {

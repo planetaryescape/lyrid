@@ -94,6 +94,9 @@ private struct AccountShelves: View {
   @State private var archivedAt: Double?
   @State private var undoing = false
   @State private var undoError: String?
+  @State private var cursor: String?
+  @State private var found = [ShelfRow]()
+  @FocusState private var typing: Bool
 
   private var term: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -114,28 +117,35 @@ private struct AccountShelves: View {
         if let undoError { Text(undoError).font(.footnote).foregroundStyle(DeskColor.muted) }
       }
       if term.isEmpty {
-        Picker("Shelf", selection: $shelf) {
+        PaperMenu(title: "Shelf", titled: true, shown: counts.label(shelf), selection: $shelf) {
           ForEach(AccountShelf.allCases, id: \.self) { Text(counts.label($0)) }
-        }.pickerStyle(.menu).listRowSeparator(.hidden)
+        }.listRowSeparator(.hidden)
         if let list = lists[shelf] { contents(list, copies) }
         if shelf == .saved
-          && (passages.loading || passages.failed || !passages.items.isEmpty
+          && (passages.loading || passages.failure != nil || !passages.items.isEmpty
             || passages.cursor != nil)
         {
-          PassageShelf(owner: owner, passages: passages, visit: visit)
+          PassageShelf(owner: owner, passages: passages, cursor: cursor, visit: visit)
         }
       } else {
         Picker("Match", selection: $tagged) {
           Text("All matches").tag(false)
           Text("Exact topic").tag(true)
         }.pickerStyle(.segmented).listRowSeparator(.hidden)
-        ShelfMatches(owner: owner, term: term, tagged: tagged, attempt: attempt) { item in
+        ShelfMatches(
+          owner: owner, term: term, tagged: tagged, attempt: attempt, found: { found = $0 }
+        ) { item in
           button(item, copies)
         }.id("\(tagged):\(term)")
       }
     }
     .listStyle(.plain)
-    .searching($search, prompt: "Title, text or topic")
+    .searching($search, prompt: "Title, text or topic", focus: $typing)
+    .listKeys(stops(copies), at: $cursor, search: $typing) { move in
+      guard term.isEmpty else { return }
+      cursor = nil
+      shelf = shelf.turned(move)
+    }
     .onChange(of: request, initial: true) { _, value in
       guard let value else { return }
       tagged = value.tagged
@@ -179,8 +189,26 @@ private struct AccountShelves: View {
     }
   }
 
+  private func rows(_ list: ShelfList, _ copies: OfflineCopies) -> [ShelfRow] {
+    shelf == .books ? copies.shelf(adding: list.rows, owner: owner) : list.rows
+  }
+
+  private func stops(_ copies: OfflineCopies) -> [ListStop] {
+    guard !undoing else { return [] }
+    let shown = term.isEmpty ? lists[shelf].map { rows($0, copies) } ?? [] : found
+    let kept = term.isEmpty && shelf == .saved ? passages.items : []
+    return shown.map { row in ListStop(id: row.id) { select(row) } }
+      + kept.map { item in
+        ListStop(id: item.id) {
+          Task {
+            await passages.act(item, removing: false, owner: owner, using: account, visit: visit)
+          }
+        }
+      }
+  }
+
   @ViewBuilder private func contents(_ list: ShelfList, _ copies: OfflineCopies) -> some View {
-    let rows = shelf == .books ? copies.shelf(adding: list.rows, owner: owner) : list.rows
+    let rows = rows(list, copies)
     if let failure = list.failure {
       RetryRow(message: failure) { Task { await reload() } }
     }
@@ -198,7 +226,7 @@ private struct AccountShelves: View {
         .listRowSeparator(.hidden)
     } else if list.loaded && rows.isEmpty && list.failure == nil
       && (shelf != .saved
-        || (passages.loaded && passages.items.isEmpty && !passages.failed && !passages.loading))
+        || (passages.loaded && passages.items.isEmpty && passages.failure == nil && !passages.loading))
     {
       PaperBlank {
         Label("Nothing here yet", systemImage: "books.vertical")
@@ -227,7 +255,7 @@ private struct AccountShelves: View {
       } label: {
         AccountRow(
           row: row, availability: copies.availability(of: row), opening: opening.active == row.id)
-      }.buttonStyle(.plain)
+      }.buttonStyle(.plain).listCursor(cursor == row.id)
       Button {
         editing = row
       } label: {

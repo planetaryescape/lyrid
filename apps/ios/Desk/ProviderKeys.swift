@@ -27,7 +27,7 @@ import SwiftUI
 
   private(set) var saved = [Saved]()
   private(set) var loaded = false
-  private(set) var failed = false
+  private(set) var failure: String?
   private(set) var busy: String?
   private(set) var problem: (provider: String, text: String)?
 
@@ -36,11 +36,11 @@ import SwiftUI
   }
 
   func load(_ account: AccountReader) async {
-    failed = false
+    failure = nil
     do {
       saved = try await account.query("providerCredentials:list")
       loaded = true
-    } catch { if !Task.isCancelled { failed = true } }
+    } catch { if !Task.isCancelled { failure = error.blocking("Couldn’t load your keys.") } }
   }
 
   func save(_ key: String, for provider: Provider, _ account: AccountReader) async -> Bool {
@@ -93,11 +93,8 @@ struct ProviderKeys: View {
             Text(progress.line).font(.subheadline).foregroundStyle(DeskColor.pencil)
           }
         }
-      } else if keyring.failed {
-        Section {
-          Problem("Couldn’t load your keys.")
-          Button("Try again") { Task { await keyring.load(account) } }
-        }
+      } else if let failure = keyring.failure {
+        Section { RetryRow(message: failure) { Task { await keyring.load(account) } } }
       } else {
         ProgressView("Loading your keys…")
       }

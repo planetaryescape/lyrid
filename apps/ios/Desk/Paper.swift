@@ -132,6 +132,41 @@ private struct BlankLabel: LabelStyle {
   }
 }
 
+struct MenuWords: View {
+  private let words: String
+  init(_ words: String) { self.words = words }
+
+  var body: some View {
+    HStack(spacing: 6) {
+      Text(words).multilineTextAlignment(.leading)
+      Image(systemName: "chevron.up.chevron.down").font(.caption).accessibilityHidden(true)
+    }.frame(minHeight: 44).contentShape(Rectangle())
+  }
+}
+
+struct PaperMenu<Value: Hashable, Choices: View>: View {
+  let title: String
+  var titled = false
+  let shown: String
+  @Binding var selection: Value
+  @ViewBuilder let choices: Choices
+
+  var body: some View {
+    Menu {
+      Picker(title, selection: $selection) { choices }.pickerStyle(.inline).labelsHidden()
+    } label: {
+      HStack {
+        if titled {
+          Text(title)
+          Spacer()
+        }
+        MenuWords(shown)
+      }.contentShape(Rectangle())
+    }
+    .buttonStyle(.plain).accessibilityLabel(title).accessibilityValue(shown)
+  }
+}
+
 struct PaperSwitch: ToggleStyle {
   func makeBody(configuration: Configuration) -> some View {
     Toggle(isOn: configuration.$isOn) { configuration.label }

@@ -791,7 +791,7 @@ import XCTest
     XCTAssertTrue(keep.kept)
     let shelf = SavedPassages()
     await shelf.load(Self.owner, from: account)
-    XCTAssertFalse(shelf.failed)
+    XCTAssertNil(shelf.failure)
     let passage = try XCTUnwrap(shelf.items.first)
     XCTAssertEqual(passage.reference, "Psalms 23")
     XCTAssertEqual(passage.estimatedReadMinutes, 1)

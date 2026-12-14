@@ -30,8 +30,7 @@ struct BibleChoice: View {
       if time == nil {
         Text("Choose a time for a Bible passage.")
       } else if let errorText {
-        Text(errorText)
-        Button("Try again") { attempt += 1 }.buttonStyle(DeskButton())
+        RetryRow(message: errorText) { attempt += 1 }
       } else if let results {
         if results.passages.indices.contains(index) {
           let passage = results.passages[index]
@@ -48,7 +47,7 @@ struct BibleChoice: View {
                     "action", "actions/bible:openReading", ["reference": passage.reference])
                   guard opening else { return }
                   visit(AccountCopy.address(id))
-                } catch { errorText = "Couldn’t open this passage." }
+                } catch { errorText = error.blocking("Couldn’t open this passage.") }
               }
             }.buttonStyle(DeskButton(primary: true))
             if index > 0 { Button("Previous") { index -= 1 } }

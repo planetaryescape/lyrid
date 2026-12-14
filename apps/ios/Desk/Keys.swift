@@ -47,6 +47,12 @@ struct KeyHelp: Identifiable {
         ("/", "Search"),
       ]),
     KeyHelp(
+      group: "In a list",
+      keys: [
+        ("J  K", "Next and previous item"), ("Return", "Open the item"),
+        ("/", "Search the list"), ("[  ]", "Previous and next tab or shelf"),
+      ]),
+    KeyHelp(
       group: "In an article",
       keys: [
         ("J  K", "Next and previous paragraph"), ("Return", "Open the paragraph"),

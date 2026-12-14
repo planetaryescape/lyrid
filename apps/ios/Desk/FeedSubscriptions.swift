@@ -139,7 +139,7 @@ struct FeedReadwise: Decodable {
       refreshFailure = nil
     } catch {
       if ticket == generation && !Task.isCancelled {
-        refreshFailure = "Couldn’t refresh all your sources. Some details may be out of date."
+        refreshFailure = error.blocking("Some of your sources didn’t refresh.")
       }
     }
   }

@@ -157,7 +157,7 @@ struct PassageText: UIViewRepresentable {
             UIAction(
               title: color.capitalized,
               image: UIImage(systemName: "circle.fill")?.withTintColor(
-                PassageInk.tint(color), renderingMode: .alwaysOriginal)
+                PassageInk.tint(color).withAlphaComponent(1), renderingMode: .alwaysOriginal)
             ) { [weak self, weak textView] _ in
               UserDefaults.standard.set(color, forKey: key)
               textView?.selectedRange = NSRange(location: 0, length: 0)
@@ -221,8 +221,8 @@ struct PassageMarks: View {
               Label(
                 stroke.kind.capitalized,
                 systemImage: stroke.kind == "highlight" ? "highlighter" : "underline")
-              Circle().fill(Color(uiColor: PassageInk.tint(stroke.color))).frame(
-                width: 12, height: 12)
+              Circle().fill(Color(uiColor: PassageInk.tint(stroke.color).withAlphaComponent(1)))
+                .frame(width: 12, height: 12)
             }
             Spacer()
             Button("Remove", role: .destructive) {

@@ -25,7 +25,7 @@ struct PassageLine: View {
   }
 
   private var wash: UIColor? {
-    if story.marks.contains(index) { return PassageInk.tint("yellow").withAlphaComponent(0.28) }
+    if story.marks.contains(index) { return PassageInk.tint("yellow") }
     return speaking ? UIColor(DeskColor.lit) : nil
   }
 

@@ -4,7 +4,7 @@ import Observation
 @MainActor @Observable final class StudyDesk {
   private(set) var past = [StudyPast]()
   private(set) var loaded = false
-  private(set) var failed = false
+  private(set) var failure: String?
   private(set) var starting = false
   private(set) var problem: String?
   private(set) var source: String?
@@ -12,11 +12,13 @@ import Observation
 
   func load(_ story: Story, _ account: AccountReader) async {
     guard account.holds(story), let article = story.sync?.article else { return }
-    failed = false
+    failure = nil
     do {
       past = try await account.query("scriptureStudy:listByArticle", ["articleId": article])
       loaded = true
-    } catch { if !Task.isCancelled { failed = true } }
+    } catch {
+      if !Task.isCancelled { failure = error.blocking("Couldn’t load your saved studies.") }
+    }
   }
 
   func findSource(_ story: Story, _ account: AccountReader) async {

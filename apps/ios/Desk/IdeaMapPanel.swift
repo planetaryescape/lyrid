@@ -107,7 +107,7 @@ struct IdeaMapPanel: View {
       if let explanation {
         Text(explanation).textSelection(.enabled)
       } else if explanationFailed {
-        Button("Try explaining again") { attempt += 1 }
+        RetryRow(message: "Couldn’t explain this link. Check your connection.") { attempt += 1 }
       } else {
         ProgressView("Looking at both ideas")
       }

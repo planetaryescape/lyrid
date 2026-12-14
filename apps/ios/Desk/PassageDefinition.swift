@@ -115,7 +115,7 @@ struct PassageDefinition: View {
     if let problem {
       Problem(problem)
       HStack(spacing: 10) {
-        Button("Try again") { attempt += 1 }.buttonStyle(DeskButton(primary: true))
+        Button("Try again") { attempt += 1 }.buttonStyle(DeskButton())
         Button("Apple Dictionary") { showDictionary = true }.buttonStyle(DeskButton())
       }
     }
