@@ -44,11 +44,11 @@ The desk accepts PDFs and DRM-free EPUBs. The token API takes articles only, not
 
 ### One stored text for several readers
 
-When two readers add the same text, each keeps an `articles` row and the text moves to one `sharedTexts` row. `sharedCommentary.ts` writes the first margin notes, summary and idea map once, from the text alone, and copies them into each reader's own rows. A reader's notes, highlights and kept answers are never shared. See [the sharing rules](docs/shared-library-plan.md).
+When two readers add an item with the same text and the same HTML, each keeps an `articles` row and the text moves to one `sharedTexts` row. `sharedCommentary.ts` writes the first margin notes, summary and idea map once, from the text alone, and copies them into each reader's own rows. A reader's notes, highlights and kept answers are never shared. See [the sharing rules](docs/shared-library-plan.md).
 
 ### The website's copy on the device
 
-`public/sw.js` caches the app shell. `apps/web/src/lib/offline/` keeps unread items in IndexedDB, fetched through `convex/offlineSync.ts`, and holds an outbox of changes made without a connection. `overlay.ts` shows those changes over the stored copy, and `sync.ts` sends them when the connection returns. A change leaves the outbox when it is saved or when the server refuses it with a mark from `convex/lib/refusals.ts`. See [read and write offline](docs/mobile-and-pwa.md#read-and-write-offline).
+`public/sw.js` caches the app shell. `apps/web/src/lib/offline/` keeps unread items in IndexedDB, fetched through `convex/offlineSync.ts`, and holds an outbox of changes made without a connection. `overlay.ts` shows those changes over the stored copy, and `sync.ts` sends them when the connection returns. A change leaves the outbox when it is saved or when the server refuses it with a mark from `convex/lib/refusals.ts`. A refused note is the exception: it stays, unsent, until the reader discards it. See [read and write offline](docs/mobile-and-pwa.md#read-and-write-offline).
 
 ## Estimated-page accounting
 
