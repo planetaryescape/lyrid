@@ -8,6 +8,7 @@ struct Margin: View {
   let conversations: Conversations
   @Binding var question: String
   var answer: String?
+  var asking: AnswerThread.Mode?
   let jump: (Int) -> Void
   let visit: (URL) -> Void
   let listen: () -> Void
@@ -82,6 +83,7 @@ struct Margin: View {
           }
         }
         .task {
+          if let asking, newest == nil, canAsk { ask(asking) }
           guard answer != nil, (try? await Task.sleep(for: .milliseconds(350))) != nil else {
             return
           }

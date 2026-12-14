@@ -64,6 +64,7 @@ struct ReaderIdentity: Decodable, Equatable {
 }
 
 struct ReaderSettings: View {
+  @State private var showingKeys = false
   @Environment(AccountReader.self) private var account
   @Environment(Narrator.self) private var player
   @AppStorage("singleReader") private var singleReader = ""
@@ -195,6 +196,9 @@ struct ReaderSettings: View {
         }
       }
       FeedbackSection()
+      if UIDevice.current.userInterfaceIdiom == .pad {
+        Section { Button("Keyboard shortcuts") { showingKeys = true } }
+      }
       Section {
         ForEach(LegalPage.allCases, id: \.self) { page in
           NavigationLink(page.rawValue) { LegalText(page: page) }
@@ -214,6 +218,7 @@ struct ReaderSettings: View {
       Text(stuck ?? "")
     }
     .task(id: account.owner) { await load() }
+    .sheet(isPresented: $showingKeys) { KeySheet() }
     .question(
       "Couldn’t save this setting",
       isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })
