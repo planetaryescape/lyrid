@@ -1,6 +1,6 @@
 # More margin notes does not reach the late sections of a very long article
 
-Status: open
+Status: done, 2026-12-14. The reader page now sends how far through the text the reader is (`progress`) with `actions/moreNotes:add`. `openMore` in `sharedCommentary.ts` turns a place past the first 120,000 characters into the section at that place (`sectionPastImportAt` in `lib/readingSections.ts`). The text below describes the limit before the fix.
 
 ## What happens
 
