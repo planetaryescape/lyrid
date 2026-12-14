@@ -1,5 +1,8 @@
 import { articleImageUrls } from "@marginalia/backend/article-images";
 import type { ReadingCheckpoint } from "@marginalia/backend/reading-activity";
+import { FINAL_REFUSALS, SIGN_IN } from "@marginalia/backend/refusals";
+import { ConvexError } from "convex/values";
+import { z } from "zod";
 import { bookUnitKey, type OfflineStore } from "./db";
 import type { OfflineImageCache } from "./images";
 import {
@@ -186,18 +189,15 @@ function messageOf(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 
-function isPermanentFailure(message: string) {
-  const text = message.toLowerCase();
-  return (
-    text.includes("not found") ||
-    text.includes("has changed") ||
-    text.includes("status changed") ||
-    text.includes("that part isn't in this book")
-  );
-}
+const refusalMark = z.union([
+  z.string(),
+  z.object({ code: z.string() }).transform(({ code }) => code),
+]);
 
-function isSignedOutFailure(message: string) {
-  return message.includes("Sign in to your private reader");
+function refusalOf(error: unknown) {
+  if (!(error instanceof ConvexError)) return null;
+  const parsed = refusalMark.safeParse(error.data);
+  return parsed.success ? parsed.data : null;
 }
 
 async function sendMutation(
@@ -334,7 +334,8 @@ export async function flushOfflineOutbox(
       });
     } catch (failure) {
       const message = messageOf(failure);
-      const permanent = isPermanentFailure(message);
+      const refusal = refusalOf(failure);
+      const permanent = refusal !== null && FINAL_REFUSALS.has(refusal);
       publish(
         await store.changeOutbox((state) =>
           permanent
@@ -343,7 +344,7 @@ export async function flushOfflineOutbox(
         ),
       );
       if (!permanent) error = CHANGES_WAITING;
-      if (isSignedOutFailure(message)) break;
+      if (refusal === SIGN_IN) break;
     }
   }
 

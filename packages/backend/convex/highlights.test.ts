@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { ownerTest, secondReaderTest } from "../test/owner";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
+import { ARTICLE_NOT_FOUND, HIGHLIGHT_NOT_FOUND } from "./lib/refusals";
 
 const modules = import.meta.glob("./**/*.ts");
 const OWNER = "default_user";
@@ -174,6 +175,17 @@ describe("mark colours", () => {
     expect(rows.find((r) => r._id === id)?.color).toBeUndefined();
   });
 
+  it("refuses a mark on an article that is not the reader's with a code", async () => {
+    const { reader, ownerArticle } = await fixture();
+    await expect(
+      reader.mutation(api.highlights.create, {
+        articleId: ownerArticle,
+        kind: "highlight",
+        text: "x",
+      }),
+    ).rejects.toMatchObject({ data: { code: ARTICLE_NOT_FOUND } });
+  });
+
   it("refuses a pen colour on a highlight and the reverse", async () => {
     const { reader, readerArticle, readerOld, readerUnder } = await fixture();
     await expect(
@@ -211,7 +223,7 @@ describe("mark colours", () => {
         highlightId: ownerMark,
         color: "green",
       }),
-    ).rejects.toThrow("Highlight not found");
+    ).rejects.toMatchObject({ data: { code: HIGHLIGHT_NOT_FOUND } });
     expect(
       (await t.run((ctx) => ctx.db.get(ownerMark)))?.color,
     ).toBeUndefined();
@@ -221,7 +233,7 @@ describe("mark colours", () => {
         highlightId: readerOld,
         color: "green",
       }),
-    ).rejects.toThrow("Highlight not found");
+    ).rejects.toMatchObject({ data: { code: HIGHLIGHT_NOT_FOUND } });
   });
 });
 
