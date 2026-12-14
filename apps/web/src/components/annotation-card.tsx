@@ -10,6 +10,7 @@ import { invalidateTopicSearchCache } from "@/lib/topic-search-cache";
 import { cn, obsidianLink } from "@/lib/utils";
 import { CompanionAnswer } from "./companion-answer";
 import { InlineError } from "./in-place";
+import { KeepButton } from "./keep-button";
 import { CardQuote, cardIconButton, MarginCard } from "./margin-card";
 import { ScriptureReferenceKeep } from "./scripture-study-result";
 
@@ -127,6 +128,9 @@ export function AnnotationCard({
   onJump,
   onReflect,
   onDeleteReflection,
+  kept,
+  keeping,
+  onKeep,
   inline = false,
   scripture = false,
 }: {
@@ -134,6 +138,9 @@ export function AnnotationCard({
   reflections: Reflection[];
   onReflect: (text: string) => Promise<void>;
   onDeleteReflection: (id: string) => void;
+  kept: boolean;
+  keeping: boolean;
+  onKeep: () => void;
   paragraphIndex: number | null;
   containerRef: React.RefObject<HTMLElement | null>;
   layoutVersion: number;
@@ -254,6 +261,14 @@ export function AnnotationCard({
 
   const footer = (
     <>
+      <div className="flex justify-end px-3 pt-1">
+        <KeepButton
+          kept={kept}
+          disabled={keeping}
+          thing="note"
+          onKeep={onKeep}
+        />
+      </div>
       {failed && (
         <div className="mx-3 mt-1">
           <InlineError

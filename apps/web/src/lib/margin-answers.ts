@@ -2,6 +2,7 @@ import type { Doc } from "@marginalia/backend/convex/_generated/dataModel";
 import type { SidenoteAnswer } from "@/components/sidenotes";
 import { answerPreview } from "./answer-preview";
 import type { CompanionMode, CompanionThread } from "./companion";
+import { kindLabel } from "./margin-kinds";
 
 export const MODE_LABELS = {
   explain: "Explain",
@@ -17,8 +18,24 @@ const answerText = (turns: { role: string; content: string }[]) =>
       "",
   ) || "…";
 
-const labelOf = (mode: CompanionMode, kept: boolean) =>
-  kept ? `${MODE_LABELS[mode]} · kept` : MODE_LABELS[mode];
+export function answerLabel({
+  mode,
+  annotation,
+}: Pick<CompanionThread, "mode" | "annotation">): string {
+  if (!annotation) return MODE_LABELS[mode];
+  const { name } = kindLabel(annotation.type, annotation);
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+export const answerSource = ({
+  annotation,
+}: Pick<CompanionThread, "mode" | "annotation">) =>
+  annotation ? "Marginalia’s note" : "Marginalia’s answer";
+
+const labelOf = (
+  thread: Pick<CompanionThread, "mode" | "annotation">,
+  kept: boolean,
+) => (kept ? `${answerLabel(thread)} · kept` : answerLabel(thread));
 
 /**
  * Everything Marginalia has said on this article as margin notes: this visit's
@@ -35,7 +52,7 @@ export function answerNotes(
   for (const a of answers) {
     notes.push({
       id: a.id,
-      label: labelOf(a.mode, Boolean(a.savedId)),
+      label: labelOf(a, Boolean(a.savedId)),
       text: answerText(a.turns),
       selection: a.selection,
       paragraphIndex: a.paragraphIndex,
@@ -46,7 +63,7 @@ export function answerNotes(
       continue;
     notes.push({
       id: doc._id,
-      label: labelOf(doc.mode, doc.keptAt !== undefined),
+      label: labelOf(doc, doc.keptAt !== undefined),
       text: answerText(doc.turns),
       selection: doc.selection,
       paragraphIndex: doc.paragraphIndex ?? null,

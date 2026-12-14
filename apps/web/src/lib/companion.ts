@@ -70,6 +70,7 @@ export interface CompanionThread {
   doneTurns?: CompanionTurn[];
   /** A thread saved before answers became temporary: shown as a temporary copy until kept. */
   legacyId?: Id<"companionThreads">;
+  annotation?: Doc<"companionThreads">["annotation"];
 }
 
 /** Unplaced definitions cannot use a paragraph-anchored margin card. This also
@@ -209,6 +210,7 @@ type ReopenThread = Pick<
   | "turns"
   | "model"
   | "keptAt"
+  | "annotation"
 >;
 
 const fromDoc = (doc: ReopenThread): CompanionThread => ({
@@ -225,6 +227,7 @@ const fromDoc = (doc: ReopenThread): CompanionThread => ({
   occurrence: doc.occurrence,
   paragraphEnd: doc.paragraphEnd,
   summaryDefinition: doc.summaryDefinition,
+  annotation: doc.annotation,
   turns: doc.turns,
   doneTurns: doc.turns,
   status: "done",

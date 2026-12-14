@@ -1,5 +1,6 @@
 import type { MarkColor, MarkKind } from "@marginalia/backend/mark-colours";
 import type { ReadingCheckpoint } from "@marginalia/backend/reading-activity";
+import type { AnnotationKind } from "../margin-kinds";
 
 export interface OfflineSession {
   readerId: string;
@@ -79,6 +80,7 @@ export interface OfflineThread {
   paragraphIndex?: number;
   occurrence?: number;
   unitIndex?: number;
+  annotation?: { id: string; type: AnnotationKind; fallacyName?: string };
   preview: string;
   turnCount: number;
   questionCount: number;

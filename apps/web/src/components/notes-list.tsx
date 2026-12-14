@@ -8,7 +8,7 @@ import { type ReactNode, useState } from "react";
 import { InlineError, Skeleton, SkeletonBar } from "@/components/in-place";
 import { LazyKeptTranscript } from "@/components/kept-transcript";
 import { useListKeys } from "@/lib/list-nav";
-import { MODE_LABELS } from "@/lib/margin-answers";
+import { answerLabel, answerSource } from "@/lib/margin-answers";
 import {
   type ArticleGroup,
   type GroupItem,
@@ -396,7 +396,7 @@ function KeptAnswerRow({
       >
         <span aria-hidden="true">{open ? "▾" : "▸"}</span>
         <span className="shrink-0">
-          Marginalia&rsquo;s answer &middot; {MODE_LABELS[thread.mode]}
+          {answerSource(thread)} &middot; {answerLabel(thread)}
         </span>
         {/* What it answered, so a closed row says what it is about */}
         {thread.selection && (
