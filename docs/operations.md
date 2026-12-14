@@ -106,7 +106,9 @@ Include owner/auth component records in backups. Rolling back only the frontend 
 
 ## Current deployment
 
-**2026-12-14 lint clean-up:** the Vercel frontend `dpl_7j9dEyWKXqjahbQmUsLBSFa34L58` runs `38595b62` (#136), live from 11:47:37 UTC. It is a website-only change with no change in behaviour. The backend still runs `a471db79`; no backend file differs between the two commits. To roll back, promote `dpl_Gj7pzUL4jaisTDQbxMqVrAFREEW6`.
+**2026-12-14 keep a margin note:** the backend and the Vercel frontend `dpl_34FSDmZKQkRa33GmZGdP6LwjQ49r` both run `d98b22a1` (#139), live from 12:50:08 UTC. The snapshot before that backend update is `marginalia-before-keep-margin-note.zip`. To roll back, promote `dpl_7j9dEyWKXqjahbQmUsLBSFa34L58` and leave the backend as it is. See [the release](releases/2026-12-14-keep-margin-note.md).
+
+**Earlier on 2026-12-14, lint clean-up:** the Vercel frontend `dpl_7j9dEyWKXqjahbQmUsLBSFa34L58` ran `38595b62` (#136), live from 11:47:37 UTC. It was a website-only change with no change in behaviour. The frontend before it was `dpl_Gj7pzUL4jaisTDQbxMqVrAFREEW6`.
 
 **Earlier on 2026-12-14, shared sign-in sentence:** the Vercel frontend `dpl_Gj7pzUL4jaisTDQbxMqVrAFREEW6` ran `1546256d` (#134), live from 11:15:11 UTC. It was a website-only change with no change in behaviour. The frontend before it was `dpl_6y96LBdkER58rZMqMyg6WjuQjMqZ`.
 

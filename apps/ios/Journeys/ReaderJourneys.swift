@@ -1,12 +1,6 @@
 import XCTest
 
 @MainActor final class ReaderJourneys: JourneyCase {
-  private func read() {
-    tap("20 minutes")
-    tap("Read now")
-    XCTAssertTrue(app.navigationBars.buttons["Reading style"].waitForExistence(timeout: 12))
-  }
-
   func testABookOpensAtItsChapters() throws {
     try start()
     tab("Library")

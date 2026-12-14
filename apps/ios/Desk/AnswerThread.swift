@@ -29,6 +29,7 @@ struct AnswerThread: Codable, Equatable, Identifiable {
   let mode: Mode
   var selection = ""
   var question: String?
+  var asked: String?
   var paragraph: Int?
   var paragraphEnd: Int?
   var inSummary: Bool?
@@ -163,8 +164,9 @@ extension Story {
 
   mutating func tidyThreads(keeping limit: Int = 20) {
     let loose = (threads ?? []).filter { !$0.kept && $0.remoteID == nil }
-    let gone = Set(loose.filter(\.turns.isEmpty).map(\.id))
-      .union(loose.filter { !$0.turns.isEmpty }.dropLast(limit).map(\.id))
+    let empty = loose.filter { $0.turns.isEmpty && $0.question == nil }.map(\.id)
+    let rest = loose.filter { !$0.turns.isEmpty || $0.question != nil }
+    let gone = Set(empty + rest.dropLast(limit).map(\.id))
     threads?.removeAll { gone.contains($0.id) }
   }
 
