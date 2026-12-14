@@ -96,6 +96,7 @@ import { escapeGoesBack } from "@/lib/reader-escape";
 import { revealImpression } from "@/lib/reader-impression";
 import { attachLeavingLinks, type LeavingLink } from "@/lib/reader-links";
 import {
+  annotationInMargin,
   answerNotesFromPreviews,
   articleHistoryFromPreviews,
 } from "@/lib/reader-previews";
@@ -203,6 +204,10 @@ export default function ReadPage() {
           bibleDisplay.anchors,
         )
       : storedAnnotations;
+  const marginThreads = useMemo(
+    () => savedThreads?.filter((t) => !annotationInMargin(t, annotations)),
+    [savedThreads, annotations],
+  );
   const liveReflection = useQuery(api.reflections.getByArticle, {
     articleId: articleKey,
   });
@@ -304,6 +309,7 @@ export default function ReadPage() {
   const frontMatterInView = useIsIntersecting(summaryOpen ? frontMatter : null);
 
   const createNote = useMutation(api.userNotes.create);
+  const keepAnnotation = useMutation(api.companionThreads.keepAnnotation);
   const { settings, update: updateSettings, resetText } = useReaderSettings();
   const setMarkDefault = useSetMarkDefault();
   const { colors: legacyMarkDefaults } = useLegacyMarkDefaults();
@@ -386,7 +392,16 @@ export default function ReadPage() {
   });
   const savedAnswer = useSavedAnswerBody(
     { articleId: articleKey, unitIndex: unit },
-    companion.open,
+    (body) => {
+      const annotationId = body.annotation?.id;
+      if (
+        annotationId &&
+        body.turns.length === 1 &&
+        annotations?.some((a) => a._id === annotationId)
+      )
+        handleAnnotationSelect(annotationId);
+      else companion.open(body);
+    },
   );
   const [wideAnswerId, setWideAnswerId] = useState<string | null>(null);
   const [answerDrafts, setAnswerDrafts] = useState(
@@ -680,7 +695,7 @@ export default function ReadPage() {
         occurrence: a.occurrence,
         marked: Boolean(a.savedId || a.legacyId) || marginMode !== "sidenotes",
       })),
-      ...(savedThreads ?? [])
+      ...(marginThreads ?? [])
         .filter(
           (doc) =>
             !companion.answers.some(
@@ -1047,8 +1062,8 @@ export default function ReadPage() {
     ],
   );
   const answers = useMemo(
-    () => answerNotesFromPreviews(companion.answers, savedThreads),
-    [companion.answers, savedThreads],
+    () => answerNotesFromPreviews(companion.answers, marginThreads),
+    [companion.answers, marginThreads],
   );
 
   // A link from Notes lands on its line, then opens the note or answer it was for, once.
@@ -1421,6 +1436,27 @@ export default function ReadPage() {
   const openAnnotation = annotations?.find(
     (a) => a._id === activeAnnotation?.id,
   );
+  const openAnnotationKept = Boolean(
+    openAnnotation &&
+      savedThreads?.some((t) => t.annotation?.id === openAnnotation._id),
+  );
+  const [keepingAnnotation, setKeepingAnnotation] = useState(false);
+  const handleKeepAnnotation = () => {
+    if (!openAnnotation || keepingAnnotation) return;
+    const annotationId = openAnnotation._id;
+    const paragraphIndex = activeAnnotation?.paragraphIndex ?? undefined;
+    void attemptToolbar("Couldn't keep that note.", async () => {
+      if (offline.status.isOfflineMode || navigator.onLine === false)
+        throw new Error("Keeping a note needs a connection");
+      setKeepingAnnotation(true);
+      try {
+        await keepAnnotation({ annotationId, paragraphIndex });
+        toast.success("Kept in your notes");
+      } finally {
+        setKeepingAnnotation(false);
+      }
+    });
+  };
   const removeNote = useMutation(api.userNotes.remove);
 
   const handleReflect = useCallback(
@@ -2158,6 +2194,9 @@ export default function ReadPage() {
                 .sort((a, b) => a.createdAt - b.createdAt)}
               onReflect={handleReflect}
               onDeleteReflection={handleDeleteReflection}
+              kept={openAnnotationKept}
+              keeping={keepingAnnotation}
+              onKeep={handleKeepAnnotation}
               containerRef={articleRef}
               layoutVersion={paragraphs.layoutVersion}
               onClose={closeAnnotation}
@@ -2208,6 +2247,9 @@ export default function ReadPage() {
               : null
           }
           sheetOpen={phoneSheet}
+          kept={openAnnotationKept}
+          keeping={keepingAnnotation}
+          onKeep={handleKeepAnnotation}
           onFold={closeAnnotation}
           onOpenCard={() => setPhoneSheet(true)}
         />
@@ -2229,6 +2271,9 @@ export default function ReadPage() {
               .sort((a, b) => a.createdAt - b.createdAt)}
             onReflect={handleReflect}
             onDeleteReflection={handleDeleteReflection}
+            kept={openAnnotationKept}
+            keeping={keepingAnnotation}
+            onKeep={handleKeepAnnotation}
             containerRef={articleRef}
             layoutVersion={paragraphs.layoutVersion}
             onClose={closeAnnotation}

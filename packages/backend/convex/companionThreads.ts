@@ -11,6 +11,7 @@ import {
   validateIndex,
   validateTranscript,
 } from "./lib/readerBodies";
+import { ANNOTATION_NOT_FOUND, missing } from "./lib/refusals";
 
 const turnValidator = v.object({
   role: v.union(v.literal("user"), v.literal("assistant")),
@@ -233,6 +234,58 @@ export const keep = mutation({
   },
 });
 
+export const keepAnnotation = mutation({
+  args: {
+    annotationId: v.id("annotations"),
+    paragraphIndex: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    validateIndex(args.paragraphIndex, "paragraph");
+    const annotation = await ctx.db.get("annotations", args.annotationId);
+    if (annotation?.userId !== ctx.readerId)
+      throw missing(ANNOTATION_NOT_FOUND);
+    const { articleId, unitIndex } = annotation;
+    await requireArticle(ctx, articleId, ctx.readerId);
+    const answerId = `annotation:${annotation._id}`;
+    const existing = await ctx.db
+      .query("companionThreads")
+      .withIndex("by_userId_and_articleId_and_unitIndex_and_answerId", (q) =>
+        q
+          .eq("userId", ctx.readerId)
+          .eq("articleId", articleId)
+          .eq("unitIndex", unitIndex)
+          .eq("answerId", answerId),
+      )
+      .first();
+    if (existing) return existing._id;
+    const now = Date.now();
+    const threadId = await ctx.db.insert("companionThreads", {
+      userId: ctx.readerId,
+      articleId,
+      unitIndex,
+      answerId,
+      mode: "explain",
+      annotation: {
+        id: annotation._id,
+        type: annotation.type,
+        fallacyName: annotation.fallacyName,
+      },
+      selection: annotation.anchorText,
+      paragraphIndex: args.paragraphIndex,
+      turns: [{ role: "assistant", content: annotation.content }],
+      keptAt: now,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await ctx.scheduler.runAfter(
+      0,
+      internal.actions.embedReaderActivity.embedThread,
+      { threadId },
+    );
+    return threadId;
+  },
+});
+
 export const updateTurns = mutation({
   args: {
     threadId: v.id("companionThreads"),
@@ -355,6 +408,7 @@ export const getBody = query({
       paragraphEnd: row.paragraphEnd,
       summaryDefinition: row.summaryDefinition,
       unitIndex: row.unitIndex,
+      annotation: row.annotation,
       turns: row.turns,
       model: row.model,
       keptAt: row.keptAt,

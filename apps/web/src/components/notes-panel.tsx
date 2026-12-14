@@ -16,7 +16,7 @@ import {
 } from "react";
 import { InlineError } from "@/components/in-place";
 import { type KeptPreview, splitPreviewNotes } from "@/lib/kept-answers";
-import { MODE_LABELS } from "@/lib/margin-answers";
+import { answerLabel, answerSource } from "@/lib/margin-answers";
 import { useOffline, useOfflineArticle } from "@/lib/offline/context";
 import {
   applyNoteOverlay,
@@ -675,6 +675,10 @@ export function NotesPanel({
 
             {answers.map((answer) => {
               const open = expanded.has(answer.id);
+              const source =
+                answer.kind === "thread"
+                  ? answer.thread
+                  : { mode: answer.mode };
               const quote =
                 answer.kind === "thread"
                   ? answer.thread.selection
@@ -699,8 +703,7 @@ export function NotesPanel({
                   >
                     <span aria-hidden="true">{open ? "▾" : "▸"}</span>
                     <span className="shrink-0">
-                      Marginalia&rsquo;s answer &middot;{" "}
-                      {MODE_LABELS[answer.mode]}
+                      {answerSource(source)} &middot; {answerLabel(source)}
                     </span>
                     {/* What it answered, so a closed row says what it is about */}
                     {quote && (
