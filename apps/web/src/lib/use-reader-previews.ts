@@ -4,7 +4,11 @@ import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
 import { usePaginatedQuery } from "convex/react";
 import { useEffect, useMemo } from "react";
 import { useOffline, useOfflineArticle } from "./offline/context";
-import { applyHighlightOverlay, applyNoteOverlay } from "./offline/overlay";
+import {
+  applyHighlightOverlay,
+  applyNoteOverlay,
+  applyThreadOverlay,
+} from "./offline/overlay";
 
 /** Reader-page seam: skip until article classification and book unit resolve.
  * The first page immediately supplies margin text/anchors, not empty markers.
@@ -57,11 +61,22 @@ export function useReaderPreviews(
       ? (cachedSource.annotations as typeof annotations.results)
       : undefined);
 
-  const effectiveThreads =
-    liveThreads ??
-    (status.isOfflineMode && cachedSource
-      ? (cachedSource.threads as unknown as typeof threads.results)
-      : undefined);
+  const effectiveThreads = useMemo(() => {
+    const base =
+      liveThreads ??
+      (status.isOfflineMode && cachedSource
+        ? (cachedSource.threads as unknown as typeof threads.results)
+        : undefined);
+    if (base === undefined) return undefined;
+    return applyThreadOverlay(base, outbox, articleId, unitIndex);
+  }, [
+    liveThreads,
+    status.isOfflineMode,
+    cachedSource,
+    outbox,
+    articleId,
+    unitIndex,
+  ]);
 
   const effectiveNotes = useMemo(() => {
     const base =

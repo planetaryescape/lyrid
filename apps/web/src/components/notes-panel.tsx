@@ -20,6 +20,7 @@ import { answerLabel, answerSource } from "@/lib/margin-answers";
 import { useOffline, useOfflineArticle } from "@/lib/offline/context";
 import {
   applyNoteOverlay,
+  applyThreadOverlay,
   isOfflineTempId,
   mutationTarget,
   offlineTempId,
@@ -205,7 +206,16 @@ export function NotesPanel({
     return offlineData.record;
   }, [offlineData.record, offlineData.unit]);
   const cachedNotes = cachedSource?.notes ?? [];
-  const cachedThreads = cachedSource?.threads ?? [];
+  const cachedThreads = useMemo(
+    () =>
+      applyThreadOverlay(
+        cachedSource?.threads ?? [],
+        offlineCtx.outbox,
+        articleId,
+        unitIndex,
+      ),
+    [cachedSource, offlineCtx.outbox, articleId, unitIndex],
+  );
 
   const notes = usePaginatedQuery(
     api.userNotes.listPreviewsByArticle,
@@ -485,7 +495,12 @@ export function NotesPanel({
     const baseThreads =
       offlineCtx.status.isOfflineMode && threads.status === "LoadingFirstPage"
         ? (cachedThreads as unknown as typeof threads.results)
-        : threads.results;
+        : applyThreadOverlay(
+            threads.results,
+            offlineCtx.outbox,
+            articleId,
+            unitIndex,
+          );
     return splitPreviewNotes(rows, baseThreads);
   }, [
     notes.results,
@@ -523,8 +538,20 @@ export function NotesPanel({
   const handleDeleteAnswer = (answer: KeptPreview) =>
     attemptDelete("Couldn't delete the answer.", async () => {
       if (answer.kind === "thread") {
-        await removeThread({ threadId: answer.thread._id });
-        onAnswerDeleted?.(answer.thread._id);
+        const threadId = answer.thread._id;
+        if (
+          offlineCtx.status.isOfflineMode ||
+          navigator.onLine === false ||
+          isOfflineTempId(threadId)
+        )
+          await offlineCtx.enqueueMutation({
+            type: "answer.remove",
+            threadId,
+            articleId,
+            unitIndex,
+          });
+        else await removeThread({ threadId });
+        onAnswerDeleted?.(threadId);
       } else await removeNote({ noteId: answer.note._id });
     });
 
