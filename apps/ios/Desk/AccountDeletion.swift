@@ -41,6 +41,7 @@ struct AccountDeletion: View {
         problem = (error as? Refusal)?.reason ?? "Couldn’t delete your account. Try again."
         return
       }
+      account.offline.forget()
       library.stories.removeAll { $0.accountID == owner }
       library.save()
       do { try await account.signOut() } catch {

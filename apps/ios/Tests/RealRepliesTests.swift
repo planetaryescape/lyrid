@@ -38,7 +38,10 @@ import XCTest
       calls.append((kind, path, args))
       if let text = instead[path] { return Data(text.utf8) }
       let key = "\(kind) \(path)"
-      let wanted = args["similar"] == nil ? variant : "similar"
+      let page = (args["paginationOpts"] as? [String: Any])?["cursor"] as? String
+      let wanted =
+        path == "offlineSync:manifest"
+        ? page == nil ? "" : "articles" : args["similar"] == nil ? variant : "similar"
       guard let reply = replies["\(key) (\(wanted))"] ?? replies[key] else {
         unknown.append(key)
         throw ReaderError.service
@@ -213,13 +216,30 @@ import XCTest
     XCTAssertEqual(story.feed?.isActive, true)
   }
 
-  func testEveryUnreadArticleDownloads() async throws {
-    let added = try await account.downloadUnread()
-    XCTAssertEqual(added, 12)
-    XCTAssertEqual(
-      library.stories.filter { $0.title.hasPrefix("Notes from lock number") }.count, 3)
-    XCTAssertTrue(
-      library.stories.allSatisfy { !$0.paragraphs.isEmpty && $0.accountID == Self.owner })
+  func testTheOfflineLibraryUnderstandsTheRealList() async throws {
+    let books: OfflinePage = try reply("query offlineSync:manifest")
+    let articles: OfflinePage = try reply("query offlineSync:manifest (articles)")
+    XCTAssertEqual(books.page.map(\.isBook), [true])
+    XCTAssertEqual(books.page.first?.place?.unit, 1)
+    XCTAssertEqual(articles.page.count, 12)
+    XCTAssertTrue(articles.page.allSatisfy { !$0.isBook && !$0.contentVersion.isEmpty })
+    XCTAssertTrue(articles.isDone)
+
+    variant = "book"
+    account.offline.sync(manual: true)
+    await account.offline.wait()
+    account.scheduled?.cancel()
+    XCTAssertNil(account.offline.problem)
+    XCTAssertEqual(account.offline.record.total, 13)
+    XCTAssertEqual(account.offline.record.books, 1)
+    let part = try XCTUnwrap(library.stories.first)
+    XCTAssertEqual(library.stories.count, 1)
+    XCTAssertEqual(part.title, Self.valley)
+    XCTAssertEqual(part.sync?.unit, 1)
+    XCTAssertEqual(part.stamp?.version, "4")
+    XCTAssertEqual(part.stamp?.automatic, true)
+    XCTAssertEqual(part.position, 2)
+    XCTAssertEqual(Set(calls.map(\.kind)), ["query"])
   }
 
   func testPageCountsMatchTheParagraphsOnThePhone() async throws {

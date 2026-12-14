@@ -10,7 +10,11 @@ From build 3, opening an account article in the native reader saves a copy. In L
 
 Share a page with Marginalia from any app. It saves as soon as the share card opens. From Safari, the card keeps the page you are looking at, so the article is ready offline, including pages you are signed in to. Other apps share only the link, so Marginalia downloads the text the next time it opens or iOS gives it time in the background. Choose **Read now** to open the article, or **Don’t keep this** to undo. To send a downloaded link to your account, hold the article in Library, choose **Add to account…** and confirm in the finder.
 
-Use the add menu to download up to 100 of your newest readable unread articles. This excludes books and Bible passages. If you use the separate importer while signed out, sign in with your password and, if prompted, your authenticator or recovery code. The importer uses HTML when it contains at least 90% of the plain text by character count, ignoring spaces and decoding entities. It keeps the plain text otherwise. It skips existing copies to preserve your notes.
+Marginalia also keeps your unread library on the device for you. While the app is open and online, it downloads all unread articles and unfinished books, pictures included, and checks again every 15 minutes. A later check downloads only the articles and book parts that changed. When you finish or archive an item, its automatic copy leaves the device. An article you downloaded yourself, a copy you are reading and anything with unsent changes stay.
+
+The controls are at the top of **Downloads** and in **Settings → Offline reading**. They show how much is on the device, the last sync and anything that did not download. **Sync now** checks at once. **Clear local copy** removes your account’s copies after it asks, but keeps articles that exist only on this device and anything with unsent changes. Turn off **Keep unread items on this device** to stop the downloads and remove the automatic copies. The choice applies to this device only.
+
+If a download stops, the app goes on from the missing items the next time you open it. After a failure it waits longer before each new try, up to 15 minutes. In Low Data Mode it waits until you turn the mode off. Licensed Bible editions are never downloaded this way. If you delete a download, it stays away until you open it again. **Sync now** does not bring it back. For a book, turn the switch off and on again.
 
 ## Read a download
 
