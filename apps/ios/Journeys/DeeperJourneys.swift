@@ -45,7 +45,8 @@ import XCTest
     }
     leaving.tap()
     see("locked, until you sign in again")
-    picture("settings-sign-out")
+    settled("settings-sign-out")
+    answer("Cancel")
   }
 
   func testAFeedCanBeLeftWithoutLosingArticles() throws {
@@ -106,7 +107,9 @@ import XCTest
     settled("goal")
     app.navigationBars.buttons["Cancel"].tap()
     tap("Review suggestion")
-    ask("topics-merge", "Merge topics")
+    XCTAssertTrue(question.waitForExistence(timeout: 6))
+    settled("topics-merge")
+    answer("Decide later")
   }
 
   func testTheMapLinksAndWritesIdeas() throws {
@@ -121,7 +124,7 @@ import XCTest
   func testAWordGetsItsMeaningAndAParagraphItsNotes() throws {
     try start()
     read()
-    see("Every harbour keeps two records").tap()
+    passage("Every harbour keeps two records").tap()
     write("Both records count.", in: "Write a margin note")
     settled("margin-typed")
     tap("Explain")
@@ -177,7 +180,7 @@ import XCTest
     try start()
     read()
     tap("Listen")
-    app.alerts.buttons["Account voice"].tap()
+    answer("Account voice")
     _ = app.buttons["Next paragraph"].waitForExistence(timeout: 12)
     settled("account-player")
   }
@@ -188,17 +191,8 @@ import XCTest
   }
 
   private func alert(_ name: String) {
-    XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 6), "\(name) didn’t ask")
-    picture(name)
-    app.alerts.buttons["Cancel"].tap()
-    XCTAssertTrue(app.alerts.firstMatch.waitForNonExistence(timeout: 6))
-  }
-
-  private func ask(_ name: String, _ action: String) {
-    let choices = app.buttons.matching(NSPredicate(format: "label == %@", action))
-    XCTAssertTrue(choices.firstMatch.waitForExistence(timeout: 6), "\(name) didn’t ask")
-    picture(name)
-    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
-    XCTAssertTrue(app.navigationBars.firstMatch.waitForExistence(timeout: 6))
+    XCTAssertTrue(question.waitForExistence(timeout: 6), "\(name) didn’t ask")
+    settled(name)
+    answer("Cancel")
   }
 }

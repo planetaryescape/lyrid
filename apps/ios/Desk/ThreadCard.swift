@@ -50,7 +50,7 @@ struct ThreadCard: View {
           thread.label
             + (!thread.kept ? "" : thread.refused == true ? " · kept on this device" : " · kept"))
       }
-      .alert(
+      .question(
         "Delete this kept answer?", isPresented: $deleting
       ) {
         Button("Delete", role: .destructive) { drop(thread) }

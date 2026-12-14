@@ -17,7 +17,3 @@ The request has no section number. The reader page does not know the sections, w
 1. Send the reader's place (a character offset, or a share of the text) with `actions/moreNotes.add`.
 2. On the server, find the section that holds that place. If it ends after 120,000 characters, use the part `{ scope: "section", index }`.
 3. `openMore` and `publishMore` in `sharedCommentary.ts` already take a part. Check that `placeMargin` keeps section notes at their own offset, as the test "place a late section at its own position" does.
-
-## Related
-
-The iPhone app has no **More margin notes** control. See [ios-more-margin-notes](ios-more-margin-notes.md).

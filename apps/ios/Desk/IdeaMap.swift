@@ -68,7 +68,7 @@ private struct IdeaBrowser: View {
         }
       }
     }
-    .alert(
+    .question(
       "Couldn’t open the article.",
       isPresented: Binding(
         get: { problem != nil }, set: { if !$0 { problem = nil } }), presenting: problem
@@ -120,7 +120,7 @@ private struct IdeaBrowser: View {
     if let issue = model.issue {
       VStack(alignment: .leading) {
         Problem(issue)
-        Button("Try again") { Task { await model.retry(account) } }.buttonStyle(RoomyButton())
+        Button("Try again") { Task { await model.retry(account) } }.buttonStyle(DeskButton())
       }
     }
     if model.loading { ProgressView("Opening ideas") }

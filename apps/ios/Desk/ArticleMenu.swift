@@ -8,15 +8,16 @@ struct ArticleChoices: Equatable {
 
   var sheet, finished, favorite, saved, chapters, following: Bool
   var rewriting: Bool?
+  var adding: Bool?
   var article: String?
   var url: URL?
   var paragraphs: [String]
-  var away: Bool
+  var away: String?
   var landmarks: [Landmark]
 }
 
 enum ArticleChoice {
-  case finish, love, save, rate, rewrite, follow, listen, copy, back
+  case finish, love, save, rate, rewrite, more, follow, listen, copy, back
   case show(ReaderPanel)
   case jump(Int)
 }
@@ -83,6 +84,10 @@ private struct ArticleItems: View {
         choose(.rewrite)
       }.disabled(rewriting)
     }
+    if let adding = choices.adding {
+      Button("More margin notes", systemImage: "text.badge.plus") { choose(.more) }
+        .disabled(adding)
+    }
     if choices.following {
       Button("Follow along", systemImage: "headphones") { choose(.follow) }
     }
@@ -125,8 +130,8 @@ private struct ArticlePlaces: View {
   let choose: (ArticleChoice) -> Void
 
   var body: some View {
-    if choices.away {
-      Button("Back to my place", systemImage: "arrow.uturn.backward") { choose(.back) }
+    if let away = choices.away {
+      Button(away, systemImage: "arrow.uturn.backward") { choose(.back) }
     }
     Button("Beginning", systemImage: "arrow.up.to.line") { choose(.jump(-1)) }
     Button("Reflection", systemImage: "square.and.pencil") { choose(.rate) }

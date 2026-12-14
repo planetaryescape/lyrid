@@ -96,10 +96,19 @@ Licensed Bible editions need a connection, and Marginalia never saves their word
 - If you change a note here while the website’s version changes too, the app keeps both.
 - If you delete a download that has another copy with unsent notes, Marginalia keeps that copy and tells you.
 
-## Keep a margin note in build 13
+## Work with margin notes in build 13
 
 - Tap one of Marginalia’s notes beside the text and choose **Keep in your notes**. You can do this offline. The app sends it when you reconnect.
 - A kept note appears in Notes under its own name, such as Crux. The article still shows it once.
+- Choose **Copy this note** to copy the passage, the note and a link to the article. The arrows at the bottom open the previous and the next note.
+- Choose **More margin notes** in the article menu to add notes to the article. It needs a connection and can take a minute.
+
+## Keep your place in build 13
+
+- A part-read article opens at your place. After a jump, **Back to ¶13** at the bottom of the page takes you back to where you were, and shows that paragraph’s number.
+- The article’s title stays at the top while you scroll.
+- Every prompt uses your theme and has a way to cancel.
+- Privacy policy and Terms of service open inside the app. They need a connection.
 
 ## Check an upgrade and release
 

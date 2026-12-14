@@ -1,4 +1,6 @@
 import { internal } from "../../convex/_generated/api";
+import type { Id } from "../../convex/_generated/dataModel";
+import { storeCommentary } from "../sharedCommentary";
 import type { readArticles } from "./activity";
 import { at, OWNER, type SampleAccount } from "./harness";
 import type { admitPeople } from "./people";
@@ -32,7 +34,7 @@ export async function changeThings(
   read: Read,
   { centre, other }: Opened,
 ) {
-  const { t, reply, call } = account;
+  const { t, reply, call, writes } = account;
   await t.mutation(internal.readwise.recordSync, {
     userId: OWNER,
     syncedAt: Date.now(),
@@ -94,6 +96,31 @@ export async function changeThings(
   });
   await change("documentImports:dismiss", { importId: book.importId });
   await change("bible:resumeAnnotations", { articleId: bible.articleId });
+  await storeCommentary(t, {
+    articleId: harbour as Id<"articles">,
+    part: { scope: "article", index: 0 },
+  });
+  writes({
+    annotations: [
+      {
+        type: "unsupported",
+        anchorText: "After a year the fines stopped.",
+        content:
+          "The fines stopped in the same year as the new column, but the essay gives no count of late openings before or after. The change could have another cause.",
+        relevanceScore: 0.8,
+        reasoning: "The result has no comparison.",
+      },
+      {
+        type: "question",
+        anchorText: "The lesson is small enough to carry home.",
+        content:
+          "Which instrument in your own work has no margin for the people who read it?",
+        relevanceScore: 0.7,
+        reasoning: "It turns the lesson towards the reader.",
+      },
+    ],
+  });
+  await reply("action", "actions/moreNotes:add", { articleId: harbour });
   await reply("action", "articles:requestReannotate", { articleId: harbour });
 
   const { studyId, runId } = bible;

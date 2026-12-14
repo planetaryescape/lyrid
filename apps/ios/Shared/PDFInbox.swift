@@ -35,7 +35,7 @@ struct PDFInbox: Sendable {
     try check(SecItemAdd(item as CFDictionary, nil))
   }
 
-  func save(_ document: some Encodable) throws {
+  @discardableResult func save(_ document: some Encodable) throws -> Delivery {
     let bytes = try (JSONEncoder().encode(document) as NSData).compressed(using: .zlib) as Data
     let count = (bytes.count + chunkSize - 1) / chunkSize
     guard count <= 512 else { throw PDFReadError.transfer }
@@ -51,6 +51,7 @@ struct PDFInbox: Sendable {
       delivery.ready = true
       let update = [kSecValueData as String: try JSONEncoder().encode(delivery)]
       try check(SecItemUpdate(query(key) as CFDictionary, update as CFDictionary))
+      return delivery
     } catch {
       try? remove(delivery)
       throw error

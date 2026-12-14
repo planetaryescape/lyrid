@@ -23,7 +23,7 @@ struct PlayerBar: View {
             Text(story.title).font(.headline).lineLimit(1)
             Text(
               (player.preparing ? "Preparing · " : player.playing ? "" : "Paused · ")
-                + "\(player.index + 1) of \(story.paragraphs.count)"
+                + "Paragraph \(player.index + 1) of \(story.paragraphs.count)"
             ).font(.caption)
               .foregroundStyle(DeskColor.muted)
           }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)

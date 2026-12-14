@@ -137,7 +137,7 @@ struct LibraryAsk: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .onChange(of: thread.waiting) { _, waiting in
-          withAnimation {
+          gently {
             if waiting != nil {
               proxy.scrollTo("waiting", anchor: .top)
             } else if let last = thread.exchanges.last, thread.problem == nil {
@@ -155,7 +155,7 @@ struct LibraryAsk: View {
       .navigationDestination(for: BookRoute.self) { book in
         BookChapters(articleID: book.id, title: book.title, open: open)
       }
-      .alert(
+      .question(
         "Couldn’t open this article",
         isPresented: Binding(
           get: { opening.failure != nil }, set: { if !$0 { opening.failure = nil } })

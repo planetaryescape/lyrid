@@ -115,6 +115,15 @@ import XCTest
     XCTAssertEqual(Library(directory: directory).stories.first?.paragraphs, lines)
   }
 
+  func testASharedPDFCanBeTakenBack() throws {
+    let inbox = PDFInbox(service: "test." + UUID().uuidString)
+    let text = PDFText(title: "Book", author: nil, paragraphs: ["A"], pages: [1], digest: "test")
+    let kept = try inbox.save(text)
+    XCTAssertEqual(try inbox.pending().map(\.id), [kept.id])
+    try inbox.remove(kept)
+    XCTAssertTrue(try inbox.pending().isEmpty)
+  }
+
   func testADamagedSharedPDFIsReportedOnce() async throws {
     let inbox = PDFInbox(service: "test." + UUID().uuidString)
     try inbox.save(

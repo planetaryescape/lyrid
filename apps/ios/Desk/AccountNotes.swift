@@ -599,7 +599,7 @@ private struct Commonplace: View {
 
   private var prompting: some View {
     live
-      .alert(
+      .question(
         "Couldn’t open this article",
         isPresented: Binding(get: { stuck != nil }, set: { if !$0 { stuck = nil } }),
         presenting: stuck
@@ -609,7 +609,7 @@ private struct Commonplace: View {
       } message: { problem in
         Text(problem.reason)
       }
-      .alert(
+      .question(
         deleting?.rank == 2 ? "Delete this answer?" : "Delete this note?",
         isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
         presenting: deleting
@@ -993,7 +993,7 @@ private struct Fetched<Value, Content: View>: View {
   }
 }
 
-private enum MarkColor {
+enum MarkColor {
   static func named(_ name: String) -> Color {
     switch name {
     case "green": pair(0x78C870, 0.4, 0x78C870, 0.26)

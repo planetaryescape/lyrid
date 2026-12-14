@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 struct MarginKind: Codable, Equatable {
   enum Family: String { case pushback, support, connection }
@@ -126,6 +127,61 @@ struct AnnotationNote: View {
   }
 }
 
+extension Annotation {
+  func copied(from story: Story) -> (text: String, html: String) {
+    func parts(_ text: String) -> [String] {
+      text.trimmed.components(separatedBy: "\n\n").map(\.trimmed).filter { !$0.isEmpty }
+    }
+    func safe(_ text: String) -> String {
+      [("&", "&amp;"), ("<", "&lt;"), (">", "&gt;"), ("\"", "&quot;")].reduce(text) {
+        $0.replacingOccurrences(of: $1.0, with: $1.1)
+      }
+    }
+    func markup(_ list: [String]) -> String {
+      list.map { "<p>\(safe($0).replacingOccurrences(of: "\n", with: "<br>"))</p>" }.joined()
+    }
+    let address = story.url.flatMap { ["http", "https"].contains($0.scheme) ? $0 : nil }
+    let title = story.title.trimmed
+    let name = title.replacing(/[\[\]]/) { "\\" + $0.output }
+    let link = address?.absoluteString.replacingOccurrences(of: "(", with: "%28")
+      .replacingOccurrences(of: ")", with: "%29")
+    let quote = parts(anchorText).map {
+      $0.components(separatedBy: "\n").map { "> " + $0 }.joined(separator: "\n")
+    }.joined(separator: "\n>\n")
+    let source = link.map { "— [\(name)](\($0))" } ?? "— \(title)"
+    let credit = address.map {
+      "<a href=\"\(safe($0.absoluteString))\">\(safe(title))</a>"
+    } ?? safe(title)
+    return (
+      ([quote] + parts(content) + [source]).joined(separator: "\n\n"),
+      "<blockquote>\(markup(parts(anchorText)))</blockquote>\(markup(parts(content)))<p>— \(credit)</p>"
+    )
+  }
+}
+
+extension Story {
+  var remarksInOrder: [Annotation] {
+    (remarks ?? []).filter { paragraphs.indices.contains($0.paragraph) }
+      .map { ($0, $0.range(in: paragraphs[$0.paragraph])?.location ?? 0) }
+      .sorted { ($0.0.paragraph, $0.1) < ($1.0.paragraph, $1.1) }.map(\.0)
+  }
+}
+
+struct RemarkSheet: View {
+  @Binding var story: Story
+  @State var remark: Annotation
+  let jump: (Int) -> Void
+  let visit: (URL) -> Void
+  var reveal: (Int) -> Void = { _ in }
+
+  var body: some View {
+    AnnotationSheet(story: $story, remark: remark, jump: jump, visit: visit) { next in
+      remark = next
+      reveal(next.paragraph)
+    }.id(remark.id)
+  }
+}
+
 struct AnnotationSheet: View {
   struct Reference: Decodable {
     let _id: String
@@ -139,6 +195,8 @@ struct AnnotationSheet: View {
   let remark: Annotation
   let jump: (Int) -> Void
   let visit: (URL) -> Void
+  let step: (Annotation) -> Void
+  @State private var copied = false
   @Environment(AccountReader.self) private var account
   @Environment(Library.self) private var library
   @Environment(\.dismiss) private var dismiss
@@ -178,12 +236,14 @@ struct AnnotationSheet: View {
               Text(reply.contentPlain).font(.system(.body, design: .serif))
               Button("Delete", role: .destructive) { deleting = reply }
                 .font(.footnote).buttonStyle(.borderless).tint(DeskColor.loud)
-                .confirmationDialog(
+                .question(
                   "Delete this note?",
                   isPresented: Binding(
-                    get: { deleting?._id == reply._id }, set: { if !$0 { deleting = nil } }),
-                  titleVisibility: .visible
-                ) { Button("Delete", role: .destructive) { delete(reply) } }
+                    get: { deleting?._id == reply._id }, set: { if !$0 { deleting = nil } })
+                ) {
+                  Button("Delete", role: .destructive) { delete(reply) }
+                  Button("Cancel", role: .cancel) {}
+                }
             }
           }
           TextField(
@@ -198,14 +258,15 @@ struct AnnotationSheet: View {
       }
       .navigationTitle("In the margin").navigationBarTitleDisplayMode(.inline)
       .toolbar {
-        Button("Done") { if draft.trimmed.isEmpty { finish() } else { leaving = true } }
-          .disabled(busy)
-          .confirmationDialog(
-            "You have not saved your words.", isPresented: $leaving, titleVisibility: .visible
-          ) {
-            Button("Discard", role: .destructive, action: finish)
-            Button("Keep writing", role: .cancel) {}
-          }
+        ToolbarItem {
+          Button("Done") { if draft.trimmed.isEmpty { finish() } else { leaving = true } }
+            .disabled(busy)
+            .question("You have not saved your words.", isPresented: $leaving) {
+              Button("Discard", role: .destructive, action: finish)
+              Button("Keep writing", role: .cancel) {}
+            }
+        }
+        ToolbarItemGroup(placement: .bottomBar) { steps }
       }
     }
     .interactiveDismissDisabled(!draft.trimmed.isEmpty)
@@ -229,6 +290,29 @@ struct AnnotationSheet: View {
         story.put(remark.copy)
         library.save()
       }.disabled(story.keeps(remark))
+      Button(copied ? "Copied" : "Copy this note", systemImage: copied ? "checkmark" : "doc.on.doc")
+      {
+        let copy = remark.copied(from: story)
+        UIPasteboard.general.setItems([
+          [UTType.utf8PlainText.identifier: copy.text, UTType.html.identifier: copy.html]
+        ])
+        Feedback.shared.tap()
+        copied = true
+      }
+    }
+  }
+
+  @ViewBuilder private var steps: some View {
+    let notes = story.remarksInOrder
+    if notes.count > 1, let place = notes.firstIndex(where: { $0.id == remark.id }) {
+      Button("Previous note", systemImage: "chevron.up") { step(notes[place - 1]) }
+        .disabled(busy || place == 0)
+      Spacer()
+      Text("\(place + 1) of \(notes.count)").font(.subheadline).foregroundStyle(DeskColor.muted)
+        .accessibilityLabel("Note \(place + 1) of \(notes.count)")
+      Spacer()
+      Button("Next note", systemImage: "chevron.down") { step(notes[place + 1]) }
+        .disabled(busy || place == notes.count - 1)
     }
   }
 

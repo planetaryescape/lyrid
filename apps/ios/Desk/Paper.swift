@@ -1,6 +1,15 @@
 import SwiftUI
 
+@MainActor func gently(_ change: () -> Void) {
+  withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .snappy, change)
+}
+
 extension View {
+  func floating() -> some View {
+    background(DeskColor.surface, in: .rect(cornerRadius: 22))
+      .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(DeskColor.rule) }
+  }
+
   func onPaper() -> some View {
     scrollContentBackground(.hidden).background(DeskColor.page.ignoresSafeArea())
       .labelStyle(HangingLabel())
@@ -193,7 +202,7 @@ struct PaperFold: DisclosureGroupStyle {
   func makeBody(configuration: Configuration) -> some View {
     VStack(alignment: .leading, spacing: 8) {
       Button {
-        withAnimation(.snappy) { configuration.isExpanded.toggle() }
+        gently { configuration.isExpanded.toggle() }
       } label: {
         HStack(spacing: 12) {
           configuration.label.multilineTextAlignment(.leading)

@@ -22,6 +22,7 @@ struct Workspace: View {
   @State private var unlocking = false
   @State private var reviewing = false
   @Environment(\.scenePhase) private var phase
+  @Environment(\.verticalSizeClass) private var vertical
   @Environment(\.openURL) private var openURL
   @State private var choosingPDF = false
   @State private var libraryRequest: LibraryRequest?
@@ -91,7 +92,7 @@ struct Workspace: View {
 
   private func opens(_ content: some View, when showing: Bool) -> some View {
     content
-      .alert(
+      .question(
         "Couldn’t open this article",
         isPresented: Binding(
           get: { showing && opening.failure != nil }, set: { if !$0 { opening.failure = nil } })
@@ -125,7 +126,7 @@ struct Workspace: View {
 
   var body: some View {
     opens(covered, when: article == nil)
-      .alert("Your changes haven’t synced", isPresented: $reviewing) {
+      .question("Your changes haven’t synced", isPresented: $reviewing) {
         Button("Try again") { Task { await account.flush() } }
         Button("Not now", role: .cancel) {}
       } message: {
@@ -500,7 +501,7 @@ struct Workspace: View {
             .navigationTitle("Marginalia").navigationBarTitleDisplayMode(.inline)
             .navigationDestination(item: $destination) { choice in
               switch choice {
-              case .dictionary: DeviceDictionary(open: { read($0, at: $1) })
+              case .dictionary: DeviceDictionary(open: { read($0, at: $1) }, visit: visit)
               case .room:
                 ReadingRoom(
                   open: { read($0, at: $0.position) }, visit: visit)
@@ -603,6 +604,7 @@ struct Workspace: View {
             .safeAreaInset(edge: .bottom) { listening }
         }
       }.tint(DeskColor.ink)
+        .tabBarMinimizeBehavior(vertical == .compact ? .onScrollDown : .automatic)
     }
   }
 
@@ -644,6 +646,7 @@ struct Workspace: View {
 
 struct LocalNotes: View {
   @Environment(Library.self) var library
+  @Environment(AccountReader.self) private var account
   let open: (Story, Int) -> Void
   var body: some View {
     let marked = library.stories.filter {
@@ -695,9 +698,15 @@ struct LocalNotes: View {
       }.listStyle(.plain).navigationTitle("Notes")
         .overlay {
           if marked.isEmpty {
-            PaperBlank(
-              "No notes yet", systemImage: "pencil.line",
-              description: Text("Tap a paragraph in a download to keep a thought."))
+            PaperBlank {
+              Label("No notes yet", systemImage: "pencil.line")
+            } description: {
+              Text("Open an article and tap a paragraph to write beside it.")
+            } actions: {
+              if account.owner == nil {
+                SignInButton(title: "Sign in to see your notes").buttonStyle(DeskButton())
+              }
+            }
           }
         }
     }
