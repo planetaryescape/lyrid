@@ -4,7 +4,7 @@ Released 2026-12-14 to https://reader.bhekani.com through [PR #127](https://gith
 
 ## What changed for readers
 
-The website downloads unread articles and unfinished books while the reader is online. They then open without a connection. Highlights, pen marks, notes, book progress and Done also work offline, and the app sends them when the connection returns. See [the phone guide](../mobile-and-pwa.md#read-and-write-offline) and [the known gaps](../issues/offline-copy-gaps.md).
+The website downloads unread articles and unfinished books while the reader is online. They then open without a connection. Licensed Bible editions are not downloaded and still need one. Highlights, pen marks, notes, book progress and Done also work offline, and the app sends them when the connection returns. See [the phone guide](../mobile-and-pwa.md#read-and-write-offline) and [the known gaps](../issues/offline-copy-gaps.md).
 
 ## Rollback
 
