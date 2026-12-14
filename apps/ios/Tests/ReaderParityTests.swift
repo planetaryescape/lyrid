@@ -98,6 +98,15 @@ import XCTest
     XCTAssertEqual(sections.queued(at: size * 0.45 / length), 0)
     XCTAssertNil(sections.queued(at: 1))
     XCTAssertNil(ReadingSections("A short text.").queued(at: 0.5))
+    let line = String(String(repeating: "claim ", count: 26_249).prefix(26_249))
+    let long = ReadingSections(Array(repeating: line, count: 16).joined(separator: "\n"))
+    XCTAssertEqual(long.length, 419_999)
+    XCTAssertEqual(long.ends, (1...12).map { $0 * 26_250 } + [419_999])
+    XCTAssertEqual(long.queued(at: 0.74), 11)
+    let fits = ReadingSections(
+      Array(repeating: String(line.prefix(23_999)), count: 16).joined(separator: "\n"))
+    XCTAssertEqual(fits.ends.count, 12)
+    XCTAssertEqual(fits.ends.last, 383_999)
   }
 
   func testAKeptAnswerReachesTheAccountOnceAndADroppedOneLeavesIt() async throws {

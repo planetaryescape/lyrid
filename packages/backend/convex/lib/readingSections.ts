@@ -7,7 +7,7 @@ export const MAX_ARTICLE_CHARS = 120_000;
 // The article is searched section by section so a claim deep in the piece can
 // find its own matches, not just whatever the introduction is about. Reading
 // alongside (rung 2f) annotates the same sections one at a time.
-export const MAX_SECTIONS = 12;
+export const USUAL_SECTIONS = 12;
 const MIN_SECTION_CHARS = 3_000;
 
 /** How far through a section the reader is when the next one is queued. */
@@ -23,21 +23,25 @@ export interface SectionRange {
 
 /** The sections of an article's text, with where each one sits in it. */
 export function sectionRanges(text: string): SectionRange[] {
-  const size = Math.max(
-    MIN_SECTION_CHARS,
-    Math.ceil(text.length / MAX_SECTIONS),
+  const size = Math.min(
+    MAX_ARTICLE_CHARS,
+    Math.max(MIN_SECTION_CHARS, Math.ceil(text.length / USUAL_SECTIONS)),
   );
   const found: { start: number; end: number; text: string }[] = [];
   let start = 0;
-  while (start < text.length && found.length < MAX_SECTIONS) {
+  while (start < text.length) {
     let end = Math.min(text.length, start + size);
-    if (end < text.length) {
+    if (
+      found.length >= USUAL_SECTIONS - 1 &&
+      text.length - start <= MAX_ARTICLE_CHARS
+    )
+      end = text.length;
+    else if (end < text.length) {
       // Prefer to cut at a paragraph or sentence boundary
       const window = text.slice(start + Math.floor(size * 0.7), end);
       const cut = Math.max(window.lastIndexOf("\n"), window.lastIndexOf(". "));
       if (cut > 0) end = start + Math.floor(size * 0.7) + cut + 1;
     }
-    if (found.length === MAX_SECTIONS - 1) end = text.length;
     const raw = text.slice(start, end);
     const trimmed = raw.trim();
     const lead = raw.length - raw.trimStart().length;
