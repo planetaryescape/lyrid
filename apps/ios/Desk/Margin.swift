@@ -157,7 +157,7 @@ struct Margin: View {
   }
 
   private func cards(_ shown: (String) -> Bool) -> some View {
-    ForEach(story.threads(at: index).reversed().filter { shown($0.id) }) { thread in
+    ForEach(story.threads(beside: index).reversed().filter { shown($0.id) }) { thread in
       ThreadCard(
         story: $story, id: thread.id, conversations: conversations,
         quoted: thread.selection != story.paragraphs[index], jump: leave, visit: leave)

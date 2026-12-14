@@ -388,6 +388,75 @@ import XCTest
     XCTAssertEqual(args("companionThreads:keep").map { $0["question"] as? String }, ["bad"])
   }
 
+  private let remark = Annotation(
+    id: "n9", type: "fallacy", fallacyName: "straw man", anchorText: "Second", content: "Not so.",
+    paragraph: 1)
+
+  func testAMarginNoteKeptOfflineReachesTheAccountOnce() async throws {
+    var item = story()
+    item.remarks = [remark]
+    XCTAssertFalse(item.keeps(remark))
+    item.put(remark.copy)
+    XCTAssertTrue(item.keeps(remark))
+    XCTAssertTrue(item.threads(beside: 1).isEmpty)
+    XCTAssertEqual(item.keptThreads.map(\.label), ["Fallacy · straw man"])
+    try library.add(item)
+    reader.transport = { _, _, _ in throw ReaderError.unreachable }
+    await reader.flush()
+    XCTAssertTrue(library.stories[0].keptThreads.contains(where: \.dirty))
+    reader.scheduled?.cancel()
+    reader.transport = { [unowned self] kind, path, args in
+      if kind != "query" { sent.append((path, args)) }
+      return Data((replies[path] ?? (kind == "query" ? "[]" : "\"kept-note\"")).utf8)
+    }
+    await reader.flush()
+    await reader.flush()
+    XCTAssertTrue(args("companionThreads:keep").isEmpty)
+    let kept = args("companionThreads:keepAnnotation")
+    XCTAssertEqual(kept.count, 1)
+    XCTAssertEqual(kept.first?["annotationId"] as? String, "n9")
+    XCTAssertEqual(kept.first?["paragraphIndex"] as? Int, 1)
+    XCTAssertEqual(library.stories[0].threads?.map(\.remoteID), ["kept-note"])
+    XCTAssertFalse(library.stories[0].keptThreads.contains(where: \.dirty))
+  }
+
+  func testAFollowUpOnAKeptMarginNoteIsSentWithIt() async throws {
+    var item = story()
+    var copy = remark.copy
+    copy.turns += [.reader("Why?"), .answer("Because.")]
+    item.remarks = [remark]
+    item.put(copy)
+    XCTAssertEqual(item.threads(beside: 1), [copy])
+    XCTAssertNil(item.remark(copiedBy: copy))
+    try library.add(item)
+    await reader.flush()
+    XCTAssertEqual(
+      sent.map(\.path), ["companionThreads:keepAnnotation", "companionThreads:updateTurns"])
+    XCTAssertEqual(args("companionThreads:updateTurns")[0]["threadId"] as? String, "new")
+    XCTAssertEqual(
+      (args("companionThreads:updateTurns")[0]["turns"] as? [[String: Any]])?.count, 3)
+  }
+
+  func testAKeptMarginNoteFromTheWebsiteHasItsNameAndShowsOnce() async throws {
+    try library.add(story())
+    replies["annotations:listByArticle"] = """
+      [{"_id":"n9","type":"crux","anchorText":"Second","content":"Not so.","viewed":true}]
+      """
+    replies["companionThreads:listByArticle"] = """
+      [{"_id":"t1","answerId":"annotation:n9","mode":"explain","selection":"Second",
+      "paragraphIndex":1,"annotation":{"id":"n9","type":"crux"},"keptAt":1,
+      "turns":[{"role":"assistant","content":"Not so."}]}]
+      """
+    try await reader.reconcile(library.stories[0].id, refresh: true)
+    var held = library.stories[0]
+    let thread = try XCTUnwrap(held.threads?.first)
+    XCTAssertEqual([thread.source, thread.label], ["Marginalia’s note", "Crux"])
+    XCTAssertTrue(held.threads(beside: 1).isEmpty)
+    XCTAssertEqual(held.remark(copiedBy: thread)?.id, "n9")
+    held.remarks = nil
+    XCTAssertEqual(held.threads(beside: 1).map(\.remoteID), ["t1"])
+  }
+
   private func note(_ content: String, _ plain: String, id: String = "n1") -> AccountNote {
     AccountNote(_id: id, selectedText: "Second line", contentPlain: plain, content: content)
   }

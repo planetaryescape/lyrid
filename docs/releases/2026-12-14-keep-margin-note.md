@@ -8,7 +8,7 @@ Released 2026-12-14 to https://reader.bhekani.com through [PR #139](https://gith
 - Notes lists the kept note with its passage, for example as "Marginalia's note · Fallacy · straw man". You delete it from Notes.
 - The kept copy stays if the margin is written again. While the original note is in the margin, the margin shows only the original.
 - Keep needs a connection. Without one, it shows an error with Retry.
-- The iPhone app has no Keep on margin notes. See [the open issue](../issues/ios-keep-margin-notes.md).
+- The iPhone app has no Keep on margin notes in build 12. Build 13 adds it.
 
 A kept margin note is a kept answer with an added `annotation` field. [D-DES-073](../design/blueprint/08-decisions.md) records why it is not one of the reader's own notes.
 

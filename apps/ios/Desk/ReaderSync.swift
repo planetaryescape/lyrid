@@ -146,13 +146,15 @@ struct AccountAnswer: Decodable {
   let modelName: String?
   let paragraphEnd: Int?
   let summaryDefinition: Bool?
+  let annotation: MarginKind?
 
   func thread(in story: Story) -> AnswerThread {
     let mode = mode.flatMap(AnswerThread.Mode.init) ?? .ask
     let hint = story.native(paragraphIndex)
     let unplaced = mode == .article || (mode == .define && hint == nil)
     return AnswerThread(
-      id: answerId ?? _id, remoteID: _id, mode: mode, selection: selection, question: question,
+      id: answerId ?? _id, remoteID: _id, mode: mode, annotation: annotation, selection: selection,
+      question: question,
       paragraph: unplaced ? nil : story.anchor(selection, at: hint) ?? hint,
       paragraphEnd: paragraphEnd.flatMap { story.native($0) }, inSummary: summaryDefinition,
       turns: turns, model: model, modelName: modelName,

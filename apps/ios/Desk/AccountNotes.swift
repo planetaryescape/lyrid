@@ -45,10 +45,12 @@ extension AccountReader: NotesSource {}
     let preview: String
     let keptAt: Double?
     let updatedAt: Double
+    let annotation: MarginKind?
     var id: String { _id }
     var kept: Double { keptAt ?? updatedAt }
     var label: String {
-      switch mode {
+      if let annotation { return annotation.label }
+      return switch mode {
       case "explain": "Explain"
       case "simplify": "Simplify"
       case "define": "Define"
@@ -889,7 +891,10 @@ private struct KeptAnswer<Quote: View>: View {
           Image(systemName: expanded ? "chevron.down" : "chevron.right").font(.caption2)
             .accessibilityHidden(true)
           VStack(alignment: .leading, spacing: 2) {
-            Text("Marginalia’s answer · " + answer.label).font(.footnote)
+            Text(
+              (answer.annotation == nil ? "Marginalia’s answer · " : "Marginalia’s note · ")
+                + answer.label
+            ).font(.footnote)
             if !expanded, let subject {
               Text(subject).font(.caption).lineLimit(1)
             }

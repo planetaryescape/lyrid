@@ -96,6 +96,11 @@ Licensed Bible editions need a connection, and Marginalia never saves their word
 - If you change a note here while the website’s version changes too, the app keeps both.
 - If you delete a download that has another copy with unsent notes, Marginalia keeps that copy and tells you.
 
+## Keep a margin note in build 13
+
+- Tap one of Marginalia’s notes beside the text and choose **Keep in your notes**. You can do this offline. The app sends it when you reconnect.
+- A kept note appears in Notes under its own name, such as Crux. The article still shows it once.
+
 ## Check an upgrade and release
 
 Run `xcodegen generate` from this directory. Open the Marginalia scheme and run the tests on an iPhone simulator with signing enabled. `JourneyTests` opens every screen with recorded replies. Its share sheet test opens example.com in Safari, so it needs a connection. On iPad the journeys leave out the two audits that change the text size, because they freeze Apple’s tab bar on iPadOS 26.1. Changing the text size in Settings does not freeze it. Set `TEST_RUNNER_JOURNEY_THEME` to `paper`, `sepia` or `ink` to choose the theme, `TEST_RUNNER_JOURNEY_TEXT` to a content size category for large text, and `TEST_RUNNER_JOURNEY_AUDIT=1` for an accessibility audit. To check the hidden browser against a real site, set `TEST_RUNNER_MARGINALIA_ARTICLE_URL` to an article that refuses downloads. The app, share extension and widgets need the same Keychain access group. If you change teams, update the prefix in Shared/Inbox.swift and the web domain association file too. The first upgrade from build 1 copies the old JSON library into SQLite, verifies the rows and keeps the original file.
