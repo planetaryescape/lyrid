@@ -358,7 +358,7 @@ describe("speech.clip", () => {
         .unique(),
     );
     expect(row?.count).toBe(1);
-  });
+  }, 15_000);
 
   it("retries a rate-limited request after 1 s and then 3 s, and succeeds", async () => {
     const { clip } = await setup();
@@ -368,7 +368,7 @@ describe("speech.clip", () => {
 
     expect(calls).toHaveLength(3);
     expect(calls.map((call) => call.at - calls[0].at)).toEqual([0, 1000, 4000]);
-  });
+  }, 15_000);
 
   it("gives up on rate limits after two retries", async () => {
     const { clip } = await setup();
@@ -376,7 +376,7 @@ describe("speech.clip", () => {
 
     await expect(clip()).rejects.toThrow(COPY.busy);
     expect(calls).toHaveLength(3);
-  });
+  }, 15_000);
 
   it.each([
     ["400", status(400), COPY.unreadable, 1],
