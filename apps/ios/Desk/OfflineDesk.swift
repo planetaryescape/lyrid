@@ -36,6 +36,7 @@ struct OfflineDesk: View {
   @State private var failure: String?
   @State private var page: WaitingPage?
   @FocusState private var typing: Bool
+  @Environment(\.verticalSizeClass) private var vertical
   private let door = DeskDoor.shared
 
   init(
@@ -113,23 +114,35 @@ struct OfflineDesk: View {
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 0) {
-        if !typing { question }
-        times
-        Rectangle().fill(DeskColor.rule).frame(height: 1).padding(.top, 10)
-        slot
-          .frame(maxWidth: .infinity, minHeight: typing ? 0 : 236, alignment: .topLeading)
-          .padding(.vertical, 18)
+        if vertical == .compact {
+          HStack(alignment: .top, spacing: 36) {
+            VStack(alignment: .leading, spacing: 12) {
+              if !typing { question }
+              times
+              bar
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            slot.frame(maxWidth: .infinity, alignment: .topLeading)
+          }
+        } else {
+          if !typing { question }
+          times
+          Rectangle().fill(DeskColor.rule).frame(height: 1).padding(.top, 10)
+          slot
+            .frame(maxWidth: .infinity, minHeight: typing ? 0 : 236, alignment: .topLeading)
+            .padding(.vertical, 18)
+          bar
+        }
         if let topic = ask?.topic, !topic.isEmpty, picks.deal.ask == ask {
           DeskMatches(
-            topic: topic, notes: picks.deal.found.notes, library: !bibleOnly, visit: visit)
+            topic: topic, notes: picks.deal.found.notes, library: !bibleOnly, visit: visit
+          ).padding(.top, 22)
         }
-        bar
         if !typing {
           if sources.enabled { DeskSourceMenu(sources: sources).padding(.top, 4) }
           status
         }
       }
-      .frame(maxWidth: 712, alignment: .leading)
+      .frame(maxWidth: vertical == .compact ? 900 : 712, alignment: .leading)
       .padding(.horizontal, 24)
       .padding(.top, 6)
       .padding(.bottom, 12)
@@ -336,8 +349,7 @@ struct OfflineDesk: View {
           Button("Open the copy on this device") { read(copy) }
         } else {
           if offer.card?.passage != true {
-            Button(isSaved(offer) ? "Saved" : "Save for later") { toggleSaved(offer) }
-              .accessibilityHint(isSaved(offer) ? "Removes it from Saved" : "")
+            Button(isSaved(offer) ? "Remove from Saved" : "Save for later") { toggleSaved(offer) }
               .disabled(offer.card.map { picks.saving.contains($0.article) } ?? false)
           }
         }
@@ -520,12 +532,12 @@ struct OfflineDesk: View {
           .buttonStyle(DeskButton(primary: true))
         HStack(spacing: 24) {
           Button("Add an article", action: add)
-          Button("Import unread articles", action: importAccount)
+          Button("Get my unread articles", action: importAccount)
         }.buttonStyle(DeskLink())
       }
     } else {
-      message("You have read everything here.", "Import again when you want something new.") {
-        Button("Import unread articles", action: importAccount).buttonStyle(DeskButton())
+      message("You have read everything here.", "New unread articles arrive here on their own.") {
+        Button("Check for new articles", action: importAccount).buttonStyle(DeskButton())
         others
       }
     }
@@ -926,14 +938,14 @@ struct DeskButton: ButtonStyle {
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
       .font(.subheadline.weight(.medium))
-      .foregroundStyle(primary ? DeskColor.page : DeskColor.soft)
+      .foregroundStyle(!enabled ? DeskColor.muted : primary ? DeskColor.page : DeskColor.soft)
       .multilineTextAlignment(.center)
       .padding(.horizontal, 20).padding(.vertical, 8)
       .frame(minHeight: 46)
       .fixedSize(horizontal: false, vertical: true)
-      .background(primary ? DeskColor.ink : DeskColor.chip, in: .rect(cornerRadius: 6))
+      .background(primary && enabled ? DeskColor.ink : DeskColor.chip, in: .rect(cornerRadius: 6))
       .contentShape(Rectangle())
-      .opacity(!enabled ? 0.5 : configuration.isPressed ? 0.7 : 1)
+      .opacity(configuration.isPressed ? 0.7 : 1)
       .animation(.easeOut(duration: 0.09), value: configuration.isPressed)
   }
 }

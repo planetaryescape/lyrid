@@ -35,7 +35,7 @@ struct AccountLibrary: View {
           }
         }
       }
-      .navigationTitle("Library")
+      .navigationTitle("Library").navigationBarTitleDisplayMode(.large)
       .toolbar {
         if account.owner != nil {
           ToolbarItem(placement: .topBarLeading) {
@@ -162,7 +162,7 @@ private struct AccountShelves: View {
     }
     .task(id: shelf) { await reload() }
     .onDisappear { opening.cancel() }
-    .alert(
+    .question(
       "Couldn’t open this here",
       isPresented: Binding(
         get: { opening.failure != nil }, set: { if !$0 { opening.failure = nil } })
@@ -200,9 +200,18 @@ private struct AccountShelves: View {
       && (shelf != .saved
         || (passages.loaded && passages.items.isEmpty && !passages.failed && !passages.loading))
     {
-      PaperBlank(
-        "Nothing here yet", systemImage: "books.vertical", description: Text(shelf.empty)
-      ).listRowSeparator(.hidden)
+      PaperBlank {
+        Label("Nothing here yet", systemImage: "books.vertical")
+      } description: {
+        Text(shelf.empty)
+      } actions: {
+        if shelf == .upNext {
+          Button("Manage sources") { visit(AccountReader.root.appending(path: "feeds")) }
+            .buttonStyle(DeskButton())
+        } else {
+          Button("See what’s up next") { shelf = .upNext }.buttonStyle(DeskButton())
+        }
+      }.listRowSeparator(.hidden)
     }
     if shelf == .books && list.loaded {
       Text(

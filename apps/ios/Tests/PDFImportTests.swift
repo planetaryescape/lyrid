@@ -12,7 +12,7 @@ import XCTest
   }
 
   override func tearDown() async throws {
-    try FileManager.default.removeItem(at: directory)
+    try? FileManager.default.removeItem(at: directory)
   }
 
   private func document(_ lines: [String]) -> Data {
@@ -113,6 +113,15 @@ import XCTest
     XCTAssertEqual(library.sharedPDF, SharedPDF(id: id, fresh: false))
     XCTAssertEqual(library.stories.count, 1)
     XCTAssertEqual(Library(directory: directory).stories.first?.paragraphs, lines)
+  }
+
+  func testASharedPDFCanBeTakenBack() throws {
+    let inbox = PDFInbox(service: "test." + UUID().uuidString)
+    let text = PDFText(title: "Book", author: nil, paragraphs: ["A"], pages: [1], digest: "test")
+    let kept = try inbox.save(text)
+    XCTAssertEqual(try inbox.pending().map(\.id), [kept.id])
+    try inbox.remove(kept)
+    XCTAssertTrue(try inbox.pending().isEmpty)
   }
 
   func testADamagedSharedPDFIsReportedOnce() async throws {

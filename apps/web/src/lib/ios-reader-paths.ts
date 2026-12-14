@@ -44,6 +44,8 @@ export const readerPaths = {
     "lovedArticles:isLoved",
     "lovedArticles:page",
     "notesSearch:find",
+    "offlineSync:articleBundle",
+    "offlineSync:manifest",
     "ownerSetup:status",
     "providerCredentials:list",
     "readerBootstrap:get",

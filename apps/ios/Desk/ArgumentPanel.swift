@@ -48,7 +48,7 @@ struct ArgumentPanel: View {
   @ViewBuilder private func summary(_ argument: Argument) -> some View {
     VStack(alignment: .leading, spacing: 16) {
       Button {
-        withAnimation(.snappy) { open.toggle() }
+        gently { open.toggle() }
       } label: {
         HStack {
           ViewThatFits(in: .horizontal) {
@@ -112,7 +112,7 @@ struct ArgumentPanel: View {
 
   private func layer(_ title: String, _ shown: Binding<Bool>) -> some View {
     Button {
-      withAnimation(.snappy) { shown.wrappedValue.toggle() }
+      gently { shown.wrappedValue.toggle() }
     } label: {
       HStack(spacing: 6) {
         Text(title)
@@ -240,7 +240,7 @@ struct ArgumentMap: View {
         }
       VStack(alignment: .leading, spacing: 8) {
         Button {
-          withAnimation(.snappy) { chosen = chosen == idea.id ? nil : idea.id }
+          gently { chosen = chosen == idea.id ? nil : idea.id }
         } label: {
           VStack(alignment: .leading, spacing: 4) {
             Text(idea.role.capitalized).font(.caption).foregroundStyle(tint(idea.role))

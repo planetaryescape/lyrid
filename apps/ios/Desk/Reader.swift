@@ -40,7 +40,10 @@ struct Reader: View {
   @State private var alongside = Alongside()
   @State private var summaryOpen = false
   @State private var follow = false
-  @State private var returnTo: Int?
+  @State private var trail = [Int]()
+  @State private var titleGone = false
+  @State private var titleHeight = 0.0
+  @AccessibilityFocusState private var spoken: Int?
   @State private var place = 0
   @State private var moved = false
   @State private var scrolling = false
@@ -56,9 +59,9 @@ struct Reader: View {
     ScrollView {
       LazyVStack(alignment: .leading, spacing: gap) {
         header.id(-1)
-        ForEach(rows, id: \.first) { row in
+        ForEach(rows, id: \.[0]) { row in
           let index = row[0]
-          line(row).id(index)
+          line(row)
             .onGeometryChange(for: Bool.self) { proxy in
               guard let height = proxy.bounds(of: .scrollView)?.height else { return false }
               let rect = proxy.frame(in: .scrollView)
@@ -84,9 +87,46 @@ struct Reader: View {
     }
     .background(DeskColor.page).tint(DeskColor.ink).foregroundStyle(DeskColor.ink)
     .scrollPosition(id: $top, anchor: .top)
+    .onScrollGeometryChange(for: Bool.self) {
+      $0.contentOffset.y + $0.contentInsets.top > titleHeight + 8
+    } action: { _, gone in
+      titleGone = gone
+    }
     .scrollDismissesKeyboard(.interactively)
     .overlay(alignment: .top) { ReadingLine(share: story.share(before: max(0, place))) }
+    .overlay(alignment: .bottom) {
+      VStack(spacing: 10) {
+        if titleGone { word }
+        if let last = trail.last { wayBack(last) }
+      }.padding(.horizontal, 16).padding(.bottom, 12)
+    }
     .safeAreaInset(edge: .bottom, spacing: 0) { if held != nil { reachBar } }
+  }
+
+  private func wayBack(_ index: Int) -> some View {
+    Button(wayBackTitle(index), systemImage: "arrow.uturn.backward", action: goBack)
+      .font(.subheadline).foregroundStyle(DeskColor.pencil)
+      .buttonStyle(RoomyButton()).padding(.horizontal, 18).floating()
+  }
+
+  private func wayBackTitle(_ index: Int) -> String {
+    index <= 0
+      ? "Back to the beginning"
+      : story.paragraphs.indices.contains(index) ? "Back to ¶\(index + 1)" : "Back to the end"
+  }
+
+  @ViewBuilder private var word: some View {
+    if let text = alongside.problem ?? alongside.notice {
+      HStack(spacing: 4) {
+        Text(text).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+        Button("Dismiss", systemImage: "xmark") { alongside.settled() }.buttonStyle(RoomyIcon())
+      }.padding(.leading, 18).floating()
+    } else if alongside.adding {
+      HStack(spacing: 10) {
+        ProgressView()
+        Text("Looking for more to note…").font(.subheadline)
+      }.frame(minHeight: 44).padding(.horizontal, 18).floating()
+    }
   }
 
   private var reachBar: some View {
@@ -112,6 +152,7 @@ struct Reader: View {
         }
         if phase == .idle && scrolling {
           scrolling = false
+          trail.removeAll { $0 == place }
           remember()
         }
       }
@@ -129,9 +170,21 @@ struct Reader: View {
           follow = true
         }
         let start = startAt ?? story.position
-        if !follow && start != story.position { returnTo = story.position }
+        if !follow && start != story.position { trail = [story.position] }
         place = (0...story.paragraphs.count).contains(start) ? start : 0
         top = startAt == nil && place == 0 ? -1 : story.lead(place)
+        titleGone = place > 0
+      }
+      .task {
+        for pause in [80, 250, 700] {
+          guard (try? await Task.sleep(for: .milliseconds(pause))) != nil, !moved, !scrolling,
+            place > 0
+          else { return }
+          let row = story.lead(place)
+          top = nil
+          await Task.yield()
+          top = row
+        }
       }
       .task(id: account.owner) {
         guard let sync = story.sync, sync.unit == nil, let owner = account.owner,
@@ -259,7 +312,7 @@ struct Reader: View {
     case .word(let passage):
       WordStudy(story: story, paragraph: passage.id, word: chosen(passage))
     case .remark(let remark):
-      AnnotationSheet(story: $story, remark: remark, jump: jump, visit: follow)
+      RemarkSheet(story: $story, remark: remark, jump: jump, visit: follow, reveal: reveal)
     case .note(let draft): NoteEditor(story: $story, draft: draft)
     case .link(let link): LinkSheet(link: link, open: visit)
     case .summaryWord(let argument):
@@ -296,6 +349,10 @@ struct Reader: View {
     } else if let answer = focusing?.answer,
       let thread = story.threads?.first(where: { $0.remoteID == answer })
     {
+      if let remark = story.remark(copiedBy: thread) {
+        panels.show(.remark(remark))
+        return
+      }
       panels.show(thread.paragraph.map { .passage(Passage(id: $0, answer: thread.id)) } ?? .ask)
     }
   }
@@ -305,7 +362,7 @@ struct Reader: View {
       .onChange(of: player.completed) { _, id in
         if follow && id == story.id { move(to: story.paragraphs.count) }
       }
-      .alert(
+      .question(
         "Listen from this passage",
         isPresented: Binding(get: { voiceStart != nil }, set: { if !$0 { voiceStart = nil } }),
         presenting: voiceStart
@@ -315,7 +372,7 @@ struct Reader: View {
         Button("Cancel", role: .cancel) {}
       } message: { _ in
         Text(
-          "Account voice sends the article to your configured providers and uses OpenRouter credit. Device voice works offline."
+          "Account voice sends the article to the voice service in your settings, which may charge you. Device voice is free and works offline."
         )
       }
       .onChange(of: player.followRequest) {
@@ -331,6 +388,11 @@ struct Reader: View {
       .onChange(of: story.favorite) { Feedback.shared.tap() }
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
+        ToolbarItem(placement: .principal) {
+          Text(story.title).font(.subheadline).foregroundStyle(DeskColor.soft).lineLimit(1)
+            .opacity(titleGone ? 1 : 0).accessibilityHidden(!titleGone)
+            .animation(.easeOut(duration: 0.15), value: titleGone)
+        }
         ToolbarItemGroup(placement: .primaryAction) { readerControls }
       }
   }
@@ -354,8 +416,9 @@ struct Reader: View {
       rewriting: story.sync.flatMap {
         $0.unit == nil && account.owner == story.accountID ? alongside.writing : nil
       },
+      adding: canAddNotes ? alongside.writing : nil,
       article: story.sync?.article, url: story.url,
-      paragraphs: story.url == nil ? story.paragraphs : [], away: returnTo != nil,
+      paragraphs: story.url == nil ? story.paragraphs : [], away: trail.last.map(wayBackTitle),
       landmarks: landmarks.prefix(5).map { .init(id: $0, title: landmarkTitle($0)) })
   }
 
@@ -372,14 +435,15 @@ struct Reader: View {
     case .rewrite:
       let here = story
       Task { await alongside.rewrite(here, account: account) }
+    case .more:
+      let here = story
+      let index = max(0, currentLine ?? place)
+      Task { await alongside.more(here, at: index, account: account) }
     case .follow: listen()
     case .listen: listen(at: max(0, place))
     case .copy:
       if let sync = story.sync { UIPasteboard.general.url = AccountCopy.address(sync.article) }
-    case .back:
-      guard let returnTo else { return }
-      jump(to: returnTo)
-      self.returnTo = nil
+    case .back: goBack()
     case .show(let panel): panels.show(panel)
     case .jump(let index): jump(to: index)
     }
@@ -387,8 +451,12 @@ struct Reader: View {
 
   var header: some View {
     VStack(alignment: .leading, spacing: 16) {
-      Text(story.source).font(.subheadline.weight(.semibold)).foregroundStyle(DeskColor.muted)
-      Text(story.title).font(.system(.largeTitle, design: .serif, weight: .bold))
+      VStack(alignment: .leading, spacing: 16) {
+        Text(story.source).font(.subheadline.weight(.semibold)).foregroundStyle(DeskColor.muted)
+        Text(story.title).font(.system(.largeTitle, design: .serif, weight: .bold))
+          .accessibilityAddTraits(.isHeader)
+      }
+      .onGeometryChange(for: Double.self) { $0.size.height } action: { titleHeight = $0 }
       if let part = story.bookPart {
         Button(part, systemImage: "list.bullet") { panels.show(.chapters) }
           .buttonStyle(RoomyButton())
@@ -410,14 +478,18 @@ struct Reader: View {
         rate: { jump(to: story.paragraphs.count) })
       PagesToday(revision: max(0, place) / 5)
       if story.scripture != nil {
-        EditionBar(story: story, display: edition, turn: turn)
-        if account.canAnswer(story), story.sync != nil {
-          HStack(spacing: 18) {
-            Button("Study this passage") { panels.show(.study) }
-            Button("Word study") { panels.show(.word(Passage(id: max(0, currentLine ?? place)))) }
-          }.buttonStyle(DeskLink())
-          PausedNotes(story: story)
+        let studies = account.canAnswer(story) && story.sync != nil
+        EditionBar(story: story, display: edition, turn: turn) {
+          if studies {
+            Button("Study this passage", systemImage: "text.magnifyingglass") {
+              panels.show(.study)
+            }
+            Button("Word study", systemImage: "character.book.closed") {
+              panels.show(.word(Passage(id: max(0, currentLine ?? place))))
+            }
+          }
         }
+        if studies { PausedNotes(story: story) }
       }
       ArgumentPanel(story: $story, open: $summaryOpen, jump: jump) {
         if let argument = story.argument { panels.show(.summaryWord(argument)) }
@@ -553,7 +625,7 @@ struct Reader: View {
     }
     .contentShape(Rectangle())
     .onTapGesture { panels.show(.passage(Passage(id: i))) }
-    .accessibilityAddTraits(.isButton)
+    .accessibilityAddTraits(.isButton).accessibilityFocused($spoken, equals: i)
     .accessibilityHint("Add a note, highlight or ask about this passage")
     .accessibilityAction(named: "Define") { panels.show(.define(Passage(id: i))) }
     .accessibilityActions {
@@ -582,10 +654,32 @@ struct Reader: View {
   }
 
   func jump(to index: Int) {
-    if returnTo == nil { returnTo = top ?? place }
+    let here = max(0, place)
+    if here != max(0, index), trail.last != here { trail = (trail + [here]).suffix(5) }
     follow = false
     move(to: index)
     remember()
+    spoken = index
+  }
+
+  private func reveal(_ index: Int) {
+    if trail.isEmpty, place != index { trail = [max(0, place)] }
+    follow = false
+    move(to: index)
+    remember()
+  }
+
+  private func goBack() {
+    guard let last = trail.popLast() else { return }
+    follow = false
+    move(to: last)
+    remember()
+    spoken = last
+  }
+
+  private var canAddNotes: Bool {
+    story.scripture == nil && account.canAnswer(story) && story.sync != nil
+      && story.remarks?.isEmpty == false
   }
 
   var canUseAccountVoice: Bool {

@@ -110,7 +110,7 @@ struct ProviderKeys: View {
     .navigationTitle("AI provider keys")
     .task { await keyring.load(account) }
     .task(id: keyring.saved) { await catchUp.follow(account) }
-    .alert(
+    .question(
       "Remove your \(removing?.name ?? "") key?",
       isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
       presenting: removing

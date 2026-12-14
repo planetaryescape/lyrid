@@ -45,6 +45,7 @@ struct Story: Identifiable, Codable, Equatable {
   var impressions: [String]?
   var parted: Bool?
   var drafts: [String: KeptDraft]?
+  var stamp: OfflineStamp?
   var minutes: Int { minutes(from: 0) }
   func minutes(from index: Int) -> Int { max(1, Self.minutes(paragraphs.dropFirst(index))) }
   var remainingMinutes: Int {
@@ -56,7 +57,20 @@ struct Story: Identifiable, Codable, Equatable {
   }
 
   private static func minutes(_ text: ArraySlice<String>) -> Int {
-    (text.reduce(0) { $0 + $1.split(whereSeparator: \.isWhitespace).count } + 209) / 210
+    (text.reduce(0) { $0 + words($1) } + 209) / 210
+  }
+
+  static func words(_ text: String) -> Int {
+    var count = 0
+    var inside = false
+    for scalar in text.unicodeScalars {
+      let space =
+        scalar.isASCII
+        ? scalar == " " || (9...13).contains(scalar.value) : scalar.properties.isWhitespace
+      if !space, !inside { count += 1 }
+      inside = !space
+    }
+    return count
   }
 
   static func split(_ text: String) -> [String] {
@@ -105,20 +119,6 @@ struct Story: Identifiable, Codable, Equatable {
     let decoded = (try? Parser.unescapeEntities(text ?? "", false)) ?? text ?? ""
     let expected = decoded.filter { !$0.isWhitespace }.count
     return length * 10 >= expected * 9 ? blocks : plain
-  }
-
-  static func importing(_ items: [DeskService.Item]) async -> [Story] {
-    items.compactMap { item in
-      let url = URL(string: item.url).flatMap { $0.isArticle ? $0.secured : nil }
-      let text = paragraphs(
-        html: item.contentHtml, text: item.content, title: item.title, base: url)
-      guard !text.lines.isEmpty else { return nil }
-      var story = Story(
-        title: item.title, url: url, paragraphs: text.lines, author: item.author,
-        remoteID: item._id)
-      story.looks = text.looks
-      return story
-    }
   }
 
   static func download(_ url: URL) async throws -> Story {
@@ -207,6 +207,7 @@ enum ReaderError: String, LocalizedError {
   }
   private(set) var activeAccount: String?
   @ObservationIgnored var onSave: (() -> Void)?
+  @ObservationIgnored var onDelete: ((Story) -> Void)?
   func activate(_ account: String?) {
     let all = stories + hidden
     activeAccount = account
@@ -226,6 +227,7 @@ enum ReaderError: String, LocalizedError {
   nonisolated private static let log = Logger(
     subsystem: "xyz.planetaryescape.Marginalia", category: "downloads")
   @ObservationIgnored private var store: StoryStore?
+  @ObservationIgnored private var turn = 0
   private let directory: URL
   private let download: (URL) async throws -> Story
 
@@ -277,15 +279,34 @@ enum ReaderError: String, LocalizedError {
     let store = try opened()
     let shelves = Set(all.compactMap(\.shelf))
     let paired = twins.filter { $0.shelf.map(shelves.contains) == true }
+    turn += 1
     do {
-      try store.commit(all + paired)
+      try store.commit(all + paired, turn: turn)
       twins = paired
-    } catch {
-      Self.log.error("Downloads did not save: \(String(describing: error), privacy: .public)")
-      throw StoreError(
-        errorDescription:
-          "This device couldn’t save your change. Check its free space, then try again.")
-    }
+    } catch { throw unsaved(error) }
+  }
+
+  func persistAside() async throws {
+    let all = stories + hidden
+    if store == nil, !all.isEmpty, all.allSatisfy({ $0.accountID != nil }) { return }
+    let store = try opened()
+    let twins = twins
+    turn += 1
+    let turn = turn
+    do {
+      try await Task.detached(priority: .utility) {
+        let shelves = Set(all.compactMap(\.shelf))
+        let paired = twins.filter { $0.shelf.map(shelves.contains) == true }
+        try store.commit(all + paired, turn: turn)
+      }.value
+    } catch { throw unsaved(error) }
+  }
+
+  private func unsaved(_ error: Error) -> StoreError {
+    Self.log.error("Downloads did not save: \(String(describing: error), privacy: .public)")
+    return StoreError(
+      errorDescription:
+        "This device couldn’t save your change. Check its free space, then try again.")
   }
 
   func save() {

@@ -3,6 +3,8 @@ import SwiftUI
 struct DeviceDictionary: View {
   @Environment(Library.self) private var library
   let open: (Story, Int) -> Void
+  let visit: (URL) -> Void
+  @Environment(AccountReader.self) private var account
   @State private var query = ""
 
   struct Entry: Identifiable {
@@ -67,11 +69,21 @@ struct DeviceDictionary: View {
     .overlay {
       if entries.isEmpty {
         if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-          PaperBlank(
-            "No words yet", systemImage: "character.book.closed",
-            description: Text(
-              "Select a word in a downloaded article, then choose Define. Words from your account articles are in the reading room dictionary."
-            ))
+          PaperBlank {
+            Label("No words yet", systemImage: "character.book.closed")
+          } description: {
+            Text(
+              "Select a word in a downloaded article, then choose Define. Words from your account are in your reading room."
+            )
+          } actions: {
+            if account.owner == nil {
+              SignInButton().buttonStyle(DeskButton())
+            } else {
+              Button("Open your reading room") {
+                visit(AccountReader.root.appending(path: "reading"))
+              }.buttonStyle(DeskButton())
+            }
+          }
         } else {
           PaperBlank(search: query)
         }

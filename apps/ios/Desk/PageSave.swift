@@ -89,7 +89,7 @@ struct PageSave: View {
           .font(.footnote).multilineTextAlignment(.center)
           .frame(maxWidth: .infinity).padding(12).background(DeskColor.surface)
         }
-        .alert(
+        .question(
           "This page wasn’t saved",
           isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })
         ) {

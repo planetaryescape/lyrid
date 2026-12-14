@@ -39,6 +39,7 @@ final class Narrator: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelega
   private let synth = AVSpeechSynthesizer()
   private var current: AVSpeechUtterance?
   private var interrupted = false
+  @ObservationIgnored private var cover: (title: String, art: MPMediaItemArtwork)?
   private var grace = UIBackgroundTaskIdentifier.invalid
   @ObservationIgnored var patience = Duration.seconds(12)
   @ObservationIgnored var away = { UIApplication.shared.applicationState == .background }
@@ -57,6 +58,7 @@ final class Narrator: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelega
     bind(commands.togglePlayPauseCommand) { $0.toggle() }
     bind(commands.nextTrackCommand) { $0.seek($0.index + 1) }
     bind(commands.previousTrackCommand) { $0.previous() }
+    bind(commands.stopCommand) { $0.stop() }
     let center = NotificationCenter.default
     center.addObserver(
       self, selector: #selector(interruption), name: AVAudioSession.interruptionNotification,
@@ -302,12 +304,39 @@ final class Narrator: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelega
 
   private func update() {
     guard let story else { return }
+    let cover = cover.flatMap { $0.title == story.title ? $0 : nil }
+      ?? (title: story.title, art: Self.cover(story.title))
+    self.cover = cover
     MPNowPlayingInfoCenter.default().nowPlayingInfo = [
       MPMediaItemPropertyTitle: story.title,
+      MPMediaItemPropertyArtwork: cover.art,
       MPMediaItemPropertyArtist: story.source
         + " · Paragraph \(index + 1) of \(story.paragraphs.count)",
       MPNowPlayingInfoPropertyPlaybackRate: playing ? rate : 0,
     ]
+  }
+
+  private static func cover(_ title: String) -> MPMediaItemArtwork {
+    let size = CGSize(width: 600, height: 600)
+    let image = UIGraphicsImageRenderer(size: size).image { context in
+      UIColor(DeskColor.page).setFill()
+      context.fill(CGRect(origin: .zero, size: size))
+      let style = NSMutableParagraphStyle()
+      style.lineBreakMode = .byTruncatingTail
+      let plain = UIFont.systemFont(ofSize: 64, weight: .regular)
+      let serif = plain.fontDescriptor.withDesign(.serif).map { UIFont(descriptor: $0, size: 64) }
+      (title as NSString).draw(
+        with: CGRect(x: 48, y: 48, width: 504, height: 504),
+        options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+        attributes: [
+          .font: serif ?? plain, .foregroundColor: UIColor(DeskColor.ink), .paragraphStyle: style,
+        ], context: nil)
+    }
+    return artwork(image, size)
+  }
+
+  nonisolated private static func artwork(_ image: UIImage, _ size: CGSize) -> MPMediaItemArtwork {
+    MPMediaItemArtwork(boundsSize: size) { _ in image }
   }
 
   nonisolated func speechSynthesizer(

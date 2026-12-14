@@ -131,7 +131,7 @@ struct ConnectedApps: View {
     .navigationBarTitleDisplayMode(.inline)
     .disabled(model.busy)
     .task { await model.load(account) }
-    .alert(
+    .question(
       "Revoke the token for \(revoking?.name ?? "this app")?",
       isPresented: Binding(get: { revoking != nil }, set: { if !$0 { revoking = nil } }),
       presenting: revoking

@@ -47,11 +47,14 @@ struct IdeaMapPanel: View {
               if edge.linked {
                 Button("Remove link", role: .destructive) { remove = true }
                   .buttonStyle(DeskButton())
-                  .confirmationDialog(
-                    "Remove this link? Both ideas will stay in your notes.",
-                    isPresented: $remove, titleVisibility: .visible
+                  .question(
+                    "Remove this link?",
+                    isPresented: $remove
                   ) {
                     Button("Remove link", role: .destructive) { save() }
+                    Button("Cancel", role: .cancel) {}
+                  } message: {
+                    Text("Both ideas stay in your notes.")
                   }
               } else {
                 Button("Keep this link", systemImage: "link") { save() }
@@ -74,10 +77,11 @@ struct IdeaMapPanel: View {
           Button("Close") {
             if plain.isEmpty { dismiss() } else { discard = true }
           }.disabled(working)
-            .confirmationDialog(
-              "Discard this note?", isPresented: $discard, titleVisibility: .visible
+            .question(
+              "Discard this note?", isPresented: $discard
             ) {
               Button("Discard", role: .destructive) { dismiss() }
+              Button("Keep writing", role: .cancel) {}
             }
         }
         if case .compose = panel {

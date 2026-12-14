@@ -119,7 +119,7 @@ struct BookChapters: View {
     .refreshable { await Task { await load() }.value }
     .task(id: Request(owner: account.owner, attempt: attempt)) { await load() }
     .onDisappear { opening.cancel() }
-    .alert(
+    .question(
       "Couldn’t open this chapter",
       isPresented: Binding(
         get: { opening.failure != nil }, set: { if !$0 { opening.failure = nil } })

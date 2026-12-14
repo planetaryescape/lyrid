@@ -90,7 +90,7 @@ struct BibleShelf: View {
           ForEach(matches) { edition in
             editionRow(
               title: edition.title, id: edition.id,
-              subtitle: "\(edition.shortName) · \(edition.language)")
+              subtitle: "\(edition.shortName) · \(edition.tongue)")
           }
         }
       }
@@ -98,7 +98,7 @@ struct BibleShelf: View {
     .navigationTitle("Bible")
     .task(id: account.preferenceRevision) { await load() }
     .onDisappear { opening = nil }
-    .alert("Couldn’t open this passage", isPresented: $openFailed) {
+    .question("Couldn’t open this passage", isPresented: $openFailed) {
       Button("Try again") { if let retry { read(retry) } }
       Button("Cancel", role: .cancel) {}
     } message: {

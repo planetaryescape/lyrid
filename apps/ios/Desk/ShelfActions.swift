@@ -220,7 +220,7 @@ struct ShelfActions: View {
             Button("Close") { dismiss() }.disabled(busy)
           }
         }
-        .alert(
+        .question(
           question,
           isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }),
           presenting: confirm

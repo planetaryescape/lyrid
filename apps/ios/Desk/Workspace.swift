@@ -22,6 +22,7 @@ struct Workspace: View {
   @State private var unlocking = false
   @State private var reviewing = false
   @Environment(\.scenePhase) private var phase
+  @Environment(\.verticalSizeClass) private var vertical
   @Environment(\.openURL) private var openURL
   @State private var choosingPDF = false
   @State private var libraryRequest: LibraryRequest?
@@ -91,7 +92,7 @@ struct Workspace: View {
 
   private func opens(_ content: some View, when showing: Bool) -> some View {
     content
-      .alert(
+      .question(
         "Couldn’t open this article",
         isPresented: Binding(
           get: { showing && opening.failure != nil }, set: { if !$0 { opening.failure = nil } })
@@ -125,7 +126,7 @@ struct Workspace: View {
 
   var body: some View {
     opens(covered, when: article == nil)
-      .alert("Your changes haven’t synced", isPresented: $reviewing) {
+      .question("Your changes haven’t synced", isPresented: $reviewing) {
         Button("Try again") { Task { await account.flush() } }
         Button("Not now", role: .cancel) {}
       } message: {
@@ -157,6 +158,11 @@ struct Workspace: View {
         #endif
         account.reconnect()
         library.onSave = { [weak account = account] in account?.queueSync() }
+        library.onDelete = { [weak account = account] story in
+          guard story.accountID != nil, story.accountID == account?.offlineOwner else { return }
+          account?.offline.decline(story.remoteID)
+        }
+        account.offline.watch()
       }
       .onChange(of: library.activeAccount) { old, key in
         if let old, old != key {
@@ -219,7 +225,17 @@ struct Workspace: View {
         if newValue == .active {
           account.reconnect()
           account.queueSync()
+        } else if newValue == .background {
+          account.offline.active = false
+          account.offline.stop()
         }
+      }
+      .task(id: "\(account.owner ?? "")-\(phase == .active)") {
+        guard phase == .active, account.owner != nil,
+          (try? await Task.sleep(for: .milliseconds(600))) != nil
+        else { return }
+        account.offline.active = true
+        account.offline.sync()
       }
   }
 
@@ -388,22 +404,22 @@ struct Workspace: View {
     }
   }
 
-  private func downloadUnread() {
+  private func keepUnread() {
     guard account.owner != nil else {
-      signIn(downloadUnread)
+      signIn(keepUnread)
       return
     }
-    guard !library.busy else { return }
-    library.busy = true
     Task {
-      defer { library.busy = false }
-      do {
-        let count = try await account.downloadUnread()
-        library.message =
-          count == 0
-          ? "No new articles to download."
-          : "Downloaded \(count) \(count == 1 ? "article" : "articles")."
-      } catch { library.message = error.plain }
+      if account.offline.on {
+        account.offline.sync(manual: true)
+      } else {
+        await account.offline.turn(true)
+      }
+      library.message =
+        account.offline.syncing
+        ? "Your unread articles and books are downloading. Downloads shows how far it is."
+        : account.offline.activity
+          ?? "Your library didn’t start downloading. Try again in Downloads."
     }
   }
 
@@ -494,13 +510,13 @@ struct Workspace: View {
           NavigationStack {
             OfflineDesk(
               lastRead: lastRead, open: { read($0) }, add: { adding = true },
-              importAccount: downloadUnread, signIn: { signIn() }, visit: visit,
+              importAccount: keepUnread, signIn: { signIn() }, visit: visit,
               choose: { choosingPDF = true }, unlock: unlockDownloads, receive: arrive
             )
             .navigationTitle("Marginalia").navigationBarTitleDisplayMode(.inline)
             .navigationDestination(item: $destination) { choice in
               switch choice {
-              case .dictionary: DeviceDictionary(open: { read($0, at: $1) })
+              case .dictionary: DeviceDictionary(open: { read($0, at: $1) }, visit: visit)
               case .room:
                 ReadingRoom(
                   open: { read($0, at: $0.position) }, visit: visit)
@@ -548,10 +564,6 @@ struct Workspace: View {
                 Menu {
                   Button("Open PDF or EPUB", systemImage: "doc.richtext") { choosingPDF = true }
                   Button("Add link or text", systemImage: "plus") { adding = true }
-                  Button(
-                    "Download unread articles", systemImage: "arrow.down.circle",
-                    action: downloadUnread
-                  ).disabled(library.busy)
                 } label: {
                   Label("Add", systemImage: "plus")
                 }
@@ -592,7 +604,7 @@ struct Workspace: View {
                 open: { read($0) },
                 showLibrary: {
                   if account.owner == nil { signIn() } else { showDownloads = false }
-                }, importAccount: downloadUnread, keep: keep, keepText: keepText,
+                }, importAccount: keepUnread, keep: keep, keepText: keepText,
                 openCopy: { visit(AccountCopy.address($0)) })
             }
           }
@@ -603,6 +615,7 @@ struct Workspace: View {
             .safeAreaInset(edge: .bottom) { listening }
         }
       }.tint(DeskColor.ink)
+        .tabBarMinimizeBehavior(vertical == .compact ? .onScrollDown : .automatic)
     }
   }
 
@@ -644,6 +657,7 @@ struct Workspace: View {
 
 struct LocalNotes: View {
   @Environment(Library.self) var library
+  @Environment(AccountReader.self) private var account
   let open: (Story, Int) -> Void
   var body: some View {
     let marked = library.stories.filter {
@@ -695,9 +709,15 @@ struct LocalNotes: View {
       }.listStyle(.plain).navigationTitle("Notes")
         .overlay {
           if marked.isEmpty {
-            PaperBlank(
-              "No notes yet", systemImage: "pencil.line",
-              description: Text("Tap a paragraph in a download to keep a thought."))
+            PaperBlank {
+              Label("No notes yet", systemImage: "pencil.line")
+            } description: {
+              Text("Open an article and tap a paragraph to write beside it.")
+            } actions: {
+              if account.owner == nil {
+                SignInButton(title: "Sign in to see your notes").buttonStyle(DeskButton())
+              }
+            }
           }
         }
     }

@@ -45,10 +45,12 @@ extension AccountReader: NotesSource {}
     let preview: String
     let keptAt: Double?
     let updatedAt: Double
+    let annotation: MarginKind?
     var id: String { _id }
     var kept: Double { keptAt ?? updatedAt }
     var label: String {
-      switch mode {
+      if let annotation { return annotation.label }
+      return switch mode {
       case "explain": "Explain"
       case "simplify": "Simplify"
       case "define": "Define"
@@ -597,7 +599,7 @@ private struct Commonplace: View {
 
   private var prompting: some View {
     live
-      .alert(
+      .question(
         "Couldn’t open this article",
         isPresented: Binding(get: { stuck != nil }, set: { if !$0 { stuck = nil } }),
         presenting: stuck
@@ -607,7 +609,7 @@ private struct Commonplace: View {
       } message: { problem in
         Text(problem.reason)
       }
-      .alert(
+      .question(
         deleting?.rank == 2 ? "Delete this answer?" : "Delete this note?",
         isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
         presenting: deleting
@@ -889,7 +891,10 @@ private struct KeptAnswer<Quote: View>: View {
           Image(systemName: expanded ? "chevron.down" : "chevron.right").font(.caption2)
             .accessibilityHidden(true)
           VStack(alignment: .leading, spacing: 2) {
-            Text("Marginalia’s answer · " + answer.label).font(.footnote)
+            Text(
+              (answer.annotation == nil ? "Marginalia’s answer · " : "Marginalia’s note · ")
+                + answer.label
+            ).font(.footnote)
             if !expanded, let subject {
               Text(subject).font(.caption).lineLimit(1)
             }
@@ -988,7 +993,7 @@ private struct Fetched<Value, Content: View>: View {
   }
 }
 
-private enum MarkColor {
+enum MarkColor {
   static func named(_ name: String) -> Color {
     switch name {
     case "green": pair(0x78C870, 0.4, 0x78C870, 0.26)
