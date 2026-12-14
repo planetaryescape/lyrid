@@ -5,6 +5,7 @@ const HOST_ID = "marginalia-capture-card";
 let host: HTMLElement | null = null;
 let body: HTMLElement | null = null;
 let dismiss: number | undefined;
+let generation = 0;
 
 const css = `
 :host { all: initial; }
@@ -33,8 +34,6 @@ const css = `
 .title { margin: 0 0 10px; font-family: "Newsreader", Georgia, serif; font-weight: 400; font-size: 19px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .detail { margin: 0 0 11px; font-size: 12.5px; line-height: 1.5; color: #5e5751; }
 .meta { margin: 0 0 10px; font-size: 12px; color: #5e5751; }
-.quote { margin: 0 0 11px; padding-left: 10px; border-left: 2px solid rgba(32, 29, 27, .18); font-family: "Newsreader", Georgia, serif; font-style: italic; font-size: 13.5px; line-height: 1.45; color: #3b3733; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-@media (prefers-color-scheme: dark) { .quote { color: #ded8d0; border-left-color: rgba(243, 241, 239, .2); } }
 .actions { display: flex; align-items: center; gap: 12px; margin-top: 2px; }
 .open { border: 0; border-radius: 8px; background: #201d1b; color: #faf8f5; font: inherit; font-size: 13px; font-weight: 500; padding: 8px 16px; cursor: pointer; }
 .quiet { border: 0; background: none; font: inherit; font-size: 12.5px; color: #5e5751; padding: 8px 2px; cursor: pointer; text-decoration: underline; text-decoration-color: rgba(32, 29, 27, .28); text-underline-offset: 3px; }
@@ -63,8 +62,8 @@ function element<K extends keyof HTMLElementTagNameMap>(
 function button(label: string, className: string, action: () => void) {
   const node = element("button", className, label);
   node.type = "button";
-  node.addEventListener("click", () => {
-    if (node.disabled) return;
+  node.addEventListener("click", (event) => {
+    if (!event.isTrusted || node.disabled) return;
     action();
   });
   return node;
@@ -91,6 +90,7 @@ function close() {
   host?.remove();
   host = null;
   body = null;
+  document.removeEventListener("keydown", onKey, true);
 }
 
 function ensure(): HTMLElement {
@@ -107,16 +107,14 @@ function ensure(): HTMLElement {
   body = element("div");
   shadow.append(style, body);
   document.documentElement.append(host);
+  document.addEventListener("keydown", onKey, true);
   return body;
 }
 
-document.addEventListener("keydown", onKey, true);
-
 function onKey(event: KeyboardEvent) {
-  if (event.key === "Escape") {
-    event.stopPropagation();
-    close();
-  }
+  if (event.key !== "Escape" || !host) return;
+  event.stopPropagation();
+  close();
 }
 
 function actions(...nodes: HTMLElement[]) {
@@ -133,8 +131,9 @@ function open(readUrl: string) {
 
 function undo(id: string) {
   return button("Undo", "quiet", async () => {
+    const at = generation;
     const next = await send({ type: "undo", id });
-    if (next) render(next);
+    if (next && at === generation) render(next);
   });
 }
 
@@ -148,6 +147,7 @@ function meta(notes: number, marks: number) {
 }
 
 function render(state: CardState) {
+  generation += 1;
   const target = ensure();
   if (dismiss !== undefined) {
     clearTimeout(dismiss);
@@ -186,8 +186,9 @@ function render(state: CardState) {
       element("p", "detail", state.detail),
       actions(
         button("Try again", "quiet", async () => {
+          const at = generation;
           const next = await send({ type: "retry", id: state.id });
-          if (next) render(next);
+          if (next && at === generation) render(next);
         }),
         undo(state.id),
       ),
@@ -197,13 +198,8 @@ function render(state: CardState) {
       element("p", "kicker", "In your library"),
       element("h2", "title", state.title),
       element("p", "meta", meta(state.notes, state.marks)),
+      actions(open(state.readUrl)),
     );
-    if (state.latestNote) {
-      const quote = element("p", "quote");
-      quote.textContent = state.latestNote;
-      card.append(quote);
-    }
-    card.append(actions(open(state.readUrl)));
   } else if (state.kind === "unsupported") {
     const row = element("div", "actions");
     if (state.readerUrl)

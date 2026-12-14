@@ -77,7 +77,6 @@ export type CardState =
       readUrl: string;
       notes: number;
       marks: number;
-      latestNote: string | null;
     }
   | {
       kind: "unsupported";

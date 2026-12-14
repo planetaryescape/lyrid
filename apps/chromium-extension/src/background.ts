@@ -36,9 +36,9 @@ const run = (input: unknown) => runtime.runPromise(execute(input));
 
 type Extraction =
   | { readonly ok: true; readonly page: Extracted }
-  | { readonly ok: false; readonly reason: "pdf" | "short" };
+  | { readonly ok: false; readonly reason: "pdf" | "short" | "changed" };
 
-const waiting = new Map<number, (value: Extraction) => void>();
+const waiting = new Map<number, (arrival: Arrival) => void>();
 
 /** The address a save and a lookup share: no fragment, no trailing spaces. */
 function address(value: string): string {
@@ -51,16 +51,20 @@ function address(value: string): string {
   }
 }
 
-async function extract(tabId: number): Promise<Extraction> {
+async function extract(tabId: number, expected: string): Promise<Extraction> {
   const arrived = new Promise<Extraction>((resolve) => {
     const timer = setTimeout(() => {
       waiting.delete(tabId);
       resolve({ ok: false, reason: "short" });
     }, 15_000);
-    waiting.set(tabId, (value) => {
+    waiting.set(tabId, (arrival) => {
       clearTimeout(timer);
       waiting.delete(tabId);
-      resolve(value);
+      resolve(
+        address(arrival.url) === address(expected)
+          ? arrival.value
+          : { ok: false, reason: "changed" },
+      );
     });
   });
   try {
@@ -69,7 +73,10 @@ async function extract(tabId: number): Promise<Extraction> {
       files: ["extract.js"],
     });
   } catch {
-    waiting.get(tabId)?.({ ok: false, reason: "short" });
+    waiting.get(tabId)?.({
+      url: expected,
+      value: { ok: false, reason: "short" },
+    });
   }
   return arrived;
 }
@@ -115,6 +122,15 @@ async function saveTab(tabId: number, rawUrl: string) {
     return;
   }
   const status = await run({ type: "status" });
+  if (!status.ok) {
+    await showCard(tabId, {
+      kind: "error",
+      message:
+        status.message ||
+        "The extension's storage could not be read. Nothing was saved.",
+    });
+    return;
+  }
   const origin = status.view?.origin ?? "";
   if (!origin) {
     await new Promise<void>((resolve) =>
@@ -136,15 +152,13 @@ async function saveTab(tabId: number, rawUrl: string) {
       readUrl: lookup.saved.readUrl,
       notes: lookup.saved.notes,
       marks: lookup.saved.marks,
-      latestNote: lookup.saved.latestNote?.text ?? null,
     });
     return;
   }
 
-  const extracted = await extract(tabId);
+  const extracted = await extract(tabId, url);
   if (!extracted.ok) {
-    await showCard(
-      tabId,
+    const refusal: CardState =
       extracted.reason === "pdf"
         ? {
             kind: "unsupported",
@@ -153,14 +167,21 @@ async function saveTab(tabId: number, rawUrl: string) {
               "Open it in Marginalia's add menu to keep its text and page numbers.",
             readerUrl: origin,
           }
-        : {
-            kind: "unsupported",
-            title: "No article text here",
-            detail:
-              "Marginalia keeps the article itself, not feeds, apps or browser pages.",
-            readerUrl: origin,
-          },
-    );
+        : extracted.reason === "changed"
+          ? {
+              kind: "unsupported",
+              title: "The page changed before it saved",
+              detail: "Nothing was saved. Open the article again and save it.",
+              readerUrl: origin,
+            }
+          : {
+              kind: "unsupported",
+              title: "No article text here",
+              detail:
+                "Marginalia keeps the article itself, not feeds, apps or browser pages.",
+              readerUrl: origin,
+            };
+    await showCard(tabId, refusal);
     return;
   }
 
@@ -177,23 +198,22 @@ async function saveTab(tabId: number, rawUrl: string) {
   const item = added
     ? after.view?.items.find((value) => value.id === added.id)
     : undefined;
-  if (item?.readUrl)
+  if (item?.readUrl) {
+    badgeCache.set(`${binding}\n${url}`, { saved: true, at: Date.now() });
+    setBadge(tabId, true);
     await showCard(tabId, {
       kind: "saved",
       id: added?.id ?? "",
       title: item.title,
       readUrl: item.readUrl,
     });
-  else
+  } else
     await showCard(tabId, {
       kind: "queued",
       id: added?.id ?? "",
       title: added?.title ?? page.title,
-      detail: after.view?.authBlocked
-        ? "Marginalia needs you to sign in again before it can save this."
-        : "No connection right now. It will save when you're back online.",
+      detail: item?.status ?? "No connection right now.",
     });
-  if (added) void refreshBadge(tabId, url);
 }
 
 async function undo(
@@ -203,7 +223,8 @@ async function undo(
 ): Promise<CardState> {
   const reply = await run({ type: "undo", id });
   if (reply.undo === "removed") {
-    badgeCache.delete(address(url));
+    const status = await run({ type: "status" });
+    badgeCache.delete(`${status.view?.binding ?? ""}\n${address(url)}`);
     setBadge(tabId, false);
     return { kind: "removed", message: reply.message };
   }
@@ -224,14 +245,7 @@ async function retry(id: string): Promise<CardState> {
       title: item.title,
       readUrl: item.readUrl,
     };
-  return {
-    kind: "queued",
-    id,
-    title: item.title,
-    detail: reply.view?.authBlocked
-      ? "Marginalia needs you to sign in again."
-      : "Still offline. It stays queued on this device.",
-  };
+  return { kind: "queued", id, title: item.title, detail: item.status };
 }
 
 const badgeCache = new Map<string, { saved: boolean; at: number }>();
@@ -252,17 +266,30 @@ async function refreshBadge(tabId: number, rawUrl: string) {
   const url = address(rawUrl);
   if (!Schema.is(httpUrlSchema)(url)) return;
   const status = await run({ type: "status" });
-  if (!status.view?.origin) return;
-  const cached = badgeCache.get(url);
+  const binding = status.ok ? (status.view?.binding ?? "") : "";
+  if (!binding) {
+    setBadge(tabId, false);
+    return;
+  }
+  const key = `${binding}\n${url}`;
+  const cached = badgeCache.get(key);
   if (cached && Date.now() - cached.at < 60_000) {
     setBadge(tabId, cached.saved);
     return;
   }
   const lookup = await run({ type: "lookup", url });
   if (!lookup.ok) return;
+  const after = await run({ type: "status" });
+  if ((after.view?.binding ?? "") !== binding) return;
   const saved = Boolean(lookup.saved);
-  badgeCache.set(url, { saved, at: Date.now() });
+  badgeCache.set(key, { saved, at: Date.now() });
   setBadge(tabId, saved);
+}
+
+async function clearBadges() {
+  badgeCache.clear();
+  const tabs = await chrome.tabs.query({});
+  for (const tab of tabs) if (tab.id !== undefined) setBadge(tab.id, false);
 }
 
 const pendingTab = new Map<number, number>();
@@ -283,14 +310,16 @@ chrome.tabs.onActivated.addListener(({ tabId }) => {
   chrome.tabs.get(tabId).then(
     (tab) => {
       if (tab.url) scheduleBadge(tabId, tab.url);
+      else setBadge(tabId, false);
     },
     () => {},
   );
 });
 
 chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
-  if (tab.url && (change.url || change.status === "complete"))
-    scheduleBadge(tabId, tab.url);
+  if (!change.url && change.status !== "complete") return;
+  if (tab.url) scheduleBadge(tabId, tab.url);
+  else setBadge(tabId, false);
 });
 
 const saving = new Set<number>();
@@ -338,7 +367,11 @@ chrome.runtime.onMessage.addListener((input: unknown, sender, sendResponse) => {
   const type = decoded.success.type;
   if (sender.url === chrome.runtime.getURL("options.html")) {
     run(input).then(
-      (reply) => sendResponse(reply),
+      (reply) => {
+        if (reply.ok && (type === "configure" || type === "disconnect"))
+          void clearBadges();
+        sendResponse(reply);
+      },
       () => sendResponse({ ok: false, message: "The extension failed." }),
     );
     return true;
@@ -348,7 +381,7 @@ chrome.runtime.onMessage.addListener((input: unknown, sender, sendResponse) => {
   const arrival = extractionOf(input);
   if (arrival) {
     if (address(sender.url ?? "") === address(arrival.url))
-      waiting.get(tabId)?.(arrival.value);
+      waiting.get(tabId)?.(arrival);
     return false;
   }
   if (type === "open") {
