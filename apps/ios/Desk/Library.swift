@@ -43,6 +43,7 @@ struct Story: Identifiable, Codable, Equatable {
   var prompts: ReflectionPrompts?
   var response: String?
   var impressions: [String]?
+  var parted: Bool?
   var minutes: Int { minutes(from: 0) }
   func minutes(from index: Int) -> Int { max(1, Self.minutes(paragraphs.dropFirst(index))) }
   var remainingMinutes: Int {

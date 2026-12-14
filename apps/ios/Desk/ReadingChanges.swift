@@ -239,7 +239,7 @@ extension AccountReader {
     state.position = story.position
   }
 
-  static func noteHTML(_ text: String) -> String {
+  nonisolated static func noteHTML(_ text: String) -> String {
     "<p>"
       + text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(
         of: "<", with: "&lt;"
