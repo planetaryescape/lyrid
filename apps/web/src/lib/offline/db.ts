@@ -1,3 +1,4 @@
+import type { ImageLedger } from "./images";
 import type {
   OfflineArticleRecord,
   OfflineBookUnitRecord,
@@ -17,6 +18,7 @@ const STORE_ARTICLES = "articles";
 const STORE_BOOK_UNITS = "bookUnits";
 const STORE_OUTBOX = "outbox";
 const SERVER_IDS_KEY = "serverIds";
+const IMAGES_KEY = "images";
 
 export interface OfflineStore {
   getSession(): Promise<OfflineSession | null>;
@@ -26,6 +28,11 @@ export interface OfflineStore {
   getArticle(articleId: string): Promise<OfflineArticleRecord | null>;
   listArticleCards(): Promise<OfflineArticleRecord[]>;
   putArticle(record: OfflineArticleRecord): Promise<void>;
+  updateArticle(
+    readerId: string,
+    articleId: string,
+    change: (record: OfflineArticleRecord) => OfflineArticleRecord,
+  ): Promise<void>;
   deleteArticle(articleId: string): Promise<void>;
   getBookUnit(
     articleId: string,
@@ -33,6 +40,8 @@ export interface OfflineStore {
   ): Promise<OfflineBookUnitRecord | null>;
   countBookUnits(articleId: string): Promise<number>;
   putBookUnit(record: OfflineBookUnitRecord): Promise<void>;
+  getImageLedger(readerId: string): Promise<ImageLedger | null>;
+  saveImageLedger(ledger: ImageLedger): Promise<void>;
   listOutbox(): Promise<OfflineMutation[]>;
   changeOutbox(
     change: (state: OfflineOutboxState) => OfflineOutboxState,
@@ -178,7 +187,6 @@ export function articleCard(
       contentHtml: undefined,
     },
     bookSummaries: null,
-    imageUrls: [],
     summary: null,
     reflection: null,
     annotations: [],
@@ -277,6 +285,22 @@ export const idbOfflineStore: OfflineStore = {
     await saveWhileSignedIn(STORE_ARTICLES, record.readerId, record);
   },
 
+  async updateArticle(readerId, articleId, change) {
+    const db = await openOfflineDb();
+    if (!db) return;
+    const tx = db.transaction(STORE_ARTICLES, "readwrite");
+    const done = transactionDone(tx);
+    const store = tx.objectStore(STORE_ARTICLES);
+    const record = (await requestPromise(store.get(articleId))) as
+      | OfflineArticleRecord
+      | undefined;
+    if (record?.readerId === readerId) {
+      const next = change(record);
+      if (next !== record) store.put(next);
+    }
+    await done;
+  },
+
   async deleteArticle(articleId) {
     const db = await writableDb();
     const tx = db.transaction([STORE_ARTICLES, STORE_BOOK_UNITS], "readwrite");
@@ -311,6 +335,23 @@ export const idbOfflineStore: OfflineStore = {
 
   async putBookUnit(record) {
     await saveWhileSignedIn(STORE_BOOK_UNITS, record.readerId, record);
+  },
+
+  async getImageLedger(readerId) {
+    const db = await openOfflineDb();
+    if (!db) return null;
+    const tx = db.transaction(STORE_META, "readonly");
+    const row = (await requestPromise(
+      tx.objectStore(STORE_META).get(IMAGES_KEY),
+    )) as { key: string; value: ImageLedger } | undefined;
+    return row?.value.readerId === readerId ? row.value : null;
+  },
+
+  async saveImageLedger(ledger) {
+    await saveWhileSignedIn(STORE_META, ledger.readerId, {
+      key: IMAGES_KEY,
+      value: ledger,
+    });
   },
 
   async listOutbox() {
@@ -353,6 +394,7 @@ export const idbOfflineStore: OfflineStore = {
     );
     tx.objectStore(STORE_META).delete("session");
     tx.objectStore(STORE_META).delete("sync");
+    tx.objectStore(STORE_META).delete(IMAGES_KEY);
     tx.objectStore(STORE_ARTICLES).clear();
     tx.objectStore(STORE_BOOK_UNITS).clear();
     await transactionDone(tx);

@@ -17,6 +17,7 @@ import "./lib/manualAnnotationTriggers";
 import "./lib/fullSummaryTriggers";
 import "./lib/edgeExplanationTriggers";
 import "./lib/discoveryRevisionTriggers";
+import "./lib/offlineRevisionTriggers";
 
 export * from "./_generated/server";
 

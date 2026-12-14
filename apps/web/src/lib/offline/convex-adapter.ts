@@ -3,20 +3,40 @@ import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
 import type { ReadingCheckpoint } from "@marginalia/backend/reading-activity";
 import type { ConvexReactClient } from "convex/react";
 import { drainCheckpoints } from "@/lib/checkpoint-queue";
+import { CONVEX_SITE_URL } from "@/lib/convex-site";
+import { getConvexToken } from "@/lib/convex-token";
 import type { MarkColor } from "@/lib/mark-colours";
-import {
-  type ArticleBundleResponse,
-  type BookUnitBundleResponse,
-  defaultCacheImageUrls,
-  type ManifestPage,
-  type OfflineSyncAdapter,
+import { browserImageCache, type OfflineImage } from "./images";
+import type {
+  ArticleBundleResponse,
+  BookUnitBundleResponse,
+  ManifestPage,
+  OfflineSyncAdapter,
 } from "./sync";
 import { warmShellRoutes } from "./warm-shell";
 
 const CHECKPOINT_TIMEOUT_MS = 5_000;
 
+async function askForImage(
+  { articleId, url }: OfflineImage,
+  signal: AbortSignal,
+) {
+  const token = await getConvexToken();
+  if (!token) return new Response(null, { status: 401 });
+  return fetch(`${CONVEX_SITE_URL}/api/offline/image`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ articleId, url }),
+    signal,
+  });
+}
+
 export function createConvexOfflineAdapter(
   convex: ConvexReactClient,
+  readerId: string,
 ): OfflineSyncAdapter {
   const sendCheckpoint = async (snapshot: ReadingCheckpoint) => {
     await convex.mutation(api.readingActivity.checkpoint, snapshot);
@@ -42,6 +62,23 @@ export function createConvexOfflineAdapter(
         unitIndex,
       });
       return result as unknown as BookUnitBundleResponse | null;
+    },
+
+    async fetchMarginaliaPage(args) {
+      const result = await convex.query(api.offlineSync.marginaliaPage, {
+        articleId: args.articleId as Id<"articles">,
+        unitIndex: args.unitIndex,
+        kind: args.kind,
+        paginationOpts: { cursor: args.cursor, numItems: args.numItems },
+      });
+      return result as never;
+    },
+
+    async fetchBookImagePage(articleId, cursor, numItems) {
+      return convex.query(api.offlineSync.bookImagePage, {
+        articleId: articleId as Id<"articles">,
+        paginationOpts: { cursor, numItems },
+      });
     },
 
     async createHighlight(args) {
@@ -127,20 +164,22 @@ export function createConvexOfflineAdapter(
     },
 
     async drainCheckpoints() {
-      await drainCheckpoints((snapshot) =>
-        Promise.race([
-          sendCheckpoint(snapshot),
-          new Promise<never>((_resolve, reject) => {
-            setTimeout(
-              () => reject(new Error("Reading activity hasn't synced yet.")),
-              CHECKPOINT_TIMEOUT_MS,
-            );
-          }),
-        ]),
+      await drainCheckpoints(
+        (snapshot) =>
+          Promise.race([
+            sendCheckpoint(snapshot),
+            new Promise<never>((_resolve, reject) => {
+              setTimeout(
+                () => reject(new Error("Reading activity hasn't synced yet.")),
+                CHECKPOINT_TIMEOUT_MS,
+              );
+            }),
+          ]),
+        readerId,
       );
     },
 
-    cacheImageUrls: defaultCacheImageUrls,
+    imageCache: () => browserImageCache(askForImage),
     warmShellRoutes,
   };
 }

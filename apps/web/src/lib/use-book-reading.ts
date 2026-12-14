@@ -200,7 +200,9 @@ export function useBookProgress(
   containerRef: React.RefObject<HTMLElement | null>,
 ) {
   const record = useMutation(api.books.recordProgress);
-  const { status, enqueueMutation } = useOffline();
+  const { status, enqueueMutation, rememberPlace } = useOffline();
+  const rememberRef = useRef(rememberPlace);
+  rememberRef.current = rememberPlace;
   const offlineRef = useRef(status.isOfflineMode);
   offlineRef.current = status.isOfflineMode;
   const enqueueRef = useRef(enqueueMutation);
@@ -217,6 +219,7 @@ export function useBookProgress(
       // Nothing is recorded until the part's text has been measured
       if (at === null) return;
       const { percent, paragraphIndex } = at;
+      const readAt = Date.now();
       const step = Math.min(100, Math.floor(percent / 5) * 5);
       if (step === last) return;
       const sent = last;
@@ -242,25 +245,34 @@ export function useBookProgress(
         unitKey,
         scrollPercent: step,
         paragraphIndex,
-      }).catch(() => {
-        if (navigator.onLine === false) {
-          void enqueueRef
-            .current({
-              type: "book.recordProgress",
-              articleId,
-              unitIndex,
-              unitKey,
-              scrollPercent: step,
-              paragraphIndex,
-            })
-            .catch(() => {
-              if (last === step) last = sent;
-            });
-          return;
-        }
-        // Reading goes on; the next step tries again
-        if (last === step) last = sent;
-      });
+      })
+        .then(() =>
+          rememberRef.current(articleId, {
+            unitIndex,
+            percent: step,
+            paragraphIndex,
+            readAt,
+          }),
+        )
+        .catch(() => {
+          if (navigator.onLine === false) {
+            void enqueueRef
+              .current({
+                type: "book.recordProgress",
+                articleId,
+                unitIndex,
+                unitKey,
+                scrollPercent: step,
+                paragraphIndex,
+              })
+              .catch(() => {
+                if (last === step) last = sent;
+              });
+            return;
+          }
+          // Reading goes on; the next step tries again
+          if (last === step) last = sent;
+        });
     };
     // After the part's text has been laid out
     const stop = observeParagraphGeometry(containerRef.current, send);

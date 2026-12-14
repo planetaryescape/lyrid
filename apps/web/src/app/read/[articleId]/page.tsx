@@ -332,9 +332,9 @@ export default function ReadPage() {
   const deviceProgress = useMemo(() => {
     if (!offlineRecord || isBook) return undefined;
     const synced = offlineRecord.resume;
-    const queued = queuedPlace(articleId);
+    const queued = queuedPlace(articleId, offline.readerId);
     return queued && queued.percent > (synced?.percent ?? 0) ? queued : synced;
-  }, [offlineRecord, isBook, articleId]);
+  }, [offlineRecord, isBook, articleId, offline.readerId]);
   const articleProgressSaved = liveArticleProgressSaved ?? deviceProgress;
   const saved = isBook
     ? furthest && furthest.unit === unitIndex
