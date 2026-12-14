@@ -1,3 +1,14 @@
+import {
+  ARTICLE_NOT_FOUND,
+  FINAL_REFUSALS,
+  HIGHLIGHT_NOT_FOUND,
+  missing,
+  PART_CHANGED,
+  PART_MISSING,
+  SIGN_IN,
+  STATUS_CHANGED,
+} from "@marginalia/backend/refusals";
+import { ConvexError } from "convex/values";
 import { describe, expect, it, vi } from "vitest";
 import { articleCard, bookUnitKey, type OfflineStore } from "./db";
 import type { ImageLedger } from "./images";
@@ -815,7 +826,7 @@ describe("offline outbox", () => {
     await enqueue(store, highlightCreate("h1"));
     const adapter = createFakeAdapter({
       createNote: vi.fn(async () => {
-        throw new Error("Article not found");
+        throw missing(ARTICLE_NOT_FOUND);
       }),
     });
 
@@ -827,6 +838,81 @@ describe("offline outbox", () => {
       expect.objectContaining({ contentPlain: "My words", blocked: true }),
     ]);
     expect(adapter.createNote).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops a change the server refuses for good, even when the error text is hidden", async () => {
+    const store = createMemoryStore();
+    await enqueue(store, {
+      type: "highlight.setColor",
+      highlightId: "srv-h-9",
+      articleId: "a1",
+      color: "yellow",
+    });
+    const adapter = createFakeAdapter({
+      setHighlightColor: vi.fn(async () => {
+        throw Object.assign(missing(HIGHLIGHT_NOT_FOUND), {
+          message: "[Request ID: 1] Server Error",
+        });
+      }),
+    });
+
+    const result = await flushOfflineOutbox(store, adapter, "default_user");
+
+    expect(result).toMatchObject({ error: null, remaining: [] });
+  });
+
+  it.each([
+    PART_MISSING,
+    PART_CHANGED,
+  ])("drops a book place the server refuses with: %s", async (sentence) => {
+    const store = createMemoryStore();
+    await enqueue(store, {
+      type: "book.recordProgress",
+      articleId: "a1",
+      unitIndex: 2,
+      unitKey: "u2",
+      scrollPercent: 40,
+    });
+    const adapter = createFakeAdapter({
+      recordBookProgress: vi.fn(async () => {
+        throw new ConvexError(sentence);
+      }),
+    });
+
+    const result = await flushOfflineOutbox(store, adapter, "default_user");
+
+    expect(result).toMatchObject({ error: null, remaining: [] });
+  });
+
+  it("retries a failure that only reads like a refusal", async () => {
+    const store = createMemoryStore();
+    await enqueue(store, highlightCreate("h1"));
+    const adapter = createFakeAdapter({
+      createHighlight: vi.fn(async () => {
+        throw new Error("Article not found");
+      }),
+    });
+
+    const result = await flushOfflineOutbox(store, adapter, "default_user");
+
+    expect(result.error).not.toBeNull();
+    expect(result.remaining).toHaveLength(1);
+  });
+
+  it("retries a refusal the reader can put right", async () => {
+    const store = createMemoryStore();
+    await enqueue(store, highlightCreate("h1"));
+    const refusal = "You have reached today's limit.";
+    const adapter = createFakeAdapter({
+      createHighlight: vi.fn(async () => {
+        throw new ConvexError(refusal);
+      }),
+    });
+
+    const result = await flushOfflineOutbox(store, adapter, "default_user");
+
+    expect(FINAL_REFUSALS.has(refusal)).toBe(false);
+    expect(result.remaining).toHaveLength(1);
   });
 
   it("holds a failed write and its edits for the next sync without stopping others", async () => {
@@ -925,9 +1011,7 @@ describe("offline outbox", () => {
     });
     const adapter = createFakeAdapter({
       restoreArticle: vi.fn(async () => {
-        throw new Error(
-          "The reading status changed. Refresh your library before restoring.",
-        );
+        throw new ConvexError(STATUS_CHANGED);
       }),
     });
 
@@ -946,7 +1030,7 @@ describe("offline outbox", () => {
     await enqueue(store, highlightCreate("h1"));
     const adapter = createFakeAdapter({
       createNote: vi.fn(async () => {
-        throw new Error("Sign in to your private reader.");
+        throw new ConvexError(SIGN_IN);
       }),
     });
 

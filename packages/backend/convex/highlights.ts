@@ -18,6 +18,7 @@ import {
   PEN_COLORS,
 } from "./lib/markColours";
 import { assertBytes, markPresentation } from "./lib/readerBodies";
+import { HIGHLIGHT_NOT_FOUND, missing } from "./lib/refusals";
 
 export const listByArticle = query({
   args: {
@@ -205,7 +206,7 @@ export const setColor = mutation({
   args: { highlightId: v.id("highlights"), color: markColor },
   handler: async (ctx, args) => {
     const row = await ctx.db.get("highlights", args.highlightId);
-    if (row?.userId !== ctx.readerId) throw new Error("Highlight not found");
+    if (row?.userId !== ctx.readerId) throw missing(HIGHLIGHT_NOT_FOUND);
     if (!colorFitsKind(row.kind, args.color))
       throw new Error("That colour is not for this kind of mark");
     await ctx.db.patch("highlights", args.highlightId, { color: args.color });
@@ -460,7 +461,7 @@ export const remove = mutation({
   args: { highlightId: v.id("highlights") },
   handler: async (ctx, args) => {
     const row = await ctx.db.get("highlights", args.highlightId);
-    if (row?.userId !== ctx.readerId) throw new Error("Highlight not found");
+    if (row?.userId !== ctx.readerId) throw missing(HIGHLIGHT_NOT_FOUND);
     await ctx.db.delete("highlights", args.highlightId);
     // Only marks that started in Marginalia are removed from Reader; deleting an
     // imported Reader highlight here never deletes it there
