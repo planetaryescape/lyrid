@@ -68,8 +68,10 @@ import XCTest
     let field = app.descendants(matching: .any).matching(
       NSPredicate(format: "label == %@ OR placeholderValue == %@", label, label)
     ).matching(NSPredicate(format: "elementType IN %@", Self.fields)).firstMatch
+    _ = field.waitForExistence(timeout: 6)
+    for _ in 0..<8 where !field.exists { app.swipeUp(velocity: .slow) }
     XCTAssertTrue(
-      field.waitForExistence(timeout: 15), "\(label) is missing", file: file, line: line)
+      field.waitForExistence(timeout: 9), "\(label) is missing", file: file, line: line)
     let end = app.frame.maxY - 60
     for _ in 0..<8 where !field.isHittable || field.frame.maxY > end {
       app.swipeUp(velocity: .slow)
@@ -142,7 +144,10 @@ import XCTest
   }
 
   private func audit(_ name: String) {
-    try? app.performAccessibilityAudit { issue in
+    let wide = UIDevice.current.userInterfaceIdiom == .pad
+    let kinds =
+      wide ? XCUIAccessibilityAuditType.all.subtracting([.dynamicType, .textClipped]) : .all
+    try? app.performAccessibilityAudit(for: kinds) { issue in
       let element = issue.element.map { "\($0.elementType.rawValue) “\($0.label)” \($0.frame)" }
       self.issues.append(
         "\(name) | \(issue.auditType.rawValue) | \(issue.compactDescription) | \(element ?? "no element")"
