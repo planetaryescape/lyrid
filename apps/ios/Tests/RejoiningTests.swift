@@ -12,6 +12,7 @@ import XCTest
   private var gone = false
   private var refreshes = 0
   private var allowed = Int.max
+  private var during: (() -> Void)?
   private var refused = Set<String>()
   private var count = 0
   private let paragraphs = ["One line of tea", "Two", "Three"]
@@ -25,7 +26,10 @@ import XCTest
     reader.connected("a")
     reader.scheduled?.cancel()
     reader.transport = { [unowned self] kind, path, args in
-      if path == "readerBootstrap:get" { refreshes += 1 }
+      if path == "readerBootstrap:get" {
+        refreshes += 1
+        if refreshes == 1 { during?() }
+      }
       if offline || refreshes > allowed { throw ReaderError.unreachable }
       if refused.contains(path) { throw ReaderError.service }
       let reply = kind == "query" ? answer(path) : change(path, args)
@@ -238,6 +242,116 @@ import XCTest
     XCTAssertTrue(library.twins.isEmpty)
   }
 
+  func testWordsFromBothCopiesShowWhenTheAccountRefusesOne() async throws {
+    refused = ["userNotes:create"]
+    rows["notes"] = [note("new", "Just written")]
+    rows["highlights"] = [
+      [
+        "_id": "stroke", "text": "One", "paragraphIndex": 0, "kind": "highlight",
+        "color": "yellow", "source": "marginalia", "occurrence": 0,
+      ]
+    ]
+    rows["threads"] = [
+      [
+        "_id": "kept", "answerId": "one", "selection": "Two", "paragraphIndex": 1, "mode": "ask",
+        "keptAt": 1,
+        "turns": [
+          ["role": "user", "content": "Why?"], ["role": "assistant", "content": "Because."],
+        ],
+      ]
+    ]
+    impression = ["note": "Reflected"]
+    var stored = article()
+    stored.notes = [0: "Written offline"]
+    var shown = article()
+    shown.notes = [0: "Just written"]
+    shown.sync?.notes = [0: "Just written"]
+    shown.sync?.noteIDs = [0: "new"]
+    try reopen(shown, over: stored)
+    await reader.flush()
+    XCTAssertEqual(library.stories[0].notes, [0: "Written offline"])
+    XCTAssertEqual(library.stories[0].accountNotes(at: 0).map(\.contentPlain), ["Just written"])
+    XCTAssertEqual(library.stories[0].ink?.values.map(\.text), ["One"])
+    XCTAssertEqual(library.stories[0].threads?.map(\.remoteID), ["kept"])
+    XCTAssertEqual(library.stories[0].reflection, "Reflected")
+    refused = []
+    for _ in 0..<3 { await reader.flush() }
+    XCTAssertEqual(words("notes", "contentPlain"), ["Just written", "Written offline"])
+    XCTAssertEqual(words("highlights", "text"), ["One"])
+    XCTAssertEqual(rows["threads"]?.count, 1)
+    XCTAssertTrue(library.twins.isEmpty)
+  }
+
+  func testWordsTypedDuringTheRefreshAreSentBeforeTheSwap() async throws {
+    var stored = article()
+    stored.notes = [1: "Written offline"]
+    try reopen(article(), over: stored)
+    during = { [unowned self] in library.stories[0].notes[2] = "Typed just now" }
+    await reader.flush()
+    XCTAssertEqual(library.stories[0].notes, [2: "Typed just now"])
+    XCTAssertEqual(library.twins.map(\.notes), [[1: "Written offline"]])
+    for _ in 0..<3 { await reader.flush() }
+    XCTAssertEqual(words("notes", "contentPlain"), ["Typed just now", "Written offline"])
+    XCTAssertTrue(library.twins.isEmpty)
+  }
+
+  func testAnArticleOpenedDuringTheRefreshIsNotSwapped() async throws {
+    var stored = article()
+    stored.notes = [1: "Written offline"]
+    let shown = article()
+    try reopen(shown, over: stored)
+    during = { [unowned self] in library.reading = [shown.id] }
+    await reader.flush()
+    XCTAssertTrue(library.stories[0].notes.isEmpty)
+    XCTAssertEqual(library.twins.map(\.notes), [[1: "Written offline"]])
+  }
+
+  func testAResponseKeepsItsBaseUntilTheOtherCopyHasOne() {
+    var stored = article()
+    stored.response = "A better answer"
+    stored.sync?.response = "Old answer"
+    var next = stored.following(article())
+    XCTAssertEqual([next.response, next.sync?.response], ["A better answer", "Old answer"])
+    var shown = article()
+    shown.response = "Old answer"
+    shown.sync?.response = "Old answer"
+    next = stored.following(shown)
+    XCTAssertEqual([next.response, next.sync?.response], ["A better answer", "Old answer"])
+  }
+
+  func testConversationsThatPartedAreBothKeptAndFindTheirPlace() {
+    var stored = article()
+    stored.paragraphs = ["Two"]
+    stored.threads = [thread("one", ["Why?", "Because.", "Here?", "Yes."], remote: nil)]
+    var shown = article()
+    shown.threads = [thread("one", ["Why?", "Because.", "There?", "No."], remote: nil)]
+    shown.threads?[0].paragraphEnd = 2
+    let next = stored.following(shown)
+    XCTAssertEqual(next.threads?.compactMap(\.turns.last?.content), ["Yes.", "No."])
+    XCTAssertEqual(Set(next.threads?.map(\.id) ?? []).count, 2)
+    XCTAssertEqual(next.threads?.last?.paragraph, 0)
+    XCTAssertEqual(next.threads?.last?.paragraphEnd, 0)
+    XCTAssertEqual(next.threads?.last?.dirty, false)
+  }
+
+  func testAConversationDeletedOfflineDoesNotReturn() {
+    var stored = article()
+    stored.sync?.droppedThreads = ["kept"]
+    var shown = article()
+    shown.threads = [thread("one", ["Why?", "Because."], remote: "kept")]
+    XCTAssertNil(stored.following(shown).threads)
+  }
+
+  func testAFinishedBookPartStaysFinished() {
+    var stored = article()
+    stored.finished = true
+    stored.sync?.finished = true
+    stored.sync?.unit = 1
+    var shown = article()
+    shown.sync?.unit = 1
+    XCTAssertTrue(stored.following(shown).finished)
+  }
+
   func testBothCopiesShowWhenTheArticleIsGone() async throws {
     for unsent in [false, true] {
       gone = true
@@ -250,6 +364,10 @@ import XCTest
       await reader.flush()
       XCTAssertEqual(library.stories.map(\.notes), [shown.notes, stored.notes])
       XCTAssertTrue(library.twins.isEmpty)
+      library = Library(directory: folder)
+      reader.library = library
+      library.activate("a")
+      XCTAssertEqual(library.stories.map(\.notes), [shown.notes, stored.notes])
     }
   }
 
