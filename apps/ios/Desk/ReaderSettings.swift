@@ -140,7 +140,7 @@ struct ReaderSettings: View {
                 set: { council(on: $0, panel: panel, models) }))
           } footer: {
             Text(
-              "\(panel.name). Each one reads the piece, then one of them checks what they found and writes the margin. It costs several times more than one model."
+              "\(panel.name). Each one reads the piece, then one of them checks what they found and writes the margin, the summary and the idea map. It costs several times more than one model."
             ).foregroundStyle(DeskColor.muted)
           }.disabled(saving)
         }

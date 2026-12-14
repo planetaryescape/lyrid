@@ -45,6 +45,8 @@ Better Auth rate-limits every auth route at 100 requests a minute per client, wi
 
 `convex/accountArchive.ts` exposes only internal administrator functions, not a public upload or signup endpoint. `inspect` checks a projected article without writing; `importOne` restores that article, its Reader highlights, available recent interactions and saved position in one transaction. The caller must pin the destination origin and verify the complete source archive checksum before applying a plan. A claimed destination owner is required; restored records belong to the owner's existing library.
 
+An article that shares its text with another entry has a `bodyId` and no `content` in a raw snapshot. A projection for this importer must take `content` and `contentHtml` from the `sharedTexts` row that `bodyId` names, because the parser rejects an article without text.
+
 The version-one parser deliberately supports the observed article/Reader-highlight export. Unsupported nonempty notes, annotations, saved items and other collections are rejected, not silently discarded. This is not a general replacement for a Convex database snapshot.
 
 Original document IDs are remapped. Reader document IDs identify duplicates; different Reader documents remain separate even when URL normalization groups them together. An existing matching article with different text is a conflict, not an overwrite. Existing matching metadata and library preferences remain intact. Source timestamps are retained in application fields; destination system IDs and creation timestamps are new.

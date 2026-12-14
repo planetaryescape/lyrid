@@ -4,6 +4,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { modelChain } from "./providers";
 import { readerProviders, savedCredentials, settingsRow } from "./readerAI";
+import { withText } from "./sharedText";
 import { sha256Hex } from "./tokens";
 
 export const SUMMARY_LEASE_MS = 20 * 60_000;
@@ -38,7 +39,8 @@ export const summaryState = (ctx: Db, articleId: Id<"articles">) =>
 
 /** Independent of annotation signals and its generation domain. Existing source
  * and annotation-model revision stamps fence even same-time A→B→A edits. */
-export async function summarySource(ctx: Db, article: Doc<"articles">) {
+export async function summarySource(ctx: Db, entry: Doc<"articles">) {
+  const article = await withText(ctx, entry);
   const [settings, credentials, routing, connection] = await Promise.all([
     settingsRow(ctx, article.userId),
     savedCredentials(ctx, article.userId),

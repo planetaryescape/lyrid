@@ -1,4 +1,5 @@
 import { v } from "convex/values";
+import type { Doc } from "./_generated/dataModel";
 import { query } from "./functions";
 import { host, readStatus } from "./lib/articleCard";
 import {
@@ -102,21 +103,51 @@ export const matchText = query({
     const userId = ctx.readerId;
     const seenUrls = new Set<string>();
     const seenIds = new Set<string>();
-    const matches = [];
-    // At most MAX_TEXT_MATCHES article bodies are read, across every form
-    let rank = 0;
-    for (const indexText of forms) {
-      if (rank >= MAX_TEXT_MATCHES) break;
+    const match = async (
+      row: Doc<"articles">,
+      content: string | undefined,
+      rank: number,
+    ) => {
+      if (seenIds.has(row._id)) return [];
+      seenIds.add(row._id);
+      if (!isStrongTextMatch(required, { ...row, content })) return [];
+      const card = await resolveArticleCard(ctx, row);
+      // The same page saved twice is one choice.
+      if (!card || seenUrls.has(card.url)) return [];
+      seenUrls.add(card.url);
+      return [
+        {
+          rank,
+          articleId: card._id,
+          title: card.title,
+          author: card.author ?? null,
+          source: host(card.url) ?? null,
+          url: card.url,
+          minutes: card.estimatedReadMinutes ?? null,
+          status: await readStatus(ctx, userId, card._id),
+        },
+      ];
+    };
+    const matches: Awaited<ReturnType<typeof match>> = [];
+    const take = async (
+      index: "search_content" | "search_words",
+      indexText: string,
+      from: number,
+    ) => {
       // Only `articles` holds the text; the card table keeps headers alone.
-      const source = ctx.db
+      const iterator = ctx.db
         .query("articles")
-        .withSearchIndex("search_content", (q) =>
+        .withSearchIndex(index, (q) =>
           q
-            .search("content", indexText)
+            .search(
+              index === "search_content" ? "content" : "searchWords",
+              indexText,
+            )
             .eq("userId", userId)
             .eq("extractionStatus", "extracted"),
-        );
-      const iterator = source[Symbol.asyncIterator]();
+        )
+        [Symbol.asyncIterator]();
+      let rank = from;
       try {
         for (; rank < MAX_TEXT_MATCHES; rank++) {
           const row = await readLegacyDocument(ctx, async () => {
@@ -124,28 +155,25 @@ export const matchText = query({
             return next.done ? null : next.value;
           });
           if (!row) break;
-          if (seenIds.has(row._id)) continue;
-          seenIds.add(row._id);
-          if (!isStrongTextMatch(required, row)) continue;
-          const card = await resolveArticleCard(ctx, row);
-          if (!card) continue;
-          // The same page saved twice is one choice.
-          if (seenUrls.has(card.url)) continue;
-          seenUrls.add(card.url);
-          matches.push({
-            rank,
-            articleId: card._id,
-            title: card.title,
-            author: card.author ?? null,
-            source: host(card.url) ?? null,
-            url: card.url,
-            minutes: card.estimatedReadMinutes ?? null,
-            status: await readStatus(ctx, userId, card._id),
-          });
+          matches.push(
+            ...(await match(
+              row,
+              row.content ?? row.searchWords,
+              index === "search_content" ? rank : rank + 0.5,
+            )),
+          );
         }
       } finally {
         await iterator.return?.();
       }
+      return rank;
+    };
+    // At most MAX_TEXT_MATCHES article bodies are read, across every form
+    let inline = 0;
+    let shared = 0;
+    for (const indexText of forms) {
+      inline = await take("search_content", indexText, inline);
+      shared = await take("search_words", indexText, shared);
     }
     return matches
       .sort(

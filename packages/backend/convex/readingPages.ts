@@ -15,6 +15,7 @@ import {
   unionCoverage,
   validCoverage,
 } from "./lib/readingPages";
+import { articleWithText } from "./lib/sharedText";
 import { dayKey } from "./lib/statsPeriod";
 
 type Ctx = MutationCtx | QueryCtx;
@@ -91,7 +92,7 @@ export const prepareSource = mutation({
   },
   handler: async (ctx, args) => {
     const row = await initialize(ctx, ctx.readerId, args.timeZone);
-    const article = await ctx.db.get(args.articleId);
+    const article = await articleWithText(ctx, args.articleId);
     if (!article || article.userId !== ctx.readerId)
       throw new Error("Article not found.");
     if (article.bookUnitCount !== undefined)

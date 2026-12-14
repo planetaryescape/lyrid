@@ -5,6 +5,7 @@ import {
   generateObjectWithFallback,
 } from "./aiModels";
 import type { CandidateNote } from "./annotationGate";
+import { COUNCIL_RANK, modelRank } from "./providers";
 import type { ReaderAI } from "./router";
 import { providerObjectSchema } from "./structuredOutput";
 
@@ -54,21 +55,35 @@ function logUsage(stage: string) {
     );
 }
 
-export async function annotate<
-  T extends { annotations: readonly CandidateNote[] },
->(options: {
+export interface Reading<T> {
+  object: T;
+  modelId: string;
+  rank: number;
+}
+
+interface PanelTask<T> {
   ai: Pick<ReaderAI, "chain" | "panel" | "noteFailure">;
   schema: ZodType<T>;
   system: string;
   prompt: string;
   maxOutputTokens: number;
-}): Promise<{ object: T; modelId: string }> {
-  const { ai, schema, system, prompt, maxOutputTokens } = options;
+}
+
+export function annotate<T extends { annotations: readonly CandidateNote[] }>(
+  options: PanelTask<T>,
+): Promise<Reading<T>> {
+  return readTogether({ ...options, editorSystem: EDITOR_SYSTEM });
+}
+
+export async function readTogether<T>(
+  options: PanelTask<T> & { editorSystem: string },
+): Promise<Reading<T>> {
+  const { ai, schema, system, prompt, maxOutputTokens, editorSystem } = options;
   const providerSchemaForTarget = (modelId: string) =>
     providerObjectSchema(modelId, schema);
   const panel = ai.panel();
-  if (!panel)
-    return generateObjectWithFallback<T>({
+  if (!panel) {
+    const alone = await generateObjectWithFallback<T>({
       schema,
       providerSchemaForTarget,
       system,
@@ -77,6 +92,8 @@ export async function annotate<
       maxOutputTokens,
       onFailure: ai.noteFailure,
     });
+    return { ...alone, rank: modelRank(alone.modelId) };
+  }
 
   const readings = await Promise.allSettled(
     panel.readers.map((targets) =>
@@ -107,10 +124,10 @@ export async function annotate<
   if (!findings.length)
     throw readings.find((reading) => reading.status === "rejected")?.reason;
 
-  return generateObjectWithFallback<T>({
+  const edited = await generateObjectWithFallback<T>({
     schema,
     providerSchemaForTarget,
-    system: `${system}\n\n${EDITOR_SYSTEM}`,
+    system: `${system}\n\n${editorSystem}`,
     prompt: buildEditorPrompt(prompt, findings),
     targets: panel.editors,
     maxOutputTokens: maxOutputTokens + REASONING_TOKENS,
@@ -120,4 +137,8 @@ export async function annotate<
     onFailure: ai.noteFailure,
     onGeneration: logUsage("editor"),
   });
+  return {
+    ...edited,
+    rank: findings.length > 1 ? COUNCIL_RANK : modelRank(edited.modelId),
+  };
 }

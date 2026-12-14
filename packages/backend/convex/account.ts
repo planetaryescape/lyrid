@@ -21,6 +21,7 @@ import { purgeHighlightIdentities } from "./lib/highlightIdentity";
 import { purgeLegacyReporting } from "./lib/legacyReporting";
 import { purgeManualAnnotations } from "./lib/manualAnnotations";
 import { purgeOfflineRevisions } from "./lib/offlineRevision";
+import { purgeCommentaryReaders } from "./lib/sharedCommentary";
 import { purgeTagAliases } from "./lib/tagAliases";
 import { purgeTagVectors } from "./lib/tagVectors";
 import { purgeTagVocabulary } from "./lib/tagVocabulary";
@@ -350,6 +351,8 @@ const STEPS: Step[] = [
     if (offline) return offline;
     const manual = await purgeManualAnnotations(ctx, userId);
     if (manual) return manual;
+    const commentary = await purgeCommentaryReaders(ctx, userId);
+    if (commentary) return commentary;
     const identities = await purgeHighlightIdentities(ctx, userId);
     if (identities) return identities;
     const summaries = await purgeFullSummaries(ctx, userId);

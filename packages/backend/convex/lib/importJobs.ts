@@ -1,6 +1,7 @@
 import type { Doc } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { libraryIsActive } from "../access";
+import { hasText } from "./sharedText";
 import { sha256Hex } from "./tokens";
 
 export const INDEX_MODEL = "text-embedding-3-small/1536";
@@ -34,6 +35,11 @@ export function libraryIndexText(article: Doc<"articles">) {
     .slice(0, 8000)
     .replace(/[\uD800-\uDBFF]$/, "");
 }
+
+export const hasLibraryIndexText = (article: Doc<"articles">) =>
+  article.bookUnitCount === undefined
+    ? hasText(article)
+    : Boolean(libraryIndexText(article));
 
 export function articleContentHash(article: Doc<"articles">) {
   return sha256Hex(

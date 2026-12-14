@@ -12,6 +12,7 @@ import {
   MANUAL_ANNOTATION_LEASE_MS,
   manualState,
 } from "./lib/manualAnnotations";
+import { articleWithText } from "./lib/sharedText";
 import { CLAIM_TTL_MS } from "./reannotateBackfill";
 
 export const request = internalMutation({
@@ -80,7 +81,7 @@ export const begin = internalMutation({
     claim: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
-    const article = await ctx.db.get("articles", args.articleId);
+    const article = await articleWithText(ctx, args.articleId);
     if (!article || !(await annotationSourceActive(ctx, article))) return null;
     if (
       args.claim !== undefined &&

@@ -22,6 +22,7 @@ import {
   PART_CHANGED,
   PART_MISSING,
 } from "./lib/refusals";
+import { readerCopy, withUnitText } from "./lib/sharedText";
 import { queueLibraryIndex } from "./libraryIndex";
 import { spendReaderLimit } from "./limits";
 import { updateQueueStats } from "./readingQueue";
@@ -279,7 +280,9 @@ export const unit = query({
   args: { articleId: v.id("articles"), index: v.number() },
   handler: async (ctx, args) => {
     if (!Number.isInteger(args.index) || args.index < 0) return null;
-    return unitRow(ctx, ctx.readerId, args.articleId, args.index);
+    const row = await unitRow(ctx, ctx.readerId, args.articleId, args.index);
+    if (!row) return null;
+    return readerCopy(ctx, await withUnitText(ctx, row));
   },
 });
 

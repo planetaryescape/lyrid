@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { startImport } from "../test/imports";
 import { metadataContext } from "../test/metadata";
 import { addReader, saveTestCredential, secondReaderTest } from "../test/owner";
+import { placeCommentary } from "../test/sharedCommentary";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import authSchema from "./betterAuth/schema";
@@ -676,11 +677,10 @@ describe("a unit whose margin did not arrive", () => {
       ctx.db.query("bookUnitStatus").first(),
     );
     expect(pending).toMatchObject({ annotationStatus: "pending" });
-    await t.mutation(internal.annotations.replaceForUnit, {
+    await placeCommentary(t, {
       userId: libraryId,
       articleId,
-      unitIndex: 0,
-      notes: [],
+      part: { scope: "unit", index: 0 },
     });
     const status = await t.run((ctx) => ctx.db.query("bookUnitStatus").first());
     expect(status).toMatchObject({
@@ -822,27 +822,38 @@ describe("a margin written for a reader who is leaving", () => {
   it("is refused once the library is no longer active", async () => {
     const f = await secondReaderTest(modules);
     const id = await seedBook(f, f.readerLibraryId, [4, 6]);
+    const part = { scope: "unit" as const, index: 0 };
+    const content = await f.t.run(
+      async (ctx) =>
+        (await ctx.db.query("bookUnits").collect()).find((u) => u.index === 0)
+          ?.content ?? "",
+    );
+    const note = {
+      type: "context" as const,
+      anchorText: content.slice(0, 4),
+      content: "late note",
+      relevanceScore: 0.9,
+    };
     await f.t.run(async (ctx) => {
       const row = await ctx.db.query("readers").first();
       if (row) await ctx.db.patch("readers", row._id, { status: "disabled" });
     });
-    await expect(
-      f.t.mutation(internal.annotations.replaceForUnit, {
+    expect(
+      await placeCommentary(f.t, {
         userId: f.readerLibraryId,
         articleId: id,
-        unitIndex: 0,
-        notes: [
-          {
-            type: "context",
-            anchorText: "Text",
-            anchorStartOffset: 0,
-            anchorEndOffset: 4,
-            content: "late note",
-            relevanceScore: 0.9,
-          },
-        ],
+        part,
+        margin: { notes: [{ ...note, start: 0 }] },
       }),
-    ).rejects.toThrow("no longer active");
+    ).toBeNull();
+    expect(
+      await f.t.mutation(internal.annotations.replacePersonal, {
+        userId: f.readerLibraryId,
+        articleId: id,
+        part,
+        notes: [{ ...note, anchorStartOffset: 0, anchorEndOffset: 4 }],
+      }),
+    ).toBe(false);
     expect(
       await f.t.run((ctx) => ctx.db.query("annotations").collect()),
     ).toEqual([]);

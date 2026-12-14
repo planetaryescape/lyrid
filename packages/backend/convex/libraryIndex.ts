@@ -11,6 +11,7 @@ import {
   MAX_IMPORT_ATTEMPTS,
   MAX_IMPORT_CONCURRENCY,
 } from "./lib/importJobs";
+import { articleWithText } from "./lib/sharedText";
 
 async function activeIndexes(ctx: MutationCtx, userId: string) {
   return ctx.db
@@ -51,7 +52,7 @@ export async function queueLibraryIndex(
   ctx: MutationCtx,
   articleId: Id<"articles">,
 ) {
-  const article = await ctx.db.get("articles", articleId);
+  const article = await articleWithText(ctx, articleId);
   if (
     !article ||
     article.extractionStatus !== "extracted" ||
@@ -111,7 +112,7 @@ export async function queueLibraryIndex(
 export const enqueue = internalMutation({
   args: { articleId: v.id("articles") },
   handler: async (ctx, args) => {
-    const article = await ctx.db.get("articles", args.articleId);
+    const article = await articleWithText(ctx, args.articleId);
     if (article && (await importLibraryActive(ctx, article.userId)))
       await queueLibraryIndex(ctx, article._id);
   },
@@ -120,7 +121,7 @@ export const enqueue = internalMutation({
 export const claim = internalMutation({
   args: { articleId: v.id("articles") },
   handler: async (ctx, args) => {
-    const article = await ctx.db.get("articles", args.articleId);
+    const article = await articleWithText(ctx, args.articleId);
     const job = article?.libraryIndex;
     if (!article || !job || !(await importLibraryActive(ctx, article.userId)))
       return null;
@@ -262,7 +263,7 @@ async function currentClaim(
     model: string;
   },
 ): Promise<Doc<"articles"> | null> {
-  const row = await ctx.db.get("articles", args.articleId);
+  const row = await articleWithText(ctx, args.articleId);
   const job = row?.libraryIndex;
   if (
     !row ||

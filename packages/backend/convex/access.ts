@@ -6,6 +6,7 @@ import { internalMutation, internalQuery } from "./_generated/server";
 import { biblePreferences } from "./lib/bibleSettings";
 import { DEFAULT_USER_ID } from "./lib/constants";
 import { ARTICLE_NOT_FOUND, missing, SIGN_IN } from "./lib/refusals";
+import { withText } from "./lib/sharedText";
 import { metadataLibraryActive } from "./lib/shelfCounts";
 
 export { ownedArticleCard } from "./lib/articleMetadata";
@@ -119,7 +120,7 @@ export async function ownedArticle(
   if (article.bible && article.bible.translation !== "web") return null;
   if (article.bible && !(await biblePreferences(ctx, userId)).enabled)
     return null;
-  return article;
+  return withText(ctx, article);
 }
 
 export async function requireArticle(

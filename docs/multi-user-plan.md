@@ -15,7 +15,7 @@ Every table already carries a `userId`, but every function writes and reads the 
 
 - Resolve the signed-in reader's library ID on the server, never from a request argument. The owner keeps the existing `default_user` library ID, so no personal rows are rewritten.
 - Check ownership on every lookup by document ID (articles, notes, highlights, threads, sessions, summaries) and on every list.
-- Scope feeds, Readwise state, queue counters, reports and vault chunks per reader. Duplicate URLs are deduplicated within a library, not across readers.
+- Scope feeds, Readwise state, queue counters, reports and vault chunks per reader. Duplicate URLs are deduplicated within a library, not across readers. The [shared library plan](shared-library-plan.md) later added one shared AI reading, and one stored copy of the text, for readers who bring the same text.
 - Add cross-reader tests: a second reader cannot read, list, change or search the first reader's content.
 
 The owner remains the only account at the end of this phase, so behavior is unchanged.
