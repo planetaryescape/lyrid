@@ -21,7 +21,7 @@ async function askForImage(
   { articleId, url }: OfflineImage,
   signal: AbortSignal,
 ) {
-  const token = await getConvexToken();
+  const token = await getConvexToken(undefined, undefined, signal);
   if (!token) return new Response(null, { status: 401 });
   return fetch(`${CONVEX_SITE_URL}/api/offline/image`, {
     method: "POST",
@@ -52,6 +52,7 @@ export function createConvexOfflineAdapter(
     async fetchArticleBundle(articleId) {
       const result = await convex.query(api.offlineSync.articleBundle, {
         articleId: articleId as Id<"articles">,
+        paged: true,
       });
       return result as unknown as ArticleBundleResponse | null;
     },
@@ -60,6 +61,7 @@ export function createConvexOfflineAdapter(
       const result = await convex.query(api.offlineSync.bookUnitBundle, {
         articleId: articleId as Id<"articles">,
         unitIndex,
+        paged: true,
       });
       return result as unknown as BookUnitBundleResponse | null;
     },

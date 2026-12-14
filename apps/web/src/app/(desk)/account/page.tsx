@@ -421,8 +421,11 @@ function OfflineLibrarySettings() {
       ? [entry]
       : [],
   );
+  const copyRemains = !status.downloadsOn && status.syncedCount > 0;
   const summary = !status.downloadsOn
-    ? "Downloads are off, so nothing is kept for offline reading on this device."
+    ? copyRemains
+      ? "Downloads are off, but the copy on this device is not removed yet."
+      : "Downloads are off, so nothing is kept for offline reading on this device."
     : status.syncing
       ? status.totalCount > 0
         ? `Syncing ${status.syncedCount} of ${status.totalCount} unread items…`
@@ -495,16 +498,18 @@ function OfflineLibrarySettings() {
           </button>
         </div>
       ))}
-      {status.downloadsOn && (
+      {(status.downloadsOn || copyRemains) && (
         <div className="flex flex-wrap items-center gap-4">
-          <button
-            type="button"
-            className={quietControl}
-            disabled={status.syncing || !status.isOnline}
-            onClick={() => void triggerSync(true)}
-          >
-            {status.syncing ? "Syncing…" : "Sync now"}
-          </button>
+          {status.downloadsOn && (
+            <button
+              type="button"
+              className={quietControl}
+              disabled={status.syncing || !status.isOnline}
+              onClick={() => void triggerSync(true)}
+            >
+              {status.syncing ? "Syncing…" : "Sync now"}
+            </button>
+          )}
           <button
             type="button"
             className={quietControl}

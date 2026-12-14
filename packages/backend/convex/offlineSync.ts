@@ -31,6 +31,12 @@ const MAX_MANIFEST_PAGE = 25;
 const MANIFEST_PAGE_BYTES = 3_000_000;
 const MARGINALIA_BYTES = 4 * 1024 * 1024;
 const MARGINALIA_PAGE = 500;
+const UNPAGED_ROWS = {
+  annotations: 200,
+  highlights: 200,
+  notes: 100,
+  threads: 50,
+};
 const MAX_BOOK_IMAGES = 200;
 const BOOKS_CURSOR = "offline-books-v1:";
 const ARTICLES_CURSOR = "offline-articles-v1:";
@@ -186,7 +192,24 @@ async function loadMarginalia(
   userId: string,
   articleId: Id<"articles">,
   unitIndex: number | undefined,
+  paged: boolean,
 ) {
+  const source = marginaliaSources(ctx, articleId, unitIndex);
+  if (!paged) {
+    const [annotations, highlights, notes, threads] = await Promise.all([
+      source.annotations().take(UNPAGED_ROWS.annotations),
+      source.highlights().take(UNPAGED_ROWS.highlights),
+      source.notes().take(UNPAGED_ROWS.notes),
+      source.threads().take(UNPAGED_ROWS.threads),
+    ]);
+    return {
+      annotations: presentAnnotations(userId, annotations),
+      highlights: await presentMarks(ctx, userId, highlights),
+      notes: await presentNotes(userId, notes),
+      threads: await presentThreads(userId, threads),
+      marginaliaComplete: true,
+    };
+  }
   let bytes = 0;
   let marginaliaComplete = true;
   const within = async <T extends GenericDocument>(
@@ -204,7 +227,6 @@ async function loadMarginalia(
     }
     return read;
   };
-  const source = marginaliaSources(ctx, articleId, unitIndex);
   const annotations = await within(source.annotations());
   const highlights = await within(source.highlights());
   const notes = await within(source.notes());
@@ -430,7 +452,7 @@ export const manifest = query({
 });
 
 export const articleBundle = query({
-  args: { articleId: v.id("articles") },
+  args: { articleId: v.id("articles"), paged: v.optional(v.boolean()) },
   handler: async (ctx, args) => {
     const doc = await ownedArticle(ctx, args.articleId, ctx.readerId);
     if (!doc || isLicensedBible(doc)) return null;
@@ -520,7 +542,13 @@ export const articleBundle = query({
     }
 
     const [marginalia, resume] = await Promise.all([
-      loadMarginalia(ctx, ctx.readerId, doc._id, undefined),
+      loadMarginalia(
+        ctx,
+        ctx.readerId,
+        doc._id,
+        undefined,
+        args.paged === true,
+      ),
       resolveArticleResume(ctx, ctx.readerId, doc._id),
     ]);
 
@@ -545,7 +573,11 @@ export const articleBundle = query({
 });
 
 export const bookUnitBundle = query({
-  args: { articleId: v.id("articles"), unitIndex: v.number() },
+  args: {
+    articleId: v.id("articles"),
+    unitIndex: v.number(),
+    paged: v.optional(v.boolean()),
+  },
   handler: async (ctx, args) => {
     if (!Number.isInteger(args.unitIndex) || args.unitIndex < 0) return null;
     const doc = await ownedArticle(ctx, args.articleId, ctx.readerId);
@@ -564,7 +596,13 @@ export const bookUnitBundle = query({
     if (!unit) return null;
 
     const [marginalia, revision] = await Promise.all([
-      loadMarginalia(ctx, ctx.readerId, doc._id, args.unitIndex),
+      loadMarginalia(
+        ctx,
+        ctx.readerId,
+        doc._id,
+        args.unitIndex,
+        args.paged === true,
+      ),
       offlineRevision(ctx, {
         userId: ctx.readerId,
         articleId: doc._id,

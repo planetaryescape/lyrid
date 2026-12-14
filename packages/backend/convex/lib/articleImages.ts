@@ -1,8 +1,16 @@
 export const MAX_ARTICLE_IMAGES = 80;
 
 const IMAGE_TAG = /<img(?=[\s/])((?:[^"'>]|"[^"]*"|'[^']*')*)>/gi;
-const SOURCE = /(?:^|[\s"'/])src\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i;
-const AMPERSAND = /&(?:amp|#38|#x26);/gi;
+const ATTRIBUTE =
+  /([^\s"'=<>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g;
+const REFERENCE = /&(?:#(\d+)|#x([0-9a-f]+)|(amp|lt|gt|quot|apos));/gi;
+const NAMED = new Map([
+  ["amp", "&"],
+  ["lt", "<"],
+  ["gt", ">"],
+  ["quot", '"'],
+  ["apos", "'"],
+]);
 const PRIVATE_HOST =
   /^(?:localhost|[\d.]+|\[.*\]|[^.]+|.*\.(?:local|localhost|internal|home\.arpa))$/i;
 
@@ -27,12 +35,28 @@ export function publicImageUrl(source: string): string | null {
   return url.href;
 }
 
+function sourceOf(attributes: string) {
+  for (const [, name, double, single, bare] of attributes.matchAll(ATTRIBUTE))
+    if (name?.toLowerCase() === "src") return double ?? single ?? bare;
+  return undefined;
+}
+
+function withoutReferences(value: string) {
+  return value.replace(
+    REFERENCE,
+    (whole, decimal?: string, hex?: string, name?: string) => {
+      if (name) return NAMED.get(name.toLowerCase()) ?? whole;
+      const code = decimal ? Number(decimal) : Number.parseInt(hex ?? "", 16);
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+    },
+  );
+}
+
 export function articleImageUrls(html: string): string[] {
   const urls = new Set<string>();
   for (const [, attributes] of html.matchAll(IMAGE_TAG)) {
-    const found = SOURCE.exec(attributes ?? "");
-    const source = found?.[1] ?? found?.[2] ?? found?.[3];
-    const url = source && publicImageUrl(source.replace(AMPERSAND, "&"));
+    const source = sourceOf(attributes ?? "");
+    const url = source && publicImageUrl(withoutReferences(source));
     if (url) urls.add(url);
     if (urls.size === MAX_ARTICLE_IMAGES) break;
   }

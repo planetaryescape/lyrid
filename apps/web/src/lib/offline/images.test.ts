@@ -42,16 +42,21 @@ function library(records: OfflineArticleRecord[]) {
 
 function device(outcomeOf: (url: string) => ImageOutcome) {
   const saved = new Set<string>();
+  const sizes = new Map<string, number>();
   const asked: string[] = [];
   const cache: OfflineImageCache = {
     savedUrls: async () => new Set(saved),
+    savedBytes: async (url) => sizes.get(url) ?? 0,
     remove: async (urls) => {
       for (const url of urls) saved.delete(url);
     },
     save: async ({ url }) => {
       asked.push(url);
       const outcome = outcomeOf(url);
-      if (typeof outcome === "object") saved.add(url);
+      if (typeof outcome === "object") {
+        saved.add(url);
+        sizes.set(url, outcome.savedBytes);
+      }
       return outcome;
     },
   };
@@ -142,6 +147,21 @@ describe("pictures for offline reading", () => {
     expect(saved.size).toBeLessThanOrEqual(5);
   });
 
+  it("counts pictures from a run that stopped before it wrote its list", async () => {
+    const stopping = new AbortController();
+    const { cache, saved } = device(() => {
+      if (saved.size === 1) stopping.abort();
+      return { savedBytes: 250 * 1024 * 1024 };
+    });
+    const store = library([article("a", ["1", "2", "3", "4"])]);
+    await syncOfflineImages(store, cache, "ann", { signal: stopping.signal });
+    expect(saved.size).toBe(2);
+    expect(await store.getImageLedger("ann")).toBeNull();
+
+    await syncOfflineImages(store, cache, "ann");
+    expect(saved.size).toBe(2);
+  });
+
   it("writes nothing after the reader signs out", async () => {
     const leaving = new AbortController();
     const { cache } = device(() => {
@@ -181,7 +201,9 @@ describe("saving one picture", () => {
     const fetched = vi.fn(site);
     vi.stubGlobal("navigator", { onLine: true });
     vi.stubGlobal("fetch", fetched);
-    vi.stubGlobal("caches", { open: async () => ({ put }) });
+    vi.stubGlobal("caches", {
+      open: async () => ({ put, match: async () => picture() }),
+    });
     return { put, fetched };
   }
   const image = (url: string) => ({
@@ -232,6 +254,47 @@ describe("saving one picture", () => {
     const cache = browserImageCache(async () => picture(status));
     expect(await cache.save(image("https://site.example/1.png"))).toBe(outcome);
     expect(put).not.toHaveBeenCalled();
+  });
+
+  it("stops reading a site's picture once it is too large", async () => {
+    const megabyte = new Uint8Array(1024 * 1024);
+    let sent = 0;
+    const endless = () =>
+      new Response(
+        new ReadableStream({
+          pull(controller) {
+            sent += 1;
+            controller.enqueue(megabyte);
+          },
+        }),
+        { headers: { "content-type": "image/png" } },
+      );
+    const { put } = browser(async (url) =>
+      url.endsWith("declared.png")
+        ? new Response("bytes", {
+            headers: {
+              "content-type": "image/png",
+              "content-length": String(9 * 1024 * 1024),
+            },
+          })
+        : endless(),
+    );
+    const cache = browserImageCache(vi.fn());
+    expect(await cache.save(image("https://site.example/declared.png"))).toBe(
+      "missing",
+    );
+    expect(await cache.save(image("https://site.example/endless.png"))).toBe(
+      "missing",
+    );
+    expect(sent).toBeLessThan(12);
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it("measures a picture that is already saved", async () => {
+    browser(async () => picture());
+    expect(
+      await browserImageCache(vi.fn()).savedBytes("https://site.example/1.png"),
+    ).toBe(5);
   });
 
   it("saves nothing that arrives after sign-out", async () => {

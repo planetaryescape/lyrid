@@ -49,8 +49,12 @@ function createMemoryStore(): OfflineStore {
         .map(articleCard)
         .sort((a, b) => b.createdAt - a.createdAt);
     },
-    async putArticle(record) {
-      articles.set(record.articleId, record);
+    async putArticle(record, merge) {
+      const stored = articles.get(record.articleId);
+      articles.set(
+        record.articleId,
+        merge && stored?.readerId === record.readerId ? merge(stored) : record,
+      );
     },
     async updateArticle(readerId, articleId, change) {
       const record = articles.get(articleId);
@@ -196,6 +200,7 @@ function createFakeAdapter(
     drainCheckpoints: vi.fn(async () => {}),
     imageCache: () => ({
       savedUrls: async () => new Set(),
+      savedBytes: async () => 0,
       remove: async () => {},
       save: async () => "later",
     }),
@@ -528,6 +533,36 @@ describe("offline sync engine", () => {
     expect((await store.getArticle("a1"))?.resume?.percent).toBe(80);
   });
 
+  it("keeps a place saved on this device while the item was downloading", async () => {
+    const store = createMemoryStore();
+    const at = (percent: number, lastActivityAt: number, version: string) => ({
+      ...entryFor("a1", version),
+      resume: { percent, lastActivityAt },
+    });
+    await syncUnreadLibrary(
+      store,
+      library([at(10, 100, "v1")]),
+      "default_user",
+    );
+    const put = store.putArticle;
+    store.putArticle = async (record, merge) => {
+      await store.updateArticle("default_user", "a1", (stored) => ({
+        ...stored,
+        resume: { percent: 60, lastActivityAt: 300 },
+      }));
+      await put(record, merge);
+    };
+
+    await syncUnreadLibrary(
+      store,
+      library([at(20, 200, "v2")]),
+      "default_user",
+    );
+    const saved = await store.getArticle("a1");
+    expect(saved?.manifestVersion).toBe("v2");
+    expect(saved?.resume).toEqual({ percent: 60, lastActivityAt: 300 });
+  });
+
   it("downloads only the book part that changed on another device", async () => {
     const store = createMemoryStore();
     const book = { unit: 0, nextUnit: 0, units: 10 };
@@ -603,6 +638,30 @@ describe("offline sync engine", () => {
     expect(
       (await store.getArticle("a1"))?.highlights.map(({ _id }) => _id),
     ).toEqual(["first", "second"]);
+  });
+
+  it("stops asking for more marks once the download is stopped", async () => {
+    const store = createMemoryStore();
+    const stopping = new AbortController();
+    const adapter = library([entryFor("a1", "v1")]);
+    const fetchBundle = adapter.fetchArticleBundle;
+    adapter.fetchArticleBundle = async (id) => {
+      const bundle = await fetchBundle(id);
+      return bundle && { ...bundle, marginaliaComplete: false };
+    };
+    const fetchPage = vi.fn(async () => {
+      stopping.abort();
+      return { page: [], isDone: false, continueCursor: "more" };
+    });
+    adapter.fetchMarginaliaPage =
+      fetchPage as OfflineSyncAdapter["fetchMarginaliaPage"];
+
+    await syncUnreadLibrary(store, adapter, "default_user", {
+      signal: stopping.signal,
+    });
+
+    expect(fetchPage).toHaveBeenCalledTimes(1);
+    expect(await store.getArticle("a1")).toBeNull();
   });
 
   it("lists every picture of an article and of a book with many", async () => {

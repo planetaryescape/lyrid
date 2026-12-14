@@ -352,10 +352,12 @@ export async function flushOfflineOutbox(
 
 async function everyPage<T>(
   fetchPage: (cursor: string | null) => Promise<Page<T>>,
+  signal: AbortSignal | undefined,
 ): Promise<T[]> {
   const rows: T[] = [];
   let cursor: string | null = null;
   while (true) {
+    signal?.throwIfAborted();
     const { page, isDone, continueCursor }: Page<T> = await fetchPage(cursor);
     rows.push(...page);
     if (isDone) return rows;
@@ -368,19 +370,22 @@ async function wholeMarginalia(
   articleId: string,
   unitIndex: number | undefined,
   bundle: OfflineMarginalia & { marginaliaComplete: boolean },
+  signal: AbortSignal | undefined,
 ): Promise<OfflineMarginalia> {
   const { annotations, highlights, notes, threads } = bundle;
   if (bundle.marginaliaComplete)
     return { annotations, highlights, notes, threads };
   const every = <K extends MarginaliaKind>(kind: K) =>
-    everyPage<OfflineMarginalia[K][number]>((cursor) =>
-      adapter.fetchMarginaliaPage({
-        articleId,
-        unitIndex,
-        kind,
-        cursor,
-        numItems: MARGINALIA_PAGE_SIZE,
-      }),
+    everyPage<OfflineMarginalia[K][number]>(
+      (cursor) =>
+        adapter.fetchMarginaliaPage({
+          articleId,
+          unitIndex,
+          kind,
+          cursor,
+          numItems: MARGINALIA_PAGE_SIZE,
+        }),
+      signal,
     );
   return {
     annotations: await every("annotations"),
@@ -394,11 +399,14 @@ async function wholeImageUrls(
   adapter: OfflineSyncAdapter,
   articleId: string,
   bundle: ArticleBundleResponse,
+  signal: AbortSignal | undefined,
 ) {
   if (!bundle.isBook) return articleImageUrls(bundle.article.contentHtml ?? "");
   if (bundle.imagesComplete) return bundle.imageUrls;
-  return everyPage((cursor) =>
-    adapter.fetchBookImagePage(articleId, cursor, BOOK_IMAGE_PAGE_SIZE),
+  return everyPage(
+    (cursor) =>
+      adapter.fetchBookImagePage(articleId, cursor, BOOK_IMAGE_PAGE_SIZE),
+    signal,
   );
 }
 
@@ -430,10 +438,11 @@ async function downloadArticle(
   adapter: OfflineSyncAdapter,
   articleId: string,
   bundle: ArticleBundleResponse,
+  signal: AbortSignal | undefined,
 ) {
   const [marginalia, imageUrls] = await Promise.all([
-    wholeMarginalia(adapter, articleId, undefined, bundle),
-    wholeImageUrls(adapter, articleId, bundle),
+    wholeMarginalia(adapter, articleId, undefined, bundle, signal),
+    wholeImageUrls(adapter, articleId, bundle, signal),
   ]);
   return {
     article: bundle.article,
@@ -457,6 +466,7 @@ async function downloadUnit(
   articleId: string,
   unitIndex: number,
   syncedAt: number,
+  signal: AbortSignal | undefined,
 ): Promise<OfflineBookUnitRecord | null> {
   const bundle = await adapter.fetchBookUnitBundle(articleId, unitIndex);
   if (!bundle) return null;
@@ -475,7 +485,7 @@ async function downloadUnit(
     estimatedReadMinutes: bundle.estimatedReadMinutes,
     annotationStatus: bundle.annotationStatus,
     revision: bundle.revision,
-    ...(await wholeMarginalia(adapter, articleId, unitIndex, bundle)),
+    ...(await wholeMarginalia(adapter, articleId, unitIndex, bundle, signal)),
     syncedAt,
   };
 }
@@ -492,11 +502,18 @@ export async function refreshOfflineItem(
   const [bundle, unit] = await Promise.all([
     adapter.fetchArticleBundle(articleId),
     existing.isBook && unitIndex !== undefined
-      ? downloadUnit(adapter, readerId, articleId, unitIndex, Date.now())
+      ? downloadUnit(
+          adapter,
+          readerId,
+          articleId,
+          unitIndex,
+          Date.now(),
+          signal,
+        )
       : null,
   ]);
   const fields = bundle
-    ? await downloadArticle(adapter, articleId, bundle)
+    ? await downloadArticle(adapter, articleId, bundle, signal)
     : null;
   if (signal?.aborted) return;
   if (unit) await store.putBookUnit(unit);
@@ -658,6 +675,7 @@ export async function syncUnreadLibrary(
         articleId,
         unitIndex,
         now,
+        options.signal,
       );
       if (!unit) throw new Error("A part of this book didn't download.");
       if (options.signal?.aborted) return;
@@ -668,13 +686,16 @@ export async function syncUnreadLibrary(
   const syncOne = async (entry: ManifestEntry) => {
     const bundle = await adapter.fetchArticleBundle(entry._id);
     if (!bundle) return;
-    const fields = await downloadArticle(adapter, entry._id, bundle);
+    const fields = await downloadArticle(
+      adapter,
+      entry._id,
+      bundle,
+      options.signal,
+    );
     if (bundle.isBook) await syncBookUnits(entry._id, bundle);
-    const before = await store.getArticle(entry._id);
     if (options.signal?.aborted) return;
-    await store.putArticle({
+    const downloaded = {
       ...fields,
-      ...newerPlace(before, fields),
       articleId: entry._id,
       readerId,
       manifestVersion: entry.contentVersion,
@@ -683,7 +704,11 @@ export async function syncUnreadLibrary(
       createdAt: entry.createdAt,
       syncedAt: now,
       readingTimeZone: bundle.readingTimeZone ?? readingTimeZone,
-    });
+    };
+    await store.putArticle(downloaded, (stored) => ({
+      ...downloaded,
+      ...newerPlace(stored, fields),
+    }));
     syncedCount += 1;
     if (bundle.isBook) syncedBooks += 1;
     report();

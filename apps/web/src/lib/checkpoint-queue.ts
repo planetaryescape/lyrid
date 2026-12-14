@@ -1,11 +1,14 @@
 import {
+  ARTICLE_NOT_FOUND,
   furthestParagraph,
   mergeDwell,
   mergePageCredit,
   type ReadingCheckpoint,
   readingCheckpointSchema,
 } from "@marginalia/backend/reading-activity";
+import { ConvexError } from "convex/values";
 import { z } from "zod";
+import { tokenSessionGeneration } from "./convex-token";
 
 const queuedCheckpointSchema = readingCheckpointSchema.extend({
   readerId: z.string().min(1).optional().catch(undefined),
@@ -183,8 +186,9 @@ export function forgetCheckpoints(readerId: string) {
   changeOlderQueues(others);
 }
 
+const articleGone = z.object({ code: z.literal(ARTICLE_NOT_FOUND) });
 const articleIsGone = (error: unknown) =>
-  error instanceof Error && error.message.includes("Article not found");
+  error instanceof ConvexError && articleGone.safeParse(error.data).success;
 
 /** One foreground sender across startup, online, periodic, cleanup and Done.
  * Done sends its own cumulative snapshots first, never a backlog of other visits.
@@ -196,6 +200,8 @@ export function drainCheckpoints(
   priority?: ReadingCheckpoint[],
 ) {
   if (priority) priorityPending++;
+  const session = tokenSessionGeneration();
+  const sameSession = () => tokenSessionGeneration() === session;
   const run = tail
     .catch(() => {})
     .then(async () => {
@@ -213,12 +219,13 @@ export function drainCheckpoints(
       const acknowledged: ReadingCheckpoint[] = [];
       try {
         for (const entry of batch) {
-          if (!priority && priorityPending) break;
+          if ((!priority && priorityPending) || !sameSession()) break;
           const { readerId: owner, ...checkpoint } = entry;
           try {
             await send(checkpoint);
           } catch (error) {
-            if (priority || !articleIsGone(error)) throw error;
+            if (priority || !articleIsGone(error) || !sameSession())
+              throw error;
             if (!owner && Date.now() - entry.updatedAt < UNCLAIMED_MS) {
               refusedThisVisit.add(refusalKey(readerId, entry));
               continue;

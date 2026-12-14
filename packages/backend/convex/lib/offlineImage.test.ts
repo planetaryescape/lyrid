@@ -24,6 +24,22 @@ describe("articleImageUrls", () => {
     ]);
   });
 
+  it("takes the address from the picture's own src", () => {
+    expect(
+      articleImageUrls(
+        `<img alt="src='https://wrong.example.com/x.png'" data-note='src="https://other.example.com/y.png"' SRC="https://cdn.example.com/right.png" src="https://late.example.com/z.png">`,
+      ),
+    ).toEqual(["https://cdn.example.com/right.png"]);
+  });
+
+  it("reads character references the way a browser does", () => {
+    expect(
+      articleImageUrls(
+        `<img src="https://cdn.example.com/a&#63;w=1&#x26;h=2&amp;amp;q=&quot;">`,
+      ),
+    ).toEqual(["https://cdn.example.com/a?w=1&h=2&amp;q=%22"]);
+  });
+
   it.each([
     "/relative.png",
     "data:image/png;base64,AAAA",
