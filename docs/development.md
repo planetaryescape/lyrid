@@ -17,6 +17,7 @@ Get the app running with [the README](../README.md#run-locally) first. Use your 
 | `VAULT_INDEXER_API_KEY` | Convex deployment and local indexer environment, matching values | Authenticated vault index uploads and hash reads |
 | `CONVEX_SITE_URL` | Local indexer environment | Vault HTTP endpoints, not the `.convex.cloud` URL |
 | `VAULT_PATH` | Local indexer environment, or `--vault` argument | Vault directory to index |
+| `READER_ORIGINS` | Convex deployment environment | The web origins that may call the backend's HTTP routes; see [operations](operations.md) |
 
 Only deployment URLs belong in public web variables. Never prefix provider keys with `NEXT_PUBLIC_`, put secrets in docs, or commit a populated environment file. Use your password manager to inject secrets, or an ignored local env file.
 
@@ -58,7 +59,7 @@ cp .env.example .env.local
 bun --env-file=.env.local run --cwd packages/vault-indexer index --vault /absolute/path/to/vault --dry-run
 ```
 
-Expected: lists of files that would be updated or removed from the remote index, ending with **no remote data changed**. Dry run needs the site URL and matching vault key, but not the provider key. Read the list before proceeding:
+Expected: lists of files that would be updated or removed from the remote index, ending with a line that starts with `Dry run (no embeddings or writes):` and gives the counts. Dry run needs the site URL and matching vault key, but not the provider key. Read the list before proceeding:
 
 ```bash
 bun --env-file=.env.local run --cwd packages/vault-indexer index --vault /absolute/path/to/vault
@@ -66,7 +67,7 @@ bun --env-file=.env.local run --cwd packages/vault-indexer index --vault /absolu
 
 Unchanged files are skipped by hash. A changed file replaces its remote chunks only after all its embeddings succeed, in one Convex transaction. Partial embedding/upload failures leave its previous index and exit non-zero for retry. Files missing from the eligible local note list have their remote chunks deleted, so pointing at the wrong vault can remove the prior index. One deployment holds one vault, in the owner's library only: the vault key is deployment-wide and the upload endpoints always write to the owner (`convex/http.ts`), so other readers can't index a vault yet.
 
-The scanner skips `.obsidian`, `.git`, `.smart-env`, `.smart-connections`, `Extras`, `node_modules` and Markdown files over 100KB. A read/frontmatter error aborts the scan before remote changes, rather than mistaking that file for a deletion. The chunker may skip small sections in multi-section notes and does not split a single oversized paragraph. Replacement accepts at most 128 chunks per file and requires 1536-dimensional vectors. Empty notes have no chunks and do not replace an old nonempty index. See [limitations](limitations.md) before treating the index as a complete copy of a vault.
+The scanner skips `.obsidian`, `.git`, `.smart-env`, `.smart-connections`, `Extras`, `node_modules` and Markdown files over 100KB. A read or frontmatter error stops the run before any removal, so that file is not mistaken for a deletion. Files uploaded before the error stay. The chunker keeps short sections and splits long text to fit its size limit. Replacement accepts at most 128 chunks per file and requires 1536-dimensional vectors. Empty notes have no chunks and do not replace an old nonempty index. See [limitations](limitations.md) before treating the index as a complete copy of a vault.
 
 ## Commands
 
