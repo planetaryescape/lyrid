@@ -16,7 +16,9 @@ extension AccountReader {
     if refresh || state.unit != nil {
       var current = bootstrap
       if current == nil { current = try await query("readerBootstrap:get", scope) }
-      guard let current, current.article?._id == state.article,
+      guard let current else { throw ReaderError.gone }
+      gone.remove(id)
+      guard current.article?._id == state.article,
         current.unitIndex == state.unit, current.unitKey == state.unitKey
       else { throw ReaderError.changed }
       updated.feed = current.feed
@@ -163,7 +165,7 @@ extension AccountReader {
     updated.summary = now.summary
     updated.audioPosition = now.audioPosition
     updated.sync = state
-    library.stories[index] = updated
+    library.stories[index] = updated.holdingOnlyItsOwnWords()
     try library.persist()
     if updated.dictionaryLookups?.isEmpty == false { try await flushDefinitions(id) }
     if let latest = library.stories.first(where: { $0.id == id }), state.pending(latest) {
@@ -237,7 +239,7 @@ extension AccountReader {
     state.position = story.position
   }
 
-  static func noteHTML(_ text: String) -> String {
+  nonisolated static func noteHTML(_ text: String) -> String {
     "<p>"
       + text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(
         of: "<", with: "&lt;"
@@ -380,7 +382,14 @@ extension AccountReader {
         let previous = rows.first { $0._id == state.answerIDs[i] }
         let extended = (previous?.turns.count ?? 0) > 1
         let suffix = extended ? "-" + (previous?._id ?? "") : ""
-        args["answerId"] = story.id.uuidString + "-\(i)" + suffix
+        let usual = story.id.uuidString + "-\(i)" + suffix
+        var name = extended ? usual : previous?.answerId ?? usual
+        while let taken = rows.first(where: {
+          $0.answerId == name && $0._id != previous?._id && $0.turns.first?.content != value
+        }) {
+          name += "-" + taken._id
+        }
+        args["answerId"] = name
         args["mode"] = "ask"
         args["selection"] = story.paragraphs[i]
         args["paragraphIndex"] = story.shared(i)

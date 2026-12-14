@@ -60,18 +60,18 @@ struct DeviceDictionary: View {
       }
     }
     .listStyle(.plain)
-    .searchable(text: $query, prompt: "Word, meaning or article")
+    .searching($query, prompt: "Word, meaning or article")
     .navigationTitle("Device dictionary")
     .overlay {
       if entries.isEmpty {
         if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-          ContentUnavailableView(
+          PaperBlank(
             "No words yet", systemImage: "character.book.closed",
             description: Text(
-              "Use Define on device in a local article. Account definitions appear in the reading room."
+              "Select a word in a downloaded article, then choose Define. Words from your account articles are in the reading room dictionary."
             ))
         } else {
-          ContentUnavailableView.search(text: query)
+          PaperBlank(search: query)
         }
       }
     }

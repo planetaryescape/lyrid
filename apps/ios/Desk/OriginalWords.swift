@@ -11,7 +11,8 @@ struct OriginalWords: View {
         "These are the words of the source text. No link between an English word and an original word is assumed. Choose a word to see its pronunciation and dictionary entry."
       ).font(.footnote).foregroundStyle(DeskColor.muted)
       PaperField("Single verse") {
-        TextField("John 3:16", text: $place).autocorrectionDisabled().onSubmit(load)
+        TextField("John 3:16", text: $place, prompt: .quiet("John 3:16")).autocorrectionDisabled()
+          .onSubmit(load)
       }
       Button(lookup.loading ? "Loading words…" : "Load original words", action: load)
         .buttonStyle(DeskButton()).disabled(lookup.loading || place.trimmed.isEmpty)

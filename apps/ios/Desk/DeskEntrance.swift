@@ -1,6 +1,6 @@
 import Foundation
-import Observation
 import OSLog
+import Observation
 import WidgetKit
 
 @MainActor final class DeskEntrance {
@@ -11,6 +11,8 @@ import WidgetKit
   private let door: DeskDoor
   private let preferences: UserDefaults
   private let spotlight: SpotlightShelf
+  private let look: DeskLook
+  private let reload: () -> Void
   private var pending: Task<Void, Never>?
   private var shown: DeskGlance?
   private var latest = 0
@@ -18,13 +20,16 @@ import WidgetKit
 
   init(
     library: Library, player: Narrator, door: DeskDoor, preferences: UserDefaults = .standard,
-    spotlight: SpotlightShelf = SpotlightShelf()
+    spotlight: SpotlightShelf = SpotlightShelf(), look: DeskLook = .shared,
+    reload: @escaping () -> Void = { WidgetCenter.shared.reloadAllTimelines() }
   ) {
     self.library = library
     self.player = player
     self.door = door
     self.preferences = preferences
     self.spotlight = spotlight
+    self.look = look
+    self.reload = reload
   }
 
   var settled: Bool {
@@ -43,6 +48,18 @@ import WidgetKit
     door.listen = { [weak self] id in try self?.listen(id) ?? .empty }
     watch()
     publish()
+    dress()
+  }
+
+  func dress() {
+    withObservationTracking {
+      _ = look.theme
+    } onChange: { [weak self] in
+      Task { @MainActor in self?.dress() }
+    }
+    do { if try look.share() { reload() } } catch {
+      log.error("Theme sharing failed: \(error.localizedDescription, privacy: .public)")
+    }
   }
 
   enum Lookup {
@@ -57,7 +74,8 @@ import WidgetKit
     if id != nil { return known.map(Lookup.found) ?? (settled ? .empty : .locked) }
     if !settled, wanted != nil, known == nil { return .locked }
     let deck = DeskDeck(stories: library.stories, lastRead: lastRead)
-    if let offer = deck.offers.first, let story = library.stories.first(where: { $0.id == offer.id })
+    if let offer = deck.offers.first,
+      let story = library.stories.first(where: { $0.id == offer.id })
     {
       return .found(story)
     }
@@ -87,7 +105,8 @@ import WidgetKit
     let share = story.position > 0 ? Double(story.position) / Double(story.paragraphs.count) : 0
     return DeskGlance(
       current: DeskGlance.Piece(
-        id: story.id, title: String(story.title.prefix(160)), source: String(story.source.prefix(80)),
+        id: story.id, title: String(story.title.prefix(160)),
+        source: String(story.source.prefix(80)),
         minutes: offer.minutes, progress: (share * 50).rounded() / 50))
   }
 
@@ -123,7 +142,7 @@ import WidgetKit
       do {
         try glance.write()
         shown = glance
-        WidgetCenter.shared.reloadAllTimelines()
+        reload()
       } catch { log.error("Widget glance failed: \(error.localizedDescription, privacy: .public)") }
     }
     do { try await spotlight.update(stories) } catch {

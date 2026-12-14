@@ -174,7 +174,8 @@ final class BlockReader: NodeVisitor {
   private func picture(_ element: Element) {
     let names = ["src", "data-src", "data-original"]
     let found = names.compactMap { name -> URL? in
-      let address = (try? element.absUrl(name)).flatMap { $0.isEmpty ? nil : $0 }
+      let address =
+        (try? element.absUrl(name)).flatMap { $0.isEmpty ? nil : $0 }
         ?? (try? element.attr(name)) ?? ""
       guard let url = URL(string: address), ["http", "https"].contains(url.scheme?.lowercased())
       else { return nil }

@@ -1,3 +1,4 @@
+import { ConvexError } from "convex/values";
 import { z } from "zod";
 import type { BibleReference } from "./bible";
 import {
@@ -48,7 +49,7 @@ export function bibleTranslations() {
 export function requireTranslation(code: string): TranslationCode {
   const parsed = translationCode.parse(code);
   if (!bibleTranslations().some((t) => t.code === parsed && t.available))
-    throw new Error(
+    throw new ConvexError(
       "That translation needs publisher permission and API access before it can be used here.",
     );
   return parsed;
@@ -82,7 +83,9 @@ export async function fetchBiblePassage(
   requireTranslation(code);
   // Licensed Scripture is deliberately excluded from the saved-article/AI path.
   if (code !== "web")
-    throw new Error("Open this translation in the reading-only Bible reader.");
+    throw new ConvexError(
+      "Open this translation in the reading-only Bible reader.",
+    );
   if (code === "web") {
     const url = `https://bible-api.com/data/web/${ref.bookId}/${ref.chapter}`;
     const chapters = await Promise.all(
@@ -101,7 +104,7 @@ export async function fetchBiblePassage(
                   (v) => v.book_id !== ref.bookId || v.chapter !== chapter,
                 )
               )
-                throw new Error(
+                throw new ConvexError(
                   "The Bible text service returned a different passage. Please try again.",
                 );
             },
@@ -120,7 +123,7 @@ export async function fetchBiblePassage(
                 },
               );
               if (!response.ok)
-                throw new Error(
+                throw new ConvexError(
                   response.status === 404
                     ? "That passage wasn't found. Check the chapter and verse numbers."
                     : response.status === 429
@@ -136,7 +139,7 @@ export async function fetchBiblePassage(
               (v) => v.book_id !== ref.bookId || v.chapter !== chapter,
             )
           )
-            throw new Error(
+            throw new ConvexError(
               "The Bible text service returned a different passage. Please try again.",
             );
           return verses;
@@ -151,14 +154,18 @@ export async function fetchBiblePassage(
           (v.verse >= ref.verse && v.verse <= (ref.endVerse ?? ref.verse)),
       );
     if (!verses.length)
-      throw new Error("That verse range wasn't found in this translation.");
+      throw new ConvexError(
+        "That verse range wasn't found in this translation.",
+      );
     if (
       ref.verse !== undefined &&
       (verses[0].verse !== ref.verse ||
         verses.at(-1)?.verse !== ref.endVerse ||
         verses.length !== (ref.endVerse ?? ref.verse) - ref.verse + 1)
     )
-      throw new Error("That verse range wasn't found in this translation.");
+      throw new ConvexError(
+        "That verse range wasn't found in this translation.",
+      );
     const content = verses
       .map((v) => `${v.chapter}:${v.verse} ${v.text}`)
       .join("\n\n");
@@ -176,5 +183,5 @@ export async function fetchBiblePassage(
       url,
     };
   }
-  throw new Error("This translation isn't available.");
+  throw new ConvexError("This translation isn't available.");
 }

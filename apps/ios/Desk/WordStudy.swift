@@ -31,7 +31,9 @@ struct WordStudy: View {
       PaperList {
         Section("English meaning") {
           PaperField("English word") {
-            TextField("One word from the verse", text: $english).plainInput()
+            TextField(
+              "One word from the verse", text: $english, prompt: .quiet("One word from the verse")
+            ).plainInput()
               .onSubmit(define)
           }
           Button(lookup.defining ? "Looking up the word…" : "Define", action: define)

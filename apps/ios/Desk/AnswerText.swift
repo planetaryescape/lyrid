@@ -5,27 +5,40 @@ enum AnswerText {
     let id: Int
     var text: String
     var items = [String]()
+    var marks = [String]()
   }
 
   static let passage = "marginalia-passage"
 
   static func blocks(_ text: String) -> [Block] {
-    text.trimmed.replacing("\r\n", with: "\n").split(separator: /\n\s*\n+/).enumerated().map {
-      index, part in
-      let lines = part.split(separator: "\n").map(String.init)
-      let bullet = /^\s*[-*•]\s+/
-      let items = lines.filter { $0.prefixMatch(of: bullet) != nil }
-      guard items.count > 1 else {
-        return Block(id: index, text: lines.map { heading($0) }.joined(separator: " "))
-      }
-      let lead = lines.filter { $0.prefixMatch(of: bullet) == nil }.joined(separator: " ")
-      return Block(id: index, text: lead, items: items.map { $0.replacing(bullet, with: "") })
+    var blocks = [Block]()
+    var fresh = true
+    func open() {
+      if fresh { blocks.append(Block(id: blocks.count, text: "")) }
+      fresh = false
     }
-  }
-
-  private static func heading(_ line: String) -> String {
-    guard let mark = line.prefixMatch(of: /^#{1,6}\s+/) else { return line }
-    return "**" + line[mark.range.upperBound...] + "**"
+    for line in text.trimmed.replacing("\r\n", with: "\n").components(separatedBy: "\n") {
+      if line.trimmed.isEmpty {
+        fresh = true
+      } else if let mark = line.prefixMatch(of: /\s*#{1,6}\s+/) {
+        let words = line[mark.range.upperBound...].replacing(/(\*\*|\s+#+\s*$)/, with: "")
+        blocks.append(Block(id: blocks.count, text: "**" + words + "**"))
+        fresh = true
+      } else if let mark = line.prefixMatch(of: /\s*(?:[-*•]|(\d{1,2})[.)])\s+/) {
+        open()
+        blocks[blocks.count - 1].items.append(String(line[mark.range.upperBound...]))
+        blocks[blocks.count - 1].marks.append(mark.1.map { "\($0)." } ?? "•")
+      } else {
+        open()
+        let last = blocks.count - 1
+        if let item = blocks[last].items.indices.last {
+          blocks[last].items[item] += " " + line.trimmed
+        } else {
+          blocks[last].text += (blocks[last].text.isEmpty ? "" : " ") + line
+        }
+      }
+    }
+    return blocks
   }
 
   static func inline(_ text: String) -> AttributedString {
@@ -68,7 +81,8 @@ struct AnswerView: View {
         }
         ForEach(block.items.indices, id: \.self) { index in
           HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text("•").foregroundStyle(DeskColor.muted).accessibilityHidden(true)
+            Text(block.marks[index]).foregroundStyle(DeskColor.muted)
+              .accessibilityHidden(block.marks[index] == "•")
             Text(AnswerText.inline(block.items[index]))
           }
         }

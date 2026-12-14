@@ -4,13 +4,14 @@ struct Margin: View {
   @Binding var story: Story
   let index: Int
   var selected: NSRange?
+  var reach: PassageSpan?
   let conversations: Conversations
   @Binding var question: String
   let jump: (Int) -> Void
   let visit: (URL) -> Void
+  let listen: () -> Void
   var study: (() -> Void)?
   @Environment(AccountReader.self) private var account
-  @Environment(Narrator.self) private var player
   @Environment(Library.self) private var library
   @Environment(\.dismiss) private var dismiss
   @AppStorage(Companion.deviceOnlyKey) private var deviceOnly = false
@@ -20,16 +21,24 @@ struct Margin: View {
   @State private var failure: String?
   @State private var editing: NoteDraft?
   @State private var remark: Annotation?
+  @State private var removing = false
 
   private var canAsk: Bool {
     !deviceOnly && account.canAnswer(story) || Insights.available
   }
 
-  private var end: Int { max(index, last ?? index) }
+  private var end: Int { max(index, last ?? reach?.end ?? index) }
 
   private var selection: String {
     let line = story.paragraphs[index]
-    guard end == index else { return story.paragraphs[index...end].joined(separator: "\n") }
+    guard end == index else {
+      let from = selected?.location ?? 0
+      let to = last == nil ? reach?.to : nil
+      return story.words(
+        in: PassageSpan(
+          index, NSRange(location: from, length: 0), through: end,
+          NSRange(location: 0, length: to ?? story.paragraphs[end].utf16.count)))
+    }
     if let selected, let part = Range(selected, in: line) { return String(line[part]) }
     return line
   }
@@ -48,14 +57,14 @@ struct Margin: View {
               Button("Simplify") { ask(.simplify) }
               Spacer()
               Button("Define") { defining = true }
-            }.buttonStyle(.borderless).frame(minHeight: 44)
+            }.buttonStyle(RoomyButton())
             if let study { Button("Study the words of this verse", action: study) }
             AskField(prompt: "Ask about this passage", text: $question) { ask(.ask, $0) }
             if let failure { Problem(failure) }
           }
         } else {
           Section {
-            Text(ReaderError.companion.localizedDescription).foregroundStyle(DeskColor.muted)
+            Problem(account.silence(deviceOnly: deviceOnly))
           }
         }
         ForEach(story.threads(at: index).reversed()) { thread in
@@ -83,6 +92,16 @@ struct Margin: View {
     .modifier(Autosave(value: story.notes))
   }
 
+  private var listening: some View {
+    Button("Listen", systemImage: "headphones", action: listen)
+  }
+
+  private var copying: some View {
+    Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = selection }
+  }
+
+  private var sharing: some View { ShareLink(item: selection) }
+
   private var passage: some View {
     Section {
       Text(selection).font(.system(.body, design: .serif)).textSelection(.enabled)
@@ -92,8 +111,8 @@ struct Margin: View {
             Button("Add the next paragraph") { last = end + 1 }
           }
           Spacer()
-          if end > index { Button("Reset") { last = nil } }
-        }.font(.subheadline).buttonStyle(.borderless).frame(minHeight: 44)
+          if last != nil { Button("Reset") { last = nil } }
+        }.font(.subheadline).buttonStyle(RoomyButton())
       }
       Toggle(
         "Highlight paragraph",
@@ -106,16 +125,20 @@ struct Margin: View {
             library.save()
           }))
       PassageMarks(story: $story, index: index)
-      HStack {
-        Button("Listen", systemImage: "headphones") {
-          player.start(story, at: index)
-          dismiss()
+      ViewThatFits(in: .horizontal) {
+        HStack {
+          listening
+          Spacer()
+          copying
+          Spacer()
+          sharing
         }
-        Spacer()
-        Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = selection }
-        Spacer()
-        ShareLink(item: selection)
-      }.buttonStyle(.borderless)
+        VStack(alignment: .leading, spacing: 4) {
+          listening
+          copying
+          sharing
+        }
+      }.labelStyle(SnugLabel()).buttonStyle(RoomyButton())
     }
   }
 
@@ -125,7 +148,8 @@ struct Margin: View {
         "Write a margin note",
         text: Binding(
           get: { story.notes[index] ?? "" },
-          set: { story.notes[index] = $0.isEmpty ? nil : $0 }), axis: .vertical
+          set: { story.notes[index] = $0.isEmpty ? nil : $0 }),
+        prompt: .quiet("Write a margin note"), axis: .vertical
       ).lineLimit(3...10).focused($writing)
       ForEach(story.accountNotes(at: index), id: \._id) { note in
         NoteRow(note: note) { editing = NoteDraft(note: note) }
@@ -142,7 +166,9 @@ struct Margin: View {
     let found = story.remarks(at: index)
     if !found.isEmpty {
       Section("Marginalia’s notes") {
-        ForEach(found) { item in AnnotationNote(remark: item) { remark = item }.padding(.vertical, 4) }
+        ForEach(found) { item in
+          AnnotationNote(remark: item) { remark = item }.padding(.vertical, 4)
+        }
       }
     }
     if let pencil = story.pencil?[index] {
@@ -160,10 +186,17 @@ struct Margin: View {
     if let kept = story.keptAnswers?[index] {
       Section("Kept from Marginalia") {
         AnswerView(text: kept, lead: false, jump: { leave($0) }, visit: leave)
-        Button("Remove", role: .destructive) {
-          story.keptAnswers?[index] = nil
-          library.save()
-        }.tint(DeskColor.loud)
+        Button("Remove", role: .destructive) { removing = true }.tint(DeskColor.loud)
+          .confirmationDialog(
+            "Delete this kept answer?", isPresented: $removing, titleVisibility: .visible
+          ) {
+            Button("Delete", role: .destructive) {
+              story.keptAnswers?[index] = nil
+              library.save()
+            }
+          } message: {
+            Text("This deletes it from your notes.")
+          }
       }
     }
   }

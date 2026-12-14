@@ -94,11 +94,11 @@ struct PassageShelf: View {
         VStack(alignment: .leading, spacing: 8) {
           HStack {
             Button(item.reference) { perform(item, removing: false) }
-              .font(.system(.title3, design: .serif)).frame(minHeight: 44)
+              .font(.system(.title3, design: .serif)).buttonStyle(RoomyButton())
             Spacer()
             if item.id == passages.busy { ProgressView() }
             Button("Remove", systemImage: "bookmark.slash") { removing = item }
-              .labelStyle(.iconOnly).frame(width: 44, height: 44)
+              .buttonStyle(RoomyIcon())
               .accessibilityLabel("Remove \(item.reference) from saved passages")
               .confirmationDialog(
                 "Remove \(item.reference) from saved passages?",
@@ -123,7 +123,9 @@ struct PassageShelf: View {
             }
             Text(origin.reason).foregroundStyle(DeskColor.muted)
           }.font(.subheadline)
-          if let error = passages.actionError, let action = passages.failedAction, action.0.id == item.id {
+          if let error = passages.actionError, let action = passages.failedAction,
+            action.0.id == item.id
+          {
             RetryRow(message: error) { perform(item, removing: action.1) }
           }
         }.buttonStyle(.borderless).disabled(passages.busy != nil)

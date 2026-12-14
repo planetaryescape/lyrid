@@ -558,14 +558,16 @@ private struct Commonplace: View {
       .listStyle(.plain)
       .overlay { empty(groups.isEmpty && hits.isEmpty) }
       .navigationTitle("Notes")
-      .searchable(text: $text, prompt: "Search your notes")
+      .searching($text, prompt: "Search your notes")
       .refreshable { await notebook.refresh() }
       .toolbar {
         ToolbarItemGroup(placement: .primaryAction) {
           if hasLocal {
             Button("Notes on this device", systemImage: "iphone") { local = true }
           }
-          Button("Map of ideas", systemImage: "point.3.connected.trianglepath.dotted") { list = false }
+          Button("Map of ideas", systemImage: "point.3.connected.trianglepath.dotted") {
+            list = false
+          }
         }
       }
     }
@@ -605,12 +607,13 @@ private struct Commonplace: View {
       } message: { problem in
         Text(problem.reason)
       }
-      .confirmationDialog(
+      .alert(
         deleting?.rank == 2 ? "Delete this answer?" : "Delete this note?",
         isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
-        titleVisibility: .visible, presenting: deleting
+        presenting: deleting
       ) { item in
         Button("Delete", role: .destructive) { Task { await notebook.delete(item) } }
+        Button("Cancel", role: .cancel) {}
       } message: { _ in
         Text("This deletes it from your account.")
       }
@@ -755,7 +758,7 @@ private struct Commonplace: View {
     HStack {
       Text(message).font(.subheadline)
       Spacer()
-      Button("Retry") { Task { await run() } }.buttonStyle(.borderless)
+      Button("Try again") { Task { await run() } }.buttonStyle(RoomyButton())
     }
     .frame(minHeight: 44)
   }
@@ -764,10 +767,10 @@ private struct Commonplace: View {
     if nothing {
       if !notebook.loaded {
         if let failure = notebook.failure {
-          ContentUnavailableView {
+          PaperBlank {
             Label(failure.message, systemImage: "wifi.slash")
           } actions: {
-            Button("Retry") { Task { await notebook.refresh() } }
+            Button("Try again") { Task { await notebook.refresh() } }
             if hasLocal { Button("Notes on this device") { local = true } }
           }
         } else {
@@ -775,10 +778,10 @@ private struct Commonplace: View {
         }
       } else if !query.isEmpty {
         if notebook.settled(text) && !notebook.hasMore {
-          ContentUnavailableView.search(text: query)
+          PaperBlank(search: query)
         }
       } else if !notebook.hasMore && notebook.failure == nil {
-        ContentUnavailableView(
+        PaperBlank(
           "No notes yet", systemImage: "pencil.line",
           description: Text("Highlight text while reading to create notes."))
       }
@@ -791,12 +794,13 @@ private struct Commonplace: View {
     Task {
       defer { opening = nil }
       do {
-        let story = try await account.readArticle(place.article, unit: place.unit)
-        guard account.owner == owner else { return }
-        open(story, place.index(in: story), place)
+        try await AccountCopy.open(
+          place.article, unit: place.unit, signedIn: account.owner == owner,
+          stories: library.stories,
+          read: { try await account.readArticle($0, unit: $1) }
+        ) { story in open(story, place.index(in: story), place) }
       } catch {
-        guard account.owner == owner else { return }
-        stuck = (place, error.localizedDescription)
+        stuck = (place, error.plain)
       }
     }
   }
@@ -829,7 +833,7 @@ private struct WholeNote: View {
 
   var body: some View {
     Button("Read the whole note") { showing = true }
-      .font(.subheadline).buttonStyle(.borderless).frame(minHeight: 44).padding(.leading, 12)
+      .font(.subheadline).buttonStyle(RoomyButton()).padding(.leading, 12)
       .sheet(isPresented: $showing) {
         NavigationStack {
           Fetched(gone: "This note is no longer available.") {
@@ -838,7 +842,8 @@ private struct WholeNote: View {
             ScrollView {
               NoteText(note: note, text: body.contentPlain).textSelection(.enabled)
                 .frame(maxWidth: 660, alignment: .leading).padding()
-            }
+                .frame(maxWidth: .infinity)
+            }.onPaper()
           }
           .navigationTitle("Your note").navigationBarTitleDisplayMode(.inline)
           .toolbar {
@@ -963,7 +968,7 @@ private struct Fetched<Value, Content: View>: View {
         HStack {
           Text("Couldn’t load the full text.").font(.subheadline)
           Spacer()
-          Button("Retry") { attempt += 1 }.buttonStyle(.borderless)
+          Button("Try again") { attempt += 1 }.buttonStyle(RoomyButton())
         }
         .frame(minHeight: 44).padding(.horizontal, 4)
       } else if finished {

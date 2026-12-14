@@ -70,6 +70,8 @@ extension LineLook.Block {
 
 @MainActor final class AccountSpeech {
   struct Prepared: Decodable { let text: String }
+  private static let ahead = 4
+  private static let tries = 3
   let segments: [SpeechSegment]
   let owner: String
   let article: String
@@ -77,6 +79,7 @@ extension LineLook.Block {
   private var voice: String?
   private var audio = [Int: Data]()
   private var requests = [Int: Task<Data, Error>]()
+  private var filling: Task<Void, Never>?
   var cursor = 0
 
   init?(story: Story, account: AccountReader) {
@@ -89,7 +92,14 @@ extension LineLook.Block {
     if segments.isEmpty { return nil }
   }
 
+  func rest(of paragraph: Int) -> String {
+    segments.dropFirst(cursor).filter { $0.paragraph == paragraph }.map(\.text)
+      .joined(separator: " ")
+  }
+
   func cancel() {
+    filling?.cancel()
+    filling = nil
     for request in requests.values { request.cancel() }
     requests.removeAll()
   }
@@ -97,10 +107,39 @@ extension LineLook.Block {
   func seek(_ paragraph: Int) {
     cancel()
     cursor = segments.firstIndex { $0.paragraph >= paragraph } ?? max(0, segments.count - 1)
-    audio = audio.filter { $0.key >= cursor && $0.key <= cursor + 3 }
+    audio = audio.filter { $0.key >= cursor && $0.key <= cursor + Self.ahead }
   }
 
   func load() async throws -> Data {
+    let position = cursor
+    var attempt = 1
+    while true {
+      do {
+        let bytes = try await clip(position)
+        fill(after: position)
+        return bytes
+      } catch {
+        try Task.checkCancellation()
+        guard attempt < Self.tries, !(error is CancellationError),
+          error as? ReaderError != .login, position == cursor
+        else { throw error }
+        try await Task.sleep(for: .milliseconds(400 * attempt))
+        attempt += 1
+      }
+    }
+  }
+
+  private func fill(after position: Int) {
+    filling?.cancel()
+    filling = Task { [weak self] in
+      for next in (position + 1)..<(position + 1 + Self.ahead) {
+        guard let self, !Task.isCancelled, self.segments.indices.contains(next) else { return }
+        do { _ = try await self.request(next).value } catch { return }
+      }
+    }
+  }
+
+  private func clip(_ position: Int) async throws -> Data {
     guard account.owner == owner else { throw ReaderError.login }
     if voice == nil {
       let catalogue: VoiceCatalogue = try await account.query("userSettings:getSpeechVoice")
@@ -108,14 +147,12 @@ extension LineLook.Block {
       guard account.owner == owner else { throw ReaderError.login }
       voice = catalogue.selected
     }
-    let position = cursor
     audio = audio.filter { $0.key >= position }
     let bytes = try await request(position).value
     try Task.checkCancellation()
     guard account.owner == owner, position == cursor else { throw CancellationError() }
     requests[position] = nil
     audio[position] = bytes
-    if segments.indices.contains(position + 1) { _ = request(position + 1) }
     return bytes
   }
 
