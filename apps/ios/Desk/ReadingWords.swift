@@ -78,3 +78,7 @@ enum ReadingWords {
     values.indices.reduce(0) { values[$1] > values[$0] ? $1 : $0 }
   }
 }
+
+extension Int {
+  func of(_ noun: String) -> String { "\(self) \(noun)\(self == 1 ? "" : "s")" }
+}

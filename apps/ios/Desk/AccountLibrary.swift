@@ -25,7 +25,7 @@ struct AccountLibrary: View {
             owner: owner, open: open, visit: visit, show: { path.append($0) }, request: $request
           ).id(owner)
         } else {
-          ContentUnavailableView {
+          PaperBlank {
             Label("Your library isn’t connected", systemImage: "books.vertical")
           } description: {
             Text("Sign in or reconnect to see your shelves. Your downloads are on this device.")
@@ -135,11 +135,12 @@ private struct AccountShelves: View {
       }
     }
     .listStyle(.plain)
-    .searchable(text: $search, prompt: "Title, text or topic")
+    .searching($search, prompt: "Title, text or topic")
     .onChange(of: request, initial: true) { _, value in
       guard let value else { return }
       tagged = value.tagged
       search = value.text
+      if let shelf = value.shelf { self.shelf = shelf }
       request = nil
     }
     .onChange(of: term) { if term.isEmpty { tagged = false } }
@@ -199,7 +200,7 @@ private struct AccountShelves: View {
       && (shelf != .saved
         || (passages.loaded && passages.items.isEmpty && !passages.failed && !passages.loading))
     {
-      ContentUnavailableView(
+      PaperBlank(
         "Nothing here yet", systemImage: "books.vertical", description: Text(shelf.empty)
       ).listRowSeparator(.hidden)
     }
@@ -254,7 +255,10 @@ private struct AccountShelves: View {
         archived = nil
         undoError = nil
         refresh()
-      } catch { undoError = error.localizedDescription }
+      } catch {
+        undoError = error.plain
+        refresh()
+      }
     }
   }
 
@@ -270,7 +274,7 @@ private struct AccountShelves: View {
         archived = archivedAt == nil ? nil : row
         undoError = nil
         refresh()
-      } catch { library.message = error.localizedDescription }
+      } catch { library.message = error.plain }
     }
   }
 
@@ -341,7 +345,8 @@ private struct AccountRow: View {
           .accessibilityElement(children: .ignore).accessibilityLabel("Rated \(rating) of 5")
       }
       if !row.details.isEmpty {
-        Text(row.details.joined(separator: " · ")).font(.subheadline).foregroundStyle(DeskColor.muted)
+        Text(row.details.joined(separator: " · ")).font(.subheadline).foregroundStyle(
+          DeskColor.muted)
       }
       if let note = row.note, !note.isEmpty {
         Text("“\(note)”").font(.callout).foregroundStyle(DeskColor.muted).lineLimit(2)

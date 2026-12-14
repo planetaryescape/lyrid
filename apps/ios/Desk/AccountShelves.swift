@@ -69,7 +69,7 @@ struct KeptEntry: Decodable {
     ShelfRow(
       id: article._id, title: article.title,
       details: [
-        article.author, ShelfRow.length(article.estimatedReadMinutes),
+        article.author?.nonEmpty, ShelfRow.length(article.estimatedReadMinutes),
         article.reading == true ? "Reading" : nil,
         article.annotationStatus == "pending" ? "Annotating" : nil,
       ].compactMap { $0 },
@@ -88,7 +88,9 @@ struct ImpressionEntry: Decodable {
   var row: ShelfRow {
     ShelfRow(
       id: articleId, title: title,
-      details: [author, tags.isEmpty ? nil : tags.joined(separator: ", ")].compactMap { $0 },
+      details: [
+        author?.nonEmpty, tags.isEmpty ? nil : tags.joined(separator: ", "),
+      ].compactMap { $0 },
       note: note, rating: rating.map { Int($0) })
   }
 }
@@ -105,7 +107,9 @@ struct SearchEntry: Decodable {
   var row: ShelfRow {
     ShelfRow(
       id: articleId, title: title,
-      details: [source ?? author, ShelfRow.length(minutes), status].compactMap { $0 },
+      details: [
+        source?.nonEmpty ?? author?.nonEmpty, ShelfRow.length(minutes), status,
+      ].compactMap { $0 },
       kind: ShelfRow.kind(url: url))
   }
 }
@@ -184,7 +188,7 @@ enum AccountShelf: String, CaseIterable {
       pageFailure = nil
       loaded = true
     } catch {
-      if current == generation && !Task.isCancelled { failure = error.localizedDescription }
+      if current == generation && !Task.isCancelled { failure = error.plain }
     }
   }
 
@@ -199,7 +203,7 @@ enum AccountShelf: String, CaseIterable {
       rows = Self.unique(rows + result.rows)
       self.cursor = result.cursor
     } catch {
-      if current == generation && !Task.isCancelled { pageFailure = error.localizedDescription }
+      if current == generation && !Task.isCancelled { pageFailure = error.plain }
     }
   }
 
@@ -306,10 +310,17 @@ struct OfflineCopies {
   private(set) var active: String?
   var failure: String?
   private(set) var failedID: String?
+  private(set) var retriable = false
   @ObservationIgnored private var task: Task<Void, Never>?
+  @ObservationIgnored private var work: (@MainActor () async throws -> Void)?
+
+  func again() {
+    if let failedID, let work { begin(failedID, work) }
+  }
 
   func begin(_ id: String, _ work: @escaping @MainActor () async throws -> Void) {
     guard active != id else { return }
+    self.work = work
     task?.cancel()
     active = id
     failure = nil
@@ -319,7 +330,8 @@ struct OfflineCopies {
       } catch {
         if !Task.isCancelled {
           failedID = id
-          failure = error.localizedDescription
+          retriable = error as? ReaderError != .gone
+          failure = error.plain
         }
       }
       if !Task.isCancelled { active = nil }

@@ -8,6 +8,8 @@ struct OfflineDesk: View {
   let signIn: () -> Void
   let visit: (URL) -> Void
   let choose: () -> Void
+  let unlock: () -> Void
+  let receive: (URL) -> Void
 
   @Environment(Library.self) private var library
   @Environment(AccountReader.self) private var account
@@ -30,6 +32,7 @@ struct OfflineDesk: View {
   @State private var height = 0.0
   @State private var visible = false
   @State private var fetching: URL?
+  @State private var attempt = Attempt.read
   @State private var failure: String?
   @State private var page: WaitingPage?
   @FocusState private var typing: Bool
@@ -38,7 +41,8 @@ struct OfflineDesk: View {
   init(
     lastRead: String, open: @escaping (Story) -> Void, add: @escaping () -> Void,
     importAccount: @escaping () -> Void, signIn: @escaping () -> Void,
-    visit: @escaping (URL) -> Void, choose: @escaping () -> Void
+    visit: @escaping (URL) -> Void, choose: @escaping () -> Void,
+    unlock: @escaping () -> Void, receive: @escaping (URL) -> Void
   ) {
     self.lastRead = lastRead
     self.open = open
@@ -47,6 +51,8 @@ struct OfflineDesk: View {
     self.signIn = signIn
     self.visit = visit
     self.choose = choose
+    self.unlock = unlock
+    self.receive = receive
   }
 
   private struct Request: Equatable {
@@ -62,6 +68,8 @@ struct OfflineDesk: View {
     let ask: AccountAsk?
     let deal: AccountDeal
   }
+
+  private enum Attempt { case read, adopt, keep }
 
   private struct Spread {
     let hand: DeskHand
@@ -139,7 +147,7 @@ struct OfflineDesk: View {
     }
     .animation(motion, value: typing)
     .onChange(of: time) { Feedback.shared.tap() }
-    .pdfDrop(isEnabled: !bibleOnly)
+    .documentDrop(isEnabled: !bibleOnly, receive: receive)
     .sheet(item: $page) { waiting in
       PageSave(url: waiting.url) { story in
         query = ""
@@ -196,34 +204,39 @@ struct OfflineDesk: View {
   }
 
   private var times: some View {
-    HStack(spacing: 0) {
-      ForEach(DeskTime.allCases) { choice in
-        if choice != .five { Spacer(minLength: 4) }
-        Button {
-          choose(time == choice ? nil : choice)
-        } label: {
-          HStack(alignment: .firstTextBaseline, spacing: 4) {
-            Text(choice.numeral)
-              .font(.system(size: numeral, design: .serif))
-            Text("min").font(.footnote)
-          }
-          .lineLimit(1)
-          .minimumScaleFactor(0.5)
-          .foregroundStyle(time == nil || time == choice ? DeskColor.ink : DeskColor.muted)
-          .padding(.bottom, 4)
-          .overlay(alignment: .bottom) {
-            Rectangle().fill(DeskColor.ink).frame(height: 1.5).opacity(time == choice ? 1 : 0)
-          }
-          .frame(minWidth: 44, minHeight: 52)
-          .contentShape(Rectangle())
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: 0) {
+        ForEach(DeskTime.allCases) { choice in
+          if choice != .five { Spacer(minLength: 4) }
+          minutes(choice)
         }
-        .buttonStyle(DeskPress())
-        .accessibilityLabel(choice.spoken)
-        .accessibilityHint(time == choice ? "Clears the time" : "Offers an article that fits")
-        .accessibilityAddTraits(time == choice ? .isSelected : [])
       }
+      FlowRow(spacing: 24) { ForEach(DeskTime.allCases) { minutes($0) } }
     }
     .animation(.easeOut(duration: 0.16), value: time)
+  }
+
+  private func minutes(_ choice: DeskTime) -> some View {
+    Button {
+      choose(time == choice ? nil : choice)
+    } label: {
+      HStack(alignment: .firstTextBaseline, spacing: 4) {
+        Text(choice.numeral).font(.system(size: numeral, design: .serif))
+        Text("min").font(.footnote)
+      }
+      .lineLimit(1)
+      .foregroundStyle(time == nil || time == choice ? DeskColor.ink : DeskColor.muted)
+      .padding(.bottom, 4)
+      .overlay(alignment: .bottom) {
+        Rectangle().fill(DeskColor.ink).frame(height: 1.5).opacity(time == choice ? 1 : 0)
+      }
+      .frame(minWidth: 44, minHeight: 52)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(DeskPress())
+    .accessibilityLabel(choice.spoken)
+    .accessibilityHint(time == choice ? "Clears the time" : "Offers an article that fits")
+    .accessibilityAddTraits(time == choice ? .isSelected : [])
   }
 
   private var slot: some View {
@@ -235,7 +248,9 @@ struct OfflineDesk: View {
       } else if resting, let item = imports.latest {
         DeskImportCard(model: imports, item: item, visit: visit, choose: choose)
       } else if let spread {
-        if let revisit = picks.deal.revisit, ask?.resting == true, current?.role != .resume, index == 0 {
+        if let revisit = picks.deal.revisit, ask?.resting == true, current?.role != .resume,
+          index == 0
+        {
           RevisitChoice(item: revisit, open: open) {
             reading += 1
           }.id(revisit.articleId)
@@ -365,8 +380,14 @@ struct OfflineDesk: View {
       Text(failure ?? "Downloads the article to this device, then opens it.")
         .font(.subheadline).foregroundStyle(failure == nil ? DeskColor.pencil : DeskColor.ink)
         .padding(.top, 10)
-      Button(fetching == url ? "Downloading…" : failure == nil ? "Read now" : "Retry") {
-        Task { await bring(url) }
+      Button(fetching == url ? "Downloading…" : failure == nil ? "Read now" : "Try again") {
+        Task {
+          switch failure == nil ? .read : attempt {
+          case .read: await bring(url)
+          case .adopt: await adopt(url)
+          case .keep: await keep(url)
+          }
+        }
       }
       .buttonStyle(DeskButton(primary: true))
       .disabled(fetching != nil)
@@ -377,16 +398,7 @@ struct OfflineDesk: View {
       }
       if account.owner != nil {
         Button("Save to account and read") {
-          Task {
-            fetching = url
-            defer { fetching = nil }
-            do {
-              let story = try await account.saveLink(url)
-              guard visible, link == url else { return }
-              query = ""
-              read(story)
-            } catch { failure = error.localizedDescription }
-          }
+          Task { await adopt(url) }
         }.buttonStyle(DeskLink()).disabled(fetching != nil)
         Button("Save for later") { Task { await keep(url) } }
           .buttonStyle(DeskLink()).disabled(fetching != nil)
@@ -402,7 +414,7 @@ struct OfflineDesk: View {
       HStack(spacing: 10) {
         Button("Previous") { move(-1) }.buttonStyle(DeskButton())
         if picks.deal.stalled {
-          Button("Retry") { Task { await picks.more(from: account) } }.buttonStyle(DeskButton())
+          Button("Try again") { Task { await picks.more(from: account) } }.buttonStyle(DeskButton())
         } else {
           Button("Start again") { restart() }.buttonStyle(DeskButton())
         }
@@ -461,8 +473,43 @@ struct OfflineDesk: View {
       message(
         "Your account did not load.", "Try again, or paste a link in the field below."
       ) {
-        Button("Retry") { reading += 1 }.buttonStyle(DeskButton(primary: true))
+        Button("Try again") { reading += 1 }.buttonStyle(DeskButton(primary: true))
         others
+      }
+    } else if library.stories.isEmpty, account.signedOut, account.offlineOwner != nil {
+      message(
+        "You’re signed out.",
+        unlocked
+          ? "Sign in to carry on. There are no downloads on this device."
+          : "Sign in to carry on. Your downloads are still on this device."
+      ) {
+        Button("Sign in", action: signIn).buttonStyle(DeskButton(primary: true))
+        if unlocked {
+          others
+        } else {
+          Button("Unlock my downloads", action: unlock).buttonStyle(DeskLink())
+        }
+      }
+    } else if library.stories.isEmpty, account.away {
+      message(
+        "You’re offline.",
+        unlocked || account.offlineOwner == nil
+          ? "Your account needs a connection. You can still paste text or open a PDF."
+          : "Unlock your downloads to read without a connection."
+      ) {
+        if unlocked || account.offlineOwner == nil {
+          Button("Try again") { account.reconnect() }.buttonStyle(DeskButton(primary: true))
+          others
+        } else {
+          Button("Unlock my downloads", action: unlock).buttonStyle(DeskButton(primary: true))
+          Button("Try again") { account.reconnect() }.buttonStyle(DeskLink())
+        }
+      }
+    } else if library.stories.isEmpty, account.offlineOwner != nil {
+      message("Opening your account.", "Your desk appears here in a moment.") {
+        if !unlocked {
+          Button("Read my downloads now", action: unlock).buttonStyle(DeskLink())
+        }
       }
     } else if library.stories.isEmpty {
       message(
@@ -484,6 +531,8 @@ struct OfflineDesk: View {
     }
   }
 
+  private var unlocked: Bool { library.activeAccount != nil }
+
   private var firstRun: (title: String, detail: String)? {
     switch picks.deal.rest {
     case .quiet: nil
@@ -501,19 +550,38 @@ struct OfflineDesk: View {
 
   @ViewBuilder private var status: some View {
     if account.owner == nil {
-      if !library.stories.isEmpty {
-        Button(
-          "Sign in for picks from your account", action: signIn
-        )
-        .buttonStyle(DeskLink()).padding(.top, 6)
+      if library.stories.isEmpty {
+        EmptyView()
+      } else if account.away {
+        notice("You’re offline. Your downloads still work.") {
+          Button("Try again") { account.reconnect() }
+        }
+      } else if account.signedOut, account.offlineOwner != nil {
+        notice("You’re signed out. Your downloads still work.") {
+          Button("Sign in", action: signIn)
+        }
+      } else {
+        Button("Sign in for picks from your account", action: signIn)
+          .buttonStyle(DeskLink()).padding(.top, 6)
       }
     } else if picks.deal.phase == .failed, !library.stories.isEmpty {
-      HStack(spacing: 16) {
-        Text("Your account did not load.").font(.subheadline).foregroundStyle(DeskColor.pencil)
-        Button("Retry") { reading += 1 }.buttonStyle(DeskLink())
-          .accessibilityLabel("Retry your account")
-      }.padding(.top, 6)
+      notice("Your account did not load.") { Button("Try again") { reading += 1 } }
     }
+  }
+
+  private func notice<Action: View>(_ words: String, @ViewBuilder action: () -> Action) -> some View
+  {
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: 16) {
+        Text(words)
+        action().buttonStyle(DeskLink())
+      }
+      VStack(alignment: .leading, spacing: 0) {
+        Text(words)
+        action().buttonStyle(DeskLink())
+      }
+    }
+    .font(.subheadline).foregroundStyle(DeskColor.pencil).padding(.top, 6)
   }
 
   private var others: some View {
@@ -534,7 +602,8 @@ struct OfflineDesk: View {
 
   private func label(_ text: String) -> some View {
     Text(text).font(.caption.weight(.medium)).textCase(.uppercase).tracking(0.9)
-      .foregroundStyle(DeskColor.muted).lineLimit(1).padding(.bottom, 8)
+      .foregroundStyle(DeskColor.muted)
+      .fixedSize(horizontal: false, vertical: true).padding(.bottom, 8)
   }
 
   private var bar: some View {
@@ -543,7 +612,8 @@ struct OfflineDesk: View {
         .accessibilityHidden(true)
       TextField(
         "Search", text: $query,
-        prompt: Text(bibleOnly ? "A topic or Bible passage" : "A topic, or paste a link").foregroundStyle(DeskColor.muted)
+        prompt: Text(bibleOnly ? "A topic or Bible passage" : "A topic, or paste a link")
+          .foregroundStyle(DeskColor.muted)
       )
       .focused($typing)
       .textInputAutocapitalization(.never)
@@ -556,12 +626,12 @@ struct OfflineDesk: View {
           Task { await read(offer) }
         }
       }
-      .accessibilityLabel(bibleOnly ? "Find a Bible passage" : "Find an article by topic, or paste a link")
+      .accessibilityLabel(
+        bibleOnly ? "Find a Bible passage" : "Find an article by topic, or paste a link")
       if !query.isEmpty {
         Button("Clear") { query = "" }
           .font(.subheadline).foregroundStyle(DeskColor.soft)
-          .frame(minWidth: 44, minHeight: 44)
-          .buttonStyle(DeskPress())
+          .buttonStyle(RoomyButton())
       }
     }
     .padding(.horizontal, 14)
@@ -722,7 +792,7 @@ struct OfflineDesk: View {
       read(story)
     } catch {
       guard opening == offer.id, !(error is CancellationError) else { return }
-      report(error.localizedDescription, for: offer)
+      report(error.plain, for: offer)
     }
   }
 
@@ -763,6 +833,7 @@ struct OfflineDesk: View {
 
   private func keep(_ url: URL) async {
     guard fetching == nil else { return }
+    attempt = .keep
     Feedback.shared.tap()
     fetching = url
     failure = nil
@@ -771,11 +842,27 @@ struct OfflineDesk: View {
       _ = try await account.keepLink(url)
       library.message = "Saved to your account."
       if link == url { query = "" }
-    } catch { failure = error.localizedDescription }
+    } catch { failure = error.plain }
+  }
+
+  private func adopt(_ url: URL) async {
+    guard fetching == nil else { return }
+    Feedback.shared.tap()
+    attempt = .adopt
+    fetching = url
+    failure = nil
+    defer { fetching = nil }
+    do {
+      let story = try await account.saveLink(url)
+      guard visible, link == url else { return }
+      query = ""
+      read(story)
+    } catch { failure = error.plain }
   }
 
   private func bring(_ url: URL) async {
     guard fetching == nil else { return }
+    attempt = .read
     Feedback.shared.tap()
     fetching = url
     failure = nil
@@ -784,7 +871,7 @@ struct OfflineDesk: View {
       try Inbox.save(url)
       await library.fetch(url)
     } catch {
-      failure = error.localizedDescription
+      failure = error.plain
       return
     }
     guard let story = library.stories.first(where: { $0.url?.secured == url.secured }) else {
@@ -808,7 +895,7 @@ private struct DeskWait: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       Text(label).font(.caption.weight(.medium)).textCase(.uppercase).tracking(0.9)
-        .foregroundStyle(DeskColor.muted).lineLimit(1)
+        .foregroundStyle(DeskColor.muted).fixedSize(horizontal: false, vertical: true)
       VStack(alignment: .leading, spacing: 12) {
         RoundedRectangle(cornerRadius: 4).fill(DeskColor.chip)
           .frame(maxWidth: 360).frame(height: size)
@@ -840,8 +927,10 @@ struct DeskButton: ButtonStyle {
     configuration.label
       .font(.subheadline.weight(.medium))
       .foregroundStyle(primary ? DeskColor.page : DeskColor.soft)
-      .padding(.horizontal, 20)
+      .multilineTextAlignment(.center)
+      .padding(.horizontal, 20).padding(.vertical, 8)
       .frame(minHeight: 46)
+      .fixedSize(horizontal: false, vertical: true)
       .background(primary ? DeskColor.ink : DeskColor.chip, in: .rect(cornerRadius: 6))
       .contentShape(Rectangle())
       .opacity(!enabled ? 0.5 : configuration.isPressed ? 0.7 : 1)

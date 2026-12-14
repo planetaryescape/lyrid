@@ -128,7 +128,7 @@ struct RevisitChoice: View {
         guard busy else { return }
         next()
         if let story { open(story) }
-      } catch { problem = error.localizedDescription }
+      } catch { problem = error.plain }
     }
   }
 }

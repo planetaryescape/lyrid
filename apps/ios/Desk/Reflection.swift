@@ -60,7 +60,7 @@ struct Reflection: View {
             "Write your answer",
             text: Binding(
               get: { story.response ?? "" }, set: { story.response = $0.isEmpty ? nil : $0 }),
-            axis: .vertical
+            prompt: .quiet("Write your answer"), axis: .vertical
           )
           .font(.system(.body, design: .serif)).lineLimit(2...12)
           .accessibilityLabel("Your answer")
@@ -72,12 +72,14 @@ struct Reflection: View {
           .accessibilityAddTraits(.isHeader)
         stars
         labels
+        most
         Text("What stayed with you?").font(.headline).padding(.top, 12)
         TextField(
           "In your own words",
           text: Binding(
             get: { story.reflection ?? "" },
-            set: { story.reflection = $0.isEmpty ? nil : $0 }), axis: .vertical
+            set: { story.reflection = $0.isEmpty ? nil : $0 }),
+          prompt: .quiet("In your own words"), axis: .vertical
         )
         .font(.system(.body, design: .serif)).lineLimit(2...12)
         .accessibilityLabel("What stayed with you?")
@@ -138,9 +140,20 @@ struct Reflection: View {
     }.onChange(of: chosen) { Feedback.shared.tap() }
   }
 
+  @ViewBuilder private var most: some View {
+    if (story.impressions ?? []).count >= Self.mostTags {
+      Text("That’s the most you can choose. Tap one to remove it.").font(.footnote)
+        .foregroundStyle(DeskColor.muted)
+    }
+  }
+
   private func toggle(_ tag: String) {
     var chosen = story.impressions ?? []
-    if let index = chosen.firstIndex(of: tag) { chosen.remove(at: index) } else { chosen.append(tag) }
+    if let index = chosen.firstIndex(of: tag) {
+      chosen.remove(at: index)
+    } else {
+      chosen.append(tag)
+    }
     story.impressions = chosen
     library.save()
   }

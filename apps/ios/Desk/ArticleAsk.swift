@@ -28,7 +28,7 @@ struct ArticleAsk: View {
             }
           }
         } else {
-          Text(ReaderError.companion.localizedDescription).foregroundStyle(DeskColor.muted)
+          Problem(account.silence(deviceOnly: deviceOnly))
         }
         if story.sync == nil { summary }
         ForEach(story.conversations.reversed()) { thread in
@@ -79,7 +79,7 @@ struct ArticleAsk: View {
           device: Insights.available ? { try await Insights.summarize(story.paragraphs) } : nil)
         self.story.summary = reply.text
         library.save()
-      } catch { problem = error.localizedDescription }
+      } catch { problem = error.plain }
     }
   }
 }
@@ -101,7 +101,7 @@ struct SummaryWord: View {
             dismiss()
             choose(term)
           }
-        }.padding(24).frame(maxWidth: 660)
+        }.padding(24).frame(maxWidth: 660).frame(maxWidth: .infinity)
       }
       .background(DeskColor.page.ignoresSafeArea())
       .navigationTitle("Which word?").navigationBarTitleDisplayMode(.inline)

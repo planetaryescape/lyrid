@@ -3,6 +3,7 @@ import SwiftUI
 struct Passage: Identifiable {
   let id: Int
   var selected: NSRange?
+  var reach: PassageSpan?
 }
 
 struct Reader: View {
@@ -13,6 +14,7 @@ struct Reader: View {
   var visit: (URL) -> Void = { _ in }
   var turn: (String, Int?) -> Void = { _, _ in }
   @Environment(\.scenePhase) var phase
+  @Environment(\.dynamicTypeSize) private var size
   @State var visibleCells = [Int: Range<Int>]()
   var readingText: Bool {
     !scrolling && panels.current == nil
@@ -46,6 +48,8 @@ struct Reader: View {
   @State private var considered = Set<Int>()
   @State private var cloudThoughts = 0
   @State private var closing: Closing?
+  @State private var held: PassageInk?
+  @State private var tooLong = false
 
   private var paper: some View {
     ScrollView {
@@ -62,7 +66,8 @@ struct Reader: View {
               if active { currentLine = index }
             }
             .opacity(
-              focus && (currentLine ?? max(0, place)) != index && !(follow && player.index == index)
+              focus && (currentLine ?? story.lead(max(0, place))) != index
+                && !(follow && row.contains(player.index))
                 ? 0.46 : 1)
         }
         if let scripture = story.scripture {
@@ -74,11 +79,27 @@ struct Reader: View {
       }
       .scrollTargetLayout().frame(maxWidth: type.choice.width).padding(
         .horizontal, type.choice.width == 520 ? 35 : type.choice.width == 800 ? 14 : 23
-      ).padding(.vertical, 16)
+      ).padding(.vertical, 16).frame(maxWidth: .infinity)
     }
     .background(DeskColor.page).tint(DeskColor.ink).foregroundStyle(DeskColor.ink)
     .scrollPosition(id: $top, anchor: .top)
     .scrollDismissesKeyboard(.interactively)
+    .overlay(alignment: .top) { ReadingLine(share: story.share(before: max(0, place))) }
+    .safeAreaInset(edge: .bottom, spacing: 0) { if held != nil { reachBar } }
+  }
+
+  private var reachBar: some View {
+    HStack(spacing: 14) {
+      Text(
+        tooLong
+          ? "That passage is too long. Select an earlier end."
+          : "Select the words where the passage ends."
+      ).font(.subheadline).foregroundStyle(DeskColor.ink)
+      Spacer()
+      Button("Cancel") { release() }.buttonStyle(DeskLink())
+    }
+    .padding(.horizontal, 20).padding(.vertical, 8).background(DeskColor.chip)
+    .accessibilityElement(children: .contain)
   }
 
   private var scrollingPaper: some View {
@@ -109,7 +130,7 @@ struct Reader: View {
         let start = startAt ?? story.position
         if !follow && start != story.position { returnTo = story.position }
         place = (0...story.paragraphs.count).contains(start) ? start : 0
-        top = startAt == nil && place == 0 ? -1 : place
+        top = startAt == nil && place == 0 ? -1 : story.lead(place)
       }
       .task(id: account.owner) {
         guard let sync = story.sync, sync.unit == nil, let owner = account.owner,
@@ -166,14 +187,27 @@ struct Reader: View {
         panels.show(.passage(Passage(id: i)))
         return .handled
       }
+      .background {
+        Button("Map and search") { panels.show(.map) }
+          .keyboardShortcut("f").opacity(0).accessibilityHidden(true)
+      }
       .task { arrive() }
       .sheet(item: $panels.current, onDismiss: panels.closed) { panel in
-        sheet(panel).onAppear(perform: panels.appeared)
+        sheet(panel).tint(DeskColor.ink).foregroundStyle(DeskColor.ink)
+          .onAppear(perform: panels.appeared)
       }
   }
 
   @ViewBuilder private func sheet(_ panel: ReaderPanel) -> some View {
     switch panel {
+    case .options:
+      ArticleOptions(choices: choices) { choice in
+        if case .show(let next) = choice {
+          panels.show(next)
+        } else {
+          panels.close { choose(choice) }
+        }
+      }
     case .map: ArticleMap(story: story, position: max(0, place), jump: jump)
     case .style: ReaderStyle()
     case .chapters:
@@ -194,21 +228,24 @@ struct Reader: View {
     case .notes:
       ArticleNotes(story: $story, jump: jump) { thread in
         panels.show(thread.paragraph.map { .passage(Passage(id: $0)) } ?? .ask)
+      } visit: {
+        follow($0)
       }
     case .unsubscribe:
       if let feed = story.feed, let owner = account.owner {
         FeedRemoval(
           feed: FeedSubscription(feed), model: FeedSubscriptions(account: account, owner: owner)
         ) {
-          story.feed = StoryFeed(_id: feed._id, title: feed.title, isActive: false)
+          story.feed = nil
           library.save()
         }
       }
     case .passage(let passage) where !story.paragraphs.indices.contains(passage.id): EmptyView()
     case .passage(let passage):
       Margin(
-        story: $story, index: passage.id, selected: passage.selected,
+        story: $story, index: passage.id, selected: passage.selected, reach: passage.reach,
         conversations: conversations, question: question(passage.id), jump: jump, visit: follow,
+        listen: { panels.close { listen(at: passage.id) } },
         study: story.scripture != nil && story.sync != nil && account.canAnswer(story)
           ? { panels.show(.word(passage)) } : nil)
     case .define(let passage):
@@ -266,13 +303,14 @@ struct Reader: View {
       .onChange(of: player.completed) { _, id in
         if follow && id == story.id { move(to: story.paragraphs.count) }
       }
-      .confirmationDialog(
+      .alert(
         "Listen from this passage",
         isPresented: Binding(get: { voiceStart != nil }, set: { if !$0 { voiceStart = nil } }),
-        titleVisibility: .visible, presenting: voiceStart
+        presenting: voiceStart
       ) { start in
         Button("Account voice") { play(start, online: true) }
         Button("Device voice") { play(start, online: false) }
+        Button("Cancel", role: .cancel) {}
       } message: { _ in
         Text(
           "Account voice sends the article to your configured providers and uses OpenRouter credit. Device voice works offline."
@@ -302,73 +340,47 @@ struct Reader: View {
 
   @ViewBuilder private var readerControls: some View {
     Button("Reading style", systemImage: "textformat.size") { panels.show(.style) }
-    Menu {
-      Button(
-        story.finished ? "Mark unread" : "Done",
-        systemImage: story.finished ? "arrow.uturn.backward" : "checkmark", action: finish)
-      Button(
-        story.favorite ? "Remove from Loved" : "Love this article",
-        systemImage: story.favorite ? "heart.fill" : "heart"
-      ) {
-        story.favorite.toggle()
-        library.save()
-      }
-      Button(
-        story.saved == true ? "Remove from Saved" : "Save for later",
-        systemImage: story.saved == true ? "bookmark.fill" : "bookmark"
-      ) {
-        story.saved = !(story.saved ?? false)
-        library.save()
-      }
-      Button("Find in article", systemImage: "magnifyingglass") { panels.show(.map) }
-        .keyboardShortcut("f")
-      if story.remoteID?.contains("?unit=") == true {
-        Button("Chapters", systemImage: "list.bullet") { panels.show(.chapters) }
-      }
-      Button("Ask about this article", systemImage: "text.bubble") { panels.show(.ask) }
-      Button("Notes", systemImage: "note.text") { panels.show(.notes) }
-      Button("Rate this article", systemImage: "star") { jump(to: story.paragraphs.count) }
-      if let sync = story.sync, sync.unit == nil, account.owner == story.accountID {
-        Button("Write new margin notes", systemImage: "arrow.counterclockwise") {
-          let here = story
-          Task { await alongside.rewrite(here, account: account) }
-        }.disabled(alongside.writing)
-      }
-      if player.story?.id == story.id && !follow {
-        Button("Follow along", systemImage: "headphones") { listen() }
-      }
-      Button("Listen from this page", systemImage: "headphones") { listen(at: max(0, place)) }
-      if let sync = story.sync {
-        Button("Copy link", systemImage: "link") {
-          UIPasteboard.general.url = AccountCopy.address(sync.article)
-        }
-      }
-      if let url = story.url {
-        ShareLink(item: url)
-        Link("Open original", destination: url)
-      } else {
-        ShareLink(item: story.paragraphs.joined(separator: "\n\n"))
-      }
-      Section("Go to") {
-        if let returnTo {
-          Button("Back to my place", systemImage: "arrow.uturn.backward") {
-            jump(to: returnTo)
-            self.returnTo = nil
-          }
-        }
-        Button("Beginning", systemImage: "arrow.up.to.line") { jump(to: -1) }
-        Button("Article map", systemImage: "list.number") { panels.show(.map) }
-        Button("Reflection", systemImage: "square.and.pencil") { jump(to: story.paragraphs.count) }
-        ForEach(landmarks.prefix(5), id: \.self) { index in
-          Button(landmarkTitle(index)) {
-            jump(to: index)
-          }
-        }
-      }
-    } label: {
-      Label("Article options", systemImage: "ellipsis")
-    }
+    ArticleMenu(choices: choices, choose: choose).equatable()
+  }
 
+  private var choices: ArticleChoices {
+    ArticleChoices(
+      sheet: size.isAccessibilitySize, finished: story.finished, favorite: story.favorite,
+      saved: story.saved == true,
+      chapters: story.remoteID?.contains("?unit=") == true,
+      following: player.story?.id == story.id && !follow,
+      rewriting: story.sync.flatMap {
+        $0.unit == nil && account.owner == story.accountID ? alongside.writing : nil
+      },
+      article: story.sync?.article, url: story.url,
+      paragraphs: story.url == nil ? story.paragraphs : [], away: returnTo != nil,
+      landmarks: landmarks.prefix(5).map { .init(id: $0, title: landmarkTitle($0)) })
+  }
+
+  private func choose(_ choice: ArticleChoice) {
+    switch choice {
+    case .finish: finish()
+    case .love:
+      story.favorite.toggle()
+      library.save()
+    case .save:
+      story.saved = !(story.saved ?? false)
+      library.save()
+    case .rate: jump(to: story.paragraphs.count)
+    case .rewrite:
+      let here = story
+      Task { await alongside.rewrite(here, account: account) }
+    case .follow: listen()
+    case .listen: listen(at: max(0, place))
+    case .copy:
+      if let sync = story.sync { UIPasteboard.general.url = AccountCopy.address(sync.article) }
+    case .back:
+      guard let returnTo else { return }
+      jump(to: returnTo)
+      self.returnTo = nil
+    case .show(let panel): panels.show(panel)
+    case .jump(let index): jump(to: index)
+    }
   }
 
   var header: some View {
@@ -377,14 +389,15 @@ struct Reader: View {
       Text(story.title).font(.system(.largeTitle, design: .serif, weight: .bold))
       if let part = story.bookPart {
         Button(part, systemImage: "list.bullet") { panels.show(.chapters) }
+          .buttonStyle(RoomyButton())
       }
       HStack(spacing: 14) {
-        Text(timeLeft).foregroundStyle(DeskColor.muted)
+        Text(timeLeft + pageEstimate).foregroundStyle(DeskColor.muted)
         Button(
           player.story?.id == story.id
             ? "Follow along" : canUseAccountVoice ? "Listen" : "Device voice",
           systemImage: "headphones"
-        ) { listen() }.frame(minHeight: 44)
+        ) { listen() }.buttonStyle(RoomyButton())
       }.font(.subheadline)
       if story.scripture?.displayVersionId != nil {
         Text("Listening reads the World English Bible.").font(.footnote)
@@ -417,6 +430,14 @@ struct Reader: View {
     return "About \(story.minutes(from: place)) min left"
   }
 
+  private var pageEstimate: String {
+    guard story.accountID != nil, story.sync?.unit == nil else { return "" }
+    let words =
+      story.pageSource.map { $0.paragraphWords.reduce(0, +) }
+      ?? story.paragraphs.reduce(0) { $0 + $1.split(whereSeparator: \.isWhitespace).count }
+    return " · about \(RoomPages.format(words)) pages"
+  }
+
   var gap: CGFloat { type.choice.indented ? 8 : 22 }
 
   var firstLine: Int? {
@@ -431,13 +452,61 @@ struct Reader: View {
     if row.count == 1 {
       paragraph(row[0])
     } else {
-      TableRow(story: story, cells: row, size: base * type.choice.scale) {
-        panels.show(.passage(Passage(id: $0)))
+      VStack(alignment: .leading, spacing: 10) {
+        TableRow(story: story, cells: row) { paragraph($0, cell: true) }
+        if margins {
+          ForEach(row, id: \.self) { index in
+            BesideText(story: story, index: index, conversations: conversations, panels: panels)
+          }
+        }
       }
     }
   }
 
-  func paragraph(_ i: Int) -> some View {
+  private func hold(_ i: Int, _ range: NSRange) {
+    tooLong = false
+    held = PassageInk(
+      paragraph: i, text: (story.paragraphs[i] as NSString).substring(with: range),
+      offset: range.location, kind: "underline", color: "graphite")
+  }
+
+  private func release() {
+    held = nil
+    tooLong = false
+  }
+
+  private func span(to i: Int, _ range: NSRange) -> PassageSpan? {
+    guard let held, let first = held.range(in: story.paragraphs[held.paragraph]) else { return nil }
+    let span = PassageSpan(held.paragraph, first, through: i, range)
+    guard story.words(in: span).utf8.count <= 32_000 else {
+      tooLong = true
+      return nil
+    }
+    release()
+    return span
+  }
+
+  private func mark(_ i: Int, _ range: NSRange, _ kind: String, _ color: String) {
+    if held == nil {
+      story.mark(i, range: range, kind: kind, color: color)
+    } else if let span = span(to: i, range) {
+      story.mark(span, kind: kind, color: color)
+    }
+    library.save()
+  }
+
+  private func ask(_ i: Int, _ range: NSRange) {
+    if held == nil {
+      panels.show(.passage(Passage(id: i, selected: range)))
+    } else if let span = span(to: i, range) {
+      panels.show(
+        .passage(
+          Passage(
+            id: span.start, selected: span.range(in: span.start, of: story), reach: span)))
+    }
+  }
+
+  func paragraph(_ i: Int, cell: Bool = false) -> some View {
     let marked = story.marks.contains(i)
     let speaking = player.story?.id == story.id && player.index == i
     return VStack(alignment: .leading, spacing: 10) {
@@ -446,7 +515,7 @@ struct Reader: View {
       if let pages = story.pdfPages, pages.indices.contains(i), i == 0 || pages[i - 1] != pages[i] {
         Text("Page \(pages[i])").font(.caption).foregroundStyle(DeskColor.muted)
       }
-      if numbers {
+      if numbers && !cell {
         Text("¶ \(i+1)").font(.caption.monospacedDigit()).foregroundStyle(DeskColor.muted)
       }
       PassageLine(
@@ -454,11 +523,9 @@ struct Reader: View {
         verse: edition.verses[i], speaking: speaking,
         remarks: margins ? story.remarks(at: i) : [],
         openMargin: { panels.show(.passage(Passage(id: i))) },
-        mark: { range, kind, color in
-          story.mark(i, range: range, kind: kind, color: color)
-          library.save()
-        }, define: { panels.show(.define(Passage(id: i, selected: $0))) },
-        ask: { panels.show(.passage(Passage(id: i, selected: $0))) }, visit: follow
+        mark: { mark(i, $0, $1, $2) },
+        define: { panels.show(.define(Passage(id: i, selected: $0))) },
+        ask: { ask(i, $0) }, visit: follow, held: held, extend: { hold(i, $0) }
       )
       .fixedSize(horizontal: false, vertical: true)
       .onGeometryChange(for: Range<Int>.self) { proxy in
@@ -478,7 +545,7 @@ struct Reader: View {
         .padding(.leading, 16)
         .overlay(alignment: .leading) { Rectangle().fill(DeskColor.rule).frame(width: 1) }
       }
-      if margins {
+      if margins && !cell {
         BesideText(story: story, index: i, conversations: conversations, panels: panels)
       }
     }
@@ -507,7 +574,7 @@ struct Reader: View {
 
   func move(to index: Int) {
     scrolling = false
-    top = index
+    top = story.lead(index)
     place = index
     moved = true
   }
@@ -608,6 +675,32 @@ struct Reader: View {
       }
       return own
     }
+  }
+}
+
+struct ReadingLine: View {
+  let share: Double
+
+  var body: some View {
+    GeometryReader { space in
+      Rectangle().fill(DeskColor.muted).opacity(0.7).frame(width: space.size.width * share)
+    }
+    .frame(height: 2).animation(.easeOut(duration: 0.15), value: share)
+    .accessibilityHidden(true)
+  }
+}
+
+extension Story {
+  func lead(_ index: Int) -> Int {
+    guard case .cell = looks?[index]?.block else { return index }
+    return LineLook.rows(looks, count: paragraphs.count).first { $0.contains(index) }?.first
+      ?? index
+  }
+
+  func share(before index: Int) -> Double {
+    let total = paragraphs.reduce(0) { $0 + $1.utf8.count }
+    guard total > 0 else { return 0 }
+    return Double(paragraphs.prefix(index).reduce(0) { $0 + $1.utf8.count }) / Double(total)
   }
 }
 

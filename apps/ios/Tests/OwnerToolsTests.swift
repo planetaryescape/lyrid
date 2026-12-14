@@ -85,9 +85,10 @@ import XCTest
     await model.approve(model.pending[0], account)
     XCTAssertEqual(model.problem, "This request was already decided.")
     XCTAssertNil(model.link)
-    refusals["readers:list"] = "Only the owner can do this."
+    refusals["readers:list"] = "Sign in to your private reader."
     await model.load(account)
-    XCTAssertEqual(model.failure, "Only the owner can do this.")
+    XCTAssertEqual(model.failure, "Only the owner can manage readers.")
+    XCTAssertTrue(model.forbidden)
   }
 
   func testOwnerRowCountsPeopleAndOffersUnfinishedSetup() async {

@@ -27,6 +27,7 @@ import UniformTypeIdentifiers
   var body: some Scene {
     WindowGroup {
       Workspace()
+        .disclosureGroupStyle(PaperFold())
         .environment(library)
         .environment(player)
         .task { await library.receive() }
@@ -44,15 +45,6 @@ import UniformTypeIdentifiers
             library.message = value
             player.failure = nil
           }
-        }
-        .alert(
-          "Marginalia",
-          isPresented: Binding(
-            get: { library.message != nil }, set: { if !$0 { library.message = nil } })
-        ) {
-          Button("OK") { library.message = nil }
-        } message: {
-          Text(library.message ?? "")
         }
     }
     .backgroundTask(.appRefresh(Self.refreshTask)) {
@@ -72,14 +64,17 @@ enum Shelf: String, CaseIterable {
 struct DeskView: View {
   @Environment(Library.self) var library
   @Environment(Narrator.self) var player
+  @Environment(AccountReader.self) private var account
   let open: (Story) -> Void
   let showLibrary: () -> Void
   let importAccount: () -> Void
   let keep: (URL) -> Void
+  let keepText: (Story) -> Void
   let openCopy: (String) -> Void
   @State private var choosingPDF = false
   @State private var pendingRemoval: URL?
   @State private var page: WaitingPage?
+  @State private var pasting: WaitingPage?
   @State private var results: [UUID] = []
   @State private var adding = false
   @State private var shelf = Shelf.unread
@@ -117,6 +112,16 @@ struct DeskView: View {
     let rows = filtered
     NavigationStack {
       PaperList(plain: true) {
+        if let failure = library.loadFailure {
+          PaperBlank {
+            Label("Your downloads didn’t open", systemImage: "book.closed")
+          } description: {
+            Text(failure)
+          } actions: {
+            Button("Try again") { Task { await library.receive() } }
+              .buttonStyle(DeskButton(primary: true))
+          }.listRowSeparator(.hidden)
+        }
         if !library.pending.isEmpty {
           Section("Waiting for download") {
             ForEach(library.pending, id: \.self) { url in
@@ -125,6 +130,10 @@ struct DeskView: View {
                   Link(url.absoluteString, destination: url).lineLimit(2).truncationMode(.middle)
                   if let problem = library.failures[url] {
                     Text(problem).font(.footnote).foregroundStyle(DeskColor.muted)
+                    if problem.localizedCaseInsensitiveContains("paste") {
+                      Button("Paste the text") { pasting = WaitingPage(url: url) }
+                        .buttonStyle(.borderless)
+                    }
                     Button("Open page") { page = WaitingPage(url: url) }.buttonStyle(.borderless)
                     Button("Add to my account") { keep(url) }.buttonStyle(.borderless)
                   }
@@ -133,7 +142,8 @@ struct DeskView: View {
                 if library.loading.contains(url) {
                   ProgressView()
                 } else {
-                  Button("Retry") { Task { await library.fetch(url) } }.buttonStyle(DeskButton())
+                  Button("Try again") { Task { await library.fetch(url) } }.buttonStyle(
+                    DeskButton())
                 }
               }
               .swipeActions(allowsFullSwipe: false) {
@@ -149,8 +159,8 @@ struct DeskView: View {
             ForEach(Shelf.allCases, id: \.self) { Text($0.rawValue) }
           }.pickerStyle(.segmented).listRowSeparator(.hidden)
         }
-        if rows.isEmpty {
-          ContentUnavailableView {
+        if rows.isEmpty, library.loadFailure == nil {
+          PaperBlank {
             Label(
               search.isEmpty
                 ? (library.stories.isEmpty ? "A place to read" : "Nothing here yet") : "No matches",
@@ -164,7 +174,7 @@ struct DeskView: View {
             if library.stories.isEmpty {
               Button("Add an article") { adding = true }.buttonStyle(DeskButton(primary: true))
               Button("Open PDF") { choosingPDF = true }.buttonStyle(DeskButton())
-              Button("Import from Marginalia") { importAccount() }.buttonStyle(DeskButton())
+              Button("Import unread articles") { importAccount() }.buttonStyle(DeskButton())
             }
           }.listRowSeparator(.hidden)
         }
@@ -205,6 +215,8 @@ struct DeskView: View {
                 Button("Open my account’s copy", systemImage: "book") { openCopy(id) }
               } else if let url = story.url, url.isArticle {
                 Button("Add to my account", systemImage: "tray.and.arrow.up") { keep(url) }
+              } else {
+                Button("Add to my account", systemImage: "tray.and.arrow.up") { keepText(story) }
               }
             }
             if let url = story.url { ShareLink(item: url) }
@@ -216,10 +228,10 @@ struct DeskView: View {
       }
       .listStyle(.plain)
       .navigationTitle("Downloads")
-      .searchable(text: $search, prompt: "Articles, authors and notes")
+      .searching($search, prompt: "Articles, authors and notes")
       .toolbar {
         ToolbarItem(placement: .topBarLeading) {
-          Button("Library") { showLibrary() }
+          Button(account.owner == nil ? "Sign in" : "Library") { showLibrary() }
         }
         ToolbarItem(placement: .primaryAction) {
           Menu {
@@ -247,33 +259,36 @@ struct DeskView: View {
         }.value
         if !Task.isCancelled { results = matches }
       }
-      .confirmationDialog(
+      .alert(
         "Remove this waiting download?",
         isPresented: Binding(
           get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }),
         presenting: pendingRemoval
       ) { url in
         Button("Remove", role: .destructive) {
-          do { try library.dismiss(url) } catch { library.message = error.localizedDescription }
+          do { try library.dismiss(url) } catch { library.message = error.plain }
         }
+        Button("Cancel", role: .cancel) {}
       } message: { url in
         Text(url.absoluteString)
       }
-      .confirmationDialog(
+      .alert(
         "Delete this article and its notes from this device?",
         isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } }),
-        titleVisibility: .visible, presenting: removal
+        presenting: removal
       ) { item in
         Button("Delete offline copy", role: .destructive) {
           if player.story?.id == item.id { player.stop() }
           library.stories.removeAll { $0.id == item.id }
           library.save()
         }
+        Button("Cancel", role: .cancel) {}
       } message: { _ in
         Text(
           "If you saved this to your account, that copy stays there. You’ll lose your local notes.")
       }
       .sheet(isPresented: $adding) { ImportView() }
+      .sheet(item: $pasting) { ImportView(replacing: $0.url) }
       .sheet(item: $page) { PageSave(url: $0.url) }
     }
   }
@@ -300,7 +315,8 @@ struct StoryRow: View {
       }.font(.subheadline).foregroundStyle(resume ? DeskColor.ink : DeskColor.muted)
       Text(story.title).font(
         .system(resume ? .largeTitle : .title2, design: .serif, weight: .semibold))
-      Text(story.paragraphs[story.position]).font(.body).lineLimit(2).foregroundStyle(DeskColor.muted)
+      Text(story.paragraphs[story.position]).font(.body).lineLimit(2).foregroundStyle(
+        DeskColor.muted)
       if story.position > 0 {
         ProgressView(value: Double(story.position + 1), total: Double(story.paragraphs.count))
       }
@@ -309,54 +325,68 @@ struct StoryRow: View {
 }
 
 struct ImportView: View {
-  @Environment(Library.self) var library
-  @Environment(\.dismiss) var dismiss
-  @State private var input = ""
-  @State private var title = ""
-  @State private var textDraft = ""
-  @State private var paste = false
-  @State private var problem: String?
-  private var draft: String { (paste ? textDraft : input).trimmed }
+  @Environment(Library.self) private var library
+  @Environment(AccountReader.self) private var account
+  @Environment(\.dismiss) private var dismiss
+  @State private var draft: ArticleDraft
+  @State private var leaving = false
+
+  init(replacing url: URL? = nil) { _draft = State(initialValue: ArticleDraft(replacing: url)) }
 
   var body: some View {
     NavigationStack {
       PaperForm {
-        Picker("Source", selection: $paste) {
-          Text("Web link").tag(false)
-          Text("Text").tag(true)
-        }.pickerStyle(.segmented)
-        if paste {
-          TextField("Title", text: $title)
-          TextEditor(text: $textDraft).accessibilityLabel("Article text").frame(minHeight: 180)
-        } else {
-          TextField("https://", text: $input).keyboardType(.URL).plainInput()
-        }
-        if let problem { Problem(problem) }
+        Group {
+          Picker("Source", selection: $draft.pasting) {
+            Text("Web link").tag(false)
+            Text("Text").tag(true)
+          }.pickerStyle(.segmented)
+          if draft.pasting {
+            TextField("Title", text: $draft.title, prompt: .quiet("Title"))
+            TextEditor(text: $draft.text).accessibilityLabel("Article text").frame(minHeight: 180)
+          } else {
+            TextField("Web address", text: $draft.link, prompt: .quiet("https://")).keyboardType(
+              .URL
+            ).plainInput()
+          }
+          if account.signedIn {
+            Picker("Keep in", selection: $draft.deviceOnly) {
+              Text("Your account").tag(false)
+              Text("This device only").tag(true)
+            }
+          }
+        }.disabled(draft.saving)
+        if draft.saving { ProgressView("Saving to your account") }
+        if let problem = draft.problem { Problem(problem) }
       }
       .navigationTitle("Add an article")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+        ToolbarItem(placement: .cancellationAction) {
+          Button(draft.saving ? "Stop" : "Cancel") {
+            if draft.saving {
+              draft.stop()
+            } else if draft.started {
+              leaving = true
+            } else {
+              dismiss()
+            }
+          }
+          .confirmationDialog(
+            "Discard this article?", isPresented: $leaving, titleVisibility: .visible
+          ) {
+            Button("Discard", role: .destructive) { dismiss() }
+            Button("Keep writing", role: .cancel) {}
+          }
+        }
         ToolbarItem(placement: .confirmationAction) {
-          Button("Save", action: submit).disabled(draft.isEmpty)
+          Button("Save") {
+            Task { if await draft.save(to: account, library) { dismiss() } }
+          }.disabled(!draft.complete)
         }
       }
-    }.tint(DeskColor.ink)
-  }
-
-  private func submit() {
-    do {
-      if paste {
-        let lines = Story.split(draft)
-        guard let first = lines.first else { throw ReaderError.empty }
-        try library.add(
-          Story(title: title.isEmpty ? String(first.prefix(65)) : title, paragraphs: lines))
-      } else {
-        guard let url = URL(string: draft), url.isArticle else { throw ReaderError.invalid }
-        try Inbox.save(url)
-        Task { await library.receive() }
-      }
-      dismiss()
-    } catch { problem = error.localizedDescription }
+    }
+    .interactiveDismissDisabled(draft.saving || draft.started).tint(DeskColor.ink)
+    .onDisappear { if draft.saved { library.message = "Saved to your account." } }
   }
 }

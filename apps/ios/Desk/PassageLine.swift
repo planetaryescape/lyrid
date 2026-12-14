@@ -13,10 +13,16 @@ struct PassageLine: View {
   let define: (NSRange) -> Void
   let ask: (NSRange) -> Void
   let visit: (URL) -> Void
+  var held: PassageInk?
+  var extend: (NSRange) -> Void = { _ in }
   @State private var type = ReadingType.shared
   @State private var look = DeskLook.shared
 
   private var layout: LineLook { story.looks?[index] ?? LineLook() }
+
+  private var drawn: [PassageInk] {
+    held.flatMap { $0.paragraph == index ? [$0] : nil } ?? []
+  }
 
   private var wash: UIColor? {
     if story.marks.contains(index) { return PassageInk.tint("yellow").withAlphaComponent(0.28) }
@@ -50,8 +56,7 @@ struct PassageLine: View {
       }
     case .code:
       ScrollView(.horizontal) {
-        Text(story.paragraphs[index]).font(.system(size: size * 0.8, design: .monospaced))
-          .foregroundStyle(DeskColor.ink).textSelection(.enabled).padding(14)
+        text.padding(14)
       }
       .scrollIndicators(.hidden).background(DeskColor.chip, in: .rect(cornerRadius: 8))
     case .heading:
@@ -63,10 +68,12 @@ struct PassageLine: View {
   private var text: some View {
     PassageText(
       line: story.paragraphs[index], look: layout, choice: type.choice, size: size,
-      opening: opening, theme: look.theme, marks: story.strokes(index), remarks: remarks,
+      opening: opening, theme: look.theme, marks: story.strokes(index) + drawn, remarks: remarks,
       wash: wash,
-      openMargin: openMargin, mark: mark, define: define, ask: ask, visit: visit)
-      .fixedSize(horizontal: false, vertical: true)
+      openMargin: openMargin, mark: mark, define: define, ask: ask, extending: held != nil,
+      extend: extend, visit: visit
+    )
+    .fixedSize(horizontal: false, vertical: true)
   }
 
   private func edition(_ verse: EditionVerse) -> some View {
@@ -100,12 +107,10 @@ extension EditionVerse {
   }
 }
 
-struct TableRow: View {
+struct TableRow<Cell: View>: View {
   let story: Story
   let cells: [Int]
-  let size: CGFloat
-  let open: (Int) -> Void
-  @State private var type = ReadingType.shared
+  @ViewBuilder let cell: (Int) -> Cell
 
   private var header: Bool {
     cells.allSatisfy {
@@ -116,15 +121,7 @@ struct TableRow: View {
   var body: some View {
     HStack(alignment: .top, spacing: 12) {
       ForEach(cells, id: \.self) { index in
-        Button {
-          open(index)
-        } label: {
-          Text(story.paragraphs[index])
-            .font(Font(type.choice.face.font(size * 0.86, bold: header)))
-            .foregroundStyle(DeskColor.ink).multilineTextAlignment(.leading)
-            .background(story.markedParagraphs.contains(index) ? DeskColor.lit : .clear)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }.buttonStyle(.plain)
+        cell(index).frame(maxWidth: .infinity, alignment: .leading)
       }
     }
     .padding(.bottom, 10)

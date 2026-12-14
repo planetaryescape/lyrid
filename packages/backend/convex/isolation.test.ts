@@ -904,6 +904,9 @@ describe("separate reader libraries", () => {
           url: "https://example.com/article",
         }),
       ).rejects.toThrow("Sign in");
+      await expect(
+        client.action(api.actions.addText.add, { title: "Tea", text: "Tea" }),
+      ).rejects.toThrow("Sign in");
       for (const path of [
         "companion",
         "library",

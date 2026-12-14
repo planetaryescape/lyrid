@@ -42,6 +42,8 @@ struct PageSave: View {
   @State private var browser = ArticlePage()
   @State private var saving = false
   @State private var failure: String?
+  @State private var attempt = 0
+  @State private var stopped = false
 
   private var page: WebPage { browser.page }
 
@@ -53,6 +55,18 @@ struct PageSave: View {
             ProgressView(value: page.estimatedProgress).accessibilityLabel("Loading page")
           }
         }
+        .overlay {
+          if browser.failed && !page.isLoading {
+            PaperBlank {
+              Label("This page didn’t open", systemImage: "wifi.slash")
+            } description: {
+              Text("Check your connection, then try again.")
+            } actions: {
+              Button("Try again") { attempt += 1 }.buttonStyle(DeskButton(primary: true))
+            }
+            .background(DeskColor.page)
+          }
+        }
         .navigationTitle(url.host() ?? "Web page").navigationBarTitleDisplayMode(.inline)
         .toolbar {
           ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -60,16 +74,20 @@ struct PageSave: View {
             Button("Save") {
               Task {
                 do { await save(try await browser.source()) } catch {
-                  failure = error.localizedDescription
+                  failure = error.plain
                 }
               }
             }.disabled(saving || page.isLoading || page.url == nil)
           }
         }
         .safeAreaInset(edge: .bottom) {
-          Text("Marginalia saves this as soon as the article appears.")
-            .font(.footnote).multilineTextAlignment(.center)
-            .frame(maxWidth: .infinity).padding(12).background(DeskColor.surface)
+          Text(
+            stopped
+              ? "Marginalia didn’t find an article here. Choose Save to keep what you see."
+              : "Marginalia saves this as soon as the article appears."
+          )
+          .font(.footnote).multilineTextAlignment(.center)
+          .frame(maxWidth: .infinity).padding(12).background(DeskColor.surface)
         }
         .alert(
           "This page wasn’t saved",
@@ -80,9 +98,14 @@ struct PageSave: View {
           Text(failure ?? "")
         }
     }
-    .task {
-      guard let html = try? await browser.article(url, within: .seconds(600)), !Task.isCancelled
-      else { return }
+    .task(id: attempt) {
+      stopped = false
+      let found = try? await browser.article(url, within: .seconds(600))
+      guard !Task.isCancelled else { return }
+      guard let html = found else {
+        stopped = true
+        return
+      }
       await save(html)
     }
   }
@@ -97,6 +120,6 @@ struct PageSave: View {
         page: html, at: current ?? url.secured, waiting: url)
       dismiss()
       saved(story)
-    } catch { failure = error.localizedDescription }
+    } catch { failure = error.plain }
   }
 }

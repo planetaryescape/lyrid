@@ -38,6 +38,7 @@ struct AnswerThread: Codable, Equatable, Identifiable {
   var onDevice = false
   var kept = false
   var dirty = false
+  var refused: Bool?
 
   var title: String { question ?? (mode == .define ? selection : mode.label) }
   var preview: String { turns.last(where: \.answers).map { AnswerText.plain($0.content) } ?? "" }

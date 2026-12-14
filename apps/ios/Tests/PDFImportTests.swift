@@ -96,17 +96,35 @@ import XCTest
     try Data().write(to: blocked)
     let failed = Library(directory: blocked)
     await failed.receivePDFs(from: inbox)
-    XCTAssertNil(failed.pdfToOpen)
+    XCTAssertNil(failed.sharedPDF)
     XCTAssertEqual(try inbox.pending().count, 1)
     let library = Library(directory: directory)
     await library.receivePDFs(from: inbox)
     XCTAssertEqual(library.stories.first?.paragraphs, lines)
-    XCTAssertEqual(library.pdfToOpen, library.stories.first?.id)
-    XCTAssertTrue(try inbox.pending().isEmpty)
-    library.pdfToOpen = nil
-    await library.receivePDFs(from: inbox)
+    let id = try XCTUnwrap(library.stories.first?.id)
+    XCTAssertEqual(library.sharedPDF, SharedPDF(id: id, fresh: true))
     XCTAssertNil(library.pdfToOpen)
+    XCTAssertTrue(try inbox.pending().isEmpty)
+    library.sharedPDF = nil
+    await library.receivePDFs(from: inbox)
+    XCTAssertNil(library.sharedPDF)
+    try inbox.save(text)
+    await library.receivePDFs(from: inbox)
+    XCTAssertEqual(library.sharedPDF, SharedPDF(id: id, fresh: false))
     XCTAssertEqual(library.stories.count, 1)
     XCTAssertEqual(Library(directory: directory).stories.first?.paragraphs, lines)
+  }
+
+  func testADamagedSharedPDFIsReportedOnce() async throws {
+    let inbox = PDFInbox(service: "test." + UUID().uuidString)
+    try inbox.save(
+      PDFText(title: "Book", author: nil, paragraphs: [], pages: [], digest: "test"))
+    let library = Library(directory: directory)
+    await library.receivePDFs(from: inbox)
+    XCTAssertEqual(library.message, PDFReadError.missing.rawValue)
+    XCTAssertTrue(try inbox.pending().isEmpty)
+    library.message = nil
+    await library.receivePDFs(from: inbox)
+    XCTAssertNil(library.message)
   }
 }

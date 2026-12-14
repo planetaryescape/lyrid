@@ -96,7 +96,8 @@ struct IdeaMapCanvas: View {
         Text(node.label.isEmpty ? node.title : node.label)
           .font(
             .system(
-              slot == 7 ? .subheadline : .caption, design: node.kind == "answer" ? .default : .serif,
+              slot == 7 ? .subheadline : .caption,
+              design: node.kind == "answer" ? .default : .serif,
               weight: slot == 7 ? .semibold : .regular)
           )
           .lineLimit(2).multilineTextAlignment(.center)
@@ -136,7 +137,9 @@ struct IdeaMapCanvas: View {
     return ForEach(edges) { edge in
       let key = edge.a == node.key ? edge.b : edge.a
       if let other = graph.node(key) {
-        Button("Why it connects to \(other.label.isEmpty ? other.title : other.label)") { explain(edge) }
+        Button("Why it connects to \(other.label.isEmpty ? other.title : other.label)") {
+          explain(edge)
+        }
       }
     }
   }

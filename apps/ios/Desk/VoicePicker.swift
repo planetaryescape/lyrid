@@ -61,7 +61,7 @@ struct VoicePicker: View {
           }
         }
       } footer: {
-        Text(note)
+        Text(note).foregroundStyle(DeskColor.muted)
       }
       .disabled(keyless)
       if keyless {
@@ -71,6 +71,7 @@ struct VoicePicker: View {
           }
         } footer: {
           Text("These voices need your own OpenRouter key. The device voice works without one.")
+            .foregroundStyle(DeskColor.muted)
         }
       }
     }

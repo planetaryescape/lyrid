@@ -16,6 +16,13 @@ struct ArticleHead: View {
         Button(impression, action: rate).buttonStyle(DeskLink())
           .accessibilityHint("Goes to your impression")
       }
+      if let note = story.reflection?.trimmed, !note.isEmpty {
+        Button(action: rate) {
+          Text("“\(note)”").font(.system(.callout, design: .serif)).italic()
+            .foregroundStyle(DeskColor.soft).multilineTextAlignment(.leading)
+            .frame(minHeight: 44, alignment: .leading)
+        }.buttonStyle(.plain).accessibilityHint("Goes to your impression")
+      }
       margin
     }
   }
@@ -23,12 +30,10 @@ struct ArticleHead: View {
   @ViewBuilder private func source(_ feed: StoryFeed) -> some View {
     if account.owner != nil {
       HStack(spacing: 6) {
-        Text("From \(feed.title)").foregroundStyle(DeskColor.muted).lineLimit(1)
-        if feed.isActive {
-          Button("Unsubscribe") { panels.show(.unsubscribe) }.frame(minHeight: 44)
-        } else {
-          Text("· Unsubscribed").foregroundStyle(DeskColor.muted)
-        }
+        Text("From \(feed.title)" + (feed.isActive ? "" : " (paused)"))
+          .foregroundStyle(DeskColor.muted)
+        Button("Unsubscribe") { panels.show(.unsubscribe) }.buttonStyle(RoomyButton())
+          .accessibilityLabel("Unsubscribe from \(feed.title)")
       }.font(.footnote)
     }
   }
@@ -69,9 +74,12 @@ struct ArticleHead: View {
 
 extension Story {
   var impressionLine: String? {
-    let words = [
-      rating.flatMap { Reflection.ratings.indices.contains($0 - 1) ? Reflection.ratings[$0 - 1] : nil }
-    ].compactMap { $0 } + (impressions ?? [])
+    let words =
+      [
+        rating.flatMap {
+          Reflection.ratings.indices.contains($0 - 1) ? Reflection.ratings[$0 - 1] : nil
+        }
+      ].compactMap { $0 } + (impressions ?? [])
     return words.isEmpty ? nil : words.joined(separator: " · ")
   }
 }
@@ -87,8 +95,7 @@ struct PagesToday: View {
         let day = pages.current
         let reached = day.goalWords.map { day.creditedWords >= $0 } ?? false
         Text(
-          RoomPages.format(day.creditedWords)
-            + (day.goalWords.map { " of \(RoomPages.format($0))" } ?? "") + " pages today"
+          RoomPages.today(day.creditedWords, of: day.goalWords)
             + (reached ? " · Goal reached" : "")
         )
         .font(.footnote.monospacedDigit()).foregroundStyle(DeskColor.muted)

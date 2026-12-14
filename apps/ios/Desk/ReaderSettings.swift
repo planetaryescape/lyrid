@@ -21,6 +21,25 @@ struct ModelCatalogue: Decodable {
   let available: [Model]
   var panels: [Model]?
   var council: Bool { panels?.contains { $0.id == selected["annotations"] ?? nil } == true }
+
+  private static let providers = [
+    "openrouter": "OpenRouter", "openai": "OpenAI", "anthropic": "Anthropic",
+    "chatgpt": "ChatGPT plan",
+  ]
+
+  func name(_ model: Model) -> String {
+    guard Set(available.map(\.provider)).count > 1 else { return model.name }
+    return "\(model.name) · \(Self.providers[model.provider] ?? model.provider)"
+  }
+}
+
+enum LegalPage: String, CaseIterable {
+  case privacy = "Privacy policy"
+  case terms = "Terms of service"
+
+  var address: URL {
+    AccountReader.root.appending(path: self == .privacy ? "privacy" : "terms")
+  }
 }
 
 struct ScripturePreferences: Decodable {
@@ -46,6 +65,7 @@ struct ReaderSettings: View {
   @AppStorage("singleReader") private var singleReader = ""
   @AppStorage("marginSuggestions") private var suggestions = true
   @AppStorage(Companion.deviceOnlyKey) private var deviceOnly = false
+  @State private var stuck: String?
   @State private var voices: VoiceCatalogue?
   @State private var models: ModelCatalogue?
   @State private var scripture: ScripturePreferences?
@@ -84,7 +104,7 @@ struct ReaderSettings: View {
       } footer: {
         Text(
           "Device voice works offline. Your account voice uses OpenRouter credit when you choose it in an article."
-        )
+        ).foregroundStyle(DeskColor.muted)
       }
       Section {
         Picker("Answer with", selection: $deviceOnly) {
@@ -98,7 +118,7 @@ struct ReaderSettings: View {
       } footer: {
         Text(
           "Account models receive the passage and your question, and may use provider credit. Margin suggestions also send passages you reach, the paragraphs around them, up to three related notes, and the finished piece for closing questions. If your models can’t answer, this device does. Choose This device only to keep your text here."
-        )
+        ).foregroundStyle(DeskColor.muted)
       }
       ChatGPTPlanSection(changed: load)
       if let models, !models.available.isEmpty {
@@ -117,15 +137,18 @@ struct ReaderSettings: View {
           } footer: {
             Text(
               "\(panel.name). Each one reads the piece, then Gemini checks what they found and writes the margin. It costs several times more than one model."
-            )
+            ).foregroundStyle(DeskColor.muted)
           }.disabled(saving)
         }
       }
       if let scripture { bible(scripture).disabled(saving) }
       if account.owner != nil {
         if loading { ProgressView("Loading preferences…") }
-        if failed {
-          Button("Retry loading account preferences") { Task { await load() } }
+        if failed, !loading {
+          Section {
+            Problem("Some of your account settings didn’t load.")
+            Button("Try again") { Task { await load() } }
+          }
         }
         Section(reader.map { $0.email + ($0.isOwner ? " · Owner" : "") } ?? "Account") {
           NavigationLink("Signing in") { SigningIn() }
@@ -145,15 +168,34 @@ struct ReaderSettings: View {
           }
         }
         if reader?.isOwner == true { OwnerSection() }
+      } else {
+        Section("Account") {
+          if account.away {
+            Text("You’re offline. Your account settings need a connection.")
+              .foregroundStyle(DeskColor.muted)
+            Button("Try again") { account.reconnect() }
+          } else {
+            SignInButton()
+          }
+        }
       }
       FeedbackSection()
       Section {
-        Link("Privacy policy", destination: AccountReader.root.appending(path: "privacy"))
+        ForEach(LegalPage.allCases, id: \.self) { Link($0.rawValue, destination: $0.address) }
         LabeledContent(
           "Build", value: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "—")
       }
     }
-    .navigationTitle("Settings")
+    .navigationTitle("Settings").environment(\.inSettings, true)
+    .alert(
+      "You’re still signed in",
+      isPresented: Binding(get: { stuck != nil }, set: { if !$0 { stuck = nil } })
+    ) {
+      Button("Try again", action: signOut)
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text(stuck ?? "")
+    }
     .task(id: account.owner) { await load() }
     .alert(
       "Couldn’t save this setting",
@@ -163,11 +205,11 @@ struct ReaderSettings: View {
     } message: {
       Text(problem ?? "")
     }
-    .confirmationDialog(
-      "Turn off Bible reading and stop pending studies?", isPresented: $disabling,
-      titleVisibility: .visible
+    .alert(
+      "Turn off Bible reading and stop pending studies?", isPresented: $disabling
     ) {
       Button("Turn off Bible reading", role: .destructive) { setBible("enabled", false) }
+      Button("Cancel", role: .cancel) {}
     }
   }
 
@@ -182,7 +224,7 @@ struct ReaderSettings: View {
           }
         })
     ) {
-      ForEach(catalogue.available) { model in Text(model.name).tag(model.id) }
+      ForEach(catalogue.available) { model in Text(catalogue.name(model)).tag(model.id) }
     }
   }
 
@@ -219,7 +261,8 @@ struct ReaderSettings: View {
             selection: Binding(get: { current.translation }, set: { setBible("translation", $0) })
           ) {
             ForEach(translations, id: \.code) { translation in
-              Text(translation.name).tag(translation.code).disabled(!translation.available)
+              Text(translation.available ? translation.name : "\(translation.name), not available")
+                .tag(translation.code).disabled(!translation.available)
             }
           }
         }
@@ -245,14 +288,14 @@ struct ReaderSettings: View {
         guard owner == account.owner else { return }
         try await account.send(path, args)
         if account.owner == owner { await apply() }
-      } catch { problem = "Check your connection and try again." }
+      } catch { problem = (error as? Refusal)?.reason ?? "Check your connection and try again." }
     }
   }
 
   private func signOut() {
     Task {
       do { try await account.signOut() } catch {
-        problem = "Couldn’t sign out. Check your connection and try again."
+        stuck = "Signing out didn’t go through. Check your connection and try again."
       }
     }
   }
@@ -274,7 +317,7 @@ struct ReaderSettings: View {
     (voices, models, scripture) = result
     translations = []
     reader = try? await account.query("auth:currentReader")
-    failed = voices == nil || models == nil || scripture == nil
+    failed = voices == nil || models == nil || scripture == nil || reader == nil
     if scripture?.enabled == true {
       do {
         let list: [ScripturePreferences.Translation] = try await account.query("bible:translations")
