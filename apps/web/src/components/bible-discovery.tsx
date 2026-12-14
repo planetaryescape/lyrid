@@ -37,6 +37,7 @@ export function BibleTimePick({ minutes }: { minutes: number }) {
   const generation = useRef(0);
   const passage = state.passages[position];
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `retry` asks for the passages again
   useEffect(() => {
     const request = ++generation.current;
     setState({ status: "loading", passages: [] });
