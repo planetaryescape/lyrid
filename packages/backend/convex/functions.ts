@@ -15,6 +15,8 @@ import { requireOwner, requireReader } from "./access";
 import { metadataTriggers as triggers } from "./lib/metadataTriggers";
 import "./lib/manualAnnotationTriggers";
 import "./lib/fullSummaryTriggers";
+import "./lib/sharedCommentaryTriggers";
+import "./lib/sharedTextTriggers";
 import "./lib/edgeExplanationTriggers";
 import "./lib/discoveryRevisionTriggers";
 import "./lib/offlineRevisionTriggers";

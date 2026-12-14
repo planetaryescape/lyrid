@@ -55,7 +55,7 @@ In Library, choose **Ask your library** to question the articles in your account
 
 Some sites refuse downloads and only open in a browser. Marginalia then opens the page in a hidden browser on your device and saves the article itself. If the site asks a person to do something first, choose **Open page** and do it there. The article saves when it appears.
 
-**Council of readers** in Settings is off by default. When you turn it on, three models read each new piece and Gemini writes the margin from their findings. It costs several times more than one model.
+**Council of readers** in Settings is off by default. When you turn it on, three models read each new piece and Gemini writes the margin, the summary and the idea map from their findings. It costs several times more than one model.
 
 The app asks iOS for time in the background to download saved links. iOS decides when that happens.
 

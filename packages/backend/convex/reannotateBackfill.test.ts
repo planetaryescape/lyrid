@@ -15,6 +15,7 @@ import { CLAIM_TTL_MS, STALE_MS } from "./reannotateBackfill";
 const modules = import.meta.glob("./**/*.ts");
 const OWNER = "default_user";
 const vector = Array.from({ length: 1536 }, () => 0.5);
+const PERSONAL_PROMPT = "You add the personal notes";
 const SENTENCE = "Remote work makes teams faster, so the conclusion follows.";
 
 beforeEach(() => {
@@ -40,6 +41,20 @@ function mockProviders({ failFor }: { failFor?: () => boolean } = {}) {
             index,
             embedding: vector,
           })),
+        });
+      if (JSON.stringify(request.messages).includes(PERSONAL_PROMPT))
+        return Response.json({
+          id: "x",
+          created: 1,
+          model: request.model,
+          choices: [
+            {
+              index: 0,
+              finish_reason: "stop",
+              message: { role: "assistant", content: '{"annotations":[]}' },
+            },
+          ],
+          usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
         });
       chatTimes.push(Date.now());
       if (failFor?.()) return new Response("nope", { status: 400 });
@@ -94,7 +109,7 @@ function addArticle(
     guid,
     url: `https://example.com/${userId}/${guid}`,
     title: `Article ${guid}`,
-    content: `${SENTENCE} ${"More words to read. ".repeat(40)}`,
+    content: `${SENTENCE} Article ${guid}. ${"More words to read. ".repeat(40)}`,
     wordCount: 800,
     estimatedReadMinutes: 5,
     embedding: vector,

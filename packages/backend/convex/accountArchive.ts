@@ -13,6 +13,7 @@ import {
 import { DEFAULT_USER_ID } from "./lib/constants";
 import { validateArticleSize } from "./lib/importContent";
 import { mergeResume } from "./lib/readingResume";
+import { withText } from "./lib/sharedText";
 import { sha256Hex } from "./lib/tokens";
 import { updateQueueStats } from "./readingQueue";
 
@@ -95,9 +96,10 @@ async function inspectItem(
       byIdentity.readerDocumentId === item.article.readerDocumentId)
       ? byIdentity
       : null;
-  const existing = receipt
+  const stored = receipt
     ? await ctx.db.get("articles", receipt.articleId)
     : (byReader ?? sameIdentity);
+  const existing = stored && (await withText(ctx, stored));
   let conflict = Boolean(
     (receipt && !existing) ||
       (existing && existing.userId !== DEFAULT_USER_ID) ||

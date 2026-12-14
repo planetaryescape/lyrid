@@ -32,6 +32,7 @@ import {
   annotationPublicationAllowed,
 } from "./lib/manualAnnotations";
 import { STATUS_CHANGED } from "./lib/refusals";
+import { articleWithText, readerCopy } from "./lib/sharedText";
 import { unreadQueue } from "./lib/unreadQueue";
 import { queueLibraryIndex } from "./libraryIndex";
 import { READER_LIMITS, spendReaderLimit } from "./limits";
@@ -41,7 +42,8 @@ import { CLAIM_TTL_MS } from "./reannotateBackfill";
 export const getById = query({
   args: { articleId: v.id("articles") },
   handler: async (ctx, args) => {
-    return ownedArticle(ctx, args.articleId, ctx.readerId);
+    const article = await ownedArticle(ctx, args.articleId, ctx.readerId);
+    return article && readerCopy(ctx, article);
   },
 });
 
@@ -104,7 +106,8 @@ export const listAnnotated = query({
 export const listUnread = query({
   args: {},
   handler: async (ctx) => {
-    return unreadQueue(ctx, 100);
+    const articles = await unreadQueue(ctx, 100);
+    return Promise.all(articles.map((article) => readerCopy(ctx, article)));
   },
 });
 
@@ -205,7 +208,7 @@ export const getByGuid = internalQuery({
 export const getByIdInternal = internalQuery({
   args: { articleId: v.id("articles") },
   handler: async (ctx, args) => {
-    return ctx.db.get(args.articleId);
+    return articleWithText(ctx, args.articleId);
   },
 });
 
@@ -346,8 +349,8 @@ export const updateExtracted = internalMutation({
   // (pending here can mean annotation is underway).
   returns: v.boolean(),
   handler: async (ctx, args) => {
-    const { articleId, extractionRun, userId, ...updates } = args;
-    const before = await ctx.db.get(articleId);
+    const { articleId, extractionRun, userId, ...extracted } = args;
+    const before = await articleWithText(ctx, articleId);
     if (!before || !(await importLibraryActive(ctx, before.userId))) {
       if (userId) await wakeExtraction(ctx, userId);
       return false;
@@ -363,13 +366,18 @@ export const updateExtracted = internalMutation({
       await wakeExtraction(ctx, before.userId);
       return false;
     }
-    validateArticleSize({ ...before, ...updates });
+    validateArticleSize({ ...before, ...extracted });
+    const { content, contentHtml, ...rest } = extracted;
+    const updates =
+      before.content === content && before.contentHtml === contentHtml
+        ? rest
+        : extracted;
     const firstExtraction = before?.extractionStatus === "pending";
     const annotateNow =
       firstExtraction && annotatesAtImport(args.estimatedReadMinutes);
     await ctx.db.patch(articleId, {
       ...updates,
-      ...(before.content !== updates.content && !updates.embedding
+      ...(before.content !== content && !updates.embedding
         ? { embedding: undefined, embeddedAt: undefined }
         : {}),
       ...(updates.embedding ? { embeddedAt: Date.now() } : {}),

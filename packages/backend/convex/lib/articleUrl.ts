@@ -33,3 +33,15 @@ export function articleUrlVariants(raw: string): string[] {
   }
   return [...variants];
 }
+
+const TRACKING_PARAMETER = /^(utm_|fbclid$|gclid$|mc_)/i;
+
+export function articleAddress(raw: string): string | null {
+  const normal = normalizeArticleUrl(raw);
+  if (!normal) return null;
+  const url = new URL(normal);
+  for (const name of [...url.searchParams.keys()])
+    if (TRACKING_PARAMETER.test(name)) url.searchParams.delete(name);
+  url.searchParams.sort();
+  return `${url.host.replace(/^www\./, "")}${url.pathname}${url.search}`;
+}

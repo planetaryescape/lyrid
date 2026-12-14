@@ -246,7 +246,7 @@ describe("full summary single flight", () => {
       );
     await h.started;
     expect(model.generate.mock.calls[0][0].prompt).toBe(
-      "# Original\n\n¶1\nDisplayed α\n\n¶2\nDisplayed 😀",
+      "¶1\nDisplayed α\n\n¶2\nDisplayed 😀",
     );
     expect(await f.save()).toBeNull();
     await f.t.run((ctx) =>
@@ -657,7 +657,7 @@ describe("full summary single flight", () => {
     f.args.paragraphs = ["α".repeat(199_999), "😀", "tail beyond model window"];
     await f.request();
     expect(model.generate.mock.calls[0][0].prompt).toBe(
-      `# Original\n\n¶1\n${f.args.paragraphs[0]}`,
+      `¶1\n${f.args.paragraphs[0]}`,
     );
     expect((await f.rows())[0].ideas?.[0].paragraphs).toEqual([1, 2, 3]);
     const state = await f.state();

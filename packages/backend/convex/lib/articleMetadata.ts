@@ -14,6 +14,7 @@ import {
   readableMetadataFilter,
   UNREAD_STATUSES,
 } from "./readingEligibility";
+import { hasText } from "./sharedText";
 import { metadataLibraryActive, metadataLibraryRetained } from "./shelfCounts";
 
 export function unitFormat(
@@ -54,7 +55,7 @@ export function articleProjection(a: Doc<"articles">) {
     annotationStatus: a.annotationStatus,
     annotationRetries: a.annotationRetries,
     annotationVersion: a.annotationVersion,
-    hasContent: Boolean(a.content),
+    hasContent: hasText(a),
     finishedAt: a.finishedAt,
     bookUnitCount: a.bookUnitCount,
     bible: a.bible,
