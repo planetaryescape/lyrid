@@ -36,7 +36,10 @@ const run = (input: unknown) => runtime.runPromise(execute(input));
 
 type Extraction =
   | { readonly ok: true; readonly page: Extracted }
-  | { readonly ok: false; readonly reason: "pdf" | "short" | "changed" };
+  | {
+      readonly ok: false;
+      readonly reason: "pdf" | "short" | "large" | "changed";
+    };
 
 const waiting = new Map<number, (arrival: Arrival) => void>();
 
@@ -233,7 +236,7 @@ async function undo(
 
 async function retry(id: string): Promise<CardState> {
   await run({ type: "retry", id });
-  await run({ type: "pump" });
+  await run({ type: "pump", id });
   const reply = await run({ type: "status" });
   const item = reply.view?.items.find((value) => value.id === id);
   if (!item)

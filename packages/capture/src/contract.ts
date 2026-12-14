@@ -48,16 +48,10 @@ export type Receipt = typeof receiptSchema.Type;
 export const savedPageSchema = Schema.Struct({
   saved: Schema.Literal(true),
   articleId: receiptSchema.fields.articleId,
-  title: Schema.String.check(Schema.isMaxLength(500)),
+  title: Schema.String,
   readUrl: httpUrlSchema,
   notes: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   marks: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-  latestNote: Schema.NullOr(
-    Schema.Struct({
-      text: Schema.String.check(Schema.isMaxLength(240)),
-      updatedAt: Schema.Finite,
-    }),
-  ),
 });
 
 export type SavedPage = typeof savedPageSchema.Type;

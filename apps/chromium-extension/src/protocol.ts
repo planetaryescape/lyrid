@@ -23,7 +23,10 @@ export const commandSchema = Schema.Union([
   Schema.Struct({ type: Schema.Literal("remove"), id: Schema.String }),
   Schema.Struct({ type: Schema.Literal("clear") }),
   Schema.Struct({ type: Schema.Literal("disconnect") }),
-  Schema.Struct({ type: Schema.Literal("pump") }),
+  Schema.Struct({
+    type: Schema.Literal("pump"),
+    id: Schema.optionalKey(Schema.String),
+  }),
 ]);
 export type Command = typeof commandSchema.Type;
 
@@ -61,7 +64,7 @@ export const extractionMessage = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("extractionFailed"),
     url: httpUrlSchema,
-    reason: Schema.Literals(["pdf", "short"]),
+    reason: Schema.Literals(["pdf", "short", "large"]),
   }),
 ]);
 

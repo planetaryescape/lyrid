@@ -49,7 +49,7 @@ const shortcut = required<HTMLElement>("shortcut");
 const privacy = required<HTMLAnchorElement>("privacy");
 
 let polling: number | undefined;
-let attempts = 0;
+let attempt = 0;
 
 async function send(input: unknown): Promise<Reply> {
   try {
@@ -67,7 +67,8 @@ function say(target: HTMLElement, text: string) {
 }
 
 function stopPoll() {
-  if (polling !== undefined) clearInterval(polling);
+  attempt += 1;
+  if (polling !== undefined) clearTimeout(polling);
   polling = undefined;
 }
 
@@ -140,22 +141,21 @@ function render(view: View | undefined) {
       retry.addEventListener("click", async () => {
         retry.disabled = true;
         await send({ type: "retry", id: item.id });
-        await send({ type: "pump" });
+        await send({ type: "pump", id: item.id });
         await refresh();
       });
       row.append(retry);
-    } else {
-      const remove = document.createElement("button");
-      remove.type = "button";
-      remove.className = "quiet";
-      remove.textContent = "Remove";
-      remove.addEventListener("click", async () => {
-        remove.disabled = true;
-        await send({ type: "remove", id: item.id });
-        await refresh();
-      });
-      row.append(remove);
     }
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "quiet";
+    remove.textContent = "Remove";
+    remove.addEventListener("click", async () => {
+      remove.disabled = true;
+      await send({ type: "remove", id: item.id });
+      await refresh();
+    });
+    row.append(remove);
     items.append(row);
   }
 }
@@ -178,20 +178,26 @@ async function configure(origin: string, value: string) {
 
 function pollFor(origin: string) {
   stopPoll();
-  attempts = 0;
-  polling = setInterval(async () => {
-    attempts += 1;
+  const mine = attempt;
+  let tries = 0;
+  const tick = async () => {
+    if (mine !== attempt) return;
+    tries += 1;
     const result = await token(origin);
+    if (mine !== attempt) return;
     if (result.kind === "token") {
-      stopPoll();
+      attempt += 1;
+      polling = undefined;
       await configure(origin, result.token);
       return;
     }
-    if (attempts >= 60) {
-      stopPoll();
+    if (tries >= 60) {
       say(message, "Still signed out. Press Connect when you're signed in.");
+      return;
     }
-  }, 2000) as unknown as number;
+    polling = setTimeout(tick, 2000) as unknown as number;
+  };
+  polling = setTimeout(tick, 2000) as unknown as number;
 }
 
 form.addEventListener("submit", async (event) => {
@@ -237,8 +243,12 @@ form.addEventListener("submit", async (event) => {
 
 disconnect.addEventListener("click", async () => {
   stopPoll();
+  const origin = reader.textContent ?? "";
   const reply = await send({ type: "disconnect" });
-  const origin = reply.view?.origin ? "" : reader.textContent;
+  if (!reply.ok) {
+    say(connectedMessage, reply.message);
+    return;
+  }
   if (origin)
     await chrome.permissions
       .remove({ origins: [`${origin}/*`] })

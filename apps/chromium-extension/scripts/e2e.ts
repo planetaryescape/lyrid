@@ -120,7 +120,6 @@ const disposableReader = disposable
                 readUrl: page.readUrl,
                 notes: 0,
                 marks: 0,
-                latestNote: null,
               })
             : Response.json({ saved: false });
         }

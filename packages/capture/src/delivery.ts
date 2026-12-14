@@ -1,4 +1,5 @@
 import {
+  Clock,
   Context,
   Effect,
   Layer,
@@ -162,18 +163,19 @@ export class CaptureDelivery extends Context.Service<
           if (response.status === 401 || response.status === 403)
             return { kind: "blocked", problem: "auth" };
           if (response.status === 429) {
+            const received = yield* Clock.currentTimeMillis;
             const retry = response.headers["retry-after"] ?? "";
             const seconds = /^\d+$/.test(retry)
               ? Number(retry) * 1000
               : Number.NaN;
             const date = Date.parse(retry);
-            let deadline = nextAt;
+            let deadline = received + (nextAt - now);
             if (Number.isSafeInteger(seconds) && seconds >= 0) {
-              if (!Number.isSafeInteger(now + seconds))
+              if (!Number.isSafeInteger(received + seconds))
                 return yield* new InvalidReceipt();
-              deadline = Math.max(nextAt, now + seconds);
+              deadline = Math.max(deadline, received + seconds);
             } else if (Number.isFinite(date)) {
-              deadline = Math.max(nextAt, date);
+              deadline = Math.max(deadline, date);
             }
             return { kind: "retry", problem: "rate", nextAt: deadline };
           }
