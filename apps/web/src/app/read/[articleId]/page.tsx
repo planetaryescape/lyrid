@@ -59,6 +59,7 @@ import { SelectionToolbar } from "@/components/selection-toolbar";
 import { Sidenotes } from "@/components/sidenotes";
 import { SummaryPanel } from "@/components/summary-panel";
 import { FINISH_ARTICLE } from "@/components/view-transition";
+import { marksInOrder, openMark, stepFrom } from "@/lib/annotation-steps";
 import { readerMeta } from "@/lib/article-meta";
 import { mapBibleAnnotations } from "@/lib/bible-display";
 import {
@@ -1263,6 +1264,7 @@ export default function ReadPage() {
       r: () => rateArticle(),
       v: () => toggleLove(),
       n: () => void requestOpenNotes(),
+      m: (event) => stepAnnotation(event.shiftKey ? -1 : 1),
       ",": () => emitCommand("open-settings"),
       u: () => emitCommand("toggle-summary"),
       l: () => toggleListen(),
@@ -1321,6 +1323,7 @@ export default function ReadPage() {
         keys: [
           ["j  k", "Next and previous paragraph, or verse in the Bible"],
           ["o", "Open the note or conversation on this paragraph or verse"],
+          ["m  Shift+m", "Next and previous margin note"],
           ["r", "Rate the article"],
           ["v", "Love or unlove the article"],
           ["u", "Show or hide the summary"],
@@ -1465,6 +1468,30 @@ export default function ReadPage() {
   const openAnnotation = annotations?.find(
     (a) => a._id === activeAnnotation?.id,
   );
+  const stepAnnotation = (delta: 1 | -1) => {
+    const marks = marksInOrder(getArticleBody(articleRef.current));
+    const next = stepFrom(
+      marks.map((mark) => ({
+        id: mark.dataset.annotationId ?? "",
+        top: mark.getBoundingClientRect().top,
+      })),
+      activeAnnotation?.id,
+      delta,
+    );
+    if (next !== null) openMark(marks[next]);
+  };
+  const openMarks = openAnnotation
+    ? marksInOrder(getArticleBody(articleRef.current)).map(
+        (mark) => mark.dataset.annotationId,
+      )
+    : [];
+  const openPlace = {
+    index: openMarks.indexOf(openAnnotation?._id),
+    total: openMarks.length,
+  };
+  const copiedSource = article
+    ? { title: article.title, url: article.url }
+    : undefined;
   const openAnnotationKept = Boolean(
     openAnnotation &&
       savedThreads?.some((t) => t.annotation?.id === openAnnotation._id),
@@ -2231,6 +2258,9 @@ export default function ReadPage() {
               kept={openAnnotationKept}
               keeping={keepingAnnotation}
               onKeep={handleKeepAnnotation}
+              source={copiedSource}
+              place={openPlace}
+              onStep={stepAnnotation}
               containerRef={articleRef}
               layoutVersion={paragraphs.layoutVersion}
               onClose={closeAnnotation}
@@ -2284,6 +2314,9 @@ export default function ReadPage() {
           kept={openAnnotationKept}
           keeping={keepingAnnotation}
           onKeep={handleKeepAnnotation}
+          source={copiedSource}
+          place={openPlace}
+          onStep={stepAnnotation}
           onFold={closeAnnotation}
           onOpenCard={() => setPhoneSheet(true)}
         />
@@ -2308,6 +2341,9 @@ export default function ReadPage() {
             kept={openAnnotationKept}
             keeping={keepingAnnotation}
             onKeep={handleKeepAnnotation}
+            source={copiedSource}
+            place={openPlace}
+            onStep={stepAnnotation}
             containerRef={articleRef}
             layoutVersion={paragraphs.layoutVersion}
             onClose={closeAnnotation}

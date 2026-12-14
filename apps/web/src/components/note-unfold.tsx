@@ -7,6 +7,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { type CopiedSource, copyMarginNote } from "@/lib/margin-copy";
 import {
   type AnnotationKind,
   kindLabel,
@@ -22,6 +23,7 @@ import {
 export interface UnfoldAnnotation {
   _id: string;
   type: AnnotationKind;
+  anchorText: string;
   content: string;
   fallacyName?: string;
   articleRefId?: string;
@@ -139,6 +141,9 @@ export function NoteUnfold({
   kept,
   keeping,
   onKeep,
+  source,
+  place,
+  onStep,
   onFold,
   onOpenCard,
 }: {
@@ -154,6 +159,9 @@ export function NoteUnfold({
   kept: boolean;
   keeping: boolean;
   onKeep: () => void;
+  source?: CopiedSource;
+  place?: { index: number; total: number };
+  onStep?: (delta: 1 | -1) => void;
   onFold: () => void;
   onOpenCard: () => void;
 }) {
@@ -166,6 +174,9 @@ export function NoteUnfold({
     position: "after",
   }));
   useFoldOnEscape(Boolean(id) && !sheetOpen, onFold);
+  const [copy, setCopy] = useState<{ id: string; failed: boolean } | null>(
+    null,
+  );
 
   if (!annotation || !host) return null;
   // A kind this build doesn't know draws as a plain pencil note
@@ -174,6 +185,22 @@ export function NoteUnfold({
   const hasSource = Boolean(
     annotation.notePath || annotation.noteExcerpt || annotation.articleRefId,
   );
+  const copied = copy?.id === annotation._id ? copy : null;
+  const copyNote = async () => {
+    const done = (failed: boolean) => {
+      setCopy({ id: annotation._id, failed });
+      window.setTimeout(
+        () => setCopy((now) => (now?.id === annotation._id ? null : now)),
+        1500,
+      );
+    };
+    try {
+      await copyMarginNote(annotation, source);
+      done(false);
+    } catch {
+      done(true);
+    }
+  };
 
   return createPortal(
     <div
@@ -209,7 +236,34 @@ export function NoteUnfold({
         <button type="button" onClick={onKeep} disabled={kept || keeping}>
           {kept ? "Kept" : "Keep"}
         </button>
+        <span aria-hidden="true">·</span>
+        <button type="button" onClick={() => void copyNote()}>
+          {copied ? (copied.failed ? "Couldn't copy" : "Copied") : "Copy"}
+        </button>
       </div>
+      {place && onStep && place.index !== -1 && place.total > 1 && (
+        <div className="note-unfold-actions">
+          <button
+            type="button"
+            onClick={() => onStep(-1)}
+            disabled={place.index === 0}
+          >
+            Previous note
+          </button>
+          <span aria-hidden="true">·</span>
+          <span className="tabular-nums">
+            {place.index + 1} of {place.total}
+          </span>
+          <span aria-hidden="true">·</span>
+          <button
+            type="button"
+            onClick={() => onStep(1)}
+            disabled={place.index === place.total - 1}
+          >
+            Next note
+          </button>
+        </div>
+      )}
     </div>,
     host,
   );
