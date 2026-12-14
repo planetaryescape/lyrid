@@ -190,7 +190,7 @@ import XCTest
 
   func closeNotes(file: StaticString = #filePath, line: UInt = #line) {
     let pane = app.descendants(matching: .any)["notes-pane"].firstMatch
-    if pane.exists {
+    if pane.waitForExistence(timeout: 3) {
       let shut = pane.buttons["Close notes"].firstMatch
       if shut.exists {
         shut.tap()
@@ -199,9 +199,16 @@ import XCTest
       }
       XCTAssertTrue(
         pane.waitForNonExistence(timeout: 4), "The notes stayed open", file: file, line: line)
-    } else {
-      tap("Done", file: file, line: line)
+      return
     }
+    let sheet = app.navigationBars["Notes"]
+    if sheet.exists {
+      sheet.buttons["Done"].tap()
+      XCTAssertTrue(
+        sheet.waitForNonExistence(timeout: 4), "The notes stayed open", file: file, line: line)
+      return
+    }
+    app.typeKey("n", modifierFlags: [])
   }
 
   func back() { app.navigationBars.buttons.element(boundBy: 0).tap() }
