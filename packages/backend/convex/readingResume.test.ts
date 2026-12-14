@@ -409,10 +409,12 @@ describe("compact Continue", () => {
     );
     expect((await t.query(api.sessions.getContinue, {})).item).toBeNull();
     expect(
-      await t.run((ctx) =>
-        ctx.db.system.query("_scheduled_functions").take(10),
-      ),
-    ).toEqual([]);
+      (
+        await t.run((ctx) =>
+          ctx.db.system.query("_scheduled_functions").take(10),
+        )
+      ).map((job) => job.name),
+    ).toEqual(["sharedCommentary:opened"]);
   });
 
   it("physically reads under 128 KB with near-limit prose/part bodies, vectors and deferred oversized URL", async () => {

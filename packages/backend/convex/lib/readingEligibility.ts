@@ -1,5 +1,6 @@
 import type { FilterBuilder } from "convex/server";
 import type { DataModel, Doc } from "../_generated/dataModel";
+import { hasText } from "./sharedText";
 
 export const UNREAD_STATUSES = ["annotated", "deferred", "skipped"] as const;
 
@@ -7,7 +8,7 @@ export const UNREAD_STATUSES = ["annotated", "deferred", "skipped"] as const;
 export function queuedForReading(article: Doc<"articles">): boolean {
   return (
     article.extractionStatus === "extracted" &&
-    Boolean(article.content) &&
+    hasText(article) &&
     article.bookUnitCount === undefined &&
     article.bible === undefined &&
     UNREAD_STATUSES.some((status) => status === article.annotationStatus)
@@ -19,8 +20,13 @@ export function queuedForReading(article: Doc<"articles">): boolean {
 export function readableArticleFilter(q: FilterBuilder<DataModel["articles"]>) {
   return q.and(
     q.eq(q.field("extractionStatus"), "extracted"),
-    q.neq(q.field("content"), undefined),
-    q.neq(q.field("content"), ""),
+    q.or(
+      q.neq(q.field("bodyId"), undefined),
+      q.and(
+        q.neq(q.field("content"), undefined),
+        q.neq(q.field("content"), ""),
+      ),
+    ),
     q.eq(q.field("bookUnitCount"), undefined),
     q.eq(q.field("bible"), undefined),
   );

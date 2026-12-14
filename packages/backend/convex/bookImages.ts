@@ -3,6 +3,7 @@ import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { liveImport } from "./documentImports";
 import { internalMutation, type MutationCtx } from "./functions";
+import { storedSha256AsHex } from "./lib/uploadFingerprint";
 
 export const DISCARD_IMAGES_BATCH_SIZE = 50;
 
@@ -42,13 +43,28 @@ export const register = internalMutation({
         ))
     )
       return null;
+    const sha256 = storedSha256AsHex(file.sha256) ?? undefined;
+    const twin =
+      sha256 === undefined
+        ? null
+        : await ctx.db
+            .query("bookImages")
+            .withIndex("by_sha256", (q) => q.eq("sha256", sha256))
+            .first();
+    const kept = twin && (await ctx.db.system.get(twin.storageId));
+    const storageId =
+      twin && kept?.contentType === file.contentType
+        ? twin.storageId
+        : args.storageId;
     await ctx.db.insert("bookImages", {
       userId: row.userId,
       articleId: args.articleId,
-      storageId: args.storageId,
+      storageId,
       href: args.href,
+      sha256,
     });
-    return ctx.storage.getUrl(args.storageId);
+    const url = await ctx.storage.getUrl(storageId);
+    return url ? { url, adopted: storageId !== args.storageId } : null;
   },
 });
 
@@ -66,9 +82,13 @@ export async function discardImages(
     )
     .take(DISCARD_IMAGES_BATCH_SIZE);
   for (const image of images) {
-    if (await ctx.db.system.get(image.storageId))
-      await ctx.storage.delete(image.storageId);
     await ctx.db.delete(image._id);
+    const held = await ctx.db
+      .query("bookImages")
+      .withIndex("by_storageId", (q) => q.eq("storageId", image.storageId))
+      .first();
+    if (!held && (await ctx.db.system.get(image.storageId)))
+      await ctx.storage.delete(image.storageId);
   }
   return images.length;
 }

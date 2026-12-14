@@ -15,6 +15,7 @@ import {
   sameFingerprint,
 } from "./lib/marginaliaFingerprint";
 import { beyondImportPass, sectionRanges } from "./lib/readingSections";
+import { articleWithText } from "./lib/sharedText";
 import { refundReaderLimit, spendReaderLimit } from "./limits";
 
 /** Reading alongside (rung 2f): passes that annotate the section ahead of the reader. */
@@ -206,7 +207,7 @@ export const passInput = internalQuery({
     claim: v.number(),
   },
   handler: async (ctx, args) => {
-    const article = await ctx.db.get("articles", args.articleId);
+    const article = await articleWithText(ctx, args.articleId);
     // A library being deleted gets no more passes
     if (!article || !(await libraryIsActive(ctx, article.userId))) return null;
     const row = await passRow(

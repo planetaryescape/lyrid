@@ -12,6 +12,7 @@ import {
   recallHash,
   textBytes,
 } from "./lib/marginaliaRecallBudget";
+import { articleWithText } from "./lib/sharedText";
 
 const ref = v.union(
   v.object({ kind: v.literal("chunk"), id: v.id("noteChunks") }),
@@ -162,7 +163,7 @@ export const article = internalQuery({
   args: { userId: v.string(), articleId: v.id("articles") },
   handler: async (ctx, args) => {
     if (!(await active(ctx, args.userId))) return null;
-    const row = await ctx.db.get("articles", args.articleId);
+    const row = await articleWithText(ctx, args.articleId);
     if (!row || row.userId !== args.userId) return null;
     const excerpt = (row.excerpt ?? row.content ?? "")
       .replace(/\s+/g, " ")

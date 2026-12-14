@@ -104,7 +104,6 @@ export const MODEL_CATALOG: readonly CatalogModel[] = [
   entry("openrouter", "anthropic/claude-haiku-5.5", "Claude Haiku 5.5"),
   entry("openrouter", "deepseek/deepseek-v4.1-flash", "DeepSeek V4.1 Flash"),
   entry("openrouter", "openai/gpt-6-luna", "GPT-6 Luna"),
-  entry("openrouter", "google/gemini-3.8-flash", "Gemini 3.8 Flash"),
   // Stronger and slower, for readers who want depth over speed
   entry("openrouter", "anthropic/claude-sonnet-5.5", "Claude Sonnet 5.5"),
   // OpenRouter has no GPT-6 Terra yet; this alias always runs the newest
@@ -138,6 +137,23 @@ export function panelChosen(
   );
 }
 
+export const COUNCIL_RANK = 4;
+
+const MODEL_RANKS: Record<string, number> = {
+  "gemini-4-neon": 3,
+  "claude-opus-5-5": 3,
+  "gpt-6-3-astra": 3,
+  "claude-sonnet-5-5": 2,
+  "gpt-terra-latest": 2,
+  "gpt-6-1-sol": 2,
+};
+
+export function modelRank(id: string): number {
+  const model = id.slice(id.indexOf(":") + 1);
+  const bare = model.slice(model.lastIndexOf("/") + 1).replaceAll(".", "-");
+  return MODEL_RANKS[bare] ?? 1;
+}
+
 // First available wins. OpenRouter's picks match the defaults before
 // reader-supplied keys, so the owner's answers don't change.
 const ROLE_DEFAULTS: Record<ModelRole, string[]> = {
@@ -163,8 +179,8 @@ const ROLE_DEFAULTS: Record<ModelRole, string[]> = {
 
 /** Tried when the chosen model fails (rate limit, outage), first available wins. */
 const FALLBACKS = [
-  "openrouter:google/gemini-3.8-flash",
   "openrouter:anthropic/claude-haiku-5.5",
+  "openrouter:openai/gpt-6-luna",
   "openai:gpt-6-luna",
   "anthropic:claude-haiku-5-5",
   "openai:gpt-6.1-sol",
@@ -179,10 +195,15 @@ export function isProvider(value: string): value is Provider {
   return (PROVIDERS as readonly string[]).includes(value);
 }
 
+const REPLACED_MODELS: Record<string, string> = {
+  "openrouter:google/gemini-3.8-flash": "openrouter:anthropic/claude-haiku-5.5",
+};
+
 /** Settings saved before keys were per reader hold bare OpenRouter IDs. */
 export function normalizeModelId(id: string | undefined): string | undefined {
   if (!id) return undefined;
-  return id.includes(":") ? id : `openrouter:${id}`;
+  const full = id.includes(":") ? id : `openrouter:${id}`;
+  return REPLACED_MODELS[full] ?? full;
 }
 
 /**

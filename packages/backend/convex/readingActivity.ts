@@ -117,7 +117,24 @@ async function saveCheckpoint(
       throw new Error(
         "This reading visit belongs to another article or session.",
       );
-    if (!previousDay)
+    if (!previousDay) {
+      const mayJoin =
+        !article.bible &&
+        (article.annotationStatus === "annotated" ||
+          article.bookUnitCount !== undefined);
+      const commentary =
+        mayJoin ||
+        (await ctx.db
+          .query("commentaryReaders")
+          .withIndex("by_articleId_and_part", (q) =>
+            q.eq("articleId", article._id),
+          )
+          .first());
+      if (commentary)
+        await ctx.scheduler.runAfter(0, internal.sharedCommentary.opened, {
+          userId,
+          articleId: article._id,
+        });
       await countFeedOutcome(
         ctx,
         article,
@@ -130,6 +147,7 @@ async function saveCheckpoint(
           createdAt: s.startedAt,
         }),
       );
+    }
   }
   const activeTimeMs = Math.max(old?.activeTimeMs ?? 0, s.activeTimeMs);
   const visibleTimeMs = Math.max(old?.visibleTimeMs ?? 0, s.visibleTimeMs);

@@ -11,7 +11,7 @@ export default function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy Policy"
-      updatedAt={{ dateTime: "2026-12-13", label: "13 December 2026" }}
+      updatedAt={{ dateTime: "2026-12-14", label: "14 December 2026" }}
     >
       <p>
         Marginalia is a free, invite-only reading app operated by Bhekani
@@ -58,6 +58,21 @@ export default function PrivacyPage() {
         for administration and support. Account-level access controls separate
         readers&apos; libraries; they do not make data unreadable to the
         operator.
+      </p>
+      <p>
+        When two readers add the same text, Marginalia stores one copy of it,
+        and each reader reaches that copy only through their own library.
+        Marginalia writes its margin notes, main point, closing prompts, full
+        summary and idea map once, and gives the same result to both. A nearly
+        identical copy from the same link can receive the same margin notes.
+        This shared reading is written from the text alone. It contains no
+        title, link, note, highlight, question, reply or rating. The summaries
+        of a book and its parts are also written once, from the text and the
+        title of the book, for readers whose copies have the same title. Another
+        reader receives a shared reading only by adding the same text
+        themselves. A reading that is ready when you add a text shows that
+        another reader has that text, but not who. Margin notes that use your
+        own notes and library are written separately and stay in your library.
       </p>
       <p>
         AI features send article or passage text, your questions and relevant

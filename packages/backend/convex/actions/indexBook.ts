@@ -25,10 +25,14 @@ import {
   WRITE_BATCH,
 } from "../lib/bookIndex";
 import { embedTexts } from "../lib/embeddings";
-import { isAuthFailure } from "../lib/providers";
+import { isAuthFailure, modelRank } from "../lib/providers";
 import { loadReaderAI } from "../lib/router";
+import { sha256Hex } from "../lib/tokens";
 
 const SUMMARY_MAX_CHARS = 400;
+const wantedRank = (targets: readonly { id: string }[]) =>
+  targets.length ? modelRank(targets[0].id) : 0;
+
 const unitArgs = {
   articleId: v.id("articles"),
   unitIndex: v.number(),
@@ -72,6 +76,51 @@ export const summarizeUnit = internalAction({
     }
     const ai = await loadReaderAI(ctx, userId);
     const targets = ai.chain("annotations");
+    const prompt = summaryPrompt({
+      bookTitle: found.bookTitle,
+      unitTitle: unit.title,
+      chapter: unit.chapter,
+      unitNumber: unit.index + 1,
+      unitCount: found.unitCount,
+      text: unit.content,
+    });
+    const shared = {
+      userId,
+      articleId: args.articleId,
+      part: { scope: "unitSummary" as const, index: args.unitIndex },
+      source: await sha256Hex(
+        JSON.stringify(["unitSummary", SUMMARY_SYSTEM, prompt]),
+      ),
+    };
+    const turn = await ctx.runMutation(internal.sharedCommentary.borrow, {
+      ...shared,
+      wanted: wantedRank(targets),
+    });
+    if (turn.state === "wait") {
+      await ctx.scheduler.runAfter(
+        turn.ms,
+        internal.actions.indexBook.summarizeUnit,
+        args,
+      );
+      return;
+    }
+    if (turn.state === "ready" && turn.unitSummary) {
+      await finish({
+        status: "done",
+        summary: turn.unitSummary,
+        model: turn.model,
+      });
+      return;
+    }
+    const lend = (written?: { model: string; unitSummary: string }) =>
+      turn.state === "write"
+        ? ctx.runMutation(internal.sharedCommentary.lend, {
+            source: shared.source,
+            part: shared.part,
+            run: turn.run,
+            written: written && { ...written, rank: modelRank(written.model) },
+          })
+        : null;
     if (!targets.length) {
       // No try is spent; the run pauses until a usable key is saved
       await finish({ status: "failed", refund: true });
@@ -92,19 +141,15 @@ export const summarizeUnit = internalAction({
       >({
         schema: unitSummarySchema,
         system: SUMMARY_SYSTEM,
-        prompt: summaryPrompt({
-          bookTitle: found.bookTitle,
-          unitTitle: unit.title,
-          chapter: unit.chapter,
-          unitNumber: unit.index + 1,
-          unitCount: found.unitCount,
-          text: unit.content,
-        }),
+        prompt,
         targets,
         maxOutputTokens: 300,
         onFailure: ai.noteFailure,
       });
       const summary = object.summary.trim().slice(0, SUMMARY_MAX_CHARS);
+      await lend(
+        summary ? { model: modelId, unitSummary: summary } : undefined,
+      );
       await finish(
         summary
           ? { status: "done", summary, model: modelId }
@@ -115,6 +160,7 @@ export const summarizeUnit = internalAction({
         `Summary failed for unit ${unit.index} of ${args.articleId}:`,
         error,
       );
+      await lend();
       if (isAuthFailure(error)) {
         // The key is refused: no try is spent, and the run waits for a new one
         await finish({ status: "failed", refund: true });
@@ -149,6 +195,10 @@ export const writeOverview = internalAction({
   },
   handler: async (ctx, args): Promise<void> => {
     const retry = () => ctx.runMutation(internal.bookIndex.pointFailed, args);
+    let lend = async (_written?: {
+      model: string;
+      overview: { thesis: string; gist: string };
+    }) => {};
     try {
       const book = await ctx.runQuery(
         internal.bookIndex.summariesForPoint,
@@ -161,6 +211,48 @@ export const writeOverview = internalAction({
       }
       const ai = await loadReaderAI(ctx, args.userId);
       const targets = ai.chain("annotations");
+      const shared = {
+        userId: args.userId,
+        articleId: args.articleId,
+        part: { scope: "overview" as const, index: 0 },
+        source: await sha256Hex(
+          JSON.stringify([
+            "overview",
+            GROUP_SYSTEM,
+            OVERVIEW_SYSTEM,
+            book.title,
+            book.lines,
+          ]),
+        ),
+      };
+      const turn = await ctx.runMutation(internal.sharedCommentary.borrow, {
+        ...shared,
+        wanted: wantedRank(targets),
+      });
+      if (turn.state === "wait") {
+        await ctx.scheduler.runAfter(
+          turn.ms,
+          internal.actions.indexBook.writeOverview,
+          args,
+        );
+        return;
+      }
+      if (turn.state === "ready" && turn.overview) {
+        await ctx.runMutation(internal.bookIndex.pointWritten, {
+          ...args,
+          overview: { ...turn.overview, model: turn.model },
+        });
+        return;
+      }
+      if (turn.state === "write")
+        lend = async (written) => {
+          await ctx.runMutation(internal.sharedCommentary.lend, {
+            source: shared.source,
+            part: shared.part,
+            run: turn.run,
+            written: written && { ...written, rank: modelRank(written.model) },
+          });
+        };
       if (!targets.length) {
         // A key that is saved but won't open: pause rather than retry
         await ctx.runMutation(internal.bookIndex.pauseIndex, {
@@ -199,12 +291,15 @@ export const writeOverview = internalAction({
         maxOutputTokens: 400,
         onFailure: ai.noteFailure,
       });
+      const overview = { thesis: object.thesis, gist: object.gist };
+      await lend({ model: modelId, overview });
       await ctx.runMutation(internal.bookIndex.pointWritten, {
         ...args,
-        overview: { thesis: object.thesis, gist: object.gist, model: modelId },
+        overview: { ...overview, model: modelId },
       });
     } catch (error) {
       console.error(`Book overview failed for ${args.articleId}:`, error);
+      await lend();
       if (isAuthFailure(error)) {
         await ctx.runMutation(internal.bookIndex.pauseIndex, {
           userId: args.userId,

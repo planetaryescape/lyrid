@@ -13,7 +13,7 @@ import {
   type QueryCtx,
   query,
 } from "./functions";
-import { libraryIndexText } from "./lib/importJobs";
+import { hasLibraryIndexText } from "./lib/importJobs";
 import { embeddingProvider } from "./lib/providers";
 import { readerProviders } from "./lib/readerAI";
 import { spendReaderLimit } from "./limits";
@@ -206,7 +206,7 @@ async function scan(
         const row = heads[at];
         if (!row) throw new Error("Missing catch-up candidate");
         cursor = row._creationTime;
-        if (!row.embedding && libraryIndexText(row))
+        if (!row.embedding && hasLibraryIndexText(row))
           jobs.push({ kind: "article", id: row._id });
         if (i === PAGE - 1) break;
         heads[at] = await readOne(sources[at], cursor, budget);

@@ -11,9 +11,12 @@ import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { KEY_NOT_CONFIGURED } from "./lib/providerKeys";
 import {
+  MODEL_ROLES,
+  modelChain,
   NO_EMBEDDINGS_MESSAGE,
   NO_PROVIDER_MESSAGE,
   READING_PANEL,
+  selectModel,
 } from "./lib/providers";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -267,7 +270,6 @@ describe("models from the reader's own providers", () => {
       "openrouter:anthropic/claude-haiku-5.5",
       "openrouter:deepseek/deepseek-v4.1-flash",
       "openrouter:openai/gpt-6-luna",
-      "openrouter:google/gemini-3.8-flash",
       "openrouter:anthropic/claude-sonnet-5.5",
       "openrouter:~openai/gpt-terra-latest",
       "openrouter:google/gemini-4-neon",
@@ -279,10 +281,10 @@ describe("models from the reader's own providers", () => {
     ]);
     await t.mutation(api.userSettings.setModel, {
       role: "quick",
-      model: "openrouter:google/gemini-3.8-flash",
+      model: "openrouter:anthropic/claude-haiku-5.5",
     });
     expect((await t.query(api.userSettings.getModels, {})).selected.quick).toBe(
-      "openrouter:google/gemini-3.8-flash",
+      "openrouter:anthropic/claude-haiku-5.5",
     );
 
     await t.mutation(api.providerCredentials.remove, {
@@ -308,7 +310,7 @@ describe("models from the reader's own providers", () => {
     await expect(
       t.mutation(api.userSettings.setModel, {
         role: "quick",
-        model: "openrouter:google/gemini-3.8-flash",
+        model: "openrouter:anthropic/claude-haiku-5.5",
       }),
     ).rejects.toThrow("isn't available");
   });
@@ -327,6 +329,26 @@ describe("models from the reader's own providers", () => {
       quick: model,
       deep: model,
     });
+  });
+
+  it("moves a saved Gemini 3.8 Flash choice to Haiku 5.5 in every role", () => {
+    for (const role of MODEL_ROLES)
+      for (const saved of [
+        "google/gemini-3.8-flash",
+        "openrouter:google/gemini-3.8-flash",
+      ])
+        expect(selectModel(saved, role, ["openrouter"])?.id).toBe(
+          "openrouter:anthropic/claude-haiku-5.5",
+        );
+  });
+
+  it("backs up Haiku 5.5 with a different model on the same key", () => {
+    expect(
+      modelChain(undefined, "annotations", ["openrouter"]).map((m) => m.id),
+    ).toEqual([
+      "openrouter:anthropic/claude-haiku-5.5",
+      "openrouter:openai/gpt-6-luna",
+    ]);
   });
 
   it("lets an operator choose one library's model under the same checks", async () => {
