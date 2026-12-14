@@ -2,7 +2,7 @@
 
 import { sourceHash } from "@marginalia/backend/prepared-representation";
 import { getFunctionName } from "convex/server";
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_SETTINGS } from "@/lib/reader-settings";
@@ -69,6 +69,8 @@ const state = vi.hoisted(() => ({
   loadMore: vi.fn(),
   keepAnnotation: vi.fn(async () => {}),
   threads: [] as unknown[],
+  outbox: [] as unknown[],
+  enqueue: vi.fn(),
   pages: [] as { name: string; args: unknown }[],
   params: "",
   scopeReady: true,
@@ -151,6 +153,25 @@ const article = {
   annotationStatus: "annotated",
   estimatedReadMinutes: 1,
 };
+vi.mock("@/lib/offline/context", async (importOriginal) => {
+  const module = await importOriginal<typeof import("@/lib/offline/context")>();
+  return {
+    ...module,
+    useOffline: () => {
+      const context = module.useOffline();
+      const [, refresh] = useState(state.outbox);
+      return {
+        ...context,
+        outbox: state.outbox,
+        enqueueMutation: async (payload: object) => {
+          state.enqueue(payload);
+          state.outbox = [{ ...payload, id: "m1", attempts: 0, createdAt: 1 }];
+          refresh(state.outbox);
+        },
+      };
+    },
+  };
+});
 vi.mock("@/lib/use-book-reading", () => ({
   useReadable: () => ({
     article: state.missingArticle
@@ -388,6 +409,8 @@ beforeEach(() => {
   state.loadMore.mockClear();
   state.keepAnnotation.mockReset();
   state.threads = [];
+  state.outbox = [];
+  state.enqueue.mockReset();
   state.pages = [];
   state.params = "";
   state.scopeReady = true;
@@ -619,6 +642,24 @@ it("keeps the open margin note, and offers Keep again after a failure", async ()
   await act(async () => pressable("Retry")?.click());
   expect(state.keepAnnotation).toHaveBeenCalledTimes(2);
   expect(document.body.textContent).not.toContain("Couldn't keep that note.");
+});
+
+it("keeps the open margin note without a connection and sends it later", async () => {
+  await openKeptNote();
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  await act(async () => pressable("Keep")?.click());
+  online.mockRestore();
+  expect(state.keepAnnotation).not.toHaveBeenCalled();
+  expect(state.enqueue).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: "marginNote.keep",
+      annotationId: "a1",
+      articleId: "article-1",
+      kind: "context",
+      content: "A margin note.",
+    }),
+  );
+  expect(pressable("Kept")?.disabled).toBe(true);
 });
 
 it("hydrates a summary definition even when its quote cannot land in article-body text", async () => {

@@ -3,6 +3,7 @@ import { api } from "@marginalia/backend/convex/_generated/api";
 import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
 import { useQuery } from "convex/react";
 import { useOffline } from "@/lib/offline/context";
+import { isOfflineTempId } from "@/lib/offline/overlay";
 import type { OfflineThread } from "@/lib/offline/types";
 import { CompanionAnswer } from "./companion-answer";
 
@@ -18,7 +19,10 @@ export function LazyKeptTranscript({
 }) {
   const { status } = useOffline();
   const cached = cachedThreads?.find((thread) => thread._id === threadId);
-  const remoteBody = useQuery(api.companionThreads.getBody, { threadId });
+  const remoteBody = useQuery(
+    api.companionThreads.getBody,
+    isOfflineTempId(threadId) ? "skip" : { threadId },
+  );
   const body =
     remoteBody !== undefined
       ? remoteBody

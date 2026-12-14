@@ -106,7 +106,9 @@ Include owner/auth component records in backups. Rolling back only the frontend 
 
 ## Current deployment
 
-**2026-12-14 shared library, More margin notes, Copy and note stepping:** the backend and the Vercel frontend `dpl_CSASJzZ8QtZujQ6eonhF2oTieimc` both run `99205fbf` (#142, which includes #140), live from 15:36:51 UTC. The snapshot before that backend update is `marginalia-before-shared-library.zip`. `sharedTextBackfill:run` ran once after the update and does not need another run. To roll back, promote `dpl_34FSDmZKQkRa33GmZGdP6LwjQ49r` and leave the backend as it is. See [the release](releases/2026-12-14-shared-library.md).
+**2026-12-14 More margin notes in long texts:** the backend and the Vercel frontend `dpl_4MbYTAjBYKCxd636benqMrAr8Km3` both run `73d706c1` (#144), live from 16:56:24 UTC. The snapshot before that backend update is `marginalia-before-more-notes-long-texts.zip`. To roll back, promote `dpl_CSASJzZ8QtZujQ6eonhF2oTieimc`. The backend can stay, because the older website does not send the new optional argument. See [the release](releases/2026-12-14-more-notes-long-texts.md).
+
+**Earlier on 2026-12-14, shared library, More margin notes, Copy and note stepping:** the backend and the Vercel frontend `dpl_CSASJzZ8QtZujQ6eonhF2oTieimc` both ran `99205fbf` (#142, which includes #140), live from 15:36:51 UTC. The snapshot before that backend update is `marginalia-before-shared-library.zip`. `sharedTextBackfill:run` ran once after the update and does not need another run. To roll back, promote `dpl_34FSDmZKQkRa33GmZGdP6LwjQ49r` and leave the backend as it is. See [the release](releases/2026-12-14-shared-library.md).
 
 **Earlier on 2026-12-14, keep a margin note:** the backend and the Vercel frontend `dpl_34FSDmZKQkRa33GmZGdP6LwjQ49r` both ran `d98b22a1` (#139), live from 12:50:08 UTC. The snapshot before that backend update is `marginalia-before-keep-margin-note.zip`. The frontend before it was `dpl_7j9dEyWKXqjahbQmUsLBSFa34L58`. See [the release](releases/2026-12-14-keep-margin-note.md).
 
