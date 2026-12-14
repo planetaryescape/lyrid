@@ -25,8 +25,8 @@ import {
   type CommentaryMaterial,
   type CommentaryResult,
   type ConnectionsResult,
-  commentaryShape,
-  commentaryShapeSchema,
+  commentaryContents,
+  commentarySchemaFor,
   connectionsCap,
   connectionsSchema,
   isPersonalKind,
@@ -58,7 +58,7 @@ async function write(
   const part = { scope, index };
   const { object, modelId, rank } = await annotate<CommentaryResult>({
     ai,
-    schema: commentaryShapeSchema(commentaryShape(part)),
+    schema: commentarySchemaFor(commentaryContents(part)),
     system: COMMENTARY_SYSTEM_PROMPT,
     prompt: buildCommentaryPrompt(part, material),
     maxOutputTokens: annotationOutputTokens(material.words),

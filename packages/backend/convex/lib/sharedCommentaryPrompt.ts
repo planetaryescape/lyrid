@@ -105,32 +105,32 @@ export type CommentaryResult = Pick<
 > &
   Partial<z.infer<typeof commentarySchema>>;
 
-export type CommentaryShape = "whole" | "opening" | "notes";
+export type CommentaryContents = "whole" | "opening" | "notes";
 
-export function commentaryShape(part: {
+export function commentaryContents(part: {
   scope: "article" | "section" | "unit";
   index: number;
-}): CommentaryShape {
+}): CommentaryContents {
   if (part.scope === "article") return "whole";
   return part.scope === "unit" && part.index === 0 ? "opening" : "notes";
 }
 
-export function commentaryShapeSchema(
-  shape: CommentaryShape,
+export function commentarySchemaFor(
+  contents: CommentaryContents,
 ): z.ZodType<CommentaryResult> {
-  if (shape === "whole") return commentarySchema;
-  return shape === "opening"
+  if (contents === "whole") return commentarySchema;
+  return contents === "opening"
     ? commentarySchema.omit({ reflection: true })
     : commentarySchema.pick({ annotations: true });
 }
 
-const ALSO_RETURN: Record<CommentaryShape, string> = {
+const ALSO_RETURN = {
   whole:
     "Also return the thesis, the gist, one to three tags and the reflection.",
   opening:
     "Also return the thesis, the gist and one to three tags. They describe the whole work as far as this part shows it. Return no reflection.",
   notes: "Return only the annotations: no thesis, gist, tags or reflection.",
-};
+} satisfies Record<CommentaryContents, string>;
 
 export const COMMENTARY_SYSTEM_PROMPT = `You are a critical friend in the margin of a reading app. Beside the text, you say where the argument is strong, where it is weak and what it leaves open. Readers are intelligent and easily won over by a well-written piece, so your job is to slow down premature agreement without being contrarian.
 
@@ -195,11 +195,10 @@ function day(timestamp: number) {
   });
 }
 
-export function buildCommentaryPrompt(
+function textAndDate(
   part: { scope: "article" | "section" | "unit"; index: number },
   material: CommentaryMaterial,
 ): string {
-  const { target, cap } = annotationBudget(material.words);
   const rest =
     part.scope === "article"
       ? "The text continues beyond this point. Its later sections, in order, with their rough length:"
@@ -217,11 +216,40 @@ ${material.shown}${more.length ? `\n\n[${more.join("\n\n")}]` : ""}
 
 ## When
 
-Today: ${day(Date.now())}
+Today: ${day(Date.now())}`;
+}
+
+export function buildCommentaryPrompt(
+  part: { scope: "article" | "section" | "unit"; index: number },
+  material: CommentaryMaterial,
+): string {
+  const { target, cap } = annotationBudget(material.words);
+  return `${textAndDate(part, material)}
 
 ## Budget
 
-The text is about ${material.words} words. Aim for about ${target} notes, and no more than ${cap}. Lean toward pushback, close to balance. Make each note substantive, not terse. ${ALSO_RETURN[commentaryShape(part)]}`;
+The text is about ${material.words} words. Aim for about ${target} notes, and no more than ${cap}. Lean toward pushback, close to balance. Make each note substantive, not terse. ${ALSO_RETURN[commentaryContents(part)]}`;
+}
+
+const MAX_SAID_NOTE_CHARS = 280;
+
+export function buildMorePrompt(
+  part: { scope: "article" | "section" | "unit"; index: number },
+  material: CommentaryMaterial,
+  said: readonly { type: string; anchorText: string; content: string }[],
+  add: number,
+): string {
+  return `${textAndDate(part, material)}
+
+## Already in the margin
+
+The margin already has these notes. Do not repeat one, restate its point from another angle, or anchor to the same passage.
+
+${said.length ? said.map((note) => `- On "${note.anchorText}" (${note.type}): ${note.content.slice(0, MAX_SAID_NOTE_CHARS)}`).join("\n") : "Nothing yet."}
+
+## Budget
+
+The text is about ${material.words} words. A reader asked for more notes than the margin has. Add up to ${add} notes on passages that have none, and fewer, or none, if nothing more is worth stopping for. Lean toward pushback, close to balance. Make each note substantive, not terse. ${ALSO_RETURN.notes}`;
 }
 
 export const connectionsSchema = z.object({

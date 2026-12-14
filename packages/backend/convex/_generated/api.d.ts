@@ -28,6 +28,7 @@ import type * as actions_importPdf from "../actions/importPdf.js";
 import type * as actions_indexBook from "../actions/indexBook.js";
 import type * as actions_indexLibraryArticle from "../actions/indexLibraryArticle.js";
 import type * as actions_ingestExternal from "../actions/ingestExternal.js";
+import type * as actions_moreNotes from "../actions/moreNotes.js";
 import type * as actions_pollFeeds from "../actions/pollFeeds.js";
 import type * as actions_readAlongside from "../actions/readAlongside.js";
 import type * as actions_readwiseSync from "../actions/readwiseSync.js";
@@ -327,6 +328,7 @@ declare const fullApi: ApiFromModules<{
   "actions/indexBook": typeof actions_indexBook;
   "actions/indexLibraryArticle": typeof actions_indexLibraryArticle;
   "actions/ingestExternal": typeof actions_ingestExternal;
+  "actions/moreNotes": typeof actions_moreNotes;
   "actions/pollFeeds": typeof actions_pollFeeds;
   "actions/readAlongside": typeof actions_readAlongside;
   "actions/readwiseSync": typeof actions_readwiseSync;

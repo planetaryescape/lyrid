@@ -133,6 +133,20 @@ The order is a judgement, not a measurement. It is `modelRank` in `lib/providers
 - **No gap:** the old commentary stays until the new run succeeds. A failed upgrade changes nothing and is not tried again on every visit. A reader who has the article open sees the new commentary the next time they open it.
 - **Each output has its own rank.** One reader can start the margin notes and another can start the summary, so the two can have different ranks. The council can write both.
 
+## A reader can ask for more notes, and every reader of the text gets them
+
+The reader menu has **More margin notes**, for an article and for a book part. The request adds notes to the shared reading that the reader holds. It does not rewrite it.
+
+- The model gets the text and the notes that the reading has, and writes notes on passages that have none. A new note that overlaps an old one is dropped.
+- Only a model at least as strong as the one that wrote the reading may add to it. A weaker reader is told to choose a stronger model.
+- One request adds at most half the usual number of notes for a text of that length, and at least two. A margin holds at most twice its usual ceiling. After that, the request is refused.
+- The request takes the same claim as a rewrite, so one writer works on a reading at a time. A reader who asks during a run is told to try again.
+- The reader who asked gets the new notes at once. Other readers get them at their next visit. Notes that did not change keep their rows, so a note that a reader hid stays hidden.
+- The reading keeps the rank and the model name of its first writer. A stronger model can still rewrite it, and that replaces the added notes too.
+- An old article with no shared reading gets the usual shared reading written first. Its old notes stay, and new notes on the same passages are dropped. A second request then adds to that reading.
+
+The first 120,000 characters of a long article are one reading. A request for more notes adds to that part only ([issue](issues/more-notes-late-sections.md)).
+
 ## Other products support shared commentary, with limits
 
 The research found no product that does all of this. [alphaXiv](https://www.alphaxiv.org/overview/1706.03762) is closest: one AI overview per paper, with an edit history and a report control. It has no visible way to comment on one AI statement.
