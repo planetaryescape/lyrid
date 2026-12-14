@@ -81,6 +81,7 @@ export function MarginCard({
   scrollKey,
   pinned = false,
   inline = false,
+  onKeyDown,
 }: {
   containerRef: React.RefObject<HTMLElement | null>;
   /** Bump to re-measure, e.g. after text settings change. */
@@ -103,6 +104,7 @@ export function MarginCard({
   pinned?: boolean;
   /** Rendered by the caller in the margin column, which sets its position and width. */
   inline?: boolean;
+  onKeyDown?: React.KeyboardEventHandler<HTMLDivElement>;
 }) {
   const [layout, setLayout] = useState<Layout | null>(null);
   const cardRef = useRef<HTMLDivElement>(null);
@@ -173,6 +175,7 @@ export function MarginCard({
   const card = (
     <motion.div
       ref={cardRef}
+      onKeyDown={onKeyDown}
       initial={{
         opacity: 0,
         x: kind === "margin" && !inline ? 10 : 0,
