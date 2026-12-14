@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   beyondImportPass,
   MAX_ARTICLE_CHARS,
+  sectionPastImportAt,
   sectionRanges,
   sectionToQueueFrom,
 } from "./readingSections";
@@ -88,6 +89,24 @@ describe("an article longer than the import pass reads", () => {
     expect(sectionToQueueFrom(ranges, at / long.length, long.length)).toBe(
       ranges.length - 2,
     );
+  });
+
+  it("names the section at the reader's place only past what the import pass read", () => {
+    const ranges = sectionRanges(long);
+    const share = (offset: number) => offset / long.length;
+    const straddling = ranges.find(
+      (s) => s.start < MAX_ARTICLE_CHARS && s.end > MAX_ARTICLE_CHARS,
+    );
+    expect(straddling).toBeDefined();
+    expect(sectionPastImportAt(long, 0)).toBeNull();
+    expect(sectionPastImportAt(long, share(MAX_ARTICLE_CHARS - 1))).toBeNull();
+    expect(sectionPastImportAt(long, share(MAX_ARTICLE_CHARS + 1))).toBe(
+      straddling?.index,
+    );
+    expect(sectionPastImportAt(long, 1)).toBe(ranges.length - 1);
+    expect(sectionPastImportAt(long, 7)).toBe(ranges.length - 1);
+    expect(sectionPastImportAt(long, Number.NaN)).toBeNull();
+    expect(sectionPastImportAt(text, 1)).toBeNull();
   });
 
   it("treats a section a finished pass drew on as read", () => {
