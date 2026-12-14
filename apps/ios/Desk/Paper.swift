@@ -3,7 +3,9 @@ import SwiftUI
 extension View {
   func onPaper() -> some View {
     scrollContentBackground(.hidden).background(DeskColor.page.ignoresSafeArea())
-      .foregroundStyle(DeskColor.ink)
+      .scrollEdgeEffectStyle(.hard, for: .top)
+      .labelStyle(HangingLabel())
+      .disclosureGroupStyle(PaperFold()).foregroundStyle(DeskColor.ink)
   }
 }
 
@@ -149,6 +151,21 @@ struct Problem: View {
         .overlay(alignment: .leading) { Rectangle().fill(DeskColor.pencil).frame(width: 2) }
         .fixedSize(horizontal: false, vertical: true)
       WayOnButton(text)
+    }
+  }
+}
+
+struct HangingLabel: LabelStyle {
+  @Environment(\.dynamicTypeSize) private var size
+
+  func makeBody(configuration: Configuration) -> some View {
+    if size.isAccessibilitySize {
+      HStack(alignment: .firstTextBaseline, spacing: 14) {
+        configuration.icon.accessibilityHidden(true)
+        configuration.title.multilineTextAlignment(.leading)
+      }
+    } else {
+      Label(configuration)
     }
   }
 }

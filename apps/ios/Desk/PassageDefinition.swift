@@ -66,8 +66,8 @@ struct PassageDefinition: View {
         .frame(maxWidth: 620, alignment: .leading)
         .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 32)
         .frame(maxWidth: .infinity)
-      }
-      .scrollBounceBehavior(.basedOnSize)
+      }.scrollEdgeEffectStyle(.hard, for: .top)
+        .scrollBounceBehavior(.basedOnSize)
     }
     .foregroundStyle(DeskColor.ink).tint(DeskColor.ink)
     .presentationBackground(DeskColor.page)

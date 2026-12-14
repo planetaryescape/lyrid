@@ -121,9 +121,9 @@ struct StudySourceSheet: View {
           }
         }
         .frame(maxWidth: 620, alignment: .leading).padding(24).frame(maxWidth: .infinity)
-      }
-      .navigationTitle("Source").navigationBarTitleDisplayMode(.inline)
-      .toolbar { Button("Done") { dismiss() } }
+      }.scrollEdgeEffectStyle(.hard, for: .top)
+        .navigationTitle("Source").navigationBarTitleDisplayMode(.inline)
+        .toolbar { Button("Done") { dismiss() } }
     }
     .tint(DeskColor.ink).foregroundStyle(DeskColor.ink).presentationBackground(DeskColor.page)
     .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)

@@ -457,18 +457,18 @@ struct AccountNotes: View {
 
   var body: some View {
     if let owner = account.owner {
-      if list {
-        Commonplace(account: account, owner: owner, open: open, visit: visit).id(owner)
-      } else {
-        NavigationStack {
+      NavigationStack {
+        if list {
+          Commonplace(account: account, owner: owner, open: open, visit: visit)
+        } else {
           IdeaMap(open: { open($0, $1, nil) }, visit: visit)
             .toolbar {
               ToolbarItem(placement: .topBarTrailing) {
                 Button("Notes list", systemImage: "list.bullet") { list = true }
               }
             }
-        }.id(owner)
-      }
+        }
+      }.id(owner)
     } else {
       LocalNotes(open: { open($0, $1, nil) })
     }
@@ -531,43 +531,43 @@ private struct Commonplace: View {
   private var page: some View {
     let groups = notebook.groups(matching: text)
     let hits = notebook.hits(for: text, beyond: groups)
-    return NavigationStack {
-      PaperList(plain: true) {
-        if let failure = notebook.failure, notebook.loaded {
-          retry(failure.message) { await notebook.retry() }
-        }
-        ForEach(groups) { group in
-          section(group)
-        }
-        if !hits.isEmpty {
-          Section("Also in your notes") {
-            ForEach(hits) { hit in found(hit) }
-          }
-        }
-        if notebook.searchFailed {
-          retry("Couldn’t search your older notes.") { await notebook.search(text) }
-        }
-        if notebook.hasMore {
-          if !query.isEmpty && groups.isEmpty && hits.isEmpty && notebook.settled(text) {
-            Text("No matches in the notes loaded so far.").font(.subheadline)
-              .foregroundStyle(DeskColor.muted)
-          }
-          more
+    return PaperList(plain: true) {
+      if let failure = notebook.failure, notebook.loaded {
+        retry(failure.message) { await notebook.retry() }
+      }
+      ForEach(groups) { group in
+        section(group)
+      }
+      if !hits.isEmpty {
+        Section {
+          Text("Also in your notes").font(.system(.title3, design: .serif))
+            .accessibilityAddTraits(.isHeader).listRowSeparator(.hidden)
+          ForEach(hits) { hit in found(hit) }
         }
       }
-      .listStyle(.plain)
-      .overlay { empty(groups.isEmpty && hits.isEmpty) }
-      .navigationTitle("Notes")
-      .searching($text, prompt: "Search your notes")
-      .refreshable { await notebook.refresh() }
-      .toolbar {
-        ToolbarItemGroup(placement: .primaryAction) {
-          if hasLocal {
-            Button("Notes on this device", systemImage: "iphone") { local = true }
-          }
-          Button("Map of ideas", systemImage: "point.3.connected.trianglepath.dotted") {
-            list = false
-          }
+      if notebook.searchFailed {
+        retry("Couldn’t search your older notes.") { await notebook.search(text) }
+      }
+      if notebook.hasMore {
+        if !query.isEmpty && groups.isEmpty && hits.isEmpty && notebook.settled(text) {
+          Text("No matches in the notes loaded so far.").font(.subheadline)
+            .foregroundStyle(DeskColor.muted)
+        }
+        more
+      }
+    }
+    .listStyle(.plain)
+    .overlay { empty(groups.isEmpty && hits.isEmpty) }
+    .navigationTitle("Notes")
+    .searching($text, prompt: "Search your notes")
+    .refreshable { await notebook.refresh() }
+    .toolbar {
+      ToolbarItemGroup(placement: .primaryAction) {
+        if hasLocal {
+          Button("Notes on this device", systemImage: "iphone") { local = true }
+        }
+        Button("Map of ideas", systemImage: "point.3.connected.trianglepath.dotted") {
+          list = false
         }
       }
     }
@@ -623,6 +623,7 @@ private struct Commonplace: View {
     let header = notebook.headers[group.article]
     let readable = header?.article != nil
     return Section {
+      title(group, header: header).listRowSeparator(.hidden).padding(.top, 12)
       ForEach(group.items) { item in
         row(item, readable: readable)
           .listRowSeparator(.hidden)
@@ -637,8 +638,6 @@ private struct Commonplace: View {
             }
           }
       }
-    } header: {
-      title(group, header: header)
     }
   }
 

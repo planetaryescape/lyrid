@@ -53,9 +53,9 @@ struct DeepStudyHelp: View {
         SourceLink("CC BY-SA 4.0", StudyNotices.shareAlike)
       }
       .frame(maxWidth: 620, alignment: .leading).padding(24).frame(maxWidth: .infinity)
-    }
-    .foregroundStyle(DeskColor.ink).background(DeskColor.page.ignoresSafeArea())
-    .navigationTitle("How Deep study works").navigationBarTitleDisplayMode(.inline)
+    }.scrollEdgeEffectStyle(.hard, for: .top)
+      .foregroundStyle(DeskColor.ink).background(DeskColor.page.ignoresSafeArea())
+      .navigationTitle("How Deep study works").navigationBarTitleDisplayMode(.inline)
   }
 
   private func heading(_ text: String) -> some View {

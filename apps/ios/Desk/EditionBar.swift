@@ -125,7 +125,9 @@ struct BookPicker: View {
         }.font(.system(.body, design: .serif))
       }
     }
-    .searching($search, prompt: "Book or passage, such as John 3:16")
+    .searching(
+      $search, prompt: "Book or passage, such as John 3:16"
+    )
     .navigationTitle("Choose a passage").navigationBarTitleDisplayMode(.inline)
   }
 }
@@ -167,7 +169,9 @@ struct EditionPicker: View {
         }
       }
     }
-    .searching($search, prompt: "Find an edition")
+    .searching(
+      $search, prompt: "Find an edition"
+    )
     .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
     .task { await load() }
   }

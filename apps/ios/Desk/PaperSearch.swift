@@ -1,11 +1,11 @@
 import SwiftUI
 
 extension View {
-  func searching(
-    _ text: Binding<String>, prompt: String, placement: SearchFieldPlacement = .automatic
-  ) -> some View {
-    searchable(text: text, placement: placement, prompt: prompt)
-      .background { SearchInk(prompt: prompt, text: text.wrappedValue).accessibilityHidden(true) }
+  func searching(_ text: Binding<String>, prompt: String) -> some View {
+    searchable(
+      text: text, placement: .navigationBarDrawer(displayMode: .always), prompt: prompt
+    )
+    .background { SearchInk(prompt: prompt, text: text.wrappedValue).accessibilityHidden(true) }
   }
 }
 
