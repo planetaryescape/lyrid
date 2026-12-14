@@ -186,7 +186,7 @@ private struct EnlargedPicture: View {
         MagnifyGesture().updating($pinch) { value, state, _ in state = value.magnification }
           .onEnded { zoom = min(5, max(1, zoom * $0.magnification)) }
       )
-      .onTapGesture(count: 2) { withAnimation { zoom = zoom > 1 ? 1 : 2.5 } }
+      .onTapGesture(count: 2) { gently { zoom = zoom > 1 ? 1 : 2.5 } }
       .background(DeskColor.page)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }

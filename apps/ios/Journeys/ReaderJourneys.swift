@@ -28,10 +28,10 @@ import XCTest
     try start(scene: "bible", failing: "actions/bible:openReading")
     read()
     tap("Next chapter")
-    XCTAssertTrue(app.alerts["Couldn’t open this article"].waitForExistence(timeout: 10))
+    XCTAssertTrue(question.staticTexts["Couldn’t open this article"].waitForExistence(timeout: 10))
     picture("turn-failed")
-    XCTAssertTrue(app.alerts.buttons["Try again"].exists)
-    app.alerts.buttons["Cancel"].tap()
+    XCTAssertTrue(question.buttons["Try again"].exists)
+    answer("Cancel")
     XCTAssertTrue(app.navigationBars.buttons["Reading style"].waitForExistence(timeout: 6))
   }
 
@@ -47,10 +47,50 @@ import XCTest
     settled("answer-kept")
   }
 
+  func testAPartReadArticleOpensAtItsPlaceAndJumpsCanBeUndone() throws {
+    try start()
+    read()
+    let first = app.descendants(matching: .any).matching(
+      NSPredicate(format: "label BEGINSWITH %@", "Every harbour keeps two records")
+    ).firstMatch
+    let listen = app.buttons["Listen"].firstMatch
+    settled("place-opened")
+    XCTAssertFalse(listen.exists && listen.isHittable, "It opened at the beginning")
+    let place = app.descendants(matching: .any).matching(
+      NSPredicate(format: "label BEGINSWITH %@", "Day 4.")
+    ).firstMatch
+    XCTAssertTrue(place.exists && place.isHittable, "It opened past the saved place")
+    option("Rate this article")
+    let back = app.buttons["Back to ¶13"].firstMatch
+    XCTAssertTrue(back.waitForExistence(timeout: 6), "There is no way back")
+    settled("place-jumped")
+    back.tap()
+    XCTAssertTrue(back.waitForNonExistence(timeout: 6))
+    picture("place-returned")
+    XCTAssertFalse(first.exists && first.isHittable, "It went back to the beginning")
+  }
+
+  func testMarginNotesCanBeCopiedSteppedAndAdded() throws {
+    try start(failing: "alongside:requestAhead")
+    read()
+    passage("The ridge road kept the same kind").tap()
+    see("In the margin")
+    tap("Copy this note")
+    see("Copied")
+    settled("annotation-copied")
+    let next = app.buttons["Next note"].firstMatch
+    (next.isEnabled ? next : app.buttons["Previous note"].firstMatch).tap()
+    settled("annotation-stepped")
+    app.navigationBars["In the margin"].buttons["Done"].tap()
+    option("More margin notes")
+    see("more notes in the margin", 12)
+    settled("annotation-more")
+  }
+
   func testAWordIsDefinedInsideTheApp() throws {
     try start()
     read()
-    see("Every harbour keeps two records").tap()
+    passage("Every harbour keeps two records").tap()
     settled("margin-account")
     tap("Define")
     settled("define")
@@ -66,7 +106,7 @@ import XCTest
     tap("Close")
     tap("Listen")
     settled("listening")
-    app.alerts.buttons["Cancel"].tap()
+    answer("Cancel")
     XCTAssertTrue(app.navigationBars.buttons["Reading style"].isHittable)
   }
 
@@ -88,9 +128,9 @@ import XCTest
     app.textFields["Title"].tap()
     app.textFields["Title"].typeText("Tea")
     app.navigationBars.buttons["Cancel"].tap()
-    XCTAssertTrue(app.buttons["Discard"].waitForExistence(timeout: 6))
+    XCTAssertTrue(question.waitForExistence(timeout: 6))
     settled("discard")
-    app.buttons["Discard"].tap()
+    answer("Discard")
     see("How much time do you have?")
   }
 }

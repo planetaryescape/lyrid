@@ -232,6 +232,73 @@ import XCTest
     XCTAssertNotNil(alongside.notice)
   }
 
+  func testMoreMarginNotesArriveAndRefusalsAreExplained() async throws {
+    var item = story()
+    item.remarks = [
+      Annotation(id: "old", type: "crux", anchorText: "First line", content: "Old", paragraph: 0)
+    ]
+    try library.add(item)
+    var added = 2
+    var refusal: String?
+    var asked = [String: Any]()
+    reader.transport = { [unowned self] _, path, args in
+      guard path == "actions/moreNotes:add" else {
+        guard path == "annotations:listByArticle" else { return quiet(path) }
+        return Data(
+          #"[{"_id":"old","type":"crux","anchorText":"First line","content":"Old"},{"_id":"new","type":"question","anchorText":"First line","content":"New"}]"#
+            .utf8)
+      }
+      asked = args
+      if let refusal { throw Refusal(reason: refusal) }
+      return Data("\(added)".utf8)
+    }
+    let alongside = Alongside()
+    await alongside.more(library.stories[0], account: reader)
+    XCTAssertEqual(asked["articleId"] as? String, item.sync?.article)
+    XCTAssertEqual(library.stories[0].remarks?.map(\.id), ["old", "new"])
+    XCTAssertEqual(alongside.notice, "2 more notes in the margin.")
+    XCTAssertFalse(alongside.writing || alongside.adding)
+    added = 0
+    await alongside.more(library.stories[0], account: reader)
+    XCTAssertEqual(alongside.notice, "Nothing more here earned a note.")
+    refusal = "This text has as many notes as its margin can carry."
+    await alongside.more(library.stories[0], account: reader)
+    XCTAssertEqual(alongside.problem, refusal)
+    XCTAssertNil(alongside.notice)
+    alongside.settled()
+    XCTAssertNil(alongside.problem)
+  }
+
+  func testACopiedMarginNoteCarriesItsPassageAndSource() {
+    let note = Annotation(
+      id: "n", type: "crux", anchorText: "One <line>\nnext\n\nTwo", content: "It matters.\n\nA lot.",
+      paragraph: 0)
+    var item = Story(
+      title: "Tides [again]", url: URL(string: "https://example.com/a_(b)?x=1&y=2"),
+      paragraphs: ["One"])
+    XCTAssertEqual(
+      note.copied(from: item).text,
+      "> One <line>\n> next\n>\n> Two\n\nIt matters.\n\nA lot.\n\n— [Tides \\[again\\]](https://example.com/a_%28b%29?x=1&y=2)"
+    )
+    XCTAssertEqual(
+      note.copied(from: item).html,
+      "<blockquote><p>One &lt;line&gt;<br>next</p><p>Two</p></blockquote><p>It matters.</p><p>A lot.</p><p>— <a href=\"https://example.com/a_(b)?x=1&amp;y=2\">Tides [again]</a></p>"
+    )
+    item.url = URL(string: "upload:abc")
+    XCTAssertTrue(note.copied(from: item).text.hasSuffix("\n\n— Tides [again]"))
+  }
+
+  func testMarginNotesAreSteppedInReadingOrder() {
+    var item = Story(title: "T", url: nil, paragraphs: ["Alpha then beta.", "Gamma."])
+    item.remarks = [
+      Annotation(id: "3", type: "crux", anchorText: "Gamma", content: "", paragraph: 1),
+      Annotation(id: "2", type: "crux", anchorText: "beta", content: "", paragraph: 0),
+      Annotation(id: "gone", type: "crux", anchorText: "x", content: "", paragraph: 9),
+      Annotation(id: "1", type: "crux", anchorText: "Alpha", content: "", paragraph: 0),
+    ]
+    XCTAssertEqual(item.remarksInOrder.map(\.id), ["1", "2", "3"])
+  }
+
   func testImpressionTagsAndWrittenAnswersAreSaved() async throws {
     var item = story()
     item.impressions = ["Useful"]

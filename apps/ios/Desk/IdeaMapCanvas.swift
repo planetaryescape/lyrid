@@ -31,6 +31,9 @@ struct IdeaMapCanvas: View {
   let select: (IdeaGraph.Node) -> Void
   let explain: (IdeaGraph.Edge) -> Void
   let connect: (IdeaGraph.Node, IdeaGraph.Node) -> Void
+  @Environment(\.verticalSizeClass) private var vertical
+  @ScaledMetric(relativeTo: .caption) private var tall = 98.0
+  private var row: Double { vertical == .compact ? tall * 0.84 : tall }
   @State private var dragScope = UUID().uuidString
 
   var body: some View {
@@ -40,7 +43,7 @@ struct IdeaMapCanvas: View {
     GeometryReader { proxy in
       let width = proxy.size.width / 3
       let point: (Int) -> CGPoint = { slot in
-        CGPoint(x: (CGFloat(slot % 3) + 0.5) * width, y: CGFloat(slot / 3 - top) * 98 + 49)
+        CGPoint(x: (CGFloat(slot % 3) + 0.5) * width, y: (Double(slot / 3 - top) + 0.5) * row)
       }
       ZStack {
         Canvas { context, _ in
@@ -78,8 +81,7 @@ struct IdeaMapCanvas: View {
         }
       }
     }
-    .frame(height: CGFloat(bottom - top + 1) * 98)
-    .dynamicTypeSize(...DynamicTypeSize.large)
+    .frame(height: Double(bottom - top + 1) * row)
   }
 
   private func idea(_ node: IdeaGraph.Node, slot: Int, width: CGFloat, slots: [String: Int])
@@ -92,7 +94,9 @@ struct IdeaMapCanvas: View {
         Image(systemName: node.symbol)
           .font(.callout)
           .foregroundStyle(
-            node.kind == "note" || node.kind == "highlight" ? DeskColor.pencil : DeskColor.ink)
+            node.hop == 2
+              ? DeskColor.muted
+              : node.kind == "note" || node.kind == "highlight" ? DeskColor.pencil : DeskColor.ink)
         Text(node.label.isEmpty ? node.title : node.label)
           .font(
             .system(
@@ -100,9 +104,10 @@ struct IdeaMapCanvas: View {
               design: node.kind == "answer" ? .default : .serif,
               weight: slot == 7 ? .semibold : .regular)
           )
-          .lineLimit(2).multilineTextAlignment(.center)
+          .lineLimit(slot == 7 && vertical != .compact ? 3 : 2).multilineTextAlignment(.center)
+          .foregroundStyle(node.hop == 2 ? DeskColor.muted : DeskColor.ink)
       }
-      .frame(width: max(44, width - (slot == 7 ? 4 : 16)), height: slot == 7 ? 76 : 64)
+      .frame(width: max(44, width - (slot == 7 ? 4 : 16)), height: row - (slot == 7 ? 8 : 18))
       .background(DeskColor.page, in: .rect(cornerRadius: 12))
       .overlay {
         if slot == 7 {
@@ -112,7 +117,6 @@ struct IdeaMapCanvas: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .opacity(node.hop == 2 ? 0.55 : 1)
     .accessibilityLabel("\(node.title). \(node.label)")
     .accessibilityAddTraits(slot == 7 ? .isSelected : [])
     .accessibilityHint(slot == 7 ? "Read this idea" : "Show this idea and its connections")

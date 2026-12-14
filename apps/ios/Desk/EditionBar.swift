@@ -1,10 +1,14 @@
 import SwiftUI
 
-struct EditionBar: View {
+extension BibleEdition {
+  var tongue: String { Locale.current.localizedString(forIdentifier: language) ?? language }
+}
+
+struct EditionBar<Study: View>: View {
   let story: Story
   @Bindable var display: EditionDisplay
   let turn: (String, Int?) -> Void
-  @Environment(AccountReader.self) private var account
+  @ViewBuilder let study: Study
   @State private var choosing: Choice?
   enum Choice: String, Identifiable {
     case place, edition, compare
@@ -30,12 +34,15 @@ struct EditionBar: View {
         Spacer()
         step("Next chapter", "chevron.forward", to: place?.next)
       }.buttonStyle(.plain)
-      HStack(spacing: 18) {
-        Button(edition) { choosing = .edition }
-        Button(display.comparing == nil ? "Compare" : "Stop comparing") {
+      FlowRow(spacing: 10) {
+        Button(edition, systemImage: "book.closed") { choosing = .edition }
+        Button(
+          display.comparing == nil ? "Compare" : "Stop comparing", systemImage: "rectangle.split.2x1"
+        ) {
           if display.comparing == nil { choosing = .compare } else { display.comparing = nil }
         }
-      }.buttonStyle(DeskLink())
+        study
+      }.buttonStyle(DeskButton())
       if display.loading { ProgressView("Opening this edition…").font(.subheadline) }
       if let problem = display.problem {
         Problem(problem)
@@ -163,7 +170,7 @@ struct EditionPicker: View {
         } label: {
           VStack(alignment: .leading, spacing: 4) {
             Text(edition.title).font(.system(.body, design: .serif))
-            Text("\(edition.shortName) · \(edition.language)").font(.caption)
+            Text("\(edition.shortName) · \(edition.tongue)").font(.caption)
               .foregroundStyle(DeskColor.muted)
           }
         }

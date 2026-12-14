@@ -74,7 +74,7 @@ struct ChatGPTPlanSection: View {
       }
     }
     .task(id: account.owner) { await load() }
-    .alert("You’re using your ChatGPT plan", isPresented: $welcome) {
+    .question("You’re using your ChatGPT plan", isPresented: $welcome) {
       Button("Got it") {}
       Link("Manage usage", destination: ChatGPTPlan.usage)
     } message: {
@@ -101,10 +101,11 @@ struct ChatGPTPlanSection: View {
     }
     Link("Manage usage", destination: ChatGPTPlan.usage)
     Button("Disconnect ChatGPT", role: .destructive) { leaving = true }.disabled(busy)
-      .confirmationDialog(
-        "Disconnect your ChatGPT plan?", isPresented: $leaving, titleVisibility: .visible
+      .question(
+        "Disconnect your ChatGPT plan?", isPresented: $leaving
       ) {
         Button("Disconnect", role: .destructive) { disconnect() }
+        Button("Cancel", role: .cancel) {}
       } message: {
         Text("OpenAI models use your API keys until you connect again.")
       }

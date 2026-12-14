@@ -101,7 +101,7 @@ struct Margin: View {
     }
     .sheet(item: $editing) { NoteEditor(story: $story, draft: $0) }
     .sheet(item: $remark) {
-      AnnotationSheet(story: $story, remark: $0, jump: leave, visit: leave)
+      RemarkSheet(story: $story, remark: $0, jump: leave, visit: leave)
     }
     .modifier(Autosave(value: story.notes))
   }
@@ -211,13 +211,14 @@ struct Margin: View {
       Section("Kept from Marginalia") {
         AnswerView(text: kept, lead: false, jump: { leave($0) }, visit: leave)
         Button("Remove", role: .destructive) { removing = true }.tint(DeskColor.loud)
-          .confirmationDialog(
-            "Delete this kept answer?", isPresented: $removing, titleVisibility: .visible
+          .question(
+            "Delete this kept answer?", isPresented: $removing
           ) {
             Button("Delete", role: .destructive) {
               story.keptAnswers?[index] = nil
               library.save()
             }
+            Button("Cancel", role: .cancel) {}
           } message: {
             Text("This deletes it from your notes.")
           }

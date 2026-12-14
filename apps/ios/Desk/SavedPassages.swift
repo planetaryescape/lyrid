@@ -100,13 +100,14 @@ struct PassageShelf: View {
             Button("Remove", systemImage: "bookmark.slash") { removing = item }
               .buttonStyle(RoomyIcon())
               .accessibilityLabel("Remove \(item.reference) from saved passages")
-              .confirmationDialog(
+              .question(
                 "Remove \(item.reference) from saved passages?",
                 isPresented: Binding(
                   get: { removing?.id == item.id }, set: { if !$0 { removing = nil } }
-                ), titleVisibility: .visible
+                )
               ) {
                 Button("Remove", role: .destructive) { perform(item, removing: true) }
+                Button("Cancel", role: .cancel) {}
               }
           }
           Text("About \(Int(item.estimatedReadMinutes.rounded(.up))) min in your chosen edition")

@@ -2,10 +2,21 @@ import SwiftUI
 
 struct ThemeSwatches: View {
   @State private var look = DeskLook.shared
-  @Environment(\.colorScheme) private var scheme
 
-  private func palette(_ theme: DeskTheme) -> DeskPalette {
-    theme.palette ?? (scheme == .dark ? .night : .paper)
+  @ViewBuilder private func sample(_ theme: DeskTheme) -> some View {
+    if let palette = theme.palette {
+      letters("Aa", palette)
+    } else {
+      HStack(spacing: 0) {
+        letters("A", .paper)
+        letters("a", .night)
+      }
+    }
+  }
+
+  private func letters(_ text: String, _ palette: DeskPalette) -> some View {
+    Text(text).foregroundStyle(Color(hex: palette.ink))
+      .frame(maxWidth: .infinity, minHeight: 48).background(Color(hex: palette.page))
   }
 
   var body: some View {
@@ -16,10 +27,7 @@ struct ThemeSwatches: View {
           look.theme = theme
         } label: {
           VStack(spacing: 6) {
-            Text("Aa").font(.system(.title3, design: .serif))
-              .foregroundStyle(Color(hex: palette(theme).ink))
-              .frame(maxWidth: .infinity, minHeight: 48)
-              .background(Color(hex: palette(theme).page), in: .rect(cornerRadius: 8))
+            sample(theme).font(.system(.title3, design: .serif)).clipShape(.rect(cornerRadius: 8))
               .overlay {
                 RoundedRectangle(cornerRadius: 8)
                   .strokeBorder(chosen ? DeskColor.ink : DeskColor.rule, lineWidth: chosen ? 2 : 1)
@@ -30,6 +38,7 @@ struct ThemeSwatches: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(theme.label) theme")
+        .accessibilityHint(theme == .auto ? "Follows the light or dark setting of your device" : "")
         .accessibilityAddTraits(chosen ? .isSelected : [])
       }
     }.padding(.vertical, 8)
@@ -73,7 +82,7 @@ struct TypePanel: View {
       if type.choice.dropCap != .off {
         Stepper(
           "Drop cap height: \(type.choice.dropLines) lines", value: $type.choice.dropLines,
-          in: 2...4)
+          in: 2...5)
       }
       Button("Reset text settings") { type.reset() }
         .disabled(type.choice == TypeChoice())

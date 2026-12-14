@@ -102,6 +102,18 @@ import XCTest
     (bar.exists ? bar : app.buttons[label].firstMatch).tap()
   }
 
+  func passage(_ words: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+    let found = app.descendants(matching: .any).matching(
+      NSPredicate(format: "label CONTAINS[c] %@ OR value CONTAINS[c] %@", words, words)
+    ).firstMatch
+    _ = found.waitForExistence(timeout: 4)
+    for _ in 0..<12 where !(found.exists && found.isHittable) { scroll(down: false) }
+    for _ in 0..<12 where !(found.exists && found.isHittable) { scroll(down: true) }
+    XCTAssertTrue(
+      found.exists && found.isHittable, "\(words) can’t be reached", file: file, line: line)
+    return found
+  }
+
   func option(_ label: String, tapping: Bool = true) {
     app.navigationBars.buttons["Article options"].tap()
     let short = label.replacingOccurrences(of: "Open original", with: "Original")
@@ -180,6 +192,18 @@ import XCTest
     tab("Desk")
     app.navigationBars.buttons["Account"].tap()
     tap(label)
+  }
+
+  var question: XCUIElement { app.descendants(matching: .any)["question"].firstMatch }
+
+  func answer(_ choice: String, file: StaticString = #filePath, line: UInt = #line) {
+    let button = question.buttons[choice]
+    XCTAssertTrue(
+      button.waitForExistence(timeout: 6), "\(choice) isn’t offered", file: file, line: line)
+    button.tap()
+    XCTAssertTrue(
+      question.waitForNonExistence(timeout: 6), "\(choice) left the question up", file: file,
+      line: line)
   }
 
   func picture(_ name: String) {

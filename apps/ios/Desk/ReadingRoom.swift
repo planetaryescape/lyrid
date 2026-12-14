@@ -81,19 +81,21 @@ struct ReadingRoom: View {
                 VStack(alignment: .leading, spacing: 4) {
                   Problem("Daily page tracking could not start.")
                   Button("Try again") { Task { await celebration.check(account) } }
-                    .buttonStyle(DeskLink())
+                    .buttonStyle(DeskButton())
                 }
               }
               if trouble.widespread {
                 VStack(alignment: .leading, spacing: 4) {
                   Problem("Couldn’t load your reading. Check your connection and try again.")
-                  Button("Try again", action: refresh).buttonStyle(DeskLink())
+                  Button("Try again", action: refresh).buttonStyle(DeskButton())
                 }
               }
               reports.id(period)
-              Button("Open the quiet display") {
-                visit(AccountReader.root.appending(path: "display"))
-              }.buttonStyle(DeskLink())
+              if !trouble.widespread {
+                Button("Open the quiet display") {
+                  visit(AccountReader.root.appending(path: "display"))
+                }.buttonStyle(DeskLink())
+              }
             }
           }
           .frame(maxWidth: 660, alignment: .leading)

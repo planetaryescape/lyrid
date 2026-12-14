@@ -227,7 +227,7 @@ struct DeskView: View {
         }
       }
       .listStyle(.plain)
-      .navigationTitle("Downloads")
+      .navigationTitle("Downloads").navigationBarTitleDisplayMode(.large)
       .searching($search, prompt: "Articles, authors and notes")
       .toolbar {
         ToolbarItem(placement: .topBarLeading) {
@@ -259,7 +259,7 @@ struct DeskView: View {
         }.value
         if !Task.isCancelled { results = matches }
       }
-      .alert(
+      .question(
         "Remove this waiting download?",
         isPresented: Binding(
           get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }),
@@ -272,7 +272,7 @@ struct DeskView: View {
       } message: { url in
         Text(url.absoluteString)
       }
-      .alert(
+      .question(
         "Delete this article and its notes from this device?",
         isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } }),
         presenting: removal
@@ -371,8 +371,8 @@ struct ImportView: View {
               dismiss()
             }
           }
-          .confirmationDialog(
-            "Discard this article?", isPresented: $leaving, titleVisibility: .visible
+          .question(
+            "Discard this article?", isPresented: $leaving
           ) {
             Button("Discard", role: .destructive) { dismiss() }
             Button("Keep writing", role: .cancel) {}

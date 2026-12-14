@@ -178,7 +178,7 @@ struct SigningIn: View {
     .navigationTitle("Signing in")
     .disabled(methods.busy)
     .task { await methods.load(account) }
-    .alert(
+    .question(
       "Remove \(removing?.title ?? "this passkey")?",
       isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
       presenting: removing

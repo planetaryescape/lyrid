@@ -58,7 +58,7 @@ extension AccountReader {
   ]
 
   nonisolated private static func wait(_ kind: String, _ path: String) -> Int {
-    if path == "actions/summarize:generate" { return 600_000 }
+    if ["actions/summarize:generate", "actions/moreNotes:add"].contains(path) { return 600_000 }
     if slow.contains(path) { return 120_000 }
     return kind == "action" ? 45_000 : 20_000
   }

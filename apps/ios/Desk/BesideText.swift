@@ -29,7 +29,7 @@ struct BesideText: View {
 
   private func own(_ note: String) -> some View {
     Text(note).font(.callout).padding(.leading, 12)
-      .overlay(alignment: .leading) { Rectangle().fill(DeskColor.ink).frame(width: 2) }
+      .overlay(alignment: .leading) { Rectangle().fill(MarkColor.named("cobalt")).frame(width: 2) }
       .accessibilityLabel("Your note: \(note)")
   }
 
