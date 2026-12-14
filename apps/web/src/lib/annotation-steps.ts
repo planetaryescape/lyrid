@@ -28,3 +28,15 @@ export function stepFrom(
         : marks.findLastIndex((mark) => mark.top < 0);
   return next >= 0 && next < marks.length ? next : null;
 }
+
+export function openMark(mark: HTMLElement) {
+  mark.scrollIntoView({
+    block: "center",
+    behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      ? "auto"
+      : "smooth",
+  });
+  mark.focus({ preventScroll: true });
+  window.getSelection()?.removeAllRanges();
+  mark.click();
+}

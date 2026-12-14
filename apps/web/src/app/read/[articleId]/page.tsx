@@ -58,7 +58,7 @@ import { SelectionToolbar } from "@/components/selection-toolbar";
 import { Sidenotes } from "@/components/sidenotes";
 import { SummaryPanel } from "@/components/summary-panel";
 import { FINISH_ARTICLE } from "@/components/view-transition";
-import { marksInOrder, stepFrom } from "@/lib/annotation-steps";
+import { marksInOrder, openMark, stepFrom } from "@/lib/annotation-steps";
 import { readerMeta } from "@/lib/article-meta";
 import { mapBibleAnnotations } from "@/lib/bible-display";
 import {
@@ -1449,16 +1449,7 @@ export default function ReadPage() {
       activeAnnotation?.id,
       delta,
     );
-    if (next === null) return;
-    const mark = marks[next];
-    mark.scrollIntoView({
-      block: "center",
-      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
-        ? "auto"
-        : "smooth",
-    });
-    mark.focus({ preventScroll: true });
-    mark.click();
+    if (next !== null) openMark(marks[next]);
   };
   const openMarks = openAnnotation
     ? marksInOrder(getArticleBody(articleRef.current)).map(

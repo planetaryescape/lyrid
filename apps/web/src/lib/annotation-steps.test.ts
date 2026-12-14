@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { stepFrom } from "./annotation-steps";
+// @vitest-environment happy-dom
+import { describe, expect, it, vi } from "vitest";
+import { openMark, stepFrom } from "./annotation-steps";
 
 const marks = [
   { id: "a", top: -900 },
@@ -29,5 +30,31 @@ describe("stepping between margin notes", () => {
     expect(stepFrom([], null, 1)).toBeNull();
     expect(stepFrom([{ id: "a", top: 10 }], null, -1)).toBeNull();
     expect(stepFrom([{ id: "a", top: -10 }], null, 1)).toBeNull();
+  });
+});
+
+describe("opening the note a step lands on", () => {
+  it("clicks the mark even when the reader has text selected", () => {
+    document.body.innerHTML =
+      '<p id="p">Some words and <mark tabindex="0">a marked passage</mark>.</p>';
+    const mark = document.querySelector("mark") as HTMLElement;
+    mark.scrollIntoView = vi.fn();
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    const range = document.createRange();
+    range.selectNodeContents(document.getElementById("p") as HTMLElement);
+    window.getSelection()?.addRange(range);
+    let selectedAtClick: string | undefined;
+    mark.addEventListener("click", () => {
+      selectedAtClick = window.getSelection()?.toString();
+    });
+
+    openMark(mark);
+    expect(selectedAtClick).toBe("");
+    expect(mark.scrollIntoView).toHaveBeenCalledWith({
+      block: "center",
+      behavior: "auto",
+    });
+    expect(document.activeElement).toBe(mark);
+    vi.unstubAllGlobals();
   });
 });
