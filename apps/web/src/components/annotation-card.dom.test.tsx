@@ -374,7 +374,7 @@ describe("stepping to the next margin note", () => {
     expect(onStep.mock.calls).toEqual([[1], [-1]]);
   });
 
-  it("steps with m and Shift+m from a control in the card, but not while typing", async () => {
+  it("steps with m and Shift+m from a control in the card, but not while typing or with single keys off", async () => {
     const onStep = vi.fn();
     await show({ index: 1, total: 3 }, onStep);
     const press = (target: Element | null, init: KeyboardEventInit) =>
@@ -389,6 +389,11 @@ describe("stepping to the next margin note", () => {
     await press(card()?.querySelector("textarea") ?? null, { key: "m" });
     expect(card()?.querySelector("textarea")).not.toBeNull();
     expect(onStep.mock.calls).toEqual([[1], [-1]]);
+
+    document.documentElement.dataset.keyboardShortcuts = "off";
+    await press(step("Next margin note"), { key: "m" });
+    delete document.documentElement.dataset.keyboardShortcuts;
+    expect(onStep).toHaveBeenCalledTimes(2);
   });
 
   it("stops at the first and the last note", async () => {

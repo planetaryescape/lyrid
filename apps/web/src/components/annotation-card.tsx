@@ -15,7 +15,7 @@ import {
 import { useState } from "react";
 import { type CopiedSource, copyMarginNote } from "@/lib/margin-copy";
 import { type AnnotationKind, kindLabel, kindOf } from "@/lib/margin-kinds";
-import { isTypingTarget } from "@/lib/shortcuts";
+import { isTypingTarget, singleKeysOff } from "@/lib/shortcuts";
 import { invalidateTopicSearchCache } from "@/lib/topic-search-cache";
 import { cn, obsidianLink } from "@/lib/utils";
 import { CompanionAnswer } from "./companion-answer";
@@ -406,6 +406,7 @@ export function AnnotationCard({
       onKeyDown={(event) => {
         if (
           !onStep ||
+          singleKeysOff() ||
           event.key.toLowerCase() !== "m" ||
           event.metaKey ||
           event.ctrlKey ||
