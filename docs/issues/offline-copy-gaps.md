@@ -15,6 +15,6 @@ A setting to turn downloads off was added at the same time: **Your account → O
 ## What is still true
 
 - A change from another device arrives at the next sync, which runs when the app opens or becomes visible, at most once in 15 minutes, and on **Sync now**.
-- Pictures: at most 80 for one article, 8 MiB for one picture, and 500 MB of article pictures on one device. A picture is skipped when both the publisher and the backend fail to fetch it. The device tries a missing picture again after seven days and a failed one after an hour.
+- Pictures: at most 80 for one article, 8 MiB for one picture, and 500 MiB of article pictures on one device. A picture is skipped when both the publisher and the backend fail to fetch it. The device tries a missing picture again after seven days and a failed one after an hour.
 - Licensed Bible editions are not downloaded. Their licence allows display only, so this is a rule and not a gap.
 - Entries queued by a version before this one have no reader id. The signed-in reader sends them. One that the server refuses stays for 30 days in case it belongs to another reader of the device.
