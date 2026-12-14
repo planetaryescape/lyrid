@@ -351,6 +351,7 @@ const CONFIRM = "DELETE";
 
 function DeleteAccount() {
   const deleteMine = useMutation(api.account.deleteMine);
+  const { readerId } = useOffline();
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -359,7 +360,10 @@ function DeleteAccount() {
     setError("");
     try {
       await deleteMine({ confirmation: typed });
-      await deleteAccountOfflineData().catch(() => {});
+      await (readerId
+        ? deleteAccountOfflineData(readerId)
+        : signOutAndClearOffline()
+      ).catch(() => {});
     } catch (e) {
       setError(
         e instanceof ConvexError && typeof e.data === "string"

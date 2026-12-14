@@ -38,7 +38,7 @@ export interface OfflineStore {
     change: (state: OfflineOutboxState) => OfflineOutboxState,
   ): Promise<OfflineMutation[]>;
   clearLibrary(): Promise<void>;
-  clearAll(): Promise<void>;
+  clearAll(readerId: string): Promise<void>;
 }
 
 export function readOfflineSessionHint(): OfflineSession | null {
@@ -117,6 +117,12 @@ function openOfflineDb(): Promise<IDBDatabase | null> {
     }
   });
   return dbPromise;
+}
+
+async function writableDb() {
+  const db = await openOfflineDb();
+  if (!db) throw new Error("This device can't open its offline storage.");
+  return db;
 }
 
 function requestPromise<T>(request: IDBRequest<T>): Promise<T> {
@@ -252,16 +258,14 @@ export const idbOfflineStore: OfflineStore = {
   },
 
   async putArticle(record) {
-    const db = await openOfflineDb();
-    if (!db) return;
+    const db = await writableDb();
     const tx = db.transaction(STORE_ARTICLES, "readwrite");
     tx.objectStore(STORE_ARTICLES).put(record);
     await transactionDone(tx);
   },
 
   async deleteArticle(articleId) {
-    const db = await openOfflineDb();
-    if (!db) return;
+    const db = await writableDb();
     const tx = db.transaction([STORE_ARTICLES, STORE_BOOK_UNITS], "readwrite");
     tx.objectStore(STORE_ARTICLES).delete(articleId);
     const index = tx.objectStore(STORE_BOOK_UNITS).index("by_articleId");
@@ -293,8 +297,7 @@ export const idbOfflineStore: OfflineStore = {
   },
 
   async putBookUnit(record) {
-    const db = await openOfflineDb();
-    if (!db) return;
+    const db = await writableDb();
     const tx = db.transaction(STORE_BOOK_UNITS, "readwrite");
     tx.objectStore(STORE_BOOK_UNITS).put(record);
     await transactionDone(tx);
@@ -311,8 +314,7 @@ export const idbOfflineStore: OfflineStore = {
   },
 
   async changeOutbox(change) {
-    const db = await openOfflineDb();
-    if (!db) throw new Error("This device can't store offline changes.");
+    const db = await writableDb();
     const tx = db.transaction([STORE_OUTBOX, STORE_META], "readwrite");
     const done = transactionDone(tx);
     const store = tx.objectStore(STORE_OUTBOX);
@@ -333,8 +335,8 @@ export const idbOfflineStore: OfflineStore = {
 
   async clearLibrary() {
     await clearOfflineCaches();
-    const db = await openOfflineDb();
-    if (!db) return;
+    if (typeof indexedDB === "undefined") return;
+    const db = await writableDb();
     const tx = db.transaction(
       [STORE_META, STORE_ARTICLES, STORE_BOOK_UNITS],
       "readwrite",
@@ -346,13 +348,11 @@ export const idbOfflineStore: OfflineStore = {
     await transactionDone(tx);
   },
 
-  async clearAll() {
+  async clearAll(readerId) {
     await this.clearLibrary();
-    const db = await openOfflineDb();
-    if (!db) return;
-    const tx = db.transaction([STORE_META, STORE_OUTBOX], "readwrite");
-    tx.objectStore(STORE_META).clear();
-    tx.objectStore(STORE_OUTBOX).clear();
-    await transactionDone(tx);
+    await this.changeOutbox(({ entries, ids }) => ({
+      entries: entries.filter((entry) => entry.readerId !== readerId),
+      ids,
+    }));
   },
 };

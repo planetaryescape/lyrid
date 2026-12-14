@@ -1,3 +1,4 @@
+import { advanceProgress, nextUnitIndex } from "@marginalia/backend/book-picks";
 import type {
   OfflineArticleData,
   OfflineBookProgress,
@@ -34,6 +35,10 @@ function sameScope(
   return entryArticleId === articleId && entryUnitIndex === unitIndex;
 }
 
+function mayBeSaved(create: OfflineMutation) {
+  return Boolean(create.sending) || (create.attempts > 0 && !create.blocked);
+}
+
 export function compactOutbox(
   existing: OfflineMutation[],
   incoming: OfflineMutation,
@@ -42,7 +47,7 @@ export function compactOutbox(
     const createIndex = existing.findIndex(
       (item) =>
         item.type === "highlight.create" &&
-        !item.sending &&
+        !mayBeSaved(item) &&
         offlineTempId("highlight", item.clientKey) === incoming.highlightId,
     );
     if (createIndex !== -1) {
@@ -69,7 +74,7 @@ export function compactOutbox(
     const createIndex = existing.findIndex(
       (item) =>
         item.type === "highlight.create" &&
-        !item.sending &&
+        !mayBeSaved(item) &&
         offlineTempId("highlight", item.clientKey) === incoming.highlightId,
     );
     if (createIndex !== -1) {
@@ -99,7 +104,7 @@ export function compactOutbox(
     const createIndex = existing.findIndex(
       (item) =>
         item.type === "note.create" &&
-        !item.sending &&
+        !mayBeSaved(item) &&
         offlineTempId("note", item.clientKey) === incoming.noteId,
     );
     if (createIndex !== -1) {
@@ -128,7 +133,7 @@ export function compactOutbox(
     const createIndex = existing.findIndex(
       (item) =>
         item.type === "note.create" &&
-        !item.sending &&
+        !mayBeSaved(item) &&
         offlineTempId("note", item.clientKey) === incoming.noteId,
     );
     if (createIndex !== -1) {
@@ -258,6 +263,7 @@ export function retryInOutbox(
   { entries, ids }: OfflineOutboxState,
   entryId: string,
   lastError: string,
+  blocked?: true,
 ): OfflineOutboxState {
   return {
     entries: entries
@@ -268,6 +274,7 @@ export function retryInOutbox(
               sending: undefined,
               attempts: entry.attempts + 1,
               lastError,
+              blocked,
             }
           : entry,
       )
@@ -283,15 +290,7 @@ export function rejectInOutbox(
 ): OfflineOutboxState {
   const hasWords =
     rejected.type === "note.create" || rejected.type === "note.update";
-  if (hasWords) {
-    const retried = retryInOutbox(state, rejected.id, lastError);
-    return {
-      entries: retried.entries.map((entry) =>
-        entry.id === rejected.id ? { ...entry, blocked: true } : entry,
-      ),
-      ids: retried.ids,
-    };
-  }
+  if (hasWords) return retryInOutbox(state, rejected.id, lastError, true);
   const tempId = createdTempId(rejected);
   return {
     entries: state.entries.filter(
@@ -500,33 +499,22 @@ export function applyBookProgressOverlay(
       nextUnit: 0,
       lastReadAt: entry.createdAt,
     };
-    const isFurtherUnit = entry.unitIndex > prev.unit;
-    const isSameFurtherScroll =
-      entry.unitIndex === prev.unit && entry.scrollPercent > prev.scroll;
-    const finishedThrough =
-      entry.scrollPercent >= 90 && entry.unitIndex > prev.finishedThrough
-        ? entry.unitIndex
-        : prev.finishedThrough;
-    const unit = isFurtherUnit ? entry.unitIndex : prev.unit;
-    const scroll = isFurtherUnit
-      ? entry.scrollPercent
-      : isSameFurtherScroll
-        ? entry.scrollPercent
-        : prev.scroll;
-    const paragraph =
-      isFurtherUnit || isSameFurtherScroll
-        ? entry.paragraphIndex
-        : prev.paragraph;
-    const nextUnit = Math.min(
-      Math.max(0, finishedThrough + 1),
-      Math.max(0, unitCount - 1),
+    const next = advanceProgress(
+      {
+        finishedThrough: prev.finishedThrough,
+        furthestUnit: prev.unit,
+        furthestScroll: prev.scroll,
+      },
+      entry,
     );
+    const moved =
+      next.furthestUnit !== prev.unit || next.furthestScroll !== prev.scroll;
     current = {
-      unit,
-      scroll,
-      paragraph,
-      finishedThrough,
-      nextUnit,
+      unit: next.furthestUnit,
+      scroll: next.furthestScroll,
+      paragraph: moved ? entry.paragraphIndex : prev.paragraph,
+      finishedThrough: next.finishedThrough,
+      nextUnit: Math.min(nextUnitIndex(next), Math.max(0, unitCount - 1)),
       lastReadAt: Math.max(prev.lastReadAt ?? 0, entry.createdAt),
     };
   }

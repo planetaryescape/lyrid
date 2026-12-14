@@ -211,6 +211,16 @@ describe("PWA resources", () => {
     expect(await saved?.text()).toBe("<html>fresh page</html>");
   });
 
+  it.each([
+    ["https://reader.example/read/article-1", "navigate"],
+    ["https://reader.example/_next/static/chunks/main.js", "cors"],
+  ] as const)("returns the network answer when the device can't store it: %s", async (url, mode) => {
+    const w = worker();
+    w.put.mockRejectedValue(new DOMException("Full", "QuotaExceededError"));
+    const response = await w.dispatch("fetch", url, mode);
+    expect(await response?.text()).toBe("<html>fresh page</html>");
+  });
+
   it("falls back to offline.html when a navigation loses connection without a cached shell", async () => {
     const w = worker();
     w.fetch.mockRejectedValue(new TypeError("Failed to fetch"));

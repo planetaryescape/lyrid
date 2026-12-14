@@ -237,17 +237,18 @@ function ReaderAccessGate({
     !(isAuthenticated && reader === null) &&
     (!isOnline || unreachable || openedOffline.current);
   useEffect(() => {
-    if (!isOnline || liveReaderSession || !openedOffline.current) return;
+    if (!isOnline || liveReaderSession || !canUnlockOffline) return;
     retryStartup();
     const timer = window.setInterval(retryStartup, RECONNECT_EVERY_MS);
     return () => window.clearInterval(timer);
-  }, [isOnline, liveReaderSession, retryStartup]);
+  }, [isOnline, liveReaderSession, canUnlockOffline, retryStartup]);
   const openReader =
     liveReaderSession ?? (canUnlockOffline ? cachedSession : null);
   if (openReader) {
     if (!liveReaderSession) openedOffline.current = true;
     return (
       <OfflineProvider
+        key={openReader.readerId}
         client={convexClient}
         reader={openReader}
         offlineMode={!liveReaderSession}

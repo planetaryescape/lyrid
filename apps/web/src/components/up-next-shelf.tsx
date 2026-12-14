@@ -44,7 +44,7 @@ export function UpNextShelf() {
   const saveArticle = useMutation(api.savedArticles.save);
   const unsaveArticle = useMutation(api.savedArticles.unsave);
   // `u` undoes the latest archive, the same as the toast's Undo button
-  type Archive = { articleId: Id<"articles">; expectedFinishedAt: number };
+  type Archive = { articleId: Id<"articles">; expectedFinishedAt?: number };
   const lastArchived = useRef<Archive | null>(null);
   // A failed archive or save is shown on the shelf, where Retry can run it again
   const [failure, setFailure] = useState<{
@@ -75,7 +75,7 @@ export function UpNextShelf() {
       isOffline || navigator.onLine === false
         ? offline.enqueueMutation({
             type: "article.restore",
-            articleId: change.articleId,
+            ...change,
           })
         : restoreArticle(change);
     return restored.then(
@@ -93,16 +93,15 @@ export function UpNextShelf() {
   const archive = async (articleId: Id<"articles">, title: string) => {
     let change: Archive;
     try {
-      const finishedAt = Date.now();
       const result =
         isOffline || navigator.onLine === false
           ? await offline
               .enqueueMutation({
                 type: "article.archive",
                 articleId,
-                finishedAt,
+                finishedAt: Date.now(),
               })
-              .then(() => ({ changed: true, finishedAt }))
+              .then(() => ({ changed: true, finishedAt: undefined }))
           : await archiveArticle({ articleId });
       invalidateTopicSearchCache();
       setFailure(null);

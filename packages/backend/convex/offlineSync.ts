@@ -163,6 +163,7 @@ async function loadUnitOrArticleMarginalia(
         const preview = await threadPreview(row);
         return {
           ...preview,
+          summaryDefinition: row.summaryDefinition,
           turns: row.turns,
         };
       }),
@@ -234,11 +235,12 @@ export const manifest = query({
     if (paginationOpts.cursor === null) {
       const books = await ctx.db
         .query("books")
-        .withIndex("by_userId", (q) => q.eq("userId", ctx.readerId))
+        .withIndex("by_userId_and_finished", (q) =>
+          q.eq("userId", ctx.readerId).eq("finished", false),
+        )
         .order("desc")
         .take(MAX_BOOKS);
       for (const book of books) {
-        if (book.finished === true) continue;
         const article = await ownedArticleCard(
           ctx,
           book.articleId,

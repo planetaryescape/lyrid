@@ -312,5 +312,5 @@ export function offlineSearchMatches(
   }
 
   scored.sort((a, b) => b.score - a.score);
-  return scored.slice(0, 20).map((entry) => entry.match);
+  return scored.map((entry) => entry.match);
 }

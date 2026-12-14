@@ -80,9 +80,12 @@ function createMemoryStore(): OfflineStore {
       articles.clear();
       bookUnits.clear();
     },
-    async clearAll() {
+    async clearAll(readerId) {
       await this.clearLibrary();
-      outbox = { entries: [], ids: {} };
+      outbox = {
+        entries: outbox.entries.filter((item) => item.readerId !== readerId),
+        ids: outbox.ids,
+      };
     },
   };
 }
@@ -129,6 +132,20 @@ const highlightCreate = (clientKey: string) =>
     text: "Highlight me",
   }) as const;
 
+const finishCheckpoint = {
+  articleId: "a1",
+  visitId: "00000000-0000-4000-8000-000000000001",
+  day: "2026-12-14",
+  startedAt: 1,
+  updatedAt: 10,
+  activeTimeMs: 5,
+  visibleTimeMs: 5,
+  timeSpentMs: 5,
+  maxScrollPercent: 100,
+  annotationsOpened: [],
+  finished: true,
+};
+
 function createFakeAdapter(
   overrides: Partial<OfflineSyncAdapter> = {},
 ): OfflineSyncAdapter {
@@ -150,6 +167,7 @@ function createFakeAdapter(
     removeNote: vi.fn(async () => {}),
     archiveArticle: vi.fn(async () => {}),
     restoreArticle: vi.fn(async () => {}),
+    sendCheckpoint: vi.fn(async () => {}),
     recordBookProgress: vi.fn(async () => {}),
     drainCheckpoints: vi.fn(async () => {}),
     cacheImageUrls: vi.fn(async () => {}),
@@ -313,9 +331,10 @@ describe("offline sync engine", () => {
     expect(await store.getArticle("stale-finished")).toBeNull();
     expect((await store.getArticle("a1"))?.article.title).toBe("Fresh Article");
     expect(await store.countBookUnits("b1")).toBe(2);
-    expect(adapter.cacheImageUrls).toHaveBeenCalledWith([
-      "https://storage.example/img1.png",
-    ]);
+    expect(adapter.cacheImageUrls).toHaveBeenCalledWith(
+      ["https://storage.example/img1.png"],
+      undefined,
+    );
     expect(adapter.warmShellRoutes).toHaveBeenCalledTimes(1);
   });
 
@@ -448,6 +467,25 @@ describe("offline sync engine", () => {
     expect(await store.getArticle("a1")).not.toBeNull();
   });
 
+  it("writes nothing more after the reader signs out during a download", async () => {
+    const store = createMemoryStore();
+    const leaving = new AbortController();
+    const adapter = library([entryFor("a1", "v1")]);
+    const fetchBundle = adapter.fetchArticleBundle;
+    adapter.fetchArticleBundle = async (id) => {
+      leaving.abort();
+      return fetchBundle(id);
+    };
+
+    await syncUnreadLibrary(store, adapter, "default_user", {
+      signal: leaving.signal,
+    });
+
+    expect(await store.listArticleCards()).toEqual([]);
+    expect(adapter.cacheImageUrls).not.toHaveBeenCalled();
+    expect(await store.getMeta()).toBeNull();
+  });
+
   it("deletes nothing when the list of unread items is cut short", async () => {
     const store = createMemoryStore();
     await syncUnreadLibrary(
@@ -567,8 +605,96 @@ describe("offline outbox", () => {
     const result = await flushOfflineOutbox(store, adapter, "default_user");
     expect(result).toMatchObject({ error: null, remaining: [] });
     expect(adapter.createNote).toHaveBeenCalledWith(
-      expect.objectContaining({ contentPlain: "Second" }),
+      expect.objectContaining({ contentPlain: "First" }),
     );
+    expect(adapter.updateNote).toHaveBeenCalledWith(
+      expect.objectContaining({ noteId: "srv-n-1", contentPlain: "Second" }),
+    );
+  });
+
+  it("deletes a highlight that the server may have saved before the answer was lost", async () => {
+    const store = createMemoryStore();
+    await enqueue(store, highlightCreate("h1"));
+    const lost = createFakeAdapter({
+      createHighlight: vi.fn(async () => {
+        throw new Error("Connection lost");
+      }),
+    });
+    await flushOfflineOutbox(store, lost, "default_user");
+    await enqueue(store, {
+      type: "highlight.remove",
+      highlightId: offlineTempId("highlight", "h1"),
+      articleId: "a1",
+    });
+    const adapter = createFakeAdapter();
+
+    const result = await flushOfflineOutbox(store, adapter, "default_user");
+
+    expect(result.remaining).toEqual([]);
+    expect(adapter.removeHighlight).toHaveBeenCalledWith({
+      highlightId: "srv-h-1",
+    });
+  });
+
+  it("finishes an article from its own saved place, whatever the reading queue does", async () => {
+    const store = createMemoryStore();
+    await enqueue(store, {
+      type: "article.finish",
+      articleId: "a1",
+      finishedAt: 10,
+      checkpoints: [finishCheckpoint],
+    });
+    const adapter = createFakeAdapter({
+      drainCheckpoints: vi.fn(async () => {
+        throw new Error("Session not found");
+      }),
+    });
+
+    const result = await flushOfflineOutbox(store, adapter, "default_user");
+
+    expect(result).toMatchObject({ error: null, synced: 1, remaining: [] });
+    expect(adapter.sendCheckpoint).toHaveBeenCalledWith(finishCheckpoint);
+  });
+
+  it("does not finish an article marked unread before the change was sent", async () => {
+    const store = createMemoryStore();
+    await enqueue(store, {
+      type: "article.finish",
+      articleId: "a1",
+      finishedAt: 10,
+      checkpoints: [finishCheckpoint],
+    });
+    await enqueue(store, { type: "article.restore", articleId: "a1" });
+    const adapter = createFakeAdapter();
+
+    await flushOfflineOutbox(store, adapter, "default_user");
+
+    expect(adapter.sendCheckpoint).not.toHaveBeenCalled();
+    expect(adapter.restoreArticle).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops an undo when the article has since been finished elsewhere", async () => {
+    const store = createMemoryStore();
+    await enqueue(store, {
+      type: "article.restore",
+      articleId: "a1",
+      expectedFinishedAt: 17,
+    });
+    const adapter = createFakeAdapter({
+      restoreArticle: vi.fn(async () => {
+        throw new Error(
+          "The reading status changed. Refresh your library before restoring.",
+        );
+      }),
+    });
+
+    const result = await flushOfflineOutbox(store, adapter, "default_user");
+
+    expect(adapter.restoreArticle).toHaveBeenCalledWith({
+      articleId: "a1",
+      expectedFinishedAt: 17,
+    });
+    expect(result).toMatchObject({ error: null, remaining: [] });
   });
 
   it("keeps every write when the session has ended, and after signing out", async () => {

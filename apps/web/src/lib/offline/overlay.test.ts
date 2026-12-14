@@ -199,7 +199,12 @@ describe("offline outbox compaction and overlays", () => {
     const finishQueue = compactOutbox(
       [],
       mutation(
-        { type: "article.finish", articleId: "a1", finishedAt: 500 },
+        {
+          type: "article.finish",
+          articleId: "a1",
+          finishedAt: 500,
+          checkpoints: [],
+        },
         500,
       ),
     );
@@ -249,5 +254,24 @@ describe("offline outbox compaction and overlays", () => {
     expect(progress?.nextUnit).toBe(1);
     expect(progress?.scroll).toBe(95);
     expect(progress?.paragraph).toBe(9);
+  });
+
+  it("moves to a new book part by the same rule as the server", () => {
+    const at = (unitIndex: number, scrollPercent: number) =>
+      applyBookProgressOverlay(
+        { unit: 0, scroll: 60, finishedThrough: -1, nextUnit: 0 },
+        [
+          mutation({
+            type: "book.recordProgress",
+            articleId: "b1",
+            unitIndex,
+            scrollPercent,
+          }),
+        ],
+        "b1",
+        5,
+      );
+    expect(at(2, 1)).toMatchObject({ unit: 0, scroll: 60, nextUnit: 0 });
+    expect(at(2, 30)).toMatchObject({ unit: 2, scroll: 30, nextUnit: 2 });
   });
 });

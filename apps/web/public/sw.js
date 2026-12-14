@@ -87,7 +87,7 @@ self.addEventListener("fetch", (event) => {
         const response = await fetch(request);
         if (response.ok) {
           const cache = await caches.open(ASSET_CACHE);
-          await cache.put(request, response.clone());
+          await cache.put(request, response.clone()).catch(() => {});
         }
         return response;
       })(),
@@ -110,7 +110,7 @@ self.addEventListener("fetch", (event) => {
       contentType.toLowerCase().includes("text/html")
     ) {
       const cache = await caches.open(SHELL_CACHE);
-      await cache.put(shellKey, response.clone());
+      await cache.put(shellKey, response.clone()).catch(() => {});
     }
     return response;
   });

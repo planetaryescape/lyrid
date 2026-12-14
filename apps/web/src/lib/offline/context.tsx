@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { toast } from "sonner";
 import { authClient } from "@/lib/auth-client";
 import { createConvexOfflineAdapter } from "./convex-adapter";
 import { idbOfflineStore } from "./db";
@@ -74,18 +75,26 @@ const DEFAULT_STATUS: OfflineSyncStatus = {
 
 const OfflineContext = createContext<OfflineContextValue | null>(null);
 
-export async function signOutAndClearOffline() {
-  try {
-    await idbOfflineStore.clearLibrary();
-  } catch {}
-  return authClient.signOut();
+let downloads: { current: AbortController | null } | null = null;
+
+async function leaveDevice(clear: () => Promise<void>) {
+  downloads?.current?.abort();
+  await clear().catch(() => {
+    toast.error(
+      "Couldn't remove the downloaded library from this device. Clear this site's data in your browser settings.",
+    );
+  });
+  const result = await authClient.signOut();
+  if (result?.error && downloads) downloads.current = new AbortController();
+  return result;
 }
 
-export async function deleteAccountOfflineData() {
-  try {
-    await idbOfflineStore.clearAll();
-  } catch {}
-  return authClient.signOut();
+export function signOutAndClearOffline() {
+  return leaveDevice(() => idbOfflineStore.clearLibrary());
+}
+
+export function deleteAccountOfflineData(readerId: string) {
+  return leaveDevice(() => idbOfflineStore.clearAll(readerId));
 }
 
 export function OfflineProvider({
@@ -156,8 +165,10 @@ export function OfflineProvider({
   useEffect(() => {
     const controller = new AbortController();
     abortRef.current = controller;
+    downloads = abortRef;
     const timers = refreshTimers.current;
     return () => {
+      if (downloads === abortRef) downloads = null;
       controller.abort();
       abortRef.current?.abort();
       for (const timer of timers.values()) window.clearTimeout(timer);
@@ -206,12 +217,18 @@ export function OfflineProvider({
             place,
             signal,
           ).catch(() => {});
+        if (result.touched.length > 0 && !signal?.aborted)
+          await refreshLocalCache();
       });
     };
     const next = flushQueue.current.then(run).catch(() => {});
     flushQueue.current = next;
     return next;
-  }, [adapter, canSync, readerId]);
+  }, [adapter, canSync, readerId, refreshLocalCache]);
+  const latestFlush = useRef(flush);
+  useEffect(() => {
+    latestFlush.current = flush;
+  }, [flush]);
 
   const download = useCallback(
     (manual: boolean) => {
@@ -329,10 +346,10 @@ export function OfflineProvider({
       );
       setOutbox(next.filter((item) => item.readerId === readerId));
       setRevision((value) => value + 1);
-      void flush();
+      void latestFlush.current();
       return entry;
     },
-    [readerId, flush],
+    [readerId],
   );
 
   const discardMutation = useCallback(
@@ -350,7 +367,12 @@ export function OfflineProvider({
   const clearLocalLibrary = useCallback(async () => {
     abortRef.current?.abort();
     abortRef.current = new AbortController();
-    await idbOfflineStore.clearLibrary();
+    try {
+      await idbOfflineStore.clearLibrary();
+    } catch {
+      setLastError("Couldn't clear the copy on this device. Try again.");
+      return;
+    }
     if (reader && !offlineMode) {
       await idbOfflineStore.saveSession(reader);
     }

@@ -108,6 +108,7 @@ describe("offline library helpers", () => {
         type: "article.finish",
         articleId: "a1",
         finishedAt: 6000,
+        checkpoints: [],
       },
     ];
     expect(offlineUpNextRows(articles, outbox).map((row) => row._id)).toEqual([
@@ -115,6 +116,13 @@ describe("offline library helpers", () => {
       "a2",
     ]);
     expect(offlineShortestUnread(articles, outbox)?._id).toBe("b1");
+  });
+
+  it("returns every match so filters see the whole library", () => {
+    const articles = Array.from({ length: 30 }, (_, i) =>
+      makeArticle(`a${i}`, `Essay ${i}`, 5),
+    );
+    expect(offlineSearchMatches(articles, [], "essay")).toHaveLength(30);
   });
 
   it("matches local offline search terms across title, excerpt, and source", () => {

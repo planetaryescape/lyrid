@@ -20,16 +20,17 @@ export function LazyKeptTranscript({
   const cached = cachedThreads?.find((thread) => thread._id === threadId);
   const remoteBody = useQuery(api.companionThreads.getBody, { threadId });
   const body =
-    remoteBody ??
-    (cached
-      ? {
-          question: cached.question,
-          turns: cached.turns,
-          legacyOversized: false,
-        }
-      : status.isOfflineMode
-        ? null
-        : undefined);
+    remoteBody !== undefined
+      ? remoteBody
+      : cached
+        ? {
+            question: cached.question,
+            turns: cached.turns,
+            legacyOversized: false,
+          }
+        : status.isOfflineMode
+          ? null
+          : undefined;
   if (body === undefined) return <p role="status">Loading answer…</p>;
   if (body === null)
     return <p role="status">This answer is no longer available.</p>;
