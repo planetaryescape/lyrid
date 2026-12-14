@@ -46,7 +46,7 @@ struct ArticleAsk: View {
         }
       }
       .navigationTitle("Ask the \(noun)").navigationBarTitleDisplayMode(.inline)
-      .toolbar { Button("Done") { dismiss() } }
+      .toolbar { Button("Done") { dismiss() } }.escape { dismiss() }
       .scrollDismissesKeyboard(.interactively)
     }
     .tint(DeskColor.ink).foregroundStyle(DeskColor.ink).presentationBackground(DeskColor.page)
@@ -106,7 +106,7 @@ struct SummaryWord: View {
       }
       .background(DeskColor.page.ignoresSafeArea())
       .navigationTitle("Which word?").navigationBarTitleDisplayMode(.inline)
-      .toolbar { Button("Done") { dismiss() } }
+      .toolbar { Button("Done") { dismiss() } }.escape { dismiss() }
     }.tint(DeskColor.ink).foregroundStyle(DeskColor.ink)
   }
 }
@@ -134,7 +134,7 @@ struct SummaryMeaning: View {
         }
       }
       .navigationTitle(word).navigationBarTitleDisplayMode(.inline)
-      .toolbar { Button("Done") { dismiss() } }
+      .toolbar { Button("Done") { dismiss() } }.escape { dismiss() }
     }
     .tint(DeskColor.ink).foregroundStyle(DeskColor.ink).presentationBackground(DeskColor.page)
     .onAppear {

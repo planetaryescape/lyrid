@@ -44,6 +44,7 @@ struct PassageDefinition: View {
         Spacer()
         Button("Done") { dismiss() }.font(.subheadline.weight(.medium)).buttonStyle(RoomyButton())
       }
+      .escape { dismiss() }
       .padding(.horizontal, 24).padding(.top, 12)
       ScrollView {
         VStack(alignment: .leading, spacing: 18) {

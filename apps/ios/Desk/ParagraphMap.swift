@@ -8,6 +8,7 @@ struct ParagraphMap: View {
   let current: Int
   let visible: ClosedRange<Int>?
   let jump: (Int) -> Void
+  let glide: (Int) -> Void
   @State private var held: Int?
 
   private struct Bar {
@@ -55,13 +56,21 @@ struct ParagraphMap: View {
           }
           .accessibilityElement().accessibilityIdentifier("paragraph-map")
           .accessibilityLabel("Paragraph map")
-          .accessibilityValue("Paragraph \(current + 1) of \(bars.count)")
+          .accessibilityValue(spoken).accessibilityHint("Double-tap to go to this paragraph")
           .accessibilityAdjustableAction { direction in
-            jump(min(bars.count - 1, max(0, current + (direction == .increment ? 1 : -1))))
+            glide(min(bars.count - 1, max(0, current + (direction == .increment ? 1 : -1))))
           }
+          .accessibilityAction { jump(current) }
           .position(x: 14 + (Self.width + 34) / 2, y: space.size.height / 2)
       }
     }
+  }
+
+  private var spoken: String {
+    guard story.paragraphs.indices.contains(current) else { return "" }
+    let words = story.paragraphs[current].split(separator: " ").prefix(12).joined(separator: " ")
+    return
+      "Paragraph \(current + 1) of \(story.paragraphs.count). \(words). About \(story.minutes(from: current)) min left"
   }
 
   private func index(at y: Double, pitch: Double, count: Int) -> Int {
@@ -95,7 +104,7 @@ struct ParagraphMap: View {
       context.fill(
         Path(roundedRect: line, cornerRadius: thickness / 2),
         with: .color(
-          here ? DeskColor.ink : DeskColor.muted.opacity(bar.heading ? 0.85 : 0.45)))
+          here ? DeskColor.ink : DeskColor.muted.opacity(bar.heading ? 1 : 0.8)))
       if let kind = bar.kind {
         context.fill(
           Path(ellipseIn: CGRect(x: left + Self.width + 4, y: middle - 2.5, width: 5, height: 5)),

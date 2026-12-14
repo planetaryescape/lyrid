@@ -26,6 +26,7 @@ struct Margin: View {
   @State private var remark: Annotation?
   @State private var removing = false
   @State private var newest: String?
+  @State private var questioning = 0
 
   private var canAsk: Bool {
     !deviceOnly && account.canAnswer(story) || Insights.available
@@ -65,7 +66,9 @@ struct Margin: View {
                 Button("Define") { defining = true }
               }.buttonStyle(RoomyButton())
               if let study { Button("Study the words of this verse", action: study) }
-              AskField(prompt: "Ask about this passage", text: $question) { ask(.ask, $0) }
+              AskField(prompt: "Ask about this passage", text: $question, calls: questioning) {
+                ask(.ask, $0)
+              }
               if let failure { Problem(failure) }
             }
           } else {
@@ -95,6 +98,7 @@ struct Margin: View {
       .scrollDismissesKeyboard(.interactively)
     }
     .tint(DeskColor.ink).foregroundStyle(DeskColor.ink).presentationBackground(DeskColor.page)
+    .keys(keys, when: !defining && editing == nil && remark == nil && !removing)
     .sheet(isPresented: $defining) {
       PassageDefinition(
         story: story, paragraph: index, selection: selected == nil || end > index ? "" : selection,
@@ -106,6 +110,52 @@ struct Margin: View {
       RemarkSheet(story: $story, remark: $0, jump: leave, visit: leave)
     }
     .modifier(Autosave(value: story.notes))
+  }
+
+  private var keys: [KeyAction] {
+    let asks =
+      canAsk
+      ? [
+        KeyAction("Explain", "e") { ask(.explain) },
+        KeyAction("Simplify", "s") { ask(.simplify) },
+        KeyAction("Define", "d") { defining = true },
+        KeyAction("Ask", "a") { questioning += 1 },
+      ] : []
+    let words = study.map { [KeyAction("Study the words", "t", run: $0)] } ?? []
+    return asks + words + [
+      KeyAction("Highlight", "h") { highlight(!story.marks.contains(index)) },
+      KeyAction("Underline", "p") { underline() },
+      KeyAction("Write a note", "n") { writing = true },
+      KeyAction("Copy", "c") { UIPasteboard.general.string = selection },
+      KeyAction("Close", .escape, run: { dismiss() }),
+      KeyAction("Close", "j", run: { dismiss() }),
+      KeyAction("Close", "k", run: { dismiss() }),
+    ]
+  }
+
+  private func highlight(_ on: Bool) {
+    for line in index...end {
+      if on { story.marks.insert(line) } else { story.marks.remove(line) }
+    }
+    library.save()
+  }
+
+  private func underline() {
+    let color = PassageInk.chosen("underline")
+    let range = selected.flatMap { $0.length > 0 ? $0 : nil }
+    if end > index {
+      story.mark(
+        PassageSpan(
+          index, NSRange(location: range?.location ?? 0, length: 0), through: end,
+          NSRange(location: 0, length: story.paragraphs[end].utf16.count)),
+        kind: "underline", color: color)
+    } else {
+      story.mark(
+        index,
+        range: range ?? NSRange(location: 0, length: story.paragraphs[index].utf16.count),
+        kind: "underline", color: color)
+    }
+    library.save()
   }
 
   private var listening: some View {
@@ -134,12 +184,7 @@ struct Margin: View {
         "Highlight paragraph",
         isOn: Binding(
           get: { story.marks.contains(index) },
-          set: { value in
-            for line in index...end {
-              if value { story.marks.insert(line) } else { story.marks.remove(line) }
-            }
-            library.save()
-          }))
+          set: { highlight($0) }))
       PassageMarks(story: $story, index: index)
       ViewThatFits(in: .horizontal) {
         HStack {

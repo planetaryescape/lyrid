@@ -51,7 +51,7 @@ private struct Asking<Choices: View, Words: View>: ViewModifier {
       QuestionCard(title: title, choices: choices(), words: words()) {
         chosen = $0
         open = false
-      }
+      }.escape { open = false }
     }
   }
 }
@@ -80,7 +80,11 @@ private struct QuestionCard<Choices: View, Words: View>: View {
       .fixedSize(horizontal: false, vertical: true)
       .frame(maxWidth: 520, alignment: .leading).frame(maxWidth: .infinity)
       .padding(.horizontal, 24).padding(.top, 28).padding(.bottom, 16)
-      .onGeometryChange(for: Double.self) { $0.size.height } action: { height = $0 }
+      .onGeometryChange(for: Double.self) {
+        $0.size.height
+      } action: {
+        height = $0
+      }
     }
     .scrollBounceBehavior(.basedOnSize)
     .foregroundStyle(DeskColor.ink).tint(DeskColor.ink)

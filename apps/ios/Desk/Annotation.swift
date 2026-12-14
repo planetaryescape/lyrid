@@ -221,6 +221,7 @@ struct AnnotationSheet: View {
   @State private var attempt = NoteAttempt()
   @State private var leaving = false
   @State private var deleting: AccountNote?
+  @State private var hiding = false
 
   var body: some View {
     NavigationStack {
@@ -248,7 +249,7 @@ struct AnnotationSheet: View {
             VStack(alignment: .leading, spacing: 6) {
               Text(reply.contentPlain).font(.system(.body, design: .serif))
               Button("Delete", role: .destructive) { deleting = reply }
-                .font(.footnote).buttonStyle(.borderless).tint(DeskColor.loud)
+                .font(.subheadline).foregroundStyle(DeskColor.loud).buttonStyle(RoomyButton())
                 .question(
                   "Delete this note?",
                   isPresented: Binding(
@@ -266,13 +267,19 @@ struct AnnotationSheet: View {
           if let problem { Problem(problem) }
         }
         Section {
-          Button("Hide this note", action: hide).disabled(busy)
+          Button("Hide this note") { hiding = true }.disabled(busy)
+            .question("Hide this note?", isPresented: $hiding) {
+              Button("Hide it", role: .destructive, action: hide)
+              Button("Cancel", role: .cancel) {}
+            } message: {
+              Text("It leaves this article for good. A copy you kept stays in your notes.")
+            }
         }
       }
       .navigationTitle("In the margin").navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem {
-          Button("Done") { if draft.trimmed.isEmpty { finish() } else { leaving = true } }
+          Button("Done", action: close)
             .disabled(busy)
             .question("You have not saved your words.", isPresented: $leaving) {
               Button("Discard", role: .destructive, action: finish)
@@ -282,6 +289,7 @@ struct AnnotationSheet: View {
         ToolbarItemGroup(placement: .bottomBar) { steps }
       }
     }
+    .keys(stepping, when: !busy && !hiding && !leaving && deleting == nil)
     .interactiveDismissDisabled(!draft.trimmed.isEmpty)
     .tint(DeskColor.ink).foregroundStyle(DeskColor.ink).presentationBackground(DeskColor.page)
     .onAppear {
@@ -296,13 +304,14 @@ struct AnnotationSheet: View {
 
   private var keeping: some View {
     Section {
-      Button(
-        story.keeps(remark) ? "Kept in your notes" : "Keep in your notes",
-        systemImage: story.keeps(remark) ? "checkmark" : "tray.and.arrow.down"
-      ) {
-        story.put(remark.copy)
-        library.save()
-      }.disabled(story.keeps(remark))
+      if story.keeps(remark) {
+        Label("Kept in your notes", systemImage: "checkmark").foregroundStyle(DeskColor.soft)
+      } else {
+        Button("Keep in your notes", systemImage: "tray.and.arrow.down") {
+          story.put(remark.copy)
+          library.save()
+        }
+      }
       Button(copied ? "Copied" : "Copy this note", systemImage: copied ? "checkmark" : "doc.on.doc")
       {
         let copy = remark.copied(from: story)
@@ -315,6 +324,21 @@ struct AnnotationSheet: View {
     }
   }
 
+  private func close() {
+    if draft.trimmed.isEmpty { finish() } else { leaving = true }
+  }
+
+  private var stepping: [KeyAction] {
+    let notes = story.remarksInOrder
+    let leave = KeyAction("Close", .escape, run: close)
+    guard let place = notes.firstIndex(where: { $0.id == remark.id }) else { return [leave] }
+    let go = { (next: Int) in if notes.indices.contains(next) { step(notes[next]) } }
+    return [
+      KeyAction("Next note", "m") { go(place + 1) },
+      KeyAction("Previous note", "m", .shift) { go(place - 1) }, leave,
+    ]
+  }
+
   @ViewBuilder private var steps: some View {
     let notes = story.remarksInOrder
     if notes.count > 1, let place = notes.firstIndex(where: { $0.id == remark.id }) {
@@ -322,7 +346,7 @@ struct AnnotationSheet: View {
         .disabled(busy || place == 0)
       Spacer()
       Text("\(place + 1) of \(notes.count)").font(.subheadline).foregroundStyle(DeskColor.muted)
-        .accessibilityLabel("Note \(place + 1) of \(notes.count)")
+        .fixedSize().accessibilityLabel("Note \(place + 1) of \(notes.count)")
       Spacer()
       Button("Next note", systemImage: "chevron.down") { step(notes[place + 1]) }
         .disabled(busy || place == notes.count - 1)
@@ -363,12 +387,16 @@ struct AnnotationSheet: View {
           ).font(.caption).foregroundStyle(DeskColor.muted)
         }
       }
-      Button(reference.saved ? "Saved" : "Save for later") {
-        run("Couldn’t save that. Try again.") {
-          try await account.send("savedArticles:save", ["articleId": reference._id])
-          self.reference?.saved = true
-        }
-      }.disabled(busy || reference.saved)
+      if reference.saved {
+        Label("Saved", systemImage: "checkmark").foregroundStyle(DeskColor.soft)
+      } else {
+        Button("Save for later") {
+          run("Couldn’t save that. Try again.") {
+            try await account.send("savedArticles:save", ["articleId": reference._id])
+            self.reference?.saved = true
+          }
+        }.disabled(busy)
+      }
     }
   }
 

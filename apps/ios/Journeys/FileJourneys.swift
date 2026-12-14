@@ -64,7 +64,7 @@ import XCTest
     let before = device.appearance
     defer { device.appearance = before }
     device.appearance = .dark
-    try start(theme: "system")
+    try start(automatic: true)
     picture("automatic-dark")
     device.appearance = .light
     picture("automatic-light")

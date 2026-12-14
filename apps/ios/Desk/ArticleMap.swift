@@ -72,6 +72,14 @@ struct ArticleMap: View {
           }
         }
         .onAppear { if position > 0 { proxy.scrollTo(position, anchor: .center) } }
+        .task {
+          for pause in [60, 350] {
+            guard position > 0, (try? await Task.sleep(for: .milliseconds(pause))) != nil,
+              query.isEmpty, !onlyMarks
+            else { return }
+            proxy.scrollTo(position, anchor: .center)
+          }
+        }
         .task(id: "\(onlyMarks):\(query)") {
           if !onlyMarks && query.isEmpty {
             results = nil
@@ -100,7 +108,7 @@ struct ArticleMap: View {
       .searching(
         $query, prompt: "Find text or notes"
       )
-      .toolbar { Button("Close") { dismiss() } }
+      .toolbar { Button("Close") { dismiss() } }.escape { dismiss() }
     }
   }
 }

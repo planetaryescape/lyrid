@@ -83,7 +83,7 @@ struct ReaderStyle: View {
         Section("Answers") { AnswerSettings() }
       }
       .navigationTitle("Reading style").navigationBarTitleDisplayMode(.inline)
-      .toolbar { Button("Done") { dismiss() } }
+      .toolbar { Button("Done") { dismiss() } }.escape { dismiss() }
     }.tint(DeskColor.ink).presentationBackground(DeskColor.page)
       .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
   }

@@ -101,8 +101,11 @@ struct ThreadCard: View {
         Button("Stop") { conversations.stop(id) }.buttonStyle(RoomyButton())
       } else {
         if !thread.turns.isEmpty && live == nil {
-          Button(thread.kept ? "Kept" : "Keep") { keep(thread) }
-            .disabled(thread.kept).buttonStyle(RoomyButton()).padding(.trailing, 8)
+          if thread.kept {
+            Text("Kept").foregroundStyle(DeskColor.soft).padding(.trailing, 8)
+          } else {
+            Button("Keep") { keep(thread) }.buttonStyle(RoomyButton()).padding(.trailing, 8)
+          }
         }
         if !thread.copiesNote {
           icon(
@@ -228,6 +231,7 @@ struct AnswerSettings: View {
 struct AskField: View {
   let prompt: String
   @Binding var text: String
+  var calls = 0
   let send: (String) -> Bool
   @State private var tuning = false
   @FocusState private var writing: Bool
@@ -238,6 +242,7 @@ struct AskField: View {
       prompt, text: $text, prompt: .quiet(size.isAccessibilitySize ? "Your question" : prompt),
       axis: .vertical
     ).lineLimit(1...6).accessibilityLabel(prompt).focused($writing)
+      .onChange(of: calls) { writing = true }
     HStack {
       Button("Ask") {
         writing = false

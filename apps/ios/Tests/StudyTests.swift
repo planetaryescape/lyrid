@@ -56,6 +56,9 @@ final class PassageReferenceTests: XCTestCase {
 
   func testKeysReadBackOnlyWhenTheyAreExact() {
     XCTAssertEqual(PassageReference.label("JHN.1.1-JHN.1.2"), "John 1:1–2")
+    XCTAssertEqual(
+      PassageReference.named(in: "Variant at 1JN.4.8, then JHN.1.1-JHN.1.2. ABC.1.2 stays."),
+      "Variant at 1 John 4:8, then John 1:1–2. ABC.1.2 stays.")
     XCTAssertEqual(PassageReference.label("1JN.1"), "1 John 1")
     for key in [
       "JHN.1.1-JHN.2.3", "JHN.1.1-2.3", "JHN.1.1-JHN.1.2.3", "JHN.1.1-extra", "JHN.1.1-ROM.1.2",

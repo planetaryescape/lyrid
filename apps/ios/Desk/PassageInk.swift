@@ -21,6 +21,12 @@ struct PassageInk: Identifiable, Codable, Equatable {
 
   var paragraphs: [Int] { pieces?.map(\.paragraph) ?? [paragraph] }
 
+  static func chosen(_ kind: String) -> String {
+    let palette = palette(kind)
+    let preferred = UserDefaults.standard.string(forKey: "passageInk." + kind)
+    return preferred.flatMap { palette.contains($0) ? $0 : nil } ?? palette[0]
+  }
+
   static func palette(_ kind: String) -> [String] {
     kind == "highlight"
       ? ["yellow", "green", "blue", "pink"] : ["cobalt", "vermilion", "forest", "graphite"]

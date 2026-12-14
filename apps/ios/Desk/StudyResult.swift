@@ -144,7 +144,7 @@ struct StudyLimits: View {
   var body: some View {
     if !items.isEmpty {
       VStack(alignment: .leading, spacing: 6) {
-        ForEach(items.indices, id: \.self) { Text(items[$0]) }
+        ForEach(items.indices, id: \.self) { Text(PassageReference.named(in: items[$0])) }
       }.font(.subheadline).foregroundStyle(DeskColor.muted)
     }
   }
