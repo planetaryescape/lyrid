@@ -1,4 +1,4 @@
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { libraryIsActive, ownedArticleCard } from "./access";
@@ -12,6 +12,7 @@ import {
 } from "./functions";
 import { WORDS_PER_MINUTE } from "./lib/constants";
 import {
+  ARTICLE_NOT_FOUND,
   capDwell,
   furthestParagraph,
   hasReadArticle,
@@ -71,7 +72,10 @@ async function saveCheckpoint(
   const articleId = ctx.db.normalizeId("articles", s.articleId);
   const article = articleId ? await ctx.db.get(articleId) : null;
   if (!article || article.userId !== userId)
-    throw new Error("Article not found");
+    throw new ConvexError({
+      code: ARTICLE_NOT_FOUND,
+      message: "Article not found",
+    });
   const keyedSessionId = s.sessionKey
     ? await ensureReadingSession(
         ctx,

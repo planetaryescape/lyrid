@@ -1,11 +1,22 @@
-import { expect, it, vi } from "vitest";
+import { ARTICLE_NOT_FOUND } from "@marginalia/backend/reading-activity";
+import { ConvexError } from "convex/values";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("./auth-client", () => ({ authClient: {} }));
+
 import {
   acknowledgeCheckpoint,
   drainCheckpoints,
+  forgetCheckpoints,
   mergeCheckpoint,
   parseCheckpoints,
   queueCheckpoints,
+  queuedPlace,
 } from "./checkpoint-queue";
+import { setTokenSession } from "./convex-token";
+
+const gone = () =>
+  new ConvexError({ code: ARTICLE_NOT_FOUND, message: "Article not found" });
 
 const snapshot = {
   articleId: "fixture",
@@ -59,8 +70,8 @@ it("serializes drains, gives Done priority after an active send and preserves ne
     ...snapshot,
     visitId: "270d1ba0-28c2-44b1-9d97-c9f9bc9e944e",
   };
-  queueCheckpoints([snapshot, other]);
-  const background = drainCheckpoints(send);
+  queueCheckpoints([snapshot, other], null);
+  const background = drainCheckpoints(send, null);
   await Promise.resolve();
   await Promise.resolve();
   const finish = {
@@ -68,8 +79,8 @@ it("serializes drains, gives Done priority after an active send and preserves ne
     finished: true,
     annotationsOpened: ["one", "latest"],
   };
-  queueCheckpoints([finish]);
-  const done = drainCheckpoints(send, [finish]);
+  queueCheckpoints([finish], null);
+  const done = drainCheckpoints(send, null, [finish]);
   expect(sent).toHaveLength(1);
   release();
   await Promise.all([background, done]);
@@ -77,7 +88,7 @@ it("serializes drains, gives Done priority after an active send and preserves ne
   expect(parseCheckpoints(store.values().next().value ?? null)).toEqual([
     other,
   ]);
-  await drainCheckpoints(send);
+  await drainCheckpoints(send, null);
   expect(sent).toEqual([snapshot, finish, other]);
   expect(setItem).toHaveBeenCalledTimes(5); // batch enqueues + one ack per batch, not per entry
   vi.unstubAllGlobals();
@@ -94,16 +105,20 @@ it("keeps failed and offline finishes in memory even when localStorage is unavai
   });
   vi.stubGlobal("navigator", { onLine: false });
   const finish = { ...snapshot, finished: true };
-  queueCheckpoints([finish]);
+  queueCheckpoints([finish], null);
   const send = vi.fn(async () => {});
-  await expect(drainCheckpoints(send, [finish])).rejects.toThrow("Reconnect");
+  await expect(drainCheckpoints(send, null, [finish])).rejects.toThrow(
+    "Reconnect",
+  );
   expect(send).not.toHaveBeenCalled();
   vi.stubGlobal("navigator", { onLine: true });
   const failed = vi.fn(async () => {
     throw new Error("refused");
   });
-  await expect(drainCheckpoints(failed, [finish])).rejects.toThrow("refused");
-  await drainCheckpoints(send);
+  await expect(drainCheckpoints(failed, null, [finish])).rejects.toThrow(
+    "refused",
+  );
+  await drainCheckpoints(send, null);
   expect(send).toHaveBeenCalledWith(finish);
   vi.unstubAllGlobals();
 });
@@ -170,4 +185,106 @@ it("unions page coverage across stale checkpoints and preserves it through legac
   expect(acknowledgeCheckpoint([merged], first)).toEqual([merged]);
   expect(acknowledgeCheckpoint([merged], snapshot)).toEqual([merged]);
   expect(acknowledgeCheckpoint([merged], later)).toEqual([]);
+});
+
+describe("readers who share a device", () => {
+  const visit = (n: number, articleId: string) => ({
+    ...snapshot,
+    articleId,
+    visitId: `${n}70d1ba0-28c2-44b1-9d97-c9f9bc9e944e`,
+    updatedAt: Date.now(),
+  });
+  let stored: Map<string, string>;
+  beforeEach(() => {
+    stored = new Map();
+    vi.stubGlobal("navigator", { onLine: true });
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => stored.set(key, value),
+    });
+  });
+  afterEach(() => {
+    forgetCheckpoints("ann");
+    forgetCheckpoints("ben");
+    setTokenSession(null);
+    vi.unstubAllGlobals();
+  });
+
+  it("sends each reader's places only under that reader", async () => {
+    queueCheckpoints([visit(1, "ann-article")], "ann");
+    queueCheckpoints([visit(2, "ben-article")], "ben");
+    const sent: string[] = [];
+    const send = async (entry: { articleId: string }) => {
+      expect(entry).not.toHaveProperty("readerId");
+      sent.push(entry.articleId);
+    };
+
+    expect(queuedPlace("ann-article", "ben")).toBeNull();
+    await drainCheckpoints(send, "ben");
+    expect(sent).toEqual(["ben-article"]);
+    expect(queuedPlace("ann-article", "ann")?.percent).toBe(40);
+    await drainCheckpoints(send, "ann");
+    expect(sent).toEqual(["ben-article", "ann-article"]);
+  });
+
+  it("drops a place in a deleted article and still sends the rest", async () => {
+    queueCheckpoints([visit(1, "deleted"), visit(2, "kept")], "ann");
+    const send = vi.fn(async (entry: { articleId: string }) => {
+      if (entry.articleId === "deleted") throw gone();
+    });
+    await drainCheckpoints(send, "ann");
+    await drainCheckpoints(send, "ann");
+    expect(send.mock.calls.map(([entry]) => entry.articleId)).toEqual([
+      "deleted",
+      "kept",
+    ]);
+  });
+
+  it("keeps a reader's places when another reader signs in while they are sent", async () => {
+    setTokenSession("ann-session");
+    queueCheckpoints([visit(1, "first"), visit(2, "second")], "ann");
+    const asBen = vi.fn(async () => {
+      setTokenSession("ben-session");
+      throw gone();
+    });
+    await expect(drainCheckpoints(asBen, "ann")).rejects.toThrow();
+    expect(asBen).toHaveBeenCalledTimes(1);
+
+    const sent: string[] = [];
+    await drainCheckpoints(async (entry) => {
+      sent.push(entry.articleId);
+    }, "ann");
+    expect(sent).toEqual(["first", "second"]);
+  });
+
+  it("sends nothing once the session has changed", async () => {
+    setTokenSession("ann-session");
+    queueCheckpoints([visit(1, "first")], "ann");
+    const send = vi.fn(async () => {});
+    const waiting = drainCheckpoints(send, "ann");
+    setTokenSession("ben-session");
+    await waiting;
+    expect(send).not.toHaveBeenCalled();
+    expect(queuedPlace("first", "ann")?.percent).toBe(40);
+  });
+
+  it("keeps an older place with no name on it for the reader it belongs to", async () => {
+    stored.set(
+      "marginalia-reading-checkpoints-v2",
+      JSON.stringify([visit(1, "ann-article")]),
+    );
+    queueCheckpoints([visit(2, "ben-article")], "ben");
+    const sendAs = (own: string) =>
+      vi.fn(async (entry: { articleId: string }) => {
+        if (entry.articleId !== own) throw gone();
+      });
+    const ben = sendAs("ben-article");
+    await drainCheckpoints(ben, "ben");
+    await drainCheckpoints(ben, "ben");
+    expect(ben).toHaveBeenCalledTimes(2);
+    const ann = sendAs("ann-article");
+    await drainCheckpoints(ann, "ann");
+    await drainCheckpoints(ann, "ann");
+    expect(ann).toHaveBeenCalledTimes(1);
+  });
 });

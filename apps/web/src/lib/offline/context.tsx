@@ -12,10 +12,21 @@ import {
 } from "react";
 import { toast } from "sonner";
 import { authClient } from "@/lib/auth-client";
+import { forgetCheckpoints } from "@/lib/checkpoint-queue";
 import { createConvexOfflineAdapter } from "./convex-adapter";
 import { idbOfflineStore } from "./db";
 import { detachedClient } from "./detached-client";
-import { applyBookProgressOverlay, enqueueInOutbox } from "./overlay";
+import { syncOfflineImages } from "./images";
+import {
+  applyBookProgressOverlay,
+  enqueueInOutbox,
+  withReadPlace,
+} from "./overlay";
+import {
+  offlineDownloadsOn,
+  onOfflineDownloadsChange,
+  saveOfflineDownloads,
+} from "./preference";
 import {
   flushOfflineOutbox,
   refreshOfflineItem,
@@ -29,6 +40,7 @@ import type {
   OfflineMutationPayload,
   OfflineSession,
   OfflineSyncStatus,
+  ReadPlace,
 } from "./types";
 import { useIsOnline } from "./use-is-online";
 
@@ -45,6 +57,8 @@ export interface OfflineContextValue {
   refreshItem: (place: SyncedPlace) => void;
   discardMutation: (id: string) => Promise<void>;
   clearLocalLibrary: () => Promise<void>;
+  setDownloadsOn: (on: boolean) => Promise<void>;
+  rememberPlace: (articleId: string, place: ReadPlace) => void;
   getArticle: (articleId: string) => Promise<OfflineArticleRecord | null>;
   getBookUnit: (
     articleId: string,
@@ -64,7 +78,9 @@ const DEFAULT_STATUS: OfflineSyncStatus = {
   isOnline: true,
   isDetached: false,
   isOfflineMode: false,
+  downloadsOn: true,
   syncing: false,
+  savingImages: false,
   syncedCount: 0,
   totalCount: 0,
   syncedBooks: 0,
@@ -98,6 +114,7 @@ export function signOutAndClearOffline() {
 }
 
 export function deleteAccountOfflineData(readerId: string) {
+  forgetCheckpoints(readerId);
   return leaveDevice(() => idbOfflineStore.clearAll(readerId));
 }
 
@@ -114,6 +131,8 @@ export function OfflineProvider({
 }) {
   const isOnline = useIsOnline();
   const [syncing, setSyncing] = useState(false);
+  const [savingImages, setSavingImages] = useState(false);
+  const [downloadsOn, setDownloadsOnState] = useState(true);
   const [syncedCount, setSyncedCount] = useState(0);
   const [totalCount, setTotalCount] = useState(0);
   const [syncedBooks, setSyncedBooks] = useState(0);
@@ -124,13 +143,19 @@ export function OfflineProvider({
   const [revision, setRevision] = useState(0);
 
   const readerId = reader?.readerId ?? null;
-  const downloadInFlight = useRef<Promise<void> | null>(null);
+  const downloadInFlight = useRef<{
+    run: Promise<void>;
+    signal: AbortSignal | undefined;
+  } | null>(null);
+  const imagesInFlight = useRef<Promise<void>>(Promise.resolve());
   const flushQueue = useRef<Promise<void>>(Promise.resolve());
+  const clearing = useRef<Promise<void>>(Promise.resolve());
   const refreshTimers = useRef(new Map<string, number>());
   const abortRef = useRef<AbortController | null>(null);
   const adapter = useMemo(
-    () => (client ? createConvexOfflineAdapter(client) : null),
-    [client],
+    () =>
+      client && readerId ? createConvexOfflineAdapter(client, readerId) : null,
+    [client, readerId],
   );
   const canSync = Boolean(readerId && adapter && !offlineMode && isOnline);
 
@@ -234,10 +259,45 @@ export function OfflineProvider({
     latestFlush.current = flush;
   }, [flush]);
 
+  const saveImages = useCallback(() => {
+    const run = async () => {
+      if (!canSync || !adapter || !readerId) return;
+      const signal = abortRef.current?.signal;
+      await withLock("marginalia-offline-images", async () => {
+        const meta = await idbOfflineStore.getMeta();
+        if (signal?.aborted || meta?.readerId !== readerId) return;
+        if (!meta.imagesPending) return;
+        setSavingImages(true);
+        try {
+          const { finished } = await syncOfflineImages(
+            idbOfflineStore,
+            adapter.imageCache(),
+            readerId,
+            { signal },
+          );
+          const latest = await idbOfflineStore.getMeta();
+          if (
+            finished &&
+            !signal?.aborted &&
+            latest?.lastSyncedAt === meta.lastSyncedAt
+          )
+            await idbOfflineStore.saveMeta({ ...meta, imagesPending: false });
+        } finally {
+          setSavingImages(false);
+        }
+      });
+    };
+    const next = imagesInFlight.current.then(run).catch(() => {});
+    imagesInFlight.current = next;
+    return next;
+  }, [adapter, canSync, readerId]);
+
   const download = useCallback(
     (manual: boolean) => {
-      if (!canSync || !adapter || !readerId) return Promise.resolve();
-      if (downloadInFlight.current) return downloadInFlight.current;
+      if (!canSync || !adapter || !readerId || !offlineDownloadsOn())
+        return Promise.resolve();
+      const current = downloadInFlight.current;
+      if (current && !current.signal?.aborted) return current.run;
       const signal = abortRef.current?.signal;
       const run = withLock("marginalia-offline-download", async () => {
         const meta = await idbOfflineStore.getMeta();
@@ -275,9 +335,10 @@ export function OfflineProvider({
             setLastError("Your library didn't finish downloading.");
         })
         .finally(() => {
-          downloadInFlight.current = null;
+          if (downloadInFlight.current?.run === run)
+            downloadInFlight.current = null;
         });
-      downloadInFlight.current = run;
+      downloadInFlight.current = { run, signal };
       return run;
     },
     [adapter, canSync, readerId, refreshLocalCache],
@@ -287,9 +348,15 @@ export function OfflineProvider({
     async (manual = false) => {
       if (manual) setLastError(null);
       await flush();
+      let pending: Promise<void> | undefined;
+      while (pending !== clearing.current) {
+        pending = clearing.current;
+        await pending;
+      }
       await download(manual);
+      void saveImages();
     },
-    [flush, download],
+    [flush, download, saveImages],
   );
 
   const refreshItem = useCallback(
@@ -368,26 +435,74 @@ export function OfflineProvider({
     [readerId],
   );
 
-  const clearLocalLibrary = useCallback(async () => {
+  const clearLocalLibrary = useCallback(() => {
     abortRef.current?.abort();
     abortRef.current = new AbortController();
-    try {
-      await idbOfflineStore.clearLibrary();
-    } catch {
-      setLastError("Couldn't clear the copy on this device. Try again.");
-      return;
-    }
-    if (reader && !offlineMode) {
-      await idbOfflineStore.saveSession(reader);
-    }
-    setArticles([]);
-    setSyncedCount(0);
-    setTotalCount(0);
-    setSyncedBooks(0);
-    setLastSyncedAt(null);
-    setLastError(null);
-    setRevision((value) => value + 1);
+    const run = clearing.current.then(async () => {
+      try {
+        await idbOfflineStore.clearLibrary();
+      } catch {
+        setLastError("Couldn't clear the copy on this device. Try again.");
+        return;
+      }
+      if (reader && !offlineMode) {
+        await idbOfflineStore.saveSession(reader);
+      }
+      setArticles([]);
+      setSyncedCount(0);
+      setTotalCount(0);
+      setSyncedBooks(0);
+      setLastSyncedAt(null);
+      setLastError(null);
+      setRevision((value) => value + 1);
+    });
+    clearing.current = run.catch(() => {});
+    return run;
   }, [reader, offlineMode]);
+
+  const setDownloadsOn = useCallback(
+    async (on: boolean) => {
+      try {
+        saveOfflineDownloads(on);
+      } catch {
+        setLastError("Couldn't save this setting on this device. Try again.");
+        return;
+      }
+      setDownloadsOnState(on);
+      if (on) await triggerSync(true);
+      else await clearLocalLibrary();
+    },
+    [clearLocalLibrary, triggerSync],
+  );
+
+  const latestDownloadsChange = useRef<(on: boolean) => void>(() => {});
+  useEffect(() => {
+    latestDownloadsChange.current = (on) => {
+      setDownloadsOnState(on);
+      if (on) void triggerSync();
+      else void clearLocalLibrary();
+    };
+  }, [clearLocalLibrary, triggerSync]);
+  useEffect(() => {
+    setDownloadsOnState(offlineDownloadsOn());
+    return onOfflineDownloadsChange((on) => latestDownloadsChange.current(on));
+  }, []);
+
+  const rememberPlace = useCallback(
+    (articleId: string, place: ReadPlace) => {
+      if (!readerId) return;
+      void idbOfflineStore
+        .updateArticle(readerId, articleId, (record) =>
+          withReadPlace(record, place),
+        )
+        .catch(() => {});
+    },
+    [readerId],
+  );
+
+  useEffect(() => {
+    if (!isOnline) void refreshLocalCache().catch(() => {});
+  }, [isOnline, refreshLocalCache]);
 
   const getArticle = useCallback(
     async (articleId: string) => {
@@ -412,7 +527,9 @@ export function OfflineProvider({
       isOnline,
       isOfflineMode: offlineMode || !isOnline,
       isDetached: offlineMode,
+      downloadsOn,
       syncing,
+      savingImages,
       syncedCount,
       totalCount,
       syncedBooks,
@@ -423,7 +540,9 @@ export function OfflineProvider({
     [
       isOnline,
       offlineMode,
+      downloadsOn,
       syncing,
+      savingImages,
       syncedCount,
       totalCount,
       syncedBooks,
@@ -445,6 +564,8 @@ export function OfflineProvider({
       refreshItem,
       discardMutation,
       clearLocalLibrary,
+      setDownloadsOn,
+      rememberPlace,
       getArticle,
       getBookUnit,
       refreshLocalCache,
@@ -460,6 +581,8 @@ export function OfflineProvider({
       refreshItem,
       discardMutation,
       clearLocalLibrary,
+      setDownloadsOn,
+      rememberPlace,
       getArticle,
       getBookUnit,
       refreshLocalCache,
@@ -492,6 +615,8 @@ const FALLBACK_OFFLINE_CONTEXT: OfflineContextValue = {
   refreshItem: () => {},
   discardMutation: async () => {},
   clearLocalLibrary: async () => {},
+  setDownloadsOn: async () => {},
+  rememberPlace: () => {},
   getArticle: async () => null,
   getBookUnit: async () => null,
   refreshLocalCache: async () => {},
