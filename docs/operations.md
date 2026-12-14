@@ -104,7 +104,9 @@ Include owner/auth component records in backups. Rolling back only the frontend 
 
 ## Current deployment
 
-**2026-12-14 offline copy gaps:** the backend and the Vercel frontend `dpl_removed` both run `d33b649e` (#129). The snapshot before that backend update is `marginalia-before-offline-gaps.zip`. See [the release](releases/2026-12-14-offline-copy-gaps.md).
+**2026-12-14 outbox refusal codes:** the backend and the Vercel frontend `dpl_removed` both run `a471db79` (#132). The snapshot before that backend update is `marginalia-before-outbox-refusal-codes.zip`. See [the release](releases/2026-12-14-outbox-refusal-codes.md).
+
+**Earlier on 2026-12-14, offline copy gaps:** the backend and the Vercel frontend `dpl_removed` both ran `d33b649e` (#129). The snapshot before that backend update is `marginalia-before-offline-gaps.zip`. See [the release](releases/2026-12-14-offline-copy-gaps.md).
 
 **Earlier on 2026-12-14, offline reading:** the backend and the Vercel frontend `dpl_removed` both ran `4fd4eed5` (#127, which includes #126). The snapshot before that backend update is `marginalia-before-offline-reading.zip`. See [the release](releases/2026-12-14-offline-reading.md), which also records 24 seconds of failed sign-in. Releases between 2026-10-29 and this one are not recorded here.
 
