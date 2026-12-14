@@ -5,6 +5,7 @@ struct Passage: Identifiable {
   var selected: NSRange?
   var reach: PassageSpan?
   var answer: String?
+  var asking: AnswerThread.Mode?
 }
 
 struct Reader: View {
@@ -16,6 +17,10 @@ struct Reader: View {
   var turn: (String, Int?) -> Void = { _, _ in }
   @Environment(\.scenePhase) var phase
   @Environment(\.dynamicTypeSize) private var size
+  @Environment(\.horizontalSizeClass) private var breadth
+  @State private var width = 0.0
+  @State private var cursor: Int?
+  @State private var stepped: String?
   @State var visibleCells = [Int: Range<Int>]()
   var readingText: Bool {
     !scrolling && panels.current == nil
@@ -55,13 +60,22 @@ struct Reader: View {
   @State private var held: PassageInk?
   @State private var tooLong = false
 
+  private var spread: PageSpread {
+    PageSpread(
+      width: width, choice: type.choice.width, beside: margins,
+      regular: breadth == .regular && !size.isAccessibilitySize)
+  }
+
   private var paper: some View {
-    ScrollView {
+    let spread = spread
+    let inset = type.choice.width == 520 ? 35.0 : type.choice.width == 800 ? 14 : 23
+    return ScrollView {
       LazyVStack(alignment: .leading, spacing: gap) {
-        header.id(-1)
+        header.padding(.leading, spread.lead).padding(.trailing, spread.side).id(-1)
         ForEach(rows, id: \.[0]) { row in
           let index = row[0]
-          line(row)
+          beside(row, spread)
+            .padding(.leading, spread.lead)
             .onGeometryChange(for: Bool.self) { proxy in
               guard let height = proxy.bounds(of: .scrollView)?.height else { return false }
               let rect = proxy.frame(in: .scrollView)
@@ -76,14 +90,22 @@ struct Reader: View {
         }
         if let scripture = story.scripture {
           EditionCredit(scripture: scripture, display: edition)
+            .padding(.leading, spread.lead).padding(.trailing, spread.side)
         }
         Reflection(story: $story, closing: $closing, finish: finish)
+          .padding(.leading, spread.lead).padding(.trailing, spread.side)
           .id(story.paragraphs.count)
         BookFoot(story: story, contents: { panels.show(.chapters) }, open: changeChapter)
+          .padding(.leading, spread.lead).padding(.trailing, spread.side)
       }
-      .scrollTargetLayout().frame(maxWidth: type.choice.width).padding(
-        .horizontal, type.choice.width == 520 ? 35 : type.choice.width == 800 ? 14 : 23
-      ).padding(.vertical, 16).frame(maxWidth: .infinity)
+      .scrollTargetLayout().frame(maxWidth: spread.lead + spread.text + spread.side)
+      .padding(.horizontal, spread.wide ? 0 : inset)
+      .padding(.vertical, 16).frame(maxWidth: .infinity)
+    }
+    .onGeometryChange(for: Double.self) {
+      $0.size.width
+    } action: {
+      width = $0
     }
     .background(DeskColor.page).tint(DeskColor.ink).foregroundStyle(DeskColor.ink)
     .scrollPosition(id: $top, anchor: .top)
@@ -93,6 +115,13 @@ struct Reader: View {
       titleGone = gone
     }
     .scrollDismissesKeyboard(.interactively)
+    .overlay(alignment: .leading) {
+      if spread.map {
+        ParagraphMap(
+          story: story, current: max(0, cursor ?? currentLine ?? place), visible: inView, jump: jump
+        )
+      }
+    }
     .overlay(alignment: .top) { ReadingLine(share: story.share(before: max(0, place))) }
     .overlay(alignment: .bottom) {
       VStack(spacing: 10) {
@@ -101,6 +130,29 @@ struct Reader: View {
       }.padding(.horizontal, 16).padding(.bottom, 12)
     }
     .safeAreaInset(edge: .bottom, spacing: 0) { if held != nil { reachBar } }
+  }
+
+  private var inView: ClosedRange<Int>? {
+    guard let first = visibleCells.keys.min(), let last = visibleCells.keys.max() else {
+      return nil
+    }
+    return first...last
+  }
+
+  @ViewBuilder private func beside(_ row: [Int], _ spread: PageSpread) -> some View {
+    let text = line(row, wide: spread.wide).overlay(alignment: .leading) {
+      if cursor.map(row.contains) == true {
+        Rectangle().fill(DeskColor.ink).frame(width: 2).offset(x: -12).accessibilityHidden(true)
+      }
+    }
+    if spread.wide {
+      SpreadRow(column: spread.column) {
+        text
+        SideNotes(story: story, indices: row, conversations: conversations, panels: panels)
+      }
+    } else {
+      text
+    }
   }
 
   private func wayBack(_ index: Int) -> some View {
@@ -160,6 +212,7 @@ struct Reader: View {
         if scrolling, let value {
           lastActivity = Date()
           place = value
+          cursor = nil
           moved = true
         }
       }
@@ -241,15 +294,91 @@ struct Reader: View {
         panels.show(.passage(Passage(id: i)))
         return .handled
       }
-      .background {
-        Button("Map and search") { panels.show(.map) }
-          .keyboardShortcut("f").opacity(0).accessibilityHidden(true)
-      }
+      .keys(actions, when: panels.current == nil && voiceStart == nil)
       .task { arrive() }
       .sheet(item: $panels.current, onDismiss: panels.closed) { panel in
         sheet(panel).tint(DeskColor.ink).foregroundStyle(DeskColor.ink)
           .onAppear(perform: panels.appeared)
       }
+  }
+
+  private var here: Int {
+    min(max(0, cursor ?? currentLine ?? place), max(0, story.paragraphs.count - 1))
+  }
+
+  private var actions: [KeyAction] {
+    let speaking = player.story?.id == story.id
+    let ask = { (mode: AnswerThread.Mode?) in
+      panels.show(.passage(Passage(id: here, asking: mode)))
+    }
+    return [
+      KeyAction("Next paragraph", "j") { step(1) },
+      KeyAction("Previous paragraph", "k") { step(-1) },
+      KeyAction("Open the paragraph", .return) { ask(nil) },
+      KeyAction("Open the note beside it", "o") { openBeside() },
+      KeyAction("Next margin note", "m") { stepNote(1) },
+      KeyAction("Previous margin note", "m", .shift) { stepNote(-1) },
+      KeyAction("Explain", "e") { ask(.explain) },
+      KeyAction("Simplify", "s") { ask(.simplify) },
+      KeyAction("Define", "d") { panels.show(.define(Passage(id: here))) },
+      KeyAction("Ask about the paragraph", "a") { ask(nil) },
+      KeyAction("Highlight", "h") {
+        if story.marks.contains(here) { story.marks.remove(here) } else { story.marks.insert(here) }
+        library.save()
+      },
+      KeyAction("Summary", "u") {
+        summaryOpen.toggle()
+        if summaryOpen { jump(to: -1) }
+      },
+      KeyAction("Notes", "n") { panels.show(.notes) },
+      KeyAction("Love", "v") { choose(.love) },
+      KeyAction("Rate", "r") { choose(.rate) },
+      KeyAction("Reading style", ",") { panels.show(.style) },
+      KeyAction("Map and search", "/") { panels.show(.map) },
+      KeyAction("Map and search", "f", .command) { panels.show(.map) },
+      KeyAction("Back to where you were", .delete) { goBack() },
+      KeyAction("Listen", "l") { listen() },
+      KeyAction("Close the article", "[", .command) { dismiss() },
+    ]
+      + KeyAction.help { panels.show(.keys) }
+      + (speaking
+        ? [
+          KeyAction("Pause or resume", "p") { player.toggle() },
+          KeyAction("Previous paragraph read aloud", "[") { player.previous() },
+          KeyAction("Next paragraph read aloud", "]") { player.seek(player.index + 1) },
+        ] : [])
+  }
+
+  private func step(_ direction: Int) {
+    guard !story.paragraphs.isEmpty else { return }
+    let next = cursor == nil && place <= 0 && direction > 0 ? 0 : here + direction
+    guard story.paragraphs.indices.contains(next) else { return }
+    follow = false
+    move(to: next)
+    cursor = next
+    remember()
+    spoken = next
+  }
+
+  private func openBeside() {
+    switch story.beside(here).first {
+    case .remark(let remark): panels.show(.remark(remark))
+    case .note(let note): panels.show(.note(NoteDraft(note: note)))
+    case .thread(let thread): panels.show(.passage(Passage(id: here, answer: thread.id)))
+    case .own, .kept, .pencil: panels.show(.passage(Passage(id: here)))
+    case nil: return
+    }
+  }
+
+  private func stepNote(_ direction: Int) {
+    guard
+      let next = story.remark(
+        after: stepped, at: here, including: cursor == nil, direction: direction)
+    else { return }
+    jump(to: next.paragraph)
+    cursor = next.paragraph
+    stepped = next.id
+    panels.show(.remark(next))
   }
 
   @ViewBuilder private func sheet(_ panel: ReaderPanel) -> some View {
@@ -275,6 +404,7 @@ struct Reader: View {
           }
         }
       }
+    case .keys: KeySheet()
     case .ask:
       ArticleAsk(
         story: $story, conversations: conversations, question: question(-1), jump: jump,
@@ -299,6 +429,7 @@ struct Reader: View {
       Margin(
         story: $story, index: passage.id, selected: passage.selected, reach: passage.reach,
         conversations: conversations, question: question(passage.id), answer: passage.answer,
+        asking: passage.asking,
         jump: jump, visit: follow,
         listen: { panels.close { listen(at: passage.id) } },
         study: story.scripture != nil && story.sync != nil && account.canAnswer(story)
@@ -456,7 +587,11 @@ struct Reader: View {
         Text(story.title).font(.system(.largeTitle, design: .serif, weight: .bold))
           .accessibilityAddTraits(.isHeader)
       }
-      .onGeometryChange(for: Double.self) { $0.size.height } action: { titleHeight = $0 }
+      .onGeometryChange(for: Double.self) {
+        $0.size.height
+      } action: {
+        titleHeight = $0
+      }
       if let part = story.bookPart {
         Button(part, systemImage: "list.bullet") { panels.show(.chapters) }
           .buttonStyle(RoomyButton())
@@ -522,13 +657,13 @@ struct Reader: View {
 
   var rows: [[Int]] { LineLook.rows(story.looks, count: story.paragraphs.count) }
 
-  @ViewBuilder private func line(_ row: [Int]) -> some View {
+  @ViewBuilder private func line(_ row: [Int], wide: Bool) -> some View {
     if row.count == 1 {
-      paragraph(row[0])
+      paragraph(row[0], aside: wide)
     } else {
       VStack(alignment: .leading, spacing: 10) {
         TableRow(story: story, cells: row) { paragraph($0, cell: true) }
-        if margins {
+        if margins && !wide {
           ForEach(row, id: \.self) { index in
             BesideText(story: story, index: index, conversations: conversations, panels: panels)
           }
@@ -580,7 +715,7 @@ struct Reader: View {
     }
   }
 
-  func paragraph(_ i: Int, cell: Bool = false) -> some View {
+  func paragraph(_ i: Int, cell: Bool = false, aside: Bool = false) -> some View {
     let marked = story.marks.contains(i)
     let speaking = player.story?.id == story.id && player.index == i
     return VStack(alignment: .leading, spacing: 10) {
@@ -619,7 +754,7 @@ struct Reader: View {
         .padding(.leading, 16)
         .overlay(alignment: .leading) { Rectangle().fill(DeskColor.rule).frame(width: 1) }
       }
-      if margins && !cell {
+      if margins && !cell && !aside {
         BesideText(story: story, index: i, conversations: conversations, panels: panels)
       }
     }
@@ -650,6 +785,8 @@ struct Reader: View {
     scrolling = false
     top = story.lead(index)
     place = index
+    cursor = nil
+    stepped = nil
     moved = true
   }
 

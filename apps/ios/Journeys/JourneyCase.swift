@@ -20,7 +20,7 @@ import XCTest
 
   func start(
     theme chosen: String = "paper", signedIn: Bool = true, scene: String? = nil,
-    broken: Bool = false, failing: String? = nil
+    broken: Bool = false, failing: String? = nil, arrival: URL? = nil
   ) throws {
     let theme = mode["JOURNEY_THEME"] ?? chosen
     let replies = try XCTUnwrap(
@@ -28,6 +28,7 @@ import XCTest
     app.launchEnvironment = ["MARGINALIA_REHEARSAL": replies.path, "MARGINALIA_THEME": theme]
     app.launchEnvironment["MARGINALIA_SCENE"] = scene
     app.launchEnvironment["MARGINALIA_FAILING"] = failing
+    app.launchEnvironment["MARGINALIA_ARRIVAL"] = arrival?.absoluteString
     if broken { app.launchEnvironment["MARGINALIA_BROKEN"] = "1" }
     if !signedIn { app.launchEnvironment["MARGINALIA_SIGNED_OUT"] = "1" }
     if let size = mode["JOURNEY_TEXT"] {

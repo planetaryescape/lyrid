@@ -58,6 +58,8 @@ final class Narrator: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelega
     bind(commands.togglePlayPauseCommand) { $0.toggle() }
     bind(commands.nextTrackCommand) { $0.seek($0.index + 1) }
     bind(commands.previousTrackCommand) { $0.previous() }
+    bind(commands.seekForwardCommand) { $0.seek($0.index + 1) }
+    bind(commands.seekBackwardCommand) { $0.previous() }
     bind(commands.stopCommand) { $0.stop() }
     let center = NotificationCenter.default
     center.addObserver(
@@ -68,7 +70,8 @@ final class Narrator: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelega
   }
 
   private func bind(_ command: MPRemoteCommand, action: @escaping @MainActor (Narrator) -> Void) {
-    command.addTarget { [weak self] _ in
+    command.addTarget { [weak self] event in
+      if (event as? MPSeekCommandEvent)?.type == .endSeeking { return .success }
       Task { @MainActor in if let self { action(self) } }
       return .success
     }
