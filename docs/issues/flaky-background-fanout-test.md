@@ -18,6 +18,12 @@ The test calls `t.finishAllScheduledFunctions(vi.runAllTimers)` with fake timers
 
 Three full backend runs on 2026-10-28, under load, failed only in large-data tests that time out at 5 s (`tagVocabulary`, `currentReportingMetadata`, `reportingTags` and others). `background.test.ts` passed in all of them.
 
+## A speech retry test timed out at 5 s, 2026-12-14
+
+The `check` job on `main` at `33e0ab7` failed in `convex/speech.test.ts:373`, the start of the test "gives up on rate limits after two retries". The runner's only error was "Test timed out in 5000ms"; the log endpoint needs admin rights, so no more detail could be read. The same file passed on the pull request's own run at `2bf8e05`, and the whole file passes in 1.79 s locally (44 tests at `33e0ab7`).
+
+That test and the two before it ("spends one budget unit per call, not per retry" and "retries a rate-limited request after 1 s and then 3 s, and succeeds") now pass an explicit 15 s timeout. They use fake timers, so the 4 s of retry delays is simulated; the `settled` helper advances the clock in up to 1000 steps and returns the action's promise even if it has not settled. Whether the failure was that loop running out under load or a real stall is not proven.
+
 ## Next step
 
 If it fails again, keep the full output. The file is `packages/backend/convex/background.test.ts` at lines 104-126. Record the exact assertion or thrown error, the commit, and the machine load. Check whether the error mentions the 10000 pump limit before changing anything.
