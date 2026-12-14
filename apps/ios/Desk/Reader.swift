@@ -42,6 +42,7 @@ struct Reader: View {
   @State private var follow = false
   @State private var trail = [Int]()
   @State private var titleGone = false
+  @State private var titleHeight = 0.0
   @AccessibilityFocusState private var spoken: Int?
   @State private var place = 0
   @State private var moved = false
@@ -86,6 +87,11 @@ struct Reader: View {
     }
     .background(DeskColor.page).tint(DeskColor.ink).foregroundStyle(DeskColor.ink)
     .scrollPosition(id: $top, anchor: .top)
+    .onScrollGeometryChange(for: Bool.self) {
+      $0.contentOffset.y + $0.contentInsets.top > titleHeight + 8
+    } action: { _, gone in
+      titleGone = gone
+    }
     .scrollDismissesKeyboard(.interactively)
     .overlay(alignment: .top) { ReadingLine(share: story.share(before: max(0, place))) }
     .overlay(alignment: .bottom) {
@@ -444,12 +450,12 @@ struct Reader: View {
 
   var header: some View {
     VStack(alignment: .leading, spacing: 16) {
-      Text(story.source).font(.subheadline.weight(.semibold)).foregroundStyle(DeskColor.muted)
-      Text(story.title).font(.system(.largeTitle, design: .serif, weight: .bold))
-        .accessibilityAddTraits(.isHeader)
-        .onGeometryChange(for: Bool.self) {
-          $0.frame(in: .scrollView).maxY < 8
-        } action: { titleGone = $0 }
+      VStack(alignment: .leading, spacing: 16) {
+        Text(story.source).font(.subheadline.weight(.semibold)).foregroundStyle(DeskColor.muted)
+        Text(story.title).font(.system(.largeTitle, design: .serif, weight: .bold))
+          .accessibilityAddTraits(.isHeader)
+      }
+      .onGeometryChange(for: Double.self) { $0.size.height } action: { titleHeight = $0 }
       if let part = story.bookPart {
         Button(part, systemImage: "list.bullet") { panels.show(.chapters) }
           .buttonStyle(RoomyButton())

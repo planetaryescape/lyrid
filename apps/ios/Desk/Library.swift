@@ -57,7 +57,20 @@ struct Story: Identifiable, Codable, Equatable {
   }
 
   private static func minutes(_ text: ArraySlice<String>) -> Int {
-    (text.reduce(0) { $0 + $1.split(whereSeparator: \.isWhitespace).count } + 209) / 210
+    (text.reduce(0) { $0 + words($1) } + 209) / 210
+  }
+
+  static func words(_ text: String) -> Int {
+    var count = 0
+    var inside = false
+    for scalar in text.unicodeScalars {
+      let space =
+        scalar.isASCII
+        ? scalar == " " || (9...13).contains(scalar.value) : scalar.properties.isWhitespace
+      if !space, !inside { count += 1 }
+      inside = !space
+    }
+    return count
   }
 
   static func split(_ text: String) -> [String] {

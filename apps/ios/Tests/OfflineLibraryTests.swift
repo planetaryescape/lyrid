@@ -35,7 +35,7 @@ import XCTest
     offline.stop()
     account.scheduled?.cancel()
     account.preferences.removePersistentDomain(forName: folder.lastPathComponent)
-    try FileManager.default.removeItem(at: folder)
+    try? FileManager.default.removeItem(at: folder)
   }
 
   private func makeAccount() -> AccountReader {

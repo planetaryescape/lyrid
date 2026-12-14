@@ -84,6 +84,9 @@ import XCTest
     app.navigationBars["In the margin"].buttons["Done"].tap()
     option("More margin notes")
     see("more notes in the margin", 12)
+    XCTAssertTrue(
+      app.navigationBars.staticTexts["The harbour that learned to listen"].exists,
+      "The bar lost the title")
     settled("annotation-more")
   }
 

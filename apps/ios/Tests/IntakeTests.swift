@@ -14,7 +14,7 @@ import XCTest
   }
 
   override func tearDown() async throws {
-    try FileManager.default.removeItem(at: directory)
+    try? FileManager.default.removeItem(at: directory)
   }
 
   private func reader(

@@ -73,7 +73,7 @@ struct OfflineControls: View {
     }
     Button("Clear local copy", systemImage: "trash") { clearing = true }
       .disabled(library.activeAccount == nil)
-      .alert("Clear the local copy?", isPresented: $clearing) {
+      .question("Clear the local copy?", isPresented: $clearing) {
         Button("Clear local copy", role: .destructive) { Task { await offline.clear() } }
         Button("Cancel", role: .cancel) {}
       } message: {
