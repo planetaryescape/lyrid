@@ -1481,6 +1481,13 @@ export default defineSchema({
     paragraphEnd: v.optional(v.number()),
     // The part of a book the passage is in; paragraphIndex counts within it
     unitIndex: v.optional(v.number()),
+    annotation: v.optional(
+      v.object({
+        id: v.id("annotations"),
+        type: annotationType,
+        fallacyName: v.optional(v.string()),
+      }),
+    ),
     turns: v.array(
       v.object({
         role: v.union(v.literal("user"), v.literal("assistant")),

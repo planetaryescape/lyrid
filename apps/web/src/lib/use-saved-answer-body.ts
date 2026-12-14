@@ -87,6 +87,7 @@ export function useSavedAnswerBody(
           paragraphIndex: found.paragraphIndex,
           occurrence: found.occurrence,
           unitIndex: found.unitIndex,
+          annotation: found.annotation,
           turns: found.turns,
           keptAt: found.keptAt,
           summaryDefinition: found.summaryDefinition,

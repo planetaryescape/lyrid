@@ -46,9 +46,15 @@ let root: Root;
 function Card({
   annotation,
   reflections = [],
+  kept = false,
+  keeping = false,
+  onKeep = () => {},
 }: {
   annotation: AnnotationCardData;
   reflections?: Reflection[];
+  kept?: boolean;
+  keeping?: boolean;
+  onKeep?: () => void;
 }) {
   const ref = useRef<HTMLElement>(null);
   return (
@@ -60,6 +66,9 @@ function Card({
         reflections={reflections}
         onReflect={async () => {}}
         onDeleteReflection={() => {}}
+        kept={kept}
+        keeping={keeping}
+        onKeep={onKeep}
         paragraphIndex={2}
         containerRef={ref}
         layoutVersion={0}
@@ -254,5 +263,34 @@ describe("a connection to a library article", () => {
     });
     expect(button("Save for later")).toBeUndefined();
     expect(card()?.textContent).toContain("From my vault.");
+  });
+});
+
+describe("keeping a margin note", () => {
+  const note: AnnotationCardData = {
+    _id: "a1",
+    type: "fallacy",
+    fallacyName: "straw man",
+    anchorText: "anchor",
+    content: "A short note.",
+  };
+  const keepButton = (name: string) => button(name) as HTMLButtonElement;
+
+  it("offers Keep, and nothing more to press while it saves or once it is kept", async () => {
+    const onKeep = vi.fn();
+    await act(async () =>
+      root.render(<Card annotation={note} onKeep={onKeep} />),
+    );
+    await act(async () => keepButton("Keep").click());
+    expect(onKeep).toHaveBeenCalledTimes(1);
+    await act(async () =>
+      root.render(<Card annotation={note} keeping onKeep={onKeep} />),
+    );
+    expect(keepButton("Keep").disabled).toBe(true);
+    await act(async () =>
+      root.render(<Card annotation={note} kept onKeep={onKeep} />),
+    );
+    expect(keepButton("Kept").disabled).toBe(true);
+    expect(keepButton("Kept").title).toBe("Kept in your notes");
   });
 });
