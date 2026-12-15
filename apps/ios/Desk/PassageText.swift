@@ -68,7 +68,22 @@ struct PassageText: UIViewRepresentable {
   func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
     if let width = proposal.width, width <= 0 { return nil }
     let room = proposal.width ?? CGFloat.greatestFiniteMagnitude
-    return uiView.sizeThatFits(CGSize(width: room, height: CGFloat.greatestFiniteMagnitude))
+    let limit = CGSize(width: room, height: .greatestFiniteMagnitude)
+    guard !uiView.textContainer.exclusionPaths.isEmpty, let width = proposal.width,
+      width.isFinite, width < CGFloat.greatestFiniteMagnitude
+    else { return uiView.sizeThatFits(limit) }
+
+    let storage = NSTextContentStorage()
+    let layout = NSTextLayoutManager()
+    storage.addTextLayoutManager(layout)
+    let container = NSTextContainer(size: limit)
+    container.lineFragmentPadding = uiView.textContainer.lineFragmentPadding
+    container.exclusionPaths = uiView.textContainer.exclusionPaths
+    layout.textContainer = container
+    storage.textStorage = NSTextStorage(attributedString: uiView.attributedText)
+    layout.ensureLayout(for: storage.documentRange)
+    let letter = uiView.viewWithTag(Typesetter.initialTag)?.frame.maxY ?? 0
+    return CGSize(width: width, height: ceil(max(letter, layout.usageBoundsForTextContainer.maxY)))
   }
 
   func updateUIView(_ view: UITextView, context: Context) {

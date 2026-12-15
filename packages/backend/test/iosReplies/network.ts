@@ -1,7 +1,7 @@
 import { vi } from "vitest";
 import { verse } from "./text";
 
-export const YOUVERSION_VERSION = 4242;
+export const YOUVERSION_VERSION = 3034;
 
 type Request = { url: URL; method: string; body: string; init?: RequestInit };
 
@@ -94,8 +94,8 @@ export async function network(
   function youVersion({ url }: Request) {
     const edition = {
       id: YOUVERSION_VERSION,
-      title: "Sample Study Edition",
-      abbreviation: "SSE",
+      title: "Berean Standard Bible",
+      abbreviation: "BSB",
       language_tag: "en",
       copyright: "Invented for tests",
     };
@@ -109,10 +109,13 @@ export async function network(
         id,
         reference: "John 1:1-4",
         content: [1, 2, 3, 4]
-          .map(
-            (number) =>
-              `<p><span class="yv-v" v="${number}"></span><span class="yv-vlbl">${number}</span>${verse("JHN", 1, number)}</p>`,
-          )
+          .map((number) => {
+            const note =
+              number === 1
+                ? '<span class="yv-n f">A note from the comparison edition.</span>'
+                : "";
+            return `<p><span class="yv-v" v="${number}"></span><span class="yv-vlbl">${number}</span>${verse("JHN", 1, number)}${note}</p>`;
+          })
           .join(""),
       });
     }
