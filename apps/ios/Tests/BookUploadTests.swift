@@ -111,6 +111,23 @@ import XCTest
     XCTAssertEqual(starts, 1)
   }
 
+  func testTheReaderWhoAcceptsTheUploadMustStillBeSignedInWhenItStarts() async throws {
+    let account = account { _, _ in
+      XCTFail("A different account was asked for an upload URL")
+      throw ReaderError.service
+    }
+    let book = upload()
+    XCTAssertEqual(book.stage, .review)
+    book.start(with: account)
+    account.owner = "another reader"
+    for _ in 0..<100 where book.stage == .sending {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    guard case .failed = book.stage else { return XCTFail("The account changed") }
+    book.start(with: account)
+    XCTAssertEqual(book.stage, .review)
+  }
+
   func testABookNeverReachesAnAccountThatSignedInDuringTheUpload() async throws {
     var paths = [String]()
     let account = account { path, _ in
