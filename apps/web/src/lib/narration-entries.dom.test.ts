@@ -6,7 +6,7 @@ import {
 } from "@marginalia/backend/narration";
 import { describe, expect, it } from "vitest";
 import { buildQueue } from "./listen-queue";
-import { narrationEntries, spokenBlock } from "./spoken-text";
+import { narrationEntries, narrationSample, spokenBlock } from "./spoken-text";
 
 function entries(html: string) {
   document.body.innerHTML = `<div data-article-body>${html}</div>`;
@@ -18,6 +18,56 @@ function entries(html: string) {
 }
 
 describe("source-linked narration inventory", () => {
+  it("uses the public verses in order and follows the edition on screen", () => {
+    document.body.innerHTML = `<div class="licensed-bible-text"><div data-article-body>
+      <p data-para="1"><span data-usfm="PSA.23.4">Display only</span></p>
+      <p data-para="2"><span class="yv-v" v="5"></span>Other words<sup>note</sup></p>
+      <img alt="Image for display">
+    </div></div>`;
+    const body = document.querySelector<HTMLElement>("[data-article-body]")!;
+    const paragraphs = Array.from(body.querySelectorAll("p"));
+    const passage = {
+      reference: "Psalms 23:4-5",
+      text: "23:4 First public verse.\n\n23:5 Second public verse.",
+    };
+    const narration = narrationEntries(body, paragraphs, passage);
+    expect(narration.map((entry) => entry.spoken.text)).toEqual([
+      "First public verse.",
+      "Second public verse.",
+    ]);
+    expect(narration.map((entry) => entry.sourceIndex)).toEqual([0, 1]);
+    expect(narration[1].element).toBe(paragraphs[1]);
+    expect(narrationSample(body, paragraphs, paragraphs[1], passage)).toBe(
+      "Second public verse.",
+    );
+    expect(narrationEntries(body, paragraphs)).toEqual([]);
+    expect(narrationEntries(null, paragraphs)).toEqual([]);
+    expect(narrationSample(body, paragraphs, paragraphs[0])).toBeUndefined();
+    expect(
+      narrationEntries(body, paragraphs, { ...passage, text: "" }),
+    ).toEqual([]);
+    expect(body.textContent).toContain("Display only");
+  });
+
+  it("keeps public verses with no numbered counterpart and skips display notes", () => {
+    document.body.innerHTML = `<div class="licensed-bible-text">
+      <div><span class="yv-v" v="1"></span>Other edition</div>
+      <div class="yv-n">Footnote</div>
+    </div>`;
+    const body = document.querySelector<HTMLElement>(".licensed-bible-text")!;
+    const passage = {
+      reference: "John 1",
+      text: "1:1 The first.\n\n1:2 The next.",
+    };
+    expect(
+      narrationEntries(body, [], passage).map((entry) => entry.spoken.text),
+    ).toEqual(["The first.", "The next."]);
+    expect(narrationSample(body, [], undefined, passage)).toBe("The first.");
+    expect(
+      narrationSample(body, [], undefined, { ...passage, text: "" }),
+    ).toBeUndefined();
+  });
+
   it("preserves literal private-use placeholder sequences alongside protected code", () => {
     entries(
       '<p data-para="1">Literal \uE00012\uE001 and <code>arr[12]</code>, citation[<a>3</a>].</p>',

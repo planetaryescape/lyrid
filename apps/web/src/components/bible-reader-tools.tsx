@@ -303,9 +303,9 @@ export function BibleAttribution({
         </a>
       </p>
       <p>
-        AI study source: World English Bible (public domain). Notes, summaries
-        and idea maps use WEB, not the displayed edition’s wording. AI
-        commentary is interpretation, not Scripture.
+        Listening, voice previews, study notes, summaries and idea maps use the
+        World English Bible (public domain). Commentary offers one
+        interpretation of the passage.
       </p>
     </section>
   );

@@ -5,11 +5,12 @@ import { createFollower } from "./listen-follow";
 import { buildQueue, type QueueItem } from "./listen-queue";
 import type { TextPreparer } from "./narration-preparation";
 import { getArticleBody, getParagraphs } from "./paragraphs";
-import { narrationEntries } from "./spoken-text";
+import { narrationEntries, type SpokenPassage } from "./spoken-text";
 import { trackSpeechRequest } from "./use-natural-voice";
 
 function languageFor(element: HTMLElement) {
   const language =
+    (element.closest(".licensed-bible-text") && "en") ||
     element.closest("[lang]")?.getAttribute("lang") ||
     document.documentElement.lang ||
     navigator.language ||
@@ -76,6 +77,7 @@ export function useDeviceVoice(
   contentHtml?: string,
   speed = 1,
   prepare?: TextPreparer,
+  passage?: SpokenPassage,
 ) {
   const [state, setState] = useState<{
     index: number | null;
@@ -135,7 +137,7 @@ export function useDeviceVoice(
     ) => {
       if (!supported) return;
       const body = getArticleBody(containerRef.current);
-      const entries = narrationEntries(body, getParagraphs(body));
+      const entries = narrationEntries(body, getParagraphs(body), passage);
       const from =
         remaining?.[0]?.block ??
         entryOverride ??
@@ -327,7 +329,7 @@ export function useDeviceVoice(
       if (first < 0) stop();
       else void speak(first);
     },
-    [supported, containerRef, stop, clearMark],
+    [supported, containerRef, stop, clearMark, passage],
   );
 
   const togglePause = useCallback(() => {
