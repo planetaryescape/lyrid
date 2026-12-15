@@ -10,6 +10,7 @@ import {
   type QueryCtx,
 } from "./functions";
 import { needsAnnotationStart } from "./lib/annotationPolicy";
+import { DEFAULT_USER_ID } from "./lib/constants";
 import { readerProviders } from "./lib/readerAI";
 import type { TasteSource } from "./lib/taste";
 import { CLAIM_TTL_MS } from "./reannotateBackfill";
@@ -156,10 +157,11 @@ export const scan = internalMutation({
           term: t.term,
           source: t.because.source,
         });
-      controls.push({
-        articleId: article._id,
-        hash: sampleHash(day, article._id),
-      });
+      if (userId === DEFAULT_USER_ID)
+        controls.push({
+          articleId: article._id,
+          hash: sampleHash(day, article._id),
+        });
     }
     best.sort(
       (a, b) => b.term - a.term || a.articleId.localeCompare(b.articleId),
@@ -234,7 +236,7 @@ export const commit = internalMutation({
         internal.preAnnotate.startOne,
         { userId, ...p },
       );
-    // A control for each article handed over, drawn from what was passed over
+    if (userId !== DEFAULT_USER_ID) return picked.length;
     const chosen = new Set(picked.map((p) => p.articleId));
     let wanted = picked.length;
     for (const c of controls) {
@@ -323,6 +325,10 @@ const REPORT_ROWS = 400;
 export const preAnnotationReport = internalQuery({
   args: { userId: v.string(), minAgeMs: v.optional(v.number()) },
   handler: async (ctx, { userId, minAgeMs }) => {
+    if (userId !== DEFAULT_USER_ID)
+      throw new Error(
+        "Only the operator can compare reading activity on their own account.",
+      );
     const cutoff = Date.now() - (minAgeMs ?? DAY_LAG_MS);
     const rows = await ctx.db
       .query("preAnnotations")

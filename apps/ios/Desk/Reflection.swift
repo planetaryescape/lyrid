@@ -45,10 +45,14 @@ struct Reflection: View {
       VStack(alignment: .leading, spacing: 18) {
         Text("Before you go").font(.system(.title2, design: .serif, weight: .semibold))
           .accessibilityAddTraits(.isHeader)
-        prompt("Strongest point", prompts?.strongest, "What was the strongest point?")
-        prompt("Weakest assumption", prompts?.weakest, "What does the argument take for granted?")
-        prompt(
-          "A credible counterview", prompts?.counterview, "What would a fair critic say?")
+        if prompts?.form == .narrative {
+          prompt("A detail to notice", prompts?.strongest, "What stood out?")
+        } else {
+          prompt("Strongest point", prompts?.strongest, "What was the strongest point?")
+          prompt("Weakest assumption", prompts?.weakest, "What does the argument take for granted?")
+          prompt(
+            "A credible counterview", prompts?.counterview, "What would a fair critic say?")
+        }
         prompt(
           "A question for you", prompts?.question, "What would you need to see to change your mind?"
         )
@@ -166,14 +170,14 @@ struct Reflection: View {
   }
 
   func think() async {
-    guard closing == nil, story.prompts == nil else { return }
+    guard suggestions, closing == nil, story.prompts == nil else { return }
     let lines = story.paragraphs
     let request = MarginThoughts.closingRequest(story)
     let cloud: (() async throws -> Closing)? =
-      suggestions && account.canAnswer(story)
-      ? { try MarginThoughts.closing(try await account.companion(request)) } : nil
+      account.canSuggest(story)
+      ? { try MarginThoughts.closing(try await account.suggest(request, in: story)) } : nil
     let device: (() async throws -> Closing)? =
-      Insights.available ? { try await Insights.close(lines) } : nil
+      OfflineModels.shared.available ? { try await Insights.close(lines) } : nil
     guard cloud != nil || device != nil else { return }
     thinking = true
     defer { thinking = false }

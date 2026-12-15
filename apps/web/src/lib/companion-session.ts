@@ -10,6 +10,8 @@ const storedAnswerSchema = z.object({
   id: z.string(),
   mode: z.enum(["explain", "simplify", "define", "ask", "article"]),
   selection: z.string(),
+  usage: z.string().optional(),
+  usageOffset: z.number().int().nonnegative().optional(),
   question: z.string().optional(),
   paragraphIndex: z.number().nullable(),
   summaryDefinition: z.boolean().optional(),

@@ -1,7 +1,11 @@
 /// <reference types="vite/client" />
 import { convexTest } from "convex-test";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ownerWithKey } from "../test/owner";
+import {
+  ownerWithKey,
+  saveTestCredential,
+  secondReaderTest,
+} from "../test/owner";
 import { api, components } from "./_generated/api";
 import { sourceHash } from "./lib/preparedRepresentation";
 import schema from "./schema";
@@ -104,6 +108,44 @@ function sse(lines: string[]) {
 }
 
 describe("companion HTTP streaming", () => {
+  it("never sends another reader's selection to a dictionary service", async () => {
+    const { t, owner, reader, readerLibraryId } =
+      await secondReaderTest(modules);
+    vi.stubEnv("AI_APPROVED_PROVIDERS", "openrouter");
+    await saveTestCredential(
+      t,
+      readerLibraryId,
+      "openrouter",
+      "reader-test-key",
+    );
+    const calls = vi.fn(async () =>
+      sse([
+        '{"choices":[{"delta":{"content":"A musical instrument."}}]}',
+        "[DONE]",
+      ]),
+    );
+    vi.stubGlobal("fetch", calls);
+    const options = {
+      method: "POST",
+      body: JSON.stringify({
+        ...request,
+        mode: "define",
+        selection: "bass",
+        sentence: "She played the bass.",
+        paragraphs: ["She played the bass."],
+      }),
+    };
+    const missing = await owner.fetch("/api/companion", options);
+    expect(await missing.json()).toMatchObject({ code: "no_provider" });
+    expect(calls).not.toHaveBeenCalled();
+    const response = await reader.fetch("/api/companion", options);
+    expect(await response.text()).toBe("A musical instrument.");
+    expect(calls).toHaveBeenCalledExactlyOnceWith(
+      "https://openrouter.ai/api/v1/chat/completions",
+      expect.anything(),
+    );
+  });
+
   it("defines a word from an owned Bible summary without treating it as a scripture lemma", async () => {
     const t = await ownerWithKey(modules);
     await t.mutation(api.bible.setPreferences, { enabled: true });
@@ -168,7 +210,7 @@ describe("companion HTTP streaming", () => {
     expect(response.status).toBe(200);
     expect(await response.text()).toContain("Ascetic:");
     expect(bodies.join("\n")).toContain(
-      "Start with its ordinary dictionary-style meaning",
+      "Start with one short sentence that gives the meaning of the word or phrase as used here",
     );
     expect(bodies.join("\n")).toContain(
       "The summary discusses ascetic regulations.",
@@ -208,7 +250,7 @@ describe("companion HTTP streaming", () => {
     await spanning.text();
     expect(bodies).toHaveLength(2);
     expect(bodies[1]).toContain(
-      "Start with its ordinary dictionary-style meaning",
+      "Start with one short sentence that gives the meaning of the word or phrase as used here",
     );
   });
   it("replaces display-edition context with authoritative WEB and rejects retaining licensed DOM in preparation", async () => {

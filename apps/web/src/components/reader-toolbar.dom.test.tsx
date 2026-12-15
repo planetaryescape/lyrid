@@ -125,12 +125,17 @@ afterEach(async () => {
 });
 
 describe("toolbar", () => {
-  it("shows Back, Aa and more, and nothing else", async () => {
+  it("keeps listening and reading settings beside the page", async () => {
     await render({ backHref: "/session/s1" });
     const names = [...toolbar().querySelectorAll("a, button")].map(
       (el) => el.getAttribute("aria-label") ?? el.textContent?.trim(),
     );
-    expect(names).toEqual(["Back to Desk", "Reading settings", "More actions"]);
+    expect(names).toEqual([
+      "Back to Desk",
+      "Listen",
+      "Reading settings",
+      "More actions",
+    ]);
     expect(toolbar().querySelector("a")?.getAttribute("href")).toBe(
       "/session/s1",
     );
@@ -192,6 +197,20 @@ describe("toolbar", () => {
   });
 });
 
+it("starts and stops reading directly from the toolbar", async () => {
+  await render();
+  const play = required<HTMLButtonElement>(toolbar(), '[aria-label="Listen"]');
+  expect(play.getAttribute("aria-keyshortcuts")).toBe("l");
+  await act(async () => play.click());
+  await render({ listening: true });
+  const stop = required<HTMLButtonElement>(
+    toolbar(),
+    '[aria-label="Stop listening"]',
+  );
+  await act(async () => stop.click());
+  expect(handlers.onToggleListen).toHaveBeenCalledTimes(2);
+});
+
 describe("overflow menu", () => {
   it("opens notes from the top of the menu, with its count", async () => {
     await render();
@@ -212,7 +231,6 @@ describe("overflow menu", () => {
     expect(menuItems().map(label)).toEqual([
       "Notes · 2",
       "Summary",
-      "Listen",
       "Rate this article",
       "Love this article",
       "Copy link",
@@ -243,7 +261,9 @@ describe("overflow menu", () => {
     expect(handlers.onMoreNotes).toHaveBeenCalledTimes(1);
 
     await render({ onMoreNotes: null, onReannotate: null });
-    await key(trigger(), "Enter");
+    if (trigger().getAttribute("aria-expanded") !== "true")
+      await key(trigger(), "Enter");
+    expect(menuItems().map(label)).toContain("Copy link");
     expect(menuItems().map(label)).not.toContain("More margin notes");
     expect(document.querySelectorAll("[role=separator]")).toHaveLength(1);
   });

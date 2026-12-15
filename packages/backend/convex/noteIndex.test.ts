@@ -334,6 +334,7 @@ describe("coalesced optional note indexing", () => {
     ).toMatchObject({ contentPlain: "First" });
     expect((await f.note())?.noteIndex?.status).toBe("unavailable");
     await f.t.action(api.providerCredentials.save, {
+      allowProcessing: true,
       provider: "openrouter",
       apiKey: "sk-or-synthetic-note-key-0001",
     });
@@ -678,6 +679,7 @@ describe("note indexing failure, lease and privacy fences", () => {
     ).toBeNull();
     await runScheduled(t);
     await reader.action(api.providerCredentials.save, {
+      allowProcessing: true,
       provider: "openrouter",
       apiKey: "sk-or-isolated-reader-fixture-0001",
     });

@@ -3,6 +3,7 @@ import { internalQuery } from "./_generated/server";
 import { ownedArticleCard } from "./access";
 import { readStatus } from "./lib/articleCard";
 import { biblePreferences } from "./lib/bibleSettings";
+import { isDeviceAnswer } from "./lib/localContext";
 
 const scopeValidator = v.optional(
   v.union(v.literal("articles"), v.literal("mixed"), v.literal("bible")),
@@ -55,7 +56,7 @@ export const loadMatches = internalQuery({
       impressions: present(impressions),
       notes: present(notes),
       highlights: present(highlights),
-      threads: present(threads),
+      threads: present(threads).filter((row) => !isDeviceAnswer(row.model)),
     };
   },
 });

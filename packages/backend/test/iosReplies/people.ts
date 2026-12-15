@@ -2,7 +2,6 @@ import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { addReader } from "../owner";
 import { at, type SampleAccount, staySignedIn } from "./harness";
-import { CHATGPT_CLIENT } from "./network";
 
 type Requests = {
   pending: { _id: Id<"accessRequests">; email: string }[];
@@ -50,18 +49,12 @@ export async function admitPeople(account: SampleAccount) {
 }
 
 export async function connectServices(account: SampleAccount) {
-  const { net, reply, call } = account;
+  const { reply, call } = account;
   at("2026-05-12", "11:30");
-  const { url } = await reply<{ url: string }>("action", "chatgpt:start", {
-    consent: false,
-  });
-  const asked = new URL(url).searchParams;
-  net.nonce = asked.get("nonce") ?? "";
-  if (asked.get("client_id") !== CHATGPT_CLIENT)
-    throw new Error("The sign-in page has another client");
-  await reply("action", "chatgpt:complete", {
-    state: asked.get("state") ?? "",
-    code: "sample-code",
+  await reply("action", "speechConnections:connect", {
+    provider: "xai",
+    key: "sample-voice-key-for-tests-47VS",
+    allowProcessing: true,
   });
   await reply("action", "readwise:connect", { token: "sample-readwise-token" });
   await reply("action", "readwise:syncNow");

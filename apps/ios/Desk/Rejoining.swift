@@ -157,7 +157,8 @@ extension PassageInk {
 extension Story {
   var holdsUnsentWords: Bool {
     let base = sync ?? ReaderSync(article: "")
-    return base.sendingNotes?.isEmpty == false || base.sendingStroke != nil || notes != base.notes
+    return dictionaryLookups?.isEmpty == false || base.sendingNotes?.isEmpty == false
+      || base.sendingStroke != nil || notes != base.notes
       || (ink ?? [:]) != (base.ink ?? [:]) || marks != Set(base.marks.keys)
       || (keptAnswers ?? [:]) != base.answers || reflection != base.reflection
       || response != base.response || base.threadsWaiting(self)

@@ -13,6 +13,7 @@ export function shelfArticle(
     | "author"
     | "estimatedReadMinutes"
     | "annotationStatus"
+    | "extractionStatus"
     | "finishedAt"
   >,
 ) {
@@ -23,6 +24,8 @@ export function shelfArticle(
     author: a.author,
     estimatedReadMinutes: a.estimatedReadMinutes,
     annotationStatus: a.annotationStatus,
+    extractionStatus:
+      a.extractionStatus === "extracted" ? undefined : a.extractionStatus,
     finishedAt: a.finishedAt,
   };
 }

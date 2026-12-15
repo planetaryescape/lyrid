@@ -189,6 +189,20 @@ describe("per-reader Readwise", () => {
       source: "saved",
       last4: READER_TOKEN.slice(-4),
     });
+    vi.stubEnv("READWISE_APPROVED", "");
+    expect(await reader.query(api.readwise.status, {})).toMatchObject({
+      connected: false,
+      unavailable: true,
+      last4: READER_TOKEN.slice(-4),
+    });
+    expect(
+      await t.query(internal.readwise.sealedToken, { userId: readerLibraryId }),
+    ).toBe("inactive");
+    fetchMock.mockClear();
+    await expect(
+      reader.action(api.readwise.connect, { token: READER_TOKEN }),
+    ).rejects.toThrow("unavailable");
+    expect(fetchMock).not.toHaveBeenCalled();
     await reader.mutation(api.readwise.disconnect, {});
     expect((await reader.query(api.readwise.status, {})).connected).toBe(false);
   });

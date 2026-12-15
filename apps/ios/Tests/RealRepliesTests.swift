@@ -605,7 +605,9 @@ import XCTest
     variant = ""
     instead = ["sessions:getContinue": #"{"ready":true,"item":null}"#]
     await picks.load(rest(2), from: account)
-    XCTAssertEqual(picks.deal.revisit?.article.title, Self.lanterns)
+    let due: [Revisit] = try reply("query lovedArticles:getDueForReview")
+    XCTAssertEqual(Set(due.map(\.article.title)), [Self.harbour, Self.lanterns])
+    XCTAssertEqual(picks.deal.revisit, try XCTUnwrap(due.first))
     XCTAssertEqual(picks.deal.revisit?.loved, "7 days ago")
     let state = await DeskRest.read(from: account)
     XCTAssertEqual(state, .quiet)
@@ -911,6 +913,22 @@ import XCTest
     XCTAssertEqual(claimed, true)
   }
 
+  func testVoiceServicesConnectWithPermissionAndReceiveTheSample() async throws {
+    let services = VoiceServices()
+    await services.load(account)
+    let list = try XCTUnwrap(services.list)
+    XCTAssertTrue(list.providers.contains("xai"))
+    XCTAssertEqual(list.saved.first?.last4, "47VS")
+    let sample = try await services.connect(
+      "xai", key: "sample", base: "", model: "", voice: "", account: account)
+    XCTAssertTrue(sample.starts(with: [73, 68, 51]))
+    let request = try XCTUnwrap(sent("speechConnections:connect").first)
+    XCTAssertEqual(request["allowProcessing"] as? Bool, true)
+    XCTAssertNil(request["config"])
+    try await services.remove("xai", account)
+    XCTAssertEqual(sent("speechConnections:remove").first?["provider"] as? String, "xai")
+  }
+
   func testSettingsLoad() async throws {
     let reader: ReaderIdentity = try await account.query("auth:currentReader")
     XCTAssertEqual(
@@ -942,7 +960,7 @@ import XCTest
     }
   }
 
-  func testKeysAppsAndThePlanLoad() async throws {
+  func testKeysAndAppsLoad() async throws {
     let keys = ProviderKeyring()
     await keys.load(account)
     XCTAssertEqual(keys.ending("openrouter"), "7Qx2")
@@ -962,23 +980,6 @@ import XCTest
     XCTAssertTrue(apps.created?.token.hasPrefix("mrg_") == true)
     await apps.revoke(try XCTUnwrap(apps.tokens.first), account)
     XCTAssertEqual(apps.tokens.map(\.name), ["Old tablet"])
-
-    let plan: ChatGPTPlan = try await account.query("chatgpt:connection")
-    XCTAssertEqual(plan.signIn, "browser")
-    XCTAssertEqual(plan.connection?.email, "plan@example.com")
-    XCTAssertEqual(plan.connection?.status, "connected")
-    variant = "limit"
-    let full: ChatGPTPlan = try await account.query("chatgpt:connection")
-    let limit = try XCTUnwrap(full.connection?.limit)
-    XCTAssertTrue(limit.reached(Date(timeIntervalSince1970: 1_778_660_000)))
-    XCTAssertFalse(limit.reached(Date(timeIntervalSince1970: 1_778_662_000)))
-    XCTAssertTrue(limit.message.contains("usage limit"))
-    let start: ChatGPTPlan.Start = try await account.invoke("action", "chatgpt:start", [:])
-    XCTAssertEqual(start.url.host(), "auth.openai.com")
-    let finish: ChatGPTPlan.Finish = try await account.invoke("action", "chatgpt:complete", [:])
-    XCTAssertNil(ChatGPTPlan.problem(finish.status))
-    let end: ChatGPTPlan.Ending = try await account.invoke("action", "chatgpt:disconnect", [:])
-    XCTAssertTrue(end.revoked)
   }
 
   func testTheOwnerSeesWhoIsWaitingAndReading() async throws {

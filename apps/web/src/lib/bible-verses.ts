@@ -1,4 +1,6 @@
 import { parseBibleReference } from "@marginalia/backend/bible";
+import { localUsage } from "@marginalia/backend/local-context";
+import { occurrencesBefore } from "./lookups";
 
 /**
  * One displayed verse of a Bible reading, found in the rendered DOM.
@@ -107,6 +109,46 @@ export function displayedVerses(
       segments,
     };
   });
+}
+
+function wording(range: Range) {
+  const copy = range.cloneContents();
+  for (const node of copy.querySelectorAll(
+    `${NON_PASSAGE}, ${HEADING}, ${LABEL}`,
+  ))
+    node.remove();
+  for (const block of copy.querySelectorAll("p,div,br,li")) {
+    block.before(" ");
+    block.after(" ");
+  }
+  return copy.textContent?.replace(/\s+/gu, " ").trim() ?? "";
+}
+
+export interface DisplayedWord {
+  selectedText: string;
+  sentence?: string;
+  offset?: number;
+}
+
+export function displayedWord(
+  reference: string,
+  body: HTMLElement,
+  verseId: string,
+  range: Range,
+): DisplayedWord {
+  const selectedText = wording(range);
+  const verse = displayedVerses(reference, body).find(
+    (entry) => entry.key === verseId && rangesOverlap(entry.range, range),
+  );
+  if (!verse || !selectedText) return { selectedText };
+  const before = verse.range.cloneRange();
+  before.setEnd(range.startContainer, range.startOffset);
+  const { sentence, sentenceOffset } = localUsage(
+    wording(verse.range),
+    selectedText,
+    occurrencesBefore(wording(before), selectedText),
+  );
+  return { selectedText, sentence, offset: sentenceOffset };
 }
 
 /**

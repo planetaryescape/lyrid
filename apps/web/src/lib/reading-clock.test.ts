@@ -1,5 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
-import { articleProgress, ReadingClock } from "./reading-clock";
+import { articleProgress, bookProgress, ReadingClock } from "./reading-clock";
+
+it("opens a short chapter without finishing it, including after a resize", () => {
+  expect(bookProgress(150, 400, 800)).toBe(5);
+  expect(bookProgress(150, 400, 980)).toBe(5);
+  expect(bookProgress(1010, 400, 980)).toBe(0);
+  expect(bookProgress(64, 0, 800)).toBe(0);
+  expect(bookProgress(-1200, 1600, 800)).toBe(100);
+});
 
 const start = new Date(2026, 9, 12, 12).getTime();
 describe("recorded reading time", () => {

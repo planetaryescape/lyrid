@@ -1,8 +1,6 @@
-import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { vi } from "vitest";
 import { verse } from "./text";
 
-export const CHATGPT_CLIENT = "app_sample_client";
 export const YOUVERSION_VERSION = 4242;
 
 type Request = { url: URL; method: string; body: string; init?: RequestInit };
@@ -38,37 +36,15 @@ const stream = (text: string) =>
     { headers: { "Content-Type": "text/event-stream" } },
   );
 
+type ModelReplies = {
+  answer: string;
+  matches: { articleId: string; relevant: boolean; reason: string }[];
+};
+
 export async function network(
   reader: (path: string, init?: RequestInit) => Promise<Response>,
 ) {
-  const { publicKey, privateKey } = await generateKeyPair("RS256", {
-    extractable: true,
-  });
-  const jwk = { ...(await exportJWK(publicKey)), kid: "sample", alg: "RS256" };
-  const state = { nonce: "", answer: "", matches: [] as object[] };
-
-  async function token() {
-    const id = await new SignJWT({
-      nonce: state.nonce,
-      email: "plan@example.com",
-    })
-      .setProtectedHeader({ alg: "RS256", kid: "sample" })
-      .setIssuer("https://auth.openai.com")
-      .setAudience(CHATGPT_CLIENT)
-      .setSubject("sample-subject")
-      .setIssuedAt()
-      .setExpirationTime("1h")
-      .sign(privateKey);
-    return Response.json({
-      access_token: "sample-access-token-0001",
-      refresh_token: "sample-refresh-token-0001",
-      id_token: id,
-      token_type: "Bearer",
-      expires_in: 3600,
-      scope:
-        "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct",
-    });
-  }
+  const state: ModelReplies = { answer: "", matches: [] };
 
   function model({ url, body }: Request) {
     if (url.pathname.endsWith("/embeddings")) {
@@ -80,7 +56,10 @@ export async function network(
         })),
       });
     }
-    if (url.pathname.endsWith("/audio/speech"))
+    if (
+      url.pathname.endsWith("/audio/speech") ||
+      url.href === "https://api.x.ai/v1/tts"
+    )
       return new Response(new Uint8Array([73, 68, 51, 4, 0, 0, 0, 0, 0, 21]), {
         headers: { "Content-Type": "audio/mpeg" },
       });
@@ -217,22 +196,13 @@ export async function network(
         body: init?.body ? String(init.body) : "",
         init,
       };
-      if (url.hostname === "openrouter.ai") return model(request);
+      if (url.hostname === "openrouter.ai" || url.hostname === "api.x.ai")
+        return model(request);
       if (url.hostname === "bible-api.com") return scripture(request);
       if (url.hostname === "api.youversion.com") return youVersion(request);
       if (url.hostname === "api.dictionaryapi.dev") return definition(request);
       if (url.hostname === "readwise.io")
         return new Response(null, { status: 204 });
-      if (url.pathname.endsWith("/oauth/token")) return token();
-      if (url.pathname.endsWith("/oauth/revoke")) return new Response(null);
-      if (url.pathname.endsWith("/jwks.json"))
-        return Response.json({ keys: [jwk] });
-      if (url.href === "https://api.openai.com/v1/models")
-        return Response.json({
-          models: [
-            { slug: "gpt-6-luna", display_name: "Luna", visibility: "list" },
-          ],
-        });
       const found = source(request);
       if (found) return found;
       throw new Error(`Unexpected request to ${url.href}`);

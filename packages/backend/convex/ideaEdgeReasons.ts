@@ -44,6 +44,7 @@ export const dispatchContext = internalMutation({
     const context = await currentEdge(ctx, args);
     if (
       !context ||
+      context.deviceAnswer ||
       context.input !== state.input ||
       args.snapshot !== context.routing.snapshot ||
       args.targets.length === 0 ||
@@ -77,6 +78,8 @@ export const claim = internalMutation({
     if (!context) throw new ConvexError("Those ideas aren't in your notes.");
     if (context.structural.length)
       return { kind: "structural" as const, reasons: context.structural };
+    if (context.deviceAnswer)
+      throw new ConvexError("This answer stays out of online explanations.");
     if (context.cached)
       return { kind: "cached" as const, reason: context.cached.reason };
     const old = await edgeState(ctx, args.userId, context.claimPair);
@@ -185,6 +188,7 @@ export const saveReason = internalMutation({
     const current = await currentEdge(ctx, state);
     if (
       !current ||
+      current.deviceAnswer ||
       current.structural.length ||
       current.input !== state.input ||
       current.claimPair !== state.pair ||

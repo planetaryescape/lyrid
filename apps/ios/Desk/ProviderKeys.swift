@@ -4,27 +4,37 @@ import SwiftUI
   struct Saved: Decodable, Equatable {
     let provider: String
     let last4: String
+    var needsPermission: Bool?
+    var updatedAt: Double?
+  }
+
+  struct Capabilities: Decodable {
+    let unavailable: [String]?
   }
 
   struct Provider: Identifiable {
     let id: String
     let name: String
     let hint: String
-    let keys: URL
+    var disclosure: String {
+      let search = id == "anthropic" ? "" : " It can also index your library for search."
+      let voice =
+        id == "openrouter" ? " If you choose an account voice, it receives text for speech." : ""
+      let relay =
+        id == "openrouter"
+        ? " OpenRouter forwards requests to the services that run your chosen models." : ""
+      return
+        "Marginalia stores your key encrypted. \(name) can receive articles, books, questions and notes for answers and automatic margin notes.\(search)\(voice)\(relay) This can use paid credit, even when the app is closed. Remove the key to stop future requests."
+    }
   }
 
   static let providers = [
-    Provider(
-      id: "openrouter", name: "OpenRouter", hint: "Many models through one key, and search.",
-      keys: URL(string: "https://openrouter.ai/settings/keys")!),
-    Provider(
-      id: "openai", name: "OpenAI", hint: "GPT models and search.",
-      keys: URL(string: "https://platform.openai.com/api-keys")!),
-    Provider(
-      id: "anthropic", name: "Anthropic", hint: "Claude models.",
-      keys: URL(string: "https://console.anthropic.com/settings/keys")!),
+    Provider(id: "openrouter", name: "OpenRouter", hint: "Reading, search and speech."),
+    Provider(id: "openai", name: "OpenAI", hint: "Reading and search."),
+    Provider(id: "anthropic", name: "Anthropic", hint: "Reading and margin notes."),
   ]
 
+  private(set) var unavailable = Set<String>()
   private(set) var saved = [Saved]()
   private(set) var loaded = false
   private(set) var failure: String?
@@ -37,8 +47,15 @@ import SwiftUI
 
   func load(_ account: AccountReader) async {
     failure = nil
+    loaded = false
+    let owner = account.owner
     do {
-      saved = try await account.query("providerCredentials:list")
+      async let rows: [Saved] = account.query("providerCredentials:list")
+      async let access: Capabilities = account.query("providerCredentials:capabilities")
+      let (keys, permissions) = try await (rows, access)
+      guard !Task.isCancelled, account.owner == owner else { return }
+      saved = keys
+      unavailable = Set(permissions.unavailable ?? [])
       loaded = true
     } catch { if !Task.isCancelled { failure = error.blocking("Couldn’t load your keys.") } }
   }
@@ -46,9 +63,31 @@ import SwiftUI
   func save(_ key: String, for provider: Provider, _ account: AccountReader) async -> Bool {
     await run(provider, "Couldn’t save this key. Check your connection and try again.") {
       let made: Saved = try await account.invoke(
-        "action", "providerCredentials:save", ["provider": provider.id, "apiKey": key])
+        "action", "providerCredentials:save",
+        ["provider": provider.id, "apiKey": key, "allowProcessing": true])
       saved.removeAll { $0.provider == made.provider }
       saved.append(made)
+    }
+  }
+
+  func allow(_ provider: Provider, _ account: AccountReader) async -> Bool {
+    guard !unavailable.contains(provider.id),
+      let index = saved.firstIndex(where: {
+        $0.provider == provider.id && $0.needsPermission == true
+      }),
+      let updatedAt = saved[index].updatedAt
+    else { return false }
+    return await run(provider, "Couldn’t connect this key. Try again.") {
+      try await account.send(
+        "providerCredentials:allowSaved",
+        [
+          "provider": provider.id, "updatedAt": updatedAt, "allowProcessing": true,
+        ])
+      if let current = saved.firstIndex(where: {
+        $0.provider == provider.id && $0.updatedAt == updatedAt
+      }) {
+        saved[current].needsPermission = nil
+      }
     }
   }
 
@@ -81,13 +120,20 @@ struct ProviderKeys: View {
   @State private var keyring = ProviderKeyring()
   @State private var catchUp = CatchUpWatch()
   @State private var drafts = [String: String]()
+  @State private var connecting: ProviderKeyring.Provider?
   @State private var removing: ProviderKeyring.Provider?
   let changed: () async -> Void
 
   var body: some View {
     PaperForm {
       if keyring.loaded {
-        ForEach(ProviderKeyring.providers) { provider in row(provider) }
+        let choices = ProviderKeyring.providers.filter {
+          !keyring.unavailable.contains($0.id) || keyring.ending($0.id) != nil
+        }
+        if choices.isEmpty {
+          Text("This account uses the reading tools on your device.")
+        }
+        ForEach(choices) { provider in row(provider) }
         if let progress = catchUp.progress {
           Section {
             Text(progress.line).font(.subheadline).foregroundStyle(DeskColor.pencil)
@@ -104,8 +150,23 @@ struct ProviderKeys: View {
         ).font(.footnote).foregroundStyle(DeskColor.pencil)
       }
     }
-    .navigationTitle("AI provider keys")
-    .task { await keyring.load(account) }
+    .navigationTitle("Reading services")
+    .task(id: account.owner) {
+      drafts.removeAll()
+      connecting = nil
+      removing = nil
+      await keyring.load(account)
+    }
+    .question(
+      "Allow \(connecting?.name ?? "this service") to use reading data?",
+      isPresented: Binding(get: { connecting != nil }, set: { if !$0 { connecting = nil } }),
+      presenting: connecting
+    ) { provider in
+      Button("Allow and connect") { save(provider) }
+      Button("Cancel", role: .cancel) {}
+    } message: { provider in
+      Text(provider.disclosure)
+    }
     .task(id: keyring.saved) { await catchUp.follow(account) }
     .question(
       "Remove your \(removing?.name ?? "") key?",
@@ -124,17 +185,22 @@ struct ProviderKeys: View {
   private func row(_ provider: ProviderKeyring.Provider) -> some View {
     Section {
       if let ending = keyring.ending(provider.id) {
-        LabeledContent("Connected", value: "Key ending \(ending)")
+        let blocked = keyring.unavailable.contains(provider.id)
+        let paused = keyring.saved.first { $0.provider == provider.id }?.needsPermission == true
+        LabeledContent(
+          blocked ? "Unavailable" : paused ? "Paused" : "Connected", value: "Key ending \(ending)")
+        if paused && !blocked {
+          Button("Review access") { connecting = provider }
+        }
         Button("Remove key", role: .destructive) { removing = provider }
       } else {
         SecureField(
           "\(provider.name) API key", text: draft(provider),
           prompt: .quiet("\(provider.name) API key")
         ).plainInput()
-          .onSubmit { save(provider) }
-        Button(keyring.busy == provider.id ? "Checking…" : "Save key") { save(provider) }
+          .onSubmit { if !draft(provider).wrappedValue.trimmed.isEmpty { connecting = provider } }
+        Button(keyring.busy == provider.id ? "Checking…" : "Connect…") { connecting = provider }
           .disabled(draft(provider).wrappedValue.trimmed.isEmpty)
-        Link("Get a key", destination: provider.keys)
       }
       if let problem = keyring.problem, problem.provider == provider.id { Problem(problem.text) }
     } header: {
@@ -150,9 +216,14 @@ struct ProviderKeys: View {
 
   private func save(_ provider: ProviderKeyring.Provider) {
     let key = draft(provider).wrappedValue.trimmed
-    guard !key.isEmpty else { return }
+    let existing = keyring.ending(provider.id) != nil
+    guard let owner = account.owner, existing || !key.isEmpty else { return }
     Task {
-      guard await keyring.save(key, for: provider, account) else { return }
+      guard owner == account.owner else { return }
+      let success =
+        existing
+        ? await keyring.allow(provider, account) : await keyring.save(key, for: provider, account)
+      guard success, owner == account.owner else { return }
       drafts[provider.id] = nil
       await changed()
     }

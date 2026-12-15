@@ -1,19 +1,20 @@
 "use client";
 import { parseBibleReference } from "@marginalia/backend/bible";
 import { api } from "@marginalia/backend/convex/_generated/api";
-import { englishDefinition } from "@marginalia/backend/english-definition";
 import { useAction } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import type { DisplayedWord } from "@/lib/bible-verses";
 import { failureSentence } from "@/lib/failure-copy";
+import { DefinitionQuote } from "./definition-quote";
+import { EnglishMeanings } from "./english-meanings";
 
 export function BibleWordStudy({
   reference,
   selectedText,
-}: {
-  reference: string;
-  selectedText?: string;
-}) {
+  sentence,
+  offset,
+}: { reference: string } & Partial<DisplayedWord>) {
   const parsed = parseBibleReference(reference);
   const [verse, setVerse] = useState(() =>
     parsed
@@ -70,14 +71,26 @@ export function BibleWordStudy({
     <div>
       {selectedText && (
         <>
-          <p className="mb-2" data-selected-english>
-            Selected English wording: <strong>{selectedText}</strong>
-          </p>
+          <div data-selected-english>
+            <DefinitionQuote
+              selection={selectedText}
+              sentence={sentence}
+              offset={offset}
+            />
+          </div>
           <p className="mb-5 text-[var(--reader-fg-soft)]">
             In {reference}. An English dictionary meaning is not a claim about
             which Greek or Hebrew word it translates.
           </p>
-          <EnglishWordMeaning key={selectedText} word={selectedText} />
+          <section className="mb-6 space-y-4" aria-label="English meaning">
+            <h3 className="font-medium">English meaning</h3>
+            <EnglishMeanings
+              key={selectedText}
+              selection={selectedText}
+              sentence={sentence}
+              offset={offset}
+            />
+          </section>
         </>
       )}
       <details className="border-t border-[var(--reader-border)] pt-2">
@@ -293,99 +306,5 @@ export function BibleWordStudy({
         </div>
       </details>
     </div>
-  );
-}
-
-function EnglishWordMeaning({ word }: { word: string }) {
-  const [result, setResult] = useState<Awaited<
-    ReturnType<typeof englishDefinition>
-  > | null>(null);
-  const [error, setError] = useState("");
-  const generation = useRef(0);
-  const controller = useRef<AbortController | null>(null);
-  const load = useCallback(async () => {
-    const request = ++generation.current;
-    controller.current?.abort();
-    const current = new AbortController();
-    controller.current = current;
-    setResult(null);
-    setError("");
-    try {
-      const value = await englishDefinition(word, current.signal);
-      if (generation.current === request) setResult(value);
-    } catch {
-      if (generation.current === request)
-        setError("The English dictionary is unavailable.");
-    }
-  }, [word]);
-  useEffect(() => {
-    void load();
-    return () => {
-      generation.current++;
-      controller.current?.abort();
-    };
-  }, [load]);
-  return (
-    <section className="mb-6 space-y-4" aria-label="English meaning">
-      <h3 className="font-medium">English meaning</h3>
-      {!result && !error && <p role="status">Looking up the English word…</p>}
-      {error && (
-        <p role="alert">
-          {error}{" "}
-          <button
-            type="button"
-            className="min-h-11 underline"
-            onClick={() => void load()}
-          >
-            Retry dictionary
-          </button>
-        </p>
-      )}
-      {result?.entries.length === 0 && (
-        <p>
-          No English dictionary entry was found. Select a single English word;
-          the original-language details below remain available.
-        </p>
-      )}
-      {result?.entries.map((entry) => (
-        <div key={JSON.stringify(entry)} className="space-y-3">
-          {entry.phonetic && <p>{entry.phonetic}</p>}
-          {entry.meanings.map((meaning) => (
-            <div key={meaning.partOfSpeech}>
-              <h4 className="font-medium">{meaning.partOfSpeech}</h4>
-              <ul className="list-disc space-y-2 pl-5">
-                {meaning.definitions.map((definition) => (
-                  <li key={definition}>{definition}</li>
-                ))}
-              </ul>
-            </div>
-          ))}
-          <p className="text-sm text-[var(--reader-muted)]">
-            {entry.sourceUrls.map((url) => (
-              <a
-                key={url}
-                className="underline"
-                href={url}
-                target="_blank"
-                rel="noreferrer"
-              >
-                Wiktionary
-              </a>
-            ))}{" "}
-            via Free Dictionary API ·{" "}
-            <a
-              className="underline"
-              href={entry.license.url}
-              target="_blank"
-              rel="noreferrer"
-            >
-              {entry.license.name}
-            </a>
-            . General meanings, not a verified contextual or original-language
-            match.
-          </p>
-        </div>
-      ))}
-    </section>
   );
 }

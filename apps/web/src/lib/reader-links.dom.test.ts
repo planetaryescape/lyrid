@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { attachLeavingLinks } from "./reader-links";
 
 const ARTICLE = "https://blog.example.org/posts/focus";
@@ -13,7 +13,12 @@ function mount(html: string): HTMLElement {
   return root;
 }
 
+beforeEach(() => {
+  vi.spyOn(window, "open").mockReturnValue(null);
+});
+
 afterEach(() => {
+  vi.restoreAllMocks();
   detach?.();
   detach = undefined;
   root?.remove();
@@ -78,6 +83,10 @@ describe("attachLeavingLinks", () => {
   });
 
   it.each([
+    [
+      "the original link in the article recovery form",
+      '<div data-marginalia-ui=""><a href="https://other.example.com/" target="_blank" rel="noreferrer">Open original</a></div>',
+    ],
     ["an in-article anchor", '<a href="#section-2">jump</a>'],
     [
       "a link to a place in this article",

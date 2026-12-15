@@ -2,26 +2,69 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { failureSentence } from "./failure-copy";
 import { createFollower } from "./listen-follow";
-import { buildQueue } from "./listen-queue";
+import { buildQueue, type QueueItem } from "./listen-queue";
 import type { TextPreparer } from "./narration-preparation";
 import { getArticleBody, getParagraphs } from "./paragraphs";
 import { narrationEntries } from "./spoken-text";
 import { trackSpeechRequest } from "./use-natural-voice";
 
-function pickVoice(): SpeechSynthesisVoice | null {
-  const voices = window.speechSynthesis.getVoices();
-  const lang = document.documentElement.lang || "en";
-  const matching = voices.filter((v) =>
-    v.lang.toLowerCase().startsWith(lang.slice(0, 2)),
-  );
-  const pool = matching.length ? matching : voices;
+function languageFor(element: HTMLElement) {
+  const language =
+    element.closest("[lang]")?.getAttribute("lang") ||
+    document.documentElement.lang ||
+    navigator.language ||
+    "en";
+  const normalized = language.replaceAll("_", "-");
+  if (normalized.includes("-")) return normalized;
   return (
-    pool.find((v) => /natural|premium|enhanced/i.test(v.name)) ??
-    pool.find((v) => /google|samantha|daniel/i.test(v.name)) ??
-    pool.find((v) => v.default) ??
-    pool[0] ??
-    null
+    navigator.languages?.find((item) =>
+      item.toLowerCase().startsWith(`${normalized.toLowerCase()}-`),
+    ) ?? normalized
   );
+}
+
+export function pickVoice(voices: SpeechSynthesisVoice[], language: string) {
+  const wanted = language.toLowerCase();
+  const base = wanted.split("-")[0];
+  const score = (voice: SpeechSynthesisVoice) => {
+    const exact = voice.lang.toLowerCase().replaceAll("_", "-") === wanted;
+    const quality = /premium|neural|natural/iu.test(voice.name)
+      ? 3
+      : /enhanced/iu.test(voice.name)
+        ? 2
+        : 0;
+    return quality * 6 + (exact ? 4 : 0) + (voice.default ? 1 : 0);
+  };
+  return (
+    voices
+      .filter(
+        (voice) =>
+          voice.localService === true &&
+          voice.lang.toLowerCase().split(/[-_]/u)[0] === base &&
+          !/novelty|whisper|trinoids|zarvox/iu.test(voice.name),
+      )
+      .sort((a, b) => score(b) - score(a))[0] ?? null
+  );
+}
+
+function waitForVoices(language: string, signal: AbortSignal) {
+  const service = window.speechSynthesis;
+  return new Promise<void>((resolve) => {
+    const done = () => {
+      window.clearTimeout(timer);
+      service.removeEventListener("voiceschanged", check);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const check = () => {
+      if (pickVoice(service.getVoices(), language)) done();
+    };
+    const timer = window.setTimeout(done, 2500);
+    service.addEventListener("voiceschanged", check);
+    signal.addEventListener("abort", done, { once: true });
+    if (signal.aborted) done();
+    else check();
+  });
 }
 
 /** Reads the article aloud paragraph by paragraph with the Web Speech API: the device voice (D-TTS-013). */
@@ -38,6 +81,7 @@ export function useDeviceVoice(
     index: number | null;
     paused: boolean;
     following: boolean;
+    voiceName?: string;
     preparing?: boolean;
     error?: string | null;
   }>({ index: null, paused: false, following: true });
@@ -83,38 +127,53 @@ export function useDeviceVoice(
   }, [supported, clearMark]);
 
   const speakFrom = useCallback(
-    (start: number, entryOverride?: number) => {
+    (
+      start: number,
+      entryOverride?: number,
+      remaining?: readonly QueueItem[],
+      initiallyPaused = false,
+    ) => {
       if (!supported) return;
       const body = getArticleBody(containerRef.current);
       const entries = narrationEntries(body, getParagraphs(body));
       const from =
+        remaining?.[0]?.block ??
         entryOverride ??
         (start <= 0
           ? 0
           : entries.findIndex(
               (entry) => (entry.sourceEndIndex ?? entry.sourceIndex) >= start,
             ));
-      if (from < 0) {
+      if (!entries[from]) {
         stop();
         return;
       }
-      const queue = buildQueue(
-        entries.map((entry) => entry.spoken),
-        from,
-        document.documentElement.lang || "en",
-        undefined,
-        1000,
-      );
+      const queue = remaining?.length
+        ? remaining
+        : buildQueue(
+            entries.map((entry) => entry.spoken),
+            from,
+            languageFor(entries[from].element),
+            undefined,
+            1000,
+          );
       const token = ++session.current;
       controller.current?.abort();
       const abort = new AbortController();
       controller.current = abort;
-      paused.current = false;
+      paused.current = initiallyPaused;
       pendingSpeech.current = null;
       retryPassage.current = null;
       window.speechSynthesis.cancel();
       if (window.speechSynthesis.paused) window.speechSynthesis.resume();
-      const voice = pickVoice();
+      let pending: { index: number; text: Promise<string> } | undefined;
+      const preparePassage = (index: number, prepareText: TextPreparer) => {
+        const item = queue[index];
+        return trackSpeechRequest(
+          () => prepareText(item.text, abort.signal, item.kind),
+          abort.signal,
+        );
+      };
       // A skip within a listen keeps the reader's choice to follow or not
       if (!follower.current?.active) follower.current?.start();
 
@@ -127,6 +186,9 @@ export function useDeviceVoice(
           return;
         }
         const el = entry.element;
+        const language = languageFor(el);
+        const service = window.speechSynthesis;
+        let voice = pickVoice(service.getVoices(), language);
         navigation.current = { index: item.block, count: entries.length };
         clearMark();
         el.setAttribute("data-speaking", "");
@@ -134,20 +196,44 @@ export function useDeviceVoice(
         follower.current?.reveal(el);
         setState({
           index: entry.sourceIndex,
-          paused: false,
+          paused: paused.current,
           following: follower.current?.following ?? true,
-          preparing: Boolean(preparer.current),
+          preparing: !voice || Boolean(preparer.current),
         });
+        if (paused.current) {
+          pendingSpeech.current = () => void speak(i);
+          return;
+        }
+        if (!voice) {
+          await waitForVoices(language, abort.signal);
+          if (abort.signal.aborted || token !== session.current) return;
+          if (paused.current) {
+            pendingSpeech.current = () => void speak(i);
+            return;
+          }
+          voice = pickVoice(service.getVoices(), language);
+        }
+        if (!voice) {
+          retryPassage.current = () => {
+            void speak(i);
+          };
+          setState((state) => ({
+            ...state,
+            preparing: false,
+            error: `No device voice for ${language}. Install one in system settings and retry.`,
+          }));
+          return;
+        }
         let text: string;
         try {
-          const prepareText = preparer.current;
+          const prepareText =
+            navigator.onLine === false ? undefined : preparer.current;
+          const ready = pending?.index === i ? pending.text : undefined;
+          pending = undefined;
           text = prepareText
-            ? await trackSpeechRequest(
-                () => prepareText(item.text, abort.signal, item.kind),
-                abort.signal,
-              )
+            ? await (ready ?? preparePassage(i, prepareText))
             : item.kind === "code"
-              ? "A code sample appears here. A spoken explanation needs an AI provider key; the original code is on the page."
+              ? "A code sample appears here. For a spoken explanation, turn on text preparation with a connected provider."
               : item.text;
         } catch (error) {
           if (token !== session.current || abort.signal.aborted) return;
@@ -166,7 +252,31 @@ export function useDeviceVoice(
         }
         if (token !== session.current || abort.signal.aborted) return;
         const utterance = new SpeechSynthesisUtterance(text);
-        if (voice) utterance.voice = voice;
+        utterance.lang = language;
+        utterance.voice = voice;
+        const voiceName = `${voice.name} · System`;
+        utterance.onstart = () => {
+          if (
+            token !== session.current ||
+            abort.signal.aborted ||
+            paused.current ||
+            pending ||
+            !queue[i + 1] ||
+            !preparer.current
+          )
+            return;
+          if (
+            navigator.onLine === false ||
+            !pickVoice(
+              service.getVoices(),
+              languageFor(entries[queue[i + 1].block].element),
+            )
+          )
+            return;
+          const text = preparePassage(i + 1, preparer.current);
+          pending = { index: i + 1, text };
+          void text.catch(() => {});
+        };
         utterance.rate = rate.current;
         utterance.onboundary = (event) => {
           if (token !== session.current) return;
@@ -201,7 +311,12 @@ export function useDeviceVoice(
         };
         const play = () => {
           if (token !== session.current || abort.signal.aborted) return;
-          setState((state) => ({ ...state, preparing: false, paused: false }));
+          setState((state) => ({
+            ...state,
+            voiceName,
+            preparing: false,
+            paused: false,
+          }));
           follower.current?.reveal(el, item.sourceStart);
           window.speechSynthesis.speak(utterance);
         };
@@ -231,11 +346,18 @@ export function useDeviceVoice(
   const follow = useCallback(() => follower.current?.follow(shown.current), []);
   const next = useCallback(() => {
     const target = navigation.current.index + 1;
-    if (target >= navigation.current.count) stop();
-    else speakFrom(0, target);
+    if (target < navigation.current.count)
+      speakFrom(0, target, undefined, paused.current);
+    else if (!paused.current) stop();
   }, [speakFrom, stop]);
   const previous = useCallback(
-    () => speakFrom(0, Math.max(0, navigation.current.index - 1)),
+    () =>
+      speakFrom(
+        0,
+        Math.max(0, navigation.current.index - 1),
+        undefined,
+        paused.current,
+      ),
     [speakFrom],
   );
 
@@ -249,6 +371,7 @@ export function useDeviceVoice(
   return {
     supported,
     index: state.index,
+    voiceName: state.voiceName ?? "Device voice",
     paused: state.paused,
     preparing: state.preparing ?? false,
     error: state.error ?? null,
@@ -260,6 +383,14 @@ export function useDeviceVoice(
     stop,
     next,
     previous,
-    retry: () => retryPassage.current?.(),
+    retry: () => {
+      const retry = retryPassage.current;
+      if (!retry) return;
+      retryPassage.current = null;
+      paused.current = false;
+      pendingSpeech.current = null;
+      if (window.speechSynthesis.paused) window.speechSynthesis.resume();
+      retry();
+    },
   };
 }

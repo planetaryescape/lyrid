@@ -39,7 +39,7 @@ export const DELETE_CONFIRMATION = "DELETE";
  */
 export const deleteMine = mutation({
   args: { confirmation: v.string() },
-  returns: v.null(),
+  returns: v.string(),
   handler: async (ctx, args) => {
     if (ctx.readerId === DEFAULT_USER_ID)
       throw new ConvexError("The owner's account can't be deleted here.");
@@ -61,7 +61,7 @@ export const deleteMine = mutation({
       email: reader.email,
       step: 0,
     });
-    return null;
+    return reader.libraryId;
   },
 });
 
@@ -630,6 +630,18 @@ const STEPS: Step[] = [
   authRows("twoFactor"),
   authRows("session"),
   authRows("account"),
+  rows((ctx, u) =>
+    ctx.db
+      .query("speechCredentials")
+      .withIndex("by_userId_and_provider", (q) => q.eq("userId", u))
+      .take(BATCH),
+  ),
+  rows((ctx, userId) =>
+    ctx.db
+      .query("instapaperLinks")
+      .withIndex("by_user", (q) => q.eq("userId", userId))
+      .take(BATCH),
+  ),
   async (ctx, { authId }) => {
     await ctx.runMutation(components.betterAuth.adapter.deleteOne, {
       input: { model: "user", where: [{ field: "_id", value: authId }] },

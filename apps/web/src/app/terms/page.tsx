@@ -10,7 +10,10 @@ export const metadata: Metadata = {
 
 export default function TermsPage() {
   return (
-    <LegalPage title="Terms of Service">
+    <LegalPage
+      title="Terms of Service"
+      updatedAt={{ dateTime: "2026-12-13", label: "13 December 2026" }}
+    >
       <p>
         These terms govern the Marginalia reading service operated by Bhekani
         Khumalo. By using the service, you agree to these terms. If you do not
@@ -20,11 +23,14 @@ export default function TermsPage() {
 
       <h2>Access and cost</h2>
       <p>
-        Marginalia is free, invite-only, has no paywalled materials and carries
-        no advertisements. An invitation does not guarantee permanent access.
-        External AI providers and connected services may charge you under their
-        own terms; Marginalia does not pay those charges for you. Connecting an
-        API key may enable background work that consumes your provider credits.
+        Marginalia is free and has no ads. You can use the local reader on
+        iPhone or iPad without signing in. Hosted accounts require an
+        invitation. An invitation does not guarantee permanent access. AI, voice
+        and other connected services may charge you under their own terms.
+        Connecting a key can start background work, including indexing imported
+        articles. You pay any provider charges. A ChatGPT connection covers
+        eligible reading requests in Marginalia. Account voices use a separate
+        service.
       </p>
       <p>
         Keep your account, passkeys, recovery codes and API tokens secure. Do
@@ -99,7 +105,8 @@ export default function TermsPage() {
         You may stop using Marginalia at any time. Invited readers can delete
         their accounts in Your account. See the Privacy Policy for how deletion
         and retained copies are handled. For help or a dispute, contact Bhekani
-        Khumalo through the private channel used for your invitation.
+        Khumalo at{" "}
+        <a href="mailto:marginalia@bhekani.com">marginalia@bhekani.com</a>.
       </p>
 
       <h2>Responsibility and changes</h2>

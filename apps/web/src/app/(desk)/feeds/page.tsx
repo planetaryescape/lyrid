@@ -13,6 +13,7 @@ import {
   Skeleton,
   SkeletonBar,
 } from "@/components/in-place";
+import { ReadingListImport } from "@/components/reading-list-import";
 import { ReadwiseCard } from "@/components/readwise-card";
 import { RemoveFeedConfirm } from "@/components/remove-feed-confirm";
 import {
@@ -243,6 +244,7 @@ export default function FeedsPage() {
   return (
     <SettingsPage title="Sources">
       <ReadwiseCard />
+      <ReadingListImport />
 
       <SettingsSection
         title="Feeds"

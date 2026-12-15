@@ -12,6 +12,7 @@ import {
   query,
 } from "./functions";
 import { findImportArticle } from "./lib/articleIdentity";
+import { DEFAULT_USER_ID } from "./lib/constants";
 import {
   hasHighlightText,
   highlightIdentityState,
@@ -33,6 +34,10 @@ import { updateQueueStats } from "./readingQueue";
 
 const NOT_CONNECTED = "Readwise isn't connected";
 
+function readwiseAllowed(userId: string) {
+  return userId === DEFAULT_USER_ID || process.env.READWISE_APPROVED === "true";
+}
+
 async function savedTokenRow(ctx: Pick<QueryCtx, "db">, userId: string) {
   return ctx.db
     .query("readwiseCredentials")
@@ -50,6 +55,7 @@ export async function readwiseConnection(
 ): Promise<
   { source: "saved"; last4: string } | { source: "deployment" } | null
 > {
+  if (!readwiseAllowed(userId)) return null;
   const row = await savedTokenRow(ctx, userId);
   if (row) return { source: "saved", last4: row.last4 };
   return ownerDeploymentReadwiseToken(userId, false)
@@ -87,11 +93,17 @@ export const status = query({
       .query("readingQueueStats")
       .withIndex("by_user", (q) => q.eq("userId", ctx.readerId))
       .unique();
+    const allowed = readwiseAllowed(ctx.readerId);
     const connection = await readwiseConnection(ctx, ctx.readerId);
+    const inactive = !allowed ? await savedTokenRow(ctx, ctx.readerId) : null;
     return {
+      unavailable: allowed ? undefined : true,
       connected: connection !== null,
-      source: connection?.source ?? null,
-      last4: connection?.source === "saved" ? connection.last4 : null,
+      source: inactive ? ("saved" as const) : (connection?.source ?? null),
+      last4:
+        connection?.source === "saved"
+          ? connection.last4
+          : (inactive?.last4 ?? null),
       syncedAt: row?.readwiseSyncedAt ?? null,
       checkedAt: row?.readwiseCheckedAt ?? null,
       error: sync ? (sync.error ?? null) : (row?.readwiseError ?? null),
@@ -124,7 +136,11 @@ export const sealedToken = internalQuery({
     v.object({ ciphertext: v.string(), iv: v.string() }),
   ),
   handler: async (ctx, args) => {
-    if (!(await libraryIsActive(ctx, args.userId))) return "inactive" as const;
+    if (
+      !readwiseAllowed(args.userId) ||
+      !(await libraryIsActive(ctx, args.userId))
+    )
+      return "inactive" as const;
     const row = await savedTokenRow(ctx, args.userId);
     return row ? { ciphertext: row.ciphertext, iv: row.iv } : null;
   },
@@ -134,6 +150,8 @@ export const connect = action({
   args: { token: v.string() },
   returns: v.object({ last4: v.string() }),
   handler: async (ctx, args) => {
+    if (!readwiseAllowed(ctx.readerId))
+      throw new ConvexError("Readwise sync is unavailable for this account.");
     await requireReaderLimit(ctx, ctx.readerId, "readwiseConnect");
     const token = cleanReadwiseToken(args.token);
     // Seal first: a server without its encryption key never sends the token anywhere
@@ -161,6 +179,8 @@ export const storeToken = internalMutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
+    if (!readwiseAllowed(args.userId))
+      throw new ConvexError("Readwise sync is unavailable for this account.");
     const now = Date.now();
     const fields = {
       ciphertext: args.ciphertext,

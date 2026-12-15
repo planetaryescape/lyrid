@@ -362,6 +362,11 @@ struct DeskHand: Equatable, Sendable {
   }
 
   func prepare(_ cards: [AccountCard], with source: any DeskSource) async {
+    guard !Task.isCancelled, source.owner != nil,
+      deal.ask == nil || source.owner == deal.ask?.owner,
+      (source as? AccountReader)?.plan.inUse != true,
+      Companion.canPrepare((source as? AccountReader)?.preferences ?? .standard)
+    else { return }
     let ids = cards.filter(\.deferred).map(\.article).filter { !prepared.contains($0) }
     guard !ids.isEmpty else { return }
     prepared.formUnion(ids)

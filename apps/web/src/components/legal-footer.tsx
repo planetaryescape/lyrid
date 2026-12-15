@@ -8,6 +8,12 @@ export function LegalFooter() {
         className="mx-auto flex max-w-[1180px] flex-wrap items-center justify-center gap-x-6 text-sm text-[var(--reader-fg-soft)]"
       >
         <Link
+          href="/support"
+          className="inline-flex min-h-11 items-center underline-offset-4 hover:underline"
+        >
+          Support
+        </Link>
+        <Link
           href="/privacy"
           className="inline-flex min-h-11 items-center underline-offset-4 hover:underline"
         >

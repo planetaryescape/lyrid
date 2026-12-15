@@ -4,7 +4,7 @@ import { vi } from "vitest";
 import { components } from "../../convex/_generated/api";
 import * as aiModels from "../../convex/lib/aiModels";
 import { ownerTest, TEST_ENCRYPTION_KEY } from "../owner";
-import { CHATGPT_CLIENT, network } from "./network";
+import { network } from "./network";
 
 type Kind = "query" | "mutation" | "action";
 type Args = Record<string, Value>;
@@ -61,8 +61,8 @@ export function settings() {
     YOUVERSION_READING_ENABLED: "true",
     YOUVERSION_APP_KEY: "sample-youversion-key",
     CHATGPT_PLAN_ENABLED: "true",
-    CHATGPT_CLIENT_ID: CHATGPT_CLIENT,
-    CHATGPT_REDIRECT_URI: "https://marginalia.example.com/api/chatgpt/callback",
+    CHATGPT_CLIENT_ID: "",
+    CHATGPT_REDIRECT_URI: "",
     CHATGPT_CLIENT_SECRET: "",
     CHATGPT_HOST_ID: "",
   }))

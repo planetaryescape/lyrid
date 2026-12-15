@@ -88,6 +88,11 @@ export async function chatgptAccessToken(
       userId,
     });
     if (!row?.sealed || !row.planEnabled) return null;
+    if (row.usagePaused)
+      throw new ChatGPTRequestError(
+        429,
+        "subscription_sharing_usage_limit_exceeded",
+      );
     const connection = { id: row.id, version: row.version };
     let tokens: StoredTokens;
     try {

@@ -26,6 +26,52 @@ const OWNER_OPENAI = "sk-owner-openai-key-fixture-0001";
 const READER_OPENAI = "sk-reader-openai-key-fixture-0002";
 const READER_OPENROUTER = "sk-or-reader-openrouter-fixture-0003";
 const READER_ANTHROPIC = "sk-ant-reader-anthropic-fixture-0004";
+it("keeps unapproved services out of a guest's requests and still lets them remove a saved key", async () => {
+  const { t, reader, readerLibraryId } = await secondReaderTest(modules);
+  await saveTestCredential(t, readerLibraryId, "openrouter", READER_OPENROUTER);
+  vi.stubEnv("AI_APPROVED_PROVIDERS", "");
+  vi.stubEnv("CHATGPT_PLAN_ENABLED", "true");
+  vi.stubEnv("CHATGPT_CLIENT_ID", "test");
+  vi.stubEnv(
+    "CHATGPT_REDIRECT_URI",
+    "https://reader.example/api/chatgpt/callback",
+  );
+  const send = vi.fn();
+  vi.stubGlobal("fetch", send);
+  expect(await reader.query(api.providerCredentials.capabilities, {})).toEqual({
+    text: false,
+    embeddings: false,
+    providers: [],
+    unavailable: ["openrouter", "openai", "anthropic"],
+  });
+  expect(
+    (
+      await t.query(internal.providerCredentials.routing, {
+        userId: readerLibraryId,
+      })
+    ).credentials,
+  ).toEqual([]);
+  expect(
+    await t.query(internal.speechConnections.sealed, {
+      userId: readerLibraryId,
+      provider: "openrouter",
+    }),
+  ).toBeNull();
+  await expect(
+    reader.action(api.providerCredentials.save, {
+      allowProcessing: true,
+      provider: "openai",
+      apiKey: READER_OPENAI,
+    }),
+  ).rejects.toThrow(/unavailable/);
+  expect(await reader.query(api.chatgpt.connection, {})).toBeNull();
+  expect(send).not.toHaveBeenCalled();
+  await reader.mutation(api.providerCredentials.remove, {
+    provider: "openrouter",
+  });
+  expect(await reader.query(api.providerCredentials.list, {})).toEqual([]);
+});
+
 const embedding = Array.from({ length: 1536 }, () => 0.5);
 
 beforeEach(() => {
@@ -109,6 +155,62 @@ async function credentialRows(t: Pick<Client, "run">) {
 }
 
 describe("saving provider keys", () => {
+  it("pauses answers, search and speech for old keys until their reader allows processing", async () => {
+    const { t, owner, reader, readerLibraryId } =
+      await secondReaderTest(modules);
+    const { fetchMock } = mockProviders();
+    const id = await saveTestCredential(
+      t,
+      readerLibraryId,
+      "openrouter",
+      READER_OPENROUTER,
+    );
+    await t.run((ctx) =>
+      ctx.db.patch("providerCredentials", id, { readingAllowedAt: undefined }),
+    );
+    const [saved] = await reader.query(api.providerCredentials.list, {});
+    expect(saved.needsPermission).toBe(true);
+    const request = {
+      provider: "openrouter",
+      updatedAt: saved.updatedAt,
+      allowProcessing: true,
+    } as const;
+    const credentials = () =>
+      t.query(internal.providerCredentials.routing, {
+        userId: readerLibraryId,
+      });
+    const speech = () =>
+      t.query(internal.speechConnections.sealed, {
+        userId: readerLibraryId,
+        provider: "openrouter",
+      });
+    expect((await credentials()).credentials).toEqual([]);
+    expect(await speech()).toBeNull();
+    expect(
+      await reader.query(api.providerCredentials.capabilities, {}),
+    ).toMatchObject({ text: false, embeddings: false });
+    expect((await companion(reader)).status).toBe(409);
+    await expect(
+      owner.mutation(api.providerCredentials.allowSaved, request),
+    ).rejects.toThrow("key changed");
+    await expect(
+      reader.mutation(api.providerCredentials.allowSaved, {
+        ...request,
+        updatedAt: saved.updatedAt + 1,
+      }),
+    ).rejects.toThrow("key changed");
+    expect(fetchMock).not.toHaveBeenCalled();
+    await reader.mutation(api.providerCredentials.allowSaved, request);
+    expect((await credentials()).credentials).toHaveLength(1);
+    expect(await speech()).not.toBeNull();
+    expect(
+      (await reader.query(api.providerCredentials.list, {}))[0].needsPermission,
+    ).toBeUndefined();
+    expect(
+      await reader.query(api.providerCredentials.capabilities, {}),
+    ).toMatchObject({ text: true, embeddings: true });
+  });
+
   it("checks each key against its provider's model list and stores it sealed", async () => {
     const t = await ownerTest(modules);
     const { calls } = mockProviders();
@@ -123,6 +225,7 @@ describe("saving provider keys", () => {
     ][]) {
       expect(
         await t.action(api.providerCredentials.save, {
+          allowProcessing: true,
           provider,
           apiKey: `  ${key}\n`,
         }),
@@ -173,6 +276,7 @@ describe("saving provider keys", () => {
     const t = await ownerTest(modules);
     mockProviders(() => new Response("Incorrect API key", { status: 401 }));
     const attempt = t.action(api.providerCredentials.save, {
+      allowProcessing: true,
       provider: "openai",
       apiKey: READER_OPENAI,
     });
@@ -189,6 +293,7 @@ describe("saving provider keys", () => {
     const { fetchMock } = mockProviders();
     await expect(
       t.action(api.providerCredentials.save, {
+        allowProcessing: true,
         provider: "openai",
         apiKey: READER_OPENAI,
       }),
@@ -202,6 +307,7 @@ describe("saving provider keys", () => {
     mockProviders();
     for (const apiKey of [READER_OPENAI, OWNER_OPENAI])
       await t.action(api.providerCredentials.save, {
+        allowProcessing: true,
         provider: "openai",
         apiKey,
       });
@@ -219,6 +325,7 @@ describe("keys stay in their own library", () => {
     const { t, owner, reader } = await secondReaderTest(modules);
     mockProviders();
     await owner.action(api.providerCredentials.save, {
+      allowProcessing: true,
       provider: "openai",
       apiKey: OWNER_OPENAI,
     });
@@ -291,6 +398,7 @@ describe("models from the reader's own providers", () => {
       provider: "openrouter",
     });
     expect(await t.query(api.userSettings.getModels, {})).toEqual({
+      overrides: { quick: "openrouter:anthropic/claude-haiku-5.5" },
       selected: {
         annotations: "openai:gpt-6-luna",
         quick: "openai:gpt-6-luna",

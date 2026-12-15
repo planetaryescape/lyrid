@@ -33,7 +33,7 @@ export function useMarginMode(
     const attributes = new MutationObserver(schedule);
     attributes.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["data-notes-open"],
+      attributeFilter: ["data-notes-open", "data-reader-pane"],
     });
     const resize = new ResizeObserver(schedule);
     resize.observe(article);

@@ -5,6 +5,15 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       {
+        source: "/phonon/:path*",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, max-age=31536000, immutable",
+          },
+        ],
+      },
+      {
         source: "/.well-known/apple-app-site-association",
         headers: [{ key: "Content-Type", value: "application/json" }],
       },

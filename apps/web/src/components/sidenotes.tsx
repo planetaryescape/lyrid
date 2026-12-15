@@ -25,7 +25,7 @@ import { type MarginMode, measureGutter } from "@/lib/margin-mode";
 import { type MarkColor, markColor } from "@/lib/mark-colours";
 import { getArticleBody, getParagraphs } from "@/lib/paragraphs";
 import type { ReaderSettings } from "@/lib/reader-settings";
-import { findTextRange } from "@/lib/text-range";
+import { findOccurrenceRange, findTextRange } from "@/lib/text-range";
 import { usePrefersReducedMotion } from "@/lib/use-margin-mode";
 
 const COLLAPSED_HEIGHT = 20;
@@ -59,6 +59,7 @@ export interface SidenoteAnswer {
   text: string;
   /** The passage it answers; empty for a question about the whole article. */
   selection: string;
+  occurrence?: number;
   paragraphIndex: number | null;
 }
 
@@ -91,6 +92,7 @@ type Entry =
       label: string;
       text: string;
       selection: string;
+      occurrence?: number;
       paragraphIndex: number | null;
     }
   | { key: "waiting"; kind: "waiting" };
@@ -279,12 +281,13 @@ export function Sidenotes({
         } else {
           let range = ranges.current.map.get(entry.key);
           if (range === undefined) {
-            range = findTextRange(
+            range = findOccurrenceRange(
               body,
               entry.selection,
               entry.paragraphIndex === null
                 ? null
-                : getParagraphs(body)[entry.paragraphIndex],
+                : (getParagraphs(body)[entry.paragraphIndex] ?? null),
+              entry.occurrence,
             );
             ranges.current.map.set(entry.key, range);
           }

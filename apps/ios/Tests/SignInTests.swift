@@ -134,12 +134,20 @@ import XCTest
     let ring = ProviderKeyring()
     let openAI = ProviderKeyring.providers[1]
     let account = account([
-      "providerCredentials:list": #"[{"provider":"openai","last4":"1111"}]"#,
+      "providerCredentials:capabilities": #"{"unavailable":["anthropic"]}"#,
+      "providerCredentials:list":
+        #"[{"provider":"openai","last4":"1111","needsPermission":true,"updatedAt":4}]"#,
+      "providerCredentials:allowSaved": "null",
       "providerCredentials:save": #"{"provider":"openai","last4":"2222"}"#,
       "providerCredentials:remove": "null",
     ])
     await ring.load(account)
     XCTAssertEqual(ring.ending("openai"), "1111")
+    XCTAssertTrue(ring.unavailable.contains("anthropic"))
+    XCTAssertTrue(ring.saved[0].needsPermission == true)
+    let allowed = await ring.allow(openAI, account)
+    XCTAssertTrue(allowed)
+    XCTAssertNil(ring.saved[0].needsPermission)
     let saved = await ring.save("sk-new", for: openAI, account)
     XCTAssertTrue(saved)
     XCTAssertEqual(ring.ending("openai"), "2222")

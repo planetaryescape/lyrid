@@ -163,7 +163,7 @@ const TASKS: Record<CompanionRequest["mode"], string> = {
   simplify:
     "Rewrite the highlighted passage in plain, everyday language a curious non-expert would follow. The first sentence is the plain-language rewrite itself. Afterwards, briefly note any nuance the simpler version loses, if it matters. Keep it to one short paragraph.",
   define:
-    "Define the selected word or phrase, rather than explaining the whole argument. Start with its ordinary dictionary-style meaning and part of speech. Then identify the precise sense in this sentence and article, including technical, idiomatic or figurative usage, citing the surrounding paragraph. If several words are selected, treat an idiom as a unit; otherwise identify the key term and name it explicitly. Briefly give etymology only when you know it reliably and it helps; acknowledge uncertainty rather than inventing an origin. Offer two or three synonyms or short substitute phrases that fit the grammar, tone and meaning of this actual sentence, showing the relevant sentence fragment with each replacement and noting any change in nuance. If no faithful substitute exists, say so. Be brief: answer in a line or two, and leave out any part (etymology, synonyms) that does not earn its place in that space. Prioritize meaning and context.",
+    "Start with one short sentence that gives the meaning of the word or phrase as used here. Write a self-contained definition for the reader’s dictionary, including the part of speech when useful. Treat idioms as a unit. Use the highlighted sentence, even if the word appears elsewhere. If the context is ambiguous, say what is uncertain. Give one or two natural substitutes if they fit. Show the sentence fragment with each replacement and mention any change of meaning. Only add etymology when useful and reliable. Acknowledge uncertainty rather than inventing an origin. Keep it to a line or two. Cite the relevant paragraph after the definition.",
   ask: "Answer the reader's question about the highlighted passage. Be as long as the question needs and no longer.",
   article:
     "Answer the reader's question about the article as a whole. Draw on whichever parts of the article bear on it, citing them by ¶. Be as long as the question needs and no longer.",
@@ -518,7 +518,7 @@ export function buildCompanionPrompt(
           "",
         ];
   const usage =
-    request.mode === "define" && request.sentence
+    request.mode !== "article" && request.sentence
       ? [
           `The selected usage is in this sentence: "${request.sentence}"${
             request.occurrence

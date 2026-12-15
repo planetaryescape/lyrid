@@ -16,7 +16,7 @@ struct ArgumentPanel: View {
     story.paragraphs.reduce(0) { $0 + $1.split(whereSeparator: \.isWhitespace).count }
   }
   private var canWrite: Bool {
-    story.sync != nil && story.sync?.unit == nil && account.owner != nil
+    !account.deviceAnswers && story.sync != nil && story.sync?.unit == nil && account.owner != nil
       && account.owner == story.accountID
   }
 

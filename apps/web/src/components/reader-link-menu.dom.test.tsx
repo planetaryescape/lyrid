@@ -139,6 +139,21 @@ describe("ReaderLinkMenu", () => {
     expect(button(/Saved/)).toBeTruthy();
   });
 
+  it("distinguishes a saved link from a downloaded copy", async () => {
+    mocks.found = null;
+    mocks.add.mockResolvedValue({
+      articleId: "a2",
+      alreadyExists: false,
+      needsText: true,
+    });
+    mocks.save.mockResolvedValue("s2");
+    await open();
+    await act(async () => button(/Save for later/).click());
+    expect(document.querySelector('[role="status"]')?.textContent).toContain(
+      "Only the link is saved",
+    );
+  });
+
   it("saves only once when Save is pressed again before the first save settles", async () => {
     mocks.found = null;
     let finish: (id: string) => void = () => {};

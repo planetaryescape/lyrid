@@ -96,14 +96,16 @@ struct TaggedEntry: Decodable {
     let args = ["query": term]
     async let titles: [SearchEntry]? = try? account.query("titleSearch:matchTitles", args)
     async let text: [SearchEntry]? = try? account.query("titleSearch:matchText", args)
-    async let topics: Matches? = try? account.invoke("action", "library:find", ["question": term])
+    let exact = account.deviceAnswers
+    async let topics: Matches? =
+      exact ? nil : try? account.invoke("action", "library:find", ["question": term])
     let (byTitle, byText) = await (titles, text)
     let quick = (byTitle ?? []) + (byText ?? [])
     guard current == generation, account.owner == owner, !Task.isCancelled else { return }
     rows = Self.merged(quick)
     let found = await topics
     guard current == generation, account.owner == owner, !Task.isCancelled else { return }
-    failed = found == nil || byTitle == nil || byText == nil
+    failed = (!exact && found == nil) || byTitle == nil || byText == nil
     partial = found?.more == true
     rows = Self.merged(quick + (found?.matches ?? []))
   }

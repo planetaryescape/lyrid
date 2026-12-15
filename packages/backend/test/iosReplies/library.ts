@@ -27,8 +27,21 @@ export async function openAccount({ t, reply }: SampleAccount) {
   await reply("query", "ownerSetup:status");
   await reply("mutation", "ownerSetup:finish");
   await reply("action", "providerCredentials:save", {
+    allowProcessing: true,
     provider: "openrouter",
     apiKey: "sample-openrouter-key-for-tests-7Qx2",
+  });
+  const key = await t.run((ctx) =>
+    ctx.db
+      .query("providerCredentials")
+      .withIndex("by_userId_and_provider", (q) => q.eq("userId", userId))
+      .first(),
+  );
+  if (!key) throw new Error("Missing saved test key");
+  await reply("mutation", "providerCredentials:allowSaved", {
+    provider: "openrouter",
+    updatedAt: key.updatedAt,
+    allowProcessing: true,
   });
   await reply("mutation", "bible:setPreferences", {
     enabled: true,

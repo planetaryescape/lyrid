@@ -6,7 +6,7 @@ import XCTest
     account("Settings")
     settled("settings")
     for (link, title) in [
-      ("Signing in", "Signing in"), ("AI provider keys", "AI provider keys"),
+      ("Signing in", "Signing in"), ("Reading services", "Reading services"),
       ("Reading sources", "Sources"),
     ] {
       tap(link)

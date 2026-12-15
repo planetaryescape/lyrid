@@ -22,14 +22,6 @@ export const GAP_MS = 350;
 export const GAP_AFTER_HEADING_MS = 700;
 const GAP_RESTART_AFTER_SECONDS = 3;
 
-/**
- * The items for a listen that starts at block `start`. Blocks that are skipped
- * (`null`) give none. What is heard first is capped at 300 units so the voice
- * starts quickly (D-TTS-023): the spoken title `intro` when a listen starts from
- * the top, and the first block that will be read at or after `start`, which
- * begins with a lead item. Every other block is packed as usual. Earlier blocks
- * are included, so previous can go back past the start.
- */
 export function buildQueue(
   blocks: readonly (SpokenBlock | null)[],
   start: number,
@@ -68,7 +60,9 @@ export function buildQueue(
       true,
       "heading",
     );
-  const lead = blocks.findIndex((block, index) => block && index >= start);
+  const lead = items.length
+    ? -1
+    : blocks.findIndex((block, index) => block && index >= start);
   blocks.forEach((block, index) => {
     if (!block) return;
     if (block.kind === "code") {

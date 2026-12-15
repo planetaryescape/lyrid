@@ -10,7 +10,7 @@ struct PlayerBar: View {
       if let failure = player.failure {
         VStack(alignment: .leading, spacing: 0) {
           Text(failure).font(.footnote).fixedSize(horizontal: false, vertical: true)
-          if player.natural {
+          if player.fromAccount {
             Button("Use device voice") { player.start(story, at: player.index) }
               .buttonStyle(DeskLink())
           }
@@ -23,7 +23,7 @@ struct PlayerBar: View {
             Text(story.title).font(.headline).lineLimit(1)
             Text(
               (player.preparing ? "Preparing · " : player.playing ? "" : "Paused · ")
-                + "Paragraph \(player.index + 1) of \(story.paragraphs.count)"
+                + "\(player.voiceName) · ¶\(player.index + 1) of \(story.paragraphs.count)"
             ).font(.caption)
               .foregroundStyle(DeskColor.muted)
           }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -41,6 +41,7 @@ struct PlayerBar: View {
         Button("Next paragraph", systemImage: "forward.end.fill") { player.seek(player.index + 1) }
           .disabled(player.index == story.paragraphs.count - 1).buttonStyle(RoomyIcon())
         Menu {
+          Text(player.voiceName)
           Button("Follow along", systemImage: "text.line.first.and.arrowtriangle.forward") {
             open()
             player.followRequest += 1
@@ -52,7 +53,7 @@ struct PlayerBar: View {
               }
             }
           }
-          if player.natural {
+          if player.fromAccount {
             Button("Use Device voice", systemImage: "iphone") {
               player.start(story, at: player.index)
             }

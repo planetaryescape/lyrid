@@ -309,6 +309,31 @@ enum ReaderError: String, LocalizedError {
         "This device couldn’t save your change. Check its free space, then try again.")
   }
 
+  func removeDownloads(for account: String) throws -> (removed: [Story], kept: [Story]) {
+    let store = try opened()
+    let file = directory.appending(path: "Library.json")
+    var removed = (stories + hidden + twins).filter { $0.accountID == account }
+    if FileManager.default.fileExists(atPath: file.path) {
+      let saved = try JSONDecoder().decode([Story].self, from: Data(contentsOf: file))
+      let kept = saved.filter { $0.accountID != account }
+      if kept.count != saved.count {
+        removed += saved.filter { $0.accountID == account }
+        try JSONEncoder().encode(kept).write(to: file, options: .atomic)
+      }
+    }
+    let visible = stories.filter { $0.accountID != account }
+    let other = hidden.filter { $0.accountID != account }
+    let paired = twins.filter { $0.accountID != account }
+    let kept = visible + other + paired
+    turn += 1
+    try store.commit(kept, turn: turn)
+    stories = visible
+    hidden = other
+    twins = paired
+    reading.subtract(removed.map(\.id))
+    return (removed, kept)
+  }
+
   func save() {
     guard store != nil || !stories.isEmpty else { return }
     do {

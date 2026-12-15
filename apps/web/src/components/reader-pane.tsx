@@ -18,12 +18,14 @@ export function ReaderPane({
   onClose,
   children,
   focusFallback,
+  leavingForSource,
   style,
 }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
   focusFallback?: RefObject<HTMLElement | null>;
+  leavingForSource?: RefObject<boolean>;
   style?: React.CSSProperties & { [key: `--${string}`]: string | number };
 }) {
   const paneRef = useRef<HTMLDialogElement>(null);
@@ -89,14 +91,15 @@ export function ReaderPane({
     return () => {
       media.removeEventListener("change", syncModal);
       window.cancelAnimationFrame(openFrame);
-      const beforeClose = captureAnchor();
+      const beforeClose = leavingForSource?.current ? null : captureAnchor();
       delete root.dataset.readerPane;
       root.dataset.readerPaneClosing = "";
       window.setTimeout(() => {
         if (!root.hasAttribute("data-reader-pane"))
           delete root.dataset.readerPaneClosing;
       }, 240);
-      window.requestAnimationFrame(() => restoreAnchor(beforeClose));
+      if (beforeClose)
+        window.requestAnimationFrame(() => restoreAnchor(beforeClose));
       const active = document.activeElement;
       const shouldRestoreFocus =
         active === document.body || Boolean(pane?.contains(active));
@@ -109,7 +112,7 @@ export function ReaderPane({
       if (pane?.open) pane.close();
       if (shouldRestoreFocus) returnTarget?.focus({ preventScroll: true });
     };
-  }, [focusFallback, mounted]);
+  }, [focusFallback, leavingForSource, mounted]);
 
   const onKeyDownCapture = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key !== "Escape" || event.nativeEvent.isComposing) return;

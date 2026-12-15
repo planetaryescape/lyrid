@@ -14,50 +14,46 @@ export default function PrivacyPage() {
       updatedAt={{ dateTime: "2026-12-14", label: "14 December 2026" }}
     >
       <p>
-        Marginalia is a free, invite-only reading app operated by Bhekani
-        Khumalo. This policy describes this service, not independently hosted
-        copies of its open-source code. Marginalia has no advertisements and
-        does not sell your personal data.
+        Bhekani Khumalo runs Marginalia. You can read on your iPhone or iPad
+        without an account. The hosted library is free and requires an
+        invitation. Independent copies have their own operators. We have no ads
+        and we don’t sell your personal data.
       </p>
 
       <h2>What we store and why</h2>
       <ul>
         <li>
-          <strong>Account and access details:</strong> your name, email,
-          authentication records and sessions. Requesting access also stores
-          your request and any optional note so the operator can manage invites.
-          Passwords are stored as hashes; passkey private keys stay with your
-          device or password manager.
+          We use your name, email, access request and optional note to manage
+          invitations. Sign-in records can include your IP address, browser and
+          device details. We hash passwords. Your passkey private keys stay with
+          your device or password manager.
         </li>
         <li>
-          <strong>Your reading library:</strong> subscriptions, article URLs and
-          content, saved Bible passages, highlights, notes, questions, AI
-          responses, private Bible Study selections, runs, findings and
-          evidence, saved Scripture references and their source connections,
-          ratings and reading activity. These support reading, progress,
-          recommendations and search, including a semantic index of your content
-          when an embedding provider is connected.
+          Your account can hold subscriptions, article links, files and text,
+          saved passages, notes, highlights, questions, answers you keep,
+          definitions, study results and reading history. We use your ratings
+          and reading activity to suggest what to read and to measure which
+          suggestions help. We can store search terms and numerical
+          representations of searches and content to find related material.
         </li>
         <li>
-          <strong>Settings and integrations:</strong> your preferences and any
-          credentials you connect. Saved AI-provider keys and Readwise tokens
-          are encrypted on the server. This is not end-to-end encryption: the
-          service must decrypt them to make the requests you enable.
+          We store your settings and encrypt saved provider keys and connection
+          tokens on the server. The service decrypts them when it contacts the
+          providers you enable.
         </li>
         <li>
-          <strong>Technical information:</strong> hosting and backend services
-          process connection information and operational logs to run and debug
-          the app. Logs can include article URLs, titles and provider errors.
+          We keep import failures and technical logs to diagnose problems. These
+          can include article URLs, titles, request identifiers, response times
+          and provider errors.
         </li>
       </ul>
 
       <h2>When data leaves Marginalia</h2>
       <p>
-        Vercel hosts the web app; Convex stores application data and runs the
-        backend and authentication. Authorized operators can access stored data
-        for administration and support. Account-level access controls separate
-        readers&apos; libraries; they do not make data unreadable to the
-        operator.
+        Vercel hosts the web app. Convex stores application data and runs the
+        backend and authentication. Account permissions separate readers’
+        libraries. Authorized operators can access stored data for support and
+        administration.
       </p>
       <p>
         When two readers add the same text, Marginalia stores one copy of it,
@@ -75,13 +71,37 @@ export default function PrivacyPage() {
         own notes and library are written separately and stay in your library.
       </p>
       <p>
-        AI features send article or passage text, your questions and relevant
-        notes, highlights or conversation context to your connected providers.
-        Supported providers include OpenAI, Anthropic and OpenRouter; OpenRouter
-        forwards requests to the model provider. Requests may fall back to
-        another available model. Importing articles or connecting a provider can
-        also start background annotation and embedding work; AI processing is
-        not limited to messages you explicitly send in chat.
+        When you enable an online model, it can receive reading text, questions,
+        recent conversation, notes and highlights. We support OpenAI, including
+        eligible ChatGPT plans, Anthropic and OpenRouter. OpenRouter forwards
+        requests to the model provider. If a model can’t answer, Marginalia can
+        try another connected model. Connecting a provider or adding reading
+        material can start automatic annotations and indexing. These can use
+        provider credits even when you haven’t asked a question.
+      </p>
+      <p>
+        Account voices send passages to your selected speech service. This can
+        be xAI, Deepgram, OpenRouter and its voice providers, or the configured
+        OpenAI-compatible service you choose. A separate text model may prepare
+        the passages first. Device speech uses an installed voice or an English
+        voice that runs on your device. The web reader downloads the voice files
+        from this site. If you turn on AI text preparation for that voice, it
+        also sends passages to a connected model. Reading aloud uses text. It
+        doesn’t record your microphone.
+      </p>
+      <p>
+        English dictionary lookup runs on your device. The web reader requests
+        the same dictionary file for everyone. That request leaves out your
+        selected word and the page you’re reading. An AI explanation uses the
+        model settings described above. For the operator’s own online AI
+        definitions, Marginalia also checks the word alone at dictionaryapi.dev.
+      </p>
+      <p>
+        An installed browser model can answer locally when online help is
+        unavailable. Saving a definition or keeping an answer in your account
+        still sends it to Marginalia. We keep on-device conversations out of
+        online follow-ups, AI search and generated suggestions. Disconnect a
+        provider in Your account to stop new requests through that connection.
       </p>
       <p>
         Deep Study sends public-domain WEB verses, chapter context, relevant
@@ -102,9 +122,8 @@ export default function PrivacyPage() {
         Providers apply their own privacy, retention and model-training terms.
         Do not submit sensitive material unless you are comfortable with those
         terms. Where enabled, optional web lookup also sends search queries to
-        external services. If you connect a ChatGPT plan, OpenAI models use it
-        before your API keys. Marginalia encrypts the connection on the server.
-        Disconnect it at any time.
+        external services. If you connect a ChatGPT plan on your device, your
+        device keeps the sign-in tokens. You can disconnect at any time.
       </p>
       <p>
         When you are signed in to the iPhone or iPad app, it sends passages you
@@ -114,12 +133,19 @@ export default function PrivacyPage() {
         or choose This device only in the app&apos;s Settings.
       </p>
       <p>
-        Connecting Readwise imports documents and highlights. Reading and
-        highlight actions can sync changes back to Reader. Disconnecting stops
-        future sync but does not remove earlier imports. Opening article or
-        Scripture sources contacts their providers. Bible reading is off by
-        default; enabling it allows passage retrieval, and Bible marginalia are
-        requested separately. Third-party sites and services have their own
+        Your browser reads a reading-list export locally. When you confirm an
+        import, it sends the selected links and metadata to your account,
+        including notes if you selected them. We fetch articles from their
+        publishers. An indexing provider may receive article text. A connected
+        Instapaper account can supply bookmarks for import. Readwise can supply
+        documents, including newsletters, and highlights. Reading and highlight
+        actions can sync changes back to Readwise Reader. Disconnecting stops
+        future sync and leaves earlier imports in place.
+      </p>
+      <p>
+        Opening an article or Scripture source contacts its provider. Bible
+        reading is off by default. Enabling it allows passage retrieval. You
+        request Bible marginalia separately. Third-party services have their own
         policies.
       </p>
       <p>
@@ -161,76 +187,72 @@ export default function PrivacyPage() {
 
       <h2>Reading on iPhone and iPad</h2>
       <p>
-        From build 3, the app saves account articles and book chapters on your
-        device. When you reconnect to the same account, the app sends your
-        reading position, reading time, highlights, notes, ratings, reflections,
-        saved items and answers you keep to your account. Signing out hides
-        those downloads. Signing back in restores access. If you reopen the app
-        offline before signing out, you can unlock downloads with your device
-        passcode, Face ID or Touch ID. Device backups can include them.
+        The app stores downloaded articles and book chapters on your device.
+        When you reconnect to the same account, the app syncs reading position,
+        highlights, notes, ratings, reflections, definitions and answers you
+        choose to sync. Reading time and page counts are off by default. Turn on
+        Count reading time and pages in Settings to share reading time and the
+        parts of each article you saw for goals and stats. Turn it off to stop
+        sharing future counts. Your place still syncs, including the time of
+        that update. Signing out hides account downloads. Signing back in
+        restores access. If you go offline while signed in, you can unlock
+        downloads with your passcode, Face ID or Touch ID. Device backups can
+        include these copies.
       </p>
       <p>
-        From build 5, imported PDFs leave the original file in place. Extracted
-        text and page numbers stay on the device. The share extension holds
-        compressed text in the Keychain until import. When you choose the
-        account companion, your account providers receive the article context
-        and question. Definitions for account articles sync the word, sentence
-        and meaning to your account. Apple Dictionary results stay outside
-        Marginalia.
+        The share extension holds links, Safari page copies and compressed PDF
+        text in the Keychain until import or removal. Your device contacts sites
+        directly for shared links. If a download fails, the app can try again in
+        a private browser on your device. When a site needs your help, you can
+        open it and review the article text. If you choose Save to account, the
+        title and text join the link in your account. Imported PDF text and page
+        numbers stay on the device. Local copies of pasted text, links and files
+        remain readable to anyone who can open the app, even after you sign out.
       </p>
       <p>
-        From build 8, Ask, Explain, Summarize and Define use your account
-        providers first while you are signed in, for articles saved only on the
-        device too, and use the device when they cannot answer. Choose This
-        device only in Settings to keep that text on the device. Define also
-        looks up a single English word, without the sentence or your identity,
-        at dictionaryapi.dev. When you share a page from Safari, the share
-        extension holds its compressed text in the Keychain until Marginalia
-        opens. If a site refuses a download, the app opens the page in a hidden
-        browser on your device. If you save that page to your account, the app
-        sends the page to Marginalia.
+        When you sign in, Ask, Explain, Summarize and Define can send the title,
+        your question and reading text to your account models, including text
+        from local articles. Choose This device only in Settings to process
+        questions locally. Marginalia tries Gemma if installed, then Apple’s
+        model when available. This also turns off Ask your library and AI topic
+        search on this device. Searching your account by title or text still
+        sends the search to Marginalia. Your online voice and automatic
+        processing of the account library have separate settings. Account notes,
+        definitions and answers you keep can still sync. The English dictionary
+        works offline. Looking up a word in the built-in dictionary alone
+        doesn’t send the word to a provider.
       </p>
       <p>
-        From build 4, the app also sends which parts of an account article were
-        visible and for how long to estimate pages read. If you choose natural
-        narration, the app sends the article text to your account’s narration
-        providers. Device voice works offline.
+        If you choose Add to account for an EPUB, Marginalia uploads the file
+        and its name to prepare chapters for your library. Spotlight can index
+        article text and notes on your device. Widgets and shortcuts can show
+        titles on your Home Screen or Lock Screen.
       </p>
       <p>
-        Pasted text, links saved only on this device and downloads from earlier
-        builds stay separate. Anyone who can open the app can read these local
-        copies, even after you sign out. Deleting the app can erase local work
-        and changes waiting to sync.
-      </p>
-      <p>
-        Sharing a link saves it in the Keychain until the app downloads it or
-        you remove it. The app contacts the article site directly. To download
-        unread articles in bulk, the app sends your sign-in details to
-        reader.bhekani.com and does not save your password. The companion for
-        downloads uses Apple’s on-device model. Deleting a download leaves the
-        article in your account if you already saved it there. A link or text
-        saved only on this device may be your only copy.
+        If you choose to download Gemma, your device contacts Hugging Face and
+        its file hosts. They receive the model request and connection details
+        such as your IP address. The model download contains no reading
+        material. You can remove the model in Settings. Device voice works
+        offline.
       </p>
 
       <h2>Retention and your choices</h2>
       <p>
-        Library data stays available until removed or your account is deleted;
-        archiving an article is not deletion. Invited readers can use Your
-        account → Delete my account to end access and start background removal
-        of their library, saved credentials and sign-in records. The
-        operator&apos;s own account requires administrative handling. Copies
-        already held in backups, logs or external providers are not necessarily
-        removed at the same time. This policy does not promise an immediate
-        purge or a fixed backup-retention period.
+        Archiving keeps your article. To delete your account, open Your account
+        → Delete my account, type DELETE and confirm. Access ends immediately
+        and we remove the library, saved credentials and sign-in records in the
+        background. The operator handles their own account separately. Deleting
+        your account in the iOS app also removes that account’s downloads on
+        this device, including unsynced changes. Copies on other devices, in
+        backups, logs and external services can outlast account deletion.
+        Removing the app can erase local work.
       </p>
       <p>
-        You can disconnect integrations and disable Bible reading in settings;
-        doing so does not erase saved notes or passages. For access, correction,
-        a copy of your data, deletion of an access request, or other privacy
-        requests, contact Bhekani Khumalo through the private channel you used
-        to obtain your invitation. If you run your own copy, contact its
-        operator instead. Do not post account details, credentials or private
-        reading material in public GitHub issues.
+        For access, correction, a copy of your data, removal of an access
+        request or other privacy questions, email{" "}
+        <a href="mailto:marginalia@bhekani.com">marginalia@bhekani.com</a>. If
+        you use an independent copy, contact its operator. Keep credentials and
+        personal reading material out of email and public issues.
       </p>
       <p>
         Your rights depend on applicable data-protection law and may include

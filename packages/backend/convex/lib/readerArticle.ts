@@ -16,6 +16,7 @@ export function readerArticle(article: Doc<"articles">) {
     annotationStatus: article.annotationStatus,
     extractionStatus: article.extractionStatus,
     uploadedFileName: article.uploadedFileName,
+    readingList: article.readingList,
     bookUnitCount: article.bookUnitCount,
     finishedAt: article.finishedAt,
     bible: article.bible,

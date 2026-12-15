@@ -162,6 +162,34 @@ describe("splitSpoken", () => {
 });
 
 describe("splitLeading", () => {
+  it("keeps numbers intact and avoids an isolated opening clause", () => {
+    for (const opening of [
+      "Yes,",
+      "An estimate of 1,200 participants",
+      "The price was 2.50",
+    ]) {
+      const sentence = `${opening + " supports the same conclusion".repeat(30)}.`;
+      for (const parts of [
+        splitLeading(sentence, "en"),
+        splitSpoken(sentence, "en", 300),
+      ]) {
+        expect(parts[0].length).toBeGreaterThan(250);
+        expect(parts[0].startsWith(opening)).toBe(true);
+        expect(parts.join(" ")).toBe(sentence);
+      }
+    }
+  });
+
+  it("respects a provider limit shorter than the lead", () => {
+    const parts = splitLeading(
+      "A short sentence. And another, then another.",
+      "en",
+      300,
+      20,
+    );
+    expect(parts.every((part) => part.length <= 20)).toBe(true);
+  });
+
   it("keeps a block that fits in the lead as one item", () => {
     expect(splitLeading(longProse(3), "en")).toHaveLength(1);
   });

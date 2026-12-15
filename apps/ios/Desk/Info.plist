@@ -68,6 +68,8 @@
 	<true/>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Unlock your downloaded reading when you are offline.</string>
+	<key>PlanKeychainGroup</key>
+	<string>$(AppIdentifierPrefix)xyz.planetaryescape.Marginalia</string>
 	<key>UIAppFonts</key>
 	<array>
 		<string>Literata.ttf</string>

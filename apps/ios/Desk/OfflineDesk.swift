@@ -556,15 +556,14 @@ struct OfflineDesk: View {
       }
     } else if library.stories.isEmpty {
       message(
-        "Start with your account.",
-        "Your desk then offers one article for the time you have. You can also paste a link in the field below."
+        "Start with a piece you’ve saved.",
+        "Paste a link or text, or open a PDF. You can listen and take notes without an account."
       ) {
-        Button("Sign in", action: signIn)
-          .buttonStyle(DeskButton(primary: true))
-        HStack(spacing: 24) {
-          Button("Add an article", action: add)
-          Button("Get my unread articles", action: importAccount)
-        }.buttonStyle(DeskLink())
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: 12) { firstActions }.fixedSize(horizontal: true, vertical: false)
+          VStack(alignment: .leading, spacing: 8) { firstActions }
+        }
+        Button("Sign in to sync your library", action: signIn).buttonStyle(DeskLink())
       }
     } else {
       message("You have read everything here.", "New unread articles arrive here on their own.") {
@@ -572,6 +571,11 @@ struct OfflineDesk: View {
         others
       }
     }
+  }
+
+  @ViewBuilder private var firstActions: some View {
+    Button("Add an article", action: add).buttonStyle(DeskButton(primary: true))
+    Button("Open a PDF", action: choose).buttonStyle(DeskButton())
   }
 
   private var unlocked: Bool { library.activeAccount != nil }

@@ -256,6 +256,7 @@ export async function currentEdge(ctx: Db, args: EdgeRequest) {
       aVia: a.kind === "vault" ? a.id : undefined,
       bVia: b.kind === "vault" ? b.id : undefined,
     },
+    deviceAnswer: Boolean(a.deviceAnswer || b.deviceAnswer),
     structural: await pairReasons(ctx, args.userId, a, b),
     // Historical rows intentionally retain the old 600-character policy. New
     // rows use exact identity, even if their claim has subsequently been purged.

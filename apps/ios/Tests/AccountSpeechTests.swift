@@ -18,6 +18,51 @@ import os
       SpeechSegment.split([String(repeating: "x", count: 2100)]).map(\.text).joined().count, 2100)
   }
 
+  func testTheVoiceFollowsTheOriginalTextAcrossRepeatedWordsAndSwitchingToOffline() throws {
+    let text = String(repeating: "  The café opened at dawn.  A violin played.  ", count: 60)
+    let lines = ["\n  Before dawn ", text, "Goodbye."]
+    let reader = AccountReader()
+    reader.owner = "reader"
+    var story = Story(title: "Voices", paragraphs: lines)
+    story.sync = ReaderSync(article: "id")
+    story.accountID = reader.owner
+    let online = try XCTUnwrap(AccountSpeech(story: story, account: reader))
+    online.cursor = 2
+    let offline = try XCTUnwrap(LocalSpeech(story: story, selected: "Maeve", resuming: online))
+    XCTAssertEqual(
+      offline.segments[offline.cursor].range?.location, online.segments[2].range?.location)
+    for clips in [online.segments, offline.segments] {
+      var end = 0
+      for part in clips where part.paragraph == 1 {
+        let range = try XCTUnwrap(part.range)
+        XCTAssertGreaterThanOrEqual(range.location, end)
+        XCTAssertEqual((text as NSString).substring(with: range), part.text)
+        end = NSMaxRange(range)
+      }
+      XCTAssertEqual(end, text.utf16.count - 2)
+    }
+  }
+
+  func testSentenceCuesPreserveParagraphOffsetsAcrossClips() throws {
+    let text = String(repeating: "A café by the sea. A story about a house. ", count: 50)
+    let segments = SpeechSegment.split([text], limit: 420)
+    XCTAssertGreaterThan(segments.count, 1)
+    let cues = segments.flatMap(\.sentences)
+    XCTAssertEqual(cues.count, 100)
+    for (i, range) in cues.enumerated() {
+      XCTAssertEqual(
+        (text as NSString).substring(with: range).trimmed,
+        i.isMultiple(of: 2) ? "A café by the sea." : "A story about a house.")
+    }
+  }
+
+  func testTheLineOnlyMovesWhenTheVoiceLeavesTheReadingArea() {
+    let line = SpokenLine(center: 800)
+    XCTAssertNil(line.target(top: -450, origin: 40, height: 600))
+    XCTAssertEqual(line.target(top: -50, origin: 40, height: 600), 648)
+    XCTAssertNil(line.target(top: 0, origin: 0, height: 0))
+  }
+
   func testDeviceOnlyTextCannotUseAccountAudio() {
     let reader = AccountReader()
     reader.owner = "me"
@@ -151,13 +196,41 @@ import os
         title: "Test", paragraphs: [long, long], accountID: "me", sync: ReaderSync(article: "id")),
       at: 1, account: reader)
     XCTAssertTrue(player.natural)
-    for _ in 0..<150 where player.natural && player.playing {
+    for _ in 0..<150 where player.fromAccount && player.playing {
       try await Task.sleep(for: .milliseconds(100))
     }
-    XCTAssertFalse(player.natural)
+    XCTAssertFalse(player.fromAccount)
+    XCTAssertEqual(player.voiceName, "Maeve")
     XCTAssertTrue(player.playing)
     XCTAssertEqual(player.index, 1)
     XCTAssertTrue(player.failure?.contains("device voice") == true)
+  }
+
+  func testSkippingWhilePausedChangesPositionWithoutSpeakingOrRequestingAnotherClip() async throws {
+    let account = AccountReader(preferences: UserDefaults(suiteName: UUID().uuidString)!)
+    account.owner = "me"
+    var requests = 0
+    account.transport = { _, _, _ in
+      requests += 1
+      throw ReaderError.service
+    }
+    let player = Narrator()
+    defer { player.stop() }
+    let story = Story(
+      title: "Test", paragraphs: [long, long, long], accountID: "me",
+      sync: ReaderSync(article: "id"))
+    player.start(story, at: 0, account: account)
+    player.pause()
+    player.seek(2)
+    XCTAssertEqual(player.index, 2)
+    XCTAssertFalse(player.playing)
+    player.previous()
+    XCTAssertEqual(player.index, 1)
+    XCTAssertFalse(player.playing)
+    try await Task.sleep(for: .milliseconds(100))
+    XCTAssertEqual(requests, 0)
+    player.start(story, at: 2)
+    XCTAssertTrue(player.playing)
   }
 
   func testRemovingHeadphonesPausesOnTheMainThread() async throws {
@@ -203,9 +276,9 @@ import os
     XCTAssertTrue(player.preparing)
     XCTAssertTrue(player.natural)
     locked = true
-    for _ in 0..<100 where player.natural { try await Task.sleep(for: .milliseconds(20)) }
-    XCTAssertFalse(player.natural)
-    XCTAssertFalse(player.preparing)
+    for _ in 0..<100 where player.fromAccount { try await Task.sleep(for: .milliseconds(20)) }
+    XCTAssertFalse(player.fromAccount)
+    XCTAssertEqual(player.voiceName, "Maeve")
     XCTAssertTrue(player.playing)
   }
 

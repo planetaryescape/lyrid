@@ -55,6 +55,7 @@ export function answerNotes(
       label: labelOf(a, Boolean(a.savedId)),
       text: answerText(a.turns),
       selection: a.selection,
+      occurrence: a.occurrence,
       paragraphIndex: a.paragraphIndex,
     });
   }
@@ -66,6 +67,7 @@ export function answerNotes(
       label: labelOf(doc, doc.keptAt !== undefined),
       text: answerText(doc.turns),
       selection: doc.selection,
+      occurrence: doc.occurrence,
       paragraphIndex: doc.paragraphIndex ?? null,
     });
   }

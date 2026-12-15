@@ -47,6 +47,7 @@ export async function askQuestions(
     text: text[0],
     kind: "prose",
   });
+  await reply("action", "speech:sample", { voice: DEFAULT_SPEECH_VOICE });
   await reply("action", "speech:clip", {
     articleId: harbour,
     text: "Every harbour keeps two records.",

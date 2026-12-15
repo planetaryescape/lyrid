@@ -74,13 +74,21 @@ extension AccountReader {
       updated.saved = try await query("savedArticles:isSaved", article)
     }
     state.saved = updated.saved ?? false
-    let samples = (start.readingTimes ?? [:]).values.sorted { $0.start < $1.start }
+    let collected = (start.readingTimes ?? [:]).values
+    let samples = collected.filter { sample in
+      guard let since = measuringSince[owner] else { return false }
+      return sample.start >= since
+    }.sorted { $0.start < $1.start }
     if !samples.isEmpty {
       for sample in samples {
+        guard self.owner == owner else { throw ReaderError.login }
+        guard let since = measuringSince[owner], sample.start >= since else { break }
         try await checkpoint(
           updated, state: &state, sample: sample, last: sample.id == samples.last?.id)
       }
-    } else if updated.position != state.position || updated.finished != state.finished {
+    }
+    if updated.position != state.position || updated.finished != state.finished {
+      guard self.owner == owner else { throw ReaderError.login }
       try await checkpoint(updated, state: &state)
     }
     var prompts: ReflectionPrompts?
@@ -175,7 +183,7 @@ extension AccountReader {
     updated.mergeThreads(from: start, now: now, state: &state)
     updated.pageSource = now.pageSource
     updated.readingTimes = now.readingTimes
-    for sample in samples where updated.readingTimes?[sample.id] == sample {
+    for sample in collected where updated.readingTimes?[sample.id] == sample {
       updated.readingTimes?[sample.id] = nil
     }
     updated.summary = now.summary
@@ -183,7 +191,9 @@ extension AccountReader {
     updated.sync = state
     library.stories[index] = updated.holdingOnlyItsOwnWords()
     try await library.persistAside()
-    if updated.dictionaryLookups?.isEmpty == false { try await flushDefinitions(id) }
+    if updated.dictionaryLookups?.contains(where: { $0.localOnly != true }) == true {
+      try await flushDefinitions(id)
+    }
     if let latest = library.stories.first(where: { $0.id == id }), state.pending(latest) {
       queueSync()
     }

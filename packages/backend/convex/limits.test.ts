@@ -23,11 +23,13 @@ describe("per-reader limits", () => {
     vi.stubGlobal("fetch", provider);
     for (let i = 0; i < 10; i++)
       await reader.action(api.providerCredentials.save, {
+        allowProcessing: true,
         provider: "openai",
         apiKey: `sk-reader-openai-key-fixture-${i}000`,
       });
     await expect(
       reader.action(api.providerCredentials.save, {
+        allowProcessing: true,
         provider: "openai",
         apiKey: "sk-reader-openai-key-fixture-9999",
       }),
@@ -35,6 +37,7 @@ describe("per-reader limits", () => {
     expect(provider).toHaveBeenCalledTimes(10);
     // Another reader's budget is separate
     await owner.action(api.providerCredentials.save, {
+      allowProcessing: true,
       provider: "openai",
       apiKey: "sk-owner-openai-key-fixture-0001",
     });

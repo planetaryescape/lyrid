@@ -4,6 +4,7 @@ import { useAction, useMutation, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
 import { useEffect, useId, useState } from "react";
 import { FAILURE_COPY, failureSentence } from "@/lib/failure-copy";
+import { useNativeReader } from "@/lib/ios-reader";
 import { ConfirmAction } from "./settings-confirm";
 import {
   fieldControl,
@@ -30,23 +31,52 @@ type Confirming = string | null;
 
 function ProviderRow({
   provider,
+  enabled,
   saved,
   confirming,
   setConfirming,
 }: {
   provider: (typeof PROVIDERS)[number];
-  saved: { last4: string; validatedAt: number } | undefined;
+  enabled: boolean;
+  saved:
+    | { last4: string; updatedAt: number; needsPermission?: boolean }
+    | undefined;
   confirming: Confirming;
   setConfirming: (next: Confirming) => void;
 }) {
   const id = useId();
   const save = useAction(api.providerCredentials.save);
+  const allow = useMutation(api.providerCredentials.allowSaved);
   const remove = useMutation(api.providerCredentials.remove);
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
+  const [permission, setPermission] = useState(false);
   const confirmKey = `provider:${provider.id}`;
+
+  const permissionControl = (
+    <label className="mt-2 flex min-h-11 items-start gap-2 text-sm leading-relaxed">
+      <input
+        type="checkbox"
+        className="mt-1"
+        required
+        checked={permission}
+        disabled={busy}
+        onChange={(event) => setPermission(event.target.checked)}
+      />
+      <span>
+        Allow {provider.name}
+        {provider.id === "openrouter" ? " and the model providers it uses" : ""}{" "}
+        to process my reading text, questions and relevant notes for answers,
+        automatic annotations and narration preparation
+        {provider.id !== "anthropic" && ", including indexing for search"}.{" "}
+        {provider.id === "openrouter" &&
+          "If I choose an OpenRouter voice, it also receives passages for speech. "}
+        Provider charges may apply.
+      </span>
+    </label>
+  );
 
   async function submit() {
     setConfirming(null);
@@ -54,13 +84,27 @@ function ProviderRow({
     setError("");
     setStatus("");
     try {
-      await save({ provider: provider.id, apiKey: key });
+      if (!permission) return;
+      if (saved) {
+        await allow({
+          provider: provider.id,
+          updatedAt: saved.updatedAt,
+          allowProcessing: true,
+        });
+      } else {
+        await save({
+          provider: provider.id,
+          apiKey: key,
+          allowProcessing: true,
+        });
+      }
       setStatus(`${provider.name} key saved.`);
     } catch (e) {
       setError(failureSentence(e, FAILURE_COPY.save));
     } finally {
       // The full key never stays in the page once it has been sent
       setKey("");
+      setPermission(false);
       setBusy(false);
     }
   }
@@ -73,7 +117,13 @@ function ProviderRow({
             <span className="font-medium">{provider.name}</span>
             <span className="text-[var(--reader-muted)]">
               {" "}
-              · Connected, key ending {saved.last4}
+              ·{" "}
+              {!enabled
+                ? "Unavailable"
+                : saved.needsPermission
+                  ? "Waiting for permission"
+                  : "Connected"}
+              , key ending {saved.last4}
             </span>
           </div>
           <ConfirmAction
@@ -95,12 +145,25 @@ function ProviderRow({
                 .finally(() => setBusy(false));
             }}
           />
+          {saved.needsPermission && enabled && (
+            <div className="w-full">
+              {permissionControl}
+              <button
+                className={quietControl}
+                type="button"
+                disabled={!permission || busy}
+                onClick={() => void submit()}
+              >
+                Allow this key
+              </button>
+            </div>
+          )}
         </div>
       ) : (
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (key.trim()) void submit();
+            if (permission && key.trim()) void submit();
           }}
         >
           <label htmlFor={id} className="block text-sm">
@@ -129,11 +192,12 @@ function ProviderRow({
             <button
               type="submit"
               className={quietControl}
-              disabled={busy || !key.trim()}
+              disabled={busy || !key.trim() || !permission}
             >
               {busy ? "Checking…" : "Save"}
             </button>
           </div>
+          {key.trim() && permissionControl}
         </form>
       )}
       {error && (
@@ -170,7 +234,6 @@ const CHATGPT_RESULTS: Record<string, string> = {
   failed: "Couldn't connect ChatGPT. Try again.",
 };
 
-/** Shown only when the server offers Sign in with ChatGPT. */
 function ChatGPTPlan({
   confirming,
   setConfirming,
@@ -178,9 +241,13 @@ function ChatGPTPlan({
   confirming: Confirming;
   setConfirming: (next: Confirming) => void;
 }) {
+  const native = useNativeReader();
   const state = useQuery(api.chatgpt.connection, {});
+  const [permission, setPermission] = useState(false);
   const start = useAction(api.chatgpt.start);
   const disconnect = useAction(api.chatgpt.disconnect);
+  const resume = useMutation(api.chatgpt.resumeUsage);
+  const refreshModels = useAction(api.chatgpt.refreshModels);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
@@ -196,17 +263,48 @@ function ChatGPTPlan({
     window.history.replaceState(null, "", url.toString());
   }, []);
 
-  if (!state) return null;
+  if (!state)
+    return error ? (
+      <p role="alert" className="text-sm text-[var(--danger)]">
+        {error}
+      </p>
+    ) : null;
   const connection = state.connection;
   const inApp = state.signIn === "app";
 
+  const permissionControl = inApp ? (
+    <p className="mt-2 text-sm">{CHATGPT_IN_APP}</p>
+  ) : native ? (
+    <a
+      href="/account#ai-providers"
+      target="_blank"
+      rel="noreferrer"
+      className={textControl}
+    >
+      Connect ChatGPT in your browser
+    </a>
+  ) : (
+    <label className="mt-2 flex min-h-11 items-start gap-2 text-sm leading-relaxed">
+      <input
+        type="checkbox"
+        className="mt-1"
+        checked={permission}
+        disabled={busy}
+        onChange={(event) => setPermission(event.target.checked)}
+      />
+      Allow OpenAI to process my reading text, questions and relevant notes for
+      answers and automatic annotations using my ChatGPT plan.
+    </label>
+  );
+
   async function connect(consent = false) {
+    if (!permission) return;
     setConfirming(null);
     setBusy(true);
     setError("");
     setStatus("");
     try {
-      const { url } = await start(consent ? { consent: true } : {});
+      const { url } = await start({ allowProcessing: true, consent });
       window.location.assign(url);
     } catch (e) {
       setError(
@@ -228,11 +326,15 @@ function ChatGPTPlan({
               <span className="text-[var(--reader-muted)]">
                 {" "}
                 ·{" "}
-                {connection.status === "connected"
-                  ? "Connected"
-                  : connection.status === "reconnect"
-                    ? "Reconnect needed"
-                    : "Plan usage not enabled"}
+                {
+                  {
+                    connected: "Connected",
+                    reconnect: "Reconnect needed",
+                    plan_disabled: "Plan usage not enabled",
+                    unavailable: "Unavailable",
+                    paused: "Paused",
+                  }[connection.status]
+                }
                 {connection.email ? ` as ${connection.email}` : ""}
               </span>
             </div>
@@ -260,6 +362,9 @@ function ChatGPTPlan({
               }}
             />
           </div>
+          {(connection.status === "reconnect" ||
+            connection.status === "plan_disabled") &&
+            permissionControl}
           {connection.message && (
             <p className="mt-2 text-sm">{connection.message}</p>
           )}
@@ -267,27 +372,72 @@ function ChatGPTPlan({
             connection.limit &&
             connection.limit.until > Date.now() && (
               <p className="mt-2 text-sm">
-                {connection.limit.message} OpenAI models use your API keys for
-                now, if you have any.
+                {connection.limit.message} Check your usage before you resume.
               </p>
             )}
           <div className="mt-2 flex flex-wrap items-center gap-3 text-sm">
-            {inApp && connection.status !== "connected" && (
-              <span>{CHATGPT_IN_APP}</span>
+            {connection.status === "connected" && !connection.models && (
+              <p>ChatGPT didn’t return any models. Refresh to try again.</p>
             )}
-            {!inApp && connection.status === "reconnect" && (
+            {connection.status === "connected" && (
+              <button
+                type="button"
+                className={quietControl}
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  setError("");
+                  setStatus("");
+                  try {
+                    const count = await refreshModels({});
+                    setStatus(
+                      count
+                        ? `Updated. ${count} ${plural(count, "model", "models")} available.`
+                        : "Your plan didn’t return any models.",
+                    );
+                  } catch {
+                    setError("Couldn’t refresh ChatGPT models. Try again.");
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                Refresh models
+              </button>
+            )}
+            {!native && !inApp && connection.status === "reconnect" && (
               <button
                 className={primaryControl}
-                disabled={busy}
+                disabled={busy || !permission}
                 onClick={() => void connect()}
               >
                 Continue with ChatGPT
               </button>
             )}
-            {!inApp && connection.status === "plan_disabled" && (
+            {connection.status === "paused" && (
               <button
+                type="button"
                 className={quietControl}
                 disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  setError("");
+                  try {
+                    await resume({});
+                  } catch {
+                    setError("Couldn’t resume your plan. Try again.");
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                Resume plan usage
+              </button>
+            )}
+            {!native && !inApp && connection.status === "plan_disabled" && (
+              <button
+                className={quietControl}
+                disabled={busy || !permission}
                 onClick={() => void connect(true)}
               >
                 Allow plan usage
@@ -309,16 +459,16 @@ function ChatGPTPlan({
             <span className="font-medium">ChatGPT plan</span>
             <span className="text-[var(--reader-muted)]">
               {" "}
-              · OpenAI models use your ChatGPT plan first, then your API keys.
-              Search still needs an OpenAI or OpenRouter key.
+              · Sign in for answers, definitions and marginalia. We use GPT-6.3
+              Astra when your plan offers it, unless you choose another model.
+              Search needs an OpenAI or OpenRouter key.
             </span>
           </p>
-          {inApp ? (
-            <p className="mt-2 text-sm">{CHATGPT_IN_APP}</p>
-          ) : (
+          {permissionControl}
+          {!native && !inApp && (
             <button
               className={`${quietControl} mt-2`}
-              disabled={busy}
+              disabled={busy || !permission}
               onClick={() => void connect()}
             >
               {busy ? "Opening ChatGPT…" : "Continue with ChatGPT"}
@@ -342,26 +492,40 @@ function ChatGPTPlan({
 
 export function AiProviders() {
   const saved = useQuery(api.providerCredentials.list, {});
+  const keys = new Map(saved?.map((row) => [row.provider, row]));
   const capabilities = useQuery(api.providerCredentials.capabilities, {});
+  const unavailable = new Set(capabilities?.unavailable);
   const [confirming, setConfirming] = useState<Confirming>(null);
   return (
     <SettingsSection
+      id="ai-providers"
       title="AI providers and models"
-      description="Answers, summaries and marginalia use your own key. It's checked with the provider, stored encrypted and never shown again. Search and Ask your library need an OpenAI or OpenRouter key."
+      description="Choose which providers may help you read. If one cannot answer, Marginalia may try another connected model. Remove a connection here to stop sharing. Saved keys are encrypted."
     >
       <div>
-        {PROVIDERS.map((provider) => (
-          <ProviderRow
-            key={provider.id}
-            provider={provider}
-            saved={saved?.find((row) => row.provider === provider.id)}
-            confirming={confirming}
-            setConfirming={setConfirming}
-          />
-        ))}
-        {capabilities?.chatgptAvailable && (
-          <ChatGPTPlan confirming={confirming} setConfirming={setConfirming} />
-        )}
+        {capabilities &&
+          unavailable.size === PROVIDERS.length &&
+          !capabilities.chatgptAvailable && (
+            <p className="py-2 text-sm text-[var(--reader-muted)]">
+              Online models are off for this account. On iPhone and iPad, open
+              Settings to check offline models.
+            </p>
+          )}
+        {capabilities &&
+          PROVIDERS.filter(
+            (provider) =>
+              !unavailable.has(provider.id) || keys.has(provider.id),
+          ).map((provider) => (
+            <ProviderRow
+              key={provider.id}
+              provider={provider}
+              enabled={!unavailable.has(provider.id)}
+              saved={keys.get(provider.id)}
+              confirming={confirming}
+              setConfirming={setConfirming}
+            />
+          ))}
+        <ChatGPTPlan confirming={confirming} setConfirming={setConfirming} />
       </div>
       <CatchUpStatus />
     </SettingsSection>
