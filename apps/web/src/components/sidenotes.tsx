@@ -148,6 +148,7 @@ export function Sidenotes({
   layoutKey,
   annotations,
   userNotes,
+  hasMoreUserNotes = false,
   marks,
   waiting,
   waitingAnchor,
@@ -167,6 +168,7 @@ export function Sidenotes({
   layoutKey: ReaderSettings;
   annotations: SidenoteAnnotation[] | undefined;
   userNotes: SidenoteUserNote[] | undefined;
+  hasMoreUserNotes?: boolean;
   marks: SidenoteMark[];
   /** Annotation is still running for this article. */
   waiting: boolean;
@@ -571,7 +573,12 @@ export function Sidenotes({
       const mark = body.querySelector(
         `[data-annotation-id="${CSS.escape(key.slice(2))}"]`,
       );
-      mark?.setAttribute("aria-describedby", textId(key));
+      const replyId = `${textId(key)}-replies`;
+      const hasReplies = Boolean(document.getElementById(replyId));
+      mark?.setAttribute(
+        "aria-describedby",
+        hasReplies ? `${textId(key)} ${replyId}` : textId(key),
+      );
       if (mark) described.push(mark);
     }
     return () => {
@@ -719,6 +726,14 @@ export function Sidenotes({
           );
         }
 
+        const replyLabel =
+          entry.kind === "annotation" && entry.replies > 0
+            ? hasMoreUserNotes
+              ? `${entry.replies}+ ${entry.replies === 1 ? "reply" : "replies"}`
+              : entry.replies === 1
+                ? "1 reply"
+                : `${entry.replies} replies`
+            : null;
         return (
           <div
             key={entry.key}
@@ -766,7 +781,7 @@ export function Sidenotes({
                   tabIndex={isNote || isAnswer ? 0 : -1}
                   // Hidden, not removed: the slot measures this collapsed text as it shrinks.
                   style={isClosing ? { visibility: "hidden" } : undefined}
-                  aria-label={`${label}: ${entry.text}`}
+                  aria-label={`${label}${replyLabel ? `, ${replyLabel}` : ""}: ${entry.text}`}
                   onClick={() =>
                     isNote
                       ? onOpenNotes()
@@ -789,12 +804,13 @@ export function Sidenotes({
                             {detail.family}
                           </span>
                         )}
-                        {entry.kind === "annotation" && entry.replies > 0 && (
-                          <span className="sidenote-family">
+                        {replyLabel && (
+                          <span
+                            className="sidenote-family"
+                            id={`${textId(entry.key)}-replies`}
+                          >
                             {" · "}
-                            {entry.replies === 1
-                              ? "1 reply"
-                              : `${entry.replies} replies`}
+                            {replyLabel}
                           </span>
                         )}
                       </span>

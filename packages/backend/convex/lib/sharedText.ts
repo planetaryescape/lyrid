@@ -51,6 +51,23 @@ export async function readerCopy<
   return copy;
 }
 
+const DEFAULT_HYDRATED_BYTES = 8 * 1024 * 1024;
+
+export async function readerCopies<
+  T extends Held & { textHash?: string; searchWords?: string },
+>(ctx: { db: ReadDb }, rows: readonly T[], maxBytes = DEFAULT_HYDRATED_BYTES) {
+  const copies: Omit<T, "textHash" | "bodyId" | "searchWords">[] = [];
+  let bytes = 0;
+  for (const row of rows) {
+    const copy = await readerCopy(ctx, row);
+    const size = (copy.content?.length ?? 0) + (copy.contentHtml?.length ?? 0);
+    if (copies.length > 0 && bytes + size > maxBytes) break;
+    copies.push(copy);
+    bytes += size;
+  }
+  return copies;
+}
+
 export async function articleWithText(
   ctx: { db: ReadDb },
   articleId: Id<"articles">,
@@ -124,7 +141,9 @@ const distinctWords = (text: string) =>
         .normalize("NFC")
         .toLowerCase()
         .split(/\s+/u)
-        .map((word) => word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""))
+        .map((word) =>
+          word.replace(/^[^\p{L}\p{N}\p{M}]+|[^\p{L}\p{N}\p{M}]+$/gu, ""),
+        )
         .filter(Boolean),
     ),
   ].join(" ");

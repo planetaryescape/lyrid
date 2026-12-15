@@ -527,6 +527,7 @@ export async function assignTags(
     embedder: EmbeddingTarget | null;
     generation?: { run: number };
     sharedPersonalise?: boolean;
+    expectedManualRun?: number;
   },
 ) {
   try {
@@ -549,6 +550,7 @@ export async function assignTags(
       articleId: input.articleId,
       generation: input.generation,
       sharedPersonalise: input.sharedPersonalise,
+      expectedManualRun: input.expectedManualRun,
       proposals: proposals.map((p) => {
         const at = unknown.indexOf(p);
         return {

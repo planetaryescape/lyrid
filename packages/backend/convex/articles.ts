@@ -33,7 +33,7 @@ import {
 } from "./lib/manualAnnotations";
 import { STATUS_CHANGED } from "./lib/refusals";
 import { hasReadyArticleCommentary } from "./lib/sharedCommentary";
-import { articleWithText, readerCopy } from "./lib/sharedText";
+import { articleWithText, readerCopies, readerCopy } from "./lib/sharedText";
 import { unreadQueue } from "./lib/unreadQueue";
 import { queueLibraryIndex } from "./libraryIndex";
 import { READER_LIMITS, spendReaderLimit } from "./limits";
@@ -76,7 +76,7 @@ export const listByFeed = query({
       .withIndex("by_feed", (q) => q.eq("feedId", args.feedId))
       .order("desc")
       .take(50);
-    return Promise.all(articles.map((article) => readerCopy(ctx, article)));
+    return readerCopies(ctx, articles);
   },
 });
 
@@ -103,7 +103,7 @@ export const listAnnotated = query({
           )
           .order("desc")
           .take(50);
-    return Promise.all(articles.map((article) => readerCopy(ctx, article)));
+    return readerCopies(ctx, articles);
   },
 });
 
@@ -112,7 +112,7 @@ export const listUnread = query({
   args: {},
   handler: async (ctx) => {
     const articles = await unreadQueue(ctx, 100);
-    return Promise.all(articles.map((article) => readerCopy(ctx, article)));
+    return readerCopies(ctx, articles);
   },
 });
 

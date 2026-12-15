@@ -283,6 +283,7 @@ export async function addPersonalLayer(
     retag: boolean;
     generation?: Generation;
     sharedPersonalise?: boolean;
+    expectedManualRun?: number;
   },
 ) {
   const { userId, articleId, part } = target;
@@ -303,6 +304,7 @@ export async function addPersonalLayer(
         embedder: ai.embedder(),
         generation: options.generation,
         sharedPersonalise: options.sharedPersonalise,
+        expectedManualRun: options.expectedManualRun,
       });
     }
     if (!ai.chain("annotations").length) return;
@@ -321,6 +323,7 @@ export async function addPersonalLayer(
       ...(part.scope === "article" ? { fingerprint, sources } : {}),
       generation: options.generation,
       sharedPersonalise: options.sharedPersonalise,
+      expectedManualRun: options.expectedManualRun,
     });
   } catch (error) {
     console.error(`Personal notes failed for ${articleId}:`, error);
@@ -332,18 +335,32 @@ export const personalise = internalAction({
     userId: v.string(),
     articleId: v.id("articles"),
     part: commentaryPart,
+    expectedManualRun: v.optional(v.number()),
   },
   handler: async (ctx, args): Promise<void> => {
     const tags: CommentaryMargin["tags"] | null = await ctx.runQuery(
       internal.sharedCommentary.placedTags,
-      args,
+      {
+        userId: args.userId,
+        articleId: args.articleId,
+        part: args.part,
+      },
     );
     if (tags)
-      await addPersonalLayer(ctx, args, {
-        placed: { tags, first: true },
-        retag: false,
-        sharedPersonalise: true,
-      });
+      await addPersonalLayer(
+        ctx,
+        {
+          userId: args.userId,
+          articleId: args.articleId,
+          part: args.part,
+        },
+        {
+          placed: { tags, first: true },
+          retag: false,
+          sharedPersonalise: true,
+          expectedManualRun: args.expectedManualRun,
+        },
+      );
   },
 });
 

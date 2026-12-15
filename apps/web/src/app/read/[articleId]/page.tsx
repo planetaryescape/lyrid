@@ -1642,7 +1642,9 @@ export default function ReadPage() {
       setDismissingAnnotation(true);
       try {
         await dismissAnnotation({ annotationId });
-        closeAnnotation();
+        setActiveAnnotation((current) =>
+          current?.id === annotationId ? null : current,
+        );
         toast.success("Note hidden");
       } finally {
         setDismissingAnnotation(false);
@@ -2474,6 +2476,7 @@ export default function ReadPage() {
         layoutKey={settings}
         annotations={annotations}
         userNotes={articleNotes}
+        hasMoreUserNotes={readerData.hasMore}
         marks={marks}
         waiting={marginNotesPending(article) || alongsideAnchor !== null}
         waitingAnchor={alongsideAnchor}

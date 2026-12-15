@@ -144,9 +144,14 @@ export async function annotationSourceActive(
 export async function sharedPersonaliseAllowed(
   ctx: Db,
   article: Doc<"articles">,
+  expectedManualRun?: number,
 ) {
   if (!(await annotationSourceActive(ctx, article))) return false;
-  return !manualLeaseActive(await manualState(ctx, article._id));
+  const row = await manualState(ctx, article._id);
+  if (manualLeaseActive(row)) return false;
+  if (expectedManualRun !== undefined && (row?.run ?? 0) !== expectedManualRun)
+    return false;
+  return true;
 }
 
 export async function annotationPublicationAllowed(

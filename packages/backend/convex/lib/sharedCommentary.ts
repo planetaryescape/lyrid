@@ -328,7 +328,21 @@ export async function hasReadyArticleCommentary(
     .query("sharedCommentaries")
     .withIndex("by_address", (q) => q.eq("address", addressHash))
     .take(NEAR_CANDIDATES);
-  return candidates.some((row) => row.version > 0 && row.margin !== undefined);
+  const window = content.slice(0, MAX_ARTICLE_CHARS);
+  for (const row of candidates) {
+    if (row.version <= 0 || !row.margin) continue;
+    const holder = await ctx.db
+      .query("commentaryReaders")
+      .withIndex("by_commentaryId_and_source", (q) =>
+        q.eq("commentaryId", row._id).eq("source", row.source),
+      )
+      .first();
+    const other = holder && (await ctx.db.get("articles", holder.articleId));
+    const text = other && (await materialFor(ctx, other, ARTICLE_PART));
+    if (text?.source === row.source && nearlyEqual(window, text.text))
+      return true;
+  }
+  return false;
 }
 
 export async function commentariesFor(ctx: Db, found: Material) {

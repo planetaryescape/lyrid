@@ -186,6 +186,7 @@ export const assign = internalMutation({
     articleId: v.id("articles"),
     generation: v.optional(annotationGeneration),
     sharedPersonalise: v.optional(v.boolean()),
+    expectedManualRun: v.optional(v.number()),
     proposals: v.array(
       v.object({
         name: v.string(),
@@ -198,7 +199,7 @@ export const assign = internalMutation({
     const article = await requireArticle(ctx, args.articleId, args.userId);
     const allowed =
       args.sharedPersonalise && !args.generation
-        ? await sharedPersonaliseAllowed(ctx, article)
+        ? await sharedPersonaliseAllowed(ctx, article, args.expectedManualRun)
         : await annotationPublicationAllowed(ctx, article, args.generation);
     if (!allowed) return [];
     await unlinkArticleTags(ctx, args.articleId);

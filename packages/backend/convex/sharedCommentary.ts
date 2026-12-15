@@ -702,8 +702,11 @@ export const place = internalMutation({
   handler: async (ctx, args) => {
     const article = await ownedArticle(ctx, args.articleId, args.userId);
     if (!article || !(await libraryIsActive(ctx, args.userId))) return null;
-    if (args.part.scope !== "article")
+    if (args.part.scope !== "article") {
+      if (args.part.scope === "section" && (await beingRewritten(ctx, article)))
+        return null;
       return placeMargin(ctx, article, args.part);
+    }
     if (!(await annotationPublicationAllowed(ctx, article, args.generation)))
       return null;
     const manual = await manualState(ctx, article._id);
@@ -760,6 +763,8 @@ export const deliver = internalMutation({
     if (!holder || holder.placed) return;
     const placed = await placeForHolder(ctx, holder);
     if (!placed || holder.part.scope === "section") return;
+    const expectedManualRun =
+      (await manualState(ctx, holder.articleId))?.run ?? 0;
     await ctx.scheduler.runAfter(
       0,
       internal.actions.sharedCommentary.personalise,
@@ -767,6 +772,7 @@ export const deliver = internalMutation({
         userId: holder.userId,
         articleId: holder.articleId,
         part: holder.part,
+        expectedManualRun,
       },
     );
   },
@@ -784,6 +790,15 @@ export const resume = internalMutation({
     if (commentary?.runningUntil && commentary.runningUntil > Date.now()) {
       await ctx.scheduler.runAt(
         commentary.runningUntil + RESUME_AFTER_LEASE_MS,
+        internal.sharedCommentary.resume,
+        args,
+      );
+      return;
+    }
+    const manual = await manualState(ctx, holder.articleId);
+    if (manual && manualLeaseActive(manual)) {
+      await ctx.scheduler.runAt(
+        manual.leaseUntil + RESUME_AFTER_LEASE_MS,
         internal.sharedCommentary.resume,
         args,
       );

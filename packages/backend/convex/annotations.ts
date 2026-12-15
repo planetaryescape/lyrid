@@ -348,6 +348,7 @@ export const replacePersonal = internalMutation({
     sources: v.optional(v.array(v.string())),
     generation: v.optional(annotationGeneration),
     sharedPersonalise: v.optional(v.boolean()),
+    expectedManualRun: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const { part } = args;
@@ -356,7 +357,7 @@ export const replacePersonal = internalMutation({
     if (part.scope === "article") {
       const allowed =
         args.sharedPersonalise && !args.generation
-          ? await sharedPersonaliseAllowed(ctx, article)
+          ? await sharedPersonaliseAllowed(ctx, article, args.expectedManualRun)
           : await annotationPublicationAllowed(ctx, article, args.generation);
       if (!allowed) return false;
     }
