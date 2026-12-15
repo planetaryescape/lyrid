@@ -34,8 +34,28 @@ extension AccountReader {
         state.finished = finished
       }
     }
-    if refresh || start.notes != state.notes || state.sendingNotes?.isEmpty == false {
-      let rows: [AccountNote] = try await query("userNotes:listByArticle", scope)
+    if refresh || start.notes != state.notes || state.sendingNotes?.isEmpty == false
+      || state.queuedReplies?.isEmpty == false
+    {
+      var rows: [AccountNote] = try await query("userNotes:listByArticle", scope)
+      if let pending = state.queuedReplies, !pending.isEmpty {
+        var flushed = false
+        for item in pending {
+          if !rows.contains(where: { $0.clientKey == item.id.uuidString }) {
+            var args = scope
+            args["selectedText"] = item.anchorText
+            args["annotationId"] = item.annotationId
+            args["content"] = NoteMarkup.html(item.words)
+            args["contentPlain"] = NoteMarkup.plain(item.words)
+            args["clientKey"] = item.id.uuidString
+            let _: String = try await mutate("userNotes:create", args)
+            flushed = true
+          }
+          state.queuedReplies?.removeAll { $0.id == item.id }
+        }
+        if state.queuedReplies?.isEmpty == true { state.queuedReplies = nil }
+        if flushed { rows = try await query("userNotes:listByArticle", scope) }
+      }
       if rows.isEmpty, !state.noteIDs.isEmpty || state.noteRows?.isEmpty == false {
         try await stillHeld(scope)
       }
@@ -132,6 +152,15 @@ extension AccountReader {
       state.rating = updated.rating
       state.reflection = updated.reflection
     }
+    if let pendingHides = state.hiddenRemarks, !pendingHides.isEmpty {
+      for remarkID in pendingHides {
+        do {
+          try await send("annotations:markDismissed", ["annotationId": remarkID])
+        } catch is Refusal {}
+        state.hiddenRemarks?.removeAll { $0 == remarkID }
+      }
+      if state.hiddenRemarks?.isEmpty == true { state.hiddenRemarks = nil }
+    }
     if refresh {
       let place: AccountPlace? = try await query(
         state.unit == nil ? "readingActivity:furthestPlace" : "readerBootstrap:progress", article)
@@ -174,7 +203,26 @@ extension AccountReader {
     updated.response = WrittenWords.continued(
       now.response, since: start.response, over: updated.response)
     let hidden = Set((start.remarks ?? []).map(\.id)).subtracting((now.remarks ?? []).map(\.id))
-    updated.remarks?.removeAll { hidden.contains($0.id) }
+    let startedHidden = Set(start.sync?.hiddenRemarks ?? [])
+    let addedHidden = (now.sync?.hiddenRemarks ?? []).filter { !startedHidden.contains($0) }
+    if !addedHidden.isEmpty {
+      var merged = state.hiddenRemarks ?? []
+      for id in addedHidden where !merged.contains(id) { merged.append(id) }
+      state.hiddenRemarks = merged
+    }
+    let allHidden = hidden.union(state.hiddenRemarks ?? [])
+    updated.remarks?.removeAll { allHidden.contains($0.id) }
+    let startedQueued = Set((start.sync?.queuedReplies ?? []).map(\.id))
+    let nowQueued = now.sync?.queuedReplies ?? []
+    let addedQueued = nowQueued.filter { !startedQueued.contains($0.id) }
+    let removedQueued = startedQueued.subtracting(nowQueued.map(\.id))
+    if !addedQueued.isEmpty || !removedQueued.isEmpty {
+      var merged = (state.queuedReplies ?? []).filter { !removedQueued.contains($0.id) }
+      for item in addedQueued where !merged.contains(where: { $0.id == item.id }) {
+        merged.append(item)
+      }
+      state.queuedReplies = merged.isEmpty ? nil : merged
+    }
     updated.argument = now.argument
     updated.topics = now.topics
     updated.prompts = prompts ?? now.prompts

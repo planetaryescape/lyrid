@@ -260,6 +260,19 @@ struct AnnotationSheet: View {
                 }
             }
           }
+          ForEach(story.queuedReplies(for: remark.id)) { queued in
+            VStack(alignment: .leading, spacing: 6) {
+              Text(queued.words).font(.system(.body, design: .serif))
+              HStack(spacing: 12) {
+                Text("Waiting to sync").font(.caption).foregroundStyle(DeskColor.muted)
+                Button("Delete", role: .destructive) {
+                  story.removeQueuedReply(queued.id)
+                  library.save()
+                }
+                .font(.subheadline).foregroundStyle(DeskColor.loud).buttonStyle(RoomyButton())
+              }
+            }
+          }
           TextField(
             remark.invitation, text: $draft, prompt: .quiet(remark.invitation), axis: .vertical
           ).lineLimit(2...10).disabled(busy)
@@ -436,6 +449,21 @@ struct AnnotationSheet: View {
 
   private func reply() {
     let words = draft.trimmed
+    let isOfflineError: (Error) -> Bool = {
+      $0 as? ReaderError == .unreachable || $0 is URLError
+    }
+    let enqueue = {
+      story.queueReply(words, on: remark)
+      story.finish(note)
+      self.attempt = NoteAttempt()
+      draft = ""
+      library.save()
+      account.queueSync()
+    }
+    if story.sync != nil && (account.owner == nil || account.away) {
+      enqueue()
+      return
+    }
     run("Couldn’t save your reflection. Your words are still here.") {
       guard account.owner != nil else { throw ReaderError.login }
       var args = story.sync?.scope ?? [:]
@@ -450,6 +478,10 @@ struct AnnotationSheet: View {
       }
       defer { attempt.saving = {} }
       do { _ = try await account.createNote(args, after: attempt) } catch {
+        if story.sync != nil, isOfflineError(error) {
+          enqueue()
+          return
+        }
         keep()
         throw error
       }
@@ -468,8 +500,26 @@ struct AnnotationSheet: View {
   }
 
   private func hide() {
+    let enqueue = {
+      story.queueHide(remark: remark.id)
+      library.save()
+      account.queueSync()
+      dismiss()
+    }
+    if story.sync != nil && (account.owner == nil || account.away) {
+      enqueue()
+      return
+    }
     run("Couldn’t hide this note. Try again.") {
-      try await account.send("annotations:markDismissed", ["annotationId": remark.id])
+      do {
+        try await account.send("annotations:markDismissed", ["annotationId": remark.id])
+      } catch {
+        if story.sync != nil, error as? ReaderError == .unreachable || error is URLError {
+          enqueue()
+          return
+        }
+        throw error
+      }
       story.remarks?.removeAll { $0.id == remark.id }
       library.save()
       dismiss()
