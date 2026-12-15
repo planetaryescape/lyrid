@@ -13,8 +13,7 @@ import { minutesFor, readingUnitsOf } from "../lib/pdf/sections";
 import { blocksToHtml, blocksToText } from "../lib/pdf/structure";
 import { titleOf } from "../lib/pdf/title";
 
-// A batch of units per mutation keeps each write far under the 16 MiB limit
-const UNITS_PER_WRITE = 20;
+const UNITS_PER_WRITE = 4;
 
 /** The reader left or the import expired: stop writing and clean up. */
 class ImportStopped extends Error {}

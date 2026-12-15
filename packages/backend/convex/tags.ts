@@ -12,6 +12,7 @@ import {
 import {
   annotationGeneration,
   annotationPublicationAllowed,
+  sharedPersonaliseAllowed,
 } from "./lib/manualAnnotations";
 import { isReading } from "./lib/shelfArticle";
 import { metadataLibraryRetained } from "./lib/shelfCounts";
@@ -184,19 +185,22 @@ export const assign = internalMutation({
     userId: v.string(),
     articleId: v.id("articles"),
     generation: v.optional(annotationGeneration),
+    sharedPersonalise: v.optional(v.boolean()),
     proposals: v.array(
       v.object({
         name: v.string(),
         description: v.optional(v.string()),
-        // Of name plus description; absent when the library can't embed
         embedding: v.optional(v.array(v.float64())),
       }),
     ),
   },
   handler: async (ctx, args) => {
     const article = await requireArticle(ctx, args.articleId, args.userId);
-    if (!(await annotationPublicationAllowed(ctx, article, args.generation)))
-      return [];
+    const allowed =
+      args.sharedPersonalise && !args.generation
+        ? await sharedPersonaliseAllowed(ctx, article)
+        : await annotationPublicationAllowed(ctx, article, args.generation);
+    if (!allowed) return [];
     await unlinkArticleTags(ctx, args.articleId);
 
     const exact = await exactActiveAssignmentTags(

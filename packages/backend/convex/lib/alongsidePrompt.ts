@@ -34,28 +34,41 @@ export function alreadySaid(
   return kept;
 }
 
-/** The user message of a reading-alongside pass: one section, with what the margin has said there. */
-export function buildAlongsidePrompt(input: {
-  title: string;
-  author?: string;
-  sectionIndex: number;
-  sectionCount: number;
-  sectionText: string;
-  /** Opening words of every section, so the model knows where this one sits. */
-  outline: readonly string[];
-  contextText: string;
-  said: readonly SaidNote[];
-  wordCount: number;
-}): string {
-  const { target, cap } = annotationBudget(input.wordCount);
-  const said = input.said.length
-    ? input.said
+export function formatUtcDate(timestamp: number): string {
+  return new Date(timestamp).toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+}
+
+export function formatSaidNotes(
+  said: readonly { type: string; anchorText: string; content: string }[],
+): string {
+  return said.length
+    ? said
         .map(
           (n) =>
             `- On "${n.anchorText}" (${n.type}): ${n.content.slice(0, MAX_SAID_NOTE_CHARS)}`,
         )
         .join("\n")
     : "Nothing yet.";
+}
+
+export function buildAlongsidePrompt(input: {
+  title: string;
+  author?: string;
+  sectionIndex: number;
+  sectionCount: number;
+  sectionText: string;
+  outline: readonly string[];
+  contextText: string;
+  said: readonly SaidNote[];
+  wordCount: number;
+}): string {
+  const { target, cap } = annotationBudget(input.wordCount);
+  const said = formatSaidNotes(input.said);
   return `## Article: "${input.title}"
 ${input.author ? `By: ${input.author}` : ""}
 

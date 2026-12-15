@@ -5,7 +5,11 @@ import type { Doc, Id } from "../_generated/dataModel";
 import { type ActionCtx, internalAction } from "../_generated/server";
 import { generateObjectWithFallback } from "../lib/aiModels";
 import type { SaidNote } from "../lib/alongsidePrompt";
-import { annotationBudget, gateNotes } from "../lib/annotationGate";
+import {
+  annotationBudget,
+  type GatedNote,
+  gateNotes,
+} from "../lib/annotationGate";
 import { annotationOutputTokens } from "../lib/annotationOutputBudget";
 import { buildMarginaliaContext } from "../lib/marginaliaContext";
 import { annotate } from "../lib/readingPanel";
@@ -48,6 +52,32 @@ type Read =
   | { state: "placed"; placed: Placed; wrote: boolean }
   | { state: "waiting" | "no_provider" | "unavailable" | "refused" };
 
+export const toSharedNote = (note: GatedNote) => ({
+  type: note.type,
+  fallacyName: note.fallacyName,
+  anchorText: note.anchorText,
+  start: note.startOffset,
+  content: note.content,
+  relevanceScore: note.relevanceScore,
+});
+
+export const toStoredNote = (
+  note: GatedNote,
+  vaultPaths: readonly string[],
+  offset = 0,
+) => ({
+  type: note.type,
+  fallacyName: note.fallacyName,
+  articleRefId: note.articleRefId as Id<"articles"> | undefined,
+  anchorText: note.anchorText,
+  anchorStartOffset: offset + note.startOffset,
+  anchorEndOffset: offset + note.startOffset + note.anchorText.length,
+  content: note.content,
+  notePath: resolveNotePath(note.notePath, vaultPaths),
+  noteExcerpt: note.noteExcerpt,
+  relevanceScore: note.relevanceScore,
+});
+
 async function write(
   ai: ReaderAI,
   { scope, index }: CommentaryPart,
@@ -76,14 +106,7 @@ async function write(
     model: modelId,
     rank,
     margin: {
-      notes: notes.map((note) => ({
-        type: note.type,
-        fallacyName: note.fallacyName,
-        anchorText: note.anchorText,
-        start: note.startOffset,
-        content: note.content,
-        relevanceScore: note.relevanceScore,
-      })),
+      notes: notes.map(toSharedNote),
       reflection: object.reflection,
       thesis: object.thesis?.trim() || undefined,
       gist: object.gist?.trim() || undefined,
@@ -211,19 +234,7 @@ export async function personalNotes(
   );
   return {
     sources,
-    notes: notes.map((note) => ({
-      type: note.type,
-      // SAFETY: gateNotes kept it only because it is the id of a library article offered in this prompt.
-      articleRefId: note.articleRefId as Id<"articles"> | undefined,
-      anchorText: note.anchorText,
-      anchorStartOffset: options.offset + note.startOffset,
-      anchorEndOffset:
-        options.offset + note.startOffset + note.anchorText.length,
-      content: note.content,
-      notePath: resolveNotePath(note.notePath, vaultPaths),
-      noteExcerpt: note.noteExcerpt,
-      relevanceScore: note.relevanceScore,
-    })),
+    notes: notes.map((note) => toStoredNote(note, vaultPaths, options.offset)),
   };
 }
 
@@ -266,7 +277,12 @@ async function ownTags(
 export async function addPersonalLayer(
   ctx: ActionCtx,
   target: Target,
-  options: { placed: Placed; retag: boolean; generation?: Generation },
+  options: {
+    placed: Placed;
+    retag: boolean;
+    generation?: Generation;
+    sharedPersonalise?: boolean;
+  },
 ) {
   const { userId, articleId, part } = target;
   try {
@@ -285,6 +301,7 @@ export async function addPersonalLayer(
         vocabulary,
         embedder: ai.embedder(),
         generation: options.generation,
+        sharedPersonalise: options.sharedPersonalise,
       });
     }
     if (!ai.chain("annotations").length) return;
@@ -302,6 +319,7 @@ export async function addPersonalLayer(
       notes,
       ...(part.scope === "article" ? { fingerprint, sources } : {}),
       generation: options.generation,
+      sharedPersonalise: options.sharedPersonalise,
     });
   } catch (error) {
     console.error(`Personal notes failed for ${articleId}:`, error);
@@ -323,7 +341,27 @@ export const personalise = internalAction({
       await addPersonalLayer(ctx, args, {
         placed: { tags, first: true },
         retag: false,
+        sharedPersonalise: true,
       });
+  },
+});
+
+export const resumeSection = internalAction({
+  args: {
+    userId: v.string(),
+    articleId: v.id("articles"),
+    sectionIndex: v.number(),
+  },
+  handler: async (ctx, args): Promise<void> => {
+    await readShared(
+      ctx,
+      {
+        userId: args.userId,
+        articleId: args.articleId,
+        part: { scope: "section", index: args.sectionIndex },
+      },
+      { place: true },
+    );
   },
 });
 
@@ -338,6 +376,44 @@ export const improve = internalAction({
   },
 });
 
+export async function runSharedMargin(
+  ctx: ActionCtx,
+  options: {
+    target: Target;
+    label: string;
+    generation?: Generation;
+    redo?: boolean;
+    retag?: boolean;
+    setStatus: (
+      status: "failed" | "skipped",
+      skipReason?: "no_provider",
+    ) => Promise<void>;
+  },
+) {
+  try {
+    const read = await readShared(ctx, options.target, {
+      generation: options.generation,
+      redo: options.redo,
+      place: true,
+    });
+    if (read.state === "no_provider") {
+      console.warn(
+        `Skipped marginalia for ${options.label}: no AI provider key`,
+      );
+      await options.setStatus("skipped", "no_provider");
+    }
+    if (read.state !== "placed") return;
+    await addPersonalLayer(ctx, options.target, {
+      placed: read.placed,
+      retag: options.retag ?? false,
+      generation: options.generation,
+    });
+  } catch (error) {
+    console.error(`Annotation generation failed for ${options.label}:`, error);
+    await options.setStatus("failed");
+  }
+}
+
 export async function annotateWhole(
   ctx: ActionCtx,
   args: {
@@ -348,41 +424,24 @@ export async function annotateWhole(
 ) {
   const { article, generation } = args;
   const reannotating = article.annotationStatus === "annotated";
-  const target = {
-    userId: article.userId,
-    articleId: article._id,
-    part: ARTICLE_PART,
-  };
-  const setStatus = async (
-    status: "failed" | "skipped",
-    skipReason?: "no_provider",
-  ) => {
-    if (!reannotating)
-      await ctx.runMutation(internal.articles.updateAnnotationStatus, {
-        articleId: article._id,
-        status,
-        generation,
-        skipReason,
-      });
-  };
-  try {
-    const read = await readShared(ctx, target, {
-      generation,
-      redo: args.asked,
-      place: true,
-    });
-    if (read.state === "no_provider") {
-      console.warn(`Skipped marginalia for ${article._id}: no AI provider key`);
-      await setStatus("skipped", "no_provider");
-    }
-    if (read.state !== "placed") return;
-    await addPersonalLayer(ctx, target, {
-      placed: read.placed,
-      retag: args.asked,
-      generation,
-    });
-  } catch (error) {
-    console.error(`Annotation generation failed for ${article.title}:`, error);
-    await setStatus("failed");
-  }
+  await runSharedMargin(ctx, {
+    target: {
+      userId: article.userId,
+      articleId: article._id,
+      part: ARTICLE_PART,
+    },
+    label: article.title,
+    generation,
+    redo: args.asked,
+    retag: args.asked,
+    setStatus: async (status, skipReason) => {
+      if (!reannotating)
+        await ctx.runMutation(internal.articles.updateAnnotationStatus, {
+          articleId: article._id,
+          status,
+          generation,
+          skipReason,
+        });
+    },
+  });
 }

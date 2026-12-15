@@ -32,12 +32,13 @@ import {
   annotationPublicationAllowed,
 } from "./lib/manualAnnotations";
 import { STATUS_CHANGED } from "./lib/refusals";
+import { hasReadyArticleCommentary } from "./lib/sharedCommentary";
 import { articleWithText, readerCopy } from "./lib/sharedText";
 import { unreadQueue } from "./lib/unreadQueue";
 import { queueLibraryIndex } from "./libraryIndex";
 import { READER_LIMITS, spendReaderLimit } from "./limits";
 import { updateQueueStats } from "./readingQueue";
-import { CLAIM_TTL_MS } from "./reannotateBackfill";
+import { isReannotateClaimed } from "./reannotateBackfill";
 
 export const getById = query({
   args: { articleId: v.id("articles") },
@@ -70,35 +71,39 @@ export const listByFeed = query({
   handler: async (ctx, args) => {
     const feed = await ctx.db.get("feeds", args.feedId);
     if (feed?.userId !== ctx.readerId) return [];
-    return ctx.db
+    const articles = await ctx.db
       .query("articles")
       .withIndex("by_feed", (q) => q.eq("feedId", args.feedId))
       .order("desc")
       .take(50);
+    return Promise.all(articles.map((article) => readerCopy(ctx, article)));
   },
 });
 
 export const listAnnotated = query({
   args: {},
   handler: async (ctx) => {
-    if (!(await biblePreferences(ctx, ctx.readerId)).enabled)
-      return ctx.db
-        .query("articles")
-        .withIndex("by_userId_and_bibleTranslation_and_annotationStatus", (q) =>
-          q
-            .eq("userId", ctx.readerId)
-            .eq("bible.translation", undefined)
-            .eq("annotationStatus", "annotated"),
-        )
-        .order("desc")
-        .take(50);
-    return ctx.db
-      .query("articles")
-      .withIndex("by_annotation_status", (q) =>
-        q.eq("userId", ctx.readerId).eq("annotationStatus", "annotated"),
-      )
-      .order("desc")
-      .take(50);
+    const articles = !(await biblePreferences(ctx, ctx.readerId)).enabled
+      ? await ctx.db
+          .query("articles")
+          .withIndex(
+            "by_userId_and_bibleTranslation_and_annotationStatus",
+            (q) =>
+              q
+                .eq("userId", ctx.readerId)
+                .eq("bible.translation", undefined)
+                .eq("annotationStatus", "annotated"),
+          )
+          .order("desc")
+          .take(50)
+      : await ctx.db
+          .query("articles")
+          .withIndex("by_annotation_status", (q) =>
+            q.eq("userId", ctx.readerId).eq("annotationStatus", "annotated"),
+          )
+          .order("desc")
+          .take(50);
+    return Promise.all(articles.map((article) => readerCopy(ctx, article)));
   },
 });
 
@@ -561,7 +566,10 @@ async function upsertExtractedRow(
   }
   const { annotateAfterMs, ...article } = args;
   validateArticleSize(article);
-  const annotateNow = annotatesAtImport(args.estimatedReadMinutes);
+  const annotateNow =
+    annotatesAtImport(args.estimatedReadMinutes) ||
+    ((article.wordCount ?? 0) >= 100 &&
+      (await hasReadyArticleCommentary(ctx, article)));
   const id = await ctx.db.insert("articles", {
     ...article,
     ...(article.embedding ? { embeddedAt: Date.now() } : {}),
@@ -599,15 +607,10 @@ export const annotateAhead = mutation({
     const deferred: Doc<"articles">[] = [];
     for (const id of ids) {
       const article = await ownedArticle(ctx, id, ctx.readerId);
-      // A failed first annotation is retried too, a capped number of times and
-      // not while the backfill holds it: it is what the reader is about to open
-      const claimed =
-        article?.reannotateClaimedAt !== undefined &&
-        Date.now() - article.reannotateClaimedAt < CLAIM_TTL_MS;
       if (
         article?.extractionStatus === "extracted" &&
         needsAnnotationStart(article) &&
-        !claimed
+        !isReannotateClaimed(article)
       )
         deferred.push(article);
     }

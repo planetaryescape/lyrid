@@ -3,7 +3,6 @@ import type { FunctionArgs } from "convex/server";
 import { v } from "convex/values";
 import type { z } from "zod";
 import { internal } from "../_generated/api";
-import type { Id } from "../_generated/dataModel";
 import { internalAction } from "../_generated/server";
 import { alreadySaid, buildAlongsidePrompt } from "../lib/alongsidePrompt";
 import { annotationBudget, gateNotes } from "../lib/annotationGate";
@@ -11,14 +10,17 @@ import { annotationOutputTokens } from "../lib/annotationOutputBudget";
 import { buildMarginaliaContext } from "../lib/marginaliaContext";
 import { hashSources } from "../lib/marginaliaFingerprint";
 import { annotate } from "../lib/readingPanel";
-import { beyondImportPass, sectionRanges } from "../lib/readingSections";
+import {
+  beyondImportPass,
+  sectionOpening,
+  sectionRanges,
+} from "../lib/readingSections";
 import { loadReaderAI } from "../lib/router";
 import {
   annotationCandidateSchema,
-  resolveNotePath,
   SYSTEM_PROMPT,
 } from "./generateAnnotations";
-import { personalNotes, readShared } from "./sharedCommentary";
+import { personalNotes, readShared, toStoredNote } from "./sharedCommentary";
 
 type SettleNotes = FunctionArgs<typeof internal.alongside.settle>["notes"];
 
@@ -174,9 +176,7 @@ export const pass = internalAction({
           sectionIndex: args.sectionIndex,
           sectionCount: sections.length,
           sectionText: articleText,
-          outline: sections.map((s) =>
-            s.text.split(/\s+/).slice(0, 8).join(" "),
-          ),
+          outline: sections.map((s) => sectionOpening(s.text)),
           contextText,
           said: alreadySaid(said, section),
           wordCount: words,
@@ -191,20 +191,7 @@ export const pass = internalAction({
       });
       const added = await settleWith("done", {
         contextHash,
-        notes: notes.map((a) => ({
-          type: a.type,
-          fallacyName: a.fallacyName,
-          // SAFETY: gateNotes kept it only because it is the id of a library article offered in this prompt.
-          articleRefId: a.articleRefId as Id<"articles"> | undefined,
-          anchorText: a.anchorText,
-          // Offsets are into the whole article, as the import pass writes them
-          anchorStartOffset: section.start + a.startOffset,
-          anchorEndOffset: section.start + a.startOffset + a.anchorText.length,
-          content: a.content,
-          notePath: resolveNotePath(a.notePath, vaultPaths),
-          noteExcerpt: a.noteExcerpt,
-          relevanceScore: a.relevanceScore,
-        })),
+        notes: notes.map((a) => toStoredNote(a, vaultPaths, section.start)),
       });
       console.log(
         `Read alongside ${label} with ${modelId}: ${added} added of ${object.annotations.length} candidates`,

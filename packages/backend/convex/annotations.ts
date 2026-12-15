@@ -18,10 +18,11 @@ import {
   annotationGeneration,
   annotationPublicationAllowed,
   manualState,
+  sharedPersonaliseAllowed,
 } from "./lib/manualAnnotations";
 import { marginaliaFingerprint } from "./lib/marginaliaFingerprint";
 import { type CommentaryPart, commentaryPart } from "./lib/sharedCommentary";
-import { withUnitText } from "./lib/sharedText";
+import { bookUnitAt, withUnitText } from "./lib/sharedText";
 
 export const listByArticle = query({
   args: {
@@ -46,21 +47,33 @@ export const listByArticle = query({
   },
 });
 
+async function ownedAnnotation(
+  ctx: MutationCtx,
+  annotationId: Id<"annotations">,
+  readerId: string,
+) {
+  const annotation = await ctx.db.get("annotations", annotationId);
+  if (
+    annotation?.userId !== readerId ||
+    !(await ownedArticleCard(ctx, annotation.articleId, readerId))
+  )
+    throw new Error("Annotation not found");
+  return annotation;
+}
+
 export const markViewed = mutation({
   args: { annotationId: v.id("annotations") },
   handler: async (ctx, args) => {
-    const annotation = await ctx.db.get("annotations", args.annotationId);
-    if (annotation?.userId !== ctx.readerId)
-      throw new Error("Annotation not found");
-    if (!(await ownedArticleCard(ctx, annotation.articleId, ctx.readerId)))
-      throw new Error("Annotation not found");
+    const annotation = await ownedAnnotation(
+      ctx,
+      args.annotationId,
+      ctx.readerId,
+    );
     if (!annotation.wasViewed)
       await ctx.db.patch(args.annotationId, { wasViewed: true });
   },
 });
 
-/** Stable presentation only: viewing/dismissing a card changes no DTO field.
- * Keep listByArticle for cached clients and bookkeeping consumers. */
 export const listPresentationByArticle = query({
   args: {
     articleId: v.id("articles"),
@@ -83,7 +96,7 @@ export const listPresentationByArticle = query({
     return {
       ...page,
       page: page.page
-        .filter((row) => row.userId === ctx.readerId)
+        .filter((row) => row.userId === ctx.readerId && !row.wasDismissed)
         .map((row) => ({
           _id: row._id,
           type: row.type,
@@ -96,6 +109,7 @@ export const listPresentationByArticle = query({
           content: row.content,
           notePath: row.notePath,
           noteExcerpt: row.noteExcerpt,
+          isShared: row.commentaryId !== undefined,
         })),
     };
   },
@@ -104,29 +118,8 @@ export const listPresentationByArticle = query({
 export const markDismissed = mutation({
   args: { annotationId: v.id("annotations") },
   handler: async (ctx, args) => {
-    const annotation = await ctx.db.get("annotations", args.annotationId);
-    if (annotation?.userId !== ctx.readerId)
-      throw new Error("Annotation not found");
-    if (!(await ownedArticleCard(ctx, annotation.articleId, ctx.readerId)))
-      throw new Error("Annotation not found");
+    await ownedAnnotation(ctx, args.annotationId, ctx.readerId);
     await ctx.db.patch(args.annotationId, { wasDismissed: true });
-  },
-});
-
-export const deleteByArticle = internalMutation({
-  args: { articleId: v.id("articles") },
-  handler: async (ctx, args) => {
-    if (!(await ctx.db.get(args.articleId))) return;
-    // A pre-upgrade manual action may still be between its clear RPCs. It
-    // cannot erase the retained/current margin after this source is adopted.
-    if (await manualState(ctx, args.articleId)) return;
-    const annotations = await ctx.db
-      .query("annotations")
-      .withIndex("by_article", (q) => q.eq("articleId", args.articleId))
-      .collect();
-    for (const ann of annotations) {
-      await ctx.db.delete(ann._id);
-    }
   },
 });
 
@@ -162,35 +155,6 @@ export const referencedArticle = query({
       read: article.finishedAt !== undefined,
       saved: saved !== null,
     };
-  },
-});
-
-// --- Internal ---
-
-const EXCERPT_CHARS = 280;
-
-/** Title, length and a short excerpt of library articles, only the library's own. */
-export const libraryCandidates = internalQuery({
-  args: { userId: v.string(), articleIds: v.array(v.id("articles")) },
-  handler: async (ctx, args) => {
-    const found = await Promise.all(
-      args.articleIds.map((id) => ownedArticle(ctx, id, args.userId)),
-    );
-    return found.flatMap((article) =>
-      article
-        ? [
-            {
-              id: article._id,
-              title: article.title,
-              minutes: article.estimatedReadMinutes ?? null,
-              excerpt: (article.excerpt ?? article.content ?? "")
-                .replace(/\s+/g, " ")
-                .trim()
-                .slice(0, EXCERPT_CHARS),
-            },
-          ]
-        : [],
-    );
   },
 });
 
@@ -241,13 +205,15 @@ export async function insertNotes(
     kept: Pick<Doc<"annotations">, "anchorStartOffset" | "anchorEndOffset">[];
     unitIndex?: number;
     commentaryId?: Id<"sharedCommentaries">;
+    dedupeBatch?: boolean;
   },
-) {
-  const { article, notes, kept, unitIndex, commentaryId } = input;
+): Promise<number> {
+  const { article, notes, kept, unitIndex, commentaryId, dedupeBatch } = input;
   const refs = new Map<string, boolean>();
+  const spans = dedupeBatch ? [...kept] : kept;
   const now = Date.now();
+  let added = 0;
   for (const note of notes) {
-    // A connection may only point into this library, whatever the caller says
     let articleRefId = note.articleRefId;
     if (articleRefId) {
       if (!refs.has(articleRefId))
@@ -260,7 +226,7 @@ export async function insertNotes(
     }
     if (note.articleRefId && !articleRefId && !note.notePath) continue;
     if (
-      kept.some(
+      spans.some(
         (row) =>
           note.anchorStartOffset < row.anchorEndOffset &&
           note.anchorEndOffset > row.anchorStartOffset,
@@ -278,10 +244,17 @@ export async function insertNotes(
       wasDismissed: false,
       createdAt: now,
     });
+    if (dedupeBatch)
+      spans.push({
+        anchorStartOffset: note.anchorStartOffset,
+        anchorEndOffset: note.anchorEndOffset,
+      });
+    added++;
   }
+  return added;
 }
 
-const partRows = (
+export const partRows = (
   ctx: Pick<QueryCtx, "db">,
   articleId: Id<"articles">,
   part: CommentaryPart,
@@ -294,6 +267,30 @@ const partRows = (
         .eq("unitIndex", part.scope === "unit" ? part.index : undefined),
     )
     .collect();
+
+export async function replaceReflection(
+  ctx: MutationCtx,
+  article: Pick<Doc<"articles">, "_id" | "userId">,
+  reflection: {
+    strongestPoint: string;
+    weakestAssumption: string;
+    credibleCounterview: string;
+    questionForYou: string;
+  },
+) {
+  const rows = await ctx.db
+    .query("reflections")
+    .withIndex("by_article", (q) => q.eq("articleId", article._id))
+    .collect();
+  if (rows.some((row) => row.userResponse !== undefined)) return;
+  for (const row of rows) await ctx.db.delete("reflections", row._id);
+  await ctx.db.insert("reflections", {
+    ...reflection,
+    articleId: article._id,
+    userId: article.userId,
+    createdAt: Date.now(),
+  });
+}
 
 export const marginInput = internalQuery({
   args: {
@@ -317,15 +314,7 @@ export const marginInput = internalQuery({
       return article.content
         ? { article: { ...article, content: article.content }, said }
         : null;
-    const unit = await ctx.db
-      .query("bookUnits")
-      .withIndex("by_userId_and_articleId_and_index", (q) =>
-        q
-          .eq("userId", userId)
-          .eq("articleId", articleId)
-          .eq("index", part.index),
-      )
-      .unique();
+    const unit = await bookUnitAt(ctx, userId, articleId, part.index);
     if (!unit) return null;
     const summary = await ctx.db
       .query("summaries")
@@ -358,16 +347,19 @@ export const replacePersonal = internalMutation({
     fingerprint: v.optional(marginaliaFingerprint),
     sources: v.optional(v.array(v.string())),
     generation: v.optional(annotationGeneration),
+    sharedPersonalise: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const { part } = args;
     const article = await ownedArticle(ctx, args.articleId, args.userId);
     if (!article || !(await libraryIsActive(ctx, args.userId))) return false;
-    if (
-      part.scope === "article" &&
-      !(await annotationPublicationAllowed(ctx, article, args.generation))
-    )
-      return false;
+    if (part.scope === "article") {
+      const allowed =
+        args.sharedPersonalise && !args.generation
+          ? await sharedPersonaliseAllowed(ctx, article)
+          : await annotationPublicationAllowed(ctx, article, args.generation);
+      if (!allowed) return false;
+    }
     if (args.fingerprint)
       await ctx.db.patch("articles", article._id, {
         marginaliaFingerprint: args.fingerprint,
@@ -437,22 +429,7 @@ export const replaceForArticle = internalMutation({
     for (const row of existing)
       if (!answered.has(row._id)) await ctx.db.delete(row._id);
     await insertNotes(ctx, { article, notes: args.notes, kept });
-    const now = Date.now();
-
-    const reflections = await ctx.db
-      .query("reflections")
-      .withIndex("by_article", (q) => q.eq("articleId", args.articleId))
-      .collect();
-    // What the reader wrote in answer is theirs; keep that reflection as it is
-    if (!reflections.some((r) => r.userResponse !== undefined)) {
-      for (const row of reflections) await ctx.db.delete(row._id);
-      await ctx.db.insert("reflections", {
-        ...args.reflection,
-        articleId: args.articleId,
-        userId: args.userId,
-        createdAt: now,
-      });
-    }
+    await replaceReflection(ctx, article, args.reflection);
 
     // The backfill's claim is released by the run that holds it
     // (releaseClaim), never here: this run may be older than a newer claim

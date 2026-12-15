@@ -2,7 +2,13 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { libraryIsActive, ownedArticle } from "./access";
-import { answeredNotes, clearPasses, insertNotes } from "./annotations";
+import {
+  answeredNotes,
+  clearPasses,
+  insertNotes,
+  partRows,
+  replaceReflection,
+} from "./annotations";
 import { setAnnotationStatus } from "./articles";
 import { syncUnitMetadata } from "./books";
 import {
@@ -20,6 +26,7 @@ import {
   annotationGeneration,
   annotationPublicationAllowed,
   annotationSourceActive,
+  manualLeaseActive,
   manualState,
 } from "./lib/manualAnnotations";
 import {
@@ -54,7 +61,7 @@ import {
   SUMMARY_PART,
   stronger,
 } from "./lib/sharedCommentary";
-import { heldByAnother, withText } from "./lib/sharedText";
+import { bookUnitAt, heldByAnother, withText } from "./lib/sharedText";
 import { sha256Hex } from "./lib/tokens";
 import { placeOverview } from "./summaries";
 
@@ -206,6 +213,17 @@ export const open = internalMutation({
 
 const summarySource = (paragraphs: readonly string[]) =>
   sha256Hex(JSON.stringify(["summary", paragraphs]));
+
+export const checkSummary = internalQuery({
+  args: { commentaryId: v.id("sharedCommentaries") },
+  handler: async (ctx, args) => {
+    const row = await ctx.db.get("sharedCommentaries", args.commentaryId);
+    return {
+      ready: Boolean(row?.summary && row.version > 0),
+      runningUntil: row?.runningUntil ?? null,
+    };
+  },
+});
 
 export const openSummary = internalMutation({
   args: {
@@ -505,21 +523,6 @@ function locate(
   return found;
 }
 
-async function marginRows(
-  ctx: Pick<QueryCtx, "db">,
-  articleId: Id<"articles">,
-  part: CommentaryPart,
-) {
-  return ctx.db
-    .query("annotations")
-    .withIndex("by_article_and_unitIndex", (q) =>
-      q
-        .eq("articleId", articleId)
-        .eq("unitIndex", part.scope === "unit" ? part.index : undefined),
-    )
-    .collect();
-}
-
 const noteKey = (
   note: Pick<
     Located,
@@ -542,7 +545,7 @@ async function replaceNotes(
   text: string,
   keepEarlier: boolean,
 ) {
-  const existing = await marginRows(ctx, article._id, part);
+  const existing = await partRows(ctx, article._id, part);
   const unchanged = new Set(notes.map(noteKey));
   const answered = await answeredNotes(ctx, article._id);
   const sections = new Set<string>();
@@ -589,25 +592,6 @@ async function replaceNotes(
     await clearPasses(ctx, article);
 }
 
-async function replaceReflection(
-  ctx: MutationCtx,
-  article: Doc<"articles">,
-  reflection: NonNullable<CommentaryMargin["reflection"]>,
-) {
-  const rows = await ctx.db
-    .query("reflections")
-    .withIndex("by_article", (q) => q.eq("articleId", article._id))
-    .collect();
-  if (rows.some((row) => row.userResponse !== undefined)) return;
-  for (const row of rows) await ctx.db.delete("reflections", row._id);
-  await ctx.db.insert("reflections", {
-    ...reflection,
-    articleId: article._id,
-    userId: article.userId,
-    createdAt: Date.now(),
-  });
-}
-
 async function markAnnotated(
   ctx: MutationCtx,
   article: Doc<"articles">,
@@ -621,15 +605,7 @@ async function markAnnotated(
     return;
   }
   if (part.scope !== "unit") return;
-  const unit = await ctx.db
-    .query("bookUnits")
-    .withIndex("by_userId_and_articleId_and_index", (q) =>
-      q
-        .eq("userId", article.userId)
-        .eq("articleId", article._id)
-        .eq("index", part.index),
-    )
-    .unique();
+  const unit = await bookUnitAt(ctx, article.userId, article._id, part.index);
   if (!unit) return;
   const annotated = {
     annotationStatus: "annotated" as const,
@@ -651,7 +627,7 @@ async function placeMargin(
   if (!best?.margin) return null;
   const { margin } = best;
   const before = await readerOf(ctx, article._id, part);
-  await hold(ctx, {
+  const holderId = await hold(ctx, {
     userId: article.userId,
     articleId: article._id,
     part,
@@ -659,14 +635,12 @@ async function placeMargin(
     source: found.source,
     waiting: false,
   });
-  const holder = await readerOf(ctx, article._id, part);
-  if (!holder) return null;
   const current =
     before?.source === found.source &&
     before.placed?.commentaryId === best._id &&
     before.placed.version === best.version;
   if (!current) {
-    await ctx.db.patch("commentaryReaders", holder._id, {
+    await ctx.db.patch("commentaryReaders", holderId, {
       placed: { commentaryId: best._id, version: best.version },
     });
     await replaceNotes(
@@ -742,12 +716,7 @@ export const placedTags = internalQuery({
 });
 
 async function beingRewritten(ctx: MutationCtx, article: Doc<"articles">) {
-  const manual = await manualState(ctx, article._id);
-  return Boolean(
-    manual &&
-      (manual.status === "queued" || manual.status === "running") &&
-      manual.leaseUntil > Date.now(),
-  );
+  return manualLeaseActive(await manualState(ctx, article._id));
 }
 
 async function placeForHolder(
@@ -814,6 +783,12 @@ export const resume = internalMutation({
         articleId,
         unitIndex: part.index,
       });
+    else if (part.scope === "section")
+      await ctx.scheduler.runAfter(
+        0,
+        internal.actions.sharedCommentary.resumeSection,
+        { userId: holder.userId, articleId, sectionIndex: part.index },
+      );
   },
 });
 
@@ -863,24 +838,17 @@ async function earlierMargin(
       ? { shared: await heldByAnother(ctx, "articles", article) }
       : null;
   if (part.scope !== "unit") return null;
-  const unit = await ctx.db
-    .query("bookUnits")
-    .withIndex("by_userId_and_articleId_and_index", (q) =>
-      q
-        .eq("userId", article.userId)
-        .eq("articleId", article._id)
-        .eq("index", part.index),
-    )
-    .unique();
+  const unit = await bookUnitAt(ctx, article.userId, article._id, part.index);
   return unit?.annotationStatus === "annotated"
     ? { shared: await heldByAnother(ctx, "bookUnits", unit) }
     : null;
 }
 
-async function earlierRank(ctx: MutationCtx, articleId: Id<"articles">) {
+async function earlierRank(ctx: MutationCtx, article: Doc<"articles">) {
+  if (article.bookUnitCount !== undefined) return 0;
   const row = await ctx.db
     .query("summaries")
-    .withIndex("by_article", (q) => q.eq("articleId", articleId))
+    .withIndex("by_article", (q) => q.eq("articleId", article._id))
     .first();
   return row && row.commentaryId === undefined ? modelRank(row.model) : 0;
 }
@@ -897,7 +865,7 @@ async function joinEarlierMargin(
   if (!found) return;
   const target = { userId: article.userId, articleId: article._id, part };
   const { own, best, running, all } = await commentariesFor(ctx, found);
-  const written = await earlierRank(ctx, article._id);
+  const written = await earlierRank(ctx, article);
   if (best?.margin && best.rank >= written) {
     if (await placeForHolder(ctx, target))
       await ctx.scheduler.runAfter(
@@ -962,9 +930,9 @@ async function placeKeepingEarlier(
   ctx: MutationCtx,
   target: { userId: string; articleId: Id<"articles">; part: CommentaryPart },
 ) {
-  const before = await marginRows(ctx, target.articleId, target.part);
+  const before = await partRows(ctx, target.articleId, target.part);
   await placeForHolder(ctx, target, true);
-  const after = await marginRows(ctx, target.articleId, target.part);
+  const after = await partRows(ctx, target.articleId, target.part);
   return Math.max(0, after.length - before.length);
 }
 

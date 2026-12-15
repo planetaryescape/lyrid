@@ -27,7 +27,7 @@ import {
 import { annotate } from "../lib/readingPanel";
 import { loadReaderAI } from "../lib/router";
 import { MAX_TAGS_PER_ARTICLE, normaliseTag } from "../lib/tagMatching";
-import { annotateWhole } from "./sharedCommentary";
+import { annotateWhole, toStoredNote } from "./sharedCommentary";
 
 export type AnnotationResult = z.infer<typeof annotationCandidateSchema>;
 
@@ -248,42 +248,6 @@ Use the existing annotation kinds only when they fit: context for useful supplie
 
 Return the Scripture-specific schema, including thesis, gist, tags, annotations and reflection. Its reflection fields may state that no supported assumption, uncertainty, alternative reading or question is evidenced. Preserve the distinction between observation, interpretation and application, and do not present application as the passage's only meaning.`;
 
-/** The user message: the article, its context and this article's note budget. */
-export function buildUserPrompt(input: {
-  title: string;
-  author?: string;
-  articleText: string;
-  truncated: boolean;
-  /** The headings past the window, from outlineAfterWindow; absent when there are none. */
-  outline?: string | null;
-  contextText: string;
-  wordCount: number;
-  vocabulary: string[];
-}) {
-  const { target, cap } = annotationBudget(input.wordCount);
-  // Anchors come only from the text shown: a heading past the window has no body the model can quote
-  const continuation = !input.truncated
-    ? ""
-    : input.outline
-      ? `\n\n[The article continues beyond this point. Its later sections, in order, with their rough length:\n${input.outline}\nYou can see only the text above this point. Anchor every note to that text, never to the outline, which shows the shape of the rest.]`
-      : "\n\n[The article continues beyond this point.]";
-  return `## Article: "${input.title}"
-${input.author ? `By: ${input.author}` : ""}
-
-${input.articleText}${continuation}
-
-${input.contextText}
-
-## The reader's existing tags
-
-${input.vocabulary.length ? input.vocabulary.join("\n") : "None yet."}
-
-## Budget
-
-The article is about ${input.wordCount} words. Aim for about ${target} notes, and no more than ${cap}. Lean toward pushback, close to balance. Make each note substantive, not terse. Also return the thesis, the gist and one to three tags.`;
-}
-
-/** Scripture uses the shared response schema without an annotation quota. */
 export function buildScriptureUserPrompt(input: {
   title: string;
   author?: string;
@@ -408,12 +372,20 @@ export const generateForArticle = internalAction({
       if (!begun) return;
       generation = begun.generation ?? undefined;
       const { article } = begun;
+      const reannotating = article.annotationStatus === "annotated";
       if (
-        article.content &&
-        !article.bible &&
-        !args.repairReflection &&
-        (article.wordCount ?? 0) >= 100
+        !article.content ||
+        (!article.bible && (article.wordCount ?? 0) < 100)
       ) {
+        if (!reannotating)
+          await ctx.runMutation(internal.articles.updateAnnotationStatus, {
+            articleId: args.articleId,
+            status: "skipped",
+            generation,
+          });
+        return;
+      }
+      if (!article.bible && !args.repairReflection) {
         await annotateWhole(ctx, {
           article,
           generation,
@@ -456,29 +428,8 @@ async function annotateArticle(
   },
   article: Doc<"articles">,
 ) {
-  // A re-annotation (the backfill) keeps the notes it has when it can't run
-  const reannotating = article?.annotationStatus === "annotated";
-
-  if (!article?.content) {
-    if (!reannotating)
-      await ctx.runMutation(internal.articles.updateAnnotationStatus, {
-        articleId: args.articleId,
-        status: "skipped",
-        generation: args.generation,
-      });
-    return;
-  }
-
-  // Skip very short articles
-  if (!article.bible && (article.wordCount ?? 0) < 100) {
-    if (!reannotating)
-      await ctx.runMutation(internal.articles.updateAnnotationStatus, {
-        articleId: args.articleId,
-        status: "skipped",
-        generation: args.generation,
-      });
-    return;
-  }
+  const reannotating = article.annotationStatus === "annotated";
+  if (!article.content) return;
 
   // Marginalia use the keys of the library that owns the article
   const ai = await loadReaderAI(ctx, article.userId, {
@@ -552,13 +503,9 @@ async function annotateArticle(
     };
     const { object, modelId } = await annotate<AnnotationResult>({
       ai: args.repairReflection ? { ...ai, panel: () => null } : ai,
-      schema: article.bible
-        ? scriptureAnnotationCandidateSchema
-        : annotationCandidateSchema,
-      system: article.bible ? SCRIPTURE_SYSTEM_PROMPT : SYSTEM_PROMPT,
-      prompt: article.bible
-        ? buildScriptureUserPrompt(promptInput)
-        : buildUserPrompt(promptInput),
+      schema: scriptureAnnotationCandidateSchema,
+      system: SCRIPTURE_SYSTEM_PROMPT,
+      prompt: buildScriptureUserPrompt(promptInput),
       maxOutputTokens: annotationOutputTokens(wordCount),
     });
 
@@ -585,20 +532,7 @@ async function annotateArticle(
       {
         articleId: args.articleId,
         userId: article.userId,
-        notes: notes.map((a) => ({
-          type: a.type,
-          fallacyName: a.fallacyName,
-          // Checked against the offered candidates by the gate, and again in the mutation
-          // SAFETY: gateNotes kept it only because it is the id of a library article offered in this prompt (an Id<"articles"> from the context query).
-          articleRefId: a.articleRefId as Id<"articles"> | undefined,
-          anchorText: a.anchorText,
-          anchorStartOffset: a.startOffset,
-          anchorEndOffset: a.startOffset + a.anchorText.length,
-          content: a.content,
-          notePath: resolveNotePath(a.notePath, vaultPaths),
-          noteExcerpt: a.noteExcerpt,
-          relevanceScore: a.relevanceScore,
-        })),
+        notes: notes.map((a) => toStoredNote(a, vaultPaths)),
         reflection: object.reflection,
         fingerprint,
         sources,
@@ -655,6 +589,7 @@ export async function assignTags(
     vocabulary: { key: string; aliases: string[] }[];
     embedder: EmbeddingTarget | null;
     generation?: { run: number };
+    sharedPersonalise?: boolean;
   },
 ) {
   try {
@@ -662,7 +597,6 @@ export async function assignTags(
       input.vocabulary.flatMap((tag) => [tag.key, ...tag.aliases]),
     );
     const proposals = proposedTags(input.tags, offeredKeys);
-    // Only names the vocabulary doesn't already know need an embedding
     const unknown = proposals.filter((p) => !offeredKeys.has(p.key));
     const vectors =
       input.embedder && unknown.length
@@ -673,10 +607,11 @@ export async function assignTags(
             ),
           )
         : [];
-    await ctx.runMutation(internal.manualAnnotations.assignTags, {
+    await ctx.runMutation(internal.tags.assign, {
       userId: input.userId,
       articleId: input.articleId,
       generation: input.generation,
+      sharedPersonalise: input.sharedPersonalise,
       proposals: proposals.map((p) => {
         const at = unknown.indexOf(p);
         return {

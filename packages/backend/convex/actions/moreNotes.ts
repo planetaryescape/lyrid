@@ -14,7 +14,7 @@ import {
   commentarySchemaFor,
 } from "../lib/sharedCommentaryPrompt";
 import { requireReaderLimit } from "../limits";
-import { readShared } from "./sharedCommentary";
+import { readShared, toSharedNote } from "./sharedCommentary";
 
 const REFUSALS = {
   unavailable: "This text has no margin notes to add to yet.",
@@ -82,14 +82,7 @@ export const add = action({
           ...target,
           ...claim,
           rank,
-          notes: notes.map((note) => ({
-            type: note.type,
-            fallacyName: note.fallacyName,
-            anchorText: note.anchorText,
-            start: note.startOffset,
-            content: note.content,
-            relevanceScore: note.relevanceScore,
-          })),
+          notes: notes.map(toSharedNote),
         },
       );
       if (result.state !== "added")

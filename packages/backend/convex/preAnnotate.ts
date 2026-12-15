@@ -13,7 +13,7 @@ import { needsAnnotationStart } from "./lib/annotationPolicy";
 import { DEFAULT_USER_ID } from "./lib/constants";
 import { readerProviders } from "./lib/readerAI";
 import type { TasteSource } from "./lib/taste";
-import { CLAIM_TTL_MS } from "./reannotateBackfill";
+import { isReannotateClaimed } from "./reannotateBackfill";
 import { loadTaste, readTasteProfile } from "./taste";
 
 /**
@@ -27,12 +27,9 @@ import { loadTaste, readTasteProfile } from "./taste";
 /** Most articles started in one 24 hours, chosen or retried. */
 export const DAILY_CAP = 5;
 const DAY_MS = 24 * 60 * 60_000;
-// Deferred articles each carry their full text, so a scan reads few at a time
 const SCAN_PAGE = 6;
-// Deferred articles looked at in one run, newest first
-export const MAX_SCAN = 120;
-/** Taste needed to be worth annotating before the reader asks. */
-export const MIN_TERM = 0.15;
+const MAX_SCAN = 120;
+const MIN_TERM = 0.15;
 const STAGGER_MS = 3_000;
 
 const choice = v.object({
@@ -99,12 +96,8 @@ export const start = internalMutation({
   },
 });
 
-function claimed(article: Doc<"articles">, now: number) {
-  return (
-    article.reannotateClaimedAt !== undefined &&
-    now - article.reannotateClaimedAt < CLAIM_TTL_MS
-  );
-}
+const claimed = (article: Doc<"articles">, now: number) =>
+  isReannotateClaimed(article, now);
 
 /** Scores the next page of deferred articles, keeping the best and a control sample. */
 export const scan = internalMutation({

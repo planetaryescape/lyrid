@@ -59,10 +59,23 @@ export async function articleWithText(
   return article && withText(ctx, article);
 }
 
-export type UnitWithText = Doc<"bookUnits"> & {
+type UnitWithText = Doc<"bookUnits"> & {
   content: string;
   contentHtml: string;
 };
+
+export const bookUnitAt = (
+  ctx: { db: ReadDb },
+  userId: string,
+  articleId: Id<"articles">,
+  index: number,
+) =>
+  ctx.db
+    .query("bookUnits")
+    .withIndex("by_userId_and_articleId_and_index", (q) =>
+      q.eq("userId", userId).eq("articleId", articleId).eq("index", index),
+    )
+    .unique();
 
 export async function withUnitText(
   ctx: { db: ReadDb },
@@ -101,11 +114,20 @@ interface Text {
   contentHtml?: string;
 }
 
-export const textHash = (kind: Holder["table"], text: Text) =>
+const textHash = (kind: Holder["table"], text: Text) =>
   sha256Hex(JSON.stringify([kind, text.content, text.contentHtml ?? null]));
 
-export const distinctWords = (text: string) =>
-  [...new Set(text.split(/\s+/u).filter(Boolean))].join(" ");
+const distinctWords = (text: string) =>
+  [
+    ...new Set(
+      text
+        .normalize("NFC")
+        .toLowerCase()
+        .split(/\s+/u)
+        .map((word) => word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""))
+        .filter(Boolean),
+    ),
+  ].join(" ");
 
 async function point(db: WriteDb, holder: Holder, fields: Pointer) {
   if (holder.table === "articles")
@@ -150,8 +172,12 @@ async function dropIfUnheld(db: WriteDb, bodyId: Id<"sharedTexts">) {
       .query("bookUnits")
       .withIndex("by_bodyId_and_userId", (q) => q.eq("bodyId", bodyId))
       .first());
-  if (!unit && (await db.get("sharedTexts", bodyId)))
+  if (unit) return;
+  try {
     await db.delete("sharedTexts", bodyId);
+  } catch {
+    return;
+  }
 }
 
 const shared = (
@@ -173,7 +199,12 @@ async function place(db: WriteDb, self: Holder, text: Text): Promise<Pointer> {
     .query("sharedTexts")
     .withIndex("by_hash", (q) => q.eq("hash", hash))
     .unique();
-  let bodyId = body?._id;
+  let bodyId =
+    body &&
+    body.content === text.content &&
+    body.contentHtml === text.contentHtml
+      ? body._id
+      : undefined;
   if (!bodyId) {
     const twin = await inlineTwin(db, self, hash, text);
     if (!twin)
@@ -225,7 +256,7 @@ export async function settleText(
     if (bodyId !== undefined && after.contentHtml !== undefined)
       throw new Error(PARTIAL_WRITE);
     if (bodyId === undefined && after.textHash !== undefined)
-      await point(db, self, { textHash: undefined });
+      await point(db, self, { textHash: undefined, searchWords: undefined });
   } else if (!after.content || after.bible !== undefined) {
     bodyId = undefined;
     if (after.bodyId !== undefined || after.textHash !== undefined)

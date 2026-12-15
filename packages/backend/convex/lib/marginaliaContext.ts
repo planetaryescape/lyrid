@@ -3,6 +3,7 @@ import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { ActionCtx } from "../_generated/server";
 import type { RecallItem } from "../marginaliaRecall";
+import { formatUtcDate } from "./alongsidePrompt";
 import { type EmbeddingTarget, embedTexts } from "./embeddings";
 import {
   clipRecallText,
@@ -11,7 +12,11 @@ import {
   recallPool,
   textBytes,
 } from "./marginaliaRecallBudget";
-import { MAX_ARTICLE_CHARS, splitIntoSections } from "./readingSections";
+import {
+  MAX_ARTICLE_CHARS,
+  sectionOpening,
+  splitIntoSections,
+} from "./readingSections";
 
 export { MAX_ARTICLE_CHARS, splitIntoSections };
 
@@ -32,8 +37,7 @@ interface Match {
   sections: Set<string>;
 }
 
-/** A library article the model may connect a passage to, cited by `id`. */
-export interface LibraryCandidate {
+interface LibraryCandidate {
   id: string;
   title: string;
   minutes: number | null;
@@ -41,10 +45,7 @@ export interface LibraryCandidate {
 }
 
 function sectionLabel(section: string) {
-  return clipRecallText(
-    `“${section.split(/\s+/).slice(0, 8).join(" ")}…”`,
-    512,
-  );
+  return clipRecallText(`“${sectionOpening(section)}…”`, 512);
 }
 
 async function searchAll(
@@ -103,14 +104,7 @@ function matchedNear(match: Match) {
   return `similarity ${match.score.toFixed(2)}; matches the article near ${[...match.sections].slice(0, 2).join(" and ")}`;
 }
 
-function formatDate(timestamp: number) {
-  return new Date(timestamp).toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-    timeZone: "UTC",
-  });
-}
+const formatDate = formatUtcDate;
 
 interface Block {
   kind: Kind;
