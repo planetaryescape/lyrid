@@ -531,6 +531,11 @@ import XCTest
     let found: [IdeaGraph.Node] = try await account.query("ideaGraph:search", ["query": "clerk"])
     XCTAssertEqual(found.map(\.title).count, 3)
     XCTAssertEqual(found.first?.kind, "note")
+    let warmed: [IdeaMapModel.WarmedLeaf] = try await account.invoke(
+      "action", "actions/ideaNeighbours:warm", ["targets": []])
+    XCTAssertEqual(warmed.count, 1)
+    XCTAssertEqual(warmed.first?.graph.centre, warmed.first?.key)
+    XCTAssertEqual(warmed.first?.detail.key, warmed.first?.key)
     let edge = try XCTUnwrap(graph.edges.first)
     let args = graph.explanationArguments(edge)
     variant = ""

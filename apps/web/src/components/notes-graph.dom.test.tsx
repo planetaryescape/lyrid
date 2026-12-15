@@ -31,6 +31,7 @@ const mocks = vi.hoisted(() => ({
   node: undefined as unknown,
   search: [] as unknown[],
   similar: vi.fn(async (): Promise<{ key: string; via?: string }[]> => []),
+  warm: vi.fn(async (): Promise<unknown[]> => []),
   write: vi.fn(),
   prewarm: vi.fn(),
   graphArgs: [] as unknown[],
@@ -61,7 +62,8 @@ vi.mock("convex/react", () => ({
     return undefined;
   },
   useConvex: () => ({ prewarmQuery: mocks.prewarm }),
-  useAction: (ref: string) => (ref === "similar" ? mocks.similar : undefined),
+  useAction: (ref: string) =>
+    ref === "similar" ? mocks.similar : ref === "warm" ? mocks.warm : undefined,
   useMutation: (ref: string) => (ref === "write" ? mocks.write : undefined),
 }));
 vi.mock("@marginalia/backend/convex/_generated/api", () => ({
@@ -78,7 +80,7 @@ vi.mock("@marginalia/backend/convex/_generated/api", () => ({
       unlink: "unlink",
     },
     actions: {
-      ideaNeighbours: { similar: "similar" },
+      ideaNeighbours: { similar: "similar", warm: "warm" },
       explainIdeaEdge: { explain: "explain" },
     },
   },
@@ -123,6 +125,7 @@ beforeEach(() => {
   mocks.requests = [];
   mocks.lastRequest = "";
   mocks.similar.mockReset().mockResolvedValue([]);
+  mocks.warm.mockReset().mockResolvedValue([]);
   mocks.prewarm.mockReset();
   mocks.graph = { centre: "note:c", nodes: [note], edges: [] };
   mocks.node = detail;
@@ -710,11 +713,19 @@ describe("Notes as a map", () => {
     expect(host.querySelector("svg")).toBeNull();
     mocks.graph = { centre: "note:c", nodes: [note], edges: [] };
     await render();
-    expect(host.querySelector("svg")?.getAttribute("width")).toBe("770");
+    expect(
+      host
+        .querySelector('svg[aria-label="Map of your ideas"]')
+        ?.getAttribute("width"),
+    ).toBe("770");
     await act(async () => {
       for (const watch of watchers) watch([{ contentRect: { width: 350 } }]);
     });
-    expect(host.querySelector("svg")?.getAttribute("width")).toBe("350");
+    expect(
+      host
+        .querySelector('svg[aria-label="Map of your ideas"]')
+        ?.getAttribute("width"),
+    ).toBe("350");
   });
 
   it("recentres a vault idea from the passage that matched, not the file's opening", async () => {
@@ -810,5 +821,158 @@ describe("Notes as a map", () => {
     );
     if (!forwardButton) throw new Error("Missing Next idea button");
     expect(forwardButton.disabled).toBe(false);
+  });
+
+  it("arms visible leaves with complete graphs and swaps the tree synchronously on click", async () => {
+    const leaf1 = {
+      key: "note:b",
+      kind: "note" as const,
+      label: "Quiet hours",
+      hop: 1 as const,
+      createdAt: 2,
+    };
+    const leaf2 = {
+      key: "note:d",
+      kind: "note" as const,
+      label: "Second ring leaf",
+      hop: 2 as const,
+      createdAt: 3,
+    };
+    const leaf1Graph = {
+      centre: "note:b",
+      nodes: [
+        { ...leaf1, hop: 0 as const },
+        { ...note, hop: 1 as const },
+        {
+          key: "note:e",
+          kind: "note" as const,
+          label: "Semantic neighbour",
+          hop: 1 as const,
+          createdAt: 4,
+        },
+      ],
+      edges: [
+        {
+          id: "note:b|note:c",
+          a: "note:b",
+          b: "note:c",
+          reasons: [],
+          needsAi: false,
+        },
+        {
+          id: "note:b|note:e",
+          a: "note:b",
+          b: "note:e",
+          reasons: [],
+          needsAi: true,
+        },
+      ],
+    };
+    const leaf1Detail = {
+      key: "note:b",
+      kind: "note" as const,
+      text: "Full armed detail for Quiet hours",
+      createdAt: 2,
+      canWrite: true,
+      articleId: "art1",
+      articleTitle: "The quiet cost",
+    };
+    mocks.graph = {
+      centre: "note:c",
+      nodes: [note, leaf1, leaf2],
+      edges: [
+        {
+          id: "note:c|note:b",
+          a: "note:c",
+          b: "note:b",
+          reasons: [],
+          needsAi: false,
+        },
+        {
+          id: "note:b|note:d",
+          a: "note:b",
+          b: "note:d",
+          reasons: [],
+          needsAi: false,
+        },
+      ],
+    };
+    mocks.warm.mockResolvedValueOnce([
+      {
+        key: "note:b",
+        revision: "0",
+        graph: leaf1Graph,
+        detail: leaf1Detail,
+        hints: [{ key: "note:e" }],
+      },
+    ]);
+
+    await render();
+    expect(mocks.warm).toHaveBeenCalledWith({
+      targets: [
+        { key: "note:b", via: undefined },
+        { key: "note:d", via: undefined },
+      ],
+    });
+
+    const initialBack = host.querySelector<HTMLButtonElement>(
+      'button[aria-label="Previous idea"]',
+    );
+    expect(initialBack).not.toBeNull();
+    expect(initialBack?.disabled).toBe(true);
+
+    const reqCountBefore = mocks.requests.length;
+    const similarCountBefore = mocks.similar.mock.calls.length;
+    mocks.node = undefined;
+    mocks.graph = undefined;
+
+    const leafEl = host.querySelector<SVGGElement>('[data-node="note:b"]');
+    if (!leafEl) throw new Error("Missing armed leaf");
+    await act(async () => {
+      leafEl.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+
+    expect(host.querySelector('[data-node="note:e"]')).not.toBeNull();
+    expect(host.textContent).toContain("Full armed detail for Quiet hours");
+    expect(mocks.requests.length).toBe(reqCountBefore);
+    expect(mocks.similar.mock.calls.length).toBe(similarCountBefore);
+  });
+
+  it("recentres the tree optimistically when clicking an unarmed leaf", async () => {
+    const leaf1 = {
+      key: "note:b",
+      kind: "note" as const,
+      label: "Quiet hours",
+      hop: 1 as const,
+      createdAt: 2,
+    };
+    mocks.graph = {
+      centre: "note:c",
+      nodes: [note, leaf1],
+      edges: [
+        {
+          id: "note:c|note:b",
+          a: "note:c",
+          b: "note:b",
+          reasons: [],
+          needsAi: false,
+        },
+      ],
+    };
+    mocks.warm.mockImplementation(() => new Promise(() => {}));
+
+    await render();
+    mocks.graph = undefined;
+    mocks.node = undefined;
+
+    const leafEl = host.querySelector<SVGGElement>('[data-node="note:b"]');
+    if (!leafEl) throw new Error("Missing leaf");
+    await act(async () => {
+      leafEl.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+
+    const promoted = host.querySelector('[data-node="note:b"]');
+    expect(promoted?.getAttribute("aria-current")).toBe("true");
+    expect(host.textContent).toContain("Quiet hours");
   });
 });

@@ -24,10 +24,16 @@ extension IdeaGraph {
     }
     return positions
   }
+  var rowSpan: Int {
+    let positions = slots
+    guard let low = positions.values.min(), let high = positions.values.max() else { return 1 }
+    return max(1, high / 3 - low / 3 + 1)
+  }
 }
 
 struct IdeaMapCanvas: View {
   let graph: IdeaGraph
+  var minRows: Int = 3
   let select: (IdeaGraph.Node) -> Void
   let explain: (IdeaGraph.Edge) -> Void
   let connect: (IdeaGraph.Node, IdeaGraph.Node) -> Void
@@ -133,8 +139,13 @@ struct IdeaMapCanvas: View {
     let occupied = Set(slots.values)
     let top = (slots.values.min() ?? 7) / 3
     let bottom = (slots.values.max() ?? 7) / 3
+    let actualRows = max(1, bottom - top + 1)
+    let displayRows = max(minRows, actualRows)
+    let verticalOffset = Double(displayRows - actualRows) * row / 2
     let point: (Int) -> CGPoint = { slot in
-      CGPoint(x: (CGFloat(slot % 3) + 0.5) * width, y: (Double(slot / 3 - top) + 0.5) * row)
+      CGPoint(
+        x: (CGFloat(slot % 3) + 0.5) * width,
+        y: verticalOffset + (Double(slot / 3 - top) + 0.5) * row)
     }
     ZStack {
       Canvas { context, _ in
@@ -199,7 +210,7 @@ struct IdeaMapCanvas: View {
         }
       }
     }
-    .frame(maxWidth: .infinity).frame(height: Double(bottom - top + 1) * row)
+    .frame(maxWidth: .infinity).frame(height: Double(displayRows) * row)
     .animation(reduceMotion ? nil : .spring(duration: 0.34, bounce: 0.12), value: graph.centre)
     .animation(
       reduceMotion ? nil : .easeOut(duration: 0.22), value: graph.nodes.map(\.key))

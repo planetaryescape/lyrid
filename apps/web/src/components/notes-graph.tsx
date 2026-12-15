@@ -39,11 +39,36 @@ type GraphRequest = {
 };
 
 const SEARCH_DELAY_MS = 200;
-const PREWARM_TTL_MS = 15_000;
+const PREWARM_TTL_MS = 60_000;
 const PREWARM_MAX_ENTRIES = 64;
+const WARM_BATCH_SIZE = 5;
+const MAX_WARM_LEAVES = 14;
+const FIRST_RING_LIMIT = 7;
 
 function detailCacheKey(key: string, via?: string) {
   return `${key}:${via ?? ""}`;
+}
+
+function optimisticGraph(current: Graph, targetKey: string): Graph {
+  const direct = new Set<string>();
+  for (const edge of current.edges) {
+    if (edge.a === targetKey) direct.add(edge.b);
+    else if (edge.b === targetKey) direct.add(edge.a);
+  }
+  let ringCount = 0;
+  const nodes: GraphNode[] = current.nodes.map((node) => {
+    let hop: 0 | 1 | 2;
+    if (node.key === targetKey) {
+      hop = 0;
+    } else if (direct.has(node.key) && ringCount < FIRST_RING_LIMIT) {
+      ringCount += 1;
+      hop = 1;
+    } else {
+      hop = 2;
+    }
+    return { ...node, hop };
+  });
+  return { centre: targetKey, nodes, edges: current.edges };
 }
 
 /** Keeps the last answer on screen while a new one loads, so the map doesn't blink. */
@@ -170,6 +195,8 @@ function SessionNotesGraph({
   const [stageRef, stageWidth] = useWidth(770);
 
   const findSimilar = useAction(api.actions.ideaNeighbours.similar);
+  const warmLeaves = useAction(api.actions.ideaNeighbours.warm);
+  const [armedTick, setArmedTick] = useState(0);
 
   // The map's own centre, as the server resolved it (the latest note until one is chosen)
   const [resolved, setResolved] = useState<string | undefined>();
@@ -219,8 +246,13 @@ function SessionNotesGraph({
     // a mutable ref leaking a reservation from an abandoned concurrent render.
     setRequest(ticket);
   }
+  const armedSnapshot =
+    revision.usable && !pinned && ticket?.generation === snapshots.generation
+      ? snapshots.get(requestKey)
+      : undefined;
   const snapshot =
     ticket?.cached ??
+    armedSnapshot ??
     (complete?.request === ticket ? complete?.graph : undefined);
   const response = useQuery(
     api.discoveryRevision.graph,
@@ -246,7 +278,20 @@ function SessionNotesGraph({
     response?.revision === ticket?.revision
       ? (response?.graph ?? undefined)
       : undefined;
-  const graph = useLatest(snapshot ?? live);
+  const latestGraph = useLatest(snapshot ?? live);
+  const graph = useMemo(() => {
+    if (snapshot) return snapshot;
+    if (live) return live;
+    if (
+      centre &&
+      latestGraph &&
+      latestGraph.centre !== centre &&
+      latestGraph.nodes.some((n) => n.key === centre)
+    ) {
+      return optimisticGraph(latestGraph, centre);
+    }
+    return latestGraph;
+  }, [snapshot, live, centre, latestGraph]);
   const graphCentre = graph?.centre ?? undefined;
   useEffect(() => setResolved(graphCentre), [graphCentre]);
   // The chosen idea was deleted: the server fell back to the latest note
@@ -472,18 +517,167 @@ function SessionNotesGraph({
     ],
   );
 
+  const warmedLeavesRef = useRef<{
+    revision: string | null | undefined;
+    generation: number;
+    keys: Set<string>;
+  }>({ revision: undefined, generation: -1, keys: new Set() });
+
   useEffect(() => {
-    if (!active || !graph || !convex?.prewarmQuery || !revision.settled) return;
-    const ring = graph.nodes.filter((node) => node.hop === 1).slice(0, 6);
-    for (const node of ring) {
-      if (!claimPrewarm(`node:${node.key}:${node.via ?? ""}`)) continue;
-      convex.prewarmQuery({
-        query: api.ideaGraph.node,
-        args: { key: node.key, via: node.via },
-        extendSubscriptionFor: PREWARM_TTL_MS,
-      });
+    const settledGraph = snapshot ?? live;
+    if (!active || !settledGraph || !revision.settled) return;
+    const leaves = settledGraph.nodes
+      .filter((node) => node.key !== settledGraph.centre)
+      .sort((a, b) => a.hop - b.hop)
+      .slice(0, MAX_WARM_LEAVES);
+
+    if (convex?.prewarmQuery) {
+      for (const node of leaves.filter((n) => n.hop === 1).slice(0, 6)) {
+        if (claimPrewarm(`node:${node.key}:${node.via ?? ""}`)) {
+          convex.prewarmQuery({
+            query: api.ideaGraph.node,
+            args: { key: node.key, via: node.via },
+            extendSubscriptionFor: PREWARM_TTL_MS,
+          });
+        }
+        if (
+          revision.usable &&
+          revision.token !== null &&
+          revision.token !== undefined
+        ) {
+          const snapKey = JSON.stringify([node.key, node.via ?? null, null]);
+          if (
+            !snapshots.get(snapKey) &&
+            claimPrewarm(`graph:${node.key}:${node.via ?? ""}`)
+          ) {
+            convex.prewarmQuery({
+              query: api.discoveryRevision.graph,
+              args: {
+                session: sessionId,
+                revision: revision.token,
+                centre: node.key,
+                centreVia: node.via,
+              },
+              extendSubscriptionFor: PREWARM_TTL_MS,
+            });
+          }
+        }
+      }
     }
-  }, [active, graph, convex, revision.settled, claimPrewarm]);
+
+    const readyGraph =
+      snapshot ?? (complete?.request === ticket ? complete.graph : undefined);
+    if (
+      !readyGraph ||
+      !warmLeaves ||
+      !revision.usable ||
+      revision.token === null ||
+      revision.token === undefined ||
+      pinned
+    ) {
+      return;
+    }
+
+    const readyLeaves = readyGraph.nodes
+      .filter((node) => node.key !== readyGraph.centre)
+      .sort((a, b) => a.hop - b.hop)
+      .slice(0, MAX_WARM_LEAVES);
+
+    const generation = snapshots.generation;
+    const expectedRevision = revision.token;
+    if (
+      warmedLeavesRef.current.revision !== expectedRevision ||
+      warmedLeavesRef.current.generation !== generation
+    ) {
+      warmedLeavesRef.current = {
+        revision: expectedRevision,
+        generation,
+        keys: new Set(),
+      };
+    }
+
+    const uncached = readyLeaves.filter((node) => {
+      const snapKey = JSON.stringify([node.key, node.via ?? null, null]);
+      const detKey = detailCacheKey(node.key, node.via);
+      if (snapshots.get(snapKey) && details.get(detKey)) return false;
+      return !warmedLeavesRef.current.keys.has(detKey);
+    });
+    if (uncached.length === 0) return;
+
+    let cancelled = false;
+    void (async () => {
+      for (let i = 0; i < uncached.length; i += WARM_BATCH_SIZE) {
+        if (cancelled || snapshots.generation !== generation) return;
+        const batch = uncached.slice(i, i + WARM_BATCH_SIZE);
+        for (const node of batch) {
+          warmedLeavesRef.current.keys.add(detailCacheKey(node.key, node.via));
+        }
+        try {
+          const warmed = await warmLeaves({
+            targets: batch.map((node) => ({ key: node.key, via: node.via })),
+          });
+          if (cancelled || snapshots.generation !== generation) {
+            for (const node of batch) {
+              warmedLeavesRef.current.keys.delete(
+                detailCacheKey(node.key, node.via),
+              );
+            }
+            return;
+          }
+          let storedAny = false;
+          for (const item of warmed) {
+            if (item.revision !== expectedRevision) continue;
+            const snapKey = JSON.stringify([item.key, item.via ?? null, null]);
+            snapshots.set(snapKey, item.graph, generation);
+            details.set(
+              detailCacheKey(item.key, item.via),
+              item.detail,
+              generation,
+            );
+            const itemCentre = item.graph.nodes.find(
+              (node) => node.key === item.key,
+            );
+            neighbours.set(
+              `${item.key}:${item.via ?? ""}:${JSON.stringify(itemCentre)}`,
+              item.hints,
+              generation,
+            );
+            storedAny = true;
+          }
+          if (storedAny && mounted.current) {
+            setArmedTick((tick) => tick + 1);
+          }
+        } catch {
+          for (const node of batch) {
+            warmedLeavesRef.current.keys.delete(
+              detailCacheKey(node.key, node.via),
+            );
+          }
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    active,
+    snapshot,
+    live,
+    complete,
+    ticket,
+    convex,
+    revision.settled,
+    revision.usable,
+    revision.token,
+    sessionId,
+    snapshots,
+    details,
+    neighbours,
+    warmLeaves,
+    pinned,
+    claimPrewarm,
+  ]);
 
   function open(
     key: string,
@@ -571,9 +765,9 @@ function SessionNotesGraph({
         Your notes
       </h1>
       <div className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-3">
-        {(history.length > 0 || forwardHistory.length > 0) && (
+        {graph && graph.nodes.length > 0 && (
           <div
-            className="flex items-center gap-1"
+            className="flex shrink-0 items-center gap-1"
             role="group"
             aria-label="Idea history"
           >
@@ -639,22 +833,30 @@ function SessionNotesGraph({
               : "grid gap-7"
           }
         >
-          <div ref={stageRef} className="notes-graph-stage min-w-0">
-            <IdeaGraphView
-              graph={graph}
-              width={stageWidth}
-              height={height}
-              edgeId={panel.kind === "edge" ? panel.edgeId : null}
-              addedKey={addedKey}
-              focusKey={focusKey}
-              onOpen={open}
-              onPrewarm={prewarmNode}
-              onEdge={(e) => setPanel({ kind: "edge", edgeId: e.id })}
-              onEscape={() => undefined}
-            />
-            <IdeaGraphLegend
-              kinds={[...new Set(graph.nodes.map((n) => n.kind))]}
-            />
+          <div
+            ref={stageRef}
+            className="notes-graph-stage min-w-0"
+            data-armed={armedTick > 0 ? armedTick : undefined}
+          >
+            <div style={{ minHeight: height }}>
+              <IdeaGraphView
+                graph={graph}
+                width={stageWidth}
+                height={height}
+                edgeId={panel.kind === "edge" ? panel.edgeId : null}
+                addedKey={addedKey}
+                focusKey={focusKey}
+                onOpen={open}
+                onPrewarm={prewarmNode}
+                onEdge={(e) => setPanel({ kind: "edge", edgeId: e.id })}
+                onEscape={() => undefined}
+              />
+            </div>
+            <div className="min-h-[1.75rem]">
+              <IdeaGraphLegend
+                kinds={[...new Set(graph.nodes.map((n) => n.kind))]}
+              />
+            </div>
             <p
               id="idea-graph-hint"
               className="mt-2 text-[12.5px] text-[var(--reader-muted)]"
