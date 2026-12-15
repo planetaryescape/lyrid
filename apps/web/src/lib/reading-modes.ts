@@ -11,8 +11,10 @@ import {
   hasEnglishVoiceFiles,
   type LocalVoice,
   localSpeech,
+  onVoiceProgress,
   readLocalVoice,
   saveLocalVoice,
+  voiceProgress,
 } from "./local-voices";
 import { createTextPreparer } from "./narration-preparation";
 import {
@@ -134,24 +136,29 @@ export function useListen(
 ) {
   const [chosenVoice, setLocalVoice] = useState(readLocalVoice);
   const [cached, setCached] = useState(false);
+  const [previewed, setPreviewed] = useState(false);
   useEffect(() => {
-    if (
-      !chosenVoice &&
-      availability !== "offline" &&
-      availability !== "missing"
-    )
-      return;
-    let current = true;
-    void hasEnglishVoiceFiles().then((ready) => {
-      if (current) setCached(ready);
-    });
-    return () => {
-      current = false;
+    let revision = 0;
+    const check = () => {
+      const current = ++revision;
+      if (voiceProgress() !== null) return;
+      void hasEnglishVoiceFiles().then((ready) => {
+        if (current === revision) setCached(ready);
+      });
     };
-  }, [availability, chosenVoice]);
+    check();
+    const unsubscribe = onVoiceProgress(check);
+    window.addEventListener("focus", check);
+    return () => {
+      revision++;
+      unsubscribe();
+      window.removeEventListener("focus", check);
+    };
+  }, []);
   const canDefault = availability === "missing" || availability === "offline";
   const localVoice =
-    chosenVoice ?? (canDefault && cached ? DEFAULT_ENGLISH_VOICE : null);
+    chosenVoice ??
+    (canDefault && (cached || previewed) ? DEFAULT_ENGLISH_VOICE : null);
   const [waitExpired, setWaitExpired] = useState(false);
   const available = localVoice
     ? "ready"
@@ -346,7 +353,7 @@ export function useListen(
         (availability === "missing" ? DEFAULT_ENGLISH_VOICE : null)),
     ready: cached,
     prepared: () => {
-      setCached(true);
+      setPreviewed(true);
     },
     choose: (name: LocalVoice) => setOutput("natural", name),
   };
