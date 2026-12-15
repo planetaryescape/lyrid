@@ -90,6 +90,9 @@ struct LinkSheet: View {
         }.disabled(peek.busy || !peek.looked)
       } else if !account.away {
         SignInButton(title: "Sign in to read it here").buttonStyle(DeskButton(primary: true))
+      } else {
+        Text("You’re offline. Saving or reading this link in your account needs a connection.")
+          .font(.footnote).foregroundStyle(DeskColor.muted)
       }
       Button("Open the original page") {
         dismiss()
@@ -103,6 +106,7 @@ struct LinkSheet: View {
       if let problem = peek.problem { Problem(problem) }
     }
     .padding(24).frame(maxWidth: .infinity, alignment: .leading)
+    .escape { dismiss() }
     .tint(DeskColor.ink).foregroundStyle(DeskColor.ink)
     .presentationBackground(DeskColor.page).presentationDetents([.medium])
     .presentationDragIndicator(.visible)

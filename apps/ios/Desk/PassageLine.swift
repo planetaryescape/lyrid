@@ -169,7 +169,11 @@ struct PassagePicture: View {
             .frame(maxWidth: min(image.size.width, 1200)).clipShape(.rect(cornerRadius: 6))
         }.buttonStyle(.plain)
       } else if failed {
-        Button(picture.words.isEmpty ? "Picture unavailable. Try again" : picture.words) {
+        Button(
+          picture.words.isEmpty
+            ? "Picture unavailable. Try again"
+            : "\(picture.words) — Picture unavailable. Tap to try again"
+        ) {
           failed = false
         }.buttonStyle(DeskLink())
       } else {
@@ -219,6 +223,7 @@ private struct EnlargedPicture: View {
             preview: SharePreview(words.isEmpty ? "Picture" : words, image: Image(uiImage: image)))
         }
       }
+      .escape { dismiss() }
     }
   }
 }

@@ -84,9 +84,14 @@ struct FeedbackSection: View {
         feedback.tap()
         tested = true
       }.disabled(!feedback.haptics && !feedback.sound)
-      if tested {
+      if !feedback.haptics && !feedback.sound {
+        Text("Turn on Haptics or Soft tap sounds to test.")
+          .font(.footnote).foregroundStyle(DeskColor.muted)
+      } else if tested {
         Text(
-          "If you didn’t feel a tap, check Sounds & Haptics in your device settings, or try soft tap sounds."
+          UIAccessibility.isReduceMotionEnabled
+            ? "Touch feedback stays off while Reduce Motion is enabled."
+            : "If you didn’t feel a tap, check Sounds & Haptics in your device settings, or try soft tap sounds."
         ).font(.footnote).foregroundStyle(DeskColor.muted)
       }
     } header: {

@@ -37,9 +37,9 @@ struct FeedRemoval: View {
   @Environment(\.dismiss) private var dismiss
   @State private var choice = FeedPreview.Choice.keep
   @State private var preview: FeedPreview?
-  @State private var failed = false
+  @State private var loadProblem: String?
   @State private var removing = false
-  @State private var removeFailed = false
+  @State private var removeProblem: String?
 
   var body: some View {
     NavigationStack {
@@ -60,8 +60,8 @@ struct FeedRemoval: View {
               )
               .font(.footnote).foregroundStyle(DeskColor.muted)
             }
-          } else if failed {
-            Button("Couldn’t count articles. Try again") { Task { await load() } }
+          } else if let loadProblem {
+            RetryRow(message: loadProblem) { Task { await load() } }
           } else {
             ProgressView("Counting articles…")
           }
@@ -70,9 +70,8 @@ struct FeedRemoval: View {
           Section {
             Button("Unsubscribe", role: .destructive) { Task { await remove() } }
               .foregroundStyle(DeskColor.loud)
-            if removeFailed {
-              Text("Couldn’t confirm removal. Check your sources before trying again.")
-                .foregroundStyle(DeskColor.loud)
+            if let removeProblem {
+              Problem(removeProblem)
             }
           }
         }
@@ -85,6 +84,7 @@ struct FeedRemoval: View {
           Button("Cancel", role: .cancel) { dismiss() }.disabled(removing)
         }
       }
+      .escape { if !removing { dismiss() } }
       .task { await load() }
     }
     .interactiveDismissDisabled(removing)
@@ -92,16 +92,17 @@ struct FeedRemoval: View {
 
   private func load() async {
     guard model.account.owner == model.owner else { return }
-    failed = false
+    loadProblem = nil
     do {
       preview = try await model.account.query("feeds:removalPreview", ["feedId": feed.id])
-      failed = preview == nil
-    } catch { failed = true }
+      if preview == nil { loadProblem = "Couldn’t count articles. Try again." }
+    } catch { loadProblem = error.blocking("Couldn’t count articles.") }
   }
 
   private func remove() async {
     guard !removing, model.account.owner == model.owner else { return }
     removing = true
+    removeProblem = nil
     defer { removing = false }
     do {
       try await model.account.send(
@@ -113,6 +114,8 @@ struct FeedRemoval: View {
       removed()
       dismiss()
       await model.refresh()
-    } catch { removeFailed = true }
+    } catch {
+      removeProblem = error.told("Couldn’t confirm removal. Check your sources before trying again.")
+    }
   }
 }

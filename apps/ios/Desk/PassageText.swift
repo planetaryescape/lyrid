@@ -261,6 +261,7 @@ struct PassageMarks: View {
   @Binding var story: Story
   let index: Int
   @Environment(Library.self) private var library
+  @State private var removing: PassageInk?
 
   var body: some View {
     ForEach(story.strokes(index)) { stroke in
@@ -280,20 +281,38 @@ struct PassageMarks: View {
                 }
               }
             } label: {
-              Label(
-                stroke.kind.capitalized,
-                systemImage: stroke.kind == "highlight" ? "highlighter" : "underline")
-              Circle().fill(Color(uiColor: PassageInk.tint(stroke.color).withAlphaComponent(1)))
-                .frame(width: 12, height: 12)
+              HStack(spacing: 6) {
+                Label(
+                  stroke.kind.capitalized,
+                  systemImage: stroke.kind == "highlight" ? "highlighter" : "underline")
+                Circle().fill(Color(uiColor: PassageInk.tint(stroke.color).withAlphaComponent(1)))
+                  .frame(width: 12, height: 12)
+              }
+              .frame(minHeight: 44).contentShape(Rectangle())
             }
             Spacer()
             Button("Remove", role: .destructive) {
-              story.ink?[stroke.id] = nil
-              library.save()
-            }.accessibilityLabel("Remove " + stroke.kind)
+              removing = stroke
+            }
+            .foregroundStyle(DeskColor.loud)
+            .buttonStyle(RoomyButton())
+            .accessibilityLabel("Remove " + stroke.kind)
           }.buttonStyle(.borderless)
         }
       }
+    }
+    .question(
+      removing?.kind == "underline" ? "Remove this underline?" : "Remove this highlight?",
+      isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+      presenting: removing
+    ) { stroke in
+      Button("Remove", role: .destructive) {
+        story.ink?[stroke.id] = nil
+        library.save()
+      }
+      Button("Cancel", role: .cancel) {}
+    } message: { _ in
+      Text("This removes the mark from this passage.")
     }
   }
 }

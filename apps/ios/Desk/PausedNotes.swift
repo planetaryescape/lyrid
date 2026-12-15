@@ -12,7 +12,7 @@ import SwiftUI
       case .paused:
         "Margin notes are paused because Bible reading was off when you opened this passage."
       case .noProvider:
-        "Margin notes are paused because no AI provider is connected. Connect one in Settings."
+        "Margin notes are paused because no reading service is connected. Connect one in Settings."
       case .unfinished: "Margin notes stopped before the closing question was ready."
       case .preparing: "Preparing margin notes. You can keep reading."
       case .ready: "Margin notes are ready."

@@ -8,14 +8,22 @@ struct PlayerBar: View {
   var body: some View {
     VStack(spacing: 2) {
       if let failure = player.failure {
-        VStack(alignment: .leading, spacing: 0) {
-          Text(failure).font(.footnote).fixedSize(horizontal: false, vertical: true)
-          if player.fromAccount {
-            Button("Use device voice") { player.start(story, at: player.index) }
-              .buttonStyle(DeskLink())
+        HStack(alignment: .top, spacing: 8) {
+          VStack(alignment: .leading, spacing: 4) {
+            Problem(failure)
+            if player.fromAccount {
+              Button("Use device voice") { player.start(story, at: player.index) }
+                .buttonStyle(DeskLink())
+            } else {
+              Button("Try again") { player.start(story, at: player.index) }
+                .buttonStyle(DeskLink())
+            }
           }
+          .frame(maxWidth: .infinity, alignment: .leading)
+          Button("Dismiss", systemImage: "xmark") { player.failure = nil }
+            .buttonStyle(RoomyIcon())
         }
-        .frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 14).padding(.top, 6)
+        .padding(.top, 6)
       }
       HStack(spacing: 0) {
         Button(action: open) {
@@ -54,7 +62,7 @@ struct PlayerBar: View {
             }
           }
           if player.fromAccount {
-            Button("Use Device voice", systemImage: "iphone") {
+            Button("Use device voice", systemImage: "iphone") {
               player.start(story, at: player.index)
             }
           }

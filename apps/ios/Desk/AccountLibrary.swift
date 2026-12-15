@@ -78,6 +78,7 @@ struct AccountLibrary: View {
 private struct AccountShelves: View {
   @Environment(AccountReader.self) var account
   @Environment(Library.self) var library
+  @Environment(\.openURL) private var openURL
   let owner: String
   let open: (Story) -> Void
   let visit: (URL) -> Void
@@ -184,7 +185,15 @@ private struct AccountShelves: View {
         if let copy = copies.copy(of: id, unit: nil) {
           Button("Read download") { open(copy) }
         }
-        Button("Try again") { visit(AccountCopy.address(id)) }
+        if let row = lists[shelf]?.rows.first(where: { $0.id == id })
+          ?? found.first(where: { $0.id == id }),
+          let raw = row.url, let url = URL(string: raw), url.isArticle
+        {
+          Button("Open original") { openURL(url) }
+        }
+        if opening.retriable {
+          Button("Try again") { opening.again() }
+        }
       }
       Button("Cancel", role: .cancel) {}
     } message: {

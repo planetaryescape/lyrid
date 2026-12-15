@@ -121,7 +121,10 @@ struct Workspace: View {
   @ViewBuilder private var listening: some View {
     if let story = player.story {
       PlayerBar(story: story) { read(story, at: player.index) }
-        .padding(.horizontal).padding(.bottom, 5)
+        .padding(.horizontal).padding(.top, 8).padding(.bottom, 5)
+        .frame(maxWidth: .infinity)
+        .background(DeskColor.page.ignoresSafeArea(edges: .bottom))
+        .overlay(alignment: .top) { Rectangle().fill(DeskColor.rule).frame(height: 1) }
     }
   }
 
@@ -580,9 +583,16 @@ struct Workspace: View {
               if account.owner == nil, library.activeAccount == nil, account.offlineOwner != nil,
                 !library.stories.isEmpty
               {
-                Button(
-                  "Unlock offline downloads", systemImage: "lock.open", action: unlockDownloads
-                )
+                Button(action: unlockDownloads) {
+                  if unlocking {
+                    HStack(spacing: 8) {
+                      ProgressView()
+                      Text("Unlocking offline downloads…")
+                    }
+                  } else {
+                    Label("Unlock offline downloads", systemImage: "lock.open")
+                  }
+                }
                 .disabled(unlocking).font(.subheadline)
               } else if account.owner != nil, account.syncIssue != nil {
                 Button("Some changes haven’t synced. Review") { reviewing = true }
@@ -718,10 +728,18 @@ struct LocalNotes: View {
                 } label: {
                   VStack(alignment: .leading, spacing: 8) {
                     if let note = story.notes[index] {
-                      Text(note).foregroundStyle(DeskColor.pencil)
+                      Text(note).font(.callout).foregroundStyle(DeskColor.ink)
+                        .padding(.leading, 12)
+                        .overlay(alignment: .leading) {
+                          Rectangle().fill(MarkColor.pen).frame(width: 2)
+                        }
                     }
                     ForEach(story.accountNotes(at: index), id: \._id) {
-                      Text($0.contentPlain).foregroundStyle(DeskColor.pencil)
+                      Text($0.contentPlain).font(.callout).foregroundStyle(DeskColor.ink)
+                        .padding(.leading, 12)
+                        .overlay(alignment: .leading) {
+                          Rectangle().fill(MarkColor.pen).frame(width: 2)
+                        }
                     }
                     Text(story.paragraphs[index]).font(.system(.body, design: .serif)).italic()
                       .lineLimit(3)

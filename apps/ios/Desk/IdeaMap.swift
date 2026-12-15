@@ -71,12 +71,14 @@ private struct IdeaBrowser: View {
       }
     }
     .question(
-      "Couldn’t open the article.",
+      "Couldn’t open the article",
       isPresented: Binding(
         get: { problem != nil }, set: { if !$0 { problem = nil } }), presenting: problem
     ) { url in
       Button("Try again") { visit(url) }
       Button("Cancel", role: .cancel) {}
+    } message: { _ in
+      Text("Check your connection or try opening the article again.")
     }
   }
 

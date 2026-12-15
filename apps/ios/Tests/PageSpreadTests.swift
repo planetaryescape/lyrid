@@ -72,4 +72,14 @@ final class PageSpreadTests: XCTestCase {
     XCTAssertEqual(next("b", 0, false, -1), "a")
     XCTAssertEqual(next(nil, 1, false, -1), "b")
   }
+
+  func testCloseShortcutsIncludeEscapeAndCommandPeriod() {
+    let actions = KeyAction.close {}
+    let hasEscape = actions.contains { $0.key == .escape && $0.modifiers.isEmpty }
+    let hasCommandPeriod = actions.contains { $0.key == "." && $0.modifiers == .command }
+    XCTAssertTrue(hasEscape)
+    XCTAssertTrue(hasCommandPeriod)
+    XCTAssertTrue(ReaderError.device.rawValue.contains("Answer with"))
+    XCTAssertFalse(ReaderError.device.rawValue.contains("Account models"))
+  }
 }

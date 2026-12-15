@@ -198,7 +198,7 @@ struct InstalledVoiceList: View {
   }
 
   var body: some View {
-    List {
+    PaperList {
       Section {
         ForEach(results) { voice in
           HStack {
@@ -209,15 +209,16 @@ struct InstalledVoiceList: View {
             } label: {
               HStack {
                 VStack(alignment: .leading, spacing: 4) {
-                  Text(voice.name).foregroundStyle(.primary)
-                  Text(voice.detail).font(.subheadline).foregroundStyle(.secondary)
+                  Text(voice.name).foregroundStyle(DeskColor.ink)
+                  Text(voice.detail).font(.subheadline).foregroundStyle(DeskColor.muted)
                   if sampling == voice.id, let problem = preview.problem {
-                    Text(problem).font(.footnote)
+                    Problem(problem)
                   }
                 }
                 Spacer(minLength: 4)
                 if voice.id == selected {
-                  Image(systemName: "checkmark").foregroundStyle(.tint).accessibilityHidden(true)
+                  Image(systemName: "checkmark").foregroundStyle(DeskColor.ink)
+                    .accessibilityHidden(true)
                 }
               }
               .frame(minHeight: 44).contentShape(Rectangle())
@@ -231,16 +232,16 @@ struct InstalledVoiceList: View {
           .disabled(!voice.available)
         }
       } header: {
-        if !results.isEmpty { Text(guidance).textCase(nil) }
+        if !results.isEmpty {
+          Text(guidance).textCase(nil).foregroundStyle(DeskColor.muted)
+        }
       }
     }
-    .onPaper().navigationTitle(title)
+    .navigationTitle(title)
     .navigationBarTitleDisplayMode(.inline)
-    .searchable(
-      text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Find a voice"
-    )
+    .searching($search, prompt: "Find a voice")
     .overlay {
-      if results.isEmpty { ContentUnavailableView.search(text: search) }
+      if results.isEmpty { PaperBlank(search: search) }
     }
     .onDisappear { preview.stop() }
     .onChange(of: search) { preview.stop() }
@@ -261,8 +262,15 @@ struct InstalledVoiceList: View {
         sample(voice.id)
       }
     } label: {
-      Image(systemName: active ? "stop.fill" : "speaker.wave.2")
-        .frame(width: 44, height: 44).contentShape(Rectangle())
+      Group {
+        if active && preview.loading {
+          ProgressView()
+        } else {
+          Image(systemName: active ? "stop.fill" : "speaker.wave.2")
+        }
+      }
+      .foregroundStyle(DeskColor.soft)
+      .frame(width: 44, height: 44).contentShape(Rectangle())
     }
     .buttonStyle(.borderless)
     .accessibilityIdentifier("voice.preview.\(voice.id)")
@@ -310,17 +318,28 @@ struct DeviceVoicePicker: View {
           InstalledVoiceChoice(id: $0.rawValue, name: $0.rawValue, detail: $0.accent)
         } + DeviceVoices.choices(DeviceVoices.installed)
     }
-    Button(
-      preview.playing ? "Stop preview" : "Preview device voice",
-      systemImage: preview.playing ? "stop.fill" : "speaker.wave.2"
-    ) {
+    Button {
       if preview.playing {
         preview.stop()
       } else {
         player.pause()
         preview.play(selected: selected, rate: player.rate)
       }
+    } label: {
+      if preview.playing && preview.loading {
+        HStack(spacing: 10) {
+          ProgressView()
+          Text("Preparing preview…")
+        }
+      } else {
+        Label(
+          preview.playing ? "Stop preview" : "Preview device voice",
+          systemImage: preview.playing ? "stop.fill" : "speaker.wave.2")
+      }
     }
     .disabled(current == nil)
+    if let problem = preview.problem {
+      Problem(problem)
+    }
   }
 }

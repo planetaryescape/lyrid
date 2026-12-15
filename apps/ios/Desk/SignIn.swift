@@ -218,6 +218,7 @@ struct SignIn: View {
       }
     }
     .tint(DeskColor.ink)
+    .escape { if !form.busy { dismiss() } }
     .interactiveDismissDisabled(form.busy)
     .onChange(of: account.owner) { _, owner in if owner != nil, !form.busy { dismiss() } }
   }
@@ -329,9 +330,11 @@ struct SignIn: View {
       case .code:
         primary("Verify and sign in", action: submit)
         link("Use a recovery code", .recovery)
+        link("Back to sign in", .passkey)
       case .recovery:
         primary("Verify and sign in", action: submit)
         link("Use an authenticator code", .code)
+        link("Back to sign in", .passkey)
       case .invite:
         primary("Create my account", action: submit)
         link("Back to sign in", .passkey)

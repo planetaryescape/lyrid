@@ -99,6 +99,7 @@ struct EditionBar<Study: View>: View {
         .toolbar {
           ToolbarItem(placement: .cancellationAction) { Button("Close") { choosing = nil } }
         }
+        .escape { choosing = nil }
       }.tint(DeskColor.ink)
     }
   }
@@ -246,7 +247,7 @@ struct EditionCredit: View {
     VStack(alignment: .leading, spacing: 2) {
       Text(words)
       if let url = URL(string: address) {
-        Link(publisher, destination: url).underline().frame(minHeight: 32)
+        Link(publisher, destination: url).underline().frame(minHeight: 44)
       }
     }
   }

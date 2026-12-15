@@ -29,6 +29,11 @@ struct PassageDefinition: View {
   @State private var kept = false
   @State private var thread: AnswerThread?
   @State private var unsaved: DefinitionRecord?
+  @State private var typedWord = ""
+
+  private var canAsk: Bool {
+    !deviceOnly && account.canAsk(story) || OfflineModels.shared.available
+  }
 
   private struct Lookup: Equatable {
     let context: DefinitionContext?
@@ -75,6 +80,17 @@ struct PassageDefinition: View {
               problem = context == nil ? "Select a word or phrase up to 200 characters long." : nil
             }
             .accessibilityIdentifier("definition.passage")
+            HStack(spacing: 8) {
+              TextField("Or type a word from this passage", text: $typedWord, prompt: .quiet("Or type a word from this passage"))
+                .textFieldStyle(.plain)
+                .padding(.horizontal, 12).frame(minHeight: 44)
+                .background(DeskColor.surface, in: .rect(cornerRadius: 6))
+                .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(DeskColor.rule) }
+                .onSubmit { chooseTypedWord() }
+              Button("Define") { chooseTypedWord() }
+                .buttonStyle(DeskButton(primary: true))
+                .disabled(typedWord.trimmed.isEmpty)
+            }
             if let problem { Text(problem).font(.subheadline).foregroundStyle(DeskColor.pencil) }
           } else {
             Text("This passage is unavailable.")
@@ -133,14 +149,9 @@ struct PassageDefinition: View {
     }
     Divider().overlay(DeskColor.pencil.opacity(0.18))
     if let answer {
-      Text(
-        (try? AttributedString(
-          markdown: answer.text,
-          options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-          ?? AttributedString(answer.text)
-      )
-      .font(readingFont).lineSpacing(leading).textSelection(.enabled)
-      .accessibilityIdentifier("definition.reply")
+      Text(AnswerText.inline(answer.text))
+        .font(readingFont).lineSpacing(leading).textSelection(.enabled)
+        .accessibilityIdentifier("definition.reply")
       HStack {
         Text(answer.onDevice ? "On this device" : "In this sentence")
         Spacer()
@@ -173,7 +184,7 @@ struct PassageDefinition: View {
         turns: [.answer(word.definition)], onDevice: true, localOnly: true)
       actions(found)
     }
-    if let problem, !working, entries?.isEmpty == true {
+    if let problem, !working {
       Problem(problem)
       Button("Try again") { attempt += 1 }.buttonStyle(DeskButton())
     }
@@ -225,7 +236,7 @@ struct PassageDefinition: View {
       ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
       : AnyLayout(HStackLayout(spacing: 24))
     return layout {
-      if let followUp {
+      if let followUp, canAsk {
         Button("Ask a follow-up", systemImage: "text.bubble") {
           let current = thread ?? found
           settled?(current)
@@ -233,18 +244,24 @@ struct PassageDefinition: View {
         }.frame(minHeight: 44)
       }
       if let settled {
-        Button(
-          kept ? "Kept" : found.localOnly == true ? "Keep on device" : "Keep in the margin",
-          systemImage: kept ? "checkmark" : "bookmark"
-        ) {
-          var done = found
-          done.kept = true
-          done.dirty = done.localOnly != true
-          thread = done
-          settled(done)
-          library.save()
-          kept = true
-        }.frame(minHeight: 44).disabled(kept)
+        if kept {
+          Label("Kept", systemImage: "checkmark")
+            .foregroundStyle(DeskColor.soft)
+            .frame(minHeight: 44)
+        } else {
+          Button(
+            found.localOnly == true ? "Keep on device" : "Keep in the margin",
+            systemImage: "bookmark"
+          ) {
+            var done = found
+            done.kept = true
+            done.dirty = done.localOnly != true
+            thread = done
+            settled(done)
+            library.save()
+            kept = true
+          }.frame(minHeight: 44)
+        }
       }
     }.font(.subheadline.weight(.medium))
   }
@@ -269,6 +286,22 @@ struct PassageDefinition: View {
       Text(entry.definition).font(readingFont).lineSpacing(leading)
         .textSelection(.enabled)
     }.frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  private func chooseTypedWord() {
+    let term = typedWord.trimmed
+    guard !term.isEmpty, story.paragraphs.indices.contains(paragraph) else { return }
+    let line = story.paragraphs[paragraph]
+    let range = (line as NSString).range(of: term, options: [.caseInsensitive, .diacriticInsensitive])
+    let offset = range.location != NSNotFound ? range.location : nil
+    let matched = range.location != NSNotFound ? (line as NSString).substring(with: range) : term
+    context = DefinitionContext(story: story, paragraph: paragraph, selection: matched, offset: offset)
+    if context == nil {
+      problem = "Select a word or phrase up to 200 characters long."
+    } else {
+      problem = nil
+      typedWord = ""
+    }
   }
 
   private func save(_ record: DefinitionRecord) {

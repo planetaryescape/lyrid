@@ -143,7 +143,7 @@ struct ImportedDocument: Decodable, Equatable {
     defer { busy = false }
     do { try await work() } catch {
       guard account.owner == owner else { return }
-      problem = (error as? Refusal)?.reason ?? fallback
+      problem = error.told(fallback)
     }
   }
 

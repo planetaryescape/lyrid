@@ -40,6 +40,24 @@ struct WordStudy: View {
             .buttonStyle(DeskButton())
             .disabled(lookup.defining || english.trimmed.isEmpty)
           if let problem = lookup.definingProblem { Problem(problem) }
+          if !lookup.localMeanings.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+              ForEach(lookup.localMeanings) { item in
+                VStack(alignment: .leading, spacing: 4) {
+                  Text(item.heading).font(.subheadline.italic()).foregroundStyle(DeskColor.pencil)
+                  Text(item.definition).font(.system(.body, design: .serif)).lineSpacing(5)
+                    .textSelection(.enabled)
+                }
+              }
+              Text("Open English Wordnet · 2026").font(.footnote).foregroundStyle(DeskColor.muted)
+              Text(
+                "General meanings. They are not checked against this verse or its original language."
+              )
+              .font(.footnote).foregroundStyle(DeskColor.muted)
+            }.padding(.vertical, 4)
+          } else if let word = lookup.localWord, lookup.meaning == nil {
+            Text("No English dictionary entry was found for “\(word)”.")
+          }
           if let meaning = lookup.meaning { EnglishEntries(meaning: meaning) }
           Text(
             "An English dictionary meaning does not say which Greek or Hebrew word it translates."
@@ -53,15 +71,15 @@ struct WordStudy: View {
     }
     .tint(DeskColor.ink).foregroundStyle(DeskColor.ink).presentationBackground(DeskColor.page)
     .task(id: account.owner) {
-      if account.owner != nil, lookup.meaning == nil, word?.trimmed.isEmpty == false {
-        await lookup.define(english, account)
+      if lookup.localWord == nil, lookup.meaning == nil, word?.trimmed.isEmpty == false {
+        await lookup.define(english, account, in: story, paragraph: paragraph)
       }
     }
   }
 
   private func define() {
     guard !lookup.defining, !english.trimmed.isEmpty else { return }
-    Task { await lookup.define(english, account) }
+    Task { await lookup.define(english, account, in: story, paragraph: paragraph) }
   }
 }
 

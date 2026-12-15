@@ -62,7 +62,7 @@ struct ArticleAsk: View {
         if !story.summary.isEmpty {
           AnswerView(text: story.summary, lead: false, jump: { _ in }, visit: { _ in })
         }
-        if canAsk { Button(story.summary.isEmpty ? "Summarize" : "Redo", action: summarise) }
+        if canAsk { Button(story.summary.isEmpty ? "Summarise" : "Redo", action: summarise) }
       }
       if let problem { Problem(problem) }
     }

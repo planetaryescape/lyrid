@@ -3,11 +3,13 @@ import SwiftUI
 struct ArticleNotes: View {
   @Binding var story: Story
   var docked = false
+  @Binding var editorOpen: Bool
   let close: () -> Void
   let jump: (Int) -> Void
   let openThread: (AnswerThread) -> Void
   let visit: (URL) -> Void
   @Environment(AccountReader.self) private var account
+  @Environment(Library.self) private var library
   @State private var editing: NoteDraft?
   @State private var adding = false
   @State private var problem: String?
@@ -38,9 +40,11 @@ struct ArticleNotes: View {
         }
       }
     }
-    .escape(close)
+    .escape(close, when: editing == nil)
     .tint(DeskColor.ink).foregroundStyle(DeskColor.ink).presentationBackground(DeskColor.page)
     .sheet(item: $editing) { NoteEditor(story: $story, draft: $0) }
+    .onChange(of: editing != nil) { _, open in editorOpen = open }
+    .onDisappear { editorOpen = false }
   }
 
   private var list: some View {
@@ -54,7 +58,9 @@ struct ArticleNotes: View {
                 annotationId: item.draft.annotationId, kept: item.id)
             } label: {
               Text(item.draft.words).font(.system(.body, design: .serif)).lineLimit(3)
-                .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityHint("Opens your words so you can save them")
           }
         }
@@ -86,6 +92,8 @@ struct ArticleNotes: View {
                 Text(thread.preview).font(.system(.footnote, design: .serif)).lineLimit(3)
                   .foregroundStyle(DeskColor.pencil)
               }
+              .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+              .contentShape(Rectangle())
             }.buttonStyle(.plain)
           }
         }
@@ -100,7 +108,7 @@ struct ArticleNotes: View {
     } else {
       Text("Notes about the whole article need a copy in your account.")
         .foregroundStyle(DeskColor.muted)
-      if story.url?.isArticle == true {
+      if story.url?.isArticle == true || story.accountID == nil {
         Button(adding ? "Adding…" : "Add this article to my account") { Task { await add() } }
           .disabled(adding)
       } else {
@@ -111,12 +119,28 @@ struct ArticleNotes: View {
   }
 
   private func add() async {
-    guard !adding, let url = story.url else { return }
+    guard !adding else { return }
     adding = true
     problem = nil
     defer { adding = false }
     do {
-      let copy = try await account.saveLink(url)
+      let copy: Story
+      if let url = story.url, url.isArticle {
+        copy = try await account.saveLink(url)
+      } else {
+        let draft = ArticleDraft()
+        draft.pasting = true
+        draft.deviceOnly = false
+        draft.title = story.title
+        draft.text = story.paragraphs.joined(separator: "\n\n")
+        guard await draft.save(to: account, library) else {
+          problem = draft.problem ?? "Couldn’t add this article to your account. Try again."
+          return
+        }
+        guard let saved = library.stories.first(where: { $0.accountID == account.owner && $0.title == story.title })
+        else { return }
+        copy = saved
+      }
       close()
       visit(AccountCopy.address(copy.sync?.article ?? ""))
     } catch { problem = error.plain }
@@ -129,6 +153,8 @@ struct ArticleNotes: View {
       } label: {
         Text(story.paragraphs[index]).font(.system(.subheadline, design: .serif)).italic()
           .lineLimit(2).foregroundStyle(DeskColor.soft).multilineTextAlignment(.leading)
+          .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+          .contentShape(Rectangle())
       }.buttonStyle(.plain).accessibilityHint("Goes to this passage")
       if let note = story.notes[index] {
         Text(note).font(.callout).padding(.leading, 12)

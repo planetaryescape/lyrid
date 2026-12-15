@@ -8,6 +8,7 @@ struct ReadingLicenses: View {
       Text(notices).font(.footnote).textSelection(.enabled)
         .frame(maxWidth: 640, alignment: .leading).padding()
     }
+    .onPaper()
     .navigationTitle("Open source licenses")
     .navigationBarTitleDisplayMode(.inline)
     .task {

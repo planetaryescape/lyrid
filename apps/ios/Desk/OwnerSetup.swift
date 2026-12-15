@@ -172,7 +172,7 @@ struct OwnerSetup: View {
   @ViewBuilder private var library: some View {
     top("Bring something to read", step: "Step 3 of 3 · Your library")
     text(
-      "Start with a library you already have, a link, or a PDF or EPUB. You can read without setting up AI. Integrations and invitations can wait."
+      "Start with a library you already have, a link, or a PDF or EPUB. You can read without connecting reading services. Integrations and invitations can wait."
     )
     Button("Import from Readwise Reader") { finish { sources = true } }
       .buttonStyle(DeskButton(primary: true))
@@ -185,9 +185,10 @@ struct OwnerSetup: View {
   @ViewBuilder private var complete: some View {
     top("Your reader is ready")
     text(
-      "You’re the owner. Add reading whenever you like, and invite other readers from Readers in Settings. AI setup is optional."
+      "You’re the owner. Add reading whenever you like, and invite other readers from Readers in Settings. Connecting reading services is optional."
     )
     Button("Done") { dismiss() }.buttonStyle(DeskButton(primary: true))
+    NavigationLink("Manage readers") { ReaderAccessView() }.buttonStyle(DeskLink())
     NavigationLink("Manage sign-in options") { SigningIn() }.buttonStyle(DeskLink())
   }
 

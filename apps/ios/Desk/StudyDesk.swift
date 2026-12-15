@@ -45,7 +45,7 @@ import Observation
       return admitted.studyId
     } catch {
       guard !Task.isCancelled else { return nil }
-      problem = (error as? Refusal)?.reason ?? Self.refused
+      problem = error.told(Self.refused)
       return nil
     }
   }
