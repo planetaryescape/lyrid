@@ -160,6 +160,45 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+it.each([
+  "natural",
+  "device",
+])("reads the public verse at the selected position with the %s voice", async (mode) => {
+  window.sessionStorage.setItem("marginalia.listenVoice", mode);
+  mountArticle(2);
+  article.className = "licensed-bible-text";
+  article.lang = "es";
+  const paragraphs = article.querySelectorAll("p");
+  paragraphs[0].id = "JHN.1.1";
+  paragraphs[1].id = "JHN.1.2";
+  const clip = vi.fn(source);
+  const passage = {
+    reference: "John 1",
+    text: "1:1 First public line.\n\n1:2 Second public line.",
+  };
+  function Passage() {
+    listen = useListen({ current: article }, "a1", null, "prose", "", clip, {
+      title: passage.reference,
+      passage,
+    });
+    return null;
+  }
+  await act(async () => root.render(<Passage />));
+  await start(1);
+  if (mode === "device") {
+    expect(clip).not.toHaveBeenCalled();
+    expect(speak.mock.calls[0][0]).toMatchObject({
+      text: "Second public line.",
+      lang: expect.stringMatching(/^en/),
+    });
+  } else {
+    expect(clip.mock.calls.map(([text]) => text)).toEqual([
+      "Second public line.",
+    ]);
+  }
+  expect(paragraphs[1].textContent).toBe("Paragraph 1 says one plain thing.");
+});
+
 describe("speed", () => {
   it("starts at 1x and applies a new speed to the clip already playing", async () => {
     mountArticle();

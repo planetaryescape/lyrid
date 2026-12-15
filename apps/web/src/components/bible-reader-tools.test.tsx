@@ -174,6 +174,7 @@ it("renders the source disclosure as fine print after the passage rather than ah
     body.compareDocumentPosition(source) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
   expect(source.className).toContain("text-xs");
+  expect(source.textContent).toContain("Listening, voice previews");
   expect(source.textContent).toContain("World English Bible");
   expect(document.querySelector("header")?.textContent).not.toContain(
     "copyright",

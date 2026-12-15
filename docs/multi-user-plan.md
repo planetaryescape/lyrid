@@ -7,7 +7,7 @@ Marginalia currently serves one owner. This plan opens it to a small set of appr
 - **Access:** a waitlist. People request access; the owner approves them, which issues a one-time invite. Public signup stays closed.
 - **AI credentials:** each reader adds an OpenRouter, OpenAI or Anthropic key. Available models follow the keys they provided. Marginalia never falls back to the owner's keys for another reader.
 - **Search and related notes:** these need embeddings, which only OpenAI and OpenRouter keys provide here. Without one of those keys, search explains what to add; reading, notes and highlights still work.
-- **Sign in with ChatGPT:** built as an optional provider. The owner can connect their own plan, because OpenAI offers ChatGPT plan usage to open-source and self-hosted apps. Other readers wait for OpenAI's approval of the hosted app. See [its status](issues/chatgpt-plan-approval.md) and [OpenAI's overview](https://developers.openai.com/siwc/token-sharing-open-source).
+- On iPhone and iPad, each reader can [connect ChatGPT on the device](reading-services.md). The hosted website needs [OpenAI approval](issues/chatgpt-plan-approval.md) for everyone, including the owner.
 
 ## Phase 1: separate libraries
 
@@ -37,7 +37,7 @@ The owner remains the only account at the end of this phase, so behavior is unch
 ## Phase 4: ChatGPT plan provider (off by default)
 
 - Implement OAuth with PKCE and the Responses API adapter: streaming only, `store: false`, no output-token cap, history sent each time.
-- Offer it to the owner only until OpenAI approves this hosted app.
+- Keep the connection off on the hosted website until OpenAI approves the app and grants the required permissions.
 
 ## Rollout safeguards
 

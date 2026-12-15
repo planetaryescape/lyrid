@@ -50,10 +50,18 @@ export default function PrivacyPage() {
 
       <h2>When data leaves Marginalia</h2>
       <p>
-        Vercel hosts the web app. Convex stores application data and runs the
-        backend and authentication. Account permissions separate readers’
-        libraries. Authorized operators can access stored data for support and
-        administration.
+        Vercel hosts the website and the sign-in page in the iPhone and iPad
+        app. It uses your IP address to estimate your city and country for
+        network security. Marginalia does not request your GPS location. See{" "}
+        <a href="https://vercel.com/legal/privacy-notice">
+          Vercel’s privacy notice
+        </a>
+        .
+      </p>
+      <p>
+        Convex stores application data and runs the backend and authentication.
+        Account permissions separate readers’ libraries. Authorized operators
+        can access stored data for support and administration.
       </p>
       <p>
         When two readers add the same text, Marginalia stores one copy of it,
@@ -160,9 +168,10 @@ export default function PrivacyPage() {
       <p>
         The licensed Bible catalogue and comparison view use YouVersion. Passage
         references are sent to its API, and Bible fonts and styles load from its
-        services and font providers. This view does not save Scripture text or
-        send it to AI providers. A per-account display token prevents multiple
-        comparison views from remaining active together; it contains no
+        services and font providers. When you highlight a passage or attach a
+        note, Marginalia saves the words you select with it. Listening, voice
+        previews and study tools use the public-domain World English Bible. A
+        temporary code keeps one comparison open per account. It contains no
         Scripture text.
       </p>
       <p>
