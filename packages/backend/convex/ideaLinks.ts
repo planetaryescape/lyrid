@@ -4,7 +4,7 @@ import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { MutationCtx } from "./_generated/server";
 import { internalMutation, mutation } from "./functions";
-import { nodeKey, snippet } from "./lib/ideaGraph";
+import { MAX_IDEA_KEY_LENGTH, nodeKey, snippet } from "./lib/ideaGraph";
 import { articleFor, linkRow, loadNode } from "./lib/ideaNodes";
 
 async function createLink(
@@ -14,6 +14,8 @@ async function createLink(
   to: string,
 ) {
   if (from === to) throw new ConvexError("An idea can't link to itself.");
+  if (from.length > MAX_IDEA_KEY_LENGTH || to.length > MAX_IDEA_KEY_LENGTH)
+    throw new ConvexError("That idea reference is too long to link.");
   const [a, b] = await Promise.all([
     loadNode(ctx, userId, from),
     loadNode(ctx, userId, to),
@@ -78,12 +80,17 @@ export const writeConnected = mutation({
       updatedAt: now,
     });
     const key = nodeKey("note", noteId);
-    await ctx.db.insert("ideaLinks", {
-      userId,
-      from: key,
-      to: from.key,
-      createdAt: now,
-    });
+    if (
+      key.length <= MAX_IDEA_KEY_LENGTH &&
+      from.key.length <= MAX_IDEA_KEY_LENGTH
+    ) {
+      await ctx.db.insert("ideaLinks", {
+        userId,
+        from: key,
+        to: from.key,
+        createdAt: now,
+      });
+    }
     await ctx.scheduler.runAfter(0, internal.actions.embedUserNote.embed, {
       noteId,
     });

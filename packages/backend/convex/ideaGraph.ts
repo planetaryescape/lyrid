@@ -330,12 +330,17 @@ export const search = query({
         ([path, via]) => ({ key: nodeKey("vault", path), via: via as string }),
       ),
     ];
+    const loaded = await Promise.all(
+      found.map(({ key, via }) =>
+        loadNode(ctx, userId, key, undefined, false, via),
+      ),
+    );
     const hits: SearchHit[] = [];
-    for (const { key, via } of found) {
-      const node = await loadNode(ctx, userId, key, undefined, false, via);
+    for (let i = 0; i < found.length; i++) {
+      const node = loaded[i];
       if (node)
         hits.push({
-          key,
+          key: found[i].key,
           kind: node.kind,
           label: node.label,
           via: node.kind === "vault" ? node.id : undefined,
@@ -358,28 +363,32 @@ export const node = query({
       args.via,
     );
     if (!found) return null;
-    const row = found.articleId
-      ? await ctx.db.get("articles", found.articleId)
-      : null;
+    const [row, note, summary, writableArticle] = await Promise.all([
+      found.articleId
+        ? ctx.db.get("articles", found.articleId)
+        : Promise.resolve(null),
+      found.kind === "note"
+        ? ctx.db.get("userNotes", found.id as Id<"userNotes">)
+        : Promise.resolve(null),
+      found.kind === "article"
+        ? ctx.db
+            .query("summaries")
+            .withIndex("by_article", (q) =>
+              q.eq("articleId", found.id as Id<"articles">),
+            )
+            .first()
+        : Promise.resolve(null),
+      articleFor(ctx, ctx.readerId, found),
+    ]);
     const article = row && row.userId === ctx.readerId ? row : null;
-    let quote: string | undefined;
-    let prompt: string | undefined;
-    if (found.kind === "note") {
-      const note = await ctx.db.get("userNotes", found.id as Id<"userNotes">);
-      quote = note?.licensedQuote ? undefined : note?.selectedText || undefined;
-      prompt = note?.prompt || undefined;
-    }
-    // An article reads as its one point, from the summary when there is one
-    let text = found.text;
-    if (found.kind === "article") {
-      const summary = await ctx.db
-        .query("summaries")
-        .withIndex("by_article", (q) =>
-          q.eq("articleId", found.id as Id<"articles">),
-        )
-        .first();
-      text = summary?.thesis || summary?.gist || text;
-    }
+    const quote = note?.licensedQuote
+      ? undefined
+      : note?.selectedText || undefined;
+    const prompt = note?.prompt || undefined;
+    const text =
+      found.kind === "article"
+        ? summary?.thesis || summary?.gist || found.text
+        : found.text;
     return {
       key: found.key,
       kind: found.kind,
@@ -389,8 +398,7 @@ export const node = query({
       createdAt: found.createdAt,
       filePath: found.filePath ?? null,
       color: found.color ?? null,
-      // Notes belong to an article, so a vault idea with none can't be written beside
-      canWrite: Boolean(await articleFor(ctx, ctx.readerId, found)),
+      canWrite: Boolean(writableArticle),
       articleId: article?._id ?? null,
       articleTitle: article?.title ?? null,
     };
@@ -445,10 +453,14 @@ export const embeddingOf = internalQuery({
 export const vaultFiles = internalQuery({
   args: { userId: v.string(), chunkIds: v.array(v.id("noteChunks")) },
   handler: async (ctx, args): Promise<Record<string, string>> => {
+    const ids = args.chunkIds.slice(0, 20);
+    const chunks = await Promise.all(
+      ids.map((id) => ctx.db.get("noteChunks", id)),
+    );
     const files: Record<string, string> = {};
-    for (const id of args.chunkIds.slice(0, 20)) {
-      const chunk = await ctx.db.get("noteChunks", id);
-      if (chunk && chunk.userId === args.userId) files[id] = chunk.filePath;
+    for (let i = 0; i < ids.length; i++) {
+      const chunk = chunks[i];
+      if (chunk && chunk.userId === args.userId) files[ids[i]] = chunk.filePath;
     }
     return files;
   },
