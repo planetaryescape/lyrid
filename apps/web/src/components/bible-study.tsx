@@ -28,9 +28,11 @@ export function BibleStudy() {
   const prefs = useQuery(api.bible.preferences, {});
   if (!prefs)
     return (
-      <p className="px-5 py-10" role="status">
-        Loading Bible preferences…
-      </p>
+      <main id="main-content" tabIndex={-1} className="outline-none">
+        <p className="px-5 py-10" role="status">
+          Loading Bible preferences…
+        </p>
+      </main>
     );
   if (!prefs.enabled)
     return (
