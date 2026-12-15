@@ -38,8 +38,21 @@ it("allows provider verse identity through the article sanitization policy", asy
     );
     expect(sanitize).toHaveBeenCalledWith(
       expect.stringContaining('v="4"'),
-      expect.objectContaining({ ADD_ATTR: expect.arrayContaining(["v"]) }),
+      expect.objectContaining({
+        ADD_TAGS: ["mark", "sup"],
+        ADD_ATTR: expect.arrayContaining(["v", "target", "rel"]),
+        FORBID_TAGS: expect.arrayContaining([
+          "style",
+          "form",
+          "input",
+          "button",
+          "select",
+          "textarea",
+        ]),
+      }),
     );
+    const config = sanitize.mock.calls[0]?.[1];
+    expect(config?.ADD_ATTR).not.toContain("style");
   } finally {
     await act(async () => root.unmount());
     host.remove();

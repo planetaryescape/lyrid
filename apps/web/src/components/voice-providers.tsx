@@ -1,7 +1,7 @@
 "use client";
 import { api } from "@marginalia/backend/convex/_generated/api";
 import { useAction, useMutation, useQuery } from "convex/react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { failureSentence } from "@/lib/failure-copy";
 import { ConfirmAction } from "./settings-confirm";
 import {
@@ -30,6 +30,7 @@ export function VoiceProviders() {
   const [confirm, setConfirm] = useState<Provider | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const errorId = useId();
   const [audio, setAudio] = useState<Blob>();
   const output = useRef<HTMLAudioElement>(null);
   useEffect(() => {
@@ -106,6 +107,8 @@ export function VoiceProviders() {
               className={`${fieldControl} mt-1`}
               disabled={busy}
               value={voices?.selected ?? ""}
+              aria-invalid={!editing && Boolean(error) ? true : undefined}
+              aria-describedby={!editing && error ? errorId : undefined}
               onChange={(event) => {
                 setError("");
                 setBusy(true);
@@ -256,6 +259,8 @@ export function VoiceProviders() {
                       type="password"
                       autoComplete="off"
                       data-1p-ignore="true"
+                      aria-invalid={Boolean(error) || undefined}
+                      aria-describedby={error ? errorId : undefined}
                       required
                     />
                   </label>
@@ -305,7 +310,11 @@ export function VoiceProviders() {
           </div>
         )}
         {error && (
-          <p className="mt-2 text-sm text-[var(--danger)]" role="alert">
+          <p
+            id={errorId}
+            className="mt-2 text-sm text-[var(--danger)]"
+            role="alert"
+          >
             {error}
           </p>
         )}

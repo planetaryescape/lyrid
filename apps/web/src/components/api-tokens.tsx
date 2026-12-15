@@ -24,6 +24,7 @@ function when(timestamp: number) {
 /** Personal API tokens: other apps send articles in and read highlights back. */
 export function ApiTokens() {
   const id = useId();
+  const errorId = useId();
   const tokens = useQuery(api.apiTokens.list, {});
   const create = useAction(api.apiTokens.create);
   const revoke = useMutation(api.apiTokens.revoke);
@@ -109,7 +110,8 @@ export function ApiTokens() {
             className={`${fieldControl} max-w-sm flex-1`}
             value={name}
             disabled={busy}
-            aria-invalid={Boolean(error)}
+            aria-invalid={Boolean(error) || undefined}
+            aria-describedby={error ? errorId : undefined}
             onChange={(e) => setName(e.target.value)}
           />
           <button
@@ -122,7 +124,7 @@ export function ApiTokens() {
         </div>
       </form>
       {error && (
-        <p role="alert" className="text-sm text-[var(--danger)]">
+        <p id={errorId} role="alert" className="text-sm text-[var(--danger)]">
           {error}
         </p>
       )}

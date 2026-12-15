@@ -143,15 +143,36 @@ it("Stop interrupts token acquisition without dispatching a request", async () =
 
 it("bounds a stuck shared token wait and falls back before dispatch", async () => {
   vi.useFakeTimers();
-  const t = fixture();
-  t.getToken.mockImplementation(() => new Promise(() => {}));
-  const request = postReaderRequest(
-    "companion",
-    {},
-    new AbortController().signal,
-    t,
-  );
-  await vi.advanceTimersByTimeAsync(8_001);
-  expect(await (await request).text()).toBe("answer");
-  expect(t.fetch.mock.calls[0][0]).toBe("/api/reader/companion");
+  const timeoutSpy = vi
+    .spyOn(AbortSignal, "timeout")
+    .mockImplementation((ms) => {
+      const controller = new AbortController();
+      setTimeout(
+        () =>
+          controller.abort(
+            new DOMException(
+              "The operation was aborted due to timeout",
+              "TimeoutError",
+            ),
+          ),
+        ms,
+      );
+      return controller.signal;
+    });
+  try {
+    const t = fixture();
+    t.getToken.mockImplementation(() => new Promise(() => {}));
+    const request = postReaderRequest(
+      "companion",
+      {},
+      new AbortController().signal,
+      t,
+    );
+    expect(timeoutSpy).toHaveBeenCalledWith(8_000);
+    await vi.advanceTimersByTimeAsync(8_001);
+    expect(await (await request).text()).toBe("answer");
+    expect(t.fetch.mock.calls[0][0]).toBe("/api/reader/companion");
+  } finally {
+    timeoutSpy.mockRestore();
+  }
 });

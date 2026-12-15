@@ -9,13 +9,17 @@ import {
   storedModel,
 } from "./answer-files";
 
+type WorkerRequest = AnswerRequest | { kind: "cancel" };
+type WorkerMessage = AnswerMessage | { cancelled: true };
+
 let engine: Engine | undefined;
+let activeAbort: AbortController | undefined;
 const sample: Question = {
   instructions: "Answer in plain English using just one word from the passage.",
   input: "The ferry leaves at dawn. Which word tells you when it leaves?",
 };
 
-const send = (message: AnswerMessage) => self.postMessage(message);
+const send = (message: WorkerMessage) => self.postMessage(message);
 
 async function answer(model: Engine, { instructions, input }: Question) {
   const chat = await model.createConversation({
@@ -46,7 +50,10 @@ async function answer(model: Engine, { instructions, input }: Question) {
 
 async function run(request: AnswerRequest) {
   let phase: AnswerFailure = "storage";
+  const controller = new AbortController();
+  activeAbort = controller;
   try {
+    controller.signal.throwIfAborted();
     let file = await storedModel();
     if (!file && request.kind !== "install")
       return send({ failure: "missing" });
@@ -55,12 +62,18 @@ async function run(request: AnswerRequest) {
       const runtime = await loadLiteRtLm(
         new URL("./", self.location.href).href,
       );
+      controller.signal.throwIfAborted();
       await runtime.setupDefaultWebGpuDevice();
+      controller.signal.throwIfAborted();
       if (request.kind !== "answer" && !(await hasRuntime()))
         return send({ failure: "storage" });
       if (!file) {
         phase = "download";
-        await saveAnswerFile((progress) => send({ progress }));
+        await saveAnswerFile(
+          (progress) => send({ progress }),
+          controller.signal,
+        );
+        controller.signal.throwIfAborted();
         file = await storedModel();
         if (!file) return send({ failure: "missing" });
       }
@@ -69,16 +82,22 @@ async function run(request: AnswerRequest) {
         model: file,
         mainExecutorSettings: { maxNumTokens: 8192 },
       });
+      controller.signal.throwIfAborted();
     }
     phase = request.kind === "answer" ? "question" : "runtime";
     const result = await answer(
       engine,
       request.kind === "answer" ? request : sample,
     );
+    controller.signal.throwIfAborted();
     if (request.kind !== "answer" && !/\bdawn\b/i.test(result))
       return send({ failure: "runtime" });
     send({ result });
   } catch (e) {
+    if (controller.signal.aborted) {
+      send({ cancelled: true });
+      return;
+    }
     if (e instanceof Error && e.message === "verification")
       return send({ failure: "verification" });
     if (
@@ -89,9 +108,19 @@ async function run(request: AnswerRequest) {
     )
       return send({ failure: "storage" });
     send({ failure: phase });
+  } finally {
+    if (activeAbort === controller) activeAbort = undefined;
   }
 }
 
-self.onmessage = (event: MessageEvent<AnswerRequest>) => {
+self.onmessage = (event: MessageEvent<WorkerRequest>) => {
+  if (event.data.kind === "cancel") {
+    if (activeAbort) {
+      activeAbort.abort(new DOMException("Cancelled", "AbortError"));
+    } else {
+      send({ cancelled: true });
+    }
+    return;
+  }
   void run(event.data);
 };

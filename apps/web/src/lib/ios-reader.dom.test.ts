@@ -2,9 +2,11 @@
 import { expect, it, vi } from "vitest";
 import { readingClient } from "./ios-reader";
 
-vi.mock("./sanitize", () => ({ sanitizeHtml: (text: string) => text }));
+const sanitizeMock = vi.hoisted(() => vi.fn((text: string) => text));
+vi.mock("./sanitize", () => ({ sanitizeHtml: sanitizeMock }));
 
 it("only prepares page credit for matching leaf paragraphs", async () => {
+  sanitizeMock.mockClear();
   const client = {
     action: vi.fn(),
     query: vi
@@ -47,4 +49,51 @@ it("only prepares page credit for matching leaf paragraphs", async () => {
     paragraphWords: [1, 3, 1],
     sourceKey: expect.any(String),
   });
+});
+
+it("uses native Element.prototype.setHTML when available without invoking DOMPurify", async () => {
+  sanitizeMock.mockClear();
+  const setHTML = vi.fn(function (
+    this: Element,
+    html: string,
+    _options?: unknown,
+  ) {
+    this.innerHTML = html;
+  });
+  Object.defineProperty(Element.prototype, "setHTML", {
+    configurable: true,
+    value: setHTML,
+  });
+  try {
+    const client = {
+      action: vi.fn(),
+      query: vi
+        .fn()
+        .mockResolvedValueOnce("me")
+        .mockResolvedValueOnce({
+          article: {
+            title: "Tea",
+            contentHtml: "<p>First line</p><p>Second line</p>",
+          },
+        })
+        .mockResolvedValueOnce("me"),
+      mutation: vi.fn().mockResolvedValue({ sourceId: "page" }),
+    };
+    const send = readingClient(client, () => true);
+    await expect(
+      send("me", "mutation", "readingPages:prepareSource", {
+        articleId: "a",
+        timeZone: "UTC",
+        paragraphs: ["First line", "Second line"],
+      }),
+    ).resolves.toEqual({
+      sourceId: "page",
+      nativeIndices: [0, 1],
+      nativeWords: [2, 2],
+    });
+    expect(setHTML).toHaveBeenCalledOnce();
+    expect(sanitizeMock).not.toHaveBeenCalled();
+  } finally {
+    Reflect.deleteProperty(Element.prototype, "setHTML");
+  }
 });

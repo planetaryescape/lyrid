@@ -253,6 +253,7 @@ export function ArticleFinder({
         },
       );
     }, 250);
+
     return () => {
       current = false;
       clearTimeout(debounce);
@@ -487,7 +488,14 @@ export function ArticleFinder({
   // input isn't focused, so they never type over the query.
   const onDialogKey = (e: React.KeyboardEvent) => {
     const native = e.nativeEvent;
-    if (native.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (
+      native.isComposing ||
+      e.keyCode === 229 ||
+      e.metaKey ||
+      e.ctrlKey ||
+      e.altKey
+    )
+      return;
     const typing = isTypingTarget(e.target);
     if (e.key === "ArrowDown" || (!typing && e.key === "j")) down();
     else if (e.key === "ArrowUp" || (!typing && e.key === "k")) up();
@@ -500,6 +508,8 @@ export function ArticleFinder({
     else return;
     e.preventDefault();
   };
+
+  const hasListbox = Boolean(candidate) || (searching && noteHits.length > 0);
 
   return (
     <>
@@ -526,9 +536,13 @@ export function ArticleFinder({
       <dialog
         ref={dialogRef}
         aria-label="Find something to read"
+        {...({ closedby: "any" } as Record<string, string>)}
         onCancel={(e) => {
           e.preventDefault();
           closeFinder();
+        }}
+        onClick={(e) => {
+          if (e.target === e.currentTarget) closeFinder();
         }}
         onClose={closeFinder}
         onKeyDown={onDialogKey}
@@ -563,8 +577,8 @@ export function ArticleFinder({
             }}
             role="combobox"
             aria-autocomplete="list"
-            aria-expanded={Boolean(candidate) || noteHits.length > 0}
-            aria-controls={noteSelected ? `${id}-notes` : `${id}-results`}
+            aria-expanded={hasListbox}
+            aria-controls={hasListbox ? `${id}-results` : undefined}
             aria-activedescendant={
               noteSelected
                 ? noteOptionId(id, noteIndex ?? 0)
@@ -573,10 +587,7 @@ export function ArticleFinder({
                   : undefined
             }
             onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing && e.key === "Enter") {
-                e.preventDefault();
-                return;
-              }
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
               if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.altKey) {
                 e.preventDefault();
                 readNow();
@@ -585,12 +596,14 @@ export function ArticleFinder({
             placeholder="Science, a quick read, that piece about cows…"
             className="min-w-0 flex-1 bg-transparent text-[16px] outline-none placeholder:text-[var(--reader-muted)]"
           />
-          <span
-            aria-hidden
-            className="reader-kbd hidden shrink-0 md:inline-block"
+          <button
+            type="button"
+            onClick={closeFinder}
+            aria-label="Close search"
+            className="reader-kbd hidden shrink-0 cursor-pointer md:inline-block"
           >
             esc
-          </span>
+          </button>
           <button
             type="button"
             onClick={closeFinder}
@@ -703,112 +716,123 @@ export function ArticleFinder({
               <SkeletonBar className="mt-3 h-3.5 w-[30%]" />
             </Skeleton>
           )}
-          {candidate && (
-            <div className="px-[18px] pb-4 pt-[18px]">
-              <div
-                id={`${id}-results`}
-                role="listbox"
-                aria-label={`Results about ${text}`}
-              >
-                <div
-                  id={`${id}-option-${candidate.kind === "article" ? candidate.match.articleId : encodeURIComponent(candidate.passage.reference)}`}
-                  role="option"
-                  aria-selected={!noteSelected}
-                >
-                  <p className={labelClass}>
-                    {candidate.kind === "article" ? "Article" : "Bible"} · About{" "}
-                    {text}
-                  </p>
-                  <h3
-                    key={
-                      candidate.kind === "article"
-                        ? candidate.match.articleId
-                        : candidate.passage.reference
-                    }
-                    className="mb-1.5 font-serif text-[22px] leading-tight md:text-[26px]"
+          {hasListbox && (
+            <div
+              id={`${id}-results`}
+              role="listbox"
+              aria-label={`Results about ${text}`}
+            >
+              {candidate && (
+                <div className="px-[18px] pb-4 pt-[18px]">
+                  <div
+                    id={`${id}-option-${candidate.kind === "article" ? candidate.match.articleId : encodeURIComponent(candidate.passage.reference)}`}
+                    role="option"
+                    aria-selected={!noteSelected}
                   >
-                    {candidate.kind === "article"
-                      ? candidate.match.title
-                      : candidate.passage.reference}
-                  </h3>
-                  <p className="mb-2 text-[13.5px] text-[var(--reader-muted)]">
-                    {candidate.kind === "article"
-                      ? metaLine(candidate.match)
-                      : `${translation.toUpperCase()} · ~${candidate.passage.minutes} min`}
-                  </p>
-                  <p className="mb-4 min-h-[22px] text-[14.5px] text-[var(--pencil)]">
-                    {(candidate.kind === "article"
-                      ? reason
-                      : candidate.passage.reason) ||
-                      (candidate.kind === "article" && !result.explained && (
-                        <span
-                          aria-hidden
-                          className="inline-block h-2.5 w-[180px] animate-pulse rounded-full bg-[var(--reader-chip)] align-middle"
-                        />
-                      ))}
-                  </p>
+                    <p className={labelClass}>
+                      {candidate.kind === "article" ? "Article" : "Bible"} ·
+                      About {text}
+                    </p>
+                    <h2
+                      key={
+                        candidate.kind === "article"
+                          ? candidate.match.articleId
+                          : candidate.passage.reference
+                      }
+                      className="mb-1.5 font-serif text-[22px] leading-tight md:text-[26px]"
+                    >
+                      {candidate.kind === "article"
+                        ? candidate.match.title
+                        : candidate.passage.reference}
+                    </h2>
+                    <p className="mb-2 text-[13.5px] text-[var(--reader-muted)]">
+                      {candidate.kind === "article"
+                        ? metaLine(candidate.match)
+                        : `${translation.toUpperCase()} · ~${candidate.passage.minutes} min`}
+                    </p>
+                    <p className="mb-4 min-h-[22px] text-[14.5px] text-[var(--pencil)]">
+                      {(candidate.kind === "article"
+                        ? reason
+                        : candidate.passage.reason) ||
+                        (candidate.kind === "article" && !result.explained && (
+                          <span
+                            aria-hidden
+                            className="inline-block h-2.5 w-[180px] motion-safe:animate-pulse rounded-full bg-[var(--reader-chip)] align-middle"
+                          />
+                        ))}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      className={primaryClass}
+                      aria-keyshortcuts="Enter"
+                      disabled={
+                        candidate.kind === "bible" &&
+                        openingPassage === candidate.passage.reference
+                      }
+                      onClick={readNow}
+                    >
+                      {candidate.kind === "bible" &&
+                      openingPassage === candidate.passage.reference
+                        ? "Opening passage…"
+                        : "Read now"}
+                    </button>
+                    {position < candidates.length - 1 && (
+                      <button
+                        type="button"
+                        className={secondaryClass}
+                        aria-keyshortcuts="ArrowDown"
+                        onClick={another}
+                      >
+                        Another
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className={quietClass}
+                      hidden={!shown}
+                      disabled={savedShown}
+                      aria-keyshortcuts="s"
+                      onClick={() => shown && void save(shown.articleId)}
+                    >
+                      {shown && saved.has(shown.articleId)
+                        ? "Saved"
+                        : "Save for later"}
+                    </button>
+                    <span className="ml-auto hidden text-[12.5px] text-[var(--reader-muted)] md:inline">
+                      {position + 1} of {candidates.length}
+                      {scope !== "bible" && result.more ? "+" : ""}
+                    </span>
+                    {position > 0 && (
+                      <button
+                        type="button"
+                        className={quietClass}
+                        aria-keyshortcuts="ArrowUp"
+                        onClick={previous}
+                      >
+                        Previous
+                      </button>
+                    )}
+                  </div>
+                  {shown && saveFailed?.articleId === shown.articleId && (
+                    <div className="mt-3">
+                      <InlineError
+                        message={saveFailed.message}
+                        onRetry={() => void save(shown.articleId)}
+                      />
+                    </div>
+                  )}
                 </div>
-              </div>
-              <div className="flex flex-wrap items-center gap-2.5">
-                <button
-                  type="button"
-                  className={primaryClass}
-                  aria-keyshortcuts="Enter"
-                  disabled={
-                    candidate.kind === "bible" &&
-                    openingPassage === candidate.passage.reference
-                  }
-                  onClick={readNow}
-                >
-                  {candidate.kind === "bible" &&
-                  openingPassage === candidate.passage.reference
-                    ? "Opening passage…"
-                    : "Read now"}
-                </button>
-                {position < candidates.length - 1 && (
-                  <button
-                    type="button"
-                    className={secondaryClass}
-                    aria-keyshortcuts="ArrowDown"
-                    onClick={another}
-                  >
-                    Another
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className={quietClass}
-                  hidden={!shown}
-                  disabled={savedShown}
-                  aria-keyshortcuts="s"
-                  onClick={() => shown && void save(shown.articleId)}
-                >
-                  {shown && saved.has(shown.articleId)
-                    ? "Saved"
-                    : "Save for later"}
-                </button>
-                <span className="ml-auto hidden text-[12.5px] text-[var(--reader-muted)] md:inline">
-                  {position + 1} of {candidates.length}
-                  {scope !== "bible" && result.more ? "+" : ""}
-                </span>
-                {position > 0 && (
-                  <button
-                    type="button"
-                    className={quietClass}
-                    aria-keyshortcuts="ArrowUp"
-                    onClick={previous}
-                  >
-                    Previous
-                  </button>
-                )}
-              </div>
-              {shown && saveFailed?.articleId === shown.articleId && (
-                <div className="mt-3">
-                  <InlineError
-                    message={saveFailed.message}
-                    onRetry={() => void save(shown.articleId)}
-                  />
-                </div>
+              )}
+              {searching && (
+                <FinderNotes
+                  hits={noteHits}
+                  selected={noteIndex}
+                  idPrefix={id}
+                  labelClass={labelClass}
+                  onOpen={closeFinder}
+                />
               )}
             </div>
           )}
@@ -886,15 +910,6 @@ export function ArticleFinder({
                   : "No passages fit that topic. Try another topic or a longer window."}
               </p>
             )}
-          {searching && (
-            <FinderNotes
-              hits={noteHits}
-              selected={noteIndex}
-              idPrefix={id}
-              labelClass={labelClass}
-              onOpen={closeFinder}
-            />
-          )}
           {searching && current && result.status === "error" && (
             <div
               role="alert"

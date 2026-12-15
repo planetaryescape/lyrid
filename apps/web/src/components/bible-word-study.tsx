@@ -6,6 +6,7 @@ import type { FunctionReturnType } from "convex/server";
 import { useEffect, useId, useRef, useState } from "react";
 import type { DisplayedWord } from "@/lib/bible-verses";
 import { failureSentence } from "@/lib/failure-copy";
+import { safeHttpUrl } from "@/lib/safe-url";
 import { DefinitionQuote } from "./definition-quote";
 import { EnglishMeanings } from "./english-meanings";
 
@@ -105,7 +106,13 @@ export function BibleWordStudy({
             selection. Choose a word to inspect its pronunciation and dictionary
             entry. No English-to-original-word alignment is assumed.
           </p>
-          <div className="flex flex-wrap items-end gap-2">
+          <form
+            className="flex flex-wrap items-end gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!busy) void load();
+            }}
+          >
             <label className="min-w-0 flex-1" htmlFor={id}>
               Single verse
               <input
@@ -116,15 +123,10 @@ export function BibleWordStudy({
                 maxLength={150}
               />
             </label>
-            <button
-              type="button"
-              className="app-button"
-              disabled={busy}
-              onClick={() => void load()}
-            >
+            <button type="submit" className="app-button" disabled={busy}>
               {busy ? "Loading words…" : "Load original words"}
             </button>
-          </div>
+          </form>
           {error ? <p role="alert">{error}</p> : null}
           {study ? (
             <>
@@ -265,41 +267,58 @@ export function BibleWordStudy({
                 ))}
               </ul>
               <ul className="space-y-2 text-xs leading-5 text-[var(--reader-muted)]">
-                {study.sources.map((source) => (
-                  <li key={source.url}>
-                    <a
-                      className="underline underline-offset-4"
-                      href={source.url}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      {source.title}
-                    </a>{" "}
-                    · {source.license}
-                    <br />
-                    Revision: {source.revision}
-                    <br />
-                    {source.attribution}
-                    <br />
-                    <a
-                      className="underline underline-offset-4"
-                      href={source.sourceUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      Exact source text
-                    </a>
-                    {" · "}
-                    <a
-                      className="underline underline-offset-4"
-                      href={source.licenseUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      License terms
-                    </a>
-                  </li>
-                ))}
+                {study.sources.map((source) => {
+                  const mainUrl = safeHttpUrl(source.url);
+                  const exactUrl = safeHttpUrl(source.sourceUrl);
+                  const licenseUrl = safeHttpUrl(source.licenseUrl);
+                  return (
+                    <li key={source.url}>
+                      {mainUrl ? (
+                        <a
+                          className="underline underline-offset-4"
+                          href={mainUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          {source.title}
+                        </a>
+                      ) : (
+                        <span>{source.title}</span>
+                      )}{" "}
+                      · {source.license}
+                      <br />
+                      Revision: {source.revision}
+                      <br />
+                      {source.attribution}
+                      {(exactUrl || licenseUrl) && (
+                        <>
+                          <br />
+                          {exactUrl && (
+                            <a
+                              className="underline underline-offset-4"
+                              href={exactUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              Exact source text
+                            </a>
+                          )}
+                          {exactUrl && licenseUrl && " · "}
+                          {licenseUrl && (
+                            <a
+                              className="underline underline-offset-4"
+                              href={licenseUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              License terms
+                            </a>
+                          )}
+                        </>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             </>
           ) : null}

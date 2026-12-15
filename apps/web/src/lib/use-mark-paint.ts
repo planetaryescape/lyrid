@@ -27,13 +27,14 @@ export function useMarkPaint(
   const { highlighter, pen } = settings;
   useEffect(() => {
     if (typeof CSS === "undefined" || !("highlights" in CSS)) return;
-    const byColor = new Map<MarkColor, Range[]>();
-    for (const mark of marks) {
-      const color = markColor(mark.doc, { highlighter, pen });
-      byColor.set(color, [...(byColor.get(color) ?? []), mark.range]);
-    }
-    for (const [color, ranges] of byColor)
-      CSS.highlights.set(`mark-${color}`, new Highlight(...ranges));
+    const byColor = Map.groupBy(marks, (mark) =>
+      markColor(mark.doc, { highlighter, pen }),
+    );
+    for (const [color, grouped] of byColor)
+      CSS.highlights.set(
+        `mark-${color}`,
+        new Highlight(...grouped.map((mark) => mark.range)),
+      );
     return () => {
       for (const color of ALL_MARK_COLORS)
         CSS.highlights.delete(`mark-${color}`);

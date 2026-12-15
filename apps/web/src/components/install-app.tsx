@@ -2,51 +2,24 @@
 
 import * as Popover from "@radix-ui/react-popover";
 import { X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useId, useState, useSyncExternalStore } from "react";
+import {
+  clearInstallPrompt,
+  getInstallPromptServerSnapshot,
+  getInstallPromptSnapshot,
+  type InstallPrompt,
+  subscribeInstallPrompt,
+} from "./pwa-runtime";
 
-interface InstallPrompt extends Event {
-  prompt: () => Promise<void>;
-  userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
-}
-
-declare global {
-  interface WindowEventMap {
-    beforeinstallprompt: InstallPrompt;
-  }
-}
-
-/** Tracks whether the app is installed and whether the browser offered to install it. */
 export function useInstallPrompt() {
-  const [prompt, setPrompt] = useState<InstallPrompt | null>(null);
-  const [installed, setInstalled] = useState(false);
-  useEffect(() => {
-    const standalone = window.matchMedia("(display-mode: standalone)");
-    const update = () => setInstalled(standalone.matches);
-    const capture = (event: InstallPrompt) => {
-      event.preventDefault();
-      setPrompt(event);
-    };
-    const complete = () => {
-      setInstalled(true);
-      setPrompt(null);
-    };
-    update();
-    standalone.addEventListener("change", update);
-    window.addEventListener("beforeinstallprompt", capture);
-    window.addEventListener("appinstalled", complete);
-    return () => {
-      standalone.removeEventListener("change", update);
-      window.removeEventListener("beforeinstallprompt", capture);
-      window.removeEventListener("appinstalled", complete);
-    };
-  }, []);
-  return { installed, prompt, clearPrompt: () => setPrompt(null) };
+  const { installed, prompt } = useSyncExternalStore(
+    subscribeInstallPrompt,
+    getInstallPromptSnapshot,
+    getInstallPromptServerSnapshot,
+  );
+  return { installed, prompt, clearPrompt: clearInstallPrompt };
 }
 
-/**
- * The install instructions popover body. Render it inside a Popover.Root whose
- * anchor is the account menu's avatar.
- */
 export function InstallAppContent({
   prompt,
   clearPrompt,
@@ -56,18 +29,21 @@ export function InstallAppContent({
   clearPrompt: () => void;
   onDone: () => void;
 }) {
-  // A refused install is said here, where the Install control was
   const [hint, setHint] = useState("");
+  const headingId = useId();
   return (
     <Popover.Portal>
       <Popover.Content
         align="end"
         sideOffset={8}
         collisionPadding={12}
+        aria-labelledby={headingId}
         className="reader-popover z-50 w-80 max-w-[calc(100vw-24px)] rounded-lg bg-[var(--reader-surface)] p-4 font-sans text-sm text-[var(--reader-fg)] ring-1 ring-[var(--reader-border)] shadow-xl"
       >
         <div className="flex items-center justify-between gap-2">
-          <h2 className="font-medium">Marginalia on your home screen</h2>
+          <h2 id={headingId} className="font-medium">
+            Marginalia on your home screen
+          </h2>
           <Popover.Close
             aria-label="Close install instructions"
             className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full hover:bg-[var(--reader-chip)]"

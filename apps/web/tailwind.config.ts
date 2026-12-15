@@ -54,9 +54,17 @@ const config: Config = {
       typography: {
         DEFAULT: {
           css: {
-            "--tw-prose-body": "#3b3733",
-            "--tw-prose-headings": "#201d1b",
-            "--tw-prose-links": "#5b7f95",
+            "--tw-prose-body": "var(--reader-fg-soft)",
+            "--tw-prose-headings": "var(--reader-fg)",
+            "--tw-prose-bold": "var(--reader-fg)",
+            "--tw-prose-quotes": "var(--reader-fg-soft)",
+            "--tw-prose-links": "var(--ink)",
+            "--tw-prose-bullets": "var(--reader-muted)",
+            "--tw-prose-counters": "var(--reader-muted)",
+            "--tw-prose-hr": "var(--reader-border)",
+            "--tw-prose-quote-borders": "var(--reader-border-strong)",
+            "--tw-prose-pre-bg": "var(--reader-chip)",
+            "--tw-prose-pre-code": "var(--reader-fg)",
             maxWidth: "65ch",
             lineHeight: "1.8",
             fontSize: "1.125rem",
@@ -64,9 +72,9 @@ const config: Config = {
         },
         dark: {
           css: {
-            "--tw-prose-body": "#e7e5e3",
-            "--tw-prose-headings": "#f6f5f4",
-            "--tw-prose-links": "#7da3b8",
+            "--tw-prose-body": "var(--reader-fg-soft)",
+            "--tw-prose-headings": "var(--reader-fg)",
+            "--tw-prose-links": "var(--ink)",
           },
         },
       },

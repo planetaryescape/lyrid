@@ -31,13 +31,9 @@ export function useSessionRecorder(input: {
   const [clientKey] = useState(() => crypto.randomUUID());
 
   const [ready] = useState(() => {
-    let resolve: (id: SessionId) => void = () => {};
-    const promise = new Promise<SessionId>((r) => {
-      resolve = r;
-    });
-    // A deep link brings a session that already exists
-    if (input.existingId) resolve(input.existingId);
-    return { promise, resolve };
+    const deferred = Promise.withResolvers<SessionId>();
+    if (input.existingId) deferred.resolve(input.existingId);
+    return deferred;
   });
   const tail = useRef<Promise<void>>(Promise.resolve());
   const started = useRef(false);

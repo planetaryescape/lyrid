@@ -117,3 +117,14 @@ it("checks storage before making a request and releases the file on failure", as
   expect(text()).toBe("a");
   expect(file.close).toHaveBeenCalledOnce();
 });
+
+it("flushes and closes the file cleanly when aborted via signal", async () => {
+  const { file, progress } = setup("a");
+  const controller = new AbortController();
+  controller.abort(new DOMException("Cancelled", "AbortError"));
+  await expect(
+    downloadModel(file, progress, model, controller.signal),
+  ).rejects.toMatchObject({ name: "AbortError" });
+  expect(file.flush).toHaveBeenCalledOnce();
+  expect(file.close).toHaveBeenCalledOnce();
+});

@@ -1,5 +1,11 @@
-import { expect, it, vi } from "vitest";
-import { pruneShellAssets } from "./warm-shell";
+import { afterEach, expect, it, vi } from "vitest";
+import { pruneShellAssets, warmShellRoutes } from "./warm-shell";
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 it("reclaims old app bundles without evicting saved voices, words or offline answers", async () => {
   const origin = "https://reader.example";
@@ -25,4 +31,18 @@ it("reclaims old app bundles without evicting saved voices, words or offline ans
   };
   await pruneShellAssets(cache, needed);
   expect(remove.mock.calls.map(([r]) => r)).toEqual(old);
+});
+
+it("skips shell warming when offline downloads are disabled", async () => {
+  vi.stubEnv("NODE_ENV", "production");
+  const fetchSpy = vi.fn();
+  vi.stubGlobal("fetch", fetchSpy);
+  vi.stubGlobal("navigator", {
+    serviceWorker: { ready: Promise.resolve(), controller: {} },
+  });
+  vi.stubGlobal("window", {
+    localStorage: { getItem: () => "off" },
+  });
+  await warmShellRoutes();
+  expect(fetchSpy).not.toHaveBeenCalled();
 });

@@ -15,7 +15,7 @@
   --yv-foreground: var(--reader-fg);
   --yv-background: var(--reader-bg);
   --yv-reader-font-family: var(--reader-font, "Untitled Serif"), var(--font-newsreader), serif;
-  --yv-reader-font-size: var(--reader-size, 20px);
+  --yv-reader-font-size: var(--reader-size, 1.25rem);
   --yv-reader-line-height: var(--reader-leading, 1.625);
   --yv-reader-max-width: 65ch;
   color: var(--reader-fg);
@@ -30,6 +30,8 @@
 
 @layer base {
   :root {
+    color-scheme: light;
+    accent-color: var(--ink);
     --background: 38 30% 97%;
     --foreground: 30 8% 17%;
     --muted: 35 20% 92%;
@@ -40,6 +42,7 @@
   }
 
   .dark {
+    color-scheme: dark;
     --background: 30 8% 10%;
     --foreground: 30 8% 92%;
     --muted: 30 8% 16%;
@@ -49,7 +52,18 @@
   }
 
   * {
-    border-color: hsl(var(--border));
+    border-color: var(--reader-border);
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    text-wrap: balance;
+  }
+
+  ::selection {
+    background-color: color-mix(in srgb, var(--ink) 18%, transparent);
   }
 
   /* Keyboard focus is always visible; components with their own ring override this */
@@ -68,9 +82,10 @@
     background: var(--reader-surface);
     color: var(--reader-fg);
     font-family: var(--font-dm-sans), sans-serif;
-    font-size: 14px;
+    font-size: 0.875rem;
   }
 
+  .skip-link:focus,
   .skip-link:focus-visible {
     transform: none;
   }
@@ -123,33 +138,8 @@
   padding-bottom: 1px;
 }
 
-.annotation-mark[data-type="cross_reference"] {
-  border-bottom-color: theme("colors.annotation.crossref");
-}
-
-.annotation-mark[data-type="context"] {
-  border-bottom-color: theme("colors.annotation.context");
-}
-
-.annotation-mark[data-type="tension"] {
-  border-bottom-color: theme("colors.annotation.tension");
-}
-
-.annotation-mark[data-type="question"] {
-  border-bottom-color: theme("colors.annotation.question");
-}
-
-/* The wider sheet layout still underlines; the underline follows the kind. */
-.annotation-mark[data-type="fallacy"],
-.annotation-mark[data-type="assumption"],
-.annotation-mark[data-type="unsupported"],
-.annotation-mark[data-type="other_explanation"] {
-  border-bottom-color: theme("colors.annotation.tension");
-}
-
-.annotation-mark[data-type="strong_point"],
-.annotation-mark[data-type="crux"] {
-  border-bottom-color: theme("colors.annotation.context");
+.annotation-mark[data-type] {
+  border-bottom-color: var(--kind-color);
 }
 
 /* Weight tiers */
@@ -237,7 +227,7 @@ article[data-margin="phone"] .annotation-mark[data-annotation-part]:not([data-an
   width: var(--sidenote-width);
   color: var(--pencil);
   font-family: var(--font-dm-sans), sans-serif;
-  font-size: 14px;
+  font-size: 0.875rem;
   line-height: 1.55;
   pointer-events: auto;
 }
@@ -306,9 +296,9 @@ article[data-margin="phone"] .annotation-mark[data-annotation-part]:not([data-an
   gap: 6px;
   margin-bottom: 5px;
   color: var(--ink-muted);
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 500;
-  line-height: 12px;
+  line-height: 1.1;
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
@@ -342,9 +332,9 @@ article[data-margin="phone"] .annotation-mark[data-annotation-part]:not([data-an
   display: none;
   align-items: center;
   gap: 6px;
-  height: 20px;
+  min-height: 1.25rem;
   color: var(--ink-muted);
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 500;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -426,7 +416,7 @@ article[data-margin="phone"] .annotation-mark[data-annotation-part]:not([data-an
 
 .sidenote-waiting-text {
   color: var(--ink-muted);
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 @keyframes sidenote-write {
@@ -440,6 +430,10 @@ article[data-margin="phone"] .annotation-mark[data-annotation-part]:not([data-an
   .sidenote-connector,
   .sidenote-hit {
     transition: none;
+  }
+
+  .sidenote-card-closing {
+    animation: none;
   }
 
   .sidenote-pencil path {
@@ -459,7 +453,7 @@ article[data-margin="phone"] .annotation-mark[data-annotation-part]:not([data-an
   border-left: 1px solid var(--pencil-rule);
   color: var(--pencil);
   font-family: var(--font-dm-sans), sans-serif;
-  font-size: 15px;
+  font-size: 0.9375rem;
   line-height: 1.55;
 }
 
@@ -471,7 +465,7 @@ article[data-margin="phone"] .annotation-mark[data-annotation-part]:not([data-an
   list-style: none;
   color: var(--pencil);
   font-family: var(--font-dm-sans), sans-serif;
-  font-size: 15px;
+  font-size: 0.9375rem;
   line-height: 1.55;
 }
 
@@ -496,7 +490,7 @@ article[data-margin="phone"] .annotation-mark[data-annotation-part]:not([data-an
   gap: 2px;
   margin-top: 4px;
   color: var(--ink-muted);
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 .note-unfold-actions button {
@@ -509,26 +503,30 @@ article[data-margin="phone"] .annotation-mark[data-annotation-part]:not([data-an
   text-underline-offset: 3px;
 }
 
-/* Open sidenote card: raised like a menu, shadow only on light themes. */
-html:not(.dark) .margin-card-raised {
+.margin-card-raised {
   box-shadow: 0 12px 32px -16px rgb(0 0 0 / 0.25);
 }
 
-html.dark .margin-card-raised {
+html:is(.dark, [data-reader-theme="night"], [data-reader-theme="dusk"], [data-reader-theme="ink"]) .margin-card-raised {
   border-color: var(--reader-border-strong);
+  box-shadow: none;
 }
 
-/* Reading progress bar */
 .reading-progress {
-  @apply fixed top-0 left-0 h-0.5 z-50 transition-all duration-150;
+  @apply fixed top-0 left-0 h-0.5 z-50 transition-transform duration-150 ease-out;
+  transition-property: transform, width;
   background: var(--ink-muted);
   opacity: 0.7;
 }
 
-/* Smooth scroll for reading */
 html {
-  scroll-behavior: smooth;
   scroll-padding-top: calc(5rem + env(safe-area-inset-top));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
 }
 
 /* Installed windows and iOS keyboards have a different usable viewport. */
@@ -553,14 +551,14 @@ html {
 
 .definition-prose {
   font-family: var(--reader-font, inherit);
-  font-size: var(--reader-size, 16px);
+  font-size: var(--reader-size, 1rem);
   line-height: var(--reader-leading, 1.6);
   overflow-wrap: anywhere;
 }
 
-.reader-pane { --reader-size: max(18px, var(--reader-pane-size, 18px)); }
+.reader-pane { --reader-size: max(1.125rem, var(--reader-pane-size, 1.125rem)); }
 @media (max-width: 639px) {
-  .reader-pane { --reader-size: max(16px, var(--reader-pane-size, 16px)); }
+  .reader-pane { --reader-size: max(1rem, var(--reader-pane-size, 1rem)); }
 }
 html[data-reader-pane] .reader-comparison { display: none; }
 html[data-reader-pane] .reader-comparison-layout { display: block; }
@@ -584,24 +582,42 @@ html:is([data-reader-pane], [data-reader-pane-closing]) .reader-reflow { transit
   padding-right: env(safe-area-inset-right);
 }
 
-.auth-screen { min-height: 100dvh; padding: max(2rem, env(safe-area-inset-top)) max(1.5rem, env(safe-area-inset-left)); display: flex; flex-direction: column; align-items: center; justify-content: center; font-family: var(--font-dm-sans), sans-serif; background: var(--reader-bg); color: var(--reader-fg); }
-.app-button { min-height: 44px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 10px 18px; border-radius: 12px; font-size: 14px; font-weight: 500; background: var(--reader-fg); color: var(--reader-bg); }
+.auth-screen {
+  min-height: 100dvh;
+  padding-top: max(2rem, env(safe-area-inset-top));
+  padding-right: max(1.5rem, env(safe-area-inset-right));
+  padding-bottom: max(2rem, env(safe-area-inset-bottom));
+  padding-left: max(1.5rem, env(safe-area-inset-left));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-dm-sans), sans-serif;
+  background: var(--reader-bg);
+  color: var(--reader-fg);
+}
+.app-button { min-height: 44px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 10px 18px; border-radius: 12px; font-size: 0.875rem; font-weight: 500; background: var(--reader-fg); color: var(--reader-bg); }
 .app-button.secondary { background: var(--reader-chip); color: var(--reader-fg); border: 1px solid var(--reader-border); }
 .app-button:disabled { opacity: 0.45; }
-.app-input { display: block; width: 100%; min-height: 48px; border: 1px solid var(--reader-border-strong); border-radius: 10px; background: var(--reader-surface); color: var(--reader-fg); padding: 10px 12px; font-size: 16px; }
+.app-input { display: block; width: 100%; min-height: 48px; border: 1px solid var(--reader-border-strong); border-radius: 10px; background: var(--reader-surface); color: var(--reader-fg); padding: 10px 12px; font-size: max(16px, 1rem); }
+.app-input:user-invalid,
+:is(input, textarea, select):user-invalid { border-color: var(--danger); }
 .account-section { padding-block: 24px; border-top: 1px solid var(--reader-border); }
-.mobile-menu-action { display: flex; align-items: center; width: 100%; min-height: 44px; padding: 8px 12px; border-radius: 10px; font-family: var(--font-dm-sans), sans-serif; font-size: 14px; text-align: left; }
+.mobile-menu-action { display: flex; align-items: center; width: 100%; min-height: 44px; padding: 8px 12px; border-radius: 10px; font-family: var(--font-dm-sans), sans-serif; font-size: 0.875rem; text-align: left; }
 .mobile-menu-action:hover { background: var(--reader-chip); }
-/* A list row answers hover and keyboard focus with a soft surface, never a coloured or underlined title (02, Shared patterns) */
 .list-row-surface { border-radius: 6px; transition: background-color var(--motion-press); }
 .list-row-surface:hover,
 .list-row-surface:focus-visible,
 .list-row-surface:has(:focus-visible) { background-color: var(--reader-chip); }
 .mobile-reader-bar { position: fixed; z-index: 30; inset-inline: 0; bottom: 0; display: flex; align-items: center; padding: 6px max(12px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); background: var(--reader-surface); border-top: 1px solid var(--reader-border); font-family: var(--font-dm-sans), sans-serif; }
-.mobile-reader-bar :is(button, a) { flex: 1; min-width: 0; min-height: 44px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 11px; line-height: 14px; color: var(--reader-fg); border-radius: 10px; }
+.mobile-reader-bar :is(button, a) { flex: 1; min-width: 0; min-height: 44px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 0.6875rem; line-height: 1.27; color: var(--reader-fg); border-radius: 10px; }
 .mobile-reader-bar :is(button, a):last-child { background: var(--reader-chip); }
 .mobile-reader-bar button:disabled { opacity: 0.5; }
-.desk-route { scrollbar-gutter: stable; -webkit-overflow-scrolling: touch; }
+.desk-route { scrollbar-gutter: stable; scroll-padding-top: 1.5rem; }
+.reader-popover,
+.reader-menu,
+.passage-toolbar,
+dialog { overscroll-behavior: contain; }
 @media (prefers-reduced-motion: no-preference) {
   .desk-route { animation: desk-arrival 160ms cubic-bezier(0.16, 1, 0.3, 1); }
   @keyframes desk-arrival { from { opacity: 0.7; transform: translateY(5px); } to { opacity: 1; transform: none; } }
@@ -612,17 +628,24 @@ html:is([data-reader-pane], [data-reader-pane-closing]) .reader-reflow { transit
 }
 @media (min-width: 640px) { .mobile-reader-bar { display: none; } }
 
+.reader-prose {
+  overflow-wrap: break-word;
+}
+
+.reader-prose p {
+  text-wrap: pretty;
+}
+
+.reader-prose :is(h1, h2, h3, h4, h5, h6, [id]) {
+  scroll-margin-top: 5rem;
+}
+
 @media (max-width: 767px) {
   [data-radix-popper-content-wrapper]:has(> .reader-popover) { position: fixed !important; inset: auto 12px calc(var(--app-keyboard-inset) + env(safe-area-inset-bottom) + 12px) !important; transform: none !important; min-width: 0 !important; }
   .reader-popover { width: 100% !important; max-height: calc(var(--app-viewport-height) - 84px) !important; overflow-y: auto; }
   .desk-route { scrollbar-gutter: auto; }
-  /* Safari zooms small editable text on focus. Keep zoom available to readers. */
   input, textarea, select, [contenteditable="true"] {
-    font-size: max(16px, 1em) !important;
-  }
-
-  .reader-prose {
-    overflow-wrap: anywhere;
+    font-size: max(16px, 1rem) !important;
   }
 
   .reader-prose pre,
@@ -640,35 +663,52 @@ html:is([data-reader-pane], [data-reader-pane-closing]) .reader-reflow { transit
   }
 }
 
-/* Custom scrollbar */
-::-webkit-scrollbar {
-  width: 6px;
+@media (forced-colors: none) {
+  :root {
+    --scrollbar-thumb: var(--reader-border-strong);
+    --scrollbar-track: transparent;
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  }
+
+  @supports not (scrollbar-color: auto) {
+    :root,
+    * {
+      scrollbar-width: auto;
+    }
+
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+
+    ::-webkit-scrollbar-track {
+      background: var(--scrollbar-track);
+    }
+
+    ::-webkit-scrollbar-thumb {
+      background: var(--scrollbar-thumb);
+      border-radius: 3px;
+    }
+  }
 }
 
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-::-webkit-scrollbar-thumb {
-  background: theme("colors.ink.300");
-  border-radius: 3px;
-}
-
-.dark ::-webkit-scrollbar-thumb {
-  background: theme("colors.ink.700");
-}
-
-/* Tiptap editor */
 .tiptap {
   outline: none;
 }
 
 .tiptap p.is-editor-empty:first-child::before {
   content: attr(data-placeholder);
+  content: attr(data-placeholder) / "";
   float: left;
   height: 0;
   pointer-events: none;
-  color: color-mix(in srgb, var(--reader-fg) 35%, transparent);
+  color: var(--reader-muted);
 }
 
 .tiptap ul {
@@ -696,6 +736,7 @@ html:is([data-reader-pane], [data-reader-pane-closing]) .reader-reflow { transit
 
 :root,
 html[data-reader-theme="paper"] {
+  color-scheme: light;
   --reader-bg: #faf8f5;
   --reader-surface: #ffffff;
   --reader-fg: #201d1b;
@@ -705,6 +746,7 @@ html[data-reader-theme="paper"] {
   --reader-border-strong: rgba(32, 29, 27, 0.2);
   --reader-chip: rgba(32, 29, 27, 0.05);
   --pencil: #5e5751;
+  --danger: #ab4a34;
   --kind-tension: #945e43;
   --kind-fallacy: #94512f;
   --kind-assumption: #9d5a3b;
@@ -719,6 +761,7 @@ html[data-reader-theme="paper"] {
 
 .dark,
 html[data-reader-theme="night"] {
+  color-scheme: dark;
   --reader-bg: #201d1b;
   --reader-surface: #2a2623;
   --reader-fg: #f3f1ef;
@@ -728,6 +771,7 @@ html[data-reader-theme="night"] {
   --reader-border-strong: rgba(255, 255, 255, 0.17);
   --reader-chip: rgba(255, 255, 255, 0.06);
   --pencil: #bdb3aa;
+  --danger: #e7846a;
   --kind-tension: #c08c72;
   --kind-fallacy: #ce8864;
   --kind-assumption: #c7886b;
@@ -741,6 +785,7 @@ html[data-reader-theme="night"] {
 }
 
 html[data-reader-theme="sepia"] {
+  color-scheme: light;
   --reader-bg: #f3ead8;
   --reader-surface: #faf4e7;
   --reader-fg: #3b2e20;
@@ -750,6 +795,7 @@ html[data-reader-theme="sepia"] {
   --reader-border-strong: rgba(74, 59, 42, 0.26);
   --reader-chip: rgba(74, 59, 42, 0.07);
   --pencil: #5f4f3e;
+  --danger: #9e3c28;
   --kind-tension: #8a573e;
   --kind-fallacy: #94512f;
   --kind-assumption: #8e5135;
@@ -763,6 +809,7 @@ html[data-reader-theme="sepia"] {
 }
 
 html[data-reader-theme="snow"] {
+  color-scheme: light;
   --reader-bg: #ffffff;
   --reader-surface: #ffffff;
   --reader-fg: #18181b;
@@ -772,6 +819,7 @@ html[data-reader-theme="snow"] {
   --reader-border-strong: rgba(0, 0, 0, 0.18);
   --reader-chip: rgba(0, 0, 0, 0.045);
   --pencil: #55555c;
+  --danger: #ab4a34;
   --kind-tension: #986045;
   --kind-fallacy: #94512f;
   --kind-assumption: #a15c3c;
@@ -784,8 +832,8 @@ html[data-reader-theme="snow"] {
   --kind-question: #7766a1;
 }
 
-/* A softer dark: warm charcoal rather than near-black */
 html[data-reader-theme="dusk"] {
+  color-scheme: dark;
   --reader-bg: #34302c;
   --reader-surface: #3e3935;
   --reader-fg: #f1ece6;
@@ -795,6 +843,7 @@ html[data-reader-theme="dusk"] {
   --reader-border-strong: rgba(255, 255, 255, 0.18);
   --reader-chip: rgba(255, 255, 255, 0.07);
   --pencil: #c8bfb5;
+  --danger: #f7a28a;
   --kind-tension: #cea692;
   --kind-fallacy: #d8a083;
   --kind-assumption: #d4a38c;
@@ -808,6 +857,7 @@ html[data-reader-theme="dusk"] {
 }
 
 html[data-reader-theme="ink"] {
+  color-scheme: dark;
   --reader-bg: #0e1014;
   --reader-surface: #161a21;
   --reader-fg: #e8ebf0;
@@ -817,6 +867,7 @@ html[data-reader-theme="ink"] {
   --reader-border-strong: rgba(255, 255, 255, 0.16);
   --reader-chip: rgba(255, 255, 255, 0.06);
   --pencil: #aab1bd;
+  --danger: #e7846a;
   --kind-tension: #c08c72;
   --kind-fallacy: #ce8864;
   --kind-assumption: #c7886b;
@@ -829,19 +880,15 @@ html[data-reader-theme="ink"] {
   --kind-question: #9284b3;
 }
 
-/* Print, pencil and pen (blueprint 02). Ink is the author and the chrome, pencil
-   is Marginalia, and --pen is the reader's own colour: their marks only. */
 :root {
   --ink: var(--reader-fg);
   --ink-soft: var(--reader-fg-soft);
   --ink-muted: var(--reader-muted);
   --pencil-rule: color-mix(in srgb, var(--reader-fg) 18%, transparent);
   --vault: #5f7a52;
-  --danger: #b0503a;
   --motion-press: 90ms ease-out;
   --motion-quick: 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
   --motion-move: 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
-  /* Page and sweep are split so a delay or a group duration can use the bare time */
   --page-duration: 320ms;
   --page-ease: cubic-bezier(0.4, 0, 0.2, 1);
   --motion-page: var(--page-duration) var(--page-ease);
@@ -854,14 +901,13 @@ html[data-reader-theme="dusk"],
 html[data-reader-theme="ink"] {
   --pencil-rule: color-mix(in srgb, var(--reader-fg) 22%, transparent);
   --vault: #93a888;
-  --danger: #e07a5f;
 }
 
 :root {
   --reader-focus: color-mix(in srgb, var(--reader-fg) 65%, var(--reader-bg));
   --reader-annotated: #b07050;
   --reader-font: var(--font-newsreader), Georgia, serif;
-  --reader-size: 20px;
+  --reader-size: 1.25rem;
   --reader-leading: 1.8;
 }
 /* Every mark colour, tuned per theme. --pen and --highlighter are the reader's
@@ -993,6 +1039,7 @@ html[data-reader-theme] .reader-indented .reader-prose p {
 
 .reader-numbers [data-para]::before {
   content: attr(data-para);
+  content: attr(data-para) / "";
   position: absolute;
   top: 0;
   left: calc(-1 * var(--para-indent, 0px) - 2.75rem);
@@ -1134,21 +1181,11 @@ html ::highlight(user-underline) {
   }
 }
 
-/* The auto annotation whose card is open */
 .annotation-mark[data-active] {
   border-radius: 2px;
 }
-.annotation-mark[data-active][data-type="cross_reference"] {
-  background: color-mix(in srgb, #5b7f95 18%, transparent) !important;
-}
-.annotation-mark[data-active][data-type="context"] {
-  background: color-mix(in srgb, #7a8f6f 18%, transparent) !important;
-}
-.annotation-mark[data-active][data-type="tension"] {
-  background: color-mix(in srgb, #b07050 18%, transparent) !important;
-}
-.annotation-mark[data-active][data-type="question"] {
-  background: color-mix(in srgb, #8b7bb0 18%, transparent) !important;
+.annotation-mark[data-active][data-type] {
+  background: color-mix(in srgb, var(--kind-color) 18%, transparent) !important;
 }
 
 @keyframes caret-blink {
@@ -1228,7 +1265,7 @@ html ::highlight(user-underline) {
 .sync-bar-text {
   display: block;
   margin: -0.25rem 0 0.75rem;
-  font-size: 13px;
+  font-size: 0.8125rem;
   color: var(--reader-muted);
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1276,7 +1313,7 @@ html ::highlight(user-underline) {
   box-shadow: 0 12px 32px -16px rgb(0 0 0 / 0.25);
 }
 
-html.dark .reader-menu {
+html:is(.dark, [data-reader-theme="night"], [data-reader-theme="dusk"], [data-reader-theme="ink"]) .reader-menu {
   border-color: var(--reader-border-strong);
   box-shadow: none;
 }
@@ -1305,14 +1342,17 @@ html.dark .reader-menu {
 }
 
 @layer components {
-  /* Floating controls over the page: an ink pill on light themes. On dark
-     themes a near-white pill was the brightest thing on screen, so it becomes
-     a raised surface a step above the reader's panels instead. */
   .reader-float {
+    --float-active-bg: var(--reader-bg);
+    --float-active-fg: var(--reader-fg);
+    --float-chip-bg: color-mix(in srgb, currentColor 16%, transparent);
     background-color: var(--reader-fg);
     color: var(--reader-bg);
   }
-  .dark .reader-float {
+  html:is(.dark, [data-reader-theme="night"], [data-reader-theme="dusk"], [data-reader-theme="ink"]) .reader-float {
+    --float-active-bg: var(--reader-fg);
+    --float-active-fg: var(--reader-surface);
+    --float-chip-bg: color-mix(in srgb, currentColor 14%, transparent);
     background-color: color-mix(in srgb, var(--reader-surface) 82%, white);
     color: var(--reader-fg);
     outline: 1px solid var(--reader-border-strong);
@@ -1326,9 +1366,56 @@ html.dark .reader-menu {
     border-radius: 4px;
     border: 1px solid var(--reader-border-strong);
     background: var(--reader-chip);
-    font: 500 10px / 1.6 var(--font-jetbrains-mono), monospace;
+    font: 500 0.625rem / 1.6 var(--font-jetbrains-mono), monospace;
     text-align: center;
     color: var(--reader-fg);
+  }
+
+  .mwg-switch {
+    appearance: none;
+    -webkit-appearance: none;
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+    width: 2.25rem;
+    height: 1.25rem;
+    margin: 0;
+    padding: 2px;
+    border: 1px solid var(--reader-border-strong);
+    border-radius: 9999px;
+    background-color: var(--reader-chip);
+    accent-color: var(--ink);
+    cursor: pointer;
+    transition:
+      background-color var(--motion-press),
+      border-color var(--motion-press);
+  }
+
+  .mwg-switch::before {
+    content: "";
+    width: 0.875rem;
+    height: 0.875rem;
+    border-radius: 9999px;
+    background-color: var(--reader-muted);
+    transition:
+      transform var(--motion-quick),
+      background-color var(--motion-press);
+  }
+
+  .mwg-switch:checked {
+    background-color: var(--ink);
+    border-color: var(--ink);
+  }
+
+  .mwg-switch:checked::before {
+    transform: translateX(1rem);
+    background-color: var(--reader-bg);
+  }
+
+  .mwg-switch:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
   }
 }
 
@@ -1337,15 +1424,15 @@ html.dark .reader-menu {
 .listen-wrap {
   position: fixed;
   z-index: 40;
-  left: 12px;
-  right: 12px;
-  bottom: 24px;
+  left: max(12px, env(safe-area-inset-left));
+  right: max(12px, env(safe-area-inset-right));
+  bottom: max(24px, env(safe-area-inset-bottom));
+  padding-top: env(safe-area-inset-top);
   display: flex;
   justify-content: center;
   pointer-events: none;
 }
 @media (max-width: 639px) {
-  /* 20px above the phone bar in every state */
   .listen-wrap { bottom: calc(var(--reader-bottom-clearance) + 20px); }
 }
 
@@ -1361,7 +1448,7 @@ html.dark .reader-menu {
   min-height: 44px;
   padding: 6px 6px 6px 16px;
   border-radius: 999px;
-  font: 400 13px/1.4 var(--font-dm-sans), sans-serif;
+  font: 400 0.8125rem / 1.4 var(--font-dm-sans), sans-serif;
   letter-spacing: 0.005em;
   box-shadow: 0 10px 30px -8px rgba(0, 0, 0, 0.5);
   visibility: hidden;
@@ -1373,8 +1460,9 @@ html.dark .reader-menu {
     transform var(--motion-quick),
     visibility 0s linear 160ms;
 }
-/* On a dark theme the pill is a lighter surface, so it takes a lighter terracotta */
-.dark .listen-pill { --danger-on-pill: #f29a80; }
+html:is(.dark, [data-reader-theme="night"], [data-reader-theme="dusk"], [data-reader-theme="ink"]) .listen-pill {
+  --danger-on-pill: #f29a80;
+}
 .listen-wrap[data-open] .listen-pill {
   visibility: visible;
   pointer-events: auto;
@@ -1430,7 +1518,7 @@ html.dark .reader-menu {
 }
 
 .listen-count {
-  font: 500 11.5px/1 var(--font-jetbrains-mono), monospace;
+  font: 500 0.71875rem / 1 var(--font-jetbrains-mono), monospace;
   min-width: 6ch;
   font-variant-numeric: tabular-nums;
   opacity: 0.85;
@@ -1467,7 +1555,7 @@ html.dark .reader-menu {
   height: 32px;
   padding: 0 6px;
   border-radius: 16px;
-  font: 500 11.5px/1 var(--font-jetbrains-mono), monospace;
+  font: 500 0.71875rem / 1 var(--font-jetbrains-mono), monospace;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   opacity: 0.72;
@@ -1551,12 +1639,9 @@ html.dark .reader-menu {
   .listen-pill[data-kind="failed"] .listen-link { padding: 0 10px; }
 }
 
-/* On a phone the words give way so every control fits a 360px screen at 44px targets:
-   "Listening"/"Paused" and "Follow" stay for screen readers, and the dot, the play icon
-   and the arrow say the same. */
 @media (max-width: 639px) {
   .listen-voice {
-    height: 44px;
+    min-height: 44px;
     max-width: min(9rem, 48vw);
     position: absolute;
     bottom: calc(100% + 6px);
@@ -1565,6 +1650,12 @@ html.dark .reader-menu {
     border-radius: 24px;
     background: var(--reader-fg);
     color: var(--reader-bg);
+  }
+  html:is(.dark, [data-reader-theme="night"], [data-reader-theme="dusk"], [data-reader-theme="ink"]) .listen-voice {
+    background: color-mix(in srgb, var(--reader-surface) 82%, white);
+    color: var(--reader-fg);
+    outline: 1px solid var(--reader-border-strong);
+    outline-offset: -1px;
   }
   .listen-label:not(.listen-voice),
   .listen-follow-text {
@@ -1583,12 +1674,7 @@ html.dark .reader-menu {
   .listen-speed { min-width: 44px; padding: 0 4px; }
   .listen-follow { padding: 0 8px; margin-left: -8px; }
   .listen-pill[data-kind="listening"] .listen-sep { display: none; }
-  /* Stop stays last and quieter: set apart by space, since the divider is gone */
   .listen-pill[data-kind="listening"] .listen-btn[data-quiet] { margin-left: 4px; }
-}
-
-/* On a phone the no-key choices stack in two 46px rows, with Dismiss beside them */
-@media (max-width: 639px) {
   .listen-pill[data-kind="nokey"] {
     border-radius: 24px;
     padding: 0 4px 0 20px;
@@ -1628,7 +1714,6 @@ html.dark .reader-menu {
   .listen-nokey .listen-btn { grid-row: 1 / span 2; grid-column: 2; align-self: center; }
 }
 
-/* The pencil line under the pill, so the pill itself never moves (.sidenote-pencil is the house pattern) */
 .listen-pencil {
   position: absolute;
   top: calc(100% + 1px);
@@ -1638,15 +1723,14 @@ html.dark .reader-menu {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 18px;
+  min-height: 1.125rem;
   padding: 0 12px;
   border-radius: 9px;
   background: var(--reader-bg);
-  /* A halo, so article text scrolling underneath never reads through the sentence */
   box-shadow: 0 0 6px 5px var(--reader-bg);
   white-space: nowrap;
   pointer-events: none;
-  font: 400 13px/18px var(--font-dm-sans), sans-serif;
+  font: 400 0.8125rem / 1.4 var(--font-dm-sans), sans-serif;
   color: var(--ink-muted);
   opacity: 0;
   transition: opacity var(--motion-quick);
@@ -1665,7 +1749,14 @@ html.dark .reader-menu {
 @keyframes listen-write { to { stroke-dashoffset: 0; } }
 
 @media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  html[data-reader-theme] body { transition: none; }
+  .reading-progress { transition: none; }
+  .reader-focus [data-para] { transition: none; }
   [data-para] { transition: none; }
+  [data-para][data-speaking][data-restarting] { animation: none; }
+  .mwg-switch,
+  .mwg-switch::before { transition: none; }
   .listen-pill {
     transform: none;
     transition:
@@ -1681,12 +1772,8 @@ html.dark .reader-menu {
   .listen-btn:active,
   .listen-speed:active { transform: none; }
   .listen-follow { animation-duration: 120ms; }
-}
-
-@media (prefers-reduced-motion: reduce) {
   .companion-caret,
-  .companion-shimmer,
-  .para-flash {
+  .companion-shimmer {
     animation: none;
   }
   .reader-popover,
@@ -1694,18 +1781,17 @@ html.dark .reader-menu {
   .reader-toolbar { transition: none; }
 }
 
-/* ───────────────────────── Reader: summary ───────────────────────── */
-
 @keyframes summary-sweep {
   0% {
-    top: -6px;
+    transform: translateY(-6px);
   }
   100% {
-    top: 28px;
+    transform: translateY(28px);
   }
 }
 
 .summary-sweep {
+  top: 0;
   animation: summary-sweep 1.6s cubic-bezier(0.45, 0, 0.55, 1) infinite;
   opacity: 0.9;
 }
@@ -1768,7 +1854,7 @@ html.dark .reader-menu {
   bottom: 1.5rem;
   padding: 0.3rem 0.8rem;
   border-radius: 999px;
-  font: 400 13px/1.5 "DM Sans", system-ui, sans-serif;
+  font: 400 0.8125rem / 1.5 var(--font-dm-sans), system-ui, sans-serif;
   color: var(--pencil);
   cursor: pointer;
 }
@@ -1872,9 +1958,8 @@ html.dark .reader-menu {
 /* Shared patterns: Saved, errors and the change wash, at the place that changed */
 .saved-mark {
   margin-left: 4px;
-  font-size: 13px;
+  font-size: 0.8125rem;
   color: var(--ink-muted);
-  /* 160 ms in, 1.6 s held, 160 ms out */
   animation: saved-mark 1920ms linear both;
 }
 .saved-mark[data-hold] { animation: vt-fade-in var(--motion-quick) both; }
@@ -1889,7 +1974,7 @@ html.dark .reader-menu {
   flex-wrap: wrap;
   align-items: baseline;
   gap: 2px 12px;
-  font-size: 14.5px;
+  font-size: 0.90625rem;
   color: var(--ink);
   animation: vt-fade-in var(--motion-quick) backwards;
 }
@@ -1956,4 +2041,128 @@ html.dark .reader-menu {
   0% { opacity: 0; }
   6.522%, 93.478% { opacity: 1; }
   100% { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog {
+    opacity: 0;
+    transform: translateY(4px) scale(0.985);
+    transition-property: opacity, transform, display, overlay;
+    transition-duration: 160ms;
+    transition-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+    transition-behavior: allow-discrete;
+  }
+
+  dialog[open] {
+    opacity: 1;
+    transform: none;
+  }
+
+  @starting-style {
+    dialog[open] {
+      opacity: 0;
+      transform: translateY(4px) scale(0.985);
+    }
+  }
+
+  dialog::backdrop {
+    opacity: 0;
+    transition-property: opacity, display, overlay;
+    transition-duration: 160ms;
+    transition-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+    transition-behavior: allow-discrete;
+  }
+
+  dialog[open]::backdrop {
+    opacity: 1;
+  }
+
+  @starting-style {
+    dialog[open]::backdrop {
+      opacity: 0;
+    }
+  }
+}
+
+@media (forced-colors: active) {
+  ::selection {
+    background-color: Highlight;
+    color: HighlightText;
+  }
+
+  :is(:where(a, button, input, textarea, select, [contenteditable], [tabindex]), .outline-none):focus-visible,
+  .focus-frame:has(:is(input, textarea, [contenteditable]):focus-visible),
+  .listen-pill.reader-float :is(a, button):focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+
+  [aria-pressed="true"],
+  [aria-checked="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+
+  .reader-float {
+    border: 1px solid CanvasText;
+    outline: none;
+  }
+
+  .reader-prose [data-keyboard-cursor]::after {
+    background: transparent;
+    border-left: 2px solid Highlight;
+  }
+
+  .sidenote-dot,
+  .sidenote-tick,
+  .inline-error-dot,
+  .listen-dot,
+  .sync-bar-fill {
+    forced-color-adjust: none;
+    background-color: Highlight;
+  }
+
+  .sync-bar {
+    border: 1px solid CanvasText;
+  }
+
+  ::highlight(companion-passage),
+  ::highlight(companion-pending),
+  ::highlight(verse-cursor),
+  ::highlight(mark-yellow),
+  ::highlight(mark-green),
+  ::highlight(mark-blue),
+  ::highlight(mark-pink),
+  ::highlight(mark-purple) {
+    background-color: Mark;
+    color: MarkText;
+  }
+
+  ::highlight(mark-vermilion),
+  ::highlight(mark-cobalt),
+  ::highlight(mark-forest),
+  ::highlight(mark-graphite),
+  ::highlight(companion-saved),
+  ::highlight(companion-saved-hover) {
+    text-decoration-color: Highlight;
+  }
+
+  .mwg-switch {
+    forced-color-adjust: none;
+    background-color: Canvas;
+    border: 2px solid ButtonText;
+  }
+
+  .mwg-switch::before {
+    background-color: ButtonText;
+  }
+
+  .mwg-switch:checked {
+    background-color: Highlight;
+    border-color: Highlight;
+  }
+
+  .mwg-switch:checked::before {
+    background-color: HighlightText;
+  }
 }

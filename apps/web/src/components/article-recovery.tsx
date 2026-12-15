@@ -2,7 +2,7 @@
 import { api } from "@marginalia/backend/convex/_generated/api";
 import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
 import { useMutation } from "convex/react";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { failureSentence } from "@/lib/failure-copy";
 import { fieldControl, primaryControl, textControl } from "./settings-controls";
 
@@ -20,6 +20,7 @@ export function ArticleRecovery({
   const saveText = useMutation(api.articleExtraction.saveText);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const errorId = useId();
   const web = /^https?:\/\//iu.test(url);
 
   return (
@@ -35,7 +36,12 @@ export function ArticleRecovery({
             : "Marginalia couldn’t get the text."}
       </p>
       {web && (
-        <a className={textControl} href={url} target="_blank" rel="noreferrer">
+        <a
+          className={textControl}
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
           Open original
         </a>
       )}
@@ -87,6 +93,8 @@ export function ArticleRecovery({
                 rows={9}
                 required
                 disabled={busy}
+                aria-invalid={Boolean(error) || undefined}
+                aria-describedby={error ? errorId : undefined}
                 className={`${fieldControl} mt-1 py-3 font-serif text-base leading-relaxed`}
               />
             </label>
@@ -95,7 +103,7 @@ export function ArticleRecovery({
               models may use it for search and margin notes.
             </p>
             {error && (
-              <p role="alert" className="text-[var(--danger)]">
+              <p id={errorId} role="alert" className="text-[var(--danger)]">
                 {error}
               </p>
             )}

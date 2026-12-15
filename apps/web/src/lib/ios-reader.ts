@@ -7,7 +7,105 @@ import { useEffect, useSyncExternalStore } from "react";
 import { abortable } from "./abortable";
 import { readerPaths } from "./ios-reader-paths";
 import { modelName } from "./models";
-import { sanitizeHtml } from "./sanitize";
+
+const PREPARE_SOURCE_ELEMENTS = [
+  "a",
+  "abbr",
+  "address",
+  "article",
+  "aside",
+  "b",
+  "bdi",
+  "bdo",
+  "blockquote",
+  "br",
+  "caption",
+  "cite",
+  "code",
+  "data",
+  "dd",
+  "del",
+  "details",
+  "dfn",
+  "div",
+  "dl",
+  "dt",
+  "em",
+  "figcaption",
+  "figure",
+  "footer",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "header",
+  "hr",
+  "i",
+  "ins",
+  "kbd",
+  "li",
+  "main",
+  "mark",
+  "nav",
+  "ol",
+  "p",
+  "pre",
+  "q",
+  "rp",
+  "rt",
+  "ruby",
+  "s",
+  "samp",
+  "section",
+  "small",
+  "span",
+  "strong",
+  "sub",
+  "summary",
+  "sup",
+  "table",
+  "tbody",
+  "td",
+  "tfoot",
+  "th",
+  "thead",
+  "time",
+  "tr",
+  "u",
+  "ul",
+  "var",
+  "wbr",
+];
+
+type SanitizingElement = HTMLDivElement & {
+  setHTML: (
+    html: string,
+    options?: {
+      sanitizer?: { elements?: string[]; attributes?: string[] };
+    },
+  ) => void;
+};
+
+async function parseSanitizedHtml(raw: string): Promise<ParentNode> {
+  if (typeof Element !== "undefined" && "setHTML" in Element.prototype) {
+    const container = document.createElement(
+      "div",
+    ) as unknown as SanitizingElement;
+    container.setHTML(raw, {
+      sanitizer: {
+        elements: PREPARE_SOURCE_ELEMENTS,
+        attributes: [],
+      },
+    });
+    return container;
+  }
+  const { sanitizeHtml } = await import("./sanitize");
+  const template = document.createElement("template");
+  template.innerHTML = sanitizeHtml(raw);
+  return template.content;
+}
 
 type ReaderCall = (
   owner: string,
@@ -205,13 +303,12 @@ export function readingClient(
       );
       if (!source?.article || source.isBook) return null;
       const { content, contentHtml } = source.article;
-      const template = document.createElement("template");
-      template.innerHTML = sanitizeHtml(contentHtml || content || "");
+      const root = await parseSanitizedHtml(contentHtml || content || "");
       const blocks =
         "p, li, h1, h2, h3, h4, h5, h6, blockquote, pre, figcaption";
-      const leaves = Array.from(
-        template.content.querySelectorAll(blocks),
-      ).filter((el) => !el.querySelector(blocks) && el.textContent?.trim());
+      const leaves = Array.from(root.querySelectorAll(blocks)).filter(
+        (el) => !el.querySelector(blocks) && el.textContent?.trim(),
+      );
       const text = leaves.map((el) => el.textContent ?? "");
       const clean = (value: string) => value.trim().replace(/\s+/gu, " ");
       const native = paragraphs.map((value) => clean(String(value)));
