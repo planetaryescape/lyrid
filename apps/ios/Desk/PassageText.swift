@@ -167,6 +167,7 @@ struct PassageText: UIViewRepresentable {
       guard let view = tap.view as? UITextView, view.selectedRange.length == 0,
         !onLink(tap.location(in: view), in: view)
       else { return }
+      view.resignFirstResponder()
       item.openMargin()
     }
 

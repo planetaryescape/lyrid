@@ -95,7 +95,10 @@ enum OfflineCheck {
   }
 
   var gemmaAvailable: Bool {
-    status == .ready || (status == .installed && problem == nil)
+    #if DEBUG
+      if Rehearsal.current?.silent == true { return false }
+    #endif
+    return status == .ready || (status == .installed && problem == nil)
   }
 
   var available: Bool { gemmaAvailable || Insights.available }
