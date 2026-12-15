@@ -340,6 +340,7 @@ private struct FeedPanel: View {
       }
       if model.readwise?.source == "saved" {
         Button("Disconnect Readwise", role: .destructive) { disconnecting = true }
+          .foregroundStyle(DeskColor.loud)
           .disabled(model.busy)
           .question(
             "Disconnect Readwise?",

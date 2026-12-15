@@ -26,7 +26,7 @@ struct StudyFollowUps: View {
       ForEach(questions.rows ?? []) { row($0) }
       if questions.rows == nil {
         if questions.failed {
-          Problem("Your questions could not load. Check your connection and try again.")
+          Problem("Your questions could not load. Try again.")
           Button("Try again") { Task { await questions.load(account) } }.buttonStyle(DeskButton())
         } else {
           ProgressView("Loading your questions…")
@@ -65,6 +65,10 @@ struct StudyFollowUps: View {
       Button(questions.busy ? "Sending…" : "Ask about this study") {
         Task { await questions.ask(account) }
       }.buttonStyle(DeskButton()).disabled(!questions.canAsk)
+      if questions.running != nil {
+        Text("Wait for the current answer to finish or stop it first.")
+          .font(.footnote).foregroundStyle(DeskColor.muted)
+      }
     }
   }
 

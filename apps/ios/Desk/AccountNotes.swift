@@ -536,6 +536,7 @@ private struct Commonplace: View {
           .safeAreaInset(edge: .bottom) {
             Button("Done") { local = false }.buttonStyle(DeskButton()).padding(.bottom, 8)
           }
+          .escape { local = false }
         })
   }
 
@@ -879,6 +880,7 @@ private struct WholeNote: View {
           .toolbar {
             ToolbarItem(placement: .confirmationAction) { Button("Done") { showing = false } }
           }
+          .escape { showing = false }
         }
       }
   }

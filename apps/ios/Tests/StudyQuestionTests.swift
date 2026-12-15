@@ -76,14 +76,18 @@ import XCTest
     let account = StudyFixture.account { _, path, args in
       XCTAssertEqual(path, "actions/bible:defineEnglishWord")
       sent.append(args["word"] as? String ?? "")
-      return Data(#"{"word":"grace","entries":[]}"#.utf8)
+      return Data(#"{"word":"xyzzyword","entries":[]}"#.utf8)
     }
     let lookup = WordLookup()
     await lookup.define("Licensed words of a whole verse", account)
     XCTAssertNotNil(lookup.definingProblem)
     XCTAssertNil(lookup.meaning)
     await lookup.define(" “Grace,” ", account)
-    XCTAssertEqual(sent, ["grace"])
+    XCTAssertEqual(sent, [])
+    XCTAssertEqual(lookup.localWord, "grace")
+    XCTAssertFalse(lookup.localMeanings.isEmpty)
+    await lookup.define(" “Xyzzyword,” ", account)
+    XCTAssertEqual(sent, ["xyzzyword"])
     XCTAssertNil(lookup.definingProblem)
     XCTAssertEqual(lookup.meaning?.entries, [])
   }

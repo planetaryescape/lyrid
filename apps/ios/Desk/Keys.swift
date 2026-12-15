@@ -23,6 +23,10 @@ struct KeyAction: Identifiable {
     return variants.map { KeyAction("Keyboard shortcuts", $0.0, $0.1, run: run) }
   }
 
+  static func close(_ run: @escaping () -> Void) -> [KeyAction] {
+    [KeyAction("Close", .escape, run: run), KeyAction("Close", ".", .command, run: run)]
+  }
+
   var id: String { "\(key.character)-\(modifiers.rawValue)" }
 }
 
@@ -125,8 +129,8 @@ extension View {
     modifier(Keyed(actions: actions, active: active))
   }
 
-  func escape(_ close: @escaping () -> Void) -> some View {
-    keys([KeyAction("Close", .escape, run: close)])
+  func escape(_ close: @escaping () -> Void, when active: Bool = true) -> some View {
+    keys(KeyAction.close(close), when: active)
   }
 }
 

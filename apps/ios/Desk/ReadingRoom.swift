@@ -67,38 +67,41 @@ struct ReadingRoom: View {
   var body: some View {
     Group {
       if let owner = account.owner {
-        ScrollView {
-          VStack(alignment: .leading, spacing: 24) {
-            if dictionary {
-              RoomDictionary(date: date, open: open, visit: visit)
-            } else {
-              PaperMenu(title: "Reading period", shown: period.label, selection: $period) {
-                ForEach(RoomPeriod.allCases, id: \.self) { period in
-                  Text(period.label).tag(period)
+        ScrollViewReader { proxy in
+          ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+              if dictionary {
+                RoomDictionary(date: date, open: open, visit: visit)
+              } else {
+                PaperMenu(title: "Reading period", shown: period.label, selection: $period) {
+                  ForEach(RoomPeriod.allCases, id: \.self) { period in
+                    Text(period.label).tag(period)
+                  }
                 }
-              }
-              if celebration.failed {
-                RetryRow(message: "Daily page tracking could not start. Check your connection.") {
-                  Task { await celebration.check(account) }
+                if celebration.failed {
+                  RetryRow(message: "Daily page tracking could not start. Try again.") {
+                    Task { await celebration.check(account) }
+                  }
                 }
-              }
-              if trouble.widespread {
-                RetryRow(
-                  message: "Couldn’t load your reading. Check your connection.", retry: refresh)
-              }
-              reports.id(period)
-              if !trouble.widespread {
-                Button("Open the quiet display") {
-                  visit(AccountReader.root.appending(path: "display"))
-                }.buttonStyle(DeskLink())
+                if trouble.widespread {
+                  RetryRow(
+                    message: "Couldn’t load your reading. Try again.", retry: refresh)
+                }
+                reports.id(period)
+                if !trouble.widespread {
+                  Button("Open the quiet display") {
+                    visit(AccountReader.root.appending(path: "display"))
+                  }.buttonStyle(DeskLink())
+                }
               }
             }
+            .frame(maxWidth: 660, alignment: .leading)
+            .padding()
+            .frame(maxWidth: .infinity)
+            .id(revision).id(owner)
+            .environment(trouble).environment(\.refreshRoom, refresh)
+            .environment(\.listScroll, proxy)
           }
-          .frame(maxWidth: 660, alignment: .leading)
-          .padding()
-          .frame(maxWidth: .infinity)
-          .id(revision).id(owner)
-          .environment(trouble).environment(\.refreshRoom, refresh)
         }
         .refreshable { refresh() }
         .onChange(of: phase) { _, value in

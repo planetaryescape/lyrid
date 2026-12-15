@@ -164,7 +164,7 @@ struct ArgumentPanel: View {
         await account.enrich(id)
         open = true
       } catch {
-        problem = (error as? Refusal)?.reason ?? "Couldn’t summarise this one. Try again."
+        problem = error.told("Couldn’t summarise this one. Try again.")
       }
     }
   }

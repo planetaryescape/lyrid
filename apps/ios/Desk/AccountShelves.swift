@@ -9,6 +9,7 @@ struct ShelfRow: Identifiable, Equatable {
   var details: [String] = []
   var note: String?
   var rating: Int?
+  var url: String? = nil
   var kind = Kind.unknown
 
   static func length(_ minutes: Double?) -> String? {
@@ -41,6 +42,7 @@ struct QueueEntry: Decodable {
   let _id: String
   let title: String
   let source: String?
+  let url: String?
   let minutes: Double?
   let reading: Bool?
 
@@ -49,6 +51,7 @@ struct QueueEntry: Decodable {
       id: _id, title: title,
       details: [source, ShelfRow.length(minutes), reading == true ? "Reading" : nil]
         .compactMap { $0 },
+      url: url,
       kind: source?.hasPrefix("Book · ") == true ? .book : .article)
   }
 }
@@ -73,6 +76,7 @@ struct KeptEntry: Decodable {
         article.reading == true ? "Reading" : nil,
         article.annotationStatus == "pending" ? "Annotating" : nil,
       ].compactMap { $0 },
+      url: article.url,
       kind: ShelfRow.kind(url: article.url))
   }
 }
@@ -110,6 +114,7 @@ struct SearchEntry: Decodable {
       details: [
         source?.nonEmpty ?? author?.nonEmpty, ShelfRow.length(minutes), status,
       ].compactMap { $0 },
+      url: url,
       kind: ShelfRow.kind(url: url))
   }
 }

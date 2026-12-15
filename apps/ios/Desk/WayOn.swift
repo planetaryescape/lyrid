@@ -78,6 +78,7 @@ struct SettingsSheet: View {
         .toolbar {
           ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
         }
+        .escape { dismiss() }
     }
     .tint(DeskColor.ink).presentationBackground(DeskColor.page)
   }

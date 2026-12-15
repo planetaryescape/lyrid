@@ -9,6 +9,8 @@ struct ThreadCard: View {
   let visit: (URL) -> Void
   @Environment(AccountReader.self) private var account
   @Environment(Library.self) private var library
+  @Environment(\.openURL) private var openURL
+  @AppStorage(Companion.deviceOnlyKey) private var deviceOnly = false
   var composing: FocusState<String?>.Binding?
   @FocusState private var focusedThread: String?
   @State private var followUp = ""
@@ -21,6 +23,25 @@ struct ThreadCard: View {
   private var thread: AnswerThread? { story.threads?.first { $0.id == id } }
   private var live: Conversations.Live? { conversations.live[id] }
   private var working: Bool { conversations.working(id) }
+
+  private func canContinue(_ thread: AnswerThread) -> Bool {
+    if thread.onDevice { return OfflineModels.shared.available }
+    if thread.localOnly == true {
+      let planOK =
+        account.canUsePlan(story) && account.plan.active?.id != nil
+        && account.plan.active?.id == thread.planRegistration
+      return planOK || (OfflineModels.shared.available && thread.allowsDevice(for: thread.turns))
+    }
+    return (!deviceOnly && account.canAsk(story)) || OfflineModels.shared.available
+  }
+
+  private func suggestions(for mode: AnswerThread.Mode) -> [String] {
+    switch mode {
+    case .define: ["Why this meaning?", "Another use"]
+    case .explain, .simplify: ["An example", "What changed?"]
+    case .ask, .article: ["Find evidence", "Test the claim"]
+    }
+  }
 
   var body: some View {
     if let thread {
@@ -47,19 +68,22 @@ struct ThreadCard: View {
           actions(thread)
         }
         .padding(.vertical, 6).id(Self.place(id))
-        if live == nil, !thread.turns.isEmpty { question(thread) }
+        if live == nil, !thread.turns.isEmpty, canContinue(thread) { question(thread) }
       } header: {
         Text(
           thread.label
             + (!thread.kept ? "" : thread.refused == true ? " · kept on this device" : " · kept"))
       }
       .question(
-        "Delete this kept answer?", isPresented: $deleting
+        thread.kept ? "Delete this kept answer?" : "Delete this answer?", isPresented: $deleting
       ) {
         Button("Delete", role: .destructive) { drop(thread) }
         Button("Cancel", role: .cancel) {}
       } message: {
-        Text("This deletes it from your notes.")
+        Text(
+          thread.kept
+            ? "This deletes it from your notes."
+            : "This removes the conversation from this passage.")
       }
     }
   }
@@ -90,7 +114,18 @@ struct ThreadCard: View {
         Text(live.text.isEmpty ? "Reading" : "Writing").foregroundStyle(DeskColor.muted)
       }.font(.subheadline).accessibilityElement(children: .combine)
     }
-    if let problem = live.problem { Problem(problem) }
+    if let problem = live.problem {
+      Problem(problem)
+      if account.plan.active?.status == .limit {
+        HStack(spacing: 12) {
+          Button("Manage usage") { openURL(PlanSession.usage) }.buttonStyle(DeskButton())
+          Button("Try again") {
+            try? account.plan.edit { $0.status = .ready }
+            if let thread { again(thread) }
+          }.buttonStyle(DeskButton())
+        }
+      }
+    }
   }
 
   private func actions(_ thread: AnswerThread) -> some View {
@@ -130,9 +165,15 @@ struct ThreadCard: View {
             copied = true
           }
         }
-        icon("Delete answer", "trash") {
-          if thread.kept { deleting = true } else { drop(thread) }
+        Menu {
+          Button("Delete answer", systemImage: "trash", role: .destructive) {
+            if thread.kept || thread.turns.count > 1 { deleting = true } else { drop(thread) }
+          }
+        } label: {
+          Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
+            .accessibilityLabel("More answer actions")
         }
+        .buttonStyle(.plain)
       }
       }
     }
@@ -144,18 +185,35 @@ struct ThreadCard: View {
   }
 
   private func question(_ thread: AnswerThread) -> some View {
-    HStack {
-      TextField(
-        "Ask a follow-up", text: $followUp, prompt: .quiet("Ask a follow-up"), axis: .vertical
-      )
-      .lineLimit(1...5).focused(composing ?? $focusedThread, equals: id)
-      .accessibilityIdentifier("margin.question")
-      Button(thread.onDevice ? "Ask on device" : "Send", systemImage: "arrow.up.circle.fill") {
-        let asked = followUp.trimmed
-        followUp = ""
-        begin(thread, history: thread.turns + [.reader(asked.clipped(to: 12_000))])
+    VStack(alignment: .leading, spacing: 10) {
+      if followUp.trimmed.isEmpty {
+        ScrollView(.horizontal) {
+          HStack(spacing: 8) {
+            ForEach(suggestions(for: thread.mode), id: \.self) { prompt in
+              Button(prompt) {
+                begin(thread, history: thread.turns + [.reader(prompt)])
+              }
+              .font(.footnote).foregroundStyle(DeskColor.soft)
+              .padding(.horizontal, 10).frame(minHeight: 36)
+              .background(DeskColor.chip, in: .rect(cornerRadius: 6))
+              .buttonStyle(.plain)
+            }
+          }
+        }.scrollIndicators(.hidden)
       }
-      .font(.title2).buttonStyle(RoomyIcon()).disabled(followUp.trimmed.isEmpty)
+      HStack {
+        TextField(
+          "Ask a follow-up", text: $followUp, prompt: .quiet("Ask a follow-up"), axis: .vertical
+        )
+        .lineLimit(1...5).focused(composing ?? $focusedThread, equals: id)
+        .accessibilityIdentifier("margin.question")
+        Button(thread.onDevice ? "Ask on device" : "Send", systemImage: "arrow.up.circle.fill") {
+          let asked = followUp.trimmed
+          followUp = ""
+          begin(thread, history: thread.turns + [.reader(asked.clipped(to: 12_000))])
+        }
+        .font(.title2).buttonStyle(RoomyIcon()).disabled(followUp.trimmed.isEmpty)
+      }
     }
     .id(Self.compose(id))
     .onAppear { if followUp.isEmpty { followUp = thread.asked ?? "" } }

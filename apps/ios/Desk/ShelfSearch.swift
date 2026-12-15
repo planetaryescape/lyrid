@@ -50,6 +50,7 @@ struct TaggedEntry: Decodable {
         source, ShelfRow.length(minutes), reading ? "Reading" : nil,
         finished ? "Finished" : nil, annotating ? "Annotating" : nil,
       ].compactMap { $0 },
+      url: url,
       kind: ShelfRow.kind(url: url))
   }
 

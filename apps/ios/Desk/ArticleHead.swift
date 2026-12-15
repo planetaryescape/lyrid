@@ -42,17 +42,9 @@ struct ArticleHead: View {
     ScrollView(.horizontal) {
       HStack(spacing: 8) {
         ForEach(topics, id: \.self) { topic in
-          Button {
-            var parts = URLComponents(
-              url: AccountReader.root.appending(path: "library"), resolvingAgainstBaseURL: false)
-            parts?.queryItems = [URLQueryItem(name: "q", value: topic)]
-            if let url = parts?.url { visit(url) }
-          } label: {
-            Text(topic).font(.caption).foregroundStyle(DeskColor.soft)
-              .padding(.horizontal, 10).frame(minHeight: 30)
-              .background(DeskColor.chip, in: .rect(cornerRadius: 6))
-              .frame(minHeight: 44).contentShape(Rectangle())
-          }.buttonStyle(.plain).accessibilityHint("Shows other articles on this topic")
+          Text(topic).font(.caption).foregroundStyle(DeskColor.soft)
+            .padding(.horizontal, 10).frame(minHeight: 30)
+            .background(DeskColor.chip, in: .rect(cornerRadius: 6))
         }
       }
     }.scrollIndicators(.hidden)

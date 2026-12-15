@@ -4,12 +4,14 @@ import SwiftUI
 struct ChatGPTPlanSection: View {
   @Environment(AccountReader.self) private var account
   @Environment(\.webAuthenticationSession) private var browser
+  @Environment(\.openURL) private var openURL
   @State private var problem: String?
   @State private var connecting = false
   @State private var welcome = false
   @State private var consent = false
   @State private var prior: PlanProfile?
   @State private var leaving = false
+  @State private var removingSignedOut = false
   @State private var ahead = false
   @State private var job: Task<Void, Never>?
 
@@ -32,7 +34,7 @@ struct ChatGPTPlanSection: View {
         }
       }
       if connecting { ProgressView("Connecting…") }
-      if let problem { Text(problem).foregroundStyle(DeskColor.pencil) }
+      if let problem { Problem(problem) }
     } header: {
       Text("Use your ChatGPT plan")
     } footer: {
@@ -66,7 +68,7 @@ struct ChatGPTPlanSection: View {
     }
     .question("You’re using your ChatGPT plan", isPresented: $welcome) {
       Button("Got it") {}
-      Link("Manage usage", destination: PlanSession.usage)
+      Button("Manage usage") { openURL(PlanSession.usage) }
     } message: {
       Text(
         "Eligible reading requests now count toward your ChatGPT plan. You can manage usage in ChatGPT settings."
@@ -79,6 +81,14 @@ struct ChatGPTPlanSection: View {
     } message: {
       Text(
         "Signing out keeps this account in the list. Removing it forgets the connection too. Your other connected services can answer new questions."
+      )
+    }
+    .question("Remove ChatGPT account?", isPresented: $removingSignedOut) {
+      Button("Remove account", role: .destructive) { disconnect(remove: true) }
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text(
+        "This forgets the saved account on this device. You can connect ChatGPT again later."
       )
     }
     .question("Use your plan as you read?", isPresented: $ahead) {
@@ -145,7 +155,7 @@ struct ChatGPTPlanSection: View {
       ).disabled(busy || account.deviceAnswers)
     case .limit:
       Text(PlanFailure.limit.localizedDescription)
-      Link("Manage usage", destination: PlanSession.usage).buttonStyle(DeskButton(primary: true))
+      Button("Manage usage") { openURL(PlanSession.usage) }.buttonStyle(DeskButton(primary: true))
       Button("Try again") { change { $0.status = .ready } }.disabled(busy)
     case .ineligible:
       Text(PlanFailure.ineligible.localizedDescription)
@@ -157,9 +167,11 @@ struct ChatGPTPlanSection: View {
     }
     if profile.status != .limit { Link("Manage usage", destination: PlanSession.usage) }
     if profile.status == .signedOut {
-      Button("Remove account", role: .destructive) { disconnect(remove: true) }.disabled(busy)
+      Button("Remove account", role: .destructive) { removingSignedOut = true }
+        .foregroundStyle(DeskColor.loud).disabled(busy)
     } else {
-      Button("Disconnect ChatGPT", role: .destructive) { leaving = true }.disabled(busy)
+      Button("Disconnect ChatGPT", role: .destructive) { leaving = true }
+        .foregroundStyle(DeskColor.loud).disabled(busy)
     }
   }
 

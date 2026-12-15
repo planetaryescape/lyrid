@@ -92,6 +92,7 @@ struct Reader: View {
   @State private var tooLong = false
   @State private var rewriting = false
   @State private var notesOpen = false
+  @State private var noteEditorOpen = false
   @State private var notesHeight = PresentationDetent.medium
   @State private var onScreen = Set<Int>()
 
@@ -343,7 +344,8 @@ struct Reader: View {
   }
 
   private func notesPane(docked: Bool = false, close: @escaping () -> Void) -> some View {
-    ArticleNotes(story: $story, docked: docked, close: close) { index in
+    ArticleNotes(story: $story, docked: docked, editorOpen: $noteEditorOpen, close: close) {
+      index in
       notesHeight = .medium
       jump(to: index)
     } openThread: { thread in
@@ -382,7 +384,9 @@ struct Reader: View {
       .onDisappear { edition.clear() }
       .onChange(of: phase) { if phase == .background { edition.clear() } }
       .onKeyPress(.return) { openPassage() ? .handled : .ignored }
-      .keys(actions, when: panels.current == nil && voiceStart == nil && !rewriting)
+      .keys(
+        actions,
+        when: panels.current == nil && voiceStart == nil && !rewriting && !noteEditorOpen)
       .task { arrive() }
       .sheet(item: $panels.current, onDismiss: panels.closed) { panel in
         sheet(panel).tint(DeskColor.ink).foregroundStyle(DeskColor.ink)
@@ -395,8 +399,10 @@ struct Reader: View {
   }
 
   private func openPassage() -> Bool {
-    guard panels.current == nil, voiceStart == nil else { return false }
-    let i = currentLine ?? max(0, place)
+    guard panels.current == nil, voiceStart == nil, !rewriting, !noteEditorOpen else {
+      return false
+    }
+    let i = here
     guard story.paragraphs.indices.contains(i) else { return false }
     panels.show(.passage(Passage(id: i)))
     return true
@@ -454,6 +460,15 @@ struct Reader: View {
     cursor = next
     remember()
     spoken = next
+  }
+
+  private func missingSheet(_ message: String) -> some View {
+    NavigationStack {
+      PaperBlank("Nothing to open", systemImage: "doc.text", description: Text(message))
+        .onPaper()
+        .toolbar { Button("Done") { panels.current = nil } }
+        .escape { panels.current = nil }
+    }
   }
 
   private func openBeside() {
@@ -518,8 +533,11 @@ struct Reader: View {
           story.feed = nil
           library.save()
         }
+      } else {
+        missingSheet("This source is no longer attached to the article.")
       }
-    case .passage(let passage) where !story.paragraphs.indices.contains(passage.id): EmptyView()
+    case .passage(let passage) where !story.paragraphs.indices.contains(passage.id):
+      missingSheet("This passage is no longer available.")
     case .passage(let passage):
       Margin(
         story: $story, index: passage.id, selected: passage.selected, reach: passage.reach,
@@ -527,8 +545,7 @@ struct Reader: View {
         asking: passage.asking, followUp: passage.followUp,
         jump: jump, visit: follow,
         listen: { panels.close { listen(at: passage.id) } },
-        study: story.scripture != nil && story.sync != nil && account.canAnswer(story)
-          ? { panels.show(.word(passage)) } : nil)
+        study: story.scripture != nil ? { panels.show(.word(passage)) } : nil)
     case .define(let passage):
       PassageDefinition(
         story: story, paragraph: passage.id,

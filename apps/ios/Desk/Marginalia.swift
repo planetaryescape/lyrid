@@ -81,6 +81,9 @@ struct DeskView: View {
   @State private var search = ""
   @State private var removal: Story?
   @State private var leaving: ShelfRow?
+  @State private var path = NavigationPath()
+  @State private var cursor: String?
+  @FocusState private var finding: Bool
   @AppStorage("lastRead") private var lastRead = ""
 
   private struct SearchKey: Equatable {
@@ -124,7 +127,7 @@ struct DeskView: View {
   var body: some View {
     let rows = filtered
     let books = books(in: rows)
-    NavigationStack {
+    NavigationStack(path: $path) {
       PaperList(plain: true) {
         if let failure = library.loadFailure {
           PaperBlank {
@@ -182,6 +185,8 @@ struct DeskView: View {
               Text(book.title).font(.system(.title2, design: .serif, weight: .semibold))
             }.padding(.vertical, 12)
           }
+          .id("book:" + book.id)
+          .listCursor(cursor == "book:" + book.id)
           .contextMenu {
             Button("Delete offline copy", systemImage: "trash", role: .destructive) {
               leaving = book
@@ -209,13 +214,16 @@ struct DeskView: View {
             }
           }.listRowSeparator(.hidden)
         }
-        ForEach(search.isEmpty ? rows.filter { $0.sync?.unit == nil } : rows) { story in
+        let items = search.isEmpty ? rows.filter { $0.sync?.unit == nil } : rows
+        ForEach(items) { story in
           Button {
             open(story)
           } label: {
             StoryRow(story: story, resume: lastRead == story.id.uuidString && !story.finished)
           }
           .buttonStyle(.plain)
+          .id(story.id.uuidString)
+          .listCursor(cursor == story.id.uuidString)
           .swipeActions(edge: .leading) {
             Button(story.favorite ? "Remove from Loved" : "Love", systemImage: "heart.fill") {
               change(story) { $0.favorite.toggle() }
@@ -259,7 +267,16 @@ struct DeskView: View {
       }
       .listStyle(.plain)
       .navigationTitle("Downloads").navigationBarTitleDisplayMode(.large)
-      .searching($search, prompt: "Articles, authors and notes")
+      .searching($search, prompt: "Articles, authors and notes", focus: $finding)
+      .listKeys(
+        books.map { book in
+          ListStop(id: "book:" + book.id) { path.append(BookRoute(id: book.id, title: book.title)) }
+        }
+          + (search.isEmpty ? rows.filter { $0.sync?.unit == nil } : rows).map { story in
+            ListStop(id: story.id.uuidString) { open(story) }
+          },
+        at: $cursor, search: $finding,
+        turn: { shelf = shelf.turned($0) })
       .toolbar {
         ToolbarItem(placement: .topBarLeading) {
           Button(account.owner == nil ? "Sign in" : "Library") { showLibrary() }
@@ -355,7 +372,7 @@ struct StoryRow: View {
       HStack {
         Text(resume ? "Continue reading" : story.source).lineLimit(1)
         Spacer()
-        if story.favorite { Image(systemName: "heart.fill").foregroundStyle(DeskColor.pencil) }
+        if story.favorite { Image(systemName: "heart.fill").foregroundStyle(MarkColor.pen) }
         Text("\(story.minutes) min")
         Image(systemName: "checkmark.circle").accessibilityLabel("Available offline")
       }.font(.subheadline).foregroundStyle(resume ? DeskColor.ink : DeskColor.muted)
@@ -434,6 +451,16 @@ struct ImportView: View {
         }
       }
     }
+    .escape(
+      {
+        if draft.saving {
+          draft.stop()
+        } else if draft.started {
+          leaving = true
+        } else {
+          dismiss()
+        }
+      }, when: !leaving)
     .interactiveDismissDisabled(draft.saving || draft.started).tint(DeskColor.ink)
     .onDisappear { if draft.saved { library.message = "Saved to your account." } }
   }

@@ -129,8 +129,14 @@ struct NoteEditor: View {
             .foregroundStyle(DeskColor.soft)
         }
         if let problem { Problem(problem) }
+        if busy {
+          HStack(spacing: 8) {
+            ProgressView()
+            Text("Saving…").font(.subheadline).foregroundStyle(DeskColor.muted)
+          }
+        }
         TextEditor(text: $text, selection: $selection).font(.body).focused($writing)
-          .scrollContentBackground(.hidden).accessibilityLabel("Your note")
+          .scrollContentBackground(.hidden).accessibilityLabel("Your note").disabled(busy)
         HStack {
           ForEach(Self.tools, id: \.0) { title, symbol, mark in
             tool(title, symbol) { wrap(mark) }
@@ -138,7 +144,7 @@ struct NoteEditor: View {
           ForEach(Self.lines, id: \.0) { title, symbol, mark in
             tool(title, symbol) { begin(mark) }
           }
-        }
+        }.disabled(busy)
       }
       .padding(.horizontal, 20).padding(.vertical, 12)
       .background(DeskColor.page.ignoresSafeArea())
@@ -147,6 +153,7 @@ struct NoteEditor: View {
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           Button("Cancel") { if changed { leaving = true } else { finish() } }
+            .disabled(busy)
             .question(
               "Discard your changes?", isPresented: $leaving
             ) {
@@ -157,6 +164,7 @@ struct NoteEditor: View {
         if draft.note != nil {
           ToolbarItem(placement: .primaryAction) {
             Button("Delete note", systemImage: "trash") { deleting = true }
+              .disabled(busy)
               .question(
                 "Delete this note?", isPresented: $deleting
               ) {
@@ -166,10 +174,10 @@ struct NoteEditor: View {
           }
         }
         ToolbarItem(placement: .confirmationAction) {
-          Button("Save") { save() }.disabled(text.trimmed.isEmpty || !changed)
+          Button("Save") { save() }.disabled(busy || text.trimmed.isEmpty || !changed)
         }
       }
-      .disabled(busy)
+      .escape({ if !busy { if changed { leaving = true } else { finish() } } }, when: !leaving && !deleting)
     }
     .tint(DeskColor.ink).foregroundStyle(DeskColor.ink).presentationBackground(DeskColor.page)
     .interactiveDismissDisabled(busy || changed)
