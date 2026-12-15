@@ -162,9 +162,9 @@ On an iPad with a keyboard, tap a paragraph and write a note. Press **Command-Pe
 
 ## Queue replies and hides offline in build 21
 
-- Replying to a margin note or choosing **Hide this note** works without a connection. Replies stay queued with a **Waiting to sync** label inside the margin-note sheet and send when you reconnect. Hidden notes leave the article at once and sync when you reconnect.
+- Replying to a margin note or choosing **Hide this note** works without a connection. Replies stay queued with a **Waiting to sync** label inside the margin-note sheet. With automatic offline downloads on, they send when you reconnect. With automatic offline downloads off, they send after you open the app again, make another change, or choose **Sync changes**. Hidden notes leave the article at once and follow the same rule.
 - Replies to margin notes stay inside their margin-note sheet instead of repeating as standalone notes beside the paragraph.
-- When you scroll past the title while Marginalia is writing margin notes, the bottom bar keeps showing **Reading alongside you**.
+- When you scroll past the title while Marginalia is polling for new margin notes, the bottom bar keeps showing **Reading alongside you** (up to 45 polls, about six minutes; if the margin is still pending after that, the bottom bar clears while the title still shows it).
 
 ## Check an upgrade and release
 
