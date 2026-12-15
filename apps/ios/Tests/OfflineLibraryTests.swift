@@ -14,6 +14,7 @@ import XCTest
 
   private var pieces = [(id: String, piece: Piece)]()
   private var calls = [String]()
+  private var requestedArticles = [String]()
   private var opened = [String]()
   private var failing: ((String, String?) -> Error?)?
   private var arrive: ((String, String?) async -> Void)?
@@ -35,6 +36,8 @@ import XCTest
     offline.stop()
     account.scheduled?.cancel()
     account.preferences.removePersistentDomain(forName: folder.lastPathComponent)
+    account = nil
+    library = nil
     try? FileManager.default.removeItem(at: folder)
   }
 
@@ -55,6 +58,7 @@ import XCTest
   private func answer(_ path: String, _ args: [String: Any]) async throws -> Data {
     let id = args["articleId"] as? String
     calls.append(path)
+    if path == "readerBootstrap:get", let id { requestedArticles.append(id) }
     busy += 1
     most = max(most, busy)
     defer { busy -= 1 }
@@ -68,7 +72,9 @@ import XCTest
       case "offlineSync:articleBundle":
         [
           "article": ["bookUnitCount": piece?.units?.count ?? 0],
-          "unitRevisions": (piece?.units ?? [:]).map { ["unitIndex": $0.key, "revision": $0.value] },
+          "unitRevisions": (piece?.units ?? [:]).map {
+            ["unitIndex": $0.key, "revision": $0.value]
+          },
         ]
       case "readerBootstrap:get": bootstrap(id, piece, args["unitIndex"] as? Int)
       case "userNotes:listByArticle": piece?.notes ?? []
@@ -147,7 +153,7 @@ import XCTest
     await sync()
     XCTAssertEqual(kept, ["a1", "a2", "a3", "a4", "b?unit=0", "b?unit=1", "b?unit=2"])
     XCTAssertTrue(library.stories.allSatisfy { $0.stamp?.automatic == true })
-    XCTAssertEqual(opened.first, "a3")
+    XCTAssertEqual(requestedArticles.first, "a3")
     XCTAssertEqual(try copy("a3").position, 1)
     XCTAssertEqual(offline.record.kept, 5)
     XCTAssertEqual(offline.record.total, 5)
@@ -156,7 +162,8 @@ import XCTest
     XCTAssertEqual(offline.summary, "5 unread items are on this device, including 1 book.")
     XCTAssertNil(offline.problem)
     XCTAssertLessThanOrEqual(most, 3)
-    XCTAssertEqual(Set(Library(directory: folder).opened("reader").compactMap(\.remoteID)), Set(kept))
+    XCTAssertEqual(
+      Set(Library(directory: folder).opened("reader").compactMap(\.remoteID)), Set(kept))
   }
 
   func testOnlyChangedItemsAreDownloadedAgain() async throws {
@@ -200,7 +207,9 @@ import XCTest
     await sync()
     opened = []
     try change("a1") { $0.place = ["percent": 60.0, "paragraphIndex": 2] }
-    try change("b") { $0.place = ["unit": 1, "scroll": 40.0, "paragraph": 1, "finishedThrough": 0] }
+    try change("b") {
+      $0.place = ["unit": 1, "scroll": 40.0, "paragraph": 1, "finishedThrough": 0]
+    }
     await sync()
     XCTAssertEqual(opened, [])
     XCTAssertEqual(try copy("a1").position, 2)
