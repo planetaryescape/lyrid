@@ -129,12 +129,49 @@ import XCTest
     let account = reader("me", library)
     account.connected(nil)
     let draft = paste()
+    XCTAssertTrue(draft.needsSignIn(account))
     let saved = await draft.save(to: account, library, within: .seconds(30))
     XCTAssertFalse(saved)
     XCTAssertEqual(draft.problem.flatMap(WayOn.init), .signIn)
     XCTAssertEqual(account.offlineOwner, "me")
     XCTAssertTrue(library.stories.isEmpty)
     XCTAssertTrue(calls.isEmpty)
+    draft.deviceOnly = true
+    XCTAssertFalse(draft.needsSignIn(account))
+    XCTAssertNil(draft.problem)
+    let local = await draft.save(to: account, library)
+    XCTAssertTrue(local)
+    XCTAssertEqual(library.stories.map(\.title), ["Tea"])
+    XCTAssertTrue(calls.isEmpty)
+  }
+
+  func testStoppingWhileConnectingNeverSendsTheDraft() async throws {
+    let library = Library(directory: directory)
+    let account = reader(nil, remembered: "me", library)
+    let draft = paste()
+    Task {
+      draft.stop()
+      account.owner = "me"
+    }
+    let saved = await draft.save(to: account, library)
+    XCTAssertFalse(saved)
+    XCTAssertFalse(draft.saved)
+    XCTAssertFalse(draft.saving)
+    XCTAssertTrue(calls.isEmpty)
+    XCTAssertEqual(draft.text, "Green tea.\n\nBlack tea.")
+  }
+
+  func testAReconnectionToADifferentAccountKeepsTheDraftPrivate() async throws {
+    let library = Library(directory: directory)
+    let account = reader(nil, remembered: "me", library)
+    let draft = paste()
+    Task { account.owner = "someone else" }
+    let saved = await draft.save(to: account, library)
+    XCTAssertFalse(saved)
+    XCTAssertTrue(draft.problem?.contains("account changed") == true)
+    XCTAssertTrue(calls.isEmpty)
+    XCTAssertTrue(library.stories.isEmpty)
+    XCTAssertEqual(draft.text, "Green tea.\n\nBlack tea.")
   }
 
   func testPastedTextTakesThePlaceOfAWaitingLink() async throws {
@@ -168,6 +205,7 @@ import XCTest
     XCTAssertFalse(draft.saving)
     XCTAssertEqual(draft.text, "Green tea.\n\nBlack tea.")
     XCTAssertNotNil(draft.problem)
+    XCTAssertFalse(draft.saved)
   }
 
   func testNotesWrittenWhileAPDFUploadsStayOnTheDevice() async throws {

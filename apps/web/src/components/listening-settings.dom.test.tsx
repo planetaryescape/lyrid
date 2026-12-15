@@ -3,6 +3,7 @@ import { ConvexError } from "convex/values";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import * as voices from "@/lib/local-voices";
 import {
   ListeningSettings,
   type VoiceSampleSource,
@@ -306,6 +307,56 @@ it("marks the free voice in use and leaves disconnected account voices unselecte
   expect(radio("Maeve").checked).toBe(true);
   expect(radio(HEART).checked).toBe(false);
   expect(document.body.textContent).toContain("English voices are ready");
+});
+
+it("saves English voices silently and only calls them offline when storage is confirmed", async () => {
+  const download = vi
+    .spyOn(voices, "downloadEnglishVoices")
+    .mockResolvedValueOnce(false)
+    .mockRejectedValueOnce(new Error("network"))
+    .mockResolvedValueOnce(true);
+  const choose = vi.fn();
+  listen.output = {
+    mode: "natural",
+    local: { selected: "Maeve", choose, ready: false },
+    deviceSupported: true,
+    select: vi.fn(),
+  };
+  try {
+    await render();
+    const button = Array.from(document.querySelectorAll("button")).find(
+      (item) => item.textContent?.includes("Download all four voices"),
+    );
+    expect(button).toBeDefined();
+    await act(async () => button?.click());
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+      "site storage",
+    );
+    expect(document.body.textContent).not.toContain("ready offline");
+    await act(async () => button?.click());
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+      "connection",
+    );
+    await act(async () => button?.click());
+    expect(download).toHaveBeenCalledTimes(3);
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    listen.output.local = {
+      ...listen.output.local,
+      selected: "Maeve",
+      choose,
+      ready: true,
+    };
+    await render();
+    expect(document.body.textContent).toContain("ready offline");
+    expect(document.body.textContent).not.toContain("Download all four voices");
+    expect(FakeAudio.all).toHaveLength(0);
+    expect(choose).not.toHaveBeenCalled();
+    expect(listen.toggleListenPause).not.toHaveBeenCalled();
+    expect(state.clip).not.toHaveBeenCalled();
+    expect(state.prepare).not.toHaveBeenCalled();
+  } finally {
+    download.mockRestore();
+  }
 });
 
 it("sets the listening speed with a slider from 0.8 to 2 in 0.05 steps, and says it", async () => {

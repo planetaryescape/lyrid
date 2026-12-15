@@ -37,8 +37,20 @@ import XCTest
     see("How much time do you have?")
   }
 
+  func testAnEPUBCanBeClosedBeforeItLeavesThisDevice() throws {
+    try start(arrival: file("Keep this here.epub", Data("PK".utf8)))
+    see("Keep this here.epub")
+    XCTAssertTrue(app.buttons["Add to account"].waitForExistence(timeout: 6))
+    XCTAssertFalse(app.buttons["Try again"].exists)
+    picture("book-review")
+    tap("Close")
+    see("How much time do you have?")
+  }
+
   func testABookThatCannotBeSentOffersAWayOn() throws {
     try start(arrival: file("Harbour book.epub", Data("PK".utf8)))
+    see("Harbour book.epub")
+    tap("Add to account")
     XCTAssertTrue(app.buttons["Try again"].firstMatch.waitForExistence(timeout: 30))
     picture("book-failed")
     tap("Close")
@@ -59,14 +71,39 @@ import XCTest
     answer("Cancel")
   }
 
-  func testThePageFollowsTheDeviceInAutomatic() throws {
+  private func brightness(of shot: XCUIScreenshot) throws -> UInt8 {
+    let image = try XCTUnwrap(shot.image.cgImage)
+    let context = try XCTUnwrap(
+      CGContext(
+        data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 1,
+        space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+    context.interpolationQuality = .high
+    context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+    return try XCTUnwrap(context.data).load(as: UInt8.self)
+  }
+
+  private func checkPage(_ name: String, brightness range: ClosedRange<UInt8>) async throws {
+    let deadline = ContinuousClock.now + .seconds(4)
+    var shot = XCUIScreen.main.screenshot()
+    while try !range.contains(brightness(of: shot)), ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(120))
+      shot = XCUIScreen.main.screenshot()
+    }
+    picture(name, shot)
+    let value = try brightness(of: shot)
+    XCTAssertTrue(range.contains(value), "\(name) had brightness \(value)")
+  }
+
+  func testThePageFollowsTheDeviceInAutomatic() async throws {
     let device = XCUIDevice.shared
     let before = device.appearance
     defer { device.appearance = before }
     device.appearance = .dark
     try start(automatic: true)
-    picture("automatic-dark")
+    try await checkPage("automatic-dark", brightness: 0...100)
     device.appearance = .light
-    picture("automatic-light")
+    try await checkPage("automatic-light", brightness: 175...255)
+    device.appearance = .dark
+    try await checkPage("automatic-dark-again", brightness: 0...100)
   }
 }

@@ -30,7 +30,7 @@ On iOS, **Settings → Continue with ChatGPT** connects your plan directly on th
 
 ## Compare voices on the same words
 
-On iOS, open **Device voice** or **Account voice** in Settings. Tap the speaker beside a name to compare the same two sentences at your chosen speed. Tap a name to use that voice. In the web reader, open **Listen → Change voice**. The free English voices need a download of about 71 MB on first use. Wait for **Ready** before going offline. The app remembers your choice. Account previews may cost money.
+On iOS, open **Device voice** or **Account voice** in Settings. Tap the speaker beside a name to compare the same two sentences at your chosen speed. Tap a name to use that voice. In a web article, open **Reading settings → Voices**. Choose **Download all four voices** to save about 71 MB without playing audio, or start listening to download as you go. Before a flight, look for **English voices are ready offline** in the browser you plan to use. If you clear site data, download them again. Choose a name to keep that voice. During playback, choose **Change voice** to switch. Account previews may cost money.
 
 | Connection | What to try | Estimated speech cost per hour |
 | --- | --- | --- |

@@ -32,12 +32,35 @@ import XCTest
     let range = (story.paragraphs[0] as NSString).range(of: "bass", options: .backwards)
     let context = try XCTUnwrap(
       DefinitionContext(story: story, paragraph: 0, selection: "bass", offset: range.location))
+    let meanings = try await EnglishDictionary.shared.meanings(in: context)
     let reply = try await Insights.appleAnswer(
-      instructions: Companion.definitionInstructions, input: Companion.definitionPrompt(context))
+      instructions: Companion.definitionInstructions,
+      input: Companion.definitionPrompt(context, meanings: meanings), definition: true)
     save(reply.text, as: "Apple on device")
     XCTAssertEqual(reply.source, "Apple Intelligence · On this device")
     XCTAssertTrue(reply.text.localizedCaseInsensitiveContains("fish"), reply.text)
     XCTAssertFalse(reply.text.localizedCaseInsensitiveContains("instrument"), reply.text)
+  }
+
+  func testAppleWritesOneDefinitionWithoutRepeatingThePassage() async throws {
+    try XCTSkipUnless(ProcessInfo.processInfo.environment["MARGINALIA_APPLE_CHECK"] == "1")
+    for (word, sentence, clues) in [
+      ("cormorant", "A cormorant stood on a post by the ramp.", ["seabird", "bird"]),
+      ("bank", "We sat on the bank beside the water.", ["water", "shore", "river"]),
+    ] {
+      let story = Story(title: "The crossing", paragraphs: [sentence])
+      let context = try XCTUnwrap(DefinitionContext(story: story, paragraph: 0, selection: word))
+      let meanings = try await EnglishDictionary.shared.meanings(in: context)
+      let reply = try await Insights.appleAnswer(
+        instructions: Companion.definitionInstructions,
+        input: Companion.definitionPrompt(context, meanings: meanings), definition: true)
+      save(reply.text, as: word)
+      XCTAssertTrue(
+        clues.contains(where: { reply.text.localizedCaseInsensitiveContains($0) }), reply.text)
+      XCTAssertFalse(reply.text.contains(sentence), reply.text)
+      XCTAssertFalse(reply.text.contains("⟦"), reply.text)
+      XCTAssertFalse(reply.text.contains("["), reply.text)
+    }
   }
 
   func testGemmaUsesTheSelectedSentence() async throws {
@@ -51,9 +74,10 @@ import XCTest
       let range = (line as NSString).range(of: "bass", options: options)
       let context = try XCTUnwrap(
         DefinitionContext(story: story, paragraph: 0, selection: "bass", offset: range.location))
+      let meanings = try await EnglishDictionary.shared.meanings(in: context)
       let reply = try await Insights.localAnswer(
         instructions: Companion.definitionInstructions,
-        input: Companion.definitionPrompt(context))
+        input: Companion.definitionPrompt(context, meanings: meanings), definition: true)
       save(reply.text, as: context.sentence)
       XCTAssertTrue(reply.source.hasPrefix("Gemma 4"), reply.source)
       let entry = DefinitionContext.sense(reply.text)
