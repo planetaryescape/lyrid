@@ -10,6 +10,7 @@ import { failureSentence } from "@/lib/failure-copy";
 import { modelName } from "@/lib/models";
 import { getArticleBody, getParagraphs, paragraphText } from "@/lib/paragraphs";
 import { useCommand } from "@/lib/shortcuts";
+import { usePrefersReducedMotion as useReducedMotion } from "@/lib/use-margin-mode";
 import { cn } from "@/lib/utils";
 
 const loadIdeaMap = () => import("./idea-map");
@@ -24,15 +25,23 @@ const list: Variants = {
   show: { transition: { staggerChildren: 0.07, delayChildren: 0.05 } },
 };
 
-// Each line settles in from a soft blur, like ink drying
+const listReduced: Variants = {
+  hidden: {},
+  show: { transition: { duration: 0 } },
+};
+
 const item: Variants = {
-  hidden: { opacity: 0, y: 6, filter: "blur(4px)" },
+  hidden: { opacity: 0, y: 6 },
   show: {
     opacity: 1,
     y: 0,
-    filter: "blur(0px)",
     transition: { duration: 0.45, ease: EASE },
   },
+};
+
+const itemReduced: Variants = {
+  hidden: { opacity: 1, y: 0 },
+  show: { opacity: 1, y: 0, transition: { duration: 0 } },
 };
 
 function ParagraphChip({
@@ -99,7 +108,7 @@ function LayerToggle({
         size={13}
         aria-hidden
         className={cn(
-          "transition-transform duration-300",
+          "transition-transform duration-300 motion-reduce:transition-none",
           open && "rotate-180",
         )}
       />
@@ -109,20 +118,23 @@ function LayerToggle({
 
 function Layer({
   open,
+  reduced,
   children,
 }: {
   open: boolean;
+  reduced: boolean;
   children: React.ReactNode;
 }) {
   return (
     <AnimatePresence initial={false}>
       {open && (
         <motion.div
-          initial={{ height: 0, opacity: 0 }}
-          animate={{ height: "auto", opacity: 1 }}
-          exit={{ height: 0, opacity: 0 }}
-          transition={{ duration: 0.35, ease: EASE }}
-          className="overflow-hidden"
+          initial={reduced ? false : { opacity: 0, y: -4 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={reduced ? undefined : { opacity: 0, y: -4 }}
+          transition={
+            reduced ? { duration: 0 } : { duration: 0.24, ease: EASE }
+          }
         >
           {children}
         </motion.div>
@@ -160,6 +172,7 @@ export const SummaryPanel = memo(function SummaryPanel({
   contentVersion?: number;
   studySource?: boolean;
 }) {
+  const reduced = useReducedMotion();
   const generate = useAction(api.actions.summarize.generate);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -231,8 +244,10 @@ export const SummaryPanel = memo(function SummaryPanel({
 
   return (
     <motion.section
-      layout
-      transition={{ layout: { duration: 0.45, ease: EASE } }}
+      layout={!reduced}
+      transition={
+        reduced ? { duration: 0 } : { layout: { duration: 0.45, ease: EASE } }
+      }
       aria-label="Summary"
       className={cn(
         "mb-10 overflow-hidden font-sans",
@@ -247,9 +262,13 @@ export const SummaryPanel = memo(function SummaryPanel({
             type="button"
             onClick={run}
             disabled={loading}
-            initial={{ opacity: 0 }}
+            initial={reduced ? false : { opacity: 0 }}
             animate={{ opacity: 1 }}
-            exit={{ opacity: 0, transition: { duration: 0.15 } }}
+            exit={
+              reduced
+                ? undefined
+                : { opacity: 0, transition: { duration: 0.15 } }
+            }
             className="group w-full py-1 text-left text-[14px] leading-[1.55] text-[var(--pencil)] hover:text-[var(--ink)] transition-colors"
           >
             {error ?? "Summary, key claims and a map, before you start"}
@@ -257,7 +276,7 @@ export const SummaryPanel = memo(function SummaryPanel({
               <ArrowRight
                 size={14}
                 aria-hidden
-                className="ml-1.5 inline align-[-2px] transition-transform group-hover:translate-x-0.5"
+                className="ml-1.5 inline align-[-2px] transition-transform motion-reduce:transition-none group-hover:translate-x-0.5"
               />
             )}
             <span className="sr-only">Summarize this article</span>
@@ -267,9 +286,13 @@ export const SummaryPanel = memo(function SummaryPanel({
         {state === "loading" && (
           <motion.div
             key="loading"
-            initial={{ opacity: 0 }}
+            initial={reduced ? false : { opacity: 0 }}
             animate={{ opacity: 1 }}
-            exit={{ opacity: 0, transition: { duration: 0.15 } }}
+            exit={
+              reduced
+                ? undefined
+                : { opacity: 0, transition: { duration: 0.15 } }
+            }
             className="px-5 py-4"
             role="status"
           >
@@ -301,9 +324,9 @@ export const SummaryPanel = memo(function SummaryPanel({
         {state === "ready" && summary && (
           <motion.div
             key="ready"
-            initial={{ opacity: 0 }}
+            initial={reduced ? false : { opacity: 0 }}
             animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
+            exit={reduced ? undefined : { opacity: 0 }}
           >
             <button
               type="button"
@@ -324,7 +347,7 @@ export const SummaryPanel = memo(function SummaryPanel({
               <ChevronDown
                 size={15}
                 className={cn(
-                  "ml-auto text-[var(--reader-muted)] transition-transform duration-300",
+                  "ml-auto text-[var(--reader-muted)] transition-transform duration-300 motion-reduce:transition-none",
                   expanded && "rotate-180",
                 )}
               />
@@ -334,21 +357,21 @@ export const SummaryPanel = memo(function SummaryPanel({
               {expanded && (
                 <motion.div
                   key="body"
-                  initial={{ height: 0, opacity: 0 }}
-                  animate={{ height: "auto", opacity: 1 }}
-                  exit={{ height: 0, opacity: 0 }}
-                  transition={{ duration: 0.4, ease: EASE }}
-                  className="overflow-hidden"
+                  initial={reduced ? false : { opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={reduced ? undefined : { opacity: 0 }}
+                  transition={
+                    reduced ? { duration: 0 } : { duration: 0.24, ease: EASE }
+                  }
                 >
                   <motion.div
-                    variants={list}
-                    initial="hidden"
+                    variants={reduced ? listReduced : list}
+                    initial={reduced ? false : "hidden"}
                     animate="show"
                     className="px-5 pb-4"
                   >
-                    {/* The one point comes first. Without one, the gist is the fallback. */}
                     {summary.thesis ? (
-                      <motion.div variants={item}>
+                      <motion.div variants={reduced ? itemReduced : item}>
                         <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--reader-muted)]">
                           The one point
                         </p>
@@ -358,7 +381,7 @@ export const SummaryPanel = memo(function SummaryPanel({
                       </motion.div>
                     ) : (
                       <motion.p
-                        variants={item}
+                        variants={reduced ? itemReduced : item}
                         className="text-[14.5px] leading-[1.65] text-[var(--reader-fg-soft)]"
                       >
                         {summary.gist}
@@ -366,7 +389,7 @@ export const SummaryPanel = memo(function SummaryPanel({
                     )}
 
                     <motion.div
-                      variants={item}
+                      variants={reduced ? itemReduced : item}
                       className="mt-4 flex items-center gap-5 text-[12.5px] text-[var(--pencil)]"
                     >
                       {summary.thesis && (
@@ -387,7 +410,7 @@ export const SummaryPanel = memo(function SummaryPanel({
                     </motion.div>
 
                     {summary.thesis && (
-                      <Layer open={layers.more}>
+                      <Layer open={layers.more} reduced={reduced}>
                         <div className="pt-3">
                           <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--reader-muted)]">
                             In short
@@ -399,7 +422,7 @@ export const SummaryPanel = memo(function SummaryPanel({
                       </Layer>
                     )}
 
-                    <Layer open={layers.map}>
+                    <Layer open={layers.map} reduced={reduced}>
                       <div className="pt-4">
                         {summary.ideas && summary.links ? (
                           <>
@@ -459,7 +482,7 @@ export const SummaryPanel = memo(function SummaryPanel({
                     </Layer>
 
                     <motion.div
-                      variants={item}
+                      variants={reduced ? itemReduced : item}
                       className="mt-4 pt-3 flex items-center gap-3 border-t border-[var(--reader-border)] text-[11px] text-[var(--reader-muted)]"
                     >
                       <span className="font-mono">

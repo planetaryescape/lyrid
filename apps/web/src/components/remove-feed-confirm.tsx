@@ -2,7 +2,7 @@
 import { api } from "@marginalia/backend/convex/_generated/api";
 import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
 import { useMutation, useQuery } from "convex/react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { confirmControl, quietControl } from "./settings-controls";
 
@@ -32,6 +32,30 @@ export function RemoveFeedConfirm({
   const [choice, setChoice] = useState<Choice>("keep");
   const [removing, setRemoving] = useState(false);
   const [error, setError] = useState("");
+  const keepRef = useRef<HTMLButtonElement>(null);
+  const triggerRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    triggerRef.current =
+      document.activeElement instanceof HTMLElement &&
+      document.activeElement !== document.body
+        ? document.activeElement
+        : null;
+    keepRef.current?.focus();
+  }, []);
+
+  const cancel = () => {
+    const trigger = triggerRef.current;
+    onClose();
+    if (
+      trigger?.isConnected &&
+      (!document.activeElement ||
+        document.activeElement === document.body ||
+        document.activeElement === keepRef.current)
+    ) {
+      trigger.focus();
+    }
+  };
 
   const partial = preview?.partial ?? false;
   const options: { value: Choice; label: string; detail: string }[] = [
@@ -82,7 +106,11 @@ export function RemoveFeedConfirm({
     <div
       className="flex flex-col gap-3 border-b border-[var(--reader-border)] py-3 text-sm"
       onKeyDown={(event) => {
-        if (event.key === "Escape" && !removing) onClose();
+        if (event.key === "Escape" && !removing) {
+          event.preventDefault();
+          event.stopPropagation();
+          cancel();
+        }
       }}
     >
       <p className="text-sm">
@@ -122,8 +150,9 @@ export function RemoveFeedConfirm({
           {removing ? "Removing…" : "Remove"}
         </button>
         <button
+          ref={keepRef}
           type="button"
-          onClick={onClose}
+          onClick={cancel}
           disabled={removing}
           className={quietControl}
         >

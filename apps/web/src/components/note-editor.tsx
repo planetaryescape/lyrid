@@ -94,6 +94,7 @@ export function NoteEditor({
         role: "textbox",
         "aria-label": "Your note",
         "aria-multiline": "true",
+        "aria-placeholder": "Write your thoughts...",
         class:
           "min-h-[120px] max-h-[300px] overflow-y-auto px-4 py-3 font-sans text-sm text-[var(--reader-fg)] leading-relaxed focus:outline-none",
       },
@@ -171,7 +172,7 @@ export function NoteEditor({
           <button
             type="button"
             onClick={() => flush()}
-            className="text-xs quiet-link"
+            className="min-h-6 text-xs quiet-link"
           >
             Retry
           </button>
@@ -181,7 +182,7 @@ export function NoteEditor({
           onClick={async () => {
             if (await flush()) onClose();
           }}
-          className="text-xs font-sans text-[var(--reader-muted)] hover:text-[var(--reader-fg)] transition-colors"
+          className="min-h-6 text-xs font-sans text-[var(--reader-muted)] hover:text-[var(--reader-fg)] transition-colors"
         >
           Close
         </button>

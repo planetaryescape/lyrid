@@ -3,17 +3,24 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-    <meta name="theme-color" content="#201d1b">
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#faf8f5">
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#201d1b">
     <title>Offline · Marginalia</title>
     <style>
-      :root { color-scheme: dark; background: #201d1b; color: #f3f1ef; }
+      :root { color-scheme: dark light; background: #201d1b; color: #f3f1ef; }
       body { margin: 0; font: 16px/1.65 system-ui, sans-serif; }
-      main { box-sizing: border-box; max-width: 32rem; margin: 15vh auto 0; padding: 2rem max(1.5rem, env(safe-area-inset-left)); }
+      main { box-sizing: border-box; max-width: 32rem; margin: 15vh auto 0; padding: max(2rem, env(safe-area-inset-top)) max(1.5rem, env(safe-area-inset-right)) max(2rem, env(safe-area-inset-bottom)) max(1.5rem, env(safe-area-inset-left)); }
       .wordmark { font: 24px Georgia, serif; }
       h1 { font: 38px/1.15 Georgia, serif; margin-top: 3rem; }
       p { color: #b3a99e; }
       a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 20px; margin-top: 1rem; border-radius: 24px; background: #f3f1ef; color: #201d1b; text-decoration: none; }
       a:focus-visible { outline: 2px solid #7d9cf5; outline-offset: 4px; }
+      @media (prefers-color-scheme: light) {
+        :root { background: #faf8f5; color: #2e2a27; }
+        p { color: #5c534a; }
+        a { background: #2e2a27; color: #faf8f5; }
+        a:focus-visible { outline-color: #2f54c6; }
+      }
     </style>
   </head>
   <body>

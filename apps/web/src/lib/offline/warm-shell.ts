@@ -1,8 +1,12 @@
+import { offlineDownloadsOn } from "./preference";
+
 const ASSET_CACHE = "marginalia-assets-v2";
 const ROUTES = ["/", "/library", "/read/_offline"];
 const MAX_ASSETS = 600;
 const FETCH_TIMEOUT_MS = 20_000;
 const CONTROL_TIMEOUT_MS = 10_000;
+const IDLE_TIMEOUT_MS = 5_000;
+const IDLE_FALLBACK_MS = 250;
 
 export function shellAssets(html: string): string[] {
   return [
@@ -15,7 +19,21 @@ export function shellAssets(html: string): string[] {
   ];
 }
 
+function whenIdle(): Promise<void> {
+  if (typeof window === "undefined") return Promise.resolve();
+  if (typeof window.requestIdleCallback === "function") {
+    return new Promise((resolve) => {
+      window.requestIdleCallback(() => resolve(), { timeout: IDLE_TIMEOUT_MS });
+    });
+  }
+  return new Promise((resolve) => {
+    setTimeout(resolve, IDLE_FALLBACK_MS);
+  });
+}
+
 async function loadLazyParts() {
+  await whenIdle();
+  if (!offlineDownloadsOn()) return [];
   await Promise.allSettled([
     import("@/components/note-editor"),
     import("@/components/site-header"),
@@ -60,12 +78,18 @@ async function underControl() {
 }
 
 export async function warmShellRoutes() {
-  if (process.env.NODE_ENV !== "production" || !("serviceWorker" in navigator))
+  if (
+    process.env.NODE_ENV !== "production" ||
+    !("serviceWorker" in navigator) ||
+    !offlineDownloadsOn()
+  )
     return;
   if (!(await underControl())) return;
+  if (!offlineDownloadsOn()) return;
   const needed = new Set(
     (await Promise.all([...ROUTES.map(fetchShell), loadLazyParts()])).flat(),
   );
+  if (!offlineDownloadsOn()) return;
   const cache = await caches.open(ASSET_CACHE);
   for (const path of needed)
     if (!(await cache.match(path)))

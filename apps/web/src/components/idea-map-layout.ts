@@ -153,8 +153,8 @@ export function edgeCurve(points: Point[], direction: Direction): string {
     };
     d += ` L ${into.x} ${into.y} Q ${v.x} ${v.y} ${outOf.x} ${outOf.y}`;
   }
-  const last = route[route.length - 1];
-  d += ` L ${last.x} ${last.y}`;
+  const last = route.at(-1);
+  if (last) d += ` L ${last.x} ${last.y}`;
   return d;
 }
 
@@ -186,17 +186,15 @@ function attachToPorts(
     direction === "TB" ? n.x + n.w / 2 : n.y + n.h / 2;
   const portOffsets = new Map<string, number>();
   const assign = (side: Side) => {
-    const groups = new Map<string, Link[]>();
-    for (const link of links) {
-      const id = side === "out" ? link.from : link.to;
-      groups.set(id, [...(groups.get(id) ?? []), link]);
-    }
+    const groups = Map.groupBy(links, (link) =>
+      side === "out" ? link.from : link.to,
+    );
     for (const [id, group] of groups) {
       const node = byId.get(id);
       if (!node) continue;
       const length = direction === "TB" ? node.w : node.h;
       const other = (l: Link) => byId.get(side === "out" ? l.to : l.from);
-      const sorted = [...group].sort(
+      const sorted = group.toSorted(
         (a, b) => across(other(a) ?? node) - across(other(b) ?? node),
       );
       const gap = Math.min(PORT_GAP, (length * PORT_SPAN) / sorted.length);

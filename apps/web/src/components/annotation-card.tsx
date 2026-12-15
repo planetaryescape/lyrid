@@ -316,9 +316,13 @@ export function AnnotationCard({
                   onClick={() => onDeleteReflection(reflection._id)}
                   className={cn(
                     cardIconButton,
-                    "w-5 h-5 opacity-60 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100",
+                    "min-h-6 min-w-6 sm:w-6 sm:h-6 opacity-60 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100",
                   )}
-                  aria-label="Delete reflection"
+                  aria-label={
+                    reflection.contentPlain
+                      ? `Delete reflection: ${reflection.contentPlain.slice(0, 60)}`
+                      : "Delete reflection"
+                  }
                   title="Delete"
                 >
                   <Trash2 size={11} />

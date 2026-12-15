@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import { MIN_GUTTER, measureGutter } from "@/lib/margin-mode";
+import { usePrefersReducedMotion } from "@/lib/use-margin-mode";
 import { cn } from "@/lib/utils";
 
 type Layout =
@@ -56,8 +57,10 @@ function computeLayout(
   };
 }
 
+const MOVE = { duration: 0.24, ease: [0.2, 0.8, 0.2, 1] } as const;
+
 export const cardIconButton =
-  "w-11 h-11 sm:w-7 sm:h-7 flex items-center justify-center rounded-md text-[var(--reader-muted)] hover:text-[var(--reader-fg)] hover:bg-[var(--reader-chip)] transition-colors disabled:opacity-40 disabled:pointer-events-none";
+  "min-h-6 min-w-6 w-11 h-11 sm:w-7 sm:h-7 flex items-center justify-center rounded-md text-[var(--reader-muted)] hover:text-[var(--reader-fg)] hover:bg-[var(--reader-chip)] transition-colors disabled:opacity-40 disabled:pointer-events-none";
 
 /**
  * Shell shared by every card that annotates a passage: sits in the right margin
@@ -106,6 +109,7 @@ export function MarginCard({
   inline?: boolean;
   onKeyDown?: React.KeyboardEventHandler<HTMLDivElement>;
 }) {
+  const reducedMotion = usePrefersReducedMotion();
   const [layout, setLayout] = useState<Layout | null>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
@@ -140,13 +144,25 @@ export function MarginCard({
         );
       }
     };
+    let resizeFrame = 0;
+    const onResize = () => {
+      if (resizeFrame) return;
+      resizeFrame = window.requestAnimationFrame(() => {
+        resizeFrame = 0;
+        measure();
+      });
+    };
     measure();
-    window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      if (resizeFrame) window.cancelAnimationFrame(resizeFrame);
+    };
   }, [containerRef, anchorKey, layoutVersion, pinned, inline]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key !== "Escape" || e.defaultPrevented) return;
       if (document.querySelector("dialog[open]")) return;
       const target = e.target as HTMLElement | null;
@@ -176,13 +192,17 @@ export function MarginCard({
     <motion.div
       ref={cardRef}
       onKeyDown={onKeyDown}
-      initial={{
-        opacity: 0,
-        x: kind === "margin" && !inline ? 10 : 0,
-        y: kind === "sheet" ? 16 : 0,
-      }}
+      initial={
+        reducedMotion
+          ? false
+          : {
+              opacity: 0,
+              x: kind === "margin" && !inline ? 10 : 0,
+              y: kind === "sheet" ? 16 : 0,
+            }
+      }
       animate={{ opacity: 1, x: 0, y: 0 }}
-      transition={{ type: "spring", damping: 30, stiffness: 320 }}
+      transition={reducedMotion ? { duration: 0 } : MOVE}
       role="dialog"
       aria-label={label}
       style={{ "--card-accent": accent } as React.CSSProperties}
@@ -194,14 +214,14 @@ export function MarginCard({
           ? // Raised like .reader-menu: a hairline, and a shadow only on light themes.
             "margin-card-raised rounded-[10px] border border-[var(--reader-border)]"
           : kind === "pinned"
-            ? "rounded-r-xl rounded-l-[3px] border-l-2 border-l-[var(--card-accent)] max-h-[calc(100vh-96px)]"
+            ? "rounded-r-xl rounded-l-[3px] border-l-2 border-l-[var(--card-accent)] max-h-[calc(var(--app-viewport-height)-96px)]"
             : "rounded-lg border-t-2 border-t-[var(--card-accent)] max-h-[calc(var(--app-viewport-height)-6rem)]",
       )}
     >
       <div
         className={cn(
           "px-4 pt-3 pb-2",
-          kind !== "margin" && "min-h-0 overflow-y-auto",
+          kind !== "margin" && "min-h-0 overflow-y-auto overscroll-contain",
         )}
       >
         <div className="flex items-center gap-2 mb-2.5">
@@ -212,7 +232,7 @@ export function MarginCard({
             <button
               type="button"
               onClick={() => onJump(paragraphIndex)}
-              className="px-1.5 h-[18px] rounded-md font-mono text-[10px] tabular-nums bg-[var(--reader-chip)] text-[var(--reader-muted)] hover:text-[var(--card-accent)] transition-colors"
+              className="min-h-6 min-w-6 px-1.5 rounded-md font-mono text-[10px] tabular-nums bg-[var(--reader-chip)] text-[var(--reader-muted)] hover:text-[var(--card-accent)] transition-colors"
             >
               ¶{paragraphIndex + 1}
             </button>

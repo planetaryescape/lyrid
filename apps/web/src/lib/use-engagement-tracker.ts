@@ -75,16 +75,27 @@ export function useEngagementTracker({
     clock.configurePages(pageConfig.current.pageSource);
     clockRef.current = clock;
     clock.speech(speech.current, Date.now(), performance.now());
-    const pageVisibility = () =>
+    let dialogOpen = Boolean(
+      document.querySelector(
+        "dialog[open], [role='dialog'][data-state='open']",
+      ),
+    );
+    const pageVisibility = (checkDom = true) => {
+      if (checkDom) {
+        dialogOpen = Boolean(
+          document.querySelector(
+            "dialog[open], [role='dialog'][data-state='open']",
+          ),
+        );
+      }
       clock.pageVisibility(
         !document.documentElement.hasAttribute("data-notes-open") &&
           !document.documentElement.hasAttribute("data-reader-pane") &&
-          !document.querySelector(
-            "dialog[open], [role='dialog'][data-state='open']",
-          ),
+          !dialogOpen,
         Date.now(),
         performance.now(),
       );
+    };
     const visitId = crypto.randomUUID();
     let finished = false;
     let finishRequested = false;
@@ -180,9 +191,13 @@ export function useEngagementTracker({
       if (mounted) setSaveError(false);
       return samples(true);
     };
-    const active = () => {
-      pageVisibility();
-      clock.activity(Date.now(), performance.now());
+    let lastActiveAt = Number.NEGATIVE_INFINITY;
+    const active = (event: Event) => {
+      const mono = performance.now();
+      if (mono - lastActiveAt < 250) return;
+      lastActiveAt = mono;
+      pageVisibility(event.type !== "scroll");
+      clock.activity(Date.now(), mono);
     };
     const measure = () => {
       const geometry = paragraphGeometry(containerRef.current);

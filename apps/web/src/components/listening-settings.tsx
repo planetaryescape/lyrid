@@ -486,7 +486,6 @@ export function ListeningSettings({
                     ? `Stop the ${voice.name} sample`
                     : `Play a sample of ${voice.name}`
                 }
-                aria-pressed={playing}
                 className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-[var(--reader-muted)] hover:text-[var(--reader-fg)] sm:h-8 sm:w-8"
               >
                 {playing ? <Square size={12} /> : <Play size={13} />}

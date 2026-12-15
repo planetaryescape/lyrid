@@ -86,6 +86,24 @@ describe("reduced motion has a form for every moment", () => {
     );
     expect(reduced).not.toMatch(/\.sidenote-tick/);
   });
+
+  it("gates smooth scrolling and disables transitions and restart animations under reduced motion", () => {
+    expect(css).toMatch(
+      /@media \(prefers-reduced-motion: no-preference\) \{\s*html \{\s*scroll-behavior: smooth;/,
+    );
+    expect(reduced).toMatch(/html\s*\{\s*scroll-behavior: auto;/);
+    expect(reduced).toMatch(
+      /\.reader-focus \[data-para\]\s*\{\s*transition: none;/,
+    );
+    expect(reduced).toMatch(
+      /\[data-para\]\[data-speaking\]\[data-restarting\]\s*\{\s*animation: none;/,
+    );
+    expect(reduced).toMatch(/\.sidenote-card-closing\s*\{\s*animation: none;/);
+    expect(reduced).toMatch(
+      /html\[data-reader-theme\] body\s*\{\s*transition: none;/,
+    );
+    expect(reduced).toMatch(/\.reading-progress\s*\{\s*transition: none;/);
+  });
 });
 
 describe("the title morph", () => {

@@ -69,6 +69,8 @@ interface SelectionToolbarProps {
   defaultColors: Record<MarkKind, MarkColor>;
 }
 
+const MOVE = { duration: 0.24, ease: [0.2, 0.8, 0.2, 1] } as const;
+
 const SHORTCUTS: Record<string, CompanionMode | MarkKind> = {
   a: "ask",
   e: "explain",
@@ -152,6 +154,7 @@ export function SelectionToolbar({
   // The tool whose colour picker is open
   const [picking, setPicking] = useState<MarkKind | null>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
+  const askInputRef = useRef<HTMLInputElement>(null);
   const rangeRef = useRef<Range | null>(null);
   const frame = useRef(0);
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -282,6 +285,10 @@ export function SelectionToolbar({
   useLayoutEffect(() => {
     scheduleMeasurement();
   }, [asking, picking, choosing, scheduleMeasurement]);
+
+  useEffect(() => {
+    if (asking) askInputRef.current?.focus({ preventScroll: true });
+  }, [asking]);
 
   // Typing a question moves focus out of the article, so keep the passage tinted
   usePassageHighlight("companion-pending", asking ? range : null);
@@ -520,10 +527,10 @@ export function SelectionToolbar({
   };
 
   const actionClass =
-    "flex items-center justify-start gap-2 h-11 md:h-8 px-3 md:px-2.5 rounded-lg md:rounded-full text-[14px] md:text-[13px] font-medium transition-colors hover:bg-[var(--reader-chip)] md:hover:bg-white/10";
+    "flex items-center justify-start gap-2 h-11 md:h-8 px-3 md:px-2.5 rounded-lg md:rounded-full text-[14px] md:text-[13px] font-medium transition-colors hover:bg-[var(--reader-chip)] md:hover:bg-[var(--float-chip-bg)]";
   // Keys beside an icon-only button widen it past the round 2rem.
   const iconClass = cn(
-    "h-11 md:h-8 px-3 flex gap-2 items-center justify-start md:justify-center rounded-lg md:rounded-full text-[14px] transition-colors hover:bg-[var(--reader-chip)] md:hover:bg-white/10",
+    "h-11 md:h-8 px-3 flex gap-2 items-center justify-start md:justify-center rounded-lg md:rounded-full text-[14px] transition-colors hover:bg-[var(--reader-chip)] md:hover:bg-[var(--float-chip-bg)]",
     showKeys ? "md:w-auto md:px-2" : "md:w-8 md:px-0",
   );
   const keycap = (key: string) => (
@@ -569,11 +576,7 @@ export function SelectionToolbar({
             // every render (each keystroke) restarted the animation from the
             // parent's translateY(-100%) offset and made the menu jump.
             layoutDependency={asking}
-            transition={
-              reducedMotion
-                ? { duration: 0 }
-                : { type: "spring", damping: 30, stiffness: 420 }
-            }
+            transition={reducedMotion ? { duration: 0 } : MOVE}
             className={
               choosing
                 ? undefined
@@ -605,10 +608,11 @@ export function SelectionToolbar({
                 }}
               >
                 <input
-                  ref={(el) => el?.focus({ preventScroll: true })}
+                  ref={askInputRef}
                   value={question}
                   onChange={(e) => setQuestion(e.target.value)}
                   onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                     if (e.key === "Escape") closeToCursor();
                   }}
                   placeholder="Ask about this passage…"
@@ -623,23 +627,29 @@ export function SelectionToolbar({
                   className={cn(
                     "flex items-center gap-1 px-2 h-11 md:h-7 rounded-full text-[12px] transition-colors",
                     web
-                      ? "bg-[var(--reader-fg)] text-[var(--reader-bg)]"
+                      ? "bg-[var(--reader-fg)] text-[var(--reader-bg)] md:bg-[var(--float-active-bg)] md:text-[var(--float-active-fg)]"
                       : "opacity-60 hover:opacity-100",
                   )}
                 >
                   <Globe size={12} />
                   Web
                 </button>
-                <div className="flex items-center rounded-full bg-white/10 p-0.5 text-[12px]">
+                <div
+                  role="radiogroup"
+                  aria-label="Answer depth"
+                  className="flex items-center rounded-full bg-[var(--reader-chip)] md:bg-[var(--float-chip-bg)] p-0.5 text-[12px]"
+                >
                   {(["quick", "deep"] as const).map((d) => (
                     <button
                       key={d}
                       type="button"
+                      role="radio"
+                      aria-checked={depth === d}
                       onClick={() => onDepthChange(d)}
                       className={cn(
                         "px-2.5 h-11 md:h-6 rounded-full capitalize transition-colors",
                         depth === d
-                          ? "bg-[var(--reader-fg)] text-[var(--reader-bg)]"
+                          ? "bg-[var(--reader-fg)] text-[var(--reader-bg)] md:bg-[var(--float-active-bg)] md:text-[var(--float-active-fg)]"
                           : "opacity-60 hover:opacity-100",
                       )}
                     >
@@ -651,7 +661,7 @@ export function SelectionToolbar({
                   type="submit"
                   disabled={!question.trim()}
                   aria-label="Send question"
-                  className="w-11 h-11 md:w-8 md:h-8 ml-auto md:ml-1 flex items-center justify-center rounded-full bg-[var(--reader-fg)] text-[var(--reader-bg)] transition-opacity disabled:opacity-40"
+                  className="w-11 h-11 md:w-8 md:h-8 ml-auto md:ml-1 flex items-center justify-center rounded-full bg-[var(--reader-fg)] text-[var(--reader-bg)] md:bg-[var(--float-active-bg)] md:text-[var(--float-active-fg)] transition-opacity disabled:opacity-40"
                 >
                   <ArrowUp size={16} strokeWidth={2.5} />
                 </button>
@@ -676,7 +686,8 @@ export function SelectionToolbar({
                         className={cn(
                           iconClass,
                           "relative flex-1",
-                          active && "opacity-100 bg-white/15",
+                          active &&
+                            "opacity-100 bg-[var(--reader-chip)] md:bg-[var(--float-chip-bg)]",
                         )}
                         title={`${active ? "Remove" : label} (${key})`}
                         aria-keyshortcuts={key.toLowerCase()}
@@ -698,7 +709,7 @@ export function SelectionToolbar({
                       </button>
                       <button
                         type="button"
-                        className="flex items-center justify-center w-6 md:w-4 rounded-full opacity-60 hover:opacity-100 focus-visible:opacity-100 transition-opacity"
+                        className="flex items-center justify-center min-h-6 min-w-6 w-6 rounded-full opacity-60 hover:opacity-100 focus-visible:opacity-100 transition-opacity"
                         title={`${label} colour`}
                         aria-label={`${label} colour, now ${swatch?.label.toLowerCase()}`}
                         aria-haspopup="true"
@@ -843,6 +854,7 @@ function ColorPicker({
       aria-label={`${name} colour`}
       className="flex items-center gap-1 px-2 h-11 md:h-8"
       onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
         if (e.key === "Escape") {
           e.stopPropagation();
           onClose();
@@ -872,7 +884,7 @@ function ColorPicker({
               move(i, -1);
             }
           }}
-          className="flex items-center justify-center w-9 h-9 md:w-7 md:h-7 rounded-full transition-colors hover:bg-[var(--reader-chip)] md:hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1"
+          className="flex items-center justify-center w-9 h-9 md:w-7 md:h-7 rounded-full transition-colors hover:bg-[var(--reader-chip)] md:hover:bg-[var(--float-chip-bg)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1"
         >
           <span
             className="flex items-center justify-center w-5 h-5 rounded-full ring-1 ring-black/20"

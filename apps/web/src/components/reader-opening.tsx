@@ -87,62 +87,64 @@ export function ReaderOpening({
           </div>
         </div>
       </div>
-      <article className={READER_COLUMN} style={columnStyle}>
-        <header className="mb-10">
-          {title ? (
-            <ReaderTitle articleId={articleId} title={title} />
-          ) : (
-            <div className={READER_HEADING} aria-hidden="true">
-              <SkeletonBar className="h-[1.25em] w-3/4" />
-            </div>
-          )}
-          <div className="text-sm font-sans text-[var(--ink-muted)]">
-            {meta ?? (
-              <div className="flex h-5 items-center" aria-hidden="true">
-                <SkeletonBar className="h-3 w-40" />
+      <main id="main-content" tabIndex={-1}>
+        <article className={READER_COLUMN} style={columnStyle}>
+          <header className="mb-10">
+            {title ? (
+              <ReaderTitle articleId={articleId} title={title} />
+            ) : (
+              <div className={READER_HEADING} aria-hidden="true">
+                <SkeletonBar className="h-[1.25em] w-3/4" />
               </div>
             )}
-          </div>
-        </header>
-        <Skeleton label={label}>
-          {showSummary && (
-            <div className="mb-10 font-sans">
-              <div className="py-1 text-[14px] leading-[1.55] text-[var(--pencil)]">
-                Summary, key claims and a map, before you start
-                <ArrowRight
-                  size={14}
-                  aria-hidden
-                  className="ml-1.5 inline align-[-2px]"
-                />
-              </div>
+            <div className="text-sm font-sans text-[var(--ink-muted)]">
+              {meta ?? (
+                <div className="flex h-5 items-center" aria-hidden="true">
+                  <SkeletonBar className="h-3 w-40" />
+                </div>
+              )}
             </div>
-          )}
-          <div
-            data-testid="reader-body-skeleton"
-            style={{
-              fontSize: "var(--reader-size)",
-              lineHeight: "var(--reader-leading)",
-            }}
-          >
-            {[0, 1, 2].map((paragraph) => (
-              <div key={paragraph} className="mb-[1.25em]">
-                {["100%", "100%", "85%", "100%", "60%"].map((width, line) => (
-                  <div
-                    key={`${paragraph}-${line}`}
-                    className="flex items-center"
-                    style={{ height: "calc(1em * var(--reader-leading))" }}
-                  >
-                    <span
-                      className="rounded bg-[var(--reader-chip)] h-[0.65em]"
-                      style={{ width }}
-                    />
-                  </div>
-                ))}
+          </header>
+          <Skeleton label={label}>
+            {showSummary && (
+              <div className="mb-10 font-sans">
+                <div className="py-1 text-[14px] leading-[1.55] text-[var(--pencil)]">
+                  Summary, key claims and a map, before you start
+                  <ArrowRight
+                    size={14}
+                    aria-hidden
+                    className="ml-1.5 inline align-[-2px]"
+                  />
+                </div>
               </div>
-            ))}
-          </div>
-        </Skeleton>
-      </article>
+            )}
+            <div
+              data-testid="reader-body-skeleton"
+              style={{
+                fontSize: "var(--reader-size)",
+                lineHeight: "var(--reader-leading)",
+              }}
+            >
+              {[0, 1, 2].map((paragraph) => (
+                <div key={paragraph} className="mb-[1.25em]">
+                  {["100%", "100%", "85%", "100%", "60%"].map((width, line) => (
+                    <div
+                      key={`${paragraph}-${line}`}
+                      className="flex items-center"
+                      style={{ height: "calc(1em * var(--reader-leading))" }}
+                    >
+                      <span
+                        className="rounded bg-[var(--reader-chip)] h-[0.65em]"
+                        style={{ width }}
+                      />
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+          </Skeleton>
+        </article>
+      </main>
     </div>
   );
 }

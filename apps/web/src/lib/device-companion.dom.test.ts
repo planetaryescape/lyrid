@@ -224,3 +224,30 @@ it("stops before trying another model when cancelled", async () => {
   ).rejects.toMatchObject({ name: "AbortError" });
   expect(availability).not.toHaveBeenCalled();
 });
+
+it("passes expectedInputs/expectedOutputs and respects inputQuota via measureInputUsage", async () => {
+  vi.mocked(answerWithDownload).mockResolvedValue(null);
+  const expected = {
+    expectedInputs: [{ type: "text", languages: ["en"] }],
+    expectedOutputs: [{ type: "text", languages: ["en"] }],
+  };
+  const availability = vi.fn(async () => "available");
+  const prompt = vi.fn(async () => "Should not run");
+  const destroy = vi.fn();
+  const measureInputUsage = vi.fn(async () => 4000);
+  const create = vi.fn(async () => ({
+    prompt,
+    destroy,
+    measureInputUsage,
+    inputUsage: 200,
+    inputQuota: 4096,
+  }));
+  vi.stubGlobal("LanguageModel", { availability, create });
+
+  expect(await answerOnDevice(context())).toBeNull();
+  expect(availability).toHaveBeenCalledWith(expected);
+  expect(create).toHaveBeenCalledWith(expect.objectContaining(expected));
+  expect(measureInputUsage).toHaveBeenCalledOnce();
+  expect(prompt).not.toHaveBeenCalled();
+  expect(destroy).toHaveBeenCalledOnce();
+});

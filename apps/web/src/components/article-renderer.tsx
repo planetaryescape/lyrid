@@ -6,21 +6,18 @@ import { useMutation } from "convex/react";
 import { memo, useCallback } from "react";
 import { sanitizeHtml } from "@/lib/sanitize";
 
-// Marginalia's trust policy for article HTML: DOMPurify with the annotation
-// markup allowed through. The reader package trusts whatever this returns.
-// Module-level so the function identity is stable across renders.
 function sanitizeArticleHtml(html: string): string {
   return sanitizeHtml(html, {
     ADD_TAGS: ["mark", "sup"],
-    // YouVersion's inert `v` marker identifies containing verses for Study.
     ADD_ATTR: [
       "data-annotation-id",
       "data-type",
-      "style",
       "class",
-      "target",
       "v",
+      "target",
+      "rel",
     ],
+    FORBID_TAGS: ["style", "form", "input", "button", "select", "textarea"],
   });
 }
 

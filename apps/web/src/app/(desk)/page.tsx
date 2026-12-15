@@ -19,8 +19,12 @@ export default function DeskRoute() {
   return (
     <Suspense
       fallback={
-        <main className="mx-auto w-full max-w-[760px] p-6" role="status">
-          Opening your desk…
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="mx-auto w-full max-w-[760px] p-6"
+        >
+          <p role="status">Opening your desk…</p>
         </main>
       }
     >

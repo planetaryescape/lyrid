@@ -216,7 +216,7 @@ const click = async (label: string) => {
   if (!button) throw new Error(`No ${label} button`);
   await act(async () => button.click());
 };
-const title = () => host.querySelector("h3")?.textContent;
+const title = () => host.querySelector("h2")?.textContent;
 const key = async (name: string) => {
   const input = host.querySelector("input") as HTMLInputElement;
   await act(async () => {
@@ -340,19 +340,19 @@ describe("topic picker", () => {
       matches: [find("a", "Alpha", 3), find("b", "Beta", 4)],
     });
     await act(async () => Promise.resolve());
-    expect(host.querySelectorAll("h3")).toHaveLength(1);
-    expect(host.querySelector("h3")?.textContent).toBe("Alpha");
+    expect(host.querySelectorAll("h2")).toHaveLength(1);
+    expect(host.querySelector("h2")?.textContent).toBe("Alpha");
     await click("Another");
-    expect(host.querySelectorAll("h3")).toHaveLength(1);
-    expect(host.querySelector("h3")?.textContent).toBe("Romans 8");
+    expect(host.querySelectorAll("h2")).toHaveLength(1);
+    expect(host.querySelector("h2")?.textContent).toBe("Romans 8");
     expect(host.textContent).toContain("Bible · About attention");
     await click("Another");
-    expect(host.querySelector("h3")?.textContent).toBe("Beta");
+    expect(host.querySelector("h2")?.textContent).toBe("Beta");
     await click("Another");
-    expect(host.querySelector("h3")?.textContent).toBe("Psalm 23");
+    expect(host.querySelector("h2")?.textContent).toBe("Psalm 23");
     await click("Previous");
     await click("Previous");
-    expect(host.querySelector("h3")?.textContent).toBe("Romans 8");
+    expect(host.querySelector("h2")?.textContent).toBe("Romans 8");
     await key("Enter");
     expect(push).toHaveBeenCalledWith("/read/passageid");
   });
@@ -473,12 +473,12 @@ describe("topic picker", () => {
       more: false,
       matches: [find("a1", "The quiet cost of interruptions", 7)],
     });
-    const heading = host.querySelector("h3");
+    const heading = host.querySelector("h2");
     expect(title()).toBe("The quiet cost of interruptions");
     expect(host.textContent).toContain("example.com · 7 min");
     expect(host.textContent).toContain("1 of 1");
     // The reason is still being written; the explained path is now asked.
-    expect(host.querySelector(".animate-pulse")).not.toBeNull();
+    expect(host.querySelector('[class*="animate-pulse"]')).not.toBeNull();
     expect(requests.map((r) => r.path)).toEqual(["find", "search"]);
 
     await answer("search", {
@@ -495,7 +495,7 @@ describe("topic picker", () => {
     });
     expect(host.textContent).toContain("Connects to your notes on deep work.");
     expect(host.querySelector(".animate-pulse")).toBeNull();
-    expect(host.querySelector("h3")).toBe(heading);
+    expect(host.querySelector("h2")).toBe(heading);
     await act(async () => {
       host.querySelector("input")?.dispatchEvent(
         new KeyboardEvent("keydown", {
@@ -518,7 +518,7 @@ describe("topic picker", () => {
     await settle();
     // No find answer yet: the title match is already the card.
     expect(title()).toBe("Slow cheese making");
-    const heading = host.querySelector("h3");
+    const heading = host.querySelector("h2");
     expect(host.textContent).toContain("1 of 1");
 
     await answer("find", {
@@ -530,7 +530,7 @@ describe("topic picker", () => {
       ],
     });
     // Same card, now with the search's other articles behind it, once each.
-    expect(host.querySelector("h3")).toBe(heading);
+    expect(host.querySelector("h2")).toBe(heading);
     expect(title()).toBe("Slow cheese making");
     expect(host.textContent).toContain("1 of 3");
     await click("Another");
@@ -755,7 +755,7 @@ describe("topic picker", () => {
       ],
     });
     expect(host.textContent).toContain("1 of 3+");
-    expect(host.querySelectorAll("h3")).toHaveLength(1);
+    expect(host.querySelectorAll("h2")).toHaveLength(1);
     await click("Another");
     await click("Another");
     expect(title()).toBe("Gamma");
@@ -832,7 +832,7 @@ describe("topic picker", () => {
       expect(
         host
           .querySelector('[role="listbox"]')
-          ?.contains(host.querySelector("h3")),
+          ?.contains(host.querySelector("h2")),
       ).toBe(true);
       await key("ArrowDown");
       expect(option.textContent).toContain("Beta");
@@ -877,7 +877,7 @@ describe("topic picker", () => {
       ];
       const options = () => [
         ...host.querySelectorAll<HTMLElement>(
-          '[role="listbox"] a[role="option"]',
+          '[role="listbox"] [role="group"] [role="option"]',
         ),
       ];
 
@@ -885,7 +885,9 @@ describe("topic picker", () => {
         noteHits.current = hits;
         await results();
         await settle();
-        const links = options().map((o) => o.getAttribute("href"));
+        const links = options().map((o) =>
+          o.querySelector("a")?.getAttribute("href"),
+        );
         expect(links).toEqual([
           "/read/z?quote=the+quoted+line&note=n1",
           "/read/y?quote=attention+is+scarce&p=3",
@@ -1083,7 +1085,7 @@ describe("topic picker", () => {
       "Nothing on attention fits in 5 minutes.",
     );
     expect(host.textContent).toContain("The shortest is 7 min");
-    expect(host.querySelector("h3")).toBeNull();
+    expect(host.querySelector("h2")).toBeNull();
     await click("Read it anyway");
     expect(push).toHaveBeenCalledWith("/read/b");
   });

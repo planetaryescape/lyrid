@@ -34,6 +34,27 @@ export function ScriptureStudyContent({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
+  const deleteTriggerRef = useRef<HTMLButtonElement>(null);
+  const keepRef = useRef<HTMLButtonElement>(null);
+  const wasConfirming = useRef(false);
+  const restoreDeleteFocus = useRef(false);
+  useEffect(() => {
+    if (confirmRemove && !wasConfirming.current) {
+      keepRef.current?.focus();
+    } else if (
+      !confirmRemove &&
+      wasConfirming.current &&
+      restoreDeleteFocus.current
+    ) {
+      restoreDeleteFocus.current = false;
+      deleteTriggerRef.current?.focus();
+    }
+    wasConfirming.current = confirmRemove;
+  }, [confirmRemove]);
+  const cancelRemove = () => {
+    restoreDeleteFocus.current = true;
+    setConfirmRemove(false);
+  };
   const mounted = useRef(true);
   const operation = useRef(false);
   useEffect(() => {
@@ -268,7 +289,14 @@ export function ScriptureStudyContent({
           </button>
         )}
         {confirmRemove ? (
-          <span>
+          <span
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.stopPropagation();
+                cancelRemove();
+              }
+            }}
+          >
             Delete this study? Your notes and marks will stay.{" "}
             <button
               type="button"
@@ -278,12 +306,13 @@ export function ScriptureStudyContent({
             >
               Delete
             </button>
-            <button type="button" onClick={() => setConfirmRemove(false)}>
+            <button ref={keepRef} type="button" onClick={cancelRemove}>
               Keep
             </button>
           </span>
         ) : (
           <button
+            ref={deleteTriggerRef}
             type="button"
             onClick={() => setConfirmRemove(true)}
             className="text-[var(--ink-muted)] underline underline-offset-4"

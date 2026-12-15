@@ -22,14 +22,17 @@ let disk: { size: number; lastModified: number } | null;
 let runtime: boolean;
 let worker: MockWorker;
 
+type WorkerMessage = AnswerMessage | { cancelled: true };
+type WorkerRequest = AnswerRequest | { kind: "cancel" };
+
 class MockWorker {
   terminate = vi.fn();
-  onmessage: ((event: { data: AnswerMessage }) => void) | null = null;
-  postMessage = vi.fn<(_: AnswerRequest) => void>();
+  onmessage: ((event: { data: WorkerMessage }) => void) | null = null;
+  postMessage = vi.fn<(_: WorkerRequest) => void>();
   constructor(readonly url: string) {
     worker = this;
   }
-  send(data: AnswerMessage) {
+  send(data: WorkerMessage) {
     this.onmessage?.({ data });
   }
 }
@@ -138,11 +141,17 @@ it("downloads only on request, tests the runtime, detects eviction and confirms 
   expect(node.textContent).toContain("Download · 2.4 GB");
 });
 
-it("keeps progress on stop and excludes a partial file from reading", async () => {
+it("keeps progress on stop via cooperative cancel and excludes a partial file from reading", async () => {
   await click("Download · 2.4 GB");
   disk = { size: ANSWER_SIZE / 2, lastModified: 1 };
+  worker.postMessage.mockImplementation((req) => {
+    if (req.kind === "cancel") {
+      queueMicrotask(() => worker.send({ cancelled: true }));
+    }
+  });
   await click("Stop");
-  expect(worker.terminate).toHaveBeenCalled();
+  expect(worker.postMessage).toHaveBeenCalledWith({ kind: "cancel" });
+  expect(worker.terminate).not.toHaveBeenCalled();
   expect(node.textContent).toContain("paused · 50%");
   const question = { instructions: "Explain", input: "The lake" };
   expect(
@@ -154,6 +163,26 @@ it("keeps progress on stop and excludes a partial file from reading", async () =
     "connection",
   );
   expect(node.textContent).toContain("Resume download");
+});
+
+it("falls back to worker.terminate when cooperative cancel times out", async () => {
+  vi.useFakeTimers();
+  try {
+    await click("Download · 2.4 GB");
+    disk = { size: ANSWER_SIZE / 2, lastModified: 1 };
+    const stopButton = [...node.querySelectorAll("button")].find(
+      (b) => b.textContent === "Stop",
+    );
+    await act(async () => {
+      stopButton?.click();
+      await vi.advanceTimersByTimeAsync(1600);
+    });
+    expect(worker.postMessage).toHaveBeenCalledWith({ kind: "cancel" });
+    expect(worker.terminate).toHaveBeenCalled();
+    expect(node.textContent).toContain("paused · 50%");
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("keeps a verified download available after a question exceeds its limit", async () => {

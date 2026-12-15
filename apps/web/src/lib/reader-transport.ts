@@ -58,22 +58,13 @@ export async function postReaderRequest(
     );
   if (transport.site && transport.now() >= directPausedUntil) {
     let token: string | null = null;
-    const wait = new AbortController();
-    const timer = setTimeout(
-      () =>
-        wait.abort(new DOMException("Token wait timed out", "TimeoutError")),
-      TOKEN_WAIT_MS,
-    );
     try {
-      // Only this waiter times out; the session's shared refresh stays alive.
       token = await abortable(
         transport.getToken(),
-        AbortSignal.any([signal, wait.signal]),
+        AbortSignal.any([signal, AbortSignal.timeout(TOKEN_WAIT_MS)]),
       );
     } catch (error) {
       if (signal.aborted) throw error;
-    } finally {
-      clearTimeout(timer);
     }
     signal.throwIfAborted();
     if (token) {
