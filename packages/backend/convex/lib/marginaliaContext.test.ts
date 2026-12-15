@@ -393,6 +393,7 @@ describe("bounded private marginalia recall", () => {
     expect(calls).toBe(4);
     expect(f.queries.map((query) => query.name)).toEqual([
       "marginaliaRecall:authorize",
+      "sharedCommentary:getSharedEmbeddings",
     ]);
   });
 
@@ -624,7 +625,11 @@ describe("bounded private marginalia recall", () => {
       ),
     ).toBe(true);
     expect(
-      f.queries.every((query) => query.name.startsWith("marginaliaRecall:")),
+      f.queries.every(
+        (query) =>
+          query.name.startsWith("marginaliaRecall:") ||
+          query.name === "sharedCommentary:getSharedEmbeddings",
+      ),
     ).toBe(true);
     // Empty highlight/thread pages are independent queries, not second paginate
     // calls hidden in the notes query's transaction.

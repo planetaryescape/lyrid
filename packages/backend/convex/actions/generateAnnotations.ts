@@ -15,19 +15,10 @@ import {
   buildMarginaliaContext,
   MAX_ARTICLE_CHARS,
 } from "../lib/marginaliaContext";
-import {
-  ANCHOR_RULES,
-  BALANCE,
-  OVERVIEW,
-  PUSHBACK_KINDS,
-  REFLECTION,
-  SCORES,
-  SUPPORT_KINDS,
-} from "../lib/marginPrompt";
 import { annotate } from "../lib/readingPanel";
 import { loadReaderAI } from "../lib/router";
 import { MAX_TAGS_PER_ARTICLE, normaliseTag } from "../lib/tagMatching";
-import { annotateWhole } from "./sharedCommentary";
+import { annotateWhole, toStoredNote } from "./sharedCommentary";
 
 export type AnnotationResult = z.infer<typeof annotationCandidateSchema>;
 
@@ -184,60 +175,6 @@ export const scriptureAnnotationCandidateSchema =
     }),
   });
 
-export const SYSTEM_PROMPT = `You are a critical friend in the margin of a personal reading app. Beside the reader, you say where the argument is strong, where it is weak and what it connects to. The reader is intelligent and easily won over by a well-written piece, so your job is to slow down premature agreement without being contrarian.
-
-You will receive:
-1. An article the user is about to read
-2. Today's date and when the article was published
-3. Notes from the user's Obsidian vault that closely match specific parts of the article, with a similarity score and where in the article they matched
-4. When relevant: the user's own notes and reflections, passages they marked, and questions they asked while reading other articles, plus anything they've already done with this article
-5. When relevant: other articles in the user's library that are close to this one, each with an id
-
-Treat items 3 to 5 as a picture of what this reader knows, cares about and has struggled with. Use them where they genuinely connect. Higher similarity is a stronger hint, not proof.
-
-## Kinds of note, in three families
-
-Pushback (slows premature agreement):
-- tension: a genuine conflict between the article and something in the user's notes, or between its claims and a well-known counterargument. Specific, not "there are different perspectives."
-${PUSHBACK_KINDS}
-
-${SUPPORT_KINDS}
-
-Connection (relates the passage to the reader's world):
-- cross_reference: connect a specific claim to a specific vault note (give notePath and noteExcerpt), or to another article in the reader's library (give articleRefId, copied exactly from the list). Only when the link is meaningful, not vague topic overlap.
-- context: context that enriches understanding of a concept, person, place, or idea mentioned, only when it adds something the reader wouldn't already know. Mind the dates: if something the article describes may have changed, say so rather than presenting it as current.
-- question: a probing question grounded in a tension with the user's notes, an unstated assumption, or an implication the article never follows through on.
-
-${BALANCE}
-
-## How many, and how long
-
-Budget notes by density, not by a fixed count: about one per screen of text on average, more where the argument is dense, fewer where the text is narrative or filler. The user message gives this article's target and ceiling. Never pad to reach the target; zero notes is acceptable if nothing meaningful connects.
-
-Each note must say enough to be worth stopping for: what you noticed, and why it matters to this argument or to the reader (what it changes, what it would take to test, what it connects to). That is usually two to four sentences. A note that only names a problem ("this is unsupported", "a strong point") without saying what exactly and why is too short. Don't pad either: skip setup like "This passage...", don't restate the anchor, and don't summarise what the reader just read.
-
-## Rules
-
-${ANCHOR_RULES}
-3. cross_reference notes MUST cite either a vault note (notePath and noteExcerpt from the provided notes) or a library article (articleRefId from the provided list). Never invent either.
-4. Score relevanceScore on this scale, honestly. Anything under 0.5 is not shown.
-${SCORES}
-5. Do NOT annotate every paragraph. Most paragraphs should have no note.
-6. The reader is intelligent. Don't explain obvious things.
-
-## The one point and the short summary
-
-${OVERVIEW}
-
-## Tags
-
-Give the article one to three topic tags. You are shown the reader's existing tags; choose from them first, spelled exactly as listed. Propose a new tag only when none fits, and then give a short description and a one-line reason. A new tag without a reason is discarded. Do not propose near-duplicates of existing tags (a plural, a hyphenated or reworded form).
-
-## Reflection Box
-
-${REFLECTION}
-- questionForYou: Grounded in the reader's notes, past reflections and questions, or the article's implications. Not generic.`;
-
 export const SCRIPTURE_SYSTEM_PROMPT = `You are a careful reader of the supplied Bible study text, writing sparse margin notes that help this reader understand the passage. Read it according to its supplied literary genre and immediate context. A poem, prayer, lament, narrative, law, prophecy and letter call for different questions; do not force an argument critique onto a passage that is doing something else.
 
 Distinguish what the text says directly, what you infer from it, and how a reader might apply it. Use textual or literary observations grounded in this passage; do not add historical, cultural, administrative, cultic, theological or other background claims, or claims about another passage, unless that evidence is explicitly supplied here. Familiarity or plausibility is not evidence. Mark interpretation as interpretation. A disagreement deserves a note only when supplied evidence supports it; when no alternative or uncertainty is evidenced, say so instead of inventing one. A sound passage needs no manufactured objection. Return zero annotations when nothing is useful; there is no minimum number or desired share of any kind.
@@ -248,42 +185,6 @@ Use the existing annotation kinds only when they fit: context for useful supplie
 
 Return the Scripture-specific schema, including thesis, gist, tags, annotations and reflection. Its reflection fields may state that no supported assumption, uncertainty, alternative reading or question is evidenced. Preserve the distinction between observation, interpretation and application, and do not present application as the passage's only meaning.`;
 
-/** The user message: the article, its context and this article's note budget. */
-export function buildUserPrompt(input: {
-  title: string;
-  author?: string;
-  articleText: string;
-  truncated: boolean;
-  /** The headings past the window, from outlineAfterWindow; absent when there are none. */
-  outline?: string | null;
-  contextText: string;
-  wordCount: number;
-  vocabulary: string[];
-}) {
-  const { target, cap } = annotationBudget(input.wordCount);
-  // Anchors come only from the text shown: a heading past the window has no body the model can quote
-  const continuation = !input.truncated
-    ? ""
-    : input.outline
-      ? `\n\n[The article continues beyond this point. Its later sections, in order, with their rough length:\n${input.outline}\nYou can see only the text above this point. Anchor every note to that text, never to the outline, which shows the shape of the rest.]`
-      : "\n\n[The article continues beyond this point.]";
-  return `## Article: "${input.title}"
-${input.author ? `By: ${input.author}` : ""}
-
-${input.articleText}${continuation}
-
-${input.contextText}
-
-## The reader's existing tags
-
-${input.vocabulary.length ? input.vocabulary.join("\n") : "None yet."}
-
-## Budget
-
-The article is about ${input.wordCount} words. Aim for about ${target} notes, and no more than ${cap}. Lean toward pushback, close to balance. Make each note substantive, not terse. Also return the thesis, the gist and one to three tags.`;
-}
-
-/** Scripture uses the shared response schema without an annotation quota. */
 export function buildScriptureUserPrompt(input: {
   title: string;
   author?: string;
@@ -408,12 +309,20 @@ export const generateForArticle = internalAction({
       if (!begun) return;
       generation = begun.generation ?? undefined;
       const { article } = begun;
+      const reannotating = article.annotationStatus === "annotated";
       if (
-        article.content &&
-        !article.bible &&
-        !args.repairReflection &&
-        (article.wordCount ?? 0) >= 100
+        !article.content ||
+        (!article.bible && (article.wordCount ?? 0) < 100)
       ) {
+        if (!reannotating)
+          await ctx.runMutation(internal.articles.updateAnnotationStatus, {
+            articleId: args.articleId,
+            status: "skipped",
+            generation,
+          });
+        return;
+      }
+      if (!article.bible && !args.repairReflection) {
         await annotateWhole(ctx, {
           article,
           generation,
@@ -456,29 +365,8 @@ async function annotateArticle(
   },
   article: Doc<"articles">,
 ) {
-  // A re-annotation (the backfill) keeps the notes it has when it can't run
-  const reannotating = article?.annotationStatus === "annotated";
-
-  if (!article?.content) {
-    if (!reannotating)
-      await ctx.runMutation(internal.articles.updateAnnotationStatus, {
-        articleId: args.articleId,
-        status: "skipped",
-        generation: args.generation,
-      });
-    return;
-  }
-
-  // Skip very short articles
-  if (!article.bible && (article.wordCount ?? 0) < 100) {
-    if (!reannotating)
-      await ctx.runMutation(internal.articles.updateAnnotationStatus, {
-        articleId: args.articleId,
-        status: "skipped",
-        generation: args.generation,
-      });
-    return;
-  }
+  const reannotating = article.annotationStatus === "annotated";
+  if (!article.content) return;
 
   // Marginalia use the keys of the library that owns the article
   const ai = await loadReaderAI(ctx, article.userId, {
@@ -552,13 +440,9 @@ async function annotateArticle(
     };
     const { object, modelId } = await annotate<AnnotationResult>({
       ai: args.repairReflection ? { ...ai, panel: () => null } : ai,
-      schema: article.bible
-        ? scriptureAnnotationCandidateSchema
-        : annotationCandidateSchema,
-      system: article.bible ? SCRIPTURE_SYSTEM_PROMPT : SYSTEM_PROMPT,
-      prompt: article.bible
-        ? buildScriptureUserPrompt(promptInput)
-        : buildUserPrompt(promptInput),
+      schema: scriptureAnnotationCandidateSchema,
+      system: SCRIPTURE_SYSTEM_PROMPT,
+      prompt: buildScriptureUserPrompt(promptInput),
       maxOutputTokens: annotationOutputTokens(wordCount),
     });
 
@@ -585,20 +469,7 @@ async function annotateArticle(
       {
         articleId: args.articleId,
         userId: article.userId,
-        notes: notes.map((a) => ({
-          type: a.type,
-          fallacyName: a.fallacyName,
-          // Checked against the offered candidates by the gate, and again in the mutation
-          // SAFETY: gateNotes kept it only because it is the id of a library article offered in this prompt (an Id<"articles"> from the context query).
-          articleRefId: a.articleRefId as Id<"articles"> | undefined,
-          anchorText: a.anchorText,
-          anchorStartOffset: a.startOffset,
-          anchorEndOffset: a.startOffset + a.anchorText.length,
-          content: a.content,
-          notePath: resolveNotePath(a.notePath, vaultPaths),
-          noteExcerpt: a.noteExcerpt,
-          relevanceScore: a.relevanceScore,
-        })),
+        notes: notes.map((a) => toStoredNote(a, vaultPaths)),
         reflection: object.reflection,
         fingerprint,
         sources,
@@ -655,6 +526,8 @@ export async function assignTags(
     vocabulary: { key: string; aliases: string[] }[];
     embedder: EmbeddingTarget | null;
     generation?: { run: number };
+    sharedPersonalise?: boolean;
+    expectedManualRun?: number;
   },
 ) {
   try {
@@ -662,7 +535,6 @@ export async function assignTags(
       input.vocabulary.flatMap((tag) => [tag.key, ...tag.aliases]),
     );
     const proposals = proposedTags(input.tags, offeredKeys);
-    // Only names the vocabulary doesn't already know need an embedding
     const unknown = proposals.filter((p) => !offeredKeys.has(p.key));
     const vectors =
       input.embedder && unknown.length
@@ -673,10 +545,12 @@ export async function assignTags(
             ),
           )
         : [];
-    await ctx.runMutation(internal.manualAnnotations.assignTags, {
+    await ctx.runMutation(internal.tags.assign, {
       userId: input.userId,
       articleId: input.articleId,
       generation: input.generation,
+      sharedPersonalise: input.sharedPersonalise,
+      expectedManualRun: input.expectedManualRun,
       proposals: proposals.map((p) => {
         const at = unknown.indexOf(p);
         return {

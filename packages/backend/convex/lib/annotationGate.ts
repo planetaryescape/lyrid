@@ -54,7 +54,7 @@ export interface GatedNote extends Omit<CandidateNote, "type"> {
   startOffset: number;
 }
 
-export interface GateRejections {
+interface GateRejections {
   kind: number;
   anchor: number;
   relevance: number;

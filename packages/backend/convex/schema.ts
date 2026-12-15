@@ -37,6 +37,7 @@ import {
   followUpSourceOutcomeValidator,
   studyAnswerValidator,
 } from "./lib/scriptureStudyFollowUps";
+import { sharedEmbeddings, sharedNarrations } from "./lib/sharedCache";
 import { commentaryReaders, sharedCommentaries } from "./lib/sharedCommentary";
 import { sharedTextFields, sharedTexts } from "./lib/sharedText";
 import { tagAliasTables } from "./lib/tagAliasSchema";
@@ -2026,8 +2027,8 @@ export default defineSchema({
     createdAt: v.number(),
   }).index("by_user_kind_subject", ["userId", "kind", "subject"]),
 
-  // Two active tags that look like one topic. Never acted on until the reader
-  // accepts: `into` keeps its name, `from` becomes an alias of it.
+  sharedEmbeddings,
+  sharedNarrations,
   tagMergeSuggestions: defineTable({
     userId: v.string(),
     into: v.id("tags"),

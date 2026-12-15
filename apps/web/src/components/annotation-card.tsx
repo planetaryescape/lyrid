@@ -10,13 +10,16 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  EyeOff,
+  MessageCircle,
   Trash2,
 } from "lucide-react";
 import { useState } from "react";
-import { type CopiedSource, copyMarginNote } from "@/lib/margin-copy";
+import type { CopiedSource } from "@/lib/margin-copy";
 import { type AnnotationKind, kindLabel, kindOf } from "@/lib/margin-kinds";
 import { isTypingTarget, overlayOpen, singleKeysOff } from "@/lib/shortcuts";
 import { invalidateTopicSearchCache } from "@/lib/topic-search-cache";
+import { useCopyMarginNote } from "@/lib/use-copy-margin-note";
 import { cn, obsidianLink } from "@/lib/utils";
 import { CompanionAnswer } from "./companion-answer";
 import { InlineError } from "./in-place";
@@ -31,14 +34,43 @@ export interface Reflection {
   bodyDeferred?: boolean;
 }
 
-/** Only an opened annotation card hydrates the reflections attached to it. */
-function DeferredReflection({ id }: { id: string }) {
+function DeferredReflection({
+  id,
+  fallback,
+}: {
+  id: string;
+  fallback: string;
+}) {
   const body = useQuery(api.userNotes.getBody, {
-    // SAFETY: the ID comes from an authenticated note-preview DTO; Convex validates ownership again.
     noteId: id as Id<"userNotes">,
   });
-  if (body === undefined) return <span role="status">Loading reflection…</span>;
+  if (body === undefined) {
+    if (typeof navigator !== "undefined" && navigator.onLine === false)
+      return <>{fallback || "Available when you are back online."}</>;
+    return <span role="status">Loading reflection…</span>;
+  }
   return <>{body?.contentPlain ?? "This reflection is no longer available."}</>;
+}
+
+function ObsidianNoteLink({
+  notePath,
+  className,
+}: {
+  notePath: string;
+  className?: string;
+}) {
+  return (
+    <a
+      href={obsidianLink(notePath)}
+      className={cn(
+        "inline-flex items-center gap-1 text-[12px] font-medium text-[var(--card-accent)] hover:underline",
+        className,
+      )}
+    >
+      {notePath.replace(/\.md$/, "").split("/").pop()}
+      <ArrowUpRight size={12} />
+    </a>
+  );
 }
 
 function formatWhen(timestamp: number) {
@@ -59,20 +91,15 @@ export interface AnnotationCardData {
   _id: string;
   type: AnnotationKind;
   fallacyName?: string;
-  /** Another article in the reader's library this connection points at. */
   articleRefId?: string;
   anchorText: string;
   content: string;
   notePath?: string;
   noteExcerpt?: string;
+  isShared?: boolean;
 }
 
-/**
- * The library article a connection points at: its title, length and whether
- * it is read, with Save for later. Never a link, because following it would
- * take the reader off the page (D-DES-040).
- */
-export function ConnectedArticle({
+function ConnectedArticle({
   annotationId,
 }: {
   annotationId: Id<"annotations">;
@@ -176,6 +203,8 @@ export function AnnotationCard({
   kept,
   keeping,
   onKeep,
+  onDiscuss,
+  onDismiss,
   source,
   place,
   onStep,
@@ -189,6 +218,8 @@ export function AnnotationCard({
   kept: boolean;
   keeping: boolean;
   onKeep: () => void;
+  onDiscuss?: () => void;
+  onDismiss?: () => void;
   source?: CopiedSource;
   place?: { index: number; total: number };
   onStep?: (delta: 1 | -1) => void;
@@ -197,11 +228,9 @@ export function AnnotationCard({
   layoutVersion: number;
   onClose: () => void;
   onJump: (index: number) => void;
-  /** Sits in the sidenote column, which places it. */
   inline?: boolean;
   scripture?: boolean;
 }) {
-  // A kind this build doesn't know draws as a plain pencil note
   const kind = kindOf(annotation.type);
   const label = kindLabel(annotation.type, annotation);
   const prompt = kind?.prompt ?? "Add your thoughts…";
@@ -209,19 +238,7 @@ export function AnnotationCard({
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const [copyFailed, setCopyFailed] = useState(false);
-
-  const copy = async () => {
-    try {
-      await copyMarginNote(annotation, source);
-      setCopyFailed(false);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
-    } catch {
-      setCopyFailed(true);
-    }
-  };
+  const { copied, copyFailed, copy } = useCopyMarginNote(annotation, source);
 
   const submit = async () => {
     const text = draft.trim();
@@ -260,25 +277,13 @@ export function AnnotationCard({
           </blockquote>
           {annotation.notePath && (
             <figcaption className="mt-2">
-              <a
-                href={obsidianLink(annotation.notePath)}
-                className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--card-accent)] hover:underline"
-              >
-                {annotation.notePath.replace(/\.md$/, "").split("/").pop()}
-                <ArrowUpRight size={12} />
-              </a>
+              <ObsidianNoteLink notePath={annotation.notePath} />
             </figcaption>
           )}
         </figure>
       )}
       {!annotation.noteExcerpt && annotation.notePath && (
-        <a
-          href={obsidianLink(annotation.notePath)}
-          className="mt-3 inline-flex items-center gap-1 text-[12px] font-medium text-[var(--card-accent)] hover:underline"
-        >
-          {annotation.notePath.replace(/\.md$/, "").split("/").pop()}
-          <ArrowUpRight size={12} />
-        </a>
+        <ObsidianNoteLink notePath={annotation.notePath} className="mt-3" />
       )}
       {reflections.length > 0 && (
         <div className="mt-4 pt-3 border-t border-[var(--reader-border)] space-y-3">
@@ -294,7 +299,10 @@ export function AnnotationCard({
             >
               <p className="font-serif text-[15px] leading-relaxed whitespace-pre-wrap text-[var(--reader-fg)]">
                 {reflection.bodyDeferred ? (
-                  <DeferredReflection id={reflection._id} />
+                  <DeferredReflection
+                    id={reflection._id}
+                    fallback={reflection.contentPlain}
+                  />
                 ) : (
                   reflection.contentPlain
                 )}
@@ -308,7 +316,7 @@ export function AnnotationCard({
                   onClick={() => onDeleteReflection(reflection._id)}
                   className={cn(
                     cardIconButton,
-                    "w-5 h-5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
+                    "w-5 h-5 opacity-60 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100",
                   )}
                   aria-label="Delete reflection"
                   title="Delete"
@@ -334,6 +342,17 @@ export function AnnotationCard({
             thing="note"
             onKeep={onKeep}
           />
+          {onDiscuss && (
+            <button
+              type="button"
+              onClick={onDiscuss}
+              className={cardIconButton}
+              title="Discuss this note"
+              aria-label="Discuss this note"
+            >
+              <MessageCircle size={14} />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void copy()}
@@ -343,6 +362,17 @@ export function AnnotationCard({
           >
             {copied ? <Check size={14} /> : <Copy size={14} />}
           </button>
+          {onDismiss && (
+            <button
+              type="button"
+              onClick={onDismiss}
+              className={cardIconButton}
+              title="Hide this note"
+              aria-label="Hide this note"
+            >
+              <EyeOff size={14} />
+            </button>
+          )}
         </span>
       </div>
       {copyFailed && (

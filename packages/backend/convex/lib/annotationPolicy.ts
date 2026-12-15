@@ -1,7 +1,7 @@
 // Marginalia cost real model time, so only articles the reader will realistically
 // read are annotated straight away. Longer ones wait ("deferred") until the desk
 // is about to offer them (D-DES-056).
-export const ANNOTATE_AT_IMPORT_MAX_MINUTES = 20;
+const ANNOTATE_AT_IMPORT_MAX_MINUTES = 20;
 
 /** How many deferred articles one lookahead call may start. */
 export const LOOKAHEAD_COUNT = 3;

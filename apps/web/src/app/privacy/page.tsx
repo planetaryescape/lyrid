@@ -67,16 +67,17 @@ export default function PrivacyPage() {
         When two readers add the same text, Marginalia stores one copy of it,
         and each reader reaches that copy only through their own library.
         Marginalia writes its margin notes, main point, closing prompts, full
-        summary and idea map once, and gives the same result to both. A nearly
-        identical copy from the same link can receive the same margin notes.
-        This shared reading is written from the text alone. It contains no
-        title, link, note, highlight, question, reply or rating. The summaries
-        of a book and its parts are also written once, from the text and the
-        title of the book, for readers whose copies have the same title. Another
-        reader receives a shared reading only by adding the same text
-        themselves. A reading that is ready when you add a text shows that
-        another reader has that text, but not who. Margin notes that use your
-        own notes and library are written separately and stay in your library.
+        summary, idea map, search vectors and prepared read-aloud text once, and
+        gives the same result to both. A nearly identical copy from the same
+        link can receive the same margin notes. This shared reading is written
+        from the text alone. It contains no title, link, note, highlight,
+        question, reply or rating. The summaries of a book and its parts are
+        also written once, from the text and the title of the book, for readers
+        whose copies have the same title. Another reader receives a shared
+        reading only by adding the same text themselves. A reading that is ready
+        when you add a text shows that another reader has that text, but not
+        who. Margin notes that use your own notes and library are written
+        separately and stay in your library.
       </p>
       <p>
         When you enable an online model, it can receive reading text, questions,

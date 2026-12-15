@@ -326,30 +326,6 @@ describe("annotations.referencedArticle", () => {
   });
 });
 
-describe("annotations.libraryCandidates", () => {
-  it("returns only the library's own articles, with a short excerpt", async () => {
-    const f = await setup();
-    const long = await f.t.run((ctx) =>
-      addArticle(ctx, OWNER, "long", {
-        excerpt: undefined,
-        content: `${"word ".repeat(200)}`,
-      }),
-    );
-    const found = await f.t.query(internal.annotations.libraryCandidates, {
-      userId: OWNER,
-      articleIds: [f.other, f.theirs, long],
-    });
-    expect(found.map((c) => c.id).sort()).toEqual([f.other, long].sort());
-    expect(
-      found.find((c) => c.id === long)?.excerpt.length,
-    ).toBeLessThanOrEqual(280);
-    expect(found.find((c) => c.id === f.other)).toMatchObject({
-      title: "Article other",
-      minutes: 7,
-    });
-  });
-});
-
 describe("older margins", () => {
   it("keep listing: rows without the new fields and with the original kinds", async () => {
     const f = await setup();
@@ -379,6 +355,26 @@ describe("older margins", () => {
     });
     expect(listed).toHaveLength(4);
     expect(listed.every((a) => a.articleRefId === undefined)).toBe(true);
+    const presentation = await f.owner.query(
+      api.annotations.listPresentationByArticle,
+      {
+        articleId: f.articleId,
+        paginationOpts: { numItems: 20, cursor: null },
+      },
+    );
+    expect(presentation.page).toHaveLength(4);
+    expect(presentation.page.every((row) => row.isShared === false)).toBe(true);
+    await f.owner.mutation(api.annotations.markDismissed, {
+      annotationId: presentation.page[0]._id,
+    });
+    const afterDismiss = await f.owner.query(
+      api.annotations.listPresentationByArticle,
+      {
+        articleId: f.articleId,
+        paginationOpts: { numItems: 20, cursor: null },
+      },
+    );
+    expect(afterDismiss.page).toHaveLength(3);
   });
 });
 

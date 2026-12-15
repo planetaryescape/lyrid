@@ -4,22 +4,21 @@
  */
 export const MAX_ARTICLE_CHARS = 120_000;
 
-// The article is searched section by section so a claim deep in the piece can
-// find its own matches, not just whatever the introduction is about. Reading
-// alongside (rung 2f) annotates the same sections one at a time.
-export const USUAL_SECTIONS = 12;
+const USUAL_SECTIONS = 12;
 const MIN_SECTION_CHARS = 3_000;
+const QUEUE_NEXT_AT = 0.4;
+const SECTION_OPENING_WORDS = 8;
 
-/** How far through a section the reader is when the next one is queued. */
-export const QUEUE_NEXT_AT = 0.4;
-
-export interface SectionRange {
+interface SectionRange {
   index: number;
   /** Offsets into the text that was split; `text` is the trimmed slice. */
   start: number;
   end: number;
   text: string;
 }
+
+export const sectionOpening = (text: string): string =>
+  text.split(/\s+/).slice(0, SECTION_OPENING_WORDS).join(" ");
 
 /** The sections of an article's text, with where each one sits in it. */
 export function sectionRanges(text: string): SectionRange[] {

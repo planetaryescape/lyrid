@@ -14,6 +14,7 @@ import {
   validateNarrationInput,
 } from "./lib/narration";
 import { loadReaderAI } from "./lib/router";
+import { narrationKey } from "./lib/sharedCache";
 import { providerObjectSchema } from "./lib/structuredOutput";
 import { requireReaderLimit } from "./limits";
 
@@ -58,6 +59,15 @@ export const prepare = action({
       throw new ConvexError(RETRY);
     }
     await requireReaderLimit(ctx, ctx.readerId, "speechPreparation");
+    const cacheKey = await narrationKey(source, args.kind, args.lang);
+    const cached = await ctx.runQuery(
+      internal.sharedCommentary.getSharedNarration,
+      { key: cacheKey, version: NARRATION_VERSION },
+    );
+    if (cached !== null) {
+      await assertArticle();
+      return { text: cached, version: NARRATION_VERSION };
+    }
     let text: string;
     try {
       const ai = await loadReaderAI(ctx, ctx.readerId, { roles: ["quick"] });
@@ -81,11 +91,8 @@ export const prepare = action({
         deadlineMs: 20_000,
         denyDataCollection: true,
       });
-      // Revalidate even when a mocked or future generation helper skips parsing.
       text = validateNarration(source, result.object, args.kind);
     } catch (error) {
-      // Only our fixed reader sentences may escape; upstream errors can contain
-      // prompts, model prose and credentials. No raw-error/prose logging.
       if (
         error instanceof ConvexError &&
         typeof error.data === "string" &&
@@ -97,6 +104,11 @@ export const prepare = action({
       throw new ConvexError(RETRY);
     }
     await assertArticle();
+    await ctx.runMutation(internal.sharedCommentary.putSharedNarration, {
+      key: cacheKey,
+      version: NARRATION_VERSION,
+      text,
+    });
     return { text, version: NARRATION_VERSION };
   },
 });

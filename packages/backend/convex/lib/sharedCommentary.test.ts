@@ -9,7 +9,7 @@ describe("articleAddress", () => {
     for (const link of [
       "https://www.example.com/post/",
       "http://example.com/post#comments",
-      "https://example.com/post?utm_source=mail&fbclid=1&gclid=2&mc_cid=3",
+      "https://example.com/post?utm_source=mail&fbclid=1&gclid=2&mc_cid=3&msclkid=4&igshid=5&mkt_tok=6&ref_src=tw",
     ])
       expect(articleAddress(link)).toBe("example.com/post");
     expect(articleAddress("https://example.com/post?b=2&a=1")).toBe(
