@@ -106,14 +106,17 @@ Include owner/auth component records in backups. Rolling back only the frontend 
 
 ## Current deployment
 
-**2026-12-15 Web security headers, CSP, accessibility, and PWA pass:** the Vercel frontend `dpl_krBWC4sRBrcoTTxjcmWgc1Kngtik` runs `8d73675c` (#170, #171, #172; CSP decision recorded in #174). The Convex backend `stoic-hare-718` stays at `1ec6b70` (#163). To roll back the website, promote `dpl_Ah6hbmuiAuMqZEuLGAp5zQyR95un`. Verify the live headers and closed image proxy after a web deploy:
+**2026-12-15 Instant Notes map and list navigation:** the Convex backend `stoic-hare-718` and the Vercel frontend `dpl_DUWZH2ZsRUJ8Leox8mkCQ7srNCTV` both run `6d5b1d17` (#173). The snapshot before that backend update is `marginalia-before-6d5b1d1.zip`. To roll back the website, promote `dpl_krBWC4sRBrcoTTxjcmWgc1Kngtik`. Verify the live headers, Notes route, auth session endpoint, and closed image proxy after a web deploy:
 
 ```bash
-curl -sI https://reader.bhekani.com/ | grep -iE '^(content-security-policy|strict-transport-security|x-content-type-options|x-frame-options|referrer-policy|permissions-policy|cross-origin-opener-policy|cross-origin-resource-policy):'
+curl -sI https://reader.bhekani.com/notes | grep -iE '^(HTTP/|content-security-policy:|strict-transport-security:|x-content-type-options:|x-frame-options:|referrer-policy:|permissions-policy:|cross-origin-opener-policy:|cross-origin-resource-policy:)'
+curl -s -o /dev/null -w '%{http_code}\n' https://reader.bhekani.com/api/auth/get-session
 curl -sI 'https://reader.bhekani.com/_next/image?url=https%3A%2F%2Fexample.com%2Fa.png&w=64&q=75' | head -n 1
 ```
 
-Expect all eight security headers and `HTTP/2 404` on `/_next/image`. See [the release](releases/2026-12-15-web-modern-guidance.md).
+Expect `HTTP/2 200` with all eight security headers on `/notes`, `200` on `GET /api/auth/get-session`, and `HTTP/2 404` on `/_next/image`. See [the release](releases/2026-12-15-instant-notes-map.md).
+
+**Earlier on 2026-12-15, Web security headers, CSP, accessibility, and PWA pass:** the Vercel frontend `dpl_krBWC4sRBrcoTTxjcmWgc1Kngtik` ran `8d73675c` (#170, #171, #172; CSP decision recorded in #174). The Convex backend `stoic-hare-718` stayed at `1ec6b70` (#163). To roll back to the prior website, promote `dpl_Ah6hbmuiAuMqZEuLGAp5zQyR95un`. See [the release](releases/2026-12-15-web-modern-guidance.md).
 
 **Earlier on 2026-12-15, Shared library hardening, shared caches, and margin discussions:** the backend `stoic-hare-718` (16:28:57 UTC) and the Vercel frontend `dpl_Ah6hbmuiAuMqZEuLGAp5zQyR95un` (16:37:04 UTC) both ran `1ec6b70` (#163). The snapshot before that backend update is `marginalia-before-shared-upgrades-2026-12-15.zip`. To roll back the website, promote `dpl_DSZvnHvYeUNbT88kE1HEcvej2JAQ`. See [the release](releases/2026-12-15-shared-library-upgrades.md).
 
