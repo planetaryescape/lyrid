@@ -106,6 +106,7 @@ export function createFollower(onChange: () => void): Follower {
   let current: HTMLElement | null = null;
   let progress = 0;
   let recheckFrame = 0;
+  let layoutFrame = 0;
   let recheckPending = false;
   let observer: ResizeObserver | undefined;
   let visual: VisualViewport | null | undefined;
@@ -142,14 +143,26 @@ export function createFollower(onChange: () => void): Follower {
     recheckPending = false;
     cancelAnimationFrame(recheckFrame);
     recheckFrame = 0;
+    cancelAnimationFrame(layoutFrame);
+    layoutFrame = 0;
     land();
     onChange();
+  };
+  const scheduleLayoutCheck = () => {
+    if (layoutFrame || !watching || !following) return;
+    layoutFrame = requestAnimationFrame(() => {
+      layoutFrame = 0;
+      if (!watching || !following) return;
+      if (layoutChanged()) {
+        layoutUntil = Date.now() + SETTLE_MS;
+        recheck();
+      }
+    });
   };
   const land = () => {
     flight = null;
     clearTimeout(flightTimer);
     clearTimeout(settleTimer);
-    // A viewport change that arrived mid-flight was dropped: look again now
     if (recheckPending) {
       recheckPending = false;
       if (watching && following) recheckSoon();
@@ -160,18 +173,11 @@ export function createFollower(onChange: () => void): Follower {
     const moved = y !== lastY;
     lastY = y;
     if (!following) return;
-    const layout = layoutChanged();
     if (!moved) {
-      if (layout) onLayout();
+      scheduleLayoutCheck();
       return;
     }
-    const manual = Date.now() < inputUntil;
-    if (
-      document.visibilityState === "hidden" ||
-      (!manual && (layout || Date.now() < layoutUntil))
-    ) {
-      // Resize, image loading and browser chrome can move the document without
-      // browsing intent. Re-measure after layout, rather than releasing Follow.
+    if (document.visibilityState === "hidden") {
       if (flight) {
         flight.lo = Math.min(flight.lo, y);
         flight.hi = Math.max(flight.hi, y);
@@ -181,29 +187,46 @@ export function createFollower(onChange: () => void): Follower {
       recheckSoon();
       return;
     }
+    const manual = Date.now() < inputUntil;
     if (manual) {
       release();
       return;
     }
-    if (!flight) {
-      release();
+    if (Date.now() < layoutUntil) {
+      if (flight) {
+        flight.lo = Math.min(flight.lo, y);
+        flight.hi = Math.max(flight.hi, y);
+        flight.arrived = false;
+        recheckPending = true;
+      }
+      recheckSoon();
       return;
     }
-    const atTarget = Math.abs(y - flight.target) <= TOLERANCE;
-    // Off the path, or moving away from a target it had already reached: the reader
-    if (
-      y < flight.lo - TOLERANCE ||
-      y > flight.hi + TOLERANCE ||
-      (flight.arrived && !atTarget)
-    ) {
-      release();
+    if (flight) {
+      const atTarget = Math.abs(y - flight.target) <= TOLERANCE;
+      const onPath =
+        y >= flight.lo - TOLERANCE &&
+        y <= flight.hi + TOLERANCE &&
+        (!flight.arrived || atTarget);
+      if (onPath) {
+        if (atTarget) flight.arrived = true;
+        scheduleLayoutCheck();
+        clearTimeout(settleTimer);
+        settleTimer = setTimeout(land, SETTLE_MS);
+        return;
+      }
+    }
+    if (layoutChanged()) {
+      if (flight) {
+        flight.lo = Math.min(flight.lo, y);
+        flight.hi = Math.max(flight.hi, y);
+        flight.arrived = false;
+        recheckPending = true;
+      }
+      recheckSoon();
       return;
     }
-    if (atTarget) flight.arrived = true;
-    // A smooth scroll keeps producing frames until it is done, so the player
-    // keeps ownership until the page has been still for a moment (or `scrollend`)
-    clearTimeout(settleTimer);
-    settleTimer = setTimeout(land, SETTLE_MS);
+    release();
   };
 
   /**
@@ -246,7 +269,7 @@ export function createFollower(onChange: () => void): Follower {
     recheckSoon();
   };
   const onVisualScroll = () => {
-    if (layoutChanged()) onLayout();
+    scheduleLayoutCheck();
   };
   const onVisibility = () => {
     if (document.visibilityState !== "hidden") onLayout();
@@ -394,7 +417,7 @@ export function createFollower(onChange: () => void): Follower {
       document.addEventListener("load", onLayout, true);
       document.addEventListener("visibilitychange", onVisibility);
       visual?.addEventListener("resize", onLayout);
-      visual?.addEventListener("scroll", onVisualScroll);
+      visual?.addEventListener("scroll", onVisualScroll, { passive: true });
       if (window.ResizeObserver) {
         observer = new window.ResizeObserver(() => {
           if (watching && layoutChanged()) onLayout();
@@ -430,6 +453,8 @@ export function createFollower(onChange: () => void): Follower {
       observer = undefined;
       cancelAnimationFrame(recheckFrame);
       recheckFrame = 0;
+      cancelAnimationFrame(layoutFrame);
+      layoutFrame = 0;
       recheckPending = false;
       current = null;
       land();

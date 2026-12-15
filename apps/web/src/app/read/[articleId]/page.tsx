@@ -19,6 +19,19 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+
+function safeHttpUrl(value: string | undefined): string | null {
+  if (!value) return null;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "http:" || parsed.protocol === "https:"
+      ? parsed.href
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 import { AnnotationCard } from "@/components/annotation-card";
 import { ArticleAsk } from "@/components/article-ask";
 import { ArticleBackMatter } from "@/components/article-back-matter";
@@ -1748,7 +1761,11 @@ export default function ReadPage() {
   if (!article) {
     if (missingArticle)
       return (
-        <main className="mx-auto max-w-3xl px-6 pt-24 font-sans">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="mx-auto max-w-3xl px-6 pt-24 font-sans"
+        >
           <p className="text-[var(--reader-fg)]">
             {offline.status.isOfflineMode
               ? "This reading is not available offline on this device. Licensed Bible editions and items not yet synced require a connection."
@@ -1764,7 +1781,11 @@ export default function ReadPage() {
       );
     if (bibleDisplay?.error)
       return (
-        <main className="mx-auto max-w-3xl px-6 pt-24">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="mx-auto max-w-3xl px-6 pt-24"
+        >
           <InlineError
             message={bibleDisplay.error}
             onRetry={bibleDisplay.retry}
@@ -1795,7 +1816,7 @@ export default function ReadPage() {
           {
             maxWidth: MAX_WIDTHS[settings.width],
             "--reader-font": TYPEFACE_FAMILIES[settings.typeface],
-            "--reader-size": `${settings.size}px`,
+            "--reader-size": `${settings.size / 16}rem`,
             "--reader-leading": `${LINE_HEIGHTS[settings.spacing]}`,
           } as React.CSSProperties
         }
@@ -1863,7 +1884,7 @@ export default function ReadPage() {
         layoutVersion={paragraphs.layoutVersion}
         readerTypography={
           {
-            "--reader-pane-size": `${settings.size}px`,
+            "--reader-pane-size": `${settings.size / 16}rem`,
             "--reader-leading": `${LINE_HEIGHTS[settings.spacing]}`,
             fontFamily: TYPEFACE_FAMILIES[settings.typeface],
           } satisfies React.CSSProperties & {
@@ -1889,12 +1910,15 @@ export default function ReadPage() {
           <link
             rel="stylesheet"
             href="https://cdn.youversion.com/platform/1/bible.css"
+            referrerPolicy="no-referrer"
+            precedence="default"
           />
           <style>{bibleDisplay.fontCss}</style>
         </>
       ) : null}
       {/* Reading progress bar */}
       <div
+        aria-hidden="true"
         className="reading-progress"
         style={{ width: `${scrollPercent}%` }}
       />
@@ -1935,7 +1959,11 @@ export default function ReadPage() {
         unitIndex={unitIndex}
         title={article.title}
         headingElement={headingElement}
-        originalUrl={article.uploadedFileName ? undefined : article.url}
+        originalUrl={
+          article.uploadedFileName
+            ? undefined
+            : (safeHttpUrl(article.url) ?? undefined)
+        }
         backHref={back.href}
         backLabel={back.label}
         maxWidth={`max(${MAX_WIDTHS[settings.width]}, 42rem)`}
@@ -2081,12 +2109,10 @@ export default function ReadPage() {
             <NotebookPen size={19} />
             {alongsideAnchor && marginMode !== "sidenotes" && (
               <span
-                role="status"
+                aria-hidden="true"
                 title="Reading ahead"
                 className="absolute -right-1.5 -top-0.5 size-1.5 rounded-full bg-[var(--pencil)] motion-safe:animate-pulse"
-              >
-                <span className="sr-only">Reading ahead</span>
-              </span>
+              />
             )}
           </span>
           <span>
@@ -2096,6 +2122,11 @@ export default function ReadPage() {
               : ""}
           </span>
         </button>
+        {alongsideAnchor && marginMode !== "sidenotes" && (
+          <span role="status" className="sr-only">
+            Reading ahead
+          </span>
+        )}
         <button onClick={toggleListen} aria-pressed={listen.active}>
           <Headphones size={19} />
           {listen.active ? "Stop" : "Listen"}
@@ -2209,7 +2240,9 @@ export default function ReadPage() {
       )}
 
       {/* Article content; padded so the docked notes pane never covers the text */}
-      <div
+      <main
+        id="main-content"
+        tabIndex={-1}
         className="reader-reflow pr-[var(--notes-inset)] transition-[padding] duration-200"
         onTransitionEnd={(e) => {
           // Margin cards measure the gutter on resize, so tell them it changed.
@@ -2252,7 +2285,7 @@ export default function ReadPage() {
               {
                 maxWidth: MAX_WIDTHS[settings.width],
                 "--reader-font": TYPEFACE_FAMILIES[settings.typeface],
-                "--reader-size": `${settings.size}px`,
+                "--reader-size": `${settings.size / 16}rem`,
                 "--reader-leading": LINE_HEIGHTS[settings.spacing],
                 "--dropcap-lines": settings.dropCapLines,
                 "--dropcap-font":
@@ -2449,10 +2482,10 @@ export default function ReadPage() {
               className="reader-comparison licensed-bible-view min-w-0 px-6 pb-24 pt-8 md:pt-[calc(5rem+env(safe-area-inset-top))]"
               style={
                 {
-                  fontSize: `${settings.size}px`,
+                  fontSize: `${settings.size / 16}rem`,
                   lineHeight: LINE_HEIGHTS[settings.spacing],
                   "--reader-font": TYPEFACE_FAMILIES[settings.typeface],
-                  "--reader-size": `${settings.size}px`,
+                  "--reader-size": `${settings.size / 16}rem`,
                   "--reader-leading": LINE_HEIGHTS[settings.spacing],
                 } as React.CSSProperties
               }
@@ -2477,18 +2510,24 @@ export default function ReadPage() {
               <p className="mt-6 whitespace-pre-line font-sans text-xs leading-5 text-[var(--reader-fg-soft)]">
                 {bibleDisplay.comparison.copyright}
               </p>
-              <a
-                className="inline-flex min-h-11 items-center font-sans text-sm underline underline-offset-4"
-                href={bibleDisplay.comparison.publisherUrl}
-                target="_blank"
-                rel="noreferrer"
-              >
-                {bibleDisplay.comparison.publisher}
-              </a>
+              {safeHttpUrl(bibleDisplay.comparison.publisherUrl) ? (
+                <a
+                  className="inline-flex min-h-11 items-center font-sans text-sm underline underline-offset-4"
+                  href={safeHttpUrl(bibleDisplay.comparison.publisherUrl)!}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {bibleDisplay.comparison.publisher}
+                </a>
+              ) : (
+                <p className="font-sans text-sm text-[var(--reader-fg-soft)]">
+                  {bibleDisplay.comparison.publisher}
+                </p>
+              )}
             </aside>
           ) : null}
         </div>
-      </div>
+      </main>
 
       <Sidenotes
         key={`${articleId}:${unitIndex ?? ""}`}
@@ -2631,7 +2670,7 @@ export default function ReadPage() {
           }
           focusFallback={articleRef}
           style={{
-            "--reader-pane-size": `${settings.size}px`,
+            "--reader-pane-size": `${settings.size / 16}rem`,
             "--reader-leading": `${LINE_HEIGHTS[settings.spacing]}`,
             "--reader-font": TYPEFACE_FAMILIES[settings.typeface],
             fontFamily: TYPEFACE_FAMILIES[settings.typeface],
@@ -2667,7 +2706,7 @@ export default function ReadPage() {
           focusFallback={articleRef}
           style={
             {
-              "--reader-pane-size": `${settings.size}px`,
+              "--reader-pane-size": `${settings.size / 16}rem`,
               "--reader-leading": `${LINE_HEIGHTS[settings.spacing]}`,
               fontFamily: TYPEFACE_FAMILIES[settings.typeface],
             } satisfies React.CSSProperties & {

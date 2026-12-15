@@ -1,7 +1,14 @@
 "use client";
 import { api } from "@marginalia/backend/convex/_generated/api";
 import { useAction, useQuery } from "convex/react";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Skeleton, SkeletonBar } from "@/components/in-place";
 import { Keycap } from "@/components/keycap";
 import { authClient } from "@/lib/auth-client";
@@ -71,7 +78,7 @@ export function NotesGraph({ toggle }: { toggle: ReactNode }) {
   return sessionId ? (
     <SessionNotesGraph key={sessionId} sessionId={sessionId} toggle={toggle} />
   ) : (
-    <main aria-label="Your notes" />
+    <main id="main-content" tabIndex={-1} aria-label="Your notes" />
   );
 }
 
@@ -377,8 +384,11 @@ function SessionNotesGraph({
 
   return (
     <main
-      className="mx-auto w-full max-w-[1180px] px-5 pb-10 pt-[clamp(0.75rem,3vh,2rem)] md:px-10"
+      id="main-content"
+      tabIndex={-1}
+      className="mx-auto w-full max-w-[1180px] px-5 pb-10 pt-[clamp(0.75rem,3svh,2rem)] md:px-10"
       onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
         if (event.key === "Escape" && panelOpen) {
           setPanel({ kind: "closed" });
           setFocusKey(null);
@@ -393,7 +403,7 @@ function SessionNotesGraph({
 
       {graph === undefined && (
         <Skeleton label="Loading your ideas">
-          <SkeletonBar className="h-[min(60vh,420px)] w-full" />
+          <SkeletonBar className="h-[min(60dvh,420px)] w-full" />
         </Skeleton>
       )}
 
@@ -502,6 +512,8 @@ function SessionNotesGraph({
 function Search({ onPick }: { onPick: (key: string, via?: string) => void }) {
   const [text, setText] = useState("");
   const [term, setTerm] = useState("");
+  const [activeIndex, setActiveIndex] = useState(0);
+  const listboxId = useId();
   useEffect(() => {
     const timer = window.setTimeout(
       () => setTerm(text.trim()),
@@ -518,9 +530,13 @@ function Search({ onPick }: { onPick: (key: string, via?: string) => void }) {
     term.length >= 2 ? { query: term } : "skip",
   );
   const current = text.trim() === term;
+  const listOpen = current && term.length >= 2 && hits !== undefined;
+  const hasOptions = listOpen && hits.length > 0;
+  const clampedIndex = hasOptions ? Math.min(activeIndex, hits.length - 1) : -1;
   const pick = (key: string, via?: string) => {
     setText("");
     setTerm("");
+    setActiveIndex(0);
     onPick(key, via);
   };
   return (
@@ -530,50 +546,83 @@ function Search({ onPick }: { onPick: (key: string, via?: string) => void }) {
         type="search"
         aria-keyshortcuts="/"
         role="combobox"
-        aria-expanded={current && Boolean(hits?.length)}
-        aria-controls="idea-search-results"
+        aria-autocomplete="list"
+        aria-expanded={hasOptions}
+        aria-controls={hasOptions ? listboxId : undefined}
+        aria-activedescendant={
+          hasOptions && clampedIndex >= 0
+            ? `${listboxId}-option-${clampedIndex}`
+            : undefined
+        }
         aria-label="Search your ideas"
         placeholder="What are you thinking about?"
         value={text}
-        onChange={(event) => setText(event.target.value)}
+        onChange={(event) => {
+          setText(event.target.value);
+          setActiveIndex(0);
+        }}
         onKeyDown={(event) => {
-          if (event.key === "Enter" && current && hits?.[0])
-            pick(hits[0].key, hits[0].via);
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+          if (event.key === "ArrowDown" && hasOptions) {
+            event.preventDefault();
+            setActiveIndex((index) => (index + 1) % hits.length);
+            return;
+          }
+          if (event.key === "ArrowUp" && hasOptions) {
+            event.preventDefault();
+            setActiveIndex((index) => (index - 1 + hits.length) % hits.length);
+            return;
+          }
+          if (event.key === "Enter" && hasOptions) {
+            event.preventDefault();
+            const chosen = hits[clampedIndex] ?? hits[0];
+            if (chosen) pick(chosen.key, chosen.via);
+            return;
+          }
           if (event.key === "Escape") {
             if (text) {
               event.stopPropagation();
               setText("");
+              setActiveIndex(0);
             } else event.currentTarget.blur();
           }
         }}
         className="w-full rounded-lg border border-[var(--reader-border-strong)] bg-transparent px-3.5 py-2.5 text-[14.5px] text-[var(--reader-fg)] placeholder:text-[var(--reader-muted)] focus:outline-none focus-visible:border-[var(--reader-focus)]"
       />
       <Keycap className="absolute right-3 top-1/2 -translate-y-1/2">/</Keycap>
-      {current && term.length >= 2 && hits !== undefined && (
-        <ul
-          id="idea-search-results"
-          className="absolute z-10 mt-1 max-h-72 w-full overflow-auto rounded-lg border border-[var(--reader-border-strong)] bg-[var(--reader-surface)] py-1 shadow-sm"
+      {listOpen && hits.length === 0 && (
+        <p
+          role="status"
+          className="absolute z-10 mt-1 w-full rounded-lg border border-[var(--reader-border-strong)] bg-[var(--reader-surface)] px-3.5 py-2 text-[13.5px] text-[var(--reader-muted)] shadow-sm"
         >
-          {hits.length === 0 && (
-            <li className="px-3.5 py-2 text-[13.5px] text-[var(--reader-muted)]">
-              Nothing matches “{term}”.
-            </li>
-          )}
-          {hits.map((hit) => (
-            <li key={hit.key}>
-              <button
-                type="button"
-                onClick={() => pick(hit.key, hit.via)}
-                className="block w-full px-3.5 py-2 text-left text-[14px] text-[var(--reader-fg)] hover:bg-[var(--reader-chip)]"
-              >
-                <span className="mr-2 text-[11.5px] uppercase tracking-[0.06em] text-[var(--reader-muted)]">
-                  {KIND_LABELS[hit.kind as NodeKind]}
-                </span>
-                {hit.label}
-              </button>
-            </li>
+          Nothing matches “{term}”.
+        </p>
+      )}
+      {hasOptions && (
+        <div
+          id={listboxId}
+          role="listbox"
+          aria-label="Matching ideas"
+          className="absolute z-10 mt-1 max-h-72 w-full overflow-auto overscroll-contain rounded-lg border border-[var(--reader-border-strong)] bg-[var(--reader-surface)] py-1 shadow-sm"
+        >
+          {hits.map((hit, index) => (
+            <div
+              key={hit.key}
+              id={`${listboxId}-option-${index}`}
+              role="option"
+              aria-selected={index === clampedIndex}
+              onMouseEnter={() => setActiveIndex(index)}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => pick(hit.key, hit.via)}
+              className={`block w-full cursor-pointer px-3.5 py-2 text-left text-[14px] text-[var(--reader-fg)] ${index === clampedIndex ? "bg-[var(--reader-chip)]" : "hover:bg-[var(--reader-chip)]"}`}
+            >
+              <span className="mr-2 text-[11.5px] uppercase tracking-[0.06em] text-[var(--reader-muted)]">
+                {KIND_LABELS[hit.kind as NodeKind]}
+              </span>
+              {hit.label}
+            </div>
           ))}
-        </ul>
+        </div>
       )}
     </div>
   );

@@ -222,7 +222,7 @@ function ArticleNotesGroup({
       : readLink(articleId, quote, paragraphIndex, unitIndex, opens);
 
   return (
-    <section className="mb-10">
+    <section className="mb-10 [content-visibility:auto] [contain-intrinsic-size:auto_120px]">
       <div className="flex items-baseline justify-between gap-4 border-t border-[var(--reader-border-strong)] pt-4 pb-3">
         {article ? (
           <Link
@@ -324,7 +324,12 @@ function NoteRow({
         <button
           type="button"
           onClick={onDelete}
-          className="md:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 text-[12px] text-[var(--reader-muted)] hover:text-[var(--reader-fg)] transition-opacity"
+          aria-label={
+            note.contentPlain
+              ? `Delete note: ${note.contentPlain.slice(0, 60)}`
+              : "Delete note"
+          }
+          className="min-h-6 min-w-6 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 text-[12px] text-[var(--reader-muted)] hover:text-[var(--reader-fg)] transition-opacity"
         >
           Delete
         </button>
@@ -435,7 +440,8 @@ function KeptAnswerRow({
             <button
               type="button"
               onClick={onDelete}
-              className="md:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 text-[12px] text-[var(--reader-muted)] hover:text-[var(--reader-fg)] transition-opacity"
+              aria-label={`Delete ${answerSource(thread)} ${answerLabel(thread).toLowerCase()} answer`}
+              className="min-h-6 min-w-6 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 text-[12px] text-[var(--reader-muted)] hover:text-[var(--reader-fg)] transition-opacity"
             >
               Delete
             </button>

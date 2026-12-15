@@ -34,7 +34,11 @@ export function SettingsPage({
   children: ReactNode;
 }) {
   return (
-    <main className="mx-auto w-full max-w-[680px] px-5 pt-[clamp(0.75rem,4vh,3rem)] pb-16 md:px-0">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="mx-auto w-full max-w-[680px] px-5 pt-[clamp(0.75rem,4svh,3rem)] pb-16 md:px-0"
+    >
       <h1 className="font-serif text-[clamp(2.25rem,5vw,46px)] font-light leading-[1.05] tracking-tight">
         {title}
       </h1>
@@ -100,7 +104,13 @@ export function SettingsSection({
       {details && (
         <details className="group mt-4">
           <summary className="inline-flex min-h-11 cursor-pointer list-none items-center text-sm text-[var(--reader-fg)] underline decoration-[var(--pencil-rule)] underline-offset-[3px] [&::-webkit-details-marker]:hidden">
-            Details ▸
+            Details
+            <span
+              aria-hidden="true"
+              className="ml-1 inline-block transition-transform group-open:rotate-90 motion-reduce:transition-none"
+            >
+              ▸
+            </span>
           </summary>
           <div className="mt-2 space-y-2 text-[13px] leading-relaxed text-[var(--reader-muted)]">
             {details}

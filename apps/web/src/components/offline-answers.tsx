@@ -77,7 +77,7 @@ export function OfflineAnswers() {
       aria-label="Offline answers"
       className="space-y-2 border-t border-[var(--reader-border)] pt-3 text-[12.5px] leading-relaxed text-[var(--reader-fg-soft)]"
     >
-      <h3 className="font-medium text-[var(--reader-fg)]">Offline answers</h3>
+      <h2 className="font-medium text-[var(--reader-fg)]">Offline answers</h2>
       <p role={status.kind === "failed" ? "alert" : "status"}>
         {statusText(status)}
       </p>

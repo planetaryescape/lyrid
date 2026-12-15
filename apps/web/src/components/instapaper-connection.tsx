@@ -8,7 +8,7 @@ import {
 } from "@marginalia/backend/reading-list";
 import { useAction, useMutation, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useNativeReader } from "@/lib/ios-reader";
 import type { ReadingListPreview } from "@/lib/reading-list-file";
 import { fieldControl, quietControl, textControl } from "./settings-controls";
@@ -38,6 +38,9 @@ export function InstapaperConnection({
   const listFolders = useAction(api.instapaper.folders);
   const [folders, setFolders] = useState<{ id: number; title: string }[]>([]);
   const [section, setSection] = useState<Section>("home");
+  const [tokenError, setTokenError] = useState("");
+  const tokenHintId = useId();
+  const tokenErrorId = useId();
   const token = useRef<HTMLInputElement>(null);
   if (!account || (!account.connected && !account.personal && !account.oauth))
     return null;
@@ -199,26 +202,44 @@ export function InstapaperConnection({
                   event.preventDefault();
                   const key = token.current?.value.trim();
                   if (!key) return;
+                  setTokenError("");
                   void run(async () => {
                     if (token.current) token.current.value = "";
-                    await connect({ token: key });
-                    onMessage(
-                      "Instapaper connected. Choose a list to preview.",
-                    );
+                    try {
+                      await connect({ token: key });
+                      onMessage(
+                        "Instapaper connected. Choose a list to preview.",
+                      );
+                    } catch (err) {
+                      setTokenError(
+                        err instanceof ConvexError &&
+                          typeof err.data === "string"
+                          ? err.data
+                          : "Couldn’t connect. Check the token and try again.",
+                      );
+                      throw err;
+                    }
                   }, "Couldn’t connect. Check the token and try again.");
                 }}
               >
                 <label className="block" htmlFor="instapaper-token">
-                  Personal access token from{" "}
+                  Personal access token
+                </label>
+                <p
+                  id={tokenHintId}
+                  className="text-xs text-[var(--reader-muted)]"
+                >
+                  Get a token from{" "}
                   <a
                     className="underline underline-offset-2"
                     href="https://www.instapaper.com/developers/applications"
                     target="_blank"
-                    rel="noreferrer"
+                    rel="noopener noreferrer"
                   >
                     Instapaper Applications
                   </a>
-                </label>
+                  .
+                </p>
                 <div className="flex gap-2">
                   <input
                     ref={token}
@@ -228,6 +249,15 @@ export function InstapaperConnection({
                     autoComplete="off"
                     required
                     disabled={busy}
+                    aria-invalid={Boolean(tokenError) || undefined}
+                    aria-describedby={
+                      tokenError
+                        ? `${tokenHintId} ${tokenErrorId}`
+                        : tokenHintId
+                    }
+                    onInput={() => {
+                      if (tokenError) setTokenError("");
+                    }}
                   />
                   <button
                     type="submit"
@@ -237,6 +267,15 @@ export function InstapaperConnection({
                     Connect
                   </button>
                 </div>
+                {tokenError && (
+                  <p
+                    id={tokenErrorId}
+                    role="alert"
+                    className="text-sm text-[var(--danger)]"
+                  >
+                    {tokenError}
+                  </p>
+                )}
               </form>
             )}
           </>

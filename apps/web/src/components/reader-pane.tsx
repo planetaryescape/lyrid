@@ -115,7 +115,12 @@ export function ReaderPane({
   }, [focusFallback, leavingForSource, mounted]);
 
   const onKeyDownCapture = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+    if (
+      event.key !== "Escape" ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229
+    )
+      return;
     event.preventDefault();
     event.stopPropagation();
     onClose();
@@ -136,14 +141,13 @@ export function ReaderPane({
           className="reader-pane fixed inset-x-0 bottom-0 z-50 m-0 h-[var(--app-viewport-height)] max-h-none w-full max-w-none flex-col border-t border-[var(--reader-border)] bg-[var(--reader-bg)] p-0 text-[var(--reader-fg)] shadow-2xl shadow-black/20 open:flex backdrop:bg-transparent lg:inset-y-[var(--app-viewport-top)] lg:left-auto lg:right-0 lg:h-[var(--app-viewport-height)] lg:w-[min(50vw,760px)] lg:border-l lg:border-t-0"
           style={style}
         >
-          <header className="flex min-h-12 shrink-0 items-center justify-between border-b border-[var(--reader-border)] px-5">
+          <header className="flex min-h-12 shrink-0 items-center justify-between border-b border-[var(--reader-border)] pl-[max(1.25rem,env(safe-area-inset-left))] pr-[max(1.25rem,env(safe-area-inset-right))]">
             <h2 className="min-w-0 flex-1 break-words py-2 pr-3 font-sans text-sm font-semibold">
               {title}
             </h2>
             <button
               type="button"
               onClick={onClose}
-              aria-label="Back to passage"
               className="flex h-11 shrink-0 items-center gap-2 rounded-md px-2 text-sm text-[var(--reader-fg-soft)] hover:bg-[var(--reader-chip)] lg:h-8"
             >
               <span className="lg:hidden">Back to passage</span>
@@ -151,7 +155,7 @@ export function ReaderPane({
               <X size={16} aria-hidden />
             </button>
           </header>
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-[env(safe-area-inset-bottom)] pt-5 lg:px-8">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pl-[max(1.25rem,env(safe-area-inset-left))] pr-[max(1.25rem,env(safe-area-inset-right))] pb-[env(safe-area-inset-bottom)] pt-5 lg:pl-[max(2rem,env(safe-area-inset-left))] lg:pr-[max(2rem,env(safe-area-inset-right))]">
             {children}
           </div>
         </dialog>,

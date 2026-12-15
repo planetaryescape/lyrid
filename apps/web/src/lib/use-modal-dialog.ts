@@ -11,17 +11,19 @@ export function useModalDialog(
     const dialog = ref.current;
     if (!dialog || !open) return;
     const previous = document.activeElement;
-    dialog.showModal();
+    if (!dialog.open) dialog.showModal();
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Tab") return;
       const controls = Array.from(
         dialog.querySelectorAll<HTMLElement>(
-          "button, input, textarea, select, a[href], [tabindex], [contenteditable='true']",
+          'button, input, textarea, select, a[href], summary, audio[controls], video[controls], [tabindex], [contenteditable="true"], [contenteditable=""]',
         ),
       ).filter(
         (el) =>
           el.tabIndex >= 0 &&
           !el.matches(":disabled") &&
+          !el.closest("[inert]") &&
+          getComputedStyle(el).visibility !== "hidden" &&
           el.getClientRects().length > 0,
       );
       const first = controls[0];
@@ -41,7 +43,7 @@ export function useModalDialog(
     dialog.addEventListener("keydown", onKeyDown);
     return () => {
       dialog.removeEventListener("keydown", onKeyDown);
-      dialog.close();
+      if (dialog.open) dialog.close();
       const target =
         previous instanceof HTMLElement && previous !== document.body
           ? previous

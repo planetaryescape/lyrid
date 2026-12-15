@@ -1,7 +1,13 @@
 "use client";
 import { api } from "@marginalia/backend/convex/_generated/api";
 import { useAction, useMutation, useQuery } from "convex/react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { LeavingLink } from "@/lib/reader-links";
 import { invalidateTopicSearchCache } from "@/lib/topic-search-cache";
 
@@ -37,6 +43,7 @@ export function ReaderLinkMenu({
   } | null>(null);
   // A ref, not state: a second click before the first save settles must not start another
   const busy = useRef(false);
+  const closed = useRef(false);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -51,7 +58,15 @@ export function ReaderLinkMenu({
     live.current = { link, onClose };
   });
 
+  const closeOnce = useCallback(() => {
+    if (closed.current) return;
+    closed.current = true;
+    live.current.onClose();
+  }, []);
+
   const close = (restoreFocus: boolean) => {
+    if (closed.current) return;
+    closed.current = true;
     if (restoreFocus) live.current.link.anchor.focus();
     live.current.onClose();
   };
@@ -61,6 +76,8 @@ export function ReaderLinkMenu({
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.preventDefault();
+      if (closed.current) return;
+      closed.current = true;
       live.current.link.anchor.focus();
       live.current.onClose();
     };
@@ -78,22 +95,22 @@ export function ReaderLinkMenu({
         live.current.link.anchor.contains(target)
       )
         return;
-      live.current.onClose();
+      closeOnce();
     };
     document.addEventListener("pointerdown", onPointer);
     return () => document.removeEventListener("pointerdown", onPointer);
-  }, []);
+  }, [closeOnce]);
 
   // Scrolling moves the link out from under the menu, so the menu closes rather than follow it
   useEffect(() => {
-    const onScroll = () => live.current.onClose();
+    const onScroll = () => closeOnce();
     window.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("resize", onScroll);
     return () => {
       window.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", onScroll);
     };
-  }, []);
+  }, [closeOnce]);
 
   useLayoutEffect(() => {
     const menu = menuRef.current;
@@ -120,6 +137,7 @@ export function ReaderLinkMenu({
 
   async function saveForLater() {
     if (busy.current || isSaved || found === undefined) return;
+    menuRef.current?.focus();
     busy.current = true;
     setState("saving");
     setError(null);
@@ -166,6 +184,10 @@ export function ReaderLinkMenu({
       aria-label="Link"
       tabIndex={-1}
       data-testid="reader-link-menu"
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null))
+          closeOnce();
+      }}
       className="reader-menu fixed z-50 w-72 p-1.5 outline-none"
       style={{
         top: position?.top ?? 0,
@@ -186,7 +208,7 @@ export function ReaderLinkMenu({
         type="button"
         onClick={() => void saveForLater()}
         disabled={found === undefined || state === "saving" || isSaved}
-        className="flex w-full items-baseline justify-between gap-3 whitespace-nowrap rounded-md px-2.5 py-2 text-left text-sm hover:bg-[var(--reader-chip)] disabled:opacity-60"
+        className="flex min-h-11 sm:min-h-9 w-full items-center justify-between gap-3 whitespace-nowrap rounded-md px-2.5 py-2 text-left text-sm hover:bg-[var(--reader-chip)] disabled:opacity-60"
       >
         <span>
           {isSaved
@@ -218,7 +240,7 @@ export function ReaderLinkMenu({
       <button
         type="button"
         onClick={openInBackground}
-        className="flex w-full items-baseline justify-between gap-3 whitespace-nowrap rounded-md px-2.5 py-2 text-left text-sm hover:bg-[var(--reader-chip)]"
+        className="flex min-h-11 sm:min-h-9 w-full items-center justify-between gap-3 whitespace-nowrap rounded-md px-2.5 py-2 text-left text-sm hover:bg-[var(--reader-chip)]"
       >
         <span>Open in background</span>
         <span className="text-xs text-[var(--reader-muted)]">new tab</span>

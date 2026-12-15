@@ -7,6 +7,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { BookPosition } from "@/components/book-position";
+import { formatRelativeDays } from "@/lib/format-date";
 import { useOffline } from "@/lib/offline/context";
 import { offlineContinueItem } from "@/lib/offline/library";
 import { useShortcuts } from "@/lib/shortcuts";
@@ -15,17 +16,6 @@ const LABEL =
   "text-[11.5px] font-medium uppercase tracking-[0.08em] text-[var(--ink-muted)]";
 const QUIET_BUTTON =
   "rounded-md bg-[var(--reader-chip)] px-[18px] py-[9px] text-[14.5px] text-[var(--ink-soft)] hover:text-[var(--ink)]";
-
-function lovedAgo(days: number) {
-  if (days < 1) return "today";
-  if (days < 30) return `${days} ${days === 1 ? "day" : "days"} ago`;
-  if (days < 365) {
-    const months = Math.round(days / 30);
-    return `${months} ${months === 1 ? "month" : "months"} ago`;
-  }
-  const years = Math.round(days / 365);
-  return `${years} ${years === 1 ? "year" : "years"} ago`;
-}
 
 function continueHref(item: {
   article: { _id: string };
@@ -149,7 +139,8 @@ export function DeskRest({ showKeys }: { showKeys: boolean }) {
     content = (
       <div className="max-w-[620px]">
         <p className={LABEL}>
-          Worth revisiting · loved {lovedAgo(revisit.daysSinceLastRead)}
+          Worth revisiting · loved{" "}
+          {formatRelativeDays(revisit.daysSinceLastRead)}
         </p>
         <p className="mt-2 font-serif text-[24px] lg:text-[30px] leading-tight">
           {revisit.article.title}

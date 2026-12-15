@@ -59,13 +59,23 @@ describe("the extension's connect route", () => {
     auth.getToken.mockResolvedValue(undefined);
     const response = await connect();
     expect(response.status).toBe(401);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
     expect(convex.action).not.toHaveBeenCalled();
   });
 
   it("refuses a request that could come from a web page", async () => {
     const response = await POST(new Request(URL, { method: "POST" }));
     expect(response.status).toBe(404);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
     expect(auth.getToken).not.toHaveBeenCalled();
+  });
+
+  it("allows chrome-extension origin with the connect header", async () => {
+    const response = await connect({
+      origin: "chrome-extension://abcdefghijklmnop",
+    });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
   });
 
   it("passes a token limit through in words the reader can act on", async () => {
@@ -74,6 +84,7 @@ describe("the extension's connect route", () => {
     );
     const response = await connect();
     expect(response.status).toBe(409);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
     expect(await response.json()).toEqual({
       code: "failed",
       error: "You can have up to 10 tokens. Revoke one first.",
@@ -82,9 +93,13 @@ describe("the extension's connect route", () => {
 
   it("says when the backend is unavailable or refuses", async () => {
     vi.stubEnv("NEXT_PUBLIC_CONVEX_URL", "");
-    expect((await connect()).status).toBe(503);
+    const unavailable = await connect();
+    expect(unavailable.status).toBe(503);
+    expect(unavailable.headers.get("Cache-Control")).toBe("no-store");
     vi.stubEnv("NEXT_PUBLIC_CONVEX_URL", "https://fixture.convex.cloud");
     convex.action.mockRejectedValue(new Error("limit"));
-    expect((await connect()).status).toBe(409);
+    const failed = await connect();
+    expect(failed.status).toBe(409);
+    expect(failed.headers.get("Cache-Control")).toBe("no-store");
   });
 });

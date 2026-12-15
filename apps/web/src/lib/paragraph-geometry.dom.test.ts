@@ -47,3 +47,34 @@ it("shares exactly one 220-paragraph geometry scan among three consumers per fra
   expect(reads).toHaveBeenCalledTimes(442);
   for (const stop of stops) stop();
 });
+
+it("caches paragraph elements across scroll frames until the prose container mutates", async () => {
+  let frames: FrameRequestCallback[] = [];
+  vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) =>
+    frames.push(fn),
+  );
+  vi.stubGlobal("cancelAnimationFrame", () => {});
+  document.body.innerHTML = `<article><div data-article-body><p data-para="1">One</p><p data-para="2">Two</p></div></article>`;
+  const container = document.querySelector("article");
+  const body = document.querySelector("[data-article-body]") as HTMLElement;
+  const querySpy = vi.spyOn(body, "querySelectorAll");
+  const flushFrame = () => {
+    const pending = frames;
+    frames = [];
+    for (const cb of pending) cb(0);
+  };
+
+  expect(paragraphGeometry(container)?.elements).toHaveLength(2);
+  const initialQueries = querySpy.mock.calls.length;
+  flushFrame();
+  expect(paragraphGeometry(container)?.elements).toHaveLength(2);
+  expect(querySpy.mock.calls.length).toBe(initialQueries);
+
+  const extra = document.createElement("p");
+  extra.dataset.para = "3";
+  extra.textContent = "Three";
+  body.append(extra);
+  await Promise.resolve();
+  flushFrame();
+  expect(paragraphGeometry(container)?.elements).toHaveLength(3);
+});

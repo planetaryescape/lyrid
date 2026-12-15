@@ -2,12 +2,15 @@
 import * as Popover from "@radix-ui/react-popover";
 import { AnimatePresence, motion } from "framer-motion";
 import { ArrowUp, Globe, History, MessagesSquare, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Keycap } from "@/components/keycap";
 import type { ArticleHistoryItem } from "@/lib/margin-answers";
 import type { AnswerDepth } from "@/lib/reader-settings";
 import { useShortcuts } from "@/lib/shortcuts";
+import { usePrefersReducedMotion } from "@/lib/use-margin-mode";
 import { cn } from "@/lib/utils";
+
+const MOVE = { duration: 0.24, ease: [0.2, 0.8, 0.2, 1] } as const;
 
 function when(timestamp: number) {
   const minutes = Math.round((Date.now() - timestamp) / 60_000);
@@ -54,6 +57,8 @@ export function ArticleAsk({
   history: ArticleHistoryItem[];
   onOpen: (id: string) => void;
 }) {
+  const reducedMotion = usePrefersReducedMotion();
+  const historyHeadingId = useId();
   const [question, setQuestion] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -98,10 +103,10 @@ export function ArticleAsk({
     <AnimatePresence>
       {!hidden && (!hideTrigger || open) && (
         <motion.div
-          initial={{ opacity: 0, y: 12 }}
+          initial={reducedMotion ? false : { opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: 12 }}
-          transition={{ duration: 0.2 }}
+          exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 12 }}
+          transition={reducedMotion ? { duration: 0 } : { duration: 0.2 }}
           // Centred by the flex container: motion's inline transform would override a translate class
           className={cn(
             "article-ask fixed inset-x-3 z-30 justify-center pointer-events-none",
@@ -115,8 +120,8 @@ export function ArticleAsk({
             )}
           >
             <motion.div
-              layout
-              transition={{ type: "spring", damping: 30, stiffness: 380 }}
+              layout={!reducedMotion}
+              transition={reducedMotion ? { duration: 0 } : MOVE}
               className={cn(
                 "flex items-center p-1 font-sans reader-float shadow-[0_10px_30px_-8px_rgba(0,0,0,0.45)] ring-1 ring-black/5",
                 open
@@ -143,6 +148,8 @@ export function ArticleAsk({
                     value={question}
                     onChange={(e) => setQuestion(e.target.value)}
                     onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing || e.keyCode === 229)
+                        return;
                       if (e.key === "Escape") setOpen(false);
                     }}
                     placeholder={`Ask about the whole ${noun}…`}
@@ -158,24 +165,30 @@ export function ArticleAsk({
                     className={cn(
                       "flex items-center gap-1 px-2 h-11 md:h-7 rounded-full text-[12px] transition-colors",
                       web
-                        ? "bg-[var(--reader-fg)] text-[var(--reader-bg)]"
+                        ? "bg-[var(--float-active-bg)] text-[var(--float-active-fg)]"
                         : "opacity-60 hover:opacity-100",
                     )}
                   >
                     <Globe size={12} />
                     Web
                   </button>
-                  <div className="flex items-center rounded-full bg-white/10 p-0.5 text-[12px]">
+                  <div
+                    role="radiogroup"
+                    aria-label="Answer depth"
+                    className="flex items-center rounded-full bg-[var(--float-chip-bg)] p-0.5 text-[12px]"
+                  >
                     {(["quick", "deep"] as const).map((d) => (
                       <button
                         key={d}
                         type="button"
+                        role="radio"
+                        aria-checked={depth === d}
                         onMouseDown={(e) => e.preventDefault()}
                         onClick={() => onDepthChange(d)}
                         className={cn(
                           "px-2.5 h-11 md:h-6 rounded-full capitalize transition-colors",
                           depth === d
-                            ? "bg-[var(--reader-fg)] text-[var(--reader-bg)]"
+                            ? "bg-[var(--float-active-bg)] text-[var(--float-active-fg)]"
                             : "opacity-60 hover:opacity-100",
                         )}
                       >
@@ -187,7 +200,7 @@ export function ArticleAsk({
                     type="submit"
                     disabled={submitting || !question.trim()}
                     aria-label="Send question"
-                    className="w-11 h-11 md:w-8 md:h-8 ml-auto md:ml-1 shrink-0 flex items-center justify-center rounded-full bg-[var(--reader-fg)] text-[var(--reader-bg)] transition-opacity disabled:opacity-40"
+                    className="w-11 h-11 md:w-8 md:h-8 ml-auto md:ml-1 shrink-0 flex items-center justify-center rounded-full bg-[var(--float-active-bg)] text-[var(--float-active-fg)] transition-opacity disabled:opacity-40"
                   >
                     <ArrowUp size={16} strokeWidth={2.5} />
                   </button>
@@ -223,7 +236,7 @@ export function ArticleAsk({
                     className="relative shrink-0 w-11 h-11 sm:w-10 sm:h-10 flex items-center justify-center rounded-full font-sans reader-float shadow-[0_10px_30px_-8px_rgba(0,0,0,0.45)] ring-1 ring-black/5"
                   >
                     <History size={15} />
-                    <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-[var(--reader-fg)] text-[var(--reader-bg)] text-[9px] font-bold flex items-center justify-center">
+                    <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-[var(--float-active-bg)] text-[var(--float-active-fg)] text-[9px] font-bold flex items-center justify-center">
                       {history.length}
                     </span>
                   </button>
@@ -234,9 +247,13 @@ export function ArticleAsk({
                     align="end"
                     sideOffset={10}
                     collisionPadding={12}
-                    className="reader-popover z-50 w-[320px] max-h-[50vh] overflow-y-auto rounded-lg p-1.5 font-sans bg-[var(--reader-surface)] text-[var(--reader-fg)] ring-1 ring-[var(--reader-border)] shadow-[0_24px_60px_-24px_rgba(0,0,0,0.45)] outline-none"
+                    aria-labelledby={historyHeadingId}
+                    className="reader-popover z-50 w-[320px] max-h-[50dvh] overflow-y-auto overscroll-contain rounded-lg p-1.5 font-sans bg-[var(--reader-surface)] text-[var(--reader-fg)] ring-1 ring-[var(--reader-border)] shadow-[0_24px_60px_-24px_rgba(0,0,0,0.45)] outline-none"
                   >
-                    <p className="px-2.5 pt-1.5 pb-1 text-[11px] font-medium uppercase tracking-wider text-[var(--reader-muted)]">
+                    <p
+                      id={historyHeadingId}
+                      className="px-2.5 pt-1.5 pb-1 text-[11px] font-medium uppercase tracking-wider text-[var(--reader-muted)]"
+                    >
                       Earlier questions
                     </p>
                     {history.map((item) => (

@@ -63,38 +63,46 @@ export function FinderNotes({
   labelClass: string;
   onOpen: () => void;
 }) {
-  const row = useRef<HTMLAnchorElement | null>(null);
+  const row = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (selected !== null) row.current?.scrollIntoView?.({ block: "nearest" });
   }, [selected]);
   if (!hits.length) return null;
+  const headingId = `${idPrefix}-notes-label`;
   return (
-    <div className="border-t border-[var(--reader-border)] px-[18px] pb-3 pt-3.5">
-      <p className={labelClass}>In your notes</p>
-      <div
-        id={`${idPrefix}-notes`}
-        role="listbox"
-        aria-label="In your notes"
-        className="-mx-2"
-      >
+    <div
+      role="group"
+      aria-labelledby={headingId}
+      className="border-t border-[var(--reader-border)] px-[18px] pb-3 pt-3.5"
+    >
+      <p id={headingId} className={labelClass}>
+        In your notes
+      </p>
+      <div className="-mx-2">
         {hits.map((hit, index) => (
-          <Link
+          <div
             key={`${hit.kind}-${hit.id}`}
             ref={selected === index ? row : undefined}
             id={noteOptionId(idPrefix, index)}
             role="option"
             aria-selected={selected === index}
-            href={noteHitLink(hit)}
-            onClick={onOpen}
-            className={`block rounded-md px-2 py-1.5 ${selected === index ? "bg-[var(--reader-chip)]" : "hover:bg-[var(--reader-chip)]"}`}
+            className={`rounded-md ${selected === index ? "bg-[var(--reader-chip)]" : "hover:bg-[var(--reader-chip)]"}`}
           >
-            <span className="line-clamp-2 font-serif text-[15px] italic leading-snug text-[var(--reader-fg-soft)]">
-              {hit.text}
-            </span>
-            <span className="mt-0.5 block truncate text-[12.5px] text-[var(--reader-muted)]">
-              {hit.kind === "note" ? "Note" : "Highlight"} · {hit.articleTitle}
-            </span>
-          </Link>
+            <Link
+              href={noteHitLink(hit)}
+              tabIndex={-1}
+              onClick={onOpen}
+              className="block px-2 py-1.5"
+            >
+              <span className="line-clamp-2 font-serif text-[15px] italic leading-snug text-[var(--reader-fg-soft)]">
+                {hit.text}
+              </span>
+              <span className="mt-0.5 block truncate text-[12.5px] text-[var(--reader-muted)]">
+                {hit.kind === "note" ? "Note" : "Highlight"} ·{" "}
+                {hit.articleTitle}
+              </span>
+            </Link>
+          </div>
         ))}
       </div>
     </div>

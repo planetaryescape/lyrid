@@ -150,7 +150,7 @@ function Librarian() {
             streaming={streaming}
           />
           {error && (
-            <p className="mt-6 text-[13px] text-annotation-tension">{error}</p>
+            <p className="mt-6 text-[13px] text-[var(--danger)]">{error}</p>
           )}
         </>
       )}
@@ -167,6 +167,7 @@ function Librarian() {
           value={draft}
           aria-keyshortcuts="/"
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
             if (e.key === "Escape") e.currentTarget.blur();
           }}
           onChange={(e) => setDraft(e.target.value)}
@@ -347,7 +348,11 @@ function Shelves() {
 
 export default function LibraryPage() {
   return (
-    <main className="mx-auto w-full max-w-[1180px] px-5 md:px-10 pt-[clamp(0.75rem,4vh,3rem)] pb-10">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="mx-auto w-full max-w-[1180px] px-5 md:px-10 pt-[clamp(0.75rem,4svh,3rem)] pb-10"
+    >
       {/* useSearchParams needs a Suspense boundary for static rendering */}
       <Suspense fallback={null}>
         <div className="min-w-0 max-w-[680px]">

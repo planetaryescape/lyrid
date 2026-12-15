@@ -4,6 +4,7 @@ import { ArrowLeft, Headphones, MoreHorizontal, Square } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
+import { safeHttpUrl } from "@/lib/safe-url";
 import {
   useCompactTitle,
   useHeadingScrolledAway,
@@ -99,6 +100,7 @@ export function ReaderToolbar({
   const [copyFailed, setCopyFailed] = useState(false);
   const headingAway = useHeadingScrolledAway(headingElement);
   const compactTitle = useCompactTitle(title, headingAway);
+  const safeOriginalUrl = safeHttpUrl(originalUrl);
 
   const copyLink = async () => {
     try {
@@ -121,7 +123,7 @@ export function ReaderToolbar({
     >
       <div
         data-testid="reader-toolbar"
-        className="reader-toolbar fixed top-0 left-0 right-[var(--notes-inset)] transition-[right] duration-200 pt-[env(safe-area-inset-top)] z-40 bg-[color-mix(in_srgb,var(--reader-bg)_82%,transparent)] backdrop-blur-sm"
+        className="reader-toolbar fixed top-0 left-0 right-[var(--notes-inset)] transition-[right] duration-200 pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] z-40 bg-[color-mix(in_srgb,var(--reader-bg)_82%,transparent)] backdrop-blur-sm"
       >
         <div
           className="mx-auto px-4 sm:px-6 py-2 sm:py-3 flex items-center justify-between"
@@ -253,9 +255,13 @@ export function ReaderToolbar({
                   <DropdownMenu.Item className={MENU_ITEM} onSelect={copyLink}>
                     Copy link
                   </DropdownMenu.Item>
-                  {originalUrl && (
+                  {safeOriginalUrl && (
                     <DropdownMenu.Item className={MENU_ITEM} asChild>
-                      <a href={originalUrl} target="_blank" rel="noreferrer">
+                      <a
+                        href={safeOriginalUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
                         Open original
                       </a>
                     </DropdownMenu.Item>

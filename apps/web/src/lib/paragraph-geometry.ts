@@ -5,13 +5,48 @@ type Geometry = {
   elements: HTMLElement[];
   rects: DOMRect[];
 };
+type CachedElements = {
+  elements: HTMLElement[];
+  observer?: MutationObserver;
+};
+
 const frames = new WeakMap<HTMLElement, Geometry>();
+const elementCache = new WeakMap<HTMLElement, CachedElements>();
+
 const articleBody = (container: HTMLElement | null) =>
   container?.matches("[data-article-body]")
     ? container
     : getArticleBody(container);
 
-/** All readers of a column in the current animation frame share one DOM scan. */
+function clearElementCache(body: HTMLElement) {
+  const entry = elementCache.get(body);
+  entry?.observer?.disconnect();
+  elementCache.delete(body);
+}
+
+function cachedParagraphs(body: HTMLElement): HTMLElement[] {
+  const cached = elementCache.get(body);
+  if (cached) return cached.elements;
+  const elements = getParagraphs(body).filter(
+    (el) => !el.closest("[data-marginalia-ui]"),
+  );
+  let observer: MutationObserver | undefined;
+  if (typeof MutationObserver !== "undefined") {
+    observer = new MutationObserver(() => {
+      clearElementCache(body);
+      frames.delete(body);
+    });
+    observer.observe(body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["data-para", "data-marginalia-ui"],
+    });
+  }
+  elementCache.set(body, { elements, observer });
+  return elements;
+}
+
 export function paragraphGeometry(
   container: HTMLElement | null,
 ): Geometry | null {
@@ -19,16 +54,13 @@ export function paragraphGeometry(
   if (!body) return null;
   const cached = frames.get(body);
   if (cached) return cached;
-  const elements = getParagraphs(body).filter(
-    (el) => !el.closest("[data-marginalia-ui]"),
-  );
+  const elements = cachedParagraphs(body);
   const geometry = {
     body: body.getBoundingClientRect(),
     elements,
     rects: elements.map((el) => el.getBoundingClientRect()),
   };
   frames.set(body, geometry);
-  // Expire before next frame's consumers, not separately for every consumer.
   requestAnimationFrame(() => {
     if (frames.get(body) === geometry) frames.delete(body);
   });
@@ -37,10 +69,11 @@ export function paragraphGeometry(
 
 export function invalidateParagraphGeometry(container: HTMLElement | null) {
   const body = articleBody(container);
-  if (body) frames.delete(body);
+  if (!body) return;
+  clearElementCache(body);
+  frames.delete(body);
 }
 
-/** Scroll callbacks only schedule reads; no synchronous per-event column scans. */
 export function observeParagraphGeometry(
   container: HTMLElement | null,
   measure: () => void,

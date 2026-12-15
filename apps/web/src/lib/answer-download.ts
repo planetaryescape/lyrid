@@ -22,9 +22,16 @@ export async function downloadModel(
   file: DownloadFile,
   progress: (percent: number) => void,
   source = model,
+  signal?: AbortSignal,
 ) {
   const controller = new AbortController();
+  const onAbort = () => controller.abort(signal?.reason);
+  if (signal) {
+    if (signal.aborted) controller.abort(signal.reason);
+    else signal.addEventListener("abort", onAbort, { once: true });
+  }
   try {
+    controller.signal.throwIfAborted();
     const { size, digest, url } = source;
     let offset = file.getSize();
     if (offset > size) {
@@ -69,6 +76,7 @@ export async function downloadModel(
     const hash = sha256.create();
     const buffer = new Uint8Array(Math.min(offset, 1_048_576));
     for (let at = 0; at < offset; ) {
+      controller.signal.throwIfAborted();
       const read = file.read(buffer.subarray(0, offset - at), { at });
       if (!read) throw new Error("storage");
       hash.update(buffer.subarray(0, read));
@@ -77,6 +85,7 @@ export async function downloadModel(
     const reader = response.body.getReader();
     let reported = Date.now();
     while (offset < size) {
+      controller.signal.throwIfAborted();
       const { done, value } = await reader.read();
       if (done) throw new Error("download");
       hash.update(value);
@@ -100,12 +109,19 @@ export async function downloadModel(
       }
     }
   } finally {
+    signal?.removeEventListener("abort", onAbort);
     controller.abort();
+    try {
+      file.flush();
+    } catch {}
     file.close();
   }
 }
 
-export async function saveAnswerFile(progress: (percent: number) => void) {
+export async function saveAnswerFile(
+  progress: (percent: number) => void,
+  signal?: AbortSignal,
+) {
   const root = await navigator.storage.getDirectory();
   const handle = await root.getFileHandle(ANSWER_FILE, { create: true });
   if (
@@ -114,5 +130,5 @@ export async function saveAnswerFile(progress: (percent: number) => void) {
   )
     throw new Error("storage");
   const file: DownloadFile = await handle.createSyncAccessHandle();
-  await downloadModel(file, progress);
+  await downloadModel(file, progress, model, signal);
 }

@@ -2,8 +2,8 @@
 import { api } from "@marginalia/backend/convex/_generated/api";
 import { useMutation, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
+import dynamic from "next/dynamic";
 import { useState } from "react";
-import QRCode from "react-qr-code";
 import { AiProviders } from "@/components/ai-providers";
 import { BibleSettings } from "@/components/bible-settings";
 import { InlineError } from "@/components/in-place";
@@ -27,6 +27,8 @@ import {
   signOutAndClearOffline,
   useOffline,
 } from "@/lib/offline/context";
+
+const QRCode = dynamic(() => import("react-qr-code"), { ssr: false });
 
 export default function AccountPage() {
   const { data: session } = authClient.useSession();
@@ -163,18 +165,18 @@ export default function AccountPage() {
               Passkeys already verify you on your device and don't need a second
               code.
             </p>
-            <label className="block text-sm">
-              Current password
-              <input
-                type="password"
-                autoComplete="current-password"
-                className={`${fieldControl} mt-2 max-w-sm`}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-              />
-            </label>
             {totp ? (
               <div className="space-y-4">
+                <label className="block text-sm">
+                  Current password
+                  <input
+                    type="password"
+                    autoComplete="current-password"
+                    className={`${fieldControl} mt-2 max-w-sm`}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                  />
+                </label>
                 {/* Scanners need a light quiet zone, so the QR stays white in dark themes */}
                 <div className="w-fit rounded-lg bg-[#fff] p-4">
                   <QRCode value={totp.totpURI} size={180} />
@@ -182,22 +184,12 @@ export default function AccountPage() {
                 <p className="text-sm">
                   Scan this QR code in your authenticator, then verify a code.
                 </p>
-                <label className="block text-sm">
-                  Authenticator code
-                  <input
-                    className={`${fieldControl} mt-2 max-w-sm`}
-                    inputMode="numeric"
-                    autoComplete="one-time-code"
-                    value={code}
-                    onChange={(e) => setCode(e.target.value)}
-                  />
-                </label>
-                <button
-                  type="button"
-                  className={primaryControl}
-                  disabled={busy || !code || verified || !codesSaved}
-                  onClick={() =>
-                    run(async () => {
+                <form
+                  className="space-y-4"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (busy || !code || verified || !codesSaved) return;
+                    void run(async () => {
                       const result = await authClient.twoFactor.verifyTotp({
                         code,
                       });
@@ -210,51 +202,69 @@ export default function AccountPage() {
                       );
                       setPassword("");
                       setVerified(true);
-                    })
-                  }
-                >
-                  {verified ? "Authenticator verified" : "Verify authenticator"}
-                </button>
-                <p className="text-sm font-medium">
-                  Save these recovery codes in your password manager. Each works
-                  once.
-                </p>
-                <pre className="text-sm leading-7 whitespace-pre-wrap select-all">
-                  {totp.backupCodes.join("\n")}
-                </pre>
-                <label className="flex min-h-11 items-center gap-3 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={codesSaved}
-                    onChange={(e) => setCodesSaved(e.target.checked)}
-                  />
-                  I've saved my recovery codes
-                </label>
-                <p className="text-xs text-[var(--reader-muted)]">
-                  Save the codes before verifying. Verification may refresh your
-                  session and close this setup panel.
-                </p>
-                <button
-                  type="button"
-                  className={quietControl}
-                  disabled={!verified}
-                  onClick={() => {
-                    setTotp(null);
-                    setCode("");
-                    setVerified(false);
-                    setCodesSaved(false);
+                    });
                   }}
                 >
-                  I've saved my codes
-                </button>
+                  <label className="block text-sm">
+                    Authenticator code
+                    <input
+                      className={`${fieldControl} mt-2 max-w-sm`}
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      value={code}
+                      onChange={(e) => setCode(e.target.value)}
+                    />
+                  </label>
+                  <button
+                    type="submit"
+                    className={primaryControl}
+                    disabled={busy || !code || verified || !codesSaved}
+                  >
+                    {verified
+                      ? "Authenticator verified"
+                      : "Verify authenticator"}
+                  </button>
+                  <p className="text-sm font-medium">
+                    Save these recovery codes in your password manager. Each
+                    works once.
+                  </p>
+                  <pre className="text-sm leading-7 whitespace-pre-wrap select-all">
+                    {totp.backupCodes.join("\n")}
+                  </pre>
+                  <label className="flex min-h-11 items-center gap-3 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={codesSaved}
+                      onChange={(e) => setCodesSaved(e.target.checked)}
+                    />
+                    I've saved my recovery codes
+                  </label>
+                  <p className="text-xs text-[var(--reader-muted)]">
+                    Save the codes before verifying. Verification may refresh
+                    your session and close this setup panel.
+                  </p>
+                  <button
+                    type="button"
+                    className={quietControl}
+                    disabled={!verified}
+                    onClick={() => {
+                      setTotp(null);
+                      setCode("");
+                      setVerified(false);
+                      setCodesSaved(false);
+                    }}
+                  >
+                    I've saved my codes
+                  </button>
+                </form>
               </div>
             ) : (
-              <button
-                type="button"
-                className={quietControl}
-                disabled={busy || !password}
-                onClick={() =>
-                  run(async () => {
+              <form
+                className="space-y-3"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (busy || !password) return;
+                  void run(async () => {
                     if (session?.user.twoFactorEnabled) {
                       const result = await authClient.twoFactor.disable({
                         password,
@@ -276,17 +286,53 @@ export default function AccountPage() {
                       setVerified(false);
                       setCodesSaved(false);
                     }
-                  })
-                }
+                  });
+                }}
               >
-                {session?.user.twoFactorEnabled
-                  ? "Disable authenticator codes"
-                  : "Set up authenticator codes"}
-              </button>
+                <label className="block text-sm">
+                  Current password
+                  <input
+                    type="password"
+                    autoComplete="current-password"
+                    className={`${fieldControl} mt-2 max-w-sm`}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                  />
+                </label>
+                <button
+                  type="submit"
+                  className={quietControl}
+                  disabled={busy || !password}
+                >
+                  {session?.user.twoFactorEnabled
+                    ? "Disable authenticator codes"
+                    : "Set up authenticator codes"}
+                </button>
+              </form>
             )}
           </div>
 
-          <div className="space-y-3">
+          <form
+            className="space-y-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (busy || !password || newPassword.length < 12) return;
+              void run(async () => {
+                const result = await authClient.changePassword({
+                  currentPassword: password,
+                  newPassword,
+                  revokeOtherSessions: true,
+                });
+                if (result.error)
+                  throw new Error("Couldn't change your password.");
+                setPassword("");
+                setNewPassword("");
+                setMessage(
+                  "Password changed. Other sessions have been signed out.",
+                );
+              });
+            }}
+          >
             <h3 className="text-sm font-medium">Fallback password</h3>
             <p className="text-sm text-[var(--reader-muted)]">
               Use the current password field above to confirm this change.
@@ -303,29 +349,13 @@ export default function AccountPage() {
               />
             </label>
             <button
-              type="button"
+              type="submit"
               className={quietControl}
               disabled={busy || !password || newPassword.length < 12}
-              onClick={() =>
-                run(async () => {
-                  const result = await authClient.changePassword({
-                    currentPassword: password,
-                    newPassword,
-                    revokeOtherSessions: true,
-                  });
-                  if (result.error)
-                    throw new Error("Couldn't change your password.");
-                  setPassword("");
-                  setNewPassword("");
-                  setMessage(
-                    "Password changed. Other sessions have been signed out.",
-                  );
-                })
-              }
             >
               Change password
             </button>
-          </div>
+          </form>
 
           {message && (
             <p role="status" className="text-sm">
@@ -396,26 +426,34 @@ function DeleteAccount() {
       className="mt-16 scroll-mt-20"
       description="This ends access now. We then remove your library, notes, saved keys, connections and sign-in records. In the iOS app, this also removes this account’s downloads on this device, including unsynced changes. Other devices and backups can keep copies. You can’t undo deletion."
     >
-      <label className="block text-sm">
-        Type {CONFIRM} to confirm
-        <input
-          className={`${fieldControl} mt-2 max-w-sm`}
-          autoComplete="off"
-          spellCheck={false}
-          value={typed}
-          onChange={(e) => setTyped(e.target.value)}
-        />
-      </label>
-      <div>
-        <button
-          type="button"
-          className={confirmControl}
-          disabled={busy || typed !== CONFIRM}
-          onClick={remove}
-        >
-          {busy ? "Deleting…" : "Delete my account"}
-        </button>
-      </div>
+      <form
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (busy || typed !== CONFIRM) return;
+          void remove();
+        }}
+      >
+        <label className="block text-sm">
+          Type {CONFIRM} to confirm
+          <input
+            className={`${fieldControl} mt-2 max-w-sm`}
+            autoComplete="off"
+            spellCheck={false}
+            value={typed}
+            onChange={(e) => setTyped(e.target.value)}
+          />
+        </label>
+        <div>
+          <button
+            type="submit"
+            className={confirmControl}
+            disabled={busy || typed !== CONFIRM}
+          >
+            {busy ? "Deleting…" : "Delete my account"}
+          </button>
+        </div>
+      </form>
       {error && <InlineError message={error} busy={busy} onRetry={remove} />}
     </SettingsSection>
   );
