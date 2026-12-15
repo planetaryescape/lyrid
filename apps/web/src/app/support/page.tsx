@@ -53,15 +53,16 @@ export default function SupportPage() {
       </p>
       <h2>Save a page or book</h2>
       <p>
-        In Safari, tap Share and choose Marginalia. Choose Done to keep the page
-        or Undo to take it back. Open Downloads in Marginalia and check the
-        article before you go offline. If Safari shares only a link, Marginalia
-        needs a connection to get the text.
+        In Safari, tap Share and choose Marginalia. The page saves as soon as
+        the card opens. Choose Read now to open the article or Don’t keep this
+        to undo the save. Check Downloads before going offline. If Safari shared
+        only a link, Marginalia needs a connection to get the text.
       </p>
       <p>
-        For a book, tap Add and choose Open PDF or EPUB. A PDF needs selectable
-        text. An EPUB needs a connection and an account. Check the filename and
-        choose Add to account to upload it.
+        Tap Add and choose Open PDF or EPUB. A PDF needs selectable text. Choose
+        Open on this device only to keep it off your account. An EPUB needs a
+        connection and an account. Check the filename and choose Add to account
+        to upload it, or Close to leave it where it is.
       </p>
       <h2>Return from a widget</h2>
       <p>
@@ -71,17 +72,33 @@ export default function SupportPage() {
       </p>
       <h2>If the site asks for a browser</h2>
       <p>
-        On iPhone or iPad, choose Open page on the waiting download. When the
-        article appears, choose Review text. If you can only read it in Safari,
-        copy the article and choose Paste text. For a link in your account,
-        review the text and choose Save to account. On the web, open the failed
-        link in Saved and choose Paste article text.
+        On iPhone or iPad, go to Downloads and choose Open page beside the
+        waiting link. Complete any check the site shows. Marginalia saves a copy
+        on your device when the article appears. If the text is visible and the
+        page stays open, tap Save.
+      </p>
+      <p>
+        If you can only read it in Safari, share the open page again. You can
+        also copy the article and choose Add → Add link or text → Text. Choose
+        This device only to keep the copy off your account. On the web, open the
+        failed link in Saved and choose Paste article text.
+      </p>
+      <h2>If the voice sounds robotic</h2>
+      <p>
+        On a laptop, open an article and choose Reading settings → Voices.
+        Choose Download all four voices (71 MB). When the voices are ready,
+        compare Maeve, Hugh, Zoey and Miles on the same passage. Select a name
+        to keep that voice in this browser.
+      </p>
+      <p>
+        On iPhone or iPad, open Settings → Device voice and try Maeve. All four
+        English voices come with the app. For other languages, open your
+        device’s Settings → Accessibility → Read &amp; Speak → Voices.
       </p>
       <h2>If speech stops</h2>
       <p>
-        Try Device voice. On iPhone or iPad, install more voices in Settings →
-        Accessibility → Read &amp; Speak → Voices. Account voices need a
-        connection. Check the service and key you chose in{" "}
+        Switch to a device voice to keep listening offline. Account voices need
+        a connection. Check the service and key you chose in{" "}
         <Link href="/account#voice-providers">Your account</Link>.
       </p>
       <h2>Move a reading list</h2>
