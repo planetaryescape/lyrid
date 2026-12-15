@@ -93,7 +93,7 @@ struct BibleShelf: View {
       }
     }
     .navigationTitle("Bible")
-    .task(id: account.preferenceRevision) { await load() }
+    .task(id: "\(account.owner ?? "")-\(account.preferenceRevision)") { await load() }
     .onDisappear { opening = nil }
     .question("Couldn’t open this passage", isPresented: $openFailed) {
       Button("Try again") { if let retry { read(retry) } }

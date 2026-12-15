@@ -135,7 +135,7 @@ import Observation
       try await work()
       return true
     } catch {
-      problem = (error as? Refusal)?.reason ?? failure
+      problem = error.told(failure)
       return false
     }
   }

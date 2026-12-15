@@ -28,6 +28,7 @@ struct Margin: View {
   @State private var editing: NoteDraft?
   @State private var remark: Annotation?
   @State private var removing = false
+  @State private var clearingUnderline = false
   @State private var newest: String?
   @State private var questioning = 0
 
@@ -59,9 +60,13 @@ struct Margin: View {
           cards { $0 == answer }
           notes
           remarks
+          if let study {
+            Section {
+              Button("Study the words of this verse", action: study)
+            }
+          }
           if canAsk {
             Section("Ask Marginalia") {
-              if let study { Button("Study the words of this verse", action: study) }
               AskField(prompt: "Ask about this passage", text: $question, calls: questioning) {
                 ask(.ask, $0)
               }
@@ -107,7 +112,8 @@ struct Margin: View {
       .scrollDismissesKeyboard(.interactively)
     }
     .tint(DeskColor.ink).foregroundStyle(DeskColor.ink).presentationBackground(DeskColor.page)
-    .keys(keys, when: defining == nil && editing == nil && remark == nil && !removing)
+    .keys(
+      keys, when: defining == nil && editing == nil && remark == nil && !removing && !clearingUnderline)
     .sheet(item: $defining) { word in
       PassageDefinition(
         story: story, paragraph: word.id,
@@ -141,10 +147,9 @@ struct Margin: View {
       KeyAction("Underline", "p") { underline() },
       KeyAction("Write a note", "n") { writing = true },
       KeyAction("Copy", "c") { UIPasteboard.general.string = selection },
-      KeyAction("Close", .escape, run: { dismiss() }),
       KeyAction("Close", "j", run: { dismiss() }),
       KeyAction("Close", "k", run: { dismiss() }),
-    ]
+    ] + KeyAction.close { dismiss() }
   }
 
   private func highlight(_ on: Bool) {
@@ -245,8 +250,15 @@ struct Margin: View {
           get: { story.marks.contains(index) },
           set: { highlight($0) }))
       Button(underlines.isEmpty ? "Underline paragraph" : "Remove underline") {
-        if underlines.isEmpty { underline() } else { removeUnderlines() }
-      }.buttonStyle(RoomyButton())
+        if underlines.isEmpty { underline() } else { clearingUnderline = true }
+      }
+      .buttonStyle(RoomyButton())
+      .question("Remove underline from this paragraph?", isPresented: $clearingUnderline) {
+        Button("Remove", role: .destructive) { removeUnderlines() }
+        Button("Cancel", role: .cancel) {}
+      } message: {
+        Text("This removes your underlines in this paragraph.")
+      }
       PassageMarks(story: $story, index: index)
       ViewThatFits(in: .horizontal) {
         HStack {
@@ -320,7 +332,7 @@ struct Margin: View {
     if let kept = story.keptAnswers?[index] {
       Section("Kept from Marginalia") {
         AnswerView(text: kept, lead: false, jump: { leave($0) }, visit: leave)
-        Button("Remove", role: .destructive) { removing = true }.tint(DeskColor.loud)
+        Button("Remove", role: .destructive) { removing = true }.foregroundStyle(DeskColor.loud)
           .question(
             "Delete this kept answer?", isPresented: $removing
           ) {

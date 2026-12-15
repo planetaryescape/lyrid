@@ -70,6 +70,14 @@ struct VoicePicker: View {
           RetryRow(message: "Couldn’t update your voices.") { Task { await reload() } }
         }
       }
+      if keyless {
+        Section {
+          Text(
+            "Device voices work offline. Connect a voice or reading service below to use account voices."
+          )
+          .foregroundStyle(DeskColor.muted)
+        }
+      }
       if let list = services.list, !list.choices.isEmpty {
         Section {
           ForEach(list.choices, id: \.self) { provider in
@@ -81,18 +89,20 @@ struct VoicePicker: View {
                 SpeechServices.name(provider), value: key == nil ? "Connect" : "Connected")
             }
           }
+          NavigationLink("Reading services") {
+            ProviderKeys { await reload() }
+          }
         } header: {
           Text("Voice services")
         } footer: {
-          Text("OpenRouter voices are available through Reading services.").foregroundStyle(
+          Text("OpenRouter voices are available in Reading services.").foregroundStyle(
             DeskColor.muted)
         }
       } else if keyless, services.list != nil {
         Section {
-          Text(
-            "Device voices work offline. If you connect a reading service that includes speech, you can choose its voices here."
-          )
-          .foregroundStyle(DeskColor.muted)
+          NavigationLink("Reading services") {
+            ProviderKeys { await reload() }
+          }
         }
       }
     }

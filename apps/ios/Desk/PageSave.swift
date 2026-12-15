@@ -80,6 +80,7 @@ struct PageSave: View {
             }.disabled(saving || page.isLoading || page.url == nil)
           }
         }
+        .escape { if !saving { dismiss() } }
         .safeAreaInset(edge: .bottom) {
           Text(
             stopped

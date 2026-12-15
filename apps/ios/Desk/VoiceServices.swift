@@ -44,7 +44,7 @@ struct SpeechServices: Decodable {
       if !Task.isCancelled, account.owner == owner { list = next }
     } catch {
       if !Task.isCancelled, account.owner == owner {
-        problem = "Couldn’t check your voice services. Check your connection."
+        problem = error.told("Couldn’t check your voice services. Try again.")
       }
     }
   }
@@ -123,6 +123,7 @@ struct VoiceServiceForm: View {
             LabeledContent("Voice", value: config.voice)
           }
           Button("Disconnect", role: .destructive) { removing = true }
+            .foregroundStyle(DeskColor.loud)
         }
       }
       if let list = services.list, list.providers.contains(provider) {
@@ -131,10 +132,13 @@ struct VoiceServiceForm: View {
             Picker("Service", selection: $base) {
               ForEach(list.bases, id: \.self) { Text($0).tag($0) }
             }
-            TextField("Model ID", text: $model)
-            TextField("Voice ID", text: $voice)
+            TextField("Model ID", text: $model, prompt: .quiet("Model ID"))
+            TextField("Voice ID", text: $voice, prompt: .quiet("Voice ID"))
           }
-          SecureField(saved == nil ? "API key" : "New API key", text: $key)
+          SecureField(
+            saved == nil ? "API key" : "New API key", text: $key,
+            prompt: .quiet(saved == nil ? "API key" : "New API key")
+          )
             .privacySensitive()
           Button(saved == nil ? "Connect and play sample" : "Replace key and play sample") {
             approval = true
@@ -148,7 +152,13 @@ struct VoiceServiceForm: View {
         .autocorrectionDisabled().textInputAutocapitalization(.never)
       }
       if services.busy { ProgressView("Updating voice service…") }
-      if let result { Text(result).foregroundStyle(DeskColor.pencil) }
+      if let result {
+        if result.hasPrefix("Connected") || result == "Disconnected." {
+          Text(result).foregroundStyle(DeskColor.pencil)
+        } else {
+          Problem(result)
+        }
+      }
       if sample != nil { Button("Stop sample") { stop() } }
     }
     .disabled(services.busy)

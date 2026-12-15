@@ -81,6 +81,7 @@ struct OriginalWords: View {
       Button(lookup.explaining ? "Explaining the word…" : "Explain this original word") {
         Task { await lookup.explain(account) }
       }.buttonStyle(DeskButton()).disabled(lookup.explaining || lookup.loading)
+      if let explainProblem = lookup.explainProblem { Problem(explainProblem) }
       if !lookup.explanation.isEmpty {
         Text(lookup.explanation).font(.system(.body, design: .serif)).lineSpacing(6)
           .textSelection(.enabled)
@@ -95,7 +96,7 @@ struct OriginalWords: View {
       DisclosureGroup("Other \(item.id) examples in this book") {
         ForEach(item.examples ?? []) { example in
           VStack(alignment: .leading, spacing: 4) {
-            Text(example.id).font(.caption).foregroundStyle(DeskColor.muted)
+            Text(PassageReference.label(example.id)).font(.caption).foregroundStyle(DeskColor.muted)
             Text(example.text).font(.system(.body, design: .serif))
           }.padding(.vertical, 4)
         }

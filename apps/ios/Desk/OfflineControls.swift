@@ -83,6 +83,10 @@ struct OfflineControls: View {
               ? " Unread items download again the next time you open Marginalia." : "")
         )
       }
+    if library.activeAccount == nil {
+      Text("Unlock your offline downloads to clear the local copy.")
+        .font(.footnote).foregroundStyle(DeskColor.muted)
+    }
   }
 }
 

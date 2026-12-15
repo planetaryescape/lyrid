@@ -85,6 +85,8 @@ extension String {
 
 @MainActor @Observable final class WordLookup {
   private(set) var meaning: EnglishMeaning?
+  private(set) var localMeanings: [WordMeaning] = []
+  private(set) var localWord: String?
   private(set) var defining = false
   private(set) var definingProblem: String?
   private(set) var verse: OriginalVerse?
@@ -92,6 +94,7 @@ extension String {
   private(set) var explanation = ""
   private(set) var explaining = false
   private(set) var problem: String?
+  private(set) var explainProblem: String?
   private(set) var chosen: Int?
   @ObservationIgnored private var lookup = 0
   @ObservationIgnored private var request = 0
@@ -101,10 +104,14 @@ extension String {
     return verse.words[chosen]
   }
 
-  func define(_ text: String, _ account: AccountReader) async {
+  func define(_ text: String, _ account: AccountReader, in story: Story? = nil, paragraph: Int = 0)
+    async
+  {
     lookup += 1
     let current = lookup
     meaning = nil
+    localMeanings = []
+    localWord = nil
     definingProblem = nil
     guard let word = EnglishMeaning.headword(text) else {
       defining = false
@@ -113,6 +120,24 @@ extension String {
     }
     defining = true
     defer { if current == lookup { defining = false } }
+    let sample = story ?? Story(title: word, paragraphs: [word])
+    let line = sample.paragraphs.indices.contains(paragraph) ? paragraph : 0
+    if let context = DefinitionContext(story: sample, paragraph: line, selection: word)
+      ?? DefinitionContext(story: Story(title: word, paragraphs: [word]), paragraph: 0, selection: word),
+      let found = try? await EnglishDictionary.shared.meanings(in: context),
+      current == lookup, !Task.isCancelled, !found.isEmpty
+    {
+      localWord = word
+      localMeanings = found
+      return
+    }
+    guard account.owner != nil else {
+      if current == lookup, !Task.isCancelled {
+        localWord = word
+        localMeanings = []
+      }
+      return
+    }
     do {
       let result: EnglishMeaning = try await account.invoke(
         "action", "actions/bible:defineEnglishWord", ["word": word])
@@ -120,9 +145,7 @@ extension String {
       meaning = result
     } catch {
       guard current == lookup, !Task.isCancelled else { return }
-      definingProblem =
-        (error as? Refusal)?.reason
-        ?? "The English dictionary didn’t answer. Check your connection and try again."
+      definingProblem = error.told("The English dictionary didn’t answer. Try again.")
     }
   }
 
@@ -162,6 +185,7 @@ extension String {
     explanation = ""
     explaining = false
     problem = nil
+    explainProblem = nil
   }
 
   func explain(_ account: AccountReader) async {
@@ -171,7 +195,7 @@ extension String {
     let current = request
     explaining = true
     explanation = ""
-    problem = nil
+    explainProblem = nil
     defer { if current == request { explaining = false } }
     do {
       let reply: Reply = try await account.invoke(
@@ -181,9 +205,9 @@ extension String {
       explanation = reply.explanation
     } catch {
       guard current == request, !Task.isCancelled else { return }
-      problem =
-        (error as? Refusal)?.reason
-        ?? "Couldn’t explain this word. Check in Settings that an AI provider is connected, then try again. The dictionary entries still work."
+      explainProblem = error.told(
+        "Couldn’t explain this word. Check in Settings that a reading service is connected, then try again. The dictionary entries still work."
+      )
     }
   }
 }

@@ -47,6 +47,7 @@ struct ThemeSwatches: View {
 
 struct TypePanel: View {
   @State private var type = ReadingType.shared
+  @State private var resetting = false
   @ScaledMetric private var base = 20.0
 
   var body: some View {
@@ -84,8 +85,14 @@ struct TypePanel: View {
           "Drop cap height: \(type.choice.dropLines) lines", value: $type.choice.dropLines,
           in: 2...5)
       }
-      Button("Reset text settings") { type.reset() }
+      Button("Reset text settings") { resetting = true }
         .disabled(type.choice == TypeChoice())
+        .question("Reset text settings?", isPresented: $resetting) {
+          Button("Reset", role: .destructive) { type.reset() }
+          Button("Cancel", role: .cancel) {}
+        } message: {
+          Text("Returns typeface, size, spacing, width, paragraphs and drop cap to their defaults.")
+        }
     }
   }
 }
@@ -99,6 +106,7 @@ struct TypeSample: View {
       line: "What stays with us when we close a book? Some of it waits in the margin.",
       choice: choice, size: size, opening: true
     )
+    .fixedSize(horizontal: false, vertical: true)
     .padding(.vertical, 8).allowsHitTesting(false)
   }
 }

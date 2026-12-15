@@ -322,4 +322,28 @@ import XCTest
     XCTAssertEqual(
       DeviceDictionary.entries([story], matching: "musical").first?.lookup.occurrence, 1)
   }
+
+  func testWebOfflineAnswerStaysLocalOnIOS() throws {
+    let story = Story(title: "Notes", paragraphs: [line])
+    let json = Data(
+      #"{"_id":"ans1","selection":"bass","paragraphIndex":0,"turns":[{"role":"assistant","content":"A fish."}],"keptAt":1,"model":"device:browser"}"#
+        .utf8)
+    let accountAnswer = try JSONDecoder().decode(AccountAnswer.self, from: json)
+    let thread = accountAnswer.thread(in: story)
+    XCTAssertTrue(thread.onDevice)
+  }
+
+  func testWordStudyDefinesEnglishWordsOfflineWithoutSignIn() async {
+    let lookup = WordLookup()
+    let reader = AccountReader()
+    reader.transport = { _, path, _ in
+      XCTFail("Unexpected network request to \(path)")
+      throw ReaderError.unreachable
+    }
+    let story = Story(title: "John 1", paragraphs: ["In the beginning was the Word."])
+    await lookup.define("beginning", reader, in: story, paragraph: 0)
+    XCTAssertNil(lookup.definingProblem)
+    XCTAssertEqual(lookup.localWord, "beginning")
+    XCTAssertFalse(lookup.localMeanings.isEmpty)
+  }
 }

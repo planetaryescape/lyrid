@@ -84,6 +84,7 @@ struct ReaderSettings: View {
   @State private var loading = false
   @State private var failed = false
   @State private var problem: String?
+  @State private var lastChange: (() -> Void)?
   @State private var disabling = false
   @State private var leaving = false
   @State private var reader: ReaderIdentity?
@@ -180,6 +181,7 @@ struct ReaderSettings: View {
             Text(
               "For your goals and stats, share time spent reading and which parts of your articles you read on this device with Marginalia. Your place still syncs when this is off. Turning it off stops future counts."
             )
+            .foregroundStyle(DeskColor.muted)
           }
         }
         Section(reader.map { $0.email + ($0.isOwner ? " · Owner" : "") } ?? "Account") {
@@ -254,7 +256,16 @@ struct ReaderSettings: View {
       "Couldn’t save this setting",
       isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })
     ) {
-      Button("OK") { problem = nil }
+      if let retryAction = lastChange {
+        Button("Try again") {
+          problem = nil
+          retryAction()
+        }
+      }
+      if problem?.contains("Sign in") == true {
+        SignInButton(title: "Sign in")
+      }
+      Button("Close", role: .cancel) { problem = nil }
     } message: {
       Text(problem ?? "")
     }
@@ -337,14 +348,21 @@ struct ReaderSettings: View {
     _ path: String, _ args: [String: Any], apply: @escaping @MainActor () async -> Void
   ) {
     guard let owner = account.owner, !saving else { return }
+    lastChange = { change(path, args, apply: apply) }
     saving = true
     Task {
       defer { saving = false }
       do {
         guard owner == account.owner else { return }
         try await account.send(path, args)
-        if account.owner == owner { await apply() }
-      } catch { problem = (error as? Refusal)?.reason ?? "Check your connection and try again." }
+        if account.owner == owner {
+          lastChange = nil
+          await apply()
+        }
+      } catch {
+        if owner != account.owner { lastChange = nil }
+        problem = error.told("Couldn’t save this setting. Try again.")
+      }
     }
   }
 

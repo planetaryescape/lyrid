@@ -127,7 +127,10 @@ struct BookChapters: View {
       if let copy = opening.failedID.flatMap({ Int($0) }).flatMap({ copies[$0] }) {
         Button("Read download") { open(copy) }
       }
-      Button("OK", role: .cancel) {}
+      if opening.retriable {
+        Button("Try again") { opening.again() }
+      }
+      Button("Cancel", role: .cancel) {}
     } message: {
       Text(opening.failure ?? "")
     }

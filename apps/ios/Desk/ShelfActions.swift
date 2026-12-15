@@ -220,6 +220,7 @@ struct ShelfActions: View {
             Button("Close") { dismiss() }.disabled(busy)
           }
         }
+        .escape({ if !busy { dismiss() } }, when: confirm == nil)
         .question(
           question,
           isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }),

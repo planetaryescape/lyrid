@@ -180,9 +180,9 @@ enum ReaderError: String, LocalizedError {
   case gone = "This article is no longer in your library. The copy on this device is still here."
   case service = "That didn’t go through. Try again."
   case companion =
-    "Sign in for answers, or turn on Apple Intelligence to get them from this device."
+    "Sign in for answers, connect ChatGPT, or download the offline reading model in Settings."
   case device =
-    "This device couldn’t answer. Choose Account models in Settings, or check that Apple Intelligence is on."
+    "This device couldn’t answer. Change Answer with in Settings, or check your offline model."
   case unanswered =
     "No answer came back. Check your connection and your model in Settings, then try again."
   case unreachable = "Couldn’t reach Marginalia. Check your connection and try again."

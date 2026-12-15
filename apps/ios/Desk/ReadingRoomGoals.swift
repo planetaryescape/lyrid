@@ -128,9 +128,12 @@ struct RoomGoal: View {
                 : "Your first goal starts today. Changes start tomorrow. Turning off your goal hides it now and keeps your history."
             ).foregroundStyle(DeskColor.muted)
           }
-          if let failure { Text(failure) }
+          if let failure { Problem(failure) }
           if saving { ProgressView("Saving goal") }
-          if pages.visible { Button("Turn off goal", role: .destructive) { save(nil) } }
+          if pages.visible {
+            Button("Turn off goal", role: .destructive) { save(nil) }
+              .foregroundStyle(DeskColor.loud)
+          }
         }
         .disabled(saving)
         .navigationTitle("Daily goal")
@@ -144,7 +147,9 @@ struct RoomGoal: View {
               .disabled(saving || RoomPages.parse(draft) == nil)
           }
         }
-      }.interactiveDismissDisabled(saving)
+      }
+      .escape { if !saving { editing = false } }
+      .interactiveDismissDisabled(saving)
     }
   }
 
