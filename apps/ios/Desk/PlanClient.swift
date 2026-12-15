@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 
 struct PlanProfile: Identifiable, Codable, Sendable {
   enum Status: String, Codable {
@@ -89,7 +90,10 @@ struct PlanEvents {
       return nil
     }
     guard !lines.isEmpty else { return nil }
-    defer { lines.removeAll(keepingCapacity: true); size = 0 }
+    defer {
+      lines.removeAll(keepingCapacity: true)
+      size = 0
+    }
     let data = Data(lines.joined(separator: "\n").utf8)
     guard let event = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
       let type = event["type"] as? String
@@ -106,7 +110,8 @@ struct PlanEvents {
     case "error", "response.failed":
       let response = event["response"] as? [String: Any]
       let reason = (response?["error"] ?? event["error"]) as? [String: Any] ?? event
-      throw PlanFailure.response(0, code: reason["code"] as? String)
+      throw PlanFailure.response(
+        0, code: reason["code"] as? String, param: reason["param"] as? String)
     case "response.incomplete": throw PlanFailure.interrupted
     default: break
     }
@@ -153,19 +158,35 @@ struct PlanClient: Sendable {
     return request
   }
 
-  static func failure(_ status: Int, _ data: Data) -> PlanFailure {
+  static func failure(_ status: Int, _ data: Data, exchanging: Bool = false) -> PlanFailure {
     let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     let problem = value?["error"] as? [String: Any]
     let code =
       problem?["code"] as? String ?? value?["error"] as? String ?? value?["code"] as? String
-    return PlanFailure.response(status, code: code)
+    if exchanging, code == "invalid_grant" { return .expiredCode }
+    let param = (problem?["param"] ?? value?["param"]) as? String
+    return PlanFailure.response(status, code: code, param: param)
   }
 
-  private func fetch(_ request: URLRequest) async throws -> Data {
+  private func record(_ http: HTTPURLResponse, _ failure: PlanFailure) -> PlanFailure {
+    if let id = http.value(forHTTPHeaderField: "x-request-id"),
+      id.wholeMatch(of: /[A-Za-z0-9_-]{1,128}/) != nil
+    {
+      let log = Logger(subsystem: "xyz.planetaryescape.Marginalia", category: "reading")
+      log.error(
+        "ChatGPT request \(id, privacy: .private) returned \(http.statusCode) \(String(describing: failure), privacy: .public)"
+      )
+    }
+    return failure
+  }
+
+  private func fetch(_ request: URLRequest, exchanging: Bool = false) async throws -> Data {
     let (data, response) = try await session.data(for: request)
     try Task.checkCancellation()
     guard let http = response as? HTTPURLResponse else { throw PlanFailure.temporary }
-    guard http.statusCode == 200 else { throw Self.failure(http.statusCode, data) }
+    guard http.statusCode == 200 else {
+      throw record(http, Self.failure(http.statusCode, data, exchanging: exchanging))
+    }
     return data
   }
 
@@ -214,7 +235,7 @@ struct PlanClient: Sendable {
     guard refreshing || nonce != nil else { throw PlanFailure.invalid }
     let keys = try await fetch(
       URLRequest(url: URL(string: PlanAuthorization.issuer + "/.well-known/jwks.json")!))
-    let data = try await fetch(Self.form("token", fields))
+    let data = try await fetch(Self.form("token", fields), exchanging: !refreshing)
     guard let tokens = try? JSONDecoder().decode(Tokens.self, from: data) else {
       throw PlanFailure.invalid
     }
@@ -298,7 +319,7 @@ struct PlanClient: Sendable {
         if error.count == 32_768 { break }
         error.append(byte)
       }
-      throw Self.failure(http.statusCode, error)
+      throw record(http, Self.failure(http.statusCode, error))
     }
     var events = PlanEvents()
     do {
@@ -312,7 +333,9 @@ struct PlanClient: Sendable {
       return try events.finish()
     } catch {
       try Task.checkCancellation()
-      if let failure = error as? PlanFailure, failure == .limit { throw failure }
+      if let failure = error as? PlanFailure {
+        throw record(http, events.text.isEmpty || failure == .limit ? failure : .interrupted)
+      }
       throw events.text.isEmpty ? error : PlanFailure.interrupted
     }
   }

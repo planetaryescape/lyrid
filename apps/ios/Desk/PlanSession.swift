@@ -14,7 +14,11 @@ extension PlanFailure: PlainError {}
   private let client: PlanClient
   private var vault: PlanVault
   @ObservationIgnored private var expires = Date.distantPast
-  @ObservationIgnored private var renewal: Task<PlanProfile, Error>?
+  private struct Registration: Hashable {
+    let reader: String?
+    let id: String
+  }
+  @ObservationIgnored private var renewals = [Registration: Task<PlanProfile, Error>]()
   @ObservationIgnored private var calls = [UUID: Task<String, Error>]()
 
   var active: PlanProfile? { state.active }
@@ -51,8 +55,6 @@ extension PlanFailure: PlainError {}
     generation = UUID()
     for task in calls.values { task.cancel() }
     calls.removeAll()
-    renewal?.cancel()
-    renewal = nil
     expires = .distantPast
     models = []
   }
@@ -84,17 +86,32 @@ extension PlanFailure: PlainError {}
     try save { $0.put(profile) }
   }
 
-  func authorization(redirect: URL, for previous: PlanProfile?) throws -> PlanAuthorization {
-    guard !locked, !changing else { throw PlanFailure.keychain }
-    return try PlanAuthorization(host: PlanVault.host(), redirect: redirect, previous: previous)
+  func connect(
+    redirect: URL, previous: PlanProfile?, session: UUID, authenticate: (URL) async throws -> URL
+  ) async throws -> Bool {
+    try current(session)
+    let host = try PlanVault.host()
+    var issued: String?
+    for attempt in 0...1 {
+      let request = try PlanAuthorization(
+        host: host, redirect: redirect, previous: previous, issued: issued)
+      let answer = try await authenticate(request.start())
+      try current(session)
+      let fields = try request.exchange(answer)
+      do {
+        let profile = try await client.profile(
+          fields: fields, previous: previous, nonce: request.nonce)
+        try current(session)
+        return try accept(profile)
+      } catch PlanFailure.expiredCode where attempt == 0 {
+        try current(session)
+        issued = fields["client_id"]
+      }
+    }
+    throw PlanFailure.expiredCode
   }
 
-  func finish(_ request: PlanAuthorization, answer: URL, session: UUID) async throws -> Bool {
-    try current(session)
-    let fields = try request.exchange(answer)
-    let profile = try await client.profile(
-      fields: fields, previous: request.previous, nonce: request.nonce)
-    try current(session)
+  private func accept(_ profile: PlanProfile) throws -> Bool {
     if let prior = state.profiles.first(where: { $0.id == profile.id }),
       prior.subject != profile.subject
     {
@@ -113,7 +130,7 @@ extension PlanFailure: PlainError {}
   func disconnect(remove: Bool) async throws -> Bool {
     guard var profile = active, !changing else { throw PlanFailure.invalid }
     changing = true
-    let pending = renewal
+    let pending = renewals[Registration(reader: reader, id: profile.id)]
     if let replacement = try? await pending?.value, profile.id == replacement.id {
       profile = replacement
     }
@@ -135,12 +152,15 @@ extension PlanFailure: PlainError {}
 
   func erase(reader id: String) async throws -> Bool {
     let box = PlanVault(reader: id)
-    let saved = try box.read()
+    let pending = renewals.filter { $0.key.reader == id }
     if reader == id {
       stop()
       state = PlanState()
     }
+    for renewal in pending.values { _ = await renewal.result }
+    let saved = try box.read()
     try box.remove()
+    if reader == id { state = PlanState() }
     var confirmed = true
     for profile in saved.profiles where profile.credentials != nil {
       if await !client.revoke(profile) { confirmed = false }
@@ -161,27 +181,56 @@ extension PlanFailure: PlainError {}
     guard let credentials = profile.credentials,
       credentials.scopes.contains(PlanAuthorization.grant)
     else { throw PlanFailure.permission }
-    if !force && credentials.expires.timeIntervalSinceNow > 90 { return credentials.access }
-    if renewal == nil {
-      renewal = Task { [client] in
-        defer { if self.generation == session { self.renewal = nil } }
-        var next = try await client.refresh(profile)
-        try Task.checkCancellation()
-        guard self.generation == session, self.active?.id == profile.id else {
-          throw CancellationError()
-        }
-        next.preferred = self.active?.preferred
-        next.prepare = next.prepare && self.active?.prepare == true
-        try self.save { $0.put(next) }
-        self.expires = .distantPast
-        return next
+    let key = Registration(reader: reader, id: profile.id)
+    let task: Task<PlanProfile, Error>
+    if let pending = renewals[key] {
+      task = pending
+    } else {
+      if !force && credentials.expires.timeIntervalSinceNow > 90 { return credentials.access }
+      task = Task { [client] in
+        defer { self.renewals[key] = nil }
+        let renewed = try await client.refresh(profile)
+        return try self.store(renewed, replacing: profile, in: key)
       }
+      renewals[key] = task
     }
-    guard let renewed = try await renewal?.value else { throw PlanFailure.reconnect }
+    let renewed = try await task.value
     try current(session)
     if let issue = renewed.status.issue { throw issue }
     guard let access = renewed.credentials?.access else { throw PlanFailure.reconnect }
     return access
+  }
+
+  private func store(_ renewed: PlanProfile, replacing prior: PlanProfile, in key: Registration)
+    throws -> PlanProfile
+  {
+    let box = PlanVault(reader: key.reader)
+    do {
+      var saved = try box.read()
+      guard let existing = saved.profiles.first(where: { $0.id == key.id }),
+        let current = existing.credentials, current.refresh == prior.credentials?.refresh,
+        current.access == prior.credentials?.access, existing.subject == renewed.subject
+      else { throw CancellationError() }
+      var next = renewed
+      next.preferred = existing.preferred
+      next.prepare = next.status == .ready && existing.prepare
+      if existing.status != .ready { next.status = existing.status }
+      saved.put(next)
+      try box.write(saved)
+      if reader == key.reader {
+        state = saved
+        if state.selected == key.id { expires = .distantPast }
+      }
+      return next
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch {
+      if reader == key.reader {
+        locked = true
+        stop()
+      }
+      throw PlanFailure.keychain
+    }
   }
 
   private func list(_ access: String, _ session: UUID) async throws -> [PlanModel] {
@@ -227,7 +276,7 @@ extension PlanFailure: PlainError {}
       let access = try await ready(session)
       do {
         _ = try await list(access, session)
-      } catch PlanFailure.reconnect {
+      } catch let failure as PlanFailure where failure == .reconnect || failure == .verifyAccess {
         let renewed = try await renewedAccess(after: access, session: session)
         _ = try await list(renewed, session)
       }
@@ -264,13 +313,17 @@ extension PlanFailure: PlainError {}
                 try current(session)
                 return answer
               } catch PlanFailure.model {
+                try current(session)
                 expires = .distantPast
+                models.removeAll { $0.id == model.id }
               } catch PlanFailure.temporary {
                 try await Task.sleep(for: .milliseconds(600))
               }
             }
             throw PlanFailure.temporary
-          } catch PlanFailure.reconnect where round == 0 {
+          } catch let failure as PlanFailure
+            where round == 0 && (failure == .reconnect || failure == .verifyAccess)
+          {
             access = try await renewedAccess(after: access, session: session)
           }
         }

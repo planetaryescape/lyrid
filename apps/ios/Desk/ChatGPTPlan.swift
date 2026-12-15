@@ -145,6 +145,7 @@ struct ChatGPTPlanSection: View {
       ).disabled(busy || account.deviceAnswers)
     case .limit:
       Text(PlanFailure.limit.localizedDescription)
+      Link("Manage usage", destination: PlanSession.usage).buttonStyle(DeskButton(primary: true))
       Button("Try again") { change { $0.status = .ready } }.disabled(busy)
     case .ineligible:
       Text(PlanFailure.ineligible.localizedDescription)
@@ -154,7 +155,7 @@ struct ChatGPTPlanSection: View {
       if let issue = profile.status.issue { Text(issue.localizedDescription) }
       signIn(profile.status == .permission ? "Allow plan usage" : "Continue with ChatGPT", profile)
     }
-    Link("Manage usage", destination: PlanSession.usage)
+    if profile.status != .limit { Link("Manage usage", destination: PlanSession.usage) }
     if profile.status == .signedOut {
       Button("Remove account", role: .destructive) { disconnect(remove: true) }.disabled(busy)
     } else {
@@ -164,12 +165,16 @@ struct ChatGPTPlanSection: View {
 
   private func signIn(_ title: String, _ profile: PlanProfile?) -> some View {
     Button(title) {
-      prior = profile; consent = true
+      prior = profile
+      consent = true
     }.disabled(busy)
   }
 
   private func change(_ work: (inout PlanProfile) -> Void) {
-    do { try plan.edit(work); problem = nil } catch { problem = error.plain }
+    do {
+      try plan.edit(work)
+      problem = nil
+    } catch { problem = error.plain }
   }
 
   private func connect(_ previous: PlanProfile?) {
@@ -179,11 +184,10 @@ struct ChatGPTPlanSection: View {
       defer { listener.close() }
       let redirect = try await listener.open()
       try Task.checkCancellation()
-      let request = try plan.authorization(redirect: redirect, for: previous)
-      let answer = try await browser.authenticate(
-        using: request.start(), callback: .customScheme(ChatGPTCallback.scheme),
-        additionalHeaderFields: [:])
-      welcome = try await plan.finish(request, answer: answer, session: id)
+      welcome = try await plan.connect(redirect: redirect, previous: previous, session: id) { url in
+        try await browser.authenticate(
+          using: url, callback: .customScheme(ChatGPTCallback.scheme), additionalHeaderFields: [:])
+      }
     }
   }
 
@@ -201,7 +205,10 @@ struct ChatGPTPlanSection: View {
     connecting = true
     problem = nil
     job = Task {
-      defer { connecting = false; prior = nil }
+      defer {
+        connecting = false
+        prior = nil
+      }
       do { try await work() } catch let error as ASWebAuthenticationSessionError
         where error.code == .canceledLogin
       {} catch is CancellationError {} catch { problem = error.plain }
