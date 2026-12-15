@@ -50,8 +50,8 @@ struct TaggedEntry: Decodable {
         source, ShelfRow.length(minutes), reading ? "Reading" : nil,
         finished ? "Finished" : nil, annotating ? "Annotating" : nil,
       ].compactMap { $0 },
-      kind: ShelfRow.kind(url: url),
-      url: url)
+      url: url,
+      kind: ShelfRow.kind(url: url))
   }
 
   @MainActor static func page(_ topic: String, after cursor: String?, from account: AccountReader)
