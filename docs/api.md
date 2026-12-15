@@ -6,7 +6,7 @@ with a token works the same way.
 
 ## Tokens
 
-Create a token under **Account → Connected apps**. The token starts with
+Create a token under **Sources → Sending from other apps**. The token starts with
 `mrg_` and is shown once; Marginalia keeps only its SHA-256 hash. Each reader
 can have up to 10 tokens. Revoking a token, disabling a reader or deleting the
 account stops it working at once.
