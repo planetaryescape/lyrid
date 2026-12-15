@@ -27,14 +27,41 @@ import Observation
       asking.asked = history.last?.content
       library.put(asking, in: story.id)
     }
+    let owner = account.owner
     let request = thread.request(story, history: history, options: options)
+    let registration = account.plan.active?.id
+    let plan =
+      account.canUsePlan(story) && !thread.onDevice
+      && (thread.localOnly != true
+        || registration != nil && registration == thread.planRegistration)
     let ask: (() async throws -> String)? =
-      account.canAnswer(story)
+      plan
       ? { [weak self] in
-        try await account.stream("companion:respond", request) { self?.hear($0, id) }
-      } : nil
+        guard account.owner == owner, registration == account.plan.active?.id,
+          account.canUsePlan(story)
+        else {
+          throw CancellationError()
+        }
+        return try await account.plan.answer(
+          instructions: Insights.instructions,
+          input: thread.planPrompt(story, history: history, options: options)
+        ) { fragment, model in
+          guard !Task.isCancelled, owner == account.owner else { return }
+          self?.live[id]?.text += fragment
+          self?.live[id]?.model = model.id
+          self?.live[id]?.modelName = "ChatGPT plan"
+        }
+      }
+      : !account.plan.inUse && account.canAnswer(story) && !thread.onDevice
+        && thread.localOnly != true
+        ? { [weak self] in
+          guard account.owner == owner else { throw CancellationError() }
+          return try await account.stream("companion:respond", request) {
+            if !Task.isCancelled, owner == account.owner { self?.hear($0, id) }
+          }
+        } : nil
     let device: (() async throws -> String)? =
-      Insights.available && thread.allowsDevice(for: history)
+      OfflineModels.shared.available && thread.allowsDevice(for: history)
       ? { [weak self] in
         self?.live[id]?.text = ""
         self?.live[id]?.model = nil
@@ -43,20 +70,26 @@ import Observation
       } : nil
     jobs[id] = Task { [weak self] in
       do {
-        let reply = try await Companion.answer(cloud: ask, device: device)
+        let reply = try await Companion.answer(
+          deviceOnly: account.deviceAnswers, cloud: ask, device: device)
         try Task.checkCancellation()
-        guard let self else { return }
+        guard let self, account.owner == owner else { return }
         var done = library.thread(id, in: story.id) ?? thread
         done.turns = history + [.answer(reply.text)]
         if done.asked == history.last?.content { done.asked = nil }
         done.model = reply.onDevice ? nil : self.live[id]?.model
         done.modelName = reply.onDevice ? nil : self.live[id]?.modelName
         done.onDevice = reply.onDevice
-        done.dirty = done.kept
+        if reply.onDevice || plan {
+          done.planRegistration = reply.onDevice ? nil : registration
+          done.localOnly = true
+          done.remoteID = nil
+        }
+        done.dirty = done.kept && done.localOnly != true
         library.put(done, in: story.id)
         self.live[id] = nil
       } catch {
-        guard let self, !Task.isCancelled else { return }
+        guard let self, !Task.isCancelled, owner == account.owner else { return }
         self.live[id]?.working = false
         self.live[id]?.problem = error.plain
       }

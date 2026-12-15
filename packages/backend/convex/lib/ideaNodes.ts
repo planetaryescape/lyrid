@@ -9,6 +9,7 @@ import {
   snippet,
   UNLIMITED,
 } from "./ideaGraph";
+import { isDeviceAnswer } from "./localContext";
 import type { MarkColor } from "./markColours";
 
 export type Db = Pick<QueryCtx, "db">;
@@ -43,6 +44,7 @@ export interface LoadedNode {
   filePath?: string;
   /** For a highlight: the colour it was made in, when it has one. */
   color?: MarkColor;
+  deviceAnswer?: boolean;
 }
 
 /** The node a key names, or null when it is gone or belongs to someone else. */
@@ -107,6 +109,7 @@ export async function loadNode(
       return {
         key,
         kind: "answer",
+        deviceAnswer: isDeviceAnswer(row.model),
         id: row._id,
         articleId: row.articleId,
         label: snippet(

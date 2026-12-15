@@ -43,6 +43,10 @@ async function serverKey(): Promise<CryptoKey> {
 export type SealedService =
   | Provider
   | "readwise"
+  | "instapaper"
+  | "xai"
+  | "deepgram"
+  | `speech:${string}`
   | "chatgpt"
   | "chatgpt-sign-in";
 

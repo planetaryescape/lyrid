@@ -15,7 +15,7 @@ import XCTest
       back()
     }
     account("Settings")
-    for place in ["Signing in", "AI provider keys", "Account voice"] {
+    for place in ["Signing in", "Reading services", "Account voice"] {
       let link = app.buttons[place]
       for _ in 0..<8 where !(link.exists && link.isHittable) { app.swipeUp(velocity: .slow) }
       guard link.exists, link.isHittable else { continue }

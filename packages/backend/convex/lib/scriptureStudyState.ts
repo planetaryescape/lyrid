@@ -2,7 +2,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { requireBible } from "./bibleSettings";
 import { sourceHash } from "./preparedRepresentation";
-import { modelChain } from "./providers";
+import { CHATGPT_MODEL_PREFIX, modelChain } from "./providers";
 import {
   readerProviders,
   savedCredentials,
@@ -32,11 +32,15 @@ export async function studyPolicy(ctx: Db, userId: string) {
     "deep",
     providers.providers,
     providers.chatgptModels,
+    "capped",
   );
-  if (!chain.length)
+  const modelId = choices.deep?.startsWith(CHATGPT_MODEL_PREFIX)
+    ? choices.deep
+    : chain[0]?.id;
+  if (!modelId)
     throw new Error("Connect an AI provider in Your account for Study.");
   return {
-    modelId: chain[0].id,
+    modelId,
     credentialHash: await sha256Hex(
       JSON.stringify(credentials.map((c) => [c._id, c.ciphertext, c.iv])),
     ),

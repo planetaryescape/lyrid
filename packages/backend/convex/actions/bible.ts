@@ -15,6 +15,7 @@ import {
 } from "../lib/bible";
 import { fetchBiblePassage, requireTranslation } from "../lib/bibleProvider";
 import { sharedBibleCache } from "../lib/bibleResourceCache";
+import { DEFAULT_USER_ID } from "../lib/constants";
 import { englishDefinition } from "../lib/englishDefinition";
 import { loadReaderAI } from "../lib/router";
 import { wordStudy } from "../lib/wordStudy";
@@ -204,6 +205,8 @@ export const defineEnglishWord = action({
   handler: async (ctx, args) => {
     await ctx.runQuery(internal.bible.requireEnabled, { userId: ctx.readerId });
     await requireReaderLimit(ctx, ctx.readerId, "api");
+    if (ctx.readerId !== DEFAULT_USER_ID)
+      return { word: args.word.slice(0, 200), entries: [] };
     const result = await englishDefinition(args.word);
     await ctx.runQuery(internal.bible.requireEnabled, { userId: ctx.readerId });
     return result;

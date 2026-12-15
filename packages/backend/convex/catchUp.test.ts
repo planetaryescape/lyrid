@@ -208,6 +208,7 @@ describe("catching up after a key is saved", () => {
     });
     const provider = mockProviders();
     await reader.action(api.providerCredentials.save, {
+      allowProcessing: true,
       provider: "openrouter",
       apiKey: READER_OPENROUTER,
     });
@@ -278,6 +279,7 @@ describe("catching up after a key is saved", () => {
     });
     const mock = mockProviders();
     await reader.action(api.providerCredentials.save, {
+      allowProcessing: true,
       provider: "openrouter",
       apiKey: READER_OPENROUTER,
     });
@@ -334,6 +336,7 @@ describe("catching up after a key is saved", () => {
     const mock = mockProviders();
 
     await reader.action(api.providerCredentials.save, {
+      allowProcessing: true,
       provider: "openrouter",
       apiKey: READER_OPENROUTER,
     });
@@ -382,6 +385,7 @@ describe("catching up after a key is saved", () => {
     });
     const mock = mockProviders();
     await reader.action(api.providerCredentials.save, {
+      allowProcessing: true,
       provider: "anthropic",
       apiKey: READER_ANTHROPIC,
     });
@@ -390,6 +394,7 @@ describe("catching up after a key is saved", () => {
     expect((await unembedded(t, readerLibraryId)).notes).toBe(1);
 
     await reader.action(api.providerCredentials.save, {
+      allowProcessing: true,
       provider: "openrouter",
       apiKey: READER_OPENROUTER,
     });
@@ -423,6 +428,7 @@ describe("catching up after a key is saved", () => {
     const mock = mockProviders();
     for (let i = 0; i < 2; i++)
       await reader.action(api.providerCredentials.save, {
+        allowProcessing: true,
         provider: "openrouter",
         apiKey: READER_OPENROUTER,
       });
@@ -445,6 +451,7 @@ describe("catching up after a key is saved", () => {
     );
     mockProviders();
     await reader.action(api.providerCredentials.save, {
+      allowProcessing: true,
       provider: "openrouter",
       apiKey: READER_OPENROUTER,
     });
@@ -484,6 +491,7 @@ describe("catching up after a key is saved", () => {
     });
     mockProviders();
     await reader.action(api.providerCredentials.save, {
+      allowProcessing: true,
       provider: "openrouter",
       apiKey: READER_OPENROUTER,
     });
@@ -539,6 +547,7 @@ describe("catching up after a key is saved", () => {
     });
     mockProviders();
     await reader.action(api.providerCredentials.save, {
+      allowProcessing: true,
       provider: "openrouter",
       apiKey: READER_OPENROUTER,
     });

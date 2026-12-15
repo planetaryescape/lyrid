@@ -2,7 +2,7 @@
 
 import { expect, it } from "vitest";
 import { ownerTest, secondReaderTest } from "../test/owner";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 
 const modules = import.meta.glob("./**/*.ts");
 
@@ -54,6 +54,84 @@ it("saves and reopens a contextual definition with its original passage and foll
   expect(saved.turns[2].content).toBe(
     "Responsive to price fits this sentence.",
   );
+});
+
+it.each([
+  "device:browser",
+  "Marginalia for iOS",
+  "device:ios",
+])("keeps %s answers readable without indexing or including them in provider context", async (model) => {
+  const t = await ownerTest(modules);
+  const userId = "default_user";
+  const articleId = await t.run((ctx) =>
+    ctx.db.insert("articles", {
+      userId,
+      guid: "ferry",
+      url: "https://example.com/ferry",
+      title: "Crossing",
+      extractionStatus: "extracted",
+      annotationStatus: "annotated",
+      createdAt: 1,
+    }),
+  );
+  const turns = [{ role: "assistant" as const, content: "A local answer." }];
+  const threadId = await t.mutation(api.companionThreads.keep, {
+    articleId,
+    answerId: "local-1",
+    mode: "ask",
+    selection: "Ferry",
+    question: "Private question",
+    model,
+    turns,
+  });
+  expect(
+    (await t.query(api.companionThreads.listByArticle, { articleId }))[0].turns,
+  ).toEqual(turns);
+  expect(
+    await t.query(internal.companionThreads.listUnembedded, { userId }),
+  ).toEqual([]);
+  expect(
+    (
+      await t.query(internal.marginaliaRecall.ownThreads, {
+        userId,
+        articleId,
+        cursor: null,
+        limit: 8,
+      })
+    ).items,
+  ).toEqual([]);
+  await t.mutation(internal.companionThreads.setEmbedding, {
+    threadId,
+    embedding: [1],
+  });
+  expect(
+    (await t.run((ctx) => ctx.db.get(threadId)))?.embedding,
+  ).toBeUndefined();
+  await t.run((ctx) => ctx.db.patch(threadId, { embedding: [1] }));
+  expect(
+    await t.query(internal.marginaliaRecall.hydrate, {
+      userId,
+      refs: [{ kind: "thread", id: threadId }],
+    }),
+  ).toEqual([]);
+  expect(
+    (
+      await t.query(internal.library.loadMatches, {
+        userId,
+        impressionIds: [],
+        noteIds: [],
+        highlightIds: [],
+        threadIds: [threadId],
+      })
+    ).threads,
+  ).toEqual([]);
+  await t.mutation(api.companionThreads.updateTurns, {
+    threadId,
+    turns: [...turns, { role: "user", content: "Local follow-up" }],
+  });
+  const after = await t.run((ctx) => ctx.db.get(threadId));
+  expect(after?.model).toBe(model);
+  expect(after?.embedding).toBeUndefined();
 });
 
 it("keeps an answer once, however many times Keep is pressed", async () => {

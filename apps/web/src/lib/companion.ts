@@ -1,12 +1,22 @@
 "use client";
 import { api } from "@marginalia/backend/convex/_generated/api";
 import type { Doc, Id } from "@marginalia/backend/convex/_generated/dataModel";
+import {
+  DEVICE_MODEL,
+  isDeviceAnswer,
+  localUsage,
+} from "@marginalia/backend/local-context";
 import type { PreparedReference } from "@marginalia/backend/prepared-representation";
 import { useMutation } from "convex/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { abortable } from "./abortable";
 import { answerBuffer } from "./answer-buffer";
-import { companionContext, isSummarySelection } from "./companion-context";
+import {
+  type CompanionContext,
+  companionContext,
+  isSummarySelection,
+  passageSentence,
+} from "./companion-context";
 import {
   clearAnswers,
   leaveArticle,
@@ -15,9 +25,10 @@ import {
   stayOnArticle,
   writeAnswers,
 } from "./companion-session";
+import { answerOnDevice } from "./device-companion";
 import { failureSentence } from "./failure-copy";
 import { occurrencesBefore, senseOf, sentenceAround, termOf } from "./lookups";
-import { paragraphIndexOf } from "./paragraphs";
+import { getArticleBody, paragraphIndexOf, paragraphText } from "./paragraphs";
 import { preparedAsk } from "./prepared-ask";
 import { type ReaderSettings, webSearchEnabled } from "./reader-settings";
 import { postReaderRequest, type ReaderTransport } from "./reader-transport";
@@ -43,12 +54,16 @@ export interface CompanionThread {
   savedId?: Id<"companionThreads">;
   mode: CompanionMode;
   selection: string;
+  usage?: string;
+  usageOffset?: number;
   question?: string;
   paragraphIndex: number | null;
   summaryDefinition?: boolean;
   turns: CompanionTurn[];
   status: "streaming" | "done" | "error";
   error?: string;
+  errorCode?: string;
+  planPaused?: boolean;
   model?: string | null;
   /** Keep has been pressed and the record is being written. */
   keeping?: boolean;
@@ -92,6 +107,22 @@ export class ReaderRequestError extends Error {
   ) {
     super(message);
   }
+}
+
+export function canAnswerLocally(error: Error) {
+  if (error instanceof TypeError) return true;
+  if (!(error instanceof ReaderRequestError)) return false;
+  return [
+    "no_provider",
+    "rate_limited",
+    "models_unavailable",
+    "chatgpt_usage_limit",
+    "chatgpt_not_eligible",
+    "chatgpt_plan_disabled",
+    "chatgpt_reconnect",
+    "chatgpt_configuration",
+    "device_only",
+  ].includes(error.code ?? "");
 }
 
 /** The backend's reason for a failed request, e.g. a missing provider key. */
@@ -176,6 +207,8 @@ const toStored = (a: CompanionThread): StoredAnswer => ({
   id: a.id,
   mode: a.mode,
   selection: a.selection,
+  usage: a.usage,
+  usageOffset: a.usageOffset,
   question: a.question,
   paragraphIndex: a.paragraphIndex,
   summaryDefinition: a.summaryDefinition,
@@ -234,6 +267,34 @@ const fromDoc = (doc: ReopenThread): CompanionThread => ({
   model: doc.model ?? null,
 });
 
+function isSavedDefinition(thread: CompanionThread) {
+  return (
+    thread.mode === "define" &&
+    (thread.savedId || thread.legacyId) &&
+    !thread.summaryDefinition &&
+    thread.paragraphIndex !== null
+  );
+}
+
+function savedDefinitionUsage(
+  container: HTMLElement | null,
+  thread: CompanionThread,
+) {
+  const { paragraphIndex, paragraphEnd, selection, occurrence } = thread;
+  if (paragraphIndex === null) return;
+  if (paragraphEnd !== undefined && paragraphEnd !== paragraphIndex) return;
+  const paragraph = getArticleBody(container)?.querySelector<HTMLElement>(
+    `[data-para="${paragraphIndex + 1}"]`,
+  );
+  if (!paragraph || paragraph.closest("[data-marginalia-ui]")) return;
+  const text = paragraphText(paragraph);
+  const count = occurrencesBefore(text, selection);
+  if (occurrence === undefined && count !== 1) return;
+  const index = occurrence ?? 0;
+  if (!Number.isSafeInteger(index) || index < 0 || index >= count) return;
+  return localUsage(text, selection, index);
+}
+
 /**
  * The answers of one visit to an article. They are temporary (D-DES-045): held
  * in this tab's session storage so a refresh keeps them, cleared when the
@@ -265,10 +326,6 @@ export function useCompanion({
   const [answers, setAnswersState] = useState<CompanionThread[]>([]);
   const [openId, setOpenState] = useState<string | null>(null);
   const openIdRef = useRef<string | null>(null);
-  const setOpenId = useCallback((next: string | null) => {
-    openIdRef.current = next;
-    setOpenState(next);
-  }, []);
   const controllers = useRef(new Map<string, AbortController>());
   const flushers = useRef(new Map<string, () => void>());
   const preparedRef = useRef<{
@@ -301,6 +358,35 @@ export function useCompanion({
     if (save && live.current)
       writeAnswers(live.current, next.filter(holdsForRefresh).map(toStored));
   }, []);
+  const discardEmptyDefinition = useCallback(
+    (id: string) => {
+      const lookup = answersRef.current.find((answer) => answer.id === id);
+      if (
+        lookup?.mode !== "define" ||
+        lookup.status !== "error" ||
+        lookup.savedId ||
+        lookup.legacyId ||
+        lookup.doneTurns?.length ||
+        lookup.turns.some(
+          (turn) => turn.role === "assistant" && turn.content.trim(),
+        )
+      )
+        return;
+      controllers.current.delete(id);
+      flushers.current.delete(id);
+      set(answersRef.current.filter((answer) => answer.id !== id));
+    },
+    [set],
+  );
+  const setOpenId = useCallback(
+    (next: string | null) => {
+      const previous = openIdRef.current;
+      openIdRef.current = next;
+      setOpenState(next);
+      if (previous && previous !== next) discardEmptyDefinition(previous);
+    },
+    [discardEmptyDefinition],
+  );
   const patch = useCallback(
     (
       id: string,
@@ -408,6 +494,19 @@ export function useCompanion({
   const run = useCallback(
     async (base: CompanionThread, history: CompanionTurn[]) => {
       controllers.current.get(base.id)?.abort();
+      if (
+        isSavedDefinition(base) &&
+        (bibleStudySource || !savedDefinitionUsage(containerRef.current, base))
+      ) {
+        patch(base.id, (answer) => ({
+          ...answer,
+          usage: undefined,
+          usageOffset: undefined,
+          status: "error",
+          error: "This passage changed. Select the word again to ask about it.",
+        }));
+        return;
+      }
       const controller = new AbortController();
       controllers.current.set(base.id, controller);
 
@@ -416,6 +515,7 @@ export function useCompanion({
         turns: [...history, { role: "assistant", content: "" }],
         status: "streaming",
         error: undefined,
+        errorCode: undefined,
       };
       set(
         answersRef.current.some((a) => a.id === base.id)
@@ -429,27 +529,25 @@ export function useCompanion({
         !bibleStudySource &&
         sourceReady &&
         (base.mode === "ask" || base.mode === "article");
-      const context: {
-        paragraphs: string[];
-        paragraphIndices?: number[];
-        paragraphIndex?: number;
-        paragraphEnd?: number;
-        sentence?: string;
-        contextOccurrence?: number;
-      } = base.summaryDefinition
-        ? { paragraphs: [] }
-        : bibleStudySource
-          ? {
-              paragraphs: (sourceContent ?? "").split(/\n\n+/).filter(Boolean),
-            }
-          : retrieval
-            ? { paragraphs: [] }
-            : companionContext(containerRef.current, base);
+      const { sentenceOffset, ...context }: CompanionContext =
+        base.summaryDefinition
+          ? { paragraphs: [] }
+          : bibleStudySource
+            ? {
+                paragraphs: (sourceContent ?? "")
+                  .split(/\n\n+/)
+                  .filter(Boolean),
+              }
+            : retrieval
+              ? { paragraphs: [] }
+              : companionContext(containerRef.current, base);
       const { paragraphs } = context;
 
-      // Define is told which usage of the words was selected, not just the words.
       const sentence =
         context.sentence ??
+        (base.mode === "ask" && !bibleStudySource
+          ? passageSentence(containerRef.current, base)
+          : undefined) ??
         (base.mode === "define"
           ? sentenceAround(
               base.paragraphIndex === null
@@ -462,6 +560,13 @@ export function useCompanion({
               base.occurrence,
             )
           : undefined);
+
+      if (base.mode === "define" && sentence)
+        patch(base.id, (thread) => ({
+          ...thread,
+          usage: sentence,
+          usageOffset: sentenceOffset,
+        }));
 
       let answer = "";
       let model: string | null = base.model ?? null;
@@ -477,7 +582,16 @@ export function useCompanion({
         });
       });
       flushers.current.set(base.id, buffer.flush);
+      const continuingOnDevice = isDeviceAnswer(base.model);
       try {
+        if (continuingOnDevice || navigator.onLine === false) {
+          throw new ReaderRequestError(
+            continuingOnDevice
+              ? "This conversation needs the on-device model. Start a new question to use an account model."
+              : "You’re offline and no local model is ready in this browser.",
+            "device_only",
+          );
+        }
         let prepared: PreparedReference | undefined;
         let preparation: ReturnType<typeof preparedAsk> | undefined;
         if (retrieval) {
@@ -569,18 +683,55 @@ export function useCompanion({
         if (!answer.trim()) throw new Error("No answer came back. Try again.");
       } catch (error) {
         if (controller.signal.aborted || !current()) return;
-        patch(base.id, (t) => ({
-          ...t,
-          status: "error",
-          error:
-            error instanceof Error && error.message
-              ? error.message
-              : "Something went wrong.",
-        }));
-        return;
+        if (
+          error instanceof ReaderRequestError &&
+          error.code === "chatgpt_usage_limit"
+        )
+          patch(base.id, (thread) => ({ ...thread, planPaused: true }));
+        let completedLocally = false;
+        if (
+          !answer &&
+          !bibleStudySource &&
+          !base.summaryDefinition &&
+          error instanceof Error &&
+          canAnswerLocally(error)
+        ) {
+          const local = await answerOnDevice({
+            thread: { ...base, usageOffset: sentenceOffset },
+            sentence,
+            title,
+            history,
+            container: containerRef.current,
+            signal: controller.signal,
+          }).catch(() => null);
+          if (!current() || controller.signal.aborted) return;
+          if (local) {
+            completedLocally = true;
+            model = DEVICE_MODEL;
+            answer = local;
+          }
+        }
+        if (!completedLocally) {
+          patch(base.id, (t) => ({
+            ...t,
+            status: "error",
+            errorCode:
+              error instanceof ReaderRequestError ? error.code : undefined,
+            error:
+              error instanceof TypeError
+                ? "Couldn’t finish the request. Check your connection and try again."
+                : error instanceof Error && error.message
+                  ? error.message
+                  : "Something went wrong.",
+          }));
+          return;
+        }
       } finally {
         buffer.flush();
-        if (current()) flushers.current.delete(base.id);
+        if (current()) {
+          flushers.current.delete(base.id);
+          if (openIdRef.current !== base.id) discardEmptyDefinition(base.id);
+        }
       }
 
       if (!current() || controller.signal.aborted) return;
@@ -615,6 +766,7 @@ export function useCompanion({
     [
       articleId,
       containerRef,
+      discardEmptyDefinition,
       patch,
       recordLookup,
       set,
@@ -706,7 +858,23 @@ export function useCompanion({
   );
 
   /** Opens an answer already in this visit. */
-  const openAnswer = useCallback((id: string) => setOpenId(id), [setOpenId]);
+  const openAnswer = useCallback(
+    (id: string) => {
+      const thread = answersRef.current.find((item) => item.id === id);
+      if (thread && isSavedDefinition(thread)) {
+        const usage = bibleStudySource
+          ? undefined
+          : savedDefinitionUsage(containerRef.current, thread);
+        patch(id, (answer) => ({
+          ...answer,
+          usage: usage?.sentence,
+          usageOffset: usage?.sentenceOffset,
+        }));
+      }
+      setOpenId(id);
+    },
+    [bibleStudySource, containerRef, patch, setOpenId],
+  );
 
   /** Opens a kept answer without calling the model again. */
   const open = useCallback(
@@ -714,14 +882,10 @@ export function useCompanion({
       const existing = answersRef.current.find(
         (a) => a.id === doc._id || a.savedId === doc._id,
       );
-      if (existing) {
-        setOpenId(existing.id);
-        return;
-      }
-      set([...answersRef.current, fromDoc(doc)]);
-      setOpenId(doc._id);
+      if (!existing) set([...answersRef.current, fromDoc(doc)]);
+      openAnswer(existing?.id ?? doc._id);
     },
-    [set, setOpenId],
+    [openAnswer, set],
   );
 
   const openThread = useCallback(

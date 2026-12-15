@@ -2,6 +2,9 @@ import Foundation
 import NaturalLanguage
 
 struct DefinitionContext: Equatable {
+  let selectionRange: NSRange
+  let sentenceRange: NSRange
+  let markedSentence: String
   let word: String
   let sentence: String
   let occurrence: Int
@@ -9,6 +12,16 @@ struct DefinitionContext: Equatable {
   let nativeParagraph: Int
   let excerpt: String
   let contextOccurrence: Int
+
+  func passage(expanded: Bool) -> (text: String, selection: NSRange) {
+    let limit = max(210, sentenceRange.length + 90)
+    guard !expanded, sentence.utf16.count > limit else { return (sentence, sentenceRange) }
+    let (line, start) = Self.window(sentence, around: sentenceRange.location, limit: limit)
+    let offset = sentenceRange.location - start + (start > 0 ? 1 : 0)
+    let selection = NSRange(location: offset, length: sentenceRange.length)
+    guard offset >= 0, Range(selection, in: line) != nil else { return (sentence, sentenceRange) }
+    return (line, selection)
+  }
 
   private static let around = CharacterSet.whitespacesAndNewlines.union(
     CharacterSet(charactersIn: ".,;:!?\"'“”‘’()[]{}<>«»"))
@@ -78,15 +91,28 @@ struct DefinitionContext: Equatable {
     tokenizer.string = text
     let range = tokenizer.tokenRange(at: found.lowerBound)
     let sentenceStart = range.contains(found.lowerBound) ? range.lowerBound : text.startIndex
-    let sentenceEnd = range.upperBound >= found.upperBound ? range.upperBound : text.endIndex
+    let last = tokenizer.tokenRange(at: text.index(before: found.upperBound))
+    let sentenceEnd = max(last.upperBound, found.upperBound)
     let usage = String(text[sentenceStart..<sentenceEnd])
     let at = found.lowerBound.utf16Offset(in: text)
     let (bounded, start) = Self.window(text, around: at, limit: 20_000)
-    let (line, _) = Self.window(
-      usage, around: at - sentenceStart.utf16Offset(in: text), limit: 2000)
+    let localOffset = at - sentenceStart.utf16Offset(in: text)
+    let (line, lineStart) = Self.window(usage, around: localOffset, limit: 2000)
     guard !bounded.isEmpty, !line.isEmpty, start <= at else { return nil }
+    let marked =
+      String(text[sentenceStart..<found.lowerBound]) + "⟦" + text[found] + "⟧"
+      + text[found.upperBound..<sentenceEnd]
+    markedSentence = Self.window(
+      String(marked), around: localOffset, limit: 2004
+    ).0.trimmingCharacters(in: .whitespacesAndNewlines)
+    selectionRange = NSRange(match, in: original)
     word = term
     sentence = line.trimmingCharacters(in: .whitespacesAndNewlines)
+    let indent = line.prefix(while: { $0.isWhitespace }).utf16.count
+    sentenceRange = NSRange(
+      location: localOffset - lineStart + (lineStart > 0 ? 1 : 0) - indent,
+      length: text[found].utf16.count)
+    guard sentenceRange.location >= 0, Range(sentenceRange, in: sentence) != nil else { return nil }
     nativeParagraph = index
     paragraph = story.pageSource?.nativeIndices?.firstIndex(of: index) ?? index
     occurrence = Self.occurrences(term, in: text, before: found.lowerBound)
@@ -98,16 +124,14 @@ struct DefinitionContext: Equatable {
 
   func request(title: String, sync: ReaderSync?) throws -> [String: Any] {
     guard paragraph < 4000 else { throw ReaderError.invalid }
-    var args: [String: Any] = [
+    return (sync?.scope ?? [:]).merging([
       "mode": "define",
       "title": Self.window(title, around: 0, limit: 500).0,
       "selection": word, "sentence": sentence, "occurrence": occurrence,
       "paragraphIndex": paragraph, "paragraphIndices": [paragraph],
       "paragraphs": [excerpt], "contextOccurrence": contextOccurrence,
       "history": [[String: String]](), "web": false,
-    ]
-    if let sync { args["articleId"] = sync.article }
-    return args
+    ]) { _, new in new }
   }
 
   static func sense(_ answer: String) -> String {
@@ -138,8 +162,10 @@ struct DefinitionRecord: Codable, Equatable, Identifiable {
   let nativeParagraph: Int?
   let sense: String
   let date: Date
+  let localOnly: Bool?
 
-  init(context: DefinitionContext, answer: String) throws {
+  init(context: DefinitionContext, answer: String, localOnly: Bool = false) throws {
+    self.localOnly = localOnly ? true : nil
     let meaning = DefinitionContext.sense(answer)
     guard !meaning.isEmpty, meaning.utf8.count <= 65536 else { throw ReaderError.invalid }
     id = UUID()
@@ -178,7 +204,7 @@ extension Library {
     else { throw ReaderError.changed }
     let before = stories[index].dictionaryLookups
     var records = before ?? []
-    records.removeAll { $0.matches(record) }
+    records.removeAll { $0.matches(record) && $0.localOnly == record.localOnly }
     records.append(record)
     stories[index].dictionaryLookups = records
     do {
@@ -196,7 +222,7 @@ extension AccountReader {
     guard let owner, let library, let story = library.stories.first(where: { $0.id == id }),
       story.accountID == owner, let scope = story.sync
     else { throw ReaderError.login }
-    for record in story.dictionaryLookups ?? [] {
+    for record in story.dictionaryLookups ?? [] where record.localOnly != true {
       guard self.owner == owner, library.activeAccount == owner else { throw ReaderError.login }
       var args = record.fields(scope: scope)
       if let native = record.nativeParagraph,

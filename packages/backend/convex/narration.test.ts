@@ -274,7 +274,10 @@ describe("narration.prepare", () => {
       "openrouter",
       "forbidden-owner-key",
     );
-    await expect(f.call()).rejects.toThrow("needs your own AI provider key");
+    await expect(f.call()).resolves.toMatchObject({
+      text: "Doctor Reed will not accept -2.50%.",
+      version: "source-1",
+    });
     expect(model.generate).not.toHaveBeenCalled();
   });
 
@@ -283,6 +286,7 @@ describe("narration.prepare", () => {
     const router = await import("./lib/router");
     vi.spyOn(router, "loadReaderAI").mockResolvedValueOnce({
       providers: ["chatgpt", "openrouter"],
+      chatgptPaused: false,
       panel: () => null,
       chain: () => [
         {
@@ -303,9 +307,10 @@ describe("narration.prepare", () => {
       embedder: () => null,
       noteFailure: async () => {},
     });
-    await expect(f.call()).rejects.toThrow(
-      "Choose an API-key model for Quick tasks",
-    );
+    await expect(f.call()).resolves.toMatchObject({
+      text: "Doctor Reed will not accept -2.50%.",
+      version: "source-1",
+    });
     expect(model.generate).not.toHaveBeenCalled();
   });
 
@@ -329,6 +334,7 @@ describe("narration.prepare", () => {
     };
     vi.spyOn(router, "loadReaderAI").mockResolvedValueOnce({
       providers: ["chatgpt", "openrouter"],
+      chatgptPaused: false,
       panel: () => null,
       chain: (_role, options) =>
         options?.plan === false ? [key] : [plan, key],
@@ -351,6 +357,7 @@ describe("narration.prepare", () => {
     };
     vi.spyOn(router, "loadReaderAI").mockResolvedValueOnce({
       providers: ["openrouter"],
+      chatgptPaused: false,
       panel: () => null,
       chain: () => [target, { ...target, provider: "chatgpt" }, target, target],
       embedder: () => null,

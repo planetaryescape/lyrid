@@ -6,6 +6,7 @@ import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_SETTINGS } from "@/lib/reader-settings";
+import type { useReadable } from "@/lib/use-book-reading";
 import ReadPage from "./page";
 
 // Test settled UI states; happy-dom cannot finish/cancel native motion reliably.
@@ -43,8 +44,17 @@ vi.mock("framer-motion", async (importOriginal) => {
   };
 });
 
+type Chapter = Pick<ReturnType<typeof useReadable>, "unitIndex">;
+const book = vi.hoisted(
+  (): Chapter => ({
+    unitIndex: null,
+  }),
+);
 const state = vi.hoisted(() => ({
   progress: 0,
+  recordChapter: vi.fn(async () => {}),
+  saveText: vi.fn(),
+  missingText: false,
   empty: [],
   noop: () => {},
   asyncNoop: async () => {},
@@ -110,9 +120,13 @@ vi.mock("convex/react", () => ({
     return null;
   },
   useMutation: (ref: Parameters<typeof getFunctionName>[0]) =>
-    getFunctionName(ref) === "companionThreads:keepAnnotation"
-      ? state.keepAnnotation
-      : state.asyncNoop,
+    getFunctionName(ref) === "books:recordProgress"
+      ? state.recordChapter
+      : getFunctionName(ref) === "articleExtraction:saveText"
+        ? state.saveText
+        : getFunctionName(ref) === "companionThreads:keepAnnotation"
+          ? state.keepAnnotation
+          : state.asyncNoop,
   useAction: (ref: Parameters<typeof getFunctionName>[0]) =>
     getFunctionName(ref) === "actions/summarize:generate"
       ? state.summarize
@@ -193,7 +207,14 @@ vi.mock("@/lib/use-book-reading", () => ({
                 copyright: "Public domain",
               },
             }
-          : article,
+          : state.missingText
+            ? {
+                ...article,
+                content: undefined,
+                contentHtml: undefined,
+                extractionStatus: "failed",
+              }
+            : article,
     sourceArticle: state.licensed
       ? {
           ...article,
@@ -208,8 +229,16 @@ vi.mock("@/lib/use-book-reading", () => ({
           },
         }
       : undefined,
-    isBook: false,
-    unitIndex: null,
+    isBook: book.unitIndex !== null,
+    outline:
+      book.unitIndex === null
+        ? undefined
+        : [
+            { title: "On the shore", minutes: 3 },
+            { title: "A second shore", minutes: 1 },
+          ],
+    unitIndex: book.unitIndex,
+    unitKey: book.unitIndex === null ? null : "test-chapter",
     scopeReady: state.scopeReady,
     feed: state.feed,
     missingArticle: state.missingArticle,
@@ -394,6 +423,10 @@ let root: Root;
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   state.progress = 0;
+  book.unitIndex = null;
+  state.recordChapter.mockClear();
+  state.missingText = false;
+  state.saveText.mockReset();
   state.observers = 0;
   state.reflectionSaved = true;
   state.bible = false;
@@ -450,6 +483,58 @@ beforeEach(() => {
   root = createRoot(document.getElementById("root")!);
 });
 
+it("keeps the original link and draft available after a failed article repair", async () => {
+  state.missingText = true;
+  state.saveText.mockRejectedValueOnce(new Error("Network"));
+  await act(async () => root.render(<ReadPage />));
+  const summary = Array.from(document.querySelectorAll("summary")).find(
+    (item) => item.textContent === "Paste article text",
+  );
+  const panel = summary?.closest("details");
+  if (!panel) throw new Error("No text recovery");
+  expect(panel.parentElement?.querySelector("a")?.href).toBe(
+    "https://example.com/",
+  );
+  const area = panel.querySelector("textarea");
+  const form = panel.querySelector("form");
+  if (!area || !form) throw new Error("No recovery form");
+  panel.open = true;
+  area.value = "From the harbour.";
+  await act(async () => form.requestSubmit());
+  expect(state.saveText).toHaveBeenCalledWith({
+    articleId: "article-1",
+    title: article.title,
+    text: area.value,
+  });
+  expect(panel.textContent).toContain("Your copy is still here");
+  expect(area.value).toBe("From the harbour.");
+});
+
+it("offers the next chapter on a phone and only finishes on the final chapter", async () => {
+  book.unitIndex = 0;
+  await act(async () => root.render(<ReadPage />));
+  const controls = () => document.querySelector(".mobile-reader-bar");
+  expect(
+    controls()
+      ?.querySelector('a[aria-label="Next, A second shore"]')
+      ?.getAttribute("href"),
+  ).toBe("/read/article-1?unit=1");
+  expect(controls()?.textContent).not.toContain("Done");
+  book.unitIndex = 1;
+  await act(async () => root.render(<ReadPage />));
+  const finish =
+    controls()?.querySelector<HTMLButtonElement>("button:last-child");
+  expect(finish?.textContent).toContain("Finish book");
+  await act(async () => finish?.click());
+  expect(state.recordChapter).toHaveBeenCalledWith({
+    articleId: "article-1",
+    unitIndex: 1,
+    unitKey: "test-chapter",
+    scrollPercent: 100,
+  });
+  expect(state.finish).not.toHaveBeenCalled();
+});
+
 it("shows the subscribed source and confirmation in the article header", async () => {
   state.feed = { _id: "feed-1", title: "The Weekly Letter", isActive: true };
   await act(async () => root.render(<ReadPage />));
@@ -476,6 +561,13 @@ it("shows the subscribed source and confirmation in the article header", async (
   await act(async () => root.render(<ReadPage />));
   expect(header.textContent).not.toContain("Unsubscribe");
   expect(document.querySelector("h1")?.textContent).toBe("Invented article");
+});
+
+it("keeps a subpage estimate out of a short article’s byline", async () => {
+  await act(async () => root.render(<ReadPage />));
+  const byline = document.querySelector("article header")?.textContent;
+  expect(byline).toContain("1 min read");
+  expect(byline).not.toContain("pages");
 });
 
 it("offers a way back if source removal deletes the article being read", async () => {

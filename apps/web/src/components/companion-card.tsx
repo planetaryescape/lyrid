@@ -12,15 +12,21 @@ import {
   RotateCcw,
   Trash2,
 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { CompanionThread } from "@/lib/companion";
 import { answerLabel } from "@/lib/margin-answers";
 import { modelName } from "@/lib/models";
 import { CompanionAnswer } from "./companion-answer";
+import { DefinitionQuote } from "./definition-quote";
+import { EnglishMeanings } from "./english-meanings";
 import { InlineError } from "./in-place";
 import { KeepButton } from "./keep-button";
 import { CardQuote, cardIconButton, MarginCard } from "./margin-card";
 import { ReaderPane } from "./reader-pane";
+
+type ReaderTypography = NonNullable<
+  React.ComponentProps<typeof ReaderPane>["style"]
+>;
 
 const MODES = {
   explain: { label: "Explain", Icon: BookOpenText },
@@ -29,6 +35,50 @@ const MODES = {
   ask: { label: "Ask", Icon: MessageCircleQuestion },
   article: { label: "Article", Icon: MessagesSquare },
 } as const;
+
+function followUps(mode: CompanionThread["mode"]) {
+  if (mode === "define")
+    return [
+      [
+        "Why this meaning?",
+        "Which words in the sentence point to this meaning?",
+      ],
+      [
+        "Another use",
+        "Can you show a different use of the same word and explain what changes?",
+      ],
+    ];
+  if (mode === "simplify")
+    return [
+      ["An example", "Can you give me a concrete example?"],
+      [
+        "What changed?",
+        "Which details from the original get lost in this simpler version?",
+      ],
+    ];
+  return [
+    ["Find evidence", "Which passage best supports that reading?"],
+    [
+      "Test the claim",
+      "What is the strongest objection to this argument, and does the author address it?",
+    ],
+  ];
+}
+
+function SelectedPassage({ thread }: { thread: CompanionThread }) {
+  const { selection, usage } = thread;
+  if (!selection) return null;
+  if (thread.mode === "define")
+    return (
+      <DefinitionQuote
+        key={thread.id}
+        selection={selection}
+        sentence={usage}
+        offset={thread.usageOffset}
+      />
+    );
+  return <CardQuote>{selection}</CardQuote>;
+}
 
 export function CompanionCard({
   thread,
@@ -64,20 +114,21 @@ export function CompanionCard({
   onFollowUp: (question: string) => void;
   onRegenerate: () => void;
   onStop?: () => void;
-  onJump: (index: number) => void;
+  onJump: (index: number) => boolean;
   onKeep: () => void;
   /** Writes the latest follow-up to the kept record again after a failed update. */
   onResync: () => void;
   /** A question about a whole book reads as one, not as an article. */
   isBook?: boolean;
-  readerTypography?: React.CSSProperties & {
-    [key: `--${string}`]: string | number;
-  };
+  readerTypography?: ReaderTypography;
   wide?: boolean;
   onExpand?: () => void;
   draft?: string;
   onDraftChange?: (value: string) => void;
 }) {
+  const followUpField = useRef<HTMLInputElement>(null);
+  const [missingSource, setMissingSource] = useState(false);
+  const leavingForSource = useRef(false);
   const [localDraft, setLocalDraft] = useState("");
   const draft = controlledDraft ?? localDraft;
   const setDraft = onDraftChange ?? setLocalDraft;
@@ -97,6 +148,8 @@ export function CompanionCard({
     .filter((t) => t.role === "assistant")
     .map((t) => t.content.trim())
     .join("\n\n");
+  const dictionaryOnly =
+    thread.mode === "define" && thread.status === "error" && !transcript;
   const textLength = thread.turns.reduce((n, t) => n + t.content.length, 0);
 
   const copy = async () => {
@@ -105,17 +158,23 @@ export function CompanionCard({
     window.setTimeout(() => setCopied(false), 1500);
   };
   const jumpToSource = (index: number) => {
-    onJump(index);
-    if (wide && window.matchMedia("(max-width: 1023px)").matches) onClose();
+    const found = onJump(index) !== false;
+    setMissingSource(!found);
+    if (!found) return;
+    if (wide && window.matchMedia("(max-width: 1023px)").matches) {
+      leavingForSource.current = true;
+      onClose();
+    }
   };
 
+  const readable = wide || thread.mode === "define";
   const body = (
     <>
-      {thread.selection && <CardQuote>{thread.selection}</CardQuote>}
+      <SelectedPassage thread={thread} />
 
       {thread.question && (
         <p
-          className={`mb-3 font-medium text-[var(--reader-fg)] ${wide ? "text-[length:var(--reader-size)]" : "text-[14px]"}`}
+          className={`mb-3 font-medium text-[var(--reader-fg)] ${readable ? "text-[length:var(--reader-size)]" : "text-[14px]"}`}
         >
           {thread.question}
         </p>
@@ -131,7 +190,7 @@ export function CompanionCard({
                 className="pt-3 border-t border-[var(--reader-border)]"
               >
                 <p
-                  className={`font-medium text-[var(--reader-fg)] ${wide ? "text-[length:var(--reader-size)]" : "text-[14px]"}`}
+                  className={`font-medium text-[var(--reader-fg)] ${readable ? "text-[length:var(--reader-size)]" : "text-[14px]"}`}
                 >
                   {turn.content}
                 </p>
@@ -159,22 +218,78 @@ export function CompanionCard({
               lead={i === 0 || thread.turns[i - 1]?.role === "user"}
               streaming={streaming && isLast}
               onJump={jumpToSource}
-              readable={wide}
+              readable={readable}
             />
           );
         })}
       </div>
 
-      {thread.status === "error" && (
-        <div className="mt-3 flex items-center gap-3 text-[13px]">
-          <span className="text-annotation-tension">{thread.error}</span>
-          <button
-            type="button"
-            onClick={onRegenerate}
-            className="font-medium quiet-link"
+      {dictionaryOnly && (
+        <EnglishMeanings
+          key={thread.id}
+          selection={thread.selection}
+          sentence={thread.usage}
+          offset={thread.usageOffset}
+        />
+      )}
+
+      {thread.planPaused && (
+        <p
+          role="status"
+          className="mx-3 mb-2 text-[13px] text-[var(--ink-soft)]"
+        >
+          ChatGPT reported a limit.{" "}
+          <a
+            className="underline"
+            href="https://chatgpt.com/settings/usage"
+            target="_blank"
+            rel="noreferrer"
           >
-            Retry
-          </button>
+            Check usage
+          </a>{" "}
+          before you{" "}
+          <a
+            className="underline"
+            href="/account#ai-providers"
+            target="_blank"
+            rel="noreferrer"
+          >
+            resume your plan
+          </a>
+          .
+        </p>
+      )}
+      {missingSource && (
+        <p
+          role="status"
+          className="mx-3 mb-2 text-[13px] text-[var(--ink-soft)]"
+        >
+          That paragraph isn’t in this part of the text.
+        </p>
+      )}
+      {thread.status === "error" && (
+        <div className="mt-3 flex items-center justify-between gap-3 text-[13px]">
+          {dictionaryOnly && thread.errorCode === "no_provider" ? (
+            <a
+              href="/account#ai-providers"
+              className="quiet-link"
+              target="_blank"
+              rel="noreferrer"
+            >
+              Connect a model for context
+            </a>
+          ) : (
+            <>
+              <span className="text-annotation-tension">{thread.error}</span>
+              <button
+                type="button"
+                onClick={onRegenerate}
+                className="font-medium quiet-link"
+              >
+                Retry
+              </button>
+            </>
+          )}
         </div>
       )}
       {thread.syncFailed && (
@@ -188,7 +303,7 @@ export function CompanionCard({
     </>
   );
 
-  const footer = (
+  const footer = dictionaryOnly ? null : (
     <>
       <div className="flex items-center gap-1 px-4 pb-2 pt-1">
         <span className="truncate font-mono text-[10px] text-[var(--reader-muted)] opacity-80">
@@ -247,6 +362,24 @@ export function CompanionCard({
         </div>
       </div>
 
+      {thread.status === "done" && thread.turns.length === 1 && !draft && (
+        <div className="mx-3 mb-2 flex flex-wrap gap-1.5">
+          {followUps(thread.mode).map(([label, prompt]) => (
+            <button
+              type="button"
+              key={label}
+              title={prompt}
+              onClick={() => {
+                setDraft(prompt);
+                followUpField.current?.focus({ preventScroll: true });
+              }}
+              className="min-h-10 sm:min-h-8 rounded-full border border-[var(--reader-border)] px-3 text-[12.5px] text-[var(--ink-soft)] hover:bg-[var(--reader-chip)] hover:text-[var(--ink)]"
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
       <form
         className="focus-frame mx-3 mb-3 flex items-center gap-2 rounded-lg bg-[var(--reader-chip)] pl-3 pr-1 py-1 focus-within:ring-1 focus-within:ring-[var(--reader-focus)]"
         onSubmit={(e) => {
@@ -257,23 +390,38 @@ export function CompanionCard({
         }}
       >
         <input
+          ref={followUpField}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           placeholder="Ask a follow-up"
           aria-label="Ask a follow-up"
-          className="flex-1 min-w-0 bg-transparent text-[13px] outline-none placeholder:text-[var(--reader-muted)]"
+          className="flex-1 min-w-0 bg-transparent text-[16px] sm:text-[13px] outline-none placeholder:text-[var(--reader-muted)]"
         />
         <button
           type="submit"
           disabled={streaming || thread.keeping || !draft.trim()}
           aria-label="Send follow-up"
-          className="w-7 h-7 flex items-center justify-center rounded-lg bg-[var(--ink)] text-[var(--reader-bg)] transition-opacity disabled:opacity-30"
+          className="w-10 h-10 sm:w-7 sm:h-7 flex items-center justify-center rounded-lg bg-[var(--ink)] text-[var(--reader-bg)] transition-opacity disabled:opacity-30"
         >
           <ArrowUp size={14} strokeWidth={2.5} />
         </button>
       </form>
     </>
   );
+
+  const definitionStyle: Partial<ReaderTypography> = {
+    "--reader-font": readerTypography?.fontFamily,
+    "--reader-leading": readerTypography?.["--reader-leading"],
+    "--reader-size": readerTypography?.["--reader-pane-size"],
+  };
+  const content =
+    thread.mode === "define" ? (
+      <div className="definition-prose" style={definitionStyle}>
+        {body}
+      </div>
+    ) : (
+      body
+    );
 
   const title = (
     <>
@@ -292,13 +440,16 @@ export function CompanionCard({
         }
         onClose={onClose}
         focusFallback={containerRef}
+        leavingForSource={leavingForSource}
         style={readerTypography}
       >
         <div className="mx-auto max-w-[68ch] font-sans">
-          {body}
-          <div className="mt-8 border-t border-[var(--reader-border)] pt-3">
-            {footer}
-          </div>
+          {content}
+          {footer && (
+            <div className="mt-8 border-t border-[var(--reader-border)] pt-3">
+              {footer}
+            </div>
+          )}
         </div>
       </ReaderPane>
     );
@@ -334,7 +485,7 @@ export function CompanionCard({
       paragraphIndex={thread.paragraphIndex}
       onJump={onJump}
       onClose={onClose}
-      body={body}
+      body={content}
       footer={footer}
       scrollKey={thread.turns.length > 1 ? textLength : undefined}
     />

@@ -283,13 +283,17 @@ private struct FeedPanel: View {
   }
 
   @ViewBuilder private var readwiseSection: some View {
-    if model.readwise != nil { readwiseDetails }
+    if let reader = model.readwise, reader.unavailable != true || reader.source == "saved" {
+      readwiseDetails
+    }
   }
 
   private var readwiseDetails: some View {
     Section("Readwise Reader") {
       if let reader = model.readwise {
-        if reader.connected {
+        if reader.unavailable == true {
+          Text("Sync is paused for this account. Your imported articles are still here.")
+        } else if reader.connected {
           let syncing = reader.progress?.active == true && reader.error == nil
           if let digits = reader.last4 {
             Text("Connected · Token ending in \(digits)")
@@ -323,7 +327,9 @@ private struct FeedPanel: View {
           )
         }
       }
-      if let reader = model.readwise, reader.source != "saved" || reader.refused {
+      if let reader = model.readwise, reader.unavailable != true,
+        reader.source != "saved" || reader.refused
+      {
         if reader.source == "deployment" {
           Text("This uses the reader’s shared Readwise token. Connect your own to replace it.")
             .font(.footnote).foregroundStyle(DeskColor.pencil)
@@ -331,7 +337,6 @@ private struct FeedPanel: View {
         SecureField("Readwise access token", text: $token, prompt: .quiet("Readwise access token"))
           .plainInput().onSubmit(connect)
         Button("Connect Readwise", action: connect).disabled(model.busy || token.trimmed.isEmpty)
-        Link("Get your token", destination: URL(string: "https://readwise.io/access_token")!)
       }
       if model.readwise?.source == "saved" {
         Button("Disconnect Readwise", role: .destructive) { disconnecting = true }

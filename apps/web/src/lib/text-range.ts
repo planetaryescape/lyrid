@@ -18,7 +18,7 @@ export {
  * `occurrence`, the same count taken when the selection was captured. Where
  * two share that number, the one in the selected letter case wins; matches
  * of the words that overlap each other ("ana" in "banana") can still tie, as
- * capture can't tell them apart either. Without an occurrence or a paragraph,
+ * capture can't tell them apart either. Without a recorded occurrence,
  * the first match, as `findTextRange` finds it.
  */
 export function findOccurrenceRange(
@@ -29,7 +29,8 @@ export function findOccurrenceRange(
 ): Range | null {
   // An answer kept before occurrences were stored keeps the exact-case,
   // first-match lookup it was saved under
-  if (occurrence !== undefined && preferred && root.contains(preferred)) {
+  if (occurrence !== undefined) {
+    if (!preferred || !root.contains(preferred)) return null;
     const placeOf = (range: Range) => {
       const before = document.createRange();
       before.selectNodeContents(preferred);
@@ -53,7 +54,7 @@ export function findOccurrenceRange(
           .findAll(text, { caseSensitive: false })
           .filter((range) => preferred.contains(range.startContainer)),
       );
-    if (found) return found;
+    return found ?? null;
   }
   return findTextRange(root, text, preferred);
 }

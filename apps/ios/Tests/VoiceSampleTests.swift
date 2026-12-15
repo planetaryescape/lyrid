@@ -1,4 +1,5 @@
 import XCTest
+import AVFoundation
 
 @testable import Marginalia
 
@@ -10,7 +11,6 @@ import XCTest
 }
 
 @MainActor final class VoiceSampleTests: XCTestCase {
-  private let source = VoiceSamples.Source(article: "a", text: "An idea.", kind: "heading")
   private var calls = [String]()
   private var clips = [FakeClip]()
 
@@ -29,35 +29,34 @@ import XCTest
     account.owner = "me"
     account.transport = { _, path, args in
       self.calls.append("\(path) \(args["voice"] as? String ?? args["kind"] as? String ?? "")")
-      if path == "narration:prepare" { return Data(#"{"text":"Spoken"}"#.utf8) }
       if let refusing { throw Refusal(reason: refusing) }
-      XCTAssertEqual(args["text"] as? String, "Spoken")
+      XCTAssertEqual(Array(args.keys), ["voice"])
       return Data(#""YWJj""#.utf8)
     }
     return account
   }
 
-  func testPlaysOneSampleAtATimeAndPreparesTheWordsOnce() async {
+  func testPreviewsDoNotSendAnyTextOrArticleID() async {
     let (samples, account, player) = (samples(), reader(), Narrator())
-    samples.toggle("heart", source, account, player)
+    samples.toggle("heart", account, player)
     XCTAssertEqual(samples.voice, "heart")
     await VoiceSamples.turn?.value
     XCTAssertTrue(samples.speaking)
-    samples.toggle("bella", source, account, player)
+    samples.toggle("bella", account, player)
     XCTAssertFalse(clips[0].playing)
     await VoiceSamples.turn?.value
     XCTAssertTrue(clips[1].playing)
-    XCTAssertEqual(calls, ["narration:prepare heading", "speech:clip heart", "speech:clip bella"])
+    XCTAssertEqual(calls, ["speech:sample heart", "speech:sample bella"])
     clips[1].ended?()
     XCTAssertNil(samples.voice)
   }
 
   func testQuickPressesOnlyAskForTheLastVoice() async {
     let (samples, account, player) = (samples(), reader(), Narrator())
-    for voice in ["heart", "bella", "adam"] { samples.toggle(voice, source, account, player) }
+    for voice in ["heart", "bella", "adam"] { samples.toggle(voice, account, player) }
     await VoiceSamples.turn?.value
-    XCTAssertEqual(calls, ["narration:prepare heading", "speech:clip adam"])
-    samples.toggle("adam", source, account, player)
+    XCTAssertEqual(calls, ["speech:sample adam"])
+    samples.toggle("adam", account, player)
     XCTAssertNil(samples.voice)
     XCTAssertFalse(clips[0].playing)
   }
@@ -65,7 +64,7 @@ import XCTest
   func testPausesListeningAndShowsWhyASampleFailed() async {
     let (samples, player) = (samples(), Narrator())
     player.playing = true
-    samples.toggle("heart", source, reader(refusing: "No credit."), player)
+    samples.toggle("heart", reader(refusing: "No credit."), player)
     XCTAssertFalse(player.playing)
     await VoiceSamples.turn?.value
     XCTAssertEqual(samples.failure?.text, "No credit.")
@@ -77,7 +76,7 @@ import XCTest
 
   func testASampleIsDroppedWhenTheAccountChanges() async {
     let (samples, account) = (samples(), reader())
-    samples.toggle("heart", source, account, Narrator())
+    samples.toggle("heart", account, Narrator())
     account.owner = "someone else"
     samples.silence()
     await VoiceSamples.turn?.value
@@ -85,25 +84,66 @@ import XCTest
     XCTAssertTrue(clips.isEmpty)
   }
 
-  func testReadsFromTheLastArticleOpenedOnThisAccount() {
-    func story(_ id: String, owner: String, opened: Double) -> Story {
-      var story = Story(
-        title: id, paragraphs: ["First.", "Second."], accountID: owner,
-        sync: ReaderSync(article: id))
-      let time = ReadingTime(
-        id: UUID(), start: .init(timeIntervalSince1970: 0),
-        end: .init(timeIntervalSince1970: opened))
-      story.readingTimes = [time.id: time]
-      story.position = 1
-      return story
+  func testLeavingSamplesAfterAnInterruptionDoesNotStartTheArticle() async {
+    let (samples, player) = (samples(), Narrator())
+    player.story = Story(title: "A", paragraphs: ["Read on"])
+    player.playing = true
+    samples.toggle("heart", reader(), player)
+    samples.listenStarted()
+    samples.leave(player)
+    await VoiceSamples.turn?.value
+    XCTAssertFalse(player.playing)
+    XCTAssertTrue(clips.isEmpty)
+  }
+
+  func testLocalFallbackContinuesInTheSameParagraphAfterTheLastPaidClip() throws {
+    let account = reader()
+    let paragraph = String(repeating: "The ferry came back across the river. ", count: 75)
+    let story = Story(
+      title: "Crossing", paragraphs: [paragraph, "Finished."], accountID: account.owner,
+      sync: ReaderSync(article: "ferry"))
+    let source = try XCTUnwrap(AccountSpeech(story: story, account: account))
+    source.cursor = 1
+    let local = try XCTUnwrap(LocalSpeech(story: story, selected: "Maeve", resuming: source))
+    XCTAssertEqual(local.rest(of: 0), source.rest(of: 0))
+    XCTAssertGreaterThan(local.cursor, 0)
+    local.seek(0)
+    XCTAssertEqual(local.rest(of: 0), paragraph.trimmed)
+  }
+
+  func testLocalWaveHasTheLengthAndFormatExpectedByThePlayer() throws {
+    let wave = try EnglishSpeech.wave(Array(repeating: 0.2, count: 24_000))
+    let player = try AVAudioPlayer(data: wave)
+    XCTAssertEqual(player.duration, 1, accuracy: 0.001)
+    XCTAssertEqual(player.numberOfChannels, 1)
+    XCTAssertThrowsError(try EnglishSpeech.wave([]))
+  }
+
+  func testLocalSpeechKeepsOneClipReadyAndSeeksByParagraph() async throws {
+    let story = Story(title: "Rain", paragraphs: ["A long walk.", "Rain again.", "At last, home."])
+    let voice = try XCTUnwrap(
+      LocalSpeech(story: story, selected: "Maeve") { text, voice in
+        XCTAssertEqual(voice, .maeve)
+        return Data(text.utf8)
+      })
+    let first = try await voice.load()
+    XCTAssertEqual(String(decoding: first, as: UTF8.self), "A long walk.")
+    voice.seek(2)
+    let last = try await voice.load()
+    XCTAssertEqual(String(decoding: last, as: UTF8.self), "At last, home.")
+    XCTAssertEqual(voice.rest(of: 2), "At last, home.")
+    XCTAssertNil(LocalSpeech(story: story, selected: "installed"))
+  }
+
+  func testBundledEnglishVoiceCanReadOffline() async throws {
+    guard ProcessInfo.processInfo.environment["MARGINALIA_MODEL_CHECK"] == "1" else {
+      throw XCTSkip()
     }
-    let stories = [
-      story("old", owner: "me", opened: 1), story("new", owner: "me", opened: 2),
-      story("theirs", owner: "them", opened: 3), Story(title: "Local", paragraphs: ["Text"]),
-    ]
-    let found = VoiceSamples.Source.from(Narrator(), stories, owner: "me")
-    XCTAssertEqual(found, .init(article: "new", text: "Second.", kind: "prose"))
-    XCTAssertNil(VoiceSamples.Source.from(Narrator(), stories, owner: nil))
+    let text = "He smiled, then turned back to the rain."
+    let bytes = try await EnglishSpeech.shared.render(text, with: .maeve)
+    let player = try AVAudioPlayer(data: bytes)
+    XCTAssertGreaterThan(player.duration, 1)
+    XCTAssertLessThan(player.duration, 15)
   }
 
   func testAFailedVoiceChangeKeepsTheOldVoice() async {

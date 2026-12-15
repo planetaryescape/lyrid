@@ -26,7 +26,8 @@ const MP3 = new Uint8Array([0xff, 0xfb, 0x90, 0x00, 1, 2, 3]).buffer;
 const KOKORO = "openrouter:hexgrad/kokoro-82m#af_heart";
 
 const COPY = {
-  noKey: "Natural voices need an OpenRouter key. Add one in Your account.",
+  noKey:
+    "Check your OpenRouter connection in Your account or choose another voice.",
   unreadable: "The voice couldn't read this paragraph.",
   unreadableArticle: "The voice couldn't read this article.",
   unknownVoice: "That voice isn't available.",
@@ -52,7 +53,7 @@ afterEach(() => {
 interface Call {
   url: string;
   headers: Headers;
-  body: ReturnType<typeof speechRequestBody>;
+  body: { input?: string; text?: string; voice?: string };
   at: number;
 }
 type Step = () => Response;
@@ -127,6 +128,29 @@ async function setup() {
     );
   return { t, owner, reader, readerLibraryId, articleId, clip };
 }
+
+describe("speech.sample", () => {
+  it("reads a fixed sentence using only the active reader’s approved voice", async () => {
+    const { reader, owner } = await setup();
+    const calls = stubFetch(audio);
+    const bytes = await settled(
+      reader.action(api.speech.sample, { voice: KOKORO }),
+    );
+    expect(new Uint8Array(bytes)).toEqual(new Uint8Array(MP3));
+    expect(calls[0].headers.get("Authorization")).toBe(`Bearer ${READER_KEY}`);
+    expect(calls[0].body.input).toBe(
+      "At six, the train pulled out of Johannesburg. ‘Did we leave the window open?’ she asked. He smiled, then turned back to the rain.",
+    );
+    await expect(
+      settled(owner.action(api.speech.sample, { voice: KOKORO })),
+    ).rejects.toThrow(COPY.noKey);
+    const arbitrary = { voice: KOKORO, text: TEXT };
+    await expect(
+      settled(reader.action(api.speech.sample, arbitrary)),
+    ).rejects.toThrow();
+    expect(calls).toHaveLength(1);
+  });
+});
 
 describe("speech.clip", () => {
   it("returns the MP3 bytes and sends the reader's key with the exact body", async () => {
@@ -497,6 +521,214 @@ describe("speech voice catalog", () => {
   });
 });
 
+describe("linked speech services", () => {
+  const key = "voice-only-secret-fixture-9001";
+  const baseUrl = "https://speech.example.test/v1";
+  const config = { baseUrl, model: "reader/en", voice: "archer" };
+  it.each([
+    [
+      "xai",
+      "orion",
+      "https://api.x.ai/v1/tts",
+      "Bearer",
+      {
+        text: TEXT,
+        voice_id: "orion",
+        language: "auto",
+        output_format: { codec: "mp3" },
+        optimize_streaming_latency: 0,
+      },
+    ],
+    [
+      "deepgram",
+      "aura-2-draco-en",
+      "https://api.deepgram.com/v1/speak?model=aura-2-draco-en&encoding=mp3&mip_opt_out=true",
+      "Token",
+      { text: TEXT },
+    ],
+    [
+      "deepgram",
+      "flux-hendrik-en",
+      "https://api.deepgram.com/v2/speak?model=flux-hendrik-en&encoding=mp3&mip_opt_out=true",
+      "Token",
+      { text: TEXT },
+    ],
+    [
+      "compatible",
+      "archer",
+      `${baseUrl}/audio/speech`,
+      "Bearer",
+      {
+        input: TEXT,
+        model: "reader/en",
+        voice: "archer",
+        response_format: "mp3",
+      },
+    ],
+  ] as const)("uses only the reader's service for %s %s", async (provider, speaker, endpoint, auth, body) => {
+    const { t, owner, reader, clip } = await setup();
+    const calls = stubFetch();
+    vi.stubEnv("SPEECH_COMPATIBLE_BASE_URLS", `${baseUrl}/`);
+    vi.stubEnv("SPEECH_APPROVED_PROVIDERS", `xai,deepgram,${baseUrl}`);
+    await settled(
+      reader.action(api.speechConnections.connect, {
+        allowProcessing: true,
+        provider,
+        key,
+        config: provider === "compatible" ? config : undefined,
+      }),
+    );
+    expect(calls[0].body).not.toEqual(body);
+    const record = await reader.query(api.speechConnections.list, {});
+    expect(record.saved[0]).toMatchObject({ last4: "9001", provider });
+    expect(JSON.stringify(record)).not.toContain(key);
+    expect((await owner.query(api.speechConnections.list, {})).saved).toEqual(
+      [],
+    );
+    const rows = await t.run((ctx) =>
+      ctx.db.query("speechCredentials").collect(),
+    );
+    expect(JSON.stringify(rows)).not.toContain(key);
+    expect(
+      (await reader.query(api.providerCredentials.capabilities, {})).providers,
+    ).toEqual(["openrouter"]);
+    const catalogue = await reader.query(api.userSettings.getSpeechVoice, {});
+    const voice = catalogue.voices.find(
+      (item) =>
+        item.id.startsWith(`${provider}:`) && item.id.endsWith(`#${speaker}`),
+    )?.id;
+    if (!voice) throw new Error("Missing linked voice");
+    await reader.mutation(api.userSettings.setSpeechVoice, { voice });
+    await clip({ voice });
+    expect(calls[1].url).toBe(endpoint);
+    expect(calls[1].headers.get("authorization")).toBe(`${auth} ${key}`);
+    expect(calls[1].body).toEqual(body);
+    await reader.mutation(api.speechConnections.remove, { provider });
+    const disconnected = await reader.query(
+      api.userSettings.getSpeechVoice,
+      {},
+    );
+    expect(disconnected.selected).toBe(voice);
+    expect(
+      disconnected.voices.some((item) => item.id === voice && item.available),
+    ).toBe(false);
+    await expect(clip({ voice })).rejects.toThrow();
+    expect(calls).toHaveLength(2);
+  });
+
+  it("follows an explicit edit to the selected compatible voice only", async () => {
+    const { reader } = await setup();
+    stubFetch();
+    vi.stubEnv("SPEECH_COMPATIBLE_BASE_URLS", baseUrl);
+    vi.stubEnv("SPEECH_APPROVED_PROVIDERS", `openrouter,${baseUrl}`);
+    const connect = (voice: string) =>
+      settled(
+        reader.action(api.speechConnections.connect, {
+          allowProcessing: true,
+          provider: "compatible",
+          key,
+          config: { ...config, voice },
+        }),
+      );
+    await connect("archer");
+    const original = await reader.query(api.userSettings.getSpeechVoice, {});
+    expect(original.selected).toBe(DEFAULT_SPEECH_VOICE);
+    const voice = original.voices.find((item) =>
+      item.id.startsWith("compatible:"),
+    );
+    if (!voice) throw new Error("Missing linked voice");
+    await reader.mutation(api.userSettings.setSpeechVoice, { voice: voice.id });
+    await connect("singer");
+    const changed = await reader.query(api.userSettings.getSpeechVoice, {});
+    expect(changed.selected).toMatch(/#singer$/u);
+    expect(
+      changed.voices.some(
+        (item) => item.id === changed.selected && item.available,
+      ),
+    ).toBe(true);
+  });
+
+  it("refuses unapproved readers, hosts and redirects before saving a key", async () => {
+    const { reader, owner } = await setup();
+    const calls = stubFetch(status(302));
+    vi.stubEnv(
+      "SPEECH_COMPATIBLE_BASE_URLS",
+      "http://unsafe.test,https://a:b@unsafe.test,https://unsafe.test?x=1," +
+        baseUrl,
+    );
+    vi.stubEnv("SPEECH_APPROVED_PROVIDERS", "");
+    const args = {
+      allowProcessing: true,
+      provider: "compatible",
+      key,
+      config,
+    } as const;
+    expect((await owner.query(api.speechConnections.list, {})).bases).toEqual([
+      baseUrl,
+    ]);
+    await expect(
+      settled(reader.action(api.speechConnections.connect, args)),
+    ).rejects.toThrow("isn't available");
+    await expect(
+      settled(
+        owner.action(api.speechConnections.connect, {
+          ...args,
+          config: { ...config, baseUrl: "https://elsewhere.test" },
+        }),
+      ),
+    ).rejects.toThrow();
+    expect(calls).toHaveLength(0);
+    await expect(
+      settled(owner.action(api.speechConnections.connect, args)),
+    ).rejects.toThrow();
+    expect((await owner.query(api.speechConnections.list, {})).saved).toEqual(
+      [],
+    );
+  });
+
+  it("keeps a first speech connection when another provider becomes available later", async () => {
+    const { reader, clip } = await setup();
+    const calls = stubFetch();
+    vi.stubEnv("SPEECH_APPROVED_PROVIDERS", "deepgram");
+    await expect(clip()).rejects.toThrow();
+    expect(calls).toHaveLength(0);
+    await settled(
+      reader.action(api.speechConnections.connect, {
+        allowProcessing: true,
+        provider: "deepgram",
+        key,
+      }),
+    );
+    const before = await reader.query(api.userSettings.getSpeechVoice, {});
+    expect(before.selected).toMatch(/^deepgram:/u);
+    vi.stubEnv("SPEECH_APPROVED_PROVIDERS", "openrouter,deepgram");
+    const after = await reader.query(api.userSettings.getSpeechVoice, {});
+    expect(after.selected).toBe(before.selected);
+    expect(
+      after.voices.some(
+        (item) => item.id === DEFAULT_SPEECH_VOICE && item.available,
+      ),
+    ).toBe(true);
+  });
+
+  it("offers Grok and Deepgram on an existing router account without reusing its key elsewhere", async () => {
+    const { clip } = await setup();
+    const calls = stubFetch();
+    await clip({ voice: "openrouter:x-ai/grok-voice-tts-1.0#eve" });
+    await clip({ voice: "openrouter:deepgram/aura-2#aura-2-draco-en" });
+    for (const call of calls) {
+      expect(call.url).toBe("https://openrouter.ai/api/v1/audio/speech");
+      expect(call.body).toMatchObject({
+        provider: { data_collection: "deny" },
+      });
+    }
+    expect(calls.map((item) => item.body.voice)).toEqual([
+      "eve",
+      "aura-2-draco-en",
+    ]);
+  });
+});
+
 describe("choosing a voice", () => {
   const EMMA = "openrouter:hexgrad/kokoro-82m#bf_emma";
 
@@ -504,7 +736,11 @@ describe("choosing a voice", () => {
     const { reader } = await setup();
     const choice = await reader.query(api.userSettings.getSpeechVoice, {});
     expect(choice.selected).toBe(DEFAULT_SPEECH_VOICE);
-    expect(choice.voices.map((voice) => voice.id.split("#")[1])).toEqual([
+    expect(
+      choice.voices
+        .filter((voice) => voice.id.includes("kokoro"))
+        .map((voice) => voice.id.split("#")[1]),
+    ).toEqual([
       "af_heart",
       "af_bella",
       "am_michael",

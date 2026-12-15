@@ -92,6 +92,35 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+describe("the opening letter", () => {
+  it("stays with the opening paragraph, even when a later paragraph is longer", async () => {
+    await render(undefined);
+    const body = document.querySelector<HTMLElement>("[data-article-body]")!;
+    const [first, second] = getParagraphs(body);
+    second.textContent = "The next ferry was still an hour away. ".repeat(4);
+    await settle();
+    expect(body.querySelector("[data-dropcap]")).toBeNull();
+    first.textContent = "The first ferry sounded its horn at dawn. ".repeat(4);
+    await settle();
+    expect(body.querySelector("[data-dropcap]")).toBe(first);
+    first.textContent = "At dawn.";
+    await settle();
+    expect(body.querySelector("[data-dropcap]")).toBeNull();
+  });
+
+  it("skips the byline, date and caption", async () => {
+    await render(undefined);
+    const body = document.querySelector<HTMLElement>("[data-article-body]")!;
+    body.dataset.readingAuthor = "Sam Dean";
+    body.innerHTML =
+      '<p>By Sam Dean</p><p><time>13 December</time></p><figure><p>The harbour</p></figure><p id="lead"></p>';
+    const lead = body.querySelector("#lead")!;
+    lead.textContent = "The first ferry sounded its horn at dawn. ".repeat(4);
+    await settle();
+    expect(body.querySelector("[data-dropcap]")).toBe(lead);
+  });
+});
+
 describe("answers unfolded in the flow on a phone", () => {
   it("keeps prose epochs and nodes stable through streamed UI growth and geometry-only resize, but observes prose edits", async () => {
     await render(0);

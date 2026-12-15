@@ -121,6 +121,12 @@ Replaced by D-TTS-030 for code and tables. Marginalia's notes remain excluded.
 - **Why:** S3 measured Kokoro through OpenRouter from the UK: 300 characters took 0.9–1.4 s, 450–550 characters 1.1–2.7 s, 2,000 characters 3.8–4.2 s. Time to first sound is the clip time of the first item, and the target is about 2 s.
 - **Cost:** the starting block is split differently from how it would be on a later listen, which matters for the clip cache from rung 3 (a worse cache key on that block only).
 
+### D-TTS-030. New readers can listen in English without a key (14 December 2026)
+
+BK reported that laptop narration sounded robotic. The reader now starts with Maeve for English. Hugh, Zoey and Miles use the same engine and work on the device. On the web, the first listen downloads the voice files and the browser keeps them for later use. The iOS app includes them. People who chose a voice keep it. Kokoro Heart remains the first paid choice on OpenRouter.
+
+Compare voices at the same speed before changing one. Keep a paused passage paused after a skip or a preview. Never start a paid voice to recover from a local failure.
+
 ### D-TTS-024: The default voice is Kokoro Heart, and readers choose among Kokoro voices in Settings. (BK, 2026-10-22)
 - **BK said:** "default voice is heart. but you can put voice seleection settings in settings"
 - **Decision:** the default is `af_heart` ("Kokoro · Heart"), picked by ear from the eight S1 samples ([spike](../../research/spikes/2026-10-22-kokoro.md)). Choosing a voice moves forward to rung 1b, as a Kokoro-only list in Settings › Listening with ▶ samples. It needs no cache, because every Kokoro voice costs the same few cents an hour (D-TTS-022).

@@ -21,6 +21,8 @@ function shellKeyFor(pathname) {
 function isStaticAsset(pathname) {
   return (
     pathname.startsWith("/_next/static/") ||
+    pathname.startsWith("/phonon/") ||
+    pathname === "/dictionary/english-2026.tsv.gz" ||
     pathname.startsWith("/icons/") ||
     pathname === "/manifest.webmanifest"
   );

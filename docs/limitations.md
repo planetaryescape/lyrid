@@ -8,13 +8,13 @@ These remain after the polish pass. They are not reasons to replace settled UI d
 - **AI quotas:** authentication blocks anonymous requests, but there is no owner spending quota. Authorized reading, re-annotation, sync and companion requests can still incur provider spend. Saving a key also starts a paced [catch-up](operations.md#catching-up-after-a-key-is-saved) of work skipped without one, which spends on that reader's key.
 - **Older skipped articles:** articles skipped for lack of a key before skip reasons were recorded aren't caught up automatically; use **Re-annotate** on each.
 - **Shared dev/live backend:** the existing production web app uses a Convex development deployment also used locally. Separate it with an explicit backup/migration plan.
-- **External providers:** articles, selections, stored context and indexed notes may be sent to OpenRouter/model providers. Readwise receives linked reading/highlight changes. Consent/retention policy has not been formalized.
+- Reading text, questions and notes can reach connected model and voice providers. Readwise can receive reading activity and highlights. Before opening these services to other readers, check the [provider approvals](reading-services.md#operators-control-which-connections-are-available), retention terms and [release review](app-store-review.md).
 
 See [operations](operations.md#access-control) before deploying sensitive content. None of these is fixed by hiding the frontend URL.
 
 ## Reliability and scale
 
-- **Deep Study model compatibility:** the ChatGPT-plan deep model currently fails before evidence retrieval with `model_output_limit_unavailable` because its adapter cannot enforce the output cap. Configure a compatible API deep model and select the passage again. Automated checks and independent review do not replace the signed-in [release checks](operations.md#deploy).
+- Deep Study must enforce an output limit. A ChatGPT plan alone cannot do that. If you choose a plan model for Deep Study, it stops before retrieving evidence. Choose a compatible API model for this task and select the passage again. Repeat the [signed-in release checks](operations.md#deploy).
 - **Study evidence:** pinned datasets and retrieved citations are shown with their limits, but source validation cannot certify every free-form claim. Deep Study uses one adapted study-note corpus and bounded original-language and printed-edition samples; it does not establish broad scholarly consensus or English-to-original-language alignment.
 - **Study cancellation and cost:** closing a pending run fences publication and further retrieval after admission/cancellation acknowledgement. A model request already dispatched cannot be recalled and may still incur provider cost.
 
@@ -29,8 +29,9 @@ See [operations](operations.md#access-control) before deploying sensitive conten
 - Some collections are bounded recent views. Reading reports cap each input dataset at 5,001 rows and explicitly label partial totals, with the 25 most recent articles shown. There is no full pagination/large-library performance contract yet.
 - Reader sync checks all pages of Inbox, Later and Shortlist with leased/resumable pacing. Archive is only checked for documents updated since the last sync, to mark matching articles as read; archived documents are never imported. Feed, unsupported formats, missing text and oversized documents remain excluded; it is not a complete mirror of Reader.
 - Active reading estimates do not measure comprehension. Historical unrecorded time cannot be reconstructed. Checkpoint retries retain at most 64 visit/day snapshots in local storage; cleared, unavailable or full storage can lose unsent activity. Notes do not use that outbox.
-- Natural Listen voices need the reader's own OpenRouter key and work paragraph by paragraph. They do not always say units and abbreviations the way a person would (Kokoro spells out "km" and "bn" letter by letter), and a clip can fail on a slow or unavailable provider. The device voice is a separate choice, and its voices and availability vary by device. Publisher extraction and AI provider availability vary too. A saved URL does not guarantee successful article extraction.
-- Vault indexing excludes some paths and files over 100KB. Empty notes do not clear a prior nonempty index. Hashes track file content, so chunker/model changes require an explicit reindex strategy.
+- [Account voices](reading-services.md#compare-voices-on-the-same-words) need a separate speech connection. Voice availability, pronunciation and latency vary. Try an installed voice before going offline.
+- Saving a URL cannot guarantee an offline copy. Some sites require a browser. On iOS, open the waiting download and review the visible page text or paste it from your browser. See [offline reading](../apps/ios/README.md#take-an-article-offline).
+- Vault indexing excludes some paths and files over 100KB, may omit small multi-section content and does not split huge single paragraphs. Empty notes do not clear a prior nonempty index. Hashes track file content, so chunker/model changes require an explicit reindex strategy.
 - The vault removal list is derived from eligible local files, not a separate explicit deletion manifest. Always dry-run, especially when switching paths or scanner rules.
 
 Verify changes with [development](development.md#make-a-safe-change); do not use personal content as a disposable fixture.

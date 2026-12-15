@@ -51,6 +51,7 @@ export function SettingsPage({
  * optional Details. Sections are separated by a hairline and 48px, not cards.
  */
 export function SettingsSection({
+  id,
   title,
   status,
   description,
@@ -60,6 +61,7 @@ export function SettingsSection({
   children,
   className,
 }: {
+  id?: string;
   title: string;
   status?: SettingsStatus;
   /** A quiet control at the right of the heading, such as "Check now". */
@@ -73,6 +75,7 @@ export function SettingsSection({
 }) {
   return (
     <section
+      id={id}
       className={cn(
         "border-t border-[var(--reader-border)] pt-12 first:border-t-0 first:pt-0",
         className,

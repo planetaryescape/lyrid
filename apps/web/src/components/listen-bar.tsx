@@ -9,8 +9,9 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { formatSpeed } from "@/lib/listen-speed";
+import { onVoiceProgress, voiceProgress } from "@/lib/local-voices";
 import type { ListenStatus } from "@/lib/use-natural-voice";
 
 /** How long the pill waits on one paragraph before it says so. */
@@ -36,6 +37,9 @@ function dotMode(view: View) {
 
 export function ListenBar({
   status,
+  voice,
+  onOpenVoices,
+  onPlayLocal,
   index,
   total,
   error,
@@ -52,6 +56,9 @@ export function ListenBar({
   onFollow,
   onSpeed,
 }: {
+  voice?: string;
+  onOpenVoices?: () => void;
+  onPlayLocal?: () => void;
   status: ListenStatus;
   index: number | null;
   total: number;
@@ -72,6 +79,11 @@ export function ListenBar({
   onSpeed: () => void;
 }) {
   const open = needsKey || index !== null;
+  const progress = useSyncExternalStore(
+    onVoiceProgress,
+    voiceProgress,
+    () => null,
+  );
   // The pill sinks away still showing what it last said, not an empty shell
   const lastView = useRef<View | null>(null);
   if (open) {
@@ -139,9 +151,23 @@ export function ListenBar({
           <div className="listen-body" key={view.kind}>
             {view.kind === "listening" && (
               <>
-                <span className="listen-label">
-                  {paused ? "Paused" : "Listening"}
-                </span>
+                {voice && onOpenVoices ? (
+                  <button
+                    type="button"
+                    className="listen-label listen-voice"
+                    onClick={onOpenVoices}
+                    aria-label={`${paused ? "Paused" : "Listening"} with ${voice}. Change voice`}
+                    title="Change voice"
+                  >
+                    {status === "preparing" && progress !== null
+                      ? `Loading voice · ${progress}%`
+                      : voice}
+                  </button>
+                ) : (
+                  <span className="listen-label">
+                    {paused ? "Paused" : "Listening"}
+                  </span>
+                )}
                 <span
                   role="img"
                   className="listen-count"
@@ -209,6 +235,25 @@ export function ListenBar({
                 >
                   Retry
                 </button>
+                {onOpenVoices ? (
+                  <button
+                    type="button"
+                    className="listen-link"
+                    onClick={onOpenVoices}
+                  >
+                    Change voice
+                  </button>
+                ) : (
+                  view.deviceSupported && (
+                    <button
+                      type="button"
+                      className="listen-link"
+                      onClick={onUseDeviceVoice}
+                    >
+                      Use device voice
+                    </button>
+                  )
+                )}
                 <button
                   type="button"
                   className="listen-btn"
@@ -222,17 +267,40 @@ export function ListenBar({
             )}
             {view.kind === "nokey" && (
               <span className="listen-nokey">
-                <Link
-                  href="/account"
-                  target="_blank"
-                  rel="noopener"
-                  title="Opens Your account"
-                  className="listen-link"
-                  data-strong=""
-                >
-                  Natural voice: add an OpenRouter key
-                </Link>
-                {view.deviceSupported && (
+                {onPlayLocal && (
+                  <button
+                    type="button"
+                    className="listen-link"
+                    data-strong=""
+                    onClick={onPlayLocal}
+                  >
+                    Play Maeve · 71 MB
+                  </button>
+                )}
+                {onOpenVoices ? (
+                  <button
+                    type="button"
+                    onClick={onOpenVoices}
+                    className="listen-link"
+                    data-strong=""
+                  >
+                    {onPlayLocal
+                      ? "Other voices"
+                      : "Choose a free or account voice"}
+                  </button>
+                ) : (
+                  <Link
+                    href="/account#voice-providers"
+                    target="_blank"
+                    rel="noopener"
+                    title="Opens Your account"
+                    className="listen-link"
+                    data-strong=""
+                  >
+                    Connect a voice in Your account
+                  </Link>
+                )}
+                {view.deviceSupported && !onPlayLocal && (
                   <>
                     <span className="listen-nokey-mid" aria-hidden="true">
                       ·

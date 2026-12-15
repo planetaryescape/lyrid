@@ -40,12 +40,6 @@ export async function changeThings(
     syncedAt: Date.now(),
   });
   await reply("query", "readwise:status", {}, "synced");
-  await t.run(async (ctx) => {
-    const plan = await ctx.db.query("chatgptConnections").first();
-    if (plan)
-      await ctx.db.patch(plan._id, { pausedUntil: Date.now() + 1_800_000 });
-  });
-  await reply("query", "chatgpt:connection", {}, "limit");
   at("2026-05-14", "09:00");
   const change = <T = unknown>(path: string, args = {}) =>
     reply<T>("mutation", path, args);
@@ -151,9 +145,18 @@ export async function changeThings(
   await change("waitlist:revokeInvite", { inviteId: invites[0]._id });
   const tokens = await call<{ id: string }[]>("query", "apiTokens:list");
   await change("apiTokens:revoke", { tokenId: tokens[0].id });
-  await reply("action", "chatgpt:disconnect");
+  await change("speechConnections:remove", { provider: "xai" });
   await change("readwise:disconnect");
   await change("providerCredentials:remove", { provider: "openrouter" });
+  const missing = await t.mutation(internal.articleExtraction.keepLink, {
+    userId: OWNER,
+    url: "https://tidewords.example.com/river",
+  });
+  await change("articleExtraction:saveText", {
+    articleId: missing.articleId,
+    title: "River",
+    text: "A ferry follows the current.",
+  });
   await reply("action", "actions/addText:add", {
     title: "Tea",
     text: "Green tea.\nBlack tea.",

@@ -175,7 +175,11 @@ extension Story {
     strikes = 0
   }
 
-  func forget() {
+  func forget(_ reader: String? = nil) {
+    if let reader, reader != owner {
+      preferences.removeObject(forKey: Self.key(reader))
+      return
+    }
     stop()
     if let owner { preferences.removeObject(forKey: Self.key(owner)) }
     record = Record()

@@ -1,181 +1,210 @@
 import AuthenticationServices
 import SwiftUI
 
-struct ChatGPTPlan: Decodable {
-  struct Limit: Decodable {
-    let message: String
-    let until: Double
-    func reached(_ now: Date = .now) -> Bool { until / 1000 > now.timeIntervalSince1970 }
-  }
-  struct Connection: Decodable {
-    let email: String?
-    let status: String
-    let message: String?
-    let limit: Limit?
-  }
-  struct Start: Decodable { let url: URL }
-  struct Finish: Decodable { let status: String }
-  struct Ending: Decodable { let revoked: Bool }
-  let signIn: String
-  let connection: Connection?
-
-  static let usage = URL(string: "https://chatgpt.com/settings/usage")!
-
-  static func problem(_ status: String) -> String? {
-    switch status {
-    case "connected": nil
-    case "plan_disabled":
-      "ChatGPT is connected, but it didn’t allow Marginalia to use your plan. Choose Allow plan usage to try again."
-    case "denied": "ChatGPT sign-in was cancelled."
-    case "different_account":
-      "That’s a different ChatGPT account. Disconnect the current one first."
-    case "expired": "That sign-in took too long. Try again."
-    case "unavailable": "Your account can’t use a ChatGPT plan here yet."
-    default: "Couldn’t connect ChatGPT. Try again."
-    }
-  }
-}
-
 struct ChatGPTPlanSection: View {
   @Environment(AccountReader.self) private var account
   @Environment(\.webAuthenticationSession) private var browser
-  @State private var plan: ChatGPTPlan?
-  @State private var unavailable = false
-  @State private var busy = false
-  @State private var leaving = false
   @State private var problem: String?
+  @State private var connecting = false
   @State private var welcome = false
-  let changed: () async -> Void
+  @State private var consent = false
+  @State private var prior: PlanProfile?
+  @State private var leaving = false
+  @State private var ahead = false
+  @State private var job: Task<Void, Never>?
+
+  private var plan: PlanSession { account.plan }
+  private var busy: Bool { connecting || plan.changing }
 
   var body: some View {
-    Group {
-      if let plan {
-        Section {
-          if let connection = plan.connection {
-            connected(connection)
-          } else {
-            signIn("Continue with ChatGPT")
-          }
-          if busy { ProgressView("Connecting to ChatGPT…") }
-          if let problem { Text(problem).foregroundStyle(DeskColor.pencil) }
-        } header: {
-          Text("Use your ChatGPT plan")
-        } footer: {
-          Text(
-            "OpenAI models use your ChatGPT plan first, then your API keys. Search and account voices still need a key."
-          ).foregroundStyle(DeskColor.muted)
-        }
-      } else if unavailable {
-        Section("ChatGPT plan") {
-          if let problem { Text(problem).foregroundStyle(DeskColor.pencil) }
-          RetryRow(message: "Couldn’t check your ChatGPT plan. Check your connection.") {
-            Task { await load() }
-          }
+    Section {
+      if plan.locked {
+        Text(PlanFailure.keychain.localizedDescription)
+        Button("Try again") { plan.reload() }
+      } else {
+        if !plan.state.profiles.isEmpty { picker }
+        if let profile = plan.active { connection(profile) }
+        if plan.active == nil {
+          signIn(
+            plan.state.profiles.isEmpty ? "Continue with ChatGPT" : "Add a ChatGPT account", nil)
+        } else if plan.active?.status != .limit {
+          signIn("Add a ChatGPT account", nil)
         }
       }
+      if connecting { ProgressView("Connecting…") }
+      if let problem { Text(problem).foregroundStyle(DeskColor.pencil) }
+    } header: {
+      Text("Use your ChatGPT plan")
+    } footer: {
+      Text(
+        "Free to connect. Use your plan for Ask, Define and summaries on this device. If it can’t answer, Marginalia tries a downloaded model. Voice, search and account indexing use separate services."
+      )
+      .foregroundStyle(DeskColor.muted)
     }
-    .task(id: account.owner) { await load() }
-    .question("You’re using your ChatGPT plan", isPresented: $welcome) {
-      Button("Got it") {}
-      Link("Manage usage", destination: ChatGPTPlan.usage)
+    .task(id: plan.active?.status == .ready ? plan.active?.id : nil) {
+      guard plan.active?.status == .ready else { return }
+      problem = nil
+      do { try await plan.loadModels() } catch {
+        if !Task.isCancelled, plan.active?.status == .ready { problem = error.plain }
+      }
+    }
+    .onChange(of: account.owner) { _, _ in
+      job?.cancel()
+      prior = nil
+      problem = nil
+      consent = false
+      welcome = false
+    }
+    .onDisappear { if !plan.changing { job?.cancel() } }
+    .question("Use your ChatGPT plan?", isPresented: $consent) {
+      Button("Continue with ChatGPT") { connect(prior) }
+      Button("Cancel", role: .cancel) { prior = nil }
     } message: {
       Text(
-        "OpenAI models in Marginalia now use your ChatGPT plan. You can manage usage in ChatGPT settings."
+        "When you ask for help, Marginalia sends OpenAI your question, relevant text, notes and previous turns. Your connection stays in the Keychain on this device. You can disconnect at any time."
+      )
+    }
+    .question("You’re using your ChatGPT plan", isPresented: $welcome) {
+      Button("Got it") {}
+      Link("Manage usage", destination: PlanSession.usage)
+    } message: {
+      Text(
+        "Eligible reading requests now count toward your ChatGPT plan. You can manage usage in ChatGPT settings."
+      )
+    }
+    .question("Disconnect ChatGPT?", isPresented: $leaving) {
+      Button("Sign out") { disconnect(remove: false) }
+      Button("Remove account", role: .destructive) { disconnect(remove: true) }
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text(
+        "Signing out keeps this account in the list. Removing it forgets the connection too. Your other connected services can answer new questions."
+      )
+    }
+    .question("Use your plan as you read?", isPresented: $ahead) {
+      Button("Allow") { change { $0.prepare = true } }
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text(
+        "Marginalia will send OpenAI nearby passages, up to three related notes and excerpts at the end of a piece. Suggestions and closing questions count toward your plan even if you don’t open them."
       )
     }
   }
 
-  @ViewBuilder private func connected(_ connection: ChatGPTPlan.Connection) -> some View {
-    switch connection.status {
-    case "connected":
-      LabeledContent("Using ChatGPT plan", value: connection.email ?? "Connected")
-      if let limit = connection.limit, limit.reached() {
-        Text(limit.message + " OpenAI models use your API keys for now.")
-          .foregroundStyle(DeskColor.pencil)
+  private var picker: some View {
+    Picker(
+      "Account",
+      selection: Binding(
+        get: { plan.active?.id ?? "" },
+        set: { value in
+          problem = nil
+          do { try plan.select(value.isEmpty ? nil : value) } catch { problem = error.plain }
+        }
+      )
+    ) {
+      Text("Other reading services").tag("")
+      ForEach(plan.state.profiles) { profile in
+        let same = plan.state.profiles.filter { $0.label == profile.label }.count
+        Text(profile.label + (same > 1 ? " · " + profile.id.suffix(5) : "")).tag(profile.id)
       }
-    case "plan_disabled":
-      if let message = connection.message { Text(message) }
-      signIn("Allow plan usage", consent: true)
-    default:
-      if let message = connection.message { Text(message) }
-      signIn("Continue with ChatGPT")
-    }
-    Link("Manage usage", destination: ChatGPTPlan.usage)
-    Button("Disconnect ChatGPT", role: .destructive) { leaving = true }.disabled(busy)
-      .question(
-        "Disconnect your ChatGPT plan?", isPresented: $leaving
-      ) {
-        Button("Disconnect", role: .destructive) { disconnect() }
-        Button("Cancel", role: .cancel) {}
-      } message: {
-        Text("OpenAI models use your API keys until you connect again.")
+    }.disabled(busy)
+  }
+
+  @ViewBuilder private func connection(_ profile: PlanProfile) -> some View {
+    switch profile.status {
+    case .ready:
+      Text(account.deviceAnswers ? "Paused while using this device only" : "Using ChatGPT plan")
+      if !plan.models.isEmpty {
+        let first = PlanModel.choices(plan.models, preferred: nil).first
+        Picker(
+          "Reading model",
+          selection: Binding(
+            get: {
+              plan.models.contains(where: { $0.id == profile.preferred })
+                ? profile.preferred ?? "" : ""
+            },
+            set: { name in change { $0.preferred = name.isEmpty ? nil : name } }
+          )
+        ) {
+          Text("Auto · " + (first?.display_name ?? "Available models")).tag("")
+          ForEach(plan.models) { item in Text(item.display_name).tag(item.id) }
+        }.disabled(busy || account.deviceAnswers)
+      } else if problem != nil {
+        Button("Check available models") {
+          run { try await plan.loadModels() }
+        }.disabled(busy)
       }
-  }
-
-  private func signIn(_ title: String, consent: Bool = false) -> some View {
-    Button(title) { connect(consent: consent) }.disabled(busy)
-  }
-
-  private func load() async {
-    guard account.owner != nil else {
-      plan = nil
-      unavailable = false
-      return
+      Toggle(
+        "Use plan for margin suggestions",
+        isOn: Binding(
+          get: { profile.prepare },
+          set: { on in
+            if on { ahead = true } else { change { $0.prepare = false } }
+          }
+        )
+      ).disabled(busy || account.deviceAnswers)
+    case .limit:
+      Text(PlanFailure.limit.localizedDescription)
+      Button("Try again") { change { $0.status = .ready } }.disabled(busy)
+    case .ineligible:
+      Text(PlanFailure.ineligible.localizedDescription)
+    case .signedOut:
+      signIn("Continue with ChatGPT", profile)
+    case .configuration, .permission, .reconnect:
+      if let issue = profile.status.issue { Text(issue.localizedDescription) }
+      signIn(profile.status == .permission ? "Allow plan usage" : "Continue with ChatGPT", profile)
     }
-    do {
-      plan = try await account.query("chatgpt:connection")
-      unavailable = false
-    } catch {
-      guard !Task.isCancelled else { return }
-      plan = nil
-      unavailable = true
+    Link("Manage usage", destination: PlanSession.usage)
+    if profile.status == .signedOut {
+      Button("Remove account", role: .destructive) { disconnect(remove: true) }.disabled(busy)
+    } else {
+      Button("Disconnect ChatGPT", role: .destructive) { leaving = true }.disabled(busy)
     }
   }
 
-  private func connect(consent: Bool) {
-    let first = plan?.connection == nil
-    run("Couldn’t connect ChatGPT. Try again.") {
-      let listener = plan?.signIn == "app" ? ChatGPTCallback() : nil
-      defer { listener?.close() }
-      var request: [String: Any] = ["consent": consent]
-      if let listener { request["callback"] = try await listener.open().absoluteString }
-      let start: ChatGPTPlan.Start = try await account.invoke("action", "chatgpt:start", request)
-      let reply = try await browser.authenticate(
-        using: start.url,
-        callback: listener == nil
-          ? .https(host: AccountReader.root.host() ?? "", path: ChatGPTCallback.page)
-          : .customScheme(ChatGPTCallback.scheme),
+  private func signIn(_ title: String, _ profile: PlanProfile?) -> some View {
+    Button(title) {
+      prior = profile; consent = true
+    }.disabled(busy)
+  }
+
+  private func change(_ work: (inout PlanProfile) -> Void) {
+    do { try plan.edit(work); problem = nil } catch { problem = error.plain }
+  }
+
+  private func connect(_ previous: PlanProfile?) {
+    let id = plan.generation
+    run {
+      let listener = ChatGPTCallback()
+      defer { listener.close() }
+      let redirect = try await listener.open()
+      try Task.checkCancellation()
+      let request = try plan.authorization(redirect: redirect, for: previous)
+      let answer = try await browser.authenticate(
+        using: request.start(), callback: .customScheme(ChatGPTCallback.scheme),
         additionalHeaderFields: [:])
-      let finish: ChatGPTPlan.Finish = try await account.invoke(
-        "action", "chatgpt:complete", ChatGPTCallback.completion(reply))
-      problem = ChatGPTPlan.problem(finish.status)
-      welcome = first && finish.status == "connected"
+      welcome = try await plan.finish(request, answer: answer, session: id)
     }
   }
 
-  private func disconnect() {
-    run("Couldn’t disconnect ChatGPT. Try again.") {
-      let result: ChatGPTPlan.Ending = try await account.invoke("action", "chatgpt:disconnect", [:])
-      if !result.revoked {
+  private func disconnect(remove: Bool) {
+    run {
+      if try await !plan.disconnect(remove: remove) {
         problem =
-          "Disconnected here, but ChatGPT didn’t confirm it. Disconnect Marginalia in ChatGPT settings too."
+          "Signed out here. ChatGPT couldn’t confirm the change. Disconnect Marginalia in ChatGPT settings too."
       }
     }
   }
 
-  private func run(_ failure: String, _ work: @escaping @MainActor () async throws -> Void) {
+  private func run(_ work: @escaping @MainActor () async throws -> Void) {
     guard !busy else { return }
-    busy = true
+    connecting = true
     problem = nil
-    Task {
-      defer { busy = false }
+    job = Task {
+      defer { connecting = false; prior = nil }
       do { try await work() } catch let error as ASWebAuthenticationSessionError
         where error.code == .canceledLogin
-      {
-        return
-      } catch { problem = failure }
-      await load()
-      await changed()
+      {} catch is CancellationError {} catch { problem = error.plain }
     }
   }
 }

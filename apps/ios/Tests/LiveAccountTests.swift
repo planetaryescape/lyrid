@@ -40,8 +40,7 @@ import XCTest
       session = made
       if !made.start() { print("The sign-in browser did not start") }
     }
-    XCTAssertEqual(
-      try ChatGPTCallback.completion(reply) as? [String: String], ["code": "one", "state": "two"])
+    XCTAssertEqual(reply.absoluteString, "marginalia-chatgpt://callback?code=one&state=two")
   }
 
   func testFreshInstallReachesSignIn() async throws {

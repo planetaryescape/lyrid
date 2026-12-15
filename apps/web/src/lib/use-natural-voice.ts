@@ -1,5 +1,11 @@
 "use client";
-import { type RefObject, useEffect, useRef, useState } from "react";
+import {
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { failureSentence } from "./failure-copy";
 import { createFollower } from "./listen-follow";
 import {
@@ -46,6 +52,7 @@ export type ListenStatus =
   | "finished";
 
 export interface PlayerSnapshot {
+  voiceName?: string;
   status: ListenStatus;
   /** The block being spoken or waited for, `null` when nothing is. */
   index: number | null;
@@ -76,6 +83,8 @@ interface PlayerEnv {
   paragraphs: () => HTMLElement[];
   body: () => HTMLElement | null;
   clipSource: () => ClipSource;
+  voiceName: () => string | undefined;
+  local: () => boolean;
   /** The spoken title, said before the first paragraph of a listen from the top. */
   intro: () => string | undefined;
   /** The reader's speed, read whenever a clip starts. */
@@ -164,6 +173,7 @@ function createPlayer(env: PlayerEnv) {
   let entries: NarrationEntry[] = [];
   let queue: QueueItem[] = [];
   const clips = new Map<number, ClipEntry>();
+  const labels = new WeakMap<Blob, string>();
   let playing = -1;
   /** The object URL set on the audio element for the item at `playing`. */
   let loaded: string | null = null;
@@ -195,11 +205,15 @@ function createPlayer(env: PlayerEnv) {
     // The title item is announced as the first paragraph, which it precedes
     const anchor = queue[playing] ? Math.max(0, queue[playing].block) : null;
     const block = anchor === null ? null : (entries[anchor]?.sourceIndex ?? 0);
+    const clip = clips.get(playing);
+    const voiceName =
+      clip?.status === "ready" ? labels.get(clip.blob) : env.voiceName();
     env.publish(
       next === "idle" || next === "finished"
         ? { status: next, index: null, error: null, following: true }
         : {
             status: next,
+            voiceName,
             index: block,
             error,
             following: follower.following,
@@ -353,39 +367,37 @@ function createPlayer(env: PlayerEnv) {
     clearMarks();
   }
 
+  let localPending = 0;
   function request(i: number) {
     const token = session;
     const entry: ClipEntry = { status: "pending" };
     clips.set(i, entry);
-    unsettled += 1;
+    const local = env.local();
+    if (local) localPending += 1;
+    else unsettled += 1;
     const source = env.clipSource();
+    const voiceName = env.voiceName();
     const signal = abort?.signal ?? new AbortController().signal;
     // Whatever the outcome, a request that ends frees a slot, so the current run
     // plans again; otherwise a skip made while the slots were full never gets
     // its own item requested, and a restart waits on the slots the last run held
-    new Promise<Blob>((resolve) =>
-      resolve(source(queue[i].text, signal, queue[i])),
-    ).then(
-      (blob) => {
-        unsettled -= 1;
-        // Stop, restart or unmount ran while this was in flight: the result is
-        // late and is dropped. Otherwise it is kept for the run, wherever the
-        // voice is now, so nothing is ever requested twice
-        if (token === session && clips.get(i) === entry) {
-          clips.set(i, { status: "ready", blob });
-          if (status === "preparing" && playing === i) play(i, blob);
-        }
+    void (async () => {
+      try {
+        const blob = await source(queue[i].text, signal, queue[i]);
+        if (token !== session || clips.get(i) !== entry) return;
+        if (voiceName) labels.set(blob, voiceName);
+        clips.set(i, { status: "ready", blob });
+        if (status === "preparing" && playing === i) play(i, blob);
+      } catch (error) {
+        if (token !== session || clips.get(i) !== entry) return;
+        clips.set(i, { status: "failed", error });
+        if (status === "preparing" && playing === i) fail(i, error);
+      } finally {
+        if (local) localPending -= 1;
+        else unsettled -= 1;
         wakePlanners();
-      },
-      (error: unknown) => {
-        unsettled -= 1;
-        if (token === session && clips.get(i) === entry) {
-          clips.set(i, { status: "failed", error });
-          if (status === "preparing" && playing === i) fail(i, error);
-        }
-        wakePlanners();
-      },
-    );
+      }
+    })();
   }
 
   const statuses = () =>
@@ -393,8 +405,9 @@ function createPlayer(env: PlayerEnv) {
 
   function fetchAhead() {
     // Between runs there is nothing to plan, only slots a late result gave back
-    if (playing < 0) return;
-    for (const i of planFetches(queue.length, playing, statuses(), unsettled))
+    if (playing < 0 || status === "paused") return;
+    const pending = env.local() ? localPending : unsettled;
+    for (const i of planFetches(queue.length, playing, statuses(), pending))
       request(i);
   }
 
@@ -461,8 +474,18 @@ function createPlayer(env: PlayerEnv) {
     started = false;
     loaded = null;
     clearTimeout(gapTimer);
-    // The previous item's clip is done with: its URL goes, its Blob stays
+    for (const [position, entry] of clips) {
+      if (
+        entry.status === "ready" &&
+        entry.blob.type === "audio/wav" &&
+        Math.abs(position - i) > 4
+      ) {
+        clips.delete(position);
+        heard.delete(position);
+      }
+    }
     revokeLive();
+    if (status === "paused") set("preparing");
     fetchAhead();
     const entry = clips.get(i);
     if (entry?.status === "ready") play(i, entry.blob);
@@ -472,7 +495,9 @@ function createPlayer(env: PlayerEnv) {
 
   function retry() {
     if (status !== "failed" || playing < 0) return;
-    if (clips.get(playing)?.status === "failed") clips.delete(playing);
+    for (const [index, entry] of clips) {
+      if (index >= playing && entry.status === "failed") clips.delete(index);
+    }
     begin(playing);
   }
 
@@ -499,16 +524,32 @@ function createPlayer(env: PlayerEnv) {
   function jump(i: number) {
     loaded = null;
     audio?.pause();
+    if (status === "paused") {
+      playing = i;
+      started = false;
+      holding = -1;
+      revokeLive();
+      clearTimeout(gapTimer);
+      mark(queue[i].block, "pending");
+      resume = () => begin(i);
+      set("paused");
+      return;
+    }
     begin(i);
   }
 
+  const prime = () => {
+    const el = ensureAudio();
+    el.src = SILENT_CLIP;
+    el.play().catch(() => undefined);
+  };
+
   return {
+    prime,
     /** Starts at `block`. Must run inside the click or keypress, before any await. */
     start(block: number) {
       teardown();
-      const el = ensureAudio();
-      el.src = SILENT_CLIP;
-      el.play().catch(() => undefined);
+      prime();
       entries = narrationEntries(env.body(), env.paragraphs());
       paragraphs = entries.map((entry) => entry.element);
       follower.start();
@@ -531,7 +572,7 @@ function createPlayer(env: PlayerEnv) {
         from,
         lang,
         block <= 0 ? env.intro() : undefined,
-        1000,
+        env.local() ? 380 : 1000,
       );
       const first = firstItemFrom(queue, from === 0 ? TITLE_BLOCK : from);
       if (first === null) {
@@ -551,6 +592,7 @@ function createPlayer(env: PlayerEnv) {
         const continueFrom = resume;
         resume = null;
         continueFrom?.();
+        if (status !== "paused") fetchAhead();
         return;
       }
       if (status === "playing" || status === "gap" || status === "preparing") {
@@ -571,8 +613,8 @@ function createPlayer(env: PlayerEnv) {
     next() {
       if (playing < 0) return;
       const target = nextBlockItem(queue, playing);
-      if (target === null) finishRun();
-      else jump(target);
+      if (target !== null) jump(target);
+      else if (status !== "paused") finishRun();
     },
     previous() {
       if (playing < 0) return;
@@ -584,6 +626,11 @@ function createPlayer(env: PlayerEnv) {
       jump(target);
     },
     retry,
+    remaining() {
+      return playing < 0
+        ? []
+        : queue.slice(playing).filter((item) => item.block !== TITLE_BLOCK);
+    },
     /** Applies the reader's speed to the clip that is playing; later clips read it as they start. */
     setSpeed() {
       if (audio) applyRate(audio);
@@ -636,6 +683,7 @@ function createPlayer(env: PlayerEnv) {
         if (status === "paused") resume = () => begin(playing);
         else prepare(playing);
       }
+      if (status === "paused" && unheard) set("paused");
       fetchAhead();
     },
   };
@@ -654,34 +702,50 @@ export function useNaturalVoice(
   clipSource: ClipSource,
   intro?: string,
   speed = 1,
+  voiceName?: string,
+  local = false,
 ) {
   const [snapshot, setSnapshot] = useState<PlayerSnapshot>(IDLE);
-  const source = useRef(clipSource);
-  source.current = clipSource;
-  const container = useRef(containerRef);
-  container.current = containerRef;
-  const spokenIntro = useRef(intro);
-  spokenIntro.current = intro;
-  const rate = useRef(speed);
-  rate.current = speed;
-  const player = useRef<ReturnType<typeof createPlayer>>(null);
-  player.current ??= createPlayer({
-    paragraphs: () => getParagraphs(getArticleBody(container.current.current)),
-    body: () => getArticleBody(container.current.current),
-    clipSource: () => source.current,
-    intro: () => spokenIntro.current,
-    speed: () => rate.current,
-    publish: (next) =>
-      setSnapshot((prev) =>
-        prev.status === next.status &&
-        prev.index === next.index &&
-        prev.error === next.error &&
-        prev.following === next.following
-          ? prev
-          : next,
-      ),
+  const playback = useRef({
+    containerRef,
+    clipSource,
+    voiceName,
+    local,
+    intro,
+    speed,
   });
-  const current = player.current;
+  useLayoutEffect(() => {
+    playback.current = {
+      containerRef,
+      clipSource,
+      voiceName,
+      local,
+      intro,
+      speed,
+    };
+  }, [containerRef, clipSource, voiceName, local, intro, speed]);
+  const [current] = useState(() =>
+    createPlayer({
+      paragraphs: () =>
+        getParagraphs(getArticleBody(playback.current.containerRef.current)),
+      body: () => getArticleBody(playback.current.containerRef.current),
+      clipSource: () => playback.current.clipSource,
+      voiceName: () => playback.current.voiceName,
+      local: () => playback.current.local,
+      intro: () => playback.current.intro,
+      speed: () => playback.current.speed,
+      publish: (next) =>
+        setSnapshot((prev) =>
+          prev.status === next.status &&
+          prev.index === next.index &&
+          prev.voiceName === next.voiceName &&
+          prev.error === next.error &&
+          prev.following === next.following
+            ? prev
+            : next,
+        ),
+    }),
+  );
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new source is a new voice
   useEffect(() => {
@@ -704,17 +768,20 @@ export function useNaturalVoice(
   return {
     supported: typeof Audio !== "undefined",
     index: snapshot.index,
+    voiceName: snapshot.voiceName,
     paused: snapshot.status === "paused",
     active: !["idle", "finished"].includes(snapshot.status),
     status: snapshot.status,
     error: snapshot.error,
     following: snapshot.following,
     follow: current.follow,
+    prime: current.prime,
     speakFrom: current.start,
     togglePause: current.togglePause,
     stop: current.stop,
     previous: current.previous,
     next: current.next,
     retry: current.retry,
+    remaining: current.remaining,
   };
 }

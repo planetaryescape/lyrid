@@ -217,6 +217,7 @@ describe("importing a book", () => {
     vi.mocked(embedTexts).mockResolvedValue([vector]);
     // This public action persists the credential and starts the real catch-up.
     await f.owner.action(api.providerCredentials.save, {
+      allowProcessing: true,
       provider: "openrouter",
       apiKey: "fixture-openrouter-book-key",
     });

@@ -46,7 +46,7 @@ extension AccountReader {
     where !legacy.contains(row._id) && !dropped.contains(row._id) && !sent.contains(row._id) {
       let remote = row.thread(in: story)
       if let index = threads.firstIndex(where: { $0.remoteID == row._id || $0.id == remote.id }) {
-        guard threads[index].refused != true,
+        guard threads[index].localOnly != true, threads[index].refused != true,
           threads[index].turns.count <= remote.turns.count || threads[index].kept
         else { continue }
         let asked = threads[index].asked
@@ -59,7 +59,8 @@ extension AccountReader {
     if rows.count < 200 {
       let known = Set(rows.map(\.id)).union(sent)
       threads.removeAll { thread in
-        thread.refused != true && thread.remoteID.map { !known.contains($0) } ?? false
+        thread.localOnly != true && thread.refused != true
+          && thread.remoteID.map { !known.contains($0) } ?? false
       }
     }
     story.threads = threads.isEmpty ? nil : threads
@@ -112,7 +113,7 @@ extension AccountReader {
 extension AnswerThread {
   private static let longest = (turns: 64, bytes: 256_000, question: 16_000)
 
-  var unsent: Bool { kept && (dirty || refused == true) }
+  var unsent: Bool { localOnly != true && kept && (dirty || refused == true) }
 
   func row(in rows: [AccountAnswer]) -> AccountAnswer? {
     rows.first { remoteID == nil ? $0.answerId == id : $0._id == remoteID }

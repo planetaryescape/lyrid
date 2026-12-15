@@ -40,6 +40,7 @@ export async function streamWithFallback(
   maxTokens = 1200,
   options: {
     depth?: "quick" | "deep";
+    withoutSearch?: string;
     timings?: Timings;
     deadlines?: { firstTokenMs: number; idleMs: number; totalMs: number };
     publication?: PreparationOwner;
@@ -61,10 +62,19 @@ export async function streamWithFallback(
       // publication before returning. API-key targets have no refresh work.
       const resolved = await resolveTarget(target);
       attempt.signal.throwIfAborted();
+      const canSearch = web && resolved.provider === "openrouter";
+      const withoutSearch = options.withoutSearch;
       events = streamChat({
         target: resolved,
-        messages: chat,
-        web,
+        messages:
+          web && !canSearch && withoutSearch
+            ? chat.map((message) =>
+                message.role === "system"
+                  ? { ...message, content: withoutSearch }
+                  : message,
+              )
+            : chat,
+        web: canSearch,
         maxTokens,
         signal: attempt.signal,
       });
@@ -85,7 +95,7 @@ export async function streamWithFallback(
       options.timings?.mark(`attempt-${index + 1}-failed`);
       signal.throwIfAborted();
       await onFailure(error).catch(() => {});
-      if (isTerminalChatGPTError(error) && !target.yields)
+      if (isTerminalChatGPTError(error))
         return Response.json(
           { code: `chatgpt_${error.kind}`, error: error.readerMessage },
           { status: error.responseStatus },
@@ -191,7 +201,11 @@ export async function streamWithFallback(
       },
     });
   }
-  return new Response("Every model failed. Try again shortly.", {
-    status: 502,
-  });
+  return Response.json(
+    {
+      code: "models_unavailable",
+      error: "Every model failed. Try again shortly.",
+    },
+    { status: 502 },
+  );
 }

@@ -30,6 +30,7 @@ import { type MarkColor, SWATCHES } from "@/lib/mark-colours";
 import { passagePlacement } from "@/lib/passage-placement";
 import type { AnswerDepth } from "@/lib/reader-settings";
 import { isOnControl, useShortcuts } from "@/lib/shortcuts";
+import { rangeText } from "@/lib/text-range";
 import { useAltHint } from "@/lib/use-alt-hint";
 import { cn } from "@/lib/utils";
 
@@ -49,7 +50,7 @@ interface SelectionToolbarProps {
     mode: CompanionMode;
     range: Range;
     question?: string;
-  }) => void;
+  }) => Promise<string | undefined>;
   /** Scripture-only: resolves containing verses without sending displayed wording. */
   onDeepStudy?: (range: Range) => Promise<string | null>;
   depth: AnswerDepth;
@@ -209,7 +210,7 @@ export function SelectionToolbar({
           const current = selection.getRangeAt(0);
           if (
             !containerRef.current?.contains(current.commonAncestorContainer) ||
-            selection.toString().trim().length < 2
+            !rangeText(current)
           ) {
             hide();
             return;
@@ -224,6 +225,7 @@ export function SelectionToolbar({
           ) {
             const snapshot = current.cloneRange();
             rangeRef.current = snapshot;
+            setStudyError(null);
             setRange(snapshot);
             setKeyboard(false);
           }
@@ -291,19 +293,19 @@ export function SelectionToolbar({
     hide();
   };
 
-  const runMode = useCallback(
-    (mode: CompanionMode) => {
-      if (!range) return;
-      if (mode === "ask") {
-        setAsking(true);
-        return;
-      }
-      onCompanion({ mode, range });
-      window.getSelection()?.removeAllRanges();
-      hide();
-    },
-    [range, onCompanion, hide],
-  );
+  const runMode = (mode: CompanionMode, target = range) => {
+    if (!target) return;
+    if (mode === "ask") {
+      setAsking(true);
+      return;
+    }
+    if (mode === "define") {
+      void runStudy("define", target);
+      return;
+    }
+    onCompanion({ mode, range: target });
+    finish();
+  };
 
   const toggleMark = useCallback(
     (kind: MarkKind) => {
@@ -381,10 +383,10 @@ export function SelectionToolbar({
             if (action === "ask") {
               openOn(target, "ask");
             } else {
-              if (action === "highlight" || action === "underline")
+              if (action === "highlight" || action === "underline") {
                 onToggleMark(action, target);
-              else onCompanion({ mode: action, range: target });
-              finish();
+                finish();
+              } else runMode(action, target);
             }
           },
         ]),
@@ -464,20 +466,33 @@ export function SelectionToolbar({
     onCompanion({ mode: "ask", range, question: question.trim() });
     finish();
   };
-  const runStudy = async () => {
-    if (!range || !onDeepStudy || studyPending.current) return;
-    studyPending.current = true;
+  const runStudy = async (
+    mode: "define" | "study" = "study",
+    target = range,
+  ) => {
+    if (!target || studyPending.current) return;
     const selected = rangeRef.current;
-    setStudying(true);
+    studyPending.current = true;
+    setStudying(mode === "study");
     setStudyError(null);
     try {
-      const error = await onDeepStudy(range.cloneRange());
+      const snapshot = target.cloneRange();
+      const problem =
+        mode === "define"
+          ? await onCompanion({ mode, range: snapshot })
+          : await onDeepStudy?.(snapshot);
       if (rangeRef.current !== selected) return;
-      if (error) setStudyError(error);
-      else finish();
+      if (!problem) return finish();
+      if (!selected) openOn(target, "menu");
+      setStudyError(problem);
     } catch {
-      if (rangeRef.current === selected)
-        setStudyError("Study could not open. Try selecting the verses again.");
+      if (rangeRef.current !== selected) return;
+      if (!selected) openOn(target, "menu");
+      setStudyError(
+        mode === "define"
+          ? "Couldn’t open the definition. Select the word again."
+          : "Study could not open. Try selecting the verses again.",
+      );
     } finally {
       studyPending.current = false;
       setStudying(false);

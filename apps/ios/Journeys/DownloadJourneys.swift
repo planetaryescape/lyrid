@@ -2,8 +2,9 @@ import XCTest
 
 @MainActor final class DownloadJourneys: JourneyCase {
   private func paste() {
-    app.navigationBars.buttons["Add"].tap()
-    tap("Add link or text")
+    see("Open a PDF")
+    see("Sign in to sync your library")
+    tap("Add an article")
     app.segmentedControls.buttons["Text"].tap()
     app.textFields["Title"].tap()
     app.textFields["Title"].typeText("Tea")
@@ -30,7 +31,7 @@ import XCTest
     app.navigationBars.buttons["Done"].tap()
     see("Filter it first.")
     settled("reader-note")
-    tap("Device voice")
+    tap("Listen")
     settled("player")
   }
 

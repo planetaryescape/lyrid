@@ -9,6 +9,7 @@ import {
   availableModels,
   MODEL_ROLES,
   type ModelRole,
+  normalizeModelId,
   panelChosen,
   READING_PANEL,
   selectModel,
@@ -19,11 +20,7 @@ import {
   settingsField,
   settingsRow,
 } from "./lib/readerAI";
-import {
-  findSpeechVoice,
-  resolveSpeechVoice,
-  SPEECH_VOICES,
-} from "./lib/speechVoices";
+import { readerVoices } from "./lib/speechVoices";
 
 const role = v.union(
   v.literal("annotations"),
@@ -38,6 +35,11 @@ const role = v.union(
 export const getModels = query({
   args: {},
   returns: v.object({
+    overrides: v.object({
+      annotations: v.optional(v.string()),
+      quick: v.optional(v.string()),
+      deep: v.optional(v.string()),
+    }),
     selected: v.object({
       annotations: v.union(v.string(), v.null()),
       quick: v.union(v.string(), v.null()),
@@ -66,6 +68,11 @@ export const getModels = query({
       selected.annotations = READING_PANEL.id;
     return {
       selected,
+      overrides: {
+        annotations: normalizeModelId(chosen.annotations),
+        quick: normalizeModelId(chosen.quick),
+        deep: normalizeModelId(chosen.deep),
+      },
       available: availableModels(providers, chatgptModels).map(
         ({ id, name, provider }) => ({
           id,
@@ -89,10 +96,11 @@ export const getModels = query({
 async function storeModel(
   ctx: MutationCtx,
   userId: string,
-  choice: { role: ModelRole; model: string },
+  choice: { role: ModelRole; model: string | null },
 ) {
   const { providers, chatgptModels } = await readerProviders(ctx, userId);
   if (
+    choice.model !== null &&
     !(choice.role === "annotations" && panelChosen(choice.model, providers)) &&
     !availableModels(providers, chatgptModels).some(
       (m) => m.id === choice.model,
@@ -103,15 +111,16 @@ async function storeModel(
     );
   const row = await settingsRow(ctx, userId);
   const patch = {
-    [settingsField(choice.role)]: choice.model,
+    [settingsField(choice.role)]: choice.model ?? undefined,
     updatedAt: Date.now(),
   };
   if (row) await ctx.db.patch("userSettings", row._id, patch);
-  else await ctx.db.insert("userSettings", { userId, ...patch });
+  else if (choice.model !== null)
+    await ctx.db.insert("userSettings", { userId, ...patch });
 }
 
 export const setModel = mutation({
-  args: { role, model: v.string() },
+  args: { role, model: v.union(v.string(), v.null()) },
   returns: v.null(),
   handler: async (ctx, args) => {
     await storeModel(ctx, ctx.readerId, args);
@@ -134,19 +143,19 @@ export const getSpeechVoice = query({
   returns: v.object({
     selected: v.string(),
     voices: v.array(
-      v.object({ id: v.string(), name: v.string(), character: v.string() }),
+      v.object({
+        id: v.string(),
+        name: v.string(),
+        character: v.string(),
+        provider: v.string(),
+        available: v.boolean(),
+        centsPerHour: v.union(v.number(), v.null()),
+      }),
     ),
   }),
   handler: async (ctx) => {
     const row = await settingsRow(ctx, ctx.readerId);
-    return {
-      selected: resolveSpeechVoice(row?.speechVoice).id,
-      voices: SPEECH_VOICES.map(({ id, name, character }) => ({
-        id,
-        name,
-        character,
-      })),
-    };
+    return readerVoices(ctx, ctx.readerId, row?.speechVoice);
   },
 });
 
@@ -154,7 +163,8 @@ export const setSpeechVoice = mutation({
   args: { voice: v.string() },
   returns: v.null(),
   handler: async (ctx, args) => {
-    if (!findSpeechVoice(args.voice))
+    const { voices } = await readerVoices(ctx, ctx.readerId);
+    if (!voices.some((item) => item.id === args.voice && item.available))
       throw new ConvexError("That voice isn't available.");
     const row = await settingsRow(ctx, ctx.readerId);
     const patch = { speechVoice: args.voice, updatedAt: Date.now() };

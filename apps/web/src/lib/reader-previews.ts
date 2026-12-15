@@ -40,6 +40,7 @@ export function answerNotesFromPreviews(
         label: `${answerLabel(doc)}${doc.keptAt === undefined ? "" : " · kept"}`,
         text: answerPreview(doc.preview) || "…",
         selection: doc.selection,
+        occurrence: doc.occurrence,
         paragraphIndex: doc.paragraphIndex ?? null,
       })),
   ];

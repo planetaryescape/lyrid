@@ -50,11 +50,16 @@ function shelfMeta(article: {
   author?: string;
   estimatedReadMinutes?: number;
   annotationStatus?: string;
+  extractionStatus?: string;
   reading?: boolean;
 }) {
   return [
     article.author,
-    formatReadTime(article.estimatedReadMinutes),
+    article.extractionStatus === "pending"
+      ? "Fetching text…"
+      : article.extractionStatus === "failed"
+        ? "Original link only"
+        : formatReadTime(article.estimatedReadMinutes),
     article.reading ? "Reading" : null,
     article.annotationStatus === "pending" ? "annotating" : null,
   ]

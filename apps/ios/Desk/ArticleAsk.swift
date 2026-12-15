@@ -14,7 +14,9 @@ struct ArticleAsk: View {
   @State private var problem: String?
 
   private var noun: String { story.sync?.unit == nil ? "article" : "book" }
-  private var canAsk: Bool { !deviceOnly && account.canAnswer(story) || Insights.available }
+  private var canAsk: Bool {
+    !deviceOnly && account.canAsk(story) || OfflineModels.shared.available
+  }
 
   var body: some View {
     NavigationStack {
@@ -31,7 +33,7 @@ struct ArticleAsk: View {
         } else {
           Problem(account.silence(deviceOnly: deviceOnly))
         }
-        if story.sync == nil { summary }
+        if story.sync == nil || account.plan.inUse || deviceOnly { summary }
         ForEach(story.conversations.reversed()) { thread in
           ThreadCard(
             story: $story, id: thread.id, conversations: conversations, quoted: true,
@@ -70,14 +72,27 @@ struct ArticleAsk: View {
     summarising = true
     problem = nil
     let story = story
+    let owner = account.owner
     Task {
       defer { summarising = false }
       do {
         let request = AnswerThread(mode: .article, question: Insights.summaryQuestion)
           .request(story, history: [], options: AnswerOptions())
         let reply = try await Companion.answer(
-          cloud: account.canAnswer(story) ? { try await account.companion(request) } : nil,
-          device: Insights.available ? { try await Insights.summarize(story.paragraphs) } : nil)
+          deviceOnly: deviceOnly,
+          cloud: account.canAsk(story)
+            ? {
+              if account.canUsePlan(story) {
+                let text = Insights.excerpts(story.paragraphs, question: Insights.summaryQuestion)
+                return try await account.plan.answer(
+                  instructions: Insights.instructions,
+                  input: Insights.summaryQuestion + "\n\n" + text)
+              }
+              return try await account.companion(request)
+            } : nil,
+          device: OfflineModels.shared.available
+            ? { try await Insights.summarize(story.paragraphs) } : nil)
+        guard owner == account.owner, story.id == self.story.id, !Task.isCancelled else { return }
         self.story.summary = reply.text
         library.save()
       } catch { problem = error.plain }

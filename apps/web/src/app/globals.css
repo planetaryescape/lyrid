@@ -551,6 +551,13 @@ html {
   .reader-pane { padding-top: env(safe-area-inset-top); }
 }
 
+.definition-prose {
+  font-family: var(--reader-font, inherit);
+  font-size: var(--reader-size, 16px);
+  line-height: var(--reader-leading, 1.6);
+  overflow-wrap: anywhere;
+}
+
 .reader-pane { --reader-size: max(18px, var(--reader-pane-size, 18px)); }
 @media (max-width: 639px) {
   .reader-pane { --reader-size: max(16px, var(--reader-pane-size, 16px)); }
@@ -591,8 +598,8 @@ html:is([data-reader-pane], [data-reader-pane-closing]) .reader-reflow { transit
 .list-row-surface:focus-visible,
 .list-row-surface:has(:focus-visible) { background-color: var(--reader-chip); }
 .mobile-reader-bar { position: fixed; z-index: 30; inset-inline: 0; bottom: 0; display: flex; align-items: center; padding: 6px max(12px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); background: var(--reader-surface); border-top: 1px solid var(--reader-border); font-family: var(--font-dm-sans), sans-serif; }
-.mobile-reader-bar button { flex: 1; min-width: 0; min-height: 44px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 11px; line-height: 14px; color: var(--reader-fg); border-radius: 10px; }
-.mobile-reader-bar button:last-child { background: var(--reader-chip); }
+.mobile-reader-bar :is(button, a) { flex: 1; min-width: 0; min-height: 44px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 11px; line-height: 14px; color: var(--reader-fg); border-radius: 10px; }
+.mobile-reader-bar :is(button, a):last-child { background: var(--reader-chip); }
 .mobile-reader-bar button:disabled { opacity: 0.5; }
 .desk-route { scrollbar-gutter: stable; -webkit-overflow-scrolling: touch; }
 @media (prefers-reduced-motion: no-preference) {
@@ -976,6 +983,10 @@ html[data-reader-theme] .reader-indented .reader-prose p {
 }
 
 /* ¶ numbers in the left gutter */
+.article-column.reader-numbers {
+  padding-left: max(3.5rem, 1.75em);
+}
+
 .reader-numbers [data-para] {
   position: relative;
 }
@@ -987,12 +998,11 @@ html[data-reader-theme] .reader-indented .reader-prose p {
   left: calc(-1 * var(--para-indent, 0px) - 2.75rem);
   width: 2rem;
   text-align: right;
-  font: 500 0.55em / calc(var(--reader-leading) / 0.55) var(--font-jetbrains-mono), monospace;
+  font: 500 clamp(0.6875rem, 0.55em, 0.8rem) / calc(var(--reader-leading) / 0.55) var(--font-jetbrains-mono), monospace;
   font-style: normal;
   font-variant-numeric: tabular-nums;
   text-indent: 0;
   color: var(--reader-muted);
-  opacity: 0.6;
   pointer-events: none;
   user-select: none;
 }
@@ -1407,6 +1417,18 @@ html.dark .reader-menu {
 }
 @keyframes listen-body-in { from { opacity: 0; } to { opacity: 1; } }
 .listen-label { white-space: nowrap; margin-right: 8px; }
+.listen-voice {
+  text-align: left;
+  max-width: 13rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: inherit;
+  min-height: 36px;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 42%, transparent);
+  text-underline-offset: 4px;
+}
+
 .listen-count {
   font: 500 11.5px/1 var(--font-jetbrains-mono), monospace;
   min-width: 6ch;
@@ -1490,7 +1512,10 @@ html.dark .reader-menu {
   outline-offset: 2px;
 }
 
-.listen-msg { padding-right: 6px; min-width: 0; }
+.listen-msg { padding-right: 6px; min-width: 0; overflow-wrap: anywhere; }
+.listen-pill[data-kind="failed"] { flex-wrap: wrap; }
+.listen-pill[data-kind="failed"] .listen-msg { flex: 1 1 12rem; }
+.listen-pill[data-kind="failed"] .listen-btn { margin-inline-start: auto; }
 .listen-link {
   min-height: 32px;
   display: inline-flex;
@@ -1530,7 +1555,18 @@ html.dark .reader-menu {
    "Listening"/"Paused" and "Follow" stay for screen readers, and the dot, the play icon
    and the arrow say the same. */
 @media (max-width: 639px) {
-  .listen-label,
+  .listen-voice {
+    height: 44px;
+    max-width: min(9rem, 48vw);
+    position: absolute;
+    bottom: calc(100% + 6px);
+    left: 0;
+    padding-inline: 14px;
+    border-radius: 24px;
+    background: var(--reader-fg);
+    color: var(--reader-bg);
+  }
+  .listen-label:not(.listen-voice),
   .listen-follow-text {
     position: absolute;
     width: 1px;

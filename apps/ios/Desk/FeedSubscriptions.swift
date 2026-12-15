@@ -59,6 +59,7 @@ struct FeedReadwise: Decodable {
     let scanned, imported, skipped: Int
   }
   let connected: Bool
+  var unavailable: Bool?
   let source, last4, error: String?
   let checkedAt, syncedAt: Double?
   let pendingAnnotations: Int?

@@ -2,12 +2,14 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import PrivacyPage, { metadata as privacyMetadata } from "@/app/privacy/page";
+import SupportPage, { metadata as supportMetadata } from "@/app/support/page";
 import TermsPage, { metadata as termsMetadata } from "@/app/terms/page";
 
 describe("public legal notices", () => {
   it.each([
     [PrivacyPage, privacyMetadata, "Privacy Policy"],
     [TermsPage, termsMetadata, "Terms of Service"],
+    [SupportPage, supportMetadata, "Support"],
   ] as const)("renders a readable notice with navigation", (Page, metadata, title) => {
     const html = renderToStaticMarkup(<Page />);
     const document = new DOMParser().parseFromString(html, "text/html");
@@ -22,6 +24,13 @@ describe("public legal notices", () => {
     expect(
       document.querySelector('footer a[href="/privacy"]')?.textContent,
     ).toBe("Privacy Policy");
+    expect(
+      document.querySelector('footer a[href="/support"]')?.textContent,
+    ).toBe("Support");
+    expect(
+      document.querySelector('main a[href="mailto:support@example.com"]')
+        ?.textContent,
+    ).toBe("support@example.com");
     expect(document.querySelector('footer a[href="/terms"]')?.textContent).toBe(
       "Terms of Service",
     );

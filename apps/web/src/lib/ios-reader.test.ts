@@ -20,6 +20,23 @@ it("reads and writes only for the connected account", async () => {
   expect(client.mutation).toHaveBeenCalledTimes(1);
 });
 
+it("can attach reviewed article text to a saved link for the current account", async () => {
+  const client = {
+    action: vi.fn(),
+    query: vi.fn().mockResolvedValue("me"),
+    mutation: vi.fn().mockResolvedValue(null),
+  };
+  const send = readingClient(client, () => true);
+  const text = { articleId: "a1", title: "Book", text: "The opening." };
+  await expect(
+    send("me", "mutation", "articleExtraction:saveText", text),
+  ).resolves.toBeNull();
+  await expect(
+    send("other", "mutation", "articleExtraction:saveText", text),
+  ).rejects.toThrow("Account changed");
+  expect(client.mutation).toHaveBeenCalledTimes(1);
+});
+
 it("drops a queued write when the reader signs out", async () => {
   let active = true;
   const client = {
@@ -53,9 +70,9 @@ it("saves a link through the account action and rejects other actions", async ()
   expect(client.action).toHaveBeenCalledTimes(1);
 });
 
-it("lets the app connect a ChatGPT plan without reaching its tokens", async () => {
+it("keeps ChatGPT plan sign-in and tokens off the iOS bridge", async () => {
   const client = {
-    action: vi.fn().mockResolvedValue({ status: "connected" }),
+    action: vi.fn(),
     query: vi.fn().mockResolvedValue("me"),
     mutation: vi.fn(),
   };
@@ -65,15 +82,14 @@ it("lets the app connect a ChatGPT plan without reaching its tokens", async () =
     "chatgpt:complete",
     "chatgpt:disconnect",
   ])
-    await expect(send("me", "action", path, {})).resolves.toEqual({
-      status: "connected",
-    });
-  await expect(send("me", "query", "chatgpt:connection", {})).resolves.toBe(
-    "me",
-  );
-  await expect(
-    send("me", "query", "chatgpt:routingConnection", {}),
-  ).rejects.toThrow("Unknown reading request");
+    await expect(send("me", "action", path, {})).rejects.toThrow(
+      "Unknown reading request",
+    );
+  for (const path of ["chatgpt:connection", "chatgpt:routingConnection"])
+    await expect(send("me", "query", path, {})).rejects.toThrow(
+      "Unknown reading request",
+    );
+  expect(client.action).not.toHaveBeenCalled();
 });
 
 it("gives the reader the server's reason when no answer can be made", async () => {
@@ -157,10 +173,110 @@ it("preserves binary speech clips across the WebKit JSON boundary", async () => 
   expect(await send("me", "action", "speech:clip", {})).toBe(
     Buffer.from(bytes).toString("base64"),
   );
+  expect(await send("me", "action", "speech:sample", { voice: "test" })).toBe(
+    Buffer.from(bytes).toString("base64"),
+  );
+  await expect(
+    send("me", "action", "speechConnections:connect", {}),
+  ).rejects.toThrow("Update Marginalia");
+  expect(client.action).toHaveBeenCalledTimes(2);
+  expect(
+    await send("me", "action", "speechConnections:connect", {
+      allowProcessing: true,
+    }),
+  ).toBe(Buffer.from(bytes).toString("base64"));
+  await expect(send("me", "query", "speech:sample", {})).rejects.toThrow();
   await expect(send("me", "query", "speech:clip", {})).rejects.toThrow();
   await expect(send("me", "query", "bible:preferences", {})).resolves.toBe(
     "me",
   );
+});
+
+it("allows on-device reading if the browser cannot load the question tools", async () => {
+  const client = {
+    action: vi.fn(),
+    query: vi.fn().mockResolvedValue("me"),
+    mutation: vi.fn(),
+  };
+  const send = readingClient(
+    client,
+    () => true,
+    async () => {
+      throw new TypeError("Network disconnected while loading the reader");
+    },
+  );
+  await expect(
+    send("me", "action", "companion:respond", {
+      mode: "define",
+      includeModel: true,
+    }),
+  ).resolves.toEqual({ text: "", unavailable: true });
+  await expect(
+    send("me", "action", "library:ask", { includeModel: true }),
+  ).rejects.toThrow();
+  await expect(send("me", "action", "companion:respond", {})).rejects.toThrow();
+  const controller = new AbortController();
+  controller.abort();
+  await expect(
+    send(
+      "me",
+      "action",
+      "companion:respond",
+      { includeModel: true },
+      controller.signal,
+    ),
+  ).rejects.toThrow();
+  expect(client.action).not.toHaveBeenCalled();
+});
+
+it("offers a local answer on pre-answer transport failures, never after text or an account change", async () => {
+  const companion = await import("./companion");
+  const stream = vi.spyOn(companion, "streamFromConvex");
+  const unavailable = { text: "", unavailable: true };
+  const client = {
+    query: vi.fn().mockResolvedValue("me"),
+    mutation: vi.fn(),
+    action: vi.fn(),
+  };
+  let active = true;
+  const send = readingClient(client, () => active);
+  const ask = (signal?: AbortSignal) =>
+    send(
+      "me",
+      "action",
+      "companion:respond",
+      { includeModel: true, mode: "ask" },
+      signal,
+    );
+  try {
+    client.query.mockRejectedValueOnce(new TypeError("Offline"));
+    await expect(ask()).resolves.toEqual(unavailable);
+    expect(stream).not.toHaveBeenCalled();
+    stream.mockRejectedValueOnce(
+      new companion.ReaderRequestError(
+        "Configure ChatGPT",
+        "chatgpt_configuration",
+      ),
+    );
+    await expect(ask()).resolves.toEqual(unavailable);
+    stream.mockImplementationOnce(async (_url, _data, handlers) => {
+      handlers.onText("Half");
+      throw new TypeError("Disconnected");
+    });
+    await expect(ask()).rejects.toThrow("Disconnected");
+    client.query.mockResolvedValueOnce("other");
+    await expect(ask()).rejects.toThrow("Account changed");
+    const controller = new AbortController();
+    controller.abort();
+    await expect(ask(controller.signal)).rejects.toThrow();
+    stream.mockImplementationOnce(async () => {
+      active = false;
+      throw new TypeError("Offline");
+    });
+    await expect(ask()).rejects.toThrow("Offline");
+  } finally {
+    stream.mockRestore();
+  }
 });
 
 it("returns account answers only to the active reader", async () => {
@@ -201,10 +317,7 @@ it("returns account answers only to the active reader", async () => {
       [{ text: "One " }],
       [{ text: "thought." }],
     ]);
-    client.query
-      .mockResolvedValueOnce("me")
-      .mockResolvedValueOnce("me")
-      .mockResolvedValueOnce("changed");
+    client.query.mockResolvedValueOnce("me").mockResolvedValueOnce("changed");
     await expect(
       send("me", "action", "companion:respond", { mode: "ask" }),
     ).rejects.toThrow("Account changed");

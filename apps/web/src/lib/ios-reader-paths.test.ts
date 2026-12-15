@@ -22,7 +22,10 @@ it("lets the app call every function its screens name", () => {
       ),
     );
   expect(named.length).toBeGreaterThan(50);
-  expect(named.filter((path) => !allowed.has(path))).toEqual([]);
+  const modelIds = new Set(["device:ios"]);
+  expect(
+    named.filter((path) => !modelIds.has(path) && !allowed.has(path)),
+  ).toEqual([]);
 });
 
 it("names only functions the server has, with the right kind", () => {

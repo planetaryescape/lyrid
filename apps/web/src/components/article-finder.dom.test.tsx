@@ -1193,6 +1193,22 @@ describe("topic picker", () => {
       expect(invalidateTopicSearchCache).toHaveBeenCalledTimes(1);
     });
 
+    it("takes a blocked link to its recovery page", async () => {
+      addByUrl.mockResolvedValue({
+        articleId: "failed",
+        alreadyExists: false,
+        needsText: true,
+      });
+      await show();
+      await type("www.example.com/essay");
+      await settle();
+      await key("Enter");
+      expect(push).toHaveBeenCalledWith("/read/failed");
+      expect(toast.success).toHaveBeenCalledWith(
+        expect.stringContaining("paste the text"),
+      );
+    });
+
     it("saves it for later without opening it", async () => {
       addByUrl.mockResolvedValue({ articleId: "n1", alreadyExists: false });
       save.mockResolvedValue("s");

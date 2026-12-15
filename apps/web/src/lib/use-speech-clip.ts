@@ -23,15 +23,16 @@ type SpeechClip = (args: SpeechClipArgs) => Promise<ArrayBuffer>;
  * flight would make reloading ask about unsaved changes.
  */
 export async function requestSpeechClip(
-  args: SpeechClipArgs,
+  args: SpeechClipArgs | { voice: string },
 ): Promise<ArrayBuffer> {
   const token = await getConvexToken();
   if (!token) throw new ConvexError(SIGN_IN);
-  const client = new ConvexHttpClient(
-    process.env.NEXT_PUBLIC_CONVEX_URL as string,
-    { auth: token },
-  );
-  return client.action(api.speech.clip, args);
+  const url = process.env.NEXT_PUBLIC_CONVEX_URL;
+  if (!url) throw new Error("This voice needs an account connection.");
+  const client = new ConvexHttpClient(url, { auth: token });
+  return "articleId" in args
+    ? client.action(api.speech.clip, args)
+    : client.action(api.speech.sample, args);
 }
 
 /**

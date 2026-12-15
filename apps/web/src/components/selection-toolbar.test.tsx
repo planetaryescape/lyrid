@@ -207,6 +207,7 @@ describe("the passage menu, ordered by hand", () => {
 describe("Scripture-only Deep study entry", () => {
   async function withStudy(
     onDeepStudy: (range: Range) => Promise<string | null>,
+    onCompanion = vi.fn(),
   ) {
     await act(async () =>
       root.render(
@@ -214,7 +215,7 @@ describe("Scripture-only Deep study entry", () => {
           containerRef={{ current: article }}
           getCurrentParagraphRange={() => null}
           onAddNote={vi.fn()}
-          onCompanion={vi.fn()}
+          onCompanion={onCompanion}
           onDeepStudy={onDeepStudy}
           depth="quick"
           onDepthChange={vi.fn()}
@@ -234,6 +235,31 @@ describe("Scripture-only Deep study entry", () => {
       await new Promise(requestAnimationFrame);
     });
   }
+  it("keeps the selection and explains why a definition could not open", async () => {
+    const define = vi
+      .fn()
+      .mockResolvedValue(
+        "Select a word or phrase within one verse to look it up.",
+      );
+    await withStudy(vi.fn(), define);
+    const button = document.querySelector<HTMLButtonElement>(
+      'button[aria-keyshortcuts="d"]',
+    );
+    if (!button) throw new Error("Missing Define action");
+    await act(async () => button.click());
+    expect(define).toHaveBeenCalledOnce();
+    expect(define.mock.calls[0][0].range.toString()).toBe(
+      "A passage worth keeping.",
+    );
+    expect(window.getSelection()?.toString()).toBe("A passage worth keeping.");
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+      "within one verse",
+    );
+    define.mockResolvedValueOnce(undefined);
+    await act(async () => button.click());
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(window.getSelection()?.isCollapsed).toBe(true);
+  });
   it("does not offer Study on an ordinary article", async () => {
     select(article.querySelector("p")!);
     await act(async () => {

@@ -9,6 +9,7 @@ import {
   internalAction,
   internalMutation,
   internalQuery,
+  mutation,
   query,
 } from "./functions";
 import {
@@ -37,13 +38,18 @@ import {
   CHATGPT_NOT_ELIGIBLE,
   CHATGPT_USAGE_LIMIT,
 } from "./lib/chatgptResponses";
-import { openTokens, planModels, sealTokens } from "./lib/chatgptTokens";
+import {
+  chatgptAccessToken,
+  openTokens,
+  planModels,
+  sealTokens,
+} from "./lib/chatgptTokens";
+import { chatGPTAllowed } from "./lib/providerAccess";
 import { decryptProviderKey, encryptProviderKey } from "./lib/providerKeys";
 import { chatgptHostId, chatgptSignIn } from "./lib/providers";
 import { requireReaderLimit } from "./limits";
 
 const REFRESH_LEASE_MS = 30_000;
-const LIMIT_PAUSE_MS = 15 * 60_000;
 
 const modelList = v.array(v.object({ id: v.string(), name: v.string() }));
 const usedConnection = v.object({
@@ -94,6 +100,8 @@ export const connection = query({
             v.literal("connected"),
             v.literal("reconnect"),
             v.literal("plan_disabled"),
+            v.literal("unavailable"),
+            v.literal("paused"),
           ),
           message: v.union(v.string(), v.null()),
           limit: v.union(
@@ -110,19 +118,33 @@ export const connection = query({
     const signIn = chatgptSignIn(ctx.readerId);
     if (!signIn) return null;
     const row = await connectionRow(ctx, ctx.readerId);
+    const allowed = chatGPTAllowed(ctx.readerId);
+    if (!allowed && !row) return null;
+    const needsConsent = row?.readingAllowedAt === undefined;
     if (!row) return { signIn, connection: null };
     return {
       signIn,
       connection: {
         email: row.email ?? null,
-        status: row.status,
-        message:
-          row.message ??
-          (row.status === "reconnect"
-            ? CHATGPT_RECONNECT
-            : row.status === "plan_disabled"
-              ? CHATGPT_PLAN_NOT_ENABLED
-              : null),
+        status: !allowed
+          ? ("unavailable" as const)
+          : needsConsent
+            ? ("reconnect" as const)
+            : row.status === "connected" && row.usagePaused
+              ? ("paused" as const)
+              : row.status,
+        message: !allowed
+          ? "This service is unavailable. You can still disconnect it."
+          : needsConsent
+            ? "Choose which reading data to share when you reconnect."
+            : row.usagePaused && row.status === "connected"
+              ? CHATGPT_USAGE_LIMIT
+              : (row.message ??
+                (row.status === "reconnect"
+                  ? CHATGPT_RECONNECT
+                  : row.status === "plan_disabled"
+                    ? CHATGPT_PLAN_NOT_ENABLED
+                    : null)),
         limit: row.pausedUntil
           ? { message: CHATGPT_USAGE_LIMIT, until: row.pausedUntil }
           : null,
@@ -135,11 +157,16 @@ export const connection = query({
 
 /** Begins Sign in with ChatGPT; the browser goes to the returned URL. */
 export const start = action({
-  args: { consent: v.optional(v.boolean()), callback: v.optional(v.string()) },
+  args: {
+    consent: v.optional(v.boolean()),
+    callback: v.optional(v.string()),
+    allowProcessing: v.literal(true),
+  },
   returns: v.object({ url: v.string() }),
   handler: async (ctx, args): Promise<{ url: string }> => {
     const signIn = chatgptSignIn(ctx.readerId);
-    if (!signIn) throw new ConvexError(CHATGPT_UNAVAILABLE);
+    if (!signIn || !chatGPTAllowed(ctx.readerId))
+      throw new ConvexError(CHATGPT_UNAVAILABLE);
     const callback = args.callback;
     if (signIn === "app" && !isAppCallback(callback))
       throw new ConvexError(CHATGPT_USE_APP);
@@ -168,6 +195,7 @@ export const start = action({
       nonce,
       verifierCiphertext: sealed.ciphertext,
       verifierIv: sealed.iv,
+      allowProcessing: args.allowProcessing,
       expiresAt: Date.now() + ATTEMPT_TTL_MS,
       redirectUri: signIn === "app" ? config.redirectUri : undefined,
       clientId: saved?.clientId,
@@ -209,7 +237,8 @@ export const complete = action({
   },
   returns: v.object({ status: completion }),
   handler: async (ctx, args) => {
-    if (!chatgptSignIn(ctx.readerId)) return { status: "unavailable" as const };
+    if (!chatGPTAllowed(ctx.readerId))
+      return { status: "unavailable" as const };
     await requireReaderLimit(ctx, ctx.readerId, "chatgptConnect");
     const userId = ctx.readerId;
     if (!args.state || args.state.length > 512)
@@ -351,6 +380,7 @@ export const createAttempt = internalMutation({
     nonce: v.string(),
     verifierCiphertext: v.string(),
     verifierIv: v.string(),
+    allowProcessing: v.literal(true),
     expiresAt: v.number(),
     redirectUri: v.optional(v.string()),
     clientId: v.optional(v.string()),
@@ -391,7 +421,7 @@ export const consumeAttempt = internalMutation({
       .unique();
     if (!row || row.userId !== args.userId || row.consumedAt) return null;
     const now = Date.now();
-    if (row.expiresAt <= now) {
+    if (!row.allowProcessing || row.expiresAt <= now) {
       await ctx.db.delete("chatgptAuthAttempts", row._id);
       return null;
     }
@@ -442,7 +472,12 @@ export const storeConnection = internalMutation({
   returns: v.boolean(),
   handler: async (ctx, args) => {
     const attempt = await ctx.db.get("chatgptAuthAttempts", args.attemptId);
-    if (attempt?.userId !== args.userId) return false;
+    if (
+      attempt?.userId !== args.userId ||
+      !attempt.allowProcessing ||
+      !chatGPTAllowed(args.userId)
+    )
+      return false;
     await ctx.db.delete("chatgptAuthAttempts", attempt._id);
     const now = Date.now();
     const existing = await connectionRow(ctx, args.userId);
@@ -462,6 +497,8 @@ export const storeConnection = internalMutation({
       models: args.models,
       modelsAt: now,
       pausedUntil: undefined,
+      usagePaused: undefined,
+      readingAllowedAt: now,
       refreshLease: undefined,
       updatedAt: now,
     };
@@ -498,6 +535,7 @@ export const routingConnection = internalQuery({
         v.literal("plan_disabled"),
       ),
       planEnabled: v.boolean(),
+      usagePaused: v.boolean(),
       sealed: v.union(
         v.null(),
         v.object({ ciphertext: v.string(), iv: v.string() }),
@@ -514,7 +552,13 @@ export const routingConnection = internalQuery({
       id: row._id,
       clientId: row.clientId,
       status: row.status,
-      planEnabled: row.planEnabled && row.status === "connected",
+      planEnabled:
+        row.readingAllowedAt !== undefined &&
+        row.planEnabled &&
+        row.status === "connected" &&
+        chatGPTAllowed(args.userId),
+      usagePaused:
+        row.usagePaused === true || (row.pausedUntil ?? 0) > Date.now(),
       sealed:
         row.ciphertext && row.iv
           ? { ciphertext: row.ciphertext, iv: row.iv }
@@ -640,9 +684,70 @@ export const pausePlan = internalMutation({
     const row = await currentConnection(ctx, args.userId, args.connection);
     if (row)
       await ctx.db.patch("chatgptConnections", row._id, {
-        pausedUntil: Date.now() + LIMIT_PAUSE_MS,
+        usagePaused: true,
       });
     return null;
+  },
+});
+
+export const resumeUsage = mutation({
+  args: {},
+  returns: v.null(),
+  handler: async (ctx) => {
+    const row = await connectionRow(ctx, ctx.readerId);
+    if (
+      !row ||
+      row.status !== "connected" ||
+      !chatGPTAllowed(ctx.readerId) ||
+      !row.readingAllowedAt
+    )
+      throw new ConvexError(CHATGPT_UNAVAILABLE);
+    await ctx.db.patch("chatgptConnections", row._id, {
+      usagePaused: undefined,
+      pausedUntil: undefined,
+    });
+    return null;
+  },
+});
+
+export const refreshModels = action({
+  args: {},
+  returns: v.number(),
+  handler: async (ctx): Promise<number> => {
+    const userId = ctx.readerId;
+    if (!chatGPTAllowed(userId)) throw new ConvexError(CHATGPT_UNAVAILABLE);
+    await requireReaderLimit(ctx, userId, "chatgptConnect");
+    const access = await chatgptAccessToken(ctx, userId);
+    if (!access) throw new ConvexError("Check your ChatGPT connection first.");
+    const models = await planModels(access.token);
+    const saved = await ctx.runMutation(internal.chatgpt.savePlanModels, {
+      userId,
+      connection: access.connection,
+      models,
+    });
+    if (!saved) throw new ConvexError("Your connection changed. Try again.");
+    return models.length;
+  },
+});
+
+export const savePlanModels = internalMutation({
+  args: { userId: v.string(), connection: usedConnection, models: modelList },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    const row = await currentConnection(ctx, args.userId, args.connection);
+    if (
+      !row ||
+      !chatGPTAllowed(args.userId) ||
+      !row.readingAllowedAt ||
+      row.usagePaused ||
+      row.status !== "connected"
+    )
+      return false;
+    await ctx.db.patch("chatgptConnections", row._id, {
+      models: args.models,
+      modelsAt: Date.now(),
+    });
+    return true;
   },
 });
 

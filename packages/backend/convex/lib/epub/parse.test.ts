@@ -1,6 +1,7 @@
 import { strToU8, type Zippable, zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 import { EPUB_LIMITS } from "./archive";
+import { parseMarginaliaImport } from "./engineAdapter";
 import { parseEpub } from "./parse";
 import { epubUnits } from "./units";
 
@@ -687,6 +688,30 @@ describe("EPUB reading content", () => {
     expect(
       book.units.every((unit) => unit.wordCount <= EPUB_LIMITS.unitWords),
     ).toBe(true);
+  });
+
+  it("keeps short chapters named in the book’s contents at separate destinations", async () => {
+    const files = fixture({
+      bodies: [
+        "<p>For the reader.</p>",
+        '<h1>First</h1><p><a href="chapter-2.xhtml">Across</a></p>',
+        "<h1>Second</h1><p>Home.</p>",
+      ],
+      nav: '<nav epub:type="toc"><ol><li><a href="text/chapter-1.xhtml">One</a></li><li><a href="text/chapter-2.xhtml">Two</a></li></ol></nav>',
+    });
+    const nav = new TextDecoder().decode(files.get("OPS/nav.xhtml"));
+    files.set(
+      "OPS/nav.xhtml",
+      strToU8(
+        nav.replace("<body>", "<head><title>Contents</title></head><body>"),
+      ),
+    );
+    const book = await parseMarginaliaImport(archive(files));
+    if (!book.ok) throw new Error("Expected a book");
+    expect(book.value.units.map((unit) => unit.title)).toEqual(["One", "Two"]);
+    expect(book.value.units[0]?.content).toContain("For the reader.");
+    expect(book.value.units[0]?.contentHtml).toContain("?unit=1");
+    expect(book.value.units[1]?.content).toContain("Home.");
   });
 
   it("merges short front matter into its neighbour with ranges for both spine items", () => {

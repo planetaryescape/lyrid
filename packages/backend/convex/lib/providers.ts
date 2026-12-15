@@ -32,6 +32,12 @@ export function chatgptHostId(): string | null {
 
 export function chatgptSignIn(userId: string): "browser" | "app" | null {
   if (process.env.CHATGPT_PLAN_ENABLED?.trim() !== "true") return null;
+  const origin = process.env.CONVEX_CLOUD_URL;
+  if (
+    !origin ||
+    !/^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?\/?$/.test(origin)
+  )
+    return null;
   if (!process.env.CHATGPT_CLIENT_ID?.trim())
     return userId === DEFAULT_USER_ID && chatgptHostId() ? "app" : null;
   const redirect = process.env.CHATGPT_REDIRECT_URI?.trim();
@@ -154,8 +160,24 @@ export function modelRank(id: string): number {
   return MODEL_RANKS[bare] ?? 1;
 }
 
-// First available wins. OpenRouter's picks match the defaults before
-// reader-supplied keys, so the owner's answers don't change.
+const PLAN_ORDER = [
+  "chatgpt:gpt-6.3-astra",
+  "chatgpt:gpt-6.2-astra",
+  "chatgpt:gpt-6.2-sol",
+  "chatgpt:gpt-6.1-sol",
+  "chatgpt:gpt-6-luna",
+];
+
+function readingPlan(available: CatalogModel[]) {
+  const priority = (model: CatalogModel) => {
+    const index = PLAN_ORDER.indexOf(model.id);
+    return index < 0 ? PLAN_ORDER.length : index;
+  };
+  return available
+    .filter((model) => model.provider === "chatgpt")
+    .sort((a, b) => priority(a) - priority(b));
+}
+
 const ROLE_DEFAULTS: Record<ModelRole, string[]> = {
   annotations: [
     "openrouter:anthropic/claude-haiku-5.5",
@@ -187,7 +209,8 @@ const FALLBACKS = [
   "anthropic:claude-sonnet-5-5",
 ];
 
-export const NO_PROVIDER_MESSAGE = "Add an AI provider key in Your account.";
+export const NO_PROVIDER_MESSAGE =
+  "For online answers, check your connections in Your account.";
 export const NO_EMBEDDINGS_MESSAGE =
   "Search needs an OpenAI or OpenRouter key. Add one in Your account.";
 
@@ -226,14 +249,21 @@ export function selectModel(
   role: ModelRole,
   providers: readonly ModelProvider[],
   chatgpt: readonly CatalogModel[] = [],
+  mode: "reading" | "capped" = "reading",
 ): CatalogModel | null {
+  if (mode === "capped" && chosen?.startsWith(CHATGPT_MODEL_PREFIX))
+    return null;
   if (role === "annotations" && panelChosen(chosen, providers))
     return GEMINI_NEON;
-  const available = availableModels(providers, chatgpt);
+  const available = availableModels(
+    providers,
+    mode === "reading" ? chatgpt : [],
+  );
   const byId = (id: string | undefined) =>
     available.find((model) => model.id === id);
   return (
     byId(normalizeModelId(chosen)) ??
+    (mode === "reading" ? readingPlan(available)[0] : undefined) ??
     ROLE_DEFAULTS[role].map(byId).find(Boolean) ??
     available[0] ??
     null
@@ -246,11 +276,26 @@ export function modelChain(
   role: ModelRole,
   providers: readonly ModelProvider[],
   chatgpt: readonly CatalogModel[] = [],
+  mode: "reading" | "capped" = "reading",
 ): CatalogModel[] {
-  const primary = selectModel(chosen, role, providers, chatgpt);
+  const primary = selectModel(chosen, role, providers, chatgpt, mode);
   if (!primary) return [];
-  const available = availableModels(providers, chatgpt);
+  const available = availableModels(
+    providers,
+    mode === "reading" ? chatgpt : [],
+  );
+  const planFirst = mode === "reading" && primary.provider === "chatgpt";
   const fallback = [
+    ...(mode === "reading" ? readingPlan(available) : []),
+    ...(planFirst
+      ? [
+          available.find((model) => model.id === "openai:gpt-6.1-sol"),
+          available.find((model) => model.id === "anthropic:claude-sonnet-5-5"),
+          available.find(
+            (model) => model.id === "openrouter:anthropic/claude-sonnet-5.5",
+          ),
+        ]
+      : []),
     ...FALLBACKS.map((id) => available.find((model) => model.id === id)),
     ...available,
   ].find((model) => model && model.id !== primary.id);

@@ -124,6 +124,7 @@ describe("one-time tokens in the URL", () => {
   it.each([
     "/privacy",
     "/terms",
+    "/support",
     "/help/deep-study",
   ])("keeps %s public for authenticated disabled or unapproved accounts without page queries", async (pathname) => {
     state.authenticated = true;
@@ -548,6 +549,7 @@ describe("access-request drafts", () => {
   it.each([
     "/privacy",
     "/terms",
+    "/support",
   ])("returns from %s to the filled request form without submitting", async (pathname) => {
     await startDraft();
     await renderAt(pathname);

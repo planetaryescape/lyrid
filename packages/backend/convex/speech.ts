@@ -1,20 +1,19 @@
-// Reads one block of article text aloud through OpenRouter, with the reader's
-// own key. Rung 1 returns the MP3 and keeps no copy (blueprint 04).
-
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
-import type { ActionCtx } from "./_generated/server";
 import { requireArticle } from "./access";
-import { action, internalQuery } from "./functions";
+import { type ActionCtx, action, internalQuery } from "./functions";
+import { VOICE_SAMPLE } from "./lib/narration";
 import { decryptProviderKey } from "./lib/providerKeys";
 import {
+  compatibleVoice,
   DEFAULT_SPEECH_VOICE,
   findSpeechVoice,
+  SPEECH_SERVICES,
   type SpeechVoice,
+  serviceFor,
 } from "./lib/speechVoices";
 import { requireReaderLimit } from "./limits";
 
-const ENDPOINT = "https://openrouter.ai/api/v1/audio/speech";
 const TIMEOUT_MS = 30_000;
 const MAX_CHARS = 2000;
 // Waits before the second and third try of a rate-limited request
@@ -24,7 +23,8 @@ const NARRATOR_INSTRUCTIONS =
   "Read the text exactly as written, word for word, as a calm, attentive narrator reading an essay aloud. Do not add, skip or rephrase anything.";
 
 const COPY = {
-  noKey: "Natural voices need an OpenRouter key. Add one in Your account.",
+  noKey:
+    "Check your OpenRouter connection in Your account or choose another voice.",
   unreadable: "The voice couldn't read this paragraph.",
   unreadableArticle: "The voice couldn't read this article.",
   unknownVoice: "That voice isn't available.",
@@ -69,16 +69,54 @@ function failureForStatus(status: number): Failure {
 }
 
 export function speechRequestBody(voice: SpeechVoice, input: string) {
-  return {
+  if (voice.provider === "xai") {
+    return {
+      text: input,
+      voice_id: voice.voice,
+      language: "auto",
+      output_format: { codec: "mp3" },
+      optimize_streaming_latency: 0,
+    };
+  }
+  if (voice.provider === "deepgram") return { text: input };
+  const body = {
     model: voice.model,
     input,
     voice: voice.voice,
     response_format: "mp3",
-    // Only catalog entries that take instructions get them; Kokoro takes none
-    ...(voice.instructions ? { instructions: NARRATOR_INSTRUCTIONS } : {}),
-    // Cheapest provider for the model, and never one that keeps the text
+  };
+  const narrated = voice.instructions
+    ? { ...body, instructions: NARRATOR_INSTRUCTIONS }
+    : body;
+  if (voice.provider !== "openrouter") return narrated;
+  return {
+    ...narrated,
     provider: { sort: "price", data_collection: "deny" },
   };
+}
+
+function endpoint(voice: SpeechVoice) {
+  switch (voice.provider) {
+    case "openrouter":
+      return "https://openrouter.ai/api/v1/audio/speech";
+    case "xai":
+      return "https://api.x.ai/v1/tts";
+    case "deepgram": {
+      const version = voice.model === "deepgram/flux-tts" ? "v2" : "v1";
+      const query = new URLSearchParams({
+        model: voice.voice,
+        encoding: "mp3",
+        mip_opt_out: "true",
+      });
+      return `https://api.deepgram.com/${version}/speak?${query}`;
+    }
+    case "compatible":
+      return `${voice.baseUrl}/audio/speech`;
+  }
+}
+
+function loggedVoice(voice: SpeechVoice) {
+  return voice.provider === "compatible" ? voice.provider : voice.id;
 }
 
 async function attemptRequest(
@@ -92,18 +130,26 @@ async function attemptRequest(
       reason,
       status,
       characters: input.length,
-      voice: voice.id,
+      voice: loggedVoice(voice),
     });
-    return { ok: false as const, ...failure };
+    return {
+      ok: false as const,
+      ...failure,
+      sentence: failure.sentence.replaceAll(
+        "OpenRouter",
+        SPEECH_SERVICES[voice.provider],
+      ),
+    };
   };
 
   const started = Date.now();
   let response: Response;
   try {
-    response = await fetch(ENDPOINT, {
+    response = await fetch(endpoint(voice), {
+      redirect: "error",
       method: "POST",
       headers: {
-        Authorization: `Bearer ${apiKey}`,
+        Authorization: `${voice.provider === "deepgram" ? "Token" : "Bearer"} ${apiKey}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify(speechRequestBody(voice, input)),
@@ -123,13 +169,32 @@ async function attemptRequest(
 
   try {
     const contentType = response.headers.get("content-type") ?? "";
+    if (
+      !/^(?:audio\/(?:mpeg|mp3)|application\/octet-stream)\b/i.test(
+        contentType,
+      ) ||
+      Number(response.headers.get("content-length")) > 8_000_000
+    ) {
+      await response.body?.cancel();
+      return fail("not audio", response.status, NO_ANSWER);
+    }
     const audio = await response.arrayBuffer();
-    if (!/^audio\//i.test(contentType) || audio.byteLength === 0)
+    const bytes = new Uint8Array(audio);
+    const tagged = bytes[0] === 73 && bytes[1] === 68 && bytes[2] === 51;
+    const frame = bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0;
+    if (
+      audio.byteLength < 4 ||
+      audio.byteLength > 8_000_000 ||
+      (!tagged && !frame)
+    )
       return fail("not audio", response.status, NO_ANSWER);
     return {
       ok: true,
       audio,
-      generationId: response.headers.get("x-generation-id"),
+      generationId:
+        voice.provider === "openrouter"
+          ? response.headers.get("x-generation-id")
+          : null,
       timing: { headersMs, bodyMs: Date.now() - started - headersMs },
     };
   } catch {
@@ -142,7 +207,7 @@ const sleep = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /** Retries within each failure's own allowance, then throws its sentence. */
-async function synthesize(
+export async function synthesize(
   apiKey: string,
   voice: SpeechVoice,
   input: string,
@@ -173,27 +238,6 @@ async function synthesize(
   }
 }
 
-/** The reader's own OpenRouter key, or null. A row that won't open counts as no key. */
-async function openRouterKey(
-  ctx: Pick<ActionCtx, "runQuery">,
-  userId: string,
-): Promise<string | null> {
-  const sealed = await ctx.runQuery(internal.speech.sealedOpenRouterKey, {
-    userId,
-  });
-  if (!sealed) return null;
-  try {
-    return await decryptProviderKey({
-      userId,
-      provider: "openrouter",
-      ...sealed,
-    });
-  } catch {
-    console.error("Couldn't open the saved OpenRouter key");
-    return null;
-  }
-}
-
 /** Throws requireArticle's error unless the article is this reader's. */
 export const assertArticle = internalQuery({
   args: { articleId: v.id("articles"), userId: v.string() },
@@ -201,24 +245,6 @@ export const assertArticle = internalQuery({
   handler: async (ctx, args) => {
     await requireArticle(ctx, args.articleId, args.userId);
     return null;
-  },
-});
-
-/** The only key this action may use: the reader's own sealed OpenRouter key. */
-export const sealedOpenRouterKey = internalQuery({
-  args: { userId: v.string() },
-  returns: v.union(
-    v.object({ ciphertext: v.string(), iv: v.string() }),
-    v.null(),
-  ),
-  handler: async (ctx, args) => {
-    const row = await ctx.db
-      .query("providerCredentials")
-      .withIndex("by_userId_and_provider", (q) =>
-        q.eq("userId", args.userId).eq("provider", "openrouter"),
-      )
-      .unique();
-    return row ? { ciphertext: row.ciphertext, iv: row.iv } : null;
   },
 });
 
@@ -244,29 +270,74 @@ export const clip = action({
     }
     if (args.text.trim() === "" || args.text.length > MAX_CHARS)
       throw new ConvexError(COPY.unreadable);
-    const voice = findSpeechVoice(args.voice ?? DEFAULT_SPEECH_VOICE);
-    if (!voice) throw new ConvexError(COPY.unknownVoice);
-    await requireReaderLimit(ctx, ctx.readerId, "speech");
-    const apiKey = await openRouterKey(ctx, ctx.readerId);
-    if (!apiKey) throw new ConvexError(COPY.noKey);
-
-    // The checks before the request, so a slow clip says whether its time went
-    // here, waiting for OpenRouter or reading the audio
-    const setupMs = Date.now() - started;
-    const { audio, generationId, timing, attempts } = await synthesize(
-      apiKey,
-      voice,
-      args.text,
-    );
-    console.log("Speech clip", {
-      generationId,
-      characters: args.text.length,
-      voice: voice.id,
-      bytes: audio.byteLength,
-      attempts,
-      setupMs,
-      ...timing,
-    });
-    return audio;
+    return renderSpeech(ctx, args, started);
   },
 });
+
+export const sample = action({
+  args: { voice: v.string() },
+  returns: v.bytes(),
+  handler: async (ctx, { voice }): Promise<ArrayBuffer> =>
+    renderSpeech(
+      ctx,
+      {
+        voice,
+        text: VOICE_SAMPLE,
+      },
+      Date.now(),
+    ),
+});
+
+async function renderSpeech(
+  ctx: Pick<ActionCtx, "runQuery" | "runMutation"> & { readerId: string },
+  args: { voice?: string; text: string },
+  started: number,
+): Promise<ArrayBuffer> {
+  const requested = args.voice ?? DEFAULT_SPEECH_VOICE;
+  const listed = findSpeechVoice(requested);
+  const provider =
+    listed?.provider ??
+    (requested.startsWith("compatible:") ? "compatible" : null);
+  if (!provider) throw new ConvexError(COPY.unknownVoice);
+  const sealed = await ctx.runQuery(internal.speechConnections.sealed, {
+    userId: ctx.readerId,
+    provider,
+  });
+  const voice = sealed?.config ? compatibleVoice(sealed.config) : listed;
+  if (!voice || voice.id !== requested || args.text.length > voice.maxChars)
+    throw new ConvexError(COPY.unknownVoice);
+  const noKey =
+    provider === "openrouter"
+      ? COPY.noKey
+      : `Connect ${SPEECH_SERVICES[provider]} in Your account or choose another voice.`;
+  if (!sealed) throw new ConvexError(noKey);
+  await requireReaderLimit(ctx, ctx.readerId, "speech");
+  let apiKey: string;
+  try {
+    apiKey = await decryptProviderKey({
+      userId: ctx.readerId,
+      provider: serviceFor(voice),
+      ciphertext: sealed.ciphertext,
+      iv: sealed.iv,
+    });
+  } catch {
+    console.error(`Couldn't open the saved ${SPEECH_SERVICES[provider]} key`);
+    throw new ConvexError(noKey);
+  }
+  const setupMs = Date.now() - started;
+  const { audio, generationId, timing, attempts } = await synthesize(
+    apiKey,
+    voice,
+    args.text,
+  );
+  console.log("Speech clip", {
+    generationId,
+    characters: args.text.length,
+    voice: loggedVoice(voice),
+    bytes: audio.byteLength,
+    attempts,
+    setupMs,
+    ...timing,
+  });
+  return audio;
+}

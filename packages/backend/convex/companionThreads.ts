@@ -1,9 +1,17 @@
 import { paginationOptsValidator } from "convex/server";
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
 import { ownedArticleCard as ownedArticle, requireArticle } from "./access";
-import { internalMutation, internalQuery, mutation, query } from "./functions";
+import {
+  internalMutation,
+  internalQuery,
+  type MutationCtx,
+  mutation,
+  query,
+} from "./functions";
 import { annotationType } from "./lib/annotationKinds";
+import { isDeviceAnswer } from "./lib/localContext";
 import {
   assertBytes,
   MAX_STORED_TURNS,
@@ -17,6 +25,26 @@ import {
   ANSWER_NOT_FOUND,
   missing,
 } from "./lib/refusals";
+
+async function scheduleEmbedding(
+  ctx: MutationCtx,
+  threadId: Id<"companionThreads">,
+  model?: string,
+) {
+  if (isDeviceAnswer(model)) return;
+  await ctx.scheduler.runAfter(
+    0,
+    internal.actions.embedReaderActivity.embedThread,
+    { threadId },
+  );
+}
+
+function answerSource(previous?: string, next?: string) {
+  const model = isDeviceAnswer(previous) ? previous : next;
+  return isDeviceAnswer(model)
+    ? { model, embedding: undefined, embeddedAt: undefined }
+    : { model };
+}
 
 const turnValidator = v.object({
   role: v.union(v.literal("user"), v.literal("assistant")),
@@ -108,13 +136,7 @@ export const create = mutation({
       createdAt: now,
       updatedAt: now,
     });
-    await ctx.scheduler.runAfter(
-      0,
-      internal.actions.embedReaderActivity.embedThread,
-      {
-        threadId,
-      },
-    );
+    await scheduleEmbedding(ctx, threadId, args.model);
     return threadId;
   },
 });
@@ -176,6 +198,11 @@ export const keep = mutation({
         ? candidate
         : null;
     const existing = identified ?? legacy;
+    const stale = existing && args.turns.length < existing.turns.length;
+    const source = answerSource(
+      existing?.model,
+      stale ? existing.model : args.model,
+    );
     const threadId =
       existing?._id ??
       (await ctx.db.insert("companionThreads", {
@@ -188,10 +215,9 @@ export const keep = mutation({
     if (existing) {
       // A stale tab may hold fewer turns than the record has grown to; never
       // shrink a kept transcript.
-      const stale = args.turns.length < existing.turns.length;
       const unchanged =
         existing.turns.length === args.turns.length &&
-        existing.model === args.model &&
+        existing.model === source.model &&
         existing.turns.every(
           (turn, index) =>
             turn.role === args.turns[index].role &&
@@ -225,16 +251,12 @@ export const keep = mutation({
         occurrence: args.occurrence ?? existing.occurrence,
         paragraphEnd: args.paragraphEnd ?? existing.paragraphEnd,
         turns: stale ? existing.turns : args.turns,
-        model: stale ? existing.model : args.model,
+        ...source,
         keptAt: existing.keptAt ?? now,
         updatedAt: now,
       });
     }
-    await ctx.scheduler.runAfter(
-      0,
-      internal.actions.embedReaderActivity.embedThread,
-      { threadId },
-    );
+    await scheduleEmbedding(ctx, threadId, source.model);
     return threadId;
   },
 });
@@ -332,18 +354,13 @@ export const updateTurns = mutation({
       throw new ConvexError(
         "This answer changed in another tab. Reload to see it.",
       );
+    const source = answerSource(thread.model, args.model);
     await ctx.db.patch("companionThreads", args.threadId, {
       turns: args.turns,
-      model: args.model,
+      ...source,
       updatedAt: Date.now(),
     });
-    await ctx.scheduler.runAfter(
-      0,
-      internal.actions.embedReaderActivity.embedThread,
-      {
-        threadId: args.threadId,
-      },
-    );
+    await scheduleEmbedding(ctx, args.threadId, source.model);
   },
 });
 
@@ -446,7 +463,7 @@ export const setEmbedding = internalMutation({
   args: { threadId: v.id("companionThreads"), embedding: v.array(v.float64()) },
   handler: async (ctx, args) => {
     const row = await ctx.db.get("companionThreads", args.threadId);
-    if (row) {
+    if (row && !isDeviceAnswer(row.model)) {
       await ctx.db.patch("companionThreads", args.threadId, {
         embedding: args.embedding,
         embeddedAt: Date.now(),
@@ -463,6 +480,8 @@ export const listUnembedded = internalQuery({
       .query("companionThreads")
       .withIndex("by_user", (q) => q.eq("userId", args.userId))
       .take(500);
-    return rows.filter((r) => !r.embedding).map((r) => r._id);
+    return rows
+      .filter((r) => !r.embedding && !isDeviceAnswer(r.model))
+      .map((r) => r._id);
   },
 });

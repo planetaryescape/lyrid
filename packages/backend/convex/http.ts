@@ -10,7 +10,10 @@ import {
   retrievePassageContext,
 } from "./lib/articleAsk";
 import { retrievalQuery, retrieveBookContext } from "./lib/bookAsk";
-import { isTerminalChatGPTError } from "./lib/chatgptResponses";
+import {
+  CHATGPT_USAGE_LIMIT,
+  isTerminalChatGPTError,
+} from "./lib/chatgptResponses";
 import { type ChatMessage, completeJson } from "./lib/companionStream";
 import { DEFAULT_USER_ID } from "./lib/constants";
 import { readerOrigins, readerPreflight, withReaderCors } from "./lib/cors";
@@ -40,10 +43,15 @@ import {
   MAX_PREPARED_BYTES,
   prepareRequestSchema,
 } from "./lib/preparedRepresentation";
-import { NO_EMBEDDINGS_MESSAGE, NO_PROVIDER_MESSAGE } from "./lib/providers";
+import {
+  type ModelRole,
+  NO_EMBEDDINGS_MESSAGE,
+  NO_PROVIDER_MESSAGE,
+} from "./lib/providers";
 import { readingCheckpointSchema } from "./lib/readingActivity";
 import {
   buildCompanionPrompt,
+  buildSystemPrompt,
   companionRequestSchema,
   selectContext,
 } from "./lib/readingCompanion";
@@ -53,7 +61,7 @@ import {
   ownedPreparation,
   type PreparationOwner,
 } from "./lib/requestControl";
-import { loadReaderAI } from "./lib/router";
+import { loadReaderAI, type ReaderAI } from "./lib/router";
 import { startTimings, type Timings } from "./lib/serverTiming";
 import { sha256Hex, siteUrl } from "./lib/tokens";
 import { vaultUploadSchema } from "./lib/vaultUpload";
@@ -139,6 +147,17 @@ function setupNeeded(code: "no_provider" | "no_embeddings") {
       },
     },
   );
+}
+
+function answerTargets(ai: ReaderAI, role: ModelRole, web = false) {
+  const targets = ai.chain(role, { plan: !web });
+  if (!targets.length) return setupNeeded("no_provider");
+  if (ai.chatgptPaused && targets[0].provider === "chatgpt")
+    return Response.json(
+      { code: "chatgpt_usage_limit", error: CHATGPT_USAGE_LIMIT },
+      { status: 429 },
+    );
+  return targets;
 }
 
 http.route({
@@ -479,11 +498,7 @@ http.route({
         parsed.data.question ??= `${mode === "article" ? "Explain" : mode} this passage using the supplied World English Bible text, not the wording of another displayed edition.`;
       }
     }
-    const dictionary =
-      parsed.data.mode === "define"
-        ? dictionaryEvidence(parsed.data.selection, request.signal)
-        : [];
-    const [summary, { ai, book, article, nearby }] = await Promise.all([
+    const [summary, preparationResult] = await Promise.all([
       parsed.data.articleId
         ? preparation.runQuery(internal.summaries.forCompanion, {
             articleId: parsed.data.articleId,
@@ -498,8 +513,8 @@ http.route({
         });
         request.signal.throwIfAborted();
         timings.mark("ai");
-        if (!ai.chain(parsed.data.depth).length)
-          return { ai, book: null, article: null, nearby: null };
+        const targets = answerTargets(ai, parsed.data.depth, parsed.data.web);
+        if (targets instanceof Response) return targets;
         // A question about a whole book carries its outline and the passages that
         // match it, not the book (D-DES-054)
         const book =
@@ -549,11 +564,11 @@ http.route({
               })
             : null;
         request.signal.throwIfAborted();
-        return { ai, book, article, nearby };
+        return { ai, targets, book, article, nearby };
       }),
     ]);
-    const targets = ai.chain(parsed.data.depth, { plan: !parsed.data.web });
-    if (!targets.length) return setupNeeded("no_provider");
+    if (preparationResult instanceof Response) return preparationResult;
+    const { ai, targets, book, article, nearby } = preparationResult;
     timings.mark("retrieve");
     if (article)
       console.log(
@@ -569,7 +584,9 @@ http.route({
       book,
       article?.selection,
       nearby?.related,
-      await dictionary,
+      parsed.data.mode === "define" && readerId === DEFAULT_USER_ID
+        ? await dictionaryEvidence(parsed.data.selection, publication.signal)
+        : [],
     );
     const chat: ChatMessage[] = [
       { role: "system", content: system },
@@ -583,7 +600,15 @@ http.route({
       request.signal,
       (error) => publication.run(() => ai.noteFailure(error)),
       1200,
-      { depth: parsed.data.depth, timings, publication },
+      {
+        depth: parsed.data.depth,
+        timings,
+        publication,
+        withoutSearch: parsed.data.web
+          ? buildSystemPrompt({ ...parsed.data, web: false }, book) +
+            "\nNo search tool is available. If the question needs external verification, say so."
+          : undefined,
+      },
     );
     if (response.status === 200) return publication.handoff(response);
     return response;
@@ -710,8 +735,8 @@ http.route({
       });
       request.signal.throwIfAborted();
       timings.mark("ai");
-      const targets = ai.chain("quick");
-      if (!targets.length) return setupNeeded("no_provider");
+      const targets = answerTargets(ai, "quick");
+      if (targets instanceof Response) return targets;
       const embedder = ai.embedder();
       if (!embedder) return setupNeeded("no_embeddings");
       const context = await buildLibraryContext(
@@ -869,8 +894,8 @@ async function searchLibrary(
     signal: request.signal,
   });
   timings.mark("ai");
-  const targets = ai.chain("quick");
-  if (!targets.length) return setupNeeded("no_provider");
+  const targets = answerTargets(ai, "quick");
+  if (targets instanceof Response) return targets;
   const embedder = ai.embedder();
   if (!embedder) return setupNeeded("no_embeddings");
   try {
@@ -913,7 +938,7 @@ async function searchLibrary(
         if (request.signal.aborted) break;
         console.error(`Library search: ${target.id} failed`);
         await ai.noteFailure(error).catch(() => {});
-        if (isTerminalChatGPTError(error) && !target.yields)
+        if (isTerminalChatGPTError(error))
           return new Response(
             JSON.stringify({
               code: `chatgpt_${error.kind}`,

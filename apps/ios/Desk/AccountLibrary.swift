@@ -53,7 +53,7 @@ struct AccountLibrary: View {
     .sheet(
       isPresented: $asking,
       onDismiss: {
-        guard let story = answered else { return }
+        guard let story = answered, story.accountID == account.owner else { return }
         answered = nil
         open(story)
       }
@@ -61,12 +61,15 @@ struct AccountLibrary: View {
       LibraryAsk { story in
         answered = story
         asking = false
-      }
+      }.id(account.owner)
     }
     .onChange(of: request) { if request != nil { path = [] } }
     .onChange(of: account.owner, initial: true) { _, owner in
-      guard let owner else { return }
-      if let lastOwner, lastOwner != owner { path = [] }
+      if lastOwner != owner {
+        path = []
+        answered = nil
+        asking = false
+      }
       lastOwner = owner
     }
   }

@@ -12,6 +12,7 @@ Get the app running with [the README](../README.md#run-locally) first. Use your 
 | `PROVIDER_KEYS_ENCRYPTION_KEY` | Convex deployment environment only | Encrypting readers' own AI provider keys; base64 of 32 random bytes (`openssl rand -base64 32`) |
 | `OPENROUTER_API_KEY` | Local vault indexer environment only | The indexer's embeddings. The backend never reads it; every reader, including the owner, uses their own saved key |
 | `READWISE_TOKEN` | Convex deployment environment (transition only) | The owner's Readwise sync until they connect their own token on the Sources page; never used for other readers |
+| `READER_ORIGINS` | Convex deployment environment | Comma-separated origins for direct reader requests. For local development, set the exact local web origin, including its port, on the local backend. |
 | `SITE_URL` | Convex deployment environment | Canonical HTTPS web origin for auth; defaults to `https://reader.bhekani.com` |
 | `BETTER_AUTH_SECRET` | Convex deployment environment only | Credential/session protection; random secret of at least 32 characters |
 | `VAULT_INDEXER_API_KEY` | Convex deployment and local indexer environment, matching values | Authenticated vault index uploads and hash reads |
@@ -21,7 +22,7 @@ Get the app running with [the README](../README.md#run-locally) first. Use your 
 
 Only deployment URLs belong in public web variables. Never prefix provider keys with `NEXT_PUBLIC_`, put secrets in docs, or commit a populated environment file. Use your password manager to inject secrets, or an ignored local env file.
 
-The web app proxies auth and personal HTTP requests through same-origin `/api/auth/*`, `/api/reader/*` and `/api/engagement`; Convex queries use an authenticated JWT. Use a separate backend with disposable content for owner setup tests. [The rollout guide](operations.md#roll-out-owner-authentication) explains claiming and credential recovery limits. Local `convex-test` fixtures exercise authentication without enrolling a real owner.
+The web app uses `/api/auth/*` and authenticated Convex queries. For answers, the [reader](../apps/web/src/lib/reader-transport.ts) first tries the Convex site with a bearer token. It uses the same-origin `/api/reader/*` proxy if the request has not started or the server rejects it before generation. A failed connection after dispatch requires a manual retry to avoid duplicate charges. Use a separate backend with disposable content for owner setup tests. [The rollout guide](operations.md#roll-out-owner-authentication) explains claiming and credential recovery limits. Local `convex-test` fixtures exercise authentication without enrolling a real owner.
 
 ## Enable AI
 
@@ -33,17 +34,15 @@ openssl rand -base64 32   # copy the output into the next prompt
 bunx convex env set PROVIDER_KEYS_ENCRYPTION_KEY
 ```
 
-Then open **Your account → AI providers** and save an OpenRouter, OpenAI or Anthropic key. The key is checked against that provider's model list, stored encrypted, and shown only by its last four characters. Search and Ask your library need an OpenAI or OpenRouter key (both embed with `text-embedding-3-small`); Anthropic covers answers, summaries and marginalia. Changing the encryption key makes saved keys unreadable, so readers would need to save them again.
+Open **Your account → AI providers**. Save an OpenRouter, OpenAI or Anthropic key. The [ChatGPT connection](operations.md#chatgpt-plan) runs on iPhone and iPad. Server-side testing requires a loopback deployment. Review what each service receives. The server checks the key with the provider and encrypts it. The account page shows only the last four characters. Search and Ask your library need an OpenAI or OpenRouter key for embeddings. The backend has no shared AI key.
 
-The curated models per provider, role defaults and fallback order are in `convex/lib/providers.ts`; smoke-test availability before changing them. A reader without a key can still read, note and highlight; extracted articles remain in Library Up next and the desk's time choices even when annotations are skipped. AI features say to add a key.
-
-The backend has no shared AI key. Every reader, including the owner, adds their own key in Your account.
+[Reading services](reading-services.md) lists the deployment settings, the order in which models answer and the checks for paid voices. For readers other than the owner, keep external services off until the operator has the required agreements. An existing connection also needs the reader’s permission. Readers can open extracted articles, write notes and highlight text without any provider.
 
 Verify by adding one article in your own deployment, waiting for extraction and opening its annotations. Ask Explain for one passage, then use the desk's search.
 
 ## Enable Readwise Reader
 
-Copy a token from [Readwise's access-token page](https://readwise.io/access_token), open **Sources**, paste it into the Reader card and connect. The token is checked, stored encrypted for that reader's library, and the card shows it is connected. Saving it needs `PROVIDER_KEYS_ENCRYPTION_KEY` on the deployment, as for AI keys.
+For another reader, first check the [service requirements](reading-services.md) for `READWISE_APPROVED`. Copy a token from [Readwise’s access-token page](https://readwise.io/access_token), open **Sources**, paste it into the Reader card and connect. The token is checked, stored encrypted for that reader's library, and the card shows it is connected. Saving it needs `PROVIDER_KEYS_ENCRYPTION_KEY` on the deployment, as for AI keys.
 
 A deployment `READWISE_TOKEN` (`bunx convex env set READWISE_TOKEN`) still works as a stopgap for the owner's library only, and only while the owner has no saved token (`convex/lib/ownerTransition.ts`). It never serves another reader. Use **Sync now** to start or resume the pull. The full Inbox (`new`), Later and Shortlist is imported in pages of five documents, with a minute between pages and paced annotation jobs. There is no total import cap. Older installations also get this full backfill, even if the earlier 100-item sync recorded a watermark. After backfill, each completed sync overlaps its incremental watermark by two minutes. Feed, PDFs, EPUBs, tweets and videos remain excluded, and Archive is never imported: after the first backfill it is only checked so articles you archive in Reader are finished in Marginalia; missing text and oversized documents are skipped. The card shows checked/imported/skipped counts and pending annotations. A large library takes time and incurs model costs as eligible new articles are embedded and annotated. Automatic sync starts or resumes every 15 minutes; successful pages continue without the browser staying open.
 

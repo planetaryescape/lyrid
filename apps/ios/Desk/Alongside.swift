@@ -57,17 +57,19 @@ struct ReadingSections {
   var telling: Bool { problem != nil || notice != nil || adding }
   @ObservationIgnored private var asked = Set<Int>()
   @ObservationIgnored private var sections: ReadingSections?
-  static let pause = Duration.seconds(8)
+  nonisolated static let pause = Duration.seconds(8)
 
   func open(_ story: Story, account: AccountReader) async {
     guard let sync = story.sync, sync.unit == nil, account.owner == story.accountID,
       let margin = story.margin
     else { return }
-    if margin.unwritten {
+    if margin.unwritten, account.canPrepare(story) {
       let _: Acknowledgement? = try? await account.mutate(
         "articles:annotateAhead", ["articleIds": [sync.article]])
     }
-    if margin.unwritten || margin.waiting { await settle(story.id, account: account) }
+    if (margin.unwritten && account.canPrepare(story)) || margin.waiting {
+      await settle(story.id, account: account)
+    }
   }
 
   func settle(_ id: UUID, account: AccountReader) async {
@@ -87,7 +89,7 @@ struct ReadingSections {
 
   func reached(_ index: Int, in story: Story, account: AccountReader) async {
     guard let sync = story.sync, sync.unit == nil, story.margin?.status == "annotated",
-      account.owner == story.accountID, !writing
+      account.canPrepare(story), !writing
     else { return }
     let sections = sections ?? ReadingSections(story.paragraphs.joined(separator: "\n\n"))
     self.sections = sections

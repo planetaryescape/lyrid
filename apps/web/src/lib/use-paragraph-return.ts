@@ -24,12 +24,36 @@ function reducedMotion(): boolean {
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
-/** Index of the first paragraph whose bottom edge is on screen. */
-function paragraphAtTop(body: HTMLElement | null): number {
-  const index = getParagraphs(body).findIndex(
-    (el) => el.getBoundingClientRect().bottom > 0,
+const anchors = new WeakMap<ReturnEntry, HTMLElement>();
+
+function capturePlace(paragraphs: HTMLElement[]): ReturnEntry {
+  const top =
+    document.querySelector(".reader-toolbar")?.getBoundingClientRect().bottom ??
+    0;
+  const paragraph = paragraphs.findIndex(
+    (el) => el.getBoundingClientRect().bottom > top,
   );
-  return index < 0 ? 0 : index;
+  const result = { scrollY: window.scrollY, paragraph: Math.max(0, paragraph) };
+  const anchor = paragraphs[paragraph]?.getBoundingClientRect();
+  if (!anchor || anchor.top >= window.innerHeight || window.scrollY === 0)
+    return result;
+  const place = { ...result, offset: anchor.top };
+  anchors.set(place, paragraphs[paragraph]);
+  return place;
+}
+
+function scrollPosition(article: HTMLElement | null, place?: ReturnEntry) {
+  if (place?.offset === undefined) return place?.scrollY;
+  let anchor = anchors.get(place);
+  if (!anchor?.isConnected) {
+    anchor = getParagraphs(getArticleBody(article))[place.paragraph];
+    if (!anchor) return place.scrollY;
+    anchors.set(place, anchor);
+  }
+  return Math.max(
+    0,
+    window.scrollY + anchor.getBoundingClientRect().top - place.offset,
+  );
 }
 
 /**
@@ -37,10 +61,14 @@ function paragraphAtTop(body: HTMLElement | null): number {
  * `back` returns to the newest remembered place with the same scroll the jump used.
  * Scrolling back to within a viewport of that place yourself also counts as returning.
  */
-export function useParagraphReturn(articleRef: RefObject<HTMLElement | null>) {
+export function useParagraphReturn(
+  articleRef: RefObject<HTMLElement | null>,
+  scope?: string,
+) {
   const [stack, setStackState] = useState<ReturnEntry[]>([]);
   // A ref mirrors the stack so scroll and key handlers never act on a stale copy.
   const stackRef = useRef<ReturnEntry[]>([]);
+  const lastScope = useRef(scope);
   const settling = useRef<number | null>(null);
   const cancelSettle = useRef<(() => void) | null>(null);
 
@@ -48,6 +76,13 @@ export function useParagraphReturn(articleRef: RefObject<HTMLElement | null>) {
     stackRef.current = next;
     setStackState(next);
   }, []);
+
+  useEffect(() => {
+    if (scope === lastScope.current) return;
+    lastScope.current = scope;
+    cancelSettle.current?.();
+    setStack([]);
+  }, [scope, setStack]);
 
   // A jump's own scroll is not the reader scrolling back, so scroll events are ignored
   // until it lands (scrollend, or the timeout where scrollend is unsupported).
@@ -68,13 +103,15 @@ export function useParagraphReturn(articleRef: RefObject<HTMLElement | null>) {
   const jump = useCallback(
     (index: number) => {
       const body = getArticleBody(articleRef.current);
-      const el = getParagraphs(body)[index];
-      if (!el) return;
+      const paragraphs = getParagraphs(body);
+      const el = paragraphs[index];
+      if (!el) return false;
       setStack(
         pushReturn(
           stackRef.current,
-          { scrollY: window.scrollY, paragraph: paragraphAtTop(body) },
+          capturePlace(paragraphs),
           window.innerHeight,
+          scrollPosition(articleRef.current, stackRef.current.at(-1)),
         ),
       );
       settle();
@@ -82,6 +119,7 @@ export function useParagraphReturn(articleRef: RefObject<HTMLElement | null>) {
       if (reducedMotion())
         el.scrollIntoView({ block: "center", behavior: "instant" });
       flashParagraph(el);
+      return true;
     },
     [articleRef, setStack, settle],
   );
@@ -93,18 +131,19 @@ export function useParagraphReturn(articleRef: RefObject<HTMLElement | null>) {
     setStack(current.slice(0, -1));
     settle();
     window.scrollTo({
-      top: last.scrollY,
+      top: scrollPosition(articleRef.current, last),
       behavior: reducedMotion() ? "instant" : "smooth",
     });
-  }, [setStack, settle]);
+  }, [articleRef, setStack, settle]);
 
   useEffect(() => {
     const onScroll = () => {
-      if (settling.current !== null) return;
+      if (settling.current !== null || !stackRef.current.length) return;
       const next = returnedTo(
         stackRef.current,
         window.scrollY,
         window.innerHeight,
+        scrollPosition(articleRef.current, stackRef.current.at(-1)),
       );
       if (next !== stackRef.current) setStack(next);
     };
@@ -113,7 +152,7 @@ export function useParagraphReturn(articleRef: RefObject<HTMLElement | null>) {
       window.removeEventListener("scroll", onScroll);
       cancelSettle.current?.();
     };
-  }, [setStack]);
+  }, [articleRef, setStack]);
 
   return { top: stack[stack.length - 1] ?? null, jump, back };
 }

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from "vitest";
-import { displayedVerses, verseAtOrAfter } from "./bible-verses";
+import { displayedVerses, displayedWord, verseAtOrAfter } from "./bible-verses";
 
 function body(html: string) {
   document.body.innerHTML = `<article><div data-article-body>${html}</div></article>`;
@@ -19,6 +19,33 @@ const MARKERS =
   '<div class="q1"><span class="yv-v" v="5"></span><span class="yv-vlbl">5</span><span>You prepare</span><span class="yv-n">b</span><span> a table.</span></div>';
 
 describe("displayedVerses", () => {
+  it("keeps the selected use of a repeated word across lines, without a note or the next verse", () => {
+    const passage = body(
+      '<div><span class="yv-v" v="4"></span><span class="yv-vlbl">4</span>He saw the bank and</div><div>sat on the <em>bank</em><sup>1</sup> beside the water.<span class="yv-n">Editor’s note.</span><span class="yv-v" v="5"></span>Next verse.</div>',
+    );
+    const choice = document.createRange();
+    choice.selectNodeContents(passage.querySelector("em")!);
+    const line = "He saw the bank and sat on the bank beside the water.";
+    expect(displayedWord("Psalms 23", passage, "PSA.23.4", choice)).toEqual({
+      selectedText: "bank",
+      sentence: line,
+      offset: line.lastIndexOf("bank"),
+    });
+    expect(choice.toString()).toBe("bank");
+  });
+
+  it("keeps inline styling inside a word and ignores a previous sentence", () => {
+    const passage = body(
+      '<p id="PSA.23.4"><sup>23:4</sup>A note. He crossed the <span>ri<i>ver</i></span>.</p>',
+    );
+    const choice = document.createRange();
+    choice.selectNodeContents(passage.querySelector("span")!);
+    expect(displayedWord("Psalms 23", passage, "PSA.23.4", choice)).toEqual({
+      selectedText: "river",
+      sentence: "He crossed the river.",
+      offset: 15,
+    });
+  });
   it("finds verses from empty markers across blocks, in reading order", () => {
     const verses = displayedVerses("Psalms 23", body(MARKERS));
     expect(verses.map((v) => v.label)).toEqual([
