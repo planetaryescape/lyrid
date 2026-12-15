@@ -28,13 +28,19 @@ export function BibleStudy() {
   const prefs = useQuery(api.bible.preferences, {});
   if (!prefs)
     return (
-      <p className="px-5 py-10" role="status">
-        Loading Bible preferences…
-      </p>
+      <main id="main-content" tabIndex={-1} className="outline-none">
+        <p className="px-5 py-10" role="status">
+          Loading Bible preferences…
+        </p>
+      </main>
     );
   if (!prefs.enabled)
     return (
-      <main className="mx-auto max-w-3xl px-5 py-10">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="mx-auto max-w-3xl px-5 py-10 outline-none"
+      >
         <h1 className="font-serif text-4xl">Available Bibles</h1>
         <p className="mt-4">
           Bible reading is off.{" "}
@@ -133,7 +139,11 @@ function EnabledBibleCatalogue({
           .includes(query),
     ) ?? [];
   return (
-    <main className="mx-auto max-w-[1180px] px-5 py-8 md:px-10 md:py-12">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="mx-auto max-w-[1180px] px-5 py-8 outline-none md:px-10 md:py-12"
+    >
       <h1 className="font-serif text-4xl text-balance sm:text-5xl">
         Available Bibles
       </h1>
