@@ -6,6 +6,28 @@ import SupportPage, { metadata as supportMetadata } from "@/app/support/page";
 import TermsPage, { metadata as termsMetadata } from "@/app/terms/page";
 
 describe("public legal notices", () => {
+  it("explains how the sign-in host estimates location", () => {
+    const document = new DOMParser().parseFromString(
+      renderToStaticMarkup(<PrivacyPage />),
+      "text/html",
+    );
+    const notice = document
+      .querySelector('main a[href="https://vercel.com/legal/privacy-notice"]')
+      ?.closest("p");
+    expect(notice?.textContent).toContain("your IP address");
+    expect(notice?.textContent).toContain("your city and country");
+  });
+
+  it("explains which words are saved with a Bible note or read aloud", () => {
+    const document = new DOMParser().parseFromString(
+      renderToStaticMarkup(<PrivacyPage />),
+      "text/html",
+    );
+    const text = document.querySelector("main article")?.textContent;
+    expect(text).toContain("saves the words you select");
+    expect(text).toContain("public-domain World English Bible");
+  });
+
   it.each([
     [PrivacyPage, privacyMetadata, "Privacy Policy"],
     [TermsPage, termsMetadata, "Terms of Service"],

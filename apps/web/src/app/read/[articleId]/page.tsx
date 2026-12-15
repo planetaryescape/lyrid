@@ -125,7 +125,7 @@ import { useListen, useReadingPosition } from "@/lib/reading-modes";
 import { sanitizeHtml } from "@/lib/sanitize";
 import { type PassageSource, useSavedPassages } from "@/lib/saved-passages";
 import { emitCommand, isOnControl, useShortcuts } from "@/lib/shortcuts";
-import { splitLeading, spokenBlock } from "@/lib/spoken-text";
+import { narrationSample, splitLeading, spokenBlock } from "@/lib/spoken-text";
 import { textProgress } from "@/lib/text-place";
 import { findOccurrenceRange, rangeText } from "@/lib/text-range";
 import { markFinished } from "@/lib/title-handoff";
@@ -558,6 +558,14 @@ export default function ReadPage() {
   );
   const speech = useQuery(api.userSettings.getSpeechVoice, {});
   const speechClip = useSpeechClip(articleKey, speech?.selected);
+  const spokenPassage = useMemo(() => {
+    const bible = sourceArticle?.bible;
+    if (!bible?.displayVersionId) return;
+    return {
+      reference: bible.reference,
+      text: bible.translation === "web" ? (sourceArticle?.content ?? "") : "",
+    };
+  }, [sourceArticle?.bible, sourceArticle?.content]);
   const listen = useListen(
     articleRef,
     articleId,
@@ -565,7 +573,15 @@ export default function ReadPage() {
     article?.content,
     article?.contentHtml,
     speechClip,
-    article ? { title: article.title, author: article.author } : undefined,
+    spokenPassage
+      ? {
+          title: spokenPassage.reference,
+          author: "World English Bible",
+          passage: spokenPassage,
+        }
+      : article
+        ? { title: article.title, author: article.author }
+        : undefined,
     offline.status.isOfflineMode
       ? "offline"
       : !speech
@@ -581,8 +597,8 @@ export default function ReadPage() {
     listen,
     article
       ? {
-          title: article.title,
-          author: article.author,
+          title: spokenPassage?.reference ?? article.title,
+          author: spokenPassage ? "World English Bible" : article.author,
           url: article.uploadedFileName ? undefined : article.url,
           container: articleRef,
         }
@@ -1282,10 +1298,11 @@ export default function ReadPage() {
   // A sample reads the start of the paragraph being heard, or the one the
   // reader is on, so voices are compared on the words they'll actually hear
   const voiceSampleText = () => {
-    const list = getParagraphs(getArticleBody(articleRef.current));
+    const body = getArticleBody(articleRef.current);
+    const list = getParagraphs(body);
     const paragraph =
       (listen.index === null ? null : list[listen.index]) ?? currentParagraph();
-    const text = paragraph ? spokenBlock(paragraph)?.text : undefined;
+    const text = narrationSample(body, list, paragraph, spokenPassage);
     const lang = document.documentElement.lang || "en";
     return (
       (text && splitLeading(text, lang)[0]) ||
@@ -1890,6 +1907,7 @@ export default function ReadPage() {
             articleId: articleKey,
             text: voiceSampleText,
             kind: () => {
+              if (spokenPassage) return "prose";
               const list = getParagraphs(getArticleBody(articleRef.current));
               const paragraph =
                 (listen.index === null ? null : list[listen.index]) ??
