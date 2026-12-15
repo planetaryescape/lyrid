@@ -74,6 +74,7 @@ export async function queueLibraryIndex(
         run: old?.run ?? 0,
       },
     });
+    await wakeLibraryIndex(ctx, article.userId);
     return;
   }
   if (old?.hash === hash && old.model === INDEX_MODEL) {

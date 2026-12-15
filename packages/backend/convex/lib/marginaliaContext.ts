@@ -195,6 +195,7 @@ export async function buildMarginaliaContext(
   const inputs = sections.map((section) => section.slice(0, 8000));
   const uniqueInputs = [...new Set(inputs)];
   const uniqueKeys = await Promise.all(uniqueInputs.map(embeddingKey));
+  embedder?.signal?.throwIfAborted();
   const cachedVectors: (number[] | null)[] = await ctx
     .runQuery(internal.sharedCommentary.getSharedEmbeddings, {
       keys: uniqueKeys,
@@ -230,6 +231,7 @@ export async function buildMarginaliaContext(
           .catch(() => {});
     }
   }
+  embedder?.signal?.throwIfAborted();
   const vectors = resolvedVectors.every((vec): vec is number[] => vec !== null)
     ? inputs.map(
         (input) => resolvedVectors[uniqueInputs.indexOf(input)] as number[],

@@ -165,8 +165,15 @@ export const keep = mutation({
     unitIndex: v.optional(v.number()),
     turns: v.array(turnValidator),
     model: v.optional(v.string()),
+    annotation: v.optional(
+      v.object({
+        id: v.id("annotations"),
+        type: annotationType,
+        fallacyName: v.optional(v.string()),
+      }),
+    ),
   },
-  handler: async (ctx, { legacyId, ...args }) => {
+  handler: async (ctx, { legacyId, annotation, ...args }) => {
     await requireArticle(ctx, args.articleId, ctx.readerId);
     validateTranscript(args.turns);
     assertBytes(args.answerId, 512, "Answer identity");
@@ -178,6 +185,29 @@ export const keep = mutation({
     validateIndex(args.occurrence, "occurrence");
     validateIndex(args.paragraphEnd, "paragraph");
     if (args.model) assertBytes(args.model, 512, "Model");
+    let verifiedAnnotation:
+      | {
+          id: Id<"annotations">;
+          type: typeof annotation extends undefined
+            ? never
+            : NonNullable<typeof annotation>["type"];
+          fallacyName?: string;
+        }
+      | undefined;
+    if (annotation) {
+      const row = await ctx.db.get("annotations", annotation.id);
+      if (
+        row &&
+        row.userId === ctx.readerId &&
+        row.articleId === args.articleId
+      ) {
+        verifiedAnnotation = {
+          id: row._id,
+          type: row.type,
+          ...(row.fallacyName ? { fallacyName: row.fallacyName } : {}),
+        };
+      }
+    }
     const now = Date.now();
     const identified = await ctx.db
       .query("companionThreads")
@@ -189,6 +219,22 @@ export const keep = mutation({
           .eq("answerId", args.answerId),
       )
       .first();
+    const byAnnotation =
+      verifiedAnnotation &&
+      args.answerId !== `annotation:${verifiedAnnotation.id}`
+        ? await ctx.db
+            .query("companionThreads")
+            .withIndex(
+              "by_userId_and_articleId_and_unitIndex_and_answerId",
+              (q) =>
+                q
+                  .eq("userId", ctx.readerId)
+                  .eq("articleId", args.articleId)
+                  .eq("unitIndex", args.unitIndex)
+                  .eq("answerId", `annotation:${verifiedAnnotation.id}`),
+            )
+            .first()
+        : null;
     const candidate = legacyId ? await ctx.db.get(legacyId) : null;
     const legacy =
       candidate?.userId === ctx.readerId &&
@@ -197,7 +243,7 @@ export const keep = mutation({
       candidate.answerId === undefined
         ? candidate
         : null;
-    const existing = identified ?? legacy;
+    const existing = identified ?? byAnnotation ?? legacy;
     const stale = existing && args.turns.length < existing.turns.length;
     const source = answerSource(
       existing?.model,
@@ -207,6 +253,7 @@ export const keep = mutation({
       existing?._id ??
       (await ctx.db.insert("companionThreads", {
         ...args,
+        ...(verifiedAnnotation ? { annotation: verifiedAnnotation } : {}),
         userId: ctx.readerId,
         keptAt: now,
         createdAt: now,
@@ -239,6 +286,9 @@ export const keep = mutation({
           args.paragraphEnd !== undefined
             ? { paragraphEnd: args.paragraphEnd }
             : {}),
+          ...(existing.annotation === undefined && verifiedAnnotation
+            ? { annotation: verifiedAnnotation }
+            : {}),
         };
         if (Object.keys(anchors).length)
           await ctx.db.patch("companionThreads", existing._id, anchors);
@@ -250,6 +300,9 @@ export const keep = mutation({
         // An older row learns where its passage is when it is kept again
         occurrence: args.occurrence ?? existing.occurrence,
         paragraphEnd: args.paragraphEnd ?? existing.paragraphEnd,
+        ...(existing.annotation === undefined && verifiedAnnotation
+          ? { annotation: verifiedAnnotation }
+          : {}),
         turns: stale ? existing.turns : args.turns,
         ...source,
         keptAt: existing.keptAt ?? now,

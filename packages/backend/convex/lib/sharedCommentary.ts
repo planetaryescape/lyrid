@@ -328,7 +328,6 @@ export async function hasReadyArticleCommentary(
     .query("sharedCommentaries")
     .withIndex("by_address", (q) => q.eq("address", addressHash))
     .take(NEAR_CANDIDATES);
-  const window = content.slice(0, MAX_ARTICLE_CHARS);
   for (const row of candidates) {
     if (row.version <= 0 || !row.margin) continue;
     const holder = await ctx.db
@@ -339,7 +338,7 @@ export async function hasReadyArticleCommentary(
       .first();
     const other = holder && (await ctx.db.get("articles", holder.articleId));
     const text = other && (await materialFor(ctx, other, ARTICLE_PART));
-    if (text?.source === row.source && nearlyEqual(window, text.text))
+    if (text?.source === row.source && nearlyEqual(content, text.text))
       return true;
   }
   return false;

@@ -52,6 +52,7 @@ export async function readerCopy<
 }
 
 const DEFAULT_HYDRATED_BYTES = 8 * 1024 * 1024;
+const utf8Encoder = new TextEncoder();
 
 export async function readerCopies<
   T extends Held & { textHash?: string; searchWords?: string },
@@ -60,7 +61,9 @@ export async function readerCopies<
   let bytes = 0;
   for (const row of rows) {
     const copy = await readerCopy(ctx, row);
-    const size = (copy.content?.length ?? 0) + (copy.contentHtml?.length ?? 0);
+    const size =
+      utf8Encoder.encode(copy.content ?? "").byteLength +
+      utf8Encoder.encode(copy.contentHtml ?? "").byteLength;
     if (copies.length > 0 && bytes + size > maxBytes) break;
     copies.push(copy);
     bytes += size;

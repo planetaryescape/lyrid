@@ -371,7 +371,7 @@ export const resumeSection = internalAction({
     sectionIndex: v.number(),
   },
   handler: async (ctx, args): Promise<void> => {
-    await readShared(
+    const result = await readShared(
       ctx,
       {
         userId: args.userId,
@@ -380,6 +380,8 @@ export const resumeSection = internalAction({
       },
       { place: true },
     );
+    if (result.state === "refused")
+      await ctx.runMutation(internal.sharedCommentary.deferSectionResume, args);
   },
 });
 

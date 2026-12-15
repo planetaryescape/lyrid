@@ -1613,10 +1613,14 @@ export default function ReadPage() {
   const handleDiscussAnnotation = () => {
     if (!openAnnotation) return;
     const paragraphIndex = activeAnnotation?.paragraphIndex ?? null;
+    const annotationAnswerId = `annotation:${openAnnotation._id}`;
     const keptThread = savedThreads?.find(
-      (t) => t.annotation?.id === openAnnotation._id,
+      (t) =>
+        t.annotation?.id === openAnnotation._id ||
+        t.answerId === annotationAnswerId,
     );
-    closeAnnotation();
+    setPhoneSheet(false);
+    setActiveAnnotation(null);
     if (keptThread) {
       openAnswer(keptThread._id);
       return;

@@ -826,6 +826,29 @@ export const resume = internalMutation({
   },
 });
 
+export const deferSectionResume = internalMutation({
+  args: {
+    userId: v.string(),
+    articleId: v.id("articles"),
+    sectionIndex: v.number(),
+  },
+  handler: async (ctx, args) => {
+    const holder = await readerOf(ctx, args.articleId, {
+      scope: "section",
+      index: args.sectionIndex,
+    });
+    if (!holder || holder.userId !== args.userId || holder.placed) return;
+    const manual = await manualState(ctx, args.articleId);
+    if (!manual || !manualLeaseActive(manual)) return;
+    await ctx.db.patch("commentaryReaders", holder._id, { waiting: true });
+    await ctx.scheduler.runAt(
+      manual.leaseUntil + RESUME_AFTER_LEASE_MS,
+      internal.sharedCommentary.resume,
+      { holderId: holder._id },
+    );
+  },
+});
+
 interface OpenedPart {
   part: CommentaryPart;
   holder: CommentaryReader | null;
@@ -1084,7 +1107,8 @@ export const publishMore = internalMutation({
         : {}),
     });
     if (weaker) {
-      if (!article || !found) return { state: "added" as const, added: 0 };
+      if (!article || !found || (await beingRewritten(ctx, article)))
+        return { state: "added" as const, added: 0 };
       const existing = await partRows(ctx, article._id, args.part);
       const limit = moreNotesBudget(found.words, existing.length);
       if (!limit) return { state: "added" as const, added: 0 };
@@ -1116,7 +1140,12 @@ export const placePrivateMore = internalMutation({
   },
   handler: async (ctx, args) => {
     const article = await ownedArticle(ctx, args.articleId, args.userId);
-    if (!article || !(await annotationSourceActive(ctx, article))) return 0;
+    if (
+      !article ||
+      !(await annotationSourceActive(ctx, article)) ||
+      (await beingRewritten(ctx, article))
+    )
+      return 0;
     const found = await materialFor(ctx, article, args.part);
     if (!found) return 0;
     const existing = await partRows(ctx, article._id, args.part);

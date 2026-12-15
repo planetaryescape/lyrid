@@ -227,6 +227,7 @@ const toStored = (a: CompanionThread): StoredAnswer => ({
   wordOccurrence: a.wordOccurrence,
   paragraphEnd: a.paragraphEnd,
   legacyId: a.legacyId,
+  annotation: a.annotation,
 });
 
 const fromStored = (a: StoredAnswer): CompanionThread => ({
@@ -234,6 +235,12 @@ const fromStored = (a: StoredAnswer): CompanionThread => ({
   doneTurns: a.turns,
   // SAFETY: only fromDoc sets legacyId, from a companionThreads document's own _id.
   legacyId: a.legacyId as Id<"companionThreads"> | undefined,
+  annotation: a.annotation
+    ? {
+        ...a.annotation,
+        id: a.annotation.id as Id<"annotations">,
+      }
+    : undefined,
   status: "done",
 });
 
@@ -1011,6 +1018,7 @@ export function useCompanion({
           paragraphEnd: current.paragraphEnd,
           turns: current.turns,
           model: current.model ?? undefined,
+          annotation: current.annotation,
         };
         const place = { articleId, unitIndex: unitIndex ?? undefined };
         const write = writeOffline(latest.current.offline);

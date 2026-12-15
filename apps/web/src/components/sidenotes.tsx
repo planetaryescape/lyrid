@@ -563,7 +563,11 @@ export function Sidenotes({
 
   // The mark is where keyboard and screen reader users meet a note, so it carries the note's text.
   const placedKeys = Object.keys(layout.placements).join(",");
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `version` signals the article HTML was replaced
+  const replyKeys = entries
+    .filter((entry) => entry.kind === "annotation" && entry.replies > 0)
+    .map((entry) => entry.key)
+    .join(",");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `version`, `replyKeys`, and `openKey` signal DOM description changes
   useEffect(() => {
     const body = getArticleBody(containerRef.current);
     if (!active || !body) return;
@@ -584,7 +588,7 @@ export function Sidenotes({
     return () => {
       for (const mark of described) mark.removeAttribute("aria-describedby");
     };
-  }, [active, containerRef, placedKeys, version]);
+  }, [active, containerRef, placedKeys, replyKeys, openKey, version]);
 
   // A note arrives once, when its line first rises into view.
   useEffect(() => {
