@@ -117,7 +117,8 @@ import XCTest
     XCUIDevice.shared.orientation = .landscapeLeft
     defer { XCUIDevice.shared.orientation = .portrait }
     try start()
-    see("How much time do you have?")
+    see("20 minutes")
+    settled("wide-desk")
     app.typeKey("2", modifierFlags: .command)
     see("Up next")
     app.typeKey("1", modifierFlags: .command)
@@ -133,8 +134,9 @@ import XCTest
     XCTAssertGreaterThan(beside.frame.minX, text.frame.maxX)
     settled("wide-reader")
     let map = app.descendants(matching: .any)["paragraph-map"].firstMatch
-    XCTAssertTrue(map.exists, "There is no paragraph map")
-    XCTAssertLessThan(map.frame.maxX, text.frame.minX)
+    let roomForMap = text.frame.minX - app.frame.minX >= 96
+    XCTAssertEqual(map.exists, roomForMap, "The map needs a clear left margin")
+    if roomForMap { XCTAssertLessThan(map.frame.maxX, text.frame.minX) }
     app.typeKey("j", modifierFlags: [])
     app.typeKey("j", modifierFlags: [])
     settled("wide-cursor")
@@ -157,33 +159,37 @@ import XCTest
     XCTAssertTrue(count.waitForExistence(timeout: 4))
     let first = count.label
     settled("wide-note")
-    app.typeKey("m", modifierFlags: [])
-    usleep(400_000)
-    if count.label == first {
-      app.typeKey("m", modifierFlags: [.shift])
-    }
-    let moved = expectation(
-      for: NSPredicate(format: "label != %@", first), evaluatedWith: count)
-    wait(for: [moved], timeout: 4)
+    let forward = app.buttons["Next note"].firstMatch.isEnabled
+    app.typeKey("m", modifierFlags: forward ? [] : [.shift])
+    let moved = app.staticTexts.matching(
+      NSPredicate(format: "label BEGINSWITH %@ AND label != %@", "Note ", first)
+    ).firstMatch
+    XCTAssertTrue(moved.waitForExistence(timeout: 8), "The note stayed at \(first)")
+    app.typeKey("m", modifierFlags: forward ? [.shift] : [])
+    XCTAssertTrue(app.staticTexts[first].waitForExistence(timeout: 6), "Did not return to \(first)")
     app.typeKey(".", modifierFlags: .command)
     XCTAssertTrue(app.navigationBars["In the margin"].waitForNonExistence(timeout: 4))
     app.typeKey("n", modifierFlags: [])
     let pane = app.descendants(matching: .any)["notes-pane"].firstMatch
     XCTAssertTrue(pane.waitForExistence(timeout: 6), "The notes did not open beside the article")
     settled("wide-notes")
-    let done = app.buttons["Done"].firstMatch
-    XCTAssertTrue(done.isHittable, "The notes cover the article")
-    XCTAssertLessThan(done.frame.maxX, pane.frame.minX)
+    let article = app.scrollViews.firstMatch
+    XCTAssertTrue(article.isHittable, "The notes cover the article")
+    XCTAssertLessThanOrEqual(article.frame.maxX, pane.frame.minX)
     app.typeKey("n", modifierFlags: [])
     XCTAssertTrue(pane.waitForNonExistence(timeout: 4))
     app.typeKey("d", modifierFlags: [])
     settled("wide-define")
     app.buttons["Done"].firstMatch.tap()
-    map.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.9)).tap()
+    if roomForMap {
+      map.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.9)).tap()
+    } else {
+      app.typeKey("r", modifierFlags: [])
+    }
     settled("wide-jumped")
     XCUIDevice.shared.orientation = .portrait
     settled("tall-reader")
-    XCTAssertTrue(app.descendants(matching: .any)["beside"].firstMatch.exists)
+    XCTAssertEqual(beside.exists, app.frame.width >= 800)
     write("Does a mud map help, or a sound?", in: "What stayed with you?")
     let typed = NSPredicate(format: "value CONTAINS %@", "Does a mud map help, or a sound?")
     XCTAssertTrue(

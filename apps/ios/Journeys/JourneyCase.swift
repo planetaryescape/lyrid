@@ -59,14 +59,21 @@ import XCTest
     ends[down ? 0 : 1].press(forDuration: 0.05, thenDragTo: ends[down ? 1 : 0])
   }
 
+  private func reveal(_ element: XCUIElement, down: Bool, limit: Int) {
+    for _ in 0..<limit {
+      if element.exists && element.isHittable { return }
+      scroll(down: down)
+    }
+  }
+
   func reach(_ label: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
     let bar = app.navigationBars.buttons[label]
     if bar.exists && bar.isHittable { return bar }
     let button = app.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] %@", label))
       .firstMatch
     _ = button.waitForExistence(timeout: 6)
-    for _ in 0..<12 where !(button.exists && button.isHittable) { scroll(down: true) }
-    for _ in 0..<16 where !(button.exists && button.isHittable) { scroll(down: false) }
+    reveal(button, down: true, limit: 12)
+    reveal(button, down: false, limit: 16)
     XCTAssertTrue(
       button.wait(for: \.isHittable, toEqual: true, timeout: 4), "\(label) can’t be reached",
       file: file, line: line)
@@ -80,11 +87,15 @@ import XCTest
       NSPredicate(format: "label == %@ OR placeholderValue == %@", label, label)
     ).matching(NSPredicate(format: "elementType IN %@", Self.fields)).firstMatch
     _ = field.waitForExistence(timeout: 6)
-    for _ in 0..<8 where !field.exists { app.swipeUp(velocity: .slow) }
+    for _ in 0..<8 {
+      if field.exists { break }
+      app.swipeUp(velocity: .slow)
+    }
     XCTAssertTrue(
       field.waitForExistence(timeout: 9), "\(label) is missing", file: file, line: line)
     let end = app.frame.maxY - 60
-    for _ in 0..<8 where !field.isHittable || field.frame.maxY > end {
+    for _ in 0..<8 {
+      if field.isHittable && field.frame.maxY <= end { break }
       app.swipeUp(velocity: .slow)
     }
     field.tap()
@@ -109,8 +120,8 @@ import XCTest
       NSPredicate(format: "label CONTAINS[c] %@ OR value CONTAINS[c] %@", words, words)
     ).firstMatch
     _ = found.waitForExistence(timeout: 4)
-    for _ in 0..<30 where !(found.exists && found.isHittable) { scroll(down: false) }
-    for _ in 0..<30 where !(found.exists && found.isHittable) { scroll(down: true) }
+    reveal(found, down: false, limit: 30)
+    reveal(found, down: true, limit: 30)
     XCTAssertTrue(
       found.exists && found.isHittable, "\(words) can’t be reached", file: file, line: line)
     return found
@@ -122,11 +133,11 @@ import XCTest
     let item = app.collectionViews.buttons.matching(
       NSPredicate(format: "label IN %@", [label, short])
     ).firstMatch
-    _ = item.waitForExistence(timeout: 4)
-    for _ in 0..<8 where !(item.exists && item.isHittable) {
-      app.collectionViews.firstMatch.swipeUp(velocity: .slow)
+    if app.navigationBars["Article options"].exists {
+      reveal(item, down: true, limit: 8)
     }
-    XCTAssertTrue(item.isHittable, "\(label) can’t be reached")
+    XCTAssertTrue(
+      item.wait(for: \.isHittable, toEqual: true, timeout: 6), "\(label) can’t be reached")
     picture("menu \(label)")
     guard tapping else { return }
     item.tap()

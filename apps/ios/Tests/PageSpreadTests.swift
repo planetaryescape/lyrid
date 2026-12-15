@@ -16,6 +16,13 @@ final class PageSpreadTests: XCTestCase {
     XCTAssertTrue(spread(1210).wide)
   }
 
+  func testTheMapNeedsRoomBesideTheTextAndNotes() {
+    XCTAssertFalse(spread(1133).map)
+    XCTAssertFalse(spread(1159).map)
+    XCTAssertTrue(spread(1160).map)
+    XCTAssertTrue(spread(1376).map)
+  }
+
   func testTheTextStaysCentredWhenTheMarginHasRoom() {
     let wide = spread(1210)
     XCTAssertTrue(wide.centred && wide.map)
