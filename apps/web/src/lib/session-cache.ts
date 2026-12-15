@@ -50,6 +50,8 @@ export class SessionCache<T> {
       this.entries.delete(key);
       return;
     }
+    this.entries.delete(key);
+    this.entries.set(key, entry);
     return entry.value;
   }
 

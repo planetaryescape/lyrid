@@ -135,6 +135,14 @@ struct IdeaGraph: Decodable {
 }
 
 @Observable @MainActor final class IdeaMapModel {
+  struct WarmedLeaf: Decodable {
+    let key: String
+    let via: String?
+    let graph: IdeaGraph
+    let detail: IdeaGraph.Detail
+    let hints: [IdeaGraph.Reference]
+  }
+
   private struct CachedView {
     var graph: IdeaGraph
     var detail: IdeaGraph.Detail
@@ -143,9 +151,11 @@ struct IdeaGraph: Decodable {
     var cachedAt: Date
   }
 
-  private static let maxCachedViews = 32
-  private static let cacheTTL: TimeInterval = 120
+  private static let maxCachedViews = 64
+  private static let cacheTTL: TimeInterval = 180
   private static let firstRingLimit = 7
+  private static let warmBatchSize = 4
+  private static let maxWarmLeaves = 14
 
   private(set) var graph: IdeaGraph?
   private(set) var detail: IdeaGraph.Detail?
@@ -296,6 +306,31 @@ struct IdeaGraph: Decodable {
       let selected: IdeaGraph.Detail?
       let queryArgs = args
       if let target {
+        if pin == nil, !forceRefresh,
+          let warmed = try? await warmLeaves(reader, targets: [target]).first,
+          warmed.key == target.key, warmed.graph.centre == target.key,
+          warmed.detail.key == target.key
+        {
+          guard active() else { return }
+          applyHistory(
+            next: warmed.graph.current?.reference,
+            priorOverride: previousGraph?.current?.reference,
+            goingBack: goingBack, goingForward: goingForward)
+          graph = warmed.graph
+          detail = warmed.detail
+          committedGraph = warmed.graph
+          committedDetail = warmed.detail
+          hints = warmed.hints
+          loading = false
+          refreshing = false
+          storeCache(
+            CachedView(
+              graph: warmed.graph, detail: warmed.detail, hints: warmed.hints,
+              complete: true, cachedAt: .now),
+            for: target)
+          schedulePrefetch(reader, for: warmed.graph, owner: owner)
+          return
+        }
         async let graphRequest: IdeaGraph = reader.query("ideaGraph:graph", queryArgs)
         async let detailRequest: IdeaGraph.Detail? = reader.query(
           "ideaGraph:node", target.arguments)
@@ -465,6 +500,13 @@ struct IdeaGraph: Decodable {
     }
   }
 
+  private func warmLeaves(_ reader: AccountReader, targets: [IdeaGraph.Reference]) async throws
+    -> [WarmedLeaf]
+  {
+    try await reader.invoke(
+      "action", "actions/ideaNeighbours:warm", ["targets": targets.map(\.arguments)])
+  }
+
   private func cachedView(for reference: IdeaGraph.Reference) -> CachedView? {
     guard let entry = cache[reference] else { return nil }
     if Date.now.timeIntervalSince(entry.cachedAt) > Self.cacheTTL {
@@ -472,7 +514,19 @@ struct IdeaGraph: Decodable {
       cacheOrder.removeAll { $0 == reference }
       return nil
     }
+    cacheOrder.removeAll { $0 == reference }
+    cacheOrder.append(reference)
     return entry
+  }
+
+  private func hasCompleteCache(for reference: IdeaGraph.Reference) -> Bool {
+    guard let entry = cache[reference] else { return false }
+    if Date.now.timeIntervalSince(entry.cachedAt) > Self.cacheTTL {
+      cache.removeValue(forKey: reference)
+      cacheOrder.removeAll { $0 == reference }
+      return false
+    }
+    return entry.complete
   }
 
   private func storeCache(_ entry: CachedView, for reference: IdeaGraph.Reference) {
@@ -492,16 +546,29 @@ struct IdeaGraph: Decodable {
       let owner, reader.owner == owner
     else { return }
     let candidates = currentGraph.nodes
-      .filter { $0.hop == 1 && cachedView(for: $0.reference) == nil }
-      .prefix(4)
+      .filter { $0.key != currentGraph.centre && !hasCompleteCache(for: $0.reference) }
+      .sorted { ($0.hop ?? 2) < ($1.hop ?? 2) }
+      .prefix(Self.maxWarmLeaves)
       .map(\.reference)
     guard !candidates.isEmpty else { return }
     prefetchTask = Task { [weak self] in
-      for start in stride(from: 0, to: candidates.count, by: 2) {
+      for start in stride(from: 0, to: candidates.count, by: Self.warmBatchSize) {
         guard let self, !Task.isCancelled, reader.owner == owner, self.cacheOwner == owner else {
           return
         }
-        let batch = Array(candidates[start..<min(start + 2, candidates.count)])
+        let batch = Array(candidates[start..<min(start + Self.warmBatchSize, candidates.count)])
+        if let warmed = try? await self.warmLeaves(reader, targets: batch), !warmed.isEmpty {
+          guard !Task.isCancelled, reader.owner == owner, self.cacheOwner == owner else { return }
+          for item in warmed where item.graph.centre == item.key && item.detail.key == item.key {
+            let ref = IdeaGraph.Reference(key: item.key, via: item.via)
+            self.storeCache(
+              CachedView(
+                graph: item.graph, detail: item.detail, hints: item.hints,
+                complete: true, cachedAt: .now),
+              for: ref)
+          }
+          continue
+        }
         await withTaskGroup(of: (IdeaGraph.Reference, CachedView?).self) { group in
           for ref in batch {
             group.addTask { @MainActor in
@@ -527,7 +594,7 @@ struct IdeaGraph: Decodable {
             guard !Task.isCancelled, reader.owner == owner, self.cacheOwner == owner else {
               return
             }
-            if let fetched, self.cachedView(for: ref) == nil {
+            if let fetched, !self.hasCompleteCache(for: ref) {
               self.storeCache(fetched, for: ref)
             }
           }

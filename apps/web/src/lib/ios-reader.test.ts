@@ -521,3 +521,46 @@ it("runs read-only queries in parallel with identity check and still blocks acco
     ),
   ).rejects.toThrow("Account changed");
 });
+
+it("runs read-only ideaNeighbours:warm in parallel with identity check and blocks mismatch", async () => {
+  let resolveIdentity: (value: string) => void = () => {};
+  let resolveWarm: (value: unknown[]) => void = () => {};
+  const client = {
+    query: vi.fn().mockImplementationOnce(
+      () =>
+        new Promise<string>((resolve) => {
+          resolveIdentity = resolve;
+        }),
+    ),
+    action: vi.fn().mockImplementationOnce(
+      () =>
+        new Promise<unknown[]>((resolve) => {
+          resolveWarm = resolve;
+        }),
+    ),
+    mutation: vi.fn(),
+  };
+  const send = readingClient(client, () => true);
+  const pending = send("me", "action", "actions/ideaNeighbours:warm", {
+    targets: [{ key: "note:a" }],
+  });
+  expect(client.query).toHaveBeenCalledTimes(1);
+  expect(client.action).toHaveBeenCalledTimes(1);
+  resolveWarm([{ key: "note:a" }]);
+  resolveIdentity("me");
+  await expect(pending).resolves.toEqual([{ key: "note:a" }]);
+
+  const mismatch = {
+    query: vi.fn().mockResolvedValueOnce("other"),
+    action: vi.fn().mockResolvedValueOnce([{ key: "secret" }]),
+    mutation: vi.fn(),
+  };
+  await expect(
+    readingClient(mismatch, () => true)(
+      "me",
+      "action",
+      "actions/ideaNeighbours:warm",
+      { targets: [{ key: "note:a" }] },
+    ),
+  ).rejects.toThrow("Account changed");
+});

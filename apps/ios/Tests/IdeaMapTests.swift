@@ -380,4 +380,84 @@ import XCTest
     XCTAssertLessThanOrEqual(promoted.nodes.filter { $0.hop == 1 }.count, 7)
     XCTAssertEqual(Set(promoted.slots.values).count, promoted.nodes.count)
   }
+
+  func testWarmPrefetchArmsRingOneAndTwoLeavesWithCompleteGraphsAndRowSpan() async throws {
+    let reader = AccountReader()
+    reader.owner = "reader-1"
+    let model = IdeaMapModel(prefetchNeighbors: true)
+    let graphA = """
+      {"centre":"note:a","nodes":[
+        {"key":"note:a","label":"Root","kind":"note","hop":0},
+        {"key":"note:b","label":"Ring 1","kind":"note","hop":1},
+        {"key":"note:c","label":"Ring 2","kind":"note","hop":2}
+      ],"edges":[
+        {"id":"ab","a":"note:a","b":"note:b","needsAi":false,"reasons":[]},
+        {"id":"bc","a":"note:b","b":"note:c","needsAi":false,"reasons":[]}
+      ]}
+      """
+    let detailA = """
+      {"key":"note:a","kind":"note","text":"Root detail","articleId":"art","createdAt":1,"canWrite":true}
+      """
+    let warmPayload = """
+      [
+        {
+          "key":"note:b",
+          "graph":{"centre":"note:b","nodes":[
+            {"key":"note:b","label":"Ring 1","kind":"note","hop":0},
+            {"key":"note:a","label":"Root","kind":"note","hop":1},
+            {"key":"note:d","label":"Semantic","kind":"note","hop":1}
+          ],"edges":[{"id":"bd","a":"note:b","b":"note:d","needsAi":true,"reasons":[]}]},
+          "detail":{"key":"note:b","kind":"note","text":"Armed Ring 1 detail","articleId":"art","createdAt":2,"canWrite":true},
+          "hints":[{"key":"note:d"}]
+        },
+        {
+          "key":"note:c",
+          "graph":{"centre":"note:c","nodes":[
+            {"key":"note:c","label":"Ring 2","kind":"note","hop":0},
+            {"key":"note:b","label":"Ring 1","kind":"note","hop":1}
+          ],"edges":[{"id":"cb","a":"note:c","b":"note:b","needsAi":false,"reasons":[]}]},
+          "detail":{"key":"note:c","kind":"note","text":"Armed Ring 2 detail","articleId":"art","createdAt":3,"canWrite":true},
+          "hints":[]
+        }
+      ]
+      """
+    var warmBatches = [[String]]()
+    var liveCallsAfterWarm = 0
+    var counting = false
+    reader.transport = { [graphA, detailA, warmPayload] _, path, args in
+      if counting && path != "actions/ideaNeighbours:warm" {
+        liveCallsAfterWarm += 1
+      }
+      switch path {
+      case "ideaGraph:graph": return Data(graphA.utf8)
+      case "ideaGraph:node": return Data(detailA.utf8)
+      case "actions/ideaNeighbours:similar": return Data("[]".utf8)
+      case "actions/ideaNeighbours:warm":
+        let targets = (args["targets"] as? [[String: Any]] ?? []).compactMap { $0["key"] as? String }
+        warmBatches.append(targets)
+        if targets.contains("note:b") || targets.contains("note:c") {
+          return Data(warmPayload.utf8)
+        }
+        return Data("[]".utf8)
+      default: throw ReaderError.service
+      }
+    }
+
+    await model.load(reader)
+    await model.waitForPrefetch()
+    XCTAssertEqual(warmBatches.first, ["note:b", "note:c"])
+    XCTAssertGreaterThanOrEqual(model.graph?.rowSpan ?? 0, 1)
+
+    counting = true
+    await model.load(reader, target: .init(key: "note:c"))
+    XCTAssertEqual(liveCallsAfterWarm, 0)
+    XCTAssertEqual(model.graph?.centre, "note:c")
+    XCTAssertEqual(model.detail?.text, "Armed Ring 2 detail")
+
+    await model.load(reader, target: .init(key: "note:b"))
+    XCTAssertEqual(liveCallsAfterWarm, 0)
+    XCTAssertEqual(model.graph?.centre, "note:b")
+    XCTAssertEqual(model.graph?.nodes.map(\.key).contains("note:d"), true)
+    XCTAssertEqual(model.detail?.text, "Armed Ring 1 detail")
+  }
 }

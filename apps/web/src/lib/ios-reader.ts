@@ -283,18 +283,22 @@ export function readingClient(
       }
     }
     let result: unknown;
-    if (kind === "query") {
+    const readOnlyAction =
+      kind === "action" &&
+      (path === "actions/ideaNeighbours:similar" ||
+        path === "actions/ideaNeighbours:warm");
+    if (kind === "query" || readOnlyAction) {
       signal?.throwIfAborted();
       const identityCheck = client.query(identity, {});
-      const queryRequest = client.query(
-        makeFunctionReference<"query">(path),
-        args,
-      );
-      queryRequest.catch(() => {});
+      const request =
+        kind === "query"
+          ? client.query(makeFunctionReference<"query">(path), args)
+          : client.action(makeFunctionReference<"action">(path), args);
+      request.catch(() => {});
       const who = await identityCheck;
       if (owner !== who || !active()) throw new Error("Account changed");
       signal?.throwIfAborted();
-      result = await queryRequest;
+      result = await request;
     } else {
       if (owner !== (await client.query(identity, {})) || !active())
         throw new Error("Account changed");
