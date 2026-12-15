@@ -294,8 +294,9 @@ struct IdeaGraph: Decodable {
     do {
       let base: IdeaGraph
       let selected: IdeaGraph.Detail?
+      let queryArgs = args
       if let target {
-        async let graphRequest: IdeaGraph = reader.query("ideaGraph:graph", args)
+        async let graphRequest: IdeaGraph = reader.query("ideaGraph:graph", queryArgs)
         async let detailRequest: IdeaGraph.Detail? = reader.query(
           "ideaGraph:node", target.arguments)
         base = try await graphRequest
@@ -508,7 +509,8 @@ struct IdeaGraph: Decodable {
               var args = [String: Any]()
               args["centre"] = ref.key
               args["centreVia"] = ref.via
-              async let g: IdeaGraph = reader.query("ideaGraph:graph", args)
+              let queryArgs = args
+              async let g: IdeaGraph = reader.query("ideaGraph:graph", queryArgs)
               async let d: IdeaGraph.Detail? = reader.query("ideaGraph:node", ref.arguments)
               guard let fetchedGraph = try? await g, fetchedGraph.centre == ref.key,
                 let fetchedDetail = try? await d, fetchedDetail.key == ref.key
