@@ -27,8 +27,10 @@ Chromium with the built extension loaded on 2026-12-14
    article is sent after reconnecting, including after a browser restart.
 6. **Connecting uses the reader's own sign-in.** The extension asks your reader
    for a token for the account already signed in there; you never see it.
-7. **Nothing else is watched.** No history, tabs, cookie or all-sites
-   permission. Reading a page's text needs no broad permission.
+7. **The tick checks addresses Chrome makes available.** When you switch
+   tabs or load a page, the extension can send its address to your reader
+   to check whether you saved it. It extracts article text only on a save.
+   See the [extension privacy policy](capture-privacy.md).
 
 ## Install and connect
 
