@@ -1,6 +1,14 @@
 import Foundation
 
 struct ReaderSync: Codable, Equatable {
+  struct QueuedReply: Codable, Equatable, Identifiable {
+    let id: UUID
+    let annotationId: String
+    let anchorText: String
+    let words: String
+    let createdAt: Double
+  }
+
   var article: String
   var unit: Int?
   var unitKey: String?
@@ -19,6 +27,8 @@ struct ReaderSync: Codable, Equatable {
   var answers: [Int: String] = [:]
   var answerIDs: [Int: String] = [:]
   var noteRows: [AccountNote]?
+  var hiddenRemarks: [String]?
+  var queuedReplies: [QueuedReply]?
   var otherMarks: Set<Int> = []
   var droppedThreads: [String]?
   var impressions: [String]?
@@ -53,7 +63,8 @@ struct ReaderSync: Codable, Equatable {
       || position != story.position || reflection != story.reflection || rating != story.rating
       || answers != (story.keptAnswers ?? [:])
       || (impressions ?? []) != (story.impressions ?? []) || response != story.response
-      || threadsWaiting(story)
+      || threadsWaiting(story) || hiddenRemarks?.isEmpty == false
+      || queuedReplies?.isEmpty == false
   }
 }
 
@@ -242,11 +253,43 @@ extension Story {
   }
 
   func accountNotes(at index: Int) -> [AccountNote] {
-    (sync?.noteRows ?? []).filter { !$0.selectedText.isEmpty && anchor($0.selectedText) == index }
+    (sync?.noteRows ?? []).filter {
+      $0.annotationId == nil && !$0.selectedText.isEmpty && anchor($0.selectedText) == index
+    }
   }
 
   var articleNotes: [AccountNote] {
-    (sync?.noteRows ?? []).filter { $0.selectedText.isEmpty || anchor($0.selectedText) == nil }
+    (sync?.noteRows ?? []).filter {
+      $0.annotationId == nil && ($0.selectedText.isEmpty || anchor($0.selectedText) == nil)
+    }
+  }
+
+  mutating func queueHide(remark id: String) {
+    remarks?.removeAll { $0.id == id }
+    guard sync != nil else { return }
+    var list = sync?.hiddenRemarks ?? []
+    if !list.contains(id) { list.append(id) }
+    sync?.hiddenRemarks = list
+  }
+
+  @discardableResult
+  mutating func queueReply(_ words: String, on remark: Annotation) -> ReaderSync.QueuedReply {
+    let item = ReaderSync.QueuedReply(
+      id: UUID(), annotationId: remark.id, anchorText: remark.anchorText, words: words,
+      createdAt: Date().timeIntervalSince1970 * 1000)
+    var list = sync?.queuedReplies ?? []
+    list.append(item)
+    sync?.queuedReplies = list
+    return item
+  }
+
+  mutating func removeQueuedReply(_ id: UUID) {
+    sync?.queuedReplies?.removeAll { $0.id == id }
+    if sync?.queuedReplies?.isEmpty == true { sync?.queuedReplies = nil }
+  }
+
+  func queuedReplies(for annotationId: String) -> [ReaderSync.QueuedReply] {
+    (sync?.queuedReplies ?? []).filter { $0.annotationId == annotationId }
   }
 }
 
