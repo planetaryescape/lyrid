@@ -49,6 +49,7 @@ function Card({
   kept = false,
   keeping = false,
   onKeep = () => {},
+  onDismiss,
   source,
   place,
   onStep,
@@ -58,6 +59,7 @@ function Card({
   kept?: boolean;
   keeping?: boolean;
   onKeep?: () => void;
+  onDismiss?: () => void;
   source?: { title: string; url?: string };
   place?: { index: number; total: number };
   onStep?: (delta: 1 | -1) => void;
@@ -75,6 +77,7 @@ function Card({
         kept={kept}
         keeping={keeping}
         onKeep={onKeep}
+        onDismiss={onDismiss}
         source={source}
         place={place}
         onStep={onStep}
@@ -438,5 +441,30 @@ describe("stepping to the next margin note", () => {
   it("shows no steps for the only note of a text", async () => {
     await show({ index: 0, total: 1 });
     expect(step("Next margin note")).toBeNull();
+  });
+
+  it("hides a margin note when onDismiss is provided", async () => {
+    const onDismiss = vi.fn();
+    await act(async () =>
+      root.render(
+        <Card
+          annotation={{
+            _id: "a1",
+            type: "question",
+            anchorText: "anchor",
+            content: "A shared question.",
+            isShared: true,
+          }}
+          onDismiss={onDismiss}
+        />,
+      ),
+    );
+    expect(card()?.textContent).not.toContain("for you");
+    const hide = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Hide this note"]',
+    );
+    expect(hide).not.toBeNull();
+    await act(async () => hide?.click());
+    expect(onDismiss).toHaveBeenCalledTimes(1);
   });
 });

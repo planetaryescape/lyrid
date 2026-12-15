@@ -41,6 +41,7 @@ export interface SidenoteAnnotation {
   content: string;
   fallacyName?: string;
   articleRefId?: string;
+  isShared?: boolean;
 }
 
 export interface SidenoteUserNote {
@@ -76,6 +77,8 @@ type Entry =
       type: AnnotationKind;
       fallacyName?: string;
       articleRefId?: string;
+      isShared?: boolean;
+      replies: number;
       text: string;
     }
   | {
@@ -205,6 +208,13 @@ export function Sidenotes({
     for (const a of answers ?? []) {
       list.push({ key: `c:${a.id}`, kind: "answer", ...a });
     }
+    const repliesByAnnotation = new Map<string, number>();
+    for (const n of userNotes ?? [])
+      if (n.annotationId)
+        repliesByAnnotation.set(
+          n.annotationId,
+          (repliesByAnnotation.get(n.annotationId) ?? 0) + 1,
+        );
     for (const a of annotations ?? []) {
       list.push({
         key: `a:${a._id}`,
@@ -213,6 +223,8 @@ export function Sidenotes({
         type: a.type,
         fallacyName: a.fallacyName,
         articleRefId: a.articleRefId,
+        isShared: a.isShared,
+        replies: repliesByAnnotation.get(a._id) ?? 0,
         text: plainNote(a.content),
       });
     }
@@ -775,6 +787,14 @@ export function Sidenotes({
                           <span className="sidenote-family">
                             {" · "}
                             {detail.family}
+                          </span>
+                        )}
+                        {entry.kind === "annotation" && entry.replies > 0 && (
+                          <span className="sidenote-family">
+                            {" · "}
+                            {entry.replies === 1
+                              ? "1 reply"
+                              : `${entry.replies} replies`}
                           </span>
                         )}
                       </span>

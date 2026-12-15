@@ -7,29 +7,17 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { type CopiedSource, copyMarginNote } from "@/lib/margin-copy";
-import {
-  type AnnotationKind,
-  kindLabel,
-  kindOf,
-  plainNote,
-} from "@/lib/margin-kinds";
+import type { CopiedSource } from "@/lib/margin-copy";
+import { kindLabel, kindOf, plainNote } from "@/lib/margin-kinds";
 import {
   getArticleBody,
   getParagraphs,
   UI_HOST_ATTRIBUTE,
 } from "@/lib/paragraphs";
+import { useCopyMarginNote } from "@/lib/use-copy-margin-note";
+import type { AnnotationCardData } from "./annotation-card";
 
-export interface UnfoldAnnotation {
-  _id: string;
-  type: AnnotationKind;
-  anchorText: string;
-  content: string;
-  fallacyName?: string;
-  articleRefId?: string;
-  notePath?: string;
-  noteExcerpt?: string;
-}
+export type UnfoldAnnotation = AnnotationCardData;
 
 /** Where on the page a note unfolds: after the paragraph, or at the top of the article. */
 interface UnfoldPlace {
@@ -174,33 +162,14 @@ export function NoteUnfold({
     position: "after",
   }));
   useFoldOnEscape(Boolean(id) && !sheetOpen, onFold);
-  const [copy, setCopy] = useState<{ id: string; failed: boolean } | null>(
-    null,
-  );
+  const { copied, copyFailed, copy } = useCopyMarginNote(annotation, source);
 
   if (!annotation || !host) return null;
-  // A kind this build doesn't know draws as a plain pencil note
   const kind = kindOf(annotation.type);
   const label = kindLabel(annotation.type, annotation);
   const hasSource = Boolean(
     annotation.notePath || annotation.noteExcerpt || annotation.articleRefId,
   );
-  const copied = copy?.id === annotation._id ? copy : null;
-  const copyNote = async () => {
-    const done = (failed: boolean) => {
-      setCopy({ id: annotation._id, failed });
-      window.setTimeout(
-        () => setCopy((now) => (now?.id === annotation._id ? null : now)),
-        1500,
-      );
-    };
-    try {
-      await copyMarginNote(annotation, source);
-      done(false);
-    } catch {
-      done(true);
-    }
-  };
 
   return createPortal(
     <div
@@ -230,15 +199,15 @@ export function NoteUnfold({
           </>
         )}
         <button type="button" onClick={onOpenCard}>
-          Ask a follow-up
+          Add a reply
         </button>
         <span aria-hidden="true">·</span>
         <button type="button" onClick={onKeep} disabled={kept || keeping}>
           {kept ? "Kept" : "Keep"}
         </button>
         <span aria-hidden="true">·</span>
-        <button type="button" onClick={() => void copyNote()}>
-          {copied ? (copied.failed ? "Couldn't copy" : "Copied") : "Copy"}
+        <button type="button" onClick={() => void copy()}>
+          {copyFailed ? "Couldn't copy" : copied ? "Copied" : "Copy"}
         </button>
       </div>
       {place && onStep && place.index !== -1 && place.total > 1 && (

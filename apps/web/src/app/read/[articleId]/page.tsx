@@ -248,6 +248,7 @@ export default function ReadPage() {
   const unloveArticle = useMutation(api.lovedArticles.unlove);
   const reannotate = useAction(api.articles.requestReannotate);
   const moreNotes = useAction(api.actions.moreNotes.add);
+  const dismissAnnotation = useMutation(api.annotations.markDismissed);
 
   const [finishing, setFinishing] = useState(false);
   const [notesPanelOpen, setNotesPanelOpen] = useState(false);
@@ -1609,6 +1610,25 @@ export default function ReadPage() {
       }
     });
   };
+  const [dismissingAnnotation, setDismissingAnnotation] = useState(false);
+  const handleDismissAnnotation = () => {
+    if (!openAnnotation || dismissingAnnotation) return;
+    if (offline.status.isOfflineMode || navigator.onLine === false) {
+      toast.error("Reconnect to hide margin notes.");
+      return;
+    }
+    const annotationId = openAnnotation._id;
+    void attemptToolbar("Couldn't hide that note.", async () => {
+      setDismissingAnnotation(true);
+      try {
+        await dismissAnnotation({ annotationId });
+        closeAnnotation();
+        toast.success("Note hidden");
+      } finally {
+        setDismissingAnnotation(false);
+      }
+    });
+  };
   const removeNote = useMutation(api.userNotes.remove);
 
   const handleReflect = useCallback(
@@ -1751,6 +1771,33 @@ export default function ReadPage() {
     (articleNotes?.length ?? 0) +
     (savedThreads ?? []).filter((t) => t.keptAt !== undefined).length;
 
+  const annotationCard = (inline: boolean) =>
+    openAnnotation && activeAnnotation ? (
+      <AnnotationCard
+        key={inline ? undefined : openAnnotation._id}
+        scripture={Boolean(sourceArticle?.bible && biblePreferences?.enabled)}
+        inline={inline}
+        annotation={openAnnotation}
+        paragraphIndex={activeAnnotation.paragraphIndex}
+        reflections={(articleNotes ?? [])
+          .filter((note) => note.annotationId === openAnnotation._id)
+          .sort((a, b) => a.createdAt - b.createdAt)}
+        onReflect={handleReflect}
+        onDeleteReflection={handleDeleteReflection}
+        kept={openAnnotationKept}
+        keeping={keepingAnnotation}
+        onKeep={handleKeepAnnotation}
+        onDismiss={handleDismissAnnotation}
+        source={copiedSource}
+        place={openPlace}
+        onStep={stepAnnotation}
+        containerRef={articleRef}
+        layoutVersion={paragraphs.layoutVersion}
+        onClose={closeAnnotation}
+        onJump={jumpToParagraph}
+      />
+    ) : null;
+
   const answerThread = companion.thread;
   const answerCard = (inline: boolean, wide = false) =>
     answerThread && (
@@ -1869,8 +1916,14 @@ export default function ReadPage() {
             ? null
             : () =>
                 void attemptToolbar("Couldn't re-annotate.", async () => {
-                  await reannotate({ articleId: articleId as any });
-                  toast.success("Re-annotating with latest vault…");
+                  const status = await reannotate({
+                    articleId: articleId as any,
+                  });
+                  if (status === "unchanged")
+                    toast("These notes already use your latest reading.");
+                  else if (status === "running")
+                    toast("Already re-annotating this article.");
+                  else toast.success("Re-annotating with latest vault…");
                 })
         }
         onMoreNotes={
@@ -2410,33 +2463,9 @@ export default function ReadPage() {
         onClose={closeNote}
         onOpenNotes={() => void requestOpenNotes()}
         openCard={
-          companion.thread && !answerPaneOpen ? (
-            answerCard(true)
-          ) : openAnnotation && activeAnnotation ? (
-            <AnnotationCard
-              scripture={Boolean(
-                sourceArticle?.bible && biblePreferences?.enabled,
-              )}
-              inline
-              annotation={openAnnotation}
-              paragraphIndex={activeAnnotation.paragraphIndex}
-              reflections={(articleNotes ?? [])
-                .filter((note) => note.annotationId === openAnnotation._id)
-                .sort((a, b) => a.createdAt - b.createdAt)}
-              onReflect={handleReflect}
-              onDeleteReflection={handleDeleteReflection}
-              kept={openAnnotationKept}
-              keeping={keepingAnnotation}
-              onKeep={handleKeepAnnotation}
-              source={copiedSource}
-              place={openPlace}
-              onStep={stepAnnotation}
-              containerRef={articleRef}
-              layoutVersion={paragraphs.layoutVersion}
-              onClose={closeAnnotation}
-              onJump={jumpToParagraph}
-            />
-          ) : null
+          companion.thread && !answerPaneOpen
+            ? answerCard(true)
+            : annotationCard(true)
         }
       />
 
@@ -2492,34 +2521,9 @@ export default function ReadPage() {
         />
       )}
 
-      {openAnnotation &&
-        activeAnnotation &&
-        marginMode !== "sidenotes" &&
-        (marginMode !== "phone" || phoneSheet) && (
-          <AnnotationCard
-            scripture={Boolean(
-              sourceArticle?.bible && biblePreferences?.enabled,
-            )}
-            key={openAnnotation._id}
-            annotation={openAnnotation}
-            paragraphIndex={activeAnnotation.paragraphIndex}
-            reflections={(articleNotes ?? [])
-              .filter((note) => note.annotationId === openAnnotation._id)
-              .sort((a, b) => a.createdAt - b.createdAt)}
-            onReflect={handleReflect}
-            onDeleteReflection={handleDeleteReflection}
-            kept={openAnnotationKept}
-            keeping={keepingAnnotation}
-            onKeep={handleKeepAnnotation}
-            source={copiedSource}
-            place={openPlace}
-            onStep={stepAnnotation}
-            containerRef={articleRef}
-            layoutVersion={paragraphs.layoutVersion}
-            onClose={closeAnnotation}
-            onJump={jumpToParagraph}
-          />
-        )}
+      {marginMode !== "sidenotes" &&
+        (marginMode !== "phone" || phoneSheet) &&
+        annotationCard(false)}
 
       {/* A book is asked about through its outline and matching passages, with the part on screen as the ¶ numbers' home */}
       <ArticleAsk
