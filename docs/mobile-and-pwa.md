@@ -98,7 +98,7 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST "$NEXT_PUBLIC_CONVEX_SITE_URL/a
 | `429` | More than 600 requests in a minute for one reader. | Stops saving pictures for this sync. |
 | `502` | The publisher failed or timed out. | Tries again after an hour. |
 
-The worker uses network-first for app-shell HTML navigations so online visits receive fresh deploys. If the network does not answer in 4 seconds, it serves the saved page. It is cache-first for content-hashed `/_next/static/*` assets. API routes (`/api/*`) and Next RSC requests are never cached in the service worker. All article addresses share one cached page, so the reader takes the article id from the address. Signing out clears the downloaded library and `marginalia-offline-images-v1`, and keeps the outbox. To retire the worker, ship a replacement at `/sw.js` that deletes its caches and unregisters itself.
+The worker uses network-first with Navigation Preload enabled for app-shell HTML navigations so online visits receive fresh deploys without waiting on worker startup. If the network does not answer in 4 seconds, it serves the saved page. It is cache-first for immutable assets (`/_next/static/*`, `/phonon/*`, `/offline-answers/*`, and `/dictionary/english-2026.tsv.gz`), and stale-while-revalidate for `/icons/*` and `/manifest.webmanifest`. API routes (`/api/*`) and Next RSC requests are never cached in the service worker. All article addresses share one cached page, so the reader takes the article id from the address. Signing out clears the downloaded library and `marginalia-offline-images-v1`, and keeps the outbox. To retire the worker, ship a replacement at `/sw.js` that deletes its caches and unregisters itself.
 
 ## What was tested
 
