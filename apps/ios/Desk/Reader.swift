@@ -868,8 +868,13 @@ struct Reader: View {
       }
       if let verse = edition.beside[i] {
         VStack(alignment: .leading, spacing: 4) {
+          if let heading = verse.heading {
+            Text(heading).font(.subheadline.bold()).foregroundStyle(DeskColor.ink)
+              .accessibilityAddTraits(.isHeader)
+          }
           Text(verse.text).font(Font(type.choice.face.font(base * type.choice.scale * 0.86)))
             .lineSpacing(5).foregroundStyle(DeskColor.soft)
+          EditionFootnotes(verse: verse)
           Text(edition.other?.abbreviation ?? "").font(.caption2).foregroundStyle(DeskColor.muted)
         }
         .padding(.leading, 16)

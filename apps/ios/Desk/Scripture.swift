@@ -8,6 +8,10 @@ struct Scripture: Codable, Equatable {
   var displayVersionId: Int?
 
   var licensed: Bool { displayVersionId != nil }
+  var mobileEdition: Int? {
+    guard let id = displayVersionId, BibleEdition.mobileEditions[id] != nil else { return nil }
+    return id
+  }
 }
 
 struct BibleBook: Equatable {

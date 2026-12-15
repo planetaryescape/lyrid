@@ -4,16 +4,16 @@ struct BibleEdition: Decodable, Identifiable {
   let id: Int
   let title: String
   let language: String
-  private static let priority = [111, 2692, 100, 113]
+  static let mobileEditions = [
+    3034: "BSB", 2692: "NASB 2020", 100: "NASB 1995", 1588: "AMP", 89: "LBLA", 103: "NBLA",
+  ]
   var shortName: String {
-    [111: "NIV", 113: "NIVUK", 2692: "NASB 2020", 100: "NASB 1995"][id]
+    Self.mobileEditions[id]
       ?? title.split(whereSeparator: \.isWhitespace).compactMap(\.first).map(String.init).joined()
   }
-  static func sorted(_ items: [Self]) -> [Self] {
-    items.sorted { left, right in
-      let a = priority.firstIndex(of: left.id) ?? Int.max
-      let b = priority.firstIndex(of: right.id) ?? Int.max
-      return a == b ? left.title.localizedStandardCompare(right.title) == .orderedAscending : a < b
+  static func available(_ items: [Self]) -> [Self] {
+    items.filter { mobileEditions[$0.id] != nil }.sorted {
+      $0.title.localizedStandardCompare($1.title) == .orderedAscending
     }
   }
   func matches(_ phrase: String, language tag: String) -> Bool {
@@ -156,7 +156,7 @@ struct BibleShelf: View {
       if enabled {
         let items: [BibleEdition] = try await account.invoke(
           "action", "actions/bible:catalogue", [:])
-        editions = BibleEdition.sorted(items)
+        editions = BibleEdition.available(items)
       }
     } catch {
       if !Task.isCancelled { failure = error.blocking("Couldn’t load your Bibles.") }
