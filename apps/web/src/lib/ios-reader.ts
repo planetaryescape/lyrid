@@ -89,7 +89,7 @@ type SanitizingElement = HTMLDivElement & {
 };
 
 async function parseSanitizedHtml(raw: string): Promise<ParentNode> {
-  if ("setHTML" in Element.prototype) {
+  if (typeof Element !== "undefined" && "setHTML" in Element.prototype) {
     const container = document.createElement(
       "div",
     ) as unknown as SanitizingElement;
