@@ -9,6 +9,7 @@ import {
   Candidates,
   connectionReason,
   fromArticleReason,
+  IDEA_LINK_MAX_BYTES,
   linkedReason,
   nodeKey,
   type ReadBudget,
@@ -156,22 +157,33 @@ export async function linkedKeys(
   take: number,
   budget: ReadBudget = UNLIMITED,
 ) {
-  const out = await budget.take(take, (limit) =>
+  if (take <= 0) return [];
+  const readOut = (limit: number) =>
     ctx.db
       .query("ideaLinks")
       .withIndex("by_user_from_to", (q) =>
         q.eq("userId", userId).eq("from", key),
       )
       .order("desc")
-      .take(limit),
-  );
-  const into = await budget.take(take, (limit) =>
+      .take(limit);
+  const readInto = (limit: number) =>
     ctx.db
       .query("ideaLinks")
       .withIndex("by_user_to", (q) => q.eq("userId", userId).eq("to", key))
       .order("desc")
-      .take(limit),
-  );
+      .take(limit);
+  let out: Doc<"ideaLinks">[];
+  let into: Doc<"ideaLinks">[];
+  if (budget.allow(take * 2, IDEA_LINK_MAX_BYTES) === take * 2) {
+    [out, into] = await Promise.all([readOut(take), readInto(take)]);
+    budget.spend(out.length);
+    budget.charge(...out);
+    budget.spend(into.length);
+    budget.charge(...into);
+  } else {
+    out = await budget.take(take, readOut);
+    into = await budget.take(take, readInto);
+  }
   return [
     ...out.map((row) => ({ key: row.to, createdAt: row.createdAt })),
     ...into.map((row) => ({ key: row.from, createdAt: row.createdAt })),
@@ -192,42 +204,67 @@ export async function ideasOnArticle(
   per: { notes: number; highlights: number; answers: number },
   budget: ReadBudget = UNLIMITED,
 ): Promise<string[]> {
+  const notesWant = Math.max(0, per.notes);
+  const marksWant = Math.max(0, per.highlights);
+  const answersWant = Math.max(0, per.answers) * THREADS_PER_ANSWER;
+  const totalWant = notesWant + marksWant + answersWant;
+  const readNotes = (limit: number) =>
+    ctx.db
+      .query("userNotes")
+      .withIndex("by_article", (q) => q.eq("articleId", articleId))
+      .order("desc")
+      .take(limit);
+  const readMarks = (limit: number) =>
+    ctx.db
+      .query("highlights")
+      .withIndex("by_article", (q) => q.eq("articleId", articleId))
+      .order("desc")
+      .take(limit);
+  const readAnswers = (limit: number) =>
+    ctx.db
+      .query("companionThreads")
+      .withIndex("by_article", (q) => q.eq("articleId", articleId))
+      .order("desc")
+      .take(limit);
+
+  let noteRows: Doc<"userNotes">[] = [];
+  let markRows: Doc<"highlights">[] = [];
+  let answerRows: Doc<"companionThreads">[] = [];
+
+  if (totalWant > 0 && budget.allow(totalWant) === totalWant) {
+    [noteRows, markRows, answerRows] = await Promise.all([
+      notesWant > 0 ? readNotes(notesWant) : Promise.resolve([]),
+      marksWant > 0 ? readMarks(marksWant) : Promise.resolve([]),
+      answersWant > 0 ? readAnswers(answersWant) : Promise.resolve([]),
+    ]);
+    if (notesWant > 0) {
+      budget.spend(noteRows.length);
+      budget.charge(...noteRows);
+    }
+    if (marksWant > 0) {
+      budget.spend(markRows.length);
+      budget.charge(...markRows);
+    }
+    if (answersWant > 0) {
+      budget.spend(answerRows.length);
+      budget.charge(...answerRows);
+    }
+  } else {
+    if (notesWant > 0) noteRows = await budget.take(notesWant, readNotes);
+    if (marksWant > 0) markRows = await budget.take(marksWant, readMarks);
+    if (answersWant > 0)
+      answerRows = await budget.take(answersWant, readAnswers);
+  }
+
   const keys: string[] = [];
-  if (per.notes > 0) {
-    const rows = await budget.take(per.notes, (limit) =>
-      ctx.db
-        .query("userNotes")
-        .withIndex("by_article", (q) => q.eq("articleId", articleId))
-        .order("desc")
-        .take(limit),
-    );
-    for (const row of rows)
-      if (row.userId === userId) keys.push(nodeKey("note", row._id));
-  }
-  if (per.highlights > 0) {
-    const rows = await budget.take(per.highlights, (limit) =>
-      ctx.db
-        .query("highlights")
-        .withIndex("by_article", (q) => q.eq("articleId", articleId))
-        .order("desc")
-        .take(limit),
-    );
-    for (const row of rows)
-      if (row.userId === userId) keys.push(nodeKey("highlight", row._id));
-  }
-  if (per.answers > 0) {
-    const rows = await budget.take(per.answers * THREADS_PER_ANSWER, (limit) =>
-      ctx.db
-        .query("companionThreads")
-        .withIndex("by_article", (q) => q.eq("articleId", articleId))
-        .order("desc")
-        .take(limit),
-    );
-    let kept = 0;
-    for (const row of rows)
-      if (row.userId === userId && row.keptAt && kept++ < per.answers)
-        keys.push(nodeKey("answer", row._id));
-  }
+  for (const row of noteRows)
+    if (row.userId === userId) keys.push(nodeKey("note", row._id));
+  for (const row of markRows)
+    if (row.userId === userId) keys.push(nodeKey("highlight", row._id));
+  let kept = 0;
+  for (const row of answerRows)
+    if (row.userId === userId && row.keptAt && kept++ < per.answers)
+      keys.push(nodeKey("answer", row._id));
   return keys;
 }
 

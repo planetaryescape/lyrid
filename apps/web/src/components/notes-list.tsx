@@ -26,7 +26,7 @@ const MARKS_PAGE = 50;
 const HEADERS_BATCH = 8;
 
 /** The commonplace book: every note, highlight and kept answer, grouped by article. */
-export function NotesList() {
+export function NotesList({ active = true }: { active?: boolean } = {}) {
   const notes = usePaginatedQuery(
     api.userNotes.listPreviews,
     {},
@@ -44,7 +44,7 @@ export function NotesList() {
   );
   const removeNote = useMutation(api.userNotes.remove);
   const removeThread = useMutation(api.companionThreads.remove);
-  useListKeys();
+  useListKeys({}, [], active);
   // A failed delete stays above the notes with Retry; the note stays where it was
   const [failure, setFailure] = useState<{
     message: string;
@@ -101,6 +101,7 @@ export function NotesList() {
           (_, batch) => (
             <NotesBatch
               key={batch}
+              offset={batch * HEADERS_BATCH}
               groups={groups.slice(
                 batch * HEADERS_BATCH,
                 (batch + 1) * HEADERS_BATCH,
@@ -147,10 +148,12 @@ export function NotesList() {
 
 /** Bounded subscriptions as further highlight pages add more article groups. */
 function NotesBatch({
+  offset,
   groups,
   onDelete,
   onDeleteAnswer,
 }: {
+  offset: number;
   groups: ArticleGroup[];
   onDelete: (noteId: Id<"userNotes">) => void;
   onDeleteAnswer: (threadId: Id<"companionThreads">) => void;
@@ -159,11 +162,12 @@ function NotesBatch({
     articleIds: groups.map((group) => group.articleId),
   });
   const articles = new Map(headers?.map((row) => [row.articleId, row.article]));
-  return groups.map((group) => (
+  return groups.map((group, index) => (
     <ArticleNotesGroup
       key={group.articleId}
       group={group}
       article={articles.get(group.articleId)}
+      deferred={offset + index >= 4}
       onDelete={onDelete}
       onDeleteAnswer={onDeleteAnswer}
     />
@@ -204,11 +208,13 @@ type LinkTo = (
 function ArticleNotesGroup({
   group,
   article,
+  deferred,
   onDelete,
   onDeleteAnswer,
 }: {
   group: ArticleGroup;
   article: { title: string; url: string } | null | undefined;
+  deferred: boolean;
   onDelete: (noteId: Id<"userNotes">) => void;
   onDeleteAnswer: (threadId: Id<"companionThreads">) => void;
 }) {
@@ -222,13 +228,19 @@ function ArticleNotesGroup({
       : readLink(articleId, quote, paragraphIndex, unitIndex, opens);
 
   return (
-    <section className="mb-10 [content-visibility:auto] [contain-intrinsic-size:auto_120px]">
+    <section
+      className={cn(
+        deferred
+          ? "notes-article-deferred -mx-3 px-3 -mt-1 pt-1 pb-1 mb-9"
+          : "mb-10",
+      )}
+    >
       <div className="flex items-baseline justify-between gap-4 border-t border-[var(--reader-border-strong)] pt-4 pb-3">
         {article ? (
           <Link
             href={readLink(articleId)}
             data-nav-item
-            className="list-row-surface -mx-2 px-2 py-0.5 font-serif text-xl text-[var(--reader-fg)]"
+            className="notes-heading-balance list-row-surface -mx-2 px-2 py-0.5 font-serif text-xl text-[var(--reader-fg)]"
           >
             {article.title}
           </Link>

@@ -32,6 +32,7 @@ const mocks = vi.hoisted(() => ({
   search: [] as unknown[],
   similar: vi.fn(async (): Promise<{ key: string; via?: string }[]> => []),
   write: vi.fn(),
+  prewarm: vi.fn(),
   graphArgs: [] as unknown[],
   // SAFETY: append-only request recorder intentionally observes multiple query shapes.
   requests: [] as unknown[],
@@ -59,6 +60,7 @@ vi.mock("convex/react", () => ({
     if (ref === "search") return mocks.search;
     return undefined;
   },
+  useConvex: () => ({ prewarmQuery: mocks.prewarm }),
   useAction: (ref: string) => (ref === "similar" ? mocks.similar : undefined),
   useMutation: (ref: string) => (ref === "write" ? mocks.write : undefined),
 }));
@@ -121,6 +123,7 @@ beforeEach(() => {
   mocks.requests = [];
   mocks.lastRequest = "";
   mocks.similar.mockReset().mockResolvedValue([]);
+  mocks.prewarm.mockReset();
   mocks.graph = { centre: "note:c", nodes: [note], edges: [] };
   mocks.node = detail;
   mocks.write.mockReset();
@@ -747,5 +750,65 @@ describe("Notes as a map", () => {
     await render();
     expect(host.textContent).not.toContain("New connected note");
     expect(host.textContent).toContain("hasn’t tied this vault note");
+  });
+
+  it("prewarms ring neighbours, avoids Opening loader flash, and supports back and forward history", async () => {
+    const neighbour = {
+      key: "note:b",
+      kind: "note" as const,
+      label: "Quiet hours",
+      hop: 1 as const,
+      createdAt: 2,
+    };
+    mocks.graph = { centre: "note:c", nodes: [note, neighbour], edges: [] };
+    await render();
+    expect(mocks.prewarm).toHaveBeenCalledWith(
+      expect.objectContaining({
+        query: "node",
+        args: { key: "note:b", via: undefined },
+      }),
+    );
+
+    const neighbourEl = host.querySelector<SVGGElement>('[data-node="note:b"]');
+    if (!neighbourEl) throw new Error("Missing neighbour node");
+    await act(async () => {
+      neighbourEl.focus();
+    });
+    expect(mocks.prewarm).toHaveBeenCalledWith(
+      expect.objectContaining({
+        query: "graph",
+        args: expect.objectContaining({ centre: "note:b" }),
+      }),
+    );
+
+    mocks.node = undefined;
+    mocks.graph = {
+      centre: "note:b",
+      nodes: [
+        { ...neighbour, hop: 0 },
+        { ...note, hop: 1 },
+      ],
+      edges: [],
+    };
+    await act(async () => {
+      neighbourEl.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(host.textContent).toContain("Quiet hours");
+    expect(host.textContent).not.toContain("Opening…");
+
+    const backButton = host.querySelector<HTMLButtonElement>(
+      'button[aria-label="Previous idea"]',
+    );
+    if (!backButton) throw new Error("Missing Previous idea button");
+    expect(backButton.disabled).toBe(false);
+    await act(async () => {
+      backButton.click();
+    });
+    expect(host.textContent).toContain(detail.text);
+    const forwardButton = host.querySelector<HTMLButtonElement>(
+      'button[aria-label="Next idea"]',
+    );
+    if (!forwardButton) throw new Error("Missing Next idea button");
+    expect(forwardButton.disabled).toBe(false);
   });
 });
