@@ -79,6 +79,7 @@ interface Props {
   onOpen: (key: string) => void;
   onEdge: (edge: GraphEdge) => void;
   onEscape: () => void;
+  onPrewarm?: (node: GraphNode) => void;
   /** Moves keyboard focus to this idea after the map redraws. */
   focusKey: string | null;
 }
@@ -97,6 +98,7 @@ export function IdeaGraphView({
   onOpen,
   onEdge,
   onEscape,
+  onPrewarm,
   focusKey,
 }: Props) {
   const placed = useMemo(
@@ -204,7 +206,7 @@ export function IdeaGraphView({
       className="block max-w-full select-none font-sans"
       onKeyDown={onKeyDown}
     >
-      <g>
+      <g key={graph.centre ?? "empty"} className="idea-edges">
         {graph.edges.map((edge) => {
           const a = byKey.get(edge.a);
           const b = byKey.get(edge.b);
@@ -283,6 +285,7 @@ export function IdeaGraphView({
               else refs.current.delete(p.key);
             }}
             onOpen={() => onOpen(p.key)}
+            onPrewarm={onPrewarm ? () => onPrewarm(node) : undefined}
           />
         );
       })}
@@ -297,6 +300,7 @@ function NodeMark({
   wrapAt,
   register,
   onOpen,
+  onPrewarm,
 }: {
   placed: Placed;
   node: GraphNode;
@@ -304,6 +308,7 @@ function NodeMark({
   wrapAt: number;
   register: (el: SVGGElement | null) => void;
   onOpen: () => void;
+  onPrewarm?: () => void;
 }) {
   const centre = node.hop === 0;
   const faint = node.hop === 2;
@@ -315,16 +320,19 @@ function NodeMark({
     <g
       ref={register}
       data-node={node.key}
-      className="idea-enter group cursor-pointer outline-none"
-      // The ring below shows focus; the browser's own box would square it off
-      style={{ outline: "none" }}
-      transform={`translate(${placed.x} ${placed.y})`}
+      className="idea-enter idea-node group cursor-pointer outline-none"
+      style={{
+        outline: "none",
+        transform: `translate(${placed.x}px, ${placed.y}px)`,
+      }}
       role="button"
       tabIndex={0}
       aria-current={centre ? "true" : undefined}
       aria-label={`${KIND_LABELS[node.kind]}: ${node.label}${centre ? ". At the centre" : ""}`}
       opacity={faint ? 0.45 : 1}
       onClick={onOpen}
+      onPointerEnter={onPrewarm}
+      onFocus={onPrewarm}
     >
       <title>{node.label}</title>
       {(centre || added) && (

@@ -1,13 +1,18 @@
 "use client";
 import { api } from "@marginalia/backend/convex/_generated/api";
 import { useAction, useMutation, useQuery } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
 import { ConvexError } from "convex/values";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { InlineError } from "@/components/in-place";
-import { type GraphEdge, KIND_LABELS } from "@/lib/idea-kinds";
+import { type GraphEdge, type GraphNode, KIND_LABELS } from "@/lib/idea-kinds";
 import { readLink } from "@/lib/notes-groups";
 import { cn } from "@/lib/utils";
+
+export type NodeDetail = NonNullable<
+  FunctionReturnType<typeof api.ideaGraph.node>
+>;
 
 const LABEL =
   "mb-2 text-[11.5px] font-medium uppercase tracking-[0.08em] text-[var(--reader-muted)]";
@@ -44,20 +49,48 @@ export function draftToHtml(text: string): string {
 export function NodePanel({
   nodeKey,
   via,
+  fallbackNode,
+  cachedDetail,
+  onDetailLoaded,
   onWrite,
 }: {
   nodeKey: string;
-  /** For a vault idea: the passage it is shown by. */
   via?: string;
+  fallbackNode?: GraphNode;
+  cachedDetail?: NodeDetail;
+  onDetailLoaded?: (
+    key: string,
+    via: string | undefined,
+    detail: NodeDetail,
+  ) => void;
   onWrite: (prompt?: string) => void;
 }) {
-  const node = useQuery(api.ideaGraph.node, { key: nodeKey, via });
-  if (node === undefined)
+  const live = useQuery(api.ideaGraph.node, { key: nodeKey, via });
+  useEffect(() => {
+    if (live && onDetailLoaded) onDetailLoaded(nodeKey, via, live);
+  }, [live, nodeKey, via, onDetailLoaded]);
+  const node = live !== undefined ? live : cachedDetail;
+  if (node === undefined) {
+    if (fallbackNode) {
+      return (
+        <div aria-busy="true">
+          <p className={LABEL}>{KIND_LABELS[fallbackNode.kind]}</p>
+          <p className="notes-body-pretty mb-3 whitespace-pre-wrap break-words font-serif text-[15.5px] leading-relaxed text-[var(--reader-fg)]">
+            {fallbackNode.label}
+          </p>
+          <div
+            aria-hidden="true"
+            className="h-3.5 w-32 rounded bg-[var(--reader-chip)]"
+          />
+        </div>
+      );
+    }
     return (
       <p role="status" className="text-sm text-[var(--reader-muted)]">
         Opening…
       </p>
     );
+  }
   if (node === null)
     return (
       <p className="text-sm text-[var(--reader-muted)]">
@@ -73,17 +106,17 @@ export function NodePanel({
     <div>
       <p className={LABEL}>{KIND_LABELS[node.kind]}</p>
       {node.quote && (
-        <p className="mb-2 font-serif text-[15px] italic leading-normal text-[var(--reader-muted)]">
+        <p className="notes-body-pretty mb-2 font-serif text-[15px] italic leading-normal text-[var(--reader-muted)]">
           “{node.quote}”
         </p>
       )}
       {node.kind === "note" && (
-        <p className="mb-3 whitespace-pre-wrap break-words border-l-2 border-[var(--pen)] pl-3 text-[15.5px] leading-relaxed text-[var(--reader-fg)]">
+        <p className="notes-body-pretty mb-3 whitespace-pre-wrap break-words border-l-2 border-[var(--pen)] pl-3 text-[15.5px] leading-relaxed text-[var(--reader-fg)]">
           {node.text}
         </p>
       )}
       {node.kind === "highlight" && (
-        <p className="mb-3 font-serif text-[16px] leading-relaxed text-[var(--reader-fg)]">
+        <p className="notes-body-pretty mb-3 font-serif text-[16px] leading-relaxed text-[var(--reader-fg)]">
           <span
             data-color={node.color ?? undefined}
             className={cn(
@@ -98,17 +131,17 @@ export function NodePanel({
       {node.kind === "answer" && (
         <p
           data-hand="pencil"
-          className="mb-3 whitespace-pre-wrap break-words text-[15px] leading-relaxed text-[var(--pencil)]"
+          className="notes-body-pretty mb-3 whitespace-pre-wrap break-words text-[15px] leading-relaxed text-[var(--pencil)]"
         >
           {node.text}
         </p>
       )}
       {node.kind === "article" && node.articleId && (
         <>
-          <h2 className="mb-2 font-serif text-xl leading-snug text-[var(--reader-fg)]">
+          <h2 className="notes-heading-balance mb-2 font-serif text-xl leading-snug text-[var(--reader-fg)]">
             {node.articleTitle}
           </h2>
-          <p className="mb-3 text-[15px] leading-relaxed text-[var(--reader-fg-soft)]">
+          <p className="notes-body-pretty mb-3 text-[15px] leading-relaxed text-[var(--reader-fg-soft)]">
             {node.text}
           </p>
           <Link
@@ -120,7 +153,7 @@ export function NodePanel({
         </>
       )}
       {node.kind === "vault" && (
-        <p className="mb-3 whitespace-pre-wrap break-words border-l-2 border-[var(--vault)] pl-3 text-[15px] leading-relaxed text-[var(--reader-fg)]">
+        <p className="notes-body-pretty mb-3 whitespace-pre-wrap break-words border-l-2 border-[var(--vault)] pl-3 text-[15px] leading-relaxed text-[var(--reader-fg)]">
           {node.text}
         </p>
       )}

@@ -258,6 +258,7 @@ extension AccountReader: NotesSource {}
   @ObservationIgnored private var turn = 0
   @ObservationIgnored private var latestSearch = ""
   @ObservationIgnored private let source: any NotesSource
+  @ObservationIgnored var onMutate: (() -> Void)?
 
   init(source: any NotesSource) { self.source = source }
 
@@ -367,6 +368,7 @@ extension AccountReader: NotesSource {}
       case .mark: return
       }
       removed.insert(item.id)
+      onMutate?()
       if failure == .deleting(item) { failure = nil }
     } catch {
       fail(.deleting(item), error)
@@ -458,48 +460,27 @@ extension AccountReader: NotesSource {}
 }
 
 struct AccountNotes: View {
-  @AppStorage("notesList") private var list = false
   @Environment(AccountReader.self) var account
   let open: (Story, Int, Notebook.Place?) -> Void
   let visit: (URL) -> Void
 
   var body: some View {
     if let owner = account.owner {
-      NavigationStack {
-        if list {
-          Commonplace(account: account, owner: owner, open: open, visit: visit)
-        } else {
-          IdeaMap(open: { open($0, $1, nil) }, visit: visit)
-            .toolbar {
-              ToolbarItem(placement: .topBarTrailing) {
-                Button("Notes list", systemImage: "list.bullet") { list = true }
-              }
-            }
-        }
-      }.id(owner)
+      AccountNotesDeck(account: account, owner: owner, open: open, visit: visit).id(owner)
     } else {
       LocalNotes(open: { open($0, $1, nil) })
     }
   }
 }
 
-private struct Commonplace: View {
+private struct AccountNotesDeck: View {
   @AppStorage("notesList") private var list = false
   let account: AccountReader
   let owner: String
   let open: (Story, Int, Notebook.Place?) -> Void
   let visit: (URL) -> Void
-  @Environment(Library.self) private var library
   @State private var notebook: Notebook
-  @State private var text = ""
-  @State private var opening: Notebook.Place?
-  @State private var stuck: (place: Notebook.Place, reason: String)?
-  @State private var deleting: Notebook.Item?
-  @State private var local = false
-  @State private var chosen: (story: Story, index: Int)?
-  @State private var cursor: String?
-  @State private var expanded = Set<String>()
-  @FocusState private var typing: Bool
+  @State private var mapModel = IdeaMapModel(prefetchNeighbors: true)
 
   init(
     account: AccountReader, owner: String, open: @escaping (Story, Int, Notebook.Place?) -> Void,
@@ -509,8 +490,47 @@ private struct Commonplace: View {
     self.owner = owner
     self.open = open
     self.visit = visit
-    _notebook = State(initialValue: Notebook(source: account))
+    let map = IdeaMapModel(prefetchNeighbors: true)
+    let book = Notebook(source: account)
+    book.onMutate = { [weak map] in map?.markDirty() }
+    _mapModel = State(initialValue: map)
+    _notebook = State(initialValue: book)
   }
+
+  var body: some View {
+    NavigationStack {
+      if list {
+        Commonplace(
+          account: account, owner: owner, notebook: notebook, open: open, visit: visit)
+      } else {
+        IdeaMap(open: { open($0, $1, nil) }, visit: visit, sharedModel: mapModel)
+          .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+              Button("Notes list", systemImage: "list.bullet") { list = true }
+            }
+          }
+      }
+    }
+  }
+}
+
+private struct Commonplace: View {
+  @AppStorage("notesList") private var list = false
+  let account: AccountReader
+  let owner: String
+  let notebook: Notebook
+  let open: (Story, Int, Notebook.Place?) -> Void
+  let visit: (URL) -> Void
+  @Environment(Library.self) private var library
+  @State private var text = ""
+  @State private var opening: Notebook.Place?
+  @State private var stuck: (place: Notebook.Place, reason: String)?
+  @State private var deleting: Notebook.Item?
+  @State private var local = false
+  @State private var chosen: (story: Story, index: Int)?
+  @State private var cursor: String?
+  @State private var expanded = Set<String>()
+  @FocusState private var typing: Bool
 
   private var query: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 

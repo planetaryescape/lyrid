@@ -51,6 +51,8 @@ export const ARTICLE_READS = 8;
 export const GRAPH_READ_BYTES = 12 * 1024 * 1024;
 /** The largest a single Convex document can be. */
 export const MAX_DOCUMENT_BYTES = 1024 * 1024;
+export const MAX_IDEA_KEY_LENGTH = 1024;
+export const IDEA_LINK_MAX_BYTES = 8192;
 
 interface BudgetState {
   left: number;
@@ -97,8 +99,8 @@ export class ReadBudget {
    * documents left and by how many could still fit in the bytes left if each
    * were as large as a document can be. Zero below one such document.
    */
-  allow(want: number): number {
-    const byBytes = Math.floor(this.state.bytes / MAX_DOCUMENT_BYTES);
+  allow(want: number, maxDocBytes = MAX_DOCUMENT_BYTES): number {
+    const byBytes = Math.floor(this.state.bytes / maxDocBytes);
     return Math.max(0, Math.min(want, this.remaining, byBytes));
   }
   /** Runs a read of up to `want` documents if any budget is left, and charges what it returned. */

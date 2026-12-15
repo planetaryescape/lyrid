@@ -475,3 +475,49 @@ it("lets the phone upload a book and follow its import", async () => {
     send("me", "mutation", "documentImports:fail", {}),
   ).rejects.toThrow("Unknown reading request");
 });
+
+it("runs read-only queries in parallel with identity check and still blocks account mismatch", async () => {
+  let resolveIdentity: (value: string) => void = () => {};
+  let resolveGraph: (value: { centre: string }) => void = () => {};
+  const client = {
+    action: vi.fn(),
+    mutation: vi.fn(),
+    query: vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<string>((resolve) => {
+            resolveIdentity = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<{ centre: string }>((resolve) => {
+            resolveGraph = resolve;
+          }),
+      ),
+  };
+  const send = readingClient(client, () => true);
+  const pending = send("me", "query", "ideaGraph:graph", {});
+  expect(client.query).toHaveBeenCalledTimes(2);
+  resolveGraph({ centre: "note:a" });
+  resolveIdentity("me");
+  await expect(pending).resolves.toEqual({ centre: "note:a" });
+
+  const mismatchClient = {
+    action: vi.fn(),
+    mutation: vi.fn(),
+    query: vi
+      .fn()
+      .mockResolvedValueOnce("other")
+      .mockResolvedValueOnce({ centre: "secret" }),
+  };
+  await expect(
+    readingClient(mismatchClient, () => true)(
+      "me",
+      "query",
+      "ideaGraph:graph",
+      {},
+    ),
+  ).rejects.toThrow("Account changed");
+});

@@ -135,91 +135,431 @@ struct IdeaGraph: Decodable {
 }
 
 @Observable @MainActor final class IdeaMapModel {
+  private struct CachedView {
+    var graph: IdeaGraph
+    var detail: IdeaGraph.Detail
+    var hints: [IdeaGraph.Reference]
+    var complete: Bool
+    var cachedAt: Date
+  }
+
+  private static let maxCachedViews = 32
+  private static let cacheTTL: TimeInterval = 120
+  private static let firstRingLimit = 7
+
   private(set) var graph: IdeaGraph?
   private(set) var detail: IdeaGraph.Detail?
+  private(set) var committedGraph: IdeaGraph?
+  private(set) var committedDetail: IdeaGraph.Detail?
   private(set) var loading = false
+  private(set) var refreshing = false
+  private(set) var dirty = false
   private(set) var issue: String?
   private(set) var history = [IdeaGraph.Reference]()
+  private(set) var forwardHistory = [IdeaGraph.Reference]()
   private var request = 0
   private var failedTarget: IdeaGraph.Reference?
   private var failedPin: String?
   private var failedBack = false
+  private var failedForward = false
   private var hints = [IdeaGraph.Reference]()
+  private var cacheOwner: String?
+  private var cache = [IdeaGraph.Reference: CachedView]()
+  private var cacheOrder = [IdeaGraph.Reference]()
+  @ObservationIgnored private var prefetchTask: Task<Void, Never>?
+  @ObservationIgnored private let prefetchNeighbors: Bool
+
+  init(prefetchNeighbors: Bool = false) {
+    self.prefetchNeighbors = prefetchNeighbors
+  }
+
+  func invalidateCache() {
+    cancelBackgroundWork()
+    cache.removeAll()
+    cacheOrder.removeAll()
+  }
+
+  func markDirty() {
+    dirty = true
+    invalidateCache()
+  }
+
+  func cancelBackgroundWork() {
+    prefetchTask?.cancel()
+    prefetchTask = nil
+  }
+
+  func waitForPrefetch() async {
+    await prefetchTask?.value
+  }
+
+  func revalidate(_ reader: AccountReader) async {
+    guard dirty || committedGraph == nil else { return }
+    dirty = false
+    await load(reader, target: committedGraph?.current?.reference, forceRefresh: true)
+  }
 
   func back(_ reader: AccountReader) async {
     guard let target = history.last else { return }
     await load(reader, target: target, goingBack: true)
   }
 
+  func forward(_ reader: AccountReader) async {
+    guard let target = forwardHistory.last else { return }
+    await load(reader, target: target, goingForward: true)
+  }
+
   func retry(_ reader: AccountReader) async {
-    await load(reader, target: failedTarget, pin: failedPin, goingBack: failedBack)
+    await load(
+      reader, target: failedTarget, pin: failedPin, goingBack: failedBack,
+      goingForward: failedForward)
   }
 
   func load(
     _ reader: AccountReader, target: IdeaGraph.Reference? = nil, pin: String? = nil,
-    goingBack: Bool = false
+    goingBack: Bool = false, goingForward: Bool = false, forceRefresh: Bool = false
   ) async {
+    cancelBackgroundWork()
+    let owner = reader.owner
+    if cacheOwner != owner {
+      resetForAccountChange(owner)
+    }
+    if pin != nil || forceRefresh {
+      invalidateCache()
+      dirty = false
+    }
+
     request += 1
     let ticket = request
-    let owner = reader.owner
-    loading = true
     issue = nil
-    defer { if request == ticket { loading = false } }
     func active() -> Bool { !Task.isCancelled && request == ticket && reader.owner == owner }
+
+    let previousGraph = committedGraph
+    let previousDetail = committedDetail
+    let previousHints = hints
+
+    if pin == nil, !forceRefresh, let target, let cached = cachedView(for: target) {
+      applyHistory(
+        next: cached.graph.current?.reference, priorOverride: previousGraph?.current?.reference,
+        goingBack: goingBack, goingForward: goingForward)
+      graph = cached.graph
+      detail = cached.detail
+      committedGraph = cached.graph
+      committedDetail = cached.detail
+      hints = cached.hints
+      loading = false
+      refreshing = false
+      if cached.complete {
+        schedulePrefetch(reader, for: cached.graph, owner: owner)
+        return
+      }
+      await hydrateSimilar(
+        reader, base: cached.graph, detail: cached.detail, target: target, owner: owner,
+        ticket: ticket)
+      return
+    }
+
+    let isColdLoad = previousGraph == nil
+
+    if isColdLoad {
+      loading = true
+    } else {
+      refreshing = true
+      if pin == nil, !forceRefresh, let target, let baseGraph = previousGraph,
+        baseGraph.nodes.contains(where: { $0.reference == target })
+      {
+        graph = Self.optimisticGraph(from: baseGraph, promoting: target)
+        detail = nil
+      } else {
+        graph = previousGraph
+        detail = previousDetail
+      }
+    }
+
+    defer {
+      if request == ticket {
+        loading = false
+        refreshing = false
+      }
+    }
+
     var args = [String: Any]()
     args["centre"] = target?.key
     args["centreVia"] = target?.via
     args["pin"] = pin
-    if pin != nil && graph?.current?.reference == target {
-      args["similar"] = hints.map(\.arguments)
+    if pin != nil && previousGraph?.current?.reference == target {
+      args["similar"] = previousHints.map(\.arguments)
     }
+
     do {
-      let base: IdeaGraph = try await reader.query("ideaGraph:graph", args)
-      guard active() else { return }
-      if let target, target.key != base.centre {
-        if goingBack { _ = history.popLast() }
-        issue = "That idea is no longer on your map."
-        failedTarget = nil
-        failedPin = nil
-        failedBack = false
-        return
-      }
+      let base: IdeaGraph
       let selected: IdeaGraph.Detail?
-      if let node = base.current {
-        selected = try await reader.query("ideaGraph:node", node.reference.arguments)
-        guard selected?.key == node.key else { throw ReaderError.changed }
+      let queryArgs = args
+      if let target {
+        async let graphRequest: IdeaGraph = reader.query("ideaGraph:graph", queryArgs)
+        async let detailRequest: IdeaGraph.Detail? = reader.query(
+          "ideaGraph:node", target.arguments)
+        base = try await graphRequest
+        guard active() else { return }
+        if target.key != base.centre {
+          loading = false
+          refreshing = false
+          if forceRefresh && base.current != nil {
+            if let fallback = base.current {
+              let fallbackDetail: IdeaGraph.Detail? = try? await reader.query(
+                "ideaGraph:node", fallback.reference.arguments)
+              guard active() else { return }
+              graph = base
+              detail = fallbackDetail
+              committedGraph = base
+              committedDetail = fallbackDetail
+              history.removeAll { $0 == target }
+              forwardHistory.removeAll { $0 == target }
+              issue = "That idea is no longer on your map."
+              failedTarget = nil
+              failedPin = nil
+              failedBack = false
+              failedForward = false
+              return
+            }
+          }
+          graph = previousGraph
+          detail = previousDetail
+          if goingBack { _ = history.popLast() }
+          if goingForward { _ = forwardHistory.popLast() }
+          issue = "That idea is no longer on your map."
+          failedTarget = nil
+          failedPin = nil
+          failedBack = false
+          failedForward = false
+          return
+        }
+        let fetchedDetail = try await detailRequest
+        guard fetchedDetail?.key == base.centre else { throw ReaderError.changed }
+        selected = fetchedDetail
       } else {
-        selected = nil
+        base = try await reader.query("ideaGraph:graph", args)
+        guard active() else { return }
+        if let node = base.current {
+          selected = try await reader.query("ideaGraph:node", node.reference.arguments)
+          guard selected?.key == node.key else { throw ReaderError.changed }
+        } else {
+          selected = nil
+        }
       }
       guard active() else { return }
-      if goingBack {
-        _ = history.popLast()
-      } else if let prior = graph?.current?.reference, prior != base.current?.reference {
-        history.append(prior)
-      }
+      applyHistory(
+        next: base.current?.reference, priorOverride: previousGraph?.current?.reference,
+        goingBack: goingBack, goingForward: goingForward)
       graph = base
       detail = selected
-      guard let node = base.current, pin == nil else { return }
+      committedGraph = base
+      committedDetail = selected
+      guard let node = base.current else { return }
+      if let selected {
+        storeCache(
+          CachedView(
+            graph: base, detail: selected, hints: pin != nil ? previousHints : [],
+            complete: pin != nil, cachedAt: .now),
+          for: node.reference)
+      }
+      guard pin == nil else {
+        schedulePrefetch(reader, for: base, owner: owner)
+        return
+      }
       hints = []
       loading = false
-      let matches: [IdeaGraph.Reference] = try await reader.invoke(
-        "action", "actions/ideaNeighbours:similar", node.reference.arguments)
-      guard active(), !matches.isEmpty else { return }
-      hints = matches
-      args["centre"] = node.key
-      args["centreVia"] = node.via
-      args["similar"] = matches.map(\.arguments)
-      let expanded: IdeaGraph = try await reader.query("ideaGraph:graph", args)
-      guard active(), expanded.current?.reference == node.reference else { return }
-      graph = expanded
+      refreshing = false
+      if let selected {
+        await hydrateSimilar(
+          reader, base: base, detail: selected, target: node.reference, owner: owner, ticket: ticket)
+      }
     } catch {
       guard active() else { return }
-      failedTarget = loading ? target : graph?.current?.reference
+      if !isColdLoad {
+        graph = previousGraph
+        detail = previousDetail
+      }
+      failedTarget = (loading || refreshing) ? target : committedGraph?.current?.reference
       failedPin = pin
-      failedBack = goingBack && loading
+      failedBack = goingBack && (loading || refreshing)
+      failedForward = goingForward && (loading || refreshing)
       issue = error.blocking(
-        loading ? "Couldn’t open the map." : "Couldn’t check for ideas with a similar meaning.")
+        (loading || refreshing)
+          ? "Couldn’t open the map." : "Couldn’t check for ideas with a similar meaning.")
     }
+  }
+
+  private func resetForAccountChange(_ owner: String?) {
+    invalidateCache()
+    cacheOwner = owner
+    graph = nil
+    detail = nil
+    committedGraph = nil
+    committedDetail = nil
+    hints = []
+    history = []
+    forwardHistory = []
+    failedTarget = nil
+    failedPin = nil
+    failedBack = false
+    failedForward = false
+    issue = nil
+    dirty = false
+  }
+
+  private func hydrateSimilar(
+    _ reader: AccountReader, base: IdeaGraph, detail: IdeaGraph.Detail,
+    target: IdeaGraph.Reference, owner: String?, ticket: Int
+  ) async {
+    func active() -> Bool { !Task.isCancelled && request == ticket && reader.owner == owner }
+    do {
+      let matches: [IdeaGraph.Reference] = try await reader.invoke(
+        "action", "actions/ideaNeighbours:similar", target.arguments)
+      guard active() else { return }
+      guard !matches.isEmpty else {
+        storeCache(
+          CachedView(graph: base, detail: detail, hints: [], complete: true, cachedAt: .now),
+          for: target)
+        schedulePrefetch(reader, for: base, owner: owner)
+        return
+      }
+      hints = matches
+      var args = [String: Any]()
+      args["centre"] = target.key
+      args["centreVia"] = target.via
+      args["similar"] = matches.map(\.arguments)
+      let expanded: IdeaGraph = try await reader.query("ideaGraph:graph", args)
+      guard active(), expanded.current?.reference == target else { return }
+      graph = expanded
+      committedGraph = expanded
+      storeCache(
+        CachedView(
+          graph: expanded, detail: detail, hints: matches, complete: true, cachedAt: .now),
+        for: target)
+      schedulePrefetch(reader, for: expanded, owner: owner)
+    } catch {
+      guard active() else { return }
+      failedTarget = committedGraph?.current?.reference
+      failedPin = nil
+      failedBack = false
+      failedForward = false
+      issue = error.blocking("Couldn’t check for ideas with a similar meaning.")
+    }
+  }
+
+  private func applyHistory(
+    next: IdeaGraph.Reference?, priorOverride: IdeaGraph.Reference? = nil, goingBack: Bool,
+    goingForward: Bool
+  ) {
+    let prior = priorOverride ?? committedGraph?.current?.reference
+    if goingBack {
+      _ = history.popLast()
+      if let prior, prior != next { forwardHistory.append(prior) }
+    } else if goingForward {
+      _ = forwardHistory.popLast()
+      if let prior, prior != next { history.append(prior) }
+    } else if let prior, prior != next {
+      history.append(prior)
+      forwardHistory.removeAll()
+    }
+  }
+
+  private func cachedView(for reference: IdeaGraph.Reference) -> CachedView? {
+    guard let entry = cache[reference] else { return nil }
+    if Date.now.timeIntervalSince(entry.cachedAt) > Self.cacheTTL {
+      cache.removeValue(forKey: reference)
+      cacheOrder.removeAll { $0 == reference }
+      return nil
+    }
+    return entry
+  }
+
+  private func storeCache(_ entry: CachedView, for reference: IdeaGraph.Reference) {
+    cache[reference] = entry
+    cacheOrder.removeAll { $0 == reference }
+    cacheOrder.append(reference)
+    while cacheOrder.count > Self.maxCachedViews {
+      let oldest = cacheOrder.removeFirst()
+      cache.removeValue(forKey: oldest)
+    }
+  }
+
+  private func schedulePrefetch(_ reader: AccountReader, for currentGraph: IdeaGraph, owner: String?)
+  {
+    cancelBackgroundWork()
+    guard prefetchNeighbors, !ProcessInfo.processInfo.isLowPowerModeEnabled,
+      let owner, reader.owner == owner
+    else { return }
+    let candidates = currentGraph.nodes
+      .filter { $0.hop == 1 && cachedView(for: $0.reference) == nil }
+      .prefix(4)
+      .map(\.reference)
+    guard !candidates.isEmpty else { return }
+    prefetchTask = Task { [weak self] in
+      for start in stride(from: 0, to: candidates.count, by: 2) {
+        guard let self, !Task.isCancelled, reader.owner == owner, self.cacheOwner == owner else {
+          return
+        }
+        let batch = Array(candidates[start..<min(start + 2, candidates.count)])
+        await withTaskGroup(of: (IdeaGraph.Reference, CachedView?).self) { group in
+          for ref in batch {
+            group.addTask { @MainActor in
+              guard !Task.isCancelled, reader.owner == owner else { return (ref, nil) }
+              var args = [String: Any]()
+              args["centre"] = ref.key
+              args["centreVia"] = ref.via
+              let queryArgs = args
+              async let g: IdeaGraph = reader.query("ideaGraph:graph", queryArgs)
+              async let d: IdeaGraph.Detail? = reader.query("ideaGraph:node", ref.arguments)
+              guard let fetchedGraph = try? await g, fetchedGraph.centre == ref.key,
+                let fetchedDetail = try? await d, fetchedDetail.key == ref.key
+              else { return (ref, nil) }
+              return (
+                ref,
+                CachedView(
+                  graph: fetchedGraph, detail: fetchedDetail, hints: [], complete: false,
+                  cachedAt: .now)
+              )
+            }
+          }
+          for await (ref, fetched) in group {
+            guard !Task.isCancelled, reader.owner == owner, self.cacheOwner == owner else {
+              return
+            }
+            if let fetched, self.cachedView(for: ref) == nil {
+              self.storeCache(fetched, for: ref)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  static func optimisticGraph(from current: IdeaGraph, promoting target: IdeaGraph.Reference)
+    -> IdeaGraph
+  {
+    let directNeighbours = Set(
+      current.edges.compactMap { edge -> String? in
+        if edge.a == target.key { return edge.b }
+        if edge.b == target.key { return edge.a }
+        return nil
+      })
+    var firstRingCount = 0
+    let nodes = current.nodes.map { node in
+      let hop: Int
+      if node.key == target.key {
+        hop = 0
+      } else if directNeighbours.contains(node.key) && firstRingCount < Self.firstRingLimit {
+        firstRingCount += 1
+        hop = 1
+      } else {
+        hop = 2
+      }
+      return IdeaGraph.Node(
+        key: node.key, kind: node.kind, label: node.label, via: node.via, hop: hop)
+    }
+    return IdeaGraph(centre: target.key, nodes: nodes, edges: current.edges)
   }
 }
 
