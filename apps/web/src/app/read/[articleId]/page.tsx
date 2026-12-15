@@ -1,11 +1,15 @@
 "use client";
 import { api } from "@marginalia/backend/convex/_generated/api";
 import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
-import { formatPages } from "@marginalia/backend/reading-pages";
+import {
+  formatPages,
+  WORDS_PER_ESTIMATED_PAGE,
+} from "@marginalia/backend/reading-pages";
 import { useAction, useMutation, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
 import {
   Check,
+  ChevronRight,
   Headphones,
   MessagesSquare,
   NotebookPen,
@@ -18,6 +22,7 @@ import { toast } from "sonner";
 import { AnnotationCard } from "@/components/annotation-card";
 import { ArticleAsk } from "@/components/article-ask";
 import { ArticleBackMatter } from "@/components/article-back-matter";
+import { ArticleRecovery } from "@/components/article-recovery";
 import { ArticleRenderer } from "@/components/article-renderer";
 import { ArticleTags } from "@/components/article-tags";
 import {
@@ -25,7 +30,7 @@ import {
   BibleReaderTools,
 } from "@/components/bible-reader-tools";
 import { BibleWordStudy } from "@/components/bible-word-study";
-import { BookUnitNav } from "@/components/book-unit-nav";
+import { BookContents, BookUnitNav } from "@/components/book-unit-nav";
 import { CompanionCard } from "@/components/companion-card";
 import { QueryBoundary } from "@/components/desk/query-boundary";
 import { ImpressionSummary } from "@/components/impression-panel";
@@ -67,7 +72,11 @@ import {
   type StudySelection,
   studyVerseElement,
 } from "@/lib/bible-study-selection";
-import { rangesOverlap } from "@/lib/bible-verses";
+import {
+  type DisplayedWord,
+  displayedWord,
+  rangesOverlap,
+} from "@/lib/bible-verses";
 import { queuedPlace } from "@/lib/checkpoint-queue";
 import {
   companionNeedsPane,
@@ -111,7 +120,7 @@ import {
   useReaderSettings,
   webSearchEnabled,
 } from "@/lib/reader-settings";
-import { articleProgress } from "@/lib/reading-clock";
+import { bookProgress } from "@/lib/reading-clock";
 import { useListen, useReadingPosition } from "@/lib/reading-modes";
 import { sanitizeHtml } from "@/lib/sanitize";
 import { type PassageSource, useSavedPassages } from "@/lib/saved-passages";
@@ -190,7 +199,9 @@ export default function ReadPage() {
   // SAFETY: the route segment is an article id, as the queries below assume
   useStartAnnotation(
     articleId as Id<"articles">,
-    isBook ? undefined : article?.annotationStatus,
+    isBook || article?.extractionStatus !== "extracted"
+      ? undefined
+      : article.annotationStatus,
   );
   const readerData = useReaderPreviews(articleKey, unit, scopeReady);
   const {
@@ -267,11 +278,13 @@ export default function ReadPage() {
     trackRun: trackStudyRun,
     forget: forgetStudy,
   } = useScriptureStudy(sourceArticle?.bible ? sourceArticle : null);
-  const [wordStudy, setWordStudy] = useState<{
-    articleKey: string;
-    reference: string;
-    selection?: string;
-  } | null>(null);
+  const [wordStudy, setWordStudy] = useState<
+    | ({
+        articleKey: string;
+        reference: string;
+      } & Partial<DisplayedWord>)
+    | null
+  >(null);
   const wordStudyOpen = wordStudy?.articleKey === articleKey;
   const closeStudy = useCallback(async () => {
     if (!(await closeScriptureStudy())) return false;
@@ -475,10 +488,11 @@ export default function ReadPage() {
     return true;
   }, [closeStudy, collapseAnswer, notesPanelOpen]);
   const requestWordStudy = useCallback(
-    async (reference: string, selection?: string) => {
-      if (!(await prepareReadingSurface())) return;
+    async (reference: string, wording?: DisplayedWord) => {
+      if (!(await prepareReadingSurface()))
+        return "Save or close the open draft before looking up a word.";
       setStudyHistoryOpen(false);
-      setWordStudy({ articleKey, reference, selection });
+      setWordStudy({ articleKey, reference, ...wording });
     },
     [articleKey, prepareReadingSurface],
   );
@@ -540,8 +554,8 @@ export default function ReadPage() {
     },
     [sourceArticle?.bible, closeStudy],
   );
-  const speechVoice = useQuery(api.userSettings.getSpeechVoice, {})?.selected;
-  const speechClip = useSpeechClip(articleKey, speechVoice);
+  const speech = useQuery(api.userSettings.getSpeechVoice, {});
+  const speechClip = useSpeechClip(articleKey, speech?.selected);
   const listen = useListen(
     articleRef,
     articleId,
@@ -550,6 +564,16 @@ export default function ReadPage() {
     article?.contentHtml,
     speechClip,
     article ? { title: article.title, author: article.author } : undefined,
+    offline.status.isOfflineMode
+      ? "offline"
+      : !speech
+        ? "loading"
+        : speech.voices.some(
+              (voice) => voice.id === speech.selected && voice.available,
+            )
+          ? "ready"
+          : "missing",
+    speech?.voices.find((voice) => voice.id === speech.selected)?.name,
   );
   useListenMediaSession(
     listen,
@@ -575,6 +599,12 @@ export default function ReadPage() {
       (total, words) => total + words,
       0,
     ) ?? article?.wordCount;
+  const pageEstimate =
+    !isBook &&
+    estimatedPageWords != null &&
+    estimatedPageWords >= WORDS_PER_ESTIMATED_PAGE
+      ? formatPages(estimatedPageWords)
+      : undefined;
   const {
     trackAnnotationOpen,
     finish,
@@ -598,6 +628,22 @@ export default function ReadPage() {
     pageSource: pageSource.config,
     timeZone: readingTimeZone,
   });
+  const recordBookProgress = useMutation(api.books.recordProgress);
+  async function completeChapter() {
+    if (unitIndex === null || !unitKey) return;
+    try {
+      await recordBookProgress({
+        articleId: articleKey,
+        unitIndex,
+        unitKey,
+        scrollPercent: 100,
+      });
+    } catch {
+      toast.error(
+        "Couldn't save your place. Check your connection and try again.",
+      );
+    }
+  }
   useBookProgress(
     articleKey,
     unitIndex,
@@ -606,11 +652,7 @@ export default function ReadPage() {
       const body = getArticleBody(articleRef.current);
       if (!body) return null;
       const rect = body.getBoundingClientRect();
-      const percent = articleProgress(
-        rect.top,
-        rect.height,
-        window.innerHeight,
-      );
+      const percent = bookProgress(rect.top, rect.height, window.innerHeight);
       if (Math.min(100, Math.floor(percent / 5) * 5) === lastBucket)
         return null;
       const geometry = paragraphGeometry(articleRef.current);
@@ -957,13 +999,21 @@ export default function ReadPage() {
                 args.range,
               )
             : null;
-        if (!selection || selection.startVerseId !== selection.endVerseId)
-          return;
-        await requestWordStudy(
+        if (
+          !body ||
+          !selection ||
+          selection.startVerseId !== selection.endVerseId
+        )
+          return "Select a word or phrase within one verse to look it up.";
+        return requestWordStudy(
           studyReferenceLabel(selection.referenceKey),
-          args.range.toString().trim(),
+          displayedWord(
+            article.bible.reference,
+            body,
+            selection.startVerseId,
+            args.range,
+          ),
         );
-        return;
       }
       const intent = ++surfaceIntent.current;
       if (
@@ -1037,7 +1087,7 @@ export default function ReadPage() {
     top: returnTo,
     jump: jumpToParagraph,
     back: backToParagraph,
-  } = useParagraphReturn(articleRef);
+  } = useParagraphReturn(articleRef, `${articleId}:${unitIndex ?? ""}`);
 
   // A plain click on a link to another page opens the link menu rather than navigating
   const articleUrl = article?.url;
@@ -1402,6 +1452,16 @@ export default function ReadPage() {
     window.addEventListener("keydown", onEscape);
     return () => window.removeEventListener("keydown", onEscape);
   }, [readerPanelOpen, back.href, router]);
+
+  async function toggleArticleAsk() {
+    const wasOpen = articleAskOpen;
+    if (!(await prepareReadingSurface())) return;
+    setStudyHistoryOpen(false);
+    setActiveAnnotation(null);
+    collapseAnswer();
+    setWideAnswerId(null);
+    setArticleAskOpen(!wasOpen);
+  }
 
   const reflectionFlush = useRef<(() => Promise<boolean>) | null>(null);
   const [doneFailed, setDoneFailed] = useState(false);
@@ -1769,8 +1829,16 @@ export default function ReadPage() {
                   : undefined
               }
             />
+          ) : isBook && outline && unitIndex !== null ? (
+            <BookContents
+              articleId={articleId}
+              outline={outline}
+              unitIndex={unitIndex}
+              epub={bookFormat === "epub"}
+            />
           ) : undefined
         }
+        unitIndex={unitIndex}
         title={article.title}
         headingElement={headingElement}
         originalUrl={article.uploadedFileName ? undefined : article.url}
@@ -1784,12 +1852,14 @@ export default function ReadPage() {
           else void requestOpenNotes();
         }}
         rating={impression?.rating ?? undefined}
-        onRate={rateArticle}
+        onRate={isBook ? undefined : rateArticle}
         loved={Boolean(isLoved)}
         onToggleLove={toggleLove}
         listening={listen.active}
         onToggleListen={toggleListen}
-        onToggleSummary={() => emitCommand("toggle-summary")}
+        onToggleSummary={
+          isBook ? undefined : () => emitCommand("toggle-summary")
+        }
         onMarkUnread={article.finishedAt === undefined ? null : handleRestore}
         onReannotate={
           isBook
@@ -1808,6 +1878,7 @@ export default function ReadPage() {
         settings={{
           settings,
           update: updateSettings,
+          paragraphCount: paragraphs.count,
           resetText,
           listening: listen.active,
           onToggleListen: toggleListen,
@@ -1828,6 +1899,13 @@ export default function ReadPage() {
               listen.active && !listen.paused && listen.status !== "failed",
             listenPaused: listen.paused,
             toggleListenPause: listen.togglePause,
+            output: {
+              mode: listen.mode,
+              local: listen.local,
+              deviceSupported: listen.deviceSupported,
+              preparation: listen.devicePreparation,
+              select: listen.setOutput,
+            },
           },
         }}
       />
@@ -1836,11 +1914,18 @@ export default function ReadPage() {
           controls are reached before the article, not after its back matter */}
       <ListenBar
         status={listen.status}
+        voice={listen.voiceName}
+        onOpenVoices={() => emitCommand("open-listening")}
+        onPlayLocal={
+          offline.status.isOfflineMode
+            ? undefined
+            : () => listen.local.choose("Maeve")
+        }
         index={listen.index}
         total={paragraphs.count}
         error={listen.error}
         needsKey={listen.needsKey}
-        deviceSupported={listen.deviceSupported}
+        deviceSupported={listen.mode === "natural" && listen.deviceSupported}
         onTogglePause={listen.togglePause}
         onPrevious={listen.previous}
         onNext={listen.next}
@@ -1885,34 +1970,52 @@ export default function ReadPage() {
           aria-expanded={articleAskOpen}
           aria-controls={articleAskOpen ? "article-question" : undefined}
           disabled={listen.active || Boolean(saveError)}
-          onClick={async () => {
-            const wasOpen = articleAskOpen;
-            if (!(await prepareReadingSurface())) return;
-            setStudyHistoryOpen(false);
-            setActiveAnnotation(null);
-            collapseAnswer();
-            setWideAnswerId(null);
-            setArticleAskOpen(!wasOpen);
-          }}
+          onClick={toggleArticleAsk}
         >
           <MessagesSquare size={19} />
           Ask
         </button>
         <button onClick={() => void requestOpenNotes()}>
-          <NotebookPen size={19} />
-          Notes
-          {noteCount || readerData.hasMore
-            ? ` · ${noteCount}${readerData.hasMore ? "+" : ""}`
-            : ""}
+          <span className="relative">
+            <NotebookPen size={19} />
+            {alongsideAnchor && marginMode !== "sidenotes" && (
+              <span
+                role="status"
+                title="Reading ahead"
+                className="absolute -right-1.5 -top-0.5 size-1.5 rounded-full bg-[var(--pencil)] motion-safe:animate-pulse"
+              >
+                <span className="sr-only">Reading ahead</span>
+              </span>
+            )}
+          </span>
+          <span>
+            Notes
+            {noteCount || readerData.hasMore
+              ? ` · ${noteCount}${readerData.hasMore ? "+" : ""}`
+              : ""}
+          </span>
         </button>
         <button onClick={toggleListen} aria-pressed={listen.active}>
           <Headphones size={19} />
           {listen.active ? "Stop" : "Listen"}
         </button>
-        {article?.finishedAt === undefined ? (
-          <button disabled={finishing} onClick={handleDone}>
+        {isBook && unitIndex !== null && outline?.[unitIndex + 1] ? (
+          <Link
+            href={`/read/${articleId}?unit=${unitIndex + 1}`}
+            aria-label={`Next, ${outline[unitIndex + 1].title}`}
+            prefetch={false}
+            onNavigate={completeChapter}
+          >
+            <ChevronRight size={19} aria-hidden />
+            Next
+          </Link>
+        ) : article?.finishedAt === undefined ? (
+          <button
+            disabled={finishing}
+            onClick={isBook ? completeChapter : handleDone}
+          >
             <Check size={19} />
-            {finishing ? "Saving…" : "Done"}
+            {finishing ? "Saving…" : isBook ? "Finish book" : "Done"}
           </button>
         ) : (
           <button onClick={handleRestore}>
@@ -2083,10 +2186,21 @@ export default function ReadPage() {
                         }
                       : undefined,
                 })}
-                {!isBook && estimatedPageWords != null
-                  ? ` · About ${formatPages(estimatedPageWords)} estimated pages`
+                {pageEstimate
+                  ? ` · About ${pageEstimate} ${pageEstimate === "1" ? "page" : "pages"}`
                   : ""}
               </p>
+              {article.readingList && (
+                <p className="mt-2 font-sans text-[13px] text-[var(--ink-muted)]">
+                  {[
+                    article.readingList.source,
+                    article.readingList.folder,
+                    ...(article.readingList.tags ?? []),
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </p>
+              )}
               {feed && <ReaderSource key={feed._id} feed={feed} />}
               {(pageSource.message || pageTrackingUnavailable) && (
                 <p
@@ -2156,6 +2270,20 @@ export default function ReadPage() {
               dir="auto"
               lang={bibleDisplay?.primary?.language}
             >
+              {!isBook &&
+                !article.bible &&
+                !article.uploadedFileName &&
+                !article.content &&
+                !article.contentHtml &&
+                article.extractionStatus !== "extracted" && (
+                  <ArticleRecovery
+                    key={articleId}
+                    articleId={articleKey}
+                    title={article.title}
+                    url={article.url}
+                    pending={article.extractionStatus === "pending"}
+                  />
+                )}
               <ArticleRenderer
                 content={article.content ?? ""}
                 contentHtml={article.contentHtml ?? ""}
@@ -2180,6 +2308,11 @@ export default function ReadPage() {
                   outline={outline}
                   summaries={summaries}
                   epub={bookFormat === "epub"}
+                  finished={article.finishedAt !== undefined}
+                  onComplete={completeChapter}
+                  onAsk={
+                    listen.active || saveError ? undefined : toggleArticleAsk
+                  }
                 />
               )}
               {!isBook && (
@@ -2396,17 +2529,17 @@ export default function ReadPage() {
             studyHistoryOpen ||
             activeAnnotation ||
             notesPanelOpen ||
-            backMatterInView ||
-            frontMatterInView ||
             listen.active ||
             saveError,
         )}
+        hideTrigger={backMatterInView || Boolean(!isBook && frontMatterInView)}
         onAsk={async (question) => {
-          if (!(await prepareReadingSurface())) return;
+          if (!(await prepareReadingSurface())) return false;
           setStudyHistoryOpen(false);
           savedAnswer.cancel();
           setActiveAnnotation(null);
           companion.startArticle(question);
+          return true;
         }}
         depth={settings.answerDepth}
         onDepthChange={(answerDepth) => updateSettings({ answerDepth })}
@@ -2418,7 +2551,13 @@ export default function ReadPage() {
         onOpen={openAnswer}
       />
 
-      <ReaderReturnChip entry={returnTo} onBack={backToParagraph} />
+      <div
+        className={
+          listen.active || articleAskOpen ? "hidden sm:contents" : "contents"
+        }
+      >
+        <ReaderReturnChip entry={returnTo} onBack={backToParagraph} />
+      </div>
       {leavingLink ? (
         <ReaderLinkMenu
           key={leavingLink.href}
@@ -2432,14 +2571,15 @@ export default function ReadPage() {
       {wordStudy?.articleKey === articleKey && (
         <ReaderPane
           title={
-            wordStudy.selection
-              ? `Word study · ${wordStudy.selection}`
+            wordStudy.selectedText
+              ? `Word study · ${wordStudy.selectedText}`
               : "Original-language word study"
           }
           focusFallback={articleRef}
           style={{
             "--reader-pane-size": `${settings.size}px`,
             "--reader-leading": `${LINE_HEIGHTS[settings.spacing]}`,
+            "--reader-font": TYPEFACE_FAMILIES[settings.typeface],
             fontFamily: TYPEFACE_FAMILIES[settings.typeface],
           }}
           onClose={() => {
@@ -2449,9 +2589,11 @@ export default function ReadPage() {
         >
           <div className="text-[length:var(--reader-size)] leading-[var(--reader-leading)]">
             <BibleWordStudy
-              key={`${wordStudy.reference}:${wordStudy.selection ?? ""}`}
+              key={`${wordStudy.reference}:${wordStudy.selectedText ?? ""}`}
               reference={wordStudy.reference}
-              selectedText={wordStudy.selection}
+              selectedText={wordStudy.selectedText}
+              sentence={wordStudy.sentence}
+              offset={wordStudy.offset}
             />
           </div>
         </ReaderPane>

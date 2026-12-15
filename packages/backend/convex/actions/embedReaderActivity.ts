@@ -3,6 +3,7 @@ import { v } from "convex/values";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { internalAction } from "../_generated/server";
+import { isDeviceAnswer } from "../lib/localContext";
 import { embedForLibrary } from "../lib/router";
 
 // Highlights and Ask / Explain / Simplify threads are embedded so the
@@ -39,7 +40,7 @@ export const embedThread = internalAction({
       internal.companionThreads.getByIdInternal,
       args,
     );
-    if (!row) return;
+    if (!row || isDeviceAnswer(row.model)) return;
     const firstAnswer =
       row.turns.find((t) => t.role === "assistant")?.content ?? "";
     const followUps = row.turns

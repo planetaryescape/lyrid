@@ -107,6 +107,7 @@ export function AuthGate({
   );
   // Only these static notices are public; every reading route stays gated.
   if (
+    pathname === "/support" ||
     pathname === "/privacy" ||
     pathname === "/terms" ||
     pathname === "/help/deep-study" ||

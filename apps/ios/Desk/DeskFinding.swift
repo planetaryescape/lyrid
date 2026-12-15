@@ -138,9 +138,10 @@ struct DeskPassages: Decodable, Sendable {
       ]
       return found
     }
-    if ask.scope != .articles { found.steps.insert(.passages) }
+    let exact = (source as? AccountReader)?.deviceAnswers == true
+    if !exact && ask.scope != .articles { found.steps.insert(.passages) }
     guard ask.scope != .bible else { return found }
-    found.steps.formUnion([.articles, .notes, .reasons])
+    found.steps.formUnion(exact ? [.notes] : [.articles, .notes, .reasons])
     async let named: [DeskMatch] = source.query("titleSearch:matchTitles", ["query": ask.topic])
     async let mentioned: [DeskMatch] = source.query("titleSearch:matchText", ["query": ask.topic])
     let titled = try await named.filter { $0.names(ask.topic) }

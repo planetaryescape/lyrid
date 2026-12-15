@@ -19,7 +19,9 @@ import {
 } from "@/components/settings-controls";
 import { SettingsPage, SettingsSection } from "@/components/settings-section";
 import { SourceLink } from "@/components/source-link";
+import { VoiceProviders } from "@/components/voice-providers";
 import { authClient } from "@/lib/auth-client";
+import { notifyAccountDeleted } from "@/lib/ios-reader";
 import {
   deleteAccountOfflineData,
   signOutAndClearOffline,
@@ -72,6 +74,18 @@ export default function AccountPage() {
         <>
           {reader?.email ?? session?.user.email}
           {reader?.isOwner && " · Owner"}
+          {reader && !reader.isOwner && (
+            <>
+              {" "}
+              ·{" "}
+              <a
+                href="#delete-account"
+                className="underline underline-offset-4"
+              >
+                Delete my account
+              </a>
+            </>
+          )}
         </>
       }
     >
@@ -338,6 +352,7 @@ export default function AccountPage() {
       </SettingsSection>
 
       <AiProviders />
+      <VoiceProviders />
       <FeedbackPreferences />
       <OfflineLibrarySettings />
 
@@ -359,7 +374,8 @@ function DeleteAccount() {
     setBusy(true);
     setError("");
     try {
-      await deleteMine({ confirmation: typed });
+      const deleted = await deleteMine({ confirmation: typed });
+      notifyAccountDeleted(deleted);
       await (readerId
         ? deleteAccountOfflineData(readerId)
         : signOutAndClearOffline()
@@ -375,9 +391,10 @@ function DeleteAccount() {
   };
   return (
     <SettingsSection
+      id="delete-account"
       title="Delete my account"
-      className="mt-16"
-      description="Removes your library, notes, highlights, saved keys, app tokens and Readwise connection, then your sign-in. This can't be undone."
+      className="mt-16 scroll-mt-20"
+      description="This ends access now. We then remove your library, notes, saved keys, connections and sign-in records. In the iOS app, this also removes this account’s downloads on this device, including unsynced changes. Other devices and backups can keep copies. You can’t undo deletion."
     >
       <label className="block text-sm">
         Type {CONFIRM} to confirm

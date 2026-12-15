@@ -95,6 +95,15 @@ describe("buildQueue", () => {
     );
   });
 
+  it("uses the title as the short first clip and keeps the opening paragraph together", () => {
+    const paragraph = long(32);
+    const queue = buildQueue([paragraph], 0, "en", "A title.", 1000);
+    expect(queue.map((item) => item.text)).toEqual([
+      "A title.",
+      paragraph.text,
+    ]);
+  });
+
   it("caps a long title too", () => {
     const title = `${"A very long title ".repeat(40)}ends here.`;
     const queue = buildQueue([prose(0)], 0, "en", title);

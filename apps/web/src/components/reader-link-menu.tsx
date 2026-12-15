@@ -28,6 +28,7 @@ export function ReaderLinkMenu({
   const saveArticle = useMutation(api.savedArticles.save);
 
   const [state, setState] = useState<SaveState>("idle");
+  const [needsText, setNeedsText] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<{
@@ -125,13 +126,15 @@ export function ReaderLinkMenu({
     try {
       // The lookup says whether the link is already in the library; only a new
       // link is imported, and then saved like any other
-      const articleId = found
-        ? found._id
-        : (await addByUrl({ url: link.href })).articleId;
+      const result = found ?? (await addByUrl({ url: link.href }));
+      const articleId = "_id" in result ? result._id : result.articleId;
       if (!found) invalidateTopicSearchCache();
       await saveArticle({ articleId });
       invalidateTopicSearchCache();
-      if (mounted.current) setState("saved");
+      if (mounted.current) {
+        setNeedsText(result.needsText === true);
+        setState("saved");
+      }
     } catch (err) {
       if (!mounted.current) return;
       setState("failed");
@@ -198,6 +201,14 @@ export function ReaderLinkMenu({
           </span>
         ) : null}
       </button>
+      {isSaved && (needsText || found?.needsText) && (
+        <p
+          role="status"
+          className="px-2.5 pb-2 text-xs text-[var(--reader-muted)]"
+        >
+          Only the link is saved. Open it from Saved to paste the article text.
+        </p>
+      )}
       {error ? (
         <p role="alert" className="px-2.5 pb-1 text-xs text-[var(--danger)]">
           {error}

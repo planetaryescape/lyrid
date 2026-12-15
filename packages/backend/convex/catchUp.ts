@@ -14,6 +14,7 @@ import {
   query,
 } from "./functions";
 import { hasLibraryIndexText } from "./lib/importJobs";
+import { isDeviceAnswer } from "./lib/localContext";
 import { embeddingProvider } from "./lib/providers";
 import { readerProviders } from "./lib/readerAI";
 import { spendReaderLimit } from "./limits";
@@ -266,7 +267,10 @@ async function scan(
                 : q.eq("userId", userId).gt("_creationTime", after),
             )
             .take(1),
-        (row) => (!row.embedding ? { kind: "thread", id: row._id } : null),
+        (row) =>
+          !row.embedding && !isDeviceAnswer(row.model)
+            ? { kind: "thread", id: row._id }
+            : null,
         cursor,
         budget,
       );

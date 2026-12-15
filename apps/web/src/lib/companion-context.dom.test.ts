@@ -5,7 +5,11 @@ import {
   MAX_CONTEXT_CHARS,
 } from "@marginalia/backend/local-context";
 import { expect, it } from "vitest";
-import { companionContext, isSummarySelection } from "./companion-context";
+import {
+  companionContext,
+  isSummarySelection,
+  passageSentence,
+} from "./companion-context";
 
 it("distinguishes summary prose from verse wording and rejects a mixed selection", () => {
   const container = document.createElement("div");
@@ -45,6 +49,33 @@ it("uploads only selected original-index neighbours and excludes inline UI", () 
     companionContext(container, { mode: "article", paragraphIndex: null })
       .paragraphs,
   ).toHaveLength(300);
+});
+
+it("keeps the selected usage for a passage question as well as a definition", () => {
+  const container = document.createElement("div");
+  container.innerHTML =
+    '<div data-article-body><p data-para="1">He caught a bass. She played the bass.</p></div>';
+  const selection = { paragraphIndex: 0, selection: "bass", occurrence: 1 };
+  expect(passageSentence(container, selection)).toBe("She played the bass.");
+  for (const mode of ["define", "explain", "simplify"] as const) {
+    expect(companionContext(container, { ...selection, mode }).sentence).toBe(
+      "She played the bass.",
+    );
+  }
+});
+
+it("knows which word to underline when the sentence itself repeats it", () => {
+  const container = document.createElement("div");
+  const line = "A bass sang a bass part.";
+  container.innerHTML = '<div data-article-body><p data-para="1"></p></div>';
+  container.querySelector("p")!.textContent = line;
+  const result = companionContext(container, {
+    mode: "define",
+    paragraphIndex: 0,
+    selection: "bass",
+    occurrence: 1,
+  });
+  expect(result.sentenceOffset).toBe(line.lastIndexOf("bass"));
 });
 
 it("bounds huge local packets around the actual repeated occurrence and retains its sentence", () => {

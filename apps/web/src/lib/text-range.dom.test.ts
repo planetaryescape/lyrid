@@ -94,13 +94,20 @@ describe("findOccurrenceRange", () => {
     );
   });
 
-  it("keeps the exact-case first-match lookup when there's no occurrence, or it can't be found", () => {
+  it("keeps the exact-case first match for answers saved without an occurrence", () => {
     const { root, paragraph } = bass();
-    const first = findTextRange(root, "bass", paragraph);
-    for (const occurrence of [undefined, 9])
-      expect(
-        startOf(findOccurrenceRange(root, "bass", paragraph, occurrence)),
-      ).toBe(startOf(first));
+    expect(
+      startOf(findOccurrenceRange(root, "bass", paragraph, undefined)),
+    ).toBe(startOf(findTextRange(root, "bass", paragraph)));
+  });
+
+  it("never moves a saved answer to a different meaning when its occurrence disappears", () => {
+    const { root, paragraph } = bass();
+    expect(findOccurrenceRange(root, "bass", paragraph, 9)).toBeNull();
+    expect(findOccurrenceRange(root, "bass", null, 1)).toBeNull();
+    expect(
+      findOccurrenceRange(root, "bass", document.createElement("p"), 0),
+    ).toBeNull();
   });
 });
 

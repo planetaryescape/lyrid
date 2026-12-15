@@ -6,6 +6,7 @@ import { underlyingAIError } from "../lib/aiModels";
 import { parseBibleReference } from "../lib/bible";
 import { fetchBiblePassage } from "../lib/bibleProvider";
 import { sharedBibleCache } from "../lib/bibleResourceCache";
+import { CHATGPT_MODEL_PREFIX } from "../lib/providers";
 import { interruptible, requestAttempt } from "../lib/requestControl";
 import { loadReaderAI } from "../lib/router";
 import {
@@ -192,18 +193,22 @@ export const generate = internalAction({
       return true;
     };
     try {
-      const ai = await loadReaderAI(ctx, claim.userId, {
-        signal: attempt.signal,
-      });
-      const target = ai.chain("deep", { plan: false })[0];
-      if (!target || target.id !== claim.modelId)
-        throw new Error("Study model changed.");
-      if (target.provider === "chatgpt") {
+      if (claim.modelId.startsWith(CHATGPT_MODEL_PREFIX)) {
         failureCode = "model_output_limit_unavailable";
         throw new Error(
           "Configured model cannot enforce the Study output token limit.",
         );
       }
+      const ai = await loadReaderAI(ctx, claim.userId, {
+        signal: attempt.signal,
+      });
+      const target = ai.chain("deep", { plan: false })[0];
+      if (
+        !target ||
+        target.id !== claim.modelId ||
+        target.provider === "chatgpt"
+      )
+        throw new Error("Study model changed.");
       const ref = selectedReference(claim.selection, claim.articleReference);
       phase = "retrieval";
       const contextRef = parseBibleReference(`${ref.book} ${ref.chapter}`);

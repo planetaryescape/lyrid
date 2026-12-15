@@ -9,6 +9,7 @@
 	<key>keychain-access-groups</key>
 	<array>
 		<string>$(AppIdentifierPrefix)xyz.planetaryescape.Marginalia.inbox</string>
+		<string>$(AppIdentifierPrefix)xyz.planetaryescape.Marginalia</string>
 	</array>
 </dict>
 </plist>

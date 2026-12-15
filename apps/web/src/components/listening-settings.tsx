@@ -1,11 +1,20 @@
 "use client";
 import { api } from "@marginalia/backend/convex/_generated/api";
 import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
-import type { NarrationKind } from "@marginalia/backend/narration";
+import {
+  type NarrationKind,
+  VOICE_SAMPLE,
+} from "@marginalia/backend/narration";
 import { useMutation, useQuery } from "convex/react";
 import { Play, Square } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { InlineError } from "@/components/in-place";
 import { failureSentence } from "@/lib/failure-copy";
 import {
@@ -14,6 +23,15 @@ import {
   MIN_SPEED,
   SPEED_STEP,
 } from "@/lib/listen-speed";
+import {
+  isLocalVoice,
+  LOCAL_VOICES,
+  type LocalVoice,
+  localSpeech,
+  localVoiceNames,
+  onVoiceProgress,
+  voiceProgress,
+} from "@/lib/local-voices";
 import { createTextPreparer } from "@/lib/narration-preparation";
 import { SILENT_CLIP, trackSpeechRequest } from "@/lib/use-natural-voice";
 import { requestSpeechClip } from "@/lib/use-speech-clip";
@@ -29,10 +47,22 @@ export interface VoiceSampleSource {
   listenPlaying: boolean;
   listenPaused: boolean;
   toggleListenPause: () => void;
+  output?: {
+    mode: "natural" | "device";
+    deviceSupported: boolean;
+    local?: {
+      selected: LocalVoice | null;
+      ready?: boolean;
+      prepared?: () => void;
+      choose: (voice: LocalVoice) => void;
+    };
+    preparation?: { enabled: boolean; change: (enabled: boolean) => void };
+    select: (mode: "natural" | "device") => void;
+  };
 }
 
 type Sampling = { voice: string; token: number };
-type SampleRequest = Sampling & { text: string; kind: NarrationKind };
+type SampleRequest = Sampling & { text: string | null; kind: NarrationKind };
 
 // One sample request at a time, across closing and reopening settings: a
 // request already sent can't be called back, so it keeps the turn until it
@@ -41,10 +71,6 @@ type SampleRequest = Sampling & { text: string; kind: NarrationKind };
 let sampleInFlight = false;
 let nextSample: (() => void) | null = null;
 
-/**
- * Settings › Listening (03-voices-and-providers): the Kokoro voices as a radio
- * group, each with a sample read from the paragraph the reader is on.
- */
 export function ListeningSettings({
   sample,
   speed,
@@ -56,8 +82,15 @@ export function ListeningSettings({
   onAddKey: () => void;
 }) {
   const choice = useQuery(api.userSettings.getSpeechVoice, {});
-  const capabilities = useQuery(api.providerCredentials.capabilities, {});
-  const noKey = capabilities?.providers.includes("openrouter") === false;
+  const noKey = choice && !choice.voices.some((v) => v.available);
+  const deviceChosen = sample?.output?.mode === "device";
+  const local = sample?.output?.local;
+  const [usePassage, setUsePassage] = useState(false);
+  const progress = useSyncExternalStore(
+    onVoiceProgress,
+    voiceProgress,
+    () => null,
+  );
   const sampleArticleId = sample?.articleId;
   const prepare = useMemo(
     () => (sampleArticleId ? createTextPreparer(sampleArticleId) : undefined),
@@ -78,7 +111,13 @@ export function ListeningSettings({
   const [chooseFailed, setChooseFailed] = useState<string | null>(null);
   const choose = (voice: string) => {
     setChooseFailed(null);
-    setVoice({ voice }).catch(() => setChooseFailed(voice));
+    if (local && isLocalVoice(voice)) {
+      local.choose(voice);
+      return;
+    }
+    setVoice({ voice })
+      .then(() => sample?.output?.select("natural"))
+      .catch(() => setChooseFailed(voice));
   };
 
   const [sampling, setSampling] = useState<Sampling | null>(null);
@@ -87,6 +126,11 @@ export function ListeningSettings({
     message: string;
   } | null>(null);
   const audio = useRef<HTMLAudioElement | null>(null);
+  const rate = useRef(speed?.value ?? 1);
+  useEffect(() => {
+    rate.current = speed?.value ?? 1;
+    if (audio.current) audio.current.playbackRate = rate.current;
+  }, [speed?.value]);
   const url = useRef<string | null>(null);
   const tokens = useRef(0);
   const listen = useRef(sample);
@@ -152,8 +196,8 @@ export function ListeningSettings({
     const next = {
       voice,
       token,
-      text: sample.text(),
-      kind: sample.kind?.() ?? "prose",
+      text: usePassage ? sample.text() : null,
+      kind: usePassage ? (sample.kind?.() ?? "prose") : "prose",
     };
     if (sampleInFlight)
       nextSample = () => {
@@ -169,28 +213,38 @@ export function ListeningSettings({
     sampleInFlight = true;
     const controller = new AbortController();
     waiting.current = controller;
-    trackSpeechRequest(async () => {
+    const accountSample = async () => {
+      if (!text) {
+        const bytes = await requestSpeechClip({ voice });
+        return new Blob([bytes], { type: "audio/mpeg" });
+      }
       const spoken = prepare
         ? await prepare(text, controller.signal, kind)
         : text;
       controller.signal.throwIfAborted();
-      return requestSpeechClip({
+      const bytes = await requestSpeechClip({
         articleId: reader.articleId,
         text: spoken,
         voice,
       });
-    }, controller.signal)
+      return new Blob([bytes], { type: "audio/mpeg" });
+    };
+    const recording = isLocalVoice(voice)
+      ? localSpeech(text ?? VOICE_SAMPLE, voice, controller.signal)
+      : trackSpeechRequest(accountSample, controller.signal);
+    recording
       .then((bytes) => {
         if (tokens.current !== token) return;
-        const clip = URL.createObjectURL(
-          new Blob([bytes], { type: "audio/mpeg" }),
-        );
+        if (isLocalVoice(voice)) local?.prepared?.();
+        const clip = URL.createObjectURL(bytes);
         url.current = clip;
         // The priming clip's own end must not count as the sample's
         element.onended = () => {
           if (tokens.current === token && url.current === clip) silence();
         };
+        element.defaultPlaybackRate = rate.current;
         element.src = clip;
+        element.playbackRate = rate.current;
         return element.play();
       })
       .catch((error: unknown) => {
@@ -209,23 +263,111 @@ export function ListeningSettings({
       });
   };
 
-  const voices = choice?.voices ?? [];
-  const disabled = noKey || !choice;
+  const voices = [
+    ...(local
+      ? localVoiceNames.map((name) => ({
+          name,
+          id: name,
+          character: LOCAL_VOICES[name],
+          provider: "On device",
+          available: true,
+          centsPerHour: 0,
+        }))
+      : []),
+    ...(choice?.voices ?? []),
+  ];
 
   return (
     <div className="mt-4 space-y-3.5">
-      <p className="text-[12.5px] leading-relaxed text-[var(--reader-muted)]">
-        The voice that reads to you when you press Listen.
-      </p>
+      {sample && (
+        <label className="flex min-h-11 items-center justify-between gap-3 text-[13px]">
+          Preview with
+          <select
+            className="max-w-[65%] rounded-lg border border-[var(--reader-border-strong)] bg-[var(--reader-surface)] px-2 py-1.5 text-[var(--reader-fg)]"
+            value={usePassage ? "passage" : "sample"}
+            onChange={(event) => {
+              silence();
+              setUsePassage(event.target.value === "passage");
+            }}
+          >
+            <option value="sample">Sample text</option>
+            <option value="passage">This passage</option>
+          </select>
+        </label>
+      )}
+      {local && (
+        <p className="text-[12px] leading-relaxed text-[var(--reader-fg-soft)]">
+          {local.ready
+            ? "English voices are ready here. Your text stays on this device."
+            : "English voices run here. The first play downloads about 71 MB. Your text stays on this device."}
+        </p>
+      )}
+      {sample?.output?.deviceSupported && (
+        <label className="flex min-h-11 cursor-pointer items-center gap-2.5 px-2.5 text-[13px]">
+          <input
+            type="radio"
+            name="listening-voice"
+            value="device"
+            checked={deviceChosen}
+            onChange={() => {
+              silence();
+              sample.output?.select("device");
+            }}
+            className="accent-[var(--reader-fg)]"
+          />
+          <span>Device voice</span>
+          <span className="ml-auto text-xs text-[var(--reader-muted)]">
+            This browser
+          </span>
+        </label>
+      )}
+      {deviceChosen && sample?.output?.preparation && (
+        <label className="flex items-start gap-2.5 px-2.5 py-1 text-[13px]">
+          <input
+            type="checkbox"
+            className="mt-1 accent-[var(--reader-fg)]"
+            checked={sample.output.preparation.enabled}
+            onChange={(event) =>
+              sample.output?.preparation?.change(event.target.checked)
+            }
+          />
+          <span>
+            Prepare this text with AI
+            <span className="block text-xs text-[var(--reader-muted)]">
+              Send passages to a connected text model for punctuation and code
+              explanations. Charges can apply. Leave off for offline speech.
+            </span>
+          </span>
+        </label>
+      )}
+      {choice && !noKey && (
+        <p
+          id="listening-sample-hint"
+          className="text-[12px] leading-relaxed text-[var(--reader-fg-soft)]"
+        >
+          {usePassage
+            ? "Account previews send this passage to your providers. Text preparation may cost extra."
+            : "Account previews use your key and may cost extra. They only read the sample."}
+        </p>
+      )}
+      {progress !== null && isLocalVoice(sampling?.voice ?? null) && (
+        <p role="status" className="text-[12px] text-[var(--reader-fg-soft)]">
+          {progress === 100
+            ? "Preparing voice…"
+            : `Loading voice · ${progress}%`}
+        </p>
+      )}
       <div
         role="radiogroup"
         aria-label="Voice"
         aria-describedby={noKey ? undefined : "listening-sample-hint"}
-        aria-disabled={disabled || undefined}
-        className={cn("space-y-0.5", noKey && "opacity-50")}
+        aria-disabled={(!local && noKey) || undefined}
+        className="max-h-[min(38dvh,26rem)] space-y-0.5 overflow-y-auto overscroll-contain"
       >
         {voices.map((voice) => {
-          const checked = choice?.selected === voice.id;
+          const checked =
+            !deviceChosen && (local?.selected ?? choice?.selected) === voice.id;
+          const disabled = !voice.available;
           const playing = sampling?.voice === voice.id;
           return (
             <div
@@ -244,7 +386,10 @@ export function ListeningSettings({
                   value={voice.id}
                   checked={checked}
                   disabled={disabled}
-                  onChange={() => choose(voice.id)}
+                  onChange={() => {
+                    silence();
+                    choose(voice.id);
+                  }}
                   onKeyDown={(event) => {
                     // Arrows choose; Space, which would only re-check it, plays it
                     if (event.key !== " ") return;
@@ -253,25 +398,36 @@ export function ListeningSettings({
                   }}
                   className="accent-[var(--reader-fg)]"
                 />
-                <span
-                  className={cn(
-                    "truncate text-[13px]",
-                    checked
-                      ? "font-semibold text-[var(--reader-fg)]"
-                      : "text-[var(--reader-fg-soft)]",
-                  )}
-                >
-                  {voice.name}
-                </span>
-                <span className="ml-auto shrink-0 text-[11.5px] text-[var(--reader-muted)]">
-                  {voice.character}
+                <span className="min-w-0 flex-1 py-1.5">
+                  <span
+                    className={cn(
+                      "flex flex-wrap items-baseline justify-between gap-x-1 text-[13px]",
+                      checked
+                        ? "font-semibold text-[var(--reader-fg)]"
+                        : "text-[var(--reader-fg-soft)]",
+                    )}
+                  >
+                    <span className="break-words [overflow-wrap:anywhere]">
+                      {voice.name}
+                    </span>
+                    <span className="text-[11.5px] font-normal tabular-nums">
+                      {disabled
+                        ? "Disconnected"
+                        : isLocalVoice(voice.id)
+                          ? "Free"
+                          : voice.centsPerHour == null
+                            ? "Custom rate"
+                            : `~$${(voice.centsPerHour / 100).toFixed(2)}/h`}
+                    </span>
+                  </span>
+                  <span className="block text-[11.5px] leading-snug text-[var(--reader-muted)] [overflow-wrap:anywhere]">
+                    {voice.character} · {voice.provider}
+                  </span>
                 </span>
               </label>
               <button
                 type="button"
-                // Space on the voice plays it, so the buttons stay out of Tab order
-                tabIndex={-1}
-                disabled={disabled}
+                disabled={disabled || !sample}
                 onClick={() => toggleSample(voice.id)}
                 aria-label={
                   playing
@@ -326,32 +482,16 @@ export function ListeningSettings({
           onRetry={() => toggleSample(sampleError.voice)}
         />
       )}
-      {noKey ? (
-        <p className="text-[12.5px] leading-relaxed text-[var(--reader-fg-soft)]">
-          <Link
-            href="/account"
-            onClick={onAddKey}
-            className="inline-flex min-h-11 items-center underline underline-offset-2 sm:min-h-0"
-          >
-            Add an OpenRouter key in Your account
-          </Link>{" "}
-          to use these voices. Without an AI key, the device voice uses basic
-          text cleanup only.
-        </p>
-      ) : (
-        <p
-          id="listening-sample-hint"
-          className="text-[11.5px] leading-relaxed text-[var(--reader-muted)]"
+      <p className="text-[12.5px] leading-relaxed text-[var(--reader-fg-soft)]">
+        <Link
+          href="/account#voice-providers"
+          onClick={onAddKey}
+          className="inline-flex min-h-11 items-center underline underline-offset-2 sm:min-h-0"
         >
-          Uses your OpenRouter key, about 3 cents an hour for any of these
-          voices. Play, or Space on a voice, reads the paragraph you're on.
-          While listening, the clip playing finishes in the old voice and the
-          next one is in the new voice. Your Quick AI model prepares passages
-          before this synthetic voice reads them, with additional provider
-          charges. Code is explained; images use source descriptions, not
-          guessed visual details. The original article stays unchanged.
-        </p>
-      )}
+          {noKey ? "Connect a voice in Your account" : "Manage voice providers"}
+        </Link>
+        {noKey && !local && " or use the device voice."}
+      </p>
     </div>
   );
 }

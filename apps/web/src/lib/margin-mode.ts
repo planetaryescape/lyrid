@@ -16,11 +16,14 @@ export function marginModeFor(innerWidth: number, gutter: number): MarginMode {
 
 /** Space right of the article that the docked notes pane doesn't cover. */
 export function measureGutter(article: HTMLElement): number {
+  const reflow = article.closest(".reader-reflow");
   const notesInset =
+    (reflow && Number.parseFloat(getComputedStyle(reflow).paddingRight)) ||
     Number.parseFloat(
       getComputedStyle(document.documentElement).getPropertyValue(
         "--notes-inset",
       ),
-    ) || 0;
+    ) ||
+    0;
   return window.innerWidth - notesInset - article.getBoundingClientRect().right;
 }

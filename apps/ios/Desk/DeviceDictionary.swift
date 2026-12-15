@@ -18,8 +18,9 @@ struct DeviceDictionary: View {
   static func entries(_ stories: [Story], matching query: String) -> [Entry] {
     let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
     var entries = [Entry]()
-    for item in stories where item.accountID == nil {
-      for record in item.dictionaryLookups ?? [] {
+    for item in stories {
+      for record in item.dictionaryLookups ?? []
+      where item.accountID == nil || record.localOnly == true {
         if term.isEmpty || record.word.localizedStandardContains(term)
           || record.sense.localizedStandardContains(term)
           || record.sentence.localizedStandardContains(term)

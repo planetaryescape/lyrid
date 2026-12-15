@@ -199,9 +199,15 @@ export async function buildMarginaliaContext(
   const uniqueInputs = [...new Set(inputs)];
   // One existing provider batch, with exact-input deduplication only.
   const uniqueVectors = embedder
-    ? await embedTexts(embedder, uniqueInputs)
+    ? await embedTexts(embedder, uniqueInputs).catch(() => {
+        embedder.signal?.throwIfAborted();
+        console.warn(
+          "Continuing without library recall because embeddings are unavailable",
+        );
+        return [];
+      })
     : [];
-  const vectors = embedder
+  const vectors = uniqueVectors.length
     ? inputs.map((input) => uniqueVectors[uniqueInputs.indexOf(input)])
     : [];
   const matches = await searchAll(ctx, userId, vectors, labels);

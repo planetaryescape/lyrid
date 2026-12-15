@@ -5,6 +5,7 @@
 
 export interface ReturnEntry {
   scrollY: number;
+  offset?: number;
   /** Zero-based index of the paragraph at the top of the page when the jump started. */
   paragraph: number;
 }
@@ -20,9 +21,11 @@ export function pushReturn(
   stack: ReturnEntry[],
   entry: ReturnEntry,
   viewport: number,
+  currentTop?: number,
 ): ReturnEntry[] {
   const top = stack[stack.length - 1];
-  if (top && Math.abs(top.scrollY - entry.scrollY) <= viewport) return stack;
+  if (top && Math.abs((currentTop ?? top.scrollY) - entry.scrollY) <= viewport)
+    return stack;
   return [...stack, entry].slice(-MAX_RETURN_ENTRIES);
 }
 
@@ -34,8 +37,10 @@ export function returnedTo(
   stack: ReturnEntry[],
   scrollY: number,
   viewport: number,
+  currentTop?: number,
 ): ReturnEntry[] {
   const top = stack[stack.length - 1];
-  if (!top || Math.abs(top.scrollY - scrollY) > viewport) return stack;
+  if (!top || Math.abs((currentTop ?? top.scrollY) - scrollY) > viewport)
+    return stack;
   return stack.slice(0, -1);
 }

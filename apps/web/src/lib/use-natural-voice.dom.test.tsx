@@ -96,6 +96,8 @@ const realRevoke = URL.revokeObjectURL;
 let root: Root;
 let article: HTMLElement;
 let listen: ReturnType<typeof useListen>;
+
+const generated = vi.fn();
 const speak = vi.fn();
 const cancel = vi.fn();
 class Utterance {
@@ -106,9 +108,11 @@ function Harness({
   content = "prose",
   clip = source,
   heading,
+  availability,
 }: {
   content?: string;
   clip?: ClipSource;
+  availability?: "loading" | "missing" | "ready" | "offline";
   heading?: { title: string; author?: string | null };
 }) {
   listen = useListen(
@@ -119,6 +123,9 @@ function Harness({
     "",
     clip,
     heading,
+    availability,
+    undefined,
+    generated,
   );
   return null;
 }
@@ -152,7 +159,13 @@ const elapse = (ms: number) =>
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("Audio", FakeAudio);
-  vi.stubGlobal("speechSynthesis", { speak, cancel, getVoices: () => [] });
+  vi.stubGlobal("speechSynthesis", {
+    speak,
+    cancel,
+    pause: vi.fn(),
+    resume: vi.fn(),
+    getVoices: () => [{ lang: "en-US", name: "Samantha", localService: true }],
+  });
   vi.stubGlobal("SpeechSynthesisUtterance", Utterance);
   FakeAudio.all = [];
   calls = [];
@@ -171,6 +184,10 @@ beforeEach(() => {
   };
   query.value = { providers: ["openrouter"] };
   window.sessionStorage.clear();
+  vi.stubGlobal("localStorage", new Storage());
+  generated
+    .mockReset()
+    .mockImplementation(async () => new Blob(["local"], { type: "audio/wav" }));
   Element.prototype.scrollIntoView = vi.fn();
   speak.mockClear();
   cancel.mockClear();
@@ -187,6 +204,89 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   URL.createObjectURL = realCreate;
   URL.revokeObjectURL = realRevoke;
+});
+
+describe("free English voices", () => {
+  it("reads locally from the requested paragraph without a key or text preparation", async () => {
+    query.value = { providers: [] };
+    mountArticle(plain());
+    await act(async () => root.render(<Harness availability="missing" />));
+    expect(listen.local.selected).toBe("Maeve");
+    await start(2);
+    expect(listen.needsKey).toBe(true);
+    expect(generated).not.toHaveBeenCalled();
+    await act(async () => listen.local.choose("Maeve"));
+    expect(listen.needsKey).toBe(false);
+    expect(listen.voiceName).toBe("Maeve · On device");
+    expect(listen.index).toBe(2);
+    expect(listen.status).toBe("playing");
+    expect(generated).toHaveBeenCalledWith(
+      paragraphText(2),
+      "Maeve",
+      expect.any(AbortSignal),
+    );
+    expect(calls).toHaveLength(0);
+    expect(window.localStorage.getItem("marginalia.englishVoice")).toBe(
+      "Maeve",
+    );
+    await act(async () => listen.stop());
+    expect(generated.mock.calls[0][2].aborted).toBe(true);
+  });
+
+  it("uses the free voice after preview and keeps it if account voices become available", async () => {
+    mountArticle(plain());
+    await act(async () => root.render(<Harness availability="missing" />));
+    await act(async () => listen.local.prepared());
+    await start(1);
+    expect(listen.needsKey).toBe(false);
+    expect(listen.voiceName).toBe("Maeve · On device");
+    await act(async () => root.render(<Harness availability="ready" />));
+    await ended();
+    expect(listen.local.selected).toBe("Maeve");
+    expect(calls).toHaveLength(0);
+  });
+
+  it("retains the sounding voice until the next clip and never changes providers on failure", async () => {
+    window.localStorage.setItem("marginalia.englishVoice", "Hugh");
+    mountArticle(plain());
+    await act(async () => root.render(<Harness availability="ready" />));
+    await start(1);
+    await act(async () => listen.local.choose("Zoey"));
+    expect(listen.voiceName).toBe("Hugh · On device");
+    await ended();
+    await elapse(800);
+    expect(listen.voiceName).toBe("Zoey · On device");
+    await act(async () => listen.stop());
+    generated.mockRejectedValue(new Error("Local worker could not load"));
+    await start(3);
+    expect(listen.status).toBe("failed");
+    expect(listen.error).toContain("choose another voice");
+    expect(calls).toHaveLength(0);
+    expect(speak).not.toHaveBeenCalled();
+  });
+
+  it("keeps the paragraph and paused state when switching to and from the system voice", async () => {
+    mountArticle(plain());
+    await act(async () => root.render(<Harness availability="ready" />));
+    await start(3);
+    await settle(0);
+    await act(async () => listen.togglePause());
+    await act(async () => listen.setOutput("device"));
+    expect(listen.index).toBe(3);
+    expect(listen.paused).toBe(true);
+    await act(async () => listen.next());
+    expect(listen.index).toBe(4);
+    expect(listen.paused).toBe(true);
+    expect(speak).not.toHaveBeenCalled();
+    await act(async () => listen.previous());
+    await act(async () => listen.local.choose("Miles"));
+    expect(listen.index).toBe(3);
+    expect(listen.paused).toBe(true);
+    expect(generated).not.toHaveBeenCalled();
+    await act(async () => listen.togglePause());
+    expect(listen.index).toBe(3);
+    expect(listen.status).toBe("playing");
+  });
 });
 
 describe("starting", () => {
@@ -510,6 +610,28 @@ describe("pausing and moving", () => {
     expect(listen.status).toBe("playing");
     expect(audio().src).toBe(src);
     expect(audio().play).toHaveBeenCalledTimes(3);
+  });
+
+  it("moves the highlight while paused and waits for Resume to play or request more audio", async () => {
+    mountArticle(plain());
+    await act(async () => root.render(<Harness availability="ready" />));
+    await start(1);
+    await settle(0);
+    await act(async () => listen.togglePause());
+    const count = calls.length;
+    const played = audio().play.mock.calls.length;
+    await act(async () => listen.next());
+    await act(async () => listen.next());
+    await act(async () => listen.previous());
+    expect(listen.index).toBe(2);
+    expect(pending()).toBe(el(2));
+    for (let n = 1; n < count; n++) await settle(n);
+    expect(listen.status).toBe("paused");
+    expect(audio().play).toHaveBeenCalledTimes(played);
+    expect(calls).toHaveLength(count);
+    await act(async () => listen.togglePause());
+    expect(listen.status).toBe("playing");
+    expect(speaking()).toBe(el(2));
   });
 
   it("holds a pause taken while a clip is still being made", async () => {
@@ -934,16 +1056,16 @@ describe("changing voice before the current clip starts", () => {
     expect(listen.status).toBe("paused");
     const oldSrc = audio().src;
     await act(async () => root.render(<Harness clip={voiceB} />));
-    // The old voice's requests hold both slots until they answer
     await settle(1);
     await settle(2);
+    expect(listen.status).toBe("paused");
+    expect(calls).toHaveLength(3);
+    await act(async () => listen.togglePause());
     const renewed = calls.findIndex(
       (call) => call.text === `B:${paragraphText(0)}`,
     );
     expect(renewed).toBeGreaterThan(2);
     await settle(renewed);
-    expect(listen.status).toBe("paused");
-    await act(async () => listen.togglePause());
     expect(listen.status).toBe("playing");
     expect(audio().src).not.toBe(oldSrc);
   });
@@ -1080,10 +1202,11 @@ describe("changing voice before the current clip starts", () => {
     await act(async () => listen.togglePause());
     await act(async () => root.render(<Harness clip={voiceB} />));
     await settle(0);
-    expect(calls[2].text).toBe(`B:${paragraphText(0)}`);
-    await settle(2);
+    expect(calls).toHaveLength(2);
     expect(listen.status).toBe("paused");
     await act(async () => listen.togglePause());
+    expect(calls[2].text).toBe(`B:${paragraphText(0)}`);
+    await settle(2);
     expect(listen.status).toBe("playing");
   });
 });
@@ -1194,10 +1317,10 @@ describe("a keyless reader who started before the capabilities loaded", () => {
     await act(async () => root.render(<Harness />));
     await start(0);
     expect(speak).toHaveBeenCalledOnce();
-    expect(speak.mock.calls[0][0].text).toContain("needs an AI provider key");
+    expect(speak.mock.calls[0][0].text).toContain("turn on text preparation");
     expect(speak.mock.calls[0][0].text).not.toContain("if (ok)");
   });
-  it("clears a paused capability wait when seeking after the providers arrive", async () => {
+  it("seeks in local speech even while account settings load", async () => {
     query.value = undefined;
     window.sessionStorage.setItem("marginalia.listenVoice", "device");
     mountArticle(plain());
@@ -1208,11 +1331,14 @@ describe("a keyless reader who started before the capabilities loaded", () => {
     await act(async () => root.render(<Harness />));
     await act(async () => listen.next());
     expect(listen.index).toBe(1);
+    expect(listen.status).toBe("paused");
+    expect(speak).toHaveBeenCalledOnce();
+    await act(async () => listen.togglePause());
     expect(listen.status).toBe("playing");
     expect(speak.mock.calls.at(-1)?.[0].text).toBe(paragraphText(1));
   });
 
-  it("does not revive a pending device start when source identity and capabilities change together", async () => {
+  it("stops local speech when source identity changes as capabilities arrive", async () => {
     query.value = undefined;
     window.sessionStorage.setItem("marginalia.listenVoice", "device");
     mountArticle(plain());
@@ -1221,22 +1347,23 @@ describe("a keyless reader who started before the capabilities loaded", () => {
     query.value = { providers: ["openrouter"] };
     await act(async () => root.render(<Harness content="Different source" />));
     expect(listen.active).toBe(false);
-    expect(speak).not.toHaveBeenCalled();
+    expect(speak).toHaveBeenCalledOnce();
   });
 
-  it("waits for capabilities before starting a persisted device choice, retaining Pause and Stop", async () => {
+  it("speaks locally before capabilities arrive and still supports Pause and Stop", async () => {
     query.value = undefined;
     window.sessionStorage.setItem("marginalia.listenVoice", "device");
     mountArticle(plain());
     await act(async () => root.render(<Harness />));
     await start(0);
-    expect(listen.status).toBe("preparing");
-    expect(speak).not.toHaveBeenCalled();
+    expect(listen.status).toBe("playing");
+    expect(speak).toHaveBeenCalledOnce();
     await act(async () => listen.togglePause());
     query.value = { providers: ["openrouter"] };
     await act(async () => root.render(<Harness />));
     expect(listen.status).toBe("paused");
-    expect(speak).not.toHaveBeenCalled();
+    expect(listen.devicePreparation?.enabled).toBe(false);
+    expect(speak).toHaveBeenCalledOnce();
     await act(async () => listen.togglePause());
     expect(speak).toHaveBeenCalledOnce();
     await act(async () => listen.stop());
@@ -1250,7 +1377,9 @@ describe("a keyless reader who started before the capabilities loaded", () => {
     await start(3);
     await act(async () =>
       calls[0].reject(
-        new ConvexError("Natural voices need an OpenRouter key."),
+        new ConvexError(
+          "Check your OpenRouter connection in Your account or choose another voice.",
+        ),
       ),
     );
     expect(listen.status).toBe("failed");
@@ -1453,6 +1582,60 @@ describe("gaps", () => {
 });
 
 describe("failing", () => {
+  it("retries both failed clips after losing the connection", async () => {
+    mountArticle(plain(2));
+    await act(async () => root.render(<Harness />));
+    await start(0);
+    expect(calls).toHaveLength(2);
+    await act(async () => {
+      calls[0].reject(new Error("Offline"));
+      calls[1].reject(new Error("Offline"));
+    });
+    expect(listen.status).toBe("failed");
+    await act(async () => listen.retry());
+    expect(calls.slice(2).map(({ text }) => text)).toEqual([
+      paragraphText(0),
+      paragraphText(1),
+    ]);
+    await settle(2);
+    await settle(3);
+    await act(async () => listen.next());
+    expect(listen.status).toBe("playing");
+    expect(listen.index).toBe(1);
+  });
+
+  it("continues at the failed clip inside a long paragraph", async () => {
+    const long = Array.from(
+      { length: 65 },
+      (_, index) => `This sentence has number ${index}.`,
+    ).join(" ");
+    mountArticle([long]);
+    await act(async () => root.render(<Harness />));
+    await start(0);
+    await settle(0);
+    await act(async () => calls[1].reject(new Error("Offline")));
+    await ended();
+    expect(listen.status).toBe("failed");
+    await act(async () => listen.chooseDeviceVoice());
+    expect(speak.mock.calls[0][0].text).toBe(calls[1].text);
+    expect(speak.mock.calls[0][0].text).not.toBe(calls[0].text);
+  });
+
+  it("starts device speech at the failed paragraph after skipping ahead", async () => {
+    mountArticle(plain(2));
+    await act(async () => root.render(<Harness />));
+    await start(0);
+    await settle(0);
+    await act(async () => listen.next());
+    await act(async () => calls[1].reject(new Error("Offline")));
+    expect(listen.status).toBe("failed");
+    await act(async () => listen.chooseDeviceVoice());
+    expect(listen.mode).toBe("device");
+    expect(speak.mock.calls[0][0].text).toBe(paragraphText(1));
+    expect(listen.index).toBe(1);
+    expect(pending()).toBeNull();
+  });
+
   it("shows the server's sentence, holds the highlight, never starts the device voice, and Retry continues", async () => {
     mountArticle(plain());
     await act(async () => root.render(<Harness />));
@@ -1539,6 +1722,44 @@ describe("failing", () => {
 });
 
 describe("choosing a voice", () => {
+  it("keeps pending account controls live without preparing text while paused", async () => {
+    mountArticle(plain());
+    await act(async () => root.render(<Harness availability="loading" />));
+    await start(1);
+    expect(FakeAudio.all[0].play).toHaveBeenCalledOnce();
+    expect(listen.index).toBe(1);
+    await act(async () => listen.next());
+    expect(listen.index).toBe(2);
+    await act(async () => listen.togglePause());
+    await act(async () => listen.next());
+    expect(listen.index).toBe(3);
+    expect(listen.paused).toBe(true);
+    await act(async () => listen.previous());
+    await elapse(9000);
+    expect(listen.needsKey).toBe(false);
+    await act(async () => root.render(<Harness availability="ready" />));
+    expect(listen.status).toBe("paused");
+    expect(calls).toHaveLength(0);
+    await act(async () => listen.togglePause());
+    expect(calls[0].text).toContain("Paragraph 2");
+  });
+
+  it.each([
+    "offline",
+    "loading",
+  ] as const)("keeps the requested paragraph when the account is %s", async (availability) => {
+    mountArticle(plain());
+    await act(async () => root.render(<Harness availability={availability} />));
+    await start(2);
+    if (availability === "loading") await elapse(6500);
+    expect(listen.needsKey).toBe(true);
+    await act(async () => listen.local.choose("Maeve"));
+    expect(listen.status).toBe("playing");
+    expect(listen.index).toBe(2);
+    expect(generated.mock.calls[0][0]).toBe(paragraphText(2));
+    expect(calls).toHaveLength(0);
+  });
+
   it("offers the no-key choice, without a request, when no OpenRouter key is saved", async () => {
     query.value = { providers: ["openai"] };
     mountArticle(plain());

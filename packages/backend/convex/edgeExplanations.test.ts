@@ -23,7 +23,6 @@ import {
   purgeEdgeExplanations,
 } from "./lib/edgeExplanations";
 import { pairKey } from "./lib/ideaGraph";
-import { MAX_CHAIN_TARGETS } from "./lib/providers";
 import { loadReaderAI } from "./lib/router";
 import schema from "./schema";
 import { purgeMetadata } from "./vaultFiles";
@@ -175,7 +174,7 @@ async function setReaderStatus(
 }
 
 describe("generated edge single flight", () => {
-  it("explains with the reader's plan ahead of two models", async () => {
+  it("tries the reader’s two listed plan models first", async () => {
     vi.stubEnv("CHATGPT_PLAN_ENABLED", "true");
     vi.stubEnv("CHATGPT_CLIENT_ID", "app_fixture");
     vi.stubEnv(
@@ -190,6 +189,7 @@ describe("generated edge single flight", () => {
     );
     await f.t.run((ctx) =>
       ctx.db.insert("chatgptConnections", {
+        readingAllowedAt: Date.now(),
         userId: f.readerLibraryId,
         subject: "subject",
         clientId: "app_fixture",
@@ -209,10 +209,30 @@ describe("generated edge single flight", () => {
     );
     expect(await f.explain()).toMatchObject({ source: "generated", reason });
     const { targets } = model.generate.mock.calls[0][0];
-    expect(targets).toHaveLength(MAX_CHAIN_TARGETS);
-    expect(targets[0].provider).toBe("chatgpt");
+    expect(targets).toMatchObject([
+      { provider: "chatgpt", id: "chatgpt:gpt-6.1-sol" },
+      { provider: "chatgpt", id: "chatgpt:gpt-6-luna" },
+    ]);
   });
 
+  it("shows links to an on-device answer without sending it to a model", async () => {
+    const f = await fixture();
+    const threadId = await f.reader.mutation(api.companionThreads.keep, {
+      articleId: f.articleA,
+      answerId: "private",
+      mode: "ask",
+      selection: "attention",
+      model: "device:browser",
+      turns: [{ role: "assistant", content: "My private answer." }],
+    });
+    const a = `answer:${threadId}`;
+    const explain = (b: string) =>
+      f.reader.action(api.actions.explainIdeaEdge.explain, { a, b });
+    expect((await explain(f.args.a)).source).toBe("structural");
+    await expect(explain(f.args.b)).rejects.toThrow(/online explanations/);
+    expect(model.generate).not.toHaveBeenCalled();
+    expect(await f.state()).toBeNull();
+  });
   it("reader disabled after admission but before dispatch cannot buy model work", async () => {
     const f = await fixture();
     let release = () => {};
@@ -319,6 +339,7 @@ describe("generated edge single flight", () => {
         createdAt: Date.now(),
         updatedAt: Date.now(),
         validatedAt: Date.now(),
+        readingAllowedAt: Date.now(),
       }),
     );
     const runQuery: ActionCtx["runQuery"] = (ref, args) =>
@@ -358,9 +379,12 @@ describe("generated edge single flight", () => {
         createdAt: Date.now(),
         updatedAt: Date.now(),
         validatedAt: Date.now(),
+        readingAllowedAt: Date.now(),
       }),
     );
-    await expect(f.explain()).rejects.toThrow("provider key");
+    await expect(f.explain()).rejects.toThrow(
+      "check your connections in Your account",
+    );
     expect(model.generate).not.toHaveBeenCalled();
     expect(await f.reasons()).toEqual([]);
     expect(await f.state()).toMatchObject({ status: "failed", attempts: 1 });

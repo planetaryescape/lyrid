@@ -96,7 +96,8 @@ enum MarginThoughts {
       let counterview = found["counterview"], let question = found["question"]
     else { throw ReaderError.service }
     return Closing(
-      strongest: strongest, weakest: weakest, counterview: counterview, question: question)
+      form: .argument, strongest: strongest, weakest: weakest, counterview: counterview,
+      question: question)
   }
 
   private static func plain(_ text: Substring) -> String {

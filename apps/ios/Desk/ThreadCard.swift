@@ -9,11 +9,14 @@ struct ThreadCard: View {
   let visit: (URL) -> Void
   @Environment(AccountReader.self) private var account
   @Environment(Library.self) private var library
+  var composing: FocusState<String?>.Binding?
+  @FocusState private var focusedThread: String?
   @State private var followUp = ""
   @State private var copied = false
   @State private var deleting = false
 
   static func place(_ id: String) -> String { "answer " + id }
+  static func compose(_ id: String) -> String { "follow-up " + id }
 
   private var thread: AnswerThread? { story.threads?.first { $0.id == id } }
   private var live: Conversations.Live? { conversations.live[id] }
@@ -30,7 +33,7 @@ struct ThreadCard: View {
           let turns = live?.history ?? thread.turns
           ForEach(turns.indices, id: \.self) { index in
             if turns[index].answers {
-              answer(turns[index].content)
+              answer(turns[index].content).accessibilityIdentifier("margin.reply.\(index)")
             } else {
               Divider()
               Text(turns[index].content).font(.body.weight(.medium))
@@ -91,22 +94,28 @@ struct ThreadCard: View {
   }
 
   private func actions(_ thread: AnswerThread) -> some View {
-    HStack(spacing: 4) {
-      Text(
-        live?.modelName ?? thread.modelName ?? (thread.onDevice ? "Answered on this device" : "")
-      )
-      .font(.caption).foregroundStyle(DeskColor.muted).lineLimit(1)
-      Spacer(minLength: 8)
-      if working {
-        Button("Stop") { conversations.stop(id) }.buttonStyle(RoomyButton())
-      } else {
-        if !thread.turns.isEmpty && live == nil {
-          if thread.kept {
-            Text("Kept").foregroundStyle(DeskColor.soft).padding(.trailing, 8)
-          } else {
-            Button("Keep") { keep(thread) }.buttonStyle(RoomyButton()).padding(.trailing, 8)
+    VStack(alignment: .leading, spacing: 2) {
+      if let source = live?.modelName ?? thread.modelName
+        ?? (thread.onDevice ? "Answered on this device" : nil)
+      {
+        Text(source).font(.caption).foregroundStyle(DeskColor.muted)
+      }
+      HStack(spacing: 4) {
+        if working {
+          Button("Stop") { conversations.stop(id) }.buttonStyle(RoomyButton())
+        } else {
+          if !thread.turns.isEmpty && live == nil {
+            if thread.kept {
+              Text("Kept").foregroundStyle(DeskColor.soft).padding(.trailing, 8)
+            } else {
+              Button(thread.localOnly == true ? "Keep on device" : "Keep") { keep(thread) }
+                .buttonStyle(RoomyButton()).padding(.trailing, 8)
+            }
           }
-        }
+          Spacer(minLength: 0)
+          if !thread.turns.isEmpty {
+            ReadingSupport.report.labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+          }
         if !thread.copiesNote {
           icon(
             live == nil && !thread.turns.isEmpty ? "Answer again" : "Try again",
@@ -125,6 +134,7 @@ struct ThreadCard: View {
           if thread.kept { deleting = true } else { drop(thread) }
         }
       }
+      }
     }
     .font(.subheadline)
   }
@@ -138,14 +148,16 @@ struct ThreadCard: View {
       TextField(
         "Ask a follow-up", text: $followUp, prompt: .quiet("Ask a follow-up"), axis: .vertical
       )
-      .lineLimit(1...5)
-      Button("Send", systemImage: "arrow.up.circle.fill") {
+      .lineLimit(1...5).focused(composing ?? $focusedThread, equals: id)
+      .accessibilityIdentifier("margin.question")
+      Button(thread.onDevice ? "Ask on device" : "Send", systemImage: "arrow.up.circle.fill") {
         let asked = followUp.trimmed
         followUp = ""
         begin(thread, history: thread.turns + [.reader(asked.clipped(to: 12_000))])
       }
       .font(.title2).buttonStyle(RoomyIcon()).disabled(followUp.trimmed.isEmpty)
     }
+    .id(Self.compose(id))
     .onAppear { if followUp.isEmpty { followUp = thread.asked ?? "" } }
     .onChange(of: followUp) {
       guard live == nil else { return }
@@ -158,7 +170,7 @@ struct ThreadCard: View {
   private func keep(_ thread: AnswerThread) {
     var kept = thread
     kept.kept = true
-    kept.dirty = true
+    kept.dirty = thread.localOnly != true
     story.put(kept)
     library.save()
   }

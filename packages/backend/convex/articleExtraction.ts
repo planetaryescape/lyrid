@@ -1,13 +1,118 @@
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
-import { internalMutation, internalQuery, type MutationCtx } from "./functions";
+import { requireArticle } from "./access";
+import {
+  internalMutation,
+  internalQuery,
+  type MutationCtx,
+  mutation,
+} from "./functions";
+import { plainNoteHtml } from "./lib/appleBooksImport";
+import {
+  findImportArticle,
+  rememberImportIdentity,
+} from "./lib/articleIdentity";
+import { WORDS_PER_MINUTE } from "./lib/constants";
+import {
+  articleFitsStorage,
+  excerptOf,
+  MAX_STORED_BYTES,
+} from "./lib/importContent";
 import {
   EXTRACTION_LEASE_MS,
   importLibraryActive,
   MAX_IMPORT_ATTEMPTS,
   MAX_IMPORT_CONCURRENCY,
 } from "./lib/importJobs";
+import { queueLibraryIndex } from "./libraryIndex";
+import { updateQueueStats } from "./readingQueue";
+
+export const keepLink = internalMutation({
+  args: { userId: v.string(), url: v.string() },
+  handler: async (ctx, { userId, url }) => {
+    if (!(await importLibraryActive(ctx, userId)))
+      throw new ConvexError("This library is no longer active.");
+    const existing = await findImportArticle(ctx, userId, url);
+    if (existing)
+      return {
+        articleId: existing._id,
+        alreadyExists: true,
+        needsText: existing.extractionStatus === "failed" || undefined,
+      };
+    const articleId = await ctx.db.insert("articles", {
+      userId,
+      guid: url,
+      url,
+      title: new URL(url).hostname,
+      createdAt: Date.now(),
+      extractionStatus: "failed",
+      extractionFailure: "invalid",
+      annotationStatus: "deferred",
+    });
+    const article = await ctx.db.get(articleId);
+    if (!article) throw new ConvexError("Couldn’t save this link.");
+    await rememberImportIdentity(ctx, article, url, url);
+    await updateQueueStats(ctx, null, article);
+    return { articleId, alreadyExists: false, needsText: true };
+  },
+});
+
+export const saveText = mutation({
+  args: { articleId: v.id("articles"), title: v.string(), text: v.string() },
+  returns: v.null(),
+  handler: async (ctx, { articleId, title, text }) => {
+    const before = await requireArticle(ctx, articleId, ctx.readerId);
+    if (
+      before.extractionStatus !== "failed" ||
+      before.extractionLeaseUntil !== undefined ||
+      before.content ||
+      before.contentHtml ||
+      before.uploadedFileName ||
+      before.bible ||
+      before.bookUnitCount !== undefined ||
+      !/^https?:\/\//iu.test(before.url) ||
+      !(await importLibraryActive(ctx, ctx.readerId))
+    )
+      throw new ConvexError(
+        "This link already has text or is still loading. Reopen it to read the latest copy.",
+      );
+    const tooLong =
+      "This text is too long. Paste a shorter excerpt or import a document.";
+    if (text.length > MAX_STORED_BYTES / 2) throw new ConvexError(tooLong);
+    const paragraphs = text
+      .split(/\r\n?|\n|\u2028|\u2029/u)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    if (!paragraphs.length)
+      throw new ConvexError("Paste the article text before saving.");
+    const content = paragraphs.join("\n\n");
+    const wordCount = content.split(/\s+/u).length;
+    const heading = title.trim();
+    if (heading.length > 500)
+      throw new ConvexError("Shorten the title to 500 characters.");
+    const updates = {
+      title: heading || before.title,
+      content,
+      contentHtml: paragraphs.map(plainNoteHtml).join(""),
+      excerpt: excerptOf(content),
+      wordCount,
+      estimatedReadMinutes: Math.ceil(wordCount / WORDS_PER_MINUTE),
+      extractionStatus: "extracted" as const,
+      extractionFailure: undefined,
+      extractionRetryAt: undefined,
+      annotationStatus: "deferred" as const,
+      embedding: undefined,
+      embeddedAt: undefined,
+    };
+    const after = { ...before, ...updates };
+    if (!articleFitsStorage(after)) throw new ConvexError(tooLong);
+    await ctx.db.patch(articleId, updates);
+    await updateQueueStats(ctx, before, after);
+    await queueLibraryIndex(ctx, articleId);
+    return null;
+  },
+});
 
 async function activeExtractions(ctx: MutationCtx, userId: string) {
   return ctx.db

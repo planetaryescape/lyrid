@@ -41,34 +41,6 @@ import Observation
 }
 
 @MainActor @Observable final class VoiceSamples {
-  struct Source: Hashable {
-    let article: String
-    let text: String
-    let kind: String
-
-    @MainActor static func from(_ player: Narrator, _ stories: [Story], owner: String?) -> Source? {
-      func opened(_ story: Story) -> Date {
-        story.readingTimes?.values.map(\.end).max() ?? .distantPast
-      }
-      func usable(_ story: Story) -> Bool {
-        owner != nil && story.accountID == owner && story.sync?.article != nil
-      }
-      let heard = player.story.flatMap { usable($0) ? $0 : nil }
-      guard
-        let story = heard ?? stories.filter(usable).max(by: { opened($0) < opened($1) }),
-        let article = story.sync?.article
-      else { return nil }
-      let place = min(
-        max(0, heard == nil ? story.position : player.index), max(0, story.paragraphs.count - 1))
-      let segment = SpeechSegment.split(story.paragraphs, looks: story.looks).first {
-        $0.paragraph == place && $0.kind != "image"
-      }
-      return Source(
-        article: article, text: segment?.opening ?? "This is how this voice will read to you.",
-        kind: segment?.kind ?? "prose")
-    }
-  }
-
   private(set) static var turn: Task<Void, Never>?
   private(set) var voice: String?
   private(set) var speaking = false
@@ -76,24 +48,25 @@ import Observation
   @ObservationIgnored var open: (Data) throws -> any VoiceClip = { try SpokenClip($0) }
   @ObservationIgnored private var clip: (any VoiceClip)?
   @ObservationIgnored private var ticket = 0
-  @ObservationIgnored private var pausedListen = false
-  @ObservationIgnored private var prepared = [[String]: String]()
+  @ObservationIgnored private var pausedListen: UUID?
 
-  func toggle(_ id: String, _ source: Source, _ account: AccountReader, _ player: Narrator) {
+  func toggle(_ id: String, _ account: AccountReader, _ player: Narrator) {
     let playing = voice == id
     silence()
     guard !playing else { return }
     failure = nil
     if player.playing {
       player.pause()
-      pausedListen = true
+      pausedListen = player.playbackID
     }
     voice = id
     let mine = ticket
+    let owner = account.owner
     let last = Self.turn
     Self.turn = Task {
       await last?.value
-      await send(id, source, account, mine)
+      guard account.owner == owner else { return }
+      await send(id, account, mine)
     }
   }
 
@@ -106,32 +79,22 @@ import Observation
   }
 
   func listenStarted() {
-    pausedListen = false
+    pausedListen = nil
     silence()
   }
 
   func leave(_ player: Narrator) {
     silence()
-    if pausedListen, player.story != nil, !player.playing { player.resume() }
-    pausedListen = false
+    if pausedListen == player.playbackID, player.story != nil, !player.playing { player.resume() }
+    pausedListen = nil
   }
 
-  private func send(_ id: String, _ source: Source, _ account: AccountReader, _ mine: Int) async {
+  private func send(_ id: String, _ account: AccountReader, _ mine: Int) async {
     guard ticket == mine else { return }
     let owner = account.owner
     do {
       guard let owner else { throw ReaderError.login }
-      let key = [owner, source.article, source.kind, source.text]
-      if prepared[key] == nil {
-        let made: AccountSpeech.Prepared = try await account.invoke(
-          "action", "narration:prepare",
-          ["articleId": source.article, "text": source.text, "kind": source.kind])
-        prepared[key] = made.text
-      }
-      guard ticket == mine else { return }
-      guard account.owner == owner, let text = prepared[key] else { throw ReaderError.login }
-      let bytes: Data = try await account.invoke(
-        "action", "speech:clip", ["articleId": source.article, "text": text, "voice": id])
+      let bytes: Data = try await account.invoke("action", "speech:sample", ["voice": id])
       guard ticket == mine else { return }
       guard account.owner == owner else { throw ReaderError.login }
       let sound = try open(bytes)

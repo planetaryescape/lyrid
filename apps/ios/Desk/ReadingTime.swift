@@ -29,7 +29,9 @@ struct ReadingTime: Codable, Equatable {
 
 extension Reader {
   @MainActor func measureReading() async {
-    guard story.sync != nil, story.sync?.unit == nil, phase == .active else { return }
+    guard account.measuring(story.accountID), story.sync != nil, story.sync?.unit == nil,
+      phase == .active
+    else { return }
     let start = Date()
     lastActivity = start
     var sample = ReadingTime(
@@ -40,7 +42,7 @@ extension Reader {
     while !Task.isCancelled {
       do { try await Task.sleep(for: .seconds(2)) } catch { return }
       let now = Date()
-      guard phase == .active else { return }
+      guard account.measuring(story.accountID), phase == .active else { return }
       var calendar = Calendar.current
       if let zone = story.pageSource?.timeZone, let timeZone = TimeZone(identifier: zone) {
         calendar.timeZone = timeZone

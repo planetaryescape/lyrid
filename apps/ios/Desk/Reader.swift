@@ -6,6 +6,18 @@ struct Passage: Identifiable {
   var reach: PassageSpan?
   var answer: String?
   var asking: AnswerThread.Mode?
+  var followUp = false
+
+  func selection(in story: Story) -> String? {
+    guard story.paragraphs.indices.contains(id) else { return nil }
+    let line = story.paragraphs[id]
+    guard let selected else { return line }
+    guard selected.location >= 0, selected.location <= line.utf16.count,
+      selected.length > 0, selected.length <= line.utf16.count - selected.location,
+      let range = Range(selected, in: line)
+    else { return nil }
+    return String(line[range])
+  }
 }
 
 struct Reader: View {
@@ -26,8 +38,26 @@ struct Reader: View {
     !scrolling && panels.current == nil
   }
   @State var lastActivity = Date()
-  @Environment(AccountReader.self) private var account
+  @Environment(AccountReader.self) var account
   @AppStorage("marginSuggestions") private var suggestions = true
+  @AppStorage(Companion.deviceOnlyKey) private var deviceOnly = false
+
+  private struct ReadingAhead: Equatable {
+    let story: UUID
+    let owner: String?
+    let enabled: Bool
+    let online: Bool
+    let plan: String?
+    let local: Bool
+    let place: Int
+  }
+
+  private func readingAhead(_ index: Int) -> ReadingAhead {
+    ReadingAhead(
+      story: story.id, owner: account.owner, enabled: margins && suggestions && phase == .active,
+      online: !deviceOnly, plan: account.plan.preparing ? account.plan.active?.id : nil,
+      local: OfflineModels.shared.available, place: max(0, index))
+  }
   @State private var voiceStart: Int?
   @Environment(Library.self) var library
   @Environment(Narrator.self) var player
@@ -35,7 +65,9 @@ struct Reader: View {
   @State private var type = ReadingType.shared
   @State private var edition = EditionDisplay()
   @ScaledMetric private var base = 20.0
-  @State private var top: Int?
+  @State private var position = ScrollPosition(idType: Int.self)
+  private var top: Int? { position.viewID(type: Int.self) }
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @AppStorage("paragraphNumbers") private var numbers = false
   @AppStorage("readerFocus") private var focus = false
   @AppStorage("readerMargins") private var margins = true
@@ -47,7 +79,6 @@ struct Reader: View {
   @State private var follow = false
   @State private var trail = [Int]()
   @State private var titleGone = false
-  @State private var titleHeight = 0.0
   @AccessibilityFocusState private var spoken: Int?
   @State private var place = 0
   @State private var moved = false
@@ -98,7 +129,7 @@ struct Reader: View {
         across(
           BookFoot(story: story, contents: { panels.show(.chapters) }, open: changeChapter), spread)
       }
-      .scrollTargetLayout().padding(.vertical, 16)
+      .scrollTargetLayout().padding(.vertical, 16).coordinateSpace(name: "paper")
     }
     .onGeometryChange(for: Double.self) {
       $0.size.width
@@ -106,12 +137,7 @@ struct Reader: View {
       width = $0
     }
     .background(DeskColor.page).tint(DeskColor.ink).foregroundStyle(DeskColor.ink)
-    .scrollPosition(id: $top, anchor: .top)
-    .onScrollGeometryChange(for: Bool.self) {
-      $0.contentOffset.y + $0.contentInsets.top > titleHeight + 8
-    } action: { _, gone in
-      titleGone = gone
-    }
+    .scrollPosition($position, anchor: .top)
     .scrollDismissesKeyboard(.interactively)
     .overlay(alignment: .leading) {
       if spread.map {
@@ -247,7 +273,7 @@ struct Reader: View {
         let start = startAt ?? story.position
         if !follow && start != story.position { trail = [story.position] }
         place = (0...story.paragraphs.count).contains(start) ? start : 0
-        top = startAt == nil && place == 0 ? -1 : story.lead(place)
+        position.scrollTo(id: startAt == nil && place == 0 ? -1 : story.lead(place), anchor: .top)
         titleGone = place > 0
       }
       .task {
@@ -256,13 +282,12 @@ struct Reader: View {
             place > 0
           else { return }
           let row = story.lead(place)
-          top = nil
-          await Task.yield()
-          top = row
+          position.scrollTo(id: row, anchor: .top)
         }
       }
       .task(id: account.owner) {
-        guard let sync = story.sync, sync.unit == nil, let owner = account.owner,
+        guard account.measuring(story.accountID), let sync = story.sync, sync.unit == nil,
+          let owner = account.owner,
           owner == story.accountID
         else { return }
         do {
@@ -280,16 +305,17 @@ struct Reader: View {
       .task(id: phase) { await measureReading() }
       .onChange(of: phase) { if phase != .active { remember() } }
       .onChange(of: panels.current?.id) { lastActivity = Date() }
-      .task(id: account.owner) {
+      .task(id: readingAhead(0)) {
         guard account.canAnswer(story), story.sync != nil else { return }
         await account.enrich(story.id)
+        guard phase == .active, account.canPrepare(story) else { return }
         await alongside.open(story, account: account)
       }
-      .task(id: max(0, place)) {
-        guard (try? await Task.sleep(for: .seconds(2))) != nil else { return }
-        let here = story
-        let index = place
-        Task { await alongside.reached(index, in: here, account: account) }
+      .task(id: readingAhead(place)) {
+        guard phase == .active, account.canPrepare(story),
+          (try? await Task.sleep(for: .seconds(2))) != nil
+        else { return }
+        await alongside.reached(place, in: story, account: account)
       }
       .onDisappear {
         conversations.stopAll()
@@ -497,7 +523,7 @@ struct Reader: View {
       Margin(
         story: $story, index: passage.id, selected: passage.selected, reach: passage.reach,
         conversations: conversations, question: question(passage.id), answer: passage.answer,
-        asking: passage.asking,
+        asking: passage.asking, followUp: passage.followUp,
         jump: jump, visit: follow,
         listen: { panels.close { listen(at: passage.id) } },
         study: story.scripture != nil && story.sync != nil && account.canAnswer(story)
@@ -505,8 +531,14 @@ struct Reader: View {
     case .define(let passage):
       PassageDefinition(
         story: story, paragraph: passage.id,
-        selection: chosen(passage) ?? "", offset: passage.selected?.location
-      ) { settle($0) }
+        selection: chosen(passage) ?? "", offset: passage.selected?.location,
+        followUp: { thread in
+          panels.show(
+            .passage(
+              Passage(id: passage.id, selected: passage.selected, answer: thread.id, followUp: true)
+            ))
+        }, settled: settle
+      )
     case .study: DeepStudy(story: story, jump: jump)
     case .word(let passage):
       WordStudy(story: story, paragraph: passage.id, word: chosen(passage))
@@ -522,7 +554,7 @@ struct Reader: View {
   }
 
   private func chosen(_ passage: Passage) -> String? {
-    passage.selected.map { (story.paragraphs[passage.id] as NSString).substring(with: $0) }
+    passage.selected == nil ? nil : passage.selection(in: story)
   }
 
   private func question(_ index: Int) -> Binding<String> {
@@ -574,6 +606,12 @@ struct Reader: View {
           "Account voice sends the article to the voice service in your settings, which may charge you. Device voice is free and works offline."
         )
       }
+      .task(
+        id: phase == .active && player.story?.id == story.id && player.playing && player.natural
+      ) {
+        guard phase == .active, player.story?.id == story.id else { return }
+        await player.followRecording()
+      }
       .onChange(of: player.followRequest) {
         if player.story?.id == story.id {
           follow = true
@@ -583,14 +621,20 @@ struct Reader: View {
       .onChange(of: player.index) { _, value in
         if follow && player.story?.id == story.id { move(to: value) }
       }
-      .task(id: max(0, place) / 3) { await think() }
+      .task(id: readingAhead(place / 3)) { await think() }
       .onChange(of: story.favorite) { Feedback.shared.tap() }
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .principal) {
-          Text(story.title).font(.subheadline).foregroundStyle(DeskColor.soft).lineLimit(1)
-            .opacity(titleGone ? 1 : 0).accessibilityHidden(!titleGone)
-            .animation(.easeOut(duration: 0.15), value: titleGone)
+          if !story.paragraphs.isEmpty {
+            Button {
+              panels.show(.map)
+            } label: {
+              ReaderPlace(
+                title: story.bookPart ?? story.title, showTitle: titleGone,
+                index: currentLine ?? place, count: story.paragraphs.count)
+            }.buttonStyle(.plain)
+          }
         }
         ToolbarItemGroup(placement: .primaryAction) { readerControls }
       }
@@ -654,11 +698,7 @@ struct Reader: View {
         Text(story.title).font(.system(.largeTitle, design: .serif, weight: .bold))
           .accessibilityAddTraits(.isHeader)
       }
-      .onGeometryChange(for: Double.self) {
-        $0.size.height
-      } action: {
-        titleHeight = $0
-      }
+      .onScrollVisibilityChange(threshold: 0.02) { visible in titleGone = !visible }
       if let part = story.bookPart {
         Button(part, systemImage: "list.bullet") { panels.show(.chapters) }
           .buttonStyle(RoomyButton())
@@ -666,8 +706,7 @@ struct Reader: View {
       HStack(spacing: 14) {
         Text(timeLeft + pageEstimate).foregroundStyle(DeskColor.muted)
         Button(
-          player.story?.id == story.id
-            ? "Follow along" : canUseAccountVoice ? "Listen" : "Device voice",
+          player.story?.id == story.id ? "Follow along" : "Listen",
           systemImage: "headphones"
         ) { listen() }.buttonStyle(RoomyButton())
       }.font(.subheadline)
@@ -797,6 +836,15 @@ struct Reader: View {
       PassageLine(
         story: story, index: i, size: base * type.choice.scale, opening: i == firstLine,
         verse: edition.verses[i], speaking: speaking,
+        followVoice: follow && speaking && !cell && !scrolling
+          ? { destination in
+            guard follow, !scrolling, player.index == i, player.story?.id == story.id else {
+              return
+            }
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.24)) {
+              position.scrollTo(y: destination)
+            }
+          } : nil,
         remarks: margins ? story.remarks(at: i) : [],
         openMargin: { panels.show(.passage(Passage(id: i))) },
         mark: { mark(i, $0, $1, $2) },
@@ -856,7 +904,7 @@ struct Reader: View {
 
   func move(to index: Int) {
     scrolling = false
-    top = story.lead(index)
+    position.scrollTo(id: story.lead(index), anchor: .top)
     place = index
     cursor = nil
     stepped = nil
@@ -932,7 +980,9 @@ struct Reader: View {
   }
 
   func think() async {
-    guard margins, suggestions, Insights.available || account.canAnswer(story),
+    let owner = account.owner
+    guard phase == .active, margins, suggestions,
+      OfflineModels.shared.available || account.canSuggest(story),
       (try? await Task.sleep(for: .seconds(1.5))) != nil
     else {
       return
@@ -946,22 +996,28 @@ struct Reader: View {
     guard let index = ahead.max(by: { story.paragraphs[$0].count < story.paragraphs[$1].count })
     else { return }
     considered.insert(index)
+    let identity = story.id
     let lines = story.paragraphs
     let notes = Insights.related(to: lines[index], in: ownNotes(except: index))
     let request = MarginThoughts.remarkRequest(
       lines, at: index, title: story.title, notes: notes)
     let cloud: (() async throws -> String?)? =
-      account.canAnswer(story) && cloudThoughts < MarginThoughts.cloudLimit
+      owner == account.owner && account.canSuggest(story)
+        && cloudThoughts < MarginThoughts.cloudLimit
       ? {
         cloudThoughts += 1
-        return try MarginThoughts.remark(try await account.companion(request), notes: notes)
+        return try MarginThoughts.remark(
+          try await account.suggest(request, in: story), notes: notes)
       } : nil
     let device: (() async throws -> String?)? =
-      Insights.available
+      OfflineModels.shared.available
       ? { try await Insights.consider(lines, at: index, notes: notes) } : nil
     do {
       let remark = try await Companion.first(cloud: cloud, device: device).value
-      guard let remark, story.pencil?[index] == nil else { return }
+      try Task.checkCancellation()
+      guard story.id == identity, account.owner == owner, margins, suggestions, let remark,
+        story.pencil?[index] == nil
+      else { return }
       var pencil = story.pencil ?? [:]
       pencil[index] = remark
       story.pencil = pencil
@@ -972,7 +1028,13 @@ struct Reader: View {
   }
 
   func ownNotes(except index: Int) -> [OwnNote] {
-    library.stories.flatMap { item in
+    Insights.notes(for: story, among: library.stories, except: index)
+  }
+}
+
+extension Insights {
+  static func notes(for story: Story, among stories: [Story], except index: Int) -> [OwnNote] {
+    stories.filter { $0.accountID == story.accountID }.flatMap { item in
       var own = item.notes.filter { item.id != story.id || $0.key != index }.sorted {
         $0.key < $1.key
       }.map { OwnNote(label: "your note on “\(item.title)” ¶\($0.key + 1)", text: $0.value) }
@@ -981,6 +1043,33 @@ struct Reader: View {
       }
       return own
     }
+  }
+}
+
+private struct ReaderPlace: View {
+  let title: String
+  let showTitle: Bool
+  let index: Int
+  let count: Int
+
+  var body: some View {
+    let current = min(count, max(1, index + 1))
+    VStack(spacing: 1) {
+      if showTitle {
+        Text(title).font(.system(.subheadline, design: .serif, weight: .medium)).lineLimit(1)
+      } else {
+        Label("Article map", systemImage: "list.bullet").font(.subheadline.weight(.medium))
+      }
+      if count > 1 {
+        Text("¶ \(current) of \(count)").font(.caption2.monospacedDigit()).foregroundStyle(
+          DeskColor.muted)
+      }
+    }
+    .frame(minHeight: 44)
+    .contentShape(Rectangle())
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel("Article map for \(title)")
+    .accessibilityValue("Paragraph \(current) of \(count)")
   }
 }
 

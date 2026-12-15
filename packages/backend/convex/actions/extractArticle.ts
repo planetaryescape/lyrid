@@ -3,9 +3,9 @@ import { v } from "convex/values";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { type ActionCtx, internalAction } from "../_generated/server";
+import { extractWebArticle } from "../lib/extractWebArticle";
 import { prepareImportContent } from "../lib/importContent";
 import { EXTRACTION_TIMEOUT_MS, retryableImportError } from "../lib/importJobs";
-import { interruptible, requestAttempt } from "../lib/requestControl";
 
 export const extractPending = internalAction({
   args: { userId: v.string() },
@@ -53,15 +53,9 @@ async function runExtraction(
 ) {
   const articleId = article._id;
   const deadlineAt = Date.now() + EXTRACTION_TIMEOUT_MS;
-  const attempt = requestAttempt(undefined, EXTRACTION_TIMEOUT_MS);
   try {
     if (!article.url) throw new Error("Missing article URL");
-    const { extract } = await import("@extractus/article-extractor");
-    // Installed 8.0.20 supports AbortSignal in the THIRD fetchOptions argument.
-    const result = await interruptible(
-      extract(article.url, {}, { signal: attempt.signal }),
-      attempt.signal,
-    );
+    const result = await extractWebArticle(article.url);
     const content = result?.content && prepareImportContent(result.content);
     // Abort cannot preempt synchronous parser work; reject its late result too.
     if (Date.now() >= deadlineAt)
@@ -86,8 +80,5 @@ async function runExtraction(
       run,
       retryable: retryableImportError(error),
     });
-  } finally {
-    attempt.abort();
-    attempt.dispose();
   }
 }

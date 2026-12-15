@@ -162,7 +162,14 @@ export const sync = internalAction({
             internal.readwise.findArticle,
             { userId, readerDocumentId: doc.id, url },
           );
-          if (existing) {
+          const canFill =
+            existing &&
+            existing.bookUnitCount === undefined &&
+            existing.extractionStatus !== "extracted" &&
+            !existing.content?.trim() &&
+            !existing.contentHtml?.trim() &&
+            doc.html_content?.trim();
+          if (existing && !canFill) {
             if (!existing.readerDocumentId) {
               await ctx.runMutation(internal.readwise.linkArticle, {
                 articleId: existing._id,

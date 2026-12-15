@@ -1,12 +1,12 @@
 # Prepare an article for listening
 
-Open an article and choose **Listen**. Each passage is prepared by your Quick AI model before Kokoro reads it. The page keeps the source passage visible while the voice advances. The original article, paragraph numbers, quotes and saved reading position are unchanged.
+Open an article and choose **Listen**. The device voice can read on its own. Account voices use the speech service you choose. The page keeps the source passage visible while the voice advances. The original article, paragraph numbers, quotes and saved reading position are unchanged.
 
 ## What you hear
 
 - Headings have closing punctuation and a longer pause before their prose. Abbreviations and punctuation can be adapted without replacing the author's argument with a summary.
 - Simple tables are read as labeled cells. Blank cells stay distinct from zero. Merged or grouped tables announce that their complete header relationships could not be recovered.
-- Complete code samples of at most 1,000 UTF-16 units receive a labeled spoken explanation. Longer samples announce the limitation rather than explaining context-free fragments. Exact code remains on the page; an explanation is not an exact technical reading of every token.
+- With AI preparation, complete code samples of up to 1,000 UTF-16 units receive a spoken explanation. For longer samples or basic preparation, the voice tells you where to find the code. The complete code stays on the page.
 - Informative images use source-provided alternatives and descriptions. Captions remain in reading order. Decoration with empty alt text is ignored. Missing visual evidence is announced rather than invented.
 
 The first release does not fetch image pixels, reconstruct missing PDF figures, infer chart trends from neighboring prose, or provide verified mathematical speech. A missing-image notice is a disclosed gap, not an equivalent description of the visual.
@@ -19,9 +19,9 @@ Deliberately scroll elsewhere to browse independently; **Follow** brings you bac
 
 ## Keys, costs and failures
 
-Natural voices still use your saved OpenRouter key. Preparation uses your configured **Quick** model and adds that model's provider charges. OpenRouter preparation and speech requests require providers that deny data collection. A ChatGPT-plan Quick model is refused because its adapter cannot enforce the output cap; choose a capped API-key model in **Your account**.
+Account voices use your [connected speech service](../reading-services.md). When an eligible Quick model prepares passages, its provider can also charge you. The ChatGPT plan cannot enforce this task’s output limit. If the selected model is a ChatGPT plan model or there is no eligible model, the server uses basic source cleanup. It handles common English abbreviations, announces code and uses the available image description.
 
-The device voice uses the same preparation when you have an AI provider. With no AI key it uses basic cleanup and source-provided visual descriptions; code gets a notice instead of an AI explanation. It is not silently substituted for a failed natural voice.
+For the browser’s device voice, **Prepare this text with AI** starts off. Turn it on to send passages to a connected text service. If account narration stops, choose a device voice yourself to continue offline. The native app uses local preparation for its device voice.
 
 If preparation fails, the voice stops at the source passage and offers **Retry**. It does not synthesize an unchecked rewrite or quietly read raw markup. Stop drops late results and prevents synthesis after an outstanding preparation finishes.
 
@@ -34,12 +34,12 @@ If preparation fails, the voice stops at the source passage and offers **Retry**
 | Authenticated HTTP and bounded in-memory reuse | `apps/web/src/lib/narration-preparation.ts` |
 | Public preparation action | `packages/backend/convex/narration.ts` |
 | Preparation policy, prompt and validators | `packages/backend/convex/lib/narration.ts` |
-| Speech provider and MP3 delivery | Existing `packages/backend/convex/speech.ts` |
+| Speech provider and MP3 delivery | `packages/backend/convex/speech.ts` and `speechConnections.ts` |
 | Viewport following | `apps/web/src/lib/listen-follow.ts` |
 
 Preparation accepts at most 1,000 UTF-16 units and returns at most 2,000. The existing player caps lookahead and unsettled work, including preparation followed by synthesis. Preparation has a separate per-reader rate budget, explicit output and time caps, and no automatic domain-repair loop. Ordinary prose uses exact-source edits; code explanations have additional checks but still need semantic evaluation.
 
-Prepared text is held only in a bounded, session-keyed memory cache. There is no narration database, persisted audio cache, schema migration or new speech service. Ownership is checked before provider work and again before the result is returned. As with the existing speech action, authenticated clients supply their own displayed passage; this is not a server-certified canonical extraction.
+The browser holds prepared text in a bounded session cache. The server checks ownership before preparing each passage and again before returning the result. A signed-in client supplies the words it displays. This check does not establish whether the text matches the publisher’s copy.
 
 ## Verify changes
 

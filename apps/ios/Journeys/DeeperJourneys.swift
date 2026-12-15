@@ -34,7 +34,7 @@ import XCTest
     account("Settings")
     for (name, label) in [
       ("settings-models", "Annotations"), ("settings-bible", "Look in"),
-      ("settings-account", "AI provider keys"), ("settings-end", "Test feedback"),
+      ("settings-account", "Reading services"), ("settings-end", "Test feedback"),
     ] {
       _ = reach(label)
       settled(name)

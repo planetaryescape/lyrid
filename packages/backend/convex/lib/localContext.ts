@@ -1,3 +1,13 @@
+export const DEVICE_MODEL = "device:browser";
+
+export function isDeviceAnswer(model?: string | null) {
+  return (
+    model === DEVICE_MODEL ||
+    model === "device:ios" ||
+    model === "Marginalia for iOS"
+  );
+}
+
 /** Keep the former per-paragraph allowance and the existing local context budget. */
 export const LOCAL_PARAGRAPH_CHARS = 20_000;
 export const MAX_CONTEXT_CHARS = 120_000;
@@ -83,16 +93,30 @@ export function localUsageSentence(
   selection: string,
   occurrence = 0,
 ): string {
+  return localUsage(text, selection, occurrence).sentence;
+}
+
+export function localUsage(text: string, selection: string, occurrence = 0) {
   const normalized = squash(text);
   const at = occurrenceAt(normalized, selection, occurrence);
-  const sentence = new Intl.Segmenter("en", {
+  const segments = new Intl.Segmenter("en", {
     granularity: "sentence",
-  })
-    .segment(normalized)
-    .containing(at);
-  if (sentence)
-    return excerpt(sentence.segment.trim(), at - sentence.index, 2000).text;
-  return excerpt(normalized, at, 2000).text;
+  }).segment(normalized);
+  const first = segments.containing(at);
+  const last =
+    segments.containing(at + Math.max(0, squash(selection).length - 1)) ??
+    first;
+  const start = first?.index ?? 0;
+  const end = last ? last.index + last.segment.length : normalized.length;
+  const line = excerpt(
+    normalized.slice(start, end).trimEnd(),
+    at - start,
+    2000,
+  );
+  return {
+    sentence: line.text,
+    sentenceOffset: at - start - line.from + (line.from ? 1 : 0),
+  };
 }
 
 export interface LocalParagraph {

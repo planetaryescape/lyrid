@@ -1,4 +1,8 @@
 const MODEL_NAMES: Record<string, string> = {
+  "gpt-6.2-astra": "GPT-6.2 Astra",
+  "gpt-6.2-sol": "GPT-6.2 Sol",
+  "device:ios": "On device · iOS",
+  "device:browser": "On this device · Text only",
   "anthropic/claude-haiku-5.5": "Claude Haiku 5.5",
   "deepseek/deepseek-v4.1-flash": "DeepSeek V4.1 Flash",
   "openai/gpt-6-luna": "GPT-6 Luna",

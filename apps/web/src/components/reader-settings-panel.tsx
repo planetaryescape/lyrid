@@ -5,6 +5,7 @@ import { useMutation, useQuery } from "convex/react";
 import {
   AlignJustify,
   AlignLeft,
+  Check,
   ChevronDown,
   Headphones,
   Map as MapIcon,
@@ -40,6 +41,7 @@ import { cn } from "@/lib/utils";
 
 type ModelRole = "annotations" | "quick" | "deep";
 type ModelSettings = {
+  overrides: Partial<Record<ModelRole, string>>;
   selected: Record<ModelRole, string | null>;
   available: { id: string; name: string; provider: string }[];
   panels: { id: string; name: string; provider: string }[];
@@ -64,20 +66,32 @@ function ModelRow({
   onChange: (role: ModelRole, model: string) => void;
 }) {
   // Name the provider only when the same model could come from more than one
+  const preferred = models?.overrides?.[role];
+  const current = models?.available.find(
+    (model) => model.id === models.selected[role],
+  );
   const manyProviders =
     new Set(models?.available.map((m) => m.provider)).size > 1;
   return (
     <Row label={label}>
       <div className="relative flex-1">
         <select
-          value={models?.selected[role] ?? ""}
+          value={preferred ?? ""}
           disabled={!models}
           onChange={(e) => onChange(role, e.target.value)}
           aria-label={`${label} model`}
           className="w-full h-8 appearance-none rounded-[10px] bg-[var(--reader-chip)] pl-3 pr-8 text-[12.5px] text-[var(--reader-fg)] outline-none focus-visible:ring-1 focus-visible:ring-[var(--reader-focus)] cursor-pointer disabled:opacity-50"
         >
+          <option value="">
+            Automatic{!preferred && current ? ` · ${current.name}` : ""}
+          </option>
+          {preferred && preferred !== models?.selected[role] && (
+            <option value={preferred} disabled>
+              Unavailable · Using {current?.name}
+            </option>
+          )}
           {role === "annotations" &&
-            models?.panels.map((panel) => (
+            models?.panels?.map((panel) => (
               <option key={panel.id} value={panel.id}>
                 {panel.name}
               </option>
@@ -148,10 +162,10 @@ function Segmented<T extends string>({
           aria-pressed={value === option.id}
           onClick={() => onChange(option.id)}
           className={cn(
-            "flex-1 flex items-center justify-center gap-1.5 h-7 rounded-[8px] text-[12.5px] transition-all outline-none focus-visible:ring-1 focus-visible:ring-[var(--reader-focus)]",
+            "flex-1 flex items-center justify-center gap-1.5 min-h-9 rounded-[8px] text-[12.5px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[var(--reader-fg)]",
             value === option.id
               ? "bg-[var(--reader-surface)] text-[var(--reader-fg)] font-medium shadow-[0_1px_2px_rgba(0,0,0,0.12)]"
-              : "text-[var(--reader-muted)] hover:text-[var(--reader-fg)]",
+              : "text-[var(--reader-fg-soft)] hover:text-[var(--reader-fg)]",
           )}
         >
           {option.label}
@@ -222,11 +236,13 @@ function SwatchRow<T extends string>({
 }
 
 function ToggleTile({
+  desktopOnly,
   icon,
   label,
   active,
   onClick,
 }: {
+  desktopOnly?: boolean;
   icon: ReactNode;
   label: string;
   active: boolean;
@@ -238,13 +254,14 @@ function ToggleTile({
       aria-pressed={active}
       onClick={onClick}
       className={cn(
-        "flex items-center justify-center gap-2 h-10 rounded-lg text-[13px] font-medium transition-colors border",
+        "flex min-h-11 items-center justify-center gap-2 rounded-lg border text-[13px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--reader-fg)]",
+        desktopOnly && "max-lg:hidden",
         active
-          ? "bg-[var(--reader-chip)] text-[var(--ink)] border-[var(--reader-border-strong)]"
-          : "border-[var(--reader-border)] text-[var(--reader-muted)] hover:text-[var(--reader-fg)] hover:bg-[var(--reader-chip)]",
+          ? "bg-[var(--reader-fg)] text-[var(--reader-bg)] border-[var(--reader-fg)]"
+          : "border-[var(--reader-border-strong)] text-[var(--reader-fg-soft)] hover:text-[var(--reader-fg)] hover:bg-[var(--reader-chip)]",
       )}
     >
-      {icon}
+      {active ? <Check size={15} aria-hidden="true" /> : icon}
       {label}
     </button>
   );
@@ -252,6 +269,7 @@ function ToggleTile({
 
 export interface ReaderSettingsPanelProps {
   settings: ReaderSettings;
+  paragraphCount?: number;
   update: (patch: Partial<ReaderSettings>) => void;
   resetText: () => void;
   listening: boolean;
@@ -266,6 +284,7 @@ export interface ReaderSettingsPanelProps {
 
 export function ReaderSettingsPanel({
   settings,
+  paragraphCount,
   update,
   resetText,
   listening,
@@ -283,6 +302,10 @@ export function ReaderSettingsPanel({
     onOpenChange?.(open);
   }, [open, onOpenChange]);
   useCommand("open-settings", () => setOpen(true));
+  useCommand("open-listening", () => {
+    setTab("listen");
+    setOpen(true);
+  });
   const models = useQuery(api.userSettings.getModels, {});
   const setModelMutation = useMutation(api.userSettings.setModel);
   // A refused change stays under the models, with Retry; the select shows the saved model again
@@ -292,7 +315,7 @@ export function ReaderSettingsPanel({
   } | null>(null);
   const setModel = (role: ModelRole, model: string) => {
     setModelFailed(null);
-    setModelMutation({ role, model }).catch(() =>
+    setModelMutation({ role, model: model || null }).catch(() =>
       setModelFailed({ role, model }),
     );
   };
@@ -332,7 +355,7 @@ export function ReaderSettingsPanel({
               { id: "look", label: "Look" },
               { id: "text", label: "Text" },
               { id: "answers", label: "Answers" },
-              { id: "listen", label: "Listen" },
+              { id: "listen", label: "Voices" },
             ]}
           />
 
@@ -426,12 +449,15 @@ export function ReaderSettingsPanel({
                   active={settings.numbers}
                   onClick={() => update({ numbers: !settings.numbers })}
                 />
-                <ToggleTile
-                  icon={<MapIcon size={15} />}
-                  label="Map"
-                  active={settings.map}
-                  onClick={() => update({ map: !settings.map })}
-                />
+                {(paragraphCount === undefined || paragraphCount >= 4) && (
+                  <ToggleTile
+                    icon={<MapIcon size={15} />}
+                    label="Map"
+                    desktopOnly
+                    active={settings.map}
+                    onClick={() => update({ map: !settings.map })}
+                  />
+                )}
                 <ToggleTile
                   icon={<ScanEye size={15} />}
                   label="Focus"
@@ -440,9 +466,12 @@ export function ReaderSettingsPanel({
                 />
                 <ToggleTile
                   icon={<Headphones size={15} />}
-                  label="Listen"
+                  label={listening ? "Stop listening" : "Listen"}
                   active={listening}
-                  onClick={onToggleListen}
+                  onClick={() => {
+                    setOpen(false);
+                    onToggleListen();
+                  }}
                 />
               </div>
             </div>
@@ -712,22 +741,22 @@ export function ReaderSettingsPanel({
                 />
               </Row>
               <p className="pl-[88px] text-[11.5px] leading-relaxed text-[var(--reader-muted)]">
-                When on, the model searches only if the article and its own
-                knowledge aren't enough, and cites what it finds. About $0.007
-                per search.
+                Only OpenRouter models can search the web. They may send a
+                search query when the text alone cannot answer. Other models and
+                offline answers work without search.
               </p>
 
               <div className="h-px bg-[var(--reader-border)]" />
               <p className="text-[12.5px] text-[var(--reader-muted)]">Models</p>
               {models && !models.available.length ? (
                 <p className="text-[12.5px] leading-relaxed text-[var(--reader-fg-soft)]">
-                  Answers and marginalia need an AI provider key.{" "}
+                  For online answers and marginalia,{" "}
                   <Link
                     href="/account"
                     onClick={() => setOpen(false)}
                     className="inline-flex min-h-11 items-center underline underline-offset-2 sm:min-h-0"
                   >
-                    Add a key in Your account
+                    check providers in Your account
                   </Link>
                 </p>
               ) : (
@@ -764,7 +793,7 @@ export function ReaderSettingsPanel({
                     writes. If a model fails, another of your models steps in.
                     The list comes from the keys in Your account.
                   </p>
-                  {models?.panels.some(
+                  {models?.panels?.some(
                     (panel) => panel.id === models.selected.annotations,
                   ) && (
                     <p className="text-[11.5px] leading-relaxed text-[var(--reader-muted)]">

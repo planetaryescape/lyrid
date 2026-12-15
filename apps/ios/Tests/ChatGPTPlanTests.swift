@@ -1,9 +1,99 @@
+import CryptoKit
 import Network
+import Security
 import XCTest
 
 @testable import Marginalia
 
+private final class PlanStreamStub: URLProtocol {
+  override class func canInit(with request: URLRequest) -> Bool { true }
+  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  override func startLoading() {
+    let response = HTTPURLResponse(
+      url: request.url!, statusCode: 200, httpVersion: nil,
+      headerFields: ["Content-Type": "text/event-stream"])!
+    client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+    let frames = [
+      #"event: response.output_text.delta"#,
+      #"data: {"type":"response.output_text.delta","delta":"The "}"#, "",
+      #"data: {"type":"response.output_text.delta","delta":"first crossing."}"#, "",
+      #"data: {"type":"response.completed"}"#, "", "",
+    ].joined(separator: "\r\n")
+    client?.urlProtocol(self, didLoad: Data(frames.utf8))
+    client?.urlProtocolDidFinishLoading(self)
+  }
+  override func stopLoading() {}
+}
+
+private final class PlanListingStub: URLProtocol {
+  override class func canInit(with request: URLRequest) -> Bool { true }
+  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  override func startLoading() {
+    var status = 200
+    let body: String
+    switch request.url?.lastPathComponent {
+    case "models" where request.value(forHTTPHeaderField: "Authorization") == "Bearer new":
+      body = #"{"models":[{"slug":"gpt-6.3-astra","display_name":"Astra","visibility":"list"}]}"#
+    case "models":
+      status = 401
+      body = #"{"error":{"code":"invalid_token"}}"#
+    case "jwks.json":
+      body = #"{"keys":[]}"#
+    case "token":
+      body =
+        #"{"access_token":"new","refresh_token":"rotated","token_type":"bearer","expires_in":1800}"#
+    default:
+      status = 404
+      body = "{}"
+    }
+    let response = HTTPURLResponse(
+      url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
+    client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+    client?.urlProtocol(self, didLoad: Data(body.utf8))
+    client?.urlProtocolDidFinishLoading(self)
+  }
+  override func stopLoading() {}
+}
+
 @MainActor final class ChatGPTPlanTests: XCTestCase {
+  func testListingRenewsASessionOnceIfAccessExpiredEarlierThanExpected() async throws {
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [PlanListingStub.self]
+    let session = URLSession(configuration: config)
+    defer { session.invalidateAndCancel() }
+    let reader = UUID().uuidString
+    let vault = PlanVault(reader: reader)
+    defer { try? vault.remove() }
+    let credentials = PlanProfile.Credentials(
+      access: "old", refresh: "old-refresh", identity: "sample", expires: .distantFuture,
+      scopes: [PlanAuthorization.grant])
+    let profile = PlanProfile(
+      id: "sample", subject: "reader", email: nil, credentials: credentials, status: .ready)
+    try vault.write(PlanState(profiles: [profile], selected: profile.id, welcomed: true))
+    let plan = PlanSession(client: PlanClient(session: session), reader: reader)
+    try await plan.loadModels()
+    XCTAssertEqual(plan.models.first?.id, "gpt-6.3-astra")
+    XCTAssertEqual(plan.active?.status, .ready)
+    XCTAssertEqual(try vault.read().active?.credentials?.refresh, "rotated")
+  }
+
+  func testReadsResponsesFromTheNativeTransport() async throws {
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [PlanStreamStub.self]
+    let session = URLSession(configuration: config)
+    defer { session.invalidateAndCancel() }
+    let client = PlanClient(session: session)
+    let model = PlanModel(slug: "sample", display_name: "Sample", visibility: "list")
+    var parts = [String]()
+    let text = try await client.stream(
+      model, access: "sample", instructions: "Briefly", input: "Which?"
+    ) {
+      fragment, _ in parts.append(fragment)
+    }
+    XCTAssertEqual(parts, ["The ", "first crossing."])
+    XCTAssertEqual(text, "The first crossing.")
+  }
+
   func testTheCallbackAnswersOnlyTheSignInPath() {
     let reply = ChatGPTCallback.reply(
       to: "GET /auth/callback?code=a%2Bb&state=s&client_id=c HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
@@ -18,20 +108,173 @@ import XCTest
     ] { XCTAssertTrue(ChatGPTCallback.reply(to: request).hasPrefix("HTTP/1.1 404")) }
   }
 
-  func testTheAnswerReachesTheServerAsItCame() throws {
-    let url = try XCTUnwrap(
-      URL(string: "marginalia-chatgpt://callback?code=a%2Bb&state=s&client_id=c&scope=openid"))
-    let sent = try ChatGPTCallback.completion(url) as? [String: String]
-    XCTAssertEqual(sent, ["code": "a+b", "state": "s", "clientId": "c"])
-    let denied = try XCTUnwrap(
-      URL(string: "marginalia-chatgpt://callback?error=access_denied&state=s"))
+  private func form(_ url: URL) throws -> [String: String] {
+    let query = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+    return Dictionary(uniqueKeysWithValues: query.map { ($0.name, $0.value ?? "") })
+  }
+
+  private func encode(_ data: Data) -> String {
+    data.base64EncodedString().replacingOccurrences(of: "=", with: "")
+      .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "+", with: "-")
+  }
+
+  func testRegistrationBindsTheAnswerToTheDeviceAndBrowserAttempt() throws {
+    let host = "urn:uuid:" + UUID().uuidString
+    let callback = try XCTUnwrap(URL(string: "http://127.0.0.1:1455/auth/callback"))
+    let request = try PlanAuthorization(host: host, redirect: callback, previous: nil)
+    let url = try request.start()
+    let query = try form(url)
+    XCTAssertEqual(url.host, "auth.openai.com")
+    XCTAssertEqual(query["client_id"], "dynamic_agent_client")
+    XCTAssertEqual(query["agent_name_hint"], "Marginalia")
+    XCTAssertEqual(query["redirect_uri"], callback.absoluteString)
+    XCTAssertEqual(query["ext_agent_host_id"], host)
+    XCTAssertEqual(query["code_challenge_method"], "S256")
     XCTAssertEqual(
-      try ChatGPTCallback.completion(denied) as? [String: String],
-      ["error": "access_denied", "state": "s"])
+      query["code_challenge"], encode(Data(SHA256.hash(data: Data(request.verifier.utf8)))))
+    XCTAssertNotEqual(request.state, request.nonce)
+    XCTAssertNil(query["code_verifier"])
+    let answer = "marginalia-chatgpt://callback?state=\(request.state)"
+    let suffix = "&code=a%2Bb&client_id=oaiapp_test"
+    let fields = try request.exchange(XCTUnwrap(URL(string: answer + suffix)))
+    XCTAssertEqual(fields["client_id"], "oaiapp_test")
+    XCTAssertEqual(fields["code"], "a+b")
+    XCTAssertEqual(fields["code_verifier"], request.verifier)
+    for wrong in [
+      answer + "&code=c", answer + suffix + "&state=s", answer + suffix + "&client_id=c",
+      answer + "s" + suffix, answer + "&code=c&client_id=dynamic_agent_client",
+      "https://reader.bhekani.com/callback?state=" + request.state + suffix,
+    ] {
+      XCTAssertThrowsError(try request.exchange(XCTUnwrap(URL(string: wrong))))
+    }
     XCTAssertThrowsError(
-      try ChatGPTCallback.completion(URL(string: "marginalia-chatgpt://callback?code=a")!))
+      try request.exchange(XCTUnwrap(URL(string: answer + "&error=access_denied")))
+    ) {
+      XCTAssertEqual($0 as? PlanFailure, .cancelled)
+    }
+  }
+
+  func testVerifiesSignatureAndIdentityBeforeUsingTheProfile() throws {
+    let options =
+      [kSecAttrKeyType: kSecAttrKeyTypeRSA, kSecAttrKeySizeInBits: 2048] as CFDictionary
+    let secret = try XCTUnwrap(SecKeyCreateRandomKey(options, nil))
+    let publicKey = try XCTUnwrap(SecKeyCopyPublicKey(secret))
+    let rsa = try XCTUnwrap(SecKeyCopyExternalRepresentation(publicKey, nil) as Data?)
+    let modulus = encode(Data(rsa.suffix(261).prefix(256)))
+    let keys = try JSONSerialization.data(withJSONObject: [
+      "keys": [["kid": "test", "kty": "RSA", "n": modulus, "e": "AQAB", "use": "sig"]]
+    ])
+    let header = encode(Data(#"{"kid":"test","alg":"RS256"}"#.utf8))
+    let claims = encode(
+      Data(
+        #"{"iss":"https://auth.openai.com","aud":"oaiapp_test","nonce":"fresh","sub":"sample","email":"reader@example.test","iat":99,"exp":300}"#
+          .utf8))
+    let input = header + "." + claims
+    let signature = try XCTUnwrap(
+      SecKeyCreateSignature(
+        secret, .rsaSignatureMessagePKCS1v15SHA256, Data(input.utf8) as CFData, nil) as Data?)
+    let token = input + "." + encode(signature)
+    func verify(
+      _ token: String, nonce: String = "fresh", client: String = "oaiapp_test", at: Double = 110
+    ) throws -> PlanIdentity {
+      try PlanIdentity.verify(
+        token, keys: keys, client: client, nonce: nonce, now: Date(timeIntervalSince1970: at))
+    }
+    XCTAssertEqual(try verify(token).subject, "sample")
+    XCTAssertThrowsError(try verify(token, nonce: "wrong"))
+    XCTAssertThrowsError(try verify(token, client: "another"))
+    XCTAssertThrowsError(try verify(token, at: 301))
+    XCTAssertThrowsError(try verify(input + "." + encode(Data(repeating: 0, count: 256))))
+  }
+
+  func testPlanPermissionAndRefreshStayWithOneIdentity() throws {
+    let id = PlanIdentity(subject: "user-a", email: "a@example.test")
+    func tokens(_ grant: String?) -> PlanClient.Tokens {
+      PlanClient.Tokens(
+        access_token: "access", token_type: "Bearer", refresh_token: "next", id_token: "identity",
+        scope: grant, expires_in: 3600)
+    }
+    let declined = try tokens("openid profile").profile(
+      client: "first", previous: nil, verified: id, refreshing: false)
+    XCTAssertEqual(declined.status, .permission)
+    let allowed = try tokens(PlanAuthorization.grant).profile(
+      client: "first", previous: declined, verified: id, refreshing: false)
+    XCTAssertEqual(allowed.status, .ready)
+    let changed = PlanIdentity(subject: "user-b", email: "a@example.test")
     XCTAssertThrowsError(
-      try ChatGPTCallback.completion(URL(string: "marginalia://callback?state=s")!))
+      try tokens(PlanAuthorization.grant).profile(
+        client: "first", previous: allowed, verified: changed, refreshing: false))
+    let refresh = PlanClient.Tokens(
+      access_token: "new", token_type: "bearer", refresh_token: "rotated", id_token: nil,
+      scope: nil, expires_in: 3600)
+    let renewed = try refresh.profile(
+      client: "first", previous: allowed, verified: nil, refreshing: true)
+    XCTAssertEqual(renewed.credentials?.refresh, "rotated")
+    XCTAssertEqual(renewed.credentials?.identity, "identity")
+    XCTAssertEqual(renewed.status, .ready)
+    let auth = try PlanAuthorization(
+      host: "host", redirect: XCTUnwrap(URL(string: "http://127.0.0.1:54321/auth/callback")),
+      previous: declined)
+    let again = try form(auth.start())
+    XCTAssertEqual(again["client_id"], "first")
+    XCTAssertNil(again["agent_name_hint"])
+    XCTAssertEqual(again["prompt"], "consent")
+    XCTAssertEqual(again["login_hint"], "a@example.test")
+    XCTAssertEqual(again["id_token_hint"], "identity")
+  }
+
+  func testUsesAstraOnlyWhenListedAndRequiresStreamCompletion() throws {
+    let catalog = Data(
+      #"{"models":[{"slug":"next","display_name":"Next","visibility":"list"},{"slug":"hidden","display_name":"Hidden","visibility":"hide"},{"slug":"gpt-6.3-astra","display_name":"Astra","visibility":"list"}]}"#
+        .utf8)
+    let models = try PlanModel.listed(catalog)
+    XCTAssertEqual(models.map(\.id), ["next", "gpt-6.3-astra"])
+    XCTAssertEqual(PlanModel.choices(models, preferred: nil).first?.id, "gpt-6.3-astra")
+    XCTAssertEqual(PlanModel.choices(models, preferred: "next").first?.id, "next")
+    XCTAssertEqual(PlanModel.choices([models[0]], preferred: nil).map(\.id), ["next"])
+    let request = try PlanClient.request(
+      models[1].id, access: "sample", instructions: "Briefly", input: "Why?")
+    XCTAssertEqual(request.url?.absoluteString, "https://api.openai.com/v1/responses")
+    let payload = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+    XCTAssertEqual(payload["store"] as? Bool, false)
+    XCTAssertEqual(payload["stream"] as? Bool, true)
+    XCTAssertEqual(payload["model"] as? String, models[1].id)
+    XCTAssertNil(payload["max_output_tokens"])
+    var events = PlanEvents()
+    _ = try events.read(#"data: {"type":"response.output_text.delta","delta":"Blue."}"#)
+    XCTAssertEqual(try events.read(""), "Blue.")
+    XCTAssertThrowsError(try events.finish())
+    _ = try events.read(#"data: {"type":"response.completed"}"#)
+    _ = try events.read("")
+    XCTAssertEqual(try events.finish(), "Blue.")
+  }
+
+  func testUsageLimitPausesOneProfileAndDoesNotTryOtherAccounts() async throws {
+    let reader = UUID().uuidString
+    let box = PlanVault(reader: reader)
+    defer { try? box.remove() }
+    let profile = PlanProfile(
+      id: "one", subject: "one", email: nil, credentials: nil, status: .limit)
+    let other = PlanProfile(
+      id: "two", subject: "two", email: nil, credentials: nil, status: .signedOut)
+    try box.write(PlanState(profiles: [profile, other], selected: profile.id, welcomed: true))
+    let plan = PlanSession(reader: reader)
+    XCTAssertEqual(plan.active?.id, profile.id)
+    let data = Data(#"{"error":{"code":"subscription_sharing_usage_limit_exceeded"}}"#.utf8)
+    XCTAssertEqual(PlanClient.failure(429, data), .limit)
+    do {
+      _ = try await plan.answer(instructions: "", input: "A test")
+      XCTFail("Expected a paused account")
+    } catch { XCTAssertEqual(error as? PlanFailure, .limit) }
+    XCTAssertEqual(plan.active?.id, profile.id)
+    plan.use(UUID().uuidString)
+    XCTAssertNil(plan.active)
+    plan.use(reader)
+    XCTAssertEqual(plan.active?.status, .limit)
+    try plan.select(nil)
+    XCTAssertNil(try box.read().selected)
+    XCTAssertEqual(try box.read().profiles.count, 2)
   }
 
   func testListensOnLoopbackAndHandsTheBrowserBack() async throws {
@@ -65,25 +308,4 @@ import XCTest
     }
   }
 
-  func testReadsTheConnectionAndItsLimit() throws {
-    let json = """
-      {"signIn":"app","connection":{"email":"plan@example.com","status":"connected","message":null,
-      "limit":{"message":"Limit reached.","until":2000000},"models":4,"connectedAt":1}}
-      """
-    let plan = try JSONDecoder().decode(ChatGPTPlan.self, from: Data(json.utf8))
-    XCTAssertEqual(plan.signIn, "app")
-    let limit = try XCTUnwrap(plan.connection?.limit)
-    XCTAssertTrue(limit.reached(Date(timeIntervalSince1970: 1999)))
-    XCTAssertFalse(limit.reached(Date(timeIntervalSince1970: 2001)))
-    let empty = try JSONDecoder().decode(ChatGPTPlan?.self, from: Data("null".utf8))
-    XCTAssertNil(empty)
-  }
-
-  func testExplainsEveryUnfinishedSignIn() {
-    XCTAssertNil(ChatGPTPlan.problem("connected"))
-    let known = [
-      "plan_disabled", "denied", "different_account", "expired", "unavailable", "failed",
-    ]
-    XCTAssertEqual(Set(known.compactMap(ChatGPTPlan.problem)).count, known.count)
-  }
 }

@@ -23,6 +23,30 @@ const capabilities = {
 };
 
 describe("ChatGPT plan in AI providers", () => {
+  it("shows the scope of sharing before an older key or plan can resume", () => {
+    fixture.results = {
+      "providerCredentials:list": [
+        {
+          provider: "openrouter",
+          last4: "2593",
+          updatedAt: 1,
+          needsPermission: true,
+        },
+      ],
+      "providerCredentials:capabilities": {
+        providers: [],
+        chatgptAvailable: true,
+      },
+      "chatgpt:connection": { connection: { status: "reconnect", models: 0 } },
+    };
+    const html = renderToStaticMarkup(<AiProviders />);
+    expect(html).toContain("Waiting for permission");
+    expect(html).toContain("Allow this key");
+    expect(html).toContain("If I choose an OpenRouter voice");
+    expect(html).toContain("Allow OpenAI to process my reading text");
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>Continue with ChatGPT/);
+  });
+
   it("renders nothing about ChatGPT while the server doesn't offer it", () => {
     fixture.results = {
       "providerCredentials:list": [],
@@ -36,6 +60,33 @@ describe("ChatGPT plan in AI providers", () => {
     expect(secretInputs).toHaveLength(3);
     for (const input of secretInputs ?? [])
       expect(input).toContain('data-1p-ignore="true"');
+  });
+
+  it("lets readers remove unavailable connections without starting a new one", () => {
+    fixture.results = {
+      "providerCredentials:list": [
+        { provider: "openai", last4: "4658", validatedAt: 1 },
+      ],
+      "providerCredentials:capabilities": {
+        ...capabilities,
+        providers: [],
+        unavailable: ["openai"],
+      },
+      "chatgpt:connection": {
+        connection: { status: "unavailable", models: 1 },
+      },
+    };
+    const html = renderToStaticMarkup(<AiProviders />);
+    expect(html).toContain("Unavailable");
+    expect(html).toContain("key ending 4658");
+    expect(html).toContain("Disconnect");
+    expect(html).not.toContain("Continue with ChatGPT");
+    fixture.results["chatgpt:connection"] = {
+      connection: { status: "paused", models: 1 },
+    };
+    expect(renderToStaticMarkup(<AiProviders />)).toContain(
+      "Resume plan usage",
+    );
   });
 
   it("offers Continue with ChatGPT when the server enables it", () => {
@@ -90,9 +141,23 @@ describe("ChatGPT plan in AI providers", () => {
     };
     const html = renderToStaticMarkup(<AiProviders />);
     expect(html).toContain(
-      "Usage limit reached. OpenAI models use your API keys",
+      "Usage limit reached. Check your usage before you resume.",
     );
     expect(html).toContain("Manage usage");
+  });
+
+  it("can refresh an empty plan without a second sign-in", () => {
+    fixture.results = {
+      "providerCredentials:list": [],
+      "providerCredentials:capabilities": {
+        ...capabilities,
+        chatgptAvailable: true,
+      },
+      "chatgpt:connection": { connection: { status: "connected", models: 0 } },
+    };
+    const html = renderToStaticMarkup(<AiProviders />);
+    expect(html).toContain("Refresh models");
+    expect(html).not.toContain("Continue with ChatGPT");
   });
 
   it("shows the connected account, plan status, usage link and Disconnect", () => {

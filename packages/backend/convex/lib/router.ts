@@ -31,6 +31,7 @@ export type ProviderTarget = CatalogModel &
 
 export interface ReaderAI {
   providers: ModelProvider[];
+  chatgptPaused: boolean;
   /** The models to try in order for a role; empty when the reader has no key. */
   chain(role: ModelRole, options?: { plan?: boolean }): ProviderTarget[];
   panel(): { readers: ProviderTarget[][]; editors: ProviderTarget[] } | null;
@@ -80,6 +81,11 @@ export async function loadReaderAI(
   let planConnection: PlanConnection | undefined;
   let planFailure: ChatGPTRequestError | undefined;
   const resolvePlan = () => {
+    if (routing.chatgptPaused)
+      throw new ChatGPTRequestError(
+        429,
+        "subscription_sharing_usage_limit_exceeded",
+      );
     planToken ??= chatgptAccessToken(ctx, userId)
       .catch((error) => {
         if (error instanceof ConvexError)
@@ -104,12 +110,13 @@ export async function loadReaderAI(
       ? { ...model, apiKey: "", resolveApiKey: resolvePlan }
       : { ...model, apiKey: keys.get(model.provider) ?? "" };
   const planFirst = (models: CatalogModel[]): ProviderTarget[] => {
-    const seen = new Set(models.map((model) => model.id));
+    const seen = new Set<string>();
     return models.flatMap((model) => {
-      const twin =
-        providers.includes("chatgpt") && !routing.chatgptPaused
-          ? planTwin(model, chatgptModels)
-          : null;
+      if (seen.has(model.id)) return [];
+      seen.add(model.id);
+      const twin = providers.includes("chatgpt")
+        ? planTwin(model, chatgptModels)
+        : null;
       if (!twin || seen.has(twin.id)) return [target(model)];
       seen.add(twin.id);
       return [
@@ -125,12 +132,14 @@ export async function loadReaderAI(
 
   return {
     providers,
+    chatgptPaused: routing.chatgptPaused ?? false,
     chain: (role, { plan = true } = {}) => {
       const models = modelChain(
         routing.models[role],
         role,
         providers,
         chatgptModels,
+        plan ? "reading" : "capped",
       );
       return plan ? planFirst(models) : models.map(target);
     },

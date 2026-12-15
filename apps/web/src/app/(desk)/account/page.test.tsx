@@ -40,7 +40,7 @@ describe("Account page", () => {
     state.isOwner = true;
   });
 
-  it("orders Signing in, AI providers and Touch feedback, with the email in meta", () => {
+  it("puts voices after models and before touch feedback, with the email in the header", () => {
     const page = html();
     const at = (text: string) => page.indexOf(text);
     expect(page).toContain("bk@example.com");
@@ -49,8 +49,9 @@ describe("Account page", () => {
       at(">AI providers and models</h2>"),
     );
     expect(at(">AI providers and models</h2>")).toBeLessThan(
-      at(">Touch feedback</h2>"),
+      at(">Reading aloud</h2>"),
     );
+    expect(at(">Reading aloud</h2>")).toBeLessThan(at(">Touch feedback</h2>"));
   });
 
   it("drops the Readers button and API tokens", () => {
@@ -64,11 +65,17 @@ describe("Account page", () => {
     expect(html()).not.toContain("Delete my account");
   });
 
-  it("shows Delete account last to a non-owner", () => {
+  it("links from the header to the last section for non-owner deletion", () => {
     state.isOwner = false;
     const page = html();
-    expect(page).toContain("Delete my account");
-    expect(page.indexOf("Delete my account")).toBeGreaterThan(
+    expect(page).toContain('href="#delete-account"');
+    expect(page.indexOf('href="#delete-account"')).toBeLessThan(
+      page.indexOf(">Signing in</h2>"),
+    );
+    expect(page.indexOf('id="delete-account"')).toBeGreaterThan(
+      page.indexOf(">Touch feedback</h2>"),
+    );
+    expect(page.indexOf(">Delete my account</h2>")).toBeGreaterThan(
       page.indexOf(">Touch feedback</h2>"),
     );
   });

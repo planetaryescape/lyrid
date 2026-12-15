@@ -30,7 +30,6 @@ const isUiHost = (node: Node) =>
  * The reader package's `useParagraphs`, except that blocks inside our own UI
  * are never numbered. The package counts every `p` under the article body, so
  * an answer unfolded in the flow would become ¶N and shift every later number.
- * Drop-cap marking is kept as the package does it.
  */
 function tagParagraphs(body: HTMLElement): HTMLElement[] {
   const leaves = Array.from(
@@ -49,13 +48,24 @@ function tagParagraphs(body: HTMLElement): HTMLElement[] {
     const label = String(i + 1);
     if (el.dataset.para !== label) el.dataset.para = label;
   });
-  const target = leaves.find(
+  const author = body
+    .closest<HTMLElement>("[data-reading-author]")
+    ?.dataset.readingAuthor?.trim();
+  const opening = leaves.find(
     (el) =>
       el.tagName === "P" &&
-      !el.closest("blockquote, li, figure, aside") &&
-      (el.textContent ?? "").trim().length >= 120 &&
-      /^[\s"'“‘(]*[A-Za-z0-9]/.test(el.textContent ?? ""),
+      !el.closest(
+        "blockquote, li, figure, aside, header, .byline, [itemprop='author']",
+      ) &&
+      el.querySelector("time, [rel='author']")?.textContent.trim() !==
+        el.textContent.trim() &&
+      (!author || el.textContent.trim().replace(/^by\s+/i, "") !== author),
   );
+  const text = opening?.textContent.trim() ?? "";
+  const target =
+    text.length >= 120 && /^["'“‘(]*[A-Za-z0-9]/.test(text)
+      ? opening
+      : undefined;
   for (const el of body.querySelectorAll<HTMLElement>("[data-dropcap]")) {
     if (el !== target) el.removeAttribute("data-dropcap");
   }

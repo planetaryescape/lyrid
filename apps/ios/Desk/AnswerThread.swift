@@ -38,6 +38,9 @@ struct AnswerThread: Codable, Equatable, Identifiable {
   var model: String?
   var modelName: String?
   var onDevice = false
+  var localOnly: Bool?
+  var planRegistration: String?
+  var definitionOffset: Int?
   var kept = false
   var dirty = false
   var refused: Bool?
@@ -114,7 +117,7 @@ extension AnswerThread {
     !kept || onDevice || history.count >= turns.count
   }
 
-  func onDevice(_ story: Story, history: [Turn]) async throws -> String {
+  func localPrompt(_ story: Story, history: [Turn]) -> String {
     let asked =
       history.last(where: { !$0.answers })?.content ?? question
       ?? (mode == .explain
@@ -122,19 +125,60 @@ extension AnswerThread {
         : mode == .define
           ? "Define “\(selection)” as it is used here."
           : "Rewrite the selected passage in simpler words.")
-    let before = history.last(where: \.answers).map {
-      "\n\nYou already answered:\n" + $0.content.prefix(1200)
+    let before = history.suffix(6).dropLast(history.last?.answers == false ? 1 : 0).map {
+      ($0.answers ? "Answer: " : "Reader: ") + $0.content.prefix(430)
+    }.joined(separator: "\n")
+    let clue = [
+      "which verb", "what verb", "which word", "what word", "which phrase", "what phrase",
+      "what clue",
+    ]
+    .contains { asked.localizedCaseInsensitiveContains($0) }
+    let context: String
+    if mode == .define, let paragraph, let definitionOffset,
+      let definition = DefinitionContext(
+        story: story, paragraph: paragraph, selection: selection, offset: definitionOffset)
+    {
+      context = definition.markedSentence
+    } else if clue, let paragraph, story.paragraphs.indices.contains(paragraph) {
+      context = Insights.wordClues(
+        in: story.paragraphs[paragraph], selection: selection, question: asked)
+    } else if let paragraph, story.paragraphs.indices.contains(paragraph) {
+      context = Insights.passage(story.paragraphs, at: paragraph)
+    } else if inSummary == true {
+      context = story.argument?.words ?? story.title
+    } else {
+      context = Insights.excerpts(story.paragraphs, question: asked)
     }
-    guard let paragraph, story.paragraphs.indices.contains(paragraph) else {
-      if inSummary == true {
-        return try await Insights.answer(asked, text: story.argument?.words ?? story.title)
-      }
-      return try await Insights.answer(asked + (before ?? ""), about: story.paragraphs)
+    return [
+      !clue && !before.isEmpty ? "Earlier conversation:\n" + before : "",
+      "Text:\n" + context,
+      selection.isEmpty ? "" : "Selected words:\n" + selection.prefix(1600),
+      "Reader’s question:\n" + asked.prefix(2000),
+    ].filter { !$0.isEmpty }.joined(separator: "\n\n")
+  }
+
+  func planPrompt(_ story: Story, history: [Turn], options: AnswerOptions) -> String {
+    let instructions =
+      "Answer length: \(options.length.rawValue). Reading level: \(options.level.rawValue). Depth: \(options.depth.rawValue)."
+    let passage: String
+    if let start = paragraph, let end = paragraphEnd, start < end, start >= 0,
+      end < story.paragraphs.count
+    {
+      passage =
+        "Selected passage:\n"
+        + story.paragraphs[start...end].joined(separator: "\n").clipped(to: 14_000)
+    } else {
+      passage = ""
     }
-    var lines = story.paragraphs
-    if !selection.isEmpty { lines[paragraph] = selection }
-    return try await Insights.answer(
-      asked + (before ?? ""), text: Insights.passage(lines, at: paragraph))
+    let context = localPrompt(story, history: history)
+    return [instructions, story.title, passage, context].filter { !$0.isEmpty }.joined(
+      separator: "\n\n")
+  }
+
+  func onDevice(_ story: Story, history: [Turn]) async throws -> String {
+    try await Insights.localAnswer(
+      instructions: Insights.instructions, input: localPrompt(story, history: history)
+    ).text
   }
 }
 

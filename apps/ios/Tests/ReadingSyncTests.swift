@@ -239,8 +239,45 @@ import XCTest
     XCTAssertEqual(note, "Hello world")
   }
 
+  func testTimeAndPagesNeedPermissionForThisReaderEvenIfSamplesAreQueued() async throws {
+    XCTAssertFalse(reader.measuring("a"))
+    let start = Date(timeIntervalSince1970: 1_735_689_600)
+    reader.measure(true, for: "a", now: start)
+    XCTAssertTrue(reader.measuring("a"))
+    XCTAssertFalse(reader.measuring("b"))
+    let time = ReadingTime(
+      id: UUID(), start: start, end: start.addingTimeInterval(60),
+      active: 60000, visible: 60000)
+    let story = Story(
+      title: "Tea", paragraphs: ["A", "B", "C"], remoteID: "a1", accountID: "a",
+      sync: ReaderSync(article: "a1"), readingTimes: [time.id: time], position: 1)
+    try library.add(story)
+    var visits = [Double]()
+    reader.transport = { _, path, args in
+      if path == "readingActivity:checkpoint" {
+        visits.append(try XCTUnwrap(args["startedAt"] as? Double))
+        XCTAssertEqual(args["activeTimeMs"] as? Int, 0)
+        XCTAssertEqual(args["visibleTimeMs"] as? Int, 0)
+        XCTAssertEqual(args["timeSpentMs"] as? Int, 0)
+        XCTAssertNil(args["pageCredit"])
+        XCTAssertEqual(args["paragraphIndex"] as? Int, visits.count)
+      }
+      return Data("null".utf8)
+    }
+    reader.measure(false, for: "a")
+    try await reader.reconcile(story.id, refresh: false)
+    XCTAssertTrue(library.stories[0].readingTimes?.isEmpty == true)
+    reader.measure(true, for: "a")
+    library.stories[0].readingTimes = [time.id: time]
+    library.stories[0].position = 2
+    try await reader.reconcile(story.id, refresh: false)
+    XCTAssertEqual(visits.count, 2)
+    XCTAssertEqual(visits.first, visits.last)
+  }
+
   func testConcurrentTypingDoesNotRestoreDeletedRemoteNotesOrFinishRestoredArticle() async throws {
     let start = Date(timeIntervalSince1970: 1_735_689_600)
+    reader.measure(true, for: "a", now: start)
     let time = ReadingTime(
       id: UUID(), start: start, end: start.addingTimeInterval(2), timeZone: "America/New_York",
       active: 2000, visible: 2000)

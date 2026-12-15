@@ -1,6 +1,6 @@
 "use client";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { ArrowLeft, MoreHorizontal } from "lucide-react";
+import { ArrowLeft, Headphones, MoreHorizontal, Square } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
@@ -38,6 +38,7 @@ function Kbd({ children }: { children: string }) {
 
 export interface ReaderToolbarProps {
   tools?: ReactNode;
+  unitIndex?: number | null;
   pageGoal?: ReactNode;
   title: string;
   /** The article's own heading. Once it scrolls away, the bar shows `title` in its middle slot. */
@@ -54,12 +55,12 @@ export interface ReaderToolbarProps {
   onToggleNotes: () => void;
   rating: number | undefined;
   /** Scrolls to the impression in the back matter (★ and `r`). */
-  onRate: () => void;
+  onRate?: () => void;
   loved: boolean;
   onToggleLove: () => void;
   listening: boolean;
   onToggleListen: () => void;
-  onToggleSummary: () => void;
+  onToggleSummary?: () => void;
   /** Only an article that was finished can be marked unread. */
   onMarkUnread: (() => void) | null;
   /** Absent for a book, whose margin is written a part at a time. */
@@ -91,6 +92,7 @@ export function ReaderToolbar({
   onMoreNotes,
   settings,
   tools,
+  unitIndex,
   pageGoal,
 }: ReaderToolbarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -101,7 +103,7 @@ export function ReaderToolbar({
   const copyLink = async () => {
     try {
       await navigator.clipboard.writeText(
-        `${window.location.origin}${window.location.pathname}`,
+        `${window.location.origin}${window.location.pathname}${unitIndex == null ? "" : `?unit=${unitIndex}`}`,
       );
       setCopyFailed(false);
       toast.success("Link copied");
@@ -149,6 +151,16 @@ export function ReaderToolbar({
 
           <div className="flex items-center gap-0.5">
             {tools}
+            <button
+              type="button"
+              className={BUTTON}
+              title={listening ? "Stop listening (L)" : "Listen (L)"}
+              aria-label={listening ? "Stop listening" : "Listen"}
+              aria-keyshortcuts="l"
+              onClick={onToggleListen}
+            >
+              {listening ? <Square {...ICON} /> : <Headphones {...ICON} />}
+            </button>
             <span className="relative">
               <ReaderSettingsPanel {...settings} />
               <Keycap className="absolute -bottom-1.5 left-1/2 -translate-x-1/2">
@@ -191,47 +203,50 @@ export function ReaderToolbar({
                       : ""}
                     <Kbd>n</Kbd>
                   </DropdownMenu.Item>
-                  <DropdownMenu.Item
-                    className={MENU_ITEM}
-                    onSelect={onToggleSummary}
-                    aria-keyshortcuts="u"
-                  >
-                    Summary
-                    <Kbd>u</Kbd>
-                  </DropdownMenu.Item>
-                  <DropdownMenu.Item
-                    className={MENU_ITEM}
-                    onSelect={onToggleListen}
-                    aria-keyshortcuts="l"
-                  >
-                    {listening ? "Stop listening" : "Listen"}
-                    <Kbd>l</Kbd>
-                  </DropdownMenu.Item>
-                  {/* The impression at the end is the main place to rate; these two only point there. */}
-                  <DropdownMenu.Item
-                    className={MENU_ITEM}
-                    onSelect={onRate}
-                    aria-keyshortcuts="r"
-                    title={
-                      rating
-                        ? `You rated this ${RATINGS[rating - 1]} (r)`
-                        : "Rate this article (r)"
-                    }
-                  >
-                    {rating
-                      ? `Rated ${RATINGS[rating - 1]}`
-                      : "Rate this article"}
-                    <Kbd>r</Kbd>
-                  </DropdownMenu.Item>
+                  {onToggleSummary && (
+                    <DropdownMenu.Item
+                      className={MENU_ITEM}
+                      onSelect={onToggleSummary}
+                      aria-keyshortcuts="u"
+                    >
+                      Summary
+                      <Kbd>u</Kbd>
+                    </DropdownMenu.Item>
+                  )}
+                  {onRate && (
+                    <DropdownMenu.Item
+                      className={MENU_ITEM}
+                      onSelect={onRate}
+                      aria-keyshortcuts="r"
+                      title={
+                        rating
+                          ? `You rated this ${RATINGS[rating - 1]} (r)`
+                          : "Rate this article (r)"
+                      }
+                    >
+                      {rating
+                        ? `Rated ${RATINGS[rating - 1]}`
+                        : "Rate this article"}
+                      <Kbd>r</Kbd>
+                    </DropdownMenu.Item>
+                  )}
                   <DropdownMenu.Item
                     className={MENU_ITEM}
                     onSelect={onToggleLove}
                     aria-keyshortcuts="v"
                     title={
-                      loved ? "Remove from loved (v)" : "Love this article (v)"
+                      loved
+                        ? "Remove from loved (v)"
+                        : unitIndex == null
+                          ? "Love this article (v)"
+                          : "Love this book (v)"
                     }
                   >
-                    {loved ? "Remove from loved" : "Love this article"}
+                    {loved
+                      ? "Remove from loved"
+                      : unitIndex == null
+                        ? "Love this article"
+                        : "Love this book"}
                     <Kbd>v</Kbd>
                   </DropdownMenu.Item>
                   <DropdownMenu.Separator className="my-1 mx-1.5 h-px bg-[var(--reader-border)]" />

@@ -25,6 +25,7 @@ const source: NonNullable<Parameters<typeof useBibleDisplay>[0]> = {
   annotationStatus: "annotated",
   extractionStatus: "extracted",
   uploadedFileName: undefined,
+  readingList: undefined,
   bookUnitCount: undefined,
   finishedAt: undefined,
   skipReason: undefined,

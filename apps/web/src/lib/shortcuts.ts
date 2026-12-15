@@ -201,6 +201,7 @@ export function registerShortcuts(
 
 type Command =
   | "open-settings"
+  | "open-listening"
   | "toggle-summary"
   | "open-shortcuts"
   | "open-finder";

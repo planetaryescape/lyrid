@@ -119,11 +119,43 @@ describe("in-article jumps", () => {
   });
   it("records where the reader was, and Back restores it", async () => {
     await jumpTo(5);
-    expect(latest.top).toEqual({ scrollY: 100, paragraph: 1 });
+    expect(latest.top).toEqual({ scrollY: 100, paragraph: 1, offset: 0 });
     await settled();
     await backTo();
     expect(scrollToCalls().at(-1)).toEqual([{ top: 100, behavior: "smooth" }]);
     expect(latest.top).toBeNull();
+  });
+
+  it("returns to the same words when the previous paragraph changes height", async () => {
+    await jumpTo(6);
+    const line = document.querySelector<HTMLElement>('[data-para="1"]')!;
+    line.dataset.index = "4";
+    await settled();
+    await backTo();
+    expect(scrollToCalls().at(-1)?.[0]).toMatchObject({ top: 400 });
+  });
+
+  it("tracks manual returns after a large layout change", async () => {
+    await jumpTo(8);
+    const line = document.querySelector<HTMLElement>('[data-para="1"]')!;
+    line.dataset.index = "20";
+    await settled();
+    await userScrollTo(100);
+    expect(latest.top?.paragraph).toBe(1);
+    await userScrollTo(2010);
+    expect(latest.top).toBeNull();
+  });
+
+  it("keeps separate places when a new jump starts at the old coordinates", async () => {
+    await jumpTo(8);
+    const line = document.querySelector<HTMLElement>('[data-para="1"]')!;
+    line.dataset.index = "20";
+    await settled();
+    await jumpTo(3);
+    await backTo();
+    expect(latest.top?.paragraph).toBe(1);
+    await backTo();
+    expect(scrollY).toBe(2000);
   });
 
   it("stacks jumps, and Back steps back through them one at a time", async () => {
@@ -152,7 +184,7 @@ describe("in-article jumps", () => {
   it("ignores the scroll its own jump makes while it settles", async () => {
     await jumpTo(5);
     await userScrollTo(0);
-    expect(latest.top).toEqual({ scrollY: 100, paragraph: 1 });
+    expect(latest.top).toEqual({ scrollY: 100, paragraph: 1, offset: 0 });
   });
 
   it("makes one entry for a run of jumps within a viewport", async () => {

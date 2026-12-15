@@ -5,6 +5,119 @@ import XCTest
 @MainActor final class DefinitionTests: XCTestCase {
   private let line = "He caught a bass. She played the bass. Nobody cared."
 
+  func testDictionaryWorksWithoutAModelAndRecognizesInflections() async throws {
+    let story = Story(title: "Reading", paragraphs: [line])
+    let noun = try XCTUnwrap(DefinitionContext(story: story, paragraph: 0, selection: "bass"))
+    let senses = try await EnglishDictionary.shared.meanings(in: noun)
+    XCTAssertTrue(senses.contains { $0.part == "noun" && $0.definition.contains("fish") })
+    XCTAssertTrue(senses.contains { $0.definition.contains("voice") })
+    XCTAssertEqual(senses.count, Set(senses.map(\.id)).count)
+    let preview = WordMeaning.preview(senses)
+    XCTAssertEqual(preview.map(\.pronunciation), ["bæs"])
+    XCTAssertTrue(preview.first?.definition.contains("spiny-finned fishes") == true)
+    XCTAssertFalse(preview.contains { $0.definition.contains("flesh") })
+    let verb = try XCTUnwrap(DefinitionContext(story: story, paragraph: 0, selection: "caught"))
+    let definitions = try await EnglishDictionary.shared.meanings(in: verb)
+    XCTAssertTrue(definitions.contains { $0.word == "catch" && $0.part == "verb" })
+    let phrase = try XCTUnwrap(
+      DefinitionContext(story: story, paragraph: 0, selection: "played the bass"))
+    let missing = try await EnglishDictionary.shared.meanings(in: phrase)
+    XCTAssertTrue(missing.isEmpty)
+  }
+
+  func testNearbyWordsSortOfflineMeaningsAtTheSelectedOccurrence() async throws {
+    let sentence = "I caught a bass while you played the bass."
+    for (term, line, clue) in [
+      ("bass", sentence, "fish"),
+      ("bass", "She played the bass.", "musical instruments"),
+      ("bank", "The bank lent me money.", "financial"),
+      ("bank", "We sat on the bank beside the water.", "water"),
+      ("spring", "Water rose from the spring.", "water"),
+      ("down", "The pillow was filled with down.", "feathers"),
+      ("bark", "The tree lost its bark.", "covering"),
+      ("light", "Turn off the light.", "illumination"),
+    ] {
+      let story = Story(title: "Reading", paragraphs: [line])
+      let context = try XCTUnwrap(DefinitionContext(story: story, paragraph: 0, selection: term))
+      let senses = try await EnglishDictionary.shared.meanings(in: context)
+      XCTAssertTrue(senses.first?.definition.contains(clue) == true, line)
+    }
+    let selection = (sentence as NSString).range(of: "bass", options: .backwards)
+    let music = try XCTUnwrap(
+      DefinitionContext(
+        story: Story(title: "Music", paragraphs: [sentence]), paragraph: 0,
+        selection: "bass", offset: selection.location))
+    let entries = try await EnglishDictionary.shared.meanings(in: music)
+    XCTAssertTrue(entries.first?.definition.contains("musical instruments") == true)
+    XCTAssertEqual(WordMeaning.preview(entries).map(\.pronunciation), ["beɪs"])
+    let ambiguous = try XCTUnwrap(
+      DefinitionContext(
+        story: Story(title: "Words", paragraphs: ["The bass."]), paragraph: 0,
+        selection: "bass"))
+    let choices = try await EnglishDictionary.shared.meanings(in: ambiguous)
+    XCTAssertEqual(Set(WordMeaning.preview(choices).map(\.pronunciation)), ["beɪs", "bæs"])
+  }
+
+  func testLongSentencesRevealTheSelectedWordAndCanExpand() throws {
+    let sentence =
+      String(repeating: "the old café by the 𐐀 river and ", count: 40)
+      + "the new café across the street " + String(repeating: "by the busy corner ", count: 18)
+    let story = Story(title: "Streets", paragraphs: [sentence])
+    let match = (sentence as NSString).range(of: "café", options: .backwards)
+    let context = try XCTUnwrap(
+      DefinitionContext(story: story, paragraph: 0, selection: "café", offset: match.location))
+    let short = context.passage(expanded: false)
+    XCTAssertTrue(short.text.contains("new café across"))
+    XCTAssertLessThanOrEqual(short.text.utf16.count, 210)
+    XCTAssertEqual(short.selection, (short.text as NSString).range(of: "café", options: .backwards))
+    XCTAssertEqual(context.passage(expanded: true).text, context.sentence)
+    XCTAssertEqual(context.passage(expanded: true).selection, match)
+  }
+
+  func testTheUnderlineFollowsTheChosenOccurrenceInOneSentence() throws {
+    let line = "A café near the 𐐀 river and a café by the beach."
+    let story = Story(title: "Cafés", paragraphs: [line])
+    let index = (line as NSString).range(of: "café", options: .backwards)
+    let context = try XCTUnwrap(
+      DefinitionContext(
+        story: story, paragraph: 0, selection: "café", offset: index.location))
+    XCTAssertEqual(index, context.sentenceRange)
+    XCTAssertTrue(context.markedSentence.contains("a ⟦café⟧ by the beach"))
+  }
+
+  func testSelectedWordsInAnExcerptStillReferToTheOriginalOccurrence() throws {
+    let story = Story(title: "Bass", paragraphs: [line])
+    let excerpt = (line as NSString).range(of: "played the bass")
+    let passage = Passage(id: 0, selected: excerpt)
+    let text = try XCTUnwrap(passage.selection(in: story))
+    let inner = (text as NSString).range(of: "bass")
+    let offset = excerpt.location + inner.location
+    let chosen = try XCTUnwrap(
+      DefinitionContext(story: story, paragraph: 0, selection: "bass", offset: offset))
+    XCTAssertEqual(chosen.sentence, "She played the bass.")
+    let thread = AnswerThread(
+      mode: .define, selection: chosen.word, paragraph: 0,
+      turns: [.answer("A musical instrument.")], onDevice: true,
+      definitionOffset: chosen.selectionRange.location)
+    let prompt = thread.localPrompt(story, history: thread.turns + [.reader("What is the clue?")])
+    XCTAssertTrue(prompt.contains("She played the ⟦bass⟧."))
+    XCTAssertFalse(prompt.contains("caught"))
+    XCTAssertEqual(chosen.occurrence, 1)
+    XCTAssertNil(
+      DefinitionContext(story: story, paragraph: 0, selection: "bass", offset: offset + 1))
+    XCTAssertNil(
+      Passage(id: 0, selected: NSRange(location: 0, length: Int.max)).selection(in: story))
+    XCTAssertNil(Passage(id: 1, selected: excerpt).selection(in: story))
+  }
+
+  func testContextEndsWithTheLastSelectedSentence() throws {
+    let story = Story(title: "Bass", paragraphs: [line])
+    let context = try XCTUnwrap(
+      DefinitionContext(story: story, paragraph: 0, selection: "bass. She"))
+    XCTAssertEqual(context.sentence, "He caught a bass. She played the bass.")
+    XCTAssertFalse(context.markedSentence.contains("Nobody"))
+  }
+
   func testOverlappingSelectionCountsEarlierStarts() throws {
     let story = Story(title: "Repetition", paragraphs: ["very very very"])
     let context = try XCTUnwrap(
@@ -62,6 +175,32 @@ import XCTest
       DefinitionContext.sense("**tarn** means a [lake](https://example.org). More.\n\nExtra."),
       "tarn means a lake.")
     XCTAssertEqual(DefinitionContext.sense("A small lake"), "A small lake")
+  }
+
+  func testDeviceLookupStaysInTheDictionaryAfterSync() async throws {
+    let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let reader = AccountReader(preferences: UserDefaults(suiteName: directory.lastPathComponent)!)
+    let library = Library(directory: directory)
+    library.activate("a")
+    reader.owner = "a"
+    reader.library = library
+    let story = Story(
+      title: "River", paragraphs: [line], accountID: "a", sync: ReaderSync(article: "a1"))
+    try library.add(story)
+    let context = try XCTUnwrap(DefinitionContext(story: story, paragraph: 0, selection: "bass"))
+    let entry = try DefinitionRecord(context: context, answer: "A fish.", localOnly: true)
+    try library.recordDefinition(entry, for: story)
+    reader.transport = { _, path, _ in
+      XCTFail("Unexpected request to \(path)")
+      throw ReaderError.service
+    }
+    try await reader.flushDefinitions(story.id)
+    XCTAssertEqual(
+      DeviceDictionary.entries(library.stories, matching: "bass").map(\.lookup), [entry])
+    XCTAssertTrue(library.stories[0].holdsUnsentWords)
+    library.activate("b")
+    XCTAssertTrue(DeviceDictionary.entries(library.stories, matching: "bass").isEmpty)
   }
 
   func testOfflineLookupPersistsAndOnlySyncsToItsAccount() async throws {

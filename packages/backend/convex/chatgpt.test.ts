@@ -228,10 +228,10 @@ type Client = Awaited<ReturnType<typeof ownerTest>>;
 type ActionClient = Pick<Client, "action">;
 
 async function begin(client: ActionClient, consent?: boolean) {
-  const { url } = await client.action(
-    api.chatgpt.start,
-    consent ? { consent } : {},
-  );
+  const { url } = await client.action(api.chatgpt.start, {
+    allowProcessing: true,
+    consent,
+  });
   const params = new URL(url).searchParams;
   return {
     url: new URL(url),
@@ -278,6 +278,7 @@ describe("ChatGPT off by default", () => {
     const now = Date.now();
     await t.run((ctx) =>
       ctx.db.insert("chatgptConnections", {
+        readingAllowedAt: Date.now(),
         userId: OWNER,
         subject: "s",
         clientId: CLIENT_ID,
@@ -319,9 +320,9 @@ describe("ChatGPT off by default", () => {
         model: "chatgpt:gpt-6-luna",
       }),
     ).rejects.toThrow("isn't available");
-    await expect(t.action(api.chatgpt.start, {})).rejects.toThrow(
-      CHATGPT_UNAVAILABLE,
-    );
+    await expect(
+      t.action(api.chatgpt.start, { allowProcessing: true }),
+    ).rejects.toThrow(CHATGPT_UNAVAILABLE);
     expect(
       await t.action(api.chatgpt.complete, { state: "s", code: "c" }),
     ).toEqual({ status: "unavailable" });
@@ -344,9 +345,9 @@ describe("ChatGPT off by default", () => {
     expect(await t.query(api.chatgpt.connection, {})).toBeNull();
     vi.stubEnv("CHATGPT_REDIRECT_URI", "http://127.0.0.1:1455/callback");
     expect(await t.query(api.chatgpt.connection, {})).toBeNull();
-    await expect(t.action(api.chatgpt.start, {})).rejects.toThrow(
-      CHATGPT_UNAVAILABLE,
-    );
+    await expect(
+      t.action(api.chatgpt.start, { allowProcessing: true }),
+    ).rejects.toThrow(CHATGPT_UNAVAILABLE);
   });
 });
 
@@ -613,9 +614,10 @@ describe("the sign-in callback", () => {
       chatgptAvailable: true,
     });
     expect(await t.query(api.userSettings.getModels, {})).toEqual({
+      overrides: {},
       selected: {
-        annotations: "chatgpt:gpt-6-luna",
-        quick: "chatgpt:gpt-6-luna",
+        annotations: "chatgpt:gpt-6.1-sol",
+        quick: "chatgpt:gpt-6.1-sol",
         deep: "chatgpt:gpt-6.1-sol",
       },
       available: [
@@ -896,7 +898,7 @@ describe("answering with a ChatGPT plan", () => {
     });
     const response = await companion(t);
     expect(response.headers.get("X-Companion-Model")).toBe(
-      "chatgpt:gpt-6-luna",
+      "chatgpt:gpt-6.1-sol",
     );
     expect(await response.text()).toBe("From your plan.");
     const [call] = mock.calls;
@@ -906,7 +908,7 @@ describe("answering with a ChatGPT plan", () => {
       ["input", "instructions", "model", "store", "stream"].sort(),
     );
     expect(call.body).toMatchObject({
-      model: "gpt-6-luna",
+      model: "gpt-6.1-sol",
       store: false,
       stream: true,
     });
@@ -986,7 +988,7 @@ describe("answering with a ChatGPT plan", () => {
     expect(call.body.instructions).toContain("JSON Schema");
     expect(
       await t.query(api.summaries.getByArticle, { articleId }),
-    ).toMatchObject({ gist: "Rest is useful.", model: "chatgpt:gpt-6-luna" });
+    ).toMatchObject({ gist: "Rest is useful.", model: "chatgpt:gpt-6.1-sol" });
   });
 
   it("shows a usage-limit failure instead of falling back to an API key", async () => {
@@ -1020,7 +1022,9 @@ describe("answering with a ChatGPT plan", () => {
     });
     expect(mock.calls.map((c) => c.url)).toEqual([RESPONSES_URL]);
 
-    // The same for an HTTP 429 with the code in the body
+    expect((await companion(t)).status).toBe(429);
+    expect(mock.calls).toHaveLength(1);
+    await t.mutation(api.chatgpt.resumeUsage, {});
     const http = mockOpenAI({
       [RESPONSES_URL]: () =>
         Response.json(
@@ -1094,23 +1098,20 @@ describe("answering with a ChatGPT plan", () => {
       model: "chatgpt:gpt-6-luna",
     });
     const mock = mockOpenAI({
-      [RESPONSES_URL]: () =>
-        Response.json({ detail: "Service unavailable" }, { status: 503 }),
-      "https://api.openai.com/v1/chat/completions": () =>
-        new Response(
-          `data: ${JSON.stringify({ choices: [{ delta: { content: "From OpenAI." } }] })}\n\ndata: [DONE]\n\n`,
-        ),
+      [RESPONSES_URL]: (call) =>
+        call.body.model === "gpt-6-luna"
+          ? Response.json({ detail: "Service unavailable" }, { status: 503 })
+          : responsesStream(["From your plan."]),
     });
     const response = await companion(t);
-    expect(await response.text()).toBe("From OpenAI.");
-    expect(response.headers.get("X-Companion-Model")).toBe("openai:gpt-6-luna");
-    expect(mock.calls.map((c) => c.url)).toEqual([
-      RESPONSES_URL,
-      "https://api.openai.com/v1/chat/completions",
-    ]);
-    expect(mock.calls[1].headers.get("Authorization")).toBe(
-      `Bearer ${READER_OPENAI}`,
+    expect(await response.text()).toBe("From your plan.");
+    expect(response.headers.get("X-Companion-Model")).toBe(
+      "chatgpt:gpt-6.1-sol",
     );
+    expect(mock.calls.map((c) => [c.url, c.body.model])).toEqual([
+      [RESPONSES_URL, "gpt-6-luna"],
+      [RESPONSES_URL, "gpt-6.1-sol"],
+    ]);
   });
 
   it("ranks library search with the plan, embedding with the reader's OpenAI key", async () => {
@@ -1317,6 +1318,7 @@ describe("the owner's own plan on their own server", () => {
 
   async function appBegin(client: ActionClient) {
     const { url } = await client.action(api.chatgpt.start, {
+      allowProcessing: true,
       callback: CALLBACK,
     });
     const params = new URL(url).searchParams;
@@ -1389,11 +1391,14 @@ describe("the owner's own plan on their own server", () => {
       "https://evil.example.com/auth/callback",
     ])
       await expect(
-        owner.action(api.chatgpt.start, { callback }),
+        owner.action(api.chatgpt.start, { allowProcessing: true, callback }),
       ).rejects.toMatchObject({ data: CHATGPT_USE_APP });
     expect(await reader.query(api.chatgpt.connection, {})).toBeNull();
     await expect(
-      reader.action(api.chatgpt.start, { callback: CALLBACK }),
+      reader.action(api.chatgpt.start, {
+        allowProcessing: true,
+        callback: CALLBACK,
+      }),
     ).rejects.toMatchObject({ data: CHATGPT_UNAVAILABLE });
     vi.stubEnv("CHATGPT_HOST_ID", "my-laptop");
     expect(await owner.query(api.chatgpt.connection, {})).toBeNull();
@@ -1438,57 +1443,35 @@ describe("the owner's own plan on their own server", () => {
     expect(mock.calls[0].body.model).toBe("gpt-6-luna");
   });
 
-  it("moves to the reader's key at the plan limit, then rests the plan", async () => {
+  it.each([
+    ["openrouter", "openrouter:openai/gpt-6-luna"],
+    ["openai", "openai:gpt-6-luna"],
+  ] as const)("never bills %s after a plan limit and waits for an explicit retry", async (provider, model) => {
     const t = await ownerTest(modules);
-    await saveTestCredential(t, OWNER, "openrouter", "sk-or-fixture-0001");
+    await saveTestCredential(t, OWNER, provider, "sk-or-fixture-0001");
     await appConnect(t);
-    await t.mutation(api.userSettings.setModel, {
-      role: "quick",
-      model: "openrouter:openai/gpt-6-luna",
-    });
+    await t.mutation(api.userSettings.setModel, { role: "quick", model });
     const mock = mockOpenAI({
       [RESPONSES_URL]: () => Response.json(LIMIT, { status: 429 }),
       [OPENROUTER_URL]: answered,
+      "https://api.openai.com/v1/chat/completions": answered,
     });
-    expect(await (await companion(t)).text()).toBe("From your key.");
-    expect(mock.calls.map((call) => call.url)).toEqual([
-      RESPONSES_URL,
-      OPENROUTER_URL,
-    ]);
+    expect((await companion(t)).status).toBe(429);
     expect(await t.query(api.chatgpt.connection, {})).toMatchObject({
       connection: {
-        status: "connected",
-        limit: { message: expect.stringContaining("usage limit") },
+        status: "paused",
+        message: expect.stringContaining("usage limit"),
+        limit: null,
       },
     });
-
-    const resting = mockOpenAI({ [OPENROUTER_URL]: answered });
-    expect(await (await companion(t)).text()).toBe("From your key.");
-    expect(resting.calls.map((call) => call.url)).toEqual([OPENROUTER_URL]);
-  });
-
-  it("tries the plan once in a chain after its limit is reached", async () => {
-    const t = await ownerTest(modules);
-    await saveTestCredential(t, OWNER, "openai", READER_OPENAI);
-    await appConnect(t);
-    await t.mutation(api.userSettings.setModel, {
-      role: "quick",
-      model: "openai:gpt-6-luna",
+    expect((await companion(t)).status).toBe(429);
+    expect(mock.calls.map((call) => call.url)).toEqual([RESPONSES_URL]);
+    await t.mutation(api.chatgpt.resumeUsage, {});
+    const retry = mockOpenAI({
+      [RESPONSES_URL]: () => responsesStream(["From your plan."]),
     });
-    const url = "https://api.openai.com/v1/chat/completions";
-    const mock = mockOpenAI({
-      [RESPONSES_URL]: () => Response.json(LIMIT, { status: 429 }),
-      [url]: (call) =>
-        call.body.model === "gpt-6-luna"
-          ? new Response("down", { status: 500 })
-          : answered(),
-    });
-    expect(await (await companion(t)).text()).toBe("From your key.");
-    expect(mock.calls.map((call) => call.url)).toEqual([
-      RESPONSES_URL,
-      url,
-      url,
-    ]);
+    expect(await (await companion(t)).text()).toBe("From your plan.");
+    expect(retry.calls.map((call) => call.url)).toEqual([RESPONSES_URL]);
   });
 
   it("leaves a web question to the model that can search", async () => {

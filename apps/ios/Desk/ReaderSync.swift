@@ -44,7 +44,7 @@ struct ReaderSync: Codable, Equatable {
 
   func pending(_ story: Story) -> Bool {
     sendingNotes?.isEmpty == false || story.readingTimes?.isEmpty == false || notes != story.notes
-      || story.dictionaryLookups?.isEmpty == false
+      || story.dictionaryLookups?.contains { $0.localOnly != true } == true
       || sendingStroke != nil
       || (story.ink ?? [:]) != (ink ?? [:])
       || Set(marks.keys) != story.marks
@@ -59,7 +59,8 @@ struct ReaderSync: Codable, Equatable {
 
 extension ReaderSync {
   func threadsWaiting(_ story: Story) -> Bool {
-    droppedThreads?.isEmpty == false || story.keptThreads.contains(where: \.dirty)
+    droppedThreads?.isEmpty == false
+      || story.keptThreads.contains { $0.localOnly != true && $0.dirty }
   }
 }
 
@@ -158,6 +159,7 @@ struct AccountAnswer: Decodable {
       paragraph: unplaced ? nil : story.anchor(selection, at: hint) ?? hint,
       paragraphEnd: paragraphEnd.flatMap { story.native($0) }, inSummary: summaryDefinition,
       turns: turns, model: model, modelName: modelName,
+      onDevice: model == "device:ios" || model == "Marginalia for iOS",
       kept: keptAt != nil)
   }
 }
