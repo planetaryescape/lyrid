@@ -299,13 +299,30 @@ struct PassageDefinition: View {
   private func chooseTypedWord() {
     let term = typedWord.trimmed
     guard !term.isEmpty, story.paragraphs.indices.contains(paragraph) else { return }
-    let line = story.paragraphs[paragraph]
-    let range = (line as NSString).range(of: term, options: [.caseInsensitive, .diacriticInsensitive])
-    let offset = range.location != NSNotFound ? range.location : nil
-    let matched = range.location != NSNotFound ? (line as NSString).substring(with: range) : term
-    context = DefinitionContext(story: story, paragraph: paragraph, selection: matched, offset: offset)
-    if context == nil {
+    if term.count > 200 {
       problem = "Select a word or phrase up to 200 characters long."
+      return
+    }
+    let line = story.paragraphs[paragraph]
+    let nsLine = line as NSString
+    let escaped = NSRegularExpression.escapedPattern(for: term)
+    let wordRange: NSRange? = {
+      guard let regex = try? NSRegularExpression(pattern: "\\b\(escaped)\\b", options: .caseInsensitive),
+        let match = regex.firstMatch(in: line, range: NSRange(location: 0, length: nsLine.length))
+      else { return nil }
+      return match.range
+    }()
+    let range =
+      wordRange
+      ?? nsLine.range(of: term, options: [.caseInsensitive, .diacriticInsensitive])
+    guard range.location != NSNotFound else {
+      problem = "“\(term)” wasn’t found in this passage."
+      return
+    }
+    let matched = nsLine.substring(with: range)
+    context = DefinitionContext(story: story, paragraph: paragraph, selection: matched, offset: range.location)
+    if context == nil {
+      problem = "“\(term)” wasn’t found in this passage."
     } else {
       problem = nil
       typedWord = ""

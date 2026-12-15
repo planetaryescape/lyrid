@@ -359,7 +359,10 @@ struct ReaderSettings: View {
           lastChange = nil
           await apply()
         }
-      } catch { problem = error.told("Couldn’t save this setting. Try again.") }
+      } catch {
+        if owner != account.owner { lastChange = nil }
+        problem = error.told("Couldn’t save this setting. Try again.")
+      }
     }
   }
 

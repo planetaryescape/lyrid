@@ -124,25 +124,16 @@ struct ArticleNotes: View {
     problem = nil
     defer { adding = false }
     do {
-      let copy: Story
+      let id: String
       if let url = story.url, url.isArticle {
-        copy = try await account.saveLink(url)
+        let copy = try await account.saveLink(url)
+        id = copy.sync?.article ?? ""
       } else {
-        let draft = ArticleDraft()
-        draft.pasting = true
-        draft.deviceOnly = false
-        draft.title = story.title
-        draft.text = story.paragraphs.joined(separator: "\n\n")
-        guard await draft.save(to: account, library) else {
-          problem = draft.problem ?? "Couldn’t add this article to your account. Try again."
-          return
-        }
-        guard let saved = library.stories.first(where: { $0.accountID == account.owner && $0.title == story.title })
-        else { return }
-        copy = saved
+        id = try await account.keepText(story.title, story.paragraphs, author: story.author)
+        await account.collect(id)
       }
       close()
-      visit(AccountCopy.address(copy.sync?.article ?? ""))
+      visit(AccountCopy.address(id))
     } catch { problem = error.plain }
   }
 

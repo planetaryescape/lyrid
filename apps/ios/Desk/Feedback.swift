@@ -75,6 +75,7 @@ enum TapSound {
 struct FeedbackSection: View {
   @State private var feedback = Feedback.shared
   @State private var tested = false
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
     Section {
@@ -89,7 +90,7 @@ struct FeedbackSection: View {
           .font(.footnote).foregroundStyle(DeskColor.muted)
       } else if tested {
         Text(
-          UIAccessibility.isReduceMotionEnabled
+          reduceMotion
             ? "Touch feedback stays off while Reduce Motion is enabled."
             : "If you didn’t feel a tap, check Sounds & Haptics in your device settings, or try soft tap sounds."
         ).font(.footnote).foregroundStyle(DeskColor.muted)

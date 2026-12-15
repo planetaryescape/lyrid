@@ -185,9 +185,12 @@ private struct AccountShelves: View {
         if let copy = copies.copy(of: id, unit: nil) {
           Button("Read download") { open(copy) }
         }
-        if let row = lists[shelf]?.rows.first(where: { $0.id == id })
-          ?? found.first(where: { $0.id == id }),
-          let raw = row.url, let url = URL(string: raw), url.isArticle
+        let ordered =
+          term.isEmpty
+          ? [lists[shelf]?.rows.first(where: { $0.id == id }), found.first(where: { $0.id == id })]
+          : [found.first(where: { $0.id == id }), lists[shelf]?.rows.first(where: { $0.id == id })]
+        if let url = ordered.compactMap({ $0?.url }).compactMap(URL.init(string:))
+          .first(where: \.isArticle)
         {
           Button("Open original") { openURL(url) }
         }

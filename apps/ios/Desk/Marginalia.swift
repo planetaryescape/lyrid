@@ -81,6 +81,7 @@ struct DeskView: View {
   @State private var search = ""
   @State private var removal: Story?
   @State private var leaving: ShelfRow?
+  @State private var path = NavigationPath()
   @State private var cursor: String?
   @FocusState private var finding: Bool
   @AppStorage("lastRead") private var lastRead = ""
@@ -126,7 +127,7 @@ struct DeskView: View {
   var body: some View {
     let rows = filtered
     let books = books(in: rows)
-    NavigationStack {
+    NavigationStack(path: $path) {
       PaperList(plain: true) {
         if let failure = library.loadFailure {
           PaperBlank {
@@ -184,6 +185,8 @@ struct DeskView: View {
               Text(book.title).font(.system(.title2, design: .serif, weight: .semibold))
             }.padding(.vertical, 12)
           }
+          .id("book:" + book.id)
+          .listCursor(cursor == "book:" + book.id)
           .contextMenu {
             Button("Delete offline copy", systemImage: "trash", role: .destructive) {
               leaving = book
@@ -266,9 +269,12 @@ struct DeskView: View {
       .navigationTitle("Downloads").navigationBarTitleDisplayMode(.large)
       .searching($search, prompt: "Articles, authors and notes", focus: $finding)
       .listKeys(
-        (search.isEmpty ? rows.filter { $0.sync?.unit == nil } : rows).map { story in
-          ListStop(id: story.id.uuidString) { open(story) }
-        },
+        books.map { book in
+          ListStop(id: "book:" + book.id) { path.append(BookRoute(id: book.id, title: book.title)) }
+        }
+          + (search.isEmpty ? rows.filter { $0.sync?.unit == nil } : rows).map { story in
+            ListStop(id: story.id.uuidString) { open(story) }
+          },
         at: $cursor, search: $finding,
         turn: { shelf = shelf.turned($0) })
       .toolbar {
