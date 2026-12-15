@@ -97,11 +97,20 @@ export default function PrivacyPage() {
         definitions, Marginalia also checks the word alone at dictionaryapi.dev.
       </p>
       <p>
-        An installed browser model can answer locally when online help is
-        unavailable. Saving a definition or keeping an answer in your account
-        still sends it to Marginalia. We keep on-device conversations out of
-        online follow-ups, AI search and generated suggestions. Disconnect a
-        provider in Your account to stop new requests through that connection.
+        When online help is unavailable, a model in your browser can answer
+        questions about the open text. If you choose Download under Offline
+        answers, Hugging Face receives your IP address and a request for the
+        model file. It doesn’t receive your questions or passages. Your browser
+        stores the file until you remove it or the browser clears site data.
+      </p>
+      <p>
+        When a model defines a word, Marginalia saves the word, its sentence and
+        its meaning to your account. Using the built-in dictionary alone leaves
+        no lookup history. If you keep an answer, we also save your follow-ups.
+        Offline changes sync when you reconnect. We keep on-device conversations
+        out of online follow-ups, AI search and generated suggestions.
+        Disconnect a provider in Your account to stop new requests through that
+        connection.
       </p>
       <p>
         Deep Study sends public-domain WEB verses, chapter context, relevant

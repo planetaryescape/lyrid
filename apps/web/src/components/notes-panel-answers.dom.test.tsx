@@ -214,6 +214,38 @@ describe("notes pane: your notes and Marginalia's kept answers", () => {
     expect(order).toEqual(["pen", "pencil"]);
   });
 
+  it("shows a queued follow-up while the local copy still lacks the saved answer", async () => {
+    mocks.threads = [
+      thread({
+        articleId: "a1",
+        keptAt: 5000,
+        mode: "ask",
+        question: "What is a tarn?",
+      }),
+    ];
+    mocks.outbox.push({
+      id: "follow",
+      type: "answer.update",
+      readerId: "r1",
+      articleId: "a1",
+      threadId: "t1",
+      createdAt: 6000,
+      attempts: 1,
+      turns: [
+        { role: "assistant", content: "A small mountain lake." },
+        { role: "user", content: "How did it form?" },
+        { role: "assistant", content: "A glacier carved the basin." },
+      ],
+    });
+    await render();
+    expect(host.textContent).not.toContain("How did it form?");
+    await act(async () => answerLines()[0].click());
+    expect(host.textContent).toContain("What is a tarn?");
+    expect(host.textContent).toContain("How did it form?");
+    expect(host.textContent).toContain("A glacier carved the basin.");
+    expect(mocks.bodyCalls).toEqual([]);
+  });
+
   it("folds a kept answer to one pencil line and opens it on click", async () => {
     mocks.threads = [thread({ keptAt: 5000 })];
     await render();

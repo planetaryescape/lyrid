@@ -28,6 +28,12 @@ import {
 import { answerOnDevice } from "./device-companion";
 import { failureSentence } from "./failure-copy";
 import { occurrencesBefore, senseOf, sentenceAround, termOf } from "./lookups";
+import type { OfflineContextValue } from "./offline/context";
+import {
+  isOfflineTempId,
+  mutationTarget,
+  offlineTempId,
+} from "./offline/overlay";
 import { getArticleBody, paragraphIndexOf, paragraphText } from "./paragraphs";
 import { preparedAsk } from "./prepared-ask";
 import { type ReaderSettings, webSearchEnabled } from "./reader-settings";
@@ -65,6 +71,7 @@ export interface CompanionThread {
   errorCode?: string;
   planPaused?: boolean;
   model?: string | null;
+  reopenedOffline?: boolean;
   /** Keep has been pressed and the record is being written. */
   keeping?: boolean;
   /** A follow-up finished but the kept record didn't take it; the card offers Retry. */
@@ -244,7 +251,7 @@ type ReopenThread = Pick<
   | "model"
   | "keptAt"
   | "annotation"
->;
+> & { reopenedOffline?: boolean };
 
 const fromDoc = (doc: ReopenThread): CompanionThread => ({
   id: doc._id,
@@ -265,6 +272,7 @@ const fromDoc = (doc: ReopenThread): CompanionThread => ({
   doneTurns: doc.turns,
   status: "done",
   model: doc.model ?? null,
+  reopenedOffline: doc.reopenedOffline,
 });
 
 function isSavedDefinition(thread: CompanionThread) {
@@ -295,16 +303,32 @@ function savedDefinitionUsage(
   return localUsage(text, selection, index);
 }
 
-/**
- * The answers of one visit to an article. They are temporary (D-DES-045): held
- * in this tab's session storage so a refresh keeps them, cleared when the
- * reader leaves the article, and written to the server only by `keep`.
- */
+type OfflineLibrary = Pick<
+  OfflineContextValue,
+  "enqueueMutation" | "outbox"
+> & {
+  status: { isOfflineMode: boolean };
+};
+
+function writeOffline(library?: OfflineLibrary, threadId?: string) {
+  if (!library) return;
+  if (
+    library.status.isOfflineMode ||
+    navigator.onLine === false ||
+    (threadId &&
+      (isOfflineTempId(threadId) ||
+        library.outbox.some((entry) => mutationTarget(entry) === threadId)))
+  )
+    return library.enqueueMutation;
+}
+
 export function useCompanion({
   articleId,
   containerRef,
   title,
   settings,
+  offline,
+  savedThreads,
   unitIndex = null,
   source,
   bibleStudySource = false,
@@ -315,6 +339,8 @@ export function useCompanion({
   containerRef: React.RefObject<HTMLElement | null>;
   title: string;
   settings: ReaderSettings;
+  offline?: OfflineLibrary;
+  savedThreads?: readonly { _id: Id<"companionThreads">; answerId?: string }[];
   /** Bootstrap prose only; annotations/layout must not invalidate preparation. */
   source?: { content?: string; contentHtml?: string };
   /** A licensed edition is displayed; AI receives only the saved public-domain source. */
@@ -342,9 +368,9 @@ export function useCompanion({
   const scope = unitIndex === null ? articleId : `${articleId}:${unitIndex}`;
   // The article whose answers may be written to session storage; null once left.
   const live = useRef<string | null>(null);
-  const latest = useRef({ title, settings });
+  const latest = useRef({ title, settings, offline });
   useEffect(() => {
-    latest.current = { title, settings };
+    latest.current = { title, settings, offline };
   });
 
   const keepThread = useMutation(api.companionThreads.keep);
@@ -400,17 +426,42 @@ export function useCompanion({
     [set],
   );
 
+  useEffect(() => {
+    if (!savedThreads?.length) return;
+    for (const answer of answersRef.current) {
+      if (!answer.savedId || !isOfflineTempId(answer.savedId)) continue;
+      const saved = savedThreads.find(
+        (thread) =>
+          thread.answerId &&
+          !isOfflineTempId(thread._id) &&
+          offlineTempId("answer", thread.answerId) === answer.savedId,
+      );
+      if (saved)
+        patch(answer.id, (current) => ({ ...current, savedId: saved._id }));
+    }
+  }, [savedThreads, patch]);
+
   /** Writes a kept answer's transcript to its record, marking the card when that fails. */
   const syncKept = useCallback(
     (id: string, savedId: Id<"companionThreads">) => {
       const current = answersRef.current.find((a) => a.id === id);
       if (!current) return;
       patch(id, (t) => ({ ...t, syncFailed: false, syncError: undefined }));
-      updateTurns({
+      const write = writeOffline(latest.current.offline, savedId);
+      const update = {
         threadId: savedId,
         turns: current.turns,
         model: current.model ?? undefined,
-      }).catch((error: unknown) =>
+      };
+      const saving = write
+        ? write({
+            type: "answer.update",
+            articleId,
+            unitIndex: unitIndex ?? undefined,
+            ...update,
+          })
+        : updateTurns(update);
+      saving.catch((error) =>
         patch(id, (t) => ({
           ...t,
           syncFailed: true,
@@ -418,7 +469,7 @@ export function useCompanion({
         })),
       );
     },
-    [patch, updateTurns],
+    [articleId, unitIndex, patch, updateTurns],
   );
 
   // Arriving on an article restores a refresh's answers; leaving it clears them.
@@ -524,7 +575,7 @@ export function useCompanion({
       );
       setOpenId(base.id);
 
-      const { title, settings } = latest.current;
+      const { title, settings, offline } = latest.current;
       const retrieval =
         !bibleStudySource &&
         sourceReady &&
@@ -582,13 +633,18 @@ export function useCompanion({
         });
       });
       flushers.current.set(base.id, buffer.flush);
-      const continuingOnDevice = isDeviceAnswer(base.model);
+      const continuingOnDevice =
+        isDeviceAnswer(base.model) || base.reopenedOffline;
       try {
-        if (continuingOnDevice || navigator.onLine === false) {
+        if (
+          continuingOnDevice ||
+          offline?.status.isOfflineMode ||
+          navigator.onLine === false
+        ) {
           throw new ReaderRequestError(
             continuingOnDevice
-              ? "This conversation needs the on-device model. Start a new question to use an account model."
-              : "You’re offline and no local model is ready in this browser.",
+              ? "This conversation stays on this device. Check offline answers in Reading settings or start a new question."
+              : "Offline answers aren’t ready in this browser. Check Reading settings when you reconnect.",
             "device_only",
           );
         }
@@ -698,6 +754,7 @@ export function useCompanion({
         ) {
           const local = await answerOnDevice({
             thread: { ...base, usageOffset: sentenceOffset },
+            settings,
             sentence,
             title,
             history,
@@ -752,16 +809,23 @@ export function useCompanion({
 
       // The lookup log keeps every completed Define, kept or not (D-DES-058).
       // Follow-ups are not new lookups, and Regenerate repeats the same one.
-      if (base.mode === "define" && history.length === 0)
-        recordLookup({
-          articleId,
-          unitIndex: unitIndex ?? undefined,
+      if (base.mode === "define" && history.length === 0) {
+        const lookup = {
           word: base.selection,
           sentence: sentence ?? "",
           paragraphIndex: base.paragraphIndex ?? undefined,
           occurrence: base.wordOccurrence ?? base.occurrence ?? 0,
           sense: senseOf(answer),
-        }).catch((error) => console.error("Couldn't log the lookup", error));
+        };
+        const place = { articleId, unitIndex: unitIndex ?? undefined };
+        const write = writeOffline(latest.current.offline);
+        const saving = write
+          ? write({ type: "lookup.record", ...place, lookup })
+          : recordLookup({ ...place, ...lookup });
+        saving.catch((error) =>
+          console.error("Couldn't log the lookup", error),
+        );
+      }
     },
     [
       articleId,
@@ -935,9 +999,7 @@ export function useCompanion({
         return false;
       patch(id, (t) => ({ ...t, keeping: true }));
       try {
-        const savedId = await keepThread({
-          articleId,
-          unitIndex: unitIndex ?? undefined,
+        const answer = {
           answerId: current.id,
           legacyId: current.legacyId,
           mode: current.mode,
@@ -949,7 +1011,21 @@ export function useCompanion({
           paragraphEnd: current.paragraphEnd,
           turns: current.turns,
           model: current.model ?? undefined,
-        });
+        };
+        const place = { articleId, unitIndex: unitIndex ?? undefined };
+        const write = writeOffline(latest.current.offline);
+        let savedId: Id<"companionThreads">;
+        if (write) {
+          await write({ type: "answer.keep", ...place, answer });
+          savedId =
+            current.legacyId ??
+            (offlineTempId(
+              "answer",
+              answer.answerId,
+            ) as Id<"companionThreads">);
+        } else {
+          savedId = await keepThread({ ...place, ...answer });
+        }
         // Saving it drops it from session storage: the record is now the copy.
         patch(
           id,
@@ -999,7 +1075,17 @@ export function useCompanion({
       // Deleting an older saved answer deletes its row too, or it would return.
       // The row goes first: if that fails the answer is still here to Retry.
       const recordId = current.savedId ?? current.legacyId;
-      if (recordId) await removeThread({ threadId: recordId });
+      if (recordId) {
+        const write = writeOffline(latest.current.offline, recordId);
+        if (write)
+          await write({
+            type: "answer.remove",
+            articleId,
+            unitIndex: unitIndex ?? undefined,
+            threadId: recordId,
+          });
+        else await removeThread({ threadId: recordId });
+      }
       controllers.current.get(id)?.abort();
       controllers.current.delete(id);
       set(
@@ -1008,7 +1094,7 @@ export function useCompanion({
       );
       if (openIdRef.current === id) setOpenId(null);
     },
-    [removeThread, set, setOpenId],
+    [articleId, unitIndex, removeThread, set, setOpenId],
   );
 
   /** Drops an answer whose record was deleted elsewhere, such as in the notes pane. */

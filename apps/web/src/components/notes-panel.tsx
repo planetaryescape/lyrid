@@ -25,6 +25,7 @@ import {
   mutationTarget,
   offlineTempId,
   resolveOfflineNoteBody,
+  threadPreview,
 } from "@/lib/offline/overlay";
 import type { OfflineNote } from "@/lib/offline/types";
 import { sanitizeHtml } from "@/lib/sanitize";
@@ -494,14 +495,14 @@ export function NotesPanel({
     );
     const baseThreads =
       offlineCtx.status.isOfflineMode && threads.status === "LoadingFirstPage"
-        ? (cachedThreads as unknown as typeof threads.results)
+        ? cachedThreads
         : applyThreadOverlay(
             threads.results,
             offlineCtx.outbox,
             articleId,
             unitIndex,
           );
-    return splitPreviewNotes(rows, baseThreads);
+    return splitPreviewNotes(rows, baseThreads.map(threadPreview));
   }, [
     notes.results,
     notes.status,
@@ -748,7 +749,7 @@ export function NotesPanel({
                       )}
                       {answer.kind === "thread" ? (
                         <LazyKeptTranscript
-                          threadId={answer.thread._id}
+                          thread={answer.thread}
                           cachedThreads={cachedThreads}
                           onJump={onJump}
                         />

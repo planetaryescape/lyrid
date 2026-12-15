@@ -12,6 +12,7 @@ export function usePageSource({
   content,
   contentHtml,
   isBook,
+  offline = false,
   version,
   containerRef,
 }: {
@@ -19,6 +20,7 @@ export function usePageSource({
   content?: string;
   contentHtml?: string;
   isBook: boolean;
+  offline?: boolean;
   version: number;
   containerRef: React.RefObject<HTMLElement | null>;
 }) {
@@ -34,7 +36,7 @@ export function usePageSource({
   const key = `${articleId}:${pageSourceKey(content, contentHtml)}`;
   // biome-ignore lint/correctness/useExhaustiveDependencies: retry is an explicit user-requested attempt epoch
   useEffect(() => {
-    if (isBook || (!content && !contentHtml) || version < 1) return;
+    if (offline || isBook || (!content && !contentHtml) || version < 1) return;
     let disposed = false;
     const geometry = paragraphGeometry(containerRef.current);
     if (!geometry?.elements.length) {
@@ -77,6 +79,7 @@ export function usePageSource({
     content,
     contentHtml,
     isBook,
+    offline,
     version,
     containerRef,
     prepare,
@@ -91,8 +94,10 @@ export function usePageSource({
     config: current?.config,
     message: isBook
       ? "Books do not count toward estimated pages yet."
-      : current?.message,
-    failed: current?.failed,
+      : offline
+        ? undefined
+        : current?.message,
+    failed: !offline && current?.failed,
     retry: useCallback(() => setRetry((n) => n + 1), []),
   };
 }

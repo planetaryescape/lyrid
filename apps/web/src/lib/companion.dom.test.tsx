@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   removeThread: vi.fn(),
   createThread: vi.fn(),
   recordLookup: vi.fn(),
+  enqueue: vi.fn(),
 }));
 
 vi.mock("convex/react", () => ({
@@ -45,12 +46,14 @@ function Harness({
   unitIndex,
   source,
   bibleStudySource,
+  offline,
   deep,
 }: {
   articleId?: string;
   unitIndex?: number;
   source?: { content?: string; contentHtml?: string };
   bibleStudySource?: boolean;
+  offline?: boolean;
   deep?: boolean;
 }) {
   container.current = article;
@@ -60,6 +63,13 @@ function Harness({
     unitIndex,
     containerRef: container,
     title: "Hill walking",
+    offline: offline
+      ? {
+          status: { isOfflineMode: true },
+          enqueueMutation: mocks.enqueue,
+          outbox: [],
+        }
+      : undefined,
     settings: deep
       ? { ...DEFAULT_SETTINGS, answerDepth: "deep", webSearch: "deep" }
       : DEFAULT_SETTINGS,
@@ -505,6 +515,95 @@ afterEach(async () => {
 });
 
 describe("on-device answers", () => {
+  it("queues the definition, kept answer, follow-up and removal while detached", async () => {
+    mocks.enqueue.mockResolvedValue({});
+    const prompt = vi
+      .fn()
+      .mockResolvedValueOnce("A still lake.")
+      .mockResolvedValueOnce("The water is calm.");
+    vi.stubGlobal("LanguageModel", {
+      availability: async () => "available",
+      create: async () => ({ prompt, destroy: vi.fn() }),
+    });
+    await act(async () => root.render(<Harness offline unitIndex={2} />));
+    await ask("define");
+    const id = latest.thread?.id;
+    if (!id) throw new Error("Missing answer");
+    expect(mocks.enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "lookup.record",
+        articleId: "a1",
+        unitIndex: 2,
+        lookup: expect.objectContaining({
+          sense: expect.stringContaining("still lake"),
+        }),
+      }),
+    );
+    await act(async () => {
+      expect(await latest.keep(id)).toBe(true);
+    });
+    const threadId = latest.thread?.savedId;
+    expect(threadId).toBe(`offline:answer:${id}`);
+    expect(mocks.enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "answer.keep",
+        articleId: "a1",
+        unitIndex: 2,
+        answer: expect.objectContaining({
+          model: "device:browser",
+          answerId: id,
+          turns: [{ role: "assistant", content: "A still lake." }],
+        }),
+      }),
+    );
+    await act(async () => latest.followUp("What tells you?"));
+    await settle();
+    expect(mocks.enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "answer.update",
+        articleId: "a1",
+        unitIndex: 2,
+        threadId,
+        model: "device:browser",
+        turns: expect.arrayContaining([
+          { role: "assistant", content: "The water is calm." },
+        ]),
+      }),
+    );
+    await act(async () => latest.remove(id));
+    expect(mocks.enqueue).toHaveBeenLastCalledWith({
+      type: "answer.remove",
+      articleId: "a1",
+      unitIndex: 2,
+      threadId,
+    });
+    expect(mocks.recordLookup).not.toHaveBeenCalled();
+    expect(mocks.keepThread).not.toHaveBeenCalled();
+    expect(mocks.updateTurns).not.toHaveBeenCalled();
+    expect(mocks.removeThread).not.toHaveBeenCalled();
+  });
+
+  it("uses the saved copy when Wi-Fi is connected but the library is unreachable", async () => {
+    const network = vi.fn();
+    vi.stubGlobal("fetch", network);
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    vi.stubGlobal("LanguageModel", {
+      availability: async () => "available",
+      create: async () => ({
+        prompt: async () => "A still lake.",
+        destroy: vi.fn(),
+      }),
+    });
+    await mount();
+    await act(async () => root.render(<Harness offline />));
+    await ask();
+    expect(latest.thread).toMatchObject({
+      model: "device:browser",
+      status: "done",
+    });
+    expect(network).not.toHaveBeenCalled();
+  });
+
   it("keeps the original question local when regenerating after reconnecting", async () => {
     const network = vi.fn();
     const prompt = vi.fn(async () => "Local answer.");

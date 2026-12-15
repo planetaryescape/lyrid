@@ -420,7 +420,7 @@ function KeptAnswerRow({
             </Opens>
           )}
           <LazyKeptTranscript
-            threadId={thread._id}
+            thread={thread}
             onJump={() => {
               const href = at(
                 thread.selection || undefined,
