@@ -97,7 +97,11 @@ export const viewport: Viewport = {
   initialScale: 1,
   viewportFit: "cover",
   interactiveWidget: "resizes-content",
-  themeColor: "#201d1b",
+  colorScheme: "dark light",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#faf8f5" },
+    { media: "(prefers-color-scheme: dark)", color: "#201d1b" },
+  ],
 };
 
 export default function RootLayout({
@@ -124,13 +128,7 @@ export default function RootLayout({
               <a href="#main-content" className="skip-link">
                 Skip to content
               </a>
-              <div
-                id="main-content"
-                tabIndex={-1}
-                className="min-h-screen outline-none"
-              >
-                {children}
-              </div>
+              <div className="min-h-dvh outline-none">{children}</div>
               <Toaster position="bottom-center" />
               <KeyboardShortcuts />
             </ConvexClientProvider>

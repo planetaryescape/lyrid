@@ -20,4 +20,25 @@ export function useReaderTheme(settings: ReaderSettings) {
   }, [settings.theme, theme, setTheme]);
 
   applyReaderTheme(settings, resolvedTheme === "dark" ? "dark" : "light");
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-read computed --reader-bg after theme changes
+  useEffect(() => {
+    const bg = getComputedStyle(document.documentElement)
+      .getPropertyValue("--reader-bg")
+      .trim();
+    if (!bg) return;
+    const metas = document.querySelectorAll<HTMLMetaElement>(
+      'meta[name="theme-color"]',
+    );
+    if (metas.length === 0) {
+      const meta = document.createElement("meta");
+      meta.name = "theme-color";
+      meta.content = bg;
+      document.head.appendChild(meta);
+      return;
+    }
+    for (const meta of metas) {
+      meta.content = bg;
+    }
+  }, [settings.theme, resolvedTheme]);
 }

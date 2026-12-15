@@ -156,7 +156,11 @@ export function Desk({
   };
 
   return (
-    <main className="mx-auto w-full max-w-[760px] px-5 md:px-10 pt-[clamp(0.75rem,4vh,3.5rem)] pb-[clamp(1rem,3vh,2rem)] flex flex-col gap-y-[clamp(1rem,3vh,1.75rem)]">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="mx-auto w-full max-w-[760px] px-5 md:px-10 pt-[clamp(0.75rem,4svh,3.5rem)] pb-[clamp(1rem,3svh,2rem)] flex flex-col gap-y-[clamp(1rem,3svh,1.75rem)]"
+    >
       <div>
         <p className="text-[13px] text-[var(--ink-muted)] [@media(max-height:699px)]:hidden">
           {today}

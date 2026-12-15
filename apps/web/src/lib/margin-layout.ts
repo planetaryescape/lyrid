@@ -42,7 +42,7 @@ interface Group {
 function groupNotes(sorted: LayoutNote[]): Group[] {
   const groups: Group[] = [];
   for (const note of sorted) {
-    const current = groups[groups.length - 1];
+    const current = groups.at(-1);
     const first = current?.members[0];
     if (
       current &&
@@ -111,13 +111,12 @@ export function layoutMargin(
   notes: LayoutNote[],
   options: { contentEnd?: number; openId?: string } = {},
 ): Placement[] {
-  // Array.sort is stable, so equal anchors keep the order they came in.
-  const sorted = [...notes].sort((a, b) => a.anchor - b.anchor);
+  const sorted = notes.toSorted((a, b) => a.anchor - b.anchor);
   const groups = groupNotes(sorted);
   const { openId } = options;
   let placed = place(groups, new Set(), openId);
 
-  const last = placed[placed.length - 1];
+  const last = placed.at(-1);
   if (last && options.contentEnd !== undefined) {
     const fullHeight = groupHeight(last.group, false);
     if (last.top + last.height > options.contentEnd + fullHeight) {

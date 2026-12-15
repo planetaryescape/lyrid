@@ -8,17 +8,35 @@ import { answerWithDownload } from "./offline-answers";
 import { getArticleBody, getParagraphs, paragraphText } from "./paragraphs";
 import type { ReaderSettings } from "./reader-settings";
 
+type LanguageModelOptions = {
+  expectedInputs: { type: "text"; languages: string[] }[];
+  expectedOutputs: { type: "text"; languages: string[] }[];
+};
+
+const MODEL_OPTIONS: LanguageModelOptions = {
+  expectedInputs: [{ type: "text", languages: ["en"] }],
+  expectedOutputs: [{ type: "text", languages: ["en"] }],
+};
+
 type Session = {
   prompt: (input: string, options: { signal: AbortSignal }) => Promise<string>;
+  measureInputUsage?: (
+    input: string,
+    options?: { signal?: AbortSignal },
+  ) => Promise<number>;
+  inputUsage?: number;
+  inputQuota?: number;
   destroy: () => void;
 };
 
 type DeviceLanguageModel = {
-  availability: () => Promise<string>;
-  create: (options: {
-    signal: AbortSignal;
-    initialPrompts: { role: "system"; content: string }[];
-  }) => Promise<Session>;
+  availability: (options?: LanguageModelOptions) => Promise<string>;
+  create: (
+    options: LanguageModelOptions & {
+      signal: AbortSignal;
+      initialPrompts: { role: "system"; content: string }[];
+    },
+  ) => Promise<Session>;
 };
 
 declare global {
@@ -249,17 +267,29 @@ export async function answerOnDevice(input: {
   signal.throwIfAborted();
   if (local) return visibleText(local);
   const model = window.LanguageModel;
-  if (!model || (await model.availability()) !== "available") return null;
+  if (!model || (await model.availability(MODEL_OPTIONS)) !== "available")
+    return null;
   signal.throwIfAborted();
   const browser = definition?.nearby
     ? request
     : { instructions, input: prompt };
   const session = await model.create({
+    ...MODEL_OPTIONS,
     signal,
     initialPrompts: [{ role: "system", content: browser.instructions }],
   });
   try {
     signal.throwIfAborted();
+    if (
+      typeof session.measureInputUsage === "function" &&
+      typeof session.inputQuota === "number" &&
+      session.inputQuota > 0
+    ) {
+      const used = session.inputUsage ?? 0;
+      const needed = await session.measureInputUsage(browser.input, { signal });
+      signal.throwIfAborted();
+      if (used + needed > session.inputQuota) return null;
+    }
     const result = await session.prompt(browser.input, { signal });
     signal.throwIfAborted();
     return visibleText(result.trim()) || null;

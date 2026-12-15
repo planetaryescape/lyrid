@@ -37,7 +37,9 @@ describe("SettingsSection", () => {
       </SettingsSection>,
     );
     expect(html).toContain("<details");
-    expect(html).toContain("Details ▸");
+    expect(html).toContain("Details");
+    expect(html).toContain('aria-hidden="true"');
+    expect(html).toContain(">▸</span>");
     expect(html).toContain("12 documents checked");
   });
 

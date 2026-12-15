@@ -31,6 +31,33 @@ function luminance(hex: string) {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
+function parseRgb(hex: string): [number, number, number] {
+  return [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16)) as [
+    number,
+    number,
+    number,
+  ];
+}
+
+function rgbHex([r, g, b]: [number, number, number]): string {
+  return `#${[r, g, b].map((c) => c.toString(16).padStart(2, "0")).join("")}`;
+}
+
+function blendRgbaOver(rgba: string, bgHex: string): string {
+  const match = rgba.match(
+    /^rgba\(\s*(\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\s*\)$/,
+  );
+  if (!match) throw new Error(`unexpected rgba ${rgba}`);
+  const fg = [Number(match[1]), Number(match[2]), Number(match[3])];
+  const alpha = Number(match[4]);
+  const bg = parseRgb(bgHex);
+  return rgbHex([
+    Math.round(fg[0] * alpha + bg[0] * (1 - alpha)),
+    Math.round(fg[1] * alpha + bg[1] * (1 - alpha)),
+    Math.round(fg[2] * alpha + bg[2] * (1 - alpha)),
+  ]);
+}
+
 function contrast(a: string, b: string) {
   const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
   return (hi + 0.05) / (lo + 0.05);
@@ -105,5 +132,34 @@ describe("margin kind colours", () => {
       expect(css).toContain(
         `.annotation-mark[data-type="${kind}"] { --kind-color: ${info.color}; }`,
       );
+  });
+});
+
+describe("--danger contrast", () => {
+  it.each(
+    THEMES,
+  )("%s: reaches 4.5:1 on page, raised surface, and chip", (theme) => {
+    const vars = themeVars(theme);
+    expect(vars["--danger"], `${theme} defines --danger`).toMatch(
+      /^#[0-9a-f]{6}$/i,
+    );
+    expect(
+      contrast(vars["--danger"], vars["--reader-bg"]),
+    ).toBeGreaterThanOrEqual(4.5);
+    expect(
+      contrast(vars["--danger"], vars["--reader-surface"]),
+    ).toBeGreaterThanOrEqual(4.5);
+    expect(
+      contrast(
+        vars["--danger"],
+        blendRgbaOver(vars["--reader-chip"], vars["--reader-bg"]),
+      ),
+    ).toBeGreaterThanOrEqual(4.5);
+    expect(
+      contrast(
+        vars["--danger"],
+        blendRgbaOver(vars["--reader-chip"], vars["--reader-surface"]),
+      ),
+    ).toBeGreaterThanOrEqual(4.5);
   });
 });

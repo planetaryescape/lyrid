@@ -109,7 +109,11 @@ let root: Root;
 let host: HTMLElement;
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  vi.stubGlobal("matchMedia", () => ({
+    matches: false,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
 });

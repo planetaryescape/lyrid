@@ -66,5 +66,55 @@ it("serves the Apple domain association as JSON on the reader domain", async () 
     "https://reader.bhekani.com/.well-known/apple-app-site-association",
   );
   expect(response.headers.get("content-type")).toBe("application/json");
+  expect(response.headers.get("cross-origin-resource-policy")).toBe(
+    "cross-origin",
+  );
   expect(response.headers.get("location")).toBeNull();
+});
+
+it("sets global security headers and CSP on app routes", async () => {
+  const response = await responseFor("https://reader.bhekani.com/");
+  expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+  expect(response.headers.get("x-frame-options")).toBe("DENY");
+  expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+  expect(response.headers.get("cross-origin-opener-policy")).toBe(
+    "same-origin-allow-popups",
+  );
+  expect(response.headers.get("cross-origin-resource-policy")).toBe(
+    "same-origin",
+  );
+  expect(response.headers.get("strict-transport-security")).toBe(
+    "max-age=63072000; includeSubDomains; preload",
+  );
+  expect(response.headers.get("permissions-policy")).toBe(
+    "camera=(), microphone=(), geolocation=(), payment=(), usb=(), fullscreen=(self), screen-wake-lock=(self)",
+  );
+  const csp = response.headers.get("content-security-policy") ?? "";
+  expect(csp).toContain("script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'");
+  expect(csp).toContain(
+    "style-src 'self' 'unsafe-inline' https://cdn.youversion.com",
+  );
+  expect(csp).toContain("font-src 'self' data: https://cdn.youversion.com");
+  expect(csp).toContain("worker-src 'self' blob:");
+  expect(csp).toContain("connect-src 'self' https: wss:");
+  expect(csp).toContain("frame-ancestors 'none'");
+  expect(csp).toContain("object-src 'none'");
+  expect(csp).toContain("base-uri 'self'");
+  expect(csp).toContain("form-action 'self'");
+});
+
+it("serves immutable cache headers for offline-answers and phonon assets", async () => {
+  for (const path of [
+    "/phonon/0.8.1-en/model.q8.gguf",
+    "/offline-answers/0.20.1/worker.js",
+  ]) {
+    const response = await responseFor(`https://reader.bhekani.com${path}`);
+    expect(response.headers.get("cache-control")).toBe(
+      "public, max-age=31536000, immutable",
+    );
+  }
+});
+
+it("disables Next image optimization proxy and wildcard remotePatterns", () => {
+  expect(nextConfig.images).toEqual({ unoptimized: true });
 });

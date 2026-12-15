@@ -13,6 +13,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { InlineError } from "@/components/in-place";
 import { type KeptPreview, splitPreviewNotes } from "@/lib/kept-answers";
@@ -30,6 +31,7 @@ import {
 import type { OfflineNote } from "@/lib/offline/types";
 import { sanitizeHtml } from "@/lib/sanitize";
 import { invalidateTopicSearchCache } from "@/lib/topic-search-cache";
+import { usePrefersReducedMotion } from "@/lib/use-margin-mode";
 import { LazyKeptTranscript } from "./kept-transcript";
 
 const loadNoteEditor = () => import("./note-editor");
@@ -142,8 +144,14 @@ const NoteRow = memo(function NoteRow({
           })}
         </span>
         <button
+          type="button"
           onClick={() => onDelete(id)}
-          className="md:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 text-[12px] font-sans text-[var(--reader-muted)] hover:text-[var(--reader-fg)] transition-opacity"
+          aria-label={
+            contentPlain
+              ? `Delete note: ${contentPlain.slice(0, 60)}`
+              : "Delete note"
+          }
+          className="min-h-6 min-w-6 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 text-[12px] font-sans text-[var(--reader-muted)] hover:text-[var(--reader-fg)] transition-opacity"
         >
           Delete
         </button>
@@ -163,9 +171,26 @@ const sameSelection = (a: Selection | null, b: Selection | null) =>
   a?.startOffset === b?.startOffset &&
   a?.endOffset === b?.endOffset;
 
-// Phones get a bottom sheet, wider screens a docked side pane (matches the sm: classes).
-// Only called while the pane is open, which never happens during server render.
-const isPhone = () => window.matchMedia("(max-width: 639px)").matches;
+const MOVE = { duration: 0.24, ease: [0.2, 0.8, 0.2, 1] } as const;
+const PHONE_QUERY = "(max-width: 639px)";
+
+function subscribePhone(onStoreChange: () => void) {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function")
+    return () => {};
+  const media = window.matchMedia(PHONE_QUERY);
+  media?.addEventListener?.("change", onStoreChange);
+  return () => media?.removeEventListener?.("change", onStoreChange);
+}
+
+function getPhoneSnapshot() {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function")
+    return false;
+  return window.matchMedia(PHONE_QUERY).matches;
+}
+
+function useIsPhone() {
+  return useSyncExternalStore(subscribePhone, getPhoneSnapshot, () => false);
+}
 
 interface NotesPanelProps {
   articleId: string;
@@ -199,6 +224,8 @@ export function NotesPanel({
   initialNoteId,
   onRegisterRequestClose,
 }: NotesPanelProps) {
+  const reducedMotion = usePrefersReducedMotion();
+  const phone = useIsPhone();
   const offlineCtx = useOffline();
   const offlineData = useOfflineArticle(articleId, unitIndex ?? null);
   const cachedSource = useMemo(() => {
@@ -587,16 +614,29 @@ export function NotesPanel({
           aria-label="Article notes"
           onKeyDownCapture={(e) => {
             // ProseMirror handles Escape itself; close before its keymap consumes it.
-            if (e.key !== "Escape" || e.nativeEvent.isComposing) return;
+            if (
+              e.key !== "Escape" ||
+              e.nativeEvent.isComposing ||
+              e.keyCode === 229
+            )
+              return;
             e.preventDefault();
             e.stopPropagation();
             void closePanel();
           }}
-          initial={isPhone() ? { y: "100%" } : { x: "100%" }}
+          initial={
+            reducedMotion ? false : phone ? { y: "100%" } : { x: "100%" }
+          }
           animate={{ x: 0, y: 0 }}
-          exit={isPhone() ? { y: "100%" } : { x: "100%" }}
-          transition={{ type: "spring", damping: 25, stiffness: 250 }}
-          className="fixed z-50 flex flex-col overflow-y-auto bg-[var(--reader-bg)] text-[var(--reader-fg)] shadow-2xl shadow-black/20 outline-none border-[var(--reader-border)] pb-[env(safe-area-inset-bottom)] inset-x-0 bottom-0 h-[calc(var(--app-viewport-height)*0.55)] rounded-t-lg border-t sm:inset-x-auto sm:right-0 sm:bottom-auto sm:top-[var(--app-viewport-top)] sm:h-[var(--app-viewport-height)] sm:w-[380px] sm:rounded-none sm:border-t-0 sm:border-l sm:pt-[env(safe-area-inset-top)]"
+          exit={
+            reducedMotion
+              ? { opacity: 0 }
+              : phone
+                ? { y: "100%" }
+                : { x: "100%" }
+          }
+          transition={reducedMotion ? { duration: 0 } : MOVE}
+          className="fixed z-50 flex flex-col overflow-y-auto overscroll-contain bg-[var(--reader-bg)] text-[var(--reader-fg)] shadow-2xl shadow-black/20 outline-none border-[var(--reader-border)] pb-[env(safe-area-inset-bottom)] inset-x-0 bottom-0 h-[calc(var(--app-viewport-height)*0.55)] rounded-t-lg border-t sm:inset-x-auto sm:right-0 sm:bottom-auto sm:top-[var(--app-viewport-top)] sm:h-[var(--app-viewport-height)] sm:w-[380px] sm:rounded-none sm:border-t-0 sm:border-l sm:pt-[env(safe-area-inset-top)]"
         >
           {/* Header */}
           <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--reader-border)]">
@@ -770,7 +810,8 @@ export function NotesPanel({
                         <button
                           type="button"
                           onClick={() => handleDeleteAnswer(answer)}
-                          className="md:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 text-[12px] font-sans text-[var(--reader-muted)] hover:text-[var(--reader-fg)] transition-opacity"
+                          aria-label={`Delete ${answerSource(source)} ${answerLabel(source).toLowerCase()} answer`}
+                          className="min-h-6 min-w-6 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 text-[12px] font-sans text-[var(--reader-muted)] hover:text-[var(--reader-fg)] transition-opacity"
                         >
                           Delete
                         </button>

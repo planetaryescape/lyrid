@@ -209,7 +209,7 @@ export function ListenBar({
                   >
                     {formatSpeed(view.speed)}
                   </button>
-                  <i className="listen-sep" />
+                  <i className="listen-sep" aria-hidden="true" />
                   <button
                     type="button"
                     className="listen-btn"
@@ -292,7 +292,7 @@ export function ListenBar({
                   <Link
                     href="/account#voice-providers"
                     target="_blank"
-                    rel="noopener"
+                    rel="noopener noreferrer"
                     title="Opens Your account"
                     className="listen-link"
                     data-strong=""

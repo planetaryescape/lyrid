@@ -278,7 +278,7 @@ export function CompanionCard({
             </a>
           ) : (
             <>
-              <span className="text-annotation-tension">{thread.error}</span>
+              <span className="text-[var(--danger)]">{thread.error}</span>
               <button
                 type="button"
                 onClick={onRegenerate}
@@ -333,6 +333,7 @@ export function CompanionCard({
               onClick={onRegenerate}
               className={cardIconButton}
               disabled={streaming}
+              aria-label="Regenerate"
               title="Regenerate"
             >
               <RotateCcw size={14} />
@@ -343,6 +344,7 @@ export function CompanionCard({
             onClick={copy}
             className={cardIconButton}
             disabled={!transcript}
+            aria-label="Copy answer"
             title="Copy answer"
           >
             {copied ? <Check size={14} /> : <Copy size={14} />}

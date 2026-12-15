@@ -2,7 +2,7 @@
 import { api } from "@marginalia/backend/convex/_generated/api";
 import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
 import { useAction, useMutation, useQuery } from "convex/react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ApiTokens } from "@/components/api-tokens";
 import { FeedSuggestion } from "@/components/feed-suggestion";
 import { FileDrop } from "@/components/file-drop";
@@ -85,6 +85,7 @@ export default function FeedsPage() {
   const checking = polling || awaitingRun || serverChecking;
 
   const [url, setUrl] = useState("");
+  const addErrorId = useId();
   const [adding, setAdding] = useState(false);
   const [importing, setImporting] = useState(false);
   const importingRef = useRef(false);
@@ -303,6 +304,8 @@ export default function FeedsPage() {
             onChange={(e) => setUrl(e.target.value)}
             placeholder="https://example.com/feed.xml"
             aria-label="Feed URL"
+            aria-invalid={Boolean(addFailure) || undefined}
+            aria-describedby={addFailure ? addErrorId : undefined}
             className={`${fieldControl} max-w-sm flex-1`}
           />
           <button
@@ -315,11 +318,13 @@ export default function FeedsPage() {
           <SavedMark visible={added}>Added</SavedMark>
         </form>
         {addFailure && (
-          <InlineError
-            message={addFailure}
-            busy={adding}
-            onRetry={() => void handleAdd()}
-          />
+          <div id={addErrorId}>
+            <InlineError
+              message={addFailure}
+              busy={adding}
+              onRetry={() => void handleAdd()}
+            />
+          </div>
         )}
 
         <p className="text-sm text-[var(--reader-muted)]">
@@ -414,7 +419,11 @@ export default function FeedsPage() {
               serverChecking &&
               feed.checkingSince !== undefined;
             return (
-              <div key={feed._id} data-nav-row>
+              <div
+                key={feed._id}
+                data-nav-row
+                className="[content-visibility:auto] [contain-intrinsic-size:auto_76px]"
+              >
                 <ChangeWash
                   value={feed.lastFetchedAt}
                   className="change-wash group flex flex-wrap items-start justify-between gap-x-4 gap-y-1 border-b border-[var(--reader-border)] py-3"
@@ -476,7 +485,6 @@ export default function FeedsPage() {
                     <button
                       type="button"
                       data-nav-action="toggle"
-                      aria-pressed={feed.isActive}
                       aria-label={`${feed.isActive ? "Pause" : "Resume"} ${feed.title}`}
                       onClick={() => {
                         setRemovingId(null);

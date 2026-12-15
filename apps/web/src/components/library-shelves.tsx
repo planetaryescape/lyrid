@@ -42,7 +42,7 @@ export function StarRating({ rating }: { rating: number }) {
 
 const shelfEmpty = "py-10 text-center text-[13px] text-[var(--reader-muted)]";
 const rowClass =
-  "list-row-surface -mx-2 flex items-start gap-4 border-b border-[var(--reader-border)] px-2 py-3.5";
+  "list-row-surface -mx-2 flex items-start gap-4 border-b border-[var(--reader-border)] px-2 py-3.5 [content-visibility:auto] [contain-intrinsic-size:auto_96px]";
 const titleClass = "block font-serif text-[17px] sm:text-[18px] leading-snug";
 
 /** Author and length, then "Reading" once opened and "annotating" while the margin notes are still being written. */

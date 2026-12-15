@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useTheme } from "next-themes";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { InlineError } from "@/components/in-place";
 import {
   ListeningSettings,
@@ -145,6 +145,13 @@ const DROP_CAP_OPTIONS: { id: DropCap; label: string; family?: string }[] = [
 
 type Tab = "look" | "text" | "answers" | "listen";
 
+const SETTINGS_TABS: { id: Tab; label: string }[] = [
+  { id: "look", label: "Look" },
+  { id: "text", label: "Text" },
+  { id: "answers", label: "Answers" },
+  { id: "listen", label: "Voices" },
+];
+
 function Segmented<T extends string>({
   value,
   options,
@@ -177,9 +184,17 @@ function Segmented<T extends string>({
 }
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
+  const labelId = useId();
   return (
-    <div className="flex items-center gap-3">
-      <span className="w-[76px] shrink-0 text-[12.5px] text-[var(--reader-muted)]">
+    <div
+      role="group"
+      aria-labelledby={labelId}
+      className="flex items-center gap-3"
+    >
+      <span
+        id={labelId}
+        className="w-[76px] shrink-0 text-[12.5px] text-[var(--reader-muted)]"
+      >
         {label}
       </span>
       {children}
@@ -241,18 +256,20 @@ function ToggleTile({
   icon,
   label,
   active,
+  isToggle = true,
   onClick,
 }: {
   desktopOnly?: boolean;
   icon: ReactNode;
   label: string;
   active: boolean;
+  isToggle?: boolean;
   onClick: () => void;
 }) {
   return (
     <button
       type="button"
-      aria-pressed={active}
+      aria-pressed={isToggle ? active : undefined}
       onClick={onClick}
       className={cn(
         "flex min-h-11 items-center justify-center gap-2 rounded-lg border text-[13px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--reader-fg)]",
@@ -296,6 +313,11 @@ export function ReaderSettingsPanel({
 }: ReaderSettingsPanelProps) {
   const [tab, setTab] = useState<Tab>("look");
   const [open, setOpen] = useState(false);
+  const tabsId = useId();
+  const themeLabelId = useId();
+  const typefaceLabelId = useId();
+  const dropCapLabelId = useId();
+  const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
   // Changing a tool's default never repaints marks already made
   const setMarkDefault = useSetMarkDefault();
   // The `,` shortcut opens the panel without going through Radix's callback
@@ -339,7 +361,7 @@ export function ReaderSettingsPanel({
           title="Reading settings"
           aria-label="Reading settings"
         >
-          Aa
+          <span aria-hidden="true">Aa</span>
         </button>
       </Popover.Trigger>
       <Popover.Portal>
@@ -347,23 +369,70 @@ export function ReaderSettingsPanel({
           align="end"
           sideOffset={10}
           collisionPadding={12}
+          aria-label="Reading settings"
           className="reader-popover z-50 w-[360px] max-w-[calc(100vw-24px)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto overscroll-contain rounded-lg p-4 font-sans bg-[var(--reader-surface)] text-[var(--reader-fg)] ring-1 ring-[var(--reader-border)] shadow-[0_24px_60px_-24px_rgba(0,0,0,0.45)] outline-none"
         >
-          <Segmented
-            value={tab}
-            onChange={setTab}
-            options={[
-              { id: "look", label: "Look" },
-              { id: "text", label: "Text" },
-              { id: "answers", label: "Answers" },
-              { id: "listen", label: "Voices" },
-            ]}
-          />
+          <div
+            role="tablist"
+            aria-label="Reading settings sections"
+            className="flex flex-1 rounded-[10px] bg-[var(--reader-chip)] p-[3px]"
+          >
+            {SETTINGS_TABS.map((option, index) => {
+              const selected = tab === option.id;
+              return (
+                <button
+                  key={option.id}
+                  ref={(el) => {
+                    tabRefs.current[index] = el;
+                  }}
+                  id={`${tabsId}-tab-${option.id}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  aria-controls={`${tabsId}-panel-${option.id}`}
+                  tabIndex={selected ? 0 : -1}
+                  onClick={() => setTab(option.id)}
+                  onKeyDown={(e) => {
+                    let nextIndex: number | null = null;
+                    if (e.key === "ArrowRight")
+                      nextIndex = (index + 1) % SETTINGS_TABS.length;
+                    else if (e.key === "ArrowLeft")
+                      nextIndex =
+                        (index - 1 + SETTINGS_TABS.length) %
+                        SETTINGS_TABS.length;
+                    else if (e.key === "Home") nextIndex = 0;
+                    else if (e.key === "End")
+                      nextIndex = SETTINGS_TABS.length - 1;
+                    if (nextIndex === null) return;
+                    e.preventDefault();
+                    setTab(SETTINGS_TABS[nextIndex].id);
+                    tabRefs.current[nextIndex]?.focus();
+                  }}
+                  className={cn(
+                    "flex-1 flex items-center justify-center gap-1.5 min-h-9 rounded-[8px] text-[12.5px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[var(--reader-fg)]",
+                    selected
+                      ? "bg-[var(--reader-surface)] text-[var(--reader-fg)] font-medium shadow-[0_1px_2px_rgba(0,0,0,0.12)]"
+                      : "text-[var(--reader-fg-soft)] hover:text-[var(--reader-fg)]",
+                  )}
+                >
+                  {option.label}
+                </button>
+              );
+            })}
+          </div>
 
           {tab === "look" && (
-            <div className="mt-4 space-y-4">
-              <div>
-                <p className="mb-2 text-[12.5px] text-[var(--reader-muted)]">
+            <div
+              role="tabpanel"
+              id={`${tabsId}-panel-look`}
+              aria-labelledby={`${tabsId}-tab-look`}
+              className="mt-4 space-y-4"
+            >
+              <div role="group" aria-labelledby={themeLabelId}>
+                <p
+                  id={themeLabelId}
+                  className="mb-2 text-[12.5px] text-[var(--reader-muted)]"
+                >
                   Theme
                 </p>
                 <div className="grid grid-cols-7 gap-1.5">
@@ -391,6 +460,7 @@ export function ReaderSettingsPanel({
                             />
                           )}
                           <span
+                            aria-hidden="true"
                             className="relative font-serif text-[15px] leading-none"
                             style={
                               theme.id === "auto"
@@ -469,6 +539,7 @@ export function ReaderSettingsPanel({
                   icon={<Headphones size={15} />}
                   label={listening ? "Stop listening" : "Listen"}
                   active={listening}
+                  isToggle={false}
                   onClick={() => {
                     setOpen(false);
                     onToggleListen();
@@ -479,9 +550,17 @@ export function ReaderSettingsPanel({
           )}
 
           {tab === "text" && (
-            <div className="mt-4 space-y-3.5">
-              <div>
-                <p className="mb-2 text-[12.5px] text-[var(--reader-muted)]">
+            <div
+              role="tabpanel"
+              id={`${tabsId}-panel-text`}
+              aria-labelledby={`${tabsId}-tab-text`}
+              className="mt-4 space-y-3.5"
+            >
+              <div role="group" aria-labelledby={typefaceLabelId}>
+                <p
+                  id={typefaceLabelId}
+                  className="mb-2 text-[12.5px] text-[var(--reader-muted)]"
+                >
                   Typeface
                 </p>
                 <div className="grid grid-cols-4 gap-2">
@@ -501,6 +580,7 @@ export function ReaderSettingsPanel({
                         )}
                       >
                         <span
+                          aria-hidden="true"
                           className="text-[22px] leading-none"
                           style={{ fontFamily: TYPEFACE_FAMILIES[face.id] }}
                         >
@@ -531,7 +611,7 @@ export function ReaderSettingsPanel({
                       size: Math.max(SIZE_RANGE.min, settings.size - 1),
                     })
                   }
-                  className="w-6 text-[var(--reader-muted)] hover:text-[var(--reader-fg)]"
+                  className="flex min-h-6 min-w-6 items-center justify-center text-[var(--reader-muted)] hover:text-[var(--reader-fg)]"
                 >
                   −
                 </button>
@@ -552,7 +632,7 @@ export function ReaderSettingsPanel({
                       size: Math.min(SIZE_RANGE.max, settings.size + 1),
                     })
                   }
-                  className="w-6 text-[var(--reader-muted)] hover:text-[var(--reader-fg)]"
+                  className="flex min-h-6 min-w-6 items-center justify-center text-[var(--reader-muted)] hover:text-[var(--reader-fg)]"
                 >
                   +
                 </button>
@@ -616,8 +696,11 @@ export function ReaderSettingsPanel({
                   ]}
                 />
               </Row>
-              <div>
-                <p className="mb-2 text-[12.5px] text-[var(--reader-muted)]">
+              <div role="group" aria-labelledby={dropCapLabelId}>
+                <p
+                  id={dropCapLabelId}
+                  className="mb-2 text-[12.5px] text-[var(--reader-muted)]"
+                >
                   Drop cap
                 </p>
                 <div className="grid grid-cols-4 gap-2">
@@ -637,6 +720,7 @@ export function ReaderSettingsPanel({
                         )}
                       >
                         <span
+                          aria-hidden="true"
                           className={cn(
                             "text-[24px] leading-none",
                             option.family
@@ -692,7 +776,12 @@ export function ReaderSettingsPanel({
           )}
 
           {tab === "answers" && (
-            <div className="mt-4 space-y-3.5">
+            <div
+              role="tabpanel"
+              id={`${tabsId}-panel-answers`}
+              aria-labelledby={`${tabsId}-tab-answers`}
+              className="mt-4 space-y-3.5"
+            >
               <p className="text-[12.5px] leading-relaxed text-[var(--reader-muted)]">
                 How Ask, Explain, Simplify and Define answer when you highlight
                 a passage.
@@ -818,11 +907,17 @@ export function ReaderSettingsPanel({
             </div>
           )}
           {tab === "listen" && (
-            <ListeningSettings
-              sample={voiceSample}
-              speed={listenSpeed}
-              onAddKey={() => setOpen(false)}
-            />
+            <div
+              role="tabpanel"
+              id={`${tabsId}-panel-listen`}
+              aria-labelledby={`${tabsId}-tab-listen`}
+            >
+              <ListeningSettings
+                sample={voiceSample}
+                speed={listenSpeed}
+                onAddKey={() => setOpen(false)}
+              />
+            </div>
           )}
         </Popover.Content>
       </Popover.Portal>

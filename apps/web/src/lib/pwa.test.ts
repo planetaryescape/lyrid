@@ -16,6 +16,7 @@ interface WorkerEvent {
     headers?: Headers;
   };
   data?: unknown;
+  preloadResponse?: Promise<Response | undefined>;
   waitUntil: (work: Promise<unknown>) => void;
   respondWith: (response: Promise<Response>) => void;
 }
@@ -84,10 +85,15 @@ function worker() {
       }),
   );
 
+  const navigationPreload = {
+    enable: vi.fn().mockResolvedValue(undefined),
+  };
+
   const self = {
     location: { origin: "https://reader.example" },
     skipWaiting: vi.fn().mockResolvedValue(undefined),
     clients: { claim: vi.fn().mockResolvedValue(undefined) },
+    registration: { navigationPreload },
     addEventListener: (name: string, handler: (event: WorkerEvent) => void) =>
       listeners.set(name, handler),
   };
@@ -118,6 +124,7 @@ function worker() {
       destination?: string;
       headers?: Record<string, string>;
       data?: unknown;
+      preloadResponse?: Promise<Response | undefined>;
     } = {},
   ) => {
     let result: Promise<Response> | undefined;
@@ -132,6 +139,7 @@ function worker() {
     listeners.get(name)?.({
       request,
       data: extra.data,
+      preloadResponse: extra.preloadResponse,
       waitUntil: (promise) => {
         work = promise;
       },
@@ -144,7 +152,17 @@ function worker() {
     return undefined;
   };
 
-  return { dispatch, caches, store, add, put, fetch, self, fallback };
+  return {
+    dispatch,
+    caches,
+    store,
+    add,
+    put,
+    fetch,
+    self,
+    fallback,
+    navigationPreload,
+  };
 }
 
 describe("PWA resources", () => {
@@ -303,10 +321,76 @@ describe("PWA resources", () => {
     expect((await w.dispatch("fetch"))?.status).toBe(500);
   });
 
-  it("cleans up only obsolete Marginalia caches", async () => {
+  it("cleans up only obsolete Marginalia caches and enables navigation preload", async () => {
     const w = worker();
     await w.dispatch("activate");
     expect(w.caches.delete.mock.calls).toEqual([["marginalia-offline-v1"]]);
+    expect(w.navigationPreload.enable).toHaveBeenCalledOnce();
     expect(w.self.clients.claim).toHaveBeenCalledOnce();
+  });
+
+  it("uses navigation preload response before fetching on navigation requests", async () => {
+    const w = worker();
+    const preloaded = new Response("<html>preloaded page</html>", {
+      status: 200,
+      headers: { "content-type": "text/html; charset=utf-8" },
+    });
+    const response = await w.dispatch(
+      "fetch",
+      "https://reader.example/library",
+      "navigate",
+      "GET",
+      { preloadResponse: Promise.resolve(preloaded) },
+    );
+    expect(await response?.text()).toBe("<html>preloaded page</html>");
+    expect(w.fetch).not.toHaveBeenCalled();
+    expect(w.store.get("marginalia-shell-v2")?.has("/library")).toBe(true);
+  });
+
+  it.each([
+    "/manifest.webmanifest",
+    "/icons/icon-192.png",
+  ])("uses stale-while-revalidate for unversioned %s", async (path) => {
+    const w = worker();
+    w.fetch
+      .mockResolvedValueOnce(new Response("v1", { status: 200 }))
+      .mockResolvedValueOnce(new Response("v2", { status: 200 }));
+    const first = await w.dispatch(
+      "fetch",
+      `https://reader.example${path}`,
+      "cors",
+      "GET",
+    );
+    expect(await first?.text()).toBe("v1");
+    const second = await w.dispatch(
+      "fetch",
+      `https://reader.example${path}`,
+      "cors",
+      "GET",
+    );
+    expect(await second?.text()).toBe("v1");
+    expect(w.fetch).toHaveBeenCalledTimes(2);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const third = await w.dispatch(
+      "fetch",
+      `https://reader.example${path}`,
+      "cors",
+      "GET",
+    );
+    expect(await third?.text()).toBe("v2");
+  });
+
+  it("ships a valid favicon.ico and light-mode safe-area offline.html", () => {
+    const ico = readFileSync(publicFile("favicon.ico"));
+    expect(ico.readUInt16LE(0)).toBe(0);
+    expect(ico.readUInt16LE(2)).toBe(1);
+    expect(ico.readUInt16LE(4)).toBeGreaterThanOrEqual(1);
+    const html = readFileSync(publicFile("offline.html"), "utf8");
+    expect(html).toContain("prefers-color-scheme: light");
+    expect(html).toContain("#faf8f5");
+    expect(html).toContain("env(safe-area-inset-top)");
+    expect(html).toContain("env(safe-area-inset-right)");
+    expect(html).toContain("env(safe-area-inset-bottom)");
+    expect(html).toContain("env(safe-area-inset-left)");
   });
 });

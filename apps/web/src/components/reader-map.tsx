@@ -75,10 +75,18 @@ function DesktopReaderMap({
   }, [containerRef, version]);
 
   useEffect(() => {
-    const onResize = () => setViewportHeight(window.innerHeight);
-    onResize();
+    let frame = 0;
+    const measure = () => setViewportHeight(window.innerHeight);
+    const onResize = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(measure);
+    };
+    measure();
     window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("resize", onResize);
+    };
   }, []);
 
   const layout = useMemo(() => {
@@ -157,7 +165,7 @@ function DesktopReaderMap({
               width={WIDTH + 10}
               height={windowHeight + 6}
               rx={5}
-              className="transition-all duration-150"
+              className="transition-[y,height] duration-150 motion-reduce:transition-none"
               fill="var(--reader-chip)"
               stroke="var(--reader-border)"
             />

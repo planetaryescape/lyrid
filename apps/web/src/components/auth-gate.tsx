@@ -280,7 +280,7 @@ function ReaderAccessGate({
                   {
                     maxWidth: MAX_WIDTHS[settings.width],
                     "--reader-font": TYPEFACE_FAMILIES[settings.typeface],
-                    "--reader-size": `${settings.size}px`,
+                    "--reader-size": `${settings.size / 16}rem`,
                     "--reader-leading": LINE_HEIGHTS[settings.spacing],
                   } as CSSProperties
                 }
@@ -296,8 +296,8 @@ function ReaderAccessGate({
               )}
             </>
           ) : (
-            <div className="auth-screen" role="status">
-              Opening your reader…
+            <main id="main-content" tabIndex={-1} className="auth-screen">
+              <p role="status">Opening your reader…</p>
               {slow && (
                 <button
                   type="button"
@@ -307,7 +307,7 @@ function ReaderAccessGate({
                   Try again
                 </button>
               )}
-            </div>
+            </main>
           )
         }
       />
@@ -315,7 +315,7 @@ function ReaderAccessGate({
   }
   if (isAuthenticated)
     return (
-      <main className="auth-screen">
+      <main id="main-content" tabIndex={-1} className="auth-screen">
         <div className="w-full max-w-sm">
           <p className="font-serif text-2xl mb-10">Marginalia</p>
           <h1 className="font-serif text-3xl mb-3">No access right now</h1>
@@ -388,10 +388,10 @@ function Reconnect() {
     return () => clearTimeout(timer);
   }, []);
   return (
-    <main className="auth-screen" role="status">
+    <main id="main-content" tabIndex={-1} className="auth-screen">
       <div className="w-full max-w-sm">
         <p className="font-serif text-2xl mb-10">Marginalia</p>
-        <p className="text-sm text-[var(--reader-muted)] mb-7">
+        <p role="status" className="text-sm text-[var(--reader-muted)] mb-7">
           Reconnecting to your library…
         </p>
         <button
@@ -431,6 +431,8 @@ function SignIn({
   const [errorField, setErrorField] =
     useState<RegistrationIssue["field"]>(null);
   const emailErrorId = useId();
+  const codeErrorId = useId();
+  const formErrorId = useId();
   useEffect(() => {
     if (!fragment) return;
     const invited = fragment.invite;
@@ -440,6 +442,24 @@ function SignIn({
     if (invited || owner) setPasswordForm(true);
   }, [fragment]);
   const signingUp = Boolean(setup || invite);
+  useEffect(() => {
+    if (!passwordForm || signingUp || factor) return;
+    if (
+      typeof PublicKeyCredential === "undefined" ||
+      typeof PublicKeyCredential.isConditionalMediationAvailable !== "function"
+    )
+      return;
+    let active = true;
+    void PublicKeyCredential.isConditionalMediationAvailable()
+      .then((available) => {
+        if (!active || !available) return;
+        return authClient.signIn.passkey({ autoFill: true });
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [passwordForm, signingUp, factor]);
   const formRef = useRef<HTMLFormElement>(null);
   const passkeyRef = useRef<HTMLButtonElement>(null);
   const step =
@@ -560,9 +580,9 @@ function SignIn({
     );
   if (!invite && availability === undefined)
     return (
-      <div className="auth-screen" role="status">
-        Checking this reader…
-      </div>
+      <main id="main-content" tabIndex={-1} className="auth-screen">
+        <p role="status">Checking this reader…</p>
+      </main>
     );
   if (!invite && availability?.claimed === false) return <UnclaimedReader />;
   if (requesting && !signingUp)
@@ -577,7 +597,11 @@ function SignIn({
       />
     );
   return (
-    <main className="auth-screen bg-[var(--reader-bg)] text-[var(--reader-fg)]">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="auth-screen bg-[var(--reader-bg)] text-[var(--reader-fg)]"
+    >
       <div className="w-full max-w-sm">
         <p className="font-serif text-2xl mb-10">Marginalia</p>
         <LockKeyhole size={24} className="mb-4 text-[var(--reader-muted)]" />
@@ -639,6 +663,13 @@ function SignIn({
                   name="code"
                   autoComplete="one-time-code"
                   inputMode={backup ? "text" : "numeric"}
+                  spellCheck={false}
+                  autoCapitalize="none"
+                  aria-invalid={Boolean(error) || undefined}
+                  aria-describedby={error ? codeErrorId : undefined}
+                  onInput={() => {
+                    if (error) setError("");
+                  }}
                   required
                 />
               </label>
@@ -662,13 +693,22 @@ function SignIn({
                     className="app-input mt-2"
                     name="email"
                     type="email"
-                    autoComplete="username webauthn"
-                    aria-invalid={errorField === "email" ? true : undefined}
+                    autoComplete={signingUp ? "username" : "username webauthn"}
+                    aria-invalid={
+                      errorField === "email" ||
+                      (!signingUp && !factor && Boolean(error))
+                        ? true
+                        : undefined
+                    }
                     aria-describedby={
-                      errorField === "email" ? emailErrorId : undefined
+                      errorField === "email"
+                        ? emailErrorId
+                        : !signingUp && !factor && error
+                          ? formErrorId
+                          : undefined
                     }
                     onInput={() => {
-                      if (errorField === "email") {
+                      if (errorField === "email" || (!signingUp && error)) {
                         setError("");
                         setErrorField(null);
                       }
@@ -739,7 +779,11 @@ function SignIn({
           </button>
         )}
         {error && !errorField && (
-          <p role="alert" className="mt-4 text-sm text-[var(--reader-fg)]">
+          <p
+            id={factor ? codeErrorId : formErrorId}
+            role="alert"
+            className="mt-4 text-sm text-[var(--reader-fg)]"
+          >
             {error}
           </p>
         )}
@@ -763,6 +807,7 @@ export function RequestAccess({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [done, setDone] = useState("");
+  const errorId = useId();
   const emailRef = useRef<HTMLInputElement>(null);
   useEffect(() => emailRef.current?.focus(), []);
   async function submit(event: React.FormEvent<HTMLFormElement>) {
@@ -793,7 +838,11 @@ export function RequestAccess({
     }
   }
   return (
-    <main className="auth-screen bg-[var(--reader-bg)] text-[var(--reader-fg)]">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="auth-screen bg-[var(--reader-bg)] text-[var(--reader-fg)]"
+    >
       <div className="w-full max-w-sm">
         <p className="font-serif text-2xl mb-10">Marginalia</p>
         <h1 className="font-serif text-3xl mb-3">Request access</h1>
@@ -829,6 +878,8 @@ export function RequestAccess({
                   autoComplete="email"
                   defaultValue={initialDraft?.email ?? ""}
                   maxLength={254}
+                  aria-invalid={Boolean(error) || undefined}
+                  aria-describedby={error ? errorId : undefined}
                   required
                 />
               </label>
@@ -840,6 +891,8 @@ export function RequestAccess({
                   autoComplete="name"
                   defaultValue={initialDraft?.name ?? ""}
                   maxLength={100}
+                  aria-invalid={Boolean(error) || undefined}
+                  aria-describedby={error ? errorId : undefined}
                   required
                 />
               </label>
@@ -867,7 +920,11 @@ export function RequestAccess({
           Back to sign in
         </button>
         {error && (
-          <p role="alert" className="mt-4 text-sm text-[var(--reader-fg)]">
+          <p
+            id={errorId}
+            role="alert"
+            className="mt-4 text-sm text-[var(--reader-fg)]"
+          >
             {error}
           </p>
         )}

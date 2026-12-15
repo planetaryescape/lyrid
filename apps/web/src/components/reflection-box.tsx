@@ -119,9 +119,9 @@ export function ReflectionBox({ reflection, flushRef }: ReflectionBoxProps) {
             transition={{ delay: 0.1 * i, duration: 0.3 }}
           >
             <div>
-              <h3 className="text-sm font-sans font-medium text-[var(--ink-muted)] mb-1">
+              <h2 className="text-sm font-sans font-medium text-[var(--ink-muted)] mb-1">
                 {prompt.label}
-              </h3>
+              </h2>
               <p className="text-base font-sans text-[var(--pencil)] leading-relaxed">
                 {reflection[prompt.key]}
               </p>

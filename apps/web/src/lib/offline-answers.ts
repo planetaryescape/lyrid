@@ -11,8 +11,11 @@ import {
 } from "./answer-files";
 
 const lockName = "marginalia.offline-answers";
+const CANCEL_TIMEOUT_MS = 1500;
 let current: Worker | undefined;
 let idle: ReturnType<typeof setTimeout> | undefined;
+
+type WorkerMessage = AnswerMessage | { cancelled: true };
 
 export function supportsOfflineAnswers() {
   return (
@@ -29,6 +32,38 @@ function release() {
   clearTimeout(idle);
   current?.terminate();
   current = undefined;
+}
+
+function cancelCooperatively(worker: Worker): Promise<void> {
+  return new Promise((resolve) => {
+    const finish = (terminate: boolean) => {
+      clearTimeout(timer);
+      worker.onmessage = worker.onmessageerror = worker.onerror = null;
+      if (terminate) {
+        if (current === worker) release();
+        else worker.terminate();
+      } else if (current === worker) {
+        idle = setTimeout(release, 90_000);
+      }
+      resolve();
+    };
+    const timer = setTimeout(() => finish(true), CANCEL_TIMEOUT_MS);
+    worker.onerror = worker.onmessageerror = () => finish(true);
+    worker.onmessage = ({ data }: MessageEvent<WorkerMessage>) => {
+      if (
+        data &&
+        typeof data === "object" &&
+        ("cancelled" in data || "failure" in data || "result" in data)
+      ) {
+        finish(false);
+      }
+    };
+    try {
+      worker.postMessage({ kind: "cancel" });
+    } catch {
+      finish(true);
+    }
+  });
 }
 
 function run(
@@ -49,12 +84,14 @@ function run(
     try {
       worker.onerror = worker.onmessageerror = () =>
         reject(new Error("runtime"));
-      worker.onmessage = ({ data }: MessageEvent<AnswerMessage>) => {
+      worker.onmessage = ({ data }: MessageEvent<WorkerMessage>) => {
         if ("progress" in data) {
           clearTimeout(timer);
           timer = setTimeout(timeout, 120_000);
           update?.(data.progress);
-        } else if ("failure" in data) reject(new Error(data.failure));
+        } else if ("cancelled" in data)
+          reject(signal.reason ?? new Error("cancelled"));
+        else if ("failure" in data) reject(new Error(data.failure));
         else resolve(data.result);
       };
       signal.addEventListener("abort", stop, { once: true });
@@ -63,7 +100,13 @@ function run(
       idle = setTimeout(release, 90_000);
       return value;
     } catch (error) {
-      release();
+      clearTimeout(timer);
+      signal.removeEventListener("abort", stop);
+      if (signal.aborted && request.kind === "install") {
+        await cancelCooperatively(worker);
+      } else {
+        release();
+      }
       throw error;
     } finally {
       clearTimeout(timer);

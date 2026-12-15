@@ -854,8 +854,12 @@ it("suppresses floating Ask while word study owns the reader pane", async () => 
   ).not.toBeNull();
   expect(document.querySelector("#fixture-ask")).toBeNull();
   await act(async () =>
-    document
-      .querySelector<HTMLButtonElement>('button[aria-label="Back to passage"]')
+    [
+      ...document.querySelectorAll<HTMLButtonElement>(
+        'dialog[aria-label="Original-language word study"] header button',
+      ),
+    ]
+      .find((b) => b.textContent?.includes("Back to passage"))
       ?.click(),
   );
   expect(document.querySelector("#fixture-ask")).not.toBeNull();

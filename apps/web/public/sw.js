@@ -18,15 +18,17 @@ function shellKeyFor(pathname) {
   return null;
 }
 
-function isStaticAsset(pathname) {
+function isImmutableAsset(pathname) {
   return (
     pathname.startsWith("/_next/static/") ||
     pathname.startsWith("/phonon/") ||
     pathname.startsWith("/offline-answers/") ||
-    pathname === "/dictionary/english-2026.tsv.gz" ||
-    pathname.startsWith("/icons/") ||
-    pathname === "/manifest.webmanifest"
+    pathname === "/dictionary/english-2026.tsv.gz"
   );
+}
+
+function isRevalidatedAsset(pathname) {
+  return pathname.startsWith("/icons/") || pathname === "/manifest.webmanifest";
 }
 
 self.addEventListener("install", (event) => {
@@ -49,6 +51,9 @@ self.addEventListener("activate", (event) => {
           )
           .map((key) => caches.delete(key)),
       );
+      if (self.registration?.navigationPreload) {
+        await self.registration.navigationPreload.enable().catch(() => {});
+      }
       await self.clients.claim();
     })(),
   );
@@ -82,7 +87,7 @@ self.addEventListener("fetch", (event) => {
 
   if (url.pathname.startsWith("/api/") || url.searchParams.has("_rsc")) return;
 
-  if (isStaticAsset(url.pathname)) {
+  if (isImmutableAsset(url.pathname)) {
     event.respondWith(
       (async () => {
         const cached = await caches.match(request, { cacheName: ASSET_CACHE });
@@ -98,12 +103,36 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  if (isRevalidatedAsset(url.pathname)) {
+    const network = fetch(request).then(async (response) => {
+      if (response.ok) {
+        const cache = await caches.open(ASSET_CACHE);
+        await cache.put(request, response.clone()).catch(() => {});
+      }
+      return response;
+    });
+    event.waitUntil(network.catch(() => {}));
+    event.respondWith(
+      (async () => {
+        const cached = await caches.match(request, { cacheName: ASSET_CACHE });
+        if (cached) return cached;
+        return await network;
+      })(),
+    );
+    return;
+  }
+
   const isShellWarm =
     request.headers && request.headers.get("x-marginalia-shell-warm") === "1";
   if (request.mode !== "navigate" && !isShellWarm) return;
 
   const shellKey = shellKeyFor(url.pathname);
-  const network = fetch(request).then(async (response) => {
+  const network = (async () => {
+    const preloaded =
+      request.mode === "navigate"
+        ? await Promise.resolve(event.preloadResponse).catch(() => undefined)
+        : undefined;
+    const response = preloaded || (await fetch(request));
     const contentType = response.headers
       ? response.headers.get("content-type") || ""
       : "";
@@ -116,7 +145,7 @@ self.addEventListener("fetch", (event) => {
       await cache.put(shellKey, response.clone()).catch(() => {});
     }
     return response;
-  });
+  })();
   event.waitUntil(network.catch(() => {}));
   event.respondWith(
     (async () => {

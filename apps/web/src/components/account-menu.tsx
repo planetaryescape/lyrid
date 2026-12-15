@@ -6,7 +6,7 @@ import { useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { UserRound } from "lucide-react";
 import Link from "next/link";
-import { Component, type ReactNode, useEffect, useState } from "react";
+import { Component, type ReactNode, useEffect, useId, useState } from "react";
 import { InstallAppContent, useInstallPrompt } from "@/components/install-app";
 import { ago } from "@/components/readwise-card";
 import { SOURCE_URL } from "@/components/source-link";
@@ -33,11 +33,18 @@ type FeedStatus = FunctionReturnType<typeof api.feedStatus.status>;
  */
 function ThemeRow() {
   const { settings, update } = useReaderSettings();
+  const labelId = useId();
   return (
-    <div role="group" aria-label="Theme" className="px-1 pb-1.5 pt-1">
-      <p className="px-1.5 pb-1.5 text-xs text-[var(--reader-muted)]">Theme</p>
+    <div className="px-1 pb-1.5 pt-1">
+      <p
+        id={labelId}
+        className="px-1.5 pb-1.5 text-xs text-[var(--reader-muted)]"
+      >
+        Theme
+      </p>
       {/* A radio group: each swatch is a menuitemradio, and the chosen one is aria-checked */}
       <DropdownMenu.RadioGroup
+        aria-labelledby={labelId}
         value={settings.theme}
         onValueChange={(value) => {
           const theme = THEMES.find((t) => t.id === value);

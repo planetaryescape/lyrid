@@ -10,6 +10,7 @@ import { useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { failureSentence } from "@/lib/failure-copy";
+import { safeHttpUrl } from "@/lib/safe-url";
 import type { useBibleDisplay } from "@/lib/use-bible-display";
 import { BibleBrowser } from "./bible-browser";
 
@@ -247,10 +248,7 @@ export function BibleChapterNavigation({
     }
   }
   return (
-    <nav
-      aria-label="Bible chapter navigation"
-      className="flex items-center gap-2"
-    >
+    <nav aria-label="Bible chapters" className="flex items-center gap-2">
       <button
         type="button"
         className={TOOL_BUTTON}
@@ -283,6 +281,9 @@ export function BibleAttribution({
   bible: BibleMetadata;
   display?: ReturnType<typeof useBibleDisplay>;
 }) {
+  const publisherUrl =
+    safeHttpUrl(display?.primary?.publisherUrl) ??
+    "https://ebible.org/eng-web/copyright.htm";
   return (
     <section
       aria-label="Bible sources"
@@ -291,12 +292,9 @@ export function BibleAttribution({
       <p className="whitespace-pre-line">
         {bible.copyright}{" "}
         <a
-          href={
-            display?.primary?.publisherUrl ??
-            "https://ebible.org/eng-web/copyright.htm"
-          }
+          href={publisherUrl}
           target="_blank"
-          rel="noreferrer"
+          rel="noopener noreferrer"
           className="underline underline-offset-4"
         >
           {display?.primary?.publisher ?? "World English Bible"}

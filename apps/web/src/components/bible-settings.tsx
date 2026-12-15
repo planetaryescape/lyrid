@@ -31,6 +31,8 @@ export function BibleSettings() {
           type="checkbox"
           role="switch"
           aria-checked={preferences?.enabled ?? false}
+          {...({ switch: "" } as Record<string, string>)}
+          className="mwg-switch"
           aria-describedby="bible-settings-description"
           checked={preferences?.enabled ?? false}
           disabled={!preferences || busy}

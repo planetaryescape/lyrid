@@ -176,6 +176,8 @@ export function ReadwiseCard() {
 
 function ConnectReadwise({ deployment }: { deployment: boolean }) {
   const id = useId();
+  const hintId = useId();
+  const errorId = useId();
   const connect = useAction(api.readwise.connect);
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
@@ -203,9 +205,12 @@ function ConnectReadwise({ deployment }: { deployment: boolean }) {
         }
       }}
     >
-      <label
-        htmlFor={id}
-        className="block text-[13px] leading-relaxed text-[var(--reader-muted)]"
+      <label htmlFor={id} className="block text-sm font-medium">
+        Readwise access token
+      </label>
+      <p
+        id={hintId}
+        className="mt-1 text-[13px] leading-relaxed text-[var(--reader-muted)]"
       >
         {deployment
           ? "Using the reader's built-in Readwise token. Connect your own to replace it. "
@@ -215,12 +220,12 @@ function ConnectReadwise({ deployment }: { deployment: boolean }) {
           className="underline"
           href="https://readwise.io/access_token"
           target="_blank"
-          rel="noreferrer"
+          rel="noopener noreferrer"
         >
           readwise.io/access_token
         </a>
         .
-      </label>
+      </p>
       <p className="mt-2 text-[13px] leading-relaxed text-[var(--reader-muted)]">
         Marginalia sends highlights and archive updates to Readwise. If you
         enable AI, your providers may receive imported text for search and
@@ -238,7 +243,8 @@ function ConnectReadwise({ deployment }: { deployment: boolean }) {
           className={`${fieldControl} max-w-sm flex-1`}
           value={token}
           disabled={busy}
-          aria-invalid={Boolean(error)}
+          aria-invalid={Boolean(error) || undefined}
+          aria-describedby={error ? `${hintId} ${errorId}` : hintId}
           onChange={(e) => setToken(e.target.value)}
         />
         <button
@@ -250,7 +256,11 @@ function ConnectReadwise({ deployment }: { deployment: boolean }) {
         </button>
       </div>
       {error && (
-        <p role="alert" className="mt-2 text-sm text-[var(--danger)]">
+        <p
+          id={errorId}
+          role="alert"
+          className="mt-2 text-sm text-[var(--danger)]"
+        >
           {error}
         </p>
       )}

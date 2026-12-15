@@ -50,7 +50,7 @@ export function SiteHeader() {
         Marginalia
       </Link>
       <nav
-        aria-label="Main navigation"
+        aria-label="Main"
         className="hidden md:flex items-center gap-6 text-[13px] text-[var(--reader-muted)]"
       >
         {ROOMS.map((room) => {
@@ -111,7 +111,7 @@ export function MobileNav() {
     "flex flex-col min-h-14 min-w-0 items-center justify-center gap-1 px-0.5 text-center whitespace-nowrap hover:text-[var(--reader-fg)] aria-[current=page]:text-[var(--reader-fg)]";
   return (
     <nav
-      aria-label="Main navigation"
+      aria-label="Main"
       className="mobile-app-nav md:hidden shrink-0 px-1 pb-[env(safe-area-inset-bottom)] grid grid-cols-4 border-t border-[var(--reader-border)] bg-[var(--reader-surface)] text-[11px] text-[var(--reader-muted)]"
     >
       {slots.map(({ href, label, Icon }) => {

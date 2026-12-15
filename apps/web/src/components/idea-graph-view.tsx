@@ -161,12 +161,22 @@ export function IdeaGraphView({
     );
 
   function onKeyDown(event: React.KeyboardEvent<SVGSVGElement>) {
-    const key = (event.target as Element).closest<SVGGElement>("[data-node]")
-      ?.dataset.node;
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Escape") {
       onEscape();
       return;
     }
+    const target = event.target as Element;
+    const edgeKey = target.closest<SVGGElement>("[data-edge]")?.dataset.edge;
+    if (edgeKey) {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        const edge = graph.edges.find((item) => item.id === edgeKey);
+        if (edge) onEdge(edge);
+      }
+      return;
+    }
+    const key = target.closest<SVGGElement>("[data-node]")?.dataset.node;
     if (!key) return;
     const direction = ARROWS[event.key];
     if (direction) {
@@ -210,6 +220,7 @@ export function IdeaGraphView({
           return (
             <g
               key={edge.id}
+              data-edge={edge.id}
               className="idea-enter group/edge cursor-pointer outline-none"
               role="button"
               tabIndex={-1}
