@@ -42,6 +42,7 @@ private struct IdeaBrowser: View {
   @State private var problem: URL?
   @State private var reading = false
   @State private var scrollToTopTrigger = 0
+  @State private var reservedRows = 3
   @FocusState private var focused: Bool
 
   init(
@@ -73,6 +74,16 @@ private struct IdeaBrowser: View {
     .listKeys(search: $focused) { _ in list = true }
     .sensoryFeedback(.selection, trigger: model.committedGraph?.centre) { old, new in
       old != nil && new != nil && old != new
+    }
+    .onAppear {
+      if let rows = model.graph?.rowSpan {
+        reservedRows = max(reservedRows, rows)
+      }
+    }
+    .onChange(of: model.graph?.rowSpan) { _, rows in
+      if let rows {
+        reservedRows = max(reservedRows, rows)
+      }
     }
     .onDisappear {
       trip?.cancel()
@@ -140,10 +151,9 @@ private struct IdeaBrowser: View {
   }
 
   private func canvas(_ graph: IdeaGraph) -> some View {
-    let stableRows = model.refreshing ? max(3, model.committedGraph?.rowSpan ?? 3) : 3
-    return IdeaMapCanvas(
+    IdeaMapCanvas(
       graph: graph,
-      minRows: stableRows,
+      minRows: max(3, reservedRows),
       select: { select($0, fromList: false) },
       explain: { panel = .connection(graph, $0) },
       connect: { a, b in

@@ -519,9 +519,17 @@ function SessionNotesGraph({
 
   const warmedLeavesRef = useRef<{
     revision: string | null | undefined;
-    generation: number;
-    keys: Set<string>;
-  }>({ revision: undefined, generation: -1, keys: new Set() });
+    snapGen: number;
+    detailGen: number;
+    neighbourGen: number;
+    inFlight: Set<string>;
+  }>({
+    revision: undefined,
+    snapGen: -1,
+    detailGen: -1,
+    neighbourGen: -1,
+    inFlight: new Set(),
+  });
 
   useEffect(() => {
     const settledGraph = snapshot ?? live;
@@ -583,16 +591,22 @@ function SessionNotesGraph({
       .sort((a, b) => a.hop - b.hop)
       .slice(0, MAX_WARM_LEAVES);
 
-    const generation = snapshots.generation;
+    const snapGen = snapshots.generation;
+    const detailGen = details.generation;
+    const neighbourGen = neighbours.generation;
     const expectedRevision = revision.token;
     if (
       warmedLeavesRef.current.revision !== expectedRevision ||
-      warmedLeavesRef.current.generation !== generation
+      warmedLeavesRef.current.snapGen !== snapGen ||
+      warmedLeavesRef.current.detailGen !== detailGen ||
+      warmedLeavesRef.current.neighbourGen !== neighbourGen
     ) {
       warmedLeavesRef.current = {
         revision: expectedRevision,
-        generation,
-        keys: new Set(),
+        snapGen,
+        detailGen,
+        neighbourGen,
+        inFlight: new Set(),
       };
     }
 
@@ -600,39 +614,40 @@ function SessionNotesGraph({
       const snapKey = JSON.stringify([node.key, node.via ?? null, null]);
       const detKey = detailCacheKey(node.key, node.via);
       if (snapshots.get(snapKey) && details.get(detKey)) return false;
-      return !warmedLeavesRef.current.keys.has(detKey);
+      return !warmedLeavesRef.current.inFlight.has(detKey);
     });
     if (uncached.length === 0) return;
 
     let cancelled = false;
+    const generationsValid = () =>
+      snapshots.generation === snapGen &&
+      details.generation === detailGen &&
+      neighbours.generation === neighbourGen;
+
     void (async () => {
       for (let i = 0; i < uncached.length; i += WARM_BATCH_SIZE) {
-        if (cancelled || snapshots.generation !== generation) return;
+        if (cancelled || !generationsValid()) return;
         const batch = uncached.slice(i, i + WARM_BATCH_SIZE);
-        for (const node of batch) {
-          warmedLeavesRef.current.keys.add(detailCacheKey(node.key, node.via));
+        const batchKeys = batch.map((node) =>
+          detailCacheKey(node.key, node.via),
+        );
+        for (const key of batchKeys) {
+          warmedLeavesRef.current.inFlight.add(key);
         }
         try {
           const warmed = await warmLeaves({
             targets: batch.map((node) => ({ key: node.key, via: node.via })),
           });
-          if (cancelled || snapshots.generation !== generation) {
-            for (const node of batch) {
-              warmedLeavesRef.current.keys.delete(
-                detailCacheKey(node.key, node.via),
-              );
-            }
-            return;
-          }
+          if (!generationsValid()) return;
           let storedAny = false;
           for (const item of warmed) {
             if (item.revision !== expectedRevision) continue;
             const snapKey = JSON.stringify([item.key, item.via ?? null, null]);
-            snapshots.set(snapKey, item.graph, generation);
+            snapshots.set(snapKey, item.graph, snapGen);
             details.set(
               detailCacheKey(item.key, item.via),
               item.detail,
-              generation,
+              detailGen,
             );
             const itemCentre = item.graph.nodes.find(
               (node) => node.key === item.key,
@@ -640,7 +655,7 @@ function SessionNotesGraph({
             neighbours.set(
               `${item.key}:${item.via ?? ""}:${JSON.stringify(itemCentre)}`,
               item.hints,
-              generation,
+              neighbourGen,
             );
             storedAny = true;
           }
@@ -648,10 +663,9 @@ function SessionNotesGraph({
             setArmedTick((tick) => tick + 1);
           }
         } catch {
-          for (const node of batch) {
-            warmedLeavesRef.current.keys.delete(
-              detailCacheKey(node.key, node.via),
-            );
+        } finally {
+          for (const key of batchKeys) {
+            warmedLeavesRef.current.inFlight.delete(key);
           }
         }
       }
