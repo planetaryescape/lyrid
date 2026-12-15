@@ -514,11 +514,14 @@ it("annotation bookkeeping does not alter presentation", async () => {
   const before = await t.query(api.annotations.listPresentationByArticle, args);
   await t.mutation(api.annotations.markViewed, { annotationId });
   await t.mutation(api.annotations.markViewed, { annotationId });
-  await t.mutation(api.annotations.markDismissed, { annotationId });
   expect(
     await t.query(api.annotations.listPresentationByArticle, args),
   ).toEqual(before);
   expect(before.page[0]).not.toHaveProperty("wasViewed");
+  await t.mutation(api.annotations.markDismissed, { annotationId });
+  expect(
+    (await t.query(api.annotations.listPresentationByArticle, args)).page,
+  ).toEqual([]);
 });
 
 it("keeps which match was selected and where the passage ends, and hands both back", async () => {

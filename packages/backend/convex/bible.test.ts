@@ -141,14 +141,17 @@ describe("opt-in Bible reading", () => {
       annotationStatus: "pending",
     });
     const existing = await create("answered-reflection");
-    const reflectionId = await t.mutation(internal.reflections.insert, {
-      articleId: existing,
-      userId: "default_user",
-      strongestPoint: "Kept point",
-      weakestAssumption: "Kept assumption",
-      credibleCounterview: "Kept alternative",
-      questionForYou: "Kept question",
-    });
+    const reflectionId = await t.run((ctx) =>
+      ctx.db.insert("reflections", {
+        articleId: existing,
+        userId: "default_user",
+        strongestPoint: "Kept point",
+        weakestAssumption: "Kept assumption",
+        credibleCounterview: "Kept alternative",
+        questionForYou: "Kept question",
+        createdAt: Date.now(),
+      }),
+    );
     await t.mutation(api.reflections.saveResponse, {
       reflectionId,
       userResponse: "My existing thoughts",

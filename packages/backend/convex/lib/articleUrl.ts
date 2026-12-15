@@ -34,7 +34,8 @@ export function articleUrlVariants(raw: string): string[] {
   return [...variants];
 }
 
-const TRACKING_PARAMETER = /^(utm_|fbclid$|gclid$|mc_)/i;
+const TRACKING_PARAMETER =
+  /^(utm_|fbclid$|gclid$|msclkid$|yclid$|mc_|igshid$|mkt_tok$|_hsenc$|_hsmi$|ref_src$|ref_url$)/i;
 
 export function articleAddress(raw: string): string | null {
   const normal = normalizeArticleUrl(raw);

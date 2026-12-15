@@ -825,11 +825,27 @@ import XCTest
     XCTAssertEqual(lookup.explanation, "Here the word names what was there at the start.")
   }
 
+  func testSavedWebEditionKeepsItsReferenceWithoutFetchingThatText() async throws {
+    var story = try await read("bible")
+    story.scripture?.displayVersionId = 111
+    let display = EditionDisplay()
+    display.comparing = 113
+    await display.show(story, with: account)
+    XCTAssertNil(display.primary)
+    XCTAssertNil(display.other)
+    XCTAssertNil(display.problem)
+    XCTAssertNil(story.scripture?.mobileEdition)
+    XCTAssertEqual(story.scripture?.displayVersionId, 111)
+    XCTAssertFalse(story.studyVerses.isEmpty)
+    story.scripture?.displayVersionId = 2692
+    XCTAssertEqual(story.scripture?.mobileEdition, 2692)
+  }
+
   func testAnotherEditionOpensBesideTheStudyText() async throws {
     let story = try await read("bible")
     let items: [BibleEdition] = try await account.invoke("action", "actions/bible:catalogue", [:])
-    let edition = try XCTUnwrap(BibleEdition.sorted(items).first)
-    XCTAssertEqual(edition.shortName, "SSE")
+    let edition = try XCTUnwrap(BibleEdition.available(items).first)
+    XCTAssertEqual(edition.shortName, "BSB")
     let display = EditionDisplay()
     display.comparing = edition.id
     let show = Task { await display.show(story, with: account) }
@@ -837,8 +853,11 @@ import XCTest
     show.cancel()
     await show.value
     XCTAssertNil(display.problem)
-    XCTAssertEqual(display.other?.title, "Sample Study Edition")
-    XCTAssertEqual(display.other?.publisherUrl, "https://www.bible.com/versions/4242")
+    XCTAssertEqual(display.other?.title, "Berean Standard Bible")
+    let first = try XCTUnwrap(story.studyVerses.first?.paragraph)
+    XCTAssertEqual(display.beside[first]?.notes, ["A note from the comparison edition."])
+    XCTAssertFalse(story.paragraphs[first].contains("A note from the comparison edition."))
+    XCTAssertEqual(display.other?.publisherUrl, "https://www.bible.com/versions/3034")
     XCTAssertEqual(display.beside.keys.sorted(), story.studyVerses.map(\.paragraph))
     let active: String? = try await account.query("bible:activeLicensedReading")
     XCTAssertNotNil(active.flatMap(UUID.init))

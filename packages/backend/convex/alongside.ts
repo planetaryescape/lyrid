@@ -2,7 +2,7 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { libraryIsActive, ownedArticle, ownedArticleCard } from "./access";
-import { noteFields } from "./annotations";
+import { insertNotes, noteFields } from "./annotations";
 import {
   internalMutation,
   internalQuery,
@@ -313,38 +313,12 @@ export const settle = internalMutation({
         .query("annotations")
         .withIndex("by_article", (q) => q.eq("articleId", args.articleId))
         .collect();
-      const refs = new Map<string, boolean>();
-      for (const note of args.notes) {
-        let articleRefId = note.articleRefId;
-        if (articleRefId) {
-          if (!refs.has(articleRefId))
-            refs.set(
-              articleRefId,
-              Boolean(await ownedArticle(ctx, articleRefId, args.userId)),
-            );
-          if (!refs.get(articleRefId) || articleRefId === args.articleId)
-            articleRefId = undefined;
-        }
-        if (note.articleRefId && !articleRefId && !note.notePath) continue;
-        const taken = existing.some(
-          (row) =>
-            note.anchorStartOffset < row.anchorEndOffset &&
-            note.anchorEndOffset > row.anchorStartOffset,
-        );
-        if (taken) continue;
-        const id = await ctx.db.insert("annotations", {
-          ...note,
-          articleRefId,
-          articleId: args.articleId,
-          userId: args.userId,
-          wasViewed: false,
-          wasDismissed: false,
-          createdAt: now,
-        });
-        const inserted = await ctx.db.get("annotations", id);
-        if (inserted) existing.push(inserted);
-        added++;
-      }
+      added = await insertNotes(ctx, {
+        article,
+        notes: args.notes,
+        kept: existing,
+        dedupeBatch: true,
+      });
     }
 
     const settledAt = args.outcome === "failed" ? undefined : row.pending;

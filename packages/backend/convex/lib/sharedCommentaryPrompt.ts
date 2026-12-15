@@ -1,5 +1,10 @@
 import { z } from "zod";
-import { alreadySaid, type SaidNote } from "./alongsidePrompt";
+import {
+  alreadySaid,
+  formatSaidNotes,
+  formatUtcDate,
+  type SaidNote,
+} from "./alongsidePrompt";
 import { annotationBudget } from "./annotationGate";
 import {
   ANCHOR_RULES,
@@ -38,7 +43,7 @@ const reasoning = z
     "Why this annotation adds value. Used for quality gate only, not shown to user.",
   );
 
-export const commentarySchema = z.object({
+const commentarySchema = z.object({
   thesis: z
     .string()
     .optional()
@@ -105,7 +110,7 @@ export type CommentaryResult = Pick<
 > &
   Partial<z.infer<typeof commentarySchema>>;
 
-export type CommentaryContents = "whole" | "opening" | "notes";
+type CommentaryContents = "whole" | "opening" | "notes";
 
 export function commentaryContents(part: {
   scope: "article" | "section" | "unit";
@@ -186,15 +191,6 @@ export interface CommentaryMaterial {
   words: number;
 }
 
-function day(timestamp: number) {
-  return new Date(timestamp).toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-    timeZone: "UTC",
-  });
-}
-
 function textAndDate(
   part: { scope: "article" | "section" | "unit"; index: number },
   material: CommentaryMaterial,
@@ -216,7 +212,7 @@ ${material.shown}${more.length ? `\n\n[${more.join("\n\n")}]` : ""}
 
 ## When
 
-Today: ${day(Date.now())}`;
+Today: ${formatUtcDate(Date.now())}`;
 }
 
 export function buildCommentaryPrompt(
@@ -231,8 +227,6 @@ export function buildCommentaryPrompt(
 The text is about ${material.words} words. Aim for about ${target} notes, and no more than ${cap}. Lean toward pushback, close to balance. Make each note substantive, not terse. ${ALSO_RETURN[commentaryContents(part)]}`;
 }
 
-const MAX_SAID_NOTE_CHARS = 280;
-
 export function buildMorePrompt(
   part: { scope: "article" | "section" | "unit"; index: number },
   material: CommentaryMaterial,
@@ -245,7 +239,7 @@ export function buildMorePrompt(
 
 The margin already has these notes. Do not repeat one, restate its point from another angle, or anchor to the same passage.
 
-${said.length ? said.map((note) => `- On "${note.anchorText}" (${note.type}): ${note.content.slice(0, MAX_SAID_NOTE_CHARS)}`).join("\n") : "Nothing yet."}
+${formatSaidNotes(said)}
 
 ## Budget
 
@@ -330,7 +324,7 @@ ${input.contextText}
 
 ## Already in the margin
 
-${said.length ? said.map((note) => `- On "${note.anchorText}" (${note.type}): ${note.content}`).join("\n") : "Nothing yet."}
+${formatSaidNotes(said)}
 
 ## Budget
 

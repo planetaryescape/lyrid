@@ -329,7 +329,7 @@ describe("Sidenotes at a wide width", () => {
       "Ties to your earlier note. ¶14",
     );
     expect(q('[data-key="a:a2"] .sidenote-kind')?.textContent).toBe(
-      "tension · pushback",
+      "tension · pushback · 1 reply",
     );
     // Numbers are removed by stylesheet, so check the rule rather than the markup.
     const css = readFileSync(
@@ -1045,7 +1045,7 @@ describe("Sidenotes kinds", () => {
       "fallacy · false dilemma · pushback",
     );
     expect(q('[data-key="a:a2"] .sidenote-kind')?.textContent).toBe(
-      "connection · in your library",
+      "connection · in your library · 1 reply",
     );
   });
 

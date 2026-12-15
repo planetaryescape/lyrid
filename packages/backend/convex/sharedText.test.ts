@@ -122,16 +122,39 @@ describe("a text that two readers have", () => {
     ).toMatchObject({ content: TEXT, contentHtml: HTML, userId: f.second });
   });
 
-  it("reaches the unread list of each reader whole, without the storage fields", async () => {
+  it("reaches the unread, feed and annotated lists whole, without the storage fields", async () => {
     const f = await fixture();
-    await f.add(OWNER);
-    await f.add(f.second);
+    const feedId = await f.t.run((ctx) =>
+      ctx.db.insert("feeds", {
+        userId: OWNER,
+        url: "https://example.com/feed.xml",
+        title: "Bakery",
+        isActive: true,
+        createdAt: Date.now(),
+      }),
+    );
+    const first = await f.add(OWNER);
+    const second = await f.add(f.second);
+    await f.t.run(async (ctx) => {
+      await ctx.db.patch(first, { feedId, annotationStatus: "annotated" });
+      await ctx.db.patch(second, { annotationStatus: "annotated" });
+    });
     for (const who of ["owner", "reader"] as const) {
-      const [unread] = await f[who].query(api.articles.listUnread, {});
-      expect(unread).toMatchObject({ content: TEXT, contentHtml: HTML });
-      expect(unread).not.toHaveProperty("bodyId");
-      expect(unread).not.toHaveProperty("textHash");
+      for (const rows of [
+        await f[who].query(api.articles.listUnread, {}),
+        await f[who].query(api.articles.listAnnotated, {}),
+      ]) {
+        expect(rows[0]).toMatchObject({ content: TEXT, contentHtml: HTML });
+        expect(rows[0]).not.toHaveProperty("bodyId");
+        expect(rows[0]).not.toHaveProperty("textHash");
+        expect(rows[0]).not.toHaveProperty("searchWords");
+      }
     }
+    const [byFeed] = await f.owner.query(api.articles.listByFeed, { feedId });
+    expect(byFeed).toMatchObject({ content: TEXT, contentHtml: HTML });
+    expect(byFeed).not.toHaveProperty("bodyId");
+    expect(byFeed).not.toHaveProperty("textHash");
+    expect(byFeed).not.toHaveProperty("searchWords");
   });
 
   it("never opens one reader's entry to the other", async () => {
@@ -187,9 +210,7 @@ describe("a text that two readers have", () => {
     expect((await f.stored(first))?.searchWords).toBeUndefined();
     const second = await f.add(f.second, text);
     for (const id of [first, second])
-      expect((await f.stored(id))?.searchWords).toBe(
-        "Rye rye bread. bread keeps.",
-      );
+      expect((await f.stored(id))?.searchWords).toBe("rye bread keeps");
     const found = await f.owner.query(api.titleSearch.matchText, {
       query: "bread kee",
     });

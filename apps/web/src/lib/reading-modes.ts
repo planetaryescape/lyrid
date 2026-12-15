@@ -22,7 +22,7 @@ import {
   paragraphGeometry,
 } from "./paragraph-geometry";
 import { getArticleBody, getParagraphs } from "./paragraphs";
-import { spokenTitle } from "./spoken-text";
+import { type SpokenPassage, spokenTitle } from "./spoken-text";
 import {
   type ClipSource,
   type ListenStatus,
@@ -129,7 +129,7 @@ export function useListen(
   content: string | undefined,
   contentHtml: string | undefined,
   clipSource: ClipSource,
-  heading?: { title: string; author?: string | null },
+  heading?: { title: string; author?: string | null; passage?: SpokenPassage },
   availability?: "loading" | "missing" | "ready" | "offline",
   accountVoiceName?: string,
   synthesize = localSpeech,
@@ -211,6 +211,7 @@ export function useListen(
     contentHtml,
     speed,
     canPrepare && prepareLocallySpokenText ? prepareDevice : undefined,
+    heading?.passage,
   );
   const natural = useNaturalVoice(
     containerRef,
@@ -223,6 +224,7 @@ export function useListen(
     speed,
     localVoice ? `${localVoice} · On device` : accountVoiceName,
     localVoice !== null,
+    heading?.passage,
   );
 
   const mode: "natural" | "device" = deviceChosen ? "device" : "natural";

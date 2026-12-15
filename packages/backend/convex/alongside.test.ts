@@ -801,7 +801,7 @@ describe("the pass", () => {
   }
 
   const candidate = (anchorText: string, content: string) => ({
-    type: "assumption",
+    type: "tension",
     anchorText,
     content,
     relevanceScore: 0.8,
@@ -839,7 +839,7 @@ describe("the pass", () => {
     expect(await f.request()).toBe("scheduled");
     expect(f.prompts).toHaveLength(1);
     expect(f.prompts[0]).toContain("The old point, already in the margin.");
-    expect(f.prompts[0]).toContain("Already said in this section");
+    expect(f.prompts[0]).toContain("Already in the margin");
 
     const notes = await f.notes();
     const added = notes.filter((n) => n._id !== existing?._id);

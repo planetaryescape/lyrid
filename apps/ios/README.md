@@ -100,7 +100,7 @@ Sign-in, provider keys, sources, readers and Bible reading are all in the app no
 - At the end, answer the closing question, choose words for your impression, or go to the next part of a book.
 - If you write offline and also change the same impression or answer on the website, the app keeps both texts.
 
-Licensed Bible editions need a connection, and Marginalia never saves their wording. Your highlights in them cover whole verses, because your marks are stored against the World English Bible. Listening reads the World English Bible too.
+[Six other editions](../../docs/bible-reading.md#which-editions-open-on-iphone-and-ipad) need a connection. On iPhone and iPad, listening and whole-verse highlights use the World English Bible. If you saved a web edition that the app can’t display, it opens the same passage in the World English Bible and keeps your original choice on the web.
 
 ## Find your way out of every problem in build 11
 

@@ -1,5 +1,5 @@
 /** Search concurrency is local to a recall, never per retrieval family. */
-export const RECALL_SEARCH_CONCURRENCY = 4;
+const RECALL_SEARCH_CONCURRENCY = 4;
 export const RECALL_CONTEXT_BYTES = 64 * 1024;
 export const RECALL_BLOCK_BYTES = 12 * 1024;
 export const RECALL_BATCH_ROWS = 2;

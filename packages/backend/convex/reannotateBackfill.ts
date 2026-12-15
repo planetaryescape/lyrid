@@ -28,17 +28,17 @@ import { embeddingProvider } from "./lib/providers";
 import { readerProviders } from "./lib/readerAI";
 import { hasText } from "./lib/sharedText";
 
-/** Unread articles longer than this wait until they are picked (D-DES-056). */
-export const MAX_BACKFILL_MINUTES = 20;
-/** Small candidates per scan. A legacy scan reads only one full article. */
+const MAX_BACKFILL_MINUTES = 20;
 const SCAN_ROWS = 20;
-/**
- * How long a scheduled article stays claimed: the longest an action may run
- * plus ten minutes. A run that finds a live claim leaves the article alone.
- */
 export const CLAIM_TTL_MS = 20 * 60_000;
-/** A running backfill whose last step is older than this has lost its schedule. */
 export const STALE_MS = 10 * 60_000;
+
+export const isReannotateClaimed = (
+  article: Pick<Doc<"articles">, "reannotateClaimedAt"> | null | undefined,
+  now = Date.now(),
+) =>
+  article?.reannotateClaimedAt !== undefined &&
+  now - article.reannotateClaimedAt < CLAIM_TTL_MS;
 
 type Db = Pick<QueryCtx, "db">;
 
@@ -54,16 +54,12 @@ function stateRow(ctx: Db, userId: string) {
  * short enough, written before the current version, and carrying no reflection
  * the reader attached to a note (replacing the notes would orphan it).
  */
-export async function needsBackfill(
+async function needsBackfill(
   ctx: Db,
   article: Doc<"articles">,
   now = Date.now(),
 ): Promise<boolean> {
-  if (
-    article.reannotateClaimedAt !== undefined &&
-    now - article.reannotateClaimedAt < CLAIM_TTL_MS
-  )
-    return false;
+  if (isReannotateClaimed(article, now)) return false;
   if (
     !candidateMayNeedBackfill({
       ...article,

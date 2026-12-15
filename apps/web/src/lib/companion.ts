@@ -227,6 +227,7 @@ const toStored = (a: CompanionThread): StoredAnswer => ({
   wordOccurrence: a.wordOccurrence,
   paragraphEnd: a.paragraphEnd,
   legacyId: a.legacyId,
+  annotation: a.annotation,
 });
 
 const fromStored = (a: StoredAnswer): CompanionThread => ({
@@ -234,6 +235,12 @@ const fromStored = (a: StoredAnswer): CompanionThread => ({
   doneTurns: a.turns,
   // SAFETY: only fromDoc sets legacyId, from a companionThreads document's own _id.
   legacyId: a.legacyId as Id<"companionThreads"> | undefined,
+  annotation: a.annotation
+    ? {
+        ...a.annotation,
+        id: a.annotation.id as Id<"annotations">,
+      }
+    : undefined,
   status: "done",
 });
 
@@ -1011,6 +1018,7 @@ export function useCompanion({
           paragraphEnd: current.paragraphEnd,
           turns: current.turns,
           model: current.model ?? undefined,
+          annotation: current.annotation,
         };
         const place = { articleId, unitIndex: unitIndex ?? undefined };
         const write = writeOffline(latest.current.offline);
@@ -1117,6 +1125,46 @@ export function useCompanion({
     [set, setOpenId],
   );
 
+  const openAnnotationThread = useCallback(
+    (note: {
+      annotationId: string;
+      type: NonNullable<Doc<"companionThreads">["annotation"]>["type"];
+      fallacyName?: string;
+      selection: string;
+      content: string;
+      paragraphIndex: number | null;
+    }) => {
+      const id = `annotation:${note.annotationId}`;
+      const existing = answersRef.current.find(
+        (a) => a.id === id || a.annotation?.id === note.annotationId,
+      );
+      if (existing) {
+        setOpenId(existing.id);
+        return;
+      }
+      const turns: CompanionTurn[] = [
+        { role: "assistant", content: note.content },
+      ];
+      const thread: CompanionThread = {
+        id,
+        mode: "explain",
+        selection: note.selection,
+        paragraphIndex: note.paragraphIndex,
+        turns,
+        doneTurns: turns,
+        status: "done",
+        annotation: {
+          id: note.annotationId as Id<"annotations">,
+          type: note.type,
+          fallacyName: note.fallacyName,
+        },
+      };
+      set([...answersRef.current, thread], true);
+      setOpenId(id);
+    },
+    [set, setOpenId],
+  );
+
   return {
     answers,
     openId,
@@ -1125,6 +1173,7 @@ export function useCompanion({
     startArticle,
     open,
     openAnswer,
+    openAnnotationThread,
     collapse,
     stop,
     followUp,
