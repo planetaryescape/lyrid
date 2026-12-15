@@ -1,12 +1,12 @@
 # Read one piece at a time
 
-Install Marginalia Reading Desk from the Personal group in TestFlight on iOS or iPadOS 26 or later.
+This branch targets iOS and iPadOS 26 or later. Run it from Xcode. Check the [release review](../../docs/app-store-review.md) before distributing a build.
 
-The desk opens with a choice of 5, 10, 20 or 30+ minutes. It offers one piece at a time. Sign in to use your usual desk, notes, reading history and listening settings. Choose how much time you have or continue where you left off.
+The desk opens with a choice of 5, 10, 20 or 30+ minutes. It offers one piece at a time. Use **Add an article** or **Open a PDF** to read without an account. Sign in to sync your library, notes and reading history. Choose how much time you have or continue where you left off.
 
 ## Take an article offline
 
-From build 3, opening an account article in the native reader saves a copy. In Library, open a book to download one chapter or the whole book. Leave the app open until the download finishes. If it stops, start it again to fetch the remaining chapters. Licensed Bible passages need a connection.
+Opening an account article in the native reader saves a copy. In Library, open a book to download one chapter or the whole book. Leave the app open until the download finishes. If it stops, start it again to fetch the remaining chapters. Licensed Bible passages need a connection.
 
 Share a page with Marginalia from any app. It saves as soon as the share card opens. From Safari, the card keeps the page you are looking at, so the article is ready offline, including pages you are signed in to. Other apps share only the link, so Marginalia downloads the text the next time it opens or iOS gives it time in the background. Choose **Read now** to open the article, or **Don’t keep this** to undo. To send a downloaded link to your account, hold the article in **Downloads** and choose **Add to my account**.
 
@@ -23,31 +23,41 @@ If a download stops, the app goes on from the missing items the next time you op
 - Choose **Map and search** or press Command-F to search the text and your notes. After exploring, use **Back to ¶13**, which shows the number of the paragraph you left. Reading style includes focus, paragraph numbers, spacing, width and alignment.
 - Tap **Listen** to resume. The player remembers its place separately from the page. Use its menu to change speed or stop.
 - Use the type controls to adjust size, switch fonts or use warm paper.
-- Ask, Explain, Summarize and Define use your account models first. If they can’t answer, the device does, when Apple Intelligence is on and its model is downloaded. Choose **This device only** in Settings to keep the text on the device. Kept answers stay separate from your writing. You can reflect and rate a piece without the model.
+- Ask, Explain, Summarize and Define use the connection you choose, then try a downloaded model. Kept answers stay separate from your writing. You can reflect and rate a piece offline.
 
-When you reconnect, the app syncs account reading positions, highlights, notes, kept answers, reflections, ratings and saved items. Signing out hides account downloads. If you reopen the app offline, choose **Unlock offline downloads** and confirm with Face ID, Touch ID or your device passcode. Every screen is native, in the theme you choose. The app keeps one hidden page open to reach your account.
+## Before a flight, check the voice and ask a question
 
-## Explore your account in build 4
+Open **Settings → Device voice**. Search by name, language or region. Tap a speaker to hear a sample at your reading speed. Tap a name to choose it. **Automatic** reads English with Maeve. Hugh, Zoey and Miles also come with the app. For other languages, Automatic looks for an installed voice that speaks the language. If you have a connected voice, open **Account voice** to try the same sentences. Each account preview can cost money. For more choices on iPhone, open **Settings → Accessibility → Read & Speak → Voices** and [download a voice](https://support.apple.com/en-mide/guide/iphone/iph96b214f0/27/ios/27) before leaving Wi-Fi.
+
+In **On this device**, tap **Check Apple Intelligence** if it’s available. This asks Apple’s model a short question even if Gemma is installed. Look for **Ready for offline reading**. For Gemma 4 E2B, choose **Download for offline reading**. The model file takes 2.59 GB plus space for its cache. Keep the app open while it downloads and runs a short question. You can repeat **Check offline reading** or remove the download. If you enable margin suggestions, the app considers nearby passages locally. It can leave a question in the margin without turning the page.
+
+Try a downloaded article in airplane mode. Define a word and ask which part of the sentence supports the definition. Offline answers use Gemma first, then Apple Intelligence if available. If neither can run, the English dictionary, local reading, notes, highlights and installed voices still work. For an account article, choose **On device** to keep a question local even when connected.
+
+When you reconnect, the app syncs account reading positions, highlights, notes, kept answers, reflections, ratings and saved items. Signing out hides account downloads. If you reopen the app offline, choose **Unlock offline downloads** and confirm with Face ID, Touch ID or your device passcode. The app uses WebKit for account sign-in and licensed Bible reading. Open **Settings → Reading services** to connect a paid voice. Turn on **Count reading time and pages** if you want to track totals. That choice applies to this account on this device. You can still resume at your last paragraph with counting off.
+
+## Explore your account
 
 Open the Account menu on the desk to manage sources, choose a Bible translation or visit the reading room. The reading room shows your habits, dictionary and page goal. Page estimates count visible text once. Open an account article online first so the app can match its paragraphs to the web copy. Books, listening and unmatched copies do not add pages.
 
 Open Notes for the idea map. Switch to the list to search your notes, highlights and kept answers.
 
-For account articles, Listen offers device voice or natural narration. Natural narration needs a connection and uses OpenRouter credit. Use device voice when you plan to go offline. If the natural voice stops, device voice carries on from the same paragraph.
-
-**Add link or text** saves to your account when you are signed in. Set **Keep in** to **This device only** to keep an article off your account.
+For account articles, choose between device speech and an account voice. Account voices need a connection. Speech and text preparation can both incur charges. See [reading services](../../docs/reading-services.md) for model choices, prices and service access.
 
 Earlier downloads, pasted text and links saved only on this device remain visible after sign-out. Device backups may include all copies. Deleting the app can lose local notes and edits waiting to sync. Deleting a download leaves the account copy alone.
 
-## Open a PDF or look up a word in build 5
+## Open a PDF or look up a word
 
 Choose **Open PDF or EPUB** in the add menu, drop a PDF on the desk or share one from Files. If you keep the PDF on this device, Marginalia saves its selectable text and page numbers. It leaves the original file in place. A scan needs a text layer. The file limit is 60 MiB and the extracted text limit is 6 MiB. If the compressed text exceeds 1.5 MiB, use Open PDF instead of Share.
 
-Define answers as soon as you choose it, from the word, its sentence and the passage. Your account model also sees what a general dictionary lists for the word, as one more piece of information. Apple Dictionary appears only when no model can answer. iOS lets an app show Apple Dictionary but not read it. Marginalia keeps completed companion definitions from local articles in Device dictionary. Definitions for account articles sync to the reading room. Apple Dictionary results stay in Apple Dictionary.
+Select a word and choose **Define**. You can also tap the paragraph, choose **Define**, then tap a word. For a phrase, select the words and choose **Define in context**. The underline shows the occurrence you picked. The sheet uses your paper, type size, spacing and font.
+
+[Open English Wordnet](https://en-word.net/downloads) supplies English meanings offline. An online question can send text from a local article to your chosen service. In **Settings → Ask and Define**, choose **This device only** to keep these requests local. **Ask a follow-up** keeps the word and earlier answer in the margin.
+
+Definitions from local articles stay in **Device dictionary**. Online definitions for account articles can sync to the reading room. Browsing dictionary entries alone adds nothing to your history.
 
 In Library, open an article’s actions to save, love, archive or restore it. Saved includes Bible passages. Topic search needs a connection.
 
-## Read from outside the app in build 8
+## Return from a widget, Siri or search
 
 Add the **Continue reading** widget to your Home or Lock Screen to return to your place. On the Home Screen, tap the headphones to hear the article. The **How much time?** widget opens the desk with one piece that fits. Add **Read aloud** and **Reading desk** to Control Center.
 
@@ -55,19 +65,27 @@ Ask Siri to “Read to me with Marginalia” or “Find something to read in Mar
 
 Choose **Open PDF or EPUB** in the add menu to send an EPUB of up to 32 MiB to your account. You need to be signed in and connected. When you are signed in and open, drop or share a PDF, Marginalia asks where it should go. Choose your account to get margin notes and read it anywhere. Choose this device and the file isn’t uploaded. A shared PDF reaches your account as text, without page numbers. When you are signed out, a PDF stays on your device.
 
-In Library, choose **Ask your library** to question the articles in your account. Tap a cited article to open it. This uses the AI provider in your account. The question and matching passages leave your device.
+In Library, choose **Ask your library** and tap a citation to open its source. With **This device only**, the app looks in your downloads. Using a ChatGPT plan also limits the search to downloads and sends matching passages to OpenAI. Account search uses your connected providers.
 
-Some sites refuse downloads and only open in a browser. Marginalia then opens the page in a hidden browser on your device and saves the article itself. If the site asks a person to do something first, choose **Open page** and do it there. The article saves when it appears.
+## The English dictionary ships with the app
 
 **Council of readers** in Settings is off by default. When you turn it on, three models read each new piece and Gemini writes the margin, the summary and the idea map from their findings. It costs several times more than one model.
+Xcode uses macOS SQLite to index the [dictionary shared with the web reader](../web/public/dictionary/english-2026.tsv.gz) inside the app bundle. The [licence and attribution](../web/public/dictionary/OpenEnglishWordnet.txt) appear under **Open source licenses**. To rebuild the dictionary from the pinned 2026 edition, run these commands from the repository root after installing the workspace dependencies.
 
-The app asks iOS for time in the background to download saved links. iOS decides when that happens.
+```sh
+curl --fail --location https://en-word.net/downloads/english-wordnet-2026-json.zip --output "$HOME/Downloads/english-wordnet-2026-json.zip"
+agent-work run -- bun scripts/wordnet/compile.ts "$HOME/Downloads/english-wordnet-2026-json.zip"
+```
 
-## Use your ChatGPT plan in build 9
+The [builder](../../scripts/wordnet/compile.ts) checks the source digest. If the output changes, update the [web cache key](../web/src/lib/english-dictionary.ts) with the first 12 characters of the new file’s SHA-256 digest. The [test](../web/src/lib/english-dictionary.test.ts) checks it against the file. This edition has 131,147 searchable forms and 107,535 meanings. The iOS tests open the bundled file and check different uses of “bass” and the verb “caught”.
 
-If you own the server, open Settings and choose **Continue with ChatGPT**. Sign in, then allow Marginalia to use your plan. OpenAI models then answer from your plan first. If you reach its limit, your API keys take over. Choose **Manage usage** to see or change the limit in ChatGPT. Other readers don’t see this option yet. [Operations](../../docs/operations.md#chatgpt-plan) explains the server setup.
+## Use your ChatGPT plan on this device
 
-The margin remarks and the closing questions now come from your account models too. The app sends the passage you reached, the paragraphs around it and up to three related notes. At the end it sends the piece. It asks your account for at most eight remarks each time you open an article, then the device takes over. To stop this, turn off **Suggest thoughts in the margin** or choose **This device only**.
+Open Settings and choose **Continue with ChatGPT**. Read what goes to OpenAI and connect in the system browser. The [connection](../../docs/operations.md#chatgpt-plan) stays in this device’s Keychain. Repeat on each device. **Auto** prefers GPT-6.3 Astra if your plan lists it. Choose **Reading model** to change it.
+
+**Use plan for margin suggestions** is a separate choice. The app can send nearby paragraphs and relevant notes as you read. Turn off **Suggest thoughts in the margin** to stop suggestions altogether.
+
+If you reach your limit, choose **Manage usage** in Settings. Marginalia pauses the plan and can answer on the device. Choose **Try again** to resume or **Other reading services** to switch to a provider that may charge for each answer.
 
 ## Do everything in the app in build 10
 
@@ -142,6 +160,18 @@ Run `xcodegen generate` from this directory. Open the Marginalia scheme and run 
 
 `Tests/Fixtures/account.json` holds replies from the real Convex handlers, and `RealRepliesTests` reads them through the app's own code. The backend tests fail when the file is out of date. To write it again, run `bunx vitest run convex/iosReplies.test.ts --update=all` in `packages/backend`, then run the iOS tests.
 
-Increment the build number in the project specification, regenerate and archive for a generic iOS device. Distribute to internal TestFlight. Check [Personal](https://appstoreconnect.apple.com/apps/6846271739/testflight/ios) for the correct build, tester, VALID processing state and IN_BETA_TESTING status.
+To repeat the guest reading checks, use a dedicated simulator. They add local articles and notes. Replace `$SIMULATOR_ID` with its UUID. Checks that ask real questions need the Gemma download in that simulator. Leave out both model flags to skip them.
+
+```bash
+agent-work run -- env TEST_RUNNER_MARGINALIA_READING_SESSION=1 MARGINALIA_READING_SESSION=1 TEST_RUNNER_MARGINALIA_MODEL_CHECK=1 MARGINALIA_MODEL_CHECK=1 xcodebuild test -jobs 5 -scheme ReadingSession -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -parallel-testing-enabled NO
+```
+
+To run the app tests, use the Marginalia scheme. The optional live check opens the public sign-in page in a fresh WebKit session. It also checks that the page follows a silent recording and stops moving when you pause. The model check uses the installed Gemma weights. To test Apple Intelligence separately, add `TEST_RUNNER_MARGINALIA_APPLE_CHECK=1 MARGINALIA_APPLE_CHECK=1` after `env` on a device with Apple Intelligence enabled. That test calls Apple’s model directly, even when Gemma is installed.
+
+```bash
+agent-work run -- env TEST_RUNNER_MARGINALIA_LIVE_CHECK=1 MARGINALIA_LIVE_CHECK=1 TEST_RUNNER_MARGINALIA_MODEL_CHECK=1 MARGINALIA_MODEL_CHECK=1 xcodebuild test -jobs 5 -scheme Marginalia -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -parallel-testing-enabled NO
+```
+
+Check the last uploaded build first. Increment the build number in the project specification, regenerate and archive for a generic iOS device. Distribute to internal TestFlight. Check [Personal](https://appstoreconnect.apple.com/apps/6846271739/testflight/ios) for the correct build, tester, VALID processing state and IN_BETA_TESTING status.
 
 On iPhone, check sign-in, choose a time and download an article. Share a second link twice and check that it appears once. In airplane mode, reopen a download, add a note and start narration. Lock the screen, pause, resume and skip a paragraph. Reopen Notes and check the passage. With the model downloaded, ask a question offline and keep the answer. Check that your note remains separate.

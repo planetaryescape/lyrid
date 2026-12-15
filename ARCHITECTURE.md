@@ -15,7 +15,7 @@ Inspect these entry points rather than treating generated Convex bindings as han
 ## Reading and ingestion
 
 ```text
-RSS polling / pasted URL / Readwise document / API (another app)
+RSS / pasted URL / Readwise / Instapaper / reading list file / API
   → article extraction or supplied HTML
   → article storage + optional embedding
   → scheduled annotations
@@ -75,7 +75,9 @@ bun run test
 
 ## Contextual AI
 
-Structured annotation/summary generation uses the AI SDK and Zod schemas. Passage and Library answers stream plain text through Convex HTTP actions. Each reader's own provider keys (OpenRouter, OpenAI or Anthropic) are stored AES-GCM encrypted in `providerCredentials`; `convex/lib/router.ts` decrypts them only inside the action making the call. Model choices are validated against the reader's available models in `convex/lib/providers.ts`, and fallbacks stay within that reader's own models. Embeddings use `text-embedding-3-small` through OpenAI or OpenRouter, with 1536 dimensions across the vector indexes. Read-aloud (`convex/speech.ts`) is the one other call that spends a reader's OpenRouter key: one paragraph goes to OpenRouter's speech endpoint and the MP3 comes back, with nothing stored.
+The [native reader](apps/ios/Desk/PlanSession.swift) can use ChatGPT directly from the device. It keeps the connection in the device Keychain and can fall back to an offline model. The hosted reader cannot use those tokens. Account providers stream passage and library answers through Convex HTTP actions. [Model routing](packages/backend/convex/lib/providers.ts) respects the reader’s choice. Automatic reading prefers GPT-6.3 Astra if a connected ChatGPT plan lists it. [The router](packages/backend/convex/lib/router.ts) opens a reader’s encrypted keys inside the action. Embeddings use `text-embedding-3-small` through OpenAI or OpenRouter, with 1,536 dimensions. The [reader endpoints](packages/backend/convex/http.ts) check a paused plan before paying for retrieval when ChatGPT is first in line.
+
+[Account narration](packages/backend/convex/speech.ts) uses the selected speech connection. The action returns audio to the player and logs timing, size and generation metadata. Device voices read locally. The [reading services guide](docs/reading-services.md) lists provider consent, optional text preparation, on-device models, offline dictionaries and reading list imports.
 
 Library context combines article material and the reader's stored activity. Search validates ranked results against the retrieved articles; a model cannot invent an arbitrary result ID. Context assembly lives in `lib/library.ts` and `lib/marginaliaContext.ts`.
 
