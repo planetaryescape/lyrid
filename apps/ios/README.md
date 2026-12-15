@@ -39,7 +39,7 @@ When you reconnect, the app syncs account reading positions, highlights, notes, 
 
 Open the Account menu on the desk to manage sources, choose a Bible translation or visit the reading room. The reading room shows your habits, dictionary and page goal. Page estimates count visible text once. Open an account article online first so the app can match its paragraphs to the web copy. Books, listening and unmatched copies do not add pages.
 
-Open Notes for the idea map. Tap a connected idea to recentre the map straight away from local cache and background prefetch, or use Back and Forward to retrace your path. Switch between the map and the list without losing your place while both refresh in the background; use the list to search your notes, highlights and kept answers.
+Open Notes for the idea map. Tap a connected idea to recentre the map straight away from local cache and background prefetch, or use Back and Forward to retrace your path. Switching to the list keeps the map's loaded graph and history ready when you return (cancelling in-flight map background work while the list is open, and revalidating the map on return when a deletion marks it dirty), while the list refreshes its loaded notes on appear and clears its search field when closed.
 
 For account articles, choose between device speech and an account voice. Account voices need a connection. Speech and text preparation can both incur charges. See [reading services](../../docs/reading-services.md) for model choices, prices and service access.
 
@@ -172,7 +172,7 @@ Build 22 ([PR #164](https://github.com/planetaryescape/marginalia/pull/164), `a7
 
 ## Instant Notes map and list navigation in build 23
 
-Build 23 ([PR #173](https://github.com/planetaryescape/marginalia/pull/173), `6d5b1d17`) removed the full-screen loader during Notes map navigation by parallelising read-only bridge queries, adding a per-owner 32-entry LRU cache (120 s TTL) with Low Power Mode-aware neighbour prefetch, separating committed state from optimistic recentring for safe history and rollback, hoisting Map and List state across view toggles, trimming and detouring map edges around intermediate cards, and keeping the selected idea card above the fold. Apple marked build 23 (`924ffb0b-064a-4bd0-a468-427f1566818b`) `VALID` and `IN_BETA_TESTING` in both TestFlight groups (`Personal` and `Invited readers`), with 54 targeted `ReaderTests` (`IdeaMapTests`, `IdeaMapLegendTests`, `RealRepliesTests`) passing and zero compiler warnings in the touched Swift files.
+Build 23 ([PR #173](https://github.com/planetaryescape/marginalia/pull/173), `6d5b1d17`) removed the full-screen loader during Notes map navigation by parallelising read-only bridge queries, adding a per-owner 32-entry cache (120 s TTL, evicting the oldest stored entry when full) with Low Power Mode-aware neighbour prefetch, separating committed state from optimistic recentring for safe history and rollback, hoisting `Notebook` and `IdeaMapModel` state across view toggles (reloading the list on appear and marking the map dirty on deletion), trimming and detouring map edges around intermediate cards, and keeping the selected idea card above the fold. Apple marked build 23 (`924ffb0b-064a-4bd0-a468-427f1566818b`) `VALID` and `IN_BETA_TESTING` in both TestFlight groups (`Personal` and `Invited readers`), with 54 targeted `ReaderTests` (`IdeaMapTests`, `IdeaMapLegendTests`, `RealRepliesTests`) passing and zero compiler warnings in the touched Swift files.
 
 ## Check an upgrade and release
 
