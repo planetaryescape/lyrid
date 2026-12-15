@@ -129,7 +129,8 @@ Press `?` for the current shortcut sheet. Single-key shortcuts pause while typin
 | Library | `[`/`]` or `←`/`→` | Previous and next shelf |
 | Library, Up next | `x`, `s`, `u` | Archive, save or unsave, undo the last archive |
 | Library, Saved | `s` | Remove from saved (asks first) |
-| Notes | `[`, `]` | Map view, list view |
+| Notes | `[`, `]` | Map view, list view (both stay warm when toggling; the map also keeps Previous idea and Next idea history buttons) |
+| Notes map | `←`/`↑`/`↓`/`→`, `Enter`, `Space`, `Escape`, `/` | Move between ideas once the map has focus, open the idea, show why it connects, close the panel, search your ideas |
 | Reader | `j`/`k`, `Enter`, `e`, `s`, `d`, `a` | Paragraph navigation (verse in a Bible reading), open Passage actions on the cursor, Explain, Simplify, Define, Ask |
 | Reader | `h`, `p`, `o` | Highlight, underline (pen-mark), open the note/conversation on the paragraph or verse |
 | Reader | `m`, `Shift+m` | Next margin note, previous margin note |
