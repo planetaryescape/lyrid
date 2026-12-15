@@ -44,7 +44,10 @@ struct WordStudy: View {
             VStack(alignment: .leading, spacing: 12) {
               ForEach(lookup.localMeanings) { item in
                 VStack(alignment: .leading, spacing: 4) {
-                  Text(item.heading).font(.subheadline.italic()).foregroundStyle(DeskColor.pencil)
+                  Text(
+                    item.word == lookup.localWord?.lowercased()
+                      ? item.heading : item.word + " · " + item.heading
+                  ).font(.subheadline.italic()).foregroundStyle(DeskColor.pencil)
                   Text(item.definition).font(.system(.body, design: .serif)).lineSpacing(5)
                     .textSelection(.enabled)
                 }
@@ -71,7 +74,7 @@ struct WordStudy: View {
     }
     .tint(DeskColor.ink).foregroundStyle(DeskColor.ink).presentationBackground(DeskColor.page)
     .task(id: account.owner) {
-      if lookup.localWord == nil, lookup.meaning == nil, word?.trimmed.isEmpty == false {
+      if lookup.localMeanings.isEmpty, lookup.meaning == nil, word?.trimmed.isEmpty == false {
         await lookup.define(english, account, in: story, paragraph: paragraph)
       }
     }

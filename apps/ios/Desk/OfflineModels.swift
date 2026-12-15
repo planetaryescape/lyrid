@@ -45,6 +45,7 @@ private final class ResumableDownload: NSObject, URLSessionDownloadDelegate, @un
   private let report: @Sendable (Double) -> Void
   private let lock = NSLock()
   private var continuation: CheckedContinuation<(URL, URLResponse?), Error>?
+  private var finished: Result<(URL, URLResponse?), Error>?
   private var destination: URL?
   private var resumeHandler: (@Sendable (Data) -> Void)?
 
@@ -69,14 +70,33 @@ private final class ResumableDownload: NSObject, URLSessionDownloadDelegate, @un
     onTask(task)
     return try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { cont in
-        lock.withLock { continuation = cont }
-        task.resume()
+        let early: Result<(URL, URLResponse?), Error>? = lock.withLock {
+          if let finished { return finished }
+          continuation = cont
+          return nil
+        }
+        if let early {
+          cont.resume(with: early)
+        } else {
+          task.resume()
+        }
       }
     } onCancel: {
       task.cancel { [weak self] data in
         if let data { self?.resumeHandler?(data) }
       }
     }
+  }
+
+  private func complete(with result: Result<(URL, URLResponse?), Error>) {
+    let cont: CheckedContinuation<(URL, URLResponse?), Error>? = lock.withLock {
+      guard finished == nil else { return nil }
+      finished = result
+      let current = continuation
+      continuation = nil
+      return current
+    }
+    cont?.resume(with: result)
   }
 
   func urlSession(
@@ -88,11 +108,7 @@ private final class ResumableDownload: NSObject, URLSessionDownloadDelegate, @un
       try FileManager.default.moveItem(at: location, to: kept)
       lock.withLock { destination = kept }
     } catch {
-      lock.withLock {
-        let cont = continuation
-        continuation = nil
-        cont?.resume(throwing: error)
-      }
+      complete(with: .failure(error))
     }
   }
 
@@ -111,19 +127,14 @@ private final class ResumableDownload: NSObject, URLSessionDownloadDelegate, @un
     {
       resumeHandler?(data)
     }
-    let (cont, file) = lock.withLock { () -> (CheckedContinuation<(URL, URLResponse?), Error>?, URL?) in
-      let current = continuation
-      continuation = nil
-      return (current, destination)
-    }
-    guard let cont else { return }
+    let file = lock.withLock { destination }
     if let error {
       if let file { try? FileManager.default.removeItem(at: file) }
-      cont.resume(throwing: error)
+      complete(with: .failure(error))
     } else if let file {
-      cont.resume(returning: (file, task.response))
+      complete(with: .success((file, task.response)))
     } else {
-      cont.resume(throwing: LocalModelError.download)
+      complete(with: .failure(LocalModelError.download))
     }
   }
 }

@@ -60,9 +60,13 @@ struct Margin: View {
           cards { $0 == answer }
           notes
           remarks
+          if let study {
+            Section {
+              Button("Study the words of this verse", action: study)
+            }
+          }
           if canAsk {
             Section("Ask Marginalia") {
-              if let study { Button("Study the words of this verse", action: study) }
               AskField(prompt: "Ask about this passage", text: $question, calls: questioning) {
                 ask(.ask, $0)
               }
