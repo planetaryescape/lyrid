@@ -15,7 +15,7 @@
       <section id="setup">
         <form id="connect-form">
           <p>When you connect, you agree to share page addresses with your reader so the icon can show what you’ve saved. This check runs when you open or switch to a page Chrome lets Marginalia access. Addresses can include private details.</p>
-          <p>When you save, your reader receives the article text, title, author and address. This includes articles you sign in to read. Pending saves stay in this browser until sent or removed.</p>
+          <p>When you save, your reader receives the article text, title, author and address. This includes articles you sign in to read. This browser keeps pending articles until sent or removed. After a save, it keeps the title and receipt until you remove them.</p>
           <label for="origin">Your reader</label>
           <div class="field">
             <input id="origin" type="url" spellcheck="false" autocomplete="url" placeholder="https://reader.bhekani.com" required>
@@ -30,14 +30,14 @@
         <p class="state"><span class="tick" aria-hidden="true">✓</span> Connected to <strong id="reader"></strong></p>
         <p class="lede">Click the Marginalia icon on any article. Or press <span id="shortcut">Alt+Shift+S</span> without reaching for the mouse.</p>
         <p id="message-connected" class="message" role="status" aria-live="polite"></p>
-        <h2>Waiting to send</h2>
-        <p id="empty" class="fine">Nothing waiting. Saves arrive as you make them, and wait here when you're offline.</p>
+        <h2>Saves on this browser</h2>
+        <p id="empty" class="fine">Pending articles and receipts for saved articles appear here.</p>
         <ul id="items"></ul>
         <button id="disconnect" type="button" class="quiet">Disconnect this browser</button>
       </section>
 
       <footer>
-        <p><a href="https://github.com/planetaryescape/marginalia/blob/main/docs/capture-privacy.md">Extension privacy</a> · <a href="https://reader.bhekani.com/privacy" id="privacy">Reader privacy</a></p>
+        <p><a href="https://github.com/planetaryescape/marginalia/blob/main/docs/capture-privacy.md">Extension privacy</a> <span id="reader-policy" hidden>· <a id="privacy">Reader privacy</a></span></p>
       </footer>
     </main>
     <script src="options.js"></script>

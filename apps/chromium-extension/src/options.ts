@@ -48,6 +48,19 @@ const disconnect = required<HTMLButtonElement>("disconnect");
 const shortcut = required<HTMLElement>("shortcut");
 const privacy = required<HTMLAnchorElement>("privacy");
 
+const readerPolicy = required<HTMLElement>("reader-policy");
+
+function updateReaderPolicy() {
+  const origin = parseReaderOrigin(originInput.value.trim());
+  readerPolicy.hidden = !origin;
+  if (origin) privacy.href = `${origin}/privacy`;
+  else privacy.removeAttribute("href");
+}
+
+originInput.value = DEFAULT_READER;
+originInput.addEventListener("input", updateReaderPolicy);
+updateReaderPolicy();
+
 let polling: number | undefined;
 let attempt = 0;
 
@@ -115,12 +128,10 @@ function render(view: View | undefined) {
   const origin = view?.origin ?? "";
   setup.hidden = Boolean(origin);
   connected.hidden = !origin;
-  if (!origin) {
-    if (!originInput.value) originInput.value = DEFAULT_READER;
-    return;
-  }
+  if (origin) originInput.value = origin;
+  updateReaderPolicy();
+  if (!origin) return;
   reader.textContent = origin;
-  privacy.href = `${origin}/privacy`;
   const waiting = view?.items ?? [];
   items.replaceChildren();
   empty.hidden = waiting.length > 0;
