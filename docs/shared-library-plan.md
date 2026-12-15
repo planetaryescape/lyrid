@@ -1,6 +1,6 @@
 # Shared library plan
 
-Status on 2026-12-14: all three steps are merged (#142) and live since 15:36 UTC. The backfill that joins texts saved before this change ran once on the live library ([release](releases/2026-12-14-shared-library.md)). No real model has run the new prompts on the live site yet. Facts about the code before this change are from `4fd4eed`.
+Status on 2026-12-15: all three original steps merged in #142 (2026-12-14) and were extended in #163 (`1ec6b70`, live 2026-12-15, [release](releases/2026-12-15-shared-library-upgrades.md)) with shared embedding and narration caches, single-model personal notes and read-alongside passes, private fallback for weaker More margin notes, and instant placement of weaker cached commentary with background upgrade. The one-time text backfill ran once on 2026-12-14 ([release](releases/2026-12-14-shared-library.md)). Facts about the code before sharing are from `4fd4eed`.
 
 When two readers add the same article, PDF or book, Marginalia stores one copy and serves it to both. The companion reads that copy once and writes one set of margin notes for both. Nothing else is shared.
 

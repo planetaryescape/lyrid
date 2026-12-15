@@ -160,6 +160,12 @@ On iPhone, choose **Ask a follow-up** after a definition. The question field sta
 
 On an iPad with a keyboard, tap a paragraph and write a note. Press **Command-Period** to close the margin. Press **M** to open the next note or **Shift-M** to go back. While you type, the letters go into your note.
 
+## Queue replies and hides offline in build 21
+
+- Replying to a margin note or choosing **Hide this note** works without a connection. Replies stay queued with a **Waiting to sync** label inside the margin-note sheet and send when you reconnect. Hidden notes leave the article at once and sync when you reconnect.
+- Replies to margin notes stay inside their margin-note sheet instead of repeating as standalone notes beside the paragraph.
+- When you scroll past the title while Marginalia is writing margin notes, the bottom bar keeps showing **Reading alongside you**.
+
 ## Check an upgrade and release
 
 Run `xcodegen generate` from this directory. Open the Marginalia scheme and run the tests on an iPhone simulator with signing enabled. `JourneyTests` opens every screen with recorded replies. Its share sheet test opens example.com in Safari, so it needs a connection. On iPad the journeys leave out the two audits that change the text size, because they freeze Apple’s tab bar on iPadOS 26.1. Changing the text size in Settings does not freeze it. Set `TEST_RUNNER_JOURNEY_THEME` to `paper`, `sepia` or `ink` to choose the theme, `TEST_RUNNER_JOURNEY_TEXT` to a content size category for large text, and `TEST_RUNNER_JOURNEY_AUDIT=1` for an accessibility audit. To check the hidden browser against a real site, set `TEST_RUNNER_MARGINALIA_ARTICLE_URL` to an article that refuses downloads. The app, share extension and widgets need the same Keychain access group. If you change teams, update the prefix in Shared/Inbox.swift and the web domain association file too. The first upgrade from build 1 copies the old JSON library into SQLite, verifies the rows and keeps the original file.
