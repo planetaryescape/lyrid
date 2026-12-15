@@ -33,6 +33,59 @@ function mutation(
 }
 
 describe("offline outbox compaction and overlays", () => {
+  it("keeps the latest transcript in its book part across reloads and discards unsent removals", () => {
+    const place = { articleId: "a1", unitIndex: 3 };
+    const answer = {
+      answerId: "q1",
+      mode: "define" as const,
+      selection: "bass",
+      paragraphIndex: 2,
+      occurrence: 1,
+      model: "device:browser",
+      turns: [{ role: "assistant" as const, content: "A musical instrument." }],
+    };
+    const threadId = offlineTempId("answer", answer.answerId);
+    const initial = mutation({ type: "answer.keep", ...place, answer });
+    const next = mutation({
+      type: "answer.update",
+      ...place,
+      threadId,
+      model: answer.model,
+      turns: [
+        ...answer.turns,
+        { role: "user", content: "Which clue?" },
+        { role: "assistant", content: "Played." },
+      ],
+    });
+    const pending = compactOutbox([initial], next);
+    expect(pending).toHaveLength(1);
+    const queue = structuredClone(pending);
+    expect(applyThreadOverlay([], queue, "a1", 2)).toEqual([]);
+    expect(applyThreadOverlay([], queue, "a2", 3)).toEqual([]);
+    const shown = applyThreadOverlay<OfflineThread>([], queue, "a1", 3);
+    expect(shown).toMatchObject([
+      {
+        _id: threadId,
+        ...place,
+        answerId: "q1",
+        model: answer.model,
+        questionCount: 2,
+        turnCount: 3,
+        paragraphIndex: 2,
+        occurrence: 1,
+        preview: "A musical instrument.",
+      },
+    ]);
+    expect(shown[0].turns.at(-1)?.content).toEqual("Played.");
+    expect(applyThreadOverlay(shown, queue, "a1", 3)).toHaveLength(1);
+    expect(
+      compactOutbox(
+        queue,
+        mutation({ type: "answer.remove", ...place, threadId }),
+      ),
+    ).toEqual([]);
+  });
+
   it("compacts create, recolour, and delete on offline highlights cleanly", () => {
     const created = mutation(
       {

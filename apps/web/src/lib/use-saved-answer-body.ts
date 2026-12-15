@@ -12,10 +12,16 @@ import {
 } from "react";
 
 import { useOffline } from "./offline/context";
+import {
+  applyThreadOverlay,
+  isOfflineTempId,
+  pendingAnswer,
+  threadPreview,
+} from "./offline/overlay";
 
 export type SavedAnswerBody = NonNullable<
   FunctionReturnType<typeof api.companionThreads.getBody>
->;
+> & { reopenedOffline?: boolean };
 
 /** One chosen answer, never a batch. A late request cannot reopen a folded
  * card, replace a newer selection, or open in another article/book part. */
@@ -24,7 +30,7 @@ export function useSavedAnswerBody(
   onOpen: (body: SavedAnswerBody) => void,
 ) {
   const convex = useConvex();
-  const { status, getArticle, getBookUnit } = useOffline();
+  const { status, outbox, getArticle, getBookUnit } = useOffline();
   const { articleId, unitIndex } = scope;
   const scopeKey = `${articleId}:${unitIndex ?? ""}`;
   const epoch = useRef(0);
@@ -75,32 +81,66 @@ export function useSavedAnswerBody(
                 requestedScope.unitIndex,
               )
             : record;
-        const found = source?.threads.find((thread) => thread._id === threadId);
-        if (!found) return null;
+        const found = applyThreadOverlay(
+          source?.threads ?? [],
+          outbox,
+          requestedScope.articleId,
+          requestedScope.unitIndex,
+        ).find((thread) => thread._id === threadId);
+        if (
+          !found ||
+          found.articleId !== requestedScope.articleId ||
+          found.unitIndex !== requestedScope.unitIndex
+        )
+          return null;
         return {
-          _id: found._id as Id<"companionThreads">,
-          articleId: found.articleId as Id<"articles">,
+          _id: threadId,
+          articleId: requestedScope.articleId,
           answerId: found.answerId,
           mode: found.mode,
           selection: found.selection,
           question: found.question,
           paragraphIndex: found.paragraphIndex,
           occurrence: found.occurrence,
+          paragraphEnd: found.paragraphEnd,
+          model: found.model,
+          reopenedOffline: true,
+          legacyOversized: false,
           unitIndex: found.unitIndex,
-          annotation: found.annotation,
+          annotation: threadPreview(found).annotation,
           turns: found.turns,
           keptAt: found.keptAt,
           summaryDefinition: found.summaryDefinition,
           createdAt: found.createdAt,
           updatedAt: found.updatedAt,
-        } as unknown as SavedAnswerBody;
+        } satisfies SavedAnswerBody;
       };
       try {
-        const body = status.isOfflineMode
-          ? await loadOfflineBody()
-          : await convex.query(api.companionThreads.getBody, {
-              threadId,
-            });
+        const pending = pendingAnswer(
+          outbox,
+          threadId,
+          requestedScope.articleId,
+          requestedScope.unitIndex,
+        );
+        const localOnly =
+          status.isOfflineMode ||
+          isOfflineTempId(threadId) ||
+          pending?.type === "answer.remove" ||
+          pending?.type === "answer.keep";
+        let body: SavedAnswerBody | null =
+          localOnly || pending ? await loadOfflineBody() : null;
+        if (current() && !body && !localOnly) {
+          body = await convex.query(api.companionThreads.getBody, { threadId });
+          if (body && pending?.type === "answer.update") {
+            body = {
+              ...body,
+              turns: pending.turns,
+              model: pending.model ?? body.model,
+              updatedAt: pending.createdAt,
+              reopenedOffline: true,
+            };
+          }
+        }
         if (!current()) return;
         if (
           body &&
@@ -121,7 +161,7 @@ export function useSavedAnswerBody(
         if (current()) setPendingId(null);
       }
     },
-    [convex, status.isOfflineMode, getArticle, getBookUnit],
+    [convex, status.isOfflineMode, outbox, getArticle, getBookUnit],
   );
   return {
     open,

@@ -6,6 +6,7 @@ import { act, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AnswerUnfold } from "@/components/note-unfold";
+import { queuedPlace } from "./checkpoint-queue";
 import type { PageCoverageConfig } from "./page-coverage";
 import { useParagraphs } from "./paragraphs";
 import { useEngagementTracker } from "./use-engagement-tracker";
@@ -507,10 +508,13 @@ describe("paragraph dwell in the reader", () => {
     expect(tracker.saveError).toBe(false);
   });
   it("does not retry in the background while offline or hidden, and resumes when visible and online", async () => {
+    visibleGeometry();
     const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
     await act(async () => root.render(<Reader articleId="a" />));
     await advance(30_100);
+    expect(queuedPlace("a", null)).not.toBeNull();
+    expect(await leave()).toEqual([]);
     expect(checkpoint).not.toHaveBeenCalled();
     await act(async () => {
       await expect(tracker.finish()).rejects.toThrow("Reconnect");

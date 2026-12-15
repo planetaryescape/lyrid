@@ -149,6 +149,27 @@ export function createConvexOfflineAdapter(
       return String(id);
     },
 
+    async keepAnswer(args) {
+      return convex.mutation(api.companionThreads.keep, {
+        ...args,
+        articleId: args.articleId as Id<"articles">,
+      });
+    },
+
+    async updateAnswer(args) {
+      await convex.mutation(api.companionThreads.updateTurns, {
+        ...args,
+        threadId: args.threadId as Id<"companionThreads">,
+      });
+    },
+
+    async recordLookup(args) {
+      await convex.mutation(api.lookups.record, {
+        ...args,
+        articleId: args.articleId as Id<"articles">,
+      });
+    },
+
     async removeAnswer(args) {
       await convex.mutation(api.companionThreads.remove, {
         threadId: args.threadId as Id<"companionThreads">,

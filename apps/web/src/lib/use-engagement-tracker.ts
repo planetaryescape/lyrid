@@ -40,11 +40,12 @@ export function useEngagementTracker({
   timeZone?: string;
 }) {
   const checkpoint = useMutation(api.readingActivity.checkpoint);
-  const { readerId, rememberPlace } = useOffline();
-  const device = useRef({ readerId, rememberPlace });
+  const { readerId, rememberPlace, status } = useOffline();
+  const offline = status.isOfflineMode;
+  const device = useRef({ readerId, rememberPlace, offline });
   useEffect(() => {
-    device.current = { readerId, rememberPlace };
-  }, [readerId, rememberPlace]);
+    device.current = { readerId, rememberPlace, offline };
+  }, [readerId, rememberPlace, offline]);
   const clockRef = useRef<ReadingClock | null>(null);
   const flushRef = useRef<((finish?: boolean) => Promise<void>) | null>(null);
   const finishOfflineRef = useRef<(() => ReadingCheckpoint[]) | null>(null);
@@ -206,9 +207,12 @@ export function useEngagementTracker({
       );
       setProgress(p);
     };
+    const connected = () =>
+      !device.current.offline && navigator.onLine !== false;
     const backgroundFlush = () => {
-      if (!finished && navigator.onLine !== false && !document.hidden)
-        void flush().catch(() => {});
+      if (finished || document.hidden) return;
+      if (connected()) void flush().catch(() => {});
+      else keepOnDevice(samples());
     };
     const visibility = () => {
       clock.visibility(
@@ -218,13 +222,14 @@ export function useEngagementTracker({
       );
       if (document.hidden) {
         keepOnDevice(samples());
-        if (navigator.onLine !== false) void flush().catch(() => {});
+        if (connected()) void flush().catch(() => {});
       } else backgroundFlush();
     };
     const leave = () => {
       if (finished) return;
       const snapshots = samples();
       keepOnDevice(snapshots);
+      if (!connected()) return;
       for (const s of snapshots)
         navigator.sendBeacon?.(
           "/api/engagement",
@@ -258,8 +263,7 @@ export function useEngagementTracker({
       clock.configurePages(undefined);
       if (!finished) {
         keepOnDevice(samples());
-        if (navigator.onLine !== false && !document.hidden)
-          void flush().catch(() => {});
+        if (connected() && !document.hidden) void flush().catch(() => {});
       }
       if (clockRef.current === clock) {
         clockRef.current = null;
@@ -339,7 +343,7 @@ export function useEngagementTracker({
     finish,
     finishOffline,
     retry,
-    saveError,
+    saveError: !offline && saveError,
     progress,
     pendingPageWords,
     pageTrackingUnavailable,

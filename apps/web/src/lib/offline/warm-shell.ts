@@ -74,10 +74,21 @@ export async function warmShellRoutes() {
           new Request(path, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) }),
         )
         .catch(() => {});
+  await pruneShellAssets(cache, needed);
+}
+
+export async function pruneShellAssets(
+  cache: Pick<Cache, "keys" | "delete">,
+  needed: Set<string>,
+) {
   const stored = await cache.keys();
   if (stored.length <= MAX_ASSETS) return;
   for (const request of stored) {
     const url = new URL(request.url);
-    if (!needed.has(url.pathname + url.search)) await cache.delete(request);
+    if (
+      url.pathname.startsWith("/_next/static/") &&
+      !needed.has(url.pathname + url.search)
+    )
+      await cache.delete(request);
   }
 }
