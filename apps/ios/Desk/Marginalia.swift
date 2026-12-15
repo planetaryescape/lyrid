@@ -387,6 +387,13 @@ struct ImportView: View {
             Text("Web link").tag(false)
             Text("Text").tag(true)
           }.pickerStyle(.segmented)
+          if account.signedIn {
+            Picker("Keep in", selection: $draft.deviceOnly) {
+              Text("Your account").tag(false)
+              Text("This device only").tag(true)
+            }.accessibilityIdentifier("article.destination")
+            if draft.needsSignIn(account) { Problem(ArticleDraft.signIn) }
+          }
           if draft.pasting {
             TextField("Title", text: $draft.title, prompt: .quiet("Title"))
             TextEditor(text: $draft.text).accessibilityLabel("Article text").frame(minHeight: 180)
@@ -395,16 +402,11 @@ struct ImportView: View {
               .URL
             ).plainInput()
           }
-          if account.signedIn {
-            Picker("Keep in", selection: $draft.deviceOnly) {
-              Text("Your account").tag(false)
-              Text("This device only").tag(true)
-            }
-          }
         }.disabled(draft.saving)
         if draft.saving { ProgressView("Saving to your account") }
-        if let problem = draft.problem { Problem(problem) }
+        if let problem = draft.problem, !draft.needsSignIn(account) { Problem(problem) }
       }
+      .onChange(of: account.owner) { if account.owner != nil { draft.clearSignInRequest() } }
       .navigationTitle("Add an article")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
@@ -428,7 +430,7 @@ struct ImportView: View {
         ToolbarItem(placement: .confirmationAction) {
           Button("Save") {
             Task { if await draft.save(to: account, library) { dismiss() } }
-          }.disabled(!draft.complete)
+          }.disabled(!draft.complete || draft.needsSignIn(account))
         }
       }
     }

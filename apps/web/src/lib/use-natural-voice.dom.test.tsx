@@ -3,6 +3,7 @@ import { ConvexError } from "convex/values";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as voices from "./local-voices";
 import { useListen } from "./reading-modes";
 import { type ClipSource, trackSpeechRequest } from "./use-natural-voice";
 
@@ -207,6 +208,33 @@ afterEach(async () => {
 });
 
 describe("free English voices", () => {
+  it("checks for missing voice files on return and ignores a stale result", async () => {
+    const prior = Promise.withResolvers<boolean>();
+    const files = vi
+      .spyOn(voices, "hasEnglishVoiceFiles")
+      .mockReturnValueOnce(prior.promise)
+      .mockResolvedValueOnce(true)
+      .mockResolvedValue(false);
+    try {
+      mountArticle(plain());
+      await act(async () => root.render(<Harness availability="offline" />));
+      await act(async () => {
+        window.dispatchEvent(new Event("focus"));
+      });
+      expect(listen.local.ready).toBe(true);
+      await act(async () => prior.resolve(false));
+      expect(listen.local.ready).toBe(true);
+      await act(async () => {
+        window.dispatchEvent(new Event("focus"));
+      });
+      expect(listen.local.ready).toBe(false);
+      expect(generated).not.toHaveBeenCalled();
+      expect(calls).toHaveLength(0);
+    } finally {
+      files.mockRestore();
+    }
+  });
+
   it("reads locally from the requested paragraph without a key or text preparation", async () => {
     query.value = { providers: [] };
     mountArticle(plain());
@@ -237,6 +265,7 @@ describe("free English voices", () => {
     mountArticle(plain());
     await act(async () => root.render(<Harness availability="missing" />));
     await act(async () => listen.local.prepared());
+    expect(listen.local.ready).toBe(false);
     await start(1);
     expect(listen.needsKey).toBe(false);
     expect(listen.voiceName).toBe("Maeve · On device");

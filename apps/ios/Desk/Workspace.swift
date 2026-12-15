@@ -281,7 +281,10 @@ struct Workspace: View {
 
   private func upload(_ pdf: IncomingPDF) {
     switch pdf {
-    case .file(let url): book = BookUpload(file: url)
+    case .file(let url):
+      let upload = BookUpload(file: url)
+      book = upload
+      upload.start(with: account)
     case .shared(let shared, _): adopt(shared)
     }
   }

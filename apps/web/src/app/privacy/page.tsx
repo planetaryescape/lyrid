@@ -11,7 +11,7 @@ export default function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy Policy"
-      updatedAt={{ dateTime: "2026-12-14", label: "14 December 2026" }}
+      updatedAt={{ dateTime: "2026-12-15", label: "15 December 2026" }}
     >
       <p>
         Bhekani Khumalo runs Marginalia. You can read on your iPhone or iPad
@@ -203,30 +203,33 @@ export default function PrivacyPage() {
         The share extension holds links, Safari page copies and compressed PDF
         text in the Keychain until import or removal. Your device contacts sites
         directly for shared links. If a download fails, the app can try again in
-        a private browser on your device. When a site needs your help, you can
-        open it and review the article text. If you choose Save to account, the
-        title and text join the link in your account. Imported PDF text and page
-        numbers stay on the device. Local copies of pasted text, links and files
-        remain readable to anyone who can open the app, even after you sign out.
+        a private browser on your device. Open page saves a local copy when the
+        article appears. If you add a link to your account, Marginalia can also
+        send the title and article text from your device when the server can’t
+        read the page. Local copies of pasted text, links and files remain
+        readable to anyone who can open the app, even after you sign out.
       </p>
       <p>
         When you sign in, Ask, Explain, Summarize and Define can send the title,
         your question and reading text to your account models, including text
         from local articles. Choose This device only in Settings to process
         questions locally. Marginalia tries Gemma if installed, then Apple’s
-        model when available. This also turns off Ask your library and AI topic
-        search on this device. Searching your account by title or text still
-        sends the search to Marginalia. Your online voice and automatic
-        processing of the account library have separate settings. Account notes,
-        definitions and answers you keep can still sync. The English dictionary
-        works offline. Looking up a word in the built-in dictionary alone
-        doesn’t send the word to a provider.
+        model when available. With This device only, Ask your library searches
+        your downloads and topic search is off. Searching your account by title
+        or text still sends the search to Marginalia. Your online voice and
+        automatic processing of the account library have separate settings.
+        Account notes, definitions and answers you keep can still sync. The
+        English dictionary works offline. Looking up a word in the built-in
+        dictionary alone doesn’t send the word to a provider.
       </p>
       <p>
-        If you choose Add to account for an EPUB, Marginalia uploads the file
-        and its name to prepare chapters for your library. Spotlight can index
-        article text and notes on your device. Widgets and shortcuts can show
-        titles on your Home Screen or Lock Screen.
+        Open on this device only keeps the text and page numbers of a PDF on
+        your device. If you add a PDF from the share sheet to your account,
+        Marginalia sends its title and text. When you choose to upload a PDF or
+        EPUB from Files, Marginalia sends the file and its name to your account
+        to prepare it for reading. Spotlight can index article text and notes on
+        your device. Widgets and shortcuts can show titles on your Home Screen
+        or Lock Screen.
       </p>
       <p>
         If you choose to download Gemma, your device contacts Hugging Face and

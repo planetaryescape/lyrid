@@ -24,6 +24,15 @@ import XCTest
     tap(app.buttons["Add"].firstMatch)
     tap(app.buttons["Add link or text"].firstMatch)
     tap(app.buttons["Text"].firstMatch)
+    let destination = app.descendants(matching: .any)["article.destination"].firstMatch
+    if destination.exists {
+      tap(destination)
+      tap(app.buttons["This device only"].firstMatch)
+      XCTAssertTrue(
+        destination.label.contains("This device only")
+          || destination.value as? String == "This device only",
+        destination.debugDescription)
+    }
     let title = "The Ferry at Dawn " + UUID().uuidString.prefix(5)
     let name = app.textFields["Title"]
     tap(name)
@@ -39,6 +48,7 @@ import XCTest
       ]
     editor.typeText(paragraphs.joined(separator: "\n\n"))
     tap(app.buttons["Save"].firstMatch)
+    XCTAssertTrue(editor.waitForNonExistence(timeout: 8))
     tap(app.descendants(matching: .any)["Library"].firstMatch)
     let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
     tap(row)

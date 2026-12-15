@@ -63,7 +63,7 @@ Add the **Continue reading** widget to your Home or Lock Screen to return to you
 
 Ask Siri to “Read to me with Marginalia” or “Find something to read in Marginalia”. Shortcuts can also open, play or save an article. Hold the app icon to continue, listen or open a file. Articles on your device appear in iPhone search. Signing out removes account articles from search and the widgets.
 
-Choose **Open PDF or EPUB** in the add menu to send an EPUB of up to 32 MiB to your account. You need to be signed in and connected. When you are signed in and open, drop or share a PDF, Marginalia asks where it should go. Choose your account to get margin notes and read it anywhere. Choose this device and the file isn’t uploaded. A shared PDF reaches your account as text, without page numbers. When you are signed out, a PDF stays on your device.
+Choose **Open PDF or EPUB** in the add menu. For an EPUB of up to 32 MiB, check the filename and choose **Add to account** to upload it. You need to be signed in and connected. Choose **Close** to leave it in Files without uploading it. When you are signed in and open, drop or share a PDF, Marginalia asks where it should go. Choose your account to get margin notes and read it anywhere. Choose this device and the file isn’t uploaded. A shared PDF reaches your account as text, without page numbers. When you are signed out, a PDF stays on your device.
 
 In Library, choose **Ask your library** and tap a citation to open its source. With **This device only**, the app looks in your downloads. Using a ChatGPT plan also limits the search to downloads and sends matching passages to OpenAI. Account search uses your connected providers.
 

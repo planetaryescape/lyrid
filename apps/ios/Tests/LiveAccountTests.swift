@@ -44,6 +44,14 @@ import XCTest
   }
 
   func testFreshInstallReachesSignIn() async throws {
+    try await checkSignIn(previous: nil)
+  }
+
+  func testExpiredSessionReachesSignInAndKeepsDownloads() async throws {
+    try await checkSignIn(previous: "previous")
+  }
+
+  private func checkSignIn(previous: String?) async throws {
     try XCTSkipUnless(ProcessInfo.processInfo.environment["MARGINALIA_LIVE_CHECK"] == "1")
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .nonPersistent()
@@ -58,14 +66,17 @@ import XCTest
     let suite = UUID().uuidString
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
-    defaults.set("previous", forKey: "downloadOwner")
+    defaults.set(previous, forKey: "downloadOwner")
     let reader = AccountReader(configuration: config, preferences: defaults)
     let browser = reader.browser
     reader.connect()
     for _ in 0..<80 {
       try await Task.sleep(for: .milliseconds(300))
       let ready = try? await browser.evaluateJavaScript("typeof window.marginaliaGuest") as? String
-      if ready == "function" && reader.offlineOwner == nil {
+      if ready == "function" && reader.signedOut {
+        XCTAssertNil(reader.owner)
+        XCTAssertEqual(reader.offlineOwner, previous)
+        XCTAssertEqual(defaults.string(forKey: "downloadOwner"), previous)
         let offer: PasskeyOffer = try await reader.auth("/passkey/generate-authenticate-options")
         XCTAssertEqual(offer.rpId, "reader.bhekani.com")
         XCTAssertFalse(offer.challenge.isEmpty)

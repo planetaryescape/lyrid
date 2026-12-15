@@ -231,8 +231,8 @@ import XCTest
       line: line)
   }
 
-  func picture(_ name: String) {
-    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+  func picture(_ name: String, _ screen: XCUIScreenshot? = nil) {
+    let shot = XCTAttachment(screenshot: screen ?? XCUIScreen.main.screenshot())
     shot.name = name
     shot.lifetime = .keepAlways
     add(shot)
