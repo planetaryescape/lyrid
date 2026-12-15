@@ -13,14 +13,11 @@ import {
   type AnnotationResult,
   annotationCandidateSchema,
   buildScriptureUserPrompt,
-  buildUserPrompt,
   proposedTags,
   resolveNotePath,
   SCRIPTURE_SYSTEM_PROMPT,
-  SYSTEM_PROMPT,
   scriptureAnnotationCandidateSchema,
 } from "./actions/generateAnnotations";
-import { annotationBudget } from "./lib/annotationGate";
 
 const modules = import.meta.glob("./**/*.ts");
 const OWNER = "default_user";
@@ -47,50 +44,7 @@ afterEach(() => {
 });
 
 describe("the annotation prompt and schema", () => {
-  it("names the three families and every kind", () => {
-    for (const word of [
-      "Pushback",
-      "Support",
-      "Connection",
-      "tension",
-      "fallacy",
-      "assumption",
-      "unsupported",
-      "other_explanation",
-      "strong_point",
-      "crux",
-      "cross_reference",
-      "context",
-      "question",
-    ])
-      expect(SYSTEM_PROMPT).toContain(word);
-  });
-
-  it("leans toward pushback, names fallacies, budgets by density and asks for notes with substance", () => {
-    expect(SYSTEM_PROMPT).toMatch(/55 to 60 percent/);
-    expect(SYSTEM_PROMPT).toMatch(/Name the specific fallacy/);
-    expect(SYSTEM_PROMPT).toMatch(/one per screen of text/);
-    // Notes say what was noticed and why it matters, not bare labels (2026-10-17)
-    expect(SYSTEM_PROMPT).toMatch(/why it matters/i);
-    expect(SYSTEM_PROMPT).toMatch(/two to four sentences/i);
-    expect(SYSTEM_PROMPT).not.toMatch(/as short as it can be/i);
-    expect(SYSTEM_PROMPT).not.toMatch(/3-7|3 to 7/);
-  });
-
-  it("keeps the anchor rules, the relevance scale and the reflection box", () => {
-    expect(SYSTEM_PROMPT).toMatch(/EXACT verbatim substring/);
-    expect(SYSTEM_PROMPT).toMatch(/0\.9–1\.0: essential/);
-    expect(SYSTEM_PROMPT).toMatch(/## Reflection Box/);
-  });
-
-  it("asks for the one point, the summary and tags with a reason for new ones", () => {
-    expect(SYSTEM_PROMPT).toMatch(/thesis/);
-    expect(SYSTEM_PROMPT).toMatch(/gist/);
-    expect(SYSTEM_PROMPT).toMatch(/A new tag without a reason is discarded/);
-    const shape = JSON.stringify(
-      (annotationCandidateSchema as unknown as { shape: object }).shape,
-      (_key, value) => (typeof value === "function" ? undefined : value),
-    );
+  it("keeps the top-level fields on the annotation schema", () => {
     expect(Object.keys(annotationCandidateSchema.shape)).toEqual(
       expect.arrayContaining([
         "thesis",
@@ -100,34 +54,9 @@ describe("the annotation prompt and schema", () => {
         "reflection",
       ]),
     );
-    void shape;
   });
 
-  it("gives each article its own budget", () => {
-    const prompt = buildUserPrompt({
-      title: "T",
-      articleText: "Body.",
-      truncated: false,
-      contextText: "",
-      wordCount: 3_500,
-      vocabulary: ["hiring"],
-    });
-    expect(prompt).toContain("about 3500 words");
-    expect(prompt).toContain("about 10 notes");
-    expect(prompt).toContain("hiring");
-    expect(
-      buildUserPrompt({
-        title: "T",
-        articleText: "Body.",
-        truncated: false,
-        contextText: "",
-        wordCount: 150,
-        vocabulary: [],
-      }),
-    ).toContain("None yet.");
-  });
-
-  it("gives Scripture genre-aware guidance without quotas while keeping the ordinary prompt separate", () => {
+  it("gives Scripture genre-aware guidance without quotas", () => {
     const prompt = buildScriptureUserPrompt({
       title: "Psalms 23:1",
       author: "WEB",
@@ -173,16 +102,6 @@ describe("the annotation prompt and schema", () => {
         },
       },
     });
-    expect(
-      buildUserPrompt({
-        title: "Article",
-        articleText: "Body.",
-        truncated: false,
-        contextText: "",
-        wordCount: 150,
-        vocabulary: [],
-      }),
-    ).toContain("Lean toward pushback, close to balance");
   });
 
   it("accepts a response with no summary, tags or fallacy name", () => {
@@ -706,40 +625,5 @@ describe("generateForArticle", () => {
         (n) => n.content,
       ),
     ).toEqual(["old note"]);
-  });
-});
-
-describe("buildUserPrompt past the window", () => {
-  const base = {
-    title: "T",
-    articleText: "Body.",
-    contextText: "",
-    wordCount: 150,
-    vocabulary: [] as string[],
-  };
-
-  it("leaves a short article's prompt exactly as it was before the outline", () => {
-    const { target, cap } = annotationBudget(150);
-    expect(buildUserPrompt({ ...base, truncated: false })).toBe(
-      `## Article: "T"\n\n\nBody.\n\n\n\n## The reader's existing tags\n\nNone yet.\n\n## Budget\n\nThe article is about 150 words. Aim for about ${target} notes, and no more than ${cap}. Lean toward pushback, close to balance. Make each note substantive, not terse. Also return the thesis, the gist and one to three tags.`,
-    );
-  });
-
-  it("keeps the single continuation line when there is no outline", () => {
-    expect(
-      buildUserPrompt({ ...base, truncated: true, outline: null }),
-    ).toContain("Body.\n\n[The article continues beyond this point.]\n\n");
-  });
-
-  it("gives the outline past the window, and says notes anchor only to text shown", () => {
-    const prompt = buildUserPrompt({
-      ...base,
-      truncated: true,
-      outline: "- Later one (about 400 words)",
-    });
-    expect(prompt).toContain(
-      "[The article continues beyond this point. Its later sections, in order, with their rough length:\n- Later one (about 400 words)",
-    );
-    expect(prompt).toContain("Anchor every note to that text");
   });
 });

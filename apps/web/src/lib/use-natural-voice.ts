@@ -20,7 +20,11 @@ import {
   TITLE_BLOCK,
 } from "./listen-queue";
 import { getArticleBody, getParagraphs } from "./paragraphs";
-import { type NarrationEntry, narrationEntries } from "./spoken-text";
+import {
+  type NarrationEntry,
+  narrationEntries,
+  type SpokenPassage,
+} from "./spoken-text";
 
 /**
  * Makes one clip of speech for `text`. Convex actions can't be cancelled, so
@@ -82,6 +86,7 @@ type ClipEntry =
 interface PlayerEnv {
   paragraphs: () => HTMLElement[];
   body: () => HTMLElement | null;
+  passage?: () => SpokenPassage | undefined;
   clipSource: () => ClipSource;
   voiceName: () => string | undefined;
   local: () => boolean;
@@ -550,7 +555,7 @@ function createPlayer(env: PlayerEnv) {
     start(block: number) {
       teardown();
       prime();
-      entries = narrationEntries(env.body(), env.paragraphs());
+      entries = narrationEntries(env.body(), env.paragraphs(), env.passage?.());
       paragraphs = entries.map((entry) => entry.element);
       follower.start();
       abort = new AbortController();
@@ -704,6 +709,7 @@ export function useNaturalVoice(
   speed = 1,
   voiceName?: string,
   local = false,
+  passage?: SpokenPassage,
 ) {
   const [snapshot, setSnapshot] = useState<PlayerSnapshot>(IDLE);
   const playback = useRef({
@@ -713,6 +719,7 @@ export function useNaturalVoice(
     local,
     intro,
     speed,
+    passage,
   });
   useLayoutEffect(() => {
     playback.current = {
@@ -722,13 +729,15 @@ export function useNaturalVoice(
       local,
       intro,
       speed,
+      passage,
     };
-  }, [containerRef, clipSource, voiceName, local, intro, speed]);
+  }, [containerRef, clipSource, voiceName, local, intro, speed, passage]);
   const [current] = useState(() =>
     createPlayer({
       paragraphs: () =>
         getParagraphs(getArticleBody(playback.current.containerRef.current)),
       body: () => getArticleBody(playback.current.containerRef.current),
+      passage: () => playback.current.passage,
       clipSource: () => playback.current.clipSource,
       voiceName: () => playback.current.voiceName,
       local: () => playback.current.local,

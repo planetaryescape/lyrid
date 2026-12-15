@@ -3,16 +3,18 @@ import XCTest
 @testable import Marginalia
 
 final class ReaderSettingsTests: XCTestCase {
-  func testCatalogueKeepsPreferredEditionsFirstAndFiltersByLanguage() {
-    let editions = BibleEdition.sorted([
+  func testCatalogueShowsOnlyMobileEditionsStillAvailableForThisAccount() {
+    let editions = BibleEdition.available([
       BibleEdition(id: 345, title: "A modern Bible", language: "fr"),
       BibleEdition(id: 2692, title: "New American Standard Bible", language: "en"),
       BibleEdition(id: 111, title: "New International Version", language: "en"),
+      BibleEdition(id: 89, title: "La Biblia de las Américas", language: "es"),
+      BibleEdition(id: 3034, title: "Berean Standard Bible", language: "en"),
     ])
-    XCTAssertEqual(editions.map(\.id), [111, 2692, 345])
-    XCTAssertEqual(editions.filter { $0.matches("niv", language: "en") }.map(\.id), [111])
-    XCTAssertTrue(editions.filter { $0.matches("2692", language: "fr") }.isEmpty)
-    XCTAssertEqual(editions.filter { $0.matches("", language: "fr") }.map(\.id), [345])
+    XCTAssertEqual(editions.map(\.id), [3034, 89, 2692])
+    XCTAssertEqual(editions.filter { $0.matches("nasb", language: "en") }.map(\.id), [2692])
+    XCTAssertTrue(editions.filter { $0.matches("2692", language: "es") }.isEmpty)
+    XCTAssertEqual(editions.filter { $0.matches("", language: "es") }.map(\.id), [89])
   }
 
   func testAccountsWithoutModelKeysStillHaveSettings() throws {

@@ -7,6 +7,56 @@ import { storedSha256AsHex } from "./lib/uploadFingerprint";
 
 export const DISCARD_IMAGES_BATCH_SIZE = 50;
 
+const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
+async function pendingBookImport(
+  ctx: MutationCtx,
+  importId: Id<"documentImports">,
+  articleId: Id<"articles">,
+) {
+  const row = await liveImport(ctx, importId);
+  const article = await ctx.db.get(articleId);
+  if (
+    !row ||
+    row.partialArticleId !== articleId ||
+    article?.userId !== row.userId ||
+    article.extractionStatus !== "pending"
+  )
+    return null;
+  return row;
+}
+
+export const adopt = internalMutation({
+  args: {
+    importId: v.id("documentImports"),
+    articleId: v.id("articles"),
+    href: v.string(),
+    sha256: v.string(),
+    contentType: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const row = await pendingBookImport(ctx, args.importId, args.articleId);
+    if (!row || !IMAGE_TYPES.includes(args.contentType))
+      return { ok: false as const, url: null };
+    const twin = await ctx.db
+      .query("bookImages")
+      .withIndex("by_sha256", (q) => q.eq("sha256", args.sha256))
+      .first();
+    const kept = twin && (await ctx.db.system.get(twin.storageId));
+    if (!twin || kept?.contentType !== args.contentType)
+      return { ok: true as const, url: null };
+    await ctx.db.insert("bookImages", {
+      userId: row.userId,
+      articleId: args.articleId,
+      storageId: twin.storageId,
+      href: args.href,
+      sha256: args.sha256,
+    });
+    const url = await ctx.storage.getUrl(twin.storageId);
+    return url ? { ok: true as const, url } : { ok: false as const, url: null };
+  },
+});
+
 export const register = internalMutation({
   args: {
     importId: v.id("documentImports"),
@@ -15,15 +65,8 @@ export const register = internalMutation({
     href: v.string(),
   },
   handler: async (ctx, args) => {
-    const row = await liveImport(ctx, args.importId);
-    const article = await ctx.db.get(args.articleId);
-    if (
-      !row ||
-      row.partialArticleId !== args.articleId ||
-      article?.userId !== row.userId ||
-      article.extractionStatus !== "pending"
-    )
-      return null;
+    const row = await pendingBookImport(ctx, args.importId, args.articleId);
+    if (!row) return null;
     const existing = await ctx.db
       .query("bookImages")
       .withIndex("by_storageId", (q) => q.eq("storageId", args.storageId))
@@ -38,9 +81,7 @@ export const register = internalMutation({
       upload ||
       !file ||
       (file.contentType !== undefined &&
-        !["image/png", "image/jpeg", "image/gif", "image/webp"].includes(
-          file.contentType,
-        ))
+        !IMAGE_TYPES.includes(file.contentType))
     )
       return null;
     const sha256 = storedSha256AsHex(file.sha256) ?? undefined;

@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   alreadySaid,
-  buildAlongsidePrompt,
+  formatSaidNotes,
+  formatUtcDate,
   type SaidNote,
 } from "./alongsidePrompt";
 
 const note = (start: number, content = "A note."): SaidNote => ({
-  type: "assumption",
+  type: "tension",
   anchorText: `anchor ${start}`,
   content,
   start,
@@ -32,28 +33,21 @@ describe("alreadySaid", () => {
   });
 });
 
-describe("buildAlongsidePrompt", () => {
-  const prompt = buildAlongsidePrompt({
-    title: "A piece",
-    sectionIndex: 2,
-    sectionCount: 5,
-    sectionText: "The section text.",
-    outline: ["one", "two", "three", "four", "five"],
-    contextText: "## Context",
-    said: [note(1, "Already pointed out the missing control group.")],
-    wordCount: 700,
+describe("formatSaidNotes", () => {
+  it("formats notes and returns a fallback when empty", () => {
+    expect(formatSaidNotes([])).toBe("Nothing yet.");
+    expect(
+      formatSaidNotes([
+        note(1, "Already pointed out the missing control group."),
+      ]),
+    ).toContain(
+      'On "anchor 1" (tension): Already pointed out the missing control group.',
+    );
   });
+});
 
-  it("gives the section, its place and what the margin already says", () => {
-    expect(prompt).toContain("section 3 of 5");
-    expect(prompt).toContain("The section text.");
-    expect(prompt).toContain("Already pointed out the missing control group.");
-    expect(prompt).toMatch(/Do not repeat one/);
-  });
-
-  it("asks in proportion to the section's length and for annotations only", () => {
-    expect(prompt).toContain("about 700 words");
-    expect(prompt).toMatch(/Aim for about 2 new notes, and no more than 4/);
-    expect(prompt).toMatch(/Return only the annotations/);
+describe("formatUtcDate", () => {
+  it("formats timestamps in British English UTC", () => {
+    expect(formatUtcDate(Date.UTC(2026, 11, 15))).toBe("15 December 2026");
   });
 });

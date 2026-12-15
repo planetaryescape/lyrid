@@ -395,10 +395,6 @@ describe("actual feed removal native budgets and protection", () => {
     await f.finish();
     expect(await f.source()).not.toBeNull();
     expect((await f.t.run((ctx) => ctx.db.get(id)))?.userResponse).toBe("");
-    await f.t.mutation(internal.reflections.deleteByArticle, {
-      articleId: f.articleId,
-    });
-    expect((await f.t.run((ctx) => ctx.db.get(id)))?.userResponse).toBe("");
 
     const g = await fixture();
     const late = await g.reflection(undefined, true);
@@ -410,16 +406,6 @@ describe("actual feed removal native budgets and protection", () => {
         userResponse: "must not be accepted",
       }),
     ).rejects.toThrow("Article not found");
-    await expect(
-      g.t.mutation(internal.reflections.insert, {
-        articleId: g.articleId,
-        userId: g.libraryId,
-        strongestPoint: "late",
-        weakestAssumption: "",
-        credibleCounterview: "",
-        questionForYou: "",
-      }),
-    ).rejects.toThrow("Article unavailable");
     await expect(
       g.t.mutation(internal.annotations.replaceForArticle, {
         articleId: g.articleId,
@@ -454,13 +440,6 @@ describe("actual feed removal native budgets and protection", () => {
         model: "fixture",
       }),
     ).toBeNull();
-    // Legacy clear callbacks see the missing source before collecting children.
-    await g.t.mutation(internal.reflections.deleteByArticle, {
-      articleId: g.articleId,
-    });
-    await g.t.mutation(internal.annotations.deleteByArticle, {
-      articleId: g.articleId,
-    });
     expect(
       await g.client.query(api.reflections.getByArticle, {
         articleId: g.articleId,

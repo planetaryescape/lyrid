@@ -650,7 +650,7 @@ describe("manual reannotation consuming lifecycle", () => {
         (row) => row.tagId,
       ),
     ).toEqual([astronomy]);
-    await f.t.mutation(internal.manualAnnotations.assignTags, {
+    await f.t.mutation(internal.tags.assign, {
       userId: f.readerLibraryId,
       articleId: f.articleId,
       generation: { run: 1 },
@@ -868,12 +868,6 @@ describe("manual reannotation consuming lifecycle", () => {
     await f.t.action(internal.actions.generateAnnotations.generateForArticle, {
       articleId: f.articleId,
     });
-    await f.t.mutation(internal.annotations.deleteByArticle, {
-      articleId: f.articleId,
-    });
-    await f.t.mutation(internal.reflections.deleteByArticle, {
-      articleId: f.articleId,
-    });
     expect(
       await f.t.mutation(internal.annotations.replaceForArticle, {
         articleId: f.articleId,
@@ -938,7 +932,7 @@ describe("manual reannotation consuming lifecycle", () => {
       gist: "Stale",
       model: "old",
     });
-    await f.t.mutation(internal.manualAnnotations.assignTags, {
+    await f.t.mutation(internal.tags.assign, {
       articleId: f.articleId,
       userId: f.readerLibraryId,
       generation: { run: 1 },
@@ -978,7 +972,7 @@ describe("manual reannotation consuming lifecycle", () => {
       gist: "Book unit gist",
       model: "fixture",
     });
-    await f.t.mutation(internal.manualAnnotations.assignTags, {
+    await f.t.mutation(internal.tags.assign, {
       articleId: f.articleId,
       userId: f.readerLibraryId,
       proposals: [{ name: "Astronomy" }],

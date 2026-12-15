@@ -41,6 +41,7 @@ export interface SidenoteAnnotation {
   content: string;
   fallacyName?: string;
   articleRefId?: string;
+  isShared?: boolean;
 }
 
 export interface SidenoteUserNote {
@@ -76,6 +77,8 @@ type Entry =
       type: AnnotationKind;
       fallacyName?: string;
       articleRefId?: string;
+      isShared?: boolean;
+      replies: number;
       text: string;
     }
   | {
@@ -145,6 +148,7 @@ export function Sidenotes({
   layoutKey,
   annotations,
   userNotes,
+  hasMoreUserNotes = false,
   marks,
   waiting,
   waitingAnchor,
@@ -164,6 +168,7 @@ export function Sidenotes({
   layoutKey: ReaderSettings;
   annotations: SidenoteAnnotation[] | undefined;
   userNotes: SidenoteUserNote[] | undefined;
+  hasMoreUserNotes?: boolean;
   marks: SidenoteMark[];
   /** Annotation is still running for this article. */
   waiting: boolean;
@@ -205,6 +210,13 @@ export function Sidenotes({
     for (const a of answers ?? []) {
       list.push({ key: `c:${a.id}`, kind: "answer", ...a });
     }
+    const repliesByAnnotation = new Map<string, number>();
+    for (const n of userNotes ?? [])
+      if (n.annotationId)
+        repliesByAnnotation.set(
+          n.annotationId,
+          (repliesByAnnotation.get(n.annotationId) ?? 0) + 1,
+        );
     for (const a of annotations ?? []) {
       list.push({
         key: `a:${a._id}`,
@@ -213,6 +225,8 @@ export function Sidenotes({
         type: a.type,
         fallacyName: a.fallacyName,
         articleRefId: a.articleRefId,
+        isShared: a.isShared,
+        replies: repliesByAnnotation.get(a._id) ?? 0,
         text: plainNote(a.content),
       });
     }
@@ -549,7 +563,11 @@ export function Sidenotes({
 
   // The mark is where keyboard and screen reader users meet a note, so it carries the note's text.
   const placedKeys = Object.keys(layout.placements).join(",");
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `version` signals the article HTML was replaced
+  const replyKeys = entries
+    .filter((entry) => entry.kind === "annotation" && entry.replies > 0)
+    .map((entry) => entry.key)
+    .join(",");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `version`, `replyKeys`, and `openKey` signal DOM description changes
   useEffect(() => {
     const body = getArticleBody(containerRef.current);
     if (!active || !body) return;
@@ -559,13 +577,18 @@ export function Sidenotes({
       const mark = body.querySelector(
         `[data-annotation-id="${CSS.escape(key.slice(2))}"]`,
       );
-      mark?.setAttribute("aria-describedby", textId(key));
+      const replyId = `${textId(key)}-replies`;
+      const hasReplies = Boolean(document.getElementById(replyId));
+      mark?.setAttribute(
+        "aria-describedby",
+        hasReplies ? `${textId(key)} ${replyId}` : textId(key),
+      );
       if (mark) described.push(mark);
     }
     return () => {
       for (const mark of described) mark.removeAttribute("aria-describedby");
     };
-  }, [active, containerRef, placedKeys, version]);
+  }, [active, containerRef, placedKeys, replyKeys, openKey, version]);
 
   // A note arrives once, when its line first rises into view.
   useEffect(() => {
@@ -707,6 +730,14 @@ export function Sidenotes({
           );
         }
 
+        const replyLabel =
+          entry.kind === "annotation" && entry.replies > 0
+            ? hasMoreUserNotes
+              ? `${entry.replies}+ ${entry.replies === 1 ? "reply" : "replies"}`
+              : entry.replies === 1
+                ? "1 reply"
+                : `${entry.replies} replies`
+            : null;
         return (
           <div
             key={entry.key}
@@ -754,7 +785,7 @@ export function Sidenotes({
                   tabIndex={isNote || isAnswer ? 0 : -1}
                   // Hidden, not removed: the slot measures this collapsed text as it shrinks.
                   style={isClosing ? { visibility: "hidden" } : undefined}
-                  aria-label={`${label}: ${entry.text}`}
+                  aria-label={`${label}${replyLabel ? `, ${replyLabel}` : ""}: ${entry.text}`}
                   onClick={() =>
                     isNote
                       ? onOpenNotes()
@@ -775,6 +806,15 @@ export function Sidenotes({
                           <span className="sidenote-family">
                             {" · "}
                             {detail.family}
+                          </span>
+                        )}
+                        {replyLabel && (
+                          <span
+                            className="sidenote-family"
+                            id={`${textId(entry.key)}-replies`}
+                          >
+                            {" · "}
+                            {replyLabel}
                           </span>
                         )}
                       </span>

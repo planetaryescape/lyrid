@@ -43,6 +43,38 @@ final class PageSpreadTests: XCTestCase {
     }
   }
 
+  @MainActor func testTheOpeningLetterLeavesRoomForTheLastWord() throws {
+    func findText(in view: UIView) -> UITextView? {
+      if let text = view as? UITextView { return text }
+      for subview in view.subviews {
+        if let text = findText(in: subview) { return text }
+      }
+      return nil
+    }
+    let scene = try XCTUnwrap(
+      UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let line =
+      "By the third week of winter, I could tell how full the ferry was by the sound of the ramp."
+    for (width, size, lines) in [(354.0, 20.0, 3), (272, 24, 2), (660, 18, 5)] {
+      let opening = PassageText(
+        line: line, choice: TypeChoice(dropLines: lines), size: size, opening: true
+      ).fixedSize(horizontal: false, vertical: true)
+      let window = UIWindow(windowScene: scene)
+      defer { window.isHidden = true }
+      window.frame = CGRect(x: 0, y: 0, width: width, height: 900)
+      window.rootViewController = UIHostingController(rootView: opening.frame(width: width))
+      window.isHidden = false
+      window.layoutIfNeeded()
+      let text = try XCTUnwrap(findText(in: window))
+      XCTAssertEqual(text.bounds.width, width, accuracy: 1)
+      let letter = try XCTUnwrap(text.viewWithTag(Typesetter.initialTag))
+      let lastWord = text.caretRect(for: text.endOfDocument)
+      XCTAssertGreaterThan(lastWord.maxY, 0)
+      XCTAssertLessThanOrEqual(lastWord.maxY, text.bounds.height + 1, "Column width \(width)")
+      XCTAssertLessThanOrEqual(letter.frame.maxY, text.bounds.height + 1, "Column width \(width)")
+    }
+  }
+
   @MainActor func testALongNoteMakesRoomInsteadOfCoveringTheNextParagraph() {
     func height(text: Double, note: Double) -> Double {
       let row = SpreadRow(column: 236) {

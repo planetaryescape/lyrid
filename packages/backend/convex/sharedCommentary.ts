@@ -2,7 +2,13 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { libraryIsActive, ownedArticle } from "./access";
-import { answeredNotes, clearPasses, insertNotes } from "./annotations";
+import {
+  answeredNotes,
+  clearPasses,
+  insertNotes,
+  partRows,
+  replaceReflection,
+} from "./annotations";
 import { setAnnotationStatus } from "./articles";
 import { syncUnitMetadata } from "./books";
 import {
@@ -20,6 +26,7 @@ import {
   annotationGeneration,
   annotationPublicationAllowed,
   annotationSourceActive,
+  manualLeaseActive,
   manualState,
 } from "./lib/manualAnnotations";
 import {
@@ -30,6 +37,7 @@ import {
 } from "./lib/providers";
 import { readerProviders, settingsRow } from "./lib/readerAI";
 import { sectionPastImportAt } from "./lib/readingSections";
+import { validSharedEmbedding } from "./lib/sharedCache";
 import {
   ARTICLE_PART,
   BOOK_SUMMARY_LEASE_MS,
@@ -54,7 +62,7 @@ import {
   SUMMARY_PART,
   stronger,
 } from "./lib/sharedCommentary";
-import { heldByAnother, withText } from "./lib/sharedText";
+import { bookUnitAt, heldByAnother, withText } from "./lib/sharedText";
 import { sha256Hex } from "./lib/tokens";
 import { placeOverview } from "./summaries";
 
@@ -84,6 +92,7 @@ interface Turn {
   own: Commentary | null;
   running: Commentary | null;
   redo: boolean;
+  backgroundUpgrade?: boolean;
 }
 
 async function mayRewrite(
@@ -124,6 +133,22 @@ async function takeTurn(ctx: MutationCtx, turn: Turn) {
   const run = mayRun(part, { best, redo }, rank, old?.tried);
   if (best && (!run || running)) {
     await hold(ctx, { ...reader, commentaryId: best._id, waiting: false });
+    return { state: "ready" as const, commentaryId: best._id };
+  }
+  if (
+    turn.backgroundUpgrade &&
+    best &&
+    !old?.placed &&
+    !redo &&
+    part.scope !== "summary" &&
+    run
+  ) {
+    await hold(ctx, { ...reader, commentaryId: best._id, waiting: false });
+    await ctx.scheduler.runAfter(0, internal.actions.sharedCommentary.improve, {
+      userId,
+      articleId,
+      part,
+    });
     return { state: "ready" as const, commentaryId: best._id };
   }
   if (running) {
@@ -177,6 +202,7 @@ export const open = internalMutation({
     articleId: v.id("articles"),
     part: commentaryPart,
     redo: v.boolean(),
+    backgroundUpgrade: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const article = await ownedArticle(ctx, args.articleId, args.userId);
@@ -206,6 +232,17 @@ export const open = internalMutation({
 
 const summarySource = (paragraphs: readonly string[]) =>
   sha256Hex(JSON.stringify(["summary", paragraphs]));
+
+export const checkSummary = internalQuery({
+  args: { commentaryId: v.id("sharedCommentaries") },
+  handler: async (ctx, args) => {
+    const row = await ctx.db.get("sharedCommentaries", args.commentaryId);
+    return {
+      ready: Boolean(row?.summary && row.version > 0),
+      runningUntil: row?.runningUntil ?? null,
+    };
+  },
+});
 
 export const openSummary = internalMutation({
   args: {
@@ -505,21 +542,6 @@ function locate(
   return found;
 }
 
-async function marginRows(
-  ctx: Pick<QueryCtx, "db">,
-  articleId: Id<"articles">,
-  part: CommentaryPart,
-) {
-  return ctx.db
-    .query("annotations")
-    .withIndex("by_article_and_unitIndex", (q) =>
-      q
-        .eq("articleId", articleId)
-        .eq("unitIndex", part.scope === "unit" ? part.index : undefined),
-    )
-    .collect();
-}
-
 const noteKey = (
   note: Pick<
     Located,
@@ -542,7 +564,7 @@ async function replaceNotes(
   text: string,
   keepEarlier: boolean,
 ) {
-  const existing = await marginRows(ctx, article._id, part);
+  const existing = await partRows(ctx, article._id, part);
   const unchanged = new Set(notes.map(noteKey));
   const answered = await answeredNotes(ctx, article._id);
   const sections = new Set<string>();
@@ -589,25 +611,6 @@ async function replaceNotes(
     await clearPasses(ctx, article);
 }
 
-async function replaceReflection(
-  ctx: MutationCtx,
-  article: Doc<"articles">,
-  reflection: NonNullable<CommentaryMargin["reflection"]>,
-) {
-  const rows = await ctx.db
-    .query("reflections")
-    .withIndex("by_article", (q) => q.eq("articleId", article._id))
-    .collect();
-  if (rows.some((row) => row.userResponse !== undefined)) return;
-  for (const row of rows) await ctx.db.delete("reflections", row._id);
-  await ctx.db.insert("reflections", {
-    ...reflection,
-    articleId: article._id,
-    userId: article.userId,
-    createdAt: Date.now(),
-  });
-}
-
 async function markAnnotated(
   ctx: MutationCtx,
   article: Doc<"articles">,
@@ -621,15 +624,7 @@ async function markAnnotated(
     return;
   }
   if (part.scope !== "unit") return;
-  const unit = await ctx.db
-    .query("bookUnits")
-    .withIndex("by_userId_and_articleId_and_index", (q) =>
-      q
-        .eq("userId", article.userId)
-        .eq("articleId", article._id)
-        .eq("index", part.index),
-    )
-    .unique();
+  const unit = await bookUnitAt(ctx, article.userId, article._id, part.index);
   if (!unit) return;
   const annotated = {
     annotationStatus: "annotated" as const,
@@ -651,7 +646,7 @@ async function placeMargin(
   if (!best?.margin) return null;
   const { margin } = best;
   const before = await readerOf(ctx, article._id, part);
-  await hold(ctx, {
+  const holderId = await hold(ctx, {
     userId: article.userId,
     articleId: article._id,
     part,
@@ -659,14 +654,12 @@ async function placeMargin(
     source: found.source,
     waiting: false,
   });
-  const holder = await readerOf(ctx, article._id, part);
-  if (!holder) return null;
   const current =
     before?.source === found.source &&
     before.placed?.commentaryId === best._id &&
     before.placed.version === best.version;
   if (!current) {
-    await ctx.db.patch("commentaryReaders", holder._id, {
+    await ctx.db.patch("commentaryReaders", holderId, {
       placed: { commentaryId: best._id, version: best.version },
     });
     await replaceNotes(
@@ -709,8 +702,11 @@ export const place = internalMutation({
   handler: async (ctx, args) => {
     const article = await ownedArticle(ctx, args.articleId, args.userId);
     if (!article || !(await libraryIsActive(ctx, args.userId))) return null;
-    if (args.part.scope !== "article")
+    if (args.part.scope !== "article") {
+      if (args.part.scope === "section" && (await beingRewritten(ctx, article)))
+        return null;
       return placeMargin(ctx, article, args.part);
+    }
     if (!(await annotationPublicationAllowed(ctx, article, args.generation)))
       return null;
     const manual = await manualState(ctx, article._id);
@@ -742,12 +738,7 @@ export const placedTags = internalQuery({
 });
 
 async function beingRewritten(ctx: MutationCtx, article: Doc<"articles">) {
-  const manual = await manualState(ctx, article._id);
-  return Boolean(
-    manual &&
-      (manual.status === "queued" || manual.status === "running") &&
-      manual.leaseUntil > Date.now(),
-  );
+  return manualLeaseActive(await manualState(ctx, article._id));
 }
 
 async function placeForHolder(
@@ -772,6 +763,8 @@ export const deliver = internalMutation({
     if (!holder || holder.placed) return;
     const placed = await placeForHolder(ctx, holder);
     if (!placed || holder.part.scope === "section") return;
+    const expectedManualRun =
+      (await manualState(ctx, holder.articleId))?.run ?? 0;
     await ctx.scheduler.runAfter(
       0,
       internal.actions.sharedCommentary.personalise,
@@ -779,6 +772,7 @@ export const deliver = internalMutation({
         userId: holder.userId,
         articleId: holder.articleId,
         part: holder.part,
+        expectedManualRun,
       },
     );
   },
@@ -801,6 +795,15 @@ export const resume = internalMutation({
       );
       return;
     }
+    const manual = await manualState(ctx, holder.articleId);
+    if (manual && manualLeaseActive(manual)) {
+      await ctx.scheduler.runAt(
+        manual.leaseUntil + RESUME_AFTER_LEASE_MS,
+        internal.sharedCommentary.resume,
+        args,
+      );
+      return;
+    }
     await ctx.db.patch("commentaryReaders", holder._id, { waiting: false });
     const { articleId, part } = holder;
     if (part.scope === "article")
@@ -814,6 +817,35 @@ export const resume = internalMutation({
         articleId,
         unitIndex: part.index,
       });
+    else if (part.scope === "section")
+      await ctx.scheduler.runAfter(
+        0,
+        internal.actions.sharedCommentary.resumeSection,
+        { userId: holder.userId, articleId, sectionIndex: part.index },
+      );
+  },
+});
+
+export const deferSectionResume = internalMutation({
+  args: {
+    userId: v.string(),
+    articleId: v.id("articles"),
+    sectionIndex: v.number(),
+  },
+  handler: async (ctx, args) => {
+    const holder = await readerOf(ctx, args.articleId, {
+      scope: "section",
+      index: args.sectionIndex,
+    });
+    if (!holder || holder.userId !== args.userId || holder.placed) return;
+    const manual = await manualState(ctx, args.articleId);
+    if (!manual || !manualLeaseActive(manual)) return;
+    await ctx.db.patch("commentaryReaders", holder._id, { waiting: true });
+    await ctx.scheduler.runAt(
+      manual.leaseUntil + RESUME_AFTER_LEASE_MS,
+      internal.sharedCommentary.resume,
+      { holderId: holder._id },
+    );
   },
 });
 
@@ -863,24 +895,17 @@ async function earlierMargin(
       ? { shared: await heldByAnother(ctx, "articles", article) }
       : null;
   if (part.scope !== "unit") return null;
-  const unit = await ctx.db
-    .query("bookUnits")
-    .withIndex("by_userId_and_articleId_and_index", (q) =>
-      q
-        .eq("userId", article.userId)
-        .eq("articleId", article._id)
-        .eq("index", part.index),
-    )
-    .unique();
+  const unit = await bookUnitAt(ctx, article.userId, article._id, part.index);
   return unit?.annotationStatus === "annotated"
     ? { shared: await heldByAnother(ctx, "bookUnits", unit) }
     : null;
 }
 
-async function earlierRank(ctx: MutationCtx, articleId: Id<"articles">) {
+async function earlierRank(ctx: MutationCtx, article: Doc<"articles">) {
+  if (article.bookUnitCount !== undefined) return 0;
   const row = await ctx.db
     .query("summaries")
-    .withIndex("by_article", (q) => q.eq("articleId", articleId))
+    .withIndex("by_article", (q) => q.eq("articleId", article._id))
     .first();
   return row && row.commentaryId === undefined ? modelRank(row.model) : 0;
 }
@@ -897,7 +922,7 @@ async function joinEarlierMargin(
   if (!found) return;
   const target = { userId: article.userId, articleId: article._id, part };
   const { own, best, running, all } = await commentariesFor(ctx, found);
-  const written = await earlierRank(ctx, article._id);
+  const written = await earlierRank(ctx, article);
   if (best?.margin && best.rank >= written) {
     if (await placeForHolder(ctx, target))
       await ctx.scheduler.runAfter(
@@ -962,9 +987,9 @@ async function placeKeepingEarlier(
   ctx: MutationCtx,
   target: { userId: string; articleId: Id<"articles">; part: CommentaryPart },
 ) {
-  const before = await marginRows(ctx, target.articleId, target.part);
+  const before = await partRows(ctx, target.articleId, target.part);
   await placeForHolder(ctx, target, true);
-  const after = await marginRows(ctx, target.articleId, target.part);
+  const after = await partRows(ctx, target.articleId, target.part);
   return Math.max(0, after.length - before.length);
 }
 
@@ -994,7 +1019,27 @@ export const openMore = internalMutation({
     const rank = await readerRank(ctx, args.userId);
     if (rank === null) return { state: "no_provider" as const };
     if (!best?.margin) return { state: "first" as const, part };
-    if (rank < best.rank) return { state: "weaker" as const };
+    if (rank < best.rank) {
+      const existing = await partRows(ctx, article._id, part);
+      const add = moreNotesBudget(found.words, existing.length);
+      if (!add) return { state: "full" as const };
+      return {
+        state: "private" as const,
+        part,
+        add,
+        said: existing.map(({ type, anchorText, content }) => ({
+          type,
+          anchorText,
+          content,
+        })),
+        material: {
+          shown: found.shown,
+          truncated: found.truncated,
+          background: found.background,
+          words: found.words,
+        },
+      };
+    }
     const add = moreNotesBudget(found.words, best.margin.notes.length);
     if (!add) return { state: "full" as const };
     const run = best.run + 1;
@@ -1061,11 +1106,63 @@ export const publishMore = internalMutation({
           }
         : {}),
     });
-    if (weaker) return { state: "weaker" as const };
+    if (weaker) {
+      if (!article || !found || (await beingRewritten(ctx, article)))
+        return { state: "added" as const, added: 0 };
+      const existing = await partRows(ctx, article._id, args.part);
+      const limit = moreNotesBudget(found.words, existing.length);
+      if (!limit) return { state: "added" as const, added: 0 };
+      const located = locate(
+        { notes: args.notes, tags: [] },
+        found.text,
+        found.offset,
+      ).slice(0, limit);
+      const inserted = await insertNotes(ctx, {
+        article,
+        notes: located,
+        kept: existing,
+        ...(args.part.scope === "unit" ? { unitIndex: args.part.index } : {}),
+        dedupeBatch: true,
+      });
+      return { state: "added" as const, added: inserted };
+    }
     return {
       state: "added" as const,
       added: await placeKeepingEarlier(ctx, args),
     };
+  },
+});
+
+export const placePrivateMore = internalMutation({
+  args: {
+    ...more,
+    notes: commentaryMargin.fields.notes,
+  },
+  handler: async (ctx, args) => {
+    const article = await ownedArticle(ctx, args.articleId, args.userId);
+    if (
+      !article ||
+      !(await annotationSourceActive(ctx, article)) ||
+      (await beingRewritten(ctx, article))
+    )
+      return 0;
+    const found = await materialFor(ctx, article, args.part);
+    if (!found) return 0;
+    const existing = await partRows(ctx, article._id, args.part);
+    const limit = moreNotesBudget(found.words, existing.length);
+    if (!limit) return 0;
+    const located = locate(
+      { notes: args.notes, tags: [] },
+      found.text,
+      found.offset,
+    ).slice(0, limit);
+    return insertNotes(ctx, {
+      article,
+      notes: located,
+      kept: existing,
+      ...(args.part.scope === "unit" ? { unitIndex: args.part.index } : {}),
+      dedupeBatch: true,
+    });
   },
 });
 
@@ -1144,6 +1241,87 @@ export const opened = internalMutation({
           },
         );
     }
+  },
+});
+
+export const getSharedEmbeddings = internalQuery({
+  args: { keys: v.array(v.string()), model: v.string() },
+  handler: async (ctx, args) => {
+    const keys = args.keys.slice(0, 64);
+    return Promise.all(
+      keys.map(async (key) => {
+        const row = await ctx.db
+          .query("sharedEmbeddings")
+          .withIndex("by_key_and_model", (q) =>
+            q.eq("key", key).eq("model", args.model),
+          )
+          .first();
+        return row ? row.embedding : null;
+      }),
+    );
+  },
+});
+
+export const putSharedEmbeddings = internalMutation({
+  args: {
+    model: v.string(),
+    entries: v.array(
+      v.object({
+        key: v.string(),
+        embedding: v.array(v.float64()),
+      }),
+    ),
+  },
+  handler: async (ctx, args) => {
+    const now = Date.now();
+    for (const entry of args.entries.slice(0, 64)) {
+      if (!validSharedEmbedding(entry.embedding)) continue;
+      const existing = await ctx.db
+        .query("sharedEmbeddings")
+        .withIndex("by_key_and_model", (q) =>
+          q.eq("key", entry.key).eq("model", args.model),
+        )
+        .first();
+      if (!existing)
+        await ctx.db.insert("sharedEmbeddings", {
+          key: entry.key,
+          model: args.model,
+          embedding: entry.embedding,
+          createdAt: now,
+        });
+    }
+  },
+});
+
+export const getSharedNarration = internalQuery({
+  args: { key: v.string(), version: v.string() },
+  handler: async (ctx, args) => {
+    const row = await ctx.db
+      .query("sharedNarrations")
+      .withIndex("by_key_and_version", (q) =>
+        q.eq("key", args.key).eq("version", args.version),
+      )
+      .first();
+    return row ? row.text : null;
+  },
+});
+
+export const putSharedNarration = internalMutation({
+  args: { key: v.string(), version: v.string(), text: v.string() },
+  handler: async (ctx, args) => {
+    const existing = await ctx.db
+      .query("sharedNarrations")
+      .withIndex("by_key_and_version", (q) =>
+        q.eq("key", args.key).eq("version", args.version),
+      )
+      .first();
+    if (!existing)
+      await ctx.db.insert("sharedNarrations", {
+        key: args.key,
+        version: args.version,
+        text: args.text,
+        createdAt: Date.now(),
+      });
   },
 });
 

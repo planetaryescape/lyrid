@@ -3,7 +3,9 @@ import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { ActionCtx } from "../_generated/server";
 import type { RecallItem } from "../marginaliaRecall";
+import { formatUtcDate } from "./alongsidePrompt";
 import { type EmbeddingTarget, embedTexts } from "./embeddings";
+import { INDEX_MODEL } from "./importJobs";
 import {
   clipRecallText,
   RECALL_BATCH_ROWS,
@@ -11,7 +13,12 @@ import {
   recallPool,
   textBytes,
 } from "./marginaliaRecallBudget";
-import { MAX_ARTICLE_CHARS, splitIntoSections } from "./readingSections";
+import {
+  MAX_ARTICLE_CHARS,
+  sectionOpening,
+  splitIntoSections,
+} from "./readingSections";
+import { embeddingKey } from "./sharedCache";
 
 export { MAX_ARTICLE_CHARS, splitIntoSections };
 
@@ -25,15 +32,15 @@ const families = [
 ] as const;
 type Family = (typeof families)[number];
 type Kind = Family["kind"] | "own";
-type RecallCtx = Pick<ActionCtx, "runQuery" | "vectorSearch">;
+type RecallCtx = Pick<ActionCtx, "runQuery" | "vectorSearch"> &
+  Partial<Pick<ActionCtx, "runMutation">>;
 interface Match {
   id: string;
   score: number;
   sections: Set<string>;
 }
 
-/** A library article the model may connect a passage to, cited by `id`. */
-export interface LibraryCandidate {
+interface LibraryCandidate {
   id: string;
   title: string;
   minutes: number | null;
@@ -41,10 +48,7 @@ export interface LibraryCandidate {
 }
 
 function sectionLabel(section: string) {
-  return clipRecallText(
-    `“${section.split(/\s+/).slice(0, 8).join(" ")}…”`,
-    512,
-  );
+  return clipRecallText(`“${sectionOpening(section)}…”`, 512);
 }
 
 async function searchAll(
@@ -103,14 +107,7 @@ function matchedNear(match: Match) {
   return `similarity ${match.score.toFixed(2)}; matches the article near ${[...match.sections].slice(0, 2).join(" and ")}`;
 }
 
-function formatDate(timestamp: number) {
-  return new Date(timestamp).toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-    timeZone: "UTC",
-  });
-}
+const formatDate = formatUtcDate;
 
 interface Block {
   kind: Kind;
@@ -197,18 +194,48 @@ export async function buildMarginaliaContext(
   const labels = sections.map(sectionLabel);
   const inputs = sections.map((section) => section.slice(0, 8000));
   const uniqueInputs = [...new Set(inputs)];
-  // One existing provider batch, with exact-input deduplication only.
-  const uniqueVectors = embedder
-    ? await embedTexts(embedder, uniqueInputs).catch(() => {
-        embedder.signal?.throwIfAborted();
-        console.warn(
-          "Continuing without library recall because embeddings are unavailable",
-        );
-        return [];
-      })
-    : [];
-  const vectors = uniqueVectors.length
-    ? inputs.map((input) => uniqueVectors[uniqueInputs.indexOf(input)])
+  const uniqueKeys = await Promise.all(uniqueInputs.map(embeddingKey));
+  embedder?.signal?.throwIfAborted();
+  const cachedVectors: (number[] | null)[] = await ctx
+    .runQuery(internal.sharedCommentary.getSharedEmbeddings, {
+      keys: uniqueKeys,
+      model: INDEX_MODEL,
+    })
+    .catch(() => uniqueKeys.map(() => null));
+  const missingIndexes = cachedVectors
+    .map((vec, index) => (vec ? -1 : index))
+    .filter((index) => index >= 0);
+  const resolvedVectors = [...cachedVectors];
+  if (missingIndexes.length && embedder) {
+    const fresh = await embedTexts(
+      embedder,
+      missingIndexes.map((index) => uniqueInputs[index]),
+    ).catch(() => {
+      embedder.signal?.throwIfAborted();
+      console.warn(
+        "Continuing without library recall because embeddings are unavailable",
+      );
+      return [];
+    });
+    if (fresh.length === missingIndexes.length) {
+      const entries = missingIndexes.map((index, offset) => {
+        resolvedVectors[index] = fresh[offset];
+        return { key: uniqueKeys[index], embedding: fresh[offset] };
+      });
+      if (ctx.runMutation)
+        await ctx
+          .runMutation(internal.sharedCommentary.putSharedEmbeddings, {
+            model: INDEX_MODEL,
+            entries,
+          })
+          .catch(() => {});
+    }
+  }
+  embedder?.signal?.throwIfAborted();
+  const vectors = resolvedVectors.every((vec): vec is number[] => vec !== null)
+    ? inputs.map(
+        (input) => resolvedVectors[uniqueInputs.indexOf(input)] as number[],
+      )
     : [];
   const matches = await searchAll(ctx, userId, vectors, labels);
   const blocks: Block[] = [];

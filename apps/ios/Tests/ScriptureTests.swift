@@ -69,7 +69,7 @@ final class ScriptureTests: XCTestCase {
     account.owner = "reader"
     account.transport = { _, _, _ in throw Refusal(reason: "Choose another translation.") }
     var story = Story(title: "John 3:16", paragraphs: ["3:16 Study"])
-    story.scripture = Scripture(reference: "John 3:16", displayVersionId: 111)
+    story.scripture = Scripture(reference: "John 3:16", displayVersionId: 2692)
     let display = EditionDisplay()
     await display.show(story, with: account)
     XCTAssertNil(display.primary)

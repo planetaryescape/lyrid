@@ -1,4 +1,6 @@
+import { parseBibleReference } from "@marginalia/backend/bible";
 import type { NarrationKind } from "@marginalia/backend/narration";
+import { studyVerseElement } from "./bible-study-selection";
 import { paragraphText } from "./paragraphs";
 
 /** The most one clip may carry; the backend refuses more (04-synthesis-and-cache). */
@@ -198,13 +200,66 @@ function tableEvidence(table: HTMLElement): string {
   return `Table${caption ? `: ${caption}` : ""}. ${complex ? "This table has grouped or merged cells; the following is a row-by-row reading, not a complete account of its header relationships. " : ""}\n${detail}\nEnd of table.`;
 }
 
+export type SpokenPassage = { reference: string; text: string };
+
+function passageEntries(
+  body: HTMLElement,
+  paragraphs: HTMLElement[],
+  passage: SpokenPassage,
+): NarrationEntry[] {
+  const ref = parseBibleReference(passage.reference);
+  if (!ref) return [];
+  const numbered = new Map(paragraphs.map((el, i) => [el, i]));
+  let sourceIndex = 0;
+  return Array.from(
+    passage.text.matchAll(
+      /(?:^|\n\n)(\d+):(\d+)\s([\s\S]*?)(?=\n\n\d+:\d+\s|$)/g,
+    ),
+    ([, chapter, verse, text]) => {
+      const target = studyVerseElement(
+        passage.reference,
+        body,
+        `${ref.bookId}.${chapter}.${verse}`,
+      );
+      const block = target?.closest<HTMLElement>("[data-para]");
+      if (block) sourceIndex = numbered.get(block) ?? sourceIndex;
+      return {
+        element: target ?? paragraphs[sourceIndex] ?? body,
+        sourceIndex,
+        spoken: { text: text.trim(), heading: false },
+      };
+    },
+  ).filter((entry) => entry.spoken.text);
+}
+
+export function narrationSample(
+  body: HTMLElement | null,
+  paragraphs: HTMLElement[],
+  paragraph: HTMLElement | undefined,
+  passage?: SpokenPassage,
+) {
+  if (passage && body) {
+    const entries = passageEntries(body, paragraphs, passage);
+    const index = paragraph ? paragraphs.indexOf(paragraph) : 0;
+    return (entries.find((e) => e.sourceIndex >= index) ?? entries[0])?.spoken
+      .text;
+  }
+  if (passage || !paragraph || paragraph.closest(".licensed-bible-text"))
+    return;
+  return spokenBlock(paragraph)?.text;
+}
+
 /** Retain visual evidence before flattening, while keeping the original DOM untouched. */
 export function narrationEntries(
   body: HTMLElement | null,
   paragraphs: HTMLElement[],
+  passage?: SpokenPassage,
 ): NarrationEntry[] {
+  if (passage) return body ? passageEntries(body, paragraphs, passage) : [];
+  if (body?.closest(".licensed-bible-text")) return [];
   if (!body)
     return paragraphs.flatMap((element, sourceIndex) => {
+      if (element.closest(".licensed-bible-text")) return [];
       const spoken = spokenBlock(element);
       return spoken ? [{ element, sourceIndex, spoken }] : [];
     });

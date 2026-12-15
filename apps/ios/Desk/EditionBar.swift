@@ -20,8 +20,9 @@ struct EditionBar<Study: View>: View {
   }
 
   private var place: BiblePlace? { story.scripture.flatMap { BiblePlace($0.reference) } }
+  private var selected: Int? { display.studyText ? nil : story.scripture?.mobileEdition }
   private var edition: String {
-    if display.studyText || story.scripture?.displayVersionId == nil {
+    if selected == nil {
       return "World English Bible"
     }
     return display.primary?.title ?? "Your chosen edition"
@@ -58,13 +59,14 @@ struct EditionBar<Study: View>: View {
         Problem(problem)
         HStack(spacing: 18) {
           Button("Read here again") { display.problem = nil }
-          if !display.studyText && story.scripture?.displayVersionId != nil {
+          if selected != nil {
             Button("Read the World English Bible") { display.studyText = true }
           }
         }.buttonStyle(DeskLink())
-      } else if story.scripture?.displayVersionId != nil && display.primary == nil
-        && !display.loading && !display.studyText
-      {
+      } else if story.scripture?.licensed == true && story.scripture?.mobileEdition == nil {
+        Text("Your saved edition is available on the web. You’re reading the World English Bible.")
+          .font(.footnote).foregroundStyle(DeskColor.muted)
+      } else if selected != nil && display.primary == nil && !display.loading {
         Text("This is the World English Bible until your edition opens.").font(.footnote)
           .foregroundStyle(DeskColor.muted)
       }
@@ -77,19 +79,19 @@ struct EditionBar<Study: View>: View {
           case .place:
             BookPicker(start: place) { reference in
               choosing = nil
-              turn(reference, story.scripture?.displayVersionId)
+              turn(reference, selected)
             }
           case .edition:
             EditionPicker(
               title: "Read in", without: nil, study: true,
-              current: display.studyText ? nil : story.scripture?.displayVersionId
+              current: selected
             ) { id in
               choosing = nil
               if let reference = story.scripture?.reference { turn(reference, id) }
             }
           case .compare:
             EditionPicker(
-              title: "Compare with", without: story.scripture?.displayVersionId, study: false
+              title: "Compare with", without: selected, study: false
             ) { id in
               choosing = nil
               display.comparing = id
@@ -106,7 +108,7 @@ struct EditionBar<Study: View>: View {
 
   private func step(_ title: String, _ image: String, to reference: String?) -> some View {
     Button(title, systemImage: image) {
-      if let reference { turn(reference, story.scripture?.displayVersionId) }
+      if let reference { turn(reference, selected) }
     }
     .labelStyle(.iconOnly).frame(width: 44, height: 44).contentShape(Rectangle())
     .disabled(reference == nil).opacity(reference == nil ? 0.3 : 1)
@@ -212,7 +214,7 @@ struct EditionPicker: View {
     defer { loading = false }
     do {
       let items: [BibleEdition] = try await account.invoke("action", "actions/bible:catalogue", [:])
-      editions = BibleEdition.sorted(items)
+      editions = BibleEdition.available(items)
     } catch {
       if !Task.isCancelled { failure = error.blocking("Couldn’t load the other editions.") }
     }
@@ -236,7 +238,7 @@ struct EditionCredit: View {
       }
       if let pane = display.other { credit(pane.copyright, pane.publisher, pane.publisherUrl) }
       Text(
-        "AI study source: World English Bible (public domain). Notes, summaries and idea maps use WEB, not the displayed edition’s wording. AI commentary is interpretation, not Scripture."
+        "Listening, study notes, summaries and idea maps use the World English Bible (public domain). Commentary offers one interpretation of the passage."
       )
     }
     .font(.footnote).foregroundStyle(DeskColor.muted)

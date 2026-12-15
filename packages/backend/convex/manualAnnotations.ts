@@ -1,6 +1,5 @@
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
 import { ownedArticle } from "./access";
 import { internalMutation, internalQuery } from "./functions";
 import {
@@ -10,10 +9,11 @@ import {
   annotationSourceActive,
   MANUAL_ANNOTATION_ATTEMPTS,
   MANUAL_ANNOTATION_LEASE_MS,
+  manualLeaseActive,
   manualState,
 } from "./lib/manualAnnotations";
 import { articleWithText } from "./lib/sharedText";
-import { CLAIM_TTL_MS } from "./reannotateBackfill";
+import { CLAIM_TTL_MS, isReannotateClaimed } from "./reannotateBackfill";
 
 export const request = internalMutation({
   args: { articleId: v.id("articles"), userId: v.string() },
@@ -24,21 +24,13 @@ export const request = internalMutation({
       throw new ConvexError("A book is annotated a part at a time.");
     if (!(await annotationSourceActive(ctx, article)))
       throw new ConvexError("Article not available for marginalia.");
-    if (
-      article.reannotateClaimedAt !== undefined &&
-      Date.now() - article.reannotateClaimedAt < CLAIM_TTL_MS
-    )
+    if (isReannotateClaimed(article))
       throw new ConvexError(
         "Marginalia is already re-reading this article. Its new notes arrive shortly.",
       );
     const input = await annotationInput(ctx, article);
     const row = await manualState(ctx, args.articleId);
-    if (
-      row?.input === input &&
-      (row.status === "queued" || row.status === "running") &&
-      row.leaseUntil > Date.now()
-    )
-      return "running";
+    if (row?.input === input && manualLeaseActive(row)) return "running";
     if (row?.input === input && row.status === "complete") return "unchanged";
     if (row?.input === input && row.published && row.leaseUntil <= Date.now()) {
       // A lost action after the atomic margin commit needs no second model
@@ -92,14 +84,8 @@ export const begin = internalMutation({
     const row = await manualState(ctx, args.articleId);
     if (row && row.userId !== article.userId) return null;
     if (!args.generation) {
-      // Do not alter the pre-existing retry policy of never-adopted import
-      // jobs. Previously adopted sources must always publish with a token.
       if (!row) return { article, generation: null };
-      if (
-        (row.status === "queued" || row.status === "running") &&
-        row.leaseUntil > Date.now()
-      )
-        return null;
+      if (manualLeaseActive(row)) return null;
       const input = await annotationInput(ctx, article);
       // Neither a duplicate success nor a failed/lost unchanged generation
       // authorizes automatic paid recovery. Only a genuinely new input does.
@@ -150,26 +136,5 @@ export const canDispatch = internalQuery({
       article &&
         (await annotationPublicationAllowed(ctx, article, args.generation)),
     );
-  },
-});
-
-// The main-owned tags.assign seam checks publication atomically with matching
-// and count updates. Forward the effective token; do not duplicate rich source
-// and fingerprint reads in an outer check.
-export const assignTags = internalMutation({
-  args: {
-    userId: v.string(),
-    articleId: v.id("articles"),
-    generation: v.optional(annotationGeneration),
-    proposals: v.array(
-      v.object({
-        name: v.string(),
-        description: v.optional(v.string()),
-        embedding: v.optional(v.array(v.float64())),
-      }),
-    ),
-  },
-  handler: async (ctx, { generation, ...args }): Promise<Id<"tags">[]> => {
-    return await ctx.runMutation(internal.tags.assign, { ...args, generation });
   },
 });
