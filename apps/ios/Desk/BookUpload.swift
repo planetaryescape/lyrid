@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 
 @MainActor @Observable final class BookUpload: Identifiable {
   enum Stage: Equatable {
+    case review
     case sending
     case reading(String)
     case ready(article: String, title: String)
@@ -41,7 +42,8 @@ import UniformTypeIdentifiers
   let file: URL
   let kind: Kind
   private(set) var parted = true
-  private(set) var stage = Stage.sending
+  private(set) var stage = Stage.review
+  private var recipient: String?
   @ObservationIgnored private var ticket: (owner: String, id: String)?
   @ObservationIgnored private var task: Task<Void, Never>?
   @ObservationIgnored private let post: (URLRequest, Data) async throws -> (Data, URLResponse)
@@ -81,6 +83,15 @@ import UniformTypeIdentifiers
 
   func start(with account: AccountReader) {
     guard task == nil else { return }
+    guard let reader = account.owner ?? account.offlineOwner, !account.signedOut else {
+      stage = .review
+      return
+    }
+    if stage != .review, reader != recipient {
+      stage = .review
+      return
+    }
+    recipient = reader
     stage = .sending
     task = Task {
       do { try await run(account) } catch {
@@ -91,8 +102,9 @@ import UniformTypeIdentifiers
   }
 
   func run(_ account: AccountReader) async throws {
+    let expected = recipient ?? account.owner ?? account.offlineOwner
     if account.signedIn { try await account.ready() }
-    guard let owner = account.owner else {
+    guard let owner = account.owner, owner == expected else {
       throw StoreError(
         errorDescription: "Sign in first. Your account prepares the \(kind.noun) for reading.")
     }
@@ -208,6 +220,25 @@ struct BookUploadSheet: View {
     NavigationStack {
       Group {
         switch upload.stage {
+        case .review:
+          ScrollView {
+            PaperBlank {
+              Label(upload.file.lastPathComponent, systemImage: "book.closed")
+            } description: {
+              Text(
+                "Marginalia will upload this file and its name to your account so you can read it on your other devices."
+              )
+            } actions: {
+              if !account.signedIn || account.signedOut {
+                Button("Sign in", action: signIn).buttonStyle(DeskButton(primary: true))
+              } else {
+                Button("Add to account") { upload.start(with: account) }
+                  .buttonStyle(DeskButton(primary: true))
+              }
+              Button("Choose another file", action: choose).buttonStyle(DeskLink())
+            }
+          }
+          .defaultScrollAnchor(.center, for: .alignment)
         case .ready(let article, let title):
           Group {
             if upload.parted {
@@ -239,7 +270,6 @@ struct BookUploadSheet: View {
         ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
       }
     }
-    .task { upload.start(with: account) }
   }
 
   private func waiting(_ step: String) -> some View {

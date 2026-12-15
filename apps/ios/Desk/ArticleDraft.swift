@@ -5,7 +5,9 @@ import Foundation
   var link = ""
   var title = ""
   var text = ""
-  var deviceOnly = false
+  var deviceOnly = false {
+    didSet { if deviceOnly { clearSignInRequest() } }
+  }
   private(set) var saving = false
   private(set) var saved = false
   @ObservationIgnored private var turn = UUID()
@@ -14,6 +16,15 @@ import Foundation
   var complete: Bool { !saving && !content.isEmpty }
   var started: Bool { !title.trimmed.isEmpty || !text.trimmed.isEmpty }
   private let replaced: URL?
+  static let signIn = "Sign in to save this to your account, or choose This device only."
+
+  func needsSignIn(_ account: AccountReader) -> Bool {
+    !deviceOnly && account.offlineOwner != nil && account.signedOut
+  }
+
+  func clearSignInRequest() {
+    if problem == Self.signIn { problem = nil }
+  }
 
   init(replacing url: URL? = nil) {
     replaced = url
@@ -25,6 +36,7 @@ import Foundation
   ) async -> Bool {
     guard !saving else { return false }
     problem = nil
+    saved = false
     let now = UUID()
     turn = now
     do {
@@ -57,7 +69,7 @@ import Foundation
     } catch ReaderError.login {
       problem =
         account.signedIn
-        ? "You’re signed out. Sign in to save this to your account, or choose This device only."
+        ? Self.signIn
         : "You’re signed out. Choose Save again to keep this on your device."
     } catch ReaderError.service, ReaderError.unreachable {
       problem =
@@ -78,11 +90,21 @@ import Foundation
     _ keep: () async throws -> String
   ) async throws {
     let now = turn
+    guard let recipient = account.owner ?? account.offlineOwner else { throw ReaderError.login }
     saving = true
     defer { if turn == now { saving = false } }
     try await account.ready(within: limit)
+    guard turn == now else { return }
+    try Task.checkCancellation()
+    guard account.owner == recipient else {
+      throw Refusal(reason: "Your account changed. Check where you want to save this article.")
+    }
     let article = try await keep()
+    guard turn == now else { return }
+    guard account.owner == recipient else { throw ReaderError.login }
     saved = true
-    Task { await account.collect(article) }
+    Task {
+      if account.owner == recipient { await account.collect(article) }
+    }
   }
 }
