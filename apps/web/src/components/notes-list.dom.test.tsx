@@ -362,4 +362,34 @@ describe("the Notes page", () => {
     expect(host.querySelector('a[href="/read/art1"]')).toBeNull();
     expect(host.querySelector('a[href="/read/art2"]')).not.toBeNull();
   });
+
+  it("defers below-the-fold article groups while preserving bottom spacing", async () => {
+    mocks.articles = {
+      art1: ARTICLE,
+      art2: ARTICLE,
+      art3: ARTICLE,
+      art4: ARTICLE,
+      art5: ARTICLE,
+    };
+    mocks.listAll = [1, 2, 3, 4, 5].map((n) =>
+      note({
+        _id: `n${n}`,
+        articleId: `art${n}`,
+        contentPlain: `Thought ${n}`,
+        createdAt: 1000 * n,
+        updatedAt: 1000 * n,
+      }),
+    );
+    await render();
+    const sections = [...host.querySelectorAll("section")];
+    expect(sections).toHaveLength(5);
+    for (const section of sections.slice(0, 4)) {
+      expect(section.className).toContain("mb-10");
+      expect(section.className).not.toContain("notes-article-deferred");
+    }
+    expect(sections[4]?.className).toContain("notes-article-deferred");
+    expect(sections[4]?.className).toContain("mb-9");
+    expect(sections[4]?.className).toContain("-mx-3");
+    expect(sections[4]?.className).toContain("px-3");
+  });
 });

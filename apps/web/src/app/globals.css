@@ -1886,11 +1886,56 @@ html:is(.dark, [data-reader-theme="night"], [data-reader-theme="dusk"], [data-re
   .idea-enter {
     animation: idea-enter var(--motion-move) both;
   }
+  .idea-edges {
+    animation: idea-enter var(--motion-move) calc(var(--motion-move) * 0.45) both;
+  }
+  .idea-node {
+    transition: transform var(--motion-move), opacity var(--motion-move);
+  }
 }
 @keyframes idea-enter {
   from {
     opacity: 0;
   }
+}
+
+.notes-view-inactive {
+  display: none;
+}
+
+@supports (content-visibility: hidden) {
+  .notes-view-inactive {
+    display: block;
+    content-visibility: hidden;
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    overflow: hidden;
+  }
+}
+
+.notes-graph-stage,
+.notes-detail-aside {
+  contain: layout style;
+}
+
+.notes-article-deferred {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 280px;
+}
+
+@supports not (content-visibility: auto) {
+  .notes-article-deferred {
+    contain: layout style;
+  }
+}
+
+.notes-heading-balance {
+  text-wrap: balance;
+}
+
+.notes-body-pretty {
+  text-wrap: pretty;
 }
 
 /* ───────────────────────── Moving between pages (rung 7) ─────────────────────────

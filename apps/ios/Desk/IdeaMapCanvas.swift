@@ -4,8 +4,8 @@ extension IdeaGraph {
   var slots: [String: Int] {
     guard let current else { return [:] }
     var positions = [current.key: 7]
-    let adjacent = nodes.filter { $0.hop == 1 }
     let ring = [4, 5, 8, 11, 10, 9, 6, 3]
+    let adjacent = Array(nodes.filter { $0.hop == 1 }.prefix(ring.count))
     for (index, node) in adjacent.enumerated() {
       positions[node.key] = ring[index * ring.count / adjacent.count]
     }
@@ -32,7 +32,8 @@ struct IdeaMapCanvas: View {
   let explain: (IdeaGraph.Edge) -> Void
   let connect: (IdeaGraph.Node, IdeaGraph.Node) -> Void
   @Environment(\.verticalSizeClass) private var vertical
-  @ScaledMetric(relativeTo: .caption) private var tall = 98.0
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @ScaledMetric(relativeTo: .caption) private var tall = 92.0
   @ScaledMetric(relativeTo: .caption2) private var band = 18.0
   @State private var width = 0.0
   @State private var dragScope = UUID().uuidString
@@ -46,10 +47,90 @@ struct IdeaMapCanvas: View {
     return CGPoint(x: a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y), y: y)
   }
 
-  private func height(_ slot: Int) -> Double { card - (slot == 7 ? 8 : 18) }
+  static func trimmedSegment(from a: CGPoint, sizeA: CGSize, to b: CGPoint, sizeB: CGSize) -> (
+    start: CGPoint, end: CGPoint
+  ) {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let length = hypot(dx, dy)
+    guard length > 0.5 else { return (a, b) }
+    func edgeDistance(_ size: CGSize) -> Double {
+      let halfW = size.width / 2 + 4
+      let halfH = size.height / 2 + 4
+      let tx = abs(dx) > 0.001 ? halfW / abs(dx) : .infinity
+      let ty = abs(dy) > 0.001 ? halfH / abs(dy) : .infinity
+      return min(min(tx, ty) * length, length * 0.48)
+    }
+    let trimA = edgeDistance(sizeA)
+    let trimB = edgeDistance(sizeB)
+    let ux = dx / length
+    let uy = dy / length
+    return (
+      CGPoint(x: a.x + ux * trimA, y: a.y + uy * trimA),
+      CGPoint(x: b.x - ux * trimB, y: b.y - uy * trimB)
+    )
+  }
+
+  static func intermediateBlocked(from a: Int, to b: Int, occupied: Set<Int>) -> Bool {
+    let rowA = a / 3
+    let colA = a % 3
+    let rowB = b / 3
+    let colB = b % 3
+    if colA == colB && abs(rowA - rowB) > 1 {
+      let low = min(rowA, rowB)
+      let high = max(rowA, rowB)
+      for r in (low + 1)..<high where occupied.contains(r * 3 + colA) { return true }
+    }
+    if rowA == rowB && abs(colA - colB) > 1 {
+      let low = min(colA, colB)
+      let high = max(colA, colB)
+      for c in (low + 1)..<high where occupied.contains(rowA * 3 + c) { return true }
+    }
+    if abs(rowA - rowB) == 2 && abs(colA - colB) == 2 {
+      let mid = ((rowA + rowB) / 2) * 3 + (colA + colB) / 2
+      if occupied.contains(mid) { return true }
+    }
+    return false
+  }
+
+  static func detourControl(
+    from a: Int, to b: Int, start: CGPoint, end: CGPoint, midSize: CGSize, rowGap: Double
+  ) -> CGPoint {
+    let midX = (start.x + end.x) / 2
+    let midY = (start.y + end.y) / 2
+    if a % 3 == b % 3 {
+      let col = a % 3
+      let direction: Double = col == 2 ? 1 : -1
+      let clearX = midSize.width + 4
+      return CGPoint(x: midX + direction * clearX, y: midY)
+    }
+    if a / 3 == b / 3 {
+      let clearY = midSize.height + rowGap
+      return CGPoint(x: midX, y: midY - clearY)
+    }
+    let dx = end.x - start.x
+    let dy = end.y - start.y
+    let len = max(1, hypot(dx, dy))
+    let nx = -dy / len
+    let ny = dx / len
+    let extent = abs(nx) * (midSize.width / 2) + abs(ny) * (midSize.height / 2)
+    let clear = 2 * (extent + 10)
+    return CGPoint(x: midX + nx * clear, y: midY + ny * clear)
+  }
+
+  private func height(_ slot: Int) -> Double { card - (slot == 7 ? 6 : 16) }
+
+  private func cardWidth(_ slot: Int) -> Double {
+    max(44, width - (slot == 7 ? 6 : 14))
+  }
+
+  private func cardSize(_ slot: Int) -> CGSize {
+    CGSize(width: cardWidth(slot), height: height(slot))
+  }
 
   var body: some View {
     let slots = graph.slots
+    let occupied = Set(slots.values)
     let top = (slots.values.min() ?? 7) / 3
     let bottom = (slots.values.max() ?? 7) / 3
     let point: (Int) -> CGPoint = { slot in
@@ -59,14 +140,36 @@ struct IdeaMapCanvas: View {
       Canvas { context, _ in
         for edge in graph.edges {
           guard let a = slots[edge.a], let b = slots[edge.b] else { continue }
+          let pointA = point(a)
+          let pointB = point(b)
+          let segment = Self.trimmedSegment(
+            from: pointA, sizeA: cardSize(a), to: pointB, sizeB: cardSize(b))
           var line = Path()
-          line.move(to: point(a))
-          line.addLine(to: point(b))
-          let alpha: Double = edge.linked ? 0.65 : (a == 7 || b == 7 ? 0.4 : 0.2)
+          if Self.intermediateBlocked(from: a, to: b, occupied: occupied) {
+            let midSlot = ((a / 3 + b / 3) / 2) * 3 + (a % 3 + b % 3) / 2
+            let control = Self.detourControl(
+              from: a, to: b, start: segment.start, end: segment.end,
+              midSize: cardSize(midSlot), rowGap: captioned ? band : 10)
+            line.move(to: segment.start)
+            line.addQuadCurve(to: segment.end, control: control)
+          } else {
+            line.move(to: segment.start)
+            line.addLine(to: segment.end)
+          }
+          let alpha: Double = edge.linked ? 0.65 : (a == 7 || b == 7 ? 0.42 : 0.22)
           context.stroke(
             line, with: .color(DeskColor.ink.opacity(alpha)),
             style: StrokeStyle(
-              lineWidth: edge.linked ? 1.5 : 1, dash: edge.needsAi ? [3, 4] : []))
+              lineWidth: edge.linked ? 1.5 : 1, lineCap: .round,
+              dash: edge.needsAi ? [3, 4] : []))
+          if edge.linked {
+            let dotSize: Double = 4
+            for tip in [segment.start, segment.end] {
+              let dot = CGRect(
+                x: tip.x - dotSize / 2, y: tip.y - dotSize / 2, width: dotSize, height: dotSize)
+              context.fill(Path(ellipseIn: dot), with: .color(DeskColor.ink.opacity(alpha)))
+            }
+          }
         }
         if captioned {
           for caption in graph.captions(slots) {
@@ -80,59 +183,79 @@ struct IdeaMapCanvas: View {
             let box = CGRect(
               x: middle.x - size.width / 2 - 4, y: middle.y - size.height / 2,
               width: size.width + 8, height: size.height)
-            context.fill(Path(box), with: .color(DeskColor.page))
+            context.fill(Path(roundedRect: box, cornerRadius: 4), with: .color(DeskColor.page))
             context.draw(text, in: box.insetBy(dx: 4, dy: 0))
           }
         }
-      }.accessibilityHidden(true)
+      }
+      .id(graph.centre)
+      .transition(.opacity)
+      .accessibilityHidden(true)
       ForEach(graph.nodes) { node in
         if let slot = slots[node.key] {
-          idea(node, slot: slot, width: width, slots: slots)
+          idea(node, slot: slot, slots: slots)
             .position(point(slot))
+            .transition(.opacity.combined(with: .scale(scale: 0.94)))
         }
       }
     }
     .frame(maxWidth: .infinity).frame(height: Double(bottom - top + 1) * row)
+    .animation(reduceMotion ? nil : .spring(duration: 0.34, bounce: 0.12), value: graph.centre)
+    .animation(
+      reduceMotion ? nil : .easeOut(duration: 0.22), value: graph.nodes.map(\.key))
     .onGeometryChange(for: Double.self) { $0.size.width / 3 } action: { width = $0 }
   }
 
-  private func idea(_ node: IdeaGraph.Node, slot: Int, width: CGFloat, slots: [String: Int])
-    -> some View
-  {
-    Button {
+  private func idea(_ node: IdeaGraph.Node, slot: Int, slots: [String: Int]) -> some View {
+    let isCentre = slot == 7
+    let isOuter = node.hop == 2
+    return Button {
       select(node)
     } label: {
-      VStack(spacing: 3) {
+      VStack(spacing: 4) {
         Image(systemName: node.symbol)
-          .font(.callout)
+          .font(isCentre ? .callout.weight(.medium) : .caption)
           .foregroundStyle(
-            node.hop == 2
+            isOuter
               ? DeskColor.muted
-              : node.kind == "note" || node.kind == "highlight" ? MarkColor.pen : DeskColor.ink)
+              : node.kind == "note" || node.kind == "highlight"
+                ? MarkColor.pen
+                : node.kind == "answer" ? DeskColor.pencil : DeskColor.ink)
         Text(node.label.isEmpty ? node.title : node.label)
           .font(
             .system(
-              slot == 7 ? .subheadline : .caption,
+              isCentre ? .subheadline : .caption,
               design: node.kind == "answer" ? .default : .serif,
-              weight: slot == 7 ? .semibold : .regular)
+              weight: isCentre ? .semibold : .regular)
           )
-          .lineLimit(slot == 7 && vertical != .compact ? 3 : 2).multilineTextAlignment(.center)
-          .foregroundStyle(node.hop == 2 ? DeskColor.muted : DeskColor.ink)
+          .lineLimit(isCentre && vertical != .compact ? 3 : 2)
+          .multilineTextAlignment(.center)
+          .foregroundStyle(isOuter ? DeskColor.muted : DeskColor.ink)
       }
-      .frame(width: max(44, width - (slot == 7 ? 4 : 16)), height: height(slot))
-      .background(DeskColor.page, in: .rect(cornerRadius: 12))
+      .padding(.horizontal, 6)
+      .frame(width: cardWidth(slot), height: height(slot))
+      .background(
+        isOuter ? DeskColor.page : DeskColor.surface,
+        in: RoundedRectangle(cornerRadius: isCentre ? 14 : 11, style: .continuous))
       .overlay {
-        if slot == 7 {
-          RoundedRectangle(cornerRadius: 12).stroke(DeskColor.ink.opacity(0.6), lineWidth: 1)
-        }
+        RoundedRectangle(cornerRadius: isCentre ? 14 : 11, style: .continuous)
+          .strokeBorder(
+            isCentre
+              ? DeskColor.ink.opacity(0.55)
+              : isOuter ? DeskColor.rule.opacity(0.55) : DeskColor.rule.opacity(0.9),
+            lineWidth: isCentre ? 1.5 : 1)
       }
-      .contentShape(Rectangle())
+      .shadow(
+        color: isCentre ? Color.black.opacity(0.14) : .clear,
+        radius: isCentre ? 8 : 0, y: isCentre ? 3 : 0)
+      .contentShape(RoundedRectangle(cornerRadius: isCentre ? 14 : 11, style: .continuous))
     }
-    .buttonStyle(.plain)
+    .buttonStyle(IdeaCardButtonStyle(reduceMotion: reduceMotion))
+    .zIndex(isCentre ? 2 : isOuter ? 0 : 1)
     .accessibilityLabel("\(node.title). \(node.label)")
-    .accessibilityAddTraits(slot == 7 ? .isSelected : [])
-    .accessibilityHint(slot == 7 ? "Read this idea" : "Show this idea and its connections")
-    .accessibilitySortPriority(slot == 7 ? 3 : node.hop == 1 ? 2 : 1)
+    .accessibilityAddTraits(isCentre ? .isSelected : [])
+    .accessibilityHint(isCentre ? "Read this idea" : "Show this idea and its connections")
+    .accessibilitySortPriority(isCentre ? 3 : node.hop == 1 ? 2 : 1)
     .contextMenu { connections(node) }
     .draggable(dragScope + String(slot))
     .dropDestination(for: String.self) { items, _ in
@@ -158,5 +281,15 @@ struct IdeaMapCanvas: View {
         }
       }
     }
+  }
+}
+
+private struct IdeaCardButtonStyle: ButtonStyle {
+  let reduceMotion: Bool
+
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1)
+      .animation(reduceMotion ? nil : .spring(duration: 0.16, bounce: 0.2), value: configuration.isPressed)
   }
 }

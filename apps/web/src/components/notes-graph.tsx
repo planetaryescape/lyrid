@@ -1,8 +1,10 @@
 "use client";
 import { api } from "@marginalia/backend/convex/_generated/api";
-import { useAction, useQuery } from "convex/react";
+import { useAction, useConvex, useQuery } from "convex/react";
+import { ArrowLeft, ArrowRight } from "lucide-react";
 import {
   type ReactNode,
+  useCallback,
   useEffect,
   useId,
   useMemo,
@@ -13,14 +15,14 @@ import { Skeleton, SkeletonBar } from "@/components/in-place";
 import { Keycap } from "@/components/keycap";
 import { authClient } from "@/lib/auth-client";
 import { discoveryInvalidation } from "@/lib/discovery-invalidation";
-import type { Graph, GraphEdge, NodeKind } from "@/lib/idea-kinds";
+import type { Graph, GraphEdge, GraphNode, NodeKind } from "@/lib/idea-kinds";
 import { KIND_LABELS } from "@/lib/idea-kinds";
 import { SessionCache } from "@/lib/session-cache";
 import { useShortcuts } from "@/lib/shortcuts";
 import { useDiscoveryRevision } from "@/lib/use-discovery-revision";
 import { invalidateTopicSearchCache } from "@/lib/use-topic-search";
 import { IdeaGraphLegend, IdeaGraphView } from "./idea-graph-view";
-import { Composer, EdgePanel, NodePanel } from "./idea-panel";
+import { Composer, EdgePanel, type NodeDetail, NodePanel } from "./idea-panel";
 
 type Panel =
   | { kind: "closed" }
@@ -37,6 +39,12 @@ type GraphRequest = {
 };
 
 const SEARCH_DELAY_MS = 200;
+const PREWARM_TTL_MS = 15_000;
+const PREWARM_MAX_ENTRIES = 64;
+
+function detailCacheKey(key: string, via?: string) {
+  return `${key}:${via ?? ""}`;
+}
 
 /** Keeps the last answer on screen while a new one loads, so the map doesn't blink. */
 function useLatest<T>(value: T | undefined): T | undefined {
@@ -70,13 +78,30 @@ function useWidth(fallback: number) {
  * walking to a neighbour, searching, or writing a connected note all move the
  * same map. The list view is one click away through `toggle`.
  */
-export function NotesGraph({ toggle }: { toggle: ReactNode }) {
+export function NotesGraph({
+  toggle,
+  embedded = false,
+  active = true,
+}: {
+  toggle: ReactNode;
+  embedded?: boolean;
+  active?: boolean;
+}) {
   const { data: session } = authClient.useSession();
   const sessionId = session?.session.id ?? null;
-  // The entire private map/panel/search draft is scoped, including the retained
-  // last graph during useQuery's undefined gap and late child action callbacks.
-  return sessionId ? (
-    <SessionNotesGraph key={sessionId} sessionId={sessionId} toggle={toggle} />
+  if (sessionId) {
+    return (
+      <SessionNotesGraph
+        key={sessionId}
+        sessionId={sessionId}
+        toggle={toggle}
+        embedded={embedded}
+        active={active}
+      />
+    );
+  }
+  return embedded ? (
+    <div />
   ) : (
     <main id="main-content" tabIndex={-1} aria-label="Your notes" />
   );
@@ -85,20 +110,27 @@ export function NotesGraph({ toggle }: { toggle: ReactNode }) {
 function SessionNotesGraph({
   toggle,
   sessionId,
+  embedded,
+  active,
 }: {
   toggle: ReactNode;
   sessionId: string;
+  embedded: boolean;
+  active: boolean;
 }) {
+  const convex = useConvex();
   const [neighbours] = useState(
-    // Epoch/local/tab signals evict reuse, never refresh the active map.
     () => new SessionCache<{ key: string; via?: string }[]>(20, 60_000),
   );
   neighbours.forScope(sessionId);
   const [snapshots] = useState(() => new SessionCache<Graph>(20, 60_000));
   snapshots.forScope(sessionId);
+  const [details] = useState(() => new SessionCache<NodeDetail>(32, 60_000));
+  details.forScope(sessionId);
   const revision = useDiscoveryRevision(sessionId, (token) => {
     neighbours.observeRevision(token);
     snapshots.observeRevision(token);
+    details.observeRevision(token);
   });
   const mounted = useRef(false);
   useEffect(() => {
@@ -106,16 +138,20 @@ function SessionNotesGraph({
     const off = discoveryInvalidation.subscribe(() => {
       neighbours.invalidate();
       snapshots.invalidate();
+      details.invalidate();
     });
     return () => {
       mounted.current = false;
       off();
     };
-  }, [neighbours, snapshots]);
+  }, [neighbours, snapshots, details]);
   const [centre, setCentre] = useState<string | undefined>();
   const [navigation, setNavigation] = useState(0);
-  // For a vault idea: the passage it was chosen by
   const [centreVia, setCentreVia] = useState<string | undefined>();
+  const [history, setHistory] = useState<{ key: string; via?: string }[]>([]);
+  const [forwardHistory, setForwardHistory] = useState<
+    { key: string; via?: string }[]
+  >([]);
   const [panel, setPanel] = useState<Panel>({ kind: "node" });
   const [similar, setSimilar] = useState<{
     sessionId: string;
@@ -129,6 +165,7 @@ function SessionNotesGraph({
   const [pinned, setPinned] = useState<string | undefined>();
   const [focusKey, setFocusKey] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [missingNotice, setMissingNotice] = useState(false);
   const [savedEpoch, setSavedEpoch] = useState<{ token: string } | null>(null);
   const [stageRef, stageWidth] = useWidth(770);
 
@@ -214,7 +251,10 @@ function SessionNotesGraph({
   useEffect(() => setResolved(graphCentre), [graphCentre]);
   // The chosen idea was deleted: the server fell back to the latest note
   useEffect(() => {
-    if (live && centre && live.centre !== centre) setCentre(undefined);
+    if (live && centre && live.centre !== centre) {
+      setCentre(undefined);
+      setMissingNotice(true);
+    }
   }, [live, centre]);
 
   // Vector search only runs in actions: ask once per centre, and the map folds it in
@@ -340,8 +380,13 @@ function SessionNotesGraph({
   ]);
 
   const openKey = centre ?? graphCentre;
+  const openVia = centre ? centreVia : graphCentreVia;
   const labels = useMemo(
     () => new Map(graph?.nodes.map((n) => [n.key, n.label]) ?? []),
+    [graph?.nodes],
+  );
+  const nodeByKey = useMemo(
+    () => new Map(graph?.nodes.map((n) => [n.key, n]) ?? []),
     [graph?.nodes],
   );
   const edge: GraphEdge | undefined =
@@ -349,9 +394,129 @@ function SessionNotesGraph({
       ? graph?.edges.find((e) => e.id === panel.edgeId)
       : undefined;
 
-  function open(key: string, via = viaOf(key)) {
-    // Even reselecting the current centre is an explicit lookup, unlike a
-    // received invalidation. It may now miss the evicted neighbour cache.
+  const onDetailLoaded = useCallback(
+    (key: string, via: string | undefined, detail: NodeDetail) => {
+      if (!revision.usable) return;
+      details.set(detailCacheKey(key, via), detail, details.generation);
+    },
+    [details, revision.usable],
+  );
+
+  const prewarmedRef = useRef<{
+    revision: string | null | undefined;
+    entries: Map<string, number>;
+  }>({ revision: undefined, entries: new Map() });
+
+  const claimPrewarm = useCallback(
+    (entryKey: string) => {
+      const now = Date.now();
+      if (prewarmedRef.current.revision !== revision.token) {
+        prewarmedRef.current = { revision: revision.token, entries: new Map() };
+      }
+      const expiresAt = prewarmedRef.current.entries.get(entryKey);
+      if (expiresAt !== undefined && expiresAt > now) return false;
+      prewarmedRef.current.entries.delete(entryKey);
+      prewarmedRef.current.entries.set(entryKey, now + PREWARM_TTL_MS);
+      while (prewarmedRef.current.entries.size > PREWARM_MAX_ENTRIES) {
+        const oldest = prewarmedRef.current.entries.keys().next().value;
+        if (oldest === undefined) break;
+        prewarmedRef.current.entries.delete(oldest);
+      }
+      return true;
+    },
+    [revision.token],
+  );
+
+  const prewarmNode = useCallback(
+    (target: GraphNode) => {
+      if (!active || !convex?.prewarmQuery || !revision.settled) return;
+      if (claimPrewarm(`node:${target.key}:${target.via ?? ""}`)) {
+        convex.prewarmQuery({
+          query: api.ideaGraph.node,
+          args: { key: target.key, via: target.via },
+          extendSubscriptionFor: PREWARM_TTL_MS,
+        });
+      }
+      if (
+        revision.usable &&
+        revision.token !== null &&
+        revision.token !== undefined
+      ) {
+        const key = JSON.stringify([target.key, target.via ?? null, null]);
+        if (
+          !snapshots.get(key) &&
+          claimPrewarm(`graph:${target.key}:${target.via ?? ""}`)
+        ) {
+          convex.prewarmQuery({
+            query: api.discoveryRevision.graph,
+            args: {
+              session: sessionId,
+              revision: revision.token,
+              centre: target.key,
+              centreVia: target.via,
+            },
+            extendSubscriptionFor: PREWARM_TTL_MS,
+          });
+        }
+      }
+    },
+    [
+      active,
+      convex,
+      revision.settled,
+      revision.usable,
+      revision.token,
+      snapshots,
+      sessionId,
+      claimPrewarm,
+    ],
+  );
+
+  useEffect(() => {
+    if (!active || !graph || !convex?.prewarmQuery || !revision.settled) return;
+    const ring = graph.nodes.filter((node) => node.hop === 1).slice(0, 6);
+    for (const node of ring) {
+      if (!claimPrewarm(`node:${node.key}:${node.via ?? ""}`)) continue;
+      convex.prewarmQuery({
+        query: api.ideaGraph.node,
+        args: { key: node.key, via: node.via },
+        extendSubscriptionFor: PREWARM_TTL_MS,
+      });
+    }
+  }, [active, graph, convex, revision.settled, claimPrewarm]);
+
+  function open(
+    key: string,
+    via = viaOf(key),
+    mode: "push" | "back" | "forward" = "push",
+  ) {
+    const currentKey = centre ?? graphCentre;
+    const currentVia = centre ? centreVia : graphCentreVia;
+    if (mode === "push") {
+      if (currentKey && (currentKey !== key || currentVia !== via)) {
+        setHistory((prev) => [
+          ...prev.slice(-29),
+          { key: currentKey, via: currentVia },
+        ]);
+        setForwardHistory([]);
+      }
+    } else if (mode === "back") {
+      setHistory((prev) => prev.slice(0, -1));
+      if (currentKey) {
+        setForwardHistory((prev) => [
+          ...prev.slice(-29),
+          { key: currentKey, via: currentVia },
+        ]);
+      }
+    } else if (mode === "forward") {
+      setForwardHistory((prev) => prev.slice(0, -1));
+      if (currentKey) {
+        setHistory((prev) => [
+          ...prev.slice(-29),
+          { key: currentKey, via: currentVia },
+        ]);
+      }
+    }
     setNavigation((current) => current + 1);
     setCentre(key);
     setCentreVia(via);
@@ -360,6 +525,7 @@ function SessionNotesGraph({
     setPanel({ kind: "node" });
     setFocusKey(key);
     setSaved(false);
+    setMissingNotice(false);
   }
 
   // Taller than wide on a phone, so the ring has room for its labels
@@ -370,7 +536,7 @@ function SessionNotesGraph({
   );
   const panelOpen = panel.kind !== "closed";
   // The map's own keys act on the focused idea; this only lists them in `?`
-  useShortcuts({}, Boolean(graph?.nodes.length), {
+  useShortcuts({}, active && Boolean(graph?.nodes.length), {
     help: {
       group: "Notes map",
       keys: [
@@ -382,10 +548,16 @@ function SessionNotesGraph({
     },
   });
 
+  const Frame = embedded ? "div" : "main";
+  const cachedDetail =
+    openKey && revision.usable
+      ? details.get(detailCacheKey(openKey, openVia))
+      : undefined;
+
   return (
-    <main
-      id="main-content"
-      tabIndex={-1}
+    <Frame
+      id={embedded ? undefined : "main-content"}
+      tabIndex={embedded ? undefined : -1}
       className="mx-auto w-full max-w-[1180px] px-5 pb-10 pt-[clamp(0.75rem,3svh,2rem)] md:px-10"
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -395,11 +567,54 @@ function SessionNotesGraph({
         }
       }}
     >
-      <h1 className="sr-only">Your notes</h1>
-      <div className="mb-5 flex flex-wrap items-center gap-x-6 gap-y-3">
-        <Search onPick={open} />
+      <h1 tabIndex={-1} className="sr-only outline-none">
+        Your notes
+      </h1>
+      <div className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-3">
+        {(history.length > 0 || forwardHistory.length > 0) && (
+          <div
+            className="flex items-center gap-1"
+            role="group"
+            aria-label="Idea history"
+          >
+            <button
+              type="button"
+              aria-label="Previous idea"
+              disabled={history.length === 0}
+              onClick={() => {
+                const prev = history.at(-1);
+                if (prev) open(prev.key, prev.via, "back");
+              }}
+              className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-[var(--reader-border-strong)] text-[var(--reader-fg-soft)] transition-colors hover:bg-[var(--reader-chip)] hover:text-[var(--reader-fg)] disabled:opacity-35"
+            >
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              aria-label="Next idea"
+              disabled={forwardHistory.length === 0}
+              onClick={() => {
+                const next = forwardHistory.at(-1);
+                if (next) open(next.key, next.via, "forward");
+              }}
+              className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-[var(--reader-border-strong)] text-[var(--reader-fg-soft)] transition-colors hover:bg-[var(--reader-chip)] hover:text-[var(--reader-fg)] disabled:opacity-35"
+            >
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+        <Search onPick={open} active={active} />
         <div className="ml-auto">{toggle}</div>
       </div>
+
+      {missingNotice && (
+        <p
+          role="status"
+          className="mb-3 text-[13px] text-[var(--reader-muted)]"
+        >
+          That idea is no longer on your map.
+        </p>
+      )}
 
       {graph === undefined && (
         <Skeleton label="Loading your ideas">
@@ -424,7 +639,7 @@ function SessionNotesGraph({
               : "grid gap-7"
           }
         >
-          <div ref={stageRef} className="min-w-0">
+          <div ref={stageRef} className="notes-graph-stage min-w-0">
             <IdeaGraphView
               graph={graph}
               width={stageWidth}
@@ -433,6 +648,7 @@ function SessionNotesGraph({
               addedKey={addedKey}
               focusKey={focusKey}
               onOpen={open}
+              onPrewarm={prewarmNode}
               onEdge={(e) => setPanel({ kind: "edge", edgeId: e.id })}
               onEscape={() => undefined}
             />
@@ -454,7 +670,7 @@ function SessionNotesGraph({
           {panelOpen && openKey && (
             <aside
               aria-label="Selected idea"
-              className="min-w-0 border-t border-[var(--reader-border)] pt-5 md:border-l md:border-t-0 md:pl-6 md:pt-[18px]"
+              className="notes-detail-aside min-w-0 border-t border-[var(--reader-border)] pt-5 md:border-l md:border-t-0 md:pl-6 md:pt-[18px]"
             >
               {saved && (
                 <p
@@ -467,7 +683,10 @@ function SessionNotesGraph({
               {panel.kind === "node" && (
                 <NodePanel
                   nodeKey={openKey}
-                  via={centre ? centreVia : graphCentreVia}
+                  via={openVia}
+                  fallbackNode={nodeByKey.get(openKey)}
+                  cachedDetail={cachedDetail}
+                  onDetailLoaded={onDetailLoaded}
                   onWrite={(prompt) => {
                     setSaved(false);
                     setPanel({ kind: "compose", prompt });
@@ -476,7 +695,6 @@ function SessionNotesGraph({
               )}
               {panel.kind === "compose" && (
                 <Composer
-                  // A fresh draft for each idea it is written beside
                   key={`${openKey}:${panel.prompt ?? ""}`}
                   fromKey={openKey}
                   fromLabel={labels.get(openKey) ?? "this idea"}
@@ -486,6 +704,7 @@ function SessionNotesGraph({
                     if (!mounted.current) return;
                     invalidateTopicSearchCache();
                     neighbours.forScope(null);
+                    details.forScope(null);
                     setSavedEpoch(
                       revision.token !== null && revision.token !== undefined
                         ? { token: revision.token }
@@ -505,11 +724,17 @@ function SessionNotesGraph({
           )}
         </div>
       )}
-    </main>
+    </Frame>
   );
 }
 
-function Search({ onPick }: { onPick: (key: string, via?: string) => void }) {
+function Search({
+  onPick,
+  active,
+}: {
+  onPick: (key: string, via?: string) => void;
+  active: boolean;
+}) {
   const [text, setText] = useState("");
   const [term, setTerm] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
@@ -522,7 +747,7 @@ function Search({ onPick }: { onPick: (key: string, via?: string) => void }) {
     return () => window.clearTimeout(timer);
   }, [text]);
   const inputRef = useRef<HTMLInputElement>(null);
-  useShortcuts({ "/": () => inputRef.current?.focus() }, true, {
+  useShortcuts({ "/": () => inputRef.current?.focus() }, active, {
     help: { group: "Notes map", keys: [["/", "Search your ideas"]] },
   });
   const hits = useQuery(

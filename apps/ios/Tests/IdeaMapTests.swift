@@ -150,4 +150,234 @@ import XCTest
     XCTAssertEqual(graph.slots["note:0"], 7)
     XCTAssertEqual(Set(graph.slots.values), Set(0..<15))
   }
+
+  func testBackAndForwardHitCacheWithZeroNetworkCalls() async throws {
+    let reader = AccountReader()
+    reader.owner = "reader"
+    let model = IdeaMapModel()
+    var calls = [String]()
+    let graphB = """
+      {"centre":"note:b","nodes":[{"key":"note:b","label":"Second","kind":"note","hop":0},
+      {"key":"note:a","label":"The rain","kind":"note","hop":1}],"edges":[]}
+      """
+    let detailB = """
+      {"key":"note:b","kind":"note","text":"Second thought","articleId":"book","createdAt":200,"canWrite":true}
+      """
+    reader.transport = { [base, detail] _, path, args in
+      calls.append(path)
+      switch path {
+      case "ideaGraph:graph":
+        if args["centre"] as? String == "note:b" { return Data(graphB.utf8) }
+        return Data(base.utf8)
+      case "ideaGraph:node":
+        if args["key"] as? String == "note:b" { return Data(detailB.utf8) }
+        return Data(detail.utf8)
+      case "actions/ideaNeighbours:similar":
+        return Data("[]".utf8)
+      default: throw ReaderError.service
+      }
+    }
+    await model.load(reader)
+    await model.load(reader, target: .init(key: "note:b"))
+    XCTAssertEqual(model.graph?.centre, "note:b")
+    XCTAssertEqual(model.history, [.init(key: "note:a")])
+    let countAfterB = calls.count
+    await model.back(reader)
+    XCTAssertEqual(model.graph?.centre, "note:a")
+    XCTAssertEqual(model.detail?.text, "The rain")
+    XCTAssertEqual(model.forwardHistory, [.init(key: "note:b")])
+    XCTAssertEqual(calls.count, countAfterB)
+    await model.forward(reader)
+    XCTAssertEqual(model.graph?.centre, "note:b")
+    XCTAssertEqual(model.detail?.text, "Second thought")
+    XCTAssertEqual(calls.count, countAfterB)
+  }
+
+  func testPrefetchWarmsNeighboursAndClearsOnOwnerChange() async throws {
+    let reader = AccountReader()
+    reader.owner = "reader-1"
+    let model = IdeaMapModel(prefetchNeighbors: true)
+    let graphA = """
+      {"centre":"note:a","nodes":[{"key":"note:a","label":"The rain","kind":"note","hop":0},
+      {"key":"note:b","label":"Second","kind":"note","hop":1}],"edges":[{"id":"ab","a":"note:a","b":"note:b","needsAi":false,"reasons":[{"type":"linked","text":"You linked these"}]}]}
+      """
+    let graphB = """
+      {"centre":"note:b","nodes":[{"key":"note:b","label":"Second","kind":"note","hop":0},
+      {"key":"note:a","label":"The rain","kind":"note","hop":1}],"edges":[]}
+      """
+    let detailB = """
+      {"key":"note:b","kind":"note","text":"Second thought","articleId":"book","createdAt":200,"canWrite":true}
+      """
+    var graphCallsForB = 0
+    var nodeCallsForB = 0
+    reader.transport = { [detail] _, path, args in
+      switch path {
+      case "ideaGraph:graph":
+        if args["centre"] as? String == "note:b" {
+          graphCallsForB += 1
+          return Data(graphB.utf8)
+        }
+        return Data(graphA.utf8)
+      case "ideaGraph:node":
+        if args["key"] as? String == "note:b" {
+          nodeCallsForB += 1
+          return Data(detailB.utf8)
+        }
+        return Data(detail.utf8)
+      case "actions/ideaNeighbours:similar":
+        return Data("[]".utf8)
+      default: throw ReaderError.service
+      }
+    }
+    await model.load(reader)
+    await model.waitForPrefetch()
+    XCTAssertEqual(graphCallsForB, 1)
+    XCTAssertEqual(nodeCallsForB, 1)
+
+    await model.load(reader, target: .init(key: "note:b"))
+    XCTAssertEqual(model.graph?.centre, "note:b")
+    XCTAssertEqual(model.detail?.text, "Second thought")
+    XCTAssertEqual(graphCallsForB, 1)
+    XCTAssertEqual(nodeCallsForB, 1)
+
+    reader.owner = "reader-2"
+    await model.load(reader, target: .init(key: "note:b"))
+    XCTAssertEqual(graphCallsForB, 2)
+    XCTAssertEqual(nodeCallsForB, 2)
+    XCTAssertTrue(model.history.isEmpty)
+    XCTAssertTrue(model.forwardHistory.isEmpty)
+  }
+
+  func testRapidTapDuringOptimisticLoadPreservesCommittedHistoryAndRollback() async throws {
+    let reader = AccountReader()
+    reader.owner = "reader"
+    let model = IdeaMapModel()
+    let graphA = """
+      {"centre":"note:a","nodes":[{"key":"note:a","label":"First","kind":"note","hop":0},
+      {"key":"note:b","label":"Second","kind":"note","hop":1},
+      {"key":"note:c","label":"Third","kind":"note","hop":1}],"edges":[
+      {"id":"ab","a":"note:a","b":"note:b","needsAi":false,"reasons":[{"type":"linked","text":"You linked these"}]},
+      {"id":"ac","a":"note:a","b":"note:c","needsAi":false,"reasons":[{"type":"linked","text":"You linked these"}]}]}
+      """
+    let graphC = """
+      {"centre":"note:c","nodes":[{"key":"note:c","label":"Third","kind":"note","hop":0},
+      {"key":"note:a","label":"First","kind":"note","hop":1}],"edges":[]}
+      """
+    let detailC = """
+      {"key":"note:c","kind":"note","text":"Third thought","articleId":"book","createdAt":300,"canWrite":true}
+      """
+    var failC = true
+    let (bSignals, bSignal) = AsyncStream.makeStream(of: Void.self)
+    var bIterator = bSignals.makeAsyncIterator()
+    reader.transport = { [detail] _, path, args in
+      switch path {
+      case "ideaGraph:graph":
+        let centre = args["centre"] as? String
+        if centre == "note:b" {
+          bSignal.yield()
+          try await Task.sleep(for: .seconds(5))
+          throw CancellationError()
+        }
+        if centre == "note:c" {
+          let shouldFail = await MainActor.run { failC }
+          if shouldFail { throw ReaderError.service }
+          return Data(graphC.utf8)
+        }
+        return Data(graphA.utf8)
+      case "ideaGraph:node":
+        let key = args["key"] as? String
+        if key == "note:b" {
+          try await Task.sleep(for: .seconds(5))
+          throw CancellationError()
+        }
+        if key == "note:c" {
+          let shouldFail = await MainActor.run { failC }
+          if shouldFail { throw ReaderError.service }
+          return Data(detailC.utf8)
+        }
+        return Data(detail.utf8)
+      case "actions/ideaNeighbours:similar":
+        return Data("[]".utf8)
+      default: throw ReaderError.service
+      }
+    }
+    await model.load(reader)
+    XCTAssertEqual(model.committedGraph?.centre, "note:a")
+
+    let taskB = Task { await model.load(reader, target: .init(key: "note:b")) }
+    _ = await bIterator.next()
+    XCTAssertEqual(model.graph?.centre, "note:b")
+    XCTAssertNil(model.detail)
+
+    taskB.cancel()
+    await taskB.value
+    await model.load(reader, target: .init(key: "note:c"))
+    XCTAssertEqual(model.graph?.centre, "note:a")
+    XCTAssertEqual(model.detail?.text, "The rain")
+    XCTAssertTrue(model.history.isEmpty)
+
+    failC = false
+    let taskB2 = Task { await model.load(reader, target: .init(key: "note:b")) }
+    _ = await bIterator.next()
+    taskB2.cancel()
+    await taskB2.value
+    await model.load(reader, target: .init(key: "note:c"))
+    XCTAssertEqual(model.graph?.centre, "note:c")
+    XCTAssertEqual(model.committedGraph?.centre, "note:c")
+    XCTAssertEqual(model.history, [.init(key: "note:a")])
+    bSignal.finish()
+  }
+
+  func testEdgeTrimmingAndCollinearBlockingGeometry() {
+    let segment = IdeaMapCanvas.trimmedSegment(
+      from: CGPoint(x: 0, y: 0), sizeA: CGSize(width: 80, height: 60),
+      to: CGPoint(x: 200, y: 0), sizeB: CGSize(width: 80, height: 60))
+    XCTAssertEqual(segment.start.x, 44, accuracy: 0.01)
+    XCTAssertEqual(segment.end.x, 156, accuracy: 0.01)
+    XCTAssertTrue(IdeaMapCanvas.intermediateBlocked(from: 0, to: 6, occupied: [0, 3, 6]))
+    XCTAssertFalse(IdeaMapCanvas.intermediateBlocked(from: 0, to: 6, occupied: [0, 6]))
+    XCTAssertFalse(IdeaMapCanvas.intermediateBlocked(from: 0, to: 3, occupied: [0, 3]))
+    XCTAssertTrue(IdeaMapCanvas.intermediateBlocked(from: 3, to: 11, occupied: [3, 7, 11]))
+    XCTAssertFalse(IdeaMapCanvas.intermediateBlocked(from: 3, to: 11, occupied: [3, 11]))
+
+    let colWidth = 120.0
+    let vertStart = CGPoint(x: 60, y: 50)
+    let vertEnd = CGPoint(x: 60, y: 270)
+    let vertControl = IdeaMapCanvas.detourControl(
+      from: 0, to: 6, start: vertStart, end: vertEnd,
+      midSize: CGSize(width: colWidth - 14, height: 76), rowGap: 18)
+    let vertPeakX = (vertStart.x + vertEnd.x) / 4 + vertControl.x / 2
+    XCTAssertGreaterThan(vertPeakX, 0)
+    XCTAssertLessThan(vertPeakX, 60 - (colWidth - 14) / 2)
+
+    let diagStart = CGPoint(x: 60, y: 110)
+    let diagEnd = CGPoint(x: 300, y: 330)
+    let centreSize = CGSize(width: 114, height: 86)
+    let diagControl = IdeaMapCanvas.detourControl(
+      from: 3, to: 11, start: diagStart, end: diagEnd, midSize: centreSize, rowGap: 18)
+    let diagPeak = CGPoint(
+      x: (diagStart.x + diagEnd.x) / 4 + diagControl.x / 2,
+      y: (diagStart.y + diagEnd.y) / 4 + diagControl.y / 2)
+    let centreRect = CGRect(
+      x: 180 - centreSize.width / 2, y: 220 - centreSize.height / 2,
+      width: centreSize.width, height: centreSize.height)
+    XCTAssertFalse(centreRect.contains(diagPeak))
+  }
+
+  func testOptimisticGraphCapsFirstRingAndSlotsNeverOverlap() {
+    let nodes = (0..<12).map { index in
+      IdeaGraph.Node(
+        key: "note:\(index)", kind: "note", label: "Note \(index)", via: nil,
+        hop: index == 0 ? 0 : 1)
+    }
+    let edges = (1..<12).map { index in
+      IdeaGraph.Edge(
+        id: "e\(index)", a: "note:1", b: "note:\(index)", reasons: [], needsAi: false)
+    }
+    let graph = IdeaGraph(centre: "note:0", nodes: nodes, edges: edges)
+    let promoted = IdeaMapModel.optimisticGraph(from: graph, promoting: .init(key: "note:1"))
+    XCTAssertEqual(promoted.centre, "note:1")
+    XCTAssertLessThanOrEqual(promoted.nodes.filter { $0.hop == 1 }.count, 7)
+    XCTAssertEqual(Set(promoted.slots.values).count, promoted.nodes.count)
+  }
 }

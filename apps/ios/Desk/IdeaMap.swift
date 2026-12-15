@@ -3,12 +3,13 @@ import SwiftUI
 struct IdeaMap: View {
   let open: (Story, Int) -> Void
   let visit: (URL) -> Void
+  var sharedModel: IdeaMapModel? = nil
   @Environment(AccountReader.self) private var account
 
   var body: some View {
     Group {
       if let owner = account.owner {
-        IdeaBrowser(owner: owner, open: open, visit: visit).id(owner)
+        IdeaBrowser(owner: owner, open: open, visit: visit, model: sharedModel).id(owner)
       } else {
         SignedOutBlank("Sign in to explore ideas")
       }
@@ -26,8 +27,9 @@ private struct IdeaBrowser: View {
   @Environment(AccountReader.self) private var account
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.verticalSizeClass) private var vertical
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @AppStorage("notesList") private var list = false
-  @State private var model = IdeaMapModel()
+  @State private var model: IdeaMapModel
   @State private var query = ""
   @State private var matches = [IdeaGraph.Node]()
   @State private var searchFailed = false
@@ -36,14 +38,25 @@ private struct IdeaBrowser: View {
   @State private var panel: IdeaPanel?
   @State private var opening = false
   @State private var trip: Task<Void, Never>?
+  @State private var navTask: Task<Void, Never>?
   @State private var problem: URL?
   @State private var reading = false
+  @State private var scrollToTopTrigger = 0
   @FocusState private var focused: Bool
+
+  init(
+    owner: String, open: @escaping (Story, Int) -> Void, visit: @escaping (URL) -> Void,
+    model: IdeaMapModel?
+  ) {
+    self.owner = owner
+    self.open = open
+    self.visit = visit
+    _model = State(initialValue: model ?? IdeaMapModel(prefetchNeighbors: true))
+  }
 
   private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
   private var drawn: IdeaGraph? {
-    guard let graph = model.graph, graph.nodes.count > 1, model.detail != nil,
-      !typeSize.isAccessibilitySize
+    guard let graph = model.graph, graph.nodes.count > 1, !typeSize.isAccessibilitySize
     else { return nil }
     return graph
   }
@@ -58,15 +71,29 @@ private struct IdeaBrowser: View {
       page
     }
     .listKeys(search: $focused) { _ in list = true }
-    .onDisappear { trip?.cancel() }
-    .task { if model.graph == nil { await model.load(account) } }
+    .sensoryFeedback(.selection, trigger: model.committedGraph?.centre) { old, new in
+      old != nil && new != nil && old != new
+    }
+    .onDisappear {
+      trip?.cancel()
+      navTask?.cancel()
+      model.cancelBackgroundWork()
+    }
+    .task {
+      if model.committedGraph == nil {
+        await model.load(account)
+      } else if model.dirty {
+        await model.revalidate(account)
+      }
+    }
     .task(id: [term, String(searchRetry)]) { await find(term) }
     .sheet(item: $panel) { sheet in
       IdeaMapPanel(panel: sheet, owner: owner) { target, pin in
         panel = nil
-        Task {
+        navTask?.cancel()
+        navTask = Task {
           guard account.owner == owner else { return }
-          await model.load(account, target: target, pin: pin)
+          await model.load(account, target: target, pin: pin, forceRefresh: true)
         }
       }
     }
@@ -85,42 +112,68 @@ private struct IdeaBrowser: View {
   private var page: some View {
     ScrollViewReader { proxy in
       ScrollView {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 14) {
           search.id("top")
           if !term.isEmpty { results } else { map }
         }
         .frame(maxWidth: 700, alignment: .leading)
-        .padding()
+        .padding(.horizontal)
+        .padding(.vertical, 12)
         .frame(maxWidth: .infinity)
       }
-      .onChange(of: model.graph?.current?.reference) { _, _ in proxy.scrollTo("top", anchor: .top)
+      .onChange(of: scrollToTopTrigger) { _, _ in
+        if reduceMotion {
+          proxy.scrollTo("top", anchor: .top)
+        } else {
+          withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("top", anchor: .top) }
+        }
       }
-      .onChange(of: reading) { _, _ in proxy.scrollTo("detail", anchor: .top) }
+      .onChange(of: reading) { _, _ in
+        if reduceMotion {
+          proxy.scrollTo("detail", anchor: .top)
+        } else {
+          withAnimation(.easeOut(duration: 0.22)) { proxy.scrollTo("detail", anchor: .top) }
+        }
+      }
       .scrollDismissesKeyboard(.interactively)
     }
   }
 
   private func canvas(_ graph: IdeaGraph) -> some View {
     IdeaMapCanvas(
-      graph: graph, select: select, explain: { panel = .connection(graph, $0) },
+      graph: graph,
+      select: { select($0, fromList: false) },
+      explain: { panel = .connection(graph, $0) },
       connect: { a, b in
         panel = .connection(graph, graph.edge(between: a, and: b), explain: false)
       }
     )
-    .id(graph.nodes.map(\.reference)).disabled(model.loading || opening)
+    .disabled(opening)
   }
 
   private var search: some View {
-    HStack {
-      if !model.history.isEmpty && term.isEmpty {
-        Button("Previous idea", systemImage: "arrow.uturn.backward") {
-          Task { await model.back(account) }
-        }.buttonStyle(RoomyIcon()).disabled(model.loading)
+    HStack(spacing: 6) {
+      if (!model.history.isEmpty || !model.forwardHistory.isEmpty) && term.isEmpty {
+        if !model.history.isEmpty {
+          Button("Previous idea", systemImage: "arrow.uturn.backward") {
+            navTask?.cancel()
+            navTask = Task { await model.back(account) }
+          }.buttonStyle(RoomyIcon())
+        }
+        if !model.forwardHistory.isEmpty {
+          Button("Next idea", systemImage: "arrow.uturn.forward") {
+            navTask?.cancel()
+            navTask = Task { await model.forward(account) }
+          }.buttonStyle(RoomyIcon())
+        }
       }
       HStack {
         Image(systemName: "magnifyingglass").foregroundStyle(DeskColor.muted)
         TextField("Find an idea", text: $query, prompt: .quiet("Find an idea")).focused($focused)
           .textInputAutocapitalization(.never).autocorrectionDisabled()
+        if model.refreshing && query.isEmpty {
+          ProgressView().controlSize(.mini).accessibilityLabel("Updating map")
+        }
         if !query.isEmpty {
           Button("Clear search", systemImage: "xmark.circle.fill") {
             query = ""
@@ -129,7 +182,7 @@ private struct IdeaBrowser: View {
           .buttonStyle(RoomyIcon()).foregroundStyle(DeskColor.muted)
         }
       }
-      .padding(.horizontal, 14).frame(minHeight: 46)
+      .padding(.horizontal, 14).frame(minHeight: 44)
       .background(DeskColor.chip, in: .capsule)
     }
   }
@@ -150,20 +203,26 @@ private struct IdeaBrowser: View {
 
   @ViewBuilder private var map: some View {
     if let issue = model.issue {
-      RetryRow(message: issue) { Task { await model.retry(account) } }
+      RetryRow(message: issue) {
+        navTask?.cancel()
+        navTask = Task { await model.retry(account) }
+      }
     }
-    if model.loading { ProgressView("Opening ideas") }
-    if let graph = model.graph, let centre = graph.current, let detail = model.detail {
+    if let graph = model.graph, let centre = graph.current {
       Group {
         if let drawn, !split {
           canvas(drawn)
-          IdeaMapLegend(kinds: graph.kinds)
         }
-        idea(centre, detail).id("detail")
-        if graph.nodes.count == 1 && detail.canWrite {
+        if let detail = model.detail {
+          idea(centre, detail).id("detail")
+        } else {
+          ideaPreview(centre).id("detail")
+        }
+        if let detail = model.detail, graph.nodes.count == 1 && detail.canWrite {
           Text("Write a connected note to start a thread here.").foregroundStyle(DeskColor.muted)
         } else if graph.nodes.count > 1 {
           Text("Connections").font(.headline).accessibilityAddTraits(.isHeader)
+            .padding(.top, 4)
           ForEach(graph.nodes.filter { $0.key != centre.key }) { node in
             VStack(alignment: .leading, spacing: 0) {
               HStack {
@@ -198,9 +257,14 @@ private struct IdeaBrowser: View {
             }
           }
         }
-        if split { IdeaMapLegend(kinds: graph.kinds) }
-      }.disabled(model.loading || opening)
-    } else if !model.loading && model.issue == nil {
+        if drawn != nil {
+          IdeaMapLegend(kinds: graph.kinds).padding(.top, 6)
+        }
+      }.disabled(opening)
+    } else if model.loading {
+      ProgressView("Opening ideas")
+        .frame(maxWidth: .infinity, minHeight: 220)
+    } else if model.issue == nil {
       PaperBlank(
         "No notes yet", systemImage: "pencil.line",
         description: Text("Write a note as you read, or search for a highlight or a kept answer."))
@@ -209,7 +273,7 @@ private struct IdeaBrowser: View {
 
   private func nodeButton(_ node: IdeaGraph.Node) -> some View {
     Button {
-      select(node)
+      select(node, fromList: true)
     } label: {
       HStack {
         VStack(alignment: .leading, spacing: 4) {
@@ -223,9 +287,33 @@ private struct IdeaBrowser: View {
     }.buttonStyle(.plain)
   }
 
+  private func ideaPreview(_ node: IdeaGraph.Node) -> some View {
+    VStack(alignment: .leading, spacing: 10) {
+      Label(node.title, systemImage: node.symbol).font(.subheadline.weight(.medium))
+        .foregroundStyle(DeskColor.muted)
+        .accessibilityAddTraits(.isHeader)
+      Text(node.label.isEmpty ? node.title : node.label)
+        .font(.system(.body, design: node.kind == "answer" ? .default : .serif))
+        .lineSpacing(5)
+      RoundedRectangle(cornerRadius: 6)
+        .fill(DeskColor.chip)
+        .frame(height: 14)
+        .frame(maxWidth: 220)
+        .accessibilityHidden(true)
+    }
+    .padding(14)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(DeskColor.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    .overlay {
+      RoundedRectangle(cornerRadius: 14, style: .continuous)
+        .strokeBorder(DeskColor.rule.opacity(0.7), lineWidth: 1)
+    }
+  }
+
   private func idea(_ node: IdeaGraph.Node, _ detail: IdeaGraph.Detail) -> some View {
     VStack(alignment: .leading, spacing: 12) {
       Label(node.title, systemImage: node.symbol).font(.subheadline.weight(.medium))
+        .foregroundStyle(DeskColor.muted)
         .accessibilityAddTraits(.isHeader)
       if let prompt = detail.prompt { Text(prompt).font(.callout).foregroundStyle(DeskColor.muted) }
       if let quote = detail.quote { Text(quote).italic().foregroundStyle(DeskColor.muted) }
@@ -248,19 +336,39 @@ private struct IdeaBrowser: View {
         if opening { ProgressView("Opening article") }
       }
       if detail.canWrite {
-        if node.kind != "article" {
-          Button("Reply", systemImage: "arrowshape.turn.up.left") {
-            panel = .compose(node, detail.text)
-          }.buttonStyle(DeskButton())
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: 10) {
+            writeActions(node, detail)
+          }
+          VStack(alignment: .leading, spacing: 8) {
+            writeActions(node, detail)
+          }
         }
-        Button("New connected note", systemImage: "square.and.pencil") {
-          panel = .compose(node, nil)
-        }.buttonStyle(DeskButton())
       } else if node.kind == "vault" {
         Text("You can write beside a vault note once it connects to an article.")
           .font(.callout).foregroundStyle(DeskColor.muted)
       }
-    }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .padding(14)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(DeskColor.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    .overlay {
+      RoundedRectangle(cornerRadius: 14, style: .continuous)
+        .strokeBorder(DeskColor.rule.opacity(0.7), lineWidth: 1)
+    }
+  }
+
+  @ViewBuilder private func writeActions(_ node: IdeaGraph.Node, _ detail: IdeaGraph.Detail)
+    -> some View
+  {
+    if node.kind != "article" {
+      Button("Reply", systemImage: "arrowshape.turn.up.left") {
+        panel = .compose(node, detail.text)
+      }.buttonStyle(DeskButton())
+    }
+    Button("New connected note", systemImage: "square.and.pencil") {
+      panel = .compose(node, nil)
+    }.buttonStyle(DeskButton())
   }
 
   private func find(_ text: String) async {
@@ -277,14 +385,16 @@ private struct IdeaBrowser: View {
     } catch { if !Task.isCancelled { searchFailed = true } }
   }
 
-  private func select(_ node: IdeaGraph.Node) {
+  private func select(_ node: IdeaGraph.Node, fromList: Bool) {
     guard !opening else { return }
     query = ""
     focused = false
-    if model.graph?.current?.reference == node.reference {
+    if model.committedGraph?.current?.reference == node.reference && model.detail != nil {
       reading.toggle()
     } else {
-      Task { await model.load(account, target: node.reference) }
+      if fromList { scrollToTopTrigger += 1 }
+      navTask?.cancel()
+      navTask = Task { await model.load(account, target: node.reference) }
     }
   }
 
