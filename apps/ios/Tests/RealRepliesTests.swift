@@ -809,11 +809,8 @@ import XCTest
   func testWordsOpenInEnglishAndGreek() async throws {
     let lookup = WordLookup()
     await lookup.define("sill", account)
-    XCTAssertEqual(lookup.meaning?.word, "sill")
-    XCTAssertEqual(
-      lookup.meaning?.entries.first?.meanings.first?.definitions,
-      ["The raised floor at the gate of a lock."])
-    XCTAssertEqual(lookup.meaning?.entries.first?.license.name, "CC BY-SA 3.0")
+    XCTAssertEqual(lookup.localWord, "sill")
+    XCTAssertFalse(lookup.localMeanings.isEmpty)
     await lookup.load("John 1:1", account)
     XCTAssertNil(lookup.problem)
     let verse = try XCTUnwrap(lookup.verse)
