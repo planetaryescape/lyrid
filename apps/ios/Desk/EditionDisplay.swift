@@ -34,7 +34,10 @@ struct EditionPane: Decodable, Equatable, Identifiable {
     clear()
     problem = nil
     guard let scripture = story.scripture else { return }
-    let ids = [studyText ? nil : scripture.displayVersionId, comparing].compactMap { $0 }
+    let selected = studyText ? nil : scripture.mobileEdition
+    let ids = [selected, comparing].compactMap { $0 }.filter {
+      BibleEdition.mobileEditions[$0] != nil
+    }
     guard !ids.isEmpty else { return }
     loading = true
     let wanted = UUID().uuidString.lowercased()
@@ -45,7 +48,7 @@ struct EditionPane: Decodable, Equatable, Identifiable {
         ["reference": scripture.reference, "versionIds": ids, "displayToken": wanted])
       guard token == wanted, !Task.isCancelled else { return }
       loading = false
-      primary = studyText ? nil : reading.panes.first { $0.id == scripture.displayVersionId }
+      primary = reading.panes.first { $0.id == selected }
       other = reading.panes.first { $0.id == comparing && $0.id != primary?.id }
       verses = lines(primary, in: story)
       beside = lines(other, in: story)

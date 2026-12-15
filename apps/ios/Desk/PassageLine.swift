@@ -113,9 +113,18 @@ struct PassageLine: View {
         }
         .font(.caption).foregroundStyle(DeskColor.soft)
       }
-      ForEach(verse.notes, id: \.self) { note in
-        Text(note).font(.caption).foregroundStyle(DeskColor.muted)
-      }
+      EditionFootnotes(verse: verse)
+    }
+  }
+}
+
+struct EditionFootnotes: View {
+  let verse: EditionVerse
+
+  var body: some View {
+    if !verse.notes.isEmpty {
+      Text(verse.notes.joined(separator: "\n\n"))
+        .font(.caption).foregroundStyle(DeskColor.muted)
     }
   }
 }
