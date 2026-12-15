@@ -140,8 +140,10 @@ private struct IdeaBrowser: View {
   }
 
   private func canvas(_ graph: IdeaGraph) -> some View {
-    IdeaMapCanvas(
+    let stableRows = model.refreshing ? max(3, model.committedGraph?.rowSpan ?? 3) : 3
+    return IdeaMapCanvas(
       graph: graph,
+      minRows: stableRows,
       select: { select($0, fromList: false) },
       explain: { panel = .connection(graph, $0) },
       connect: { a, b in

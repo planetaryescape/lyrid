@@ -3,6 +3,7 @@
 import { v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import { internalQuery, query } from "./functions";
+import { readDiscoveryRevision } from "./lib/discoveryRevision";
 import {
   articleReason,
   FIRST_RING,
@@ -28,6 +29,7 @@ import {
   RequestArticleReads,
 } from "./lib/ideaSignals";
 import type { MarkColor } from "./lib/markColours";
+import { metadataLibraryActive } from "./lib/shelfCounts";
 
 const HINTS_USED = 12;
 const CANDIDATES_LOADED = FIRST_RING * 2;
@@ -350,58 +352,103 @@ export const search = query({
   },
 });
 
+export interface NodeDetail {
+  key: string;
+  kind: NodeKind;
+  text: string;
+  quote?: string;
+  prompt?: string;
+  createdAt: number;
+  filePath: string | null;
+  color: MarkColor | null;
+  canWrite: boolean;
+  articleId: Id<"articles"> | null;
+  articleTitle: string | null;
+}
+
+export async function loadNodeDetail(
+  ctx: Db,
+  userId: string,
+  key: string,
+  via?: string,
+): Promise<NodeDetail | null> {
+  const found = await loadNode(ctx, userId, key, undefined, false, via);
+  if (!found) return null;
+  const [row, note, summary, writableArticle] = await Promise.all([
+    found.articleId
+      ? ctx.db.get("articles", found.articleId)
+      : Promise.resolve(null),
+    found.kind === "note"
+      ? ctx.db.get("userNotes", found.id as Id<"userNotes">)
+      : Promise.resolve(null),
+    found.kind === "article"
+      ? ctx.db
+          .query("summaries")
+          .withIndex("by_article", (q) =>
+            q.eq("articleId", found.id as Id<"articles">),
+          )
+          .first()
+      : Promise.resolve(null),
+    articleFor(ctx, userId, found),
+  ]);
+  const article = row && row.userId === userId ? row : null;
+  const quote = note?.licensedQuote
+    ? undefined
+    : note?.selectedText || undefined;
+  const prompt = note?.prompt || undefined;
+  const text =
+    found.kind === "article"
+      ? summary?.thesis || summary?.gist || found.text
+      : found.text;
+  return {
+    key: found.key,
+    kind: found.kind,
+    text: text.slice(0, 8000),
+    quote,
+    prompt,
+    createdAt: found.createdAt,
+    filePath: found.filePath ?? null,
+    color: found.color ?? null,
+    canWrite: Boolean(writableArticle),
+    articleId: article?._id ?? null,
+    articleTitle: article?.title ?? null,
+  };
+}
+
 /** One idea in full, for the side panel. */
 export const node = query({
   args: { key: v.string(), via: v.optional(v.string()) },
-  handler: async (ctx, args) => {
-    const found = await loadNode(
-      ctx,
-      ctx.readerId,
-      args.key,
-      undefined,
-      false,
-      args.via,
-    );
-    if (!found) return null;
-    const [row, note, summary, writableArticle] = await Promise.all([
-      found.articleId
-        ? ctx.db.get("articles", found.articleId)
-        : Promise.resolve(null),
-      found.kind === "note"
-        ? ctx.db.get("userNotes", found.id as Id<"userNotes">)
-        : Promise.resolve(null),
-      found.kind === "article"
-        ? ctx.db
-            .query("summaries")
-            .withIndex("by_article", (q) =>
-              q.eq("articleId", found.id as Id<"articles">),
-            )
-            .first()
-        : Promise.resolve(null),
-      articleFor(ctx, ctx.readerId, found),
+  handler: (ctx, args) => loadNodeDetail(ctx, ctx.readerId, args.key, args.via),
+});
+
+export interface GraphBundle {
+  revision: string | null;
+  graph: Graph;
+  detail: NodeDetail;
+}
+
+export const bundle = internalQuery({
+  args: {
+    userId: v.string(),
+    centre: v.string(),
+    centreVia: v.optional(v.string()),
+    similar: v.optional(
+      v.array(v.object({ key: v.string(), via: v.optional(v.string()) })),
+    ),
+  },
+  handler: async (ctx, args): Promise<GraphBundle | null> => {
+    if (!(await metadataLibraryActive(ctx, args.userId))) return null;
+    const [revision, built, detail] = await Promise.all([
+      readDiscoveryRevision(ctx, args.userId),
+      buildGraph(ctx, args.userId, {
+        centre: args.centre,
+        centreVia: args.centreVia,
+        similar: args.similar,
+      }),
+      loadNodeDetail(ctx, args.userId, args.centre, args.centreVia),
     ]);
-    const article = row && row.userId === ctx.readerId ? row : null;
-    const quote = note?.licensedQuote
-      ? undefined
-      : note?.selectedText || undefined;
-    const prompt = note?.prompt || undefined;
-    const text =
-      found.kind === "article"
-        ? summary?.thesis || summary?.gist || found.text
-        : found.text;
-    return {
-      key: found.key,
-      kind: found.kind,
-      text: text.slice(0, 8000),
-      quote,
-      prompt,
-      createdAt: found.createdAt,
-      filePath: found.filePath ?? null,
-      color: found.color ?? null,
-      canWrite: Boolean(writableArticle),
-      articleId: article?._id ?? null,
-      articleTitle: article?.title ?? null,
-    };
+    if (!detail || built.centre !== args.centre) return null;
+    return { revision, graph: built, detail };
   },
 });
 

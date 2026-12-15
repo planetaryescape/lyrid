@@ -177,6 +177,9 @@ export async function openScreens(
     "actions/ideaNeighbours:similar",
     idea(centre),
   );
+  await reply("action", "actions/ideaNeighbours:warm", {
+    targets: [idea(second)],
+  });
   const wider = await query<Graph>(
     "ideaGraph:graph",
     {

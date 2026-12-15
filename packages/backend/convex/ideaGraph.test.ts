@@ -1268,4 +1268,66 @@ describe("edge reasons", () => {
     });
     expect(context?.cached).toBeNull();
   });
+
+  it("bundles graph, detail, and discovery revision transactionally and enforces ownership", async () => {
+    const { t, readerLibraryId } = await secondReaderTest(modules);
+    const ids = await t.run(async (ctx) => {
+      const art = await addArticle(ctx, OWNER, "Deep Work");
+      const a = nodeKey("note", await addNote(ctx, OWNER, art, "First idea"));
+      const b = nodeKey("note", await addNote(ctx, OWNER, art, "Second idea"));
+      return { a, b };
+    });
+    const bundled = await t.query(internal.ideaGraph.bundle, {
+      userId: OWNER,
+      centre: ids.a,
+      similar: [{ key: ids.b }],
+    });
+    expect(bundled).not.toBeNull();
+    expect(bundled?.graph.centre).toBe(ids.a);
+    expect(bundled?.detail.key).toBe(ids.a);
+    expect(bundled?.detail.text).toBe("First idea");
+    expect(bundled?.graph.nodes.map((n) => n.key)).toContain(ids.b);
+
+    const otherReaderBundle = await t.query(internal.ideaGraph.bundle, {
+      userId: readerLibraryId,
+      centre: ids.a,
+    });
+    expect(otherReaderBundle).toBeNull();
+  });
+
+  it("warms multiple leaves in one action call, deduplicates, caps batch size, and isolates readers", async () => {
+    const { t, owner, reader } = await secondReaderTest(modules);
+    const keys = await t.run(async (ctx) => {
+      const art = await addArticle(ctx, OWNER, "Notes Atlas");
+      const out: string[] = [];
+      for (let i = 0; i < 8; i++) {
+        out.push(
+          nodeKey("note", await addNote(ctx, OWNER, art, `Leaf note ${i}`)),
+        );
+      }
+      return out;
+    });
+
+    const warmed = await owner.action(api.actions.ideaNeighbours.warm, {
+      targets: [
+        { key: keys[0] },
+        { key: keys[0] },
+        { key: "" },
+        { key: "x".repeat(2000) },
+        ...keys.slice(1).map((key) => ({ key })),
+      ],
+    });
+    expect(warmed).toHaveLength(6);
+    expect(warmed.map((entry) => entry.key)).toEqual(keys.slice(0, 6));
+    for (const entry of warmed) {
+      expect(entry.graph.centre).toBe(entry.key);
+      expect(entry.detail.key).toBe(entry.key);
+      expect(Array.isArray(entry.hints)).toBe(true);
+    }
+
+    const otherWarmed = await reader.action(api.actions.ideaNeighbours.warm, {
+      targets: [{ key: keys[0] }],
+    });
+    expect(otherWarmed).toEqual([]);
+  });
 });
