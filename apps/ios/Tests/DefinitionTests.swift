@@ -58,6 +58,30 @@ import XCTest
     XCTAssertEqual(Set(WordMeaning.preview(choices).map(\.pronunciation)), ["beɪs", "bæs"])
   }
 
+  func testOnlyAClearDictionaryMatchCanGuideTheModel() async throws {
+    let story = Story(
+      title: "Ferry",
+      paragraphs: [
+        "A cormorant stood by the ramp.", "The bass.", "We sat on the bank beside the water.",
+      ])
+    for (index, word, clue) in [
+      (0, "cormorant", "seabird"), (1, "bass", ""), (2, "bank", "sloping"),
+    ] {
+      let context = try XCTUnwrap(
+        DefinitionContext(story: story, paragraph: index, selection: word))
+      let meanings = try await EnglishDictionary.shared.meanings(in: context)
+      let prompt = Companion.definitionPrompt(context, meanings: meanings)
+      XCTAssertTrue(prompt.contains(context.markedSentence))
+      XCTAssertFalse(prompt.contains("financial institution"))
+      if clue.isEmpty {
+        XCTAssertEqual(prompt, Companion.definitionPrompt(context))
+      } else {
+        XCTAssertTrue(prompt.contains(clue))
+        XCTAssertFalse(Companion.definitionPrompt(context).contains(clue))
+      }
+    }
+  }
+
   func testLongSentencesRevealTheSelectedWordAndCanExpand() throws {
     let sentence =
       String(repeating: "the old café by the 𐐀 river and ", count: 40)
