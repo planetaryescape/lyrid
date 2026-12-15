@@ -1,28 +1,42 @@
 "use client";
 import { api } from "@marginalia/backend/convex/_generated/api";
-import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
 import { useQuery } from "convex/react";
+import type { KeptThread } from "@/lib/notes-groups";
 import { useOffline } from "@/lib/offline/context";
-import { isOfflineTempId } from "@/lib/offline/overlay";
+import { isOfflineTempId, pendingAnswer } from "@/lib/offline/overlay";
 import type { OfflineThread } from "@/lib/offline/types";
 import { CompanionAnswer } from "./companion-answer";
 
 /** Mount only when expanded: no transcript subscription exists for closed rows. */
 export function LazyKeptTranscript({
-  threadId,
+  thread,
   cachedThreads,
   onJump,
 }: {
-  threadId: Id<"companionThreads">;
+  thread: KeptThread;
   cachedThreads?: readonly OfflineThread[];
   onJump: (index: number) => void;
 }) {
-  const { status } = useOffline();
-  const cached = cachedThreads?.find((thread) => thread._id === threadId);
+  const { status, outbox } = useOffline();
+  const { _id: threadId, question, articleId, unitIndex } = thread;
+  const pending = pendingAnswer(outbox, threadId, articleId, unitIndex);
+  const cached = cachedThreads?.find((row) => row._id === threadId);
+  const localOnly =
+    !!pending || isOfflineTempId(threadId) || status.isOfflineMode;
   const remoteBody = useQuery(
     api.companionThreads.getBody,
-    isOfflineTempId(threadId) ? "skip" : { threadId },
+    localOnly ? "skip" : { threadId },
   );
+  if (pending?.type === "answer.update")
+    return (
+      <KeptTranscript
+        thread={{ question, turns: pending.turns }}
+        onJump={onJump}
+      />
+    );
+  if (pending?.type === "answer.keep")
+    return <KeptTranscript thread={pending.answer} onJump={onJump} />;
+  if (pending?.type === "answer.remove") return null;
   const body =
     remoteBody !== undefined
       ? remoteBody
@@ -32,7 +46,7 @@ export function LazyKeptTranscript({
             turns: cached.turns,
             legacyOversized: false,
           }
-        : status.isOfflineMode
+        : localOnly
           ? null
           : undefined;
   if (body === undefined) return <p role="status">Loading answer…</p>;

@@ -8,7 +8,10 @@ import {
   applyHighlightOverlay,
   applyNoteOverlay,
   applyThreadOverlay,
+  threadPreview,
 } from "./offline/overlay";
+import type { OfflineThread } from "./offline/types";
+import type { ThreadPreview } from "./reader-previews";
 
 /** Reader-page seam: skip until article classification and book unit resolve.
  * The first page immediately supplies margin text/anchors, not empty markers.
@@ -64,11 +67,14 @@ export function useReaderPreviews(
   const effectiveThreads = useMemo(() => {
     const base =
       liveThreads ??
-      (status.isOfflineMode && cachedSource
-        ? (cachedSource.threads as unknown as typeof threads.results)
-        : undefined);
+      (status.isOfflineMode && cachedSource ? cachedSource.threads : undefined);
     if (base === undefined) return undefined;
-    return applyThreadOverlay(base, outbox, articleId, unitIndex);
+    return applyThreadOverlay<OfflineThread | ThreadPreview>(
+      base,
+      outbox,
+      articleId,
+      unitIndex,
+    ).map(threadPreview);
   }, [
     liveThreads,
     status.isOfflineMode,

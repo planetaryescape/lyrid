@@ -1,5 +1,7 @@
+import type { api } from "@marginalia/backend/convex/_generated/api";
 import type { MarkColor, MarkKind } from "@marginalia/backend/mark-colours";
 import type { ReadingCheckpoint } from "@marginalia/backend/reading-activity";
+import type { FunctionArgs } from "convex/server";
 import type { AnnotationKind } from "../margin-kinds";
 
 export interface OfflineSession {
@@ -74,6 +76,8 @@ export interface OfflineThread {
   _id: string;
   articleId: string;
   answerId?: string;
+  model?: string;
+  paragraphEnd?: number;
   mode: "explain" | "simplify" | "define" | "ask" | "article";
   selection: string;
   question?: string;
@@ -198,7 +202,36 @@ export interface OfflineBookUnitRecord {
   syncedAt: number;
 }
 
+export type OfflineAnswer = Omit<
+  FunctionArgs<typeof api.companionThreads.keep>,
+  "articleId" | "unitIndex"
+>;
+export type OfflineLookup = Omit<
+  FunctionArgs<typeof api.lookups.record>,
+  "articleId" | "unitIndex"
+>;
+
 export type OfflineMutationPayload =
+  | {
+      type: "answer.keep";
+      articleId: string;
+      unitIndex?: number;
+      answer: OfflineAnswer;
+    }
+  | {
+      type: "answer.update";
+      articleId: string;
+      unitIndex?: number;
+      threadId: string;
+      turns: OfflineThreadTurn[];
+      model?: string;
+    }
+  | {
+      type: "lookup.record";
+      articleId: string;
+      unitIndex?: number;
+      lookup: OfflineLookup;
+    }
   | {
       type: "highlight.create";
       clientKey: string;

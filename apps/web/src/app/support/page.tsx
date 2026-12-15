@@ -29,6 +29,13 @@ export default function SupportPage() {
         download it while you have a connection and test it with a passage. Keep
         your account signed in so you can unlock your downloads offline.
       </p>
+      <p>
+        On your laptop, open Your account → Offline reading. Turn on Keep unread
+        items on this device and wait for your library to sync. To ask questions
+        offline, open an article and choose Reading settings → Answers → Offline
+        answers. If your browser offers the 2.4 GB download, keep the tab open
+        until it says Ready offline. Try a question before you leave.
+      </p>
       <h2>Look up a word on iPhone or iPad</h2>
       <p>
         Select the word and choose Define. Or tap a paragraph, choose Define and

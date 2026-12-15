@@ -1,3 +1,6 @@
+export const definitionClueQuestion =
+  "Which words in the sentence point to this meaning?";
+
 const sentences = (text: string): string[] =>
   Array.from(
     new Intl.Segmenter("en", { granularity: "sentence" }).segment(text),
@@ -13,7 +16,8 @@ const AROUND = /^[\s.,;:!?"'“”‘’()[\]{}<>«»]+|[\s.,;:!?"'“”‘’(
 export const termOf = (selection: string) => selection.replace(AROUND, "");
 
 /** Where each match of `needle` starts in `text`, ignoring case. */
-function matchStarts(text: string, needle: string): number[] {
+export function matchStarts(text: string, needle: string): number[] {
+  if (!needle) return [];
   const haystack = text.toLowerCase();
   const target = needle.toLowerCase();
   const starts: number[] = [];

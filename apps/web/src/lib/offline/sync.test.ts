@@ -228,6 +228,9 @@ function createFakeAdapter(
     updateNote: vi.fn(async () => {}),
     removeNote: vi.fn(async () => {}),
     keepMarginNote: vi.fn(async () => "srv-t-1"),
+    keepAnswer: vi.fn(async () => "srv-answer"),
+    updateAnswer: vi.fn(async () => {}),
+    recordLookup: vi.fn(async () => {}),
     removeAnswer: vi.fn(async () => {}),
     archiveArticle: vi.fn(async () => {}),
     restoreArticle: vi.fn(async () => {}),
@@ -1014,6 +1017,121 @@ describe("offline outbox", () => {
         content: "Critics say less.",
       },
     });
+  });
+
+  it("syncs a definition and a follow-up added while its answer is being saved, exactly once", async () => {
+    const store = createMemoryStore();
+    const place = { articleId: "a1", unitIndex: 3 };
+    const lookup = {
+      word: "bass",
+      sentence: "She played the bass.",
+      sense: "A musical instrument.",
+      occurrence: 1,
+    };
+    const model = "device:browser";
+    const answer = {
+      answerId: "q1",
+      mode: "define" as const,
+      selection: "bass",
+      occurrence: 1,
+      model,
+      turns: [{ role: "assistant" as const, content: lookup.sense }],
+    };
+    const threadId = offlineTempId("answer", answer.answerId);
+    await enqueue(store, { type: "lookup.record", ...place, lookup });
+    await enqueue(store, { type: "answer.keep", ...place, answer });
+    const adapter = createFakeAdapter({
+      keepAnswer: vi.fn(async () => {
+        await enqueue(store, {
+          type: "answer.update",
+          ...place,
+          threadId,
+          model,
+          turns: [
+            ...answer.turns,
+            { role: "user", content: "Which clue?" },
+            { role: "assistant", content: "Played." },
+          ],
+        });
+        return "saved-thread";
+      }),
+    });
+    expect(
+      (await flushOfflineOutbox(store, adapter, "a-different-reader")).synced,
+    ).toBe(0);
+    const first = await flushOfflineOutbox(store, adapter, "default_user");
+    expect(first.synced).toBe(3);
+    expect(first.remaining).toEqual([]);
+    await flushOfflineOutbox(store, adapter, "default_user");
+    expect(adapter.recordLookup).toHaveBeenCalledExactlyOnceWith({
+      ...place,
+      ...lookup,
+    });
+    expect(adapter.keepAnswer).toHaveBeenCalledExactlyOnceWith({
+      ...place,
+      ...answer,
+    });
+    expect(adapter.updateAnswer).toHaveBeenCalledExactlyOnceWith({
+      threadId: "saved-thread",
+      model,
+      turns: [
+        ...answer.turns,
+        { role: "user", content: "Which clue?" },
+        { role: "assistant", content: "Played." },
+      ],
+    });
+    await enqueue(store, answerRemove(threadId));
+    await flushOfflineOutbox(store, adapter, "default_user");
+    expect(adapter.removeAnswer).toHaveBeenCalledWith({
+      threadId: "saved-thread",
+    });
+  });
+
+  it("retries a dropped save with the same answer identity and sends the pending follow-up to the saved row", async () => {
+    const store = createMemoryStore();
+    const place = { articleId: "a1", unitIndex: 3 };
+    const model = "device:browser";
+    const answer = {
+      answerId: "q1",
+      mode: "ask" as const,
+      selection: "ferry",
+      question: "When?",
+      model,
+      turns: [{ role: "assistant" as const, content: "Noon." }],
+    };
+    await enqueue(store, { type: "answer.keep", ...place, answer });
+    const lost = createFakeAdapter({
+      keepAnswer: vi.fn(async () => {
+        throw new Error("Disconnected");
+      }),
+    });
+    const first = await flushOfflineOutbox(store, lost, "default_user");
+    expect(first.remaining).toHaveLength(1);
+    await enqueue(store, {
+      type: "answer.update",
+      ...place,
+      threadId: offlineTempId("answer", "q1"),
+      model,
+      turns: [
+        ...answer.turns,
+        { role: "user", content: "Where?" },
+        { role: "assistant", content: "The docks." },
+      ],
+    });
+    const retry = createFakeAdapter();
+    expect(
+      (await flushOfflineOutbox(store, retry, "default_user")).remaining,
+    ).toEqual([]);
+    expect(retry.keepAnswer).toHaveBeenCalledWith({ ...answer, ...place });
+    expect(retry.updateAnswer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        threadId: "srv-answer",
+        model,
+        turns: expect.arrayContaining([
+          { role: "assistant", content: "The docks." },
+        ]),
+      }),
+    );
   });
 
   it("deletes a kept margin note that the server may have saved before the answer was lost", async () => {
