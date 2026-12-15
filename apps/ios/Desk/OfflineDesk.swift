@@ -500,6 +500,10 @@ struct OfflineDesk: View {
           Button("Add a source") { visit(AccountReader.root.appending(path: "feeds")) }
             .buttonStyle(DeskButton(primary: true))
           others
+        } else if picks.deal.rest == .finished {
+          Button("Manage sources") { visit(AccountReader.root.appending(path: "feeds")) }
+            .buttonStyle(DeskButton())
+          others
         }
       }
     } else if connected {

@@ -16,6 +16,7 @@ struct AccountDeletion: View {
         )
         .autocorrectionDisabled().textInputAutocapitalization(.characters)
         Button(busy ? "Deleting…" : "Delete my account", role: .destructive, action: remove)
+          .foregroundStyle(DeskColor.loud)
           .disabled(typed != Self.confirmation)
         if let problem { Problem(problem) }
       } footer: {
@@ -40,7 +41,7 @@ struct AccountDeletion: View {
         guard deleted == owner else { throw ReaderError.login }
         account.deleted(deleted, requestedBy: owner)
       } catch {
-        problem = (error as? Refusal)?.reason ?? "Couldn’t delete your account. Try again."
+        problem = error.told("Couldn’t delete your account. Try again.")
         return
       }
     }

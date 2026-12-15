@@ -23,6 +23,7 @@ struct BibleChoice: View {
   @State private var index = 0
   @State private var attempt = 0
   @State private var errorText: String?
+  @State private var openProblem: String?
   @State private var opening = false
 
   var body: some View {
@@ -37,21 +38,25 @@ struct BibleChoice: View {
           Text(passage.title).font(.system(.title2, design: .serif))
           Text("\(passage.reference) · \(Int(passage.minutes.rounded(.up))) min").font(.footnote)
           Text(passage.reason).font(.subheadline)
+          if let openProblem {
+            RetryRow(message: openProblem) { openPassage(passage) }
+          }
           HStack {
             Button(opening ? "Opening…" : "Read now") {
-              opening = true
-              Task {
-                defer { opening = false }
-                do {
-                  let id: String = try await account.invoke(
-                    "action", "actions/bible:openReading", ["reference": passage.reference])
-                  guard opening else { return }
-                  visit(AccountCopy.address(id))
-                } catch { errorText = error.blocking("Couldn’t open this passage.") }
-              }
+              openPassage(passage)
             }.buttonStyle(DeskButton(primary: true))
-            if index > 0 { Button("Previous") { index -= 1 } }
-            if index + 1 < results.passages.count { Button("Another") { index += 1 } }
+            if index > 0 {
+              Button("Previous") {
+                openProblem = nil
+                index -= 1
+              }
+            }
+            if index + 1 < results.passages.count {
+              Button("Another") {
+                openProblem = nil
+                index += 1
+              }
+            }
           }.disabled(opening)
         } else {
           Text("No passage fits. Try a different time, or search for a topic.")
@@ -64,12 +69,29 @@ struct BibleChoice: View {
     .task(id: attempt) {
       guard let time else { return }
       errorText = nil
+      openProblem = nil
       do {
         results = try await account.invoke(
           "action", "actions/bible:suggest", ["question": "", "minutes": time.rawValue])
       } catch {
-        if !Task.isCancelled { errorText = "Couldn’t find a passage. Check your connection." }
+        if !Task.isCancelled {
+          errorText = error.blocking("Couldn’t find a passage.")
+        }
       }
+    }
+  }
+
+  private func openPassage(_ passage: Suggestions.Item) {
+    opening = true
+    openProblem = nil
+    Task {
+      defer { opening = false }
+      do {
+        let id: String = try await account.invoke(
+          "action", "actions/bible:openReading", ["reference": passage.reference])
+        guard opening else { return }
+        visit(AccountCopy.address(id))
+      } catch { openProblem = error.blocking("Couldn’t open this passage.") }
     }
   }
 }

@@ -261,7 +261,9 @@ struct RoomActivity: Decodable {
               "Last marked \(Date(timeIntervalSince1970: time / 1000).formatted(date: .abbreviated, time: .omitted))"
             )
           }
-          if article.aiMarginNotes > 0 { Text("AI margin notes opened · \(article.aiMarginNotes)") }
+          if article.aiMarginNotes > 0 {
+            Text("Marginalia’s notes opened · \(article.aiMarginNotes)")
+          }
           if let time = article.lastImportedAt {
             Text(
               "Readwise imported \(article.importedHighlights) highlights and \(article.importedUnderlines) underlines. Last import \(Date(timeIntervalSince1970: time / 1000).formatted(date: .abbreviated, time: .omitted))."

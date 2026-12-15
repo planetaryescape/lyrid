@@ -28,7 +28,7 @@ import SwiftUI
       try await account.send("scriptureKeeps:keep", args)
       kept = true
     } catch {
-      problem = (error as? Refusal)?.reason ?? "The passage was not kept. Try again."
+      problem = error.told("The passage was not kept. Try again.")
     }
   }
 }

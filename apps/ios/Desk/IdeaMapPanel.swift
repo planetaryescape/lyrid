@@ -8,7 +8,7 @@ struct IdeaMapPanel: View {
   @Environment(\.dismiss) private var dismiss
   @State private var draft = ""
   @State private var working = false
-  @State private var failed = false
+  @State private var saveProblem: String?
   @State private var discard = false
   @State private var remove = false
   @State private var explanation: String?
@@ -63,9 +63,8 @@ struct IdeaMapPanel: View {
             }
           }
           if working { ProgressView("Saving") }
-          if failed {
-            Text("Couldn’t confirm the change. Check the map before trying again.")
-              .font(.callout).foregroundStyle(DeskColor.muted)
+          if let saveProblem {
+            RetryRow(message: saveProblem) { save() }
           }
         }.frame(maxWidth: 600, alignment: .leading).padding().frame(maxWidth: .infinity)
       }
@@ -90,6 +89,7 @@ struct IdeaMapPanel: View {
           }
         }
       }
+      .escape({ if !working { if plain.isEmpty { dismiss() } else { discard = true } } }, when: !discard)
     }
     .interactiveDismissDisabled(working || !plain.isEmpty)
   }
@@ -107,7 +107,7 @@ struct IdeaMapPanel: View {
       if let explanation {
         Text(explanation).textSelection(.enabled)
       } else if explanationFailed {
-        RetryRow(message: "Couldn’t explain this link. Check your connection.") { attempt += 1 }
+        RetryRow(message: "Couldn’t explain this link. Try again.") { attempt += 1 }
       } else {
         ProgressView("Looking at both ideas")
       }
@@ -127,7 +127,7 @@ struct IdeaMapPanel: View {
   private func save() {
     guard !working, account.owner == owner else { return }
     working = true
-    failed = false
+    saveProblem = nil
     Task {
       defer { working = false }
       do {
@@ -149,7 +149,9 @@ struct IdeaMapPanel: View {
           }
           if account.owner == owner { saved(current.reference, nil) }
         }
-      } catch { failed = true }
+      } catch {
+        saveProblem = error.told("Couldn’t confirm the change. Check the map before trying again.")
+      }
     }
   }
 }

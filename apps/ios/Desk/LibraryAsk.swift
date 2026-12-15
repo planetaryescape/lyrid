@@ -275,7 +275,7 @@ struct LibraryAsk: View {
               }.id("waiting")
             }
             if let problem = thread.problem {
-              Text(problem).font(.subheadline).foregroundStyle(DeskColor.pencil).id("problem")
+              Problem(problem).id("problem")
             }
           }
           .frame(maxWidth: 712, alignment: .leading).padding(24).frame(maxWidth: .infinity)
@@ -297,6 +297,7 @@ struct LibraryAsk: View {
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
       }
+      .escape { dismiss() }
       .navigationDestination(for: BookRoute.self) { book in
         BookChapters(articleID: book.id, title: book.title, open: open)
       }
@@ -305,7 +306,10 @@ struct LibraryAsk: View {
         isPresented: Binding(
           get: { opening.failure != nil }, set: { if !$0 { opening.failure = nil } })
       ) {
-        Button("OK", role: .cancel) {}
+        if opening.retriable {
+          Button("Try again") { opening.again() }
+        }
+        Button("Cancel", role: .cancel) {}
       } message: {
         Text(opening.failure ?? "")
       }
@@ -341,7 +345,7 @@ struct LibraryAsk: View {
       HStack {
         if item.local { Text("From your downloads").foregroundStyle(DeskColor.pencil) }
         Spacer()
-        ReadingSupport.report
+        ReadingSupport.report.frame(minHeight: 44)
       }.font(.footnote)
       ForEach(item.articles) { row in
         Button {

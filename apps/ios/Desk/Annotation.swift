@@ -264,6 +264,12 @@ struct AnnotationSheet: View {
             remark.invitation, text: $draft, prompt: .quiet(remark.invitation), axis: .vertical
           ).lineLimit(2...10).disabled(busy)
           Button("Save", action: reply).disabled(busy || draft.trimmed.isEmpty)
+          if busy {
+            HStack(spacing: 8) {
+              ProgressView()
+              Text("Saving…").font(.subheadline).foregroundStyle(DeskColor.muted)
+            }
+          }
           if let problem { Problem(problem) }
         }
         Section {
@@ -330,13 +336,13 @@ struct AnnotationSheet: View {
 
   private var stepping: [KeyAction] {
     let notes = story.remarksInOrder
-    let leave = KeyAction("Close", .escape, run: close)
-    guard let place = notes.firstIndex(where: { $0.id == remark.id }) else { return [leave] }
+    let leave = KeyAction.close(close)
+    guard let place = notes.firstIndex(where: { $0.id == remark.id }) else { return leave }
     let go = { (next: Int) in if notes.indices.contains(next) { step(notes[next]) } }
     return [
       KeyAction("Next note", "m") { go(place + 1) },
-      KeyAction("Previous note", "m", .shift) { go(place - 1) }, leave,
-    ]
+      KeyAction("Previous note", "m", .shift) { go(place - 1) },
+    ] + leave
   }
 
   @ViewBuilder private var steps: some View {
@@ -373,19 +379,14 @@ struct AnnotationSheet: View {
 
   private func library(_ reference: Reference) -> some View {
     Section("In your library") {
-      Button {
-        dismiss()
-        visit(AccountCopy.address(reference._id))
-      } label: {
-        VStack(alignment: .leading, spacing: 4) {
-          Text(reference.title).font(.system(.body, design: .serif))
-          Text(
-            [
-              reference.estimatedReadMinutes.map { "\(Int($0.rounded(.up))) min" },
-              reference.read ? "read" : "unread",
-            ].compactMap { $0 }.joined(separator: " · ")
-          ).font(.caption).foregroundStyle(DeskColor.muted)
-        }
+      VStack(alignment: .leading, spacing: 4) {
+        Text(reference.title).font(.system(.body, design: .serif))
+        Text(
+          [
+            reference.estimatedReadMinutes.map { "\(Int($0.rounded(.up))) min" },
+            reference.read ? "read" : "unread",
+          ].compactMap { $0 }.joined(separator: " · ")
+        ).font(.caption).foregroundStyle(DeskColor.muted)
       }
       if reference.saved {
         Label("Saved", systemImage: "checkmark").foregroundStyle(DeskColor.soft)

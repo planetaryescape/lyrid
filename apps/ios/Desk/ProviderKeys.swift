@@ -193,6 +193,7 @@ struct ProviderKeys: View {
           Button("Review access") { connecting = provider }
         }
         Button("Remove key", role: .destructive) { removing = provider }
+          .foregroundStyle(DeskColor.loud)
       } else {
         SecureField(
           "\(provider.name) API key", text: draft(provider),

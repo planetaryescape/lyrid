@@ -116,10 +116,14 @@ struct StudySourceSheet: View {
           } else if loading {
             ProgressView("Loading the saved source…")
           } else if failed {
-            Problem("This source could not load. Check your connection and try again.")
+            Problem("This source couldn’t load. Try again.")
             Button("Try again") { Task { await load() } }.buttonStyle(DeskButton())
           } else {
-            Problem("This saved source is unavailable. Close the study and open it again.")
+            Problem("This saved source is unavailable right now.")
+            HStack(spacing: 12) {
+              Button("Try again") { Task { await load() } }.buttonStyle(DeskButton())
+              Button("Close") { dismiss() }.buttonStyle(DeskButton())
+            }
           }
         }
         .frame(maxWidth: 620, alignment: .leading).padding(24).frame(maxWidth: .infinity)

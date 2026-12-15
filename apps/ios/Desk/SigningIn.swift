@@ -263,7 +263,9 @@ struct AuthenticatorCodes: View {
                 if await methods.stopCodes(password: password, account) { dismiss() }
                 password = ""
               }
-            }.disabled(password.isEmpty)
+            }
+            .foregroundStyle(DeskColor.loud)
+            .disabled(password.isEmpty)
           } else {
             Button("Set up codes") {
               Task {
