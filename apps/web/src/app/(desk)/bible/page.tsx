@@ -5,9 +5,13 @@ export default function BiblePage() {
   return (
     <Suspense
       fallback={
-        <p className="px-5 py-10" role="status">
-          Opening Bible study…
-        </p>
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="px-5 py-10 outline-none"
+        >
+          <p role="status">Opening Bible study…</p>
+        </main>
       }
     >
       <BibleStudy />

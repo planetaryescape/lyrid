@@ -1,4 +1,5 @@
 "use client";
+import "./zod-config";
 import { ConvexProviderWithAuth, ConvexReactClient } from "convex/react";
 import { MotionConfig } from "framer-motion";
 import { type ReactNode, useCallback } from "react";

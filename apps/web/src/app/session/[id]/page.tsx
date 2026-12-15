@@ -30,10 +30,14 @@ export default function SessionPage() {
 
   if (session === null) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center gap-4">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="min-h-dvh flex flex-col items-center justify-center gap-4 outline-none"
+      >
         <p>This session isn't here.</p>
         <Link href="/">Back to Desk</Link>
-      </div>
+      </main>
     );
   }
   return null;

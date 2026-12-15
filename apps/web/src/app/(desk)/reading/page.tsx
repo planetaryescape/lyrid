@@ -16,7 +16,11 @@ function ReadingRoom() {
     useSearchParams().get("tab") === "dictionary" ? "dictionary" : "stats";
   useTabKeys(TABS, tab);
   return (
-    <main className="mx-auto w-full max-w-[1180px] px-5 md:px-10 pt-[clamp(0.75rem,4vh,3rem)] pb-10">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="mx-auto w-full max-w-[1180px] px-5 md:px-10 pt-[clamp(0.75rem,4svh,3rem)] pb-10 outline-none"
+    >
       <div className="max-w-[680px]">
         <h1 className="mb-6 font-serif font-light tracking-tight text-[clamp(2rem,4vw,3.5rem)] leading-tight">
           Your reading

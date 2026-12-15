@@ -21,7 +21,11 @@ export function LegalPage({
           Marginalia
         </Link>
       </header>
-      <main className="mx-auto max-w-3xl px-5 pb-16 pt-10 sm:px-10 sm:pt-16">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="mx-auto max-w-3xl px-5 pb-16 pt-10 outline-none sm:px-10 sm:pt-16"
+      >
         <h1 className="font-serif text-4xl sm:text-5xl text-balance">
           {title}
         </h1>
