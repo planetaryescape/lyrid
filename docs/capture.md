@@ -27,8 +27,10 @@ Chromium with the built extension loaded on 2026-12-14
    article is sent after reconnecting, including after a browser restart.
 6. **Connecting uses the reader's own sign-in.** The extension asks your reader
    for a token for the account already signed in there; you never see it.
-7. **Nothing else is watched.** No history, tabs, cookie or all-sites
-   permission. Reading a page's text needs no broad permission.
+7. **The tick checks addresses Chrome makes available.** When you switch
+   tabs or load a page, the extension can send its address to your reader
+   to check whether you saved it. It extracts article text only on a save.
+   See the [extension privacy policy](capture-privacy.md).
 
 ## Install and connect
 
@@ -89,7 +91,7 @@ token can only go to the reader itself.
   page is left. The reader origin is requested at connect and can be revoked in
   Chromium's extension settings.
 - The token is created on your reader for the signed-in account, named
-  **Chrome extension**, and appears under **Account → Connected apps**. Revoke
+  **Chrome extension**, and appears under **Sources → Sending from other apps**. Revoke
   it there and the extension stops working. It is kept in extension-local
   storage, never sync storage, page messages, URLs or logs. Local storage is
   not encrypted; someone with your browser profile or extension debugging can
@@ -97,7 +99,7 @@ token can only go to the reader itself.
 - Article HTML, title, author and source URL are private local data, sent only
   to your reader through its API. The extension never renders the extracted
   HTML.
-- The outbox holds at most **20 items and 6 MB**. A full queue refuses a new
+- Pending articles and saved receipts share the outbox limit of **20 items and 6 MB**. A full queue refuses a new
   save without evicting an older one. Pending saves have no automatic expiry,
   and removing the extension, clearing its data or losing the profile can lose
   them. This is not a backup.
@@ -128,7 +130,7 @@ session cookie the reader already set, and a header a web page cannot send
 without CORS. The route, in `apps/web/src/app/api/reader/extension-token`, asks
 Convex to create an ordinary personal API token for the signed-in reader. No
 new backend function, schema or auth flow is involved; the token is the same
-kind you can create by hand under **Account → Connected apps**, and the
+kind you can create by hand under **Sources → Sending from other apps**, and the
 extension then uses only the documented [API](api.md).
 
 A signed-out reader gets a 401; the setup page opens the reader's sign-in and

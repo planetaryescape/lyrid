@@ -265,10 +265,21 @@ try {
   await waitFor("the setup form", () =>
     options.$eval("#setup", (node) => !(node as HTMLElement).hidden),
   );
-  await options.evaluate((origin) => {
-    const input = document.getElementById("origin") as HTMLInputElement;
-    input.value = origin;
-  }, readerUrl);
+  const editReader = (value: string) =>
+    options.evaluate((address) => {
+      const input = document.getElementById("origin") as HTMLInputElement;
+      input.value = address;
+      input.dispatchEvent(new Event("input"));
+      return document.querySelector("#privacy")?.getAttribute("href");
+    }, value);
+  check(
+    "an invalid reader has no privacy link",
+    (await editReader("https://example.org/path")) === null,
+  );
+  check(
+    "the privacy link follows the reader before connection",
+    (await editReader(readerUrl)) === `${readerUrl}/privacy`,
+  );
   if (knownToken) {
     await options.evaluate(
       async ({ origin, token }) => {
