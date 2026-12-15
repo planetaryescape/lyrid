@@ -54,7 +54,7 @@ struct ReadingSections {
   private(set) var adding = false
   private(set) var problem: String?
   private(set) var notice: String?
-  var telling: Bool { problem != nil || notice != nil || adding }
+  var telling: Bool { problem != nil || notice != nil || adding || writing }
   @ObservationIgnored private var asked = Set<Int>()
   @ObservationIgnored private var sections: ReadingSections?
   nonisolated static let pause = Duration.seconds(8)
