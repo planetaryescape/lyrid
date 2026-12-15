@@ -91,6 +91,22 @@ AI chooses references and writes commentary; it never supplies the Scripture tex
 
 Turn Bible reading off in **Your account** to remove its discovery controls and block passage access. This does not delete saved passages or notes; enable it again to reopen them. Existing personal notes can still appear in your Notes collection.
 
+## Which editions open on iPhone and iPad
+
+The mobile reader uses the [World English Bible](https://ebible.org/eng-web/copyright.htm) for study, whole-verse marks and narration. When you have a connection, you can also open the following editions if [YouVersion](https://developers.youversion.com/error-codes) still lists them for Marginalia.
+
+| Edition | Version ID |
+| --- | --- |
+| [Berean Standard Bible](https://berean.bible/terms.htm) | 3034 |
+| New American Standard Bible 2020 and 1995 | 2692 and 100 |
+| Amplified Bible | 1588 |
+| La Biblia de las Américas | 89 |
+| Nueva Biblia de las Américas | 103 |
+
+On 15 December 2026 the live service returned all six IDs with attribution. The [mobile reader](../apps/ios/Desk/EditionDisplay.swift) limits requests to these editions, including comparisons and saved passages. If you open a passage saved from another web edition, the app shows the same reference in the World English Bible. Your choice on the web stays the same.
+
+On the web, highlighting words or attaching a note saves the selection with the mark. Listening and voice previews use the public-domain text even when another edition is on screen. If that source is missing, playback stops.
+
 ## Translation and availability
 
 The **World English Bible (WEB)** remains the public-domain study source and a directly readable edition. Licensed editions use the normal reader and a policy-limited shared HTTP cache, never a silent WEB substitution. See the [direct access research](research/bible-direct-access.md) for provider-specific access and obligations.

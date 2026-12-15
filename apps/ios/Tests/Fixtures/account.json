@@ -1,7 +1,7 @@
 {
   "action actions/addArticleByUrl:add": {"alreadyExists":false,"articleId":"000000000000000000010024articles"},
   "action actions/addText:add": {"articleId":"000000000000000000010619articles"},
-  "action actions/bible:catalogue": [{"id":4242,"language":"en","title":"Sample Study Edition"}],
+  "action actions/bible:catalogue": [{"id":3034,"language":"en","title":"Berean Standard Bible"}],
   "action actions/bible:defineEnglishWord": {"entries":[{"license":{"name":"CC BY-SA 3.0","url":"https://creativecommons.org/licenses/by-sa/3.0"},"meanings":[{"definitions":["The raised floor at the gate of a lock."],"partOfSpeech":"noun"}],"phonetic":"/sɪl/","sourceUrls":["https://en.wiktionary.org/wiki/sill"]}],"word":"sill"},
   "action actions/bible:explainOriginalWord": {"explanation":"Here the word names what was there at the start.","reference":"John 1:1","wordIndex":0},
   "action actions/bible:openReading": "000000000000000000010512articles",
@@ -14,7 +14,7 @@
   "action actions/summarize:generate": null,
   "action apiTokens:create": {"id":"00000000000000000010573apiTokens","token":"mrg_YD6dlxDzCZL1X14-1eBfaNTZOOJR-0A1lekSonn4Ysg"},
   "action articles:requestReannotate": "scheduled",
-  "action bibleReading:readComparison": {"fontCss":"p { margin: 0 }","panes":[{"abbreviation":"SSE","copyright":"Invented for tests","html":"<p><span class=\"yv-v\" v=\"1\"></span><span class=\"yv-vlbl\">1</span>Invented line 1 of chapter 1 in JHN, written for tests.</p><p><span class=\"yv-v\" v=\"2\"></span><span class=\"yv-vlbl\">2</span>Invented line 2 of chapter 1 in JHN, written for tests.</p><p><span class=\"yv-v\" v=\"3\"></span><span class=\"yv-vlbl\">3</span>Invented line 3 of chapter 1 in JHN, written for tests.</p><p><span class=\"yv-v\" v=\"4\"></span><span class=\"yv-vlbl\">4</span>Invented line 4 of chapter 1 in JHN, written for tests.</p>","id":4242,"language":"en","publisher":"Version and publisher information","publisherUrl":"https://www.bible.com/versions/4242","reference":"John 1:1-4","title":"Sample Study Edition"}],"reference":"John 1:1-4","token":"73b233d0-0d88-4a02-8722-c813b384a5a9"},
+  "action bibleReading:readComparison": {"fontCss":"p { margin: 0 }","panes":[{"abbreviation":"BSB","copyright":"Invented for tests","html":"<p><span class=\"yv-v\" v=\"1\"></span><span class=\"yv-vlbl\">1</span>Invented line 1 of chapter 1 in JHN, written for tests.<span class=\"yv-n f\">A note from the comparison edition.</span></p><p><span class=\"yv-v\" v=\"2\"></span><span class=\"yv-vlbl\">2</span>Invented line 2 of chapter 1 in JHN, written for tests.</p><p><span class=\"yv-v\" v=\"3\"></span><span class=\"yv-vlbl\">3</span>Invented line 3 of chapter 1 in JHN, written for tests.</p><p><span class=\"yv-v\" v=\"4\"></span><span class=\"yv-vlbl\">4</span>Invented line 4 of chapter 1 in JHN, written for tests.</p>","id":3034,"language":"en","publisher":"Version and publisher information","publisherUrl":"https://www.bible.com/versions/3034","reference":"John 1:1-4","title":"Berean Standard Bible"}],"reference":"John 1:1-4","token":"73b233d0-0d88-4a02-8722-c813b384a5a9"},
   "action companion:respond": "The table was printed for the quay, so it missed the lock [¶5].",
   "action feeds:pollNow": 1,
   "action library:ask": {"text":"Two of your articles agree that a gauge needs a witness: [The harbour that learned to listen](/read/000000000000000000010024articles) and [Lanterns on the ridge road](/read/000000000000000000010033articles)."},

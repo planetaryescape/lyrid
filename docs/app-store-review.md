@@ -1,10 +1,11 @@
-# App Privacy and content rights still need confirmation
+# Apple has the privacy details for Marginalia 1.0
 
-On 15 December 2026, I checked Marginalia 1.0 against Apple’s [App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/). Apple marked [build 19](https://appstoreconnect.apple.com/apps/6846271739/testflight/ios/18f98cc6-bd78-4f84-841f-9b28ca624988) valid. Both TestFlight groups have access. [App Store Connect](https://appstoreconnect.apple.com/apps/6846271739/distribution/ios/version/inflight) has that build selected for 1.0 and shows the public version in preparation.
+On 15 December 2026, I checked Marginalia 1.0 against Apple’s [App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/). Apple validated [build 19](https://appstoreconnect.apple.com/apps/6846271739/testflight/ios/18f98cc6-bd78-4f84-841f-9b28ca624988) for both TestFlight groups. Check the [version page](https://appstoreconnect.apple.com/apps/6846271739/distribution/ios/version/inflight) for the build Apple will review.
 
-- The English UK listing has a description, subtitle, keywords, support and privacy links, copyright and the Books and Reference categories. Apple processed five iPhone and four iPad screenshots. The app is free in the 175 selected territories. The age questionnaire declares unrestricted web access and occasional mature material in reading content.
+- The English UK listing has a description, subtitle, keywords, support and privacy links, copyright and the Books and Reference categories. The age questionnaire declares unrestricted web access and occasional mature material in reading content.
+- The app is free in the 175 selected territories. [App Compliance](https://appstoreconnect.apple.com/apps/6846271739/distribution/compliance) shows missing information for the mainland China security assessment and generated content declaration. Apple [holds distribution there](https://developer.apple.com/help/app-store-connect/manage-compliance-information/view-china-mainland-compliance-information) while it checks the filings. The other territories can launch separately. Check the registration and publication permits on that page before offering books there.
 - Two non-owner accounts each have an original sample article, note, highlight and two-chapter book. Both signed in and out through fresh browser sessions on an iPad simulator. The credentials and account deletion instructions are in Apple’s private review fields.
-- The [App Privacy questionnaire](https://appstoreconnect.apple.com/apps/6846271739/distribution/privacy) needs an authenticated browser. Compare the answers below with the operating services and publish them. The rights holder needs to confirm territorial coverage for the third-party content and its permitted uses.
+- On 15 December I published the [App Privacy answers](https://appstoreconnect.apple.com/apps/6846271739/distribution/privacy), reloaded the page and compared all twelve categories and purposes with the app manifest. Apple shows the answers as published.
 
 ## These checks can block review
 
@@ -22,7 +23,7 @@ On 15 December 2026, I checked Marginalia 1.0 against Apple’s [App Review Guid
 
 Apple’s privacy requirements and processor agreements need separate checks. See the [ICO guidance on controllers and processors](https://ico.org.uk/for-organisations/uk-gdpr-guidance-and-resources/accountability-and-governance/contracts-and-liabilities-between-controllers-and-processors-multi/when-is-a-contract-needed-and-why-is-it-important/). Review the handling of sensitive passages and notes, including those that could reveal religion or health information. The operator needs to verify the lawful basis and any applicable special-category conditions before opening the service to others.
 
-## Which permissions still need evidence
+## The mobile catalogue uses editions with worldwide rights
 
 Apple asks about [content rights in each country or region](https://developer.apple.com/help/app-store-connect/reference/app-information/app-information/). The [review guidelines](https://developer.apple.com/app-store/review/guidelines/#intellectual-property) also cover access to third-party services. I checked these sources on 15 December 2026.
 
@@ -30,12 +31,12 @@ Apple asks about [content rights in each country or region](https://developer.ap
 | --- | --- | --- |
 | Four English voices | The [speech code](https://github.com/gradium-ai/xn-ptts/blob/8ca8cb0bb553eea63c2fa5c14646beffa6b67086/README.md#license) and the weights have separate terms. The [31M English model](https://huggingface.co/gradium/phonon-31m-en) and [voice files](https://huggingface.co/gradium/phonon-voices) list Apache 2.0. | Match the [bundled model](../apps/ios/Scripts/voices.sh) to the [notice](../apps/ios/Desk/ReadingLicenses.txt). Recheck the terms if the model changes. |
 | Offline answers, dictionary and fonts | The [optional Gemma download](https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm) lists Apache 2.0. The [dictionary notice](../apps/web/public/dictionary/OpenEnglishWordnet.txt) records the source and changes. The app includes [notices for four typefaces](../apps/ios/Desk/Type/OFL.txt). | Keep the notices with the distributed files. Confirm the download host permits the intended use. |
-| Licensed Bible editions | The [earlier licence check](research/bible-direct-access.md) recorded publisher agreements. The [reader](bible-reading.md) uses a separate public-domain text for study. | Match each enabled edition and territory to the current agreement. Check the [YouVersion terms](https://platform.youversion.com/terms) for storage, display and chat. |
+| Bible editions | [The app](../apps/ios/Desk/BibleShelf.swift) checks the [YouVersion catalogue](https://developers.youversion.com/error-codes) against the six online editions listed in [Bible reading](bible-reading.md#which-editions-open-on-iphone-and-ipad). A saved web edition outside that list opens in the World English Bible. | Check the [platform terms](https://platform.youversion.com/terms), publisher permission for mobile distribution, territory, attribution and reporting before adding a version. Test both sides of a comparison, including headings and footnotes. Keep permission records private. |
 | Publisher pages and reading lists | Readers choose the material. The [import guide](reading-services.md#choose-how-to-bring-in-your-reading-list) distinguishes account connections from exported files. | Confirm which terms permit retrieval, offline copies, narration and processing by a provider. Retain evidence for each service. |
 
-## The data declarations need a final comparison with production
+## The app reports twelve linked data types and no tracking
 
-The [app manifest](../apps/ios/Desk/PrivacyInfo.xcprivacy) declares these categories as linked to the reader, with no tracking. Use [Apple’s data definitions](https://developer.apple.com/app-store/app-privacy-details/) when completing App Store Connect. The answers cover the app, its embedded account pages and its partners. Reconcile them with actual processing and retention before publishing.
+The [app manifest](../apps/ios/Desk/PrivacyInfo.xcprivacy) declares these categories as linked to the reader, with no tracking. The [answers](https://developer.apple.com/app-store/app-privacy-details/) cover the app, its embedded account pages and its partners. Check for changes in processing and retention with each release.
 
 | Data category | Declared use | Evidence |
 | --- | --- | --- |
@@ -44,6 +45,7 @@ The [app manifest](../apps/ios/Desk/PrivacyInfo.xcprivacy) declares these catego
 | Browsing history and other user content | App functionality and personalization | Saved links, documents, reading history, annotations, reader writing and kept answers |
 | Emails or text messages | App functionality | [Readwise import](../packages/backend/convex/actions/readwiseSync.ts) supports email items with author, title and content |
 | Search history | App functionality | [Query embeddings](../packages/backend/convex/queryEmbeddings.ts) stores readable queries with a reader ID. Cache reuse expires, but later writes drive cleanup. The reuse period does not guarantee erasure. |
+| Coarse location | App functionality | [Vercel](https://vercel.com/legal/privacy-notice) estimates the city and country from the IP address on the embedded account pages. The [privacy policy](../apps/web/src/app/privacy/page.tsx) explains this. |
 | Other data types | App functionality | Preferences, encrypted connection credentials and service settings |
 | Other diagnostic data and performance data | App functionality | [Document import errors](../packages/backend/convex/documentImports.ts) and [speech timings](../packages/backend/convex/speech.ts) |
 
@@ -52,6 +54,12 @@ The [app manifest](../apps/ios/Desk/PrivacyInfo.xcprivacy) declares these catego
 - Device narration reads text. It needs no recording permission. The in-page English dictionary, four bundled voices, local inference and device authentication work independently of account providers. A saved answer, note or account dictionary entry can still sync. Verify that the same distinction appears in release copy.
 - Downloading Gemma contacts Hugging Face and its file hosts. Check [their privacy policy](https://huggingface.co/privacy), delivery terms and any intermediary logs. Confirm whether a separate hosting arrangement is required. Record how readers can opt out and remove the file.
 - Test a reader with no approved providers, one approved service, explicit opt-in, a disconnected key, a paused plan and a revoked integration. Verify that background annotations, search indexing and speech preparation respect the same choice as foreground answers. The [operator guide](reading-services.md) lists the controls.
+
+## A screenshot exposed a missing line
+
+On an iPhone 17 Pro simulator the opening sentence of *The Morning Ferry* lost its last four words after the text wrapped around a large initial. Selecting the paragraph still showed the complete sentence. [The reader](../apps/ios/Desk/PassageText.swift) now measures the text with the same space reserved for the letter that it uses when drawing. The [layout test](../apps/ios/Tests/PageSpreadTests.swift) checks that the final word and the initial fit at three widths.
+
+When changing the gallery, compare the first three screenshots at search size. Check the [device sizes](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications/) and use [Device Preview](https://developer.apple.com/help/app-store-connect/manage-app-information/manage-your-app-store-assets) to check the header. Keep the previous images in Asset Library. Change their [placements](https://developer.apple.com/documentation/appstoreconnectapi/placing-assets-on-your-app-store-surfaces) to update the listing.
 
 ## Test the offline models on a phone before you rely on them
 
