@@ -1,3 +1,4 @@
+import "./zod-config";
 import { passkeyClient } from "@better-auth/passkey/client";
 import { convexClient } from "@convex-dev/better-auth/client/plugins";
 import { twoFactorClient } from "better-auth/client/plugins";
