@@ -93,25 +93,26 @@ struct PassageDefinition: View {
     .task(
       id: Lookup(context: context, attempt: attempt, owner: account.owner, deviceOnly: deviceOnly)
     ) {
-      if let context, answer == nil { await define(context) }
-    }
-    .task(id: context) {
       guard let context else { return }
-      do {
-        let words = try await EnglishDictionary.shared.meanings(in: context)
-        try Task.checkCancellation()
-        entries = words
-      } catch {
-        guard !Task.isCancelled else { return }
-        entries = []
-        dictionaryUnavailable = true
+      if entries == nil {
+        do {
+          let words = try await EnglishDictionary.shared.meanings(in: context)
+          try Task.checkCancellation()
+          entries = words
+        } catch {
+          guard !Task.isCancelled else { return }
+          entries = []
+          dictionaryUnavailable = true
+        }
       }
+      if answer == nil { await define(context) }
     }
   }
 
   @ViewBuilder private func entry(_ context: DefinitionContext) -> some View {
     let line = context.passage(expanded: moreContext)
-    let previews = answer == nil ? WordMeaning.preview(entries ?? []) : []
+    let choices = WordMeaning.preview(entries ?? [])
+    let previews = answer == nil || choices.count > 1 ? choices : []
     VStack(alignment: .leading, spacing: 9) {
       if context.word.count <= 64 {
         Text(context.word).font(
@@ -195,8 +196,8 @@ struct PassageDefinition: View {
           }.padding(.vertical, 10)
         } label: {
           Text(
-            answer == nil
-              ? "Other meanings (\(remaining.count))" : "Dictionary meanings (\(entries.count))"
+            previews.isEmpty
+              ? "Dictionary meanings (\(entries.count))" : "Other meanings (\(remaining.count))"
           )
           .font(.subheadline.weight(.medium)).frame(minHeight: 44)
         }
@@ -307,7 +308,8 @@ struct PassageDefinition: View {
               context.request(title: story.title, sync: story.sync))
           }
           : nil,
-        device: OfflineModels.shared.available ? { try await context.onDevice() } : nil)
+        device: OfflineModels.shared.available
+          ? { try await context.onDevice(meanings: entries ?? []) } : nil)
       try Task.checkCancellation()
       guard owner == account.owner else { return }
       let local = plan || result.onDevice
@@ -333,10 +335,14 @@ struct PassageDefinition: View {
 }
 
 extension DefinitionContext {
-  func onDevice() async throws -> String {
-    try await Insights.localAnswer(
-      instructions: Companion.definitionInstructions, input: Companion.definitionPrompt(self)
-    ).text
+  func onDevice(meanings: [WordMeaning]) async throws -> String {
+    let reply = try await Insights.localAnswer(
+      instructions: Companion.definitionInstructions,
+      input: Companion.definitionPrompt(self, meanings: meanings),
+      definition: true)
+    let entry = Self.sense(reply.text)
+    guard !entry.isEmpty, entry != sentence else { throw LocalModelError.empty }
+    return entry
   }
 }
 
