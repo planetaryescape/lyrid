@@ -106,6 +106,7 @@ struct TypeSample: View {
       line: "What stays with us when we close a book? Some of it waits in the margin.",
       choice: choice, size: size, opening: true
     )
+    .fixedSize(horizontal: false, vertical: true)
     .padding(.vertical, 8).allowsHitTesting(false)
   }
 }

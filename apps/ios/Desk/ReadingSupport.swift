@@ -11,13 +11,17 @@ enum ReadingSupport {
   }
 
   static var report: some View {
-    Menu("Report an answer", systemImage: "flag") {
+    Menu {
       Section {
         Link("Email support", destination: email)
         copyAddress
       } footer: {
         Text("Choose what to share. No reading text is attached.")
       }
+    } label: {
+      Label("Report an answer", systemImage: "flag")
+        .frame(minWidth: 44, minHeight: 44)
+        .contentShape(Rectangle())
     }
   }
 }

@@ -237,11 +237,15 @@ struct PassageDefinition: View {
       : AnyLayout(HStackLayout(spacing: 24))
     return layout {
       if let followUp, canAsk {
-        Button("Ask a follow-up", systemImage: "text.bubble") {
+        Button {
           let current = thread ?? found
           settled?(current)
           followUp(current)
-        }.frame(minHeight: 44)
+        } label: {
+          Label("Ask a follow-up", systemImage: "text.bubble")
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
       }
       if let settled {
         if kept {
@@ -249,10 +253,7 @@ struct PassageDefinition: View {
             .foregroundStyle(DeskColor.soft)
             .frame(minHeight: 44)
         } else {
-          Button(
-            found.localOnly == true ? "Keep on device" : "Keep in the margin",
-            systemImage: "bookmark"
-          ) {
+          Button {
             var done = found
             done.kept = true
             done.dirty = done.localOnly != true
@@ -260,7 +261,14 @@ struct PassageDefinition: View {
             settled(done)
             library.save()
             kept = true
-          }.frame(minHeight: 44)
+          } label: {
+            Label(
+              found.localOnly == true ? "Keep on device" : "Keep in the margin",
+              systemImage: "bookmark"
+            )
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+          }
         }
       }
     }.font(.subheadline.weight(.medium))
