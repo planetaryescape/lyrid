@@ -75,6 +75,12 @@ struct Margin: View {
           cards { $0 != answer }
           older
         }
+        .onScrollGeometryChange(for: CGFloat.self) { geometry in
+          geometry.containerSize.height - geometry.contentInsets.bottom
+        } action: { previous, height in
+          guard height < previous, let composing else { return }
+          view.scrollTo(ThreadCard.compose(composing), anchor: .bottom)
+        }
         .task(id: continuing) {
           guard let continuing else { return }
           view.scrollTo(ThreadCard.compose(continuing), anchor: .bottom)

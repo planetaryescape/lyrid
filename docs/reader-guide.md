@@ -86,9 +86,9 @@ With an OpenRouter key, you can choose three models under **Marginalia** for new
 
 ## Listen from your place
 
-Choose **Listen** to start at the reading line. From the top you’ll hear the title and author. In reading settings (`,`), open **Listen** and compare voices on the same passage. A sample pauses playback until you leave the tab or close settings. A change of voice takes effect on the next passage. Account voices follow your account across devices. If one fails, choose **Retry** or select another voice.
+Choose **Listen** to start at the reading line. From the top you’ll hear the title and author. In reading settings (`,`), open **Voices** and compare voices on the same passage. A sample pauses playback until you leave the tab or close settings. A change of voice takes effect on the next passage. Account voices follow your account across devices. If one fails, choose **Retry** or select another voice.
 
-- **Maeve**, **Hugh**, **Zoey** and **Miles** read English on the device. The first listen downloads about 71 MB. Choose **Change voice** to compare them. Wait for **Ready** before going offline.
+- **Maeve**, **Hugh**, **Zoey** and **Miles** read English on the device. Choose **Download all four voices** to save about 71 MB now, or start listening to download them as you go. Wait for **English voices are ready offline** before a flight. During playback, choose **Change voice** to switch.
 - **Device voice** uses a voice installed on this device. Leave **Prepare this text with AI** off for local speech. If you turn it on, the connected model receives passages for punctuation, table labels and code explanations. Model charges can apply.
 - **Account voices** use a connected service. Samples and playback can cost money. The hourly estimates exclude [text preparation](listen/narration-preparation.md). Check the provider’s price before you listen. Open **Your account → Reading aloud** to manage [voice providers](reading-services.md).
 

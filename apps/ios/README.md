@@ -154,6 +154,12 @@ With a keyboard:
 - In Library, Notes, Sources and the dictionary, press J and K to move through the list, Return to open an item, `/` to search and `[` or `]` to change shelf or tab.
 - In a Bible passage, the edition and the comparison now sit under the passage name, so the first verse is closer. The edition picker marks the one you are reading.
 
+## Ask about a definition and move between notes in build 19
+
+On iPhone, choose **Ask a follow-up** after a definition. The question field stays above the keyboard, even at large text sizes.
+
+On an iPad with a keyboard, tap a paragraph and write a note. Press **Command-Period** to close the margin. Press **M** to open the next note or **Shift-M** to go back. While you type, the letters go into your note.
+
 ## Check an upgrade and release
 
 Run `xcodegen generate` from this directory. Open the Marginalia scheme and run the tests on an iPhone simulator with signing enabled. `JourneyTests` opens every screen with recorded replies. Its share sheet test opens example.com in Safari, so it needs a connection. On iPad the journeys leave out the two audits that change the text size, because they freeze Apple’s tab bar on iPadOS 26.1. Changing the text size in Settings does not freeze it. Set `TEST_RUNNER_JOURNEY_THEME` to `paper`, `sepia` or `ink` to choose the theme, `TEST_RUNNER_JOURNEY_TEXT` to a content size category for large text, and `TEST_RUNNER_JOURNEY_AUDIT=1` for an accessibility audit. To check the hidden browser against a real site, set `TEST_RUNNER_MARGINALIA_ARTICLE_URL` to an article that refuses downloads. The app, share extension and widgets need the same Keychain access group. If you change teams, update the prefix in Shared/Inbox.swift and the web domain association file too. The first upgrade from build 1 copies the old JSON library into SQLite, verifies the rows and keeps the original file.
