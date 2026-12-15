@@ -200,6 +200,15 @@ import XCTest
     record("The dictionary on night paper")
   }
 
+  private func checkFollowUp(file: StaticString = #filePath, line: UInt = #line) {
+    let field = app.descendants(matching: .any)["margin.question"].firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 10), file: file, line: line)
+    let keyboard = app.keyboards.firstMatch
+    XCTAssertTrue(keyboard.waitForExistence(timeout: 10), file: file, line: line)
+    XCTAssertLessThanOrEqual(field.frame.maxY, keyboard.frame.minY, file: file, line: line)
+    XCTAssertTrue(field.isHittable, file: file, line: line)
+  }
+
   func testDefineFromThePageStaysWithTheSecondOccurrence() throws {
     app.launchArguments += ["-deskTheme", "sepia", "-scale", "1"]
     let line = "A bass. I played the bass. The band joined."
@@ -236,10 +245,7 @@ import XCTest
       XCTAssertTrue(follow.waitForExistence(timeout: 120))
       record("The second bass in context")
       tap(follow)
-      let field = app.descendants(matching: .any)["margin.question"].firstMatch
-      XCTAssertTrue(field.waitForExistence(timeout: 10))
-      XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
-      XCTAssertTrue(field.isHittable)
+      checkFollowUp()
       record("A direct follow-up")
     }
     tap(app.buttons["Done"].firstMatch)
@@ -302,10 +308,7 @@ import XCTest
     XCTAssertTrue(app.staticTexts["bass"].firstMatch.exists)
     record("A definition in context")
     tap(follow)
-    let field = app.descendants(matching: .any)["margin.question"].firstMatch
-    XCTAssertTrue(field.waitForExistence(timeout: 8))
-    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
-    XCTAssertTrue(field.isHittable)
+    checkFollowUp()
     record("From a definition to a question")
   }
 
