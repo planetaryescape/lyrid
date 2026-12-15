@@ -123,7 +123,12 @@ export function ReadingDisplay() {
   const connected = online && connection.isWebSocketConnected;
 
   return (
-    <main className={styles.screen} aria-label="Live reading display">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className={`${styles.screen} outline-none`}
+      aria-label="Live reading display"
+    >
       <div className={styles.sheet}>
         <header className={styles.header}>
           <Link href="/" className={styles.wordmark}>

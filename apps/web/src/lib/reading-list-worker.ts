@@ -1,3 +1,4 @@
+import "./zod-config";
 import { previewReadingList } from "./reading-list-file";
 
 self.onmessage = async (event: MessageEvent<File>) => {

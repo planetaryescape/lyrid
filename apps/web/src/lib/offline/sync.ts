@@ -1,3 +1,4 @@
+import "../zod-config";
 import { articleImageUrls } from "@marginalia/backend/article-images";
 import type { ReadingCheckpoint } from "@marginalia/backend/reading-activity";
 import { FINAL_REFUSALS, SIGN_IN } from "@marginalia/backend/refusals";
