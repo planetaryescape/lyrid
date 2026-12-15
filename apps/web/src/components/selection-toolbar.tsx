@@ -23,6 +23,7 @@ import {
   useState,
 } from "react";
 import { toast } from "sonner";
+import { ChooseWord } from "@/components/choose-word";
 import { Keycap } from "@/components/keycap";
 import { type CompanionMode, usePassageHighlight } from "@/lib/companion";
 import type { MarkKind } from "@/lib/highlights";
@@ -37,6 +38,7 @@ import { cn } from "@/lib/utils";
 interface SelectionToolbarProps {
   containerRef: React.RefObject<HTMLElement | null>;
   getCurrentParagraphRange: () => Range | null;
+  verseWords?: boolean;
   /** The passage under the j/k cursor, or null when the reader has no cursor. Enter opens the menu on it. */
   getCursorRange?: () => Range | null;
   /** Puts focus back on the j/k cursor when a menu opened from the keyboard closes. */
@@ -93,7 +95,7 @@ const MARK_TOOLS = [
 
 function placement(range: Range, menu?: HTMLElement | null) {
   const rect = range.getBoundingClientRect();
-  if (window.innerWidth < 768) {
+  if (window.innerWidth < 768 || menu?.querySelector("[data-choose-word]")) {
     const v = window.visualViewport;
     return passagePlacement(
       rect,
@@ -102,7 +104,7 @@ function placement(range: Range, menu?: HTMLElement | null) {
         height: v?.height ?? innerHeight,
         top: v?.offsetTop ?? 0,
       },
-      { width: 276, height: menu?.offsetHeight || 192 },
+      { width: menu?.offsetWidth || 276, height: menu?.offsetHeight || 192 },
     );
   }
   const centre = rect.left + rect.width / 2;
@@ -119,6 +121,7 @@ function placement(range: Range, menu?: HTMLElement | null) {
 export function SelectionToolbar({
   containerRef,
   getCurrentParagraphRange,
+  verseWords = false,
   getCursorRange,
   restoreCursorFocus,
   onAddNote,
@@ -140,6 +143,8 @@ export function SelectionToolbar({
     null,
   );
   const [asking, setAsking] = useState(false);
+  const [choosing, setChoosing] = useState(false);
+  const cursorRange = useRef<Range | null>(null);
   const [question, setQuestion] = useState("");
   const [studyError, setStudyError] = useState<string | null>(null);
   const [studying, setStudying] = useState(false);
@@ -163,7 +168,7 @@ export function SelectionToolbar({
   const altHint = useAltHint();
   const showKeys = viaKeyboard || altHint;
   // Asking and picking a colour both keep the toolbar open without a selection
-  const holding = asking || picking !== null;
+  const holding = asking || choosing || picking !== null;
   useLayoutEffect(() => {
     askingRef.current = holding;
   }, [holding]);
@@ -174,6 +179,8 @@ export function SelectionToolbar({
     cancelAnimationFrame(frame.current);
     frame.current = 0;
     rangeRef.current = null;
+    cursorRange.current = null;
+    setChoosing(false);
     setRange(null);
     setPosition(null);
     setAsking(false);
@@ -274,7 +281,7 @@ export function SelectionToolbar({
   // biome-ignore lint/correctness/useExhaustiveDependencies: asking and picking change the rendered dimensions.
   useLayoutEffect(() => {
     scheduleMeasurement();
-  }, [asking, picking, scheduleMeasurement]);
+  }, [asking, picking, choosing, scheduleMeasurement]);
 
   // Typing a question moves focus out of the article, so keep the passage tinted
   usePassageHighlight("companion-pending", asking ? range : null);
@@ -293,13 +300,18 @@ export function SelectionToolbar({
     hide();
   };
 
-  const runMode = (mode: CompanionMode, target = range) => {
+  const runMode = (
+    mode: CompanionMode,
+    target = range,
+    whole = target === cursorRange.current,
+  ) => {
     if (!target) return;
     if (mode === "ask") {
       setAsking(true);
       return;
     }
     if (mode === "define") {
+      if (whole && !verseWords) return openOn(target, "word");
       void runStudy("define", target);
       return;
     }
@@ -324,10 +336,16 @@ export function SelectionToolbar({
   };
 
   /** Opens the menu on a passage taken from the keyboard (the cursor or a selection). */
-  const openOn = (target: Range, mode: "menu" | "ask") => {
+  const openOn = (
+    target: Range,
+    mode: "menu" | "ask" | "word",
+    whole = false,
+  ) => {
     const snapshot = target.cloneRange();
     rangeRef.current = snapshot;
+    cursorRange.current = whole ? snapshot : null;
     setRange(snapshot);
+    setChoosing(mode === "word");
     setKeyboard(true);
     setAsking(mode === "ask");
     scheduleMeasurement();
@@ -378,7 +396,8 @@ export function SelectionToolbar({
               }
               return;
             }
-            const target = selectedInArticle() ?? getCurrentParagraphRange();
+            const selected = selectedInArticle();
+            const target = selected ?? getCurrentParagraphRange();
             if (!target?.toString().trim()) return;
             if (action === "ask") {
               openOn(target, "ask");
@@ -386,7 +405,7 @@ export function SelectionToolbar({
               if (action === "highlight" || action === "underline") {
                 onToggleMark(action, target);
                 finish();
-              } else runMode(action, target);
+              } else runMode(action, target, !selected);
             }
           },
         ]),
@@ -395,9 +414,10 @@ export function SelectionToolbar({
         if (isOnControl(event) || !onCursorSurface(event.target)) return false;
         // Already open (a pointer selection): Enter shows its keys.
         if (range) return void setKeyboard(true);
-        const target = selectedInArticle() ?? getCursorRange?.() ?? null;
+        const selected = selectedInArticle();
+        const target = selected ?? getCursorRange?.() ?? null;
         if (!target?.toString().trim()) return false;
-        openOn(target, "menu");
+        openOn(target, "menu", !selected);
       },
     },
     !holding,
@@ -554,12 +574,22 @@ export function SelectionToolbar({
                 ? { duration: 0 }
                 : { type: "spring", damping: 30, stiffness: 420 }
             }
-            className={cn(
-              "passage-menu grid grid-cols-2 md:flex md:flex-wrap items-center gap-0.5 p-1.5 md:p-1 rounded-lg md:rounded-full font-sans bg-[var(--reader-surface)] text-[var(--reader-fg)] md:reader-float shadow-[0_8px_30px_-6px_rgba(0,0,0,0.3)] ring-1 ring-[var(--reader-border)]",
-              holding && "block",
-            )}
+            className={
+              choosing
+                ? undefined
+                : cn(
+                    "passage-menu grid grid-cols-2 md:flex md:flex-wrap items-center gap-0.5 p-1.5 md:p-1 rounded-lg md:rounded-full font-sans bg-[var(--reader-surface)] text-[var(--reader-fg)] md:reader-float shadow-[0_8px_30px_-6px_rgba(0,0,0,0.3)] ring-1 ring-[var(--reader-border)]",
+                    holding && "block",
+                  )
+            }
           >
-            {picking ? (
+            {choosing ? (
+              <ChooseWord
+                passage={range}
+                onChoose={(word) => void runStudy("define", word)}
+                onClose={closeToCursor}
+              />
+            ) : picking ? (
               <ColorPicker
                 kind={picking}
                 selected={markedColor(picking, range) ?? defaultColors[picking]}

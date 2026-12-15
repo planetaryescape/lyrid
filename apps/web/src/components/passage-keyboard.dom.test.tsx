@@ -61,6 +61,13 @@ const VERSES =
 
 function Prose() {
   const ref = useRef<HTMLElement>(null);
+  const cursor = () => {
+    const p = ref.current?.querySelectorAll("p")[cursorBlock];
+    if (!p) return null;
+    const range = document.createRange();
+    range.selectNodeContents(p);
+    return range;
+  };
   return (
     <>
       <article ref={ref}>
@@ -68,14 +75,8 @@ function Prose() {
       </article>
       <SelectionToolbar
         containerRef={ref}
-        getCurrentParagraphRange={() => null}
-        getCursorRange={() => {
-          const p = ref.current?.querySelectorAll("p")[cursorBlock];
-          if (!p) return null;
-          const range = document.createRange();
-          range.selectNodeContents(p);
-          return range;
-        }}
+        getCurrentParagraphRange={cursor}
+        getCursorRange={cursor}
         restoreCursorFocus={restoreCursorFocus}
         onAddNote={onAddNote}
         onCompanion={onCompanion}
@@ -196,6 +197,66 @@ const frame = () =>
 describe("Enter opens Passage actions on the cursor", () => {
   beforeEach(async () => {
     await act(async () => root.render(<Prose />));
+  });
+
+  it("lets D choose the second occurrence across inline markup without defining the paragraph", async () => {
+    const p = document.querySelector("p");
+    if (!p) throw new Error("Missing paragraph");
+    p.innerHTML =
+      'He caught a <span class="annotation-mark">bass<sup>3</sup></span> while she played the <em>bass</em>.';
+    press("d");
+    await frame();
+    expect(onCompanion).not.toHaveBeenCalled();
+    const terms = [
+      ...document.querySelectorAll<HTMLButtonElement>("[data-word]"),
+    ];
+    expect(terms.map((b) => b.textContent)).toEqual([
+      "He",
+      "caught",
+      "a",
+      "bass",
+      "while",
+      "she",
+      "played",
+      "the",
+      "bass",
+    ]);
+    expect(document.activeElement).toBe(terms[0]);
+    press("ArrowRight", terms[0]);
+    expect(document.activeElement).toBe(terms[1]);
+    press("End", terms[1]);
+    expect(document.activeElement).toBe(terms.at(-1));
+    await act(async () => terms.at(-1)?.click());
+    expect(onCompanion).toHaveBeenCalledOnce();
+    const { mode, range } = onCompanion.mock.calls[0][0];
+    expect(mode).toBe("define");
+    expect(range.toString()).toBe("bass");
+    expect(range.startContainer.parentElement).toBe(p.querySelector("em"));
+    expect(menu()).toBeNull();
+  });
+
+  it("offers the same choice from Passage actions and leaves an explicit phrase intact", async () => {
+    press("Enter");
+    await frame();
+    press("d");
+    await frame();
+    const choice = document.querySelector("[data-word]");
+    if (!choice) throw new Error("No word choice");
+    press("Escape", choice);
+    expect(menu()).toBeNull();
+    expect(restoreCursorFocus).toHaveBeenCalledOnce();
+    const range = document.createRange();
+    const node = document.querySelector("p")?.firstChild;
+    if (!node) throw new Error("Missing text");
+    range.setStart(node, 0);
+    range.setEnd(node, 15);
+    window.getSelection()?.addRange(range);
+    await act(async () => press("d"));
+    expect(onCompanion).toHaveBeenCalledOnce();
+    expect(onCompanion.mock.calls[0][0].range.toString()).toBe(
+      "First paragraph",
+    );
+    expect(document.querySelector("[data-word]")).toBeNull();
   });
 
   it("opens on the cursor paragraph, and Escape closes it and hands focus back", async () => {

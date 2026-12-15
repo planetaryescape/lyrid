@@ -397,6 +397,8 @@ export default function ReadPage() {
       : undefined);
   const companion = useCompanion({
     articleId: articleKey,
+    offline,
+    savedThreads,
     unitIndex: unitIndex,
     containerRef: articleRef,
     title: article?.title ?? "",
@@ -588,6 +590,7 @@ export default function ReadPage() {
   );
   const pageSource = usePageSource({
     articleId: articleKey,
+    offline: offline.status.isOfflineMode,
     content: sourceArticle?.content,
     contentHtml: sourceArticle?.contentHtml,
     isBook,
@@ -2070,6 +2073,7 @@ export default function ReadPage() {
         restoreCursorFocus={restoreCursorFocus}
         onAddNote={handleAddNote}
         onCompanion={startCompanion}
+        verseWords={Boolean(article.bible)}
         onDeepStudy={
           sourceArticle?.bible && biblePreferences?.enabled
             ? requestStudy

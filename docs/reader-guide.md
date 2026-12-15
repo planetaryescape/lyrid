@@ -26,13 +26,13 @@ Open a book and choose **Contents** to search its chapter titles. If a whole cha
 
 Select text or press `Enter` at a paragraph. Choose **Explain**, **Simplify**, **Define** or **Ask**. Use **Highlight**, **Underline**, **Note** or **Copy** to work with the words yourself. Choose an existing mark to remove it. If a passage has several answers, tap it to cycle through them. Tap once more to close the last answer.
 
-**Define** underlines the word you picked in its sentence. If you select the second “bass” in “He caught a bass. She played the bass.”, you’ll see the sentence about music. If a model answers, choose **Why this meaning?** to see the clues or **Another use** to compare meanings. You can edit the question before sending it.
+**Define** underlines the word you picked in its sentence. With no text selected, press `D` on a paragraph. Choose a word with the arrow keys and press `Enter`. Press `Escape` to return to the paragraph. If you select the second “bass” in “He caught a bass. She played the bass.”, you’ll see the sentence about music. If a model answers, choose **Why this meaning?** to see the clues or **Another use** to compare meanings. You can edit the question before sending it.
 
 If no model can answer, the web reader looks up the word in [Open English Wordnet](https://en-word.net/downloads). The first lookup downloads an 8.2 MB dictionary. The iPhone and iPad apps include it for offline use.
 
 Marginalia saves completed AI definitions in your dictionary. Looking up a word in Wordnet alone adds nothing to your history. For other answers, choose **Keep** to save a copy with the passage.
 
-For **Ask**, type a question, choose **Quick** or **Deep** and press `Enter`. OpenRouter models can also search the web when you allow it. If a supported browser already has a local model, it can answer some questions when the online request fails before an answer starts. Local replies use excerpts from the open text.
+For **Ask**, type a question, choose **Quick** or **Deep** and press `Enter`. OpenRouter models can also search the web when you allow it. If an online service can’t start an answer, Marginalia can use excerpts from the open text to answer on your device. Follow-up questions in that conversation stay on the device.
 
 Press `j` or `k` to move by paragraph or Bible verse. Press `Enter` to see the actions and their keys. Press `Escape` to close the menu. In a Bible reading the cursor follows the entire verse, including lines in other paragraphs. A screen reader announces the reference and text. Click in the text to leave verse navigation.
 
@@ -49,6 +49,14 @@ You can keep a cited Bible reference from a saved Study finding or an owned acti
 Open Notes with `n`. A new editor receives focus immediately. Notes save after a short pause, on blur and before the editor/panel closes. If saving fails, the editor keeps the draft visible with Retry; do not leave the page until it saves. Without a connection, the note is kept on the device, the editor shows Saved, and the note is sent when the connection returns; see [read and write offline](mobile-and-pwa.md#read-and-write-offline). The tab-close warning is best-effort.
 
 Rate the article in the impression panel at its end, with `r`, or from **More actions** in the reader header, where **Love this article** is too. The header itself keeps only Back, reading settings and More actions, so nothing competes with the text. Stars have meaningful labels; impressions can also include quick tags and a short thought. Saved articles form a queue; loved articles can return as revisits.
+
+### Get answers on a flight
+
+Open the article on the laptop you’ll take with you. In **Reading settings → Answers → Offline answers**, choose **Download · 2.4 GB**. Keep the tab open until you see **Ready offline**. Marginalia checks the file and asks a sample question. You can stop the download and resume it later.
+
+Use **Check offline answers** before you leave. In **Your account → Offline reading**, turn on **Keep unread items on this device** and wait for the unread count to sync. The two downloads are separate. If you change browsers or clear site data, you may need to download them again. **Remove** under Offline answers leaves your articles and kept answers in place.
+
+This option needs a browser with WebGPU and enough storage. If the browser already has its own model, Marginalia can also use it without a separate download.
 
 ## Adjust the reader
 
@@ -131,4 +139,4 @@ Press `?` for the current shortcut sheet. Single-key shortcuts pause while typin
 | Reader | `Backspace`, `Escape` | Back to where you were, back to the room you came from |
 | Library | `/` | Focus the Library question input |
 
-To turn off the single-key shortcuts, clear **Enable single-key shortcuts** in the sheet. Tab and Escape always work. Native Tab navigation remains available. AI tools need a connection. Unread articles and unfinished books that have synced to the device open without one; see [read and write offline](mobile-and-pwa.md#read-and-write-offline). Consult [limitations](limitations.md) before relying on this app for offline reading or confidential material.
+To turn off the single-key shortcuts, clear **Enable single-key shortcuts** in the sheet. Tab and Escape always work. Native Tab navigation remains available. Downloaded voices, the dictionary and [offline answers](#get-answers-on-a-flight) can work with saved articles and book chapters. See [Read and write offline](mobile-and-pwa.md#read-and-write-offline). Consult [limitations](limitations.md) before relying on this app for offline reading or confidential material.

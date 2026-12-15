@@ -21,6 +21,7 @@ import {
   ListeningSettings,
   type VoiceSampleSource,
 } from "@/components/listening-settings";
+import { OfflineAnswers } from "@/components/offline-answers";
 import {
   DROP_CAP_FAMILIES,
   DROP_CAP_LINES,
@@ -745,6 +746,7 @@ export function ReaderSettingsPanel({
                 search query when the text alone cannot answer. Other models and
                 offline answers work without search.
               </p>
+              <OfflineAnswers />
 
               <div className="h-px bg-[var(--reader-border)]" />
               <p className="text-[12.5px] text-[var(--reader-muted)]">Models</p>

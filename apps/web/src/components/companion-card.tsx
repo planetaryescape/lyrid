@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { useRef, useState } from "react";
 import type { CompanionThread } from "@/lib/companion";
+import { definitionClueQuestion } from "@/lib/lookups";
 import { answerLabel } from "@/lib/margin-answers";
 import { modelName } from "@/lib/models";
 import { CompanionAnswer } from "./companion-answer";
@@ -39,10 +40,7 @@ const MODES = {
 function followUps(mode: CompanionThread["mode"]) {
   if (mode === "define")
     return [
-      [
-        "Why this meaning?",
-        "Which words in the sentence point to this meaning?",
-      ],
+      ["Why this meaning?", definitionClueQuestion],
       [
         "Another use",
         "Can you show a different use of the same word and explain what changes?",

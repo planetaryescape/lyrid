@@ -23,13 +23,14 @@ it("removes an old manifest immediately while a new prose epoch is being validat
   };
   prepare.mockResolvedValueOnce(config);
   let result: ReturnType<typeof usePageSource> | undefined;
-  function Probe({ version }: { version: number }) {
+  function Probe({ version, offline }: { version: number; offline?: boolean }) {
     const ref = useRef<HTMLElement>(null);
     // SAFETY: this test-owned ID reaches only the mocked preparation boundary.
     result = usePageSource({
       articleId: "fixture" as Id<"articles">,
       content: "First paragraph of the piece.",
       isBook: false,
+      offline,
       version,
       containerRef: ref,
     });
@@ -46,6 +47,9 @@ it("removes an old manifest immediately while a new prose epoch is being validat
   }
   let release: (value: PreparedSource) => void = () => {};
   try {
+    await act(async () => root.render(<Probe version={1} offline />));
+    expect(prepare).not.toHaveBeenCalled();
+    expect(result?.message).toBeUndefined();
     await act(async () => root.render(<Probe version={1} />));
     expect(result?.config?.sourceId).toBe("source");
     prepare.mockImplementationOnce(

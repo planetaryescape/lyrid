@@ -16,6 +16,7 @@ import {
 } from "./overlay";
 import type {
   OfflineAnnotation,
+  OfflineAnswer,
   OfflineArticleData,
   OfflineArticleRecord,
   OfflineArticleResume,
@@ -24,9 +25,11 @@ import type {
   OfflineBookUnitRecord,
   OfflineFeed,
   OfflineHighlight,
+  OfflineLookup,
   OfflineMutation,
   OfflineNote,
   OfflineThread,
+  OfflineThreadTurn,
 } from "./types";
 
 const STALE_BUNDLE_MS = 7 * 24 * 60 * 60_000;
@@ -178,6 +181,17 @@ export interface OfflineSyncAdapter {
       content: string;
     };
   }): Promise<string>;
+  keepAnswer(
+    args: OfflineAnswer & { articleId: string; unitIndex?: number },
+  ): Promise<string>;
+  updateAnswer(args: {
+    threadId: string;
+    turns: OfflineThreadTurn[];
+    model?: string;
+  }): Promise<void>;
+  recordLookup(
+    args: OfflineLookup & { articleId: string; unitIndex?: number },
+  ): Promise<void>;
   removeAnswer(args: { threadId: string }): Promise<void>;
   archiveArticle(args: { articleId: string }): Promise<void>;
   restoreArticle(args: {
@@ -275,6 +289,26 @@ async function sendMutation(
           content: entry.content,
         },
       });
+    case "answer.keep":
+      return adapter.keepAnswer({
+        ...entry.answer,
+        articleId: entry.articleId,
+        unitIndex: entry.unitIndex,
+      });
+    case "answer.update":
+      await adapter.updateAnswer({
+        threadId: entry.threadId,
+        turns: entry.turns,
+        model: entry.model,
+      });
+      return null;
+    case "lookup.record":
+      await adapter.recordLookup({
+        ...entry.lookup,
+        articleId: entry.articleId,
+        unitIndex: entry.unitIndex,
+      });
+      return null;
     case "answer.remove":
       await adapter.removeAnswer({ threadId: entry.threadId });
       return null;
