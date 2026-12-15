@@ -37,6 +37,7 @@ import {
 } from "./lib/providers";
 import { readerProviders, settingsRow } from "./lib/readerAI";
 import { sectionPastImportAt } from "./lib/readingSections";
+import { validSharedEmbedding } from "./lib/sharedCache";
 import {
   ARTICLE_PART,
   BOOK_SUMMARY_LEASE_MS,
@@ -91,6 +92,7 @@ interface Turn {
   own: Commentary | null;
   running: Commentary | null;
   redo: boolean;
+  backgroundUpgrade?: boolean;
 }
 
 async function mayRewrite(
@@ -131,6 +133,22 @@ async function takeTurn(ctx: MutationCtx, turn: Turn) {
   const run = mayRun(part, { best, redo }, rank, old?.tried);
   if (best && (!run || running)) {
     await hold(ctx, { ...reader, commentaryId: best._id, waiting: false });
+    return { state: "ready" as const, commentaryId: best._id };
+  }
+  if (
+    turn.backgroundUpgrade &&
+    best &&
+    !old?.placed &&
+    !redo &&
+    part.scope !== "summary" &&
+    run
+  ) {
+    await hold(ctx, { ...reader, commentaryId: best._id, waiting: false });
+    await ctx.scheduler.runAfter(0, internal.actions.sharedCommentary.improve, {
+      userId,
+      articleId,
+      part,
+    });
     return { state: "ready" as const, commentaryId: best._id };
   }
   if (running) {
@@ -184,6 +202,7 @@ export const open = internalMutation({
     articleId: v.id("articles"),
     part: commentaryPart,
     redo: v.boolean(),
+    backgroundUpgrade: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const article = await ownedArticle(ctx, args.articleId, args.userId);
@@ -962,7 +981,27 @@ export const openMore = internalMutation({
     const rank = await readerRank(ctx, args.userId);
     if (rank === null) return { state: "no_provider" as const };
     if (!best?.margin) return { state: "first" as const, part };
-    if (rank < best.rank) return { state: "weaker" as const };
+    if (rank < best.rank) {
+      const existing = await partRows(ctx, article._id, part);
+      const add = moreNotesBudget(found.words, existing.length);
+      if (!add) return { state: "full" as const };
+      return {
+        state: "private" as const,
+        part,
+        add,
+        said: existing.map(({ type, anchorText, content }) => ({
+          type,
+          anchorText,
+          content,
+        })),
+        material: {
+          shown: found.shown,
+          truncated: found.truncated,
+          background: found.background,
+          words: found.words,
+        },
+      };
+    }
     const add = moreNotesBudget(found.words, best.margin.notes.length);
     if (!add) return { state: "full" as const };
     const run = best.run + 1;
@@ -1029,11 +1068,57 @@ export const publishMore = internalMutation({
           }
         : {}),
     });
-    if (weaker) return { state: "weaker" as const };
+    if (weaker) {
+      if (!article || !found) return { state: "added" as const, added: 0 };
+      const existing = await partRows(ctx, article._id, args.part);
+      const limit = moreNotesBudget(found.words, existing.length);
+      if (!limit) return { state: "added" as const, added: 0 };
+      const located = locate(
+        { notes: args.notes, tags: [] },
+        found.text,
+        found.offset,
+      ).slice(0, limit);
+      const inserted = await insertNotes(ctx, {
+        article,
+        notes: located,
+        kept: existing,
+        ...(args.part.scope === "unit" ? { unitIndex: args.part.index } : {}),
+        dedupeBatch: true,
+      });
+      return { state: "added" as const, added: inserted };
+    }
     return {
       state: "added" as const,
       added: await placeKeepingEarlier(ctx, args),
     };
+  },
+});
+
+export const placePrivateMore = internalMutation({
+  args: {
+    ...more,
+    notes: commentaryMargin.fields.notes,
+  },
+  handler: async (ctx, args) => {
+    const article = await ownedArticle(ctx, args.articleId, args.userId);
+    if (!article || !(await annotationSourceActive(ctx, article))) return 0;
+    const found = await materialFor(ctx, article, args.part);
+    if (!found) return 0;
+    const existing = await partRows(ctx, article._id, args.part);
+    const limit = moreNotesBudget(found.words, existing.length);
+    if (!limit) return 0;
+    const located = locate(
+      { notes: args.notes, tags: [] },
+      found.text,
+      found.offset,
+    ).slice(0, limit);
+    return insertNotes(ctx, {
+      article,
+      notes: located,
+      kept: existing,
+      ...(args.part.scope === "unit" ? { unitIndex: args.part.index } : {}),
+      dedupeBatch: true,
+    });
   },
 });
 
@@ -1112,6 +1197,87 @@ export const opened = internalMutation({
           },
         );
     }
+  },
+});
+
+export const getSharedEmbeddings = internalQuery({
+  args: { keys: v.array(v.string()), model: v.string() },
+  handler: async (ctx, args) => {
+    const keys = args.keys.slice(0, 64);
+    return Promise.all(
+      keys.map(async (key) => {
+        const row = await ctx.db
+          .query("sharedEmbeddings")
+          .withIndex("by_key_and_model", (q) =>
+            q.eq("key", key).eq("model", args.model),
+          )
+          .first();
+        return row ? row.embedding : null;
+      }),
+    );
+  },
+});
+
+export const putSharedEmbeddings = internalMutation({
+  args: {
+    model: v.string(),
+    entries: v.array(
+      v.object({
+        key: v.string(),
+        embedding: v.array(v.float64()),
+      }),
+    ),
+  },
+  handler: async (ctx, args) => {
+    const now = Date.now();
+    for (const entry of args.entries.slice(0, 64)) {
+      if (!validSharedEmbedding(entry.embedding)) continue;
+      const existing = await ctx.db
+        .query("sharedEmbeddings")
+        .withIndex("by_key_and_model", (q) =>
+          q.eq("key", entry.key).eq("model", args.model),
+        )
+        .first();
+      if (!existing)
+        await ctx.db.insert("sharedEmbeddings", {
+          key: entry.key,
+          model: args.model,
+          embedding: entry.embedding,
+          createdAt: now,
+        });
+    }
+  },
+});
+
+export const getSharedNarration = internalQuery({
+  args: { key: v.string(), version: v.string() },
+  handler: async (ctx, args) => {
+    const row = await ctx.db
+      .query("sharedNarrations")
+      .withIndex("by_key_and_version", (q) =>
+        q.eq("key", args.key).eq("version", args.version),
+      )
+      .first();
+    return row ? row.text : null;
+  },
+});
+
+export const putSharedNarration = internalMutation({
+  args: { key: v.string(), version: v.string(), text: v.string() },
+  handler: async (ctx, args) => {
+    const existing = await ctx.db
+      .query("sharedNarrations")
+      .withIndex("by_key_and_version", (q) =>
+        q.eq("key", args.key).eq("version", args.version),
+      )
+      .first();
+    if (!existing)
+      await ctx.db.insert("sharedNarrations", {
+        key: args.key,
+        version: args.version,
+        text: args.text,
+        createdAt: Date.now(),
+      });
   },
 });
 

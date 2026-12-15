@@ -1,31 +1,20 @@
 "use node";
 import type { FunctionArgs } from "convex/server";
 import { v } from "convex/values";
-import type { z } from "zod";
 import { internal } from "../_generated/api";
 import { internalAction } from "../_generated/server";
-import { alreadySaid, buildAlongsidePrompt } from "../lib/alongsidePrompt";
-import { annotationBudget, gateNotes } from "../lib/annotationGate";
-import { annotationOutputTokens } from "../lib/annotationOutputBudget";
+import { alreadySaid } from "../lib/alongsidePrompt";
 import { buildMarginaliaContext } from "../lib/marginaliaContext";
 import { hashSources } from "../lib/marginaliaFingerprint";
-import { annotate } from "../lib/readingPanel";
 import {
   beyondImportPass,
   sectionOpening,
   sectionRanges,
 } from "../lib/readingSections";
 import { loadReaderAI } from "../lib/router";
-import {
-  annotationCandidateSchema,
-  SYSTEM_PROMPT,
-} from "./generateAnnotations";
-import { personalNotes, readShared, toStoredNote } from "./sharedCommentary";
+import { personalNotes, readShared } from "./sharedCommentary";
 
 type SettleNotes = FunctionArgs<typeof internal.alongside.settle>["notes"];
-
-// A pass writes notes and nothing else; the thesis, tags and reflection belong to the import pass
-const passSchema = annotationCandidateSchema.pick({ annotations: true });
 
 /**
  * Annotates the section ahead of the reader (rung 2f), under a claim taken by
@@ -166,37 +155,35 @@ export const pass = internalAction({
         );
         return;
       }
-      const { object, modelId } = await annotate<z.infer<typeof passSchema>>({
+      const outline = sections
+        .map((s, i) => `${i + 1}. ${sectionOpening(s.text)}`)
+        .join("\n");
+      const personal = await personalNotes(
+        ctx,
         ai,
-        schema: passSchema,
-        system: SYSTEM_PROMPT,
-        prompt: buildAlongsidePrompt({
-          title: article.title,
-          author: article.author,
-          sectionIndex: args.sectionIndex,
-          sectionCount: sections.length,
-          sectionText: articleText,
-          outline: sections.map((s) => sectionOpening(s.text)),
-          contextText,
+        { ...article, content: section.text, wordCount: words },
+        {
+          offset: section.start,
           said: alreadySaid(said, section),
-          wordCount: words,
-        }),
-        maxOutputTokens: annotationOutputTokens(words),
-      });
-
-      const { notes, rejected } = gateNotes(object.annotations, {
-        content: section.text,
-        offeredArticleIds: new Set(libraryCandidates.map((c) => c.id)),
-        cap: annotationBudget(words).cap,
-      });
+          background: `Section ${args.sectionIndex + 1} of ${sections.length}.\nOutline:\n${outline}`,
+          context: {
+            articleText,
+            contextText,
+            vaultPaths,
+            libraryCandidates,
+            sources,
+          },
+        },
+      );
+      if (!personal.notes) {
+        await settleWith("skipped", { contextHash });
+        return;
+      }
       const added = await settleWith("done", {
         contextHash,
-        notes: notes.map((a) => toStoredNote(a, vaultPaths, section.start)),
+        notes: personal.notes,
       });
-      console.log(
-        `Read alongside ${label} with ${modelId}: ${added} added of ${object.annotations.length} candidates`,
-        rejected,
-      );
+      console.log(`Read alongside ${label}: ${added} added`);
     } catch (error) {
       console.error(`Reading pass failed for ${label}:`, error);
       await settleWith("failed").catch(() => {});

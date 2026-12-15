@@ -1,5 +1,3 @@
-import { annotationBudget } from "./annotationGate";
-
 export interface SaidNote {
   type: string;
   anchorText: string;
@@ -54,42 +52,4 @@ export function formatSaidNotes(
         )
         .join("\n")
     : "Nothing yet.";
-}
-
-export function buildAlongsidePrompt(input: {
-  title: string;
-  author?: string;
-  sectionIndex: number;
-  sectionCount: number;
-  sectionText: string;
-  outline: readonly string[];
-  contextText: string;
-  said: readonly SaidNote[];
-  wordCount: number;
-}): string {
-  const { target, cap } = annotationBudget(input.wordCount);
-  const said = formatSaidNotes(input.said);
-  return `## Article: "${input.title}"
-${input.author ? `By: ${input.author}` : ""}
-
-You are reading alongside the reader, who is partway through this piece. Only section ${input.sectionIndex + 1} of ${input.sectionCount} is given below, with the opening words of each section. Write notes about this section and anchor them only to its text.
-
-Outline:
-${input.outline.map((line, i) => `${i + 1}. ${line}`).join("\n")}
-
-## Section ${input.sectionIndex + 1}
-
-${input.sectionText}
-
-${input.contextText}
-
-## Already said in this section
-
-The margin already has these notes here. Do not repeat one, restate its point from another angle, or anchor to the same passage. Add something only if it is new.
-
-${said}
-
-## Budget
-
-This section is about ${input.wordCount} words. Aim for about ${target} new notes, and no more than ${cap}; fewer, or none, if nothing new is worth saying. Lean toward pushback, close to balance. Each note says what you noticed and why it matters here, usually two to four sentences; never a bare label, never padding. Return only the annotations: no thesis, gist, tags or reflection.`;
 }

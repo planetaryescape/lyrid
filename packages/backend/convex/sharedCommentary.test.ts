@@ -506,11 +506,16 @@ describe("the strongest reading wins", () => {
     return { ...f, first, secondArticle: second };
   }
 
-  it("replaces a weaker reading, and the first reader sees it at their next visit", async () => {
+  it("places a weaker reading immediately, upgrades it in the background, and updates both readers at their next visit", async () => {
     const f = await bothRead(HAIKU, OPUS);
-    expect(shared()).toHaveLength(2);
-    expect(await f.contents(f.secondArticle)).toEqual(byOpus);
+    expect(shared()).toHaveLength(1);
+    expect(await f.contents(f.secondArticle)).toEqual(byHaiku);
     expect(await f.contents(f.first)).toEqual(byHaiku);
+
+    await runScheduled(f.t);
+    expect(shared()).toHaveLength(2);
+    await f.visit("reader", f.secondArticle);
+    expect(await f.contents(f.secondArticle)).toEqual(byOpus);
 
     const [replied] = await f.margin(f.first);
     await f.owner.mutation(api.userNotes.create, {
@@ -546,6 +551,7 @@ describe("the strongest reading wins", () => {
 
   it("puts the council above its strongest member, and ranks a lone survivor as itself", async () => {
     const f = await bothRead(OPUS, READING_PANEL.id);
+    await runScheduled(f.t);
     const [commentary] = await f.commentaries();
     expect(commentary).toMatchObject({ rank: COUNCIL_RANK, version: 2 });
 
@@ -921,15 +927,16 @@ describe("what stays a reader's own", () => {
         .sort(),
     );
 
-  it("has the council write the personal notes of a reader who chose it", async () => {
+  it("uses one model for personal notes even when the reader chose the council", async () => {
     const f = await fixture();
     await f.key(OWNER);
     await f.choose("owner", READING_PANEL.id);
     const article = await mark(f);
     await f.read(article);
 
-    const writers = new Set(personal().map((r) => r.targets[0].id));
-    expect(writers.size).toBeGreaterThan(1);
+    const sharedWriters = new Set(shared().map((r) => r.targets[0].id));
+    expect(sharedWriters.size).toBeGreaterThan(1);
+    expect(personal()).toHaveLength(1);
     expect(await f.contents(article)).toContain("Your own note.");
   });
 
@@ -1340,10 +1347,18 @@ describe("a reader who asks for more notes", () => {
     expect(asked?.prompt).toContain(LAST);
   });
 
-  it("refuses a reader whose model is weaker than the one that wrote the reading", async () => {
+  it("writes private notes when a reader's model is weaker than the shared reading", async () => {
     const f = await bothRead(OPUS, HAIKU);
-    await expect(f.more("reader")).rejects.toThrow(/stronger settings/);
-    expect(shared().some(isMore)).toBe(false);
+    expect(await f.more("reader")).toBe(1);
+    expect(shared().filter(isMore)).toHaveLength(1);
+    const readerRows = await f.margin(f.secondArticle);
+    const added = readerRows.find((row) => row.content === `More by ${HAIKU}`);
+    expect(added).toBeDefined();
+    expect(added?.commentaryId).toBeUndefined();
+    const [row] = await f.commentaries();
+    expect(row.version).toBe(1);
+    await f.visit("owner", f.first);
+    expect(await f.contents(f.first)).toEqual(byOpus);
     expect(await f.more("owner")).toBe(1);
     expect(await f.contents(f.first)).toEqual([...byOpus, `More by ${OPUS}`]);
   });
@@ -1591,5 +1606,50 @@ describe("a third reader", () => {
     });
     const second = await f.t.run((ctx) => ctx.db.get(created.articleId));
     expect(second?.annotationStatus).toBe("pending");
+  });
+
+  it("reuses a shared article embedding on import without scheduling an embedding call", async () => {
+    const f = await fixture();
+    const vector = Array.from({ length: 1536 }, (_, i) => i / 1536);
+    const first = await f.t.mutation(internal.articles.upsertExtracted, {
+      userId: OWNER,
+      guid: "embed-shared-1",
+      url: "https://example.com/embed-shared",
+      title: "Shared Embedding Piece",
+      content: `${FIRST} ${FILLER} ${LAST}`,
+      contentHtml: `<p>${FIRST}</p><p>${FILLER}</p><p>${LAST}</p>`,
+      excerpt: FIRST,
+      wordCount: 500,
+      estimatedReadMinutes: 3,
+    });
+    const claimed = await f.t.mutation(internal.libraryIndex.claim, {
+      articleId: first.articleId,
+    });
+    expect(claimed).not.toBeNull();
+    if (!claimed) throw new Error("expected claim");
+    await f.t.mutation(internal.libraryIndex.complete, {
+      articleId: first.articleId,
+      userId: OWNER,
+      revision: claimed.revision,
+      run: claimed.run,
+      hash: claimed.hash,
+      model: claimed.model,
+      embedding: vector,
+    });
+
+    const second = await f.t.mutation(internal.articles.upsertExtracted, {
+      userId: f.second,
+      guid: "embed-shared-2",
+      url: "https://example.com/embed-shared",
+      title: "Shared Embedding Piece",
+      content: `${FIRST} ${FILLER} ${LAST}`,
+      contentHtml: `<p>${FIRST}</p><p>${FILLER}</p><p>${LAST}</p>`,
+      excerpt: FIRST,
+      wordCount: 500,
+      estimatedReadMinutes: 3,
+    });
+    const stored = await f.t.run((ctx) => ctx.db.get(second.articleId));
+    expect(stored?.libraryIndex?.status).toBe("ready");
+    expect(stored?.embedding).toEqual(vector);
   });
 });

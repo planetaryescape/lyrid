@@ -5,6 +5,7 @@ import type { ActionCtx } from "../_generated/server";
 import type { RecallItem } from "../marginaliaRecall";
 import { formatUtcDate } from "./alongsidePrompt";
 import { type EmbeddingTarget, embedTexts } from "./embeddings";
+import { INDEX_MODEL } from "./importJobs";
 import {
   clipRecallText,
   RECALL_BATCH_ROWS,
@@ -17,6 +18,7 @@ import {
   sectionOpening,
   splitIntoSections,
 } from "./readingSections";
+import { embeddingKey } from "./sharedCache";
 
 export { MAX_ARTICLE_CHARS, splitIntoSections };
 
@@ -30,7 +32,8 @@ const families = [
 ] as const;
 type Family = (typeof families)[number];
 type Kind = Family["kind"] | "own";
-type RecallCtx = Pick<ActionCtx, "runQuery" | "vectorSearch">;
+type RecallCtx = Pick<ActionCtx, "runQuery" | "vectorSearch"> &
+  Partial<Pick<ActionCtx, "runMutation">>;
 interface Match {
   id: string;
   score: number;
@@ -191,18 +194,46 @@ export async function buildMarginaliaContext(
   const labels = sections.map(sectionLabel);
   const inputs = sections.map((section) => section.slice(0, 8000));
   const uniqueInputs = [...new Set(inputs)];
-  // One existing provider batch, with exact-input deduplication only.
-  const uniqueVectors = embedder
-    ? await embedTexts(embedder, uniqueInputs).catch(() => {
-        embedder.signal?.throwIfAborted();
-        console.warn(
-          "Continuing without library recall because embeddings are unavailable",
-        );
-        return [];
-      })
-    : [];
-  const vectors = uniqueVectors.length
-    ? inputs.map((input) => uniqueVectors[uniqueInputs.indexOf(input)])
+  const uniqueKeys = await Promise.all(uniqueInputs.map(embeddingKey));
+  const cachedVectors: (number[] | null)[] = await ctx
+    .runQuery(internal.sharedCommentary.getSharedEmbeddings, {
+      keys: uniqueKeys,
+      model: INDEX_MODEL,
+    })
+    .catch(() => uniqueKeys.map(() => null));
+  const missingIndexes = cachedVectors
+    .map((vec, index) => (vec ? -1 : index))
+    .filter((index) => index >= 0);
+  const resolvedVectors = [...cachedVectors];
+  if (missingIndexes.length && embedder) {
+    const fresh = await embedTexts(
+      embedder,
+      missingIndexes.map((index) => uniqueInputs[index]),
+    ).catch(() => {
+      embedder.signal?.throwIfAborted();
+      console.warn(
+        "Continuing without library recall because embeddings are unavailable",
+      );
+      return [];
+    });
+    if (fresh.length === missingIndexes.length) {
+      const entries = missingIndexes.map((index, offset) => {
+        resolvedVectors[index] = fresh[offset];
+        return { key: uniqueKeys[index], embedding: fresh[offset] };
+      });
+      if (ctx.runMutation)
+        await ctx
+          .runMutation(internal.sharedCommentary.putSharedEmbeddings, {
+            model: INDEX_MODEL,
+            entries,
+          })
+          .catch(() => {});
+    }
+  }
+  const vectors = resolvedVectors.every((vec): vec is number[] => vec !== null)
+    ? inputs.map(
+        (input) => resolvedVectors[uniqueInputs.indexOf(input)] as number[],
+      )
     : [];
   const matches = await searchAll(ctx, userId, vectors, labels);
   const blocks: Block[] = [];

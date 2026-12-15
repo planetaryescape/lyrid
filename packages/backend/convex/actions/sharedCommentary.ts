@@ -130,6 +130,7 @@ export async function readShared(
   const turn = await ctx.runMutation(internal.sharedCommentary.open, {
     ...target,
     redo,
+    backgroundUpgrade: options.place && !redo,
   });
   const place = (): Promise<Placed | null> =>
     options.place
@@ -205,7 +206,7 @@ export async function personalNotes(
   if (!sources.length) return { notes: undefined, sources };
   const words = article.content.split(/\s+/).filter(Boolean).length;
   const { object, modelId } = await annotate<ConnectionsResult>({
-    ai,
+    ai: { ...ai, panel: () => null },
     schema: connectionsSchema,
     system: CONNECTIONS_SYSTEM_PROMPT,
     prompt: buildConnectionsPrompt({

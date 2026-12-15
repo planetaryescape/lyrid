@@ -50,6 +50,7 @@ function Card({
   keeping = false,
   onKeep = () => {},
   onDismiss,
+  onDiscuss,
   source,
   place,
   onStep,
@@ -60,6 +61,7 @@ function Card({
   keeping?: boolean;
   onKeep?: () => void;
   onDismiss?: () => void;
+  onDiscuss?: () => void;
   source?: { title: string; url?: string };
   place?: { index: number; total: number };
   onStep?: (delta: 1 | -1) => void;
@@ -78,6 +80,7 @@ function Card({
         keeping={keeping}
         onKeep={onKeep}
         onDismiss={onDismiss}
+        onDiscuss={onDiscuss}
         source={source}
         place={place}
         onStep={onStep}
@@ -466,5 +469,29 @@ describe("stepping to the next margin note", () => {
     expect(hide).not.toBeNull();
     await act(async () => hide?.click());
     expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens a discussion thread when onDiscuss is provided", async () => {
+    const onDiscuss = vi.fn();
+    await act(async () =>
+      root.render(
+        <Card
+          annotation={{
+            _id: "a1",
+            type: "assumption",
+            anchorText: "anchor",
+            content: "A debatable premise.",
+            isShared: true,
+          }}
+          onDiscuss={onDiscuss}
+        />,
+      ),
+    );
+    const discuss = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Discuss this note"]',
+    );
+    expect(discuss).not.toBeNull();
+    await act(async () => discuss?.click());
+    expect(onDiscuss).toHaveBeenCalledTimes(1);
   });
 });

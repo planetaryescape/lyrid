@@ -16,7 +16,7 @@ This plan replaces one decision in the [multi-user plan](multi-user-plan.md): "D
 | The margin notes written ahead of reading | Replies to margin notes |
 | The main point, short summary and "Before you go" prompts from the same reading | Answers to those prompts |
 | The full summary and idea map | Definitions, explanations and questions, because the reader picks the passage or writes the question |
-| | Ratings, tags, shelves, progress, search |
+| Search vectors (`sharedEmbeddings`) and prepared read-aloud text (`sharedNarrations`), keyed by exact text hash | Ratings, tags, shelves, progress, search |
 | | Margin notes that use the reader's own notes or library |
 
 The test is whether a reader shaped the result. A full summary starts when a reader clicks a button, but the reader gives it no direction, so it is shared. A definition starts from text that the reader selected, so it is private, even though the AI writes it.
@@ -49,6 +49,8 @@ A shared note made from those rows could show one reader's private writing to an
 | `sharedCommentaries` | One reading of one text: key, version, rank, model, the current run, the margin notes, main point, short summary, closing prompts and topic names, or the full summary and idea map |
 | `commentaryReaders` | Which reader holds which reading, the version they have, whether they are waiting, and the upgrade they last tried |
 | `sharedTexts` | The text and page that two or more entries have in common, with the hash of both |
+| `sharedEmbeddings` | Deterministic search vectors keyed by exact text hash and embedding model |
+| `sharedNarrations` | Prepared read-aloud text keyed by exact passage hash, kind, language and prompt version |
 
 Publishing a reading copies its notes into each reader's own `annotations`, `reflections` and `summaries` rows. A copied note has a `commentaryId`. The model runs once. The copies are small.
 
@@ -108,7 +110,7 @@ Two limits remain. A page that changes between two fetches gets two copies. Comm
 - **No key:** a reader without a key still gets commentary that exists. If none exists, the first reader with a key who has the article starts the run. If a run fails, the next reader with a key can start it again.
 - **Read ahead:** a short article gets its commentary when the first reader adds it. A long article gets each section as the first reader approaches it. Later readers get all of it at once.
 - **Full summary and idea map:** the first reader who clicks the button starts the run. Later readers get the saved result without a key. The web client sends the paragraphs. The key is their hash and the prompt has no title, so different paragraphs give a different reading.
-- **Personal notes:** a second, smaller call gets the commentary plus the reader's own notes, and writes only links that the commentary cannot know. The privacy rule makes this a separate call: the shared prompt must not see a reader's notes. The council writes it for a reader who chose the council, and one model for other readers. It does not run for a reader who has no related notes. It can write three kinds: a link to the library, a tension and a question.
+- **Personal notes:** a second, smaller call gets the commentary plus the reader's own notes, and writes only links that the commentary cannot know. The privacy rule makes this a separate call: the shared prompt must not see a reader's notes. One model writes it even when the reader chose the council. It does not run for a reader who has no related notes. It can write three kinds: a link to the library, a tension and a question. In-window read-alongside passes use this same personal-notes path.
 - **Tags:** the shared reading names its topics, and never sees a reader's tags. When a topic is not one of the reader's tags, a small private call on the reader's quick model matches the topics to that reader's own tags. It does not run for a reader who has no tags. If it fails, the topics are used as given.
 - **Book summaries:** the summary of a book part and the overview of a book are shared when the prompt is equal, so the book title and the text must be equal. The first reader to ask claims the run for five minutes. A second reader's job asks again every three seconds and takes the result. If the first run fails, or the claim ends, the second reader's key writes it.
 - **New version:** it replaces the old margin notes. If a reader replied to an old note, that reader keeps it.
@@ -127,7 +129,7 @@ Two limits remain. A page that changes between two fetches gets two copies. Comm
 
 The order is a judgement, not a measurement. It is `modelRank` in `lib/providers.ts`. The same model has the same rank through every provider.
 
-- **Upgrade:** when a reader whose setting has a higher rank opens the article, their key pays for a new run. The result replaces the weaker commentary for everyone. If the rank is equal or lower, no run starts and the reader pays nothing.
+- **Upgrade:** when a reader whose setting has a higher rank adds or opens the article, Marginalia places the existing reading right away so they do not wait, and schedules a background upgrade on their key. The result replaces the weaker commentary for everyone at their next visit. If the rank is equal or lower, no run starts and the reader pays nothing.
 - **Equal rank:** the first result stays, except for the re-annotate rule above. A newer prompt version replaces an older one only at an equal or higher rank.
 - **Rank what wrote it, not what the reader chose.** A failed model falls back to another model, so store the rank of the model that answered. A panel run counts as the council only if at least two of its readers answered.
 - **No gap:** the old commentary stays until the new run succeeds. A failed upgrade changes nothing and is not tried again on every visit. A reader who has the article open sees the new commentary the next time they open it.
@@ -138,7 +140,7 @@ The order is a judgement, not a measurement. It is `modelRank` in `lib/providers
 The reader menu has **More margin notes**, for an article and for a book part. The request adds notes to the shared reading that the reader holds. It does not rewrite it.
 
 - The model gets the text and the notes that the reading has, and writes notes on passages that have none. A new note that overlaps an old one is dropped.
-- Only a model at least as strong as the one that wrote the reading may add to it. A weaker reader is told to choose a stronger model.
+- A model at least as strong as the one that wrote the reading adds to the shared reading. A reader with a weaker model still gets new notes, written privately to their own margin without weakening the shared reading.
 - One request adds at most half the usual number of notes for a text of that length, and at least two. A margin holds at most twice its usual ceiling. After that, the request is refused.
 - The request takes the same claim as a rewrite, so one writer works on a reading at a time. A reader who asks during a run is told to try again.
 - The reader who asked gets the new notes at once. Other readers get them at their next visit. Notes that did not change keep their rows, so a note that a reader hid stays hidden.

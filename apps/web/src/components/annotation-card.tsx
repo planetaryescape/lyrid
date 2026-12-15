@@ -11,6 +11,7 @@ import {
   ChevronUp,
   Copy,
   EyeOff,
+  MessageCircle,
   Trash2,
 } from "lucide-react";
 import { useState } from "react";
@@ -202,6 +203,7 @@ export function AnnotationCard({
   kept,
   keeping,
   onKeep,
+  onDiscuss,
   onDismiss,
   source,
   place,
@@ -216,6 +218,7 @@ export function AnnotationCard({
   kept: boolean;
   keeping: boolean;
   onKeep: () => void;
+  onDiscuss?: () => void;
   onDismiss?: () => void;
   source?: CopiedSource;
   place?: { index: number; total: number };
@@ -339,6 +342,17 @@ export function AnnotationCard({
             thing="note"
             onKeep={onKeep}
           />
+          {onDiscuss && (
+            <button
+              type="button"
+              onClick={onDiscuss}
+              className={cardIconButton}
+              title="Discuss this note"
+              aria-label="Discuss this note"
+            >
+              <MessageCircle size={14} />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void copy()}

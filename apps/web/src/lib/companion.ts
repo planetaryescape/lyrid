@@ -1117,6 +1117,46 @@ export function useCompanion({
     [set, setOpenId],
   );
 
+  const openAnnotationThread = useCallback(
+    (note: {
+      annotationId: string;
+      type: NonNullable<Doc<"companionThreads">["annotation"]>["type"];
+      fallacyName?: string;
+      selection: string;
+      content: string;
+      paragraphIndex: number | null;
+    }) => {
+      const id = `annotation:${note.annotationId}`;
+      const existing = answersRef.current.find(
+        (a) => a.id === id || a.annotation?.id === note.annotationId,
+      );
+      if (existing) {
+        setOpenId(existing.id);
+        return;
+      }
+      const turns: CompanionTurn[] = [
+        { role: "assistant", content: note.content },
+      ];
+      const thread: CompanionThread = {
+        id,
+        mode: "explain",
+        selection: note.selection,
+        paragraphIndex: note.paragraphIndex,
+        turns,
+        doneTurns: turns,
+        status: "done",
+        annotation: {
+          id: note.annotationId as Id<"annotations">,
+          type: note.type,
+          fallacyName: note.fallacyName,
+        },
+      };
+      set([...answersRef.current, thread], true);
+      setOpenId(id);
+    },
+    [set, setOpenId],
+  );
+
   return {
     answers,
     openId,
@@ -1125,6 +1165,7 @@ export function useCompanion({
     startArticle,
     open,
     openAnswer,
+    openAnnotationThread,
     collapse,
     stop,
     followUp,

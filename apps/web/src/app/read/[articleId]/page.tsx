@@ -1610,6 +1610,26 @@ export default function ReadPage() {
       }
     });
   };
+  const handleDiscussAnnotation = () => {
+    if (!openAnnotation) return;
+    const paragraphIndex = activeAnnotation?.paragraphIndex ?? null;
+    const keptThread = savedThreads?.find(
+      (t) => t.annotation?.id === openAnnotation._id,
+    );
+    closeAnnotation();
+    if (keptThread) {
+      openAnswer(keptThread._id);
+      return;
+    }
+    companion.openAnnotationThread({
+      annotationId: openAnnotation._id,
+      type: openAnnotation.type,
+      fallacyName: openAnnotation.fallacyName,
+      selection: openAnnotation.anchorText,
+      content: openAnnotation.content,
+      paragraphIndex,
+    });
+  };
   const [dismissingAnnotation, setDismissingAnnotation] = useState(false);
   const handleDismissAnnotation = () => {
     if (!openAnnotation || dismissingAnnotation) return;
@@ -1787,6 +1807,7 @@ export default function ReadPage() {
         kept={openAnnotationKept}
         keeping={keepingAnnotation}
         onKeep={handleKeepAnnotation}
+        onDiscuss={handleDiscussAnnotation}
         onDismiss={handleDismissAnnotation}
         source={copiedSource}
         place={openPlace}

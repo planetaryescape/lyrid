@@ -16,7 +16,6 @@ import {
   proposedTags,
   resolveNotePath,
   SCRIPTURE_SYSTEM_PROMPT,
-  SYSTEM_PROMPT,
   scriptureAnnotationCandidateSchema,
 } from "./actions/generateAnnotations";
 
@@ -45,50 +44,7 @@ afterEach(() => {
 });
 
 describe("the annotation prompt and schema", () => {
-  it("names the three families and every kind", () => {
-    for (const word of [
-      "Pushback",
-      "Support",
-      "Connection",
-      "tension",
-      "fallacy",
-      "assumption",
-      "unsupported",
-      "other_explanation",
-      "strong_point",
-      "crux",
-      "cross_reference",
-      "context",
-      "question",
-    ])
-      expect(SYSTEM_PROMPT).toContain(word);
-  });
-
-  it("leans toward pushback, names fallacies, budgets by density and asks for notes with substance", () => {
-    expect(SYSTEM_PROMPT).toMatch(/55 to 60 percent/);
-    expect(SYSTEM_PROMPT).toMatch(/Name the specific fallacy/);
-    expect(SYSTEM_PROMPT).toMatch(/one per screen of text/);
-    // Notes say what was noticed and why it matters, not bare labels (2026-10-17)
-    expect(SYSTEM_PROMPT).toMatch(/why it matters/i);
-    expect(SYSTEM_PROMPT).toMatch(/two to four sentences/i);
-    expect(SYSTEM_PROMPT).not.toMatch(/as short as it can be/i);
-    expect(SYSTEM_PROMPT).not.toMatch(/3-7|3 to 7/);
-  });
-
-  it("keeps the anchor rules, the relevance scale and the reflection box", () => {
-    expect(SYSTEM_PROMPT).toMatch(/EXACT verbatim substring/);
-    expect(SYSTEM_PROMPT).toMatch(/0\.9–1\.0: essential/);
-    expect(SYSTEM_PROMPT).toMatch(/## Reflection Box/);
-  });
-
-  it("asks for the one point, the summary and tags with a reason for new ones", () => {
-    expect(SYSTEM_PROMPT).toMatch(/thesis/);
-    expect(SYSTEM_PROMPT).toMatch(/gist/);
-    expect(SYSTEM_PROMPT).toMatch(/A new tag without a reason is discarded/);
-    const shape = JSON.stringify(
-      (annotationCandidateSchema as unknown as { shape: object }).shape,
-      (_key, value) => (typeof value === "function" ? undefined : value),
-    );
+  it("keeps the top-level fields on the annotation schema", () => {
     expect(Object.keys(annotationCandidateSchema.shape)).toEqual(
       expect.arrayContaining([
         "thesis",
@@ -98,7 +54,6 @@ describe("the annotation prompt and schema", () => {
         "reflection",
       ]),
     );
-    void shape;
   });
 
   it("gives Scripture genre-aware guidance without quotas", () => {

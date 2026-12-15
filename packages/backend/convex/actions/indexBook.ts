@@ -25,8 +25,10 @@ import {
   WRITE_BATCH,
 } from "../lib/bookIndex";
 import { embedTexts } from "../lib/embeddings";
+import { INDEX_MODEL } from "../lib/importJobs";
 import { isAuthFailure, modelRank } from "../lib/providers";
 import { loadReaderAI } from "../lib/router";
+import { embeddingKey } from "../lib/sharedCache";
 import { sha256Hex } from "../lib/tokens";
 
 const SUMMARY_MAX_CHARS = 400;
@@ -353,28 +355,55 @@ export const embedPassages = internalAction({
       await finish({ status: "skipped" });
       return;
     }
-    const embedder = (
-      await loadReaderAI(ctx, userId, { text: false })
-    ).embedder();
-    if (!embedder) {
-      await finish({ status: "failed", refund: true });
-      await ctx.runMutation(internal.bookIndex.pauseIndex, {
-        userId,
-        articleId: args.articleId,
-        reason: "unusable_key",
-        stage: "passages",
-        runId: args.runId,
-        claim: args.claim,
-        unitIndex: args.unitIndex,
-      });
-      return;
+    const embedTextsInput = passages.map(passageEmbedText);
+    const keys = await Promise.all(embedTextsInput.map(embeddingKey));
+    const vectors: (number[] | null)[] = [];
+    for (const batch of inBatches(keys, 32)) {
+      const hit = await ctx.runQuery(
+        internal.sharedCommentary.getSharedEmbeddings,
+        { keys: batch, model: INDEX_MODEL },
+      );
+      vectors.push(...hit);
     }
+    const missing = vectors
+      .map((vec, index) => (vec ? -1 : index))
+      .filter((index) => index >= 0);
     try {
-      const vectors: number[][] = [];
-      for (const batch of inBatches(passages, EMBED_BATCH))
-        vectors.push(
-          ...(await embedTexts(embedder, batch.map(passageEmbedText))),
-        );
+      if (missing.length) {
+        const embedder = (
+          await loadReaderAI(ctx, userId, { text: false })
+        ).embedder();
+        if (!embedder) {
+          await finish({ status: "failed", refund: true });
+          await ctx.runMutation(internal.bookIndex.pauseIndex, {
+            userId,
+            articleId: args.articleId,
+            reason: "unusable_key",
+            stage: "passages",
+            runId: args.runId,
+            claim: args.claim,
+            unitIndex: args.unitIndex,
+          });
+          return;
+        }
+        const computed: { key: string; embedding: number[] }[] = [];
+        for (const batch of inBatches(missing, EMBED_BATCH)) {
+          const batchVectors = await embedTexts(
+            embedder,
+            batch.map((i) => embedTextsInput[i]),
+          );
+          for (const [offset, vector] of batchVectors.entries()) {
+            const index = batch[offset];
+            vectors[index] = vector;
+            computed.push({ key: keys[index], embedding: vector });
+          }
+        }
+        for (const batch of inBatches(computed, WRITE_BATCH))
+          await ctx.runMutation(internal.sharedCommentary.putSharedEmbeddings, {
+            model: INDEX_MODEL,
+            entries: batch,
+          });
+      }
 
       for (let more = true; more; )
         more = await ctx.runMutation(internal.bookIndex.clearPassages, {
@@ -388,7 +417,7 @@ export const embedPassages = internalAction({
         passageIndex,
         heading: passage.heading,
         text: passage.text,
-        embedding: vectors[passageIndex],
+        embedding: vectors[passageIndex] as number[],
       }));
       for (const batch of inBatches(rows, WRITE_BATCH)) {
         const written = await ctx.runMutation(internal.bookIndex.addPassages, {
