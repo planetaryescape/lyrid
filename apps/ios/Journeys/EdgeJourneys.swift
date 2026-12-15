@@ -75,11 +75,13 @@ import XCTest
     write("Who keeps the second one?", in: "Ask about this passage")
     tap("Ask")
     see("Who keeps the second one?")
+    XCTAssertTrue(app.buttons["Try again"].waitForExistence(timeout: 8))
     picture("question-failed")
     tap("Done")
     see("not answered yet").tap()
+    see("Who keeps the second one?")
     XCTAssertTrue(
-      app.staticTexts["Not answered yet"].wait(for: \.isHittable, toEqual: true, timeout: 6),
+      app.buttons["Try again"].wait(for: \.isHittable, toEqual: true, timeout: 6),
       "The margin does not open at the question")
     picture("question-waiting")
     tap("Try again")
