@@ -48,6 +48,8 @@ bun run build
 - [Send articles in from other apps](docs/api.md)
 - [Import an Apple Books EPUB, highlights and notes](docs/apple-books-import.md)
 - [Use the reader and keyboard shortcuts](docs/reader-guide.md)
+- [Connect a model, a voice or another reader](docs/reading-services.md)
+- [Check what still blocks App Store review](docs/app-store-review.md)
 - [Use your phone, install the PWA and read offline in the browser](docs/mobile-and-pwa.md)
 - [Read and listen offline with the native iOS app](apps/ios/README.md)
 - [Understand the architecture](ARCHITECTURE.md)
