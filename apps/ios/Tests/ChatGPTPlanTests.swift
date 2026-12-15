@@ -55,7 +55,157 @@ private final class PlanListingStub: URLProtocol {
   override func stopLoading() {}
 }
 
+private final class PlanReplyStub: URLProtocol {
+  @MainActor static var reply: ((URLRequest) -> (Int, String))?
+  override class func canInit(with request: URLRequest) -> Bool { true }
+  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  override func startLoading() {
+    Task { @MainActor in
+      guard let (status, body) = Self.reply?(request), let url = request.url,
+        let response = HTTPURLResponse(
+          url: url, statusCode: status, httpVersion: nil, headerFields: nil)
+      else {
+        client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+        return
+      }
+      client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+      client?.urlProtocol(self, didLoad: Data(body.utf8))
+      client?.urlProtocolDidFinishLoading(self)
+    }
+  }
+  override func stopLoading() {}
+}
+
 @MainActor final class ChatGPTPlanTests: XCTestCase {
+  private func withPlan(
+    _ work: (PlanSession, PlanVault) async throws -> Void
+  ) async throws {
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [PlanReplyStub.self]
+    let session = URLSession(configuration: config)
+    let reader = UUID().uuidString
+    let vault = PlanVault(reader: reader)
+    defer {
+      PlanReplyStub.reply = nil
+      session.invalidateAndCancel()
+      try? vault.remove()
+    }
+    let credentials = PlanProfile.Credentials(
+      access: "old", refresh: "prior", identity: "sample", expires: .distantFuture,
+      scopes: [PlanAuthorization.grant])
+    let profile = PlanProfile(
+      id: "existing", subject: "one", email: nil,
+      credentials: credentials, status: .ready)
+    try vault.write(PlanState(profiles: [profile], selected: profile.id, welcomed: true))
+    try await work(PlanSession(client: PlanClient(session: session), reader: reader), vault)
+  }
+
+  func testExpiredCodeReusesOnlyTheIssuedRegistrationForOneNewAttempt() async throws {
+    try await withPlan { plan, box in
+      let callback = try XCTUnwrap(URL(string: "http://127.0.0.1:1455/auth/callback"))
+      var requests = [[String: String]]()
+      PlanReplyStub.reply = { request in
+        if request.url?.lastPathComponent == "jwks.json" { return (200, #"{"keys":[]}"#) }
+        return (400, #"{"error":"invalid_grant"}"#)
+      }
+      do {
+        _ = try await plan.connect(redirect: callback, previous: nil, session: plan.generation) {
+          url in
+          let params = try self.form(url)
+          requests.append(params)
+          let state = try XCTUnwrap(params["state"])
+          let add = requests.count == 1 ? "&client_id=issued" : ""
+          return try XCTUnwrap(
+            URL(string: "marginalia-chatgpt://callback?code=test&state=" + state + add))
+        }
+        XCTFail("An expired code cannot sign in.")
+      } catch { XCTAssertEqual(error as? PlanFailure, .expiredCode) }
+      XCTAssertEqual(requests.map { $0["client_id"] }, [PlanAuthorization.register, "issued"])
+      XCTAssertNil(requests.last?["agent_name_hint"])
+      for field in ["nonce", "state", "code_challenge"] {
+        XCTAssertNotEqual(requests.first?[field], requests.last?[field])
+      }
+      XCTAssertEqual(try box.read().profiles.map(\.id), ["existing"])
+      let retry = try PlanAuthorization(
+        host: "test", redirect: callback, previous: nil, issued: "issued")
+      let answer = "marginalia-chatgpt://callback?code=again&state=" + retry.state
+      XCTAssertThrowsError(try retry.exchange(XCTUnwrap(URL(string: answer + "&client_id=other"))))
+    }
+  }
+
+  func testChangingReaderDuringRenewalPersistsOnlyTheOriginalReadersNewCredentials() async throws {
+    try await withPlan { plan, box in
+      let other = UUID().uuidString
+      PlanReplyStub.reply = { request in
+        switch request.url?.lastPathComponent {
+        case "models": return (401, #"{"error":{"code":"invalid_token"}}"#)
+        case "jwks.json": return (200, #"{"keys":[]}"#)
+        case "token":
+          plan.use(other)
+          return (
+            200,
+            #"{"access_token":"updated","refresh_token":"rotated","token_type":"bearer","expires_in":1800}"#
+          )
+        default: return (404, "{}")
+        }
+      }
+      do {
+        try await plan.loadModels()
+        XCTFail("The original request must stop on an account change.")
+      } catch is CancellationError {}
+      XCTAssertEqual(plan.reader, other)
+      XCTAssertNil(plan.active)
+      XCTAssertTrue(plan.models.isEmpty)
+      XCTAssertTrue(try PlanVault(reader: other).read().profiles.isEmpty)
+      XCTAssertEqual(try box.read().active?.credentials?.refresh, "rotated")
+    }
+  }
+
+  func testOnlyARejectedModelCanAdvanceToTheNextListedModel() async throws {
+    let fault = #"{"code":"subscription_sharing_unsupported_capability","param":"model"}"#
+    let event = "data: {\"type\":\"response.failed\",\"response\":{\"error\":" + fault + "}}\n\n"
+    let catalog =
+      #"{"models":[{"slug":"gpt-6.3-astra","display_name":"Astra","visibility":"list"},{"slug":"other","display_name":"Other","visibility":"list"}]}"#
+    let content = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"The ferry.\"}\n\n"
+    for partial in [false, true] {
+      try await withPlan { plan, _ in
+        var calls = 0
+        PlanReplyStub.reply = { request in
+          if request.url?.lastPathComponent == "models" { return (200, catalog) }
+          calls += 1
+          if calls == 1 { return (200, (partial ? content : "") + event) }
+          return (200, content + "data: {\"type\":\"response.completed\"}\n\n")
+        }
+        var received = [String]()
+        do {
+          let answer = try await plan.answer(instructions: "Explain", input: "Which one?") {
+            _, model in
+            received.append(model.id)
+          }
+          XCTAssertFalse(partial)
+          XCTAssertEqual(answer, "The ferry.")
+        } catch {
+          XCTAssertTrue(partial)
+          XCTAssertEqual(error as? PlanFailure, .interrupted)
+        }
+        XCTAssertEqual(calls, partial ? 1 : 2)
+        XCTAssertEqual(received, [partial ? "gpt-6.3-astra" : "other"])
+        XCTAssertEqual(plan.active?.status, .ready)
+      }
+    }
+    XCTAssertEqual(PlanClient.failure(400, Data(("{\"error\":" + fault + "}").utf8)), .model)
+    XCTAssertEqual(
+      PlanClient.failure(
+        400,
+        Data(
+          #"{"error":{"code":"subscription_sharing_unsupported_capability","param":"tools"}}"#.utf8)
+      ), .configuration)
+    XCTAssertEqual(
+      PlanClient.failure(
+        403, Data(#"{"error":{"code":"subscription_sharing_route_not_supported"}}"#.utf8)),
+      .configuration)
+  }
+
   func testListingRenewsASessionOnceIfAccessExpiredEarlierThanExpected() async throws {
     let config = URLSessionConfiguration.ephemeral
     config.protocolClasses = [PlanListingStub.self]

@@ -4,7 +4,7 @@ import Security
 
 enum PlanFailure: Error, Equatable, LocalizedError {
   case cancelled, invalid, accountChanged, permission, unavailable, reconnect, limit, configuration,
-    temporary, interrupted, keychain, ineligible, model
+    temporary, interrupted, keychain, ineligible, model, expiredCode, verifyAccess
 
   var errorDescription: String? {
     switch self {
@@ -14,27 +14,34 @@ enum PlanFailure: Error, Equatable, LocalizedError {
     case .permission: "This sign-in didn’t include plan usage. Allow it when you reconnect."
     case .unavailable: "Your plan doesn’t list a model Marginalia can use."
     case .reconnect: "Sign in to ChatGPT again to continue using your plan."
-    case .limit: "You’ve reached your ChatGPT plan limit. Check Manage usage before trying again."
+    case .limit:
+      "ChatGPT reported a usage limit for Marginalia. Check your usage before trying again."
+    case .expiredCode: "This sign-in expired. Start again to get a new code."
+    case .verifyAccess: "ChatGPT couldn’t verify your plan. Try again later."
     case .ineligible: "Your account or workspace can’t use its ChatGPT plan here."
     case .model: "That model isn’t available on this plan."
     case .configuration:
-      "ChatGPT couldn’t use this registration. Check your connection in Reading settings."
+      "This connection can’t use the requested feature. Check for a Marginalia update."
     case .temporary: "ChatGPT couldn’t answer just now."
     case .interrupted: "The answer stopped partway through. Try again."
     case .keychain: "Couldn’t open the saved connection. Unlock this device and try again."
     }
   }
 
-  static func response(_ status: Int, code: String?) -> Self {
+  static func response(_ status: Int, code: String?, param: String? = nil) -> Self {
     switch code {
     case "subscription_sharing_usage_limit_exceeded": return .limit
     case "subscription_sharing_user_not_eligible": return .ineligible
     case "model_not_found", "model_not_available": return .model
+    case "subscription_sharing_unsupported_capability":
+      return param == "model" ? .model : .configuration
+    case "subscription_sharing_route_not_supported": return .configuration
+    case "subscription_sharing_invalid_user": return .verifyAccess
     case "plan_disabled", "insufficient_scope": return .permission
     case "invalid_client", "chatpass_v2_scope_not_authorized",
       "chatpass_v2_invalid_authorization_context":
       return .configuration
-    case "invalid_grant", "invalid_user", "subscription_sharing_invalid_user", "invalid_token",
+    case "invalid_grant", "invalid_user", "invalid_token",
       "invalid_refresh_token", "token_expired", "refresh_token_expired",
       "refresh_token_invalidated",
       "refresh_token_reused":
@@ -75,12 +82,19 @@ struct PlanAuthorization {
   let host: String
   let redirect: URL
   let previous: PlanProfile?
+  private let registered: String?
   let state: String
   let nonce: String
   let verifier: String
   let started = Date()
 
-  init(host: String, redirect: URL, previous: PlanProfile?) throws {
+  init(host: String, redirect: URL, previous: PlanProfile?, issued: String? = nil) throws {
+    if let issued {
+      guard issued != Self.register, issued.wholeMatch(of: /[A-Za-z0-9._-]{1,200}/) != nil,
+        previous == nil || previous?.id == issued
+      else { throw PlanFailure.invalid }
+    }
+    registered = previous?.id ?? issued
     guard redirect.scheme == "http", redirect.host == "127.0.0.1",
       (1024...65535).contains(redirect.port ?? 0), redirect.path == "/auth/callback",
       redirect.query == nil, redirect.fragment == nil, redirect.user == nil,
@@ -104,7 +118,7 @@ struct PlanAuthorization {
 
   func start() throws -> URL {
     var query = [
-      "client_id": previous?.id ?? Self.register, "response_type": "code",
+      "client_id": registered ?? Self.register, "response_type": "code",
       "ext_agent_host_id": host, "state": state, "nonce": nonce,
       "redirect_uri": redirect.absoluteString, "resource": Self.resource,
       "scope": "openid profile email offline_access resource.invoke " + Self.grant,
@@ -115,7 +129,7 @@ struct PlanAuthorization {
       query["login_hint"] = previous.email
       query["id_token_hint"] = previous.credentials?.identity
       if previous.status == .permission { query["prompt"] = "consent" }
-    } else {
+    } else if registered == nil {
       query["agent_name_hint"] = "Marginalia"
     }
     var parts = URLComponents(string: Self.issuer + "/api/accounts/authorize")
@@ -143,9 +157,9 @@ struct PlanAuthorization {
       throw error == "access_denied" ? PlanFailure.cancelled : PlanFailure.invalid
     }
     guard let code = values["code"], !code.isEmpty,
-      let client = values["client_id"] ?? previous?.id, client != Self.register,
+      let client = values["client_id"] ?? registered, client != Self.register,
       client.wholeMatch(of: /[A-Za-z0-9._-]{1,200}/) != nil,
-      previous == nil || previous?.id == client
+      registered == nil || registered == client
     else { throw PlanFailure.invalid }
     return [
       "grant_type": "authorization_code", "client_id": client, "code": code,
