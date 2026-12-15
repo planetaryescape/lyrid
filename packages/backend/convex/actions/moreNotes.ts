@@ -14,13 +14,11 @@ import {
   commentarySchemaFor,
 } from "../lib/sharedCommentaryPrompt";
 import { requireReaderLimit } from "../limits";
-import { readShared } from "./sharedCommentary";
+import { readShared, toSharedNote } from "./sharedCommentary";
 
 const REFUSALS = {
   unavailable: "This text has no margin notes to add to yet.",
   busy: "The margin of this text is being written. Try again in a few minutes.",
-  weaker:
-    "These notes were written with stronger settings than yours. Choose a stronger model for margin notes in Settings, then ask again.",
   full: "This text has as many notes as its margin can carry.",
   no_provider: NO_PROVIDER_MESSAGE,
 };
@@ -45,7 +43,11 @@ export const add = action({
       ...asked,
       progress: args.progress,
     });
-    if (turn.state !== "first" && turn.state !== "claimed")
+    if (
+      turn.state !== "first" &&
+      turn.state !== "claimed" &&
+      turn.state !== "private"
+    )
       throw new ConvexError(REFUSALS[turn.state]);
     const { part } = turn;
     const target = { ...asked, part };
@@ -55,6 +57,30 @@ export const add = action({
       if (read.state === "no_provider" || read.state === "unavailable")
         throw new ConvexError(REFUSALS[read.state]);
       return ctx.runMutation(internal.sharedCommentary.placeMore, target);
+    }
+
+    if (turn.state === "private") {
+      const ai = await loadReaderAI(ctx, ctx.readerId, {
+        roles: ["annotations"],
+      });
+      if (!ai.chain("annotations").length)
+        throw new ConvexError(NO_PROVIDER_MESSAGE);
+      const { object } = await annotate<CommentaryResult>({
+        ai,
+        schema: commentarySchemaFor("notes"),
+        system: COMMENTARY_SYSTEM_PROMPT,
+        prompt: buildMorePrompt(part, turn.material, turn.said, turn.add),
+        maxOutputTokens: annotationOutputTokens(turn.material.words),
+      });
+      const { notes } = gateNotes(object.annotations, {
+        content: turn.material.shown,
+        offeredArticleIds: new Set(),
+        cap: turn.add,
+      });
+      return ctx.runMutation(internal.sharedCommentary.placePrivateMore, {
+        ...target,
+        notes: notes.map(toSharedNote),
+      });
     }
 
     const claim = { commentaryId: turn.commentaryId, run: turn.run };
@@ -82,14 +108,7 @@ export const add = action({
           ...target,
           ...claim,
           rank,
-          notes: notes.map((note) => ({
-            type: note.type,
-            fallacyName: note.fallacyName,
-            anchorText: note.anchorText,
-            start: note.startOffset,
-            content: note.content,
-            relevanceScore: note.relevanceScore,
-          })),
+          notes: notes.map(toSharedNote),
         },
       );
       if (result.state !== "added")

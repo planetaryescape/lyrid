@@ -1,4 +1,5 @@
 "use node";
+import { createHash } from "node:crypto";
 import { v } from "convex/values";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
@@ -150,6 +151,30 @@ export const run = internalAction({
         if (!referencedHrefs.has(image.href)) continue;
         const type = rasterType(image.bytes, image.mediaType);
         if (!type) continue;
+        const sha256 = createHash("sha256").update(image.bytes).digest("hex");
+        const adopted = await ctx.runMutation(internal.bookImages.adopt, {
+          ...args,
+          articleId,
+          href: image.href,
+          sha256,
+          contentType: type,
+        });
+        if (!adopted.ok) {
+          await ctx.runMutation(internal.documentImports.fail, {
+            ...args,
+            failure: "unreadable",
+          });
+          await ctx.runMutation(internal.books.discardBook, {
+            ...args,
+            userId: row.userId,
+            articleId,
+          });
+          return;
+        }
+        if (adopted.url) {
+          urls.set(image.href, adopted.url);
+          continue;
+        }
         const storageId = await ctx.storage.store(
           new Blob([Uint8Array.from(image.bytes)], { type }),
         );

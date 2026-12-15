@@ -42,6 +42,7 @@ describe("margin kinds", () => {
     });
     expect(kindLabel("crux").family).toBe("support");
     expect(kindLabel("question").family).toBe("for you");
+    expect(kindLabel("question", { isShared: true }).family).toBe("connection");
     expect(kindLabel("cross_reference").family).toBe("in your notes");
     expect(kindLabel("cross_reference", { articleRefId: "x" }).family).toBe(
       "in your library",

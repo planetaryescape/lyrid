@@ -15,8 +15,7 @@ import { sha256Hex } from "./tokens";
 // never a watchdog that can spend again after an ambiguous provider response.
 export const MANUAL_ANNOTATION_LEASE_MS = 20 * 60_000;
 export const MANUAL_ANNOTATION_ATTEMPTS = 3;
-// Explicit Bible reannotation treats prompt-only changes as new input.
-export const BIBLE_ANNOTATION_PROMPT_VERSION = 2;
+const BIBLE_ANNOTATION_PROMPT_VERSION = 2;
 export const annotationGeneration = v.object({ run: v.number() });
 export const manualAnnotationState = defineTable({
   userId: v.string(),
@@ -58,8 +57,17 @@ const SOURCE_FIELDS = [
   "bookUnitCount",
 ] as const;
 
-/** Full source, including the outline input, not a prefix of the provider window. */
-export function annotationSource(article: Doc<"articles">) {
+export const manualLeaseActive = (
+  row: Pick<Doc<"manualAnnotationState">, "status" | "leaseUntil"> | null,
+  now = Date.now(),
+) =>
+  Boolean(
+    row &&
+      (row.status === "queued" || row.status === "running") &&
+      row.leaseUntil > now,
+  );
+
+function annotationSource(article: Doc<"articles">) {
   return JSON.stringify(SOURCE_FIELDS.map((field) => article[field]));
 }
 
@@ -133,7 +141,19 @@ export async function annotationSourceActive(
   return libraryIsActive(ctx, article.userId);
 }
 
-/** Tokenless pre-upgrade writers are rejected once this article is adopted. */
+export async function sharedPersonaliseAllowed(
+  ctx: Db,
+  article: Doc<"articles">,
+  expectedManualRun?: number,
+) {
+  if (!(await annotationSourceActive(ctx, article))) return false;
+  const row = await manualState(ctx, article._id);
+  if (manualLeaseActive(row)) return false;
+  if (expectedManualRun !== undefined && (row?.run ?? 0) !== expectedManualRun)
+    return false;
+  return true;
+}
+
 export async function annotationPublicationAllowed(
   ctx: Db,
   article: Doc<"articles">,

@@ -170,7 +170,7 @@ describe("NoteUnfold", () => {
     const buttons = [...(host()?.querySelectorAll("button") ?? [])];
     expect(buttons.map((b) => b.textContent)).toEqual([
       "Sources",
-      "Ask a follow-up",
+      "Add a reply",
       "Keep",
       "Copy",
     ]);
@@ -233,7 +233,7 @@ describe("NoteUnfold", () => {
     await render(<Phone annotation={{ ...note, notePath: undefined }} />);
     expect(
       [...(host()?.querySelectorAll("button") ?? [])].map((b) => b.textContent),
-    ).toEqual(["Ask a follow-up", "Keep", "Copy"]);
+    ).toEqual(["Add a reply", "Keep", "Copy"]);
   });
 });
 

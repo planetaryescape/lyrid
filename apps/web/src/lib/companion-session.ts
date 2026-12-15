@@ -1,8 +1,15 @@
 import { z } from "zod";
+import { type AnnotationKind, KINDS } from "./margin-kinds";
 
 const turnSchema = z.object({
   role: z.enum(["user", "assistant"]),
   content: z.string(),
+});
+
+const storedAnnotationSchema = z.object({
+  id: z.string(),
+  type: z.enum(Object.keys(KINDS) as [AnnotationKind, ...AnnotationKind[]]),
+  fallacyName: z.string().optional(),
 });
 
 /** An unkept answer as it is held for the length of one visit to an article. */
@@ -21,6 +28,7 @@ const storedAnswerSchema = z.object({
   wordOccurrence: z.number().optional(),
   paragraphEnd: z.number().optional(),
   legacyId: z.string().optional(),
+  annotation: storedAnnotationSchema.optional(),
 });
 
 export type StoredAnswer = z.infer<typeof storedAnswerSchema>;

@@ -11,6 +11,7 @@ import {
   MAX_IMPORT_ATTEMPTS,
   MAX_IMPORT_CONCURRENCY,
 } from "./lib/importJobs";
+import { findSharedEmbedding, saveSharedEmbedding } from "./lib/sharedCache";
 import { articleWithText } from "./lib/sharedText";
 
 async function activeIndexes(ctx: MutationCtx, userId: string) {
@@ -53,15 +54,29 @@ export async function queueLibraryIndex(
   articleId: Id<"articles">,
 ) {
   const article = await articleWithText(ctx, articleId);
-  if (
-    !article ||
-    article.extractionStatus !== "extracted" ||
-    article.embedding ||
-    !libraryIndexText(article)
-  )
+  if (!article || article.extractionStatus !== "extracted" || article.embedding)
     return;
+  const indexText = libraryIndexText(article);
+  if (!indexText) return;
   const hash = await articleContentHash(article);
   const old = article.libraryIndex;
+  const cached = await findSharedEmbedding(ctx, indexText, INDEX_MODEL);
+  if (cached) {
+    await ctx.db.patch(articleId, {
+      embedding: cached,
+      embeddedAt: Date.now(),
+      libraryIndex: {
+        revision: (old?.revision ?? 0) + 1,
+        hash,
+        model: INDEX_MODEL,
+        status: "ready",
+        attempts: 0,
+        run: old?.run ?? 0,
+      },
+    });
+    await wakeLibraryIndex(ctx, article.userId);
+    return;
+  }
   if (old?.hash === hash && old.model === INDEX_MODEL) {
     // A credential/backfill wake must not reset exhausted/permanent failures.
     if (
@@ -333,6 +348,13 @@ export const complete = internalMutation({
         retryAt: undefined,
       },
     });
+    if (args.embedding)
+      await saveSharedEmbedding(
+        ctx,
+        libraryIndexText(row),
+        INDEX_MODEL,
+        args.embedding,
+      );
     await wakeLibraryIndex(ctx, args.userId);
     return true;
   },

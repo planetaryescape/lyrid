@@ -439,4 +439,37 @@ describe("narration.prepare", () => {
       "This article isn't available for listening. Retry.",
     );
   });
+
+  it("reuses a cached narration for a second reader without a key or model call", async () => {
+    const f = await fixture();
+    model.generate.mockResolvedValueOnce({
+      object: { edits: [{ original: "Dr.", replacement: "Doctor" }] },
+      modelId: "fixture",
+    });
+    const first = await f.call();
+    expect(first).toEqual({
+      text: "Doctor Reed will not accept -2.50%.",
+      version: NARRATION_VERSION,
+    });
+    expect(model.generate).toHaveBeenCalledTimes(1);
+
+    const ownerArticle = await f.t.run((ctx) =>
+      ctx.db.insert("articles", {
+        userId: "default_user",
+        guid: "narration-owner",
+        url: "https://example.com/narration",
+        title: "Narration",
+        extractionStatus: "extracted",
+        createdAt: 0,
+        annotationStatus: "skipped",
+      }),
+    );
+    const second = await f.owner.action(prepare, {
+      articleId: ownerArticle,
+      text: TEXT,
+      kind: "prose",
+    });
+    expect(second).toEqual(first);
+    expect(model.generate).toHaveBeenCalledTimes(1);
+  });
 });

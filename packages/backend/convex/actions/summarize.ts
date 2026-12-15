@@ -209,11 +209,23 @@ async function sharedSummary(
       };
     }
     if (turn.state === "waiting") {
+      while (Date.now() < giveUpAt) {
+        await new Promise((resolve) => setTimeout(resolve, SHARED_POLL_MS));
+        const status = await ctx.runQuery(
+          internal.sharedCommentary.checkSummary,
+          { commentaryId: turn.commentaryId },
+        );
+        if (
+          status.ready ||
+          !status.runningUntil ||
+          status.runningUntil <= Date.now()
+        )
+          break;
+      }
       if (Date.now() >= giveUpAt)
         throw new ConvexError(
           "This summary is still being written. Try again in a few minutes.",
         );
-      await new Promise((resolve) => setTimeout(resolve, SHARED_POLL_MS));
       continue;
     }
     const claim = {

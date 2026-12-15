@@ -101,10 +101,13 @@ export interface KindLabel {
   family: string;
 }
 
-/** What the margin writes at the head of a note. */
 export function kindLabel(
   type: string,
-  detail: { fallacyName?: string; articleRefId?: string } = {},
+  detail: {
+    fallacyName?: string;
+    articleRefId?: string;
+    isShared?: boolean;
+  } = {},
 ): KindLabel {
   const kind = kindOf(type);
   if (!kind) return { name: "note", family: "" };
@@ -117,7 +120,8 @@ export function kindLabel(
       name,
       family: detail.articleRefId ? "in your library" : "in your notes",
     };
-  if (type === "question") return { name, family: "for you" };
+  if (type === "question")
+    return { name, family: detail.isShared ? kind.family : "for you" };
   return { name, family: kind.family };
 }
 

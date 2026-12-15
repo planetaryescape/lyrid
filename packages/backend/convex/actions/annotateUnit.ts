@@ -3,9 +3,8 @@ import { v } from "convex/values";
 import { internal } from "../_generated/api";
 import type { Doc } from "../_generated/dataModel";
 import { internalAction } from "../_generated/server";
-import { addPersonalLayer, readShared } from "./sharedCommentary";
+import { runSharedMargin } from "./sharedCommentary";
 
-/** Writes the margin of one reading unit, from that unit and the book's outline. */
 export const generate = internalAction({
   args: { articleId: v.id("articles"), unitIndex: v.number() },
   handler: async (ctx, args): Promise<void> => {
@@ -31,30 +30,14 @@ export const generate = internalAction({
 
     if (unit.annotationStatus === "annotated") return;
     if (unit.wordCount < 100) return setStatus("skipped");
-    const target = {
-      userId,
-      articleId: article._id,
-      part: { scope: "unit" as const, index: unit.index },
-    };
-    try {
-      const read = await readShared(ctx, target, { place: true });
-      if (read.state === "no_provider") {
-        console.warn(
-          `Skipped marginalia for unit ${unit.index} of ${article._id}: no AI provider key`,
-        );
-        return setStatus("skipped", "no_provider");
-      }
-      if (read.state === "placed")
-        await addPersonalLayer(ctx, target, {
-          placed: read.placed,
-          retag: false,
-        });
-    } catch (error) {
-      console.error(
-        `Annotation failed for unit ${unit.index} of ${article._id}:`,
-        error,
-      );
-      await setStatus("failed");
-    }
+    await runSharedMargin(ctx, {
+      target: {
+        userId,
+        articleId: article._id,
+        part: { scope: "unit", index: unit.index },
+      },
+      label: `unit ${unit.index} of ${article._id}`,
+      setStatus,
+    });
   },
 });

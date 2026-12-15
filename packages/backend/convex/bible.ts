@@ -7,7 +7,7 @@ import { internalMutation, internalQuery, mutation, query } from "./functions";
 import { parseBibleReference } from "./lib/bible";
 import { bibleTranslations, requireTranslation } from "./lib/bibleProvider";
 import { biblePreferences, requireBible } from "./lib/bibleSettings";
-import { manualState } from "./lib/manualAnnotations";
+import { manualLeaseActive, manualState } from "./lib/manualAnnotations";
 import { READER_LIMITS, spendReaderLimit } from "./limits";
 
 export const preferences = query({
@@ -201,15 +201,8 @@ async function resumePausedAnnotations(
       .withIndex("by_article", (q) => q.eq("articleId", articleId))
       .first());
   if (!paused && !missingReflection) return;
-  if (missingReflection) {
-    const current = await manualState(ctx, articleId);
-    if (
-      current &&
-      (current.status === "queued" || current.status === "running") &&
-      current.leaseUntil > Date.now()
-    )
-      return;
-  }
+  if (missingReflection && manualLeaseActive(await manualState(ctx, articleId)))
+    return;
   await setAnnotationStatus(ctx, articleId, "pending");
   // Restoring the previously suppressed reflection is a new generation input,
   // including for readings already adopted by the manual publication fence.

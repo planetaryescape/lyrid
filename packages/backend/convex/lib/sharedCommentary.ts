@@ -7,17 +7,20 @@ import { annotationType } from "./annotationKinds";
 import { outlineAfterWindow } from "./articleOutline";
 import { articleAddress } from "./articleUrl";
 import { nearlyEqual } from "./nearlyEqual";
-import { MAX_ARTICLE_CHARS, sectionRanges } from "./readingSections";
-import { withText, withUnitText } from "./sharedText";
+import {
+  MAX_ARTICLE_CHARS,
+  sectionOpening,
+  sectionRanges,
+} from "./readingSections";
+import { bookUnitAt, withText, withUnitText } from "./sharedText";
 import { sha256Hex } from "./tokens";
 
 const SUMMARY_PROMPT_VERSION = 1;
 export const COMMENTARY_LEASE_MS = 20 * 60_000;
 export const BOOK_SUMMARY_LEASE_MS = 5 * 60_000;
 const NEAR_CANDIDATES = 5;
-const OPENING_WORDS = 8;
 
-export const commentaryScope = v.union(
+const commentaryScope = v.union(
   v.literal("article"),
   v.literal("section"),
   v.literal("unit"),
@@ -157,7 +160,7 @@ type Db = Pick<QueryCtx, "db">;
 export type Commentary = Doc<"sharedCommentaries">;
 export type CommentaryReader = Doc<"commentaryReaders">;
 
-export interface Material {
+interface Material {
   text: string;
   offset: number;
   shown: string;
@@ -194,15 +197,7 @@ export async function materialFor(
 ): Promise<Material | null> {
   if (article.bible) return null;
   if (part.scope === "unit") {
-    const unit = await ctx.db
-      .query("bookUnits")
-      .withIndex("by_userId_and_articleId_and_index", (q) =>
-        q
-          .eq("userId", article.userId)
-          .eq("articleId", article._id)
-          .eq("index", part.index),
-      )
-      .unique();
+    const unit = await bookUnitAt(ctx, article.userId, article._id, part.index);
     if (!unit) return null;
     return material(
       "unit",
@@ -231,8 +226,7 @@ export async function materialFor(
   const section = sections[part.index];
   if (!section) return null;
   const openings = sections.map(
-    (one) =>
-      `${one.index + 1}. ${one.text.split(/\s+/).slice(0, OPENING_WORDS).join(" ")}`,
+    (one) => `${one.index + 1}. ${sectionOpening(one.text)}`,
   );
   return material(
     "section",
@@ -305,6 +299,49 @@ async function nearCommentaries(ctx: Db, found: Material) {
       near.push(row);
   }
   return near;
+}
+
+export async function hasReadyArticleCommentary(
+  ctx: Db,
+  article: Pick<Doc<"articles">, "url" | "content" | "contentHtml"> & {
+    bible?: Doc<"articles">["bible"];
+  },
+): Promise<boolean> {
+  if (article.bible || !article.content) return false;
+  const content = article.content;
+  const background =
+    content.length > MAX_ARTICLE_CHARS
+      ? outlineAfterWindow(
+          { content, contentHtml: article.contentHtml },
+          MAX_ARTICLE_CHARS,
+        )
+      : null;
+  const source = await sha256Hex(
+    JSON.stringify(["article", content, background]),
+  );
+  const own = await commentaryFor(ctx, source);
+  if (own && own.version > 0 && own.margin) return true;
+  const address = articleAddress(article.url);
+  if (!address) return false;
+  const addressHash = await sha256Hex(address);
+  const candidates = await ctx.db
+    .query("sharedCommentaries")
+    .withIndex("by_address", (q) => q.eq("address", addressHash))
+    .take(NEAR_CANDIDATES);
+  for (const row of candidates) {
+    if (row.version <= 0 || !row.margin) continue;
+    const holder = await ctx.db
+      .query("commentaryReaders")
+      .withIndex("by_commentaryId_and_source", (q) =>
+        q.eq("commentaryId", row._id).eq("source", row.source),
+      )
+      .first();
+    const other = holder && (await ctx.db.get("articles", holder.articleId));
+    const text = other && (await materialFor(ctx, other, ARTICLE_PART));
+    if (text?.source === row.source && nearlyEqual(content, text.text))
+      return true;
+  }
+  return false;
 }
 
 export async function commentariesFor(ctx: Db, found: Material) {
