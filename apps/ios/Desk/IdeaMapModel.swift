@@ -547,7 +547,7 @@ struct IdeaGraph: Decodable {
     else { return }
     let candidates = currentGraph.nodes
       .filter { $0.key != currentGraph.centre && !hasCompleteCache(for: $0.reference) }
-      .sorted { $0.hop < $1.hop }
+      .sorted { ($0.hop ?? 2) < ($1.hop ?? 2) }
       .prefix(Self.maxWarmLeaves)
       .map(\.reference)
     guard !candidates.isEmpty else { return }
