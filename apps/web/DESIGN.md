@@ -29,9 +29,9 @@ The source of truth is `src/app/globals.css`. Each reader theme (paper, night, s
 | `--kind-*` | Margin-note kind dots, lightened in the dark themes |
 | `--danger` | A failure dot and the confirming half of a destructive action |
 
-The colour rule is that colour belongs to a hand. Ink is the author and the chrome, pencil is Marginalia, and the reader's pen and highlighter colours appear only on the reader's own marks: highlights, underlines, the margin tick beside them, their rating and love. Nothing else is pen-coloured, links included. Check `--pencil` and small text at 4.5:1 against `--reader-bg` and `--reader-surface` in every theme (`src/app/theme-contrast.test.ts`).
+The colour rule is that colour belongs to a hand. Ink is the author and the chrome, pencil is Marginalia, and the reader's pen and highlighter colours appear only on the reader's own marks: highlights, underlines, the margin tick beside them, their rating and love. Nothing else is pen-coloured, links included. Each theme sets `color-scheme` on `<html>`, and `src/app/theme-contrast.test.ts` checks 4.5:1 contrast across all six themes for `--pencil` on `--reader-bg`, margin kind colours and `--reader-muted` on `--reader-bg` and `--reader-surface`, and `--danger` on `--reader-bg`, `--reader-surface`, and `--reader-chip`. `globals.css` also defines `@media (forced-colors: active)` overrides and standard `scrollbar-width`/`scrollbar-color` rules.
 
-Controls floating over the page use `.reader-float`: an ink pill on light themes, a raised surface on dark ones.
+Controls floating over the page use `.reader-float` with dedicated light and dark surface tokens (`--float-active-bg`, `--float-active-fg`, `--float-chip-bg`): an ink pill on light themes, a raised surface on dark ones.
 
 ## Control roles
 
