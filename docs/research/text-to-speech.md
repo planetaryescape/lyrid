@@ -1,6 +1,6 @@
 # Text-to-speech options for Listen (checked 2026-10-22)
 
-Listen today speaks through the browser's Web Speech API, so the voice is whatever the device ships. This file records what better voices cost, where each fact came from, and what we didn't check. The decisions that rest on it are in [../listen/blueprint/07-decisions.md](../listen/blueprint/07-decisions.md).
+In October, Listen used the browser’s Web Speech API and the voices installed on the device. For the current free voices and optional services, see [Compare voices](../reading-services.md#compare-voices-on-the-same-words). This file records what better voices cost, where each fact came from, and what we didn't check. The decisions that rest on it are in [../listen/blueprint/07-decisions.md](../listen/blueprint/07-decisions.md).
 
 ## The reader's OpenRouter key already reaches 36 speech models
 
