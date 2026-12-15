@@ -30,18 +30,11 @@ import XCTest
     passage("Every harbour keeps two records").tap()
     tap("Define")
     see("Which word?")
-    let words = app.textViews.containing(
-      NSPredicate(format: "value CONTAINS %@", "Every harbour keeps")
-    ).firstMatch
-    let passage =
-      words.exists
-      ? words
-      : app.textViews.matching(
-        NSPredicate(format: "value CONTAINS %@", "Every harbour keeps")
-      ).allElementsBoundByIndex.last ?? app.textViews.firstMatch
+    let passage = app.textViews["definition.passage"].firstMatch
+    XCTAssertTrue(passage.waitForExistence(timeout: 6))
     passage.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 70, dy: 12))
       .press(forDuration: 1)
-    let define = app.menuItems["Define"].firstMatch
+    let define = app.descendants(matching: .any)["Define in context"].firstMatch
     XCTAssertTrue(define.waitForExistence(timeout: 6), "The word has no Define choice")
     define.tap()
     _ = app.buttons["Another word"].waitForExistence(timeout: 15)

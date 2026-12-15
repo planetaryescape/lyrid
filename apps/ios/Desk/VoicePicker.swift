@@ -30,19 +30,18 @@ import SwiftUI
 struct VoicePicker: View {
   @Environment(AccountReader.self) private var account
   @Environment(Narrator.self) private var player
-  @Environment(Library.self) private var library
   @State private var choice: VoiceChoice
   @State private var samples = VoiceSamples()
-  @State private var keyring = ProviderKeyring()
-  @State private var source: VoiceSamples.Source?
-  private let changed: (String) -> Void
+  @State private var services = VoiceServices()
+  @State private var loadFailed = false
+  private let changed: (VoiceCatalogue) -> Void
 
-  init(_ catalogue: VoiceCatalogue, changed: @escaping (String) -> Void) {
+  init(_ catalogue: VoiceCatalogue, changed: @escaping (VoiceCatalogue) -> Void) {
     _choice = State(initialValue: VoiceChoice(catalogue))
     self.changed = changed
   }
 
-  private var keyless: Bool { keyring.loaded && keyring.ending("openrouter") == nil }
+  private var keyless: Bool { !choice.voices.contains { $0.available != false } }
 
   var body: some View {
     PaperForm {
@@ -53,52 +52,77 @@ struct VoicePicker: View {
         }
         if let failure = samples.failure {
           Problem(failure.text)
-          if let source {
-            Button("Try the sample again") {
-              samples.toggle(failure.voice, source, account, player)
-            }
+          Button("Try the sample again") {
+            samples.toggle(failure.voice, account, player)
           }
         }
       } footer: {
         Text(note).foregroundStyle(DeskColor.muted)
       }
       .disabled(keyless)
-      if keyless {
+      if let problem = services.problem {
         Section {
-          NavigationLink("Add an OpenRouter key") {
-            ProviderKeys { await keyring.load(account) }
+          RetryRow(message: problem) { Task { await services.load(account) } }
+        }
+      }
+      if loadFailed {
+        Section {
+          RetryRow(message: "Couldn’t update your voices.") { Task { await reload() } }
+        }
+      }
+      if let list = services.list, !list.choices.isEmpty {
+        Section {
+          ForEach(list.choices, id: \.self) { provider in
+            NavigationLink {
+              VoiceServiceForm(services: services, provider: provider, changed: reload)
+            } label: {
+              let key = list.saved.first { $0.provider == provider }
+              LabeledContent(
+                SpeechServices.name(provider), value: key == nil ? "Connect" : "Connected")
+            }
           }
+        } header: {
+          Text("Voice services")
         } footer: {
-          Text("These voices need your own OpenRouter key. The device voice works without one.")
-            .foregroundStyle(DeskColor.muted)
+          Text("OpenRouter voices are available through Reading services.").foregroundStyle(
+            DeskColor.muted)
+        }
+      } else if keyless, services.list != nil {
+        Section {
+          Text(
+            "Device voices work offline. If you connect a reading service that includes speech, you can choose its voices here."
+          )
+          .foregroundStyle(DeskColor.muted)
         }
       }
     }
     .navigationTitle("Account voice")
-    .task { await keyring.load(account) }
-    .onAppear {
-      source = VoiceSamples.Source.from(player, library.stories, owner: account.owner)
-    }
+    .task(id: account.owner) { await services.load(account) }
     .onDisappear { samples.leave(player) }
-    .onChange(of: account.owner) { samples.silence() }
+    .onChange(of: account.owner) { samples.listenStarted() }
     .onChange(of: player.playing) { _, playing in if playing { samples.listenStarted() } }
     .onReceive(
       NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)
         .receive(on: DispatchQueue.main)
-    ) { _ in samples.silence() }
+    ) { _ in samples.listenStarted() }
+    .onReceive(
+      NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)
+        .receive(on: DispatchQueue.main)
+    ) { event in
+      if event.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+        == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue
+      {
+        samples.listenStarted()
+      }
+    }
   }
 
   private var note: String {
-    let sample =
-      source == nil
-      ? "Open an article from your account once to hear samples here."
-      : "A sample reads from the paragraph you are on."
-    return
-      "\(sample) Listening uses your OpenRouter key, about 3 cents an hour. Your Quick answers model prepares each passage first, for a small extra charge. The article itself stays the same. A new voice starts the next time you press Listen."
+    "Each sample reads the same words. Your article stays private during previews. Your service may charge for samples and up to four clips ahead during playback. A new choice starts the next time you press Listen."
   }
 
   private func row(_ voice: VoiceCatalogue.Voice) -> some View {
-    let chosen = choice.selected == voice.id
+    let chosen = choice.selected == voice.id && voice.available != false
     let sampling = samples.voice == voice.id
     return HStack(spacing: 8) {
       Button {
@@ -109,17 +133,25 @@ struct VoicePicker: View {
             .foregroundStyle(chosen ? DeskColor.ink : DeskColor.muted).accessibilityHidden(true)
           VStack(alignment: .leading, spacing: 2) {
             Text(voice.name).fontWeight(chosen ? .semibold : .regular)
-            Text(voice.character).font(.footnote).foregroundStyle(DeskColor.muted)
+            let rate =
+              voice.centsPerHour.map {
+                "About " + ($0 / 100).formatted(.currency(code: "USD")) + "/h"
+              } ?? "Custom rate"
+            Text(
+              [voice.provider, voice.character, voice.available == false ? "Not connected" : rate]
+                .compactMap { $0 }.joined(separator: " · ")
+            )
+            .font(.footnote).foregroundStyle(DeskColor.muted)
           }
           Spacer(minLength: 0)
         }
         .frame(minHeight: 44).contentShape(Rectangle())
       }
-      .disabled(choice.saving)
+      .disabled(choice.saving || voice.available == false)
       .accessibilityAddTraits(chosen ? .isSelected : [])
-      if let source {
+      if voice.available != false {
         Button {
-          samples.toggle(voice.id, source, account, player)
+          samples.toggle(voice.id, account, player)
         } label: {
           Group {
             if sampling && !samples.speaking {
@@ -140,6 +172,21 @@ struct VoicePicker: View {
 
   private func choose(_ id: String) {
     Feedback.shared.tap()
-    Task { if await choice.choose(id, account) { changed(id) } }
+    Task {
+      if await choice.choose(id, account) {
+        changed(VoiceCatalogue(selected: id, voices: choice.voices))
+      }
+    }
+  }
+
+  private func reload() async {
+    loadFailed = false
+    do {
+      let catalogue: VoiceCatalogue = try await account.query("userSettings:getSpeechVoice")
+      choice = VoiceChoice(catalogue)
+      changed(catalogue)
+    } catch {
+      if !Task.isCancelled { loadFailed = true }
+    }
   }
 }

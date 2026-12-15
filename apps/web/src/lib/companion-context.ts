@@ -1,10 +1,43 @@
 import {
   boundedLocalContext,
   crossInto,
+  localUsage,
   localUsageSentence,
 } from "@marginalia/backend/local-context";
 import type { CompanionMode } from "./companion";
 import { getArticleBody, getParagraphs, paragraphText } from "./paragraphs";
+
+export function passageSentence(
+  container: HTMLElement | null,
+  thread: {
+    paragraphIndex: number | null;
+    paragraphEnd?: number;
+    selection: string;
+    occurrence?: number;
+  },
+) {
+  const {
+    paragraphIndex: start,
+    paragraphEnd: end,
+    selection,
+    occurrence,
+  } = thread;
+  if (!selection || start == null || (end !== undefined && end !== start))
+    return;
+  const element = getArticleBody(container)?.querySelector<HTMLElement>(
+    `[data-para="${start + 1}"]`,
+  );
+  if (!element || element.closest("[data-marginalia-ui]")) return;
+  const text = paragraphText(element);
+  if (
+    !text
+      .replace(/\s+/gu, " ")
+      .toLowerCase()
+      .includes(selection.replace(/\s+/gu, " ").toLowerCase())
+  )
+    return;
+  return localUsageSentence(text, selection, occurrence);
+}
 
 export function isSummarySelection(range: Range): boolean {
   const start =
@@ -13,6 +46,16 @@ export function isSummarySelection(range: Range): boolean {
       : range.startContainer.parentElement;
   const summary = start?.closest('section[aria-label="Summary"]');
   return Boolean(summary?.contains(range.endContainer));
+}
+
+export interface CompanionContext {
+  paragraphs: string[];
+  paragraphIndices?: number[];
+  paragraphIndex?: number;
+  paragraphEnd?: number;
+  sentence?: string;
+  sentenceOffset?: number;
+  contextOccurrence?: number;
 }
 
 /** Local tools read only selected original-numbered paragraphs and neighbours. */
@@ -25,7 +68,7 @@ export function companionContext(
     selection?: string;
     occurrence?: number;
   },
-) {
+): CompanionContext {
   const body = getArticleBody(container);
   if (input.mode === "ask" || input.mode === "article")
     return {
@@ -94,19 +137,16 @@ export function companionContext(
     selection,
     occurrence: input.occurrence ?? 0,
   });
-  return {
+  const context = {
     paragraphs: bounded.paragraphs.map((p) => p.text),
     paragraphIndices: bounded.paragraphs.map((p) => p.index),
     paragraphIndex: start,
     paragraphEnd: end > start ? end : input.paragraphEnd,
     contextOccurrence: bounded.occurrence,
-    sentence:
-      input.mode === "define"
-        ? localUsageSentence(
-            textAt(start) ?? "",
-            selection,
-            input.occurrence ?? 0,
-          )
-        : undefined,
+  };
+  if (start !== end || !selection) return context;
+  return {
+    ...context,
+    ...localUsage(textAt(start) ?? "", selection, input.occurrence ?? 0),
   };
 }

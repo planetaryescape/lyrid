@@ -14,15 +14,25 @@ final class Narrator: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelega
   static func name(_ rate: Float) -> String {
     rate.formatted(.number.precision(.fractionLength(0...2))) + "×"
   }
-  private var accountSpeech: AccountSpeech?
+  private var recording: (any RecordedSpeech)?
+  private var installedName: String?
+  private var chosen = UserDefaults.standard.string(forKey: DeviceVoices.preference) ?? ""
+  var fromAccount: Bool { recording is AccountSpeech }
+  var voiceName: String {
+    recording?.voiceName ?? installedName ?? (fromAccount ? "Account voice" : "Device voice")
+  }
   private var audio: AVAudioPlayer?
   private var fetching: Task<Void, Never>?
   private var waiting: Task<Void, Never>?
   var preparing = false
-  var natural: Bool { accountSpeech != nil }
+  var natural: Bool { recording != nil }
   var completed: UUID?
   var story: Story?
   var index = 0
+  private(set) var spokenRange: NSRange?
+  private(set) var clipProgress = 0.0
+  private var deviceOffset: Int?
+  @ObservationIgnored private var sentences = [NSRange]()
   var playing = false
   var rate: Float = 1 {
     didSet {
@@ -39,6 +49,7 @@ final class Narrator: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelega
   private let synth = AVSpeechSynthesizer()
   private var current: AVSpeechUtterance?
   private var interrupted = false
+  private(set) var playbackID = UUID()
   @ObservationIgnored private var cover: (title: String, art: MPMediaItemArtwork)?
   private var grace = UIBackgroundTaskIdentifier.invalid
   @ObservationIgnored var patience = Duration.seconds(12)
@@ -104,13 +115,32 @@ final class Narrator: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelega
 
   func start(_ item: Story, at start: Int, account: AccountReader? = nil) {
     clearAudio()
+    playbackID = UUID()
+    interrupted = false
     completed = nil
-    accountSpeech = account.flatMap { AccountSpeech(story: item, account: $0) }
+    chosen = UserDefaults.standard.string(forKey: DeviceVoices.preference) ?? ""
+    installedName = nil
+    recording =
+      account.flatMap { AccountSpeech(story: item, account: $0) }
+      ?? LocalSpeech(story: item, selected: chosen)
     story = item
-    seek(start)
-    if account != nil, accountSpeech == nil, failure == nil {
+    seek(start, startPlaying: true)
+    if account != nil, !fromAccount, failure == nil {
       failure = "This is the device voice. Sign in to use your account voice."
     }
+  }
+
+  func chooseDeviceVoice(_ id: String) {
+    chosen = id
+    guard let story, !fromAccount else { return }
+    let resumeAfterChange = playing
+    clearAudio()
+    current = nil
+    synth.stopSpeaking(at: .immediate)
+    installedName = nil
+    recording = LocalSpeech(story: story, selected: id)
+    recording?.seek(index)
+    if resumeAfterChange { resume() }
   }
 
   func previous() {
@@ -118,8 +148,9 @@ final class Narrator: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelega
     seek(seconds > 3 ? index : max(0, index - 1))
   }
 
-  func seek(_ next: Int) {
+  func seek(_ next: Int, startPlaying: Bool = false) {
     guard let story else { return }
+    let play = startPlaying || playing
     clearAudio()
     current = nil
     synth.stopSpeaking(at: .immediate)
@@ -130,9 +161,14 @@ final class Narrator: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelega
       return
     }
     index = min(max(0, next), story.paragraphs.count - 1)
-    accountSpeech?.seek(index)
+    recording?.seek(index)
     progress?(story.id, index)
-    resume()
+    if play {
+      resume()
+    } else {
+      interrupted = false
+      update()
+    }
   }
 
   func toggle() { playing ? pause() : resume() }
@@ -142,6 +178,10 @@ final class Narrator: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelega
     elapsed += began.map { Date().timeIntervalSince($0) } ?? 0
     began = nil
     audio?.pause()
+    if fromAccount {
+      arrived()
+      recording?.cancel()
+    }
     synth.pauseSpeaking(at: .immediate)
     playing = false
     update()
@@ -156,11 +196,12 @@ final class Narrator: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelega
       try session.setActive(true)
       if !playing { began = Date() }
       playing = true
-      if let accountSpeech {
+      if let recording {
         if let audio {
           if !audio.isPlaying && !audio.play() { throw ReaderError.service }
+          (recording as? AccountSpeech)?.resumeBuffer()
         } else if fetching == nil {
-          prepare(accountSpeech)
+          prepare(recording)
         }
       } else if !synth.continueSpeaking() && !synth.isSpeaking {
         speak(story)
@@ -178,15 +219,23 @@ final class Narrator: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelega
   private func speak(_ story: Story, _ words: String = "") {
     elapsed = 0
     began = Date()
-    let line = AVSpeechUtterance(string: words.isEmpty ? story.paragraphs[index] : words)
-    line.rate = AVSpeechUtteranceDefaultSpeechRate * rate
+    let text = words.isEmpty ? story.paragraphs[index] : words
+    let original = story.paragraphs[index]
+    deviceOffset = original.hasSuffix(text) ? original.utf16.count - text.utf16.count : nil
+    let voice = DeviceVoices.best(for: text, selected: chosen)
+    installedName = voice?.name
+    let line = DeviceVoices.utterance(text, voice: voice, rate: rate)
     current = line
     synth.speak(line)
   }
 
   private func clearAudio() {
+    spokenRange = nil
+    clipProgress = 0
+    deviceOffset = nil
+    sentences.removeAll()
     arrived()
-    accountSpeech?.cancel()
+    recording?.cancel()
     audio?.stop()
     audio = nil
   }
@@ -202,7 +251,28 @@ final class Narrator: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelega
     grace = .invalid
   }
 
-  private func prepare(_ source: AccountSpeech) {
+  func followRecording() async {
+    while !Task.isCancelled && playing && natural {
+      if let audio, audio.duration.isFinite, audio.duration > 0, audio.currentTime.isFinite {
+        let portion = min(1, max(0, audio.currentTime / audio.duration))
+        if let first = sentences.first, let last = sentences.last {
+          let offset = Double(first.location) + portion * Double(NSMaxRange(last) - first.location)
+          let cue = sentences.first { offset < Double(NSMaxRange($0)) } ?? last
+          if spokenRange != cue { spokenRange = cue }
+          clipProgress = min(
+            1, max(0, (offset - Double(cue.location)) / Double(max(1, cue.length))))
+        }
+      }
+      do { try await Task.sleep(for: .milliseconds(550)) } catch { return }
+    }
+  }
+
+  private func prepare(_ source: any RecordedSpeech) {
+    clipProgress = 0
+    sentences =
+      source.segments.indices.contains(source.cursor)
+      ? source.segments[source.cursor].sentences : []
+    spokenRange = sentences.first
     arrived()
     preparing = true
     began = nil
@@ -215,13 +285,13 @@ final class Narrator: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelega
     waiting = Task { [weak self, patience] in
       while (try? await Task.sleep(for: patience)) != nil {
         guard let self, self.preparing else { return }
-        if self.playing, self.away() { return self.fallBack(nil) }
+        if self.playing, self.fromAccount && self.away() { return self.fallBack(nil) }
       }
     }
     fetching = Task { [weak self] in
       do {
         let bytes = try await source.load()
-        guard let self, !Task.isCancelled, self.accountSpeech === source else { return }
+        guard let self, !Task.isCancelled, self.recording === source else { return }
         let clip = try AVAudioPlayer(data: bytes)
         clip.delegate = self
         clip.enableRate = true
@@ -235,27 +305,37 @@ final class Narrator: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelega
         self.arrived()
         self.update()
       } catch {
-        guard let self, !Task.isCancelled, self.accountSpeech === source else { return }
+        guard let self, !Task.isCancelled, self.recording === source else { return }
         self.fallBack(error)
       }
     }
   }
 
   private func fallBack(_ error: Error?) {
-    guard let story, let source = accountSpeech else { return }
+    guard let story, let source = recording else { return }
     let rest = source.rest(of: index)
     clearAudio()
-    accountSpeech = nil
+    recording = nil
     let reason =
-      (error as? Refusal)?.reason ?? "Your account voice stopped. Check your connection."
+      (error as? Refusal)?.reason
+      ?? (source is AccountSpeech
+        ? "Your account voice stopped. Check your connection."
+        : "This voice couldn’t read the passage.")
     failure = reason + " The device voice reads from here."
-    if playing { speak(story, rest) }
+    if source is AccountSpeech,
+      let local = LocalSpeech(story: story, selected: chosen, resuming: source)
+    {
+      recording = local
+      if playing { prepare(local) }
+    } else if playing {
+      speak(story, rest)
+    }
     update()
   }
 
   nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
     Task { @MainActor in
-      guard self.audio === player, let source = accountSpeech, let story else { return }
+      guard self.audio === player, let source = recording, let story else { return }
       guard flag else {
         fallBack(nil)
         return
@@ -292,7 +372,8 @@ final class Narrator: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelega
   func stop() {
     failure = nil
     clearAudio()
-    accountSpeech = nil
+    recording = nil
+    playbackID = UUID()
     current = nil
     synth.stopSpeaking(at: .immediate)
     story = nil
@@ -307,7 +388,8 @@ final class Narrator: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelega
 
   private func update() {
     guard let story else { return }
-    let cover = cover.flatMap { $0.title == story.title ? $0 : nil }
+    let cover =
+      cover.flatMap { $0.title == story.title ? $0 : nil }
       ?? (title: story.title, art: Self.cover(story.title))
     self.cover = cover
     MPNowPlayingInfoCenter.default().nowPlayingInfo = [
@@ -343,11 +425,22 @@ final class Narrator: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelega
   }
 
   nonisolated func speechSynthesizer(
+    _ synthesizer: AVSpeechSynthesizer, willSpeakRangeOfSpeechString range: NSRange,
+    utterance: AVSpeechUtterance
+  ) {
+    Task { @MainActor in
+      guard current === utterance, let deviceOffset else { return }
+      spokenRange = NSRange(location: deviceOffset + range.location, length: range.length)
+    }
+  }
+
+  nonisolated func speechSynthesizer(
     _ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance
   ) {
     Task { @MainActor in
       guard current === utterance, let story else { return }
       current = nil
+      spokenRange = nil
       if index + 1 < story.paragraphs.count {
         index += 1
         progress?(story.id, index)

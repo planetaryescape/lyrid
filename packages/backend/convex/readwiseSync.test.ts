@@ -16,6 +16,73 @@ afterEach(() => {
 });
 
 describe("Reader backfill action", () => {
+  it("fills a failed reading list link from Reader without changing its notes or importing it twice", async () => {
+    vi.useFakeTimers();
+    vi.stubEnv("READWISE_TOKEN", "isolated-test-token");
+    const url = "https://example.org/old/";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          results: [
+            {
+              id: "first",
+              url: "https://example.org/old",
+              category: "article",
+              parent_id: null,
+              title: "Full article",
+              html_content: "<p>The original article.</p>",
+            },
+            {
+              id: "second",
+              url: "https://example.org/next",
+              category: "article",
+              parent_id: null,
+              title: "From Reader",
+              html_content: "<p>A second account article.</p>",
+            },
+          ],
+          nextPageCursor: null,
+        }),
+      ),
+    );
+    const t = await ownerTest(modules);
+    await t.mutation(api.readingList.importBatch, {
+      source: "Pocket",
+      entries: [{ url, note: "Compare these two articles." }],
+    });
+    const id = await t.run(async (ctx) => {
+      const article = await ctx.db.query("articles").unique();
+      if (!article) throw new Error("Missing saved link");
+      expect(article.url).toBe(url);
+      await ctx.db.patch(article._id, { extractionStatus: "failed" });
+      return article._id;
+    });
+    await t.action(internal.actions.readwiseSync.sync, {
+      userId: "default_user",
+    });
+    expect(
+      await t.mutation(api.readingList.importBatch, {
+        source: "CSV",
+        entries: [{ url: "https://example.org/next/" }],
+      }),
+    ).toMatchObject({ existing: 1, added: 0 });
+    await t.run(async (ctx) => {
+      expect(await ctx.db.get(id)).toMatchObject({
+        readerDocumentId: "first",
+        extractionStatus: "extracted",
+        content: "The original article.",
+        readingList: { source: "Pocket" },
+        annotationStatus: "deferred",
+      });
+      expect(await ctx.db.query("articles").collect()).toHaveLength(2);
+      expect(await ctx.db.query("userNotes").unique()).toMatchObject({
+        articleId: id,
+        contentPlain: "Compare these two articles.",
+      });
+    });
+  });
+
   it("imports beyond the former 100-item cap and resumes across pages without paid model calls", async () => {
     vi.useFakeTimers();
     vi.stubEnv("READWISE_TOKEN", "isolated-test-token");

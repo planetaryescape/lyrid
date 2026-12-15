@@ -15,6 +15,11 @@ import {
   splitSense,
 } from "@/lib/dictionary";
 import { stepNav, useListKeys } from "@/lib/list-nav";
+import {
+  LINE_HEIGHTS,
+  TYPEFACE_FAMILIES,
+  useReaderSettings,
+} from "@/lib/reader-settings";
 import { useShortcuts } from "@/lib/shortcuts";
 import { useLocalToday } from "./use-local-today";
 
@@ -75,7 +80,7 @@ function SenseLines({ entry, offset = 0 }: { entry: Entry; offset?: number }) {
         </span>
       )}
       {sense.text}
-      <span className="mt-0.5 block text-sm italic text-[var(--reader-muted)]">
+      <span className="mt-0.5 block italic text-[var(--reader-muted)]">
         “{sense.sentence}”
         <span className="font-sans text-xs not-italic text-[var(--reader-fg-soft)]">
           {" · "}
@@ -168,9 +173,9 @@ function Headword({
     <article
       id={anchor ? `letter-${head.letter}` : undefined}
       tabIndex={anchor ? -1 : undefined}
-      className="letter-jump -mx-2 mb-5 scroll-mt-16 rounded px-2 font-serif text-[15px] leading-normal text-[var(--reader-fg-soft)] outline-none"
+      className="definition-prose letter-jump -mx-2 mb-5 scroll-mt-16 rounded px-2 text-[var(--reader-fg-soft)] outline-none"
     >
-      <h3 className="text-[17px] font-semibold text-[var(--reader-fg)]">
+      <h3 className="text-[1.1em] font-semibold text-[var(--reader-fg)]">
         {head.wordKey}
       </h3>
       {!open && (
@@ -340,7 +345,7 @@ function LegacyPage({ query }: { query: string }) {
         filter only checks the current page.
       </p>
       {entries.map((entry) => (
-        <article key={entry.key} className="mb-5 font-serif">
+        <article key={entry.key} className="definition-prose mb-5">
           <h3 className="font-semibold">{entry.headword}</h3>
           <SenseLines entry={entry} />
         </article>
@@ -420,6 +425,13 @@ function MonthCount({
 }
 
 export function DictionaryTab() {
+  const { settings } = useReaderSettings();
+  const typography: React.CSSProperties &
+    Record<`--${string}`, string | number> = {
+    "--reader-font": TYPEFACE_FAMILIES[settings.typeface],
+    "--reader-size": `${settings.size}px`,
+    "--reader-leading": LINE_HEIGHTS[settings.spacing],
+  };
   const [query, setQuery] = useState("");
   const [letter, setLetter] = useState("");
   const [letterJump, setLetterJump] = useState(0);
@@ -449,7 +461,7 @@ export function DictionaryTab() {
       </p>
     );
   return (
-    <div>
+    <div style={typography}>
       <div className="mb-5 flex flex-wrap items-center gap-x-5 gap-y-2">
         <div className="relative max-w-[420px] flex-1">
           <input

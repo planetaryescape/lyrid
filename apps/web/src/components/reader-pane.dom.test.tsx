@@ -53,6 +53,39 @@ describe("ReaderPane", () => {
     expect(document.activeElement).toBe(opener);
   });
 
+  it("lets an explicit citation jump take priority over closing scroll restoration", () => {
+    const fallback = document.createElement("article");
+    fallback.innerHTML =
+      '<div data-article-body><p data-para="1">The river</p></div>';
+    document.body.appendChild(fallback);
+    const line = fallback.querySelector("p");
+    if (!line) throw new Error("Missing source");
+    line.getBoundingClientRect = () => new DOMRect(0, 30, 300, 70);
+    const frame = vi.spyOn(window, "requestAnimationFrame");
+    const leavingForSource = { current: false };
+    try {
+      act(() =>
+        root.render(
+          <ReaderPane
+            title="Answer"
+            onClose={onClose}
+            focusFallback={{ current: fallback }}
+            leavingForSource={leavingForSource}
+          >
+            A claim
+          </ReaderPane>,
+        ),
+      );
+      expect(frame).toHaveBeenCalled();
+      frame.mockClear();
+      leavingForSource.current = true;
+      act(() => root.render(null));
+      expect(frame).not.toHaveBeenCalled();
+    } finally {
+      frame.mockRestore();
+    }
+  });
+
   it("keeps the whole pane available on phone with an explicit return action", () => {
     act(() =>
       root.render(

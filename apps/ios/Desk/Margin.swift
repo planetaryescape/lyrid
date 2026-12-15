@@ -9,6 +9,7 @@ struct Margin: View {
   @Binding var question: String
   var answer: String?
   var asking: AnswerThread.Mode?
+  var followUp = false
   let jump: (Int) -> Void
   let visit: (URL) -> Void
   let listen: () -> Void
@@ -19,7 +20,9 @@ struct Margin: View {
   @Environment(\.accessibilityReduceMotion) private var still
   @AppStorage(Companion.deviceOnlyKey) private var deviceOnly = false
   @FocusState private var writing: Bool
-  @State private var defining = false
+  @State private var defining: Passage?
+  @State private var continuing: String?
+  @FocusState private var composing: String?
   @State private var last: Int?
   @State private var failure: String?
   @State private var editing: NoteDraft?
@@ -29,7 +32,7 @@ struct Margin: View {
   @State private var questioning = 0
 
   private var canAsk: Bool {
-    !deviceOnly && account.canAnswer(story) || Insights.available
+    !deviceOnly && account.canAsk(story) || OfflineModels.shared.available
   }
 
   private var end: Int { max(index, last ?? reach?.end ?? index) }
@@ -58,13 +61,6 @@ struct Margin: View {
           remarks
           if canAsk {
             Section("Ask Marginalia") {
-              HStack {
-                Button("Explain") { ask(.explain) }
-                Spacer()
-                Button("Simplify") { ask(.simplify) }
-                Spacer()
-                Button("Define") { defining = true }
-              }.buttonStyle(RoomyButton())
               if let study { Button("Study the words of this verse", action: study) }
               AskField(prompt: "Ask about this passage", text: $question, calls: questioning) {
                 ask(.ask, $0)
@@ -79,6 +75,13 @@ struct Margin: View {
           cards { $0 != answer }
           older
         }
+        .task(id: continuing) {
+          guard let continuing else { return }
+          view.scrollTo(ThreadCard.compose(continuing), anchor: .bottom)
+          guard (try? await Task.sleep(for: .milliseconds(350))) != nil else { return }
+          composing = continuing
+          self.continuing = nil
+        }
         .onChange(of: newest) { _, id in
           guard let id else { return }
           withAnimation(still ? nil : .snappy) {
@@ -90,7 +93,7 @@ struct Margin: View {
           guard answer != nil, (try? await Task.sleep(for: .milliseconds(350))) != nil else {
             return
           }
-          newest = answer
+          if followUp { continuing = answer } else { newest = answer }
         }
       }
       .navigationTitle("In the margin").navigationBarTitleDisplayMode(.inline)
@@ -98,12 +101,17 @@ struct Margin: View {
       .scrollDismissesKeyboard(.interactively)
     }
     .tint(DeskColor.ink).foregroundStyle(DeskColor.ink).presentationBackground(DeskColor.page)
-    .keys(keys, when: !defining && editing == nil && remark == nil && !removing)
-    .sheet(isPresented: $defining) {
+    .keys(keys, when: defining == nil && editing == nil && remark == nil && !removing)
+    .sheet(item: $defining) { word in
       PassageDefinition(
-        story: story, paragraph: index, selection: selected == nil || end > index ? "" : selection,
-        offset: selected?.location
-      ) { story.put($0) }
+        story: story, paragraph: word.id,
+        selection: word.selected == nil ? "" : word.selection(in: story) ?? "",
+        offset: word.selected?.location,
+        followUp: { thread in
+          defining = nil
+          continuing = thread.id
+        }, settled: { story.put($0) }
+      )
     }
     .sheet(item: $editing) { NoteEditor(story: $story, draft: $0) }
     .sheet(item: $remark) {
@@ -118,11 +126,11 @@ struct Margin: View {
       ? [
         KeyAction("Explain", "e") { ask(.explain) },
         KeyAction("Simplify", "s") { ask(.simplify) },
-        KeyAction("Define", "d") { defining = true },
         KeyAction("Ask", "a") { questioning += 1 },
       ] : []
     let words = study.map { [KeyAction("Study the words", "t", run: $0)] } ?? []
     return asks + words + [
+      KeyAction("Define", "d") { define() },
       KeyAction("Highlight", "h") { highlight(!story.marks.contains(index)) },
       KeyAction("Underline", "p") { underline() },
       KeyAction("Write a note", "n") { writing = true },
@@ -177,9 +185,45 @@ struct Margin: View {
 
   private var sharing: some View { ShareLink(item: selection) }
 
+  private func define() {
+    defining = Passage(id: index, selected: end == index ? selected : nil)
+  }
+
+  private func define(_ term: String, offset: Int) {
+    var start = offset + (selected?.location ?? 0)
+    for paragraph in index...end {
+      let length = story.paragraphs[paragraph].utf16.count
+      if start < length {
+        let range = NSRange(location: start, length: term.utf16.count)
+        defining = Passage(id: paragraph, selected: NSMaxRange(range) <= length ? range : nil)
+        return
+      }
+      start -= length + 1
+    }
+    define()
+  }
+
+  @Environment(\.dynamicTypeSize) private var textSize
+
+  private var wordActions: some View {
+    let layout =
+      textSize.isAccessibilitySize
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+      : AnyLayout(HStackLayout(spacing: 22))
+    return layout {
+      Button("Define") { define() }
+      if canAsk {
+        Button("Explain") { ask(.explain) }
+        Button("Simplify") { ask(.simplify) }
+      }
+    }.buttonStyle(RoomyButton())
+  }
+
   private var passage: some View {
     Section {
-      Text(selection).font(.system(.body, design: .serif)).textSelection(.enabled)
+      DefinitionSelection(text: selection, select: define)
+        .accessibilityIdentifier("margin.passage")
+      wordActions
       if end + 1 < story.paragraphs.count || end > index {
         HStack {
           if end + 1 < story.paragraphs.count {
@@ -219,7 +263,8 @@ struct Margin: View {
     ForEach(story.threads(beside: index).reversed().filter { shown($0.id) }) { thread in
       ThreadCard(
         story: $story, id: thread.id, conversations: conversations,
-        quoted: thread.selection != story.paragraphs[index], jump: leave, visit: leave)
+        quoted: thread.selection != story.paragraphs[index], jump: leave, visit: leave,
+        composing: $composing)
     }
   }
 

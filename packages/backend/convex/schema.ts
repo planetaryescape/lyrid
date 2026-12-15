@@ -310,6 +310,14 @@ export default defineSchema({
 
   articles: defineTable({
     manualAnnotationRevision: v.optional(v.number()),
+    readingList: v.optional(
+      v.object({
+        source: v.string(),
+        folder: v.optional(v.string()),
+        tags: v.optional(v.array(v.string())),
+        archived: v.optional(v.boolean()),
+      }),
+    ),
     feedId: v.optional(v.id("feeds")),
     userId: v.string(),
     guid: v.string(),
@@ -1776,6 +1784,40 @@ export default defineSchema({
       filterFields: ["userId"],
     }),
 
+  instapaperLinks: defineTable({
+    userId: v.string(),
+    attempt: v.optional(
+      v.object({
+        stateHash: v.string(),
+        startedAt: v.number(),
+        used: v.boolean(),
+      }),
+    ),
+    token: v.optional(
+      v.object({
+        ciphertext: v.string(),
+        iv: v.string(),
+        personal: v.boolean(),
+      }),
+    ),
+  }).index("by_user", ["userId"]),
+
+  speechCredentials: defineTable({
+    userId: v.string(),
+    provider: v.union(
+      v.literal("xai"),
+      v.literal("deepgram"),
+      v.literal("compatible"),
+    ),
+    config: v.optional(
+      v.object({ baseUrl: v.string(), model: v.string(), voice: v.string() }),
+    ),
+    ciphertext: v.string(),
+    iv: v.string(),
+    last4: v.string(),
+    updatedAt: v.number(),
+  }).index("by_userId_and_provider", ["userId", "provider"]),
+
   // A reader's own AI provider keys, one per provider, sealed with AES-GCM
   // (lib/providerKeys.ts). Only provider actions decrypt them.
   providerCredentials: defineTable({
@@ -1791,6 +1833,7 @@ export default defineSchema({
     createdAt: v.number(),
     updatedAt: v.number(),
     validatedAt: v.number(),
+    readingAllowedAt: v.optional(v.number()),
   }).index("by_userId_and_provider", ["userId", "provider"]),
 
   // A reader's own Readwise access token, sealed like provider keys but kept
@@ -1818,6 +1861,8 @@ export default defineSchema({
     iv: v.optional(v.string()),
     scopes: v.array(v.string()),
     planEnabled: v.boolean(),
+    usagePaused: v.optional(v.boolean()),
+    readingAllowedAt: v.optional(v.number()),
     expiresAt: v.number(),
     status: v.union(
       v.literal("connected"),
@@ -1847,6 +1892,7 @@ export default defineSchema({
     // The PKCE verifier, sealed to this reader
     verifierCiphertext: v.string(),
     verifierIv: v.string(),
+    allowProcessing: v.optional(v.literal(true)),
     expiresAt: v.number(),
     redirectUri: v.optional(v.string()),
     clientId: v.optional(v.string()),

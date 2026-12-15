@@ -3,7 +3,6 @@ import SwiftUI
 struct AccountDeletion: View {
   static let confirmation = "DELETE"
   @Environment(AccountReader.self) private var account
-  @Environment(Library.self) private var library
   @State private var typed = ""
   @State private var busy = false
   @State private var problem: String?
@@ -21,7 +20,7 @@ struct AccountDeletion: View {
         if let problem { Problem(problem) }
       } footer: {
         Text(
-          "This removes your library, notes, highlights, saved keys, app tokens and Readwise connection, then your sign-in. It also removes your account articles from this device. This can’t be undone."
+          "This signs you out and starts deleting your library, notes, highlights, keys and connected services. Marginalia also removes your account downloads and ChatGPT connection from this device. Articles you saved only on this device stay here. This can’t be undone."
         ).foregroundStyle(DeskColor.muted)
       }
     }
@@ -36,17 +35,62 @@ struct AccountDeletion: View {
     Task {
       defer { busy = false }
       do {
-        try await account.send("account:deleteMine", ["confirmation": typed])
+        let deleted: String = try await account.mutate(
+          "account:deleteMine", ["confirmation": typed])
+        guard deleted == owner else { throw ReaderError.login }
+        account.deleted(deleted, requestedBy: owner)
       } catch {
         problem = (error as? Refusal)?.reason ?? "Couldn’t delete your account. Try again."
         return
       }
-      account.offline.forget()
-      library.stories.removeAll { $0.accountID == owner }
-      library.save()
-      do { try await account.signOut() } catch {
-        account.connected(nil, leaving: true)
-        account.connect()
+    }
+  }
+}
+
+extension AccountReader {
+  func deleted(_ id: String, requestedBy: String? = nil) {
+    guard !id.isEmpty, id == (requestedBy ?? owner ?? offlineOwner) else { return }
+    var pending = Set(preferences.stringArray(forKey: "deletedDownloads") ?? [])
+    pending.insert(id)
+    preferences.set(Array(pending), forKey: "deletedDownloads")
+    measure(false, for: id)
+    offline.forget(id)
+    if owner == id || owner == nil && offlineOwner == id {
+      connected(nil, leaving: true)
+      if transport == nil { connect() }
+    }
+    Task { await removeDeletedDownloads() }
+  }
+
+  func removeDeletedDownloads() async {
+    guard !removingDownloads, let library else { return }
+    removingDownloads = true
+    defer { removingDownloads = false }
+    var tried = Set<String>()
+    while let id = (preferences.stringArray(forKey: "deletedDownloads") ?? []).first(where: {
+      !tried.contains($0)
+    }) {
+      tried.insert(id)
+      offline.forget(id)
+      var retry = false
+      do {
+        let copies = try library.removeDownloads(for: id)
+        await PictureShelf.shared.forget(copies.removed, keeping: copies.kept)
+      } catch { retry = true }
+      do {
+        if try await !plan.erase(reader: id) {
+          library.message =
+            "Your account is signed out. ChatGPT couldn’t confirm the change. Disconnect Marginalia in ChatGPT settings too."
+        }
+      } catch { retry = true }
+      if retry {
+        library.message =
+          "Some data from a deleted account remains here. Marginalia will try again next time you open the app."
+      } else {
+        let remaining = (preferences.stringArray(forKey: "deletedDownloads") ?? []).filter {
+          $0 != id
+        }
+        preferences.set(remaining.isEmpty ? nil : remaining, forKey: "deletedDownloads")
       }
     }
   }

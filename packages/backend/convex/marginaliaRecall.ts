@@ -2,6 +2,7 @@ import { getConvexSize, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalQuery, type QueryCtx } from "./_generated/server";
 import { DEFAULT_USER_ID } from "./lib/constants";
+import { isDeviceAnswer } from "./lib/localContext";
 import {
   clipRecallText,
   RECALL_BATCH_OUTPUT_BYTES,
@@ -81,6 +82,7 @@ function compact(
         .filter(Boolean)
         .join("\n");
     } else if ("turns" in row) {
+      if (isDeviceAnswer(row.model)) return null;
       source = `thread:${row._id}:${row.updatedAt}`;
       const action = row.annotation
         ? "Kept a margin note on"

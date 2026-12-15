@@ -30,12 +30,22 @@ import WebKit
   private(set) var failed = false
   @ObservationIgnored private let gate = ArticleGate()
 
-  init() { page = WebPage(navigationDecider: gate) }
+  init() {
+    var settings = WebPage.Configuration()
+    settings.websiteDataStore = .nonPersistent()
+    page = WebPage(configuration: settings, navigationDecider: gate)
+  }
 
   func source() async throws -> String {
+    guard let extensionURL = Bundle.main.builtInPlugInsURL else { throw ReaderError.empty }
+    let script = try String(
+      contentsOf: extensionURL.appending(path: "Save.appex/SharePage.js"), encoding: .utf8)
     let html =
       try await page.callJavaScript(
-        "return document.documentElement.outerHTML", contentWorld: .defaultClient) as? String
+        script + """
+          ; return await new Promise((resolve) =>
+            ExtensionPreprocessingJS.run({completionFunction: data => resolve(data.html ?? null)}));
+          """, contentWorld: .defaultClient) as? String
     guard let html else { throw ReaderError.empty }
     guard html.utf8.count <= Self.limit else { throw ReaderError.size }
     return html
@@ -86,7 +96,9 @@ extension Story {
       where refusal == .blocked || refusal == .empty
     {
       guard let html = try await browser(url) else { throw refusal }
-      return try await Task.detached { try extract(html, url: url.secured) }.value
+      let article = try await Task.detached { try extract(html, url: url.secured) }.value
+      guard article.wordCount >= Story.fewestWords else { throw refusal }
+      return article
     }
   }
 }

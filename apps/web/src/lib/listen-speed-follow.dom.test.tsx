@@ -125,7 +125,7 @@ beforeEach(() => {
   vi.stubGlobal("speechSynthesis", {
     speak,
     cancel: vi.fn(),
-    getVoices: () => [],
+    getVoices: () => [{ lang: "en-US", name: "Samantha", localService: true }],
   });
   vi.stubGlobal("localStorage", {
     getItem: (k: string) => store.get(k) ?? null,

@@ -3,7 +3,6 @@ import Network
 
 @MainActor final class ChatGPTCallback {
   nonisolated static let scheme = "marginalia-chatgpt"
-  nonisolated static let page = "/api/chatgpt/callback"
   nonisolated private static let path = "/auth/callback"
   nonisolated private static let limit = 16_384
   private var listener: NWListener?
@@ -87,16 +86,4 @@ import Network
     return "HTTP/1.1 302 Found\r\nLocation: \(scheme)://callback\(answer)\r\n" + end
   }
 
-  nonisolated static func completion(_ url: URL) throws -> [String: Any] {
-    let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-    var result = [String: Any]()
-    for (name, key) in [
-      ("state", "state"), ("code", "code"), ("error", "error"), ("client_id", "clientId"),
-    ] {
-      if let value = items.first(where: { $0.name == name })?.value { result[key] = value }
-    }
-    let page = AccountReader.internalPage(url) && url.path == Self.page
-    guard url.scheme == scheme || page, result["state"] != nil else { throw ReaderError.service }
-    return result
-  }
 }

@@ -27,7 +27,7 @@ extension Closing {
   init?(_ prompts: ReflectionPrompts?) {
     guard let prompts else { return nil }
     self.init(
-      strongest: prompts.strongestPoint, weakest: prompts.weakestAssumption,
+      form: .argument, strongest: prompts.strongestPoint, weakest: prompts.weakestAssumption,
       counterview: prompts.credibleCounterview, question: prompts.questionForYou)
   }
 }

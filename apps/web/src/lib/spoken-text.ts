@@ -311,18 +311,30 @@ function sentencesOf(text: string, lang: string): string[] {
 
 const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
 
-/** Splits one over-long sentence at the last comma or space before the limit. */
+function cutAtLimit(text: string, limit: number): [string, string] {
+  let space = 0;
+  let clause = 0;
+  for (let i = limit; i > 0; i--) {
+    if (!/\s/u.test(text[i])) continue;
+    space ||= i;
+    if (i < limit / 2) break;
+    if (/[,;:—–،]/u.test(text[i - 1])) {
+      clause = i;
+      break;
+    }
+  }
+  const hard = isHighSurrogate(text.charCodeAt(limit - 1)) ? limit - 1 : limit;
+  const cut = clause || space || hard;
+  return [text.slice(0, cut), text.slice(cut)];
+}
+
 function splitLongSentence(sentence: string, max: number): string[] {
   const pieces: string[] = [];
   let rest = sentence;
   while (rest.length > max) {
-    const window = rest.slice(0, max);
-    const at = Math.max(window.lastIndexOf(","), window.lastIndexOf(" "));
-    // The backend counts UTF-16 units like `.length`, so never cut an emoji in half
-    const hardCut = isHighSurrogate(window.charCodeAt(max - 1)) ? max - 1 : max;
-    const cut = at > 0 ? at + 1 : hardCut;
-    pieces.push(rest.slice(0, cut));
-    rest = rest.slice(cut);
+    const [head, tail] = cutAtLimit(rest, max);
+    pieces.push(head);
+    rest = tail;
   }
   if (rest) pieces.push(rest);
   return pieces;
@@ -359,31 +371,13 @@ export function splitSpoken(
   return pack(sentencePieces(text, lang, max), max);
 }
 
-/**
- * Cuts `text` so the head is at most `limit` UTF-16 units: at the last comma,
- * else the last space, else (never inside an emoji) at the limit.
- */
-function cutAtLimit(text: string, limit: number): [string, string] {
-  const comma = text.lastIndexOf(",", limit - 1);
-  const space = text.lastIndexOf(" ", limit);
-  const hard = isHighSurrogate(text.charCodeAt(limit - 1)) ? limit - 1 : limit;
-  const cut = comma > 0 ? comma + 1 : space > 0 ? space : hard;
-  return [text.slice(0, cut), text.slice(cut)];
-}
-
-/**
- * The first block of a listen: a first part of at most `lead` units (D-TTS-023),
- * then the rest packed as usual. The first part is the leading sentences that
- * fit; when the first sentence alone is longer it is cut at its last comma,
- * else its last space. A clip's wait grows with its length, so a short first
- * part is what gets the voice going quickly. No text is dropped.
- */
 export function splitLeading(
   text: string,
   lang: string,
   lead = LEAD_CHARS,
   max = MAX_CLIP_CHARS,
 ): string[] {
+  lead = Math.min(lead, max);
   if (text.length <= lead) return text ? [text] : [];
   let pieces = sentencePieces(text, lang, max);
   if (pieces[0].length > lead) {

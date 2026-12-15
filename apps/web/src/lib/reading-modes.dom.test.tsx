@@ -29,7 +29,11 @@ function Harness({
 beforeEach(() => {
   window.sessionStorage.setItem("marginalia.listenVoice", "device");
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal("speechSynthesis", { speak, cancel, getVoices: () => [] });
+  vi.stubGlobal("speechSynthesis", {
+    speak,
+    cancel,
+    getVoices: () => [{ lang: "en-US", name: "Samantha", localService: true }],
+  });
   vi.stubGlobal("SpeechSynthesisUtterance", Utterance);
   document.body.innerHTML =
     '<article><div data-article-body><p data-para="1">First part prose.</p><p data-para="2">Later paragraph.</p></div></article><div id="mount"></div>';

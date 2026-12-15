@@ -374,7 +374,9 @@ export const updateExtracted = internalMutation({
         : extracted;
     const firstExtraction = before?.extractionStatus === "pending";
     const annotateNow =
-      firstExtraction && annotatesAtImport(args.estimatedReadMinutes);
+      firstExtraction &&
+      !before.readingList &&
+      annotatesAtImport(args.estimatedReadMinutes);
     await ctx.db.patch(articleId, {
       ...updates,
       ...(before.content !== content && !updates.embedding
@@ -435,6 +437,7 @@ export const findByUrl = query({
       title: article.title,
       estimatedReadMinutes: article.estimatedReadMinutes ?? null,
       saved: saved !== null,
+      needsText: article.extractionStatus === "failed" || undefined,
     };
   },
 });
@@ -532,7 +535,8 @@ async function upsertExtractedRow(
         ...updates
       } = args;
       validateArticleSize({ ...existing, ...updates });
-      const annotateNow = annotatesAtImport(args.estimatedReadMinutes);
+      const annotateNow =
+        !existing.readingList && annotatesAtImport(args.estimatedReadMinutes);
       await ctx.db.patch(existing._id, {
         ...updates,
         readerDocumentId: existing.readerDocumentId ?? args.readerDocumentId,
@@ -600,7 +604,11 @@ export const annotateAhead = mutation({
       const claimed =
         article?.reannotateClaimedAt !== undefined &&
         Date.now() - article.reannotateClaimedAt < CLAIM_TTL_MS;
-      if (article && needsAnnotationStart(article) && !claimed)
+      if (
+        article?.extractionStatus === "extracted" &&
+        needsAnnotationStart(article) &&
+        !claimed
+      )
         deferred.push(article);
     }
     if (!deferred.length) return 0;

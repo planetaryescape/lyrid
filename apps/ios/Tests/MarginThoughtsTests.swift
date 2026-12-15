@@ -8,6 +8,75 @@ import XCTest
     OwnNote(label: "your reflection on “Ships”", text: "Size hides risk."),
   ]
 
+  func testPreparingNotesNeverCrossesAccountsOrLocalImports() {
+    var story = Story(title: "The Ferry", paragraphs: ["Here", "There"], accountID: "a")
+    story.notes = [0: "the selection", 1: "nearby"]
+    var local = Story(title: "Local", paragraphs: ["In a journal"])
+    local.notes = [0: "stays private"]
+    var other = Story(title: "Other", paragraphs: ["Elsewhere"], accountID: "b")
+    other.reflection = "someone else's reflection"
+    let shelf = [local, story, other]
+    XCTAssertEqual(Insights.notes(for: story, among: shelf, except: 0).map(\.text), ["nearby"])
+    XCTAssertEqual(
+      Insights.notes(for: local, among: shelf, except: 1).map(\.text), ["stays private"])
+  }
+
+  func testAutomaticSuggestionsRespectBothSwitchesAndTheDeviceSetting() throws {
+    let name = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    let account = AccountReader(preferences: defaults)
+    let story = Story(
+      title: "Sea", paragraphs: ["Water"], accountID: "a", sync: ReaderSync(article: "a1"))
+    XCTAssertFalse(account.canPrepare(story))
+    account.owner = "a"
+    XCTAssertTrue(account.canPrepare(story))
+    for key in ["marginSuggestions", "readerMargins"] {
+      defaults.set(false, forKey: key)
+      XCTAssertFalse(account.canPrepare(story))
+      defaults.removeObject(forKey: key)
+    }
+    defaults.set(true, forKey: Companion.deviceOnlyKey)
+    XCTAssertFalse(account.canPrepare(story))
+  }
+
+  func testDeviceOnlyNeverDispatchesAnOnlineAnswer() async throws {
+    let name = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    let account = AccountReader(preferences: defaults)
+    account.owner = "a"
+    defaults.set(true, forKey: Companion.deviceOnlyKey)
+    var called = [String]()
+    account.transport = { _, path, _ in
+      called.append(path); return Data("null".utf8)
+    }
+    for path in Companion.onlineOnly {
+      do {
+        let _: Acknowledgement = try await account.invoke("action", path, [:])
+        XCTFail("Unexpected request to \(path)")
+      } catch is Refusal {}
+    }
+    try await account.send("readingActivity:checkpoint", [:])
+    XCTAssertEqual(called, ["readingActivity:checkpoint"])
+  }
+
+  func testDeviceSearchUsesOnlyMatchingDownloadsFromThisAccount() async throws {
+    let mine = Story(
+      title: "River", paragraphs: ["The ferry left the wharf."], accountID: "a",
+      sync: ReaderSync(article: "mine"))
+    let other = Story(
+      title: "Ferry", paragraphs: ["The ferry came back."], accountID: "b",
+      sync: ReaderSync(article: "other"))
+    let local = Story(title: "Ferry", paragraphs: ["An unpublished crossing"])
+    let sources = try await ReadingSource.best(
+      in: [mine, other, local], owner: "a", question: "Find the ferry")
+    XCTAssertEqual(sources.map(\.row.id), ["mine"])
+    XCTAssertEqual(sources.first?.passage, mine.paragraphs.first)
+    let absent = try await ReadingSource.best(in: [mine], owner: "a", question: "Find the railway")
+    XCTAssertTrue(absent.isEmpty)
+  }
+
   func testReadsRemarksHoweverTheModelDressesThem() throws {
     XCTAssertEqual(
       try MarginThoughts.remark("Pushback: The cost is never counted.", notes: []),

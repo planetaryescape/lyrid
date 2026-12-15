@@ -9,6 +9,7 @@ import {
   narrationPrompt,
   narrationSchema,
   narrationSource,
+  readSource,
   validateNarration,
   validateNarrationInput,
 } from "./lib/narration";
@@ -18,10 +19,6 @@ import { requireReaderLimit } from "./limits";
 
 const RETRY = "This passage couldn't be prepared for listening. Retry.";
 const ARTICLE = "This article isn't available for listening. Retry.";
-const PLAN =
-  "Listening preparation needs a capped AI model. Choose an API-key model for Quick tasks in Your account, then Retry.";
-const KEY =
-  "Listening preparation needs your own AI provider key. Add one in Your account, then Retry.";
 const REFUSED_KEY =
   "Your AI provider didn't accept your saved key. Update it in Your account, then Retry.";
 
@@ -65,11 +62,14 @@ export const prepare = action({
     try {
       const ai = await loadReaderAI(ctx, ctx.readerId, { roles: ["quick"] });
       const chain = ai.chain("quick", { plan: false });
-      // Plan responses have no output cap. Never skip an explicitly selected
-      // plan to spend an API key invisibly, even if its fallback has a cap.
-      if (chain[0]?.provider === "chatgpt") throw new ConvexError(PLAN);
+      if (!chain.length || chain[0].provider === "chatgpt") {
+        await assertArticle();
+        return {
+          text: readSource(source, args.kind, args.lang),
+          version: "source-1",
+        };
+      }
       const targets = chain.filter((target) => target.provider !== "chatgpt");
-      if (!targets.length) throw new ConvexError(KEY);
       const result = await generateObjectWithFallback({
         schema: narrationSchema,
         providerSchemaForTarget: (modelId) =>
@@ -94,11 +94,6 @@ export const prepare = action({
         )
       )
         throw new ConvexError(REFUSED_KEY);
-      if (
-        error instanceof ConvexError &&
-        (error.data === PLAN || error.data === KEY)
-      )
-        throw error;
       throw new ConvexError(RETRY);
     }
     await assertArticle();

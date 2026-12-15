@@ -3,7 +3,8 @@ import type { ConvexReactClient } from "convex/react";
 import { useConvex, useConvexAuth } from "convex/react";
 import { makeFunctionReference } from "convex/server";
 import type { Value } from "convex/values";
-import { useEffect } from "react";
+import { useEffect, useSyncExternalStore } from "react";
+import { abortable } from "./abortable";
 import { readerPaths } from "./ios-reader-paths";
 import { modelName } from "./models";
 import { sanitizeHtml } from "./sanitize";
@@ -27,7 +28,9 @@ type ReaderWindow = Window & {
   marginaliaRefused?: boolean;
   webkit?: {
     messageHandlers?: {
-      readingAccount?: { postMessage: (value: string) => void };
+      readingAccount?: {
+        postMessage: (value: string | { deleted: string }) => void;
+      };
     };
   };
 };
@@ -47,13 +50,11 @@ const named = (row: Record<string, unknown>) =>
 export function readingClient(
   client: Pick<ConvexReactClient, "query" | "mutation" | "action">,
   active: () => boolean,
+  loadCompanion = () => import("./companion"),
 ): ReaderCall {
   return async (owner, kind, path, args, signal, onProgress) => {
     if (!active() || !readerPaths[kind]?.has(path))
       throw new Error("Unknown reading request");
-    if (owner !== (await client.query(identity, {})) || !active())
-      throw new Error("Account changed");
-    signal?.throwIfAborted();
     if (
       path === "library:find" ||
       path === "library:search" ||
@@ -63,17 +64,20 @@ export function readingClient(
       const requestSignal = signal ?? new AbortController().signal;
       const current = async () => {
         requestSignal.throwIfAborted();
-        if (
-          !active() ||
-          owner !== (await client.query(identity, {})) ||
-          !active()
-        )
+        if (!active()) throw new Error("Account changed");
+        const connection = await abortable(
+          client.query(identity, {}),
+          AbortSignal.any([requestSignal, AbortSignal.timeout(6000)]),
+        );
+        if (owner !== connection || !active())
           throw new Error("Account changed");
         requestSignal.throwIfAborted();
       };
-      const { checkedReaderTransport } = await import("./reader-transport");
-      const transport = checkedReaderTransport(current);
+      const loadTransport = async () =>
+        (await import("./reader-transport")).checkedReaderTransport(current);
       if (path === "library:find" || path === "library:search") {
+        await current();
+        const transport = await loadTransport();
         if (typeof args.question !== "string" || !args.question.trim())
           throw new Error("Enter a topic");
         const { postTopicSearch } = await import("./topic-search-request");
@@ -96,51 +100,101 @@ export function readingClient(
             : error;
         }
       }
-      const { streamFromConvex, ReaderRequestError } = await import(
-        "./companion"
-      );
-      await current();
+      const { includeModel, ...request } = args;
+      requestSignal.throwIfAborted();
+      let tools: [
+        Awaited<ReturnType<typeof loadTransport>>,
+        Awaited<ReturnType<typeof loadCompanion>>,
+      ];
+      try {
+        tools = await abortable(
+          Promise.all([loadTransport(), loadCompanion()]),
+          AbortSignal.any([requestSignal, AbortSignal.timeout(6000)]),
+        );
+      } catch (error) {
+        if (
+          path === "companion:respond" &&
+          includeModel === true &&
+          active() &&
+          !requestSignal.aborted
+        )
+          return { text: "", unavailable: true };
+        throw error;
+      }
+      const [
+        transport,
+        { streamFromConvex, canAnswerLocally, ReaderRequestError },
+      ] = tools;
       let reply = "";
-      const onModel = (model: string | null) => {
-        if (model) onProgress?.({ model, modelName: modelName(model) });
-      };
-      const onText = (chunk: string) => {
-        reply += chunk;
-        onProgress?.({ text: chunk });
-      };
-      if (path === "library:ask") {
-        try {
-          await streamFromConvex("/api/library", args, {
+      let model: string | null = null;
+      try {
+        await current();
+        await streamFromConvex(
+          path === "library:ask" ? "/api/library" : "/api/companion",
+          request,
+          {
             signal: requestSignal,
             transport,
-            onModel,
-            onText,
-          });
-        } catch (error) {
-          if (error instanceof ReaderRequestError && error.code)
+            onModel: (value) => {
+              model = value;
+              if (value && active() && !requestSignal.aborted)
+                onProgress?.({ model: value, modelName: modelName(value) });
+            },
+            onText: (chunk) => {
+              reply += chunk;
+              if (active() && !requestSignal.aborted)
+                onProgress?.({ text: chunk });
+            },
+          },
+        );
+        await current();
+        if (path === "library:ask") return { text: reply.trim() };
+        if (!reply.trim()) throw new Error("No answer returned");
+        return includeModel ? { text: reply, model } : reply;
+      } catch (error) {
+        if (path === "library:ask") {
+          if (error instanceof ReaderRequestError && error.code) {
+            await current();
             return { problem: error.message };
+          }
           throw error;
         }
-        await current();
-        return { text: reply.trim() };
-      }
-      try {
-        await streamFromConvex("/api/companion", args, {
-          signal: requestSignal,
-          transport,
-          onModel,
-          onText,
-        });
-      } catch (error) {
+        if (
+          includeModel &&
+          !reply &&
+          active() &&
+          !requestSignal.aborted &&
+          ((error instanceof Error && canAnswerLocally(error)) ||
+            (error instanceof DOMException && error.name === "TimeoutError"))
+        ) {
+          return {
+            text: "",
+            unavailable: true,
+            planPaused:
+              error instanceof ReaderRequestError &&
+              error.code === "chatgpt_usage_limit"
+                ? true
+                : undefined,
+          };
+        }
         if (error instanceof ReaderRequestError && error.code)
           throw Object.assign(new Error(error.message), {
             data: error.message,
           });
         throw error;
       }
-      await current();
-      if (!reply.trim()) throw new Error("No answer returned");
-      return reply;
+    }
+    if (owner !== (await client.query(identity, {})) || !active())
+      throw new Error("Account changed");
+    signal?.throwIfAborted();
+    if (
+      (path === "providerCredentials:save" ||
+        path === "speechConnections:connect") &&
+      args.allowProcessing !== true
+    ) {
+      const message =
+        "Update Marginalia to choose what you share with this service.";
+      throw Object.assign(new Error(message), { data: message });
     }
     if (path === "readingPages:prepareSource") {
       const { articleId, paragraphs, timeZone } = args;
@@ -223,7 +277,12 @@ export function readingClient(
       return result.map(({ embedding: _embedding, ...row }) => named(row));
     }
     if (path === "summaries:getByArticle" && result) return named(result);
-    if (path === "speech:clip" && result instanceof ArrayBuffer) {
+    if (
+      (path === "speech:clip" ||
+        path === "speech:sample" ||
+        path === "speechConnections:connect") &&
+      result instanceof ArrayBuffer
+    ) {
       const bytes = new Uint8Array(result);
       let binary = "";
       for (let start = 0; start < bytes.length; start += 8192) {
@@ -233,6 +292,25 @@ export function readingClient(
     }
     return result ?? null;
   };
+}
+
+const staticPage = () => () => {};
+
+export function useNativeReader() {
+  return useSyncExternalStore(
+    staticPage,
+    () => {
+      const host: ReaderWindow = window;
+      return Boolean(host.webkit?.messageHandlers?.readingAccount);
+    },
+    () => false,
+  );
+}
+
+export function notifyAccountDeleted(deleted: string) {
+  const host: ReaderWindow = window;
+  if (deleted)
+    host.webkit?.messageHandlers?.readingAccount?.postMessage({ deleted });
 }
 
 export function confirmedSignOut(
@@ -247,7 +325,7 @@ export function IOSReader({ signedOut }: { signedOut: boolean }) {
   const client = useConvex();
   const { isAuthenticated, isLoading } = useConvexAuth();
   useEffect(() => {
-    const host = window as ReaderWindow;
+    const host: ReaderWindow = window;
     const channel = host.webkit?.messageHandlers?.readingAccount;
     if (!channel || isLoading) return;
     if (!isAuthenticated) {

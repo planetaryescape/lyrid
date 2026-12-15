@@ -8,9 +8,25 @@ import WebKit
   var preferenceRevision = 0
   var owner: String?
   let preferences: UserDefaults
+  private(set) var measuringSince: [String: Date] {
+    didSet { preferences.set(measuringSince, forKey: "measuringSince") }
+  }
+
+  func measure(_ enabled: Bool, for reader: String, now: Date = .now) {
+    guard !enabled || reader == owner else { return }
+    measuringSince[reader] = enabled ? now : nil
+  }
+
+  func measuring(_ reader: String?) -> Bool {
+    guard let reader, reader == (owner ?? offlineOwner) else { return false }
+    return measuringSince[reader] != nil
+  }
+
+  let plan: PlanSession
   var offlineOwner: String?
   var syncIssue: String?
   var signedOut = false
+  @ObservationIgnored var removingDownloads = false
   @ObservationIgnored var gone = Set<UUID>()
   @ObservationIgnored var refusals = [UUID: Int]()
   var syncing = false
@@ -33,8 +49,11 @@ import WebKit
   {
     let configuration = supplied ?? WKWebViewConfiguration()
     self.preferences = preferences
+    measuringSince = preferences.dictionary(forKey: "measuringSince") as? [String: Date] ?? [:]
     offline = OfflineLibrary(preferences: preferences)
-    offlineOwner = preferences.string(forKey: "downloadOwner")
+    let previous = preferences.string(forKey: "downloadOwner")
+    offlineOwner = previous
+    plan = PlanSession(reader: previous)
     configuration.allowsInlineMediaPlayback = true
     let channel = AccountChannel()
     let replies = ReplyChannel()

@@ -9,10 +9,13 @@ import WebKit
     _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
   ) {
     guard message.frameInfo.isMainFrame, let url = message.frameInfo.request.url,
-      AccountReader.internalPage(url), let key = message.body as? String, let reader,
-      message.webView === reader.browser
+      AccountReader.internalPage(url), let reader, message.webView === reader.browser
     else { return }
-    reader.connected(key.isEmpty ? nil : key)
+    if let key = message.body as? String {
+      reader.connected(key.isEmpty ? nil : key)
+    } else if let notice = message.body as? [String: String], let id = notice["deleted"] {
+      reader.deleted(id)
+    }
   }
 }
 
@@ -73,6 +76,7 @@ extension AccountReader {
     owner = key
     signedOut = key == nil
     if key == nil, !leaving, offlineOwner != nil { return }
+    plan.use(key)
     offlineOwner = key
     preferences.set(key, forKey: "downloadOwner")
     offline.load(key)
@@ -107,17 +111,36 @@ extension AccountReader {
   func keepLink(
     _ url: URL, page: (URL) async throws -> String? = ArticlePage.read
   ) async throws -> String {
-    struct Added: Decodable { let articleId: String }
+    struct Added: Decodable { let articleId: String; let needsText: Bool? }
+    guard let owner else { throw ReaderError.login }
     guard url.isArticle else { throw ReaderError.invalid }
     let path = "actions/addArticleByUrl:add"
-    let added: Added
-    do {
-      added = try await invoke("action", path, ["url": url.absoluteString])
-    } catch  where [.service, .unreachable].contains(error as? ReaderError) || error is Refusal {
-      guard let html = try await page(url) else { throw ReaderError.service }
-      guard html.utf8.count <= 4_000_000 else { throw ReaderError.size }
-      added = try await invoke("action", path, ["url": url.absoluteString, "html": html])
+    let added: Added = try await invoke("action", path, ["url": url.absoluteString])
+    if added.needsText == true {
+      let missing = Refusal(
+        reason:
+          "The link is in your library. Open the page in Safari and share the article to Marginalia, or paste its text."
+      )
+      guard let html = try await page(url) else { throw missing }
+      try Task.checkCancellation()
+      guard owner == self.owner else { throw ReaderError.login }
+      guard html.utf8.count <= ArticlePage.limit else { throw ReaderError.size }
+      guard
+        let copy = try? await Task.detached(operation: { try Story.extract(html, url: url.secured) }
+        ).value,
+        copy.wordCount >= Story.fewestWords
+      else { throw missing }
+      let text = copy.paragraphs.joined(separator: "\n\n")
+      guard text.utf8.count <= 1_000_000 else { throw ReaderError.size }
+      try Task.checkCancellation()
+      guard owner == self.owner else { throw ReaderError.login }
+      try await send(
+        "articleExtraction:saveText",
+        [
+          "articleId": added.articleId, "title": String(copy.title.prefix(500)), "text": text,
+        ])
     }
+    guard owner == self.owner else { throw ReaderError.login }
     try await send("savedArticles:save", ["articleId": added.articleId])
     return added.articleId
   }
@@ -155,6 +178,10 @@ extension AccountReader {
   ) async throws -> T {
     try Task.checkCancellation()
     guard let owner else { throw ReaderError.login }
+    if deviceAnswers && Companion.onlineOnly.contains(path) {
+      throw Refusal(
+        reason: "This needs an online answer. You can change how Marginalia answers in Settings.")
+    }
     let data: Data
     if let transport {
       data = try await transport(kind, path, args)
@@ -206,6 +233,11 @@ extension AccountReader {
         guard let json = reply?["value"] else { throw ReaderError.service }
         data = Data(json.utf8)
       } catch let known as any PlainError { throw known } catch { throw ReaderError.service }
+    }
+    if path == "account:deleteMine", kind == "mutation",
+      let removed = try? JSONDecoder().decode(String.self, from: data), removed == owner
+    {
+      return try JSONDecoder().decode(T.self, from: data)
     }
     guard self.owner == owner else { throw ReaderError.login }
     if kind == "query" { try Task.checkCancellation() }

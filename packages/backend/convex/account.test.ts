@@ -890,7 +890,9 @@ describe("account deletion", () => {
     await expect(
       reader.mutation(api.account.deleteMine, { confirmation: "delete" }),
     ).rejects.toThrow("Type DELETE");
-    await reader.mutation(api.account.deleteMine, { confirmation: "DELETE" });
+    await expect(
+      reader.mutation(api.account.deleteMine, { confirmation: "DELETE" }),
+    ).resolves.toBe(readerLibraryId);
     // Access ends before the purge runs
     await expect(reader.query(api.home.overview, {})).rejects.toThrow(
       "Sign in",

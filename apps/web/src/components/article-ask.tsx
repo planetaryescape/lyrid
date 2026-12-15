@@ -27,6 +27,7 @@ function when(timestamp: number) {
  */
 export function ArticleAsk({
   hidden,
+  hideTrigger = false,
   open,
   onOpenChange: setOpen,
   onAsk,
@@ -41,9 +42,10 @@ export function ArticleAsk({
   /** What is being asked about: a book is answered from its outline and matching passages. */
   noun?: "article" | "book";
   hidden: boolean;
+  hideTrigger?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onAsk: (question: string) => void;
+  onAsk: (question: string) => boolean | Promise<boolean>;
   depth: AnswerDepth;
   onDepthChange: (depth: AnswerDepth) => void;
   web: boolean;
@@ -53,6 +55,7 @@ export function ArticleAsk({
   onOpen: (id: string) => void;
 }) {
   const [question, setQuestion] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useShortcuts(
@@ -67,7 +70,7 @@ export function ArticleAsk({
     },
     !hidden,
     {
-      help: { group: "Reading", keys: [["/", "Ask about the whole article"]] },
+      help: { group: "Reading", keys: [["/", `Ask about the whole ${noun}`]] },
     },
   );
 
@@ -79,16 +82,21 @@ export function ArticleAsk({
     return () => cancelAnimationFrame(frame);
   }, [open, hidden]);
 
-  const submit = () => {
-    if (!question.trim()) return;
-    onAsk(question.trim());
-    setQuestion("");
-    setOpen(false);
+  const submit = async () => {
+    if (submitting || !question.trim()) return;
+    setSubmitting(true);
+    try {
+      if ((await onAsk(question.trim())) === false) return;
+      setQuestion("");
+      setOpen(false);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
     <AnimatePresence>
-      {!hidden && (
+      {!hidden && (!hideTrigger || open) && (
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
@@ -122,7 +130,7 @@ export function ArticleAsk({
                   className="flex flex-wrap md:flex-nowrap items-center gap-1 px-2 md:pl-3 md:pr-0 w-full"
                   onSubmit={(e) => {
                     e.preventDefault();
-                    submit();
+                    void submit();
                   }}
                 >
                   <MessagesSquare
@@ -131,6 +139,7 @@ export function ArticleAsk({
                   />
                   <input
                     ref={inputRef}
+                    readOnly={submitting}
                     value={question}
                     onChange={(e) => setQuestion(e.target.value)}
                     onKeyDown={(e) => {
@@ -176,7 +185,7 @@ export function ArticleAsk({
                   </div>
                   <button
                     type="submit"
-                    disabled={!question.trim()}
+                    disabled={submitting || !question.trim()}
                     aria-label="Send question"
                     className="w-11 h-11 md:w-8 md:h-8 ml-auto md:ml-1 shrink-0 flex items-center justify-center rounded-full bg-[var(--reader-fg)] text-[var(--reader-bg)] transition-opacity disabled:opacity-40"
                   >

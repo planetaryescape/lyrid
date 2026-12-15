@@ -104,6 +104,24 @@ it("offers Follow only when the page isn't following, keeping the dot", async ()
   expect(follow()).toBeNull();
 });
 
+it("offers the device voice only if a local fallback is available after a failure", async () => {
+  const onUseDeviceVoice = vi.fn();
+  await render({
+    status: "failed",
+    error: "Offline.",
+    deviceSupported: true,
+    onUseDeviceVoice,
+  });
+  const button = [...document.querySelectorAll("button")].find(
+    (item) => item.textContent === "Use device voice",
+  );
+  expect(button).toBeDefined();
+  await act(async () => button?.click());
+  expect(onUseDeviceVoice).toHaveBeenCalledOnce();
+  await render({ status: "failed", error: "Offline.", deviceSupported: false });
+  expect(document.body.textContent).not.toContain("Use device voice");
+});
+
 it("never offers Follow on the failure or no-key pills", async () => {
   await render({ following: false, status: "failed", error: "Stopped." });
   expect(follow()).toBeNull();
@@ -217,9 +235,9 @@ it("shows the no-key choices with no dot, and Dismiss", async () => {
     index: null,
     onUseDeviceVoice: onUse,
   });
-  expect(document.querySelector('a[href="/account"]')?.textContent).toBe(
-    "Natural voice: add an OpenRouter key",
-  );
+  expect(
+    document.querySelector('a[href="/account#voice-providers"]')?.textContent,
+  ).toBe("Connect a voice in Your account");
   expect(dot().dataset.mode).toBe("none");
   await act(async () =>
     [...document.querySelectorAll("button")]

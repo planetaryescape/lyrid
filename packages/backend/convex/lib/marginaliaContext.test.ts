@@ -343,6 +343,33 @@ describe("bounded private marginalia recall", () => {
     ).toBe(true);
   });
 
+  it("can still read the article when optional library embeddings fail", async () => {
+    const f = await fixture();
+    const failing = vi.fn(async () => Response.json({}, { status: 429 }));
+    vi.stubGlobal("fetch", failing);
+    const search = vi.fn(async () => []);
+    const noRecall = await buildMarginaliaContext(
+      f.action(search),
+      await f.article(),
+      null,
+    );
+    const context = await buildMarginaliaContext(
+      f.action(search),
+      await f.article(),
+      embedder,
+    );
+    expect(context.contextText).toEqual(noRecall.contextText);
+    expect(failing).toHaveBeenCalled();
+    expect(search).not.toHaveBeenCalled();
+    const cancelled = AbortSignal.abort();
+    await expect(
+      buildMarginaliaContext(f.action(search), await f.article(), {
+        ...embedder,
+        signal: cancelled,
+      }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+  });
+
   it("joins in-flight searches on failure and never hydrates a partial recall", async () => {
     const f = await fixture();
     await f.t.run((ctx) =>

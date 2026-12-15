@@ -265,6 +265,7 @@ describe("separate reader libraries", () => {
     );
     // The owner's deployment key never gives another reader any models
     expect(readerModels).toEqual({
+      overrides: {},
       selected: { annotations: null, quick: null, deep: null },
       available: [],
       panels: [],

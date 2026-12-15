@@ -1,19 +1,31 @@
 import AVFoundation
 import Foundation
+import NaturalLanguage
 
 struct SpeechSegment: Equatable {
   let paragraph: Int
   let text: String
   var kind = "prose"
+  var range: NSRange?
 
-  static func split(_ paragraphs: [String], looks: [Int: LineLook]? = nil) -> [Self] {
+  static func split(_ paragraphs: [String], looks: [Int: LineLook]? = nil, limit: Int = 1000)
+    -> [Self]
+  {
     var result: [Self] = []
     func add(_ line: String, _ paragraph: Int, _ kind: String) {
       var rest = line[...]
+      var offset = 0
       while !rest.isEmpty {
-        let part = head(rest, limit: result.isEmpty ? 380 : 1000)
+        let part = head(rest, limit: result.isEmpty ? min(limit, 380) : limit)
         let text = part.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !text.isEmpty { result.append(Self(paragraph: paragraph, text: text, kind: kind)) }
+        if !text.isEmpty {
+          let start = part.prefix(while: { $0.isWhitespace }).utf16.count
+          let range = NSRange(location: offset + start, length: text.utf16.count)
+          result.append(
+            Self(paragraph: paragraph, text: text, kind: kind, range: kind == "image" ? nil : range)
+          )
+        }
+        offset += part.utf16.count
         rest = rest[part.endIndex...]
       }
     }
@@ -33,6 +45,17 @@ struct SpeechSegment: Equatable {
     return result
   }
 
+  var sentences: [NSRange] {
+    guard let range else { return [] }
+    let tokenizer = NLTokenizer(unit: .sentence)
+    tokenizer.string = text
+    let pieces = tokenizer.tokens(for: text.startIndex..<text.endIndex).map {
+      let part = NSRange($0, in: text)
+      return NSRange(location: range.location + part.location, length: part.length)
+    }
+    return pieces.isEmpty ? [range] : pieces
+  }
+
   var opening: String {
     Self.head(text[...], limit: 380).trimmingCharacters(in: .whitespacesAndNewlines)
   }
@@ -48,7 +71,10 @@ struct SpeechSegment: Equatable {
       if size > limit { break }
       end = rest.index(after: end)
       if ch.isWhitespace { space = end }
-      if ".!?。！？".contains(ch) && size >= limit / 3 { sentence = end }
+      if size >= limit / 3 {
+        let boundary = end == rest.endIndex || rest[end].isWhitespace
+        if "。！？".contains(ch) || (boundary && ".!?".contains(ch)) { sentence = end }
+      }
     }
     if end == rest.startIndex { end = rest.index(after: end) }
     if end < rest.endIndex { end = sentence ?? space ?? end }
@@ -68,7 +94,7 @@ extension LineLook.Block {
   }
 }
 
-@MainActor final class AccountSpeech {
+@MainActor final class AccountSpeech: RecordedSpeech {
   struct Prepared: Decodable { let text: String }
   private static let ahead = 4
   private static let tries = 3
@@ -76,6 +102,7 @@ extension LineLook.Block {
   let owner: String
   let article: String
   let account: AccountReader
+  private(set) var voiceName: String?
   private var voice: String?
   private var audio = [Int: Data]()
   private var requests = [Int: Task<Data, Error>]()
@@ -90,11 +117,6 @@ extension LineLook.Block {
     self.account = account
     segments = SpeechSegment.split(story.paragraphs, looks: story.looks)
     if segments.isEmpty { return nil }
-  }
-
-  func rest(of paragraph: Int) -> String {
-    segments.dropFirst(cursor).filter { $0.paragraph == paragraph }.map(\.text)
-      .joined(separator: " ")
   }
 
   func cancel() {
@@ -121,12 +143,16 @@ extension LineLook.Block {
       } catch {
         try Task.checkCancellation()
         guard attempt < Self.tries, !(error is CancellationError),
-          error as? ReaderError != .login, position == cursor
+          error as? ReaderError != .login, error as? ReaderError != .companion, position == cursor
         else { throw error }
         try await Task.sleep(for: .milliseconds(400 * attempt))
         attempt += 1
       }
     }
+  }
+
+  func resumeBuffer() {
+    if audio[cursor] != nil { fill(after: cursor) }
   }
 
   private func fill(after position: Int) {
@@ -145,7 +171,9 @@ extension LineLook.Block {
       let catalogue: VoiceCatalogue = try await account.query("userSettings:getSpeechVoice")
       try Task.checkCancellation()
       guard account.owner == owner else { throw ReaderError.login }
+      if catalogue.current?.available == false { throw ReaderError.companion }
       voice = catalogue.selected
+      voiceName = catalogue.current?.name
     }
     audio = audio.filter { $0.key >= position }
     let bytes = try await request(position).value

@@ -56,6 +56,7 @@ export function attachLeavingLinks(
     const anchor = target.closest("a[href]");
     if (!(anchor instanceof HTMLAnchorElement) || !root.contains(anchor))
       return;
+    if (anchor.closest("[data-marginalia-ui]")) return;
     const link = leavingLinkOf(anchor, articleUrl);
     if (!link) return;
     event.preventDefault();

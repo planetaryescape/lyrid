@@ -91,6 +91,7 @@ describe("Study bounds and cleanup", () => {
           deepModel: "chatgpt:fixture-model",
         });
       await ctx.db.insert("chatgptConnections", {
+        readingAllowedAt: Date.now(),
         userId: "default_user",
         subject: "synthetic-subject",
         clientId: "synthetic-client",

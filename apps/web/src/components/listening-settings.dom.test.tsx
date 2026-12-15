@@ -35,7 +35,12 @@ vi.mock("convex/react", async () => {
                 character: "American woman",
               },
               { id: EMMA, name: "Kokoro · Emma", character: "British woman" },
-            ],
+            ].map((voice) => ({
+              ...voice,
+              provider: "OpenRouter",
+              centsPerHour: 5,
+              available: state.providers.includes("openrouter"),
+            })),
           }
         : { providers: state.providers },
     useMutation: () =>
@@ -51,6 +56,8 @@ vi.mock("@/lib/use-speech-clip", () => ({
 class FakeAudio {
   static all: FakeAudio[] = [];
   src = "";
+  playbackRate = 1;
+  defaultPlaybackRate = 1;
   onended: (() => void) | null = null;
   constructor() {
     FakeAudio.all.push(this);
@@ -107,10 +114,46 @@ it("lists the voices as a radio group with the saved one chosen", async () => {
   expect(radio(EMMA).checked).toBe(false);
 });
 
+it("uses the chosen reading speed for a sample and lets a device listener switch back", async () => {
+  const select = vi.fn();
+  listen.output = { mode: "device", deviceSupported: true, select };
+  await act(async () =>
+    root.render(
+      <ListeningSettings
+        sample={listen}
+        speed={{ value: 1.4, onChange: vi.fn() }}
+        onAddKey={() => {}}
+      />,
+    ),
+  );
+  expect(radio("device").checked).toBe(true);
+  await act(async () => playButton("Kokoro · Heart").click());
+  expect(FakeAudio.all.at(-1)?.playbackRate).toBe(1.4);
+  await act(async () => radio(HEART).click());
+  expect(select).toHaveBeenCalledWith("natural");
+});
+
+async function usePassage() {
+  const select = document.querySelector("select");
+  if (!select) throw new Error("Missing preview choice");
+  await act(async () => {
+    select.value = "passage";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+
+it("previews a fixed sample without sending the article to a model", async () => {
+  await render();
+  await act(async () => playButton("Kokoro · Heart").click());
+  expect(state.clip).toHaveBeenCalledWith({ voice: HEART });
+  expect(state.prepare).not.toHaveBeenCalled();
+});
+
 it("prepares heading samples with the same source kind as Listen", async () => {
   listen.text = () => "TL;DR.";
   listen.kind = () => "heading";
   await render();
+  await usePassage();
   await act(async () => playButton("Kokoro · Emma").click());
   expect(state.prepare).toHaveBeenCalledWith(
     "TL;DR.",
@@ -127,6 +170,7 @@ it("saves a new choice", async () => {
 
 it("plays a sample of the paragraph in that voice, pausing Listen until the voices close", async () => {
   await render();
+  await usePassage();
   await act(async () => playButton("Kokoro · Emma").click());
   expect(state.clip).toHaveBeenCalledWith({
     articleId: "a1",
@@ -246,8 +290,22 @@ it("disables the voices and points to Your account without an OpenRouter key", a
   await render();
   expect(radio(HEART).disabled).toBe(true);
   expect(document.body.textContent).toContain(
-    "Add an OpenRouter key in Your account",
+    "Connect a voice in Your account",
   );
+});
+
+it("marks the free voice in use and leaves disconnected account voices unselected", async () => {
+  state.providers = [];
+  listen.output = {
+    mode: "natural",
+    local: { selected: "Maeve", choose: vi.fn(), ready: true },
+    deviceSupported: true,
+    select: vi.fn(),
+  };
+  await render();
+  expect(radio("Maeve").checked).toBe(true);
+  expect(radio(HEART).checked).toBe(false);
+  expect(document.body.textContent).toContain("English voices are ready");
 });
 
 it("sets the listening speed with a slider from 0.8 to 2 in 0.05 steps, and says it", async () => {

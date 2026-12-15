@@ -153,6 +153,7 @@ struct Workspace: View {
       }
       .onAppear {
         account.library = library
+        Task { await account.removeDeletedDownloads() }
         if let owner = account.owner { library.activate(owner) }
         #if DEBUG
           Rehearsal.current?.begin(account)

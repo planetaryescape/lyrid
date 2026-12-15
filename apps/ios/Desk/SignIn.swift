@@ -190,6 +190,7 @@ struct SignIn: View {
           heading
           fields
           actions
+          Link("Privacy policy", destination: LegalPage.privacy.address).font(.footnote)
         }
         .frame(maxWidth: 420, alignment: .leading)
         .padding(.horizontal, 24).padding(.vertical, 32)
@@ -241,11 +242,12 @@ struct SignIn: View {
 
   private var detail: String {
     switch form.step {
-    case .passkey, .password: "Sign in to return to your articles and notes."
+    case .passkey, .password:
+      "Signing in syncs your library, reading position, notes and ratings with Marginalia. You can read on this device without an account."
     case .code: "Enter the code from your authenticator app."
     case .recovery: "Enter one of the recovery codes you saved. Each works once."
     case .invite:
-      "Paste the link from your invitation and choose a password. You can add a passkey after you sign in."
+      "Paste your invitation link and choose a password. Marginalia syncs your library, reading position, notes and ratings across devices."
     case .request:
       "Marginalia is a small, invite-only reader. Leave your details and the owner may send you an invite."
     case .sent: form.answer

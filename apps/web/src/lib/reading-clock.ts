@@ -37,6 +37,13 @@ export function articleProgress(
     Math.min(100, Math.max(0, ((header - top) / (height - available)) * 100)),
   );
 }
+export function bookProgress(top: number, height: number, viewport: number) {
+  if (height > 0 && height <= viewport - 88) {
+    return top < viewport - 24 && top + height > 64 ? 5 : 0;
+  }
+  return articleProgress(top, height, viewport);
+}
+
 export class ReadingClock {
   private samples = new Map<string, ReadingSample>();
   private lastAt: number;

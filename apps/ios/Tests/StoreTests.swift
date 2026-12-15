@@ -126,6 +126,61 @@ import XCTest
     XCTAssertEqual(self.library().stories, library.stories)
   }
 
+  func testDeletingOneReaderRemovesHiddenCopiesAndTwinsWithoutTouchingOtherReaders() async throws {
+    let file = directory.appending(path: "Library.json")
+    let local = Story(title: "Local", paragraphs: ["Mine"])
+    let reader = UUID().uuidString
+    var one = Story(title: "One", paragraphs: ["A"], remoteID: "item", accountID: reader)
+    one.notes[0] = "A private note"
+    var twin = one
+    twin.id = UUID()
+    let other = Story(title: "Two", paragraphs: ["B"], remoteID: "item", accountID: "other")
+    try JSONEncoder().encode([one, other, local, twin]).write(to: file)
+    let store = library()
+    store.activate("other")
+    XCTAssertEqual(store.twins.map(\.id), [twin.id])
+    let work = try store.removeDownloads(for: reader)
+    XCTAssertEqual(Set(work.removed.map(\.id)), Set([one.id, twin.id]))
+    XCTAssertEqual(store.activeAccount, "other")
+    XCTAssertTrue(store.twins.isEmpty)
+    XCTAssertEqual(
+      try JSONDecoder().decode([Story].self, from: Data(contentsOf: file)), [other, local])
+    try await store.persistAside()
+    let next = library()
+    next.activate(reader)
+    XCTAssertEqual(next.stories, [local])
+    next.activate("other")
+    XCTAssertEqual(Set(next.stories.map(\.id)), Set([local.id, other.id]))
+  }
+
+  func testDeletionWaitsForAWorkingStoreAndChecksTheBrowserAccount() async throws {
+    let code = UUID().uuidString
+    let preferences = try XCTUnwrap(UserDefaults(suiteName: code))
+    defer { preferences.removePersistentDomain(forName: code) }
+    let store = library()
+    let reader = AccountReader(preferences: preferences)
+    reader.transport = { _, _, _ in Data("null".utf8) }
+    reader.library = store
+    reader.connected(code)
+    reader.scheduled?.cancel()
+    try store.insert([Story(title: "Here", paragraphs: ["Mine"], accountID: code)])
+    reader.deleted("other")
+    XCTAssertEqual(reader.owner, code)
+    XCTAssertNil(preferences.stringArray(forKey: "deletedDownloads"))
+    try execute(
+      "CREATE TRIGGER hold BEFORE DELETE ON stories BEGIN SELECT RAISE(ABORT,'busy'); END")
+    preferences.set([code], forKey: "deletedDownloads")
+    reader.connected(nil, leaving: true)
+    await reader.removeDeletedDownloads()
+    XCTAssertEqual(preferences.stringArray(forKey: "deletedDownloads"), [code])
+    try execute("DROP TRIGGER hold")
+    await reader.removeDeletedDownloads()
+    XCTAssertNil(preferences.stringArray(forKey: "deletedDownloads"))
+    let next = library()
+    next.activate(code)
+    XCTAssertTrue(next.stories.isEmpty)
+  }
+
   func testDeletedStoryStaysDeletedAfterLaterSaves() throws {
     let library = library()
     for title in ["A", "B", "C"] {

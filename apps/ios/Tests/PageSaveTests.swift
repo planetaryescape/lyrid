@@ -24,7 +24,7 @@ import XCTest
     let page = WebPage()
     for try await _ in page.load(
       html:
-        "<title>Journal</title><meta property='og:title' content='An essay | A journal'><script>1</script><article><h1> An essay </h1><p>\(prose)</p></article>",
+        "<title>Journal</title><meta property='og:title' content='An essay | A journal'><script>1</script><article><h1> An essay </h1><p>\(prose)</p><div hidden>secret</div><p style='display:none'>secret</p><form><input value='secret'></form><div contenteditable>secret</div><a href='/notes'>Sources</a><img alt='River' src='/secret'></article>",
       baseURL: link)
     {}
     let shared =
@@ -39,6 +39,9 @@ import XCTest
     let html = try XCTUnwrap(shared?["html"] as? String)
     XCTAssertTrue(html.contains(prose))
     XCTAssertFalse(html.contains("<script>"))
+    XCTAssertFalse(html.contains("secret"))
+    XCTAssertTrue(html.contains("https://example.com/notes"))
+    XCTAssertTrue(html.contains("River"))
   }
 
   func testSavingThePageReplacesTheWaitingLink() async throws {
@@ -115,20 +118,64 @@ import XCTest
     XCTAssertNil(library.failures[link])
   }
 
-  func testSavingToTheAccountSendsThePageWhenTheServerIsRefused() async throws {
+  func testAccountRecoveryFillsTheFailedLinkWithoutSendingThePage() async throws {
     let account = AccountReader(preferences: UserDefaults(suiteName: UUID().uuidString)!)
     account.owner = "me"
-    var sent = [String?]()
+    var calls = [String]()
     account.transport = { _, path, args in
-      guard path == "actions/addArticleByUrl:add" else { throw ReaderError.changed }
-      sent.append(args["html"] as? String)
-      guard sent.last != .some(nil) else { throw ReaderError.service }
-      return Data(#"{"articleId":"a1"}"#.utf8)
+      calls.append(path)
+      XCTAssertNil(args["html"])
+      if path == "actions/addArticleByUrl:add" {
+        return Data(#"{"articleId":"a1","needsText":true}"#.utf8)
+      }
+      XCTAssertEqual(args["articleId"] as? String, "a1")
+      if path == "articleExtraction:saveText" {
+        XCTAssertEqual(args["title"] as? String, "Ferry")
+        XCTAssertEqual(args["text"] as? String, self.prose.trimmed)
+      }
+      return Data("null".utf8)
     }
-    await XCTAssertThrowsErrorAsync(
-      try await account.saveLink(self.link, page: { _ in "<p>Page</p>" })
-    ) { XCTAssertEqual($0 as? ReaderError, .changed) }
-    XCTAssertEqual(sent, [nil, "<p>Page</p>"])
+    let id = try await account.keepLink(link) { _ in
+      "<h1>Ferry</h1><form>secret</form><p>\(self.prose)</p><script>private</script>"
+    }
+    XCTAssertEqual(id, "a1")
+    XCTAssertEqual(
+      calls, ["actions/addArticleByUrl:add", "articleExtraction:saveText", "savedArticles:save"])
+  }
+
+  func testRecoveryRefusesAnEmptyPageAndAnAccountSwitch() async throws {
+    let account = AccountReader(preferences: UserDefaults(suiteName: UUID().uuidString)!)
+    account.owner = "me"
+    account.transport = { _, path, _ in
+      XCTAssertEqual(path, "actions/addArticleByUrl:add")
+      return Data(#"{"articleId":"a1","needsText":true}"#.utf8)
+    }
+    do {
+      _ = try await account.keepLink(link) { _ in "<main>Just a moment</main>" }
+      XCTFail("Saved the browser check")
+    } catch is Refusal {}
+    do {
+      _ = try await account.keepLink(link) { _ in
+        account.owner = "second"
+        return "<article><p>\(self.prose)</p></article>"
+      }
+      XCTFail("Sent the first account’s text to the second account")
+    } catch ReaderError.login {}
+  }
+
+  func testPublisherArticleCanBeSavedAndReopenedOffline() async throws {
+    try XCTSkipUnless(ProcessInfo.processInfo.environment["MARGINALIA_PUBLISHER_CHECK"] == "1")
+    let url = try XCTUnwrap(
+      URL(
+        string:
+          "https://adventistbiblicalresearch.org/articles/the-role-of-gods-moral-law-including-sabbath-in-the-new-covenant"
+      ))
+    let story = try await Story.collect(url)
+    XCTAssertGreaterThan(story.wordCount, 10_000)
+    XCTAssertTrue(story.title.localizedCaseInsensitiveContains("covenant"), story.title)
+    let shelf = Library(directory: directory)
+    try shelf.add(story)
+    XCTAssertEqual(Library(directory: directory).stories.first?.paragraphs, story.paragraphs)
   }
 
   func testRefusedPagesAreDistinctFromMissingOnes() {

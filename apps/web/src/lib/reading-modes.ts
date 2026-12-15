@@ -4,17 +4,27 @@ import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
 import { useQuery } from "convex/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDeviceVoice } from "./device-voice";
+import type { QueueItem } from "./listen-queue";
 import { clampSpeed, readSpeed, writeSpeed } from "./listen-speed";
+import {
+  DEFAULT_ENGLISH_VOICE,
+  hasEnglishVoiceFiles,
+  type LocalVoice,
+  localSpeech,
+  readLocalVoice,
+  saveLocalVoice,
+} from "./local-voices";
 import { createTextPreparer } from "./narration-preparation";
 import {
   observeParagraphGeometry,
   paragraphGeometry,
 } from "./paragraph-geometry";
-import { getArticleBody } from "./paragraphs";
+import { getArticleBody, getParagraphs } from "./paragraphs";
 import { spokenTitle } from "./spoken-text";
 import {
   type ClipSource,
   type ListenStatus,
+  rememberClipSpeech,
   useNaturalVoice,
 } from "./use-natural-voice";
 
@@ -101,19 +111,15 @@ function readDeviceChoice(): boolean {
   }
 }
 
-function writeDeviceChoice() {
+function writeDeviceChoice(device = true) {
   try {
-    window.sessionStorage.setItem(DEVICE_CHOICE_KEY, "device");
+    if (device) window.sessionStorage.setItem(DEVICE_CHOICE_KEY, "device");
+    else window.sessionStorage.removeItem(DEVICE_CHOICE_KEY);
   } catch {
     // Without storage the choice just lasts until the page closes
   }
 }
 
-/**
- * Reads the article aloud. Natural voices (the reader's OpenRouter key, through
- * `clipSource`) are used when the key is saved; the device voice is a named
- * fallback the reader chooses, never one we switch to on failure (D-TTS-013).
- */
 export function useListen(
   containerRef: React.RefObject<HTMLElement | null>,
   articleId: string | undefined,
@@ -122,15 +128,62 @@ export function useListen(
   contentHtml: string | undefined,
   clipSource: ClipSource,
   heading?: { title: string; author?: string | null },
+  availability?: "loading" | "missing" | "ready" | "offline",
+  accountVoiceName?: string,
+  synthesize = localSpeech,
 ) {
+  const [chosenVoice, setLocalVoice] = useState(readLocalVoice);
+  const [cached, setCached] = useState(false);
+  useEffect(() => {
+    if (
+      !chosenVoice &&
+      availability !== "offline" &&
+      availability !== "missing"
+    )
+      return;
+    let current = true;
+    void hasEnglishVoiceFiles().then((ready) => {
+      if (current) setCached(ready);
+    });
+    return () => {
+      current = false;
+    };
+  }, [availability, chosenVoice]);
+  const canDefault = availability === "missing" || availability === "offline";
+  const localVoice =
+    chosenVoice ?? (canDefault && cached ? DEFAULT_ENGLISH_VOICE : null);
+  const [waitExpired, setWaitExpired] = useState(false);
+  const available = localVoice
+    ? "ready"
+    : availability === "offline" || (availability === "loading" && waitExpired)
+      ? "missing"
+      : availability;
+  const localSource = useMemo<ClipSource | undefined>(() => {
+    if (!localVoice) return;
+    return async (text, signal, item) => {
+      const spoken =
+        item?.kind === "code" ? "A code sample appears here." : text;
+      const audio = await synthesize(spoken, localVoice, signal);
+      return rememberClipSpeech(audio, spoken);
+    };
+  }, [localVoice, synthesize]);
+  const source = localSource ?? clipSource;
   const capabilities = useQuery(api.providerCredentials.capabilities, {});
   const [deviceChosen, setDeviceChosen] = useState(readDeviceChoice);
   const [choosing, setChoosing] = useState(false);
-  const [waitingDevice, setWaitingDevice] = useState<{
+  const [waitingAccount, setWaitingAccount] = useState<{
     index: number;
     paused: boolean;
   } | null>(null);
-  const pendingStart = useRef<number | null>(null);
+  const [prepareLocallySpokenText, setPrepareLocallySpokenText] =
+    useState(false);
+  const canPrepare =
+    availability !== "offline" &&
+    capabilities?.providers.some((provider) => provider !== "chatgpt") === true;
+  const pendingStart = useRef<{
+    index: number;
+    remaining?: QueueItem[];
+  } | null>(null);
   // One speed for both voices, kept per browser (D-TTS-010)
   const [speed, setSpeedState] = useState(readSpeed);
   const setSpeed = useCallback((value: number) => {
@@ -150,9 +203,7 @@ export function useListen(
     content,
     contentHtml,
     speed,
-    capabilities?.providers.some((provider) => provider !== "chatgpt")
-      ? prepareDevice
-      : undefined,
+    canPrepare && prepareLocallySpokenText ? prepareDevice : undefined,
   );
   const natural = useNaturalVoice(
     containerRef,
@@ -160,134 +211,267 @@ export function useListen(
     unitKey,
     content,
     contentHtml,
-    clipSource,
+    source,
     heading ? spokenTitle(heading.title, heading.author) : undefined,
     speed,
+    localVoice ? `${localVoice} · On device` : accountVoiceName,
+    localVoice !== null,
   );
 
   const mode: "natural" | "device" = deviceChosen ? "device" : "natural";
-  // While the capabilities load we try the natural voice; a missing key then
-  // arrives as the server's own sentence in the failed state
   const missingKey =
     mode === "natural" &&
-    capabilities?.providers.includes("openrouter") === false;
+    (available === undefined
+      ? capabilities?.providers.includes("openrouter") === false
+      : available === "missing");
   const voice = mode === "device" ? device : natural;
 
   const { stop: stopVoice, speakFrom: speakVoice } = voice;
   const speakFrom = useCallback(
     (start: number) => {
-      pendingStart.current = start;
-      if (mode === "device" && capabilities === undefined) {
-        setWaitingDevice({ index: start, paused: false });
+      setChoosing(false);
+      pendingStart.current = { index: start };
+      if (mode === "natural" && available === "loading") {
+        natural.prime();
+        setWaitingAccount({ index: start, paused: false });
         return;
       }
       if (missingKey) {
         setChoosing(true);
         return;
       }
-      setChoosing(false);
-      setWaitingDevice(null);
+      if (mode === "natural" && localVoice && !chosenVoice) {
+        setLocalVoice(localVoice);
+        saveLocalVoice(localVoice);
+      }
       speakVoice(start);
     },
-    [mode, capabilities, missingKey, speakVoice],
+    [
+      mode,
+      available,
+      missingKey,
+      speakVoice,
+      natural.prime,
+      chosenVoice,
+      localVoice,
+    ],
   );
   const stop = useCallback(() => {
     setChoosing(false);
-    setWaitingDevice(null);
+    setWaitingAccount(null);
     pendingStart.current = null;
     stopVoice();
   }, [stopVoice]);
 
-  // A reader without a key who pressed Listen before the capabilities loaded
-  // started a natural listen that can only fail. Once the capabilities say so,
-  // offer the same choice, from the same paragraph, instead of a Retry that
-  // can't work. The device voice still starts only when they pick it.
-  // A different article, part or prose makes the paragraph it would start at
-  // meaningless, so the choice goes with it, next to the voices' own stops
   // biome-ignore lint/correctness/useExhaustiveDependencies: identity changes clear the pending choice
   useEffect(() => {
     pendingStart.current = null;
+    setWaitingAccount(null);
     setChoosing(false);
-    setWaitingDevice(null);
+    setPrepareLocallySpokenText(false);
   }, [articleId, unitKey, content, contentHtml]);
 
   useEffect(() => {
+    if (available !== "loading" || !waitingAccount || waitingAccount.paused)
+      return;
+    const deadline = window.setTimeout(() => setWaitExpired(true), 6500);
+    return () => window.clearTimeout(deadline);
+  }, [available, waitingAccount]);
+
+  useEffect(() => {
+    if (availability !== "loading") setWaitExpired(false);
+  }, [availability]);
+
+  useEffect(() => {
     if (
-      !waitingDevice ||
-      waitingDevice.paused ||
-      capabilities === undefined ||
-      pendingStart.current !== waitingDevice.index
+      !waitingAccount ||
+      waitingAccount.paused ||
+      available === "loading" ||
+      pendingStart.current?.index !== waitingAccount.index
     )
       return;
-    setWaitingDevice(null);
-    device.speakFrom(waitingDevice.index);
-  }, [waitingDevice, capabilities, device.speakFrom]);
+    setWaitingAccount(null);
+    speakFrom(waitingAccount.index);
+  }, [available, waitingAccount, speakFrom]);
 
-  const { status: naturalStatus, stop: stopNatural } = natural;
+  const setOutput = useCallback(
+    (output: "device" | "natural", name: LocalVoice | null = null) => {
+      if (output === mode && (output === "device" || chosenVoice === name))
+        return;
+      const index =
+        waitingAccount?.index ?? voice.index ?? pendingStart.current?.index;
+      const paused = waitingAccount?.paused ?? voice.paused;
+      const resume =
+        (voice.active || choosing || waitingAccount !== null) && index != null;
+      writeDeviceChoice(output === "device");
+      setDeviceChosen(output === "device");
+      if (output === "natural") {
+        setLocalVoice(name);
+        saveLocalVoice(name);
+        if (mode === output && natural.active && natural.status !== "failed")
+          return;
+      }
+      const remaining = pendingStart.current?.remaining ?? natural.remaining();
+      stop();
+      if (!resume) return;
+      pendingStart.current = { index };
+      if (output === "device") {
+        device.speakFrom(index, undefined, remaining, paused);
+      } else {
+        natural.prime();
+        setWaitingAccount({ index, paused });
+      }
+    },
+    [
+      mode,
+      chosenVoice,
+      waitingAccount,
+      choosing,
+      stop,
+      voice.index,
+      voice.paused,
+      voice.active,
+      natural.active,
+      natural.status,
+      natural.remaining,
+      natural.prime,
+      device.speakFrom,
+    ],
+  );
+
+  const local = {
+    selected: deviceChosen
+      ? null
+      : (localVoice ??
+        (availability === "missing" ? DEFAULT_ENGLISH_VOICE : null)),
+    ready: cached,
+    prepared: () => {
+      setCached(true);
+    },
+    choose: (name: LocalVoice) => setOutput("natural", name),
+  };
+
+  const {
+    status: naturalStatus,
+    stop: stopNatural,
+    remaining,
+    index: naturalIndex,
+  } = natural;
   useEffect(() => {
     // No start to offer the choice for means the listen it would belong to is
     // gone: a change of article or prose cleared it in this same commit
     if (!missingKey || pendingStart.current === null) return;
     if (naturalStatus === "preparing" || naturalStatus === "failed") {
+      pendingStart.current = {
+        index: naturalIndex ?? pendingStart.current.index,
+        remaining: remaining(),
+      };
       stopNatural();
       setChoosing(true);
     }
-  }, [missingKey, naturalStatus, stopNatural]);
+  }, [missingKey, naturalStatus, naturalIndex, remaining, stopNatural]);
+
+  const movePending = (step: number) => {
+    if (!waitingAccount) return;
+    const total = getParagraphs(getArticleBody(containerRef.current)).length;
+    const index = Math.max(0, waitingAccount.index + step);
+    if (index >= total) {
+      if (!waitingAccount.paused) stop();
+      return;
+    }
+    pendingStart.current = { index };
+    setWaitingAccount({ ...waitingAccount, index });
+  };
 
   const chooseDeviceVoice = useCallback(() => {
+    const pending = pendingStart.current;
+    if (!pending || !device.supported) return;
+    const index = naturalIndex ?? pending.index;
+    const clips = pending.remaining ?? remaining();
+    stopNatural();
+    setWaitingAccount(null);
     writeDeviceChoice();
     setDeviceChosen(true);
     setChoosing(false);
-    if (pendingStart.current !== null) {
-      if (capabilities === undefined)
-        setWaitingDevice({ index: pendingStart.current, paused: false });
-      else device.speakFrom(pendingStart.current);
-    }
-  }, [capabilities, device.speakFrom]);
+    device.speakFrom(index, undefined, clips);
+  }, [
+    device.speakFrom,
+    device.supported,
+    naturalIndex,
+    remaining,
+    stopNatural,
+  ]);
+
+  const devicePreparation = canPrepare
+    ? {
+        enabled: prepareLocallySpokenText,
+        change(enabled: boolean) {
+          if (mode === "device" && device.active) stop();
+          setPrepareLocallySpokenText(enabled);
+        },
+      }
+    : undefined;
 
   if (mode === "natural") {
     return {
       mode,
+      local,
+      voiceName:
+        natural.voiceName ??
+        (localVoice ? `${localVoice} · On device` : accountVoiceName),
+      devicePreparation,
       supported: natural.supported,
-      index: natural.index,
-      paused: natural.paused,
-      active: natural.active,
-      status: natural.status,
-      error: natural.error,
+      index: waitingAccount?.index ?? natural.index,
+      paused: waitingAccount?.paused ?? natural.paused,
+      active: waitingAccount !== null || natural.active,
+      status: waitingAccount?.paused
+        ? ("paused" as const)
+        : waitingAccount
+          ? ("preparing" as const)
+          : natural.status,
+      setOutput,
+      error:
+        localVoice && natural.error
+          ? "This voice couldn’t play. Check the download or choose another voice."
+          : natural.error,
       speed,
       setSpeed,
       following: natural.following,
       follow: natural.follow,
-      needsKey: choosing && missingKey,
+      needsKey: choosing,
       deviceSupported: device.supported,
       speakFrom,
-      togglePause: natural.togglePause,
+      togglePause: waitingAccount
+        ? () =>
+            setWaitingAccount(
+              (value) => value && { ...value, paused: !value.paused },
+            )
+        : natural.togglePause,
       stop,
-      previous: natural.previous,
-      next: natural.next,
+      previous: waitingAccount ? () => movePending(-1) : natural.previous,
+      next: waitingAccount ? () => movePending(1) : natural.next,
       retry: natural.retry,
       chooseDeviceVoice,
     };
   }
-  const status: ListenStatus = waitingDevice
-    ? waitingDevice.paused
-      ? "paused"
-      : "preparing"
-    : !device.active
-      ? "idle"
-      : device.error
-        ? "failed"
-        : device.paused
-          ? "paused"
-          : device.preparing
-            ? "preparing"
-            : "playing";
+  const status: ListenStatus = !device.active
+    ? "idle"
+    : device.error
+      ? "failed"
+      : device.paused
+        ? "paused"
+        : device.preparing
+          ? "preparing"
+          : "playing";
   return {
     mode,
+    local,
+    voiceName: device.voiceName,
     supported: device.supported,
-    index: waitingDevice?.index ?? device.index,
-    paused: waitingDevice?.paused ?? device.paused,
-    active: Boolean(waitingDevice) || device.active,
+    devicePreparation,
+    index: device.index,
+    paused: device.paused,
+    active: device.active,
     status,
     error: device.error,
     speed,
@@ -296,20 +480,12 @@ export function useListen(
     follow: device.follow,
     needsKey: false,
     deviceSupported: device.supported,
+    setOutput,
     speakFrom,
-    togglePause: waitingDevice
-      ? () =>
-          setWaitingDevice((waiting) =>
-            waiting ? { ...waiting, paused: !waiting.paused } : null,
-          )
-      : device.togglePause,
+    togglePause: device.togglePause,
     stop,
-    previous: waitingDevice
-      ? () => speakFrom(Math.max(0, waitingDevice.index - 1))
-      : device.previous,
-    next: waitingDevice
-      ? () => speakFrom(waitingDevice.index + 1)
-      : device.next,
+    previous: device.previous,
+    next: device.next,
     retry: device.retry,
     chooseDeviceVoice,
   };

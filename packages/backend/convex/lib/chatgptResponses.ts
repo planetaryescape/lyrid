@@ -4,6 +4,7 @@
 // sampling, output-cap or conversation-state parameters.
 import {
   CHATGPT_CONFIG_ERROR,
+  CHATGPT_PLAN_NOT_ENABLED,
   CHATGPT_RECONNECT,
   CHATGPT_RESPONSES_URL,
   CHATGPT_USAGE_URL,
@@ -19,6 +20,7 @@ export const CHATGPT_TEMPORARY =
 
 export type ChatGPTFailureKind =
   | "usage_limit"
+  | "plan_disabled"
   | "not_eligible"
   | "reconnect"
   | "configuration"
@@ -51,6 +53,7 @@ export class ChatGPTRequestError extends Error {
     return (
       this.kind === "usage_limit" ||
       this.kind === "not_eligible" ||
+      this.kind === "plan_disabled" ||
       this.kind === "reconnect" ||
       this.kind === "configuration"
     );
@@ -61,6 +64,8 @@ export class ChatGPTRequestError extends Error {
     switch (this.kind) {
       case "usage_limit":
         return CHATGPT_USAGE_LIMIT;
+      case "plan_disabled":
+        return CHATGPT_PLAN_NOT_ENABLED;
       case "not_eligible":
         return CHATGPT_NOT_ELIGIBLE;
       case "reconnect":
@@ -77,7 +82,8 @@ export class ChatGPTRequestError extends Error {
   /** The HTTP status to answer the browser with. */
   get responseStatus(): number {
     if (this.kind === "usage_limit") return 429;
-    if (this.kind === "not_eligible") return 403;
+    if (this.kind === "not_eligible" || this.kind === "plan_disabled")
+      return 403;
     if (this.kind === "reconnect") return 401;
     if (this.kind === "configuration") return 409;
     return 502;
@@ -88,7 +94,13 @@ function failureKind(
   status: number,
   code: string | undefined,
 ): ChatGPTFailureKind {
-  if (code === "invalid_client") return "configuration";
+  if (code === "plan_disabled") return "plan_disabled";
+  if (
+    code === "invalid_client" ||
+    code === "chatpass_v2_scope_not_authorized" ||
+    code === "chatpass_v2_invalid_authorization_context"
+  )
+    return "configuration";
   if (code === "subscription_sharing_usage_limit_exceeded")
     return "usage_limit";
   if (code === "subscription_sharing_user_not_eligible") return "not_eligible";

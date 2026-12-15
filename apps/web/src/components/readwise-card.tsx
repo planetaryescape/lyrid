@@ -36,7 +36,7 @@ export function ReadwiseCard() {
   const [confirmingDisconnect, setConfirmingDisconnect] = useState(false);
   const [disconnectFailed, setDisconnectFailed] = useState(false);
 
-  if (!status) return null;
+  if (!status || (status.unavailable && status.source !== "saved")) return null;
 
   const sectionStatus: SettingsStatus = !status.connected
     ? { tone: "quiet", label: "Not connected" }
@@ -87,11 +87,13 @@ export function ReadwiseCard() {
       status={sectionStatus}
       syncing={running}
       description={
-        !status.connected
-          ? "Connect Readwise to import your Inbox, Later and Shortlist. Finishing an article archives it in Reader, and highlights sync both ways."
-          : status.error
-            ? status.error
-            : "Imports your Inbox, Later and Shortlist. Finishing an article archives it in Reader."
+        status.unavailable
+          ? "Readwise sync is off for this account. You can remove your saved token."
+          : !status.connected
+            ? "Connect Readwise to import your Inbox, Later and Shortlist. Finishing an article archives it in Reader, and highlights sync both ways."
+            : status.error
+              ? status.error
+              : "Imports your Inbox, Later and Shortlist. Finishing an article archives it in Reader."
       }
       details={
         status.connected && status.progress ? (
@@ -165,7 +167,7 @@ export function ReadwiseCard() {
           onRetry={() => void tryDisconnect()}
         />
       )}
-      {status.source !== "saved" && (
+      {!status.unavailable && status.source !== "saved" && (
         <ConnectReadwise deployment={status.source === "deployment"} />
       )}
     </SettingsSection>
@@ -219,6 +221,11 @@ function ConnectReadwise({ deployment }: { deployment: boolean }) {
         </a>
         .
       </label>
+      <p className="mt-2 text-[13px] leading-relaxed text-[var(--reader-muted)]">
+        Marginalia sends highlights and archive updates to Readwise. If you
+        enable AI, your providers may receive imported text for search and
+        margin notes. They may charge for this work.
+      </p>
       <div className="mt-2 flex flex-wrap gap-2">
         <input
           id={id}

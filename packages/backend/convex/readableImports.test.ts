@@ -56,6 +56,7 @@ beforeEach(() => {
     .mockReset()
     .mockResolvedValue({
       providers: ["openai"],
+      chatgptPaused: false,
       panel: () => null,
       chain: () => [],
       noteFailure: async () => {},
@@ -462,6 +463,67 @@ describe("readable publication and durable optional indexing", () => {
       }),
     ).rejects.toThrow("too long to keep in your account");
   });
+
+  it.each([
+    "empty",
+    "blocked",
+    "browser",
+  ])("keeps one recoverable link after %s extraction", async (kind) => {
+    const f = await secondReaderTest(modules);
+    if (kind === "blocked")
+      vi.mocked(extract).mockRejectedValue(new Error("HTTP 429"));
+    else
+      vi.mocked(extract).mockResolvedValue(
+        kind === "empty"
+          ? null
+          : {
+              title: "Vercel Security Checkpoint",
+              content: "<p>Checking your browser.</p>",
+            },
+      );
+    const first = await f.owner.action(api.actions.addArticleByUrl.add, {
+      url: input.url,
+    });
+    expect(first).toMatchObject({ alreadyExists: false, needsText: true });
+    expect(
+      await f.owner.action(api.actions.addArticleByUrl.add, {
+        url: `${input.url}/#part`,
+      }),
+    ).toEqual({ ...first, alreadyExists: true });
+    expect(extract).toHaveBeenCalledTimes(1);
+    const saved = await row(f, first.articleId);
+    expect(saved).toMatchObject({ extractionStatus: "failed", url: input.url });
+    expect(saved?.content).toBeUndefined();
+    expect(saved?.extractionRetryAt).toBeUndefined();
+    await f.owner.mutation(api.articleExtraction.saveText, {
+      articleId: first.articleId,
+      title: input.title,
+      text: input.content,
+    });
+    expect(await row(f, first.articleId)).toMatchObject({
+      title: input.title,
+      content: input.content,
+      extractionStatus: "extracted",
+    });
+    expect(
+      (
+        await f.owner.action(api.actions.addArticleByUrl.add, {
+          url: input.url,
+        })
+      ).needsText,
+    ).toBeUndefined();
+  });
+
+  it("refuses a non-web address before attempting a single-link download", async () => {
+    const f = await secondReaderTest(modules);
+    await expect(
+      f.owner.action(api.actions.addArticleByUrl.add, {
+        url: "file:///article.txt",
+      }),
+    ).rejects.toThrow("public web link");
+    expect(extract).not.toHaveBeenCalled();
+  });
+
   it("caps paid indexing concurrency per library and wakes waiting articles without consuming a retry", async () => {
     const f = await secondReaderTest(modules);
     const ids = await Promise.all(
@@ -632,6 +694,7 @@ describe("readable publication and durable optional indexing", () => {
     );
     vi.mocked(loadReaderAI).mockResolvedValueOnce({
       providers: [],
+      chatgptPaused: false,
       panel: () => null,
       chain: () => [],
       embedder: () => null,

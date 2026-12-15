@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+export const VOICE_SAMPLE =
+  "At six, the train pulled out of Johannesburg. ‘Did we leave the window open?’ she asked. He smiled, then turned back to the rain.";
 export const NARRATION_VERSION = "spoken-1";
 export const MAX_NARRATION_SOURCE_CHARS = 1000;
 export const MAX_NARRATION_CHARS = 2000;
@@ -150,6 +152,18 @@ export function narrationSource(text: string, kind: NarrationKind): string {
   }
   if (!source.trim() || source.length > MAX_NARRATION_CHARS) invalid();
   return source;
+}
+
+export function readSource(source: string, kind: NarrationKind, lang?: string) {
+  if (kind === "code")
+    return "A code sample appears here. The complete code is on the page.";
+  if (kind === "image") return `Image. ${source}`;
+  if (lang && !/^en(?:-|$)/i.test(lang)) return source;
+  const spoken = source.replace(
+    /\b(?:e\.g\.|i\.e\.|Dr\.|Mr\.|Mrs\.|Prof\.|vs\.|TL;DR)(?=\s)/g,
+    (word) => ABBREVIATIONS[word] ?? word,
+  );
+  return spoken.length <= MAX_NARRATION_CHARS ? spoken : source;
 }
 
 export function narrationPrompt(

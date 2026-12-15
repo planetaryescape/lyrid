@@ -7,6 +7,9 @@ struct PassageLine: View {
   let opening: Bool
   let verse: EditionVerse?
   let speaking: Bool
+  let followVoice: ((CGFloat) -> Void)?
+  @Environment(Narrator.self) private var player
+  @State private var spokenLine: CGFloat?
   var remarks = [Annotation]()
   let openMargin: () -> Void
   let mark: (NSRange, String, String) -> Void
@@ -26,7 +29,7 @@ struct PassageLine: View {
 
   private var wash: UIColor? {
     if story.marks.contains(index) { return PassageInk.tint("yellow") }
-    return speaking ? UIColor(DeskColor.lit) : nil
+    return speaking && player.spokenRange == nil ? UIColor(DeskColor.lit) : nil
   }
 
   var body: some View {
@@ -71,9 +74,22 @@ struct PassageLine: View {
       opening: opening, theme: look.theme, marks: story.strokes(index) + drawn, remarks: remarks,
       wash: wash,
       openMargin: openMargin, mark: mark, define: define, ask: ask, extending: held != nil,
-      extend: extend, visit: visit
+      extend: extend, visit: visit,
+      speaking: speaking ? player.spokenRange : nil,
+      progress: speaking && player.natural ? player.clipProgress : 0,
+      reportLine: followVoice != nil ? { spokenLine = $0 } : nil
     )
     .fixedSize(horizontal: false, vertical: true)
+    .onGeometryChange(for: CGFloat?.self) { proxy in
+      guard followVoice != nil, let spokenLine, let height = proxy.bounds(of: .scrollView)?.height
+      else { return nil }
+      return SpokenLine(center: spokenLine).target(
+        top: proxy.frame(in: .scrollView).minY,
+        origin: proxy.frame(in: .named("paper")).minY, height: height)
+    } action: { destination in
+      if let destination { followVoice?(destination) }
+    }
+    .onChange(of: followVoice != nil) { if followVoice == nil { spokenLine = nil } }
   }
 
   private func edition(_ verse: EditionVerse) -> some View {
@@ -237,10 +253,14 @@ actor PictureShelf {
     }
   }
 
-  func forget(_ stories: [Story]) {
+  func forget(_ stories: [Story], keeping saved: [Story] = []) {
+    let retained = Set(
+      saved.flatMap { story in
+        (story.looks ?? [:]).values.flatMap { ($0.before + $0.after).map(\.url) }
+      })
     for story in stories {
       for look in (story.looks ?? [:]).values {
-        for picture in look.before + look.after {
+        for picture in look.before + look.after where !retained.contains(picture.url) {
           cache.removeCachedResponse(for: URLRequest(url: picture.url))
         }
       }

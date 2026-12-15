@@ -45,11 +45,13 @@ function Harness({
   unitIndex,
   source,
   bibleStudySource,
+  deep,
 }: {
   articleId?: string;
   unitIndex?: number;
   source?: { content?: string; contentHtml?: string };
   bibleStudySource?: boolean;
+  deep?: boolean;
 }) {
   container.current = article;
   // SAFETY: synthetic IDs are never sent to Convex in this provider-mocked fixture.
@@ -58,7 +60,9 @@ function Harness({
     unitIndex,
     containerRef: container,
     title: "Hill walking",
-    settings: DEFAULT_SETTINGS,
+    settings: deep
+      ? { ...DEFAULT_SETTINGS, answerDepth: "deep", webSearch: "deep" }
+      : DEFAULT_SETTINGS,
     source,
     bibleStudySource,
   });
@@ -201,6 +205,82 @@ it("reopens a hydrated unplaced summary definition in a pane without another req
   if (!latest.thread) throw new Error("Saved definition not reopened");
   expect(companionNeedsPane(latest.thread)).toBe(true);
   expect(bodies).toHaveLength(0);
+});
+
+describe("reopening a kept definition", () => {
+  const threadId = z.custom<Id<"companionThreads">>(
+    (id) => z.string().startsWith("fixture-").safeParse(id).success,
+  );
+  const saved = {
+    _id: threadId.parse("fixture-kept-word"),
+    mode: "define" as const,
+    selection: "bass",
+    paragraphIndex: 1,
+    occurrence: 2,
+    turns: [
+      { role: "assistant" as const, content: "A low-pitched instrument." },
+    ],
+    keptAt: 1,
+  };
+
+  it("restores the exact use inside its sentence without a model or a new lookup", async () => {
+    article.innerHTML =
+      '<div data-article-body><p data-para="1">Another bass.</p><p data-para="2">I caught a bass. The bass player tuned the <em>bass</em>.</p></div>';
+    await mount();
+    await act(async () => latest.open(saved));
+    expect(latest.thread).toMatchObject({
+      usage: "The bass player tuned the bass.",
+      usageOffset: "The bass player tuned the ".length,
+      turns: saved.turns,
+    });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(mocks.recordLookup).not.toHaveBeenCalled();
+  });
+
+  it("keeps the answer without borrowing another occurrence after the text changes", async () => {
+    article.innerHTML =
+      '<div data-article-body><p data-para="1">Another bass.</p><p data-para="2">I caught a bass. The bass player tuned the bass.</p></div>';
+    await mount();
+    await act(async () => latest.open(saved));
+    await act(async () => latest.collapse());
+    article.querySelectorAll("p")[1].textContent = "I caught a bass.";
+    await act(async () => latest.openAnswer(saved._id));
+    expect(latest.thread?.usage).toBeUndefined();
+    expect(latest.thread?.usageOffset).toBeUndefined();
+    await act(async () => latest.followUp("What kind of instrument?"));
+    expect(latest.thread?.status).toBe("error");
+    expect(latest.thread?.error).toContain("Select the word again");
+    expect(latest.thread?.turns).toEqual(saved.turns);
+    expect(mocks.updateTurns).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("does not guess the paragraph, an ambiguous legacy match or a licensed verse", async () => {
+    article.innerHTML =
+      '<div data-article-body><p data-para="2">A bass and another bass.</p></div>';
+    await mount();
+    await act(async () => latest.open({ ...saved, occurrence: undefined }));
+    expect(latest.thread?.usage).toBeUndefined();
+    await act(async () =>
+      latest.open({
+        ...saved,
+        _id: threadId.parse("fixture-missing-paragraph"),
+        paragraphIndex: 0,
+        occurrence: 0,
+      }),
+    );
+    expect(latest.thread?.usage).toBeUndefined();
+    await act(async () => root.render(<Harness bibleStudySource />));
+    await act(async () =>
+      latest.open({
+        ...saved,
+        _id: threadId.parse("fixture-licensed"),
+        occurrence: 0,
+      }),
+    );
+    expect(latest.thread?.usage).toBeUndefined();
+    expect(fetch).not.toHaveBeenCalled();
+  });
 });
 
 it("retains ordinary context for non-summary selections without a numbered paragraph", async () => {
@@ -424,7 +504,163 @@ afterEach(async () => {
   sessionStorage.clear();
 });
 
+describe("on-device answers", () => {
+  it("keeps the original question local when regenerating after reconnecting", async () => {
+    const network = vi.fn();
+    const prompt = vi.fn(async () => "Local answer.");
+    vi.stubGlobal("fetch", network);
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    vi.stubGlobal("LanguageModel", {
+      availability: async () => "available",
+      create: async () => ({ prompt, destroy: vi.fn() }),
+    });
+    await mount();
+    await ask();
+    expect(latest.thread?.model).toBe("device:browser");
+    online.mockReturnValue(true);
+    await act(async () => latest.regenerate());
+    await settle();
+    expect(network).not.toHaveBeenCalled();
+    expect(prompt).toHaveBeenCalledTimes(2);
+  });
+
+  it("uses the text offline even when Deep normally allows web search", async () => {
+    const network = vi.fn();
+    const prompt = vi.fn(async () => "A still lake.");
+    vi.stubGlobal("fetch", network);
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    vi.stubGlobal("LanguageModel", {
+      availability: async () => "available",
+      create: async () => ({ prompt, destroy: vi.fn() }),
+    });
+    await act(async () => root.render(<Harness deep />));
+    await ask("define");
+    expect(latest.thread).toMatchObject({
+      model: "device:browser",
+      status: "done",
+    });
+    await act(async () => latest.followUp("How can you tell?"));
+    await settle();
+    expect(prompt).toHaveBeenCalledTimes(2);
+    expect(network).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["models_unavailable", 502],
+    ["rate_limited", 429],
+  ] as const)("uses an installed browser model after %s and keeps follow-ups local", async (code, status) => {
+    const network = vi.fn(async () =>
+      Response.json({ code, error: "Models unavailable" }, { status }),
+    );
+    const prompt = vi.fn(async (_text: string) => "A tarn is a mountain lake.");
+    const destroy = vi.fn();
+    const create = vi.fn(async () => ({ prompt, destroy }));
+    vi.stubGlobal("fetch", network);
+    vi.stubGlobal("LanguageModel", {
+      availability: async () => "available",
+      create,
+    });
+    await mount();
+    await ask("define");
+    expect(latest.thread).toMatchObject({
+      model: "device:browser",
+      status: "done",
+    });
+    expect(JSON.parse(prompt.mock.calls[0][0])).toMatchObject({
+      sentence: "The path climbed to a still tarn.",
+      selection: "tarn",
+    });
+    await act(async () => latest.followUp("Is it deep?"));
+    await settle();
+    expect(network).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(prompt.mock.calls[1][0])).toMatchObject({
+      question: "Is it deep?",
+      conversation: [
+        { role: "assistant", content: "A tarn is a mountain lake." },
+      ],
+    });
+    expect(destroy).toHaveBeenCalledTimes(2);
+    expect(mocks.recordLookup).toHaveBeenCalledOnce();
+  });
+  it("never triggers a download or switches providers partway through an answer", async () => {
+    const create = vi.fn();
+    const availability = vi.fn(async () => "downloadable");
+    vi.stubGlobal("LanguageModel", { availability, create });
+    await mount();
+    await ask();
+    await act(async () => streams[0].push("Opening…"));
+    await settle();
+    await act(async () => streams[0].fail(new TypeError("Disconnected")));
+    await settle();
+    expect(availability).not.toHaveBeenCalled();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json(
+          { code: "no_provider", error: "No provider" },
+          { status: 400 },
+        ),
+      ),
+    );
+    await ask();
+    expect(availability).toHaveBeenCalledOnce();
+    expect(create).not.toHaveBeenCalled();
+    expect(latest.thread?.error).toBe("No provider");
+    expect(latest.thread?.errorCode).toBe("no_provider");
+  });
+});
+
 describe("answers are temporary until kept", () => {
+  it("closes a dictionary lookup without leaving an empty note beside a real answer", async () => {
+    await mount();
+    await ask("define");
+    await finish("A small lake.");
+    const answered = latest.thread?.id;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json(
+          { code: "no_provider", error: "No provider" },
+          { status: 400 },
+        ),
+      ),
+    );
+    await ask("define");
+    expect(latest.thread?.errorCode).toBe("no_provider");
+    expect(latest.thread?.selection).toBeTruthy();
+    await act(async () => latest.collapse());
+    expect(latest.answers.map((a) => a.id)).toEqual([answered]);
+    expect(stored()).toHaveLength(1);
+  });
+
+  it("drops a closed empty lookup if the request fails after dismissal", async () => {
+    await mount();
+    await ask("define");
+    await act(async () => latest.collapse());
+    await act(async () => streams[0].fail(new TypeError("Offline")));
+    await settle();
+    expect(latest.answers).toHaveLength(0);
+  });
+
+  it("preserves the first words of an interrupted answer after closing", async () => {
+    await mount();
+    await ask("define");
+    await act(async () => latest.collapse());
+    await act(async () => streams[0].push("A small lake"));
+    await act(async () => streams[0].fail(new TypeError("Offline")));
+    await settle();
+    expect(latest.answers[0].turns[0].content).toBe("A small lake");
+  });
+
+  it("keeps a streaming definition when the reader closes it before the answer arrives", async () => {
+    await mount();
+    await ask("define");
+    await act(async () => latest.collapse());
+    await finish("A small lake.");
+    expect(latest.answers[0].turns[0].content).toBe("A small lake.");
+    expect(stored()).toHaveLength(1);
+  });
+
   it("clips a huge Define context without changing the lookup's original occurrence", async () => {
     const paragraph = article.querySelectorAll("p")[1];
     paragraph.textContent = `${"The river bank is muddy. ".repeat(12_000)}This bank lends money.`;
@@ -1111,7 +1347,7 @@ describe("Define is told which usage was selected", () => {
     expect(JSON.stringify(bodies[0])).not.toBe(JSON.stringify(bodies[1]));
   });
 
-  it("tells a passage Ask which occurrence was selected, without a sentence", async () => {
+  it("tells a passage Ask which sentence contains the selected occurrence", async () => {
     article.innerHTML =
       '<div data-article-body><p data-para="1">He caught a bass. She played the bass. Nobody cared.</p></div>';
     const text = article.querySelector("p")?.firstChild as Text;
@@ -1124,14 +1360,14 @@ describe("Define is told which usage was selected", () => {
     );
     await settle();
     expect(bodies[0]).toMatchObject({ selection: "bass", occurrence: 1 });
-    expect(bodies[0].sentence).toBeUndefined();
+    expect(bodies[0].sentence).toBe("She played the bass.");
   });
 
-  it("sends no sentence for the other tools", async () => {
+  it("recognises the selected usage when explaining a passage", async () => {
     await mount();
     await ask("explain");
-    expect(bodies[0].sentence).toBeUndefined();
-    expect(bodies[0].occurrence).toBeUndefined();
+    expect(bodies[0].sentence).toBe("The path climbed to a still tarn.");
+    expect(bodies[0].occurrence).toBe(0);
   });
 });
 

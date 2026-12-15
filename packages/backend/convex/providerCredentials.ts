@@ -1,4 +1,4 @@
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import { resumeBooks } from "./bookIndex";
 import { startCatchUp } from "./catchUp";
@@ -9,18 +9,19 @@ import {
   mutation,
   query,
 } from "./functions";
+import { chatGPTAllowed, providerAllowed } from "./lib/providerAccess";
 import {
   cleanProviderKey,
   encryptProviderKey,
   validateProviderKey,
 } from "./lib/providerKeys";
-import { chatgptSignIn, embeddingProvider } from "./lib/providers";
+import { embeddingProvider, PROVIDERS } from "./lib/providers";
 import {
-  chatgptPaused,
   readerProviders,
+  readingPlan,
   savedCredentials,
   savedModelChoices,
-  usableChatGPTModels,
+  storedCredentials,
 } from "./lib/readerAI";
 import { requireReaderLimit } from "./limits";
 
@@ -38,14 +39,17 @@ export const list = query({
       provider,
       last4: v.string(),
       validatedAt: v.number(),
+      needsPermission: v.optional(v.literal(true)),
       updatedAt: v.number(),
     }),
   ),
   handler: async (ctx) =>
-    (await savedCredentials(ctx, ctx.readerId)).map((row) => ({
+    (await storedCredentials(ctx, ctx.readerId)).map((row) => ({
       provider: row.provider,
       last4: row.last4,
       validatedAt: row.validatedAt,
+      needsPermission:
+        row.readingAllowedAt === undefined ? (true as const) : undefined,
       updatedAt: row.updatedAt,
     })),
 });
@@ -55,17 +59,22 @@ export const capabilities = query({
   returns: v.object({
     text: v.boolean(),
     embeddings: v.boolean(),
+    unavailable: v.optional(v.array(provider)),
     providers: v.array(v.union(provider, v.literal("chatgpt"))),
     // Present only when the server offers Sign in with ChatGPT
     chatgptAvailable: v.optional(v.literal(true)),
   }),
   handler: async (ctx) => {
     const { providers } = await readerProviders(ctx, ctx.readerId);
+    const unavailable = PROVIDERS.filter(
+      (provider) => !providerAllowed(ctx.readerId, provider),
+    );
     return {
       text: providers.length > 0,
       embeddings: embeddingProvider(providers) !== null,
       providers,
-      chatgptAvailable: chatgptSignIn(ctx.readerId)
+      unavailable: unavailable.length ? unavailable : undefined,
+      chatgptAvailable: chatGPTAllowed(ctx.readerId)
         ? (true as const)
         : undefined,
     };
@@ -73,9 +82,11 @@ export const capabilities = query({
 });
 
 export const save = action({
-  args: { provider, apiKey: v.string() },
+  args: { provider, apiKey: v.string(), allowProcessing: v.literal(true) },
   returns: v.object({ provider, last4: v.string() }),
   handler: async (ctx, args) => {
+    if (!providerAllowed(ctx.readerId, args.provider))
+      throw new ConvexError("This provider is unavailable for this account.");
     await requireReaderLimit(ctx, ctx.readerId, "providerKeySave");
     const key = cleanProviderKey(args.apiKey);
     // Sealing first means a server without its encryption key never sends
@@ -103,6 +114,8 @@ export const store = internalMutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
+    if (!providerAllowed(args.userId, args.provider))
+      throw new ConvexError("This provider is unavailable for this account.");
     const now = Date.now();
     const existing = await ctx.db
       .query("providerCredentials")
@@ -116,6 +129,7 @@ export const store = internalMutation({
       last4: args.last4,
       updatedAt: now,
       validatedAt: now,
+      readingAllowedAt: now,
     };
     if (existing)
       await ctx.db.patch("providerCredentials", existing._id, fields);
@@ -130,6 +144,32 @@ export const store = internalMutation({
     await startCatchUp(ctx, args.userId);
     // and the books whose indexing stopped for want of one, paced
     await resumeBooks(ctx, args.userId, { respectCap: true });
+    return null;
+  },
+});
+
+export const allowSaved = mutation({
+  args: { provider, updatedAt: v.number(), allowProcessing: v.literal(true) },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    if (!providerAllowed(ctx.readerId, args.provider))
+      throw new ConvexError("This provider is unavailable for this account.");
+    const row = await ctx.db
+      .query("providerCredentials")
+      .withIndex("by_userId_and_provider", (q) =>
+        q.eq("userId", ctx.readerId).eq("provider", args.provider),
+      )
+      .unique();
+    if (!row || row.updatedAt !== args.updatedAt)
+      throw new ConvexError(
+        "The key changed. Check the connection and try again.",
+      );
+    if (row.readingAllowedAt !== undefined) return null;
+    await ctx.db.patch("providerCredentials", row._id, {
+      readingAllowedAt: Date.now(),
+    });
+    await startCatchUp(ctx, ctx.readerId);
+    await resumeBooks(ctx, ctx.readerId, { respectCap: true });
     return null;
   },
 });
@@ -156,15 +196,17 @@ export const remove = mutation({
  */
 export const routing = internalQuery({
   args: { userId: v.string() },
-  handler: async (ctx, args) => ({
-    credentials: (await savedCredentials(ctx, args.userId)).map((row) => ({
-      provider: row.provider,
-      ciphertext: row.ciphertext,
-      iv: row.iv,
-    })),
-    models: await savedModelChoices(ctx, args.userId),
-    // The reader's ChatGPT plan models, when ChatGPT is on and connected
-    chatgptModels: await usableChatGPTModels(ctx, args.userId),
-    chatgptPaused: await chatgptPaused(ctx, args.userId),
-  }),
+  handler: async (ctx, args) => {
+    const plan = await readingPlan(ctx, args.userId);
+    return {
+      credentials: (await savedCredentials(ctx, args.userId)).map((row) => ({
+        provider: row.provider,
+        ciphertext: row.ciphertext,
+        iv: row.iv,
+      })),
+      models: await savedModelChoices(ctx, args.userId),
+      chatgptModels: plan?.models ?? null,
+      chatgptPaused: plan?.paused ?? false,
+    };
+  },
 });

@@ -29,6 +29,7 @@ import XCTest
       parts.map(\.text),
       ["Text", "Image description provided by the source: A red barn", "The caption"])
     XCTAssertEqual(parts.map(\.kind), ["prose", "image", "prose"])
+    XCTAssertNil(parts[1].range)
     XCTAssertEqual(parts.map(\.paragraph), [0, 0, 1])
   }
 

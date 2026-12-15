@@ -1,5 +1,30 @@
 import SwiftUI
 
+struct SpokenLine: Equatable {
+  let center: CGFloat
+
+  @MainActor static func center(in view: UITextView, range: NSRange, progress: Double) -> CGFloat? {
+    let length = view.attributedText.length
+    guard range.location >= 0, range.location <= length, range.length > 0,
+      range.length <= length - range.location,
+      let start = view.position(from: view.beginningOfDocument, offset: range.location)
+    else { return nil }
+    let first = view.caretRect(for: start).midY
+    guard progress.isFinite, progress > 0,
+      let end = view.position(from: start, offset: range.length)
+    else { return first }
+    let last = view.caretRect(for: end).midY
+    return first + max(0, last - first) * min(1, progress)
+  }
+
+  func target(top: CGFloat, origin: CGFloat, height: CGFloat) -> CGFloat? {
+    guard height > 0 else { return nil }
+    let position = top + center
+    guard position > height * 0.73 || position < 0 else { return nil }
+    return max(0, origin + center - height * 0.32)
+  }
+}
+
 struct PassageText: UIViewRepresentable {
   let line: String
   var look: LineLook?
@@ -17,6 +42,9 @@ struct PassageText: UIViewRepresentable {
   var extending = false
   var extend: (NSRange) -> Void = { _ in }
   var visit: ((URL) -> Void)?
+  var speaking: NSRange?
+  var progress = 0.0
+  var reportLine: ((CGFloat) -> Void)?
 
   func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -46,7 +74,9 @@ struct PassageText: UIViewRepresentable {
   func updateUIView(_ view: UITextView, context: Context) {
     let previous = context.coordinator.item
     context.coordinator.item = self
+    defer { context.coordinator.track(speaking, progress: progress, in: view) }
     guard view.attributedText.length == 0 || !previous.same(as: self) else { return }
+    context.coordinator.track(nil, in: view)
     view.linkTextAttributes = [
       .underlineStyle: NSUnderlineStyle.single.rawValue, .underlineColor: UIColor(DeskColor.muted),
     ]
@@ -101,7 +131,38 @@ struct PassageText: UIViewRepresentable {
 
   @MainActor final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate {
     var item: PassageText
+    private var spoken: (NSRange, NSTextRange)?
+    private var lastLine: CGFloat?
     init(_ item: PassageText) { self.item = item }
+
+    func track(_ range: NSRange?, progress: Double = 0, in view: UITextView) {
+      if item.reportLine == nil || range == nil {
+        lastLine = nil
+      } else if let range, let y = SpokenLine.center(in: view, range: range, progress: progress) {
+        if y.isFinite && lastLine != y {
+          lastLine = y
+          Task { @MainActor [weak self] in
+            guard let self, self.lastLine == y else { return }
+            self.item.reportLine?(y)
+          }
+        }
+      }
+      guard range != spoken?.0, let layout = view.textLayoutManager else { return }
+      if let spoken {
+        layout.removeRenderingAttribute(.backgroundColor, for: spoken.1)
+        self.spoken = nil
+      }
+      guard let range, range.length > 0, Range(range, in: item.line) != nil,
+        let content = layout.textContentManager,
+        let start = content.location(content.documentRange.location, offsetBy: range.location),
+        let end = content.location(start, offsetBy: range.length),
+        let textRange = NSTextRange(location: start, end: end)
+      else { return }
+      layout.addRenderingAttribute(
+        .backgroundColor, value: UIColor(DeskColor.ink).withAlphaComponent(0.19), for: textRange)
+      spoken = (range, textRange)
+    }
+
     @objc func tapped(_ tap: UITapGestureRecognizer) {
       guard let view = tap.view as? UITextView, view.selectedRange.length == 0,
         !onLink(tap.location(in: view), in: view)
@@ -148,6 +209,16 @@ struct PassageText: UIViewRepresentable {
       let selection = String(item.line[part])
       guard !selection.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
       var actions = [UIMenuElement]()
+      if !item.extending {
+        actions.append(
+          UIAction(title: "Define", image: UIImage(systemName: "character.book.closed")) {
+            [weak self] _ in self?.item.define(range)
+          })
+      }
+      actions.append(
+        UIAction(title: "Ask", image: UIImage(systemName: "text.bubble")) { [weak self] _ in
+          self?.item.ask(range)
+        })
       if selection.utf8.count <= 32000 {
         for kind in ["highlight", "underline"] {
           let key = "passageInk." + kind
@@ -173,16 +244,6 @@ struct PassageText: UIViewRepresentable {
       }
       if !item.extending {
         actions.append(
-          UIAction(title: "Define", image: UIImage(systemName: "character.book.closed")) {
-            [weak self] _ in self?.item.define(range)
-          })
-      }
-      actions.append(
-        UIAction(title: "Ask", image: UIImage(systemName: "text.bubble")) { [weak self] _ in
-          self?.item.ask(range)
-        })
-      if !item.extending {
-        actions.append(
           UIAction(
             title: "Extend to another paragraph", image: UIImage(systemName: "arrow.up.and.down")
           ) { [weak self, weak textView] _ in
@@ -190,7 +251,7 @@ struct PassageText: UIViewRepresentable {
             self?.item.extend(range)
           })
       }
-      return UIMenu(children: actions + suggestedActions)
+      return UIMenu(children: actions + readingActions(suggestedActions))
     }
   }
 }
@@ -234,4 +295,8 @@ struct PassageMarks: View {
       }
     }
   }
+}
+
+func readingActions(_ suggested: [UIMenuElement]) -> [UIMenuElement] {
+  suggested.filter { ($0 as? UIMenu)?.identifier != .lookup }
 }

@@ -366,11 +366,13 @@ export function ArticleFinder({
       invalidateTopicSearchCache();
       setSaved((ids) => new Set(ids).add(articleId));
       setSaveFailed(null);
+      return true;
     } catch (error) {
       setSaveFailed({
         articleId,
         message: failureSentence(error, FAILURE_COPY.save),
       });
+      return false;
     }
   };
   const fromLink = async (andRead: boolean) => {
@@ -383,13 +385,15 @@ export function ArticleFinder({
       ? `https://${requestedText}`
       : requestedText;
     try {
-      const { articleId, alreadyExists } = await addByUrl({ url });
+      const { articleId, alreadyExists, needsText } = await addByUrl({ url });
       invalidateTopicSearchCache();
       if (andRead) {
         toast.success(
-          alreadyExists
-            ? "Already in your library. Opening it."
-            : "Added. Marginalia is on its way.",
+          needsText
+            ? "Link saved. Open the original and paste the text to read it here."
+            : alreadyExists
+              ? "Already in your library. Opening it."
+              : "Added. Marginalia is on its way.",
         );
         if (
           queryRef.current === requestedText &&
@@ -397,7 +401,21 @@ export function ArticleFinder({
         )
           go(articleId);
       } else {
-        await save(articleId);
+        if (!(await save(articleId))) {
+          setLinkFailed({
+            url: text,
+            andRead,
+            message: "Couldn’t add the link to Saved. Try again.",
+          });
+          return;
+        }
+        if (needsText)
+          toast.success(
+            "Link saved. Open it from Saved to paste the article text.",
+            {
+              action: { label: "Open", onClick: () => go(articleId) },
+            },
+          );
         if (
           queryRef.current === requestedText &&
           scopeRef.current === requestedScope

@@ -5,6 +5,9 @@ struct VoiceCatalogue: Decodable {
     let id: String
     let name: String
     let character: String
+    var provider: String?
+    var available: Bool?
+    var centsPerHour: Double?
   }
   var selected: String
   let voices: [Voice]
@@ -20,6 +23,7 @@ struct ModelCatalogue: Decodable {
   var selected: [String: String?]
   let available: [Model]
   var panels: [Model]?
+  var overrides: [String: String]?
   var council: Bool { panels?.contains { $0.id == selected["annotations"] ?? nil } == true }
 
   private static let providers = [
@@ -71,6 +75,7 @@ struct ReaderSettings: View {
   @AppStorage("marginSuggestions") private var suggestions = true
   @AppStorage(Companion.deviceOnlyKey) private var deviceOnly = false
   @State private var stuck: String?
+  @State private var voicePreview = VoicePreview()
   @State private var voices: VoiceCatalogue?
   @State private var models: ModelCatalogue?
   @State private var scripture: ScripturePreferences?
@@ -97,35 +102,39 @@ struct ReaderSettings: View {
           .frame(maxWidth: 190).tint(DeskColor.track)
           .accessibilityValue(Narrator.name(player.rate))
         }
+        DeviceVoicePicker(preview: voicePreview)
         if let voices {
           NavigationLink {
-            VoicePicker(voices) { self.voices?.selected = $0 }
+            VoicePicker(voices) { self.voices = $0 }
           } label: {
-            LabeledContent("Account voice", value: voices.current?.name ?? "Choose")
+            LabeledContent(
+              "Account voice",
+              value: voices.current?.available == false
+                ? "Choose" : voices.current?.name ?? "Choose")
           }.disabled(saving)
         }
       } header: {
         Text("Listen")
       } footer: {
         Text(
-          "Device voice is free and works offline. Your account voice costs about 3 cents an hour, plus a little to prepare each passage. You choose it in an article."
+          "Device voices work offline. An account voice sends text to your chosen service. Listening and preparing text can use provider credit."
         ).foregroundStyle(DeskColor.muted)
       }
       Section {
         Picker("Answer with", selection: $deviceOnly) {
-          Text("Account models").tag(false)
+          Text("Online, then on device").tag(false)
           Text("This device only").tag(true)
         }
         Toggle("Suggest thoughts in the margin", isOn: $suggestions)
-        LabeledContent("Apple Intelligence", value: Insights.available ? "Ready" : "Unavailable")
       } header: {
         Text("Ask and Define")
       } footer: {
         Text(
-          "Account models receive the passage and your question, and may use provider credit. Margin suggestions also send passages you reach, the paragraphs around them, up to three related notes, and the finished piece for closing questions. If your models can’t answer, this device does. Choose This device only to keep your text here."
+          "Online answers use your selected ChatGPT plan or the reading services you connect. Reading services may charge for questions and margin suggestions. Suggestions use nearby passages, up to three related notes and excerpts from a finished piece. Choose This device only to keep these requests here."
         ).foregroundStyle(DeskColor.muted)
       }
-      ChatGPTPlanSection(changed: load)
+      OfflineModelSettings()
+      ChatGPTPlanSection()
       if let models, !models.available.isEmpty {
         Section("Account models") {
           if !models.council { model("Annotations", role: "annotations", models) }
@@ -156,9 +165,22 @@ struct ReaderSettings: View {
             }
           }
         }
+        if let readerID = account.owner {
+          Section {
+            Toggle(
+              "Count reading time and pages",
+              isOn: Binding(
+                get: { account.measuring(readerID) },
+                set: { account.measure($0, for: readerID) }))
+          } footer: {
+            Text(
+              "For your goals and stats, share time spent reading and which parts of your articles you read on this device with Marginalia. Your place still syncs when this is off. Turning it off stops future counts."
+            )
+          }
+        }
         Section(reader.map { $0.email + ($0.isOwner ? " · Owner" : "") } ?? "Account") {
           NavigationLink("Signing in") { SigningIn() }
-          NavigationLink("AI provider keys") { ProviderKeys(changed: load) }
+          NavigationLink("Reading services") { ProviderKeys(changed: load) }
           NavigationLink("Reading sources") { FeedSources() }
           Button("Sign out") { leaving = true }
             .question(
@@ -201,6 +223,9 @@ struct ReaderSettings: View {
         Section { Button("Keyboard shortcuts") { showingKeys = true } }
       }
       Section {
+        Link(ReadingSupport.address, destination: ReadingSupport.email)
+          .contextMenu { ReadingSupport.copyAddress }
+        NavigationLink("Open source licenses") { ReadingLicenses() }
         ForEach(LegalPage.allCases, id: \.self) { page in
           NavigationLink(page.rawValue) { LegalText(page: page) }
         }
@@ -218,6 +243,7 @@ struct ReaderSettings: View {
     } message: {
       Text(stuck ?? "")
     }
+    .onChange(of: deviceOnly) { _, on in if on { account.plan.stop() } }
     .task(id: account.owner) { await load() }
     .sheet(isPresented: $showingKeys) { KeySheet() }
     .question(
@@ -237,32 +263,31 @@ struct ReaderSettings: View {
   }
 
   private func model(_ name: String, role: String, _ catalogue: ModelCatalogue) -> some View {
-    let chosen = (catalogue.selected[role] ?? nil) ?? ""
+    let chosen = catalogue.overrides?[role] ?? ""
+    let visible = catalogue.available.first { $0.id == chosen }
     return Picker(
       selection: Binding<String>(
-        get: { chosen },
-        set: { value in
-          change("userSettings:setModel", ["role": role, "model": value]) {
-            models?.selected[role] = value
-          }
-        })
+        get: { visible?.id ?? "" },
+        set: { value in setModel(value, role: role) })
     ) {
+      Text("Automatic").tag("")
       ForEach(catalogue.available) { model in Text(catalogue.name(model)).tag(model.id) }
     } label: {
       Text(name)
     } currentValueLabel: {
-      Text(catalogue.available.first { $0.id == chosen }.map(catalogue.short) ?? "Choose")
+      Text(visible.map(catalogue.short) ?? "Automatic")
     }
   }
 
+  private func setModel(_ chosen: String, role: String) {
+    let value: Any = chosen.isEmpty ? NSNull() as Any : chosen
+    change("userSettings:setModel", ["role": role, "model": value]) { await load() }
+  }
+
   private func council(on: Bool, panel: ModelCatalogue.Model, _ catalogue: ModelCatalogue) {
-    if on { singleReader = (catalogue.selected["annotations"] ?? nil) ?? "" }
-    let single =
-      catalogue.available.first { $0.id == singleReader }?.id ?? catalogue.available[0].id
-    let chosen = on ? panel.id : single
-    change("userSettings:setModel", ["role": "annotations", "model": chosen]) {
-      models?.selected["annotations"] = chosen
-    }
+    if on { singleReader = catalogue.overrides?["annotations"] ?? "" }
+    let single = catalogue.available.first { $0.id == singleReader }?.id ?? ""
+    setModel(on ? panel.id : single, role: "annotations")
   }
 
   private func bible(_ current: ScripturePreferences) -> some View {
@@ -328,7 +353,7 @@ struct ReaderSettings: View {
   }
 
   private func load() async {
-    guard account.owner != nil else {
+    guard let owner = account.owner else {
       voices = nil
       models = nil
       scripture = nil
@@ -340,7 +365,7 @@ struct ReaderSettings: View {
     async let model: ModelCatalogue? = try? account.query("userSettings:getModels")
     async let bible: ScripturePreferences? = try? account.query("bible:preferences")
     let result = await (voice, model, bible)
-    guard !Task.isCancelled else { return }
+    guard !Task.isCancelled, account.owner == owner else { return }
     (voices, models, scripture) = result
     translations = []
     reader = try? await account.query("auth:currentReader")

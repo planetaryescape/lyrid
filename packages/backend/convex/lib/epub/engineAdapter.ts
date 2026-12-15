@@ -4,6 +4,7 @@ import {
   inspectEpubNavigation,
   inspectEpubPackage,
   openEpubArchive,
+  type PackReadingUnitsOptions,
   packEpubReadingUnits,
   planEpubReadingDocument,
   projectEpubReadingDocument,
@@ -159,9 +160,17 @@ async function projectMarginaliaImport(
       readingLimits,
     });
     const openUnit = units.at(-1);
+    const lastSpan = openUnit?.sourceSpans.at(-1);
+    const carry =
+      openUnit &&
+      openUnit.wordCount < shortChapterWords &&
+      lastSpan &&
+      !titles.has(spine[lastSpan.spineIndex].href)
+        ? openUnit
+        : undefined;
     let packed: ReturnType<typeof packEpubReadingUnits>;
     try {
-      packed = packEpubReadingUnits(reading, plan, {
+      const options: PackReadingUnitsOptions = {
         policy: "balanced-block-pack-v1",
         maxWords,
         maxCombinedBytes,
@@ -171,18 +180,23 @@ async function projectMarginaliaImport(
         textWorkLimit,
         includeLinkMetadata: true,
         preferLongestPrefix: true,
-        ...(openUnit && openUnit.wordCount < shortChapterWords
+      };
+      packed = packEpubReadingUnits(
+        reading,
+        plan,
+        carry
           ? {
+              ...options,
               firstUnitCapacity: {
-                maxWords: maxWords - openUnit.wordCount,
+                maxWords: maxWords - carry.wordCount,
                 maxCombinedBytes: Math.max(
                   0,
-                  maxCombinedBytes - openUnit.combinedBytes - separator.length,
+                  maxCombinedBytes - carry.combinedBytes - separator.length,
                 ),
               },
             }
-          : {}),
-      });
+          : options,
+      );
     } catch (error) {
       if (error instanceof UnitThresholdError)
         onBlockLimit?.(blockDiagnostic(error, spineIndex));
@@ -229,7 +243,7 @@ async function projectMarginaliaImport(
       if (
         index === 0 &&
         prior &&
-        prior.wordCount < shortChapterWords &&
+        prior === carry &&
         prior.wordCount + wordCount <= maxWords &&
         mergedBytes <= maxCombinedBytes
       ) {

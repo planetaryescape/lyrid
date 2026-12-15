@@ -399,13 +399,17 @@ describe("readingCompanion", () => {
       expect(second).toContain('in this sentence: "She played the bass."');
       expect(second).toContain("occurrence 2 of the selected words");
       expect(first).not.toBe(second);
-      // Other tools, and old clients that send no sentence, are unchanged
       expect(
         String(
-          buildCompanionPrompt(request({ mode: "explain", sentence: "x" }))
-            .messages[0].content,
+          buildCompanionPrompt(
+            request({
+              mode: "ask",
+              question: "Which?",
+              sentence: "She played the bass.",
+            }),
+          ).messages[0].content,
         ),
-      ).not.toContain("selected usage");
+      ).toContain("She played the bass.");
       expect(
         String(
           buildCompanionPrompt(request({ mode: "define" })).messages[0].content,
@@ -510,10 +514,12 @@ describe("readingCompanion", () => {
       const { messages } = buildCompanionPrompt(request);
       const opening = messages[0].content;
       expect(opening).toContain("Demand for this product is elastic.");
-      expect(opening).toContain("dictionary-style meaning and part of speech");
-      expect(opening).toContain("precise sense in this sentence");
+      expect(opening).toContain("Start with one short sentence");
       expect(opening).toContain(
-        "acknowledge uncertainty rather than inventing an origin",
+        "the meaning of the word or phrase as used here",
+      );
+      expect(opening).toContain(
+        "Acknowledge uncertainty rather than inventing an origin",
       );
       expect(opening).toContain("sentence fragment with each replacement");
     });

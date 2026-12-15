@@ -356,7 +356,7 @@ describe("annotating likely reads ahead of time", () => {
 describe("measuring whether the choices were good", () => {
   const DAY = 24 * 60 * 60_000;
 
-  async function seedOutcomes(t: T, userId: string) {
+  async function seedOutcomes(t: Pick<T, "run">, userId: string) {
     const old = Date.now() - 10 * DAY;
     await t.run(async (ctx) => {
       const log = async (
@@ -416,38 +416,42 @@ describe("measuring whether the choices were good", () => {
     expect(report.lift).toBeCloseTo(0.55);
   });
 
-  it("counts a finish as an open and ignores another reader's rows", async () => {
+  it("keeps other readers out of the operator’s comparison", async () => {
     const { t, readerLibraryId } = await secondReaderTest(modules);
-    const base = t as unknown as T;
-    await seedOutcomes(base, readerLibraryId);
-    const mine = await base.query(internal.preAnnotate.preAnnotationReport, {
+    await seedOutcomes(t, readerLibraryId);
+    const mine = await t.query(internal.preAnnotate.preAnnotationReport, {
       userId: OWNER,
     });
     expect(mine.chosen.n).toBe(0);
     expect(mine.lift).toBeNull();
-    const theirs = await base.query(internal.preAnnotate.preAnnotationReport, {
-      userId: readerLibraryId,
-    });
-    expect(theirs.chosen.n).toBe(4);
-    await base.run(async (ctx) => {
-      const row = await ctx.db
+    await expect(
+      t.query(internal.preAnnotate.preAnnotationReport, {
+        userId: readerLibraryId,
+      }),
+    ).rejects.toThrow(/Only the operator/);
+  });
+
+  it("counts a finish as an open on the operator’s own account", async () => {
+    const t = await ownerWithKey(modules);
+    await seedOutcomes(t, OWNER);
+    await t.run(async (ctx) => {
+      const rows = await ctx.db
         .query("preAnnotations")
-        .withIndex("by_user_chosenAt", (q) => q.eq("userId", readerLibraryId))
-        .first();
-      if (row)
-        await ctx.db.insert("articleInteractions", {
-          userId: readerLibraryId,
-          articleId: row.articleId,
-          action: "finished",
-          createdAt: row.chosenAt + 5,
-        });
+        .withIndex("by_user_chosenAt", (q) => q.eq("userId", OWNER))
+        .take(20);
+      for (const row of rows)
+        if (row.group === "chosen")
+          await ctx.db.insert("articleInteractions", {
+            userId: OWNER,
+            articleId: row.articleId,
+            action: "finished",
+            createdAt: row.chosenAt + 5,
+          });
     });
-    const after = await base.query(internal.preAnnotate.preAnnotationReport, {
-      userId: readerLibraryId,
+    const report = await t.query(internal.preAnnotate.preAnnotationReport, {
+      userId: OWNER,
     });
-    expect(after.chosen.opened + after.control.opened).toBeGreaterThanOrEqual(
-      theirs.chosen.opened + theirs.control.opened,
-    );
+    expect(report.chosen.opened).toBe(4);
   });
 
   it("is empty before anything has been chosen", async () => {

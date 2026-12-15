@@ -154,6 +154,7 @@ export async function saveTestCredential(
       createdAt: now,
       updatedAt: now,
       validatedAt: now,
+      readingAllowedAt: now,
     }),
   );
 }
