@@ -1,4 +1,5 @@
 "use client";
+import "./zod-config";
 import { api } from "@marginalia/backend/convex/_generated/api";
 import { useMutation, useQuery } from "convex/react";
 import {
