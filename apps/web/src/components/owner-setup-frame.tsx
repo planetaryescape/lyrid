@@ -14,7 +14,11 @@ export function OwnerSetupFrame({
   children: ReactNode;
 }) {
   return (
-    <main className="auth-screen bg-[var(--reader-bg)] text-[var(--reader-fg)]">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="auth-screen bg-[var(--reader-bg)] text-[var(--reader-fg)] outline-none"
+    >
       <div className="w-full max-w-md">
         <p className="mb-8 font-serif text-2xl">Marginalia</p>
         {step && (
