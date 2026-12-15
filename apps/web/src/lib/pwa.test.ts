@@ -228,14 +228,18 @@ describe("PWA resources", () => {
     expect(response).toBe(w.fallback);
   });
 
-  it("caches static Next.js assets and serves them from cache", async () => {
+  it.each([
+    "/_next/static/chunks/main.js",
+    "/offline-answers/0.20.1/worker.js",
+    "/offline-answers/0.20.1/litertlm_wasm_internal.wasm",
+  ])("serves %s offline after the first request", async (path) => {
     const w = worker();
     w.fetch.mockResolvedValue(
       new Response("console.log('chunk')", { status: 200 }),
     );
     const first = await w.dispatch(
       "fetch",
-      "https://reader.example/_next/static/chunks/main.js",
+      `https://reader.example${path}`,
       "cors",
       "GET",
     );
@@ -244,7 +248,7 @@ describe("PWA resources", () => {
 
     const second = await w.dispatch(
       "fetch",
-      "https://reader.example/_next/static/chunks/main.js",
+      `https://reader.example${path}`,
       "cors",
       "GET",
     );

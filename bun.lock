@@ -41,7 +41,9 @@
         "@better-auth/passkey": "~1.6.15",
         "@convex-dev/better-auth": "0.12.5",
         "@dagrejs/dagre": "^1",
+        "@litert-lm/core": "0.20.1",
         "@marginalia/backend": "workspace:*",
+        "@noble/hashes": "2.4.0",
         "@planetaryescape/reader": "github:planetaryescape/reader#v0.1.4",
         "@radix-ui/react-dropdown-menu": "^2",
         "@radix-ui/react-popover": "^1.1.15",
@@ -405,6 +407,10 @@
     "@jridgewell/trace-mapping": ["@jridgewell/trace-mapping@0.3.31", "", { "dependencies": { "@jridgewell/resolve-uri": "^3.1.0", "@jridgewell/sourcemap-codec": "^1.4.14" } }, "sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw=="],
 
     "@levischuck/tiny-cbor": ["@levischuck/tiny-cbor@0.2.11", "", {}, "sha512-llBRm4dT4Z89aRsm6u2oEZ8tfwL/2l6BwpZ7JcyieouniDECM5AqNgr/y08zalEIvW3RSK4upYyybDcmjXqAow=="],
+
+    "@litert-lm/core": ["@litert-lm/core@0.20.1", "", { "dependencies": { "@litertjs/utils": "^2.6.0" } }, "sha512-zg6vqO8ZFnHj9zlmy0mJCbeKqG8qGgVePJ2DH755v0QRu4wt0jIs3asAb9qmyovFjh8vWOBRMIfT6Eb+1BgLUw=="],
+
+    "@litertjs/utils": ["@litertjs/utils@2.6.0", "", {}, "sha512-eQCk6M2AadRXhPqVn0ax8g9Dgw790Q2cBXfkivBiuSWTUra68KSacglfdok96yKyxHcCDhQnm0wk+xLfNNIX3A=="],
 
     "@marginalia/backend": ["@marginalia/backend@workspace:packages/backend"],
 

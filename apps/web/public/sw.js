@@ -22,6 +22,7 @@ function isStaticAsset(pathname) {
   return (
     pathname.startsWith("/_next/static/") ||
     pathname.startsWith("/phonon/") ||
+    pathname.startsWith("/offline-answers/") ||
     pathname === "/dictionary/english-2026.tsv.gz" ||
     pathname.startsWith("/icons/") ||
     pathname === "/manifest.webmanifest"
