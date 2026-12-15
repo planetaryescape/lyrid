@@ -222,10 +222,11 @@ struct Reader: View {
         Spacer(minLength: 8)
         Button("Dismiss", systemImage: "xmark") { alongside.settled() }.buttonStyle(RoomyIcon())
       }.font(.subheadline)
-    } else if alongside.adding {
+    } else if alongside.adding || alongside.writing {
       HStack(spacing: 10) {
         ProgressView()
-        Text("Looking for more to note…").font(.subheadline)
+        Text(alongside.adding ? "Looking for more to note…" : "Reading alongside you")
+          .font(.subheadline)
       }.frame(minHeight: 44)
     }
   }

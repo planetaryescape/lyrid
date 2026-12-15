@@ -377,4 +377,86 @@ import XCTest
       XCTFail("This should not answer")
     } catch { XCTAssertEqual(error.localizedDescription, "You have used today’s answers.") }
   }
+
+  func testRepliesToMarginNotesDoNotDuplicateInAccountNotes() {
+    var item = story()
+    item.sync?.noteRows = [
+      AccountNote(_id: "n1", selectedText: "Second line", contentPlain: "Own note"),
+      AccountNote(
+        _id: "r1", selectedText: "Second line", contentPlain: "Reply to remark",
+        annotationId: "ann-1"),
+      AccountNote(
+        _id: "r2", selectedText: "", contentPlain: "Unanchored reply", annotationId: "ann-1"),
+      AccountNote(_id: "n2", selectedText: "", contentPlain: "Article note"),
+    ]
+    XCTAssertEqual(item.accountNotes(at: 1).map(\._id), ["n1"])
+    XCTAssertEqual(item.articleNotes.map(\._id), ["n2"])
+  }
+
+  func testAlongsideTellingIncludesWritingWhenScrolled() async throws {
+    var item = story()
+    item.remarks = [
+      Annotation(id: "old", type: "crux", anchorText: "First line", content: "Old", paragraph: 0)
+    ]
+    try library.add(item)
+    let alongside = Alongside()
+    var sawTellingWhileWriting = false
+    reader.transport = { [unowned self] _, path, _ in
+      if path == "articles:requestReannotate" {
+        sawTellingWhileWriting = alongside.writing && alongside.telling
+        return Data("\"unchanged\"".utf8)
+      }
+      return quiet(path)
+    }
+    await alongside.rewrite(library.stories[0], account: reader, every: .milliseconds(1))
+    XCTAssertTrue(sawTellingWhileWriting)
+    XCTAssertFalse(alongside.writing)
+  }
+
+  func testQueuedOfflineReplyAndHideFlushOnReconcile() async throws {
+    var item = story()
+    let remark = Annotation(
+      id: "ann-1", type: "crux", anchorText: "First line", content: "Old", paragraph: 0)
+    item.remarks = [remark]
+    let queued = item.queueReply("My offline reply", on: remark)
+    item.queueHide(remark: remark.id)
+    XCTAssertTrue(try XCTUnwrap(item.sync).pending(item))
+    XCTAssertEqual(item.queuedReplies(for: remark.id), [queued])
+    XCTAssertEqual(item.remarks, [])
+    try library.add(item)
+
+    var createdArgs: [String: Any]?
+    var dismissedID: String?
+    var createdNote = false
+    reader.transport = { [unowned self] _, path, args in
+      if path == "userNotes:create" {
+        createdArgs = args
+        createdNote = true
+        return Data("\"srv-reply\"".utf8)
+      }
+      if path == "userNotes:listByArticle" {
+        guard createdNote else { return Data("[]".utf8) }
+        return Data(
+          #"[{"_id":"srv-reply","selectedText":"First line","contentPlain":"My offline reply","annotationId":"ann-1","clientKey":"\#(queued.id.uuidString)"}]"#
+            .utf8)
+      }
+      if path == "annotations:markDismissed" {
+        dismissedID = args["annotationId"] as? String
+        return Data("null".utf8)
+      }
+      return quiet(path)
+    }
+
+    try await reader.reconcile(library.stories[0].id, refresh: false)
+    XCTAssertEqual(createdArgs?["annotationId"] as? String, "ann-1")
+    XCTAssertEqual(createdArgs?["clientKey"] as? String, queued.id.uuidString)
+    XCTAssertEqual(createdArgs?["contentPlain"] as? String, "My offline reply")
+    XCTAssertEqual(dismissedID, "ann-1")
+    let synced = library.stories[0]
+    XCTAssertNil(synced.sync?.queuedReplies)
+    XCTAssertNil(synced.sync?.hiddenRemarks)
+    XCTAssertFalse(try XCTUnwrap(synced.sync).pending(synced))
+    XCTAssertEqual(synced.accountNotes(at: 0), [])
+    XCTAssertEqual(synced.sync?.noteRows?.map(\._id), ["srv-reply"])
+  }
 }
