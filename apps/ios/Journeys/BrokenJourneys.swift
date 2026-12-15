@@ -15,6 +15,12 @@ import XCTest
       back()
     }
     account("Settings")
+    let retry = app.buttons["Try again"].firstMatch
+    XCTAssertTrue(retry.waitForExistence(timeout: 8))
+    XCTAssertTrue(retry.isHittable)
+    retry.tap()
+    XCTAssertTrue(retry.waitForExistence(timeout: 8))
+    XCTAssertTrue(retry.isHittable)
     for place in ["Signing in", "Reading services", "Account voice"] {
       let link = app.buttons[place]
       for _ in 0..<8 where !(link.exists && link.isHittable) { app.swipeUp(velocity: .slow) }

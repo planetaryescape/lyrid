@@ -90,6 +90,17 @@ struct ReaderSettings: View {
 
   var body: some View {
     PaperForm {
+      if account.owner != nil, failed {
+        Section {
+          if loading {
+            ProgressView("Loading preferences…")
+          } else {
+            RetryRow(message: "Some of your account settings didn’t load. Check your connection.") {
+              Task { await load() }
+            }
+          }
+        }
+      }
       TypePanel()
       Section {
         LabeledContent("Speed, \(Narrator.name(player.rate))") {
@@ -157,14 +168,7 @@ struct ReaderSettings: View {
       }
       if let scripture { bible(scripture).disabled(saving) }
       if account.owner != nil {
-        if loading { ProgressView("Loading preferences…") }
-        if failed, !loading {
-          Section {
-            RetryRow(message: "Some of your account settings didn’t load. Check your connection.") {
-              Task { await load() }
-            }
-          }
-        }
+        if loading, !failed { ProgressView("Loading preferences…") }
         if let readerID = account.owner {
           Section {
             Toggle(
