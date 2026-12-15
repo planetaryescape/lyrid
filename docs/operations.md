@@ -106,7 +106,16 @@ Include owner/auth component records in backups. Rolling back only the frontend 
 
 ## Current deployment
 
-**2026-12-15 Shared library hardening, shared caches, and margin discussions:** the backend `stoic-hare-718` (16:28:57 UTC) and the Vercel frontend `dpl_Ah6hbmuiAuMqZEuLGAp5zQyR95un` (16:37:04 UTC) both run `1ec6b70` (#163). The snapshot before that backend update is `marginalia-before-shared-upgrades-2026-12-15.zip`. To roll back the website, promote `dpl_DSZvnHvYeUNbT88kE1HEcvej2JAQ`. See [the release](releases/2026-12-15-shared-library-upgrades.md).
+**2026-12-15 Web security headers, CSP, accessibility, and PWA pass:** the Vercel frontend `dpl_krBWC4sRBrcoTTxjcmWgc1Kngtik` runs `8d73675c` (#170, #171, #172; CSP decision recorded in #174). The Convex backend `stoic-hare-718` stays at `1ec6b70` (#163). To roll back the website, promote `dpl_Ah6hbmuiAuMqZEuLGAp5zQyR95un`. Verify the live headers and closed image proxy after a web deploy:
+
+```bash
+curl -sI https://reader.bhekani.com/ | grep -iE '^(content-security-policy|strict-transport-security|x-content-type-options|x-frame-options|referrer-policy|permissions-policy|cross-origin-opener-policy|cross-origin-resource-policy):'
+curl -sI 'https://reader.bhekani.com/_next/image?url=https%3A%2F%2Fexample.com%2Fa.png&w=64&q=75' | head -n 1
+```
+
+Expect all eight security headers and `HTTP/2 404` on `/_next/image`. See [the release](releases/2026-12-15-web-modern-guidance.md).
+
+**Earlier on 2026-12-15, Shared library hardening, shared caches, and margin discussions:** the backend `stoic-hare-718` (16:28:57 UTC) and the Vercel frontend `dpl_Ah6hbmuiAuMqZEuLGAp5zQyR95un` (16:37:04 UTC) both ran `1ec6b70` (#163). The snapshot before that backend update is `marginalia-before-shared-upgrades-2026-12-15.zip`. To roll back the website, promote `dpl_DSZvnHvYeUNbT88kE1HEcvej2JAQ`. See [the release](releases/2026-12-15-shared-library-upgrades.md).
 
 **Earlier on 2026-12-14, Privacy page and install panel:** the Vercel frontend `dpl_68cng2iWevJKGsZ8sDSPMva2TLMF` runs `8f44e8e6` (#152), live from 19:35:29 UTC. It is a website-only change of text: both places now say that the website keeps unread articles and unfinished books on the device. The backend stays at `59363eaf`. To roll back, promote `dpl_BdA7AffkjbxmzyAkWzcqiDfSwtQq`.
 
