@@ -6,7 +6,7 @@ import {
   VOICE_SAMPLE,
 } from "@marginalia/backend/narration";
 import { useMutation, useQuery } from "convex/react";
-import { Play, Square } from "lucide-react";
+import { Download, Play, Square } from "lucide-react";
 import Link from "next/link";
 import {
   useEffect,
@@ -24,6 +24,7 @@ import {
   SPEED_STEP,
 } from "@/lib/listen-speed";
 import {
+  downloadEnglishVoices,
   isLocalVoice,
   LOCAL_VOICES,
   type LocalVoice,
@@ -70,6 +71,59 @@ type SampleRequest = Sampling & { text: string | null; kind: NarrationKind };
 // it, so trying voices quickly sends one request for the first and the last.
 let sampleInFlight = false;
 let nextSample: (() => void) | null = null;
+
+function EnglishVoices({
+  ready,
+  progress,
+}: {
+  ready: boolean;
+  progress: number | null;
+}) {
+  const [pending, setPending] = useState(false);
+  const [problem, setProblem] = useState("");
+  const loading = pending || progress !== null;
+  const save = async () => {
+    if (loading) return;
+    setProblem("");
+    setPending(true);
+    try {
+      if (!(await downloadEnglishVoices())) {
+        setProblem(
+          "This browser couldn’t keep the voice files. Check site storage, then try again.",
+        );
+      }
+    } catch {
+      setProblem("The download stopped. Check your connection and try again.");
+    } finally {
+      setPending(false);
+    }
+  };
+  return (
+    <div className="text-[12px] leading-relaxed text-[var(--reader-fg-soft)]">
+      <p role="status">
+        {ready
+          ? "English voices are ready offline. Your text stays on this device."
+          : "English voices run on this device. Download them now or the first time you listen."}
+      </p>
+      {!ready && (
+        <button
+          type="button"
+          className="inline-flex min-h-11 items-center gap-2 text-[13px] font-medium text-[var(--reader-fg)] disabled:text-[var(--reader-fg-soft)]"
+          disabled={loading}
+          onClick={save}
+        >
+          <Download size={15} aria-hidden="true" />
+          {loading
+            ? progress === null || progress === 100
+              ? "Checking voices…"
+              : `Downloading · ${progress}%`
+            : "Download all four voices · 71 MB"}
+        </button>
+      )}
+      {!ready && !loading && problem && <p role="alert">{problem}</p>}
+    </div>
+  );
+}
 
 export function ListeningSettings({
   sample,
@@ -296,11 +350,7 @@ export function ListeningSettings({
         </label>
       )}
       {local && (
-        <p className="text-[12px] leading-relaxed text-[var(--reader-fg-soft)]">
-          {local.ready
-            ? "English voices are ready here. Your text stays on this device."
-            : "English voices run here. The first play downloads about 71 MB. Your text stays on this device."}
-        </p>
+        <EnglishVoices ready={local.ready === true} progress={progress} />
       )}
       {sample?.output?.deviceSupported && (
         <label className="flex min-h-11 cursor-pointer items-center gap-2.5 px-2.5 text-[13px]">
@@ -350,13 +400,15 @@ export function ListeningSettings({
             : "Account previews use your key and may cost extra. They only read the sample."}
         </p>
       )}
-      {progress !== null && isLocalVoice(sampling?.voice ?? null) && (
-        <p role="status" className="text-[12px] text-[var(--reader-fg-soft)]">
-          {progress === 100
-            ? "Preparing voice…"
-            : `Loading voice · ${progress}%`}
-        </p>
-      )}
+      {local?.ready &&
+        progress !== null &&
+        isLocalVoice(sampling?.voice ?? null) && (
+          <p role="status" className="text-[12px] text-[var(--reader-fg-soft)]">
+            {progress === 100
+              ? "Preparing voice…"
+              : `Loading voice · ${progress}%`}
+          </p>
+        )}
       <div
         role="radiogroup"
         aria-label="Voice"

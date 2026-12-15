@@ -15,44 +15,60 @@ export function isLocalVoice(id: string | null): id is LocalVoice {
 
 export const DEFAULT_ENGLISH_VOICE = "Maeve";
 
-export async function hasEnglishVoiceFiles() {
+const voiceFiles = [
+  "index.js",
+  "worker.js",
+  "client.js",
+  "device.js",
+  "fetch.js",
+  "hub.js",
+  "simd.js",
+  "stt.js",
+  "threads.js",
+  "wav.js",
+  "wasm/phonon_tts.js",
+  "gpu/codec.js",
+  "gpu/dispatch.js",
+  "gpu/engine.js",
+  "gpu/gguf.js",
+  "gpu/kernels.js",
+  "gpu/lm.js",
+  "gpu/support.js",
+  "gpu/weights.js",
+  "model.q8.gguf",
+  "tokenizer.json",
+  "config.json",
+  ...localVoiceNames.map((name) => `${name}.safetensors`),
+];
+
+async function speechEngine() {
+  const path = `${PHONON_PATH}/simd.js`;
+  const { hasRelaxedSimd } = await import(
+    /* turbopackIgnore: true */ /* @vite-ignore */ path
+  );
+  return hasRelaxedSimd()
+    ? "wasm/phonon_tts_bg.wasm"
+    : "wasm/phonon_tts_simd_bg.wasm";
+}
+
+async function storedVoiceFiles() {
   try {
-    if (!navigator.serviceWorker?.controller) return false;
+    if (!navigator.serviceWorker?.controller) return null;
     const cache = await caches.open("marginalia-assets-v2");
     const paths = new Set(
       (await cache.keys()).map((key) => new URL(key.url).pathname),
     );
-    const downloaded = (file: string) => paths.has(`${PHONON_PATH}/${file}`);
-    return (
-      [
-        "index.js",
-        "worker.js",
-        "client.js",
-        "device.js",
-        "fetch.js",
-        "hub.js",
-        "simd.js",
-        "stt.js",
-        "threads.js",
-        "wav.js",
-        "wasm/phonon_tts.js",
-        "gpu/codec.js",
-        "gpu/dispatch.js",
-        "gpu/engine.js",
-        "gpu/gguf.js",
-        "gpu/kernels.js",
-        "gpu/lm.js",
-        "gpu/support.js",
-        "gpu/weights.js",
-        "model.q8.gguf",
-        "tokenizer.json",
-        "config.json",
-        ...localVoiceNames.map((name) => `${name}.safetensors`),
-      ].every(downloaded) &&
-      ["wasm/phonon_tts_simd_bg.wasm", "wasm/phonon_tts_bg.wasm"].some(
-        downloaded,
-      )
-    );
+    return (file: string) => paths.has(`${PHONON_PATH}/${file}`);
+  } catch {
+    return null;
+  }
+}
+
+export async function hasEnglishVoiceFiles() {
+  const stored = await storedVoiceFiles();
+  if (!stored || !voiceFiles.every(stored)) return false;
+  try {
+    return stored(await speechEngine());
   } catch {
     return false;
   }
@@ -109,6 +125,7 @@ async function load() {
     lang: "en",
     threads: 1,
     device: "cpu",
+    cache: !navigator.serviceWorker?.controller,
     model: {
       weights: { q8: `${PHONON_PATH}/model.q8.gguf` },
       tokenizer: `${PHONON_PATH}/tokenizer.json`,
@@ -128,12 +145,7 @@ async function load() {
   });
 }
 
-export async function localSpeech(
-  text: string,
-  voice: LocalVoice,
-  signal: AbortSignal,
-) {
-  signal.throwIfAborted();
+async function withEngine<T>(use: (engine: PhononTTS) => Promise<T>) {
   clearTimeout(idle);
   busy++;
   try {
@@ -143,12 +155,7 @@ export async function localSpeech(
         throw error;
       })
       .finally(() => update(null));
-    const engine = await runtime;
-    signal.throwIfAborted();
-    const audio = await engine.synthWav(text, { voice, signal });
-    signal.throwIfAborted();
-    if (audio.size <= 44) throw new Error("Empty narration");
-    return audio;
+    return await use(await runtime);
   } finally {
     if (--busy === 0 && runtime) {
       idle = setTimeout(() => {
@@ -157,4 +164,54 @@ export async function localSpeech(
       }, 120_000);
     }
   }
+}
+
+async function saveMissingVoiceFiles() {
+  const stored = await storedVoiceFiles();
+  if (!stored) return false;
+  if (progress !== null || (!runtime && !stored("model.q8.gguf"))) {
+    return withEngine(hasEnglishVoiceFiles);
+  }
+  update(100);
+  try {
+    const missing = [...voiceFiles, await speechEngine()].filter(
+      (file) => !stored(file),
+    );
+    const results = await Promise.allSettled(
+      missing.map(async (file) => {
+        const response = await fetch(`${PHONON_PATH}/${file}`);
+        await response.body?.cancel();
+        if (!response.ok) throw new Error("Voice file unavailable");
+      }),
+    );
+    const failed = results.find((result) => result.status === "rejected");
+    if (failed) throw failed.reason;
+    return await hasEnglishVoiceFiles();
+  } finally {
+    update(null);
+  }
+}
+
+let download: Promise<boolean> | undefined;
+
+export function downloadEnglishVoices() {
+  download ??= saveMissingVoiceFiles().finally(() => {
+    download = undefined;
+  });
+  return download;
+}
+
+export async function localSpeech(
+  text: string,
+  voice: LocalVoice,
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted();
+  return withEngine(async (engine) => {
+    signal.throwIfAborted();
+    const audio = await engine.synthWav(text, { voice, signal });
+    signal.throwIfAborted();
+    if (audio.size <= 44) throw new Error("Empty narration");
+    return audio;
+  });
 }
