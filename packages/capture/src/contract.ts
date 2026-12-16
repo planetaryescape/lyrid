@@ -1,6 +1,7 @@
 import { Schema, type SchemaAST } from "effect";
 
 export const MAX_REQUEST_BYTES = 2_000_000;
+export const MAX_PDF_BYTES = 60 * 1024 * 1024;
 export const httpUrlSchema = Schema.String.check(
   Schema.isMaxLength(2048),
   Schema.makeFilter((value) => {
@@ -52,6 +53,7 @@ export const savedPageSchema = Schema.Struct({
   readUrl: httpUrlSchema,
   notes: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   marks: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  needsText: Schema.optionalKey(Schema.Boolean),
 });
 
 export type SavedPage = typeof savedPageSchema.Type;
@@ -60,6 +62,80 @@ export const savedLookupSchema = Schema.Union([
   Schema.Struct({ saved: Schema.Literal(false) }),
   savedPageSchema,
 ]);
+
+export const highlightInputSchema = Schema.Struct({
+  text: Schema.Trim.check(Schema.isBetweenLength(1, 32_000)),
+  kind: Schema.optionalKey(Schema.Literals(["highlight", "underline"])),
+  prefix: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(400))),
+  suffix: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(400))),
+  clientKey: Schema.optionalKey(
+    Schema.Trim.check(Schema.isBetweenLength(1, 128)),
+  ),
+});
+
+export type HighlightInput = typeof highlightInputSchema.Type;
+
+export const highlightReceiptSchema = Schema.Struct({
+  id: receiptSchema.fields.articleId,
+  articleId: receiptSchema.fields.articleId,
+  title: Schema.String,
+  readUrl: httpUrlSchema,
+  kind: Schema.Literals(["highlight", "underline"]),
+  text: Schema.String,
+  paragraphIndex: Schema.NullOr(
+    Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  ),
+  occurrence: Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  created: Schema.Boolean,
+});
+
+export type HighlightReceipt = typeof highlightReceiptSchema.Type;
+
+export const linkReceiptSchema = Schema.Struct({
+  articleId: receiptSchema.fields.articleId,
+  title: Schema.String,
+  readUrl: httpUrlSchema,
+  created: Schema.Boolean,
+  needsText: Schema.Boolean,
+  notes: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  marks: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+});
+
+export type LinkReceipt = typeof linkReceiptSchema.Type;
+
+export const pdfUploadUrlSchema = Schema.Struct({
+  uploadUrl: httpUrlSchema,
+});
+
+export const pdfStartSchema = Schema.Union([
+  Schema.Struct({
+    status: Schema.Literal("ready"),
+    articleId: receiptSchema.fields.articleId,
+    title: Schema.String,
+    readUrl: httpUrlSchema,
+    created: Schema.Boolean,
+  }),
+  Schema.Struct({
+    status: Schema.Literal("reading"),
+    importId: receiptSchema.fields.articleId,
+  }),
+]);
+
+export type PdfStart = typeof pdfStartSchema.Type;
+
+export const pdfStatusSchema = Schema.Struct({
+  importId: receiptSchema.fields.articleId,
+  status: Schema.Literals(["reading", "ready", "failed"]),
+  step: Schema.String,
+  pages: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  articleId: Schema.optionalKey(receiptSchema.fields.articleId),
+  readUrl: Schema.optionalKey(httpUrlSchema),
+  title: Schema.optionalKey(Schema.String),
+  failure: Schema.optionalKey(Schema.String),
+  error: Schema.optionalKey(Schema.String),
+});
+
+export type PdfStatus = typeof pdfStatusSchema.Type;
 
 export const strict = {
   onExcessProperty: "error",
@@ -71,7 +147,10 @@ export function byteLength(value: unknown): number {
 
 export { parseReaderOrigin } from "./origin";
 
-export function safeReadUrl(receipt: Receipt, origin: string): string | null {
+export function safeReadUrl(
+  receipt: { articleId: string; readUrl: string },
+  origin: string,
+): string | null {
   const url = new URL(receipt.readUrl);
   if (
     url.origin !== origin ||

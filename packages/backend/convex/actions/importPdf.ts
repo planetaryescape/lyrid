@@ -53,7 +53,8 @@ export const run = internalAction({
 
       if (fitsInStorage(html, text)) {
         const articleId = await ingestArticle(ctx, row.userId, {
-          url: `upload:${args.importId}`,
+          url: row.sourceUrl ?? `upload:${args.importId}`,
+          guid: row.externalGuid ?? `upload:${args.importId}`,
           title,
           html,
           author: doc.author,
@@ -69,6 +70,8 @@ export const run = internalAction({
         importId: args.importId,
         userId: row.userId,
         fileName: row.fileName,
+        sourceUrl: row.sourceUrl,
+        externalGuid: row.externalGuid,
         title,
         doc,
         onCreated: (id) => {
@@ -101,6 +104,8 @@ async function importBook(
     importId: Id<"documentImports">;
     userId: string;
     fileName: string;
+    sourceUrl?: string;
+    externalGuid?: string;
     title: string;
     doc: ExtractedPdf;
     onCreated: (articleId: Id<"articles">) => void;
@@ -131,7 +136,8 @@ async function importBook(
     {
       importId: input.importId,
       userId,
-      guid: `upload:${input.importId}`,
+      guid: input.externalGuid ?? `upload:${input.importId}`,
+      url: input.sourceUrl,
       title,
       author: doc.author?.toWellFormed(),
       excerpt: excerptOf(units[0].content.toWellFormed()),

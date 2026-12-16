@@ -14,7 +14,9 @@ import {
   query,
 } from "./functions";
 import { MAX_ANNOTATION_RETRIES } from "./lib/annotationPolicy";
+import { rememberImportIdentity } from "./lib/articleIdentity";
 import { advanceProgress, nextUnitIndex } from "./lib/bookPicks";
+import { EXTENSION_GUID_PREFIX } from "./lib/externalApi";
 import { readerProviders } from "./lib/readerAI";
 import {
   BOOK_NOT_FOUND,
@@ -380,6 +382,7 @@ export const createBookArticle = internalMutation({
     importId: v.id("documentImports"),
     userId: v.string(),
     guid: v.string(),
+    url: v.optional(v.string()),
     title: v.string(),
     author: v.optional(v.string()),
     excerpt: v.string(),
@@ -389,23 +392,23 @@ export const createBookArticle = internalMutation({
     estimatedReadMinutes: v.number(),
     outline: v.array(outlineEntry),
   },
-  handler: async (ctx, { importId, outline, guid, fileName, ...article }) => {
-    // The reader may have left while the PDF was being read
+  handler: async (
+    ctx,
+    { importId, outline, guid, url, fileName, ...article },
+  ) => {
     const row = await liveImport(ctx, importId);
     if (!row || row.userId !== article.userId) return null;
     const articleId = await ctx.db.insert("articles", {
       ...article,
       guid,
-      url: guid,
+      url: url ?? guid,
       uploadedFileName: fileName,
       bookUnitCount: outline.length,
       bookOutline: outline,
       extractionStatus: "pending",
-      // The row itself is never annotated; each unit has its own margin
       annotationStatus: "skipped",
       createdAt: Date.now(),
     });
-    // Recorded in the same transaction, so a timeout can always find and remove it
     await ctx.db.patch("documentImports", importId, {
       partialArticleId: articleId,
     });
@@ -475,6 +478,12 @@ export const finishBook = internalMutation({
       finished: false,
       createdAt: Date.now(),
     });
+    if (
+      article.url !== article.guid ||
+      article.guid.startsWith(EXTENSION_GUID_PREFIX)
+    ) {
+      await rememberImportIdentity(ctx, article, article.guid, article.url);
+    }
     // Published and ready in one commit
     await markImportReady(ctx, row, {
       articleId: article._id,

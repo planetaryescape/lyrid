@@ -32,6 +32,8 @@ const css = `
 .kicker { margin: 12px 0 5px; font-size: 10.5px; font-weight: 500; letter-spacing: .1em; text-transform: uppercase; color: #5e5751; }
 @media (prefers-color-scheme: dark) { .kicker, .detail, .meta, .quiet { color: #bdb3aa; } }
 .title { margin: 0 0 10px; font-family: "Newsreader", Georgia, serif; font-weight: 400; font-size: 19px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.quote { margin: 0 0 11px; padding-left: 10px; border-left: 2px solid rgba(32, 29, 27, .26); font-family: "Newsreader", Georgia, serif; font-style: italic; font-size: 14px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+@media (prefers-color-scheme: dark) { .quote { border-left-color: rgba(243, 241, 239, .3); } }
 .detail { margin: 0 0 11px; font-size: 12.5px; line-height: 1.5; color: #5e5751; }
 .meta { margin: 0 0 10px; font-size: 12px; color: #5e5751; }
 .actions { display: flex; align-items: center; gap: 12px; margin-top: 2px; }
@@ -174,11 +176,43 @@ function render(state: CardState) {
       element("p", "kicker", "Saving"),
       element("h2", "title", state.title || "Reading this page…"),
     );
+    if (state.detail) card.append(element("p", "detail", state.detail));
   } else if (state.kind === "saved") {
+    const row = state.id
+      ? actions(open(state.readUrl), undo(state.id))
+      : actions(open(state.readUrl));
     card.append(
       element("p", "kicker", "Saved"),
       element("h2", "title", state.title),
-      actions(open(state.readUrl), undo(state.id)),
+      row,
+    );
+  } else if (state.kind === "savedLink") {
+    const row = state.id
+      ? actions(open(state.readUrl), undo(state.id))
+      : actions(open(state.readUrl));
+    card.append(
+      element("p", "kicker", "Saved link"),
+      element("h2", "title", state.title),
+      element("p", "detail", state.detail),
+      row,
+    );
+  } else if (state.kind === "highlighted") {
+    card.append(
+      element("p", "kicker", "Highlighted"),
+      element("h2", "title", state.title),
+      element("blockquote", "quote", state.quote),
+      actions(
+        open(state.readUrl),
+        button("Undo", "quiet", async () => {
+          const at = generation;
+          const next = await send({
+            type: "undoHighlight",
+            articleId: state.articleId,
+            highlightId: state.highlightId,
+          });
+          if (next && at === generation) render(next);
+        }),
+      ),
     );
   } else if (state.kind === "queued") {
     card.append(
@@ -195,11 +229,19 @@ function render(state: CardState) {
       ),
     );
   } else if (state.kind === "already") {
+    const row = state.hasSelection
+      ? actions(
+          open(state.readUrl),
+          button("Highlight selection", "quiet", () => {
+            void send({ type: "highlightSelection" });
+          }),
+        )
+      : actions(open(state.readUrl));
     card.append(
       element("p", "kicker", "In your library"),
       element("h2", "title", state.title),
       element("p", "meta", meta(state.notes, state.marks)),
-      actions(open(state.readUrl)),
+      row,
     );
   } else if (state.kind === "unsupported") {
     const row = element("div", "actions");

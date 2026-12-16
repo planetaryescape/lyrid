@@ -88,7 +88,9 @@ extension sends the page address without its fragment. A URL that is missing or
 not `http`/`https` answers `400 invalid_request`. An address not in this
 library answers `200 { "saved": false }`. `notes` counts this reader's notes on
 the article (at most 100 are counted) and `marks` counts highlights and
-underlines (at most 500). The response carries no note text.
+underlines (at most 500). When a link-only placeholder is still waiting for
+full article text, the response also includes `"needsText": true`. The response
+carries no note text.
 
 ## Undo an app's article
 
@@ -110,6 +112,84 @@ also clears the article's tags, summaries, reflections and saved marker. It
 does not revoke the token.
 
 
+
+## Add or undo a highlight
+
+```
+POST /api/v1/articles/{articleId}/highlights
+Content-Type: application/json
+```
+
+```json
+{
+  "text": "shipped the same window",
+  "kind": "highlight",
+  "prefix": "since 2002",
+  "suffix": "and never left it.",
+  "clientKey": "marginalia:chromium:hl-1"
+}
+```
+
+The server resolves `paragraphIndex` and `occurrence` against the stored
+article HTML using the reader's leaf-block paragraph numbering, using `prefix`
+and `suffix` to disambiguate repeated quotes. A new mark answers `201`; a
+matching `clientKey` replay answers `200`. If the passage does not appear in
+the stored article text, the API refuses with `422 passage_not_found` rather
+than attaching the mark to the wrong paragraph.
+
+```
+DELETE /api/v1/articles/{articleId}/highlights/{highlightId}
+```
+
+Removes a highlight created by this app (`clientKey` starting with
+`marginalia:chromium:`) and answers `200 { "deleted": true }`. Highlights
+created inside Marginalia or in another library answer `404 not_found`.
+
+## Save a public link without opening it
+
+```
+POST /api/v1/links
+Content-Type: application/json
+```
+
+```json
+{
+  "externalId": "marginalia:chromium:link-1",
+  "url": "https://example.com/three-pane"
+}
+```
+
+Validates the address as a public web URL without credentials or local hosts.
+If the article already exists in the library, the API returns `200` with
+`created: false` and its note and mark counts. Otherwise the server fetches and
+extracts the article; if extraction fails, it keeps a link-only placeholder
+with `needsText: true` that a later tab save upgrades in place without creating
+a second article.
+
+## Import a PDF
+
+```
+POST /api/v1/pdfs/upload-url
+Content-Type: application/json
+```
+
+Send `{ "sha256": "<64-char hex>", "size": <bytes> }` (up to 60 MB). Returns
+`200 { "uploadUrl": "…" }`. POST the raw `application/pdf` bytes to `uploadUrl`
+to receive `{ "storageId": "…" }`, then start extraction:
+
+```
+POST /api/v1/pdfs
+Content-Type: application/json
+```
+
+Send `{ "externalId": "marginalia:chromium:…", "storageId": "…", "fileName": "paper.pdf", "url": "https://…" }`.
+Returns `202 { "status": "reading", "importId": "…" }` (or `200 { "status": "ready", … }`
+if the URL is already in the library). Poll `GET /api/v1/pdfs/{importId}` until
+`status` is `ready` (with `articleId`, `readUrl`, `title`, and `pages`) or
+`failed` (with `failure` and `error`, including `scanned`, `too_long`,
+`protected`, `empty`, and `unreadable`). Up to 1,500 pages are accepted.
+
+## Read highlights back
 
 ```
 GET /api/v1/articles/{articleId}/highlights

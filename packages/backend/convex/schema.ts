@@ -715,6 +715,8 @@ export default defineSchema({
     userId: v.string(),
     storageId: v.id("_storage"),
     fileName: v.string(),
+    sourceUrl: v.optional(v.string()),
+    externalGuid: v.optional(v.string()),
     status: v.union(
       v.literal("reading"),
       v.literal("ready"),

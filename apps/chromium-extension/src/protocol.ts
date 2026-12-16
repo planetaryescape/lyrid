@@ -1,9 +1,21 @@
 import {
   extractedSchema,
+  highlightReceiptSchema,
   httpUrlSchema,
+  linkReceiptSchema,
+  pdfStartSchema,
+  pdfStatusSchema,
   savedPageSchema,
 } from "@marginalia/capture/contract";
 import { Schema } from "effect";
+
+export const selectionSchema = Schema.Struct({
+  text: Schema.Trim.check(Schema.isBetweenLength(1, 32_000)),
+  prefix: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(400))),
+  suffix: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(400))),
+});
+
+export type SelectionQuote = typeof selectionSchema.Type;
 
 export const commandSchema = Schema.Union([
   Schema.Struct({ type: Schema.Literal("status") }),
@@ -26,6 +38,38 @@ export const commandSchema = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("pump"),
     id: Schema.optionalKey(Schema.String),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("highlight"),
+    articleId: Schema.String,
+    text: Schema.String,
+    prefix: Schema.optionalKey(Schema.String),
+    suffix: Schema.optionalKey(Schema.String),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("undoHighlight"),
+    articleId: Schema.String,
+    highlightId: Schema.String,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("saveLink"),
+    url: httpUrlSchema,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("pdfUploadUrl"),
+    sha256: Schema.String,
+    size: Schema.Int.check(Schema.isGreaterThan(0)),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("startPdf"),
+    storageId: Schema.String,
+    fileName: Schema.String,
+    url: Schema.optionalKey(httpUrlSchema),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("pdfStatus"),
+    importId: Schema.String,
+    externalId: Schema.optionalKey(Schema.String),
   }),
 ]);
 export type Command = typeof commandSchema.Type;
@@ -52,6 +96,13 @@ export const replySchema = Schema.Struct({
   view: Schema.optionalKey(viewSchema),
   saved: Schema.optionalKey(Schema.NullOr(savedPageSchema)),
   undo: Schema.optionalKey(Schema.Literals(["removed", "kept", "failed"])),
+  highlight: Schema.optionalKey(highlightReceiptSchema),
+  link: Schema.optionalKey(linkReceiptSchema),
+  uploadUrl: Schema.optionalKey(httpUrlSchema),
+  pdfStart: Schema.optionalKey(pdfStartSchema),
+  pdfStatus: Schema.optionalKey(pdfStatusSchema),
+  itemId: Schema.optionalKey(Schema.String),
+  reason: Schema.optionalKey(Schema.String),
 });
 export type Reply = typeof replySchema.Type;
 
@@ -60,19 +111,43 @@ export const extractionMessage = Schema.Union([
     type: Schema.Literal("extracted"),
     url: httpUrlSchema,
     page: extractedSchema,
+    selection: Schema.optionalKey(selectionSchema),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("pdfUploaded"),
+    url: httpUrlSchema,
+    fileName: Schema.String,
+    storageId: Schema.String,
   }),
   Schema.Struct({
     type: Schema.Literal("extractionFailed"),
     url: httpUrlSchema,
-    reason: Schema.Literals(["pdf", "short", "large"]),
+    reason: Schema.Literals(["pdf_large", "pdf_failed", "short", "large"]),
+    detail: Schema.optionalKey(Schema.String),
+    selection: Schema.optionalKey(selectionSchema),
   }),
 ]);
 
 export type ExtractionMessage = typeof extractionMessage.Type;
 
 export type CardState =
-  | { kind: "saving"; title: string }
+  | { kind: "saving"; title: string; detail?: string }
   | { kind: "saved"; id: string; title: string; readUrl: string }
+  | {
+      kind: "savedLink";
+      id: string;
+      title: string;
+      detail: string;
+      readUrl: string;
+    }
+  | {
+      kind: "highlighted";
+      articleId: string;
+      highlightId: string;
+      title: string;
+      quote: string;
+      readUrl: string;
+    }
   | { kind: "queued"; id: string; title: string; detail: string }
   | {
       kind: "already";
@@ -80,6 +155,7 @@ export type CardState =
       readUrl: string;
       notes: number;
       marks: number;
+      hasSelection?: boolean;
     }
   | {
       kind: "unsupported";
