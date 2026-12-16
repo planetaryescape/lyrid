@@ -3,6 +3,7 @@ import { v } from "convex/values";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { type ActionCtx, internalAction } from "../_generated/server";
+import { articleFitsStorage, prepareImportContent } from "../lib/importContent";
 import { excerptOf, fitsInStorage, ingestArticle } from "../lib/ingest";
 import {
   type ExtractedPdf,
@@ -51,9 +52,28 @@ export const run = internalAction({
       const html = blocksToHtml(doc.blocks).toWellFormed();
       const text = blocksToText(doc.blocks).toWellFormed();
 
-      if (fitsInStorage(html, text)) {
+      const url = row.sourceUrl ?? `upload:${args.importId}`;
+      const guid = row.externalGuid ?? `upload:${args.importId}`;
+      const prepared = fitsInStorage(html, text)
+        ? prepareImportContent(html)
+        : null;
+      const fitsAsSingleArticle =
+        prepared !== null &&
+        articleFitsStorage({
+          userId: row.userId,
+          guid: guid.toWellFormed(),
+          url: url.toWellFormed(),
+          title,
+          author: doc.author?.toWellFormed(),
+          ...prepared,
+          uploadedFileName: row.fileName.toWellFormed(),
+          pageCount: doc.pageCount,
+        });
+
+      if (fitsAsSingleArticle) {
         const articleId = await ingestArticle(ctx, row.userId, {
-          url: `upload:${args.importId}`,
+          url,
+          guid,
           title,
           html,
           author: doc.author,
@@ -69,6 +89,8 @@ export const run = internalAction({
         importId: args.importId,
         userId: row.userId,
         fileName: row.fileName,
+        sourceUrl: row.sourceUrl,
+        externalGuid: row.externalGuid,
         title,
         doc,
         onCreated: (id) => {
@@ -101,6 +123,8 @@ async function importBook(
     importId: Id<"documentImports">;
     userId: string;
     fileName: string;
+    sourceUrl?: string;
+    externalGuid?: string;
     title: string;
     doc: ExtractedPdf;
     onCreated: (articleId: Id<"articles">) => void;
@@ -131,7 +155,8 @@ async function importBook(
     {
       importId: input.importId,
       userId,
-      guid: `upload:${input.importId}`,
+      guid: input.externalGuid ?? `upload:${input.importId}`,
+      url: input.sourceUrl,
       title,
       author: doc.author?.toWellFormed(),
       excerpt: excerptOf(units[0].content.toWellFormed()),

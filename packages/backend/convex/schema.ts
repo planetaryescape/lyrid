@@ -715,6 +715,8 @@ export default defineSchema({
     userId: v.string(),
     storageId: v.id("_storage"),
     fileName: v.string(),
+    sourceUrl: v.optional(v.string()),
+    externalGuid: v.optional(v.string()),
     status: v.union(
       v.literal("reading"),
       v.literal("ready"),
@@ -724,6 +726,7 @@ export default defineSchema({
     pages: v.optional(v.number()),
     units: v.optional(v.number()),
     articleId: v.optional(v.id("articles")),
+    created: v.optional(v.boolean()),
     // A book's article while it is still being written: the cleanup after a
     // timeout removes it, since the action that made it can no longer
     partialArticleId: v.optional(v.id("articles")),

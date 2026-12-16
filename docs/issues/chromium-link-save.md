@@ -1,6 +1,6 @@
 # A link cannot be saved without opening it
 
-Status: open. Raised on 2026-12-14 while building the Chromium extension.
+Status: done, 2026-12-16. Added `POST /api/v1/links` (`packages/backend/convex/actions/ingestExternalLink.ts`) with `readingListUrl` SSRF checks, server-side extraction, link-only placeholder fallback (`needsText: true`), and in-place upgrade when saved later from an open tab. Added right-click **Save link to Marginalia** (`contextMenus`, zero extra host permissions) with live saving status and undo. The text below describes the gap before the fix.
 
 ## What is missing
 

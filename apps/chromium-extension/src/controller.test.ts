@@ -55,7 +55,24 @@ async function scenario() {
   const started = Promise.withResolvers<void>();
   const cancelled = Promise.withResolvers<void>();
   const articles = new Map<string, string>();
-  const byUrl = new Map<string, { id: string; title: string }>();
+  const byUrl = new Map<
+    string,
+    { id: string; title: string; needsText?: boolean }
+  >();
+  const highlights = new Map<
+    string,
+    { id: string; articleId: string; text: string }
+  >();
+  const pdfImports = new Map<
+    string,
+    {
+      status: "reading" | "ready" | "failed";
+      articleId?: string;
+      title?: string;
+      failure?: string;
+      error?: string;
+    }
+  >();
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -73,8 +90,136 @@ async function scenario() {
               readUrl: `${server.url.origin}/read/${page.id}`,
               notes: 0,
               marks: 0,
+              ...(page.needsText ? { needsText: true } : {}),
             })
           : Response.json({ saved: false });
+      }
+      if (
+        request.method === "POST" &&
+        /^\/api\/v1\/articles\/[^/]+\/highlights$/.test(where.pathname)
+      ) {
+        const articleId = where.pathname.split("/")[4] ?? "";
+        const payload = JSON.parse(body) as { text: string };
+        if (payload.text.includes("missing")) {
+          return Response.json(
+            {
+              code: "passage_not_found",
+              error: "That passage isn't in the saved article text.",
+            },
+            { status: 422 },
+          );
+        }
+        const id = `hl-${highlights.size + 1}`;
+        highlights.set(id, { id, articleId, text: payload.text });
+        return Response.json(
+          {
+            id,
+            articleId,
+            title: "A readable article",
+            readUrl: `${server.url.origin}/read/${articleId}`,
+            kind: "highlight",
+            text: payload.text,
+            paragraphIndex: 0,
+            occurrence: 0,
+            created: true,
+          },
+          { status: 201 },
+        );
+      }
+      if (
+        request.method === "DELETE" &&
+        /^\/api\/v1\/articles\/[^/]+\/highlights\/[^/]+$/.test(where.pathname)
+      ) {
+        const hlId = where.pathname.split("/")[6] ?? "";
+        if (!highlights.has(hlId)) return new Response("", { status: 404 });
+        highlights.delete(hlId);
+        return Response.json({ deleted: true });
+      }
+      if (request.method === "POST" && where.pathname === "/api/v1/links") {
+        const payload = JSON.parse(body) as { externalId: string; url: string };
+        const existing = byUrl.get(payload.url);
+        if (existing && !existing.needsText) {
+          return Response.json({
+            articleId: existing.id,
+            title: existing.title,
+            readUrl: `${server.url.origin}/read/${existing.id}`,
+            created: false,
+            needsText: false,
+            notes: 0,
+            marks: 0,
+          });
+        }
+        const needsText = payload.url.includes("paywall");
+        const id = existing?.id ?? `article-${articles.size + 1}`;
+        articles.set(payload.externalId, id);
+        const title = needsText ? "paywall.example" : "Linked Essay";
+        byUrl.set(payload.url, { id, title, needsText });
+        return Response.json(
+          {
+            articleId: id,
+            title,
+            readUrl: `${server.url.origin}/read/${id}`,
+            created: true,
+            needsText,
+          },
+          { status: 201 },
+        );
+      }
+      if (
+        request.method === "POST" &&
+        where.pathname === "/api/v1/pdfs/upload-url"
+      ) {
+        return Response.json({
+          uploadUrl: `${server.url.origin}/upload/pdf`,
+        });
+      }
+      if (request.method === "POST" && where.pathname === "/api/v1/pdfs") {
+        const payload = JSON.parse(body) as {
+          externalId: string;
+          fileName: string;
+          url?: string;
+        };
+        const importId = `imp-${pdfImports.size + 1}`;
+        if (payload.fileName.includes("scanned")) {
+          pdfImports.set(importId, {
+            status: "failed",
+            failure: "scanned",
+            error:
+              "This PDF looks like scanned images without selectable text.",
+          });
+        } else {
+          const id = `article-${articles.size + 1}`;
+          articles.set(payload.externalId, id);
+          if (payload.url)
+            byUrl.set(payload.url, { id, title: payload.fileName });
+          pdfImports.set(importId, {
+            status: "ready",
+            articleId: id,
+            title: payload.fileName,
+          });
+        }
+        return Response.json({ status: "reading", importId }, { status: 202 });
+      }
+      if (
+        request.method === "GET" &&
+        where.pathname.startsWith("/api/v1/pdfs/")
+      ) {
+        const importId = where.pathname.split("/").at(-1) ?? "";
+        const row = pdfImports.get(importId);
+        if (!row) return new Response("", { status: 404 });
+        return Response.json({
+          importId,
+          status: row.status,
+          step: "point",
+          ...(row.articleId
+            ? {
+                articleId: row.articleId,
+                readUrl: `${server.url.origin}/read/${row.articleId}`,
+                title: row.title,
+              }
+            : {}),
+          ...(row.failure ? { failure: row.failure, error: row.error } : {}),
+        });
       }
       if (request.method === "DELETE") {
         if (mode === "notes") return new Response("", { status: 409 });
@@ -694,4 +839,119 @@ test("manual retry sends the capture whose card was used", async () => {
   expect(s.bodies).toHaveLength(1);
   expect(JSON.parse(s.bodies[0] ?? "{}").title).toBe("Second article");
   expect(s.articles.size).toBe(1);
+});
+
+test("highlight creates, refuses unmatched passages, and undoes cleanly", async () => {
+  const s = await scenario();
+  await s.queue();
+  await s.command({ type: "pump" });
+  const saved = await s.command({
+    type: "lookup",
+    url: "https://example.com/article",
+  });
+  const articleId = saved.saved?.articleId;
+  expect(articleId).toBeTruthy();
+
+  const created = await s.command({
+    type: "highlight",
+    articleId,
+    text: "A readable quote",
+    prefix: "before",
+    suffix: "after",
+  });
+  expect(created.ok).toBe(true);
+  expect(created.highlight?.paragraphIndex).toBe(0);
+
+  const missed = await s.command({
+    type: "highlight",
+    articleId,
+    text: "missing sidebar text",
+  });
+  expect(missed.ok).toBe(false);
+  expect(missed.reason).toBe("passage_not_found");
+
+  const undone = await s.command({
+    type: "undoHighlight",
+    articleId,
+    highlightId: created.highlight?.id,
+  });
+  expect(undone.undo).toBe("removed");
+
+  const wrongBinding = await s.command({
+    type: "highlight",
+    articleId,
+    text: "A readable quote",
+    binding: "0".repeat(64),
+  });
+  expect(wrongBinding.ok).toBe(false);
+});
+
+test("saveLink saves extracted and placeholder links and supports undo", async () => {
+  const s = await scenario();
+  const extracted = await s.command({
+    type: "saveLink",
+    url: "https://example.com/essay",
+  });
+  expect(extracted.ok).toBe(true);
+  expect(extracted.link?.needsText).toBe(false);
+  expect(extracted.itemId).toBeTruthy();
+
+  const undone = await s.command({ type: "undo", id: extracted.itemId });
+  expect(undone.undo).toBe("removed");
+
+  const paywall = await s.command({
+    type: "saveLink",
+    url: "https://paywall.example/locked",
+  });
+  expect(paywall.ok).toBe(true);
+  expect(paywall.link?.needsText).toBe(true);
+});
+
+test("PDF upload URL, import start, status polling, and undo work through the controller", async () => {
+  const s = await scenario();
+  const grant = await s.command({
+    type: "pdfUploadUrl",
+    sha256: "a".repeat(64),
+    size: 1024,
+  });
+  expect(grant.ok).toBe(true);
+  expect(grant.uploadUrl).toContain("/upload/pdf");
+
+  const started = await s.command({
+    type: "startPdf",
+    storageId: "st-1",
+    fileName: "paper.pdf",
+    url: "https://example.com/paper.pdf",
+  });
+  expect(started.ok).toBe(true);
+  expect(started.pdfStart?.status).toBe("reading");
+  const importId =
+    started.pdfStart?.status === "reading" ? started.pdfStart.importId : "";
+  const status = await s.command({
+    type: "pdfStatus",
+    importId,
+    externalId: started.itemId,
+  });
+  expect(status.ok).toBe(true);
+  expect(status.pdfStatus?.status).toBe("ready");
+  expect(status.itemId).toBe(started.itemId);
+
+  const undone = await s.command({ type: "undo", id: status.itemId });
+  expect(undone.undo).toBe("removed");
+
+  const scannedStart = await s.command({
+    type: "startPdf",
+    storageId: "st-2",
+    fileName: "scanned.pdf",
+  });
+  const scannedId =
+    scannedStart.pdfStart?.status === "reading"
+      ? scannedStart.pdfStart.importId
+      : "";
+  const scannedStatus = await s.command({
+    type: "pdfStatus",
+    importId: scannedId,
+  });
+  expect(scannedStatus.pdfStatus?.status).toBe("failed");
+  expect(scannedStatus.pdfStatus?.failure).toBe("scanned");
 });

@@ -67,29 +67,41 @@ token can only go to the reader itself.
 - **Wait when offline.** A failed send stays in the extension's outbox with the
   same article and identity and is retried with backoff. The card offers
   **Try again**.
-- **Refuse honestly.** PDFs say to use the reader's add menu; pages without
-  article text say so. Neither is saved as a fabricated article.
+- **Highlight a passage.** Select text in an article and choose **Highlight in
+  Marginalia** from the context menu, press `Alt+Shift+H`, or click **Highlight
+  selection** on the card for an already-saved page. If the article is not in
+  your library yet, the extension saves it first. The server anchors the quote
+  to the stored article's paragraph model (`POST /api/v1/articles/{id}/highlights`)
+  and refuses honestly if the text is outside the saved article body. **Undo**
+  removes a highlight the extension just added.
+- **Save a PDF.** Open a PDF in Chromium and click the toolbar icon or press
+  `Alt+Shift+S`. The extension reads the PDF bytes from the tab with your page
+  cookies, uploads them to Marginalia's PDF pipeline (up to 60 MB and 1,500
+  pages), and shows **Open** and **Undo** once ready. Scanned PDFs without a
+  text layer are refused honestly with the same rule as the reader's add menu.
+- **Save a link without opening it.** Right-click any public web link and
+  choose **Save link to Marginalia**. The server fetches and extracts the
+  linked page (`POST /api/v1/links`), deduplicating against tab saves. If a
+  site blocks server extraction, Marginalia keeps the link and upgrades it in
+  place when you later open and save the page from its tab.
+- **Refuse honestly.** Pages without article text, scanned PDFs, and passages
+  outside the saved article body are refused in plain words. Nothing is saved
+  as a fabricated article or attached to the wrong sentence.
 
 ## What it does not do
 
-- It does not save a **selected passage** as a highlight or note. Anchoring a
-  browser selection to the reader's paragraph model is separate work; see
-  [chromium-selected-passage](issues/chromium-selected-passage.md).
-- It does not save **PDF text**; see [chromium-pdf-saves](issues/chromium-pdf-saves.md).
-- It does not save a **link without opening it**, because that needs either
-  broad host access or URL-only ingestion. See
-  [chromium-link-save](issues/chromium-link-save.md).
 - It is Chromium only. Firefox and Safari need their own packaging.
 - It does not prove AI processing finished; **Open** shows the reader's page,
   where that work continues.
 
 ## Privacy and storage
 
-- Permissions are `activeTab`, `scripting`, `storage` and `alarms`. There is no
-  history, tabs, cookie, background content script or `<all_urls>` permission.
-  Reading a page's text is allowed by the click on that page and ends when the
-  page is left. The reader origin is requested at connect and can be revoked in
-  Chromium's extension settings.
+- Permissions are `activeTab`, `scripting`, `storage`, `alarms` and
+  `contextMenus`. There is no history, tabs, cookie, background content script
+  or `<all_urls>` permission. Reading a page's text or PDF bytes is allowed by
+  your click or shortcut on that page and ends when the page is left. The
+  reader origin is requested at connect and can be revoked in Chromium's
+  extension settings.
 - The token is created on your reader for the signed-in account, named
   **Chrome extension**, and appears under **Sources → Sending from other apps**. Revoke
   it there and the extension stops working. It is kept in extension-local
@@ -159,8 +171,10 @@ bun apps/chromium-extension/scripts/e2e.ts
 
 The script builds nothing; run the build first. It starts a loopback article
 server and a disposable reader, loads the built extension in Chromium, and
-checks connect, save, duplicate, badge, undo, PDF refusal, the offline queue,
-a browser restart and the later send. It prints one line per check.
+checks connect, save, duplicate, badge, undo, selected-passage highlighting and
+undo, authenticated PDF upload and undo, scanned PDF refusal, link-only saving
+and in-place upgrade, the offline queue, a browser restart and the later send.
+It prints one line per check.
 
 To run the same checks against a reader you can sign in to, without touching
 your own library:

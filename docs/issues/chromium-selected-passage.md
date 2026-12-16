@@ -1,6 +1,6 @@
 # A selected passage cannot become a highlight from the browser
 
-Status: open. Raised on 2026-12-14 while building the Chromium extension.
+Status: done, 2026-12-16. Added server-side leaf-block paragraph anchoring (`packages/backend/convex/lib/paragraphAnchor.ts`), `POST /api/v1/articles/{id}/highlights` and `DELETE /api/v1/articles/{id}/highlights/{highlightId}`, plus right-click **Highlight in Marginalia**, `Alt+Shift+H`, and **Highlight selection** on the card for already-saved articles. Selections outside the saved article text are refused with `422 passage_not_found`. The text below describes the gap before the fix.
 
 ## What is missing
 

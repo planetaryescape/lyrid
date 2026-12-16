@@ -496,11 +496,11 @@ export const insertImported = internalMutation({
   handler: async (ctx, { importId, ...args }) => {
     const row = await liveImport(ctx, importId);
     if (!row || row.userId !== args.userId) return null;
-    const { articleId } = await upsertExtractedRow(ctx, args);
-    // Published and ready in one commit
+    const { articleId, created } = await upsertExtractedRow(ctx, args);
     await markImportReady(ctx, row, {
       articleId,
       title: args.title,
+      created,
       pages: args.pageCount ?? 0,
     });
     return articleId;

@@ -1,5 +1,9 @@
 import {
   articleSchema,
+  type HighlightReceipt,
+  type LinkReceipt,
+  type PdfStart,
+  type PdfStatus,
   parseReaderOrigin,
   type SavedPage,
   strict,
@@ -10,6 +14,8 @@ import {
   eligible,
   enqueue,
   finishAttempt,
+  type Item,
+  MAX_ITEMS,
 } from "@marginalia/capture/outbox";
 import { Clock, Context, Effect, Layer, Schema, Semaphore } from "effect";
 import {
@@ -38,6 +44,27 @@ type CommandError =
   | StorageUnreadable
   | IdentityUnavailable
   | PermissionUnavailable;
+
+function appendSavedReceipt(
+  items: readonly Item[],
+  entry: Extract<Item, { kind: "saved" }>,
+): { items: Item[]; retained: boolean } {
+  const withoutSame = items.filter(
+    (item) => !(item.kind === "saved" && item.externalId === entry.externalId),
+  );
+  if (withoutSame.length < MAX_ITEMS)
+    return { items: [...withoutSame, entry], retained: true };
+  const dropIndex = withoutSame.findIndex((item) => item.kind === "saved");
+  if (dropIndex < 0) return { items: [...withoutSame], retained: false };
+  return {
+    items: [
+      ...withoutSame.slice(0, dropIndex),
+      ...withoutSame.slice(dropIndex + 1),
+      entry,
+    ],
+    retained: true,
+  };
+}
 
 export class Controller extends Context.Service<
   Controller,
@@ -68,9 +95,19 @@ export class Controller extends Context.Service<
               "Stored credentials do not match their capture binding. No captures were changed.",
           });
         }
+        let ok = true;
         let message = "";
         let saved: SavedPage | null | undefined;
         let undone: "removed" | "kept" | "failed" | undefined;
+        let highlight: HighlightReceipt | undefined;
+        let link: LinkReceipt | undefined;
+        let uploadUrl: string | undefined;
+        let pdfStart: PdfStart | undefined;
+        let pdfStatus: PdfStatus | undefined;
+        let itemId: string | undefined;
+        let reason: string | undefined;
+        let dirty = false;
+
         switch (command.type) {
           case "status":
             break;
@@ -97,6 +134,7 @@ export class Controller extends Context.Service<
               authBlocked: false,
               blockedUntil: 0,
             };
+            dirty = true;
             message =
               "Settings saved. Older captures remain bound to their original credentials.";
             break;
@@ -132,6 +170,8 @@ export class Controller extends Context.Service<
               });
             }
             state = { ...state, items: next.items };
+            dirty = true;
+            itemId = article.externalId;
             message = "Queued locally. Not yet saved to the reader.";
             break;
           }
@@ -150,12 +190,336 @@ export class Controller extends Context.Service<
             const result = yield* delivery.lookup(config, command.url);
             if (result.kind === "auth") {
               state = { ...state, authBlocked: true };
+              dirty = true;
               message =
                 "Marginalia refused the saved token. Sign in again from the extension's settings.";
             } else if (result.kind === "failed") {
               message = "The reader could not be reached.";
             } else {
               saved = result.kind === "found" ? result.page : null;
+            }
+            break;
+          }
+          case "highlight": {
+            const config = state.config;
+            if (!config) {
+              return yield* new CommandRefused({
+                message: "Connect Marginalia to highlight passages.",
+              });
+            }
+            if (
+              command.binding !== undefined &&
+              config.binding !== command.binding
+            ) {
+              return yield* new CommandRefused({
+                message:
+                  "Reader settings changed during capture. Highlight again for the current reader.",
+              });
+            }
+            if (!(yield* permission.contains(config.origin))) {
+              return yield* new CommandRefused({
+                message: "Allow access to this reader first.",
+              });
+            }
+            const keyId = yield* identity.next();
+            const result = yield* delivery.highlight(
+              config,
+              command.articleId,
+              {
+                text: command.text,
+                kind: "highlight",
+                ...(command.prefix ? { prefix: command.prefix } : {}),
+                ...(command.suffix ? { suffix: command.suffix } : {}),
+                clientKey: `marginalia:chromium:${keyId}`,
+              },
+            );
+            if (result.kind === "auth") {
+              state = { ...state, authBlocked: true };
+              dirty = true;
+              ok = false;
+              reason = "auth";
+              message =
+                "Marginalia refused the saved token. Sign in again from the extension's settings.";
+            } else if (result.kind === "passage_not_found") {
+              ok = false;
+              reason = "passage_not_found";
+              message = result.message;
+            } else if (result.kind === "not_found") {
+              ok = false;
+              reason = "not_found";
+              message = "That article is no longer in your library.";
+            } else if (result.kind === "failed") {
+              ok = false;
+              reason = "failed";
+              message = result.message;
+            } else {
+              highlight = result.receipt;
+              message = "Highlight saved.";
+            }
+            break;
+          }
+          case "undoHighlight": {
+            const config = state.config;
+            if (!config) {
+              message = "Connect Marginalia first.";
+              undone = "failed";
+              break;
+            }
+            if (
+              command.binding !== undefined &&
+              config.binding !== command.binding
+            ) {
+              message =
+                "This highlight belongs to different reader settings, so it can't be undone here.";
+              undone = "kept";
+              break;
+            }
+            if (!(yield* permission.contains(config.origin))) {
+              message = "Allow access to this reader first.";
+              undone = "failed";
+              break;
+            }
+            const result = yield* delivery.undoHighlight(
+              config,
+              command.articleId,
+              command.highlightId,
+            );
+            if (result === "deleted" || result === "missing") {
+              message = "Highlight removed.";
+              undone = "removed";
+            } else if (result === "auth") {
+              state = { ...state, authBlocked: true };
+              dirty = true;
+              message =
+                "Marginalia refused the saved token. Sign in again, then undo.";
+              undone = "failed";
+            } else {
+              message =
+                "Couldn't reach the reader. The highlight is still there.";
+              undone = "failed";
+            }
+            break;
+          }
+          case "saveLink": {
+            const config = state.config;
+            if (!config) {
+              return yield* new CommandRefused({
+                message: "Connect Marginalia to save links.",
+              });
+            }
+            if (
+              command.binding !== undefined &&
+              config.binding !== command.binding
+            ) {
+              return yield* new CommandRefused({
+                message:
+                  "Reader settings changed during capture. Save the link again for the current reader.",
+              });
+            }
+            if (!(yield* permission.contains(config.origin))) {
+              return yield* new CommandRefused({
+                message: "Allow access to this reader first.",
+              });
+            }
+            const id = yield* identity.next();
+            const externalId = `marginalia:chromium:${id}`;
+            const result = yield* delivery.saveLink(
+              config,
+              externalId,
+              command.url,
+            );
+            if (result.kind === "auth") {
+              state = { ...state, authBlocked: true };
+              dirty = true;
+              ok = false;
+              reason = "auth";
+              message =
+                "Marginalia refused the saved token. Sign in again from the extension's settings.";
+            } else if (result.kind === "invalid") {
+              ok = false;
+              reason = "invalid";
+              message = result.message;
+            } else if (result.kind === "failed") {
+              ok = false;
+              reason = "failed";
+              message = result.message;
+            } else {
+              link = result.receipt;
+              if (result.receipt.created) {
+                const updated = appendSavedReceipt(state.items, {
+                  kind: "saved",
+                  externalId,
+                  title: result.receipt.title,
+                  binding: config.binding,
+                  receipt: {
+                    articleId: result.receipt.articleId,
+                    readUrl: result.receipt.readUrl,
+                    created: true,
+                  },
+                });
+                state = { ...state, items: updated.items };
+                dirty = updated.retained;
+                if (updated.retained) itemId = externalId;
+              }
+              message = result.receipt.needsText
+                ? "Link saved without text."
+                : "Link saved.";
+            }
+            break;
+          }
+          case "pdfUploadUrl": {
+            const config = state.config;
+            if (!config) {
+              return yield* new CommandRefused({
+                message: "Connect Marginalia to save PDFs.",
+              });
+            }
+            if (
+              command.binding !== undefined &&
+              config.binding !== command.binding
+            ) {
+              return yield* new CommandRefused({
+                message:
+                  "Reader settings changed during capture. Save the PDF again for the current reader.",
+              });
+            }
+            if (!(yield* permission.contains(config.origin))) {
+              return yield* new CommandRefused({
+                message: "Allow access to this reader first.",
+              });
+            }
+            const result = yield* delivery.pdfUploadUrl(
+              config,
+              command.sha256,
+              command.size,
+            );
+            if (result.kind === "auth") {
+              state = { ...state, authBlocked: true };
+              dirty = true;
+              ok = false;
+              reason = "auth";
+              message =
+                "Marginalia refused the saved token. Sign in again from the extension's settings.";
+            } else if (result.kind === "too_large" || result.kind === "rate") {
+              ok = false;
+              reason = result.kind;
+              message = result.message;
+            } else if (result.kind === "failed") {
+              ok = false;
+              reason = "failed";
+              message = result.message;
+            } else {
+              uploadUrl = result.uploadUrl;
+            }
+            break;
+          }
+          case "startPdf": {
+            const config = state.config;
+            if (!config) {
+              return yield* new CommandRefused({
+                message: "Connect Marginalia to save PDFs.",
+              });
+            }
+            if (
+              command.binding !== undefined &&
+              config.binding !== command.binding
+            ) {
+              return yield* new CommandRefused({
+                message:
+                  "Reader settings changed during capture. Save the PDF again for the current reader.",
+              });
+            }
+            if (!(yield* permission.contains(config.origin))) {
+              return yield* new CommandRefused({
+                message: "Allow access to this reader first.",
+              });
+            }
+            const id = yield* identity.next();
+            const externalId = `marginalia:chromium:${id}`;
+            const result = yield* delivery.startPdf(config, {
+              externalId,
+              storageId: command.storageId,
+              fileName: command.fileName,
+              ...(command.url ? { url: command.url } : {}),
+            });
+            if (result.kind === "auth") {
+              state = { ...state, authBlocked: true };
+              dirty = true;
+              ok = false;
+              reason = "auth";
+              message =
+                "Marginalia refused the saved token. Sign in again from the extension's settings.";
+            } else if (result.kind === "failed") {
+              ok = false;
+              reason = "failed";
+              message = result.message;
+            } else {
+              pdfStart = result.result;
+              itemId = externalId;
+            }
+            break;
+          }
+          case "pdfStatus": {
+            const config = state.config;
+            if (!config) {
+              return yield* new CommandRefused({
+                message: "Connect Marginalia to check PDF imports.",
+              });
+            }
+            if (
+              command.binding !== undefined &&
+              config.binding !== command.binding
+            ) {
+              return yield* new CommandRefused({
+                message:
+                  "Reader settings changed during capture. Check this PDF in your original reader.",
+              });
+            }
+            if (!(yield* permission.contains(config.origin))) {
+              return yield* new CommandRefused({
+                message: "Allow access to this reader first.",
+              });
+            }
+            const result = yield* delivery.pdfStatus(config, command.importId);
+            if (result.kind === "auth") {
+              state = { ...state, authBlocked: true };
+              dirty = true;
+              ok = false;
+              reason = "auth";
+              message =
+                "Marginalia refused the saved token. Sign in again from the extension's settings.";
+            } else if (result.kind === "missing") {
+              ok = false;
+              reason = "missing";
+              message = "That PDF import could not be found.";
+            } else if (result.kind === "failed") {
+              ok = false;
+              reason = "failed";
+              message = "The reader could not be reached.";
+            } else {
+              pdfStatus = result.status;
+              if (
+                result.status.status === "ready" &&
+                result.status.created !== false &&
+                result.status.articleId &&
+                result.status.readUrl &&
+                command.externalId
+              ) {
+                const updated = appendSavedReceipt(state.items, {
+                  kind: "saved",
+                  externalId: command.externalId,
+                  title: result.status.title ?? "PDF",
+                  binding: config.binding,
+                  receipt: {
+                    articleId: result.status.articleId,
+                    readUrl: result.status.readUrl,
+                    created: true,
+                  },
+                });
+                state = { ...state, items: updated.items };
+                dirty = updated.retained;
+                if (updated.retained) itemId = command.externalId;
+              }
             }
             break;
           }
@@ -184,6 +548,7 @@ export class Controller extends Context.Service<
                   ...state,
                   items: state.items.filter((value) => value !== item),
                 };
+                dirty = true;
               };
               if (!item.article.url) {
                 remove();
@@ -201,6 +566,7 @@ export class Controller extends Context.Service<
               }
               if (found.kind === "auth") {
                 state = { ...state, authBlocked: true };
+                dirty = true;
                 message =
                   "Marginalia refused the saved token. Sign in again, then undo.";
                 undone = "failed";
@@ -223,6 +589,7 @@ export class Controller extends Context.Service<
                 undone = "kept";
               } else if (result === "auth") {
                 state = { ...state, authBlocked: true };
+                dirty = true;
                 message =
                   "Marginalia refused the saved token. Sign in again, then undo.";
                 undone = "failed";
@@ -239,6 +606,7 @@ export class Controller extends Context.Service<
                 ...state,
                 items: state.items.filter((value) => value !== item),
               };
+              dirty = true;
               message = "Removed from your library.";
               undone = "removed";
             } else if (result === "has_notes") {
@@ -247,6 +615,7 @@ export class Controller extends Context.Service<
               undone = "kept";
             } else if (result === "auth") {
               state = { ...state, authBlocked: true };
+              dirty = true;
               message =
                 "Marginalia refused the saved token. Sign in again, then undo.";
               undone = "failed";
@@ -270,6 +639,7 @@ export class Controller extends Context.Service<
                 return { ...item, attempts: 0, problem: "none", nextAt: 0 };
               }),
             };
+            dirty = true;
             message = "Retry requested with the original payload and identity.";
             break;
           }
@@ -283,15 +653,18 @@ export class Controller extends Context.Service<
                     : item.externalId) !== command.id,
               ),
             };
+            dirty = true;
             message =
               "Local item removed. This does not delete a server article.";
             break;
           case "clear":
             state = { ...state, items: [] };
+            dirty = true;
             message = "Local captures cleared. Server articles are unchanged.";
             break;
           case "disconnect":
             state = { ...state, config: null, authBlocked: false };
+            dirty = true;
             message =
               "Token removed. Pending captures remain local and cannot send without the original credentials.";
             break;
@@ -332,17 +705,24 @@ export class Controller extends Context.Service<
               state = { ...state, authBlocked: true };
             if (result.kind === "retry" && result.problem === "rate")
               state = { ...state, blockedUntil: result.nextAt };
+            dirty = true;
             break;
           }
         }
-        if (command.type !== "status")
-          yield* storage.write(state).pipe(Effect.uninterruptible);
+        if (dirty) yield* storage.write(state).pipe(Effect.uninterruptible);
         return {
-          ok: true,
+          ok,
           message,
           view: view(state),
           ...(saved !== undefined ? { saved } : {}),
           ...(undone !== undefined ? { undo: undone } : {}),
+          ...(highlight !== undefined ? { highlight } : {}),
+          ...(link !== undefined ? { link } : {}),
+          ...(uploadUrl !== undefined ? { uploadUrl } : {}),
+          ...(pdfStart !== undefined ? { pdfStart } : {}),
+          ...(pdfStatus !== undefined ? { pdfStatus } : {}),
+          ...(itemId !== undefined ? { itemId } : {}),
+          ...(reason !== undefined ? { reason } : {}),
         };
       }, serial.withPermit);
 
