@@ -460,4 +460,24 @@ import XCTest
     XCTAssertEqual(model.graph?.nodes.map(\.key).contains("note:d"), true)
     XCTAssertEqual(model.detail?.text, "Armed Ring 1 detail")
   }
+
+  func testTravelOffsetReflectsDirectionBetweenSlots() {
+    let fromRight = IdeaMapCanvas.travelOffset(from: 8, to: 7)
+    XCTAssertEqual(fromRight.width, -44, accuracy: 0.01)
+    XCTAssertEqual(fromRight.height, 0, accuracy: 0.01)
+
+    let fromAbove = IdeaMapCanvas.travelOffset(from: 4, to: 7)
+    XCTAssertEqual(fromAbove.width, 0, accuracy: 0.01)
+    XCTAssertEqual(fromAbove.height, 44, accuracy: 0.01)
+
+    let fromTopRight = IdeaMapCanvas.travelOffset(from: 5, to: 7)
+    XCTAssertLessThan(fromTopRight.width, 0)
+    XCTAssertGreaterThan(fromTopRight.height, 0)
+
+    let fromFarCorner = IdeaMapCanvas.travelOffset(from: 2, to: 7)
+    XCTAssertEqual(hypot(fromFarCorner.width, fromFarCorner.height), 64, accuracy: 0.01)
+
+    XCTAssertEqual(IdeaMapCanvas.travelOffset(from: nil, to: 7), .zero)
+    XCTAssertEqual(IdeaMapCanvas.travelOffset(from: 7, to: 7), .zero)
+  }
 }

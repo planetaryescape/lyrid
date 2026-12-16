@@ -225,11 +225,19 @@ private struct IdeaBrowser: View {
         if let drawn, !split {
           canvas(drawn)
         }
-        if let detail = model.detail {
-          idea(centre, detail).id("detail")
-        } else {
-          ideaPreview(centre).id("detail")
+        ZStack(alignment: .topLeading) {
+          Group {
+            if let detail = model.detail {
+              idea(centre, detail)
+            } else {
+              ideaPreview(centre)
+            }
+          }
+          .id(centre.key)
+          .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 6)))
         }
+        .id("detail")
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: centre.key)
         if let detail = model.detail, graph.nodes.count == 1 && detail.canWrite {
           Text("Write a connected note to start a thread here.").foregroundStyle(DeskColor.muted)
         } else if graph.nodes.count > 1 {
