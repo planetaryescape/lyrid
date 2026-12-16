@@ -29,6 +29,7 @@ import {
   manualLeaseActive,
   manualState,
 } from "./lib/manualAnnotations";
+import { placeOverview } from "./lib/placeOverview";
 import {
   COUNCIL_RANK,
   modelChain,
@@ -64,7 +65,6 @@ import {
 } from "./lib/sharedCommentary";
 import { bookUnitAt, heldByAnother, withText } from "./lib/sharedText";
 import { sha256Hex } from "./lib/tokens";
-import { placeOverview } from "./summaries";
 
 const RESUME_AFTER_LEASE_MS = 1_000;
 const BORROW_AGAIN_MS = 3_000;

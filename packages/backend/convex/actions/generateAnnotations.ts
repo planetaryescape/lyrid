@@ -7,9 +7,13 @@ import { type ActionCtx, internalAction } from "../_generated/server";
 import { annotationBudget, gateNotes } from "../lib/annotationGate";
 import { KIND_FAMILIES } from "../lib/annotationKinds";
 import { annotationOutputTokens } from "../lib/annotationOutputBudget";
+import {
+  assignTags,
+  proposedTags,
+  resolveNotePath,
+} from "../lib/annotationTags";
 import { outlineAfterWindow } from "../lib/articleOutline";
 import { requireTranslation } from "../lib/bibleProvider";
-import { type EmbeddingTarget, embedTexts } from "../lib/embeddings";
 import { annotationGeneration } from "../lib/manualAnnotations";
 import {
   buildMarginaliaContext,
@@ -17,8 +21,9 @@ import {
 } from "../lib/marginaliaContext";
 import { annotate } from "../lib/readingPanel";
 import { loadReaderAI } from "../lib/router";
-import { MAX_TAGS_PER_ARTICLE, normaliseTag } from "../lib/tagMatching";
 import { annotateWhole, toStoredNote } from "./sharedCommentary";
+
+export { assignTags, proposedTags, resolveNotePath };
 
 export type AnnotationResult = z.infer<typeof annotationCandidateSchema>;
 
@@ -213,55 +218,6 @@ ${input.vocabulary.length ? input.vocabulary.join("\n") : "None yet."}
 ## Reading
 
 Use the supplied genre and context. Base every claim only on the supplied passage and evidence; do not fill gaps with familiar historical, cultural, administrative, cultic, theological or cross-passage background. Separate direct observation from interpretation. Return only findings that change or enrich understanding; zero annotations is valid. There is no target count, minimum or pushback share. If no alternative reading or uncertainty is evidenced, say so rather than inventing one. Keep any summary, tags and reflection grounded in the supplied text and evidence. Also return the thesis, gist and one to three tags.`;
-}
-
-/** Resolves a note path the model wrote to the vault path it was shown. */
-export function resolveNotePath(
-  llmPath: string | undefined,
-  vaultPaths: readonly string[],
-): string | undefined {
-  if (!llmPath) return undefined;
-  // A Map, so a path like "constructor" is an ordinary key
-  const lookup = new Map<string, string>();
-  for (const fp of vaultPaths) {
-    const basename = fp.split("/").pop() || fp;
-    for (const name of [fp, basename, basename.replace(/\.md$/, "")]) {
-      lookup.set(name, fp);
-      lookup.set(name.toLowerCase(), fp);
-    }
-  }
-  return (
-    lookup.get(llmPath) ??
-    lookup.get(llmPath.toLowerCase()) ??
-    lookup.get(llmPath.replace(/\.md$/, "")) ??
-    lookup.get(llmPath.replace(/\.md$/, "").toLowerCase()) ??
-    llmPath // fallback to whatever the LLM said
-  );
-}
-
-/**
- * Tags to hand to the vocabulary: existing ones as listed, and a new one only
- * with a reason. At most MAX_TAGS_PER_ARTICLE, deduplicated by key.
- */
-export function proposedTags(
-  tags: AnnotationResult["tags"],
-  offeredKeys: ReadonlySet<string>,
-) {
-  const seen = new Set<string>();
-  const kept: { name: string; description?: string; key: string }[] = [];
-  for (const tag of tags ?? []) {
-    const key = normaliseTag(tag.name ?? "");
-    if (!key || seen.has(key)) continue;
-    if (!offeredKeys.has(key) && !tag.reason?.trim()) continue;
-    seen.add(key);
-    kept.push({
-      name: tag.name.trim(),
-      description: tag.description?.trim() || undefined,
-      key,
-    });
-    if (kept.length >= MAX_TAGS_PER_ARTICLE) break;
-  }
-  return kept;
 }
 
 export const generateForArticle = internalAction({
@@ -514,53 +470,5 @@ async function annotateArticle(
         status: "failed",
         generation: args.generation,
       });
-  }
-}
-
-export async function assignTags(
-  ctx: ActionCtx,
-  input: {
-    userId: string;
-    articleId: Id<"articles">;
-    tags: AnnotationResult["tags"];
-    vocabulary: { key: string; aliases: string[] }[];
-    embedder: EmbeddingTarget | null;
-    generation?: { run: number };
-    sharedPersonalise?: boolean;
-    expectedManualRun?: number;
-  },
-) {
-  try {
-    const offeredKeys = new Set(
-      input.vocabulary.flatMap((tag) => [tag.key, ...tag.aliases]),
-    );
-    const proposals = proposedTags(input.tags, offeredKeys);
-    const unknown = proposals.filter((p) => !offeredKeys.has(p.key));
-    const vectors =
-      input.embedder && unknown.length
-        ? await embedTexts(
-            input.embedder,
-            unknown.map((p) =>
-              p.description ? `${p.name}: ${p.description}` : p.name,
-            ),
-          )
-        : [];
-    await ctx.runMutation(internal.tags.assign, {
-      userId: input.userId,
-      articleId: input.articleId,
-      generation: input.generation,
-      sharedPersonalise: input.sharedPersonalise,
-      expectedManualRun: input.expectedManualRun,
-      proposals: proposals.map((p) => {
-        const at = unknown.indexOf(p);
-        return {
-          name: p.name,
-          description: p.description,
-          embedding: at === -1 ? undefined : vectors[at],
-        };
-      }),
-    });
-  } catch (error) {
-    console.error(`Tagging failed for ${input.articleId}:`, error);
   }
 }
