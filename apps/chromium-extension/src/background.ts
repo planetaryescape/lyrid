@@ -18,6 +18,7 @@ const MENU_HIGHLIGHT = "marginalia-highlight";
 const MENU_SAVE_LINK = "marginalia-save-link";
 const PDF_POLL_INTERVAL_MS = 750;
 const PDF_POLL_TIMEOUT_MS = 25_000;
+const MAX_HIGHLIGHT_BYTES = 32_000;
 
 const httpLayer = FetchHttpClient.layer.pipe(
   Layer.provide([
@@ -49,6 +50,7 @@ type Extraction =
       readonly kind: "article";
       readonly page: Extracted;
       readonly selection?: SelectionQuote;
+      readonly selectionTooLarge?: boolean;
     }
   | {
       readonly ok: true;
@@ -66,15 +68,21 @@ type Extraction =
         | "changed";
       readonly detail?: string;
       readonly selection?: SelectionQuote;
+      readonly selectionTooLarge?: boolean;
     };
 
 type Waiter = {
+  opId: string;
+  binding: string;
   resolve: (arrival: Arrival) => void;
   extend: (ms: number) => void;
 };
 
 const waiting = new Map<number, Waiter>();
-const grantedUploadUrls = new Map<number, { url: string; uploadUrl: string }>();
+const grantedUploadUrls = new Map<
+  number,
+  { opId: string; url: string; uploadUrl: string }
+>();
 
 function address(value: string): string {
   try {
@@ -97,16 +105,24 @@ function decodeBase64(data: string): Uint8Array {
   return bytes;
 }
 
-async function extract(tabId: number, expected: string): Promise<Extraction> {
+async function extract(
+  tabId: number,
+  expected: string,
+  binding: string,
+): Promise<Extraction> {
+  const opId = crypto.randomUUID();
   const arrived = new Promise<Extraction>((resolve) => {
     let timer = setTimeout(() => {
-      waiting.delete(tabId);
+      if (waiting.get(tabId)?.opId === opId) waiting.delete(tabId);
+      if (grantedUploadUrls.get(tabId)?.opId === opId)
+        grantedUploadUrls.delete(tabId);
       resolve({ ok: false, reason: "short" });
     }, 15_000);
     const finish = (arrival: Arrival) => {
       clearTimeout(timer);
-      waiting.delete(tabId);
-      grantedUploadUrls.delete(tabId);
+      if (waiting.get(tabId)?.opId === opId) waiting.delete(tabId);
+      if (grantedUploadUrls.get(tabId)?.opId === opId)
+        grantedUploadUrls.delete(tabId);
       resolve(
         address(arrival.url) === address(expected)
           ? arrival.value
@@ -114,12 +130,15 @@ async function extract(tabId: number, expected: string): Promise<Extraction> {
       );
     };
     waiting.set(tabId, {
+      opId,
+      binding,
       resolve: finish,
       extend: (ms: number) => {
         clearTimeout(timer);
         timer = setTimeout(() => {
-          waiting.delete(tabId);
-          grantedUploadUrls.delete(tabId);
+          if (waiting.get(tabId)?.opId === opId) waiting.delete(tabId);
+          if (grantedUploadUrls.get(tabId)?.opId === opId)
+            grantedUploadUrls.delete(tabId);
           resolve({
             ok: false,
             reason: "pdf_failed",
@@ -132,13 +151,23 @@ async function extract(tabId: number, expected: string): Promise<Extraction> {
   try {
     await chrome.scripting.executeScript({
       target: { tabId },
+      func: (id: string) => {
+        (globalThis as { __mrgCaptureOpId?: string }).__mrgCaptureOpId = id;
+      },
+      args: [opId],
+    });
+    await chrome.scripting.executeScript({
+      target: { tabId },
       files: ["extract.js"],
     });
   } catch {
-    waiting.get(tabId)?.resolve({
-      url: expected,
-      value: { ok: false, reason: "short" },
-    });
+    if (waiting.get(tabId)?.opId === opId) {
+      waiting.get(tabId)?.resolve({
+        opId,
+        url: expected,
+        value: { ok: false, reason: "short" },
+      });
+    }
   }
   return arrived;
 }
@@ -171,43 +200,18 @@ function failedSave(
   return { kind: "error", message: reply.message };
 }
 
-async function finishPdfImport(
+async function pollPdfImport(
   tabId: number,
-  url: string,
-  binding: string,
-  origin: string,
-  fileName: string,
-  storageId: string,
+  params: {
+    importId: string;
+    externalId: string;
+    binding: string;
+    origin: string;
+    url: string;
+    fileName: string;
+  },
 ) {
-  await showCard(tabId, {
-    kind: "saving",
-    title: fileName,
-    detail: "Reading PDF in Marginalia…",
-  });
-  const started = await run({
-    type: "startPdf",
-    storageId,
-    fileName,
-    url,
-  });
-  if (!started.ok || !started.pdfStart) {
-    await showCard(tabId, failedSave(started, origin));
-    return;
-  }
-  if (started.pdfStart.status === "ready") {
-    badgeCache.set(`${binding}\n${url}`, { saved: true, at: Date.now() });
-    setBadge(tabId, true);
-    await showCard(tabId, {
-      kind: "saved",
-      id: "",
-      title: started.pdfStart.title,
-      readUrl: started.pdfStart.readUrl,
-    });
-    return;
-  }
-
-  const importId = started.pdfStart.importId;
-  const externalId = started.itemId;
+  const { importId, externalId, binding, origin, url, fileName } = params;
   const deadline = Date.now() + PDF_POLL_TIMEOUT_MS;
   while (Date.now() < deadline) {
     await sleep(PDF_POLL_INTERVAL_MS);
@@ -215,6 +219,7 @@ async function finishPdfImport(
       type: "pdfStatus",
       importId,
       ...(externalId ? { externalId } : {}),
+      binding,
     });
     if (!polled.ok || !polled.pdfStatus) {
       await showCard(tabId, failedSave(polled, origin));
@@ -245,10 +250,59 @@ async function finishPdfImport(
   }
 
   await showCard(tabId, {
-    kind: "saved",
-    id: "",
+    kind: "pdfReading",
+    importId,
+    externalId,
+    binding,
+    url,
+    fileName,
+    readerUrl: origin,
+  });
+}
+
+async function finishPdfImport(
+  tabId: number,
+  url: string,
+  binding: string,
+  origin: string,
+  fileName: string,
+  storageId: string,
+) {
+  await showCard(tabId, {
+    kind: "saving",
     title: fileName,
-    readUrl: origin,
+    detail: "Reading PDF in Marginalia…",
+  });
+  const started = await run({
+    type: "startPdf",
+    storageId,
+    fileName,
+    url,
+    binding,
+  });
+  if (!started.ok || !started.pdfStart) {
+    await showCard(tabId, failedSave(started, origin));
+    return;
+  }
+  if (started.pdfStart.status === "ready") {
+    badgeCache.set(`${binding}\n${url}`, { saved: true, at: Date.now() });
+    setBadge(tabId, true);
+    await showCard(tabId, {
+      kind: "saved",
+      id: "",
+      title: started.pdfStart.title,
+      readUrl: started.pdfStart.readUrl,
+    });
+    return;
+  }
+
+  await pollPdfImport(tabId, {
+    importId: started.pdfStart.importId,
+    externalId: started.itemId ?? "",
+    binding,
+    origin,
+    url,
+    fileName,
   });
 }
 
@@ -355,7 +409,7 @@ async function saveTab(tabId: number, rawUrl: string) {
     return;
   }
 
-  const extracted = await extract(tabId, url);
+  const extracted = await extract(tabId, url, binding);
   if (!extracted.ok) {
     await showCard(tabId, refusalCard(extracted, origin));
     return;
@@ -405,7 +459,7 @@ async function saveTab(tabId: number, rawUrl: string) {
 async function highlightTabSelection(
   tabId: number,
   rawUrl: string,
-  fallbackText?: string,
+  menuSelectionText?: string,
 ) {
   const url = address(rawUrl);
   if (!Schema.is(httpUrlSchema)(url)) {
@@ -416,6 +470,19 @@ async function highlightTabSelection(
     });
     return;
   }
+  const clickText = menuSelectionText?.replace(/\s+/g, " ").trim() ?? "";
+  if (
+    clickText &&
+    new TextEncoder().encode(clickText).byteLength > MAX_HIGHLIGHT_BYTES
+  ) {
+    await showCard(tabId, {
+      kind: "unsupported",
+      title: "Selection is too long",
+      detail: "Select a shorter passage (under 32 KB) to highlight.",
+    });
+    return;
+  }
+
   const reader = await ensureConnected(tabId);
   if (!reader) return;
   const { origin, binding } = reader;
@@ -431,27 +498,43 @@ async function highlightTabSelection(
     return;
   }
 
-  const extracted = await extract(tabId, url);
-  const selectedText =
+  const extracted = await extract(tabId, url, binding);
+  const liveSelection =
+    extracted.ok && extracted.kind === "article"
+      ? extracted.selection
+      : !extracted.ok
+        ? extracted.selection
+        : undefined;
+  const selectionTooLarge =
     (extracted.ok && extracted.kind === "article"
-      ? extracted.selection?.text
+      ? extracted.selectionTooLarge
       : !extracted.ok
-        ? extracted.selection?.text
-        : undefined) ??
-    fallbackText?.replace(/\s+/g, " ").trim() ??
-    "";
-  const prefix =
-    extracted.ok && extracted.kind === "article"
-      ? extracted.selection?.prefix
-      : !extracted.ok
-        ? extracted.selection?.prefix
-        : undefined;
-  const suffix =
-    extracted.ok && extracted.kind === "article"
-      ? extracted.selection?.suffix
-      : !extracted.ok
-        ? extracted.selection?.suffix
-        : undefined;
+        ? extracted.selectionTooLarge
+        : false) ?? false;
+
+  let selectedText = "";
+  let prefix: string | undefined;
+  let suffix: string | undefined;
+
+  if (clickText) {
+    selectedText = clickText;
+    if (liveSelection?.text === clickText) {
+      prefix = liveSelection.prefix;
+      suffix = liveSelection.suffix;
+    }
+  } else {
+    if (selectionTooLarge) {
+      await showCard(tabId, {
+        kind: "unsupported",
+        title: "Selection is too long",
+        detail: "Select a shorter passage (under 32 KB) to highlight.",
+      });
+      return;
+    }
+    selectedText = liveSelection?.text ?? "";
+    prefix = liveSelection?.prefix;
+    suffix = liveSelection?.suffix;
+  }
 
   if (!selectedText) {
     await showCard(tabId, {
@@ -528,6 +611,7 @@ async function highlightTabSelection(
     text: selectedText,
     ...(prefix ? { prefix } : {}),
     ...(suffix ? { suffix } : {}),
+    binding,
   });
   if (!marked.ok || !marked.highlight) {
     if (marked.reason === "passage_not_found") {
@@ -550,6 +634,7 @@ async function highlightTabSelection(
     kind: "highlighted",
     articleId: marked.highlight.articleId,
     highlightId: marked.highlight.id,
+    binding,
     title: marked.highlight.title,
     quote: marked.highlight.text,
     readUrl: marked.highlight.readUrl,
@@ -576,7 +661,7 @@ async function saveLinkFromTab(tabId: number, rawLinkUrl: string) {
     detail: "Reading the linked page in Marginalia…",
   });
 
-  const saved = await run({ type: "saveLink", url: linkUrl });
+  const saved = await run({ type: "saveLink", url: linkUrl, binding });
   if (!saved.ok || !saved.link) {
     if (saved.reason === "invalid") {
       await showCard(tabId, {
@@ -603,7 +688,10 @@ async function saveLinkFromTab(tabId: number, rawLinkUrl: string) {
     return;
   }
 
-  badgeCache.set(`${binding}\n${linkUrl}`, { saved: true, at: Date.now() });
+  badgeCache.set(`${binding}\n${linkUrl}`, {
+    saved: !receipt.needsText,
+    at: Date.now(),
+  });
   if (receipt.needsText) {
     await showCard(tabId, {
       kind: "savedLink",
@@ -638,15 +726,33 @@ async function undo(
   return { kind: "error", message: reply.message };
 }
 
-async function undoHighlight(
-  articleId: string,
-  highlightId: string,
-): Promise<CardState> {
-  const reply = await run({ type: "undoHighlight", articleId, highlightId });
+async function undoHighlight(input: {
+  articleId: string;
+  highlightId: string;
+  binding: string;
+  title: string;
+  quote: string;
+  readUrl: string;
+}): Promise<CardState> {
+  const reply = await run({
+    type: "undoHighlight",
+    articleId: input.articleId,
+    highlightId: input.highlightId,
+    binding: input.binding,
+  });
   if (reply.undo === "removed") {
     return { kind: "removed", message: reply.message };
   }
-  return { kind: "error", message: reply.message };
+  return {
+    kind: "highlighted",
+    articleId: input.articleId,
+    highlightId: input.highlightId,
+    binding: input.binding,
+    title: input.title,
+    quote: input.quote,
+    readUrl: input.readUrl,
+    error: reply.message || "Couldn't remove that highlight. Try again.",
+  };
 }
 
 async function retry(id: string): Promise<CardState> {
@@ -798,13 +904,14 @@ chrome.contextMenus?.onClicked.addListener((info, tab) => {
   }
 });
 
-type Arrival = { value: Extraction; url: string };
+type Arrival = { opId: string; value: Extraction; url: string };
 
 function extractionOf(input: unknown): Arrival | null {
   const message = Schema.decodeUnknownResult(extractionMessage)(input, strict);
   if (Result.isFailure(message)) return null;
   if (message.success.type === "extracted") {
     return {
+      opId: message.success.opId,
       url: message.success.url,
       value: {
         ok: true,
@@ -813,11 +920,15 @@ function extractionOf(input: unknown): Arrival | null {
         ...(message.success.selection
           ? { selection: message.success.selection }
           : {}),
+        ...(message.success.selectionTooLarge
+          ? { selectionTooLarge: true }
+          : {}),
       },
     };
   }
   if (message.success.type === "pdfUploaded") {
     return {
+      opId: message.success.opId,
       url: message.success.url,
       value: {
         ok: true,
@@ -828,6 +939,7 @@ function extractionOf(input: unknown): Arrival | null {
     };
   }
   return {
+    opId: message.success.opId,
     url: message.success.url,
     value: {
       ok: false,
@@ -836,6 +948,7 @@ function extractionOf(input: unknown): Arrival | null {
       ...(message.success.selection
         ? { selection: message.success.selection }
         : {}),
+      ...(message.success.selectionTooLarge ? { selectionTooLarge: true } : {}),
     },
   };
 }
@@ -852,6 +965,7 @@ chrome.runtime.onConnect.addListener((port) => {
     return;
   }
   const tabId = sender.tab.id;
+  let opId = "";
   let uploadUrl = "";
   let totalBytes = 0;
   let received = 0;
@@ -861,6 +975,7 @@ chrome.runtime.onConnect.addListener((port) => {
     if (typeof msg !== "object" || msg === null || !("type" in msg)) return;
     const event = msg as {
       type: string;
+      opId?: string;
       url?: string;
       uploadUrl?: string;
       totalBytes?: number;
@@ -868,9 +983,14 @@ chrome.runtime.onConnect.addListener((port) => {
     };
     if (event.type === "start") {
       const granted = grantedUploadUrls.get(tabId);
+      const active = waiting.get(tabId);
       if (
         !granted ||
+        !active ||
+        !event.opId ||
         !event.uploadUrl ||
+        granted.opId !== event.opId ||
+        active.opId !== event.opId ||
         granted.uploadUrl !== event.uploadUrl ||
         address(sender.url ?? "") !== address(granted.url)
       ) {
@@ -878,6 +998,7 @@ chrome.runtime.onConnect.addListener((port) => {
         port.disconnect();
         return;
       }
+      opId = granted.opId;
       uploadUrl = granted.uploadUrl;
       totalBytes = typeof event.totalBytes === "number" ? event.totalBytes : 0;
       return;
@@ -894,8 +1015,13 @@ chrome.runtime.onConnect.addListener((port) => {
       return;
     }
     if (event.type === "finish") {
-      grantedUploadUrls.delete(tabId);
-      if (!uploadUrl || (totalBytes > 0 && received !== totalBytes)) {
+      if (grantedUploadUrls.get(tabId)?.opId === opId)
+        grantedUploadUrls.delete(tabId);
+      if (
+        !uploadUrl ||
+        waiting.get(tabId)?.opId !== opId ||
+        (totalBytes > 0 && received !== totalBytes)
+      ) {
         port.postMessage({ error: "Incomplete PDF upload." });
         return;
       }
@@ -951,11 +1077,16 @@ chrome.runtime.onMessage.addListener((input: unknown, sender, sendResponse) => {
   const tabId = sender.tab.id;
   if (type === "pdfGrant") {
     const payload = input as {
+      opId?: unknown;
       url?: unknown;
       sha256?: unknown;
       size?: unknown;
     };
+    const active = waiting.get(tabId);
     if (
+      !active ||
+      typeof payload.opId !== "string" ||
+      payload.opId !== active.opId ||
       typeof payload.url !== "string" ||
       typeof payload.sha256 !== "string" ||
       typeof payload.size !== "number" ||
@@ -964,15 +1095,21 @@ chrome.runtime.onMessage.addListener((input: unknown, sender, sendResponse) => {
       sendResponse({ ok: false, message: "Invalid PDF upload request." });
       return false;
     }
-    waiting.get(tabId)?.extend(120_000);
+    active.extend(120_000);
     run({
       type: "pdfUploadUrl",
       sha256: payload.sha256,
       size: payload.size,
+      binding: active.binding,
     }).then(
       (reply) => {
+        if (waiting.get(tabId)?.opId !== active.opId) {
+          sendResponse({ ok: false, message: "PDF capture was replaced." });
+          return;
+        }
         if (reply.ok && reply.uploadUrl) {
           grantedUploadUrls.set(tabId, {
+            opId: active.opId,
             url: payload.url as string,
             uploadUrl: reply.uploadUrl,
           });
@@ -988,8 +1125,14 @@ chrome.runtime.onMessage.addListener((input: unknown, sender, sendResponse) => {
   }
   const arrival = extractionOf(input);
   if (arrival) {
-    if (address(sender.url ?? "") === address(arrival.url))
-      waiting.get(tabId)?.resolve(arrival);
+    const active = waiting.get(tabId);
+    if (
+      active &&
+      active.opId === arrival.opId &&
+      address(sender.url ?? "") === address(arrival.url)
+    ) {
+      active.resolve(arrival);
+    }
     return false;
   }
   if (type === "open") {
@@ -1022,14 +1165,79 @@ chrome.runtime.onMessage.addListener((input: unknown, sender, sendResponse) => {
     return true;
   }
   if (type === "undoHighlight") {
-    const articleId = (input as { articleId?: unknown }).articleId;
-    const highlightId = (input as { highlightId?: unknown }).highlightId;
-    if (typeof articleId !== "string" || typeof highlightId !== "string")
+    const payload = input as {
+      articleId?: unknown;
+      highlightId?: unknown;
+      binding?: unknown;
+      title?: unknown;
+      quote?: unknown;
+      readUrl?: unknown;
+    };
+    if (
+      typeof payload.articleId !== "string" ||
+      typeof payload.highlightId !== "string" ||
+      typeof payload.binding !== "string" ||
+      typeof payload.title !== "string" ||
+      typeof payload.quote !== "string" ||
+      typeof payload.readUrl !== "string"
+    )
       return false;
-    undoHighlight(articleId, highlightId).then(sendResponse, () =>
-      sendResponse({ kind: "error", message: "Undo didn't finish." }),
+    undoHighlight({
+      articleId: payload.articleId,
+      highlightId: payload.highlightId,
+      binding: payload.binding,
+      title: payload.title,
+      quote: payload.quote,
+      readUrl: payload.readUrl,
+    }).then(sendResponse, () =>
+      sendResponse({
+        kind: "highlighted",
+        articleId: payload.articleId as string,
+        highlightId: payload.highlightId as string,
+        binding: payload.binding as string,
+        title: payload.title as string,
+        quote: payload.quote as string,
+        readUrl: payload.readUrl as string,
+        error: "Undo didn't finish. Try again.",
+      }),
     );
     return true;
+  }
+  if (type === "checkPdf") {
+    const payload = input as {
+      importId?: unknown;
+      externalId?: unknown;
+      binding?: unknown;
+      url?: unknown;
+      fileName?: unknown;
+    };
+    if (
+      typeof payload.importId !== "string" ||
+      typeof payload.externalId !== "string" ||
+      typeof payload.binding !== "string" ||
+      typeof payload.url !== "string" ||
+      typeof payload.fileName !== "string"
+    )
+      return false;
+    withTabLock(tabId, async () => {
+      const reader = await ensureConnected(tabId);
+      if (!reader) return;
+      await showCard(tabId, {
+        kind: "saving",
+        title: payload.fileName as string,
+        detail: "Checking PDF status…",
+      });
+      await pollPdfImport(tabId, {
+        importId: payload.importId as string,
+        externalId: payload.externalId as string,
+        binding: payload.binding as string,
+        origin: reader.origin,
+        url: payload.url as string,
+        fileName: payload.fileName as string,
+      });
+    });
+    sendResponse({ ok: true });
+    return false;
   }
   if (type === "save") {
     save(tabId, sender.url ?? "");

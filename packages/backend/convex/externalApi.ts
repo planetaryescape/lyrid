@@ -82,6 +82,33 @@ export const articleByUrlOrExternalId = internalQuery({
   },
 });
 
+export const articleSummaryById = internalQuery({
+  args: { userId: v.string(), articleId: v.id("articles") },
+  handler: async (ctx, args) => {
+    const article = await ownedArticleCard(ctx, args.articleId, args.userId);
+    if (!article) return null;
+    const [notes, marks] = await Promise.all([
+      ctx.db
+        .query("userNotes")
+        .withIndex("by_article", (q) => q.eq("articleId", article._id))
+        .take(100),
+      ctx.db
+        .query("highlights")
+        .withIndex("by_userId_and_articleId", (q) =>
+          q.eq("userId", args.userId).eq("articleId", article._id),
+        )
+        .take(500),
+    ]);
+    return {
+      articleId: article._id,
+      title: article.title,
+      extractionStatus: article.extractionStatus,
+      notes: notes.filter((note) => note.userId === args.userId).length,
+      marks: marks.filter((mark) => mark.userId === args.userId).length,
+    };
+  },
+});
+
 export const highlightsForArticle = internalQuery({
   args: { userId: v.string(), articleId: v.string() },
   handler: async (ctx, args) => {
@@ -196,6 +223,8 @@ export const createExternalHighlight = internalMutation({
     const normalized = normalizeQuoteText(args.text);
     if (!normalized)
       return { ok: false as const, reason: "passage_not_found" as const };
+    if (new TextEncoder().encode(normalized).byteLength > 32_000)
+      return { ok: false as const, reason: "too_large" as const };
     assertBytes(normalized, 32_000, "Marked passage");
 
     if (args.clientKey !== undefined) {
@@ -536,6 +565,7 @@ export const pdfImportStatus = internalQuery({
       ...(row.pages !== undefined ? { pages: row.pages } : {}),
       ...(row.articleId ? { articleId: row.articleId } : {}),
       ...(row.title ? { title: row.title } : {}),
+      ...(status === "ready" ? { created: row.created ?? true } : {}),
       ...(failure
         ? {
             failure,

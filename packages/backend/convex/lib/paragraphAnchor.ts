@@ -1,3 +1,5 @@
+import { decodeHTML } from "entities";
+
 const BLOCK_TAGS = new Set([
   "p",
   "li",
@@ -64,35 +66,6 @@ const P_CLOSING_TAGS = new Set([
   "ul",
 ]);
 
-const NAMED_ENTITIES: Record<string, string> = {
-  amp: "&",
-  lt: "<",
-  gt: ">",
-  quot: '"',
-  apos: "'",
-  nbsp: " ",
-  ndash: "\u2013",
-  mdash: "\u2014",
-  hellip: "\u2026",
-  lsquo: "\u2018",
-  rsquo: "\u2019",
-  ldquo: "\u201c",
-  rdquo: "\u201d",
-  laquo: "\u00ab",
-  raquo: "\u00bb",
-  copy: "\u00a9",
-  reg: "\u00ae",
-  trade: "\u2122",
-  times: "\u00d7",
-  divide: "\u00f7",
-  minus: "\u2212",
-  middot: "\u00b7",
-  bull: "\u2022",
-  thinsp: " ",
-  ensp: " ",
-  emsp: " ",
-};
-
 interface Frame {
   tag: string;
   isBlock: boolean;
@@ -108,31 +81,6 @@ export interface AnchoredQuote {
 
 export function normalizeQuoteText(text: string): string {
   return text.replace(/\s+/g, " ").trim();
-}
-
-export function decodeHtmlEntities(input: string): string {
-  return input.replace(
-    /&(?:#x([0-9a-f]+)|#(\d+)|([a-z][a-z0-9]*));/gi,
-    (full, hex, dec, named) => {
-      if (hex) {
-        const code = Number.parseInt(hex, 16);
-        return Number.isFinite(code) && code > 0 && code <= 0x10ffff
-          ? String.fromCodePoint(code)
-          : full;
-      }
-      if (dec) {
-        const code = Number.parseInt(dec, 10);
-        return Number.isFinite(code) && code > 0 && code <= 0x10ffff
-          ? String.fromCodePoint(code)
-          : full;
-      }
-      if (named) {
-        const hit = NAMED_ENTITIES[named.toLowerCase()];
-        if (hit !== undefined) return hit;
-      }
-      return full;
-    },
-  );
 }
 
 export function extractParagraphs(html: string): string[] {
@@ -162,7 +110,7 @@ export function extractParagraphs(html: string): string[] {
     if (raw.startsWith("<!--")) continue;
     if (!raw.startsWith("<")) {
       if (skipDepth > 0) continue;
-      const decoded = decodeHtmlEntities(raw);
+      const decoded = decodeHTML(raw);
       for (const frame of stack) {
         if (frame.isBlock) frame.chunks.push(decoded);
       }
@@ -254,27 +202,40 @@ function contextScore(
   return pre + suf;
 }
 
-function pickBest<T extends { before: string; after: string }>(
-  candidates: readonly T[],
-  prefix: string,
-  suffix: string,
-): T {
-  if (candidates.length === 1 || (!prefix && !suffix)) return candidates[0];
-  let best = candidates[0];
-  let bestScore = contextScore(best.before, best.after, prefix, suffix);
-  for (let i = 1; i < candidates.length; i++) {
-    const score = contextScore(
-      candidates[i].before,
-      candidates[i].after,
-      prefix,
-      suffix,
-    );
-    if (score > bestScore) {
-      best = candidates[i];
-      bestScore = score;
-    }
-  }
-  return best;
+function sliceBefore(
+  paragraphs: readonly string[],
+  index: number,
+  offset: number,
+  maxChars: number,
+): string {
+  if (maxChars <= 0) return "";
+  const inPara = paragraphs[index]
+    .slice(Math.max(0, offset - maxChars), offset)
+    .trimEnd();
+  if (inPara.length >= maxChars || index === 0) return inPara.slice(-maxChars);
+  const prev = paragraphs[index - 1];
+  const need = maxChars - inPara.length - (inPara.length > 0 ? 1 : 0);
+  if (need <= 0) return inPara;
+  const tail = prev.slice(Math.max(0, prev.length - need));
+  return inPara.length > 0 ? `${tail} ${inPara}` : tail;
+}
+
+function sliceAfter(
+  paragraphs: readonly string[],
+  index: number,
+  endOffset: number,
+  maxChars: number,
+): string {
+  if (maxChars <= 0) return "";
+  const para = paragraphs[index];
+  const inPara = para.slice(endOffset, endOffset + maxChars).trimStart();
+  if (inPara.length >= maxChars || index + 1 >= paragraphs.length)
+    return inPara.slice(0, maxChars);
+  const next = paragraphs[index + 1];
+  const need = maxChars - inPara.length - (inPara.length > 0 ? 1 : 0);
+  if (need <= 0) return inPara;
+  const head = next.slice(0, need);
+  return inPara.length > 0 ? `${inPara} ${head}` : head;
 }
 
 export function anchorQuoteInHtml(
@@ -289,13 +250,10 @@ export function anchorQuoteInHtml(
 
   const prefix = normalizeQuoteText(options.prefix ?? "");
   const suffix = normalizeQuoteText(options.suffix ?? "");
+  const hasHints = Boolean(prefix || suffix);
 
-  const singleMatches: {
-    paragraphIndex: number;
-    occurrence: number;
-    before: string;
-    after: string;
-  }[] = [];
+  let best: AnchoredQuote | null = null;
+  let bestScore = -1;
 
   for (let i = 0; i < paragraphs.length; i++) {
     const paragraph = paragraphs[i];
@@ -304,28 +262,27 @@ export function anchorQuoteInHtml(
     while (from <= paragraph.length - target.length) {
       const start = paragraph.indexOf(target, from);
       if (start < 0) break;
-      const before = [paragraphs[i - 1], paragraph.slice(0, start)]
-        .filter(Boolean)
-        .join(" ")
-        .trim();
-      const after = [paragraph.slice(start + target.length), paragraphs[i + 1]]
-        .filter(Boolean)
-        .join(" ")
-        .trim();
-      singleMatches.push({ paragraphIndex: i, occurrence, before, after });
+      if (!hasHints) {
+        return { text: target, paragraphIndex: i, occurrence };
+      }
+      const before = sliceBefore(paragraphs, i, start, prefix.length);
+      const after = sliceAfter(
+        paragraphs,
+        i,
+        start + target.length,
+        suffix.length,
+      );
+      const score = contextScore(before, after, prefix, suffix);
+      if (score > bestScore) {
+        bestScore = score;
+        best = { text: target, paragraphIndex: i, occurrence };
+      }
       occurrence += 1;
       from = start + 1;
     }
   }
 
-  if (singleMatches.length > 0) {
-    const chosen = pickBest(singleMatches, prefix, suffix);
-    return {
-      text: target,
-      paragraphIndex: chosen.paragraphIndex,
-      occurrence: chosen.occurrence,
-    };
-  }
+  if (best && !hasHints) return best;
 
   const spans: { start: number; end: number; index: number }[] = [];
   let offset = 0;
@@ -336,35 +293,40 @@ export function anchorQuoteInHtml(
     spans.push({ start, end: offset, index: i });
   }
   const joined = paragraphs.join(" ");
-  const multiMatches: {
-    paragraphIndex: number;
-    before: string;
-    after: string;
-  }[] = [];
 
   let from = 0;
+  let spanCursor = 0;
   while (from <= joined.length - target.length) {
     const start = joined.indexOf(target, from);
     if (start < 0) break;
-    const span =
-      spans.find((item) => start >= item.start && start < item.end) ??
-      spans.find((item) => item.start >= start);
+    while (spanCursor < spans.length && spans[spanCursor].end <= start) {
+      spanCursor += 1;
+    }
+    const span = spans[spanCursor];
     if (span) {
-      multiMatches.push({
-        paragraphIndex: span.index,
-        before: joined.slice(Math.max(0, start - 200), start).trim(),
-        after: joined
-          .slice(start + target.length, start + target.length + 200)
-          .trim(),
-      });
+      const end = start + target.length;
+      const isSpanning = end > span.end;
+      if (!best && !hasHints) {
+        return { text: target, paragraphIndex: span.index };
+      }
+      if (hasHints && isSpanning) {
+        const before = joined
+          .slice(Math.max(0, start - prefix.length - 1), start)
+          .trimEnd()
+          .slice(-prefix.length);
+        const after = joined
+          .slice(end, end + suffix.length + 1)
+          .trimStart()
+          .slice(0, suffix.length);
+        const score = contextScore(before, after, prefix, suffix);
+        if (score > bestScore) {
+          bestScore = score;
+          best = { text: target, paragraphIndex: span.index };
+        }
+      }
     }
     from = start + 1;
   }
 
-  if (multiMatches.length === 0) return null;
-  const chosen = pickBest(multiMatches, prefix, suffix);
-  return {
-    text: target,
-    paragraphIndex: chosen.paragraphIndex,
-  };
+  return best;
 }

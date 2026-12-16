@@ -349,6 +349,11 @@ describe("knowing and undoing an extension save", () => {
     });
     expect(missing.status).toBe(422);
 
+    const tooLargeUtf8 = await create(mine.token, {
+      text: "é".repeat(16_001),
+    });
+    expect(tooLargeUtf8.status).toBe(400);
+
     const foreign = await create(theirs.token, {
       text: "Second paragraph",
     });

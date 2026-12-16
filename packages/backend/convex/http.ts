@@ -1158,6 +1158,11 @@ http.route({
       },
     );
     if (!result.ok) {
+      if (result.reason === "too_large")
+        return apiJson(400, {
+          code: "invalid_request",
+          error: "Marked passage is too large (maximum 32,000 bytes).",
+        });
       if (result.reason === "passage_not_found")
         return apiJson(422, {
           code: "passage_not_found",

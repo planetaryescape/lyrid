@@ -876,6 +876,14 @@ test("highlight creates, refuses unmatched passages, and undoes cleanly", async 
     highlightId: created.highlight?.id,
   });
   expect(undone.undo).toBe("removed");
+
+  const wrongBinding = await s.command({
+    type: "highlight",
+    articleId,
+    text: "A readable quote",
+    binding: "0".repeat(64),
+  });
+  expect(wrongBinding.ok).toBe(false);
 });
 
 test("saveLink saves extracted and placeholder links and supports undo", async () => {

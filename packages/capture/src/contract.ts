@@ -131,6 +131,7 @@ export const pdfStatusSchema = Schema.Struct({
   articleId: Schema.optionalKey(receiptSchema.fields.articleId),
   readUrl: Schema.optionalKey(httpUrlSchema),
   title: Schema.optionalKey(Schema.String),
+  created: Schema.optionalKey(Schema.Boolean),
   failure: Schema.optionalKey(Schema.String),
   error: Schema.optionalKey(Schema.String),
 });

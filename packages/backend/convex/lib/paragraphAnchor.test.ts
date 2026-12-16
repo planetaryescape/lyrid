@@ -90,4 +90,27 @@ describe("anchorQuoteInHtml", () => {
       anchorQuoteInHtml(article, "Subscribe to our weekly newsletter"),
     ).toBeNull();
   });
+
+  it("decodes full HTML5 named character references like &eacute;", () => {
+    const html =
+      "<p>Caf&eacute; opens early with cr&egrave;me br&ucirc;l&eacute;e.</p>";
+    expect(anchorQuoteInHtml(html, "Café opens early")).toEqual({
+      text: "Café opens early",
+      paragraphIndex: 0,
+      occurrence: 0,
+    });
+  });
+
+  it("prefers a higher-scoring spanning match over an unrelated single-paragraph match", () => {
+    const html = "<p>alpha beta alone</p><p>pre alpha</p><p>beta suffix</p>";
+    expect(
+      anchorQuoteInHtml(html, "alpha beta", {
+        prefix: "pre",
+        suffix: "suffix",
+      }),
+    ).toEqual({
+      text: "alpha beta",
+      paragraphIndex: 1,
+    });
+  });
 });

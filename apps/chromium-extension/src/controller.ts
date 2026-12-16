@@ -48,18 +48,22 @@ type CommandError =
 function appendSavedReceipt(
   items: readonly Item[],
   entry: Extract<Item, { kind: "saved" }>,
-): Item[] {
+): { items: Item[]; retained: boolean } {
   const withoutSame = items.filter(
     (item) => !(item.kind === "saved" && item.externalId === entry.externalId),
   );
-  if (withoutSame.length < MAX_ITEMS) return [...withoutSame, entry];
+  if (withoutSame.length < MAX_ITEMS)
+    return { items: [...withoutSame, entry], retained: true };
   const dropIndex = withoutSame.findIndex((item) => item.kind === "saved");
-  if (dropIndex < 0) return [...withoutSame];
-  return [
-    ...withoutSame.slice(0, dropIndex),
-    ...withoutSame.slice(dropIndex + 1),
-    entry,
-  ];
+  if (dropIndex < 0) return { items: [...withoutSame], retained: false };
+  return {
+    items: [
+      ...withoutSame.slice(0, dropIndex),
+      ...withoutSame.slice(dropIndex + 1),
+      entry,
+    ],
+    retained: true,
+  };
 }
 
 export class Controller extends Context.Service<
@@ -203,6 +207,15 @@ export class Controller extends Context.Service<
                 message: "Connect Marginalia to highlight passages.",
               });
             }
+            if (
+              command.binding !== undefined &&
+              config.binding !== command.binding
+            ) {
+              return yield* new CommandRefused({
+                message:
+                  "Reader settings changed during capture. Highlight again for the current reader.",
+              });
+            }
             if (!(yield* permission.contains(config.origin))) {
               return yield* new CommandRefused({
                 message: "Allow access to this reader first.",
@@ -252,6 +265,15 @@ export class Controller extends Context.Service<
               undone = "failed";
               break;
             }
+            if (
+              command.binding !== undefined &&
+              config.binding !== command.binding
+            ) {
+              message =
+                "This highlight belongs to different reader settings, so it can't be undone here.";
+              undone = "kept";
+              break;
+            }
             if (!(yield* permission.contains(config.origin))) {
               message = "Allow access to this reader first.";
               undone = "failed";
@@ -285,6 +307,15 @@ export class Controller extends Context.Service<
                 message: "Connect Marginalia to save links.",
               });
             }
+            if (
+              command.binding !== undefined &&
+              config.binding !== command.binding
+            ) {
+              return yield* new CommandRefused({
+                message:
+                  "Reader settings changed during capture. Save the link again for the current reader.",
+              });
+            }
             if (!(yield* permission.contains(config.origin))) {
               return yield* new CommandRefused({
                 message: "Allow access to this reader first.",
@@ -315,22 +346,20 @@ export class Controller extends Context.Service<
             } else {
               link = result.receipt;
               if (result.receipt.created) {
-                state = {
-                  ...state,
-                  items: appendSavedReceipt(state.items, {
-                    kind: "saved",
-                    externalId,
-                    title: result.receipt.title,
-                    binding: config.binding,
-                    receipt: {
-                      articleId: result.receipt.articleId,
-                      readUrl: result.receipt.readUrl,
-                      created: true,
-                    },
-                  }),
-                };
-                dirty = true;
-                itemId = externalId;
+                const updated = appendSavedReceipt(state.items, {
+                  kind: "saved",
+                  externalId,
+                  title: result.receipt.title,
+                  binding: config.binding,
+                  receipt: {
+                    articleId: result.receipt.articleId,
+                    readUrl: result.receipt.readUrl,
+                    created: true,
+                  },
+                });
+                state = { ...state, items: updated.items };
+                dirty = updated.retained;
+                if (updated.retained) itemId = externalId;
               }
               message = result.receipt.needsText
                 ? "Link saved without text."
@@ -343,6 +372,15 @@ export class Controller extends Context.Service<
             if (!config) {
               return yield* new CommandRefused({
                 message: "Connect Marginalia to save PDFs.",
+              });
+            }
+            if (
+              command.binding !== undefined &&
+              config.binding !== command.binding
+            ) {
+              return yield* new CommandRefused({
+                message:
+                  "Reader settings changed during capture. Save the PDF again for the current reader.",
               });
             }
             if (!(yield* permission.contains(config.origin))) {
@@ -382,6 +420,15 @@ export class Controller extends Context.Service<
                 message: "Connect Marginalia to save PDFs.",
               });
             }
+            if (
+              command.binding !== undefined &&
+              config.binding !== command.binding
+            ) {
+              return yield* new CommandRefused({
+                message:
+                  "Reader settings changed during capture. Save the PDF again for the current reader.",
+              });
+            }
             if (!(yield* permission.contains(config.origin))) {
               return yield* new CommandRefused({
                 message: "Allow access to this reader first.",
@@ -419,6 +466,15 @@ export class Controller extends Context.Service<
                 message: "Connect Marginalia to check PDF imports.",
               });
             }
+            if (
+              command.binding !== undefined &&
+              config.binding !== command.binding
+            ) {
+              return yield* new CommandRefused({
+                message:
+                  "Reader settings changed during capture. Check this PDF in your original reader.",
+              });
+            }
             if (!(yield* permission.contains(config.origin))) {
               return yield* new CommandRefused({
                 message: "Allow access to this reader first.",
@@ -444,26 +500,25 @@ export class Controller extends Context.Service<
               pdfStatus = result.status;
               if (
                 result.status.status === "ready" &&
+                result.status.created !== false &&
                 result.status.articleId &&
                 result.status.readUrl &&
                 command.externalId
               ) {
-                state = {
-                  ...state,
-                  items: appendSavedReceipt(state.items, {
-                    kind: "saved",
-                    externalId: command.externalId,
-                    title: result.status.title ?? "PDF",
-                    binding: config.binding,
-                    receipt: {
-                      articleId: result.status.articleId,
-                      readUrl: result.status.readUrl,
-                      created: true,
-                    },
-                  }),
-                };
-                dirty = true;
-                itemId = command.externalId;
+                const updated = appendSavedReceipt(state.items, {
+                  kind: "saved",
+                  externalId: command.externalId,
+                  title: result.status.title ?? "PDF",
+                  binding: config.binding,
+                  receipt: {
+                    articleId: result.status.articleId,
+                    readUrl: result.status.readUrl,
+                    created: true,
+                  },
+                });
+                state = { ...state, items: updated.items };
+                dirty = updated.retained;
+                if (updated.retained) itemId = command.externalId;
               }
             }
             break;

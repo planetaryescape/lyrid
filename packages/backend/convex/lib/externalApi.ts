@@ -27,8 +27,18 @@ export const externalArticleSchema = z.object({
 
 export type ExternalArticle = z.infer<typeof externalArticleSchema>;
 
+const utf8Encoder = new TextEncoder();
+
 export const externalHighlightSchema = z.object({
-  text: z.string().trim().min(1).max(32_000),
+  text: z
+    .string()
+    .trim()
+    .min(1)
+    .refine(
+      (value) =>
+        utf8Encoder.encode(value.replace(/\s+/g, " ").trim()).byteLength <=
+        32_000,
+    ),
   kind: z.enum(["highlight", "underline"]).optional(),
   prefix: z.string().max(400).optional(),
   suffix: z.string().max(400).optional(),
