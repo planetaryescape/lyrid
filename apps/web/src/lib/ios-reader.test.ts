@@ -564,3 +564,30 @@ it("runs read-only ideaNeighbours:warm in parallel with identity check and block
     ),
   ).rejects.toThrow("Account changed");
 });
+
+it("rejects read-only action results when aborted while awaiting request", async () => {
+  const controller = new AbortController();
+  let resolveWarm: (value: unknown[]) => void = () => {};
+  const client = {
+    query: vi.fn().mockResolvedValueOnce("me"),
+    action: vi.fn().mockImplementationOnce(
+      () =>
+        new Promise<unknown[]>((resolve) => {
+          resolveWarm = resolve;
+        }),
+    ),
+    mutation: vi.fn(),
+  };
+  const send = readingClient(client, () => true);
+  const pending = send(
+    "me",
+    "action",
+    "actions/ideaNeighbours:warm",
+    { targets: [{ key: "note:a" }] },
+    controller.signal,
+  );
+  await Promise.resolve();
+  controller.abort();
+  resolveWarm([{ key: "note:a" }]);
+  await expect(pending).rejects.toThrow();
+});
