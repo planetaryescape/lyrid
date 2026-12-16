@@ -975,4 +975,91 @@ describe("Notes as a map", () => {
     expect(promoted?.getAttribute("aria-current")).toBe("true");
     expect(host.textContent).toContain("Quiet hours");
   });
+
+  it("keeps the promoted multi-node map on screen when a vault base graph returns one node before semantic hints settle", async () => {
+    const vaultA = {
+      key: "vault:a.md",
+      kind: "vault" as const,
+      label: "Prayer",
+      hop: 0 as const,
+      createdAt: 1,
+      via: "c1",
+    };
+    const vaultB = {
+      key: "vault:b.md",
+      kind: "vault" as const,
+      label: "Screwtape",
+      hop: 1 as const,
+      createdAt: 2,
+      via: "c2",
+    };
+    let resolveSimilarB: (hints: { key: string; via?: string }[]) => void =
+      () => {};
+    mocks.similar.mockResolvedValueOnce([]).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSimilarB = resolve;
+        }),
+    );
+    mocks.warm.mockImplementation(() => new Promise(() => {}));
+    mocks.graph = {
+      centre: "vault:a.md",
+      nodes: [vaultA, vaultB],
+      edges: [
+        {
+          id: "ab",
+          a: "vault:a.md",
+          b: "vault:b.md",
+          reasons: [],
+          needsAi: true,
+        },
+      ],
+    };
+
+    await render();
+    expect(host.querySelectorAll("[data-node]")).toHaveLength(2);
+
+    mocks.graph = {
+      centre: "vault:b.md",
+      nodes: [{ ...vaultB, hop: 0 }],
+      edges: [],
+    };
+    const leafEl = host.querySelector<SVGGElement>('[data-node="vault:b.md"]');
+    if (!leafEl) throw new Error("Missing vault leaf");
+    await act(async () => {
+      leafEl.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+
+    expect(host.querySelectorAll("[data-node]")).toHaveLength(2);
+    expect(host.textContent).not.toContain("Nothing else connects to this yet");
+
+    mocks.graph = {
+      centre: "vault:b.md",
+      nodes: [
+        { ...vaultB, hop: 0 },
+        {
+          key: "vault:c.md",
+          kind: "vault" as const,
+          label: "Problem of Pain",
+          hop: 1 as const,
+          createdAt: 3,
+          via: "c3",
+        },
+      ],
+      edges: [
+        {
+          id: "bc",
+          a: "vault:b.md",
+          b: "vault:c.md",
+          reasons: [],
+          needsAi: true,
+        },
+      ],
+    };
+    await act(async () => {
+      resolveSimilarB([{ key: "vault:c.md", via: "c3" }]);
+    });
+
+    expect(host.querySelector('[data-node="vault:c.md"]')).not.toBeNull();
+  });
 });
