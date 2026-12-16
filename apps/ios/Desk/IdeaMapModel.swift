@@ -318,6 +318,79 @@ struct IdeaGraph: Decodable {
         base = try await graphRequest
         guard active() else { return }
         if target.key != base.centre {
+          if forceRefresh {
+            if let fallback = base.current {
+              do {
+                let fallbackDetail: IdeaGraph.Detail? = try await reader.query(
+                  "ideaGraph:node", fallback.reference.arguments)
+                guard active() else {
+                  if request == ticket { dirty = true }
+                  return
+                }
+                guard let fallbackDetail, fallbackDetail.key == fallback.key else {
+                  throw ReaderError.changed
+                }
+                loading = false
+                refreshing = false
+                cache.removeValue(forKey: target)
+                cacheOrder.removeAll { $0 == target }
+                history.removeAll { $0 == target }
+                forwardHistory.removeAll { $0 == target }
+                graph = base
+                detail = fallbackDetail
+                committedGraph = base
+                committedDetail = fallbackDetail
+                issue = "That idea is no longer on your map."
+                issueRetryable = false
+                failedTarget = nil
+                failedPin = nil
+                failedBack = false
+                failedForward = false
+                return
+              } catch {
+                guard active() else {
+                  if request == ticket { dirty = true }
+                  return
+                }
+                loading = false
+                refreshing = false
+                cache.removeValue(forKey: target)
+                cacheOrder.removeAll { $0 == target }
+                history.removeAll { $0 == target }
+                forwardHistory.removeAll { $0 == target }
+                graph = base
+                detail = nil
+                committedGraph = base
+                committedDetail = nil
+                dirty = true
+                failedTarget = fallback.reference
+                failedPin = nil
+                failedBack = false
+                failedForward = false
+                issueRetryable = true
+                issue = error.blocking("Couldn’t open the map.")
+                return
+              }
+            }
+            loading = false
+            refreshing = false
+            cache.removeValue(forKey: target)
+            cacheOrder.removeAll { $0 == target }
+            history.removeAll { $0 == target }
+            forwardHistory.removeAll { $0 == target }
+            graph = base
+            detail = nil
+            committedGraph = base
+            committedDetail = nil
+            hints = []
+            issue = "That idea is no longer on your map."
+            issueRetryable = false
+            failedTarget = nil
+            failedPin = nil
+            failedBack = false
+            failedForward = false
+            return
+          }
           loading = false
           refreshing = false
           cache.removeValue(forKey: target)
@@ -330,24 +403,6 @@ struct IdeaGraph: Decodable {
           failedPin = nil
           failedBack = false
           failedForward = false
-          if forceRefresh {
-            if let fallback = base.current {
-              let fallbackDetail: IdeaGraph.Detail? = try? await reader.query(
-                "ideaGraph:node", fallback.reference.arguments)
-              guard active() else { return }
-              graph = base
-              detail = fallbackDetail
-              committedGraph = base
-              committedDetail = fallbackDetail
-              return
-            }
-            graph = base
-            detail = nil
-            committedGraph = base
-            committedDetail = nil
-            hints = []
-            return
-          }
           if let previousGraph, previousGraph.centre != target.key {
             let pruned = IdeaGraph(
               centre: previousGraph.centre,

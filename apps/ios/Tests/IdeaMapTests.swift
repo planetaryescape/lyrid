@@ -614,4 +614,52 @@ import XCTest
     XCTAssertNotNil(model.issue)
     XCTAssertFalse(model.issueRetryable)
   }
+
+  func testFallbackDetailFailureStaysRetryableAndReloadsReplacementCentre() async {
+    let reader = AccountReader()
+    reader.owner = "reader"
+    let model = IdeaMapModel()
+    let graphC = """
+      {"centre":"note:c","nodes":[{"key":"note:c","label":"Fallback","kind":"note","hop":0}],"edges":[]}
+      """
+    let detailC = """
+      {"key":"note:c","kind":"note","text":"Fallback detail","articleId":"book","createdAt":300,"canWrite":true}
+      """
+    var failFallbackDetail = true
+    var requestedCentres = [String?]()
+    reader.transport = { [base, detail] _, path, args in
+      switch path {
+      case "ideaGraph:graph":
+        let centre = args["centre"] as? String
+        await MainActor.run { requestedCentres.append(centre) }
+        if centre == "note:a" || centre == "note:c" { return Data(graphC.utf8) }
+        return Data(base.utf8)
+      case "ideaGraph:node":
+        if args["key"] as? String == "note:c" {
+          if await MainActor.run(body: { failFallbackDetail }) {
+            throw ReaderError.service
+          }
+          return Data(detailC.utf8)
+        }
+        return Data(detail.utf8)
+      case "actions/ideaNeighbours:similar":
+        return Data("[]".utf8)
+      default: throw ReaderError.service
+      }
+    }
+
+    await model.load(reader)
+    await model.load(reader, target: .init(key: "note:a"), forceRefresh: true)
+    XCTAssertEqual(model.graph?.centre, "note:c")
+    XCTAssertNil(model.detail)
+    XCTAssertTrue(model.issueRetryable)
+    XCTAssertTrue(model.dirty)
+
+    failFallbackDetail = false
+    await model.retry(reader)
+    XCTAssertEqual(requestedCentres.last, "note:c")
+    XCTAssertEqual(model.graph?.centre, "note:c")
+    XCTAssertEqual(model.detail?.text, "Fallback detail")
+    XCTAssertNil(model.issue)
+  }
 }
