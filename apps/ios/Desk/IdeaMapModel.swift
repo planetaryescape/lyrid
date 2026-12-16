@@ -254,20 +254,30 @@ struct IdeaGraph: Decodable {
       applyHistory(
         next: cached.graph.current?.reference, priorOverride: previousGraph?.current?.reference,
         goingBack: goingBack, goingForward: goingForward)
-      graph = cached.graph
+      let holdPlaceholder =
+        !cached.complete && cached.graph.nodes.count <= 1
+        && previousGraph != nil
+        && (previousGraph?.nodes.count ?? 0) > 1
+        && (previousGraph?.nodes.contains(where: { $0.reference == target }) ?? false)
+      if holdPlaceholder, let baseGraph = previousGraph {
+        graph = Self.optimisticGraph(from: baseGraph, promoting: target)
+        refreshing = true
+      } else {
+        graph = cached.graph
+        refreshing = false
+      }
       detail = cached.detail
       committedGraph = cached.graph
       committedDetail = cached.detail
       hints = cached.hints
       loading = false
-      refreshing = false
       if cached.complete {
         schedulePrefetch(reader, for: cached.graph, owner: owner)
         return
       }
       await hydrateSimilar(
         reader, base: cached.graph, detail: cached.detail, target: target, owner: owner,
-        ticket: ticket)
+        ticket: ticket, holdingPlaceholder: holdPlaceholder)
       return
     }
 
@@ -277,7 +287,11 @@ struct IdeaGraph: Decodable {
       loading = true
     } else {
       refreshing = true
-      if pin == nil, !forceRefresh, let target, let baseGraph = previousGraph,
+      let visualGraph =
+        (graph?.centre == previousGraph?.centre
+          && (graph?.nodes.count ?? 0) > (previousGraph?.nodes.count ?? 0))
+        ? graph : previousGraph
+      if pin == nil, !forceRefresh, let target, let baseGraph = visualGraph,
         baseGraph.nodes.contains(where: { $0.reference == target })
       {
         graph = Self.optimisticGraph(from: baseGraph, promoting: target)
@@ -443,7 +457,12 @@ struct IdeaGraph: Decodable {
       applyHistory(
         next: base.current?.reference, priorOverride: previousGraph?.current?.reference,
         goingBack: goingBack, goingForward: goingForward)
-      graph = base
+      let holdPlaceholder =
+        pin == nil && selected != nil && base.nodes.count <= 1
+        && graph?.centre == base.centre && (graph?.nodes.count ?? 0) > 1
+      if !holdPlaceholder {
+        graph = base
+      }
       detail = selected
       committedGraph = base
       committedDetail = selected
@@ -461,10 +480,11 @@ struct IdeaGraph: Decodable {
       }
       hints = []
       loading = false
-      refreshing = false
+      refreshing = holdPlaceholder
       if let selected {
         await hydrateSimilar(
-          reader, base: base, detail: selected, target: node.reference, owner: owner, ticket: ticket)
+          reader, base: base, detail: selected, target: node.reference, owner: owner,
+          ticket: ticket, holdingPlaceholder: holdPlaceholder)
       }
     } catch {
       guard active() else { return }
@@ -504,14 +524,29 @@ struct IdeaGraph: Decodable {
 
   private func hydrateSimilar(
     _ reader: AccountReader, base: IdeaGraph, detail: IdeaGraph.Detail,
-    target: IdeaGraph.Reference, owner: String?, ticket: Int
+    target: IdeaGraph.Reference, owner: String?, ticket: Int,
+    holdingPlaceholder: Bool = false
   ) async {
     func active() -> Bool { !Task.isCancelled && request == ticket && reader.owner == owner }
+    defer {
+      if request == ticket {
+        refreshing = false
+        if Task.isCancelled && holdingPlaceholder {
+          graph = base
+          committedGraph = base
+          dirty = true
+        }
+      }
+    }
     do {
       let matches: [IdeaGraph.Reference] = try await reader.invoke(
         "action", "actions/ideaNeighbours:similar", target.arguments)
       guard active() else { return }
       guard !matches.isEmpty else {
+        if holdingPlaceholder {
+          graph = base
+          committedGraph = base
+        }
         storeCache(
           CachedView(graph: base, detail: detail, hints: [], complete: true, cachedAt: .now),
           for: target)
@@ -534,10 +569,15 @@ struct IdeaGraph: Decodable {
       schedulePrefetch(reader, for: expanded, owner: owner)
     } catch {
       guard active() else { return }
+      if holdingPlaceholder {
+        graph = base
+        committedGraph = base
+      }
       failedTarget = committedGraph?.current?.reference
       failedPin = nil
       failedBack = false
       failedForward = false
+      issueRetryable = true
       issue = error.blocking("Couldn’t check for ideas with a similar meaning.")
     }
   }
