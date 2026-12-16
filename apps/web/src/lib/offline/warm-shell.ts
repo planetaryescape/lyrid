@@ -31,15 +31,10 @@ function whenIdle(): Promise<void> {
   });
 }
 
-async function loadLazyParts() {
+async function loadLazyParts(preload?: () => Promise<unknown>) {
   await whenIdle();
   if (!offlineDownloadsOn()) return [];
-  await Promise.allSettled([
-    import("@/components/note-editor"),
-    import("@/components/site-header"),
-    import("@/components/desk/desk"),
-    import("@/components/idea-map"),
-  ]);
+  await preload?.();
   return performance
     .getEntriesByType("resource")
     .map((entry) => new URL(entry.name))
@@ -77,7 +72,7 @@ async function underControl() {
   });
 }
 
-export async function warmShellRoutes() {
+export async function warmShellRoutes(preload?: () => Promise<unknown>) {
   if (
     process.env.NODE_ENV !== "production" ||
     !("serviceWorker" in navigator) ||
@@ -87,7 +82,9 @@ export async function warmShellRoutes() {
   if (!(await underControl())) return;
   if (!offlineDownloadsOn()) return;
   const needed = new Set(
-    (await Promise.all([...ROUTES.map(fetchShell), loadLazyParts()])).flat(),
+    (
+      await Promise.all([...ROUTES.map(fetchShell), loadLazyParts(preload)])
+    ).flat(),
   );
   if (!offlineDownloadsOn()) return;
   const cache = await caches.open(ASSET_CACHE);

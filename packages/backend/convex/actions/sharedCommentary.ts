@@ -11,6 +11,7 @@ import {
   gateNotes,
 } from "../lib/annotationGate";
 import { annotationOutputTokens } from "../lib/annotationOutputBudget";
+import { assignTags, resolveNotePath } from "../lib/annotationTags";
 import { buildMarginaliaContext } from "../lib/marginaliaContext";
 import { annotate } from "../lib/readingPanel";
 import { loadReaderAI, type ReaderAI } from "../lib/router";
@@ -39,7 +40,6 @@ import {
   tagChoiceSchema,
 } from "../lib/sharedCommentaryPrompt";
 import { MAX_TAGS_PER_ARTICLE, normaliseTag } from "../lib/tagMatching";
-import { assignTags, resolveNotePath } from "./generateAnnotations";
 
 interface Target {
   userId: string;

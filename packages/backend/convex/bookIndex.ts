@@ -17,13 +17,13 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { libraryIsActive, ownedArticle } from "./access";
-import { BATCH_DELAY_MS, JOB_STAGGER_MS } from "./catchUp";
 import {
   internalMutation,
   internalQuery,
   type MutationCtx,
   type QueryCtx,
 } from "./functions";
+import { BATCH_DELAY_MS, JOB_STAGGER_MS } from "./lib/batchPacing";
 import {
   BATCH_JOBS,
   CLAIM_TTL_MS,
