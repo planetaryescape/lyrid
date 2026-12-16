@@ -104,6 +104,17 @@ describe("reduced motion has a form for every moment", () => {
     );
     expect(reduced).toMatch(/\.reading-progress\s*\{\s*transition: none;/);
   });
+  it("gates idea map directional travel behind no-preference and softens panel arrival under reduced motion", () => {
+    expect(css).toMatch(
+      /@media \(prefers-reduced-motion: no-preference\) \{[\s\S]*\.idea-node-arrive \{[\s\S]*\.idea-ghost-exit \{[\s\S]*\.idea-edge-trail \{/,
+    );
+    expect(reduced).toMatch(
+      /\.idea-ghost,\s*\.idea-edge-trail\s*\{\s*display: none;/,
+    );
+    expect(reduced).toMatch(
+      /\.idea-panel-arrive\s*\{\s*animation: vt-fade-in 120ms/,
+    );
+  });
 });
 
 describe("the title morph", () => {

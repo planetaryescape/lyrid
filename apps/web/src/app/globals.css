@@ -1881,21 +1881,110 @@ html:is(.dark, [data-reader-theme="night"], [data-reader-theme="dusk"], [data-re
   to { opacity: 1; transform: translateY(0); }
 }
 
-/* Ideas that join the map come in softly; users who ask for less motion see them at once */
 @media (prefers-reduced-motion: no-preference) {
   .idea-enter {
     animation: idea-enter var(--motion-move) both;
   }
   .idea-edges {
-    animation: idea-enter var(--motion-move) calc(var(--motion-move) * 0.45) both;
+    animation: idea-enter var(--motion-move) calc(var(--motion-move) * 0.35) both;
   }
   .idea-node {
-    transition: transform var(--motion-move), opacity var(--motion-move);
+    transition: transform var(--motion-page), opacity var(--motion-move);
+  }
+  .idea-node-arrive {
+    transform-origin: 0 0;
+    animation: idea-arrive var(--motion-page) both;
+  }
+  .idea-mark {
+    transform-origin: 0 0;
+    transition: transform var(--motion-page);
+  }
+  .idea-label {
+    transition: transform var(--motion-page);
+  }
+  .idea-centre-ring {
+    transform-origin: 0 0;
+    animation: idea-ring-in var(--motion-page) both;
+  }
+  .idea-ghost-exit {
+    transform-origin: 0 0;
+    animation: idea-depart var(--motion-page) both;
+  }
+  .idea-edge-trail {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
+    animation: idea-edge-trail 460ms var(--page-ease) 40ms both;
+  }
+  .idea-panel-arrive {
+    animation: idea-panel-arrive var(--motion-move) both;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .idea-ghost,
+  .idea-edge-trail {
+    display: none;
+  }
+  .idea-panel-arrive {
+    animation: vt-fade-in 120ms ease-out both;
   }
 }
 @keyframes idea-enter {
   from {
     opacity: 0;
+  }
+}
+@keyframes idea-arrive {
+  from {
+    opacity: 0;
+    transform: translate(var(--travel-x, 0px), var(--travel-y, 0px)) scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: translate(0, 0) scale(1);
+  }
+}
+@keyframes idea-depart {
+  from {
+    opacity: var(--ghost-opacity, 0.85);
+    transform: translate(0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate(var(--travel-x, 0px), var(--travel-y, 0px)) scale(0.92);
+  }
+}
+@keyframes idea-ring-in {
+  from {
+    opacity: 0;
+    transform: scale(0.76);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes idea-edge-trail {
+  0% {
+    stroke-dashoffset: 1;
+    opacity: 0.9;
+  }
+  58% {
+    stroke-dashoffset: 0;
+    opacity: 0.9;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0;
+  }
+}
+@keyframes idea-panel-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
   }
 }
 

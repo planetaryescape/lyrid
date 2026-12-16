@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Graph } from "@/lib/idea-kinds";
-import { IdeaGraphView } from "./idea-graph-view";
+import { IdeaGraphView, travelOffset } from "./idea-graph-view";
 
 const graph: Graph = {
   centre: "note:c",
@@ -221,5 +221,104 @@ describe("the idea map", () => {
     const pressed = host.querySelector('[aria-pressed="true"]');
     expect(pressed?.getAttribute("aria-label")).toContain("Deep work");
     expect(document.activeElement).toBe(node("vault:d"));
+  });
+
+  it("computes clamped directional pan vectors between node positions", () => {
+    const right = travelOffset({ x: 640, y: 350 }, { x: 385, y: 350 });
+    expect(right).toEqual({ x: -72, y: 0 });
+
+    const above = travelOffset({ x: 385, y: 200 }, { x: 385, y: 350 });
+    expect(above).toEqual({ x: 0, y: 51 });
+
+    expect(travelOffset(undefined, { x: 385, y: 350 })).toEqual({ x: 0, y: 0 });
+    expect(travelOffset({ x: 385, y: 350 }, { x: 385, y: 350 })).toEqual({
+      x: 0,
+      y: 0,
+    });
+  });
+
+  it("animates directional arrival, departing ghosts, and traversed edge trail on centre change", async () => {
+    vi.useFakeTimers();
+    try {
+      await render();
+      const nextGraph: Graph = {
+        centre: "vault:d",
+        nodes: [
+          {
+            key: "vault:d",
+            kind: "vault",
+            label: "Deep work",
+            hop: 0,
+            createdAt: 3,
+          },
+          {
+            key: "note:c",
+            kind: "note",
+            label: "Block whole mornings",
+            hop: 1,
+            createdAt: 5,
+          },
+          {
+            key: "note:next",
+            kind: "note",
+            label: "New leaf",
+            hop: 1,
+            createdAt: 6,
+          },
+        ],
+        edges: [
+          {
+            id: "b",
+            a: "vault:d",
+            b: "note:c",
+            reasons: [{ type: "linked", text: "You linked these" }],
+            needsAi: false,
+          },
+          {
+            id: "d-next",
+            a: "vault:d",
+            b: "note:next",
+            reasons: [{ type: "linked", text: "You linked these" }],
+            needsAi: false,
+          },
+        ],
+      };
+
+      await render({ graph: nextGraph });
+
+      const ghost = host.querySelector<SVGGElement>('[data-ghost="note:far"]');
+      expect(ghost).not.toBeNull();
+      expect(ghost?.getAttribute("tabindex")).toBeNull();
+      expect(ghost?.querySelector("text")).toBeNull();
+      const ghostExit = ghost?.querySelector<SVGGElement>(".idea-ghost-exit");
+      const ghostTravelX = Number.parseFloat(
+        ghostExit?.style.getPropertyValue("--travel-x") ?? "0",
+      );
+      expect(ghostTravelX).toBeLessThan(0);
+
+      const entered =
+        node("note:next").querySelector<SVGGElement>(".idea-node-arrive");
+      const enterTravelX = Number.parseFloat(
+        entered?.style.getPropertyValue("--travel-x") ?? "0",
+      );
+      expect(enterTravelX).toBeGreaterThan(0);
+
+      const trail = host.querySelector<SVGLineElement>(
+        '[data-traversed-edge="b"]',
+      );
+      expect(trail).not.toBeNull();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(380);
+      });
+      expect(host.querySelectorAll("[data-ghost]")).toHaveLength(0);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(200);
+      });
+      expect(host.querySelector("[data-traversed-edge]")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

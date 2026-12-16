@@ -1,5 +1,11 @@
 "use client";
-import { useEffect, useMemo, useRef } from "react";
+import {
+  type CSSProperties,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   edgeLabel,
   type Graph,
@@ -25,13 +31,57 @@ const ARROWS: Record<string, Direction> = {
   ArrowDown: "down",
 };
 
-/** Each kind in its own hand: pen, highlighter, pencil, print and the vault's green. */
+const BASE_RADIUS = 21;
+const GHOST_DURATION_MS = 360;
+const TRAIL_DURATION_MS = 520;
+
+export function travelOffset(
+  from: { x: number; y: number } | undefined,
+  to: { x: number; y: number } | undefined,
+): { x: number; y: number } {
+  if (!from || !to) return { x: 0, y: 0 };
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const distance = Math.hypot(dx, dy);
+  if (distance < 1) return { x: 0, y: 0 };
+  const travel = Math.min(72, Math.max(28, distance * 0.34));
+  return {
+    x: Math.round((dx / distance) * travel),
+    y: Math.round((dy / distance) * travel),
+  };
+}
+
+interface GhostNode {
+  placed: Placed;
+  node: GraphNode;
+}
+
+interface MapTransition {
+  id: number;
+  centre: string | null;
+  fromCentre: string | null;
+  travel: { x: number; y: number };
+  ghosts: GhostNode[];
+  snapshot: Map<string, GhostNode>;
+}
+
+function buildSnapshot(
+  placed: Placed[],
+  nodeByKey: Map<string, GraphNode>,
+): Map<string, GhostNode> {
+  const snapshot = new Map<string, GhostNode>();
+  for (const item of placed) {
+    const node = nodeByKey.get(item.key);
+    if (node) snapshot.set(item.key, { placed: item, node });
+  }
+  return snapshot;
+}
+
 function Shape({ node, r }: { node: GraphNode; r: number }) {
   switch (node.kind) {
     case "note":
       return <circle r={r} fill="var(--pen)" />;
     case "highlight":
-      // The highlighter is translucent: lay it on paper so nothing shows through
       return (
         <g data-color={node.color}>
           <circle r={r} fill="var(--reader-bg)" />
@@ -44,7 +94,6 @@ function Shape({ node, r }: { node: GraphNode; r: number }) {
     case "vault":
       return <circle r={r} fill="var(--vault)" />;
     case "article":
-      // Print: a small page, as in the comp
       return (
         <rect
           x={-r}
@@ -54,6 +103,7 @@ function Shape({ node, r }: { node: GraphNode; r: number }) {
           rx={4}
           fill="var(--reader-surface)"
           stroke="var(--reader-border-strong)"
+          vectorEffect="non-scaling-stroke"
         />
       );
     case "answer":
@@ -63,6 +113,7 @@ function Shape({ node, r }: { node: GraphNode; r: number }) {
           fill="var(--reader-surface)"
           stroke="var(--pencil)"
           strokeWidth={1.5}
+          vectorEffect="non-scaling-stroke"
         />
       );
   }
@@ -117,6 +168,70 @@ export function IdeaGraphView({
     [graph.nodes],
   );
   const refs = useRef(new Map<string, SVGGElement>());
+  const [transition, setTransition] = useState<MapTransition>(() => ({
+    id: 0,
+    centre: graph.centre,
+    fromCentre: null,
+    travel: { x: 0, y: 0 },
+    ghosts: [],
+    snapshot: buildSnapshot(placed, nodeByKey),
+  }));
+
+  let activeTransition = transition;
+  if (transition.centre !== graph.centre) {
+    const oldTarget =
+      graph.centre !== null
+        ? transition.snapshot.get(graph.centre)?.placed
+        : undefined;
+    const newTarget =
+      graph.centre !== null ? byKey.get(graph.centre) : undefined;
+    const travel = travelOffset(oldTarget, newTarget);
+    const ghosts: GhostNode[] = [];
+    for (const [key, entry] of transition.snapshot) {
+      if (!byKey.has(key)) ghosts.push(entry);
+    }
+    activeTransition = {
+      id: transition.id + 1,
+      centre: graph.centre,
+      fromCentre: transition.centre,
+      travel,
+      ghosts,
+      snapshot: buildSnapshot(placed, nodeByKey),
+    };
+    setTransition(activeTransition);
+  }
+
+  useEffect(() => {
+    setTransition((prev) =>
+      prev.centre === graph.centre
+        ? { ...prev, snapshot: buildSnapshot(placed, nodeByKey) }
+        : prev,
+    );
+  }, [graph.centre, placed, nodeByKey]);
+
+  useEffect(() => {
+    if (activeTransition.id === 0) return;
+    const id = activeTransition.id;
+    const ghostTimer = window.setTimeout(() => {
+      setTransition((prev) =>
+        prev.id === id &&
+        (prev.ghosts.length > 0 || prev.travel.x !== 0 || prev.travel.y !== 0)
+          ? { ...prev, ghosts: [], travel: { x: 0, y: 0 } }
+          : prev,
+      );
+    }, GHOST_DURATION_MS);
+    const trailTimer = window.setTimeout(() => {
+      setTransition((prev) =>
+        prev.id === id && prev.fromCentre !== null
+          ? { ...prev, fromCentre: null }
+          : prev,
+      );
+    }, TRAIL_DURATION_MS);
+    return () => {
+      window.clearTimeout(ghostTimer);
+      window.clearTimeout(trailTimer);
+    };
+  }, [activeTransition.id]);
 
   useEffect(() => {
     if (focusKey) refs.current.get(focusKey)?.focus();
@@ -195,6 +310,23 @@ export function IdeaGraphView({
     }
   }
 
+  const traversedEdge = useMemo(() => {
+    if (!activeTransition.fromCentre || !graph.centre) return null;
+    const fromKey = activeTransition.fromCentre;
+    const toKey = graph.centre;
+    const edge = graph.edges.find(
+      (item) =>
+        (item.a === fromKey && item.b === toKey) ||
+        (item.a === toKey && item.b === fromKey),
+    );
+    if (!edge) return null;
+    const fromPlaced = byKey.get(fromKey);
+    const toPlaced = byKey.get(toKey);
+    if (!fromPlaced || !toPlaced) return null;
+    const [x1, y1, x2, y2] = trimToRims(fromPlaced, toPlaced);
+    return { id: edge.id, x1, y1, x2, y2 };
+  }, [activeTransition.fromCentre, graph.centre, graph.edges, byKey]);
+
   return (
     <svg
       role="group"
@@ -213,10 +345,7 @@ export function IdeaGraphView({
           if (!a || !b) return null;
           const faint = a.hop === 2 || b.hop === 2;
           const selected = edge.id === edgeId;
-          // Lines stop short of each mark (and the centre's ring) instead of
-          // running into its middle
           const [x1, y1, x2, y2] = trimToRims(a, b);
-          // On a phone the lines would crowd each other; the panel says why instead
           const spot = labelSpots.get(edge.id);
           const label = spot ? edgeLabel(edge) : "";
           return (
@@ -240,10 +369,8 @@ export function IdeaGraphView({
                 }
                 strokeWidth={selected ? 2 : 1.2}
                 strokeDasharray={faint ? "3 4" : undefined}
-                // Focus shows on the line itself, not as a box around it
                 className="group-focus-visible/edge:stroke-[var(--reader-focus)]"
               />
-              {/* A wider invisible stroke so a thin line is easy to hit */}
               <line
                 x1={x1}
                 y1={y1}
@@ -270,6 +397,51 @@ export function IdeaGraphView({
           );
         })}
       </g>
+      {traversedEdge && (
+        <line
+          key={`trail-${activeTransition.id}`}
+          data-traversed-edge={traversedEdge.id}
+          x1={traversedEdge.x1}
+          y1={traversedEdge.y1}
+          x2={traversedEdge.x2}
+          y2={traversedEdge.y2}
+          pathLength={1}
+          stroke="var(--reader-fg)"
+          strokeWidth={2}
+          strokeLinecap="round"
+          className="idea-edge-trail pointer-events-none"
+        />
+      )}
+      {activeTransition.ghosts.map((ghost) => (
+        <g
+          key={`ghost-${activeTransition.id}-${ghost.placed.key}`}
+          data-ghost={ghost.placed.key}
+          className="idea-ghost pointer-events-none"
+          style={{
+            transform: `translate(${ghost.placed.x}px, ${ghost.placed.y}px)`,
+          }}
+        >
+          <g
+            className="idea-ghost-exit"
+            style={
+              {
+                "--travel-x": `${activeTransition.travel.x}px`,
+                "--travel-y": `${activeTransition.travel.y}px`,
+                "--ghost-opacity": ghost.node.hop === 2 ? 0.45 : 0.85,
+              } as CSSProperties
+            }
+          >
+            <g
+              className="idea-mark"
+              style={{
+                transform: `scale(${ghost.placed.r / BASE_RADIUS})`,
+              }}
+            >
+              <Shape node={ghost.node} r={BASE_RADIUS} />
+            </g>
+          </g>
+        </g>
+      ))}
       {placed.map((p) => {
         const node = nodeByKey.get(p.key);
         if (!node) return null;
@@ -280,6 +452,7 @@ export function IdeaGraphView({
             node={node}
             added={p.key === addedKey}
             wrapAt={wrapAt}
+            travel={activeTransition.travel}
             register={(el) => {
               if (el) refs.current.set(p.key, el);
               else refs.current.delete(p.key);
@@ -298,6 +471,7 @@ function NodeMark({
   node,
   added,
   wrapAt,
+  travel,
   register,
   onOpen,
   onPrewarm,
@@ -306,6 +480,7 @@ function NodeMark({
   node: GraphNode;
   added: boolean;
   wrapAt: number;
+  travel: { x: number; y: number };
   register: (el: SVGGElement | null) => void;
   onOpen: () => void;
   onPrewarm?: () => void;
@@ -320,7 +495,7 @@ function NodeMark({
     <g
       ref={register}
       data-node={node.key}
-      className="idea-enter idea-node group cursor-pointer outline-none"
+      className="idea-node group cursor-pointer outline-none"
       style={{
         outline: "none",
         transform: `translate(${placed.x}px, ${placed.y}px)`,
@@ -334,36 +509,57 @@ function NodeMark({
       onPointerEnter={onPrewarm}
       onFocus={onPrewarm}
     >
-      <title>{node.label}</title>
-      {(centre || added) && (
+      <g
+        className="idea-node-arrive"
+        style={
+          {
+            "--travel-x": `${-travel.x}px`,
+            "--travel-y": `${-travel.y}px`,
+          } as CSSProperties
+        }
+      >
+        <title>{node.label}</title>
+        {(centre || added) && (
+          <circle
+            r={placed.r + 6}
+            fill="none"
+            stroke={centre ? "var(--reader-fg)" : "var(--pen)"}
+            strokeWidth={1}
+            className={centre ? "idea-centre-ring" : undefined}
+          />
+        )}
         <circle
-          r={placed.r + 6}
+          r={placed.r + 11}
           fill="none"
-          stroke={centre ? "var(--reader-fg)" : "var(--pen)"}
-          strokeWidth={1}
+          strokeWidth={2}
+          className="stroke-transparent group-focus-visible:stroke-[var(--reader-focus)]"
         />
-      )}
-      <circle
-        r={placed.r + 11}
-        fill="none"
-        strokeWidth={2}
-        className="stroke-transparent group-focus-visible:stroke-[var(--reader-focus)]"
-      />
-      <Shape node={node} r={placed.r} />
-      {lines.map((line, i) => (
-        <text
-          key={i}
-          y={placed.r + 18 + i * (fontSize + 2)}
-          textAnchor="middle"
-          fontSize={fontSize}
-          fill="var(--reader-fg-soft)"
-          stroke="var(--reader-bg)"
-          strokeWidth={4}
-          paintOrder="stroke"
+        <g
+          className="idea-mark"
+          style={{ transform: `scale(${placed.r / BASE_RADIUS})` }}
         >
-          {line}
-        </text>
-      ))}
+          <Shape node={node} r={BASE_RADIUS} />
+        </g>
+        <g
+          className="idea-label"
+          style={{ transform: `translateY(${placed.r + 18}px)` }}
+        >
+          {lines.map((line, i) => (
+            <text
+              key={i}
+              y={i * (fontSize + 2)}
+              textAnchor="middle"
+              fontSize={fontSize}
+              fill="var(--reader-fg-soft)"
+              stroke="var(--reader-bg)"
+              strokeWidth={4}
+              paintOrder="stroke"
+            >
+              {line}
+            </text>
+          ))}
+        </g>
+      </g>
     </g>
   );
 }
