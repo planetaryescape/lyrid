@@ -7,6 +7,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -83,10 +84,13 @@ function useLatest<T>(value: T | undefined): T | undefined {
  * The element mounts only once there is a map to draw, so it is found through
  * a callback ref: an effect on a plain ref would run before it exists.
  */
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
 function useWidth(fallback: number) {
   const [element, setElement] = useState<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(fallback);
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (!element || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(([entry]) =>
       setWidth(Math.floor(entry.contentRect.width) || fallback),
@@ -826,7 +830,7 @@ function SessionNotesGraph({
 
       {graph === undefined && (
         <Skeleton label="Loading your ideas">
-          <SkeletonBar className="h-[min(60dvh,420px)] w-full" />
+          <SkeletonBar className="h-[min(60dvh,560px)] min-h-[440px] w-full" />
         </Skeleton>
       )}
 

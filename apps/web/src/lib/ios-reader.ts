@@ -299,6 +299,7 @@ export function readingClient(
       if (owner !== who || !active()) throw new Error("Account changed");
       signal?.throwIfAborted();
       result = await request;
+      signal?.throwIfAborted();
     } else {
       if (owner !== (await client.query(identity, {})) || !active())
         throw new Error("Account changed");
