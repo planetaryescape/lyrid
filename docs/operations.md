@@ -106,7 +106,7 @@ Include owner/auth component records in backups. Rolling back only the frontend 
 
 ## Current deployment
 
-**2026-12-15 Instant Notes map and list navigation:** the Convex backend `stoic-hare-718` and the Vercel frontend `dpl_DUWZH2ZsRUJ8Leox8mkCQ7srNCTV` both run `6d5b1d17` (#173). The snapshot before that backend update is `marginalia-before-6d5b1d1.zip`. To roll back the website, promote `dpl_krBWC4sRBrcoTTxjcmWgc1Kngtik`. Verify the live headers, Notes route, auth session endpoint, and closed image proxy after a web deploy:
+**2026-12-16 Notes map tree arming, directional travel, and vault non-collapse:** the Convex backend `stoic-hare-718` runs `a48e2567` (#177, unchanged through #180; adds `ideaGraph.bundle` and `actions/ideaNeighbours:warm`), the Vercel frontend `dpl_AXJxsQxGb6zUBjaPaYGiTWYRmv3T` runs `5b714496` (#180; includes #177, #178, #179, and #180), and iOS TestFlight Build 27 (`ca2c85a5-25da-4883-9eb6-126f074255fa`) is live in `Personal` and `Invited readers`. To roll back the website, promote `dpl_75iiX3HdxFJk4WhxwStBDzTWJDGc` (`989e015e`). Verify the live headers, Notes route, auth session endpoint, and closed image proxy after a web deploy:
 
 ```bash
 curl -sI https://reader.bhekani.com/notes | grep -iE '^(HTTP/|content-security-policy:|strict-transport-security:|x-content-type-options:|x-frame-options:|referrer-policy:|permissions-policy:|cross-origin-opener-policy:|cross-origin-resource-policy:)'
@@ -115,6 +115,8 @@ curl -sI 'https://reader.bhekani.com/_next/image?url=https%3A%2F%2Fexample.com%2
 ```
 
 Expect `HTTP/2 200` with all eight security headers on `/notes`, `200` on `GET /api/auth/get-session`, and `HTTP/2 404` on `/_next/image`. See [the release](releases/2026-12-15-instant-notes-map.md).
+
+**Earlier on 2026-12-15, Instant Notes map and list navigation:** the Convex backend `stoic-hare-718` and the Vercel frontend `dpl_DUWZH2ZsRUJ8Leox8mkCQ7srNCTV` both ran `6d5b1d17` (#173). The snapshot before that backend update is `marginalia-before-6d5b1d1.zip`. To roll back to the prior website, promote `dpl_krBWC4sRBrcoTTxjcmWgc1Kngtik`. See [the release](releases/2026-12-15-instant-notes-map.md).
 
 **Earlier on 2026-12-15, Web security headers, CSP, accessibility, and PWA pass:** the Vercel frontend `dpl_krBWC4sRBrcoTTxjcmWgc1Kngtik` ran `8d73675c` (#170, #171, #172; CSP decision recorded in #174). The Convex backend `stoic-hare-718` stayed at `1ec6b70` (#163). To roll back to the prior website, promote `dpl_Ah6hbmuiAuMqZEuLGAp5zQyR95un`. See [the release](releases/2026-12-15-web-modern-guidance.md).
 

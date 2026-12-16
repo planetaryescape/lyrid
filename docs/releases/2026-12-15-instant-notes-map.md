@@ -1,6 +1,6 @@
 # Instant Notes map and list navigation
 
-Released 2026-12-15 to https://reader.bhekani.com, Convex `stoic-hare-718`, and iOS TestFlight Build 23 through [PR #173](https://github.com/planetaryescape/marginalia/pull/173) (`6d5b1d17`). Vercel production deployment `dpl_DUWZH2ZsRUJ8Leox8mkCQ7srNCTV` and Convex `stoic-hare-718` both serve `6d5b1d17`. The pre-deploy Convex snapshot is `marginalia-before-6d5b1d1.zip`.
+Released 2026-12-15 to https://reader.bhekani.com, Convex `stoic-hare-718`, and iOS TestFlight Build 23 through [PR #173](https://github.com/planetaryescape/marginalia/pull/173) (`6d5b1d17`). Vercel production deployment `dpl_DUWZH2ZsRUJ8Leox8mkCQ7srNCTV` and Convex `stoic-hare-718` both served `6d5b1d17` (superseded by the 2026-12-16 releases below). The pre-deploy Convex snapshot is `marginalia-before-6d5b1d1.zip`.
 
 ## What changed
 
@@ -31,7 +31,7 @@ Observed results on `6d5b1d17` (`dpl_DUWZH2ZsRUJ8Leox8mkCQ7srNCTV`):
 - On macOS Xcode 27.2 (`iPhone 18 Pro`, iOS 27.0), 54 of 54 targeted `ReaderTests` (`IdeaMapTests`, `IdeaMapLegendTests`, `RealRepliesTests`) passed with zero warnings in the five touched Swift files.
 - App Store Connect marked iOS TestFlight [Build 23](https://appstoreconnect.apple.com/apps/6846271739/testflight/ios/924ffb0b-064a-4bd0-a468-427f1566818b) (`924ffb0b-064a-4bd0-a468-427f1566818b`) `VALID` and `IN_BETA_TESTING` in both `Personal` and `Invited readers` with `en-GB` release notes updated.
 - Live `https://reader.bhekani.com/notes` returned `HTTP/2 200` with security headers, and `GET https://reader.bhekani.com/api/auth/get-session` returned `200`.
-- Physical iPhone TestFlight feel remains to be checked on device after installing Build 23.
+- On-device iPhone TestFlight verification on Build 26 surfaced a single-node vault collapse and detail overlap that were fixed in [PR #180](https://github.com/planetaryescape/marginalia/pull/180) and shipped in Build 27.
 
 ## Follow-on releases (2026-12-16)
 
