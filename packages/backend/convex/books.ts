@@ -414,6 +414,8 @@ export const createBookArticle = internalMutation({
         }
         if (
           existing.extractionStatus === "failed" &&
+          /^https?:\/\//i.test(existing.url) &&
+          existing.extractionFailure !== undefined &&
           !existing.content &&
           !existing.contentHtml &&
           existing.bookUnitCount === undefined
@@ -610,7 +612,11 @@ export const discardBook = internalMutation({
       }
       const book = await bookRow(ctx, args.userId, args.articleId);
       if (book) await ctx.db.delete("books", book._id);
-      if (article.extractionStatus === "failed") {
+      if (
+        article.extractionStatus === "failed" &&
+        /^https?:\/\//i.test(article.url) &&
+        article.extractionFailure !== undefined
+      ) {
         await ctx.db.patch("articles", args.articleId, {
           bookUnitCount: undefined,
           bookOutline: undefined,
