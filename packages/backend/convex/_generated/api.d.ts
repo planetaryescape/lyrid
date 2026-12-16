@@ -28,6 +28,7 @@ import type * as actions_importPdf from "../actions/importPdf.js";
 import type * as actions_indexBook from "../actions/indexBook.js";
 import type * as actions_indexLibraryArticle from "../actions/indexLibraryArticle.js";
 import type * as actions_ingestExternal from "../actions/ingestExternal.js";
+import type * as actions_ingestExternalLink from "../actions/ingestExternalLink.js";
 import type * as actions_moreNotes from "../actions/moreNotes.js";
 import type * as actions_pollFeeds from "../actions/pollFeeds.js";
 import type * as actions_readAlongside from "../actions/readAlongside.js";
@@ -175,6 +176,7 @@ import type * as lib_offlineRevision from "../lib/offlineRevision.js";
 import type * as lib_offlineRevisionSchema from "../lib/offlineRevisionSchema.js";
 import type * as lib_offlineRevisionTriggers from "../lib/offlineRevisionTriggers.js";
 import type * as lib_ownerTransition from "../lib/ownerTransition.js";
+import type * as lib_paragraphAnchor from "../lib/paragraphAnchor.js";
 import type * as lib_pdf_extract from "../lib/pdf/extract.js";
 import type * as lib_pdf_sections from "../lib/pdf/sections.js";
 import type * as lib_pdf_structure from "../lib/pdf/structure.js";
@@ -225,6 +227,7 @@ import type * as lib_scriptureStudySources from "../lib/scriptureStudySources.js
 import type * as lib_scriptureStudyState from "../lib/scriptureStudyState.js";
 import type * as lib_scriptureStudyVariants from "../lib/scriptureStudyVariants.js";
 import type * as lib_serverTiming from "../lib/serverTiming.js";
+import type * as lib_sharedCache from "../lib/sharedCache.js";
 import type * as lib_sharedCommentary from "../lib/sharedCommentary.js";
 import type * as lib_sharedCommentaryPrompt from "../lib/sharedCommentaryPrompt.js";
 import type * as lib_sharedCommentaryTriggers from "../lib/sharedCommentaryTriggers.js";
@@ -334,6 +337,7 @@ declare const fullApi: ApiFromModules<{
   "actions/indexBook": typeof actions_indexBook;
   "actions/indexLibraryArticle": typeof actions_indexLibraryArticle;
   "actions/ingestExternal": typeof actions_ingestExternal;
+  "actions/ingestExternalLink": typeof actions_ingestExternalLink;
   "actions/moreNotes": typeof actions_moreNotes;
   "actions/pollFeeds": typeof actions_pollFeeds;
   "actions/readAlongside": typeof actions_readAlongside;
@@ -481,6 +485,7 @@ declare const fullApi: ApiFromModules<{
   "lib/offlineRevisionSchema": typeof lib_offlineRevisionSchema;
   "lib/offlineRevisionTriggers": typeof lib_offlineRevisionTriggers;
   "lib/ownerTransition": typeof lib_ownerTransition;
+  "lib/paragraphAnchor": typeof lib_paragraphAnchor;
   "lib/pdf/extract": typeof lib_pdf_extract;
   "lib/pdf/sections": typeof lib_pdf_sections;
   "lib/pdf/structure": typeof lib_pdf_structure;
@@ -531,6 +536,7 @@ declare const fullApi: ApiFromModules<{
   "lib/scriptureStudyState": typeof lib_scriptureStudyState;
   "lib/scriptureStudyVariants": typeof lib_scriptureStudyVariants;
   "lib/serverTiming": typeof lib_serverTiming;
+  "lib/sharedCache": typeof lib_sharedCache;
   "lib/sharedCommentary": typeof lib_sharedCommentary;
   "lib/sharedCommentaryPrompt": typeof lib_sharedCommentaryPrompt;
   "lib/sharedCommentaryTriggers": typeof lib_sharedCommentaryTriggers;

@@ -2,6 +2,7 @@ import { httpRouter } from "convex/server";
 import { internal } from "./_generated/api";
 import { type ActionCtx, httpAction } from "./_generated/server";
 import type { IngestExternalResult } from "./actions/ingestExternal";
+import type { IngestExternalLinkResult } from "./actions/ingestExternalLink";
 import { type ResolvedToken, TOKEN_PREFIX } from "./apiTokens";
 import { authComponent, createAuth } from "./auth";
 import { streamWithFallback } from "./lib/answerStream";
@@ -22,8 +23,14 @@ import {
   articlePathId,
   bearerToken,
   externalArticleSchema,
+  externalHighlightSchema,
+  externalLinkSchema,
+  externalPdfStartSchema,
+  externalPdfUploadUrlSchema,
+  highlightItemPath,
   highlightsPathArticleId,
   MAX_ARTICLE_REQUEST_BYTES,
+  pdfImportPathId,
 } from "./lib/externalApi";
 import {
   buildLibraryContext,
@@ -1080,7 +1087,26 @@ http.route({
   pathPrefix: "/api/v1/articles/",
   method: "DELETE",
   handler: httpAction(async (ctx, request) => {
-    const articleId = articlePathId(new URL(request.url).pathname);
+    const pathname = new URL(request.url).pathname;
+    const highlightTarget = highlightItemPath(pathname);
+    if (highlightTarget) {
+      const caller = await apiCaller(ctx, request);
+      if ("response" in caller) return caller.response;
+      const result = await ctx.runMutation(
+        internal.externalApi.deleteExternalHighlight,
+        {
+          userId: caller.userId,
+          articleId: highlightTarget.articleId,
+          highlightId: highlightTarget.highlightId,
+        },
+      );
+      if (result.ok) return apiJson(200, { deleted: true });
+      return apiJson(404, {
+        code: "not_found",
+        error: "No highlight this app saved with that ID.",
+      });
+    }
+    const articleId = articlePathId(pathname);
     if (!articleId)
       return apiJson(404, { code: "not_found", error: "Not found." });
     const caller = await apiCaller(ctx, request);
@@ -1098,6 +1124,70 @@ http.route({
     return apiJson(404, {
       code: "not_found",
       error: "No article this app saved with that ID.",
+    });
+  }),
+});
+
+http.route({
+  pathPrefix: "/api/v1/articles/",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const articleId = highlightsPathArticleId(new URL(request.url).pathname);
+    if (!articleId)
+      return apiJson(404, { code: "not_found", error: "Not found." });
+    const caller = await apiCaller(ctx, request);
+    if ("response" in caller) return caller.response;
+    const parsed = externalHighlightSchema.safeParse(
+      await request.json().catch(() => null),
+    );
+    if (!parsed.success)
+      return apiJson(400, {
+        code: "invalid_request",
+        error: "Send text, with optional kind, prefix, suffix and clientKey.",
+      });
+    const result = await ctx.runMutation(
+      internal.externalApi.createExternalHighlight,
+      {
+        userId: caller.userId,
+        articleId,
+        text: parsed.data.text,
+        kind: parsed.data.kind ?? "highlight",
+        prefix: parsed.data.prefix,
+        suffix: parsed.data.suffix,
+        clientKey: parsed.data.clientKey,
+      },
+    );
+    if (!result.ok) {
+      if (result.reason === "too_large")
+        return apiJson(400, {
+          code: "invalid_request",
+          error: "Marked passage is too large (maximum 32,000 bytes).",
+        });
+      if (result.reason === "passage_not_found")
+        return apiJson(422, {
+          code: "passage_not_found",
+          error: "That passage isn't in the saved article text.",
+        });
+      if (result.reason === "conflict")
+        return apiJson(409, {
+          code: "conflict",
+          error: "That highlight key belongs to another article.",
+        });
+      return apiJson(404, {
+        code: "not_found",
+        error: "No article with this ID in your library.",
+      });
+    }
+    return apiJson(result.created ? 201 : 200, {
+      id: result.id,
+      articleId: result.articleId,
+      title: result.title,
+      readUrl: `${siteUrl()}/read/${result.articleId}`,
+      kind: result.kind,
+      text: result.text,
+      paragraphIndex: result.paragraphIndex,
+      occurrence: result.occurrence,
+      created: result.created,
     });
   }),
 });
@@ -1124,6 +1214,150 @@ http.route({
         error: "No article with this ID in your library.",
       });
     return apiJson(200, found);
+  }),
+});
+
+http.route({
+  path: "/api/v1/links",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const caller = await apiCaller(ctx, request);
+    if ("response" in caller) return caller.response;
+    const parsed = externalLinkSchema.safeParse(
+      await request.json().catch(() => null),
+    );
+    if (!parsed.success)
+      return apiJson(400, {
+        code: "invalid_request",
+        error: "Send externalId and a public web url.",
+      });
+    const result: IngestExternalLinkResult = await ctx.runAction(
+      internal.actions.ingestExternalLink.ingest,
+      { userId: caller.userId, ...parsed.data },
+    );
+    if (!result.ok) {
+      if (result.reason === "too_large")
+        return apiJson(413, {
+          code: "too_large",
+          error: "This article is too large to store.",
+        });
+      return apiJson(400, {
+        code: "invalid_request",
+        error: "Send a public web link without sign-in details.",
+      });
+    }
+    return apiJson(result.created ? 201 : 200, {
+      articleId: result.articleId,
+      title: result.title,
+      readUrl: `${siteUrl()}/read/${result.articleId}`,
+      created: result.created,
+      needsText: result.needsText,
+      ...(result.notes !== undefined ? { notes: result.notes } : {}),
+      ...(result.marks !== undefined ? { marks: result.marks } : {}),
+    });
+  }),
+});
+
+http.route({
+  path: "/api/v1/pdfs/upload-url",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const caller = await apiCaller(ctx, request);
+    if ("response" in caller) return caller.response;
+    const parsed = externalPdfUploadUrlSchema.safeParse(
+      await request.json().catch(() => null),
+    );
+    if (!parsed.success)
+      return apiJson(400, {
+        code: "invalid_request",
+        error: "Send sha256 and size in bytes.",
+      });
+    const result = await ctx.runMutation(
+      internal.externalApi.generateExternalPdfUploadUrl,
+      { userId: caller.userId, ...parsed.data },
+    );
+    if (!result.ok) {
+      if (result.reason === "too_large")
+        return apiJson(413, { code: "too_large", error: result.error });
+      if (result.reason === "rate_limited")
+        return apiJson(
+          429,
+          { code: "rate_limited", error: result.error },
+          { "Retry-After": "60" },
+        );
+      return apiJson(400, { code: "invalid_request", error: result.error });
+    }
+    return apiJson(200, { uploadUrl: result.uploadUrl });
+  }),
+});
+
+http.route({
+  path: "/api/v1/pdfs",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const caller = await apiCaller(ctx, request);
+    if ("response" in caller) return caller.response;
+    const parsed = externalPdfStartSchema.safeParse(
+      await request.json().catch(() => null),
+    );
+    if (!parsed.success)
+      return apiJson(400, {
+        code: "invalid_request",
+        error: "Send externalId, storageId and fileName, with optional url.",
+      });
+    const result = await ctx.runMutation(
+      internal.externalApi.startExternalPdfImport,
+      { userId: caller.userId, ...parsed.data },
+    );
+    if (!result.ok) {
+      if (result.reason === "too_large")
+        return apiJson(413, { code: "too_large", error: result.error });
+      if (result.reason === "busy")
+        return apiJson(429, { code: "busy", error: result.error });
+      if (result.reason === "conflict")
+        return apiJson(409, { code: "conflict", error: result.error });
+      return apiJson(400, { code: "invalid_request", error: result.error });
+    }
+    if (result.status === "ready") {
+      return apiJson(200, {
+        status: "ready",
+        articleId: result.articleId,
+        title: result.title,
+        readUrl: `${siteUrl()}/read/${result.articleId}`,
+        created: false,
+      });
+    }
+    return apiJson(202, {
+      status: "reading",
+      importId: result.importId,
+    });
+  }),
+});
+
+http.route({
+  pathPrefix: "/api/v1/pdfs/",
+  method: "GET",
+  handler: httpAction(async (ctx, request) => {
+    const importId = pdfImportPathId(new URL(request.url).pathname);
+    if (!importId)
+      return apiJson(404, { code: "not_found", error: "Not found." });
+    const caller = await apiCaller(ctx, request);
+    if ("response" in caller) return caller.response;
+    const found = await ctx.runQuery(internal.externalApi.pdfImportStatus, {
+      userId: caller.userId,
+      importId,
+    });
+    if (!found)
+      return apiJson(404, {
+        code: "not_found",
+        error: "No PDF import with that ID.",
+      });
+    return apiJson(200, {
+      ...found,
+      ...(found.articleId
+        ? { readUrl: `${siteUrl()}/read/${found.articleId}` }
+        : {}),
+    });
   }),
 });
 

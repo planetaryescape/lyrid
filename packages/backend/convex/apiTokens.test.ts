@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { secondReaderTest } from "../test/owner";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
+import { storedSha256AsHex } from "./lib/uploadFingerprint";
 
 const modules = import.meta.glob("./**/*.ts");
 
@@ -296,5 +297,233 @@ describe("knowing and undoing an extension save", () => {
       await (await savedByUrl(t, theirs.token, ARTICLE.url)).json(),
     ).toEqual({ saved: false });
     expect((await undo(t, mine.token, articleId)).status).toBe(200);
+  });
+
+  it("anchors highlights on the server, deduplicates by clientKey, and refuses unmatched passages", async () => {
+    const { t, owner, reader } = await secondReaderTest(modules);
+    const mine = await reader.action(api.apiTokens.create, { name: "Ext" });
+    const theirs = await owner.action(api.apiTokens.create, { name: "Other" });
+    const { articleId } = await (
+      await send(t, mine.token, {
+        ...EXTENSION_ARTICLE,
+        html: "<p>First line mentions craft twice: craft matters, craft endures.</p><p>Second paragraph has a quote to keep.</p>",
+      })
+    ).json();
+
+    const create = (token: string, body: unknown) =>
+      t.fetch(`/api/v1/articles/${articleId}/highlights`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(body),
+      });
+
+    const first = await create(mine.token, {
+      text: "craft",
+      prefix: "matters,",
+      suffix: "endures.",
+      clientKey: "marginalia:chromium:hl-1",
+    });
+    expect(first.status).toBe(201);
+    const created = await first.json();
+    expect(created).toMatchObject({
+      articleId,
+      kind: "highlight",
+      text: "craft",
+      paragraphIndex: 0,
+      occurrence: 2,
+      created: true,
+    });
+
+    const replay = await create(mine.token, {
+      text: "craft",
+      clientKey: "marginalia:chromium:hl-1",
+    });
+    expect(replay.status).toBe(200);
+    expect((await replay.json()).id).toBe(created.id);
+
+    const missing = await create(mine.token, {
+      text: "Navigation sidebar link not in article",
+    });
+    expect(missing.status).toBe(422);
+
+    const tooLargeUtf8 = await create(mine.token, {
+      text: "é".repeat(16_001),
+    });
+    expect(tooLargeUtf8.status).toBe(400);
+
+    const foreign = await create(theirs.token, {
+      text: "Second paragraph",
+    });
+    expect(foreign.status).toBe(404);
+
+    const removed = await t.fetch(
+      `/api/v1/articles/${articleId}/highlights/${created.id}`,
+      {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${mine.token}` },
+      },
+    );
+    expect(removed.status).toBe(200);
+
+    const inReaderId = await reader.mutation(api.highlights.create, {
+      articleId,
+      kind: "highlight",
+      text: "Second paragraph",
+      paragraphIndex: 1,
+    });
+    const refusedDelete = await t.fetch(
+      `/api/v1/articles/${articleId}/highlights/${inReaderId}`,
+      {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${mine.token}` },
+      },
+    );
+    expect(refusedDelete.status).toBe(404);
+  });
+
+  it("saves links with SSRF guards, deduplicates with tab saves, and upgrades placeholders in place", async () => {
+    const { t, reader } = await secondReaderTest(modules);
+    const { token } = await reader.action(api.apiTokens.create, {
+      name: "Ext",
+    });
+
+    const saveLink = (body: unknown) =>
+      t.fetch("/api/v1/links", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(body),
+      });
+
+    const local = await saveLink({
+      externalId: "marginalia:chromium:link-local",
+      url: "http://127.0.0.1/secret",
+    });
+    expect(local.status).toBe(400);
+
+    const { articleId } = await (
+      await send(t, token, EXTENSION_ARTICLE)
+    ).json();
+    const existing = await saveLink({
+      externalId: "marginalia:chromium:link-dup",
+      url: ARTICLE.url,
+    });
+    expect(existing.status).toBe(200);
+    expect(await existing.json()).toMatchObject({
+      articleId,
+      created: false,
+      needsText: false,
+    });
+
+    const unreachableUrl = "https://unreachable.invalid/essay";
+    const kept = await saveLink({
+      externalId: "marginalia:chromium:link-kept",
+      url: unreachableUrl,
+    });
+    expect(kept.status).toBe(201);
+    const keptBody = await kept.json();
+    expect(keptBody.needsText).toBe(true);
+
+    const lookupBefore = await (
+      await savedByUrl(t, token, unreachableUrl)
+    ).json();
+    expect(lookupBefore).toMatchObject({
+      saved: true,
+      articleId: keptBody.articleId,
+      needsText: true,
+    });
+
+    const upgraded = await send(t, token, {
+      externalId: "marginalia:chromium:tab-upgrade",
+      title: "Full Essay From Tab",
+      html: "<p>Full essay text captured directly from the browser tab.</p>",
+      url: unreachableUrl,
+    });
+    expect(upgraded.status).toBe(200);
+    expect((await upgraded.json()).articleId).toBe(keptBody.articleId);
+
+    const lookupAfter = await (
+      await savedByUrl(t, token, unreachableUrl)
+    ).json();
+    expect(lookupAfter).toMatchObject({
+      saved: true,
+      articleId: keptBody.articleId,
+      title: "Full Essay From Tab",
+    });
+    expect(lookupAfter.needsText).toBeUndefined();
+  });
+
+  it("issues PDF upload URLs, enforces limits, and tracks import status per reader", async () => {
+    const { t, owner, reader } = await secondReaderTest(modules);
+    const mine = await reader.action(api.apiTokens.create, { name: "Ext" });
+    const theirs = await owner.action(api.apiTokens.create, { name: "Other" });
+
+    const huge = await t.fetch("/api/v1/pdfs/upload-url", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${mine.token}`,
+      },
+      body: JSON.stringify({
+        sha256: "a".repeat(64),
+        size: 61 * 1024 * 1024,
+      }),
+    });
+    expect(huge.status).toBe(413);
+
+    const pdfBytes = new TextEncoder().encode("%PDF-1.4\n%%EOF\n");
+    const storageId = await t.run((ctx) =>
+      ctx.storage.store(new Blob([pdfBytes], { type: "application/pdf" })),
+    );
+    const meta = await t.run((ctx) => ctx.db.system.get("_storage", storageId));
+    const sha256 = storedSha256AsHex(meta?.sha256 ?? "");
+    expect(sha256).not.toBeNull();
+
+    const grantRes = await t.fetch("/api/v1/pdfs/upload-url", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${mine.token}`,
+      },
+      body: JSON.stringify({ sha256, size: meta?.size ?? pdfBytes.byteLength }),
+    });
+    expect(grantRes.status).toBe(200);
+    expect((await grantRes.json()).uploadUrl).toEqual(expect.any(String));
+
+    const startRes = await t.fetch("/api/v1/pdfs", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${mine.token}`,
+      },
+      body: JSON.stringify({
+        externalId: "marginalia:chromium:pdf-1",
+        storageId,
+        fileName: "paper.pdf",
+        url: "https://example.com/paper.pdf",
+      }),
+    });
+    expect(startRes.status).toBe(202);
+    const { importId } = await startRes.json();
+    expect(importId).toEqual(expect.any(String));
+
+    const statusMine = await t.fetch(`/api/v1/pdfs/${importId}`, {
+      headers: { Authorization: `Bearer ${mine.token}` },
+    });
+    expect(statusMine.status).toBe(200);
+    expect(await statusMine.json()).toMatchObject({
+      importId,
+      status: "reading",
+    });
+
+    const statusTheirs = await t.fetch(`/api/v1/pdfs/${importId}`, {
+      headers: { Authorization: `Bearer ${theirs.token}` },
+    });
+    expect(statusTheirs.status).toBe(404);
   });
 });

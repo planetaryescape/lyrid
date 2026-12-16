@@ -29,20 +29,23 @@ import { queueLibraryIndex } from "./libraryIndex";
 import { updateQueueStats } from "./readingQueue";
 
 export const keepLink = internalMutation({
-  args: { userId: v.string(), url: v.string() },
-  handler: async (ctx, { userId, url }) => {
+  args: { userId: v.string(), url: v.string(), guid: v.optional(v.string()) },
+  handler: async (ctx, { userId, url, guid }) => {
     if (!(await importLibraryActive(ctx, userId)))
       throw new ConvexError("This library is no longer active.");
-    const existing = await findImportArticle(ctx, userId, url);
-    if (existing)
+    const existing = await findImportArticle(ctx, userId, url, guid);
+    if (existing) {
+      if (guid) await rememberImportIdentity(ctx, existing, guid, url);
       return {
         articleId: existing._id,
         alreadyExists: true,
         needsText: existing.extractionStatus === "failed" || undefined,
       };
+    }
+    const storedGuid = guid ?? url;
     const articleId = await ctx.db.insert("articles", {
       userId,
-      guid: url,
+      guid: storedGuid,
       url,
       title: new URL(url).hostname,
       createdAt: Date.now(),
@@ -52,7 +55,7 @@ export const keepLink = internalMutation({
     });
     const article = await ctx.db.get(articleId);
     if (!article) throw new ConvexError("Couldn’t save this link.");
-    await rememberImportIdentity(ctx, article, url, url);
+    await rememberImportIdentity(ctx, article, storedGuid, url);
     await updateQueueStats(ctx, null, article);
     return { articleId, alreadyExists: false, needsText: true };
   },

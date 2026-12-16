@@ -351,6 +351,7 @@ export async function markImportReady(
   ready: {
     articleId: Id<"articles">;
     title: string;
+    created?: boolean;
     pages?: number;
     units?: number;
     firstUnitTitle?: string;
