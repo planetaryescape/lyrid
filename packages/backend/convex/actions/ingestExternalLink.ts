@@ -79,12 +79,19 @@ export const ingest = internalAction({
             internal.articles.upsertExtracted,
             row,
           );
+          const summary = await ctx.runQuery(
+            internal.externalApi.articleSummaryById,
+            { userId: args.userId, articleId: result.articleId },
+          );
           return {
             ok: true,
             articleId: result.articleId,
-            title: row.title,
+            title: summary?.title ?? row.title,
             created: result.created,
-            needsText: false,
+            needsText: summary ? summary.extractionStatus === "failed" : false,
+            ...(!result.created && summary
+              ? { notes: summary.notes, marks: summary.marks }
+              : {}),
           };
         }
       }
@@ -95,12 +102,20 @@ export const ingest = internalAction({
       url: cleanUrl,
       guid,
     });
+    const summary = await ctx.runQuery(
+      internal.externalApi.articleSummaryById,
+      { userId: args.userId, articleId: kept.articleId },
+    );
+    const needsText = Boolean(kept.needsText);
     return {
       ok: true,
       articleId: kept.articleId,
-      title: existing?.title ?? new URL(cleanUrl).hostname,
+      title: summary?.title ?? existing?.title ?? new URL(cleanUrl).hostname,
       created: !kept.alreadyExists,
-      needsText: true,
+      needsText,
+      ...(kept.alreadyExists && !needsText && summary
+        ? { notes: summary.notes, marks: summary.marks }
+        : {}),
     };
   },
 });

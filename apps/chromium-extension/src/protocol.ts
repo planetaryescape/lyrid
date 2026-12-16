@@ -45,31 +45,37 @@ export const commandSchema = Schema.Union([
     text: Schema.String,
     prefix: Schema.optionalKey(Schema.String),
     suffix: Schema.optionalKey(Schema.String),
+    binding: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({
     type: Schema.Literal("undoHighlight"),
     articleId: Schema.String,
     highlightId: Schema.String,
+    binding: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({
     type: Schema.Literal("saveLink"),
     url: httpUrlSchema,
+    binding: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({
     type: Schema.Literal("pdfUploadUrl"),
     sha256: Schema.String,
     size: Schema.Int.check(Schema.isGreaterThan(0)),
+    binding: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({
     type: Schema.Literal("startPdf"),
     storageId: Schema.String,
     fileName: Schema.String,
     url: Schema.optionalKey(httpUrlSchema),
+    binding: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({
     type: Schema.Literal("pdfStatus"),
     importId: Schema.String,
     externalId: Schema.optionalKey(Schema.String),
+    binding: Schema.optionalKey(Schema.String),
   }),
 ]);
 export type Command = typeof commandSchema.Type;
@@ -109,22 +115,27 @@ export type Reply = typeof replySchema.Type;
 export const extractionMessage = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("extracted"),
+    opId: Schema.String,
     url: httpUrlSchema,
     page: extractedSchema,
     selection: Schema.optionalKey(selectionSchema),
+    selectionTooLarge: Schema.optionalKey(Schema.Boolean),
   }),
   Schema.Struct({
     type: Schema.Literal("pdfUploaded"),
+    opId: Schema.String,
     url: httpUrlSchema,
     fileName: Schema.String,
     storageId: Schema.String,
   }),
   Schema.Struct({
     type: Schema.Literal("extractionFailed"),
+    opId: Schema.String,
     url: httpUrlSchema,
     reason: Schema.Literals(["pdf_large", "pdf_failed", "short", "large"]),
     detail: Schema.optionalKey(Schema.String),
     selection: Schema.optionalKey(selectionSchema),
+    selectionTooLarge: Schema.optionalKey(Schema.Boolean),
   }),
 ]);
 
@@ -133,6 +144,15 @@ export type ExtractionMessage = typeof extractionMessage.Type;
 export type CardState =
   | { kind: "saving"; title: string; detail?: string }
   | { kind: "saved"; id: string; title: string; readUrl: string }
+  | {
+      kind: "pdfReading";
+      importId: string;
+      externalId: string;
+      binding: string;
+      url: string;
+      fileName: string;
+      readerUrl: string;
+    }
   | {
       kind: "savedLink";
       id: string;
@@ -144,9 +164,11 @@ export type CardState =
       kind: "highlighted";
       articleId: string;
       highlightId: string;
+      binding: string;
       title: string;
       quote: string;
       readUrl: string;
+      error?: string;
     }
   | { kind: "queued"; id: string; title: string; detail: string }
   | {

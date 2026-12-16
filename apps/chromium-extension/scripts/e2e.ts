@@ -627,17 +627,22 @@ try {
     await sleep(500);
     await scanned.bringToFront();
     await extension.triggerAction(scanned);
-    await waitFor("the scanned PDF refusal", async () =>
-      (await cardText(scanned)).includes("scanned"),
-    );
+    await waitFor("the scanned PDF refusal", async () => {
+      const text = await cardText(scanned);
+      return text.includes("Not saved") && text.includes("scanned");
+    });
     check("a scanned PDF is refused honestly", true);
     await scanned.close();
   } else {
-    await waitFor("the PDF result card", async () => {
+    await waitFor("the terminal PDF result card", async () => {
       const text = await cardText(pdf);
-      return text.includes("Saved") || text.includes("PDF");
+      return (
+        text.includes("Saved") ||
+        text.includes("In your library") ||
+        text.includes("Not saved")
+      );
     });
-    check("a PDF triggers the browser PDF pipeline", true);
+    check("a PDF finishes through the browser PDF pipeline", true);
   }
   await pdf.close();
 

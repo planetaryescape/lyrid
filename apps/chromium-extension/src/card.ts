@@ -186,6 +186,27 @@ function render(state: CardState) {
       element("h2", "title", state.title),
       row,
     );
+  } else if (state.kind === "pdfReading") {
+    card.append(
+      element("p", "kicker", "Still reading"),
+      element("h2", "title", state.fileName),
+      element("p", "detail", "This PDF is still being read in Marginalia."),
+      actions(
+        button("Check again", "open", () => {
+          void send({
+            type: "checkPdf",
+            importId: state.importId,
+            externalId: state.externalId,
+            binding: state.binding,
+            url: state.url,
+            fileName: state.fileName,
+          });
+        }),
+        button("Open Marginalia", "quiet", () => {
+          void send({ type: "open", url: state.readerUrl });
+        }),
+      ),
+    );
   } else if (state.kind === "savedLink") {
     const row = state.id
       ? actions(open(state.readUrl), undo(state.id))
@@ -201,6 +222,9 @@ function render(state: CardState) {
       element("p", "kicker", "Highlighted"),
       element("h2", "title", state.title),
       element("blockquote", "quote", state.quote),
+    );
+    if (state.error) card.append(element("p", "detail", state.error));
+    card.append(
       actions(
         open(state.readUrl),
         button("Undo", "quiet", async () => {
@@ -209,6 +233,10 @@ function render(state: CardState) {
             type: "undoHighlight",
             articleId: state.articleId,
             highlightId: state.highlightId,
+            binding: state.binding,
+            title: state.title,
+            quote: state.quote,
+            readUrl: state.readUrl,
           });
           if (next && at === generation) render(next);
         }),

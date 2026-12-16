@@ -2,33 +2,44 @@ import { Readability } from "@mozilla/readability";
 import type { SelectionQuote } from "./protocol";
 
 const MAX_PDF_BYTES = 60 * 1024 * 1024;
-const url = location.href;
+const MAX_HIGHLIGHT_BYTES = 32_000;
 const CHUNK_BYTES = 262_144;
 const PORT_FALLBACK_MAX_BYTES = 25 * 1024 * 1024;
+const url = location.href;
+const opId =
+  (globalThis as { __mrgCaptureOpId?: string }).__mrgCaptureOpId ?? "";
+
+type SelectionRead =
+  | { kind: "none" }
+  | { kind: "too_large" }
+  | { kind: "ok"; quote: SelectionQuote };
 
 function fail(
   reason: "pdf_large" | "pdf_failed" | "short" | "large",
   detail?: string,
-  selection?: SelectionQuote,
+  selection?: SelectionRead,
 ) {
   chrome.runtime
     .sendMessage({
       type: "extractionFailed",
+      opId,
       url,
       reason,
       ...(detail ? { detail } : {}),
-      ...(selection ? { selection } : {}),
+      ...(selection?.kind === "ok" ? { selection: selection.quote } : {}),
+      ...(selection?.kind === "too_large" ? { selectionTooLarge: true } : {}),
     })
     .catch(() => {});
 }
 
-function readSelection(): SelectionQuote | undefined {
+function readSelection(): SelectionRead {
   const selection = window.getSelection();
   if (!selection || selection.rangeCount === 0 || selection.isCollapsed)
-    return undefined;
+    return { kind: "none" };
   const text = selection.toString().replace(/\s+/g, " ").trim();
-  if (!text) return undefined;
-  if (new TextEncoder().encode(text).byteLength > 32_000) return undefined;
+  if (!text) return { kind: "none" };
+  if (new TextEncoder().encode(text).byteLength > MAX_HIGHLIGHT_BYTES)
+    return { kind: "too_large" };
   const range = selection.getRangeAt(0);
   const root = document.body ?? document.documentElement;
   let prefix = "";
@@ -52,9 +63,12 @@ function readSelection(): SelectionQuote | undefined {
     }
   }
   return {
-    text,
-    ...(prefix ? { prefix } : {}),
-    ...(suffix ? { suffix } : {}),
+    kind: "ok",
+    quote: {
+      text,
+      ...(prefix ? { prefix } : {}),
+      ...(suffix ? { suffix } : {}),
+    },
   };
 }
 
@@ -75,6 +89,56 @@ function toBase64(bytes: Uint8Array): string {
     binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   }
   return btoa(binary);
+}
+
+async function readBoundedBytes(
+  response: Response,
+  maxBytes: number,
+): Promise<
+  | { ok: true; bytes: Uint8Array<ArrayBuffer> }
+  | { ok: false; reason: "large" | "failed" }
+> {
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await response.body?.cancel().catch(() => {});
+    return { ok: false, reason: "large" };
+  }
+  if (!response.body) {
+    try {
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      if (bytes.byteLength > maxBytes) return { ok: false, reason: "large" };
+      return { ok: true, bytes };
+    } catch {
+      return { ok: false, reason: "failed" };
+    }
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return { ok: false, reason: "large" };
+      }
+      chunks.push(value);
+    }
+  } catch {
+    await reader.cancel().catch(() => {});
+    return { ok: false, reason: "failed" };
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { ok: true, bytes };
 }
 
 async function uploadViaBackground(
@@ -112,6 +176,7 @@ async function uploadViaBackground(
     });
     port.postMessage({
       type: "start",
+      opId,
       url,
       uploadUrl,
       totalBytes: bytes.byteLength,
@@ -138,17 +203,21 @@ async function capturePdf() {
     fail("pdf_failed", "The server refused access to this PDF.");
     return;
   }
-  const buffer = await response.arrayBuffer();
-  const bytes = new Uint8Array(buffer);
-  if (bytes.byteLength === 0) {
-    fail("pdf_failed", "This PDF file is empty.");
+  const read = await readBoundedBytes(response, MAX_PDF_BYTES);
+  if (!read.ok) {
+    if (read.reason === "large") {
+      fail(
+        "pdf_large",
+        `This PDF is over ${MAX_PDF_BYTES / 1024 / 1024} MB, which is more than Marginalia can read.`,
+      );
+    } else {
+      fail("pdf_failed", "The browser couldn't finish reading this PDF.");
+    }
     return;
   }
-  if (bytes.byteLength > MAX_PDF_BYTES) {
-    fail(
-      "pdf_large",
-      `This PDF is over ${MAX_PDF_BYTES / 1024 / 1024} MB, which is more than Marginalia can read.`,
-    );
+  const bytes = read.bytes;
+  if (bytes.byteLength === 0) {
+    fail("pdf_failed", "This PDF file is empty.");
     return;
   }
   const head = new TextDecoder().decode(bytes.subarray(0, 1024));
@@ -166,6 +235,7 @@ async function capturePdf() {
   try {
     grant = (await chrome.runtime.sendMessage({
       type: "pdfGrant",
+      opId,
       url,
       sha256,
       size: bytes.byteLength,
@@ -210,6 +280,7 @@ async function capturePdf() {
   chrome.runtime
     .sendMessage({
       type: "pdfUploaded",
+      opId,
       url,
       fileName: pdfFileName(url),
       storageId,
@@ -240,6 +311,7 @@ if (document.contentType === "application/pdf") {
       chrome.runtime
         .sendMessage({
           type: "extracted",
+          opId,
           url,
           page: {
             title: (article.title || document.title).slice(0, 500),
@@ -247,7 +319,10 @@ if (document.contentType === "application/pdf") {
             url,
             author: article.byline?.slice(0, 200) || undefined,
           },
-          ...(selection ? { selection } : {}),
+          ...(selection.kind === "ok" ? { selection: selection.quote } : {}),
+          ...(selection.kind === "too_large"
+            ? { selectionTooLarge: true }
+            : {}),
         })
         .catch(() => {});
     }

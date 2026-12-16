@@ -14,7 +14,10 @@ import {
   query,
 } from "./functions";
 import { MAX_ANNOTATION_RETRIES } from "./lib/annotationPolicy";
-import { rememberImportIdentity } from "./lib/articleIdentity";
+import {
+  findImportArticle,
+  rememberImportIdentity,
+} from "./lib/articleIdentity";
 import { advanceProgress, nextUnitIndex } from "./lib/bookPicks";
 import { EXTENSION_GUID_PREFIX } from "./lib/externalApi";
 import { readerProviders } from "./lib/readerAI";
@@ -398,6 +401,41 @@ export const createBookArticle = internalMutation({
   ) => {
     const row = await liveImport(ctx, importId);
     if (!row || row.userId !== article.userId) return null;
+    if (url) {
+      const existing = await findImportArticle(ctx, article.userId, url, guid);
+      if (existing) {
+        if (existing.extractionStatus === "extracted") {
+          await markImportReady(ctx, row, {
+            articleId: existing._id,
+            title: existing.title,
+            created: false,
+          });
+          return null;
+        }
+        if (
+          existing.extractionStatus === "failed" &&
+          !existing.content &&
+          !existing.contentHtml &&
+          existing.bookUnitCount === undefined
+        ) {
+          await ctx.db.patch("articles", existing._id, {
+            title: article.title,
+            author: article.author,
+            excerpt: article.excerpt,
+            pageCount: article.pageCount,
+            wordCount: article.wordCount,
+            estimatedReadMinutes: article.estimatedReadMinutes,
+            uploadedFileName: fileName,
+            bookUnitCount: outline.length,
+            bookOutline: outline,
+          });
+          await ctx.db.patch("documentImports", importId, {
+            partialArticleId: existing._id,
+          });
+          return existing._id;
+        }
+      }
+    }
     const articleId = await ctx.db.insert("articles", {
       ...article,
       guid,
@@ -427,7 +465,10 @@ export const addUnits = internalMutation({
     const row = await liveImport(ctx, args.importId);
     const article = await ownedArticle(ctx, args.articleId, args.userId);
     if (row?.partialArticleId !== args.articleId || !article) return false;
-    if (article.extractionStatus !== "pending")
+    if (
+      article.extractionStatus !== "pending" &&
+      article.extractionStatus !== "failed"
+    )
       throw new Error("Book not found");
     for (const unit of args.units) {
       const id = await ctx.db.insert("bookUnits", {
@@ -461,10 +502,18 @@ export const finishBook = internalMutation({
     const row = await liveImport(ctx, args.importId);
     const article = await ownedArticle(ctx, args.articleId, args.userId);
     if (row?.partialArticleId !== args.articleId || !article) return false;
-    if (article.extractionStatus !== "pending" || !article.bookUnitCount)
+    if (
+      (article.extractionStatus !== "pending" &&
+        article.extractionStatus !== "failed") ||
+      !article.bookUnitCount
+    )
       throw new Error("Book not found");
+    const wasPending = article.extractionStatus === "pending";
     await ctx.db.patch("articles", article._id, {
       extractionStatus: "extracted",
+      extractionFailure: undefined,
+      extractionRetryAt: undefined,
+      annotationStatus: "skipped",
       embedding: args.embedding,
       embeddedAt: args.embedding ? Date.now() : undefined,
     });
@@ -482,12 +531,17 @@ export const finishBook = internalMutation({
       article.url !== article.guid ||
       article.guid.startsWith(EXTENSION_GUID_PREFIX)
     ) {
-      await rememberImportIdentity(ctx, article, article.guid, article.url);
+      await rememberImportIdentity(
+        ctx,
+        article,
+        row.externalGuid ?? article.guid,
+        article.url,
+      );
     }
-    // Published and ready in one commit
     await markImportReady(ctx, row, {
       articleId: article._id,
       title: args.title,
+      created: wasPending,
       pages: args.pages,
       units: args.units,
       firstUnitTitle: args.firstUnitTitle,
@@ -556,11 +610,20 @@ export const discardBook = internalMutation({
       }
       const book = await bookRow(ctx, args.userId, args.articleId);
       if (book) await ctx.db.delete("books", book._id);
-      await ctx.db.delete("articles", args.articleId);
-      await ctx.scheduler.runAfter(0, internal.articleImportKeys.discard, {
-        userId: args.userId,
-        articleId: args.articleId,
-      });
+      if (article.extractionStatus === "failed") {
+        await ctx.db.patch("articles", args.articleId, {
+          bookUnitCount: undefined,
+          bookOutline: undefined,
+          uploadedFileName: undefined,
+          pageCount: undefined,
+        });
+      } else {
+        await ctx.db.delete("articles", args.articleId);
+        await ctx.scheduler.runAfter(0, internal.articleImportKeys.discard, {
+          userId: args.userId,
+          articleId: args.articleId,
+        });
+      }
     }
     if (args.importId) {
       const row = await ctx.db.get("documentImports", args.importId);

@@ -3,6 +3,7 @@ import { v } from "convex/values";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { type ActionCtx, internalAction } from "../_generated/server";
+import { articleFitsStorage, prepareImportContent } from "../lib/importContent";
 import { excerptOf, fitsInStorage, ingestArticle } from "../lib/ingest";
 import {
   type ExtractedPdf,
@@ -51,10 +52,28 @@ export const run = internalAction({
       const html = blocksToHtml(doc.blocks).toWellFormed();
       const text = blocksToText(doc.blocks).toWellFormed();
 
-      if (fitsInStorage(html, text)) {
+      const url = row.sourceUrl ?? `upload:${args.importId}`;
+      const guid = row.externalGuid ?? `upload:${args.importId}`;
+      const prepared = fitsInStorage(html, text)
+        ? prepareImportContent(html)
+        : null;
+      const fitsAsSingleArticle =
+        prepared !== null &&
+        articleFitsStorage({
+          userId: row.userId,
+          guid: guid.toWellFormed(),
+          url: url.toWellFormed(),
+          title,
+          author: doc.author?.toWellFormed(),
+          ...prepared,
+          uploadedFileName: row.fileName.toWellFormed(),
+          pageCount: doc.pageCount,
+        });
+
+      if (fitsAsSingleArticle) {
         const articleId = await ingestArticle(ctx, row.userId, {
-          url: row.sourceUrl ?? `upload:${args.importId}`,
-          guid: row.externalGuid ?? `upload:${args.importId}`,
+          url,
+          guid,
           title,
           html,
           author: doc.author,
