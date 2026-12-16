@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { GET, POST } from "./route";
+import { DELETE, GET, POST } from "./route";
 
 const ctx = { params: Promise.resolve({ path: ["articles"] }) };
 
@@ -57,6 +57,42 @@ describe("public API v1 proxy", () => {
     expect(res.headers.get("Cache-Control")).toBe("no-store");
     expect(fetch).toHaveBeenCalledWith(
       "https://fixture.convex.site/api/v1/articles?limit=10",
+      expect.objectContaining({ method: "POST" }),
+    );
+  });
+
+  it("forwards nested highlight delete and PDF upload URL paths", async () => {
+    const del = await DELETE(
+      new Request(
+        "https://reader.bhekani.com/api/v1/articles/art1/highlights/hl1",
+        {
+          method: "DELETE",
+          headers: { Authorization: "Bearer mrg_test" },
+        },
+      ),
+      {
+        params: Promise.resolve({
+          path: ["articles", "art1", "highlights", "hl1"],
+        }),
+      },
+    );
+    expect(del.status).toBe(200);
+    expect(fetch).toHaveBeenCalledWith(
+      "https://fixture.convex.site/api/v1/articles/art1/highlights/hl1",
+      expect.objectContaining({ method: "DELETE" }),
+    );
+
+    const pdf = await POST(
+      new Request("https://reader.bhekani.com/api/v1/pdfs/upload-url", {
+        method: "POST",
+        headers: { Authorization: "Bearer mrg_test" },
+        body: '{"sha256":"abc","size":10}',
+      }),
+      { params: Promise.resolve({ path: ["pdfs", "upload-url"] }) },
+    );
+    expect(pdf.status).toBe(200);
+    expect(fetch).toHaveBeenCalledWith(
+      "https://fixture.convex.site/api/v1/pdfs/upload-url",
       expect.objectContaining({ method: "POST" }),
     );
   });

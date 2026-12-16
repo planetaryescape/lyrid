@@ -1,6 +1,6 @@
 # A PDF cannot be saved from the browser
 
-Status: open. Raised on 2026-12-14 while building the Chromium extension.
+Status: done, 2026-12-16. Added `POST /api/v1/pdfs/upload-url`, `POST /api/v1/pdfs`, and `GET /api/v1/pdfs/{importId}` backed by the existing 60 MB / 1,500-page `documentImports` + `actions/importPdf` pipeline, preserving source URL and extension external ID for deduplication and undo. In Chromium, `extract.ts` reads the open PDF tab with `credentials: "include"` so PDFs behind sign-in work; scanned PDFs are refused honestly with the same rule as the reader's add menu. The text below describes the gap before the fix.
 
 ## What is missing
 

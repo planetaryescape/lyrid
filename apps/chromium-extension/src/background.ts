@@ -8,7 +8,16 @@ import { Layer, ManagedRuntime, Result, Schema } from "effect";
 import { FetchHttpClient, HttpClient } from "effect/http";
 import { identityLayer, permissionLayer, storageLayer } from "./chromium";
 import { Controller, execute } from "./controller";
-import { type CardState, extractionMessage } from "./protocol";
+import {
+  type CardState,
+  extractionMessage,
+  type SelectionQuote,
+} from "./protocol";
+
+const MENU_HIGHLIGHT = "marginalia-highlight";
+const MENU_SAVE_LINK = "marginalia-save-link";
+const PDF_POLL_INTERVAL_MS = 750;
+const PDF_POLL_TIMEOUT_MS = 25_000;
 
 const httpLayer = FetchHttpClient.layer.pipe(
   Layer.provide([
@@ -35,15 +44,38 @@ const runtime = ManagedRuntime.make(
 const run = (input: unknown) => runtime.runPromise(execute(input));
 
 type Extraction =
-  | { readonly ok: true; readonly page: Extracted }
+  | {
+      readonly ok: true;
+      readonly kind: "article";
+      readonly page: Extracted;
+      readonly selection?: SelectionQuote;
+    }
+  | {
+      readonly ok: true;
+      readonly kind: "pdf";
+      readonly fileName: string;
+      readonly storageId: string;
+    }
   | {
       readonly ok: false;
-      readonly reason: "pdf" | "short" | "large" | "changed";
+      readonly reason:
+        | "pdf_large"
+        | "pdf_failed"
+        | "short"
+        | "large"
+        | "changed";
+      readonly detail?: string;
+      readonly selection?: SelectionQuote;
     };
 
-const waiting = new Map<number, (arrival: Arrival) => void>();
+type Waiter = {
+  resolve: (arrival: Arrival) => void;
+  extend: (ms: number) => void;
+};
 
-/** The address a save and a lookup share: no fragment, no trailing spaces. */
+const waiting = new Map<number, Waiter>();
+const grantedUploadUrls = new Map<number, { url: string; uploadUrl: string }>();
+
 function address(value: string): string {
   try {
     const url = new URL(value);
@@ -54,20 +86,47 @@ function address(value: string): string {
   }
 }
 
+function sleep(ms: number) {
+  return new Promise<void>((resolve) => setTimeout(resolve, ms));
+}
+
+function decodeBase64(data: string): Uint8Array {
+  const binary = atob(data);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
 async function extract(tabId: number, expected: string): Promise<Extraction> {
   const arrived = new Promise<Extraction>((resolve) => {
-    const timer = setTimeout(() => {
+    let timer = setTimeout(() => {
       waiting.delete(tabId);
       resolve({ ok: false, reason: "short" });
     }, 15_000);
-    waiting.set(tabId, (arrival) => {
+    const finish = (arrival: Arrival) => {
       clearTimeout(timer);
       waiting.delete(tabId);
+      grantedUploadUrls.delete(tabId);
       resolve(
         address(arrival.url) === address(expected)
           ? arrival.value
           : { ok: false, reason: "changed" },
       );
+    };
+    waiting.set(tabId, {
+      resolve: finish,
+      extend: (ms: number) => {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          waiting.delete(tabId);
+          grantedUploadUrls.delete(tabId);
+          resolve({
+            ok: false,
+            reason: "pdf_failed",
+            detail: "Uploading this PDF timed out.",
+          });
+        }, ms);
+      },
     });
   });
   try {
@@ -76,7 +135,7 @@ async function extract(tabId: number, expected: string): Promise<Extraction> {
       files: ["extract.js"],
     });
   } catch {
-    waiting.get(tabId)?.({
+    waiting.get(tabId)?.resolve({
       url: expected,
       value: { ok: false, reason: "short" },
     });
@@ -95,9 +154,7 @@ async function showCard(tabId: number, state: CardState) {
         files: ["card.js"],
       });
       await chrome.tabs.sendMessage(tabId, message);
-    } catch {
-      // The page may forbid injection; the save still happened.
-    }
+    } catch {}
   }
 }
 
@@ -114,6 +171,147 @@ function failedSave(
   return { kind: "error", message: reply.message };
 }
 
+async function finishPdfImport(
+  tabId: number,
+  url: string,
+  binding: string,
+  origin: string,
+  fileName: string,
+  storageId: string,
+) {
+  await showCard(tabId, {
+    kind: "saving",
+    title: fileName,
+    detail: "Reading PDF in Marginalia…",
+  });
+  const started = await run({
+    type: "startPdf",
+    storageId,
+    fileName,
+    url,
+  });
+  if (!started.ok || !started.pdfStart) {
+    await showCard(tabId, failedSave(started, origin));
+    return;
+  }
+  if (started.pdfStart.status === "ready") {
+    badgeCache.set(`${binding}\n${url}`, { saved: true, at: Date.now() });
+    setBadge(tabId, true);
+    await showCard(tabId, {
+      kind: "saved",
+      id: "",
+      title: started.pdfStart.title,
+      readUrl: started.pdfStart.readUrl,
+    });
+    return;
+  }
+
+  const importId = started.pdfStart.importId;
+  const externalId = started.itemId;
+  const deadline = Date.now() + PDF_POLL_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    await sleep(PDF_POLL_INTERVAL_MS);
+    const polled = await run({
+      type: "pdfStatus",
+      importId,
+      ...(externalId ? { externalId } : {}),
+    });
+    if (!polled.ok || !polled.pdfStatus) {
+      await showCard(tabId, failedSave(polled, origin));
+      return;
+    }
+    const status = polled.pdfStatus;
+    if (status.status === "ready" && status.readUrl) {
+      badgeCache.set(`${binding}\n${url}`, { saved: true, at: Date.now() });
+      setBadge(tabId, true);
+      await showCard(tabId, {
+        kind: "saved",
+        id: polled.itemId ?? "",
+        title: status.title || fileName,
+        readUrl: status.readUrl,
+      });
+      return;
+    }
+    if (status.status === "failed") {
+      await showCard(tabId, {
+        kind: "unsupported",
+        title: "This PDF couldn't be saved",
+        detail:
+          status.error || "Open it in Marginalia's add menu to check the file.",
+        readerUrl: origin,
+      });
+      return;
+    }
+  }
+
+  await showCard(tabId, {
+    kind: "saved",
+    id: "",
+    title: fileName,
+    readUrl: origin,
+  });
+}
+
+async function ensureConnected(tabId: number) {
+  const status = await run({ type: "status" });
+  if (!status.ok) {
+    await showCard(tabId, {
+      kind: "error",
+      message:
+        status.message ||
+        "The extension's storage could not be read. Nothing was saved.",
+    });
+    return null;
+  }
+  const origin = status.view?.origin ?? "";
+  if (!origin) {
+    await new Promise<void>((resolve) =>
+      chrome.runtime.openOptionsPage(resolve),
+    );
+    return null;
+  }
+  return { origin, binding: status.view?.binding ?? "" };
+}
+
+function refusalCard(
+  extracted: Extract<Extraction, { ok: false }>,
+  origin: string,
+): CardState {
+  if (extracted.reason === "pdf_large" || extracted.reason === "pdf_failed") {
+    return {
+      kind: "unsupported",
+      title: "This PDF couldn't be saved",
+      detail:
+        extracted.detail ||
+        "Open it in Marginalia's add menu to keep its text and page numbers.",
+      readerUrl: origin,
+    };
+  }
+  if (extracted.reason === "changed") {
+    return {
+      kind: "unsupported",
+      title: "The page changed before it saved",
+      detail: "Nothing was saved. Open the article again and save it.",
+      readerUrl: origin,
+    };
+  }
+  if (extracted.reason === "large") {
+    return {
+      kind: "unsupported",
+      title: "This article is too large to save",
+      detail: "Extracted article exceeds the 2 MB request limit.",
+      readerUrl: origin,
+    };
+  }
+  return {
+    kind: "unsupported",
+    title: "No article text here",
+    detail:
+      "Marginalia keeps the article itself, not feeds, apps or browser pages.",
+    readerUrl: origin,
+  };
+}
+
 async function saveTab(tabId: number, rawUrl: string) {
   const url = address(rawUrl);
   if (!Schema.is(httpUrlSchema)(url)) {
@@ -124,23 +322,10 @@ async function saveTab(tabId: number, rawUrl: string) {
     });
     return;
   }
-  const status = await run({ type: "status" });
-  if (!status.ok) {
-    await showCard(tabId, {
-      kind: "error",
-      message:
-        status.message ||
-        "The extension's storage could not be read. Nothing was saved.",
-    });
-    return;
-  }
-  const origin = status.view?.origin ?? "";
-  if (!origin) {
-    await new Promise<void>((resolve) =>
-      chrome.runtime.openOptionsPage(resolve),
-    );
-    return;
-  }
+  const reader = await ensureConnected(tabId);
+  if (!reader) return;
+  const { origin, binding } = reader;
+
   await showCard(tabId, { kind: "saving", title: "" });
 
   const lookup = await run({ type: "lookup", url });
@@ -148,47 +333,45 @@ async function saveTab(tabId: number, rawUrl: string) {
     await showCard(tabId, failedSave(lookup, origin));
     return;
   }
-  if (lookup.saved) {
+  if (lookup.saved && !lookup.saved.needsText) {
+    let hasSelection = false;
+    try {
+      const results = await chrome.scripting.executeScript({
+        target: { tabId },
+        func: () => Boolean(window.getSelection()?.toString().trim()),
+      });
+      hasSelection = Boolean(results[0]?.result);
+    } catch {
+      hasSelection = false;
+    }
     await showCard(tabId, {
       kind: "already",
       title: lookup.saved.title,
       readUrl: lookup.saved.readUrl,
       notes: lookup.saved.notes,
       marks: lookup.saved.marks,
+      ...(hasSelection ? { hasSelection: true } : {}),
     });
     return;
   }
 
   const extracted = await extract(tabId, url);
   if (!extracted.ok) {
-    const refusal: CardState =
-      extracted.reason === "pdf"
-        ? {
-            kind: "unsupported",
-            title: "PDFs aren't saved from the browser yet",
-            detail:
-              "Open it in Marginalia's add menu to keep its text and page numbers.",
-            readerUrl: origin,
-          }
-        : extracted.reason === "changed"
-          ? {
-              kind: "unsupported",
-              title: "The page changed before it saved",
-              detail: "Nothing was saved. Open the article again and save it.",
-              readerUrl: origin,
-            }
-          : {
-              kind: "unsupported",
-              title: "No article text here",
-              detail:
-                "Marginalia keeps the article itself, not feeds, apps or browser pages.",
-              readerUrl: origin,
-            };
-    await showCard(tabId, refusal);
+    await showCard(tabId, refusalCard(extracted, origin));
+    return;
+  }
+  if (extracted.kind === "pdf") {
+    await finishPdfImport(
+      tabId,
+      url,
+      binding,
+      origin,
+      extracted.fileName,
+      extracted.storageId,
+    );
     return;
   }
 
-  const binding = status.view?.binding ?? "";
   const page: Extracted = { ...extracted.page, url };
   const queued = await run({ type: "enqueue", page, binding });
   if (!queued.ok) {
@@ -219,6 +402,227 @@ async function saveTab(tabId: number, rawUrl: string) {
     });
 }
 
+async function highlightTabSelection(
+  tabId: number,
+  rawUrl: string,
+  fallbackText?: string,
+) {
+  const url = address(rawUrl);
+  if (!Schema.is(httpUrlSchema)(url)) {
+    await showCard(tabId, {
+      kind: "unsupported",
+      title: "This page can't be highlighted",
+      detail: "Marginalia highlights passages in web articles.",
+    });
+    return;
+  }
+  const reader = await ensureConnected(tabId);
+  if (!reader) return;
+  const { origin, binding } = reader;
+
+  await showCard(tabId, {
+    kind: "saving",
+    title: "Highlighting passage…",
+  });
+
+  const lookup = await run({ type: "lookup", url });
+  if (!lookup.ok) {
+    await showCard(tabId, failedSave(lookup, origin));
+    return;
+  }
+
+  const extracted = await extract(tabId, url);
+  const selectedText =
+    (extracted.ok && extracted.kind === "article"
+      ? extracted.selection?.text
+      : !extracted.ok
+        ? extracted.selection?.text
+        : undefined) ??
+    fallbackText?.replace(/\s+/g, " ").trim() ??
+    "";
+  const prefix =
+    extracted.ok && extracted.kind === "article"
+      ? extracted.selection?.prefix
+      : !extracted.ok
+        ? extracted.selection?.prefix
+        : undefined;
+  const suffix =
+    extracted.ok && extracted.kind === "article"
+      ? extracted.selection?.suffix
+      : !extracted.ok
+        ? extracted.selection?.suffix
+        : undefined;
+
+  if (!selectedText) {
+    await showCard(tabId, {
+      kind: "unsupported",
+      title: "No passage selected",
+      detail: "Select a passage in the article before highlighting.",
+    });
+    return;
+  }
+
+  let articleId =
+    lookup.saved && !lookup.saved.needsText
+      ? lookup.saved.articleId
+      : undefined;
+  let readUrl =
+    lookup.saved && !lookup.saved.needsText ? lookup.saved.readUrl : undefined;
+
+  if (!articleId) {
+    if (!extracted.ok) {
+      await showCard(tabId, refusalCard(extracted, origin));
+      return;
+    }
+    if (extracted.kind === "pdf") {
+      await finishPdfImport(
+        tabId,
+        url,
+        binding,
+        origin,
+        extracted.fileName,
+        extracted.storageId,
+      );
+      return;
+    }
+    const page: Extracted = { ...extracted.page, url };
+    const queued = await run({ type: "enqueue", page, binding });
+    if (!queued.ok) {
+      await showCard(tabId, { kind: "error", message: queued.message });
+      return;
+    }
+    const added = queued.view?.items.at(-1);
+    await run({ type: "pump" });
+    const after = await run({ type: "status" });
+    const item = added
+      ? after.view?.items.find((value) => value.id === added.id)
+      : undefined;
+    if (!item?.readUrl) {
+      await showCard(tabId, {
+        kind: "queued",
+        id: added?.id ?? "",
+        title: added?.title ?? page.title,
+        detail:
+          "Saved for later. Highlight this passage in Marginalia once it finishes sending.",
+      });
+      return;
+    }
+    readUrl = item.readUrl;
+    articleId = new URL(item.readUrl).pathname.split("/").pop();
+    badgeCache.set(`${binding}\n${url}`, { saved: true, at: Date.now() });
+    setBadge(tabId, true);
+  }
+
+  if (!articleId) {
+    await showCard(tabId, {
+      kind: "error",
+      message: "Couldn't locate the saved article for this highlight.",
+      readerUrl: origin,
+    });
+    return;
+  }
+
+  const marked = await run({
+    type: "highlight",
+    articleId,
+    text: selectedText,
+    ...(prefix ? { prefix } : {}),
+    ...(suffix ? { suffix } : {}),
+  });
+  if (!marked.ok || !marked.highlight) {
+    if (marked.reason === "passage_not_found") {
+      await showCard(tabId, {
+        kind: "unsupported",
+        title: "Passage not in saved article",
+        detail:
+          "That text isn't part of the saved article body. Open it in Marginalia to mark inside the article.",
+        readerUrl: readUrl ?? origin,
+      });
+      return;
+    }
+    await showCard(tabId, failedSave(marked, origin));
+    return;
+  }
+
+  badgeCache.set(`${binding}\n${url}`, { saved: true, at: Date.now() });
+  setBadge(tabId, true);
+  await showCard(tabId, {
+    kind: "highlighted",
+    articleId: marked.highlight.articleId,
+    highlightId: marked.highlight.id,
+    title: marked.highlight.title,
+    quote: marked.highlight.text,
+    readUrl: marked.highlight.readUrl,
+  });
+}
+
+async function saveLinkFromTab(tabId: number, rawLinkUrl: string) {
+  const linkUrl = address(rawLinkUrl);
+  if (!Schema.is(httpUrlSchema)(linkUrl)) {
+    await showCard(tabId, {
+      kind: "unsupported",
+      title: "This link can't be saved",
+      detail: "Marginalia saves public web links.",
+    });
+    return;
+  }
+  const reader = await ensureConnected(tabId);
+  if (!reader) return;
+  const { origin, binding } = reader;
+
+  await showCard(tabId, {
+    kind: "saving",
+    title: "Saving link…",
+    detail: "Reading the linked page in Marginalia…",
+  });
+
+  const saved = await run({ type: "saveLink", url: linkUrl });
+  if (!saved.ok || !saved.link) {
+    if (saved.reason === "invalid") {
+      await showCard(tabId, {
+        kind: "unsupported",
+        title: "This link can't be saved directly",
+        detail: saved.message,
+        readerUrl: origin,
+      });
+      return;
+    }
+    await showCard(tabId, failedSave(saved, origin));
+    return;
+  }
+
+  const receipt = saved.link;
+  if (!receipt.created && !receipt.needsText) {
+    await showCard(tabId, {
+      kind: "already",
+      title: receipt.title,
+      readUrl: receipt.readUrl,
+      notes: receipt.notes ?? 0,
+      marks: receipt.marks ?? 0,
+    });
+    return;
+  }
+
+  badgeCache.set(`${binding}\n${linkUrl}`, { saved: true, at: Date.now() });
+  if (receipt.needsText) {
+    await showCard(tabId, {
+      kind: "savedLink",
+      id: saved.itemId ?? "",
+      title: receipt.title,
+      detail:
+        "Marginalia couldn't read that page directly. Open it and click Marginalia to save the full text.",
+      readUrl: receipt.readUrl,
+    });
+    return;
+  }
+  await showCard(tabId, {
+    kind: "saved",
+    id: saved.itemId ?? "",
+    title: receipt.title,
+    readUrl: receipt.readUrl,
+  });
+}
+
 async function undo(
   id: string,
   tabId: number,
@@ -229,6 +633,17 @@ async function undo(
     const status = await run({ type: "status" });
     badgeCache.delete(`${status.view?.binding ?? ""}\n${address(url)}`);
     setBadge(tabId, false);
+    return { kind: "removed", message: reply.message };
+  }
+  return { kind: "error", message: reply.message };
+}
+
+async function undoHighlight(
+  articleId: string,
+  highlightId: string,
+): Promise<CardState> {
+  const reply = await run({ type: "undoHighlight", articleId, highlightId });
+  if (reply.undo === "removed") {
     return { kind: "removed", message: reply.message };
   }
   return { kind: "error", message: reply.message };
@@ -284,7 +699,7 @@ async function refreshBadge(tabId: number, rawUrl: string) {
   if (!lookup.ok) return;
   const after = await run({ type: "status" });
   if ((after.view?.binding ?? "") !== binding) return;
-  const saved = Boolean(lookup.saved);
+  const saved = Boolean(lookup.saved && !lookup.saved.needsText);
   badgeCache.set(key, { saved, at: Date.now() });
   setBadge(tabId, saved);
 }
@@ -327,10 +742,10 @@ chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
 
 const saving = new Set<number>();
 
-function save(tabId: number, url: string) {
+function withTabLock(tabId: number, work: () => Promise<void>) {
   if (saving.has(tabId)) return;
   saving.add(tabId);
-  saveTab(tabId, url)
+  work()
     .catch(() =>
       showCard(tabId, {
         kind: "error",
@@ -340,9 +755,47 @@ function save(tabId: number, url: string) {
     .finally(() => saving.delete(tabId));
 }
 
+function save(tabId: number, url: string) {
+  withTabLock(tabId, () => saveTab(tabId, url));
+}
+
 chrome.action.onClicked.addListener((tab) => {
   if (tab.id === undefined) return;
   save(tab.id, tab.url ?? "");
+});
+
+chrome.commands?.onCommand.addListener((command, tab) => {
+  if (command !== "highlight-selection" || tab?.id === undefined) return;
+  const tabId = tab.id;
+  withTabLock(tabId, () => highlightTabSelection(tabId, tab.url ?? ""));
+});
+
+function setupContextMenus() {
+  if (!chrome.contextMenus) return;
+  chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.create({
+      id: MENU_HIGHLIGHT,
+      title: "Highlight in Marginalia",
+      contexts: ["selection"],
+    });
+    chrome.contextMenus.create({
+      id: MENU_SAVE_LINK,
+      title: "Save link to Marginalia",
+      contexts: ["link"],
+    });
+  });
+}
+
+chrome.contextMenus?.onClicked.addListener((info, tab) => {
+  if (tab?.id === undefined) return;
+  const tabId = tab.id;
+  if (info.menuItemId === MENU_HIGHLIGHT) {
+    withTabLock(tabId, () =>
+      highlightTabSelection(tabId, tab.url ?? "", info.selectionText),
+    );
+  } else if (info.menuItemId === MENU_SAVE_LINK && info.linkUrl) {
+    withTabLock(tabId, () => saveLinkFromTab(tabId, info.linkUrl ?? ""));
+  }
 });
 
 type Arrival = { value: Extraction; url: string };
@@ -350,16 +803,131 @@ type Arrival = { value: Extraction; url: string };
 function extractionOf(input: unknown): Arrival | null {
   const message = Schema.decodeUnknownResult(extractionMessage)(input, strict);
   if (Result.isFailure(message)) return null;
-  return message.success.type === "extracted"
-    ? {
-        url: message.success.url,
-        value: { ok: true, page: message.success.page },
-      }
-    : {
-        url: message.success.url,
-        value: { ok: false, reason: message.success.reason },
-      };
+  if (message.success.type === "extracted") {
+    return {
+      url: message.success.url,
+      value: {
+        ok: true,
+        kind: "article",
+        page: message.success.page,
+        ...(message.success.selection
+          ? { selection: message.success.selection }
+          : {}),
+      },
+    };
+  }
+  if (message.success.type === "pdfUploaded") {
+    return {
+      url: message.success.url,
+      value: {
+        ok: true,
+        kind: "pdf",
+        fileName: message.success.fileName,
+        storageId: message.success.storageId,
+      },
+    };
+  }
+  return {
+    url: message.success.url,
+    value: {
+      ok: false,
+      reason: message.success.reason,
+      ...(message.success.detail ? { detail: message.success.detail } : {}),
+      ...(message.success.selection
+        ? { selection: message.success.selection }
+        : {}),
+    },
+  };
 }
+
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== "pdf-upload") return;
+  const sender = port.sender;
+  if (
+    sender?.id !== chrome.runtime.id ||
+    sender.tab?.id === undefined ||
+    sender.frameId !== 0
+  ) {
+    port.disconnect();
+    return;
+  }
+  const tabId = sender.tab.id;
+  let uploadUrl = "";
+  let totalBytes = 0;
+  let received = 0;
+  const chunks: Uint8Array[] = [];
+
+  port.onMessage.addListener((msg: unknown) => {
+    if (typeof msg !== "object" || msg === null || !("type" in msg)) return;
+    const event = msg as {
+      type: string;
+      url?: string;
+      uploadUrl?: string;
+      totalBytes?: number;
+      data?: string;
+    };
+    if (event.type === "start") {
+      const granted = grantedUploadUrls.get(tabId);
+      if (
+        !granted ||
+        !event.uploadUrl ||
+        granted.uploadUrl !== event.uploadUrl ||
+        address(sender.url ?? "") !== address(granted.url)
+      ) {
+        port.postMessage({ error: "Upload target wasn't authorized." });
+        port.disconnect();
+        return;
+      }
+      uploadUrl = granted.uploadUrl;
+      totalBytes = typeof event.totalBytes === "number" ? event.totalBytes : 0;
+      return;
+    }
+    if (event.type === "chunk" && typeof event.data === "string") {
+      const bytes = decodeBase64(event.data);
+      received += bytes.byteLength;
+      if (received > 25 * 1024 * 1024) {
+        port.postMessage({ error: "Upload exceeded fallback size limit." });
+        port.disconnect();
+        return;
+      }
+      chunks.push(bytes);
+      return;
+    }
+    if (event.type === "finish") {
+      grantedUploadUrls.delete(tabId);
+      if (!uploadUrl || (totalBytes > 0 && received !== totalBytes)) {
+        port.postMessage({ error: "Incomplete PDF upload." });
+        return;
+      }
+      const combined = new Uint8Array(received);
+      let offset = 0;
+      for (const chunk of chunks) {
+        combined.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      fetch(uploadUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/pdf" },
+        body: new Blob([combined], { type: "application/pdf" }),
+      })
+        .then(async (response) => {
+          if (!response.ok) {
+            port.postMessage({ error: "Couldn't upload this PDF." });
+            return;
+          }
+          const payload = (await response.json()) as { storageId?: unknown };
+          if (typeof payload.storageId === "string") {
+            port.postMessage({ storageId: payload.storageId });
+          } else {
+            port.postMessage({ error: "Unexpected upload response." });
+          }
+        })
+        .catch(() => {
+          port.postMessage({ error: "Couldn't upload this PDF." });
+        });
+    }
+  });
+});
 
 chrome.runtime.onMessage.addListener((input: unknown, sender, sendResponse) => {
   if (sender.id !== chrome.runtime.id) return false;
@@ -381,10 +949,47 @@ chrome.runtime.onMessage.addListener((input: unknown, sender, sendResponse) => {
   }
   if (sender.tab?.id === undefined || sender.frameId !== 0) return false;
   const tabId = sender.tab.id;
+  if (type === "pdfGrant") {
+    const payload = input as {
+      url?: unknown;
+      sha256?: unknown;
+      size?: unknown;
+    };
+    if (
+      typeof payload.url !== "string" ||
+      typeof payload.sha256 !== "string" ||
+      typeof payload.size !== "number" ||
+      address(sender.url ?? "") !== address(payload.url)
+    ) {
+      sendResponse({ ok: false, message: "Invalid PDF upload request." });
+      return false;
+    }
+    waiting.get(tabId)?.extend(120_000);
+    run({
+      type: "pdfUploadUrl",
+      sha256: payload.sha256,
+      size: payload.size,
+    }).then(
+      (reply) => {
+        if (reply.ok && reply.uploadUrl) {
+          grantedUploadUrls.set(tabId, {
+            url: payload.url as string,
+            uploadUrl: reply.uploadUrl,
+          });
+          sendResponse({ ok: true, uploadUrl: reply.uploadUrl });
+        } else {
+          sendResponse({ ok: false, message: reply.message });
+        }
+      },
+      () =>
+        sendResponse({ ok: false, message: "Couldn't start the PDF upload." }),
+    );
+    return true;
+  }
   const arrival = extractionOf(input);
   if (arrival) {
     if (address(sender.url ?? "") === address(arrival.url))
-      waiting.get(tabId)?.(arrival);
+      waiting.get(tabId)?.resolve(arrival);
     return false;
   }
   if (type === "open") {
@@ -416,8 +1021,23 @@ chrome.runtime.onMessage.addListener((input: unknown, sender, sendResponse) => {
     );
     return true;
   }
+  if (type === "undoHighlight") {
+    const articleId = (input as { articleId?: unknown }).articleId;
+    const highlightId = (input as { highlightId?: unknown }).highlightId;
+    if (typeof articleId !== "string" || typeof highlightId !== "string")
+      return false;
+    undoHighlight(articleId, highlightId).then(sendResponse, () =>
+      sendResponse({ kind: "error", message: "Undo didn't finish." }),
+    );
+    return true;
+  }
   if (type === "save") {
     save(tabId, sender.url ?? "");
+    sendResponse({ ok: true });
+    return false;
+  }
+  if (type === "highlightSelection") {
+    withTabLock(tabId, () => highlightTabSelection(tabId, sender.url ?? ""));
     sendResponse({ ok: true });
     return false;
   }
@@ -431,8 +1051,12 @@ chrome.alarms.create("outbox", { periodInMinutes: 1 });
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === "outbox") wake();
 });
-chrome.runtime.onStartup.addListener(wake);
+chrome.runtime.onStartup.addListener(() => {
+  setupContextMenus();
+  wake();
+});
 chrome.runtime.onInstalled.addListener((details) => {
+  setupContextMenus();
   wake();
   if (details.reason === "install") void chrome.runtime.openOptionsPage();
 });

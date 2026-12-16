@@ -1,10 +1,16 @@
 {
   "manifest_version": 3,
   "name": "Marginalia Capture",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Save what you read to Marginalia with one click.",
   "minimum_chrome_version": "120",
-  "permissions": ["activeTab", "scripting", "storage", "alarms"],
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage",
+    "alarms",
+    "contextMenus"
+  ],
   "optional_host_permissions": [
     "https://*/*",
     "http://localhost/*",
@@ -29,6 +35,10 @@
   "commands": {
     "_execute_action": {
       "suggested_key": { "default": "Alt+Shift+S", "mac": "Alt+Shift+S" }
+    },
+    "highlight-selection": {
+      "suggested_key": { "default": "Alt+Shift+H", "mac": "Alt+Shift+H" },
+      "description": "Highlight selected text in Marginalia"
     }
   },
   "options_ui": { "page": "options.html", "open_in_tab": true },
