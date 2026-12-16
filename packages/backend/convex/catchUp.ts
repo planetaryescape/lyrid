@@ -13,18 +13,15 @@ import {
   type QueryCtx,
   query,
 } from "./functions";
+import { BATCH_DELAY_MS, JOB_STAGGER_MS, PAGE } from "./lib/batchPacing";
 import { hasLibraryIndexText } from "./lib/importJobs";
 import { isDeviceAnswer } from "./lib/localContext";
 import { embeddingProvider } from "./lib/providers";
 import { readerProviders } from "./lib/readerAI";
 import { spendReaderLimit } from "./limits";
 
-/** Jobs queued per batch. */
-export const PAGE = 10;
-/** Wait between batches that queued work. */
-export const BATCH_DELAY_MS = 45_000;
-/** Spacing between the jobs of one batch. */
-export const JOB_STAGGER_MS = 3_000;
+export { BATCH_DELAY_MS, JOB_STAGGER_MS, PAGE };
+
 /** Non-empty pages checked per step when they hold nothing to do. */
 const SCAN_PAGES = 5;
 const MAX_DOCUMENT_BYTES = 1024 * 1024;

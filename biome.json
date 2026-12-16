@@ -32,7 +32,8 @@
       },
       "suspicious": {
         "noExplicitAny": "off",
-        "noArrayIndexKey": "off"
+        "noArrayIndexKey": "off",
+        "noImportCycles": "error"
       },
       "style": {
         "noNonNullAssertion": "off"

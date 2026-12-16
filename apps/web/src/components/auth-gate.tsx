@@ -47,6 +47,15 @@ import {
 } from "@/lib/reader-settings";
 import { useReaderTheme } from "@/lib/use-reader-theme";
 
+function preloadShell() {
+  return Promise.allSettled([
+    import("@/components/note-editor"),
+    import("@/components/site-header"),
+    import("@/components/desk/desk"),
+    import("@/components/idea-map"),
+  ]);
+}
+
 export const ALREADY_SIGNED_IN =
   "You're already signed in. Sign out to use an invite link.";
 
@@ -253,6 +262,7 @@ function ReaderAccessGate({
         client={convexClient}
         reader={openReader}
         offlineMode={!liveReaderSession}
+        preloadShell={preloadShell}
       >
         <OwnerOnboardingGate owner={liveReaderSession?.isOwner ?? false}>
           {children}

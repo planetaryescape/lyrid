@@ -37,6 +37,7 @@ async function askForImage(
 export function createConvexOfflineAdapter(
   convex: ConvexReactClient,
   readerId: string,
+  preloadShell?: () => Promise<unknown>,
 ): OfflineSyncAdapter {
   const sendCheckpoint = async (snapshot: ReadingCheckpoint) => {
     await convex.mutation(api.readingActivity.checkpoint, snapshot);
@@ -218,6 +219,6 @@ export function createConvexOfflineAdapter(
     },
 
     imageCache: () => browserImageCache(askForImage),
-    warmShellRoutes,
+    warmShellRoutes: () => warmShellRoutes(preloadShell),
   };
 }

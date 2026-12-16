@@ -123,11 +123,13 @@ export function OfflineProvider({
   client,
   reader,
   offlineMode,
+  preloadShell,
 }: {
   children: ReactNode;
   client: ConvexReactClient | null;
   reader: OfflineSession | null;
   offlineMode: boolean;
+  preloadShell?: () => Promise<unknown>;
 }) {
   const isOnline = useIsOnline();
   const [syncing, setSyncing] = useState(false);
@@ -154,8 +156,10 @@ export function OfflineProvider({
   const abortRef = useRef<AbortController | null>(null);
   const adapter = useMemo(
     () =>
-      client && readerId ? createConvexOfflineAdapter(client, readerId) : null,
-    [client, readerId],
+      client && readerId
+        ? createConvexOfflineAdapter(client, readerId, preloadShell)
+        : null,
+    [client, readerId, preloadShell],
   );
   const canSync = Boolean(readerId && adapter && !offlineMode && isOnline);
 
