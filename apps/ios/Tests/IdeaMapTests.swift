@@ -662,4 +662,85 @@ import XCTest
     XCTAssertEqual(model.detail?.text, "Fallback detail")
     XCTAssertNil(model.issue)
   }
+
+  func testSingleNodeBaseDoesNotCollapseMapWhileSemanticNeighboursHydrate() async throws {
+    let reader = AccountReader()
+    reader.owner = "reader"
+    let model = IdeaMapModel()
+    let graphA = """
+      {"centre":"vault:a.md","nodes":[
+        {"key":"vault:a.md","label":"Prayer","kind":"vault","hop":0,"via":"c1"},
+        {"key":"vault:b.md","label":"Screwtape","kind":"vault","hop":1,"via":"c2"}
+      ],"edges":[
+        {"id":"ab","a":"vault:a.md","b":"vault:b.md","needsAi":true,"reasons":[]}
+      ]}
+      """
+    let baseB = """
+      {"centre":"vault:b.md","nodes":[
+        {"key":"vault:b.md","label":"Screwtape","kind":"vault","hop":0,"via":"c2"}
+      ],"edges":[]}
+      """
+    let expandedB = """
+      {"centre":"vault:b.md","nodes":[
+        {"key":"vault:b.md","label":"Screwtape","kind":"vault","hop":0,"via":"c2"},
+        {"key":"vault:c.md","label":"Problem of Pain","kind":"vault","hop":1,"via":"c3"}
+      ],"edges":[
+        {"id":"bc","a":"vault:b.md","b":"vault:c.md","needsAi":true,"reasons":[]}
+      ]}
+      """
+    let detailA = """
+      {"key":"vault:a.md","kind":"vault","text":"Prayer text","createdAt":100,"canWrite":false}
+      """
+    let detailB = """
+      {"key":"vault:b.md","kind":"vault","text":"Screwtape text","createdAt":200,"canWrite":false}
+      """
+    let (similarStarted, signalStarted) = AsyncStream.makeStream(of: Void.self)
+    var startedIter = similarStarted.makeAsyncIterator()
+    let (releaseSimilar, signalRelease) = AsyncStream.makeStream(of: Void.self)
+    var releaseIter = releaseSimilar.makeAsyncIterator()
+
+    reader.transport = { _, path, args in
+      switch path {
+      case "ideaGraph:graph":
+        if args["centre"] as? String == "vault:b.md" {
+          if args["similar"] != nil { return Data(expandedB.utf8) }
+          return Data(baseB.utf8)
+        }
+        return Data(graphA.utf8)
+      case "ideaGraph:node":
+        if args["key"] as? String == "vault:b.md" { return Data(detailB.utf8) }
+        return Data(detailA.utf8)
+      case "actions/ideaNeighbours:similar":
+        if args["key"] as? String == "vault:b.md" {
+          signalStarted.yield()
+          _ = await releaseIter.next()
+          return Data(#"[{"key":"vault:c.md","via":"c3"}]"#.utf8)
+        }
+        return Data("[]".utf8)
+      default: throw ReaderError.service
+      }
+    }
+
+    await model.load(reader)
+    XCTAssertEqual(model.graph?.nodes.count, 2)
+
+    let nav = Task {
+      await model.load(reader, target: .init(key: "vault:b.md", via: "c2"))
+    }
+    _ = await startedIter.next()
+
+    XCTAssertEqual(model.graph?.centre, "vault:b.md")
+    XCTAssertEqual(model.graph?.nodes.count, 2)
+    XCTAssertEqual(model.detail?.text, "Screwtape text")
+    XCTAssertTrue(model.refreshing)
+
+    signalRelease.yield()
+    await nav.value
+
+    XCTAssertEqual(model.graph?.centre, "vault:b.md")
+    XCTAssertEqual(model.graph?.nodes.map(\.key), ["vault:b.md", "vault:c.md"])
+    XCTAssertFalse(model.refreshing)
+    signalStarted.finish()
+    signalRelease.finish()
+  }
 }

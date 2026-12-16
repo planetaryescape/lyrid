@@ -50,7 +50,11 @@ function detailCacheKey(key: string, via?: string) {
   return `${key}:${via ?? ""}`;
 }
 
-function optimisticGraph(current: Graph, targetKey: string): Graph {
+function optimisticGraph(
+  current: Graph,
+  targetKey: string,
+  centreOverride?: GraphNode,
+): Graph {
   const direct = new Set<string>();
   for (const edge of current.edges) {
     if (edge.a === targetKey) direct.add(edge.b);
@@ -61,6 +65,7 @@ function optimisticGraph(current: Graph, targetKey: string): Graph {
     let hop: 0 | 1 | 2;
     if (node.key === targetKey) {
       hop = 0;
+      if (centreOverride) return { ...centreOverride, hop: 0 };
     } else if (direct.has(node.key) && ringCount < FIRST_RING_LIMIT) {
       ringCount += 1;
       hop = 1;
@@ -282,10 +287,36 @@ function SessionNotesGraph({
     response?.revision === ticket?.revision
       ? (response?.graph ?? undefined)
       : undefined;
-  const latestGraph = useLatest(snapshot ?? live);
+  const resolvedGraph = snapshot ?? live;
+  const latestGraph = useLatest(resolvedGraph);
+  const latestMultiNodeGraph = useLatest(
+    resolvedGraph && resolvedGraph.nodes.length > 1 ? resolvedGraph : undefined,
+  );
+  const similarSettled = Boolean(
+    similar &&
+      similar.sessionId === sessionId &&
+      similar.navigation === navigation &&
+      similar.for === (live?.centre ?? centre),
+  );
   const graph = useMemo(() => {
     if (snapshot) return snapshot;
-    if (live) return live;
+    if (live) {
+      if (
+        !pinned &&
+        live.centre &&
+        live.nodes.length <= 1 &&
+        !similarSettled &&
+        latestMultiNodeGraph?.nodes.some((n) => n.key === live.centre)
+      ) {
+        const liveCentreNode = live.nodes.find((n) => n.key === live.centre);
+        return optimisticGraph(
+          latestMultiNodeGraph,
+          live.centre,
+          liveCentreNode,
+        );
+      }
+      return live;
+    }
     if (
       centre &&
       latestGraph &&
@@ -295,7 +326,15 @@ function SessionNotesGraph({
       return optimisticGraph(latestGraph, centre);
     }
     return latestGraph;
-  }, [snapshot, live, centre, latestGraph]);
+  }, [
+    snapshot,
+    live,
+    pinned,
+    similarSettled,
+    latestMultiNodeGraph,
+    centre,
+    latestGraph,
+  ]);
   const graphCentre = graph?.centre ?? undefined;
   useEffect(() => setResolved(graphCentre), [graphCentre]);
   // The chosen idea was deleted: the server fell back to the latest note

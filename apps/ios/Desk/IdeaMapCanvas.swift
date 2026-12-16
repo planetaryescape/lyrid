@@ -289,9 +289,9 @@ struct IdeaMapCanvas: View {
         if !reduceMotion, let previousCentre, let nextCentre {
           traversed = TraversedEdge(from: previousCentre, to: nextCentre)
           trailTask = Task {
-            try? await Task.sleep(for: .milliseconds(460))
+            try? await Task.sleep(for: .milliseconds(520))
             guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.28)) {
+            withAnimation(.easeOut(duration: 0.3)) {
               traversed = nil
             }
           }
@@ -301,7 +301,7 @@ struct IdeaMapCanvas: View {
       } else {
         travel = .zero
       }
-      withAnimation(reduceMotion ? nil : .spring(duration: 0.38, bounce: 0.08)) {
+      withAnimation(reduceMotion ? nil : .spring(duration: 0.44, bounce: 0.06)) {
         displayed = graph
       }
     }
