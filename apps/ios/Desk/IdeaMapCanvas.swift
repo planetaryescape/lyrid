@@ -37,12 +37,75 @@ struct IdeaMapCanvas: View {
   let select: (IdeaGraph.Node) -> Void
   let explain: (IdeaGraph.Edge) -> Void
   let connect: (IdeaGraph.Node, IdeaGraph.Node) -> Void
+  private struct TraversedEdge: Equatable {
+    let from: String
+    let to: String
+
+    func matches(_ edge: IdeaGraph.Edge) -> Bool {
+      (edge.a == from && edge.b == to) || (edge.a == to && edge.b == from)
+    }
+  }
+
+  private struct LayoutSignature: Equatable {
+    let centre: String?
+    let nodes: [String]
+    let edges: [String]
+
+    init(_ graph: IdeaGraph) {
+      centre = graph.centre
+      nodes = graph.nodes.map { "\($0.key):\($0.hop ?? -1):\($0.label)" }
+      edges = graph.edges.map { "\($0.id):\($0.linked ? 1 : 0):\($0.needsAi ? 1 : 0):\($0.phrase)" }
+    }
+  }
+
   @Environment(\.verticalSizeClass) private var vertical
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @ScaledMetric(relativeTo: .caption) private var tall = 92.0
   @ScaledMetric(relativeTo: .caption2) private var band = 18.0
   @State private var width = 0.0
   @State private var dragScope = UUID().uuidString
+  @State private var displayed: IdeaGraph
+  @State private var travel: CGSize = .zero
+  @State private var traversed: TraversedEdge?
+  @State private var trailTask: Task<Void, Never>?
+
+  init(
+    graph: IdeaGraph,
+    minRows: Int = 3,
+    select: @escaping (IdeaGraph.Node) -> Void,
+    explain: @escaping (IdeaGraph.Edge) -> Void,
+    connect: @escaping (IdeaGraph.Node, IdeaGraph.Node) -> Void
+  ) {
+    self.graph = graph
+    self.minRows = minRows
+    self.select = select
+    self.explain = explain
+    self.connect = connect
+    _displayed = State(initialValue: graph)
+  }
+
+  static func travelOffset(from sourceSlot: Int?, to destinationSlot: Int = 7) -> CGSize {
+    guard let sourceSlot, sourceSlot != destinationSlot else { return .zero }
+    let dCol = Double(destinationSlot % 3 - sourceSlot % 3)
+    let dRow = Double(destinationSlot / 3 - sourceSlot / 3)
+    let length = hypot(dCol, dRow)
+    guard length > 0.01 else { return .zero }
+    let distance = min(64.0, max(44.0, length * 44.0))
+    return CGSize(
+      width: (dCol / length) * distance,
+      height: (dRow / length) * distance)
+  }
+
+  private var cardTransition: AnyTransition {
+    if reduceMotion { return .opacity }
+    return .asymmetric(
+      insertion: .offset(x: -travel.width, y: -travel.height)
+        .combined(with: .scale(scale: 0.92))
+        .combined(with: .opacity),
+      removal: .offset(x: travel.width, y: travel.height)
+        .combined(with: .scale(scale: 0.92))
+        .combined(with: .opacity))
+  }
 
   private var captioned: Bool { width >= 180 }
   private var card: Double { vertical == .compact ? tall * 0.84 : tall }
@@ -135,7 +198,7 @@ struct IdeaMapCanvas: View {
   }
 
   var body: some View {
-    let slots = graph.slots
+    let slots = displayed.slots
     let occupied = Set(slots.values)
     let top = (slots.values.min() ?? 7) / 3
     let bottom = (slots.values.max() ?? 7) / 3
@@ -149,7 +212,7 @@ struct IdeaMapCanvas: View {
     }
     ZStack {
       Canvas { context, _ in
-        for edge in graph.edges {
+        for edge in displayed.edges {
           guard let a = slots[edge.a], let b = slots[edge.b] else { continue }
           let pointA = point(a)
           let pointB = point(b)
@@ -167,14 +230,19 @@ struct IdeaMapCanvas: View {
             line.move(to: segment.start)
             line.addLine(to: segment.end)
           }
-          let alpha: Double = edge.linked ? 0.65 : (a == 7 || b == 7 ? 0.42 : 0.22)
+          let isTraversed = !reduceMotion && (traversed?.matches(edge) ?? false)
+          let alpha: Double =
+            isTraversed
+            ? 0.92
+            : edge.linked ? 0.65 : (a == 7 || b == 7 ? 0.42 : 0.22)
           context.stroke(
             line, with: .color(DeskColor.ink.opacity(alpha)),
             style: StrokeStyle(
-              lineWidth: edge.linked ? 1.5 : 1, lineCap: .round,
-              dash: edge.needsAi ? [3, 4] : []))
-          if edge.linked {
-            let dotSize: Double = 4
+              lineWidth: isTraversed ? 2.2 : (edge.linked ? 1.5 : 1),
+              lineCap: .round,
+              dash: isTraversed ? [] : (edge.needsAi ? [3, 4] : [])))
+          if edge.linked || isTraversed {
+            let dotSize: Double = isTraversed ? 5 : 4
             for tip in [segment.start, segment.end] {
               let dot = CGRect(
                 x: tip.x - dotSize / 2, y: tip.y - dotSize / 2, width: dotSize, height: dotSize)
@@ -183,7 +251,7 @@ struct IdeaMapCanvas: View {
           }
         }
         if captioned {
-          for caption in graph.captions(slots) {
+          for caption in displayed.captions(slots) {
             let above = min(caption.from, caption.to)
             let below = max(caption.from, caption.to)
             let text = context.resolve(
@@ -199,21 +267,49 @@ struct IdeaMapCanvas: View {
           }
         }
       }
-      .id(graph.centre)
+      .id(displayed.centre)
       .transition(.opacity)
       .accessibilityHidden(true)
-      ForEach(graph.nodes) { node in
+      ForEach(displayed.nodes) { node in
         if let slot = slots[node.key] {
           idea(node, slot: slot, slots: slots)
             .position(point(slot))
-            .transition(.opacity.combined(with: .scale(scale: 0.94)))
+            .transition(cardTransition)
         }
       }
     }
     .frame(maxWidth: .infinity).frame(height: Double(displayRows) * row)
-    .animation(reduceMotion ? nil : .spring(duration: 0.34, bounce: 0.12), value: graph.centre)
-    .animation(
-      reduceMotion ? nil : .easeOut(duration: 0.22), value: graph.nodes.map(\.key))
+    .onChange(of: LayoutSignature(graph)) { _, _ in
+      let previousCentre = displayed.centre
+      let nextCentre = graph.centre
+      if previousCentre != nextCentre {
+        let sourceSlot = nextCentre.flatMap { displayed.slots[$0] }
+        travel = reduceMotion ? .zero : Self.travelOffset(from: sourceSlot, to: 7)
+        trailTask?.cancel()
+        if !reduceMotion, let previousCentre, let nextCentre {
+          traversed = TraversedEdge(from: previousCentre, to: nextCentre)
+          trailTask = Task {
+            try? await Task.sleep(for: .milliseconds(460))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.28)) {
+              traversed = nil
+            }
+          }
+        } else {
+          traversed = nil
+        }
+      } else {
+        travel = .zero
+      }
+      withAnimation(reduceMotion ? nil : .spring(duration: 0.38, bounce: 0.08)) {
+        displayed = graph
+      }
+    }
+    .onDisappear {
+      trailTask?.cancel()
+      trailTask = nil
+      traversed = nil
+    }
     .onGeometryChange(for: Double.self) { $0.size.width / 3 } action: { width = $0 }
   }
 
@@ -221,6 +317,9 @@ struct IdeaMapCanvas: View {
     let isCentre = slot == 7
     let isOuter = node.hop == 2
     return Button {
+      if !reduceMotion, slot != 7 {
+        travel = Self.travelOffset(from: slot, to: 7)
+      }
       select(node)
     } label: {
       VStack(spacing: 4) {
@@ -271,7 +370,7 @@ struct IdeaMapCanvas: View {
     .draggable(dragScope + String(slot))
     .dropDestination(for: String.self) { items, _ in
       guard let token = items.first,
-        let source = graph.nodes.first(where: { candidate in
+        let source = displayed.nodes.first(where: { candidate in
           slots[candidate.key].map { dragScope + String($0) == token } ?? false
         }), source.key != node.key
       else { return false }
@@ -281,12 +380,12 @@ struct IdeaMapCanvas: View {
   }
 
   private func connections(_ node: IdeaGraph.Node) -> some View {
-    let edges: [IdeaGraph.Edge] = graph.edges.filter { edge in
+    let edges: [IdeaGraph.Edge] = displayed.edges.filter { edge in
       edge.a == node.key || edge.b == node.key
     }
     return ForEach(edges) { edge in
       let key = edge.a == node.key ? edge.b : edge.a
-      if let other = graph.node(key) {
+      if let other = displayed.node(key) {
         Button("Why it connects to \(other.label.isEmpty ? other.title : other.label)") {
           explain(edge)
         }

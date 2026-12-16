@@ -897,17 +897,22 @@ function SessionNotesGraph({
                 </p>
               )}
               {panel.kind === "node" && (
-                <NodePanel
-                  nodeKey={openKey}
-                  via={openVia}
-                  fallbackNode={nodeByKey.get(openKey)}
-                  cachedDetail={cachedDetail}
-                  onDetailLoaded={onDetailLoaded}
-                  onWrite={(prompt) => {
-                    setSaved(false);
-                    setPanel({ kind: "compose", prompt });
-                  }}
-                />
+                <div
+                  key={`${openKey}:${openVia ?? ""}`}
+                  className="idea-panel-arrive"
+                >
+                  <NodePanel
+                    nodeKey={openKey}
+                    via={openVia}
+                    fallbackNode={nodeByKey.get(openKey)}
+                    cachedDetail={cachedDetail}
+                    onDetailLoaded={onDetailLoaded}
+                    onWrite={(prompt) => {
+                      setSaved(false);
+                      setPanel({ kind: "compose", prompt });
+                    }}
+                  />
+                </div>
               )}
               {panel.kind === "compose" && (
                 <Composer
