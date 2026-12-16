@@ -165,6 +165,7 @@ struct IdeaGraph: Decodable {
   private(set) var refreshing = false
   private(set) var dirty = false
   private(set) var issue: String?
+  private(set) var issueRetryable = true
   private(set) var history = [IdeaGraph.Reference]()
   private(set) var forwardHistory = [IdeaGraph.Reference]()
   private var request = 0
@@ -242,6 +243,7 @@ struct IdeaGraph: Decodable {
     request += 1
     let ticket = request
     issue = nil
+    issueRetryable = true
     func active() -> Bool { !Task.isCancelled && request == ticket && reader.owner == owner }
 
     let previousGraph = committedGraph
@@ -290,6 +292,10 @@ struct IdeaGraph: Decodable {
       if request == ticket {
         loading = false
         refreshing = false
+        if Task.isCancelled {
+          graph = committedGraph
+          detail = committedDetail
+        }
       }
     }
 
@@ -306,31 +312,6 @@ struct IdeaGraph: Decodable {
       let selected: IdeaGraph.Detail?
       let queryArgs = args
       if let target {
-        if pin == nil, !forceRefresh,
-          let warmed = try? await warmLeaves(reader, targets: [target]).first,
-          warmed.key == target.key, warmed.graph.centre == target.key,
-          warmed.detail.key == target.key
-        {
-          guard active() else { return }
-          applyHistory(
-            next: warmed.graph.current?.reference,
-            priorOverride: previousGraph?.current?.reference,
-            goingBack: goingBack, goingForward: goingForward)
-          graph = warmed.graph
-          detail = warmed.detail
-          committedGraph = warmed.graph
-          committedDetail = warmed.detail
-          hints = warmed.hints
-          loading = false
-          refreshing = false
-          storeCache(
-            CachedView(
-              graph: warmed.graph, detail: warmed.detail, hints: warmed.hints,
-              complete: true, cachedAt: .now),
-            for: target)
-          schedulePrefetch(reader, for: warmed.graph, owner: owner)
-          return
-        }
         async let graphRequest: IdeaGraph = reader.query("ideaGraph:graph", queryArgs)
         async let detailRequest: IdeaGraph.Detail? = reader.query(
           "ideaGraph:node", target.arguments)
@@ -339,7 +320,17 @@ struct IdeaGraph: Decodable {
         if target.key != base.centre {
           loading = false
           refreshing = false
-          if forceRefresh && base.current != nil {
+          cache.removeValue(forKey: target)
+          cacheOrder.removeAll { $0 == target }
+          history.removeAll { $0 == target }
+          forwardHistory.removeAll { $0 == target }
+          issue = "That idea is no longer on your map."
+          issueRetryable = false
+          failedTarget = nil
+          failedPin = nil
+          failedBack = false
+          failedForward = false
+          if forceRefresh {
             if let fallback = base.current {
               let fallbackDetail: IdeaGraph.Detail? = try? await reader.query(
                 "ideaGraph:node", fallback.reference.arguments)
@@ -348,25 +339,36 @@ struct IdeaGraph: Decodable {
               detail = fallbackDetail
               committedGraph = base
               committedDetail = fallbackDetail
-              history.removeAll { $0 == target }
-              forwardHistory.removeAll { $0 == target }
-              issue = "That idea is no longer on your map."
-              failedTarget = nil
-              failedPin = nil
-              failedBack = false
-              failedForward = false
               return
             }
+            graph = base
+            detail = nil
+            committedGraph = base
+            committedDetail = nil
+            hints = []
+            return
           }
-          graph = previousGraph
-          detail = previousDetail
-          if goingBack { _ = history.popLast() }
-          if goingForward { _ = forwardHistory.popLast() }
-          issue = "That idea is no longer on your map."
-          failedTarget = nil
-          failedPin = nil
-          failedBack = false
-          failedForward = false
+          if let previousGraph, previousGraph.centre != target.key {
+            let pruned = IdeaGraph(
+              centre: previousGraph.centre,
+              nodes: previousGraph.nodes.filter { $0.key != target.key },
+              edges: previousGraph.edges.filter { $0.a != target.key && $0.b != target.key })
+            graph = pruned
+            committedGraph = pruned
+            detail = previousDetail
+            committedDetail = previousDetail
+            if let centreRef = pruned.current?.reference, let previousDetail {
+              storeCache(
+                CachedView(
+                  graph: pruned, detail: previousDetail, hints: previousHints,
+                  complete: false, cachedAt: .now),
+                for: centreRef)
+            }
+            dirty = true
+          } else {
+            graph = previousGraph
+            detail = previousDetail
+          }
           return
         }
         let fetchedDetail = try await detailRequest
@@ -419,6 +421,7 @@ struct IdeaGraph: Decodable {
       failedPin = pin
       failedBack = goingBack && (loading || refreshing)
       failedForward = goingForward && (loading || refreshing)
+      issueRetryable = true
       issue = error.blocking(
         (loading || refreshing)
           ? "Couldn’t open the map." : "Couldn’t check for ideas with a similar meaning.")
@@ -440,6 +443,7 @@ struct IdeaGraph: Decodable {
     failedBack = false
     failedForward = false
     issue = nil
+    issueRetryable = true
     dirty = false
   }
 

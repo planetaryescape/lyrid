@@ -480,4 +480,138 @@ import XCTest
     XCTAssertEqual(IdeaMapCanvas.travelOffset(from: nil, to: 7), .zero)
     XCTAssertEqual(IdeaMapCanvas.travelOffset(from: 7, to: 7), .zero)
   }
+
+  func testCancelledOptimisticLoadRestoresCommittedGraphAndDetail() async {
+    let reader = AccountReader()
+    reader.owner = "reader"
+    let model = IdeaMapModel()
+    let graphA = """
+      {"centre":"note:a","nodes":[{"key":"note:a","label":"First","kind":"note","hop":0},
+      {"key":"note:b","label":"Second","kind":"note","hop":1}],"edges":[
+      {"id":"ab","a":"note:a","b":"note:b","needsAi":false,"reasons":[]}]}
+      """
+    let (started, signal) = AsyncStream.makeStream(of: Void.self)
+    var iterator = started.makeAsyncIterator()
+    reader.transport = { [detail] _, path, args in
+      switch path {
+      case "ideaGraph:graph":
+        if args["centre"] as? String == "note:b" {
+          signal.yield()
+          try await Task.sleep(for: .seconds(5))
+          throw CancellationError()
+        }
+        return Data(graphA.utf8)
+      case "ideaGraph:node":
+        if args["key"] as? String == "note:b" {
+          try await Task.sleep(for: .seconds(5))
+          throw CancellationError()
+        }
+        return Data(detail.utf8)
+      case "actions/ideaNeighbours:similar":
+        return Data("[]".utf8)
+      default: throw ReaderError.service
+      }
+    }
+
+    await model.load(reader)
+    XCTAssertEqual(model.committedGraph?.centre, "note:a")
+
+    let taskB = Task { await model.load(reader, target: .init(key: "note:b")) }
+    _ = await iterator.next()
+    XCTAssertEqual(model.graph?.centre, "note:b")
+    XCTAssertNil(model.detail)
+
+    taskB.cancel()
+    await taskB.value
+    XCTAssertEqual(model.graph?.centre, "note:a")
+    XCTAssertEqual(model.detail?.text, "The rain")
+    XCTAssertFalse(model.refreshing)
+    XCTAssertFalse(model.loading)
+    signal.finish()
+  }
+
+  func testUncachedTapQueriesGraphAndDetailWithoutWaitingOnWarm() async {
+    let reader = AccountReader()
+    reader.owner = "reader"
+    let model = IdeaMapModel(prefetchNeighbors: false)
+    let graphB = """
+      {"centre":"note:b","nodes":[{"key":"note:b","label":"Second","kind":"note","hop":0}],"edges":[]}
+      """
+    let detailB = """
+      {"key":"note:b","kind":"note","text":"Second detail","articleId":"book","createdAt":200,"canWrite":true}
+      """
+    var warmCalls = 0
+    reader.transport = { [base, detail] _, path, args in
+      switch path {
+      case "actions/ideaNeighbours:warm":
+        warmCalls += 1
+        throw ReaderError.service
+      case "ideaGraph:graph":
+        if args["centre"] as? String == "note:b" { return Data(graphB.utf8) }
+        return Data(base.utf8)
+      case "ideaGraph:node":
+        if args["key"] as? String == "note:b" { return Data(detailB.utf8) }
+        return Data(detail.utf8)
+      case "actions/ideaNeighbours:similar":
+        return Data("[]".utf8)
+      default: throw ReaderError.service
+      }
+    }
+
+    await model.load(reader)
+    await model.load(reader, target: .init(key: "note:b"))
+    XCTAssertEqual(warmCalls, 0)
+    XCTAssertEqual(model.graph?.centre, "note:b")
+    XCTAssertEqual(model.detail?.text, "Second detail")
+  }
+
+  func testMissingIdeaNoticeIsNonRetryablePrunesLeafAndClearsEmptyMap() async {
+    let reader = AccountReader()
+    reader.owner = "reader"
+    let model = IdeaMapModel()
+    let graphWithDeleted = """
+      {"centre":"note:a","nodes":[
+        {"key":"note:a","label":"First","kind":"note","hop":0},
+        {"key":"note:deleted","label":"Gone","kind":"note","hop":1}
+      ],"edges":[
+        {"id":"ad","a":"note:a","b":"note:deleted","needsAi":false,"reasons":[]}
+      ]}
+      """
+    let emptyGraph = """
+      {"centre":null,"nodes":[],"edges":[]}
+      """
+    var returnEmpty = false
+    reader.transport = { [detail] _, path, args in
+      switch path {
+      case "ideaGraph:graph":
+        if await MainActor.run(body: { returnEmpty }) {
+          return Data(emptyGraph.utf8)
+        }
+        return Data(graphWithDeleted.utf8)
+      case "ideaGraph:node":
+        return Data(detail.utf8)
+      case "actions/ideaNeighbours:similar":
+        return Data("[]".utf8)
+      default: throw ReaderError.service
+      }
+    }
+
+    await model.load(reader)
+    await model.load(reader, target: .init(key: "note:deleted"))
+    XCTAssertEqual(model.graph?.centre, "note:a")
+    XCTAssertEqual(model.graph?.nodes.map(\.key), ["note:a"])
+    XCTAssertEqual(model.graph?.edges.count, 0)
+    XCTAssertTrue(model.dirty)
+    XCTAssertNotNil(model.issue)
+    XCTAssertFalse(model.issueRetryable)
+
+    returnEmpty = true
+    await model.load(reader, target: .init(key: "note:a"), forceRefresh: true)
+    XCTAssertNil(model.graph?.centre)
+    XCTAssertEqual(model.graph?.nodes.isEmpty, true)
+    XCTAssertNil(model.committedGraph?.centre)
+    XCTAssertNil(model.detail)
+    XCTAssertNotNil(model.issue)
+    XCTAssertFalse(model.issueRetryable)
+  }
 }

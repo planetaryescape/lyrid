@@ -215,9 +215,15 @@ private struct IdeaBrowser: View {
 
   @ViewBuilder private var map: some View {
     if let issue = model.issue {
-      RetryRow(message: issue) {
-        navTask?.cancel()
-        navTask = Task { await model.retry(account) }
+      if model.issueRetryable {
+        RetryRow(message: issue) {
+          navTask?.cancel()
+          navTask = Task { await model.retry(account) }
+        }
+      } else {
+        Text(issue)
+          .font(.callout)
+          .foregroundStyle(DeskColor.muted)
       }
     }
     if let graph = model.graph, let centre = graph.current {
