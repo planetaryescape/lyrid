@@ -1,12 +1,14 @@
 # Architecture
 
-Follow a reading action through the web client, Convex data and external services. The system has three workspace packages, a native app and one shared dependency:
+Follow a reading action through the web client, Convex data and external services. The system has five workspace packages, a native app and one shared dependency:
 
 | Package | Owns | Entry points |
 | --- | --- | --- |
 | `apps/web` | Next.js App Router UI, reading interactions, browser preferences | `src/app`, `src/components`, `src/lib` |
+| `apps/chromium-extension` | Chromium Manifest V3 extension for one-action page, highlight and PDF capture | `src/background.ts`, `src/controller.ts`, `src/options.ts`, [capture guide](docs/capture.md) |
 | `@planetaryescape/reader` (dependency, not a workspace package) | Article rendering, paragraph numbering, quote highlights, the reader settings model and theme CSS | Pinned as a git tag in `apps/web/package.json` |
 | `packages/backend` | Convex schema, queries/mutations/actions, AI, ingestion and sync | `convex/schema.ts`, `convex/http.ts`, `convex/crons.ts` |
+| `packages/capture` | Effect-based capture contract, origin guards, durable outbox and delivery | `src/contract.ts`, `src/origin.ts`, `src/outbox.ts`, `src/delivery.ts` |
 | `apps/ios` (Swift, not a workspace package) | The iPhone and iPad app, its share extension and widgets; calls the same Convex functions, limited to the paths in `apps/web/src/lib/ios-reader-paths.ts` | `Desk/`, [its README](apps/ios/README.md) |
 | `packages/vault-indexer` | Optional local Markdown chunking, embedding and index upload | `src/index.ts` |
 

@@ -46,6 +46,7 @@ bun run build
 
 - [Set up integrations and development](docs/development.md)
 - [Send articles in from other apps](docs/api.md)
+- [Save pages, highlights and PDFs from Chromium](docs/capture.md)
 - [Import an Apple Books EPUB, highlights and notes](docs/apple-books-import.md)
 - [Use the reader and keyboard shortcuts](docs/reader-guide.md)
 - [Connect a model, a voice or another reader](docs/reading-services.md)
