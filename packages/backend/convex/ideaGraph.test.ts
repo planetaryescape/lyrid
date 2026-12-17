@@ -1088,6 +1088,29 @@ describe("links the reader makes", () => {
         contentPlain: " ",
       }),
     ).rejects.toThrow(/Write something/);
+
+    const notesBefore = await t.run((ctx) =>
+      ctx.db.query("userNotes").collect(),
+    );
+    const linksBefore = await t.run((ctx) =>
+      ctx.db.query("ideaLinks").collect(),
+    );
+    const tooLongFrom = `vault:${"a".repeat(1025)}.md`;
+    await expect(
+      owner.mutation(api.ideaLinks.writeConnected, {
+        from: tooLongFrom,
+        content: "<p>Orphan check</p>",
+        contentPlain: "Orphan check",
+      }),
+    ).rejects.toThrow(/too long to link/);
+    const notesAfter = await t.run((ctx) =>
+      ctx.db.query("userNotes").collect(),
+    );
+    const linksAfter = await t.run((ctx) =>
+      ctx.db.query("ideaLinks").collect(),
+    );
+    expect(notesAfter).toHaveLength(notesBefore.length);
+    expect(linksAfter).toHaveLength(linksBefore.length);
   });
 });
 

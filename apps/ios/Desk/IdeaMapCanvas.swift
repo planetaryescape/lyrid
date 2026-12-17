@@ -162,29 +162,130 @@ struct IdeaMapCanvas: View {
     return false
   }
 
-  static func detourControl(
-    from a: Int, to b: Int, start: CGPoint, end: CGPoint, midSize: CGSize, rowGap: Double
-  ) -> CGPoint {
-    let midX = (start.x + end.x) / 2
-    let midY = (start.y + end.y) / 2
-    if a % 3 == b % 3 {
-      let col = a % 3
-      let direction: Double = col == 2 ? 1 : -1
-      let clearX = midSize.width + 4
-      return CGPoint(x: midX + direction * clearX, y: midY)
+  static func detourPoints(
+    from a: Int, to b: Int,
+    pointA: CGPoint, sizeA: CGSize,
+    pointB: CGPoint, sizeB: CGSize,
+    columnWidth: Double, rowHeight: Double,
+    topRow: Int, verticalOffset: Double
+  ) -> [CGPoint] {
+    let colA = a % 3
+    let colB = b % 3
+    let rowA = a / 3
+    let rowB = b / 3
+    func gutterY(between upperRow: Int, and lowerRow: Int) -> Double {
+      verticalOffset + Double(max(upperRow, lowerRow) - topRow) * rowHeight
     }
-    if a / 3 == b / 3 {
-      let clearY = midSize.height + rowGap
-      return CGPoint(x: midX, y: midY - clearY)
+    if colA == colB {
+      let channelX = (colA == 2 ? 2.0 : 1.0) * columnWidth
+      let dirX: Double = channelX >= pointA.x ? 1 : -1
+      let exitA = CGPoint(x: pointA.x + dirX * (sizeA.width / 2 + 4), y: pointA.y)
+      let enterB = CGPoint(x: pointB.x + dirX * (sizeB.width / 2 + 4), y: pointB.y)
+      return [
+        exitA,
+        CGPoint(x: channelX, y: exitA.y),
+        CGPoint(x: channelX, y: enterB.y),
+        enterB,
+      ]
     }
-    let dx = end.x - start.x
-    let dy = end.y - start.y
-    let len = max(1, hypot(dx, dy))
-    let nx = -dy / len
-    let ny = dx / len
-    let extent = abs(nx) * (midSize.width / 2) + abs(ny) * (midSize.height / 2)
-    let clear = 2 * (extent + 10)
-    return CGPoint(x: midX + nx * clear, y: midY + ny * clear)
+    if rowA == rowB {
+      let channelY =
+        rowA > topRow
+        ? gutterY(between: rowA - 1, and: rowA)
+        : gutterY(between: rowA, and: rowA + 1)
+      let dirY: Double = channelY >= pointA.y ? 1 : -1
+      let exitA = CGPoint(x: pointA.x, y: pointA.y + dirY * (sizeA.height / 2 + 4))
+      let enterB = CGPoint(x: pointB.x, y: pointB.y + dirY * (sizeB.height / 2 + 4))
+      return [
+        exitA,
+        CGPoint(x: exitA.x, y: channelY),
+        CGPoint(x: enterB.x, y: channelY),
+        enterB,
+      ]
+    }
+    let midRow = (rowA + rowB) / 2
+    let channelX = (colA == 0 ? 1.0 : 2.0) * columnWidth
+    let channelY = gutterY(between: midRow, and: rowB)
+    let dirX: Double = channelX >= pointA.x ? 1 : -1
+    let dirY: Double = channelY >= pointB.y ? 1 : -1
+    let exitA = CGPoint(x: pointA.x + dirX * (sizeA.width / 2 + 4), y: pointA.y)
+    let enterB = CGPoint(x: pointB.x, y: pointB.y + dirY * (sizeB.height / 2 + 4))
+    return [
+      exitA,
+      CGPoint(x: channelX, y: exitA.y),
+      CGPoint(x: channelX, y: channelY),
+      CGPoint(x: enterB.x, y: channelY),
+      enterB,
+    ]
+  }
+
+  static func roundedCorners(
+    through points: [CGPoint], cornerRadius: Double = 6
+  ) -> [(start: CGPoint, control: CGPoint, end: CGPoint)] {
+    guard points.count >= 3 else { return [] }
+    var corners = [(start: CGPoint, control: CGPoint, end: CGPoint)]()
+    for i in 1..<(points.count - 1) {
+      let prev = points[i - 1]
+      let curr = points[i]
+      let next = points[i + 1]
+      let lenIn = hypot(curr.x - prev.x, curr.y - prev.y)
+      let lenOut = hypot(next.x - curr.x, next.y - curr.y)
+      let r = min(cornerRadius, lenIn * 0.45, lenOut * 0.45)
+      guard r > 0.1 else {
+        corners.append((curr, curr, curr))
+        continue
+      }
+      let start = CGPoint(
+        x: curr.x - (curr.x - prev.x) / lenIn * r,
+        y: curr.y - (curr.y - prev.y) / lenIn * r)
+      let end = CGPoint(
+        x: curr.x + (next.x - curr.x) / lenOut * r,
+        y: curr.y + (next.y - curr.y) / lenOut * r)
+      corners.append((start, curr, end))
+    }
+    return corners
+  }
+
+  static func roundedPath(through points: [CGPoint], cornerRadius: Double = 6) -> Path {
+    var path = Path()
+    guard let first = points.first, let last = points.last else { return path }
+    path.move(to: first)
+    let corners = roundedCorners(through: points, cornerRadius: cornerRadius)
+    for corner in corners {
+      path.addLine(to: corner.start)
+      path.addQuadCurve(to: corner.end, control: corner.control)
+    }
+    path.addLine(to: last)
+    return path
+  }
+
+  static func sampledRoundedPoints(
+    through points: [CGPoint], cornerRadius: Double = 6, steps: Int = 8
+  ) -> [CGPoint] {
+    guard let first = points.first, let last = points.last else { return [] }
+    var sampled = [first]
+    var cursor = first
+    func appendLine(to target: CGPoint) {
+      for step in 1...steps {
+        let t = Double(step) / Double(steps)
+        sampled.append(
+          CGPoint(x: cursor.x + (target.x - cursor.x) * t, y: cursor.y + (target.y - cursor.y) * t))
+      }
+      cursor = target
+    }
+    for corner in roundedCorners(through: points, cornerRadius: cornerRadius) {
+      appendLine(to: corner.start)
+      for step in 1...steps {
+        let t = Double(step) / Double(steps)
+        let mt = 1 - t
+        let x = mt * mt * corner.start.x + 2 * mt * t * corner.control.x + t * t * corner.end.x
+        let y = mt * mt * corner.start.y + 2 * mt * t * corner.control.y + t * t * corner.end.y
+        sampled.append(CGPoint(x: x, y: y))
+      }
+      cursor = corner.end
+    }
+    appendLine(to: last)
+    return sampled
   }
 
   private func height(_ slot: Int) -> Double { card - (slot == 7 ? 6 : 16) }
@@ -216,19 +317,25 @@ struct IdeaMapCanvas: View {
           guard let a = slots[edge.a], let b = slots[edge.b] else { continue }
           let pointA = point(a)
           let pointB = point(b)
-          let segment = Self.trimmedSegment(
-            from: pointA, sizeA: cardSize(a), to: pointB, sizeB: cardSize(b))
-          var line = Path()
+          let line: Path
+          let tips: [CGPoint]
           if Self.intermediateBlocked(from: a, to: b, occupied: occupied) {
-            let midSlot = ((a / 3 + b / 3) / 2) * 3 + (a % 3 + b % 3) / 2
-            let control = Self.detourControl(
-              from: a, to: b, start: segment.start, end: segment.end,
-              midSize: cardSize(midSlot), rowGap: captioned ? band : 10)
-            line.move(to: segment.start)
-            line.addQuadCurve(to: segment.end, control: control)
+            let route = Self.detourPoints(
+              from: a, to: b,
+              pointA: pointA, sizeA: cardSize(a),
+              pointB: pointB, sizeB: cardSize(b),
+              columnWidth: width, rowHeight: row,
+              topRow: top, verticalOffset: verticalOffset)
+            line = Self.roundedPath(through: route)
+            tips = [route.first ?? pointA, route.last ?? pointB]
           } else {
-            line.move(to: segment.start)
-            line.addLine(to: segment.end)
+            let segment = Self.trimmedSegment(
+              from: pointA, sizeA: cardSize(a), to: pointB, sizeB: cardSize(b))
+            var straight = Path()
+            straight.move(to: segment.start)
+            straight.addLine(to: segment.end)
+            line = straight
+            tips = [segment.start, segment.end]
           }
           let isTraversed = !reduceMotion && (traversed?.matches(edge) ?? false)
           let alpha: Double =
@@ -243,7 +350,7 @@ struct IdeaMapCanvas: View {
               dash: isTraversed ? [] : (edge.needsAi ? [3, 4] : [])))
           if edge.linked || isTraversed {
             let dotSize: Double = isTraversed ? 5 : 4
-            for tip in [segment.start, segment.end] {
+            for tip in tips {
               let dot = CGRect(
                 x: tip.x - dotSize / 2, y: tip.y - dotSize / 2, width: dotSize, height: dotSize)
               context.fill(Path(ellipseIn: dot), with: .color(DeskColor.ink.opacity(alpha)))

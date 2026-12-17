@@ -61,8 +61,12 @@ export const writeConnected = mutation({
     const userId = ctx.readerId;
     if (!args.contentPlain.trim())
       throw new ConvexError("Write something first.");
+    if (args.from.length > MAX_IDEA_KEY_LENGTH)
+      throw new ConvexError("That idea reference is too long to link.");
     const from = await loadNode(ctx, userId, args.from);
     if (!from) throw new ConvexError("That idea isn't in your notes.");
+    if (from.key.length > MAX_IDEA_KEY_LENGTH)
+      throw new ConvexError("That idea reference is too long to link.");
     const articleId = await articleFor(ctx, userId, from);
     if (!articleId)
       throw new ConvexError(
@@ -80,17 +84,12 @@ export const writeConnected = mutation({
       updatedAt: now,
     });
     const key = nodeKey("note", noteId);
-    if (
-      key.length <= MAX_IDEA_KEY_LENGTH &&
-      from.key.length <= MAX_IDEA_KEY_LENGTH
-    ) {
-      await ctx.db.insert("ideaLinks", {
-        userId,
-        from: key,
-        to: from.key,
-        createdAt: now,
-      });
-    }
+    await ctx.db.insert("ideaLinks", {
+      userId,
+      from: key,
+      to: from.key,
+      createdAt: now,
+    });
     await ctx.scheduler.runAfter(0, internal.actions.embedUserNote.embed, {
       noteId,
     });

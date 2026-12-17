@@ -341,27 +341,44 @@ import XCTest
     XCTAssertFalse(IdeaMapCanvas.intermediateBlocked(from: 3, to: 11, occupied: [3, 11]))
 
     let colWidth = 120.0
-    let vertStart = CGPoint(x: 60, y: 50)
-    let vertEnd = CGPoint(x: 60, y: 270)
-    let vertControl = IdeaMapCanvas.detourControl(
-      from: 0, to: 6, start: vertStart, end: vertEnd,
-      midSize: CGSize(width: colWidth - 14, height: 76), rowGap: 18)
-    let vertPeakX = (vertStart.x + vertEnd.x) / 4 + vertControl.x / 2
-    XCTAssertGreaterThan(vertPeakX, 0)
-    XCTAssertLessThan(vertPeakX, 60 - (colWidth - 14) / 2)
-
-    let diagStart = CGPoint(x: 60, y: 110)
-    let diagEnd = CGPoint(x: 300, y: 330)
-    let centreSize = CGSize(width: 114, height: 86)
-    let diagControl = IdeaMapCanvas.detourControl(
-      from: 3, to: 11, start: diagStart, end: diagEnd, midSize: centreSize, rowGap: 18)
-    let diagPeak = CGPoint(
-      x: (diagStart.x + diagEnd.x) / 4 + diagControl.x / 2,
-      y: (diagStart.y + diagEnd.y) / 4 + diagControl.y / 2)
-    let centreRect = CGRect(
-      x: 180 - centreSize.width / 2, y: 220 - centreSize.height / 2,
-      width: centreSize.width, height: centreSize.height)
-    XCTAssertFalse(centreRect.contains(diagPeak))
+    let cardHeight = 92.0
+    for rowHeight in [cardHeight, cardHeight + 18.0] {
+      func slotPoint(_ slot: Int) -> CGPoint {
+        CGPoint(
+          x: (Double(slot % 3) + 0.5) * colWidth,
+          y: (Double(slot / 3) + 0.5) * rowHeight)
+      }
+      func slotSize(_ slot: Int) -> CGSize {
+        CGSize(
+          width: max(44, colWidth - (slot == 7 ? 6 : 14)),
+          height: cardHeight - (slot == 7 ? 6 : 16))
+      }
+      func slotRect(_ slot: Int) -> CGRect {
+        let centre = slotPoint(slot)
+        let size = slotSize(slot)
+        return CGRect(
+          x: centre.x - size.width / 2, y: centre.y - size.height / 2,
+          width: size.width, height: size.height)
+      }
+      let allRects = (0..<15).map(slotRect)
+      for (a, b) in [(0, 6), (4, 10), (6, 8), (3, 5), (3, 11), (5, 9), (2, 6), (0, 8)] {
+        let route = IdeaMapCanvas.detourPoints(
+          from: a, to: b,
+          pointA: slotPoint(a), sizeA: slotSize(a),
+          pointB: slotPoint(b), sizeB: slotSize(b),
+          columnWidth: colWidth, rowHeight: rowHeight,
+          topRow: 0, verticalOffset: 0)
+        let samples = IdeaMapCanvas.sampledRoundedPoints(through: route)
+        XCTAssertGreaterThan(samples.count, 10)
+        for sample in samples {
+          for (slot, rect) in allRects.enumerated() {
+            XCTAssertFalse(
+              rect.contains(sample),
+              "Detour \(a)->\(b) at rowHeight \(rowHeight) intersected slot \(slot) at \(sample)")
+          }
+        }
+      }
+    }
   }
 
   func testOptimisticGraphCapsFirstRingAndSlotsNeverOverlap() {
