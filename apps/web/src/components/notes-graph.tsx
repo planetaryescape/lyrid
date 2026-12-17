@@ -47,7 +47,7 @@ const MAX_WARM_LEAVES = 14;
 const FIRST_RING_LIMIT = 7;
 
 function detailCacheKey(key: string, via?: string) {
-  return `${key}:${via ?? ""}`;
+  return JSON.stringify([key, via ?? null]);
 }
 
 function optimisticGraph(

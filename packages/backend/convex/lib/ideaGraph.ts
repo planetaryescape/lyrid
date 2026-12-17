@@ -96,8 +96,8 @@ export class ReadBudget {
   }
   /**
    * The most documents the next read may take: what it wants, capped by the
-   * documents left and by how many could still fit in the bytes left if each
-   * were as large as a document can be. Zero below one such document.
+   * documents left and by how many fit in the bytes left at `maxDocBytes` each
+   * (defaulting to the largest document size). Zero below one such document.
    */
   allow(want: number, maxDocBytes = MAX_DOCUMENT_BYTES): number {
     const byBytes = Math.floor(this.state.bytes / maxDocBytes);
