@@ -3,6 +3,43 @@ import XCTest
 @testable import Marginalia
 
 @MainActor final class SignInTests: XCTestCase {
+  func testServerChoiceIsRememberedAndRequiresSignOutToChange() throws {
+    let preferences = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
+    let reader = AccountReader(preferences: preferences)
+    XCTAssertEqual(reader.server, .hosted)
+    let custom = try XCTUnwrap(ReaderServer(" https://READ.example.org:443/ "))
+    XCTAssertEqual(custom.origin, "https://read.example.org")
+    XCTAssertTrue(reader.select(custom))
+    reader.browser.stopLoading()
+    let restored = AccountReader(preferences: preferences)
+    XCTAssertEqual(restored.server, custom)
+    restored.connected(custom.localKey("default_user"))
+    XCTAssertFalse(restored.select(.hosted))
+    XCTAssertEqual(restored.server, custom)
+    XCTAssertEqual(ReaderServer.hosted.localKey("default_user"), "default_user")
+    XCTAssertNotEqual(custom.localKey("default_user"), "default_user")
+    let other = try XCTUnwrap(ReaderServer("https://other.example.org"))
+    XCTAssertEqual(custom.remoteKey(custom.localKey("default_user")), "default_user")
+    XCTAssertNil(other.remoteKey(custom.localKey("default_user")))
+    XCTAssertNil(ReaderServer.hosted.remoteKey(custom.localKey("default_user")))
+    XCTAssertNil(custom.remoteKey("default_user"))
+  }
+
+  func testCustomReaderTrustsOnlyItsOwnInvitesAndBridge() throws {
+    let custom = try XCTUnwrap(ReaderServer("https://read.example.org"))
+    for address in [
+      "http://read.example.org", "https://read.example.org:8443",
+      "https://user@read.example.org", "https://read.example.org/path",
+      "https://read.example.org?q", "https://read.example.org#invite=fake", "example.org",
+    ] { XCTAssertNil(ReaderServer(address), address) }
+    let invite = "https://read.example.org/#invite=a-long-enough-invitation-token"
+    XCTAssertEqual(SignInForm.invitation(in: invite, server: custom), "a-long-enough-invitation-token")
+    XCTAssertNil(SignInForm.invitation(in: invite))
+    XCTAssertTrue(custom.contains(custom.root.appending(path: "ios")))
+    XCTAssertFalse(custom.contains(ReaderServer.hosted.root))
+    XCTAssertFalse(custom.contains(try XCTUnwrap(URL(string: "https://read.example.org:8443/ios"))))
+  }
+
   private struct Knock: Equatable {
     let path: String
     let fields: [String: String]

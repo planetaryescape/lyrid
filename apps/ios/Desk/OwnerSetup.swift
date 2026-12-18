@@ -149,6 +149,17 @@ struct OwnerSetup: View {
   }
 
   @ViewBuilder private var security: some View {
+    if account.server == .hosted {
+      passkeySetup
+    } else {
+      top("Keep your password safe", step: "Step 2 of 3 · Signing in")
+      text("Save your password in your password manager. This server uses password sign-in on this device.")
+      Button("Continue") { Task { await steps.reviewed(account) } }
+        .buttonStyle(DeskButton(primary: true))
+    }
+  }
+
+  @ViewBuilder private var passkeySetup: some View {
     top("Make the next visit easier", step: "Step 2 of 3 · Signing in")
     text(
       "Use this device or your password manager to create a passkey for this reader. Passkeys are specific to this reader’s address."

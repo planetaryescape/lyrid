@@ -9,12 +9,12 @@ import WebKit
     _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
   ) {
     guard message.frameInfo.isMainFrame, let url = message.frameInfo.request.url,
-      AccountReader.internalPage(url), let reader, message.webView === reader.browser
+      let reader, reader.server.contains(url), message.webView === reader.browser
     else { return }
     if let key = message.body as? String {
-      reader.connected(key.isEmpty ? nil : key)
+      reader.connected(key.isEmpty ? nil : reader.server.localKey(key))
     } else if let notice = message.body as? [String: String], let id = notice["deleted"] {
-      reader.deleted(id)
+      reader.deleted(reader.server.localKey(id))
     }
   }
 }
@@ -32,7 +32,7 @@ struct ReplyProgress: Equatable {
     _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
   ) {
     guard message.frameInfo.isMainFrame, let url = message.frameInfo.request.url,
-      AccountReader.internalPage(url), let reader, message.webView === reader.browser,
+      let reader, reader.server.contains(url), message.webView === reader.browser,
       let part = message.body as? [String: String], let ticket = part["ticket"]
     else { return }
     reader.listeners[ticket]?(
@@ -186,9 +186,10 @@ extension AccountReader {
     if let transport {
       data = try await transport(kind, path, args)
     } else {
-      guard let url = browser.url, Self.internalPage(url) else { throw ReaderError.login }
+      guard let url = browser.url, server.contains(url), let remoteOwner = server.remoteKey(owner)
+      else { throw ReaderError.login }
       let script = """
-        if (location.origin !== 'https://reader.bhekani.com') return {lost: 'page'};
+        if (location.origin !== expectedOrigin) return {lost: 'page'};
         for (let i = 0; i < 40 && !window.marginaliaReader; i++) await new Promise(done => setTimeout(done, 200));
         if (!window.marginaliaReader) return {lost: 'page'};
         if (!navigator.onLine) return {lost: 'connection'};
@@ -217,7 +218,8 @@ extension AccountReader {
           try await browser.callAsyncJavaScript(
             script,
             arguments: [
-              "kind": kind, "path": path, "input": args, "account": owner, "ticket": ticket,
+              "kind": kind, "path": path, "input": args, "account": remoteOwner, "ticket": ticket,
+              "expectedOrigin": server.origin,
               "wait": Self.wait(kind, path),
             ], in: nil, contentWorld: .page)
         } onCancel: {
@@ -231,7 +233,13 @@ extension AccountReader {
         if let reason = reply?["refusal"] { throw Refusal(reason: reason) }
         if reply?["lost"] != nil { throw ReaderError.unreachable }
         guard let json = reply?["value"] else { throw ReaderError.service }
-        data = Data(json.utf8)
+        if path == "account:deleteMine", kind == "mutation",
+          try JSONDecoder().decode(String.self, from: Data(json.utf8)) == remoteOwner
+        {
+          data = try JSONEncoder().encode(owner)
+        } else {
+          data = Data(json.utf8)
+        }
       } catch let known as any PlainError { throw known } catch { throw ReaderError.service }
     }
     if path == "account:deleteMine", kind == "mutation",
