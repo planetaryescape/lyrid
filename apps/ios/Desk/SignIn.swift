@@ -27,14 +27,14 @@ import SwiftUI
   private(set) var answer = ""
   private(set) var waiting = false
 
-  static func invitation(in text: String) -> String? {
+  static func invitation(in text: String, server: ReaderServer = .hosted) -> String? {
     let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard let parts = URLComponents(string: text), parts.host != nil else {
       return text.count >= 20 && !text.contains(where: \.isWhitespace) ? text : nil
     }
     var query = URLComponents()
     query.percentEncodedQuery = parts.percentEncodedFragment
-    guard parts.scheme == "https", parts.host == AccountReader.root.host() else { return nil }
+    guard let url = parts.url, server.contains(url) else { return nil }
     return query.queryItems?.first { $0.name == "invite" }?.value.flatMap { $0.isEmpty ? nil : $0 }
   }
 
@@ -67,7 +67,7 @@ import SwiftUI
         let _: Acknowledgement = try await account.auth(path, ["code": code.trimmed])
         return await enter(account)
       case .invite:
-        guard let invitation = Self.invitation(in: link) else {
+        guard let invitation = Self.invitation(in: link, server: account.server) else {
           problem = "That isn’t a Marginalia invite link. Copy the whole link from your invitation."
           return false
         }
@@ -182,12 +182,24 @@ struct SignIn: View {
   @Environment(\.dismiss) private var dismiss
   @FocusState private var focus: SignInForm.Focus?
   @State private var form = SignInForm()
+  @State private var choosingServer = false
 
   var body: some View {
     NavigationStack {
       ScrollView {
         VStack(alignment: .leading, spacing: 20) {
           heading
+          Text(account.server.origin).font(.footnote).foregroundStyle(DeskColor.pencil)
+          if account.missingBridge {
+            Problem("This address doesn’t serve /ios. Check the address or update your Marginalia web app.")
+          }
+          if !account.signedIn && !form.busy && !form.waiting
+            && (form.step == .passkey || form.step == .password)
+          {
+            Button(account.server == .hosted ? "Use your own server" : "Change server") {
+              choosingServer = true
+            }.buttonStyle(DeskLink())
+          }
           fields
           actions
           Link("Privacy policy", destination: LegalPage.privacy.address).font(.footnote)
@@ -218,6 +230,13 @@ struct SignIn: View {
       }
     }
     .tint(DeskColor.ink)
+    .sheet(isPresented: $choosingServer) {
+      ReaderServerPicker { server in
+        guard account.select(server) else { return false }
+        form = SignInForm()
+        return true
+      }
+    }
     .escape { if !form.busy { dismiss() } }
     .interactiveDismissDisabled(form.busy)
     .onChange(of: account.owner) { _, owner in if owner != nil, !form.busy { dismiss() } }
@@ -287,7 +306,7 @@ struct SignIn: View {
       }
     case .passkey, .sent, .refused: EmptyView()
     }
-    if form.step == .password {
+    if form.step == .password && account.server == .hosted {
       Text("Forgotten it? Use your passkey instead. Marginalia can’t reset a password yet.")
         .font(.footnote).foregroundStyle(DeskColor.pencil)
     }
@@ -320,13 +339,17 @@ struct SignIn: View {
       switch form.step {
       case _ where form.waiting: primary("Open my library", action: submit)
       case .passkey:
-        primary("Continue with a passkey", symbol: "person.badge.key", action: passkey)
-        link("Use email and password", .password)
+        if account.server == .hosted {
+          primary("Continue with a passkey", symbol: "person.badge.key", action: passkey)
+          link("Use email and password", .password)
+        } else {
+          primary("Use email and password") { form.step = .password }
+        }
         link("I have an invite", .invite)
         link("Request access", .request)
       case .password:
         primary("Sign in", action: submit)
-        link("Use a passkey", .passkey)
+        link(account.server == .hosted ? "Use a passkey" : "Back to sign in", .passkey)
       case .code:
         primary("Verify and sign in", action: submit)
         link("Use a recovery code", .recovery)

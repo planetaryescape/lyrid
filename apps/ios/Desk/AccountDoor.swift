@@ -47,9 +47,9 @@ extension AccountReader {
     if let door { return try await door(path, body, headers) }
     try await arrive()
     let script = """
-      if (location.origin !== 'https://reader.bhekani.com') throw Error('Not connected');
+      if (location.origin !== expectedOrigin) throw Error('Not connected');
       const response = await fetch('/api/auth' + path, {
-        method: posting ? 'POST' : 'GET', credentials: 'same-origin', cache: 'no-store',
+        method: posting ? 'POST' : 'GET', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
         headers: posting ? {'content-type': 'application/json', ...headers} : headers,
         body: posting ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(20000)});
       return {status: String(response.status), body: await response.text()};
@@ -59,6 +59,7 @@ extension AccountReader {
         script,
         arguments: [
           "path": path, "posting": body != nil, "body": body ?? [:], "headers": headers,
+          "expectedOrigin": server.origin,
         ], in: nil, contentWorld: .page)
       guard let reply = value as? [String: String], let status = reply["status"].flatMap(Int.init)
       else { throw ReaderError.unreachable }
@@ -71,6 +72,7 @@ extension AccountReader {
     var details = ["email": email, "name": name]
     if !note.isEmpty { details["note"] = note }
     let script = """
+      if (location.origin !== expectedOrigin) throw Error('Not connected');
       for (let i = 0; i < 40 && !window.marginaliaGuest; i++) await new Promise(done => setTimeout(done, 200));
       try { return {value: (await window.marginaliaGuest(details)).message}; }
       catch (error) { if (typeof error?.data === 'string') return {refusal: error.data}; throw error; }
@@ -79,7 +81,8 @@ extension AccountReader {
     do {
       reply =
         try await browser.callAsyncJavaScript(
-          script, arguments: ["details": details], in: nil, contentWorld: .page)
+          script, arguments: ["details": details, "expectedOrigin": server.origin],
+          in: nil, contentWorld: .page)
         as? [String: String] ?? [:]
     } catch { throw ReaderError.unreachable }
     if let reason = reply["refusal"] { throw Refusal(reason: reason) }
@@ -107,10 +110,13 @@ extension AccountReader {
   }
 
   private func arrive() async throws {
-    if browser.url.map(Self.internalPage) == true && !loading && !failed { return }
+    if browser.url.map(server.contains) == true && !loading && !failed { return }
     if !loading { connect() }
     for _ in 0..<150 {
       try await Task.sleep(for: .milliseconds(100))
+      if missingBridge {
+        throw Refusal(reason: "This address doesn’t serve /ios. Check the address or update your Marginalia web app.")
+      }
       if failed { throw ReaderError.unreachable }
       if !loading { return }
     }

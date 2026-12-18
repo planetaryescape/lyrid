@@ -2,8 +2,9 @@ import SwiftUI
 import WebKit
 
 @MainActor @Observable final class AccountReader: NSObject, WKNavigationDelegate, WKUIDelegate {
-  nonisolated static let root = URL(string: "https://reader.bhekani.com/")!
-  nonisolated static let connection = root.appending(path: "ios")
+  nonisolated static var root: URL { ReaderServer.selected(in: .standard).root }
+  nonisolated static var connection: URL { root.appending(path: "ios") }
+  private(set) var server: ReaderServer
   let browser: WKWebView
   var preferenceRevision = 0
   var owner: String?
@@ -43,12 +44,14 @@ import WebKit
   @ObservationIgnored private var retry: Task<Void, Never>?
   @ObservationIgnored private var failures = 0
   var failed = false
+  private(set) var missingBridge = false
   var loading = false
 
   init(configuration supplied: WKWebViewConfiguration? = nil, preferences: UserDefaults = .standard)
   {
     let configuration = supplied ?? WKWebViewConfiguration()
     self.preferences = preferences
+    server = ReaderServer.selected(in: preferences)
     measuringSince = preferences.dictionary(forKey: "measuringSince") as? [String: Date] ?? [:]
     offline = OfflineLibrary(preferences: preferences)
     let previous = preferences.string(forKey: "downloadOwner")
@@ -71,15 +74,24 @@ import WebKit
   }
 
   nonisolated static func internalPage(_ url: URL) -> Bool {
-    url.scheme == "https" && url.host == root.host && (url.port ?? 443) == 443 && url.user == nil
-      && url.password == nil
+    ReaderServer.selected(in: .standard).contains(url)
+  }
+
+  func select(_ next: ReaderServer) -> Bool {
+    guard !signedIn else { return false }
+    browser.stopLoading()
+    preferences.set(next.origin, forKey: ReaderServer.preference)
+    server = next
+    connect()
+    return true
   }
 
   func connect() {
     retry?.cancel()
+    missingBridge = false
     failed = false
     loading = true
-    browser.load(URLRequest(url: Self.connection))
+    browser.load(URLRequest(url: server.root.appending(path: "ios")))
   }
 
   func reconnect() {
@@ -104,9 +116,25 @@ import WebKit
   ) {
     let page = action.targetFrame?.isMainFrame == true
     let allowed = action.request.url.map {
-      $0.path == Self.connection.path && Self.internalPage($0)
+      $0.path == "/ios" && server.contains($0)
     }
     decisionHandler(page && allowed == true ? .allow : .cancel)
+  }
+
+  func webView(
+    _ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+    decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void
+  ) {
+    if let http = response.response as? HTTPURLResponse,
+      response.isForMainFrame, !(200..<300).contains(http.statusCode)
+    {
+      loading = false
+      failed = true
+      missingBridge = http.statusCode == 404
+      decisionHandler(.cancel)
+      return
+    }
+    decisionHandler(.allow)
   }
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

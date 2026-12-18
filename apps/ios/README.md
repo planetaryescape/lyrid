@@ -4,6 +4,12 @@ This branch targets iOS and iPadOS 26 or later. Run it from Xcode. Check the [re
 
 The desk opens with a choice of 5, 10, 20 or 30+ minutes. It offers one piece at a time. Use **Add an article** or **Open a PDF** to read without an account. Sign in to sync your library, notes and reading history. Choose how much time you have or continue where you left off.
 
+## Connect to your own reader
+
+Choose **Sign in → Use your own server**. Enter the HTTPS address you use in your browser, such as `https://read.example.com`, without a path. Confirm the address before entering your email and password. Your reader needs the `/ios` page and its matching Convex backend. Use your existing account. A new installation needs [first owner setup](../../docs/operations.md#first-owner-setup) on the web first.
+
+The app remembers the server on this device. Sign out before switching servers. Account downloads and unsent edits stay with the original server and reader. Native passkeys are available only for the domain associated with this build.
+
 ## Take an article offline
 
 Opening an account article in the native reader saves a copy. In Library, open a book to download one chapter or the whole book. Leave the app open until the download finishes. If it stops, start it again to fetch the remaining chapters. Licensed Bible passages need a connection.

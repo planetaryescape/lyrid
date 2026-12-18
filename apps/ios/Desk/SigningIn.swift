@@ -157,7 +157,7 @@ struct SigningIn: View {
         }
       }
       if methods.loaded {
-        passkeys
+        if account.server == .hosted { passkeys }
         codes
         Section {
           NavigationLink("Change password") { ChangePassword(methods: methods) }
