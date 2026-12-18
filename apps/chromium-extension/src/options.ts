@@ -89,10 +89,17 @@ async function token(origin: string): Promise<TokenResult> {
   try {
     const response = await fetch(`${origin}/api/reader/extension-token`, {
       method: "POST",
+      redirect: "error",
       headers: { "x-marginalia-extension": "connect" },
       credentials: "include",
     });
     if (response.status === 401) return { kind: "signed-out" };
+    if (response.status === 404 || response.status === 405) {
+      return {
+        kind: "failed",
+        message: `Check the address. If ${origin} is your Marginalia reader, update its web app to support extension sign-in.`,
+      };
+    }
     if (!response.ok) {
       const failed: unknown = await response.json().catch(() => null);
       return {
@@ -200,6 +207,10 @@ function pollFor(origin: string) {
       attempt += 1;
       polling = undefined;
       await configure(origin, result.token);
+      return;
+    }
+    if (result.kind === "failed") {
+      say(message, result.message);
       return;
     }
     if (tries >= 60) {

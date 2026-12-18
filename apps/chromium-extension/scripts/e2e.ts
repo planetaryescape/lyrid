@@ -130,6 +130,7 @@ const pdfImports = new Map<
   }
 >();
 let mode: "ok" | "offline" = "ok";
+let supportsConnection = false;
 
 const disposableReader = disposable
   ? Bun.serve({
@@ -147,10 +148,12 @@ const disposableReader = disposable
             },
           });
         }
-        if (url.pathname === "/api/reader/extension-token")
+        if (url.pathname === "/api/reader/extension-token") {
+          if (!supportsConnection) return new Response(null, { status: 404 });
           return Response.json({
             token: "mrg_e2eFixtureToken0000000000000000000000000",
           });
+        }
         if (url.pathname === "/api/v1/saved") {
           const page = saved.get(url.searchParams.get("url") ?? "");
           return page
@@ -500,6 +503,22 @@ try {
       { origin: readerUrl, token: knownToken },
     );
   } else {
+    if (disposable) {
+      await options.click("#connect");
+      await waitFor("the reader upgrade instructions", () =>
+        options.$eval("#message", (node) =>
+          node.textContent.includes("update its web app"),
+        ),
+      );
+      check(
+        "an older reader leaves setup open for retry",
+        await options.$eval(
+          "#connect",
+          (button) => button.matches(":enabled") && button.checkVisibility(),
+        ),
+      );
+      supportsConnection = true;
+    }
     await options.click("#connect");
   }
   await waitFor(
