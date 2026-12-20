@@ -131,7 +131,7 @@ import XCTest
   func testSyncedStrokeCanBeRecolouredAndRemovedWithoutChangingImportedMarks() async throws {
     let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }
-    let library = Library(directory: folder)
+    var library = Library(directory: folder)
     let reader = AccountReader(
       preferences: try XCTUnwrap(UserDefaults(suiteName: folder.lastPathComponent)))
     defer {
@@ -142,32 +142,37 @@ import XCTest
     reader.connected("a")
     reader.scheduled?.cancel()
     var story = Story(
-      title: "Paper", paragraphs: ["Some tea"], accountID: "a", sync: ReaderSync(article: "id"))
-    story.mark(0, range: NSRange(location: 5, length: 3), kind: "underline", color: "cobalt")
+      title: "Paper", paragraphs: ["Some tea tea"], accountID: "a", sync: ReaderSync(article: "id"))
+    story.mark(0, range: NSRange(location: 9, length: 3), kind: "underline", color: "cobalt")
     try library.add(story)
     var calls = [String]()
-    var created = false
+    var remote: [String: Any]?
     reader.transport = { _, path, args in
       switch path {
       case "highlights:listByArticle":
-        var rows = [["_id": "import", "text": "Some", "source": "reader", "kind": "highlight"]]
-        if created {
-          rows.append([
-            "_id": "new", "text": "tea", "source": "marginalia", "kind": "underline",
-            "color": "cobalt",
-          ])
-        }
-        return try JSONEncoder().encode(rows)
+        var rows: [[String: Any]] = [
+          ["_id": "import", "text": "Some", "source": "reader", "kind": "highlight"]
+        ]
+        if let remote { rows.append(remote) }
+        return try JSONSerialization.data(withJSONObject: rows)
       case "highlights:create":
         XCTAssertEqual(args["text"] as? String, "tea")
         XCTAssertEqual(args["kind"] as? String, "underline")
         XCTAssertEqual(args["clientKey"] as? String, story.ink?.keys.first?.uuidString)
-        XCTAssertEqual(args["occurrence"] as? Int, 0)
-        created = true
+        XCTAssertEqual(args["occurrence"] as? Int, 1)
+        XCTAssertNil(remote)
+        remote = args
+        remote?["_id"] = "new"
+        remote?["source"] = "marginalia"
         calls.append(path)
         return Data(#""new""#.utf8)
       case "highlights:setColor", "highlights:remove":
         XCTAssertEqual(args["highlightId"] as? String, "new")
+        if path == "highlights:setColor" {
+          remote?["color"] = args["color"]
+        } else {
+          remote = nil
+        }
         calls.append(path)
         return Data("null".utf8)
       default: throw ReaderError.invalid
@@ -177,7 +182,18 @@ import XCTest
     let key = try XCTUnwrap(story.ink?.keys.first)
     XCTAssertEqual(library.stories[0].ink?[key]?.remote, "new")
     library.stories[0].ink?[key]?.color = "graphite"
+    library.save()
+    library = Library(directory: folder)
+    reader.library = library
+    library.activate("a")
     try await reader.reconcile(story.id, refresh: false)
+    let row = try JSONDecoder().decode(
+      AccountMark.self, from: JSONSerialization.data(withJSONObject: try XCTUnwrap(remote)))
+    var second = Story(title: story.title, paragraphs: story.paragraphs)
+    var state = ReaderSync(article: "id")
+    try await reader.exchangeInk(&second, state: &state, rows: [row])
+    XCTAssertEqual(second.strokes(0).map(\.offset), [9])
+    XCTAssertEqual(second.strokes(0).first?.color, "graphite")
     library.stories[0].ink?[key] = nil
     try await reader.reconcile(story.id, refresh: false)
     XCTAssertEqual(calls, ["highlights:create", "highlights:setColor", "highlights:remove"])

@@ -11,6 +11,39 @@ struct GemmaDownload {
   static let size: Int64 = 2_588_147_712
   static let digest = "181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c"
 
+  static func requireSpace(_ available: Int64?) throws {
+    if let available, available < size { throw CocoaError(.fileWriteOutOfSpace) }
+  }
+
+  @concurrent static func checkSpace() async throws {
+    let values = try? URL.temporaryDirectory.resourceValues(forKeys: [
+      .volumeAvailableCapacityForImportantUsageKey
+    ])
+    try requireSpace(values?.volumeAvailableCapacityForImportantUsage)
+  }
+
+  static func outOfSpace(_ error: Error) -> Bool {
+    var current: NSError? = error as NSError
+    for _ in 0..<6 {
+      guard let item = current else { return false }
+      if item.domain == NSCocoaErrorDomain && item.code == NSFileWriteOutOfSpaceError
+        || item.domain == NSPOSIXErrorDomain && item.code == ENOSPC
+      {
+        return true
+      }
+      current = item.userInfo[NSUnderlyingErrorKey] as? NSError
+    }
+    return false
+  }
+
+  static func validate(_ response: URLResponse?, resuming: Bool) throws {
+    guard let code = (response as? HTTPURLResponse)?.statusCode else {
+      throw LocalModelError.download
+    }
+    if resuming, [401, 403, 404, 410, 412, 416].contains(code) { throw LocalModelError.expired }
+    guard code == 200 || code == 206 else { throw LocalModelError.download }
+  }
+
   static func verify(_ file: URL, size: Int64 = size, digest: String = digest) throws {
     let stream = try FileHandle(forReadingFrom: file)
     defer { try? stream.close() }
@@ -25,14 +58,18 @@ struct GemmaDownload {
     guard actual == digest else { throw LocalModelError.verification }
   }
 
-  static func install(_ temporary: URL) throws {
-    try verify(temporary)
-    try Task.checkCancellation()
+  static func prepareDirectory() throws {
     var directory = GemmaModel.directory
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     var values = URLResourceValues()
     values.isExcludedFromBackup = true
     try directory.setResourceValues(values)
+  }
+
+  static func install(_ temporary: URL) throws {
+    try verify(temporary)
+    try Task.checkCancellation()
+    try prepareDirectory()
     if FileManager.default.fileExists(atPath: GemmaModel.file.path) {
       _ = try FileManager.default.replaceItemAt(GemmaModel.file, withItemAt: temporary)
     } else {
@@ -41,74 +78,71 @@ struct GemmaDownload {
   }
 }
 
-private final class ResumableDownload: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
-  private let report: @Sendable (Double) -> Void
+final class ResumableDownload: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+  private typealias ResultFile = (URL, URLResponse?)
+  private let report: @Sendable (Int) -> Void
   private let lock = NSLock()
-  private var continuation: CheckedContinuation<(URL, URLResponse?), Error>?
-  private var finished: Result<(URL, URLResponse?), Error>?
-  private var destination: URL?
-  private var resumeHandler: (@Sendable (Data) -> Void)?
+  private var continuation: CheckedContinuation<ResultFile, Error>?
+  private var finished: Result<ResultFile, Error>?
+  private var waitingForResume = false
+  private var partial: Data?
+  private var destination: Result<URL, Error>?
+  private var percent = 0
 
-  init(
-    report: @escaping @Sendable (Double) -> Void,
-    saveResume: @escaping @Sendable (Data) -> Void
-  ) {
+  init(report: @escaping @Sendable (Int) -> Void) {
     self.report = report
-    self.resumeHandler = saveResume
   }
 
-  func run(url: URL, resumeData: Data?, onTask: (URLSessionDownloadTask) -> Void) async throws -> (
-    URL, URLResponse?
-  ) {
+  var resumeData: Data? { lock.withLock { partial } }
+
+  func run(url: URL, resumeData: Data?) async throws -> (URL, URLResponse?) {
+    try Task.checkCancellation()
     let session = URLSession(configuration: .default, delegate: self, delegateQueue: nil)
-    let task: URLSessionDownloadTask =
-      if let resumeData {
-        session.downloadTask(withResumeData: resumeData)
-      } else {
-        session.downloadTask(with: url)
-      }
-    onTask(task)
+    let task =
+      resumeData.map { session.downloadTask(withResumeData: $0) }
+      ?? session.downloadTask(with: url)
+    task.resume()
     return try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { cont in
-        let early: Result<(URL, URLResponse?), Error>? = lock.withLock {
-          if let finished { return finished }
-          continuation = cont
-          return nil
-        }
-        if let early {
-          cont.resume(with: early)
-        } else {
-          task.resume()
-        }
+        lock.withLock { continuation = cont }
+        finishIfReady()
       }
     } onCancel: {
-      task.cancel { [weak self] data in
-        if let data { self?.resumeHandler?(data) }
+      let cancel = self.lock.withLock {
+        guard self.finished == nil else { return false }
+        self.waitingForResume = true
+        return true
+      }
+      if cancel {
+        task.cancel { data in
+          self.lock.withLock {
+            if let data { self.partial = data }
+            self.waitingForResume = false
+          }
+          self.finishIfReady()
+        }
       }
     }
   }
 
-  private func complete(with result: Result<(URL, URLResponse?), Error>) {
-    let cont: CheckedContinuation<(URL, URLResponse?), Error>? = lock.withLock {
-      guard finished == nil else { return nil }
-      finished = result
-      let current = continuation
-      continuation = nil
-      return current
+  private func finishIfReady() {
+    let ready = lock.withLock {
+      () -> (CheckedContinuation<ResultFile, Error>, Result<ResultFile, Error>)? in
+      guard !waitingForResume, let finished, let continuation else { return nil }
+      self.continuation = nil
+      return (continuation, finished)
     }
-    cont?.resume(with: result)
+    if let (cont, outcome) = ready { cont.resume(with: outcome) }
   }
 
   func urlSession(
     _ session: URLSession, downloadTask: URLSessionDownloadTask,
     didFinishDownloadingTo location: URL
   ) {
-    let kept = URL.temporaryDirectory.appending(path: "gemma-\(UUID().uuidString).litertlm")
-    do {
+    destination = Result {
+      let kept = URL.temporaryDirectory.appending(path: "gemma-\(UUID().uuidString).litertlm")
       try FileManager.default.moveItem(at: location, to: kept)
-      lock.withLock { destination = kept }
-    } catch {
-      complete(with: .failure(error))
+      return kept
     }
   }
 
@@ -117,25 +151,29 @@ private final class ResumableDownload: NSObject, URLSessionDownloadDelegate, @un
     didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64
   ) {
     let total = totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : GemmaDownload.size
-    report(min(1, Double(totalBytesWritten) / Double(total)))
+    let written = Int(min(100, Double(totalBytesWritten) / Double(total) * 100))
+    guard written > percent else { return }
+    percent = written
+    report(written)
   }
 
   func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
     defer { session.finishTasksAndInvalidate() }
-    if let nsError = error as NSError?,
-      let data = nsError.userInfo[NSURLSessionDownloadTaskResumeData] as? Data
-    {
-      resumeHandler?(data)
+    let outcome = Result {
+      if let error {
+        if case .success(let file) = destination { try? FileManager.default.removeItem(at: file) }
+        throw error
+      }
+      guard let destination else { throw LocalModelError.download }
+      return (try destination.get(), task.response)
     }
-    let file = lock.withLock { destination }
-    if let error {
-      if let file { try? FileManager.default.removeItem(at: file) }
-      complete(with: .failure(error))
-    } else if let file {
-      complete(with: .success((file, task.response)))
-    } else {
-      complete(with: .failure(LocalModelError.download))
+    lock.withLock {
+      if let data = (error as NSError?)?.userInfo[NSURLSessionDownloadTaskResumeData] as? Data {
+        partial = data
+      }
+      finished = outcome
     }
+    finishIfReady()
   }
 }
 
@@ -174,7 +212,9 @@ enum OfflineCheck {
   private(set) var problem: String?
   private(set) var canResume: Bool
   @ObservationIgnored private var operation: Task<Void, Never>?
-  @ObservationIgnored private var activeDownload: URLSessionDownloadTask?
+  @ObservationIgnored private var transfer: UUID?
+  @ObservationIgnored private var checkAfterDownload = false
+  @ObservationIgnored var tryAnswer: () async throws -> Void = OfflineCheck.gemma
 
   init() {
     status = FileManager.default.fileExists(atPath: GemmaModel.file.path) ? .installed : .absent
@@ -197,55 +237,42 @@ enum OfflineCheck {
     return false
   }
 
-  nonisolated private static func persistResume(_ data: Data) {
-    var directory = GemmaModel.directory
-    try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    var values = URLResourceValues()
-    values.isExcludedFromBackup = true
-    try? directory.setResourceValues(values)
-    try? data.write(to: resumeFile, options: .atomic)
-  }
-
   private func clearResume() {
     try? FileManager.default.removeItem(at: Self.resumeFile)
-    canResume = false
+    canResume = FileManager.default.fileExists(atPath: Self.resumeFile.path)
   }
 
-  func download() {
-    guard operation == nil else { return }
-    let existing = try? Data(contentsOf: Self.resumeFile)
+  func download(startOver: Bool = false) {
+    guard operation == nil, status == .absent else { return }
+    let id = UUID()
+    transfer = id
+    checkAfterDownload = true
     status = .downloading(0)
     problem = nil
+    let runner = ResumableDownload { [weak self] percent in
+      Task { @MainActor in
+        guard let self, self.transfer == id, case .downloading(let last) = self.status,
+          percent > last
+        else { return }
+        self.status = .downloading(percent)
+      }
+    }
     operation = Task {
       defer {
         operation = nil
-        activeDownload = nil
+        transfer = nil
       }
       do {
-        let runner = ResumableDownload(
-          report: { [self] fraction in
-            let percent = Int(fraction * 100)
-            Task { @MainActor in
-              if case .downloading(let last) = self.status, percent > last {
-                self.status = .downloading(percent)
-              }
-            }
-          },
-          saveResume: { [self] data in
-            Self.persistResume(data)
-            Task { @MainActor in self.canResume = true }
-          })
+        let existing = startOver ? nil : try? Data(contentsOf: Self.resumeFile)
+        if existing == nil {
+          try await GemmaDownload.checkSpace()
+          try Task.checkCancellation()
+          if canResume { clearResume() }
+        }
         let (temporary, response) = try await runner.run(
-          url: GemmaDownload.url, resumeData: existing
-        ) { task in
-          activeDownload = task
-        }
+          url: GemmaDownload.url, resumeData: existing)
         defer { try? FileManager.default.removeItem(at: temporary) }
-        let code = (response as? HTTPURLResponse)?.statusCode
-        guard code == 200 || code == 206 else {
-          if code == 416 { clearResume() }
-          throw LocalModelError.download
-        }
+        try GemmaDownload.validate(response, resuming: existing != nil)
         clearResume()
         try Task.checkCancellation()
         status = .verifying
@@ -258,16 +285,40 @@ enum OfflineCheck {
           installation.cancel()
         }
         try Task.checkCancellation()
-        await check()
+        if checkAfterDownload {
+          status = .testing
+          await check()
+        } else {
+          status = .installed
+        }
       } catch {
         status = FileManager.default.fileExists(atPath: GemmaModel.file.path) ? .installed : .absent
+        if let data = runner.resumeData, !data.isEmpty {
+          do {
+            try GemmaDownload.prepareDirectory()
+            try data.write(to: Self.resumeFile, options: .atomic)
+          } catch {
+            clearResume()
+            problem =
+              "Couldn’t save the partial download. Check your storage and download it again."
+            return
+          }
+        }
         canResume = FileManager.default.fileExists(atPath: Self.resumeFile.path)
-        if Task.isCancelled { return }
-        if case LocalModelError.verification = error {
+        if case LocalModelError.expired = error {
           clearResume()
-          problem = "The download from Hugging Face didn’t match the expected file. Download it again."
-        } else if (error as NSError).code == NSFileWriteOutOfSpaceError {
-          problem = "Free up space on this device and try again."
+          problem = "The link for the partial download expired. Start the download again."
+        } else if Task.isCancelled {
+          if !canResume {
+            problem = "This download couldn’t be paused. Start it again when you’re ready."
+          }
+        } else if case LocalModelError.verification = error {
+          clearResume()
+          problem =
+            "The download from Hugging Face didn’t match the expected file. Download it again."
+        } else if GemmaDownload.outOfSpace(error) {
+          problem =
+            "The download needs 2.59 GB of free space. Free up space on this device and try again."
         } else {
           problem =
             "Couldn’t finish the download. Check your connection and storage, then try again."
@@ -278,6 +329,7 @@ enum OfflineCheck {
 
   func test() {
     guard operation == nil else { return }
+    status = .testing
     operation = Task {
       defer { operation = nil }
       await check()
@@ -285,21 +337,32 @@ enum OfflineCheck {
   }
 
   private func check() async {
-    status = .testing
-    problem = nil
     do {
-      try await OfflineCheck.gemma()
+      try Task.checkCancellation()
+      try await tryAnswer()
+      try Task.checkCancellation()
+      problem = nil
       status = .ready
     } catch {
       status = .installed
       if !Task.isCancelled {
         problem =
-          "Gemma couldn’t answer on this device. Try the check again or remove the download."
+          "The offline check failed. Try the check again or remove the download."
       }
     }
   }
 
   func cancel() { operation?.cancel() }
+
+  func releaseMemory(underPressure: Bool) async {
+    checkAfterDownload = false
+    if status == .testing { cancel() }
+    if underPressure, status != .absent, status != .removing {
+      if status == .ready { status = .installed }
+      problem = "Low memory. Check offline answers again."
+    }
+    await GemmaModel.shared.unload()
+  }
 
   func remove() {
     guard operation == nil else { return }

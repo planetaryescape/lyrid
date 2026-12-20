@@ -25,6 +25,12 @@ struct ReaderServer: Equatable, Sendable {
     preferences.string(forKey: preference).flatMap(Self.init) ?? .hosted
   }
 
+  var readingLists: URL {
+    root.appending(path: "feeds").appending(queryItems: [
+      URLQueryItem(name: "section", value: "reading-lists")
+    ])
+  }
+
   func contains(_ url: URL) -> Bool {
     url.scheme?.lowercased() == "https" && url.host()?.lowercased() == root.host()
       && (url.port ?? 443) == 443 && url.user == nil && url.password == nil

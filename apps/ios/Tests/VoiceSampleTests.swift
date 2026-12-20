@@ -4,7 +4,7 @@ import AVFoundation
 @testable import Marginalia
 
 @MainActor private final class FakeClip: VoiceClip {
-  var ended: (() -> Void)?
+  var ended: ((Bool) -> Void)?
   private(set) var playing = false
   func play() throws { playing = true }
   func stop() { playing = false }
@@ -47,7 +47,7 @@ import AVFoundation
     await VoiceSamples.turn?.value
     XCTAssertTrue(clips[1].playing)
     XCTAssertEqual(calls, ["speech:sample heart", "speech:sample bella"])
-    clips[1].ended?()
+    clips[1].ended?(true)
     XCTAssertNil(samples.voice)
   }
 
@@ -109,6 +109,33 @@ import AVFoundation
     XCTAssertGreaterThan(local.cursor, 0)
     local.seek(0)
     XCTAssertEqual(local.rest(of: 0), paragraph.trimmed)
+  }
+
+  func testAReleasedPreviewCannotDeactivateTheNewReader() async throws {
+    let session = ReadingAudioSession()
+    let old = UUID()
+    let current = UUID()
+    let wave = try EnglishSpeech.wave(Array(repeating: 0, count: 24_000))
+    try await session.activate(old)
+    try await session.activate(current)
+    try await session.release(old)
+    await XCTAssertThrowsErrorAsync(
+      try await session.prepare(wave, rate: 1, for: old)
+    ) { XCTAssertTrue($0 is CancellationError) }
+    let clip = try await session.prepare(wave, rate: 1.5, for: current)
+    XCTAssertEqual(clip.rate, 1.5, accuracy: 0.01)
+    clip.stop()
+    try await session.release(current)
+  }
+
+  func testARealPreviewReachesTheEnd() async throws {
+    let sample = SpokenClip(try EnglishSpeech.wave(Array(repeating: 0, count: 12_000)))
+    defer { sample.stop() }
+    var played: Bool?
+    sample.ended = { played = $0 }
+    try await sample.play()
+    for _ in 0..<100 where played == nil { try await Task.sleep(for: .milliseconds(50)) }
+    XCTAssertEqual(played, true)
   }
 
   func testLocalWaveHasTheLengthAndFormatExpectedByThePlayer() throws {

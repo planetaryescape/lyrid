@@ -22,6 +22,9 @@ final class Narrator: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelega
     recording?.voiceName ?? installedName ?? (fromAccount ? "Account voice" : "Device voice")
   }
   private var audio: AVAudioPlayer?
+  #if DEBUG
+    @ObservationIgnored var prepared: ((AVAudioPlayer) -> Void)?
+  #endif
   private var fetching: Task<Void, Never>?
   private var waiting: Task<Void, Never>?
   var preparing = false
@@ -54,8 +57,13 @@ final class Narrator: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelega
   private var grace = UIBackgroundTaskIdentifier.invalid
   @ObservationIgnored var patience = Duration.seconds(12)
   @ObservationIgnored var away = { UIApplication.shared.applicationState == .background }
-  @ObservationIgnored var release = {
-    try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+  @ObservationIgnored private var sessionID = UUID()
+  @ObservationIgnored private var activation: Task<Void, Never>?
+  @ObservationIgnored var activate: (UUID) async throws -> Void = {
+    try await ReadingAudioSession.shared.activate($0)
+  }
+  @ObservationIgnored var release: (UUID) async throws -> Void = {
+    try await ReadingAudioSession.shared.release($0)
   }
 
   override init() {
@@ -97,12 +105,14 @@ final class Narrator: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelega
   }
 
   @objc private func interruption(_ event: Notification) {
-    if event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
-      == AVAudioSession.InterruptionType.began.rawValue
-    {
-      interrupted = playing
+    guard let raw = event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+      let type = AVAudioSession.InterruptionType(rawValue: raw)
+    else { return }
+    if type == .began {
+      let shouldResume = playing || interrupted
       pause()
-    } else {
+      interrupted = shouldResume
+    } else if type == .ended {
       let options = event.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
       if interrupted
         && AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume)
@@ -133,7 +143,9 @@ final class Narrator: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelega
   func chooseDeviceVoice(_ id: String) {
     chosen = id
     guard let story, !fromAccount else { return }
+    interrupted = false
     let resumeAfterChange = playing
+    playing = false
     clearAudio()
     current = nil
     synth.stopSpeaking(at: .immediate)
@@ -151,6 +163,7 @@ final class Narrator: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelega
   func seek(_ next: Int, startPlaying: Bool = false) {
     guard let story else { return }
     let play = startPlaying || playing
+    playing = false
     clearAudio()
     current = nil
     synth.stopSpeaking(at: .immediate)
@@ -174,46 +187,64 @@ final class Narrator: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelega
   func toggle() { playing ? pause() : resume() }
 
   func pause() {
+    interrupted = false
     guard playing else { return }
     elapsed += began.map { Date().timeIntervalSince($0) } ?? 0
     began = nil
     audio?.pause()
-    if fromAccount {
-      arrived()
-      recording?.cancel()
+    if let activation {
+      activation.cancel()
+      self.activation = nil
+      releaseAudio()
     }
+    arrived()
+    recording?.cancel()
     synth.pauseSpeaking(at: .immediate)
     playing = false
     update()
   }
 
   func resume() {
+    interrupted = false
     failure = nil
-    guard let story else { return }
-    do {
-      let session = AVAudioSession.sharedInstance()
-      try session.setCategory(.playback, mode: .spokenAudio)
-      try session.setActive(true)
-      if !playing { began = Date() }
-      playing = true
-      if let recording {
-        if let audio {
-          if !audio.isPlaying && !audio.play() { throw ReaderError.service }
-          (recording as? AccountSpeech)?.resumeBuffer()
-        } else if fetching == nil {
-          prepare(recording)
-        }
-      } else if !synth.continueSpeaking() && !synth.isSpeaking {
-        speak(story)
-      } else if current == nil {
-        speak(story)
+    guard let story, !playing else { return }
+    playing = true
+    preparing = true
+    activation = Task { [weak self, activate, sessionID] in
+      do {
+        try await activate(sessionID)
+        guard let self, !Task.isCancelled, self.playing else { return }
+        self.activation = nil
+        self.preparing = false
+        try self.play(story)
+      } catch {
+        guard let self, !Task.isCancelled else { return }
+        self.activation = nil
+        self.preparing = false
+        self.playing = false
+        self.releaseAudio()
+        self.failure =
+          "The voice couldn’t start. Another app may be using the sound. Tap Play to try again."
+        self.update()
       }
-      update()
-    } catch {
-      playing = false
-      failure =
-        "The voice couldn’t start. Another app may be using the sound. Tap Play to try again."
     }
+  }
+
+  private func play(_ story: Story) throws {
+    began = Date()
+    if let recording {
+      if let audio {
+        if !audio.isPlaying && !audio.play() { throw ReaderError.service }
+        (recording as? AccountSpeech)?.resumeBuffer()
+      } else if fetching == nil {
+        prepare(recording)
+      }
+    } else if !synth.continueSpeaking() && !synth.isSpeaking {
+      speak(story)
+    } else if current == nil {
+      speak(story)
+    }
+    update()
   }
 
   private func speak(_ story: Story, _ words: String = "") {
@@ -230,6 +261,8 @@ final class Narrator: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelega
   }
 
   private func clearAudio() {
+    activation?.cancel()
+    activation = nil
     spokenRange = nil
     clipProgress = 0
     deviceOffset = nil
@@ -292,11 +325,14 @@ final class Narrator: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelega
       do {
         let bytes = try await source.load()
         guard let self, !Task.isCancelled, self.recording === source else { return }
-        let clip = try AVAudioPlayer(data: bytes)
+        let clip = try await ReadingAudioSession.shared.prepare(
+          bytes, rate: self.rate, for: self.sessionID)
+        guard !Task.isCancelled, self.recording === source else { return }
         clip.delegate = self
-        clip.enableRate = true
-        clip.rate = self.rate
-        guard clip.prepareToPlay() else { throw ReaderError.service }
+        if clip.rate != self.rate { clip.rate = self.rate }
+        #if DEBUG
+          self.prepared?(clip)
+        #endif
         self.audio = clip
         if self.playing {
           guard clip.play() else { throw ReaderError.service }
@@ -380,9 +416,18 @@ final class Narrator: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelega
     interrupted = false
     playing = false
     MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
-    do { try release() } catch {
-      let busy = (error as NSError).code == AVAudioSession.ErrorCode.isBusy.rawValue
-      if !busy { failure = error.plain }
+    releaseAudio()
+  }
+
+  private func releaseAudio() {
+    let old = sessionID
+    sessionID = UUID()
+    Task { [weak self, release, sessionID] in
+      do { try await release(old) } catch {
+        guard let self, self.sessionID == sessionID, self.story == nil else { return }
+        let busy = (error as NSError).code == AVAudioSession.ErrorCode.isBusy.rawValue
+        if !busy { self.failure = error.plain }
+      }
     }
   }
 

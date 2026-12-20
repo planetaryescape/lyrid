@@ -4,6 +4,7 @@ enum DeskRoute: Equatable {
   case library(LibraryRequest)
   case article(Notebook.Place)
   case time(Int)
+  case web
   case shelves, notes, room, feeds, bible, settings, readers, setup, display, desk, studyHelp
 
   init?(_ url: URL) {
@@ -15,14 +16,17 @@ enum DeskRoute: Equatable {
     let parts = url.pathComponents.filter { $0 != "/" }
     switch parts.first {
     case nil, "page": self = Self.window(url).map(Self.time) ?? .desk
-    case "session" where parts.count == 2: self = Self.window(url).map(Self.time) ?? .desk
+    case "session" where parts.count == 2: self = Self.window(url).map(Self.time) ?? .web
     case "help" where parts == ["help", "deep-study"]: self = .studyHelp
     case "read" where parts.count == 2: self = .article(Self.place(parts[1], in: url))
     case "library": self = .shelves
     case "notes": self = .notes
     case "reading": self = .room
     case "display": self = .display
-    case "feeds": self = .feeds
+    case "feeds":
+      let items = URLComponents(url: url, resolvingAgainstBaseURL: true)?.queryItems
+      let lists = items?.first { $0.name == "section" }?.value == "reading-lists"
+      self = lists ? .web : .feeds
     case "bible": self = .bible
     case "account": self = .settings
     case "readers": self = .readers
