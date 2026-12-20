@@ -15,8 +15,10 @@ import {
   highlightReceiptSchema,
   type LinkReceipt,
   linkReceiptSchema,
+  type PageMark,
   type PdfStart,
   type PdfStatus,
+  pageMarksSchema,
   pdfStartSchema,
   pdfStatusSchema,
   pdfUploadUrlSchema,
@@ -39,6 +41,10 @@ export type Lookup =
   | { readonly kind: "failed" };
 
 export type Undone = "deleted" | "has_notes" | "missing" | "auth" | "failed";
+
+export type MarksResult =
+  | { readonly kind: "loaded"; readonly marks: readonly PageMark[] }
+  | { readonly kind: "failed" | "auth" | "not_found" };
 
 export type HighlightResult =
   | { readonly kind: "created"; readonly receipt: HighlightReceipt }
@@ -107,6 +113,10 @@ export class CaptureDelivery extends Context.Service<
       config: ReaderConfig,
       articleId: string,
     ) => Effect.Effect<Undone>;
+    readonly marks: (
+      config: ReaderConfig,
+      articleId: string,
+    ) => Effect.Effect<MarksResult>;
     readonly highlight: (
       config: ReaderConfig,
       articleId: string,
@@ -225,6 +235,40 @@ export class CaptureDelivery extends Context.Service<
         );
       });
 
+      const marks = Effect.fn("CaptureDelivery.marks")(function* (
+        config: ReaderConfig,
+        articleId: string,
+      ): Effect.fn.Return<MarksResult> {
+        const exchange = Effect.gen(function* (): Effect.fn.Return<
+          MarksResult,
+          NetworkUnavailable | InvalidReceipt,
+          Scope.Scope
+        > {
+          const request = HttpClientRequest.get(
+            `${config.origin}/api/v1/articles/${encodeURIComponent(articleId)}/highlights?anchors=1`,
+          ).pipe(HttpClientRequest.bearerToken(config.token));
+          const response = yield* client
+            .execute(request)
+            .pipe(Effect.mapError(() => new NetworkUnavailable()));
+          if (response.status === 401 || response.status === 403)
+            return { kind: "auth" };
+          if (response.status === 404) return { kind: "not_found" };
+          if (response.status !== 200) return { kind: "failed" };
+          const result = yield* HttpClientResponse.schemaBodyJson(
+            pageMarksSchema,
+            strict,
+          )(response).pipe(Effect.mapError(() => new InvalidReceipt()));
+          if (result.articleId !== articleId)
+            return yield* new InvalidReceipt();
+          return { kind: "loaded", marks: result.highlights };
+        });
+        return yield* exchange.pipe(
+          Effect.scoped,
+          Effect.timeout(READER_TIMEOUT),
+          Effect.catch(() => Effect.succeed<MarksResult>({ kind: "failed" })),
+        );
+      });
+
       const highlight = Effect.fn("CaptureDelivery.highlight")(function* (
         config: ReaderConfig,
         articleId: string,
@@ -236,7 +280,7 @@ export class CaptureDelivery extends Context.Service<
           Scope.Scope
         > {
           const request = HttpClientRequest.post(
-            `${config.origin}/api/v1/articles/${encodeURIComponent(articleId)}/highlights`,
+            `${config.origin}/api/v1/articles/${encodeURIComponent(articleId)}/${input.note === undefined ? "highlights" : "notes"}`,
           ).pipe(
             HttpClientRequest.bearerToken(config.token),
             HttpClientRequest.bodyText(
@@ -260,7 +304,9 @@ export class CaptureDelivery extends Context.Service<
           if (response.status !== 200 && response.status !== 201) {
             const message = yield* errorMessage(
               response,
-              "Couldn't save that highlight.",
+              input.note
+                ? "Couldn't save your note."
+                : "Couldn't save that highlight.",
             );
             return { kind: "failed", message };
           }
@@ -268,7 +314,13 @@ export class CaptureDelivery extends Context.Service<
             highlightReceiptSchema,
             strict,
           )(response).pipe(Effect.mapError(() => new InvalidReceipt()));
-          if (!safeReadUrl(receipt, config.origin))
+          if (
+            !safeReadUrl(receipt, config.origin) ||
+            receipt.articleId !== articleId ||
+            receipt.text !== input.text.replace(/\s+/g, " ").trim() ||
+            Boolean(input.note) !== Boolean(receipt.noteId) ||
+            (input.highlightId && receipt.id !== input.highlightId)
+          )
             return yield* new InvalidReceipt();
           return { kind: "created", receipt };
         });
@@ -689,6 +741,7 @@ export class CaptureDelivery extends Context.Service<
         send,
         lookup,
         undo,
+        marks,
         highlight,
         undoHighlight,
         saveLink,

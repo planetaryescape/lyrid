@@ -241,7 +241,7 @@ function sliceAfter(
 export function anchorQuoteInHtml(
   html: string,
   quote: string,
-  options: { prefix?: string; suffix?: string } = {},
+  options: { prefix?: string; suffix?: string; requireUnique?: boolean } = {},
 ): AnchoredQuote | null {
   const target = normalizeQuoteText(quote);
   if (!target) return null;
@@ -254,6 +254,7 @@ export function anchorQuoteInHtml(
 
   let best: AnchoredQuote | null = null;
   let bestScore = -1;
+  let tied = false;
 
   for (let i = 0; i < paragraphs.length; i++) {
     const paragraph = paragraphs[i];
@@ -262,7 +263,7 @@ export function anchorQuoteInHtml(
     while (from <= paragraph.length - target.length) {
       const start = paragraph.indexOf(target, from);
       if (start < 0) break;
-      if (!hasHints) {
+      if (!hasHints && !options.requireUnique) {
         return { text: target, paragraphIndex: i, occurrence };
       }
       const before = sliceBefore(paragraphs, i, start, prefix.length);
@@ -273,7 +274,9 @@ export function anchorQuoteInHtml(
         suffix.length,
       );
       const score = contextScore(before, after, prefix, suffix);
+      if (score === bestScore) tied = true;
       if (score > bestScore) {
+        tied = false;
         bestScore = score;
         best = { text: target, paragraphIndex: i, occurrence };
       }
@@ -281,8 +284,6 @@ export function anchorQuoteInHtml(
       from = start + 1;
     }
   }
-
-  if (best && !hasHints) return best;
 
   const spans: { start: number; end: number; index: number }[] = [];
   let offset = 0;
@@ -306,10 +307,10 @@ export function anchorQuoteInHtml(
     if (span) {
       const end = start + target.length;
       const isSpanning = end > span.end;
-      if (!best && !hasHints) {
+      if (!best && !hasHints && !options.requireUnique) {
         return { text: target, paragraphIndex: span.index };
       }
-      if (hasHints && isSpanning) {
+      if (isSpanning && (hasHints || options.requireUnique)) {
         const before = joined
           .slice(Math.max(0, start - prefix.length - 1), start)
           .trimEnd()
@@ -319,7 +320,9 @@ export function anchorQuoteInHtml(
           .trimStart()
           .slice(0, suffix.length);
         const score = contextScore(before, after, prefix, suffix);
+        if (score === bestScore) tied = true;
         if (score > bestScore) {
+          tied = false;
           bestScore = score;
           best = { text: target, paragraphIndex: span.index };
         }
@@ -328,5 +331,5 @@ export function anchorQuoteInHtml(
     from = start + 1;
   }
 
-  return best;
+  return tied && options.requireUnique ? null : best;
 }

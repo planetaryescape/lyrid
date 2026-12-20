@@ -1,8 +1,6 @@
 # API for other apps
 
-Other apps can add articles to a reader's library and read the highlights the
-reader makes on them. Marginalia doesn't know which app is calling: any app
-with a token works the same way.
+An app with a personal token can save articles, add highlights and notes, and read highlights in that reader’s library. These endpoints never return the body of a note.
 
 ## Tokens
 
@@ -145,6 +143,27 @@ Removes a highlight created by this app (`clientKey` starting with
 `marginalia:chromium:`) and answers `200 { "deleted": true }`. Highlights
 created inside Marginalia or in another library answer `404 not_found`.
 
+## Save a note with its passage
+
+```
+POST /api/v1/articles/{articleId}/notes
+Content-Type: application/json
+```
+
+```json
+{
+  "text": "shipped the same window",
+  "prefix": "since 2002",
+  "suffix": "and never left it.",
+  "note": "Compare this with the opening example.",
+  "clientKey": "marginalia:chromium:note-1"
+}
+```
+
+Use a fresh `clientKey` of up to 128 characters for each note. Send plain text with up to 12,000 characters. The server saves the note and its highlight together. To use an existing mark, include its `highlightId` and the same passage. This preserves an underline.
+
+A new note returns `201` with the mark’s `id`, the `noteId` and the article’s `readUrl`. The `created` flag refers to the mark. Open `{readUrl}?note={noteId}` to show the note. If the reply is lost, retry the same request with the same key. A replay returns `200`. Conflicts return `409`. A missing or ambiguous passage returns `422`. For a repeated quote, send enough nearby text to identify the intended copy.
+
 ## Save a public link without opening it
 
 ```
@@ -216,6 +235,8 @@ paragraph the mark starts in, or `null`. The response holds at most 500
 marks. An article outside the token's library answers `404 not_found`, the
 same as one that doesn't exist; a bad token or too many requests answer
 `401` and `429` as above.
+
+Use `GET /api/v1/articles/{articleId}/highlights?anchors=1` to restore marks on an original page. Each mark can include a zero-based `occurrence` within its paragraph and a `paragraphHash` of the normalized paragraph text. A missing position or a changed paragraph can prevent a reliable match. Leave uncertain matches unmarked.
 
 ## Bible Study and saved references
 

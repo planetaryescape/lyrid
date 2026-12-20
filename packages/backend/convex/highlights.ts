@@ -92,6 +92,22 @@ export const listByArticleInternal = internalQuery({
       .take(500),
 });
 
+export const getPresentationById = query({
+  args: { highlightId: v.string() },
+  handler: async (ctx, args) => {
+    const id = ctx.db.normalizeId("highlights", args.highlightId);
+    const row = id ? await ctx.db.get(id) : null;
+    if (
+      !row ||
+      row.userId !== ctx.readerId ||
+      !(await ownedArticle(ctx, row.articleId, ctx.readerId))
+    )
+      return null;
+    const [mark] = await presentLegacyColors(ctx, ctx.readerId, [row]);
+    return mark ? markPresentation(mark) : null;
+  },
+});
+
 export const listPresentationByArticle = query({
   args: {
     articleId: v.id("articles"),
