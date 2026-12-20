@@ -1,20 +1,24 @@
+import WebKit
 import XCTest
 
 @testable import Marginalia
 
 @MainActor final class SignInTests: XCTestCase {
-  func testServerChoiceIsRememberedAndRequiresSignOutToChange() throws {
+  func testServerChoiceIsRememberedAndRequiresSignOutToChange() async throws {
     let preferences = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
     let reader = AccountReader(preferences: preferences)
     XCTAssertEqual(reader.server, .hosted)
     let custom = try XCTUnwrap(ReaderServer(" https://READ.example.org:443/ "))
     XCTAssertEqual(custom.origin, "https://read.example.org")
-    XCTAssertTrue(reader.select(custom))
+    try await reader.select(custom) { XCTAssertEqual($0, custom) }
     reader.browser.stopLoading()
     let restored = AccountReader(preferences: preferences)
     XCTAssertEqual(restored.server, custom)
     restored.connected(custom.localKey("default_user"))
-    XCTAssertFalse(restored.select(.hosted))
+    do {
+      try await restored.select(.hosted) { _ in XCTFail("A signed-in reader contacted another server.") }
+      XCTFail("Changed servers before sign-out.")
+    } catch is Refusal {}
     XCTAssertEqual(restored.server, custom)
     XCTAssertEqual(ReaderServer.hosted.localKey("default_user"), "default_user")
     XCTAssertNotEqual(custom.localKey("default_user"), "default_user")
@@ -28,7 +32,9 @@ import XCTest
   func testCustomReaderTrustsOnlyItsOwnInvitesAndBridge() throws {
     let custom = try XCTUnwrap(ReaderServer("https://read.example.org"))
     for address in [
-      "http://read.example.org", "https://read.example.org:8443",
+      "http://read.example.org", "https://read.example.org:0", "https://read.example.org:65536",
+      "https://read.example.org:", "https://*.example.org", "https://read.convex.site",
+      "https://read.convex.cloud", "https://read.example.org/..",
       "https://user@read.example.org", "https://read.example.org/path",
       "https://read.example.org?q", "https://read.example.org#invite=fake", "example.org",
     ] { XCTAssertNil(ReaderServer(address), address) }
@@ -43,6 +49,101 @@ import XCTest
     XCTAssertTrue(custom.contains(custom.root.appending(path: "ios")))
     XCTAssertFalse(custom.contains(ReaderServer.hosted.root))
     XCTAssertFalse(custom.contains(try XCTUnwrap(URL(string: "https://read.example.org:8443/ios"))))
+  }
+
+  func testThePortIsPartOfTheServerAndItsDownloads() throws {
+    let custom = try XCTUnwrap(ReaderServer.entered(" READ.Example.org:8443/ "))
+    XCTAssertEqual(custom.origin, "https://read.example.org:8443")
+    let standard = try XCTUnwrap(ReaderServer.entered("read.example.org"))
+    XCTAssertTrue(custom.acceptsConnection(custom.root.appending(path: "ios")))
+    XCTAssertFalse(custom.acceptsConnection(custom.readingLists))
+    XCTAssertFalse(custom.contains(standard.root))
+    XCTAssertFalse(standard.contains(custom.root))
+    XCTAssertNil(custom.remoteKey(standard.localKey("reader")))
+    XCTAssertNil(SignInForm.invitation(
+      in: "https://read.example.org/#invite=a-long-enough-invitation-token", server: custom))
+    XCTAssertEqual(custom.readingLists.absoluteString,
+      "https://read.example.org:8443/feeds?section=reading-lists")
+  }
+
+  func testFailedAndSupersededChoicesKeepTheOriginalServer() async throws {
+    let suite = UUID().uuidString
+    let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { preferences.removePersistentDomain(forName: suite) }
+    let reader = AccountReader(preferences: preferences)
+    let original = reader.browser
+    let next = try XCTUnwrap(ReaderServer("https://another.example.org:8443"))
+    do {
+      try await reader.select(next) { _ in throw ServerCheck.missing }
+      XCTFail("The server never answered.")
+    } catch let error as Refusal { XCTAssertEqual(error, ServerCheck.missing) }
+    XCTAssertTrue(reader.browser === original)
+    XCTAssertNil(preferences.string(forKey: ReaderServer.preference))
+    do {
+      try await reader.select(next) { _ in reader.connected("signed-in-during-check") }
+      XCTFail("Changed servers after a sign-in.")
+    } catch is Refusal {}
+    XCTAssertEqual(reader.server, .hosted)
+    XCTAssertEqual(reader.owner, "signed-in-during-check")
+    XCTAssertEqual(ReaderServer.selected(in: preferences), .hosted)
+  }
+
+  func testWebPageNeedsTheReaderConnectionBeforeReceivingSignInDetails() async throws {
+    let reader = AccountReader(preferences: try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString)))
+    let page = reader.browser
+    page.loadHTMLString("<body>An unrelated site</body>",baseURL: ReaderServer.hosted.root.appending(path: "ios"))
+    for _ in 0..<100 where page.isLoading || page.url == nil {
+      try await Task.sleep(for:.milliseconds(40))
+    }
+    let missing = await ServerCheck.ready(page,for:.hosted)
+    XCTAssertFalse(missing)
+    _ = try await page.evaluateJavaScript("window.marginaliaGuest = function(){}; null")
+    let ready = await ServerCheck.ready(page,for:.hosted)
+    XCTAssertTrue(ready)
+    let other = try XCTUnwrap(ReaderServer("https://read.example.org"))
+    let wrong = await ServerCheck.ready(page,for:other)
+    XCTAssertFalse(wrong)
+  }
+
+  func testDisconnectLocksTheOfflineLibraryAndSeparatesCookiesByPort() async throws {
+    let suite = UUID().uuidString
+    let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { preferences.removePersistentDomain(forName: suite) }
+    let first = try XCTUnwrap(ReaderServer.entered("https://read.example.org"))
+    let next = try XCTUnwrap(ReaderServer.entered("https://read.example.org:8443"))
+    preferences.set(first.origin,forKey:ReaderServer.preference)
+    preferences.set(first.localKey("same"), forKey:"downloadOwner")
+    let reader = AccountReader(preferences:preferences)
+    let before = reader.browser.configuration.websiteDataStore.identifier
+    XCTAssertNotNil(before)
+    XCTAssertTrue(reader.signedIn)
+    reader.failed = true
+    await reader.leaveOnDevice()
+    reader.browser.stopLoading()
+    XCTAssertFalse(reader.signedIn)
+    XCTAssertNil(preferences.string(forKey:"downloadOwner"))
+    try await reader.select(next) { _ in }
+    reader.browser.stopLoading()
+    XCTAssertNotEqual(before,reader.browser.configuration.websiteDataStore.identifier)
+    XCTAssertEqual(reader.server,next)
+    XCTAssertNil(reader.offlineOwner)
+    preferences.set(first.localKey("same"), forKey:"downloadOwner")
+    XCTAssertNil(AccountReader(preferences:preferences).offlineOwner)
+  }
+
+  func testLateAuthenticationReplyCannotSignInToAnotherServer() async throws {
+    let reader = AccountReader(preferences:try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString)))
+    let another = try XCTUnwrap(ReaderServer("https://second.example.org"))
+    reader.door = { [weak reader] _,_,_ in
+      try await reader?.select(another) { _ in }
+      reader?.browser.stopLoading()
+      return DoorReply(status:200, body:Data("{}".utf8))
+    }
+    do {
+      let _:Acknowledgement = try await reader.auth("/sign-in/email", [:])
+      XCTFail("Used a sign-in response from the previous server.")
+    } catch ReaderError.login {}
+    XCTAssertNil(reader.owner)
   }
 
   private struct Knock: Equatable {

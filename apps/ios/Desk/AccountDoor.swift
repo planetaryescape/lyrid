@@ -44,8 +44,14 @@ extension AccountReader {
   private func knock(_ path: String, _ body: [String: Any]?, _ headers: [String: String])
     async throws -> DoorReply
   {
-    if let door { return try await door(path, body, headers) }
-    try await arrive()
+    let target = server
+    let page = browser
+    if let door {
+      let result = try await door(path, body, headers)
+      guard server == target, page === browser else { throw ReaderError.login }
+      return result
+    }
+    try await arrive(page, at: target)
     let script = """
       if (location.origin !== expectedOrigin) throw Error('Not connected');
       const response = await fetch('/api/auth' + path, {
@@ -55,20 +61,23 @@ extension AccountReader {
       return {status: String(response.status), body: await response.text()};
       """
     do {
-      let value = try await browser.callAsyncJavaScript(
+      let value = try await page.callAsyncJavaScript(
         script,
         arguments: [
           "path": path, "posting": body != nil, "body": body ?? [:], "headers": headers,
-          "expectedOrigin": server.origin,
+          "expectedOrigin": target.origin,
         ], in: nil, contentWorld: .page)
-      guard let reply = value as? [String: String], let status = reply["status"].flatMap(Int.init)
+      guard server == target, page === browser,
+        let reply = value as? [String: String], let status = reply["status"].flatMap(Int.init)
       else { throw ReaderError.unreachable }
       return DoorReply(status: status, body: Data((reply["body"] ?? "").utf8))
     } catch { throw ReaderError.unreachable }
   }
 
   func requestAccess(email: String, name: String, note: String) async throws -> String {
-    try await arrive()
+    let target = server
+    let page = browser
+    try await arrive(page, at: target)
     var details = ["email": email, "name": name]
     if !note.isEmpty { details["note"] = note }
     let script = """
@@ -80,11 +89,12 @@ extension AccountReader {
     let reply: [String: String]
     do {
       reply =
-        try await browser.callAsyncJavaScript(
-          script, arguments: ["details": details, "expectedOrigin": server.origin],
+        try await page.callAsyncJavaScript(
+          script, arguments: ["details": details, "expectedOrigin": target.origin],
           in: nil, contentWorld: .page)
         as? [String: String] ?? [:]
     } catch { throw ReaderError.unreachable }
+    guard server == target, page === browser else { throw ReaderError.login }
     if let reason = reply["refusal"] { throw Refusal(reason: reason) }
     guard let message = reply["value"] else { throw ReaderError.unreachable }
     return message
@@ -92,12 +102,14 @@ extension AccountReader {
 
   func admit() async -> Admission {
     guard door == nil else { return owner == nil ? .waiting : .welcome }
+    let page = browser
     connect()
     for _ in 0..<100 {
       if Task.isCancelled { return .waiting }
       try? await Task.sleep(for: .milliseconds(200))
+      guard browser === page else { return .waiting }
       if owner != nil { return .welcome }
-      let refused = try? await browser.evaluateJavaScript("window.marginaliaRefused === true")
+      let refused = try? await page.evaluateJavaScript("window.marginaliaRefused === true")
       if refused as? Bool == true { return .refused }
     }
     return .waiting
@@ -109,17 +121,22 @@ extension AccountReader {
     connect()
   }
 
-  private func arrive() async throws {
-    if browser.url.map(server.contains) == true && !loading && !failed { return }
-    if !loading { connect() }
+  private func arrive(_ page: WKWebView, at target: ReaderServer) async throws {
+    guard !leavingOnDevice else { throw ReaderError.login }
+    if !loading, failed || page.url == nil { connect() }
     for _ in 0..<150 {
-      try await Task.sleep(for: .milliseconds(100))
-      if missingBridge {
-        throw Refusal(reason: "This address doesn’t serve /ios. Check the address or update your Marginalia web app.")
-      }
+      try Task.checkCancellation()
+      guard server == target, page === browser else { throw ReaderError.login }
+      if missingBridge { throw ServerCheck.missing }
       if failed { throw ReaderError.unreachable }
-      if !loading { return }
+      if !loading, await ServerCheck.ready(page, for: target) {
+        try Task.checkCancellation()
+        guard server == target, page === browser else { throw ReaderError.login }
+        return
+      }
+      try await Task.sleep(for: .milliseconds(100))
     }
+    if !loading { throw ServerCheck.missing }
     throw ReaderError.unreachable
   }
 }
