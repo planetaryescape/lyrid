@@ -56,6 +56,7 @@ final class Narrator: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelega
   @ObservationIgnored private var cover: (title: String, art: MPMediaItemArtwork)?
   private var grace = UIBackgroundTaskIdentifier.invalid
   @ObservationIgnored var patience = Duration.seconds(12)
+  @ObservationIgnored var findVoice = DeviceVoices.find
   @ObservationIgnored var away = { UIApplication.shared.applicationState == .background }
   @ObservationIgnored private var sessionID = UUID()
   @ObservationIgnored private var activation: Task<Void, Never>?
@@ -248,16 +249,31 @@ final class Narrator: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelega
   }
 
   private func speak(_ story: Story, _ words: String = "") {
+    arrived()
     elapsed = 0
-    began = Date()
+    began = nil
+    preparing = true
     let text = words.isEmpty ? story.paragraphs[index] : words
     let original = story.paragraphs[index]
     deviceOffset = original.hasSuffix(text) ? original.utf16.count - text.utf16.count : nil
-    let voice = DeviceVoices.best(for: text, selected: chosen)
-    installedName = voice?.name
-    let line = DeviceVoices.utterance(text, voice: voice, rate: rate)
-    current = line
-    synth.speak(line)
+    fetching = Task { [weak self, findVoice, chosen] in
+      do {
+        let voice = try await findVoice(text, chosen)
+        guard let self, !Task.isCancelled, playing else { return }
+        installedName = voice?.name
+        let line = DeviceVoices.utterance(text, voice: voice, rate: rate)
+        current = line
+        began = Date()
+        arrived()
+        synth.speak(line)
+        update()
+      } catch {
+        guard let self, !Task.isCancelled else { return }
+        pause()
+        releaseAudio()
+        failure = "The device voice didn’t respond. Try another voice in Settings."
+      }
+    }
   }
 
   private func clearAudio() {
