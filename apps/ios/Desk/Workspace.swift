@@ -457,6 +457,7 @@ struct Workspace: View {
     case .setup: show(.desk, .setup)
     case .display: show(.desk, .display)
     case .studyHelp: show(.desk, .help)
+    case .web: openURL(url)
     case .time(let minutes): door.errand = .time(minutes)
     case .desk: home()
     }

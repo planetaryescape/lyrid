@@ -38,7 +38,10 @@ import UniformTypeIdentifiers
             library.save()
             Task { await DeskEntrance.shared.refresh() }
           }
-          if value == .background { scheduleRefresh() }
+          if value == .background {
+            scheduleRefresh()
+            Task { await OfflineModels.shared.releaseMemory(underPressure: false) }
+          }
         }
         .onChange(of: player.failure) { _, value in
           if let value, player.story == nil {

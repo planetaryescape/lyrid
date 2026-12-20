@@ -4,6 +4,10 @@ This branch targets iOS and iPadOS 26 or later. Run it from Xcode. Check the [re
 
 The desk opens with a choice of 5, 10, 20 or 30+ minutes. It offers one piece at a time. Use **Add an article** or **Open a PDF** to read without an account. Sign in to sync your library, notes and reading history. Choose how much time you have or continue where you left off.
 
+## Import a reading list
+
+Open **Settings → Reading sources → Import a reading list**. Safari opens the selected server’s import page. Check which account you’re using, then choose an export or connect Instapaper if the server offers it. Review the links before saving.
+
 ## Connect to your own reader
 
 Choose **Sign in → Use your own server**. Enter the HTTPS address you use in your browser, such as `https://read.example.com`, without a path. Confirm the address before entering your email and password. Your reader needs the `/ios` page and its matching Convex backend. Use your existing account. A new installation needs [first owner setup](../../docs/operations.md#first-owner-setup) on the web first.
@@ -35,7 +39,7 @@ If a download stops, the app goes on from the missing items the next time you op
 
 Open **Settings → Device voice**. Search by name, language or region. Tap a speaker to hear a sample at your reading speed. Tap a name to choose it. **Automatic** reads English with Maeve. Hugh, Zoey and Miles also come with the app. For other languages, Automatic looks for an installed voice that speaks the language. If you have a connected voice, open **Account voice** to try the same sentences. Each account preview can cost money. For more choices on iPhone, open **Settings → Accessibility → Read & Speak → Voices** and [download a voice](https://support.apple.com/en-mide/guide/iphone/iph96b214f0/27/ios/27) before leaving Wi-Fi.
 
-In **On this device**, tap **Check Apple Intelligence** if it’s available. This asks Apple’s model a short question even if Gemma is installed. Look for **Ready for offline reading**. For Gemma 4 E2B, choose **Download for offline reading**. The model file takes 2.59 GB plus space for its cache. Keep the app open while it downloads and runs a short question. You can repeat **Check offline reading** or remove the download. If you enable margin suggestions, the app considers nearby passages locally. It can leave a question in the margin without turning the page.
+In **On this device**, tap **Check built-in answers** if it’s available. This asks Apple’s model a short question even if Gemma is installed. Look for **Ready for offline reading**. For Gemma 4 E2B, choose **Download for offline reading**. The model file takes 2.59 GB plus space for its cache. Keep the app open while it downloads and runs a short question. If the download stops, choose **Resume download**. If the saved link expires, start again. After a low-memory warning, run **Check offline reading** to enable downloaded answers again. If you enable margin suggestions, the app considers nearby passages locally. It can leave a question in the margin without turning the page.
 
 Try a downloaded article in airplane mode. Define a word and ask which part of the sentence supports the definition. Offline answers use Gemma first, then Apple Intelligence if available. If neither can run, the English dictionary, local reading, notes, highlights and installed voices still work. For an account article, choose **On device** to keep a question local even when connected.
 

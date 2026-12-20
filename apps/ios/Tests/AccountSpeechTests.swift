@@ -233,6 +233,81 @@ import os
     XCTAssertTrue(player.playing)
   }
 
+  func testDelayedActivationCannotRestartAnArticleOrChangeANewerOne() async throws {
+    let player = Narrator()
+    defer { player.stop() }
+    var starting: CheckedContinuation<Void, Never>?
+    player.activate = { _ in await withCheckedContinuation { starting = $0 } }
+    let first = Story(title: "First", paragraphs: [long])
+    let next = Story(title: "Next", paragraphs: [long])
+    player.start(first, at: 0)
+    for _ in 0..<100 where starting == nil { try await Task.sleep(for: .milliseconds(5)) }
+    let pending = try XCTUnwrap(starting)
+    player.pause()
+    XCTAssertFalse(player.preparing)
+    var released = Set<UUID>()
+    player.release = { released.insert($0) }
+    var failed: UUID?
+    player.activate = {
+      failed = $0
+      throw ReaderError.service
+    }
+    player.start(next, at: 0)
+    pending.resume()
+    for _ in 0..<100 where player.playing { try await Task.sleep(for: .milliseconds(5)) }
+    let session = try XCTUnwrap(failed)
+    for _ in 0..<100 where !released.contains(session) {
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    XCTAssertTrue(released.contains(session))
+    XCTAssertEqual(player.story?.id, next.id)
+    XCTAssertFalse(player.playing)
+    XCTAssertNotNil(player.failure)
+    XCTAssertNil(player.spokenRange)
+  }
+
+  func testAnInterruptionOnlyResumesWithPermission() {
+    let player = Narrator()
+    defer { player.stop() }
+    for permitted in [false, true] {
+      player.start(Story(title: "Test", paragraphs: [long]), at: 0)
+      NotificationCenter.default.post(
+        name: AVAudioSession.interruptionNotification, object: nil,
+        userInfo: [
+          AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue
+        ])
+      XCTAssertFalse(player.playing)
+      NotificationCenter.default.post(
+        name: AVAudioSession.interruptionNotification, object: nil,
+        userInfo: [
+          AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.ended.rawValue,
+          AVAudioSessionInterruptionOptionKey: permitted
+            ? AVAudioSession.InterruptionOptions.shouldResume.rawValue : UInt(0),
+        ])
+      XCTAssertEqual(player.playing, permitted)
+    }
+  }
+
+  func testDeliberatePauseDuringAnInterruptionDoesNotResumeInPublic() {
+    let player = Narrator()
+    defer { player.stop() }
+    player.start(Story(title: "Test", paragraphs: [long]), at: 0)
+    XCTAssertTrue(player.playing)
+    NotificationCenter.default.post(
+      name: AVAudioSession.interruptionNotification, object: nil,
+      userInfo: [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue])
+    XCTAssertFalse(player.playing)
+    player.pause()
+    NotificationCenter.default.post(
+      name: AVAudioSession.interruptionNotification, object: nil,
+      userInfo: [
+        AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.ended.rawValue,
+        AVAudioSessionInterruptionOptionKey: AVAudioSession.InterruptionOptions.shouldResume
+          .rawValue,
+      ])
+    XCTAssertFalse(player.playing)
+  }
+
   func testRemovingHeadphonesPausesOnTheMainThread() async throws {
     let player = Narrator()
     defer { player.stop() }
@@ -282,19 +357,75 @@ import os
     XCTAssertTrue(player.playing)
   }
 
-  func testOnlyARealAudioFailureIsShownWhenListeningStops() {
+  func testExtendedOfflinePlaybackReachesTheEndAfterPausing() async throws {
+    try XCTSkipUnless(ProcessInfo.processInfo.environment["MARGINALIA_PLAYBACK_CHECK"] == "1")
     let player = Narrator()
-    player.release = {
+    let originalRate = player.rate
+    defer {
+      player.stop()
+      player.rate = originalRate
+    }
+    let story = Story(
+      title: "The river",
+      paragraphs: (1...45).map {
+        "On day \($0), the first ferry set out before dawn. A woman on the deck watched as the lamps along the shore went out, one after another."
+      })
+    var spoken = 0.0
+    var paragraphs = Set<Int>()
+    var background = Set<Int>()
+    var paused = false
+    player.prepared = { audio in
+      audio.volume = 0
+      spoken += audio.duration
+    }
+    player.progress = { [weak player] _, paragraph in
+      paragraphs.insert(paragraph)
+      if player?.away() == true { background.insert(paragraph) }
+    }
+    player.rate = 2
+    player.start(story, at: 0)
+    let start = ContinuousClock.now
+    while player.playing && player.failure == nil && ContinuousClock.now - start < .seconds(900) {
+      if !paused, player.index >= 2, !player.preparing {
+        player.pause()
+        let place = player.index
+        try await Task.sleep(for: .milliseconds(350))
+        XCTAssertFalse(player.playing)
+        XCTAssertEqual(player.index, place)
+        player.resume()
+        paused = true
+        print("Playback resumed. Lock the screen to check background playback.")
+      }
+      try await Task.sleep(for: .milliseconds(100))
+    }
+    XCTAssertTrue(paused)
+    XCTAssertNil(player.failure)
+    XCTAssertEqual(player.completed, story.id)
+    XCTAssertEqual(paragraphs, Set(story.paragraphs.indices))
+    XCTAssertGreaterThanOrEqual(spoken, 300)
+    print(
+      "Read \(paragraphs.count) paragraphs, \(background.count) in the background, \(spoken) seconds of audio in \(ContinuousClock.now - start)"
+    )
+  }
+
+  func testOnlyARealAudioFailureIsShownWhenListeningStops() async throws {
+    let player = Narrator()
+    var released = 0
+    player.release = { _ in
+      released += 1
       throw NSError(
         domain: NSOSStatusErrorDomain, code: AVAudioSession.ErrorCode.isBusy.rawValue)
     }
     player.stop()
+    for _ in 0..<100 where released == 0 { try await Task.sleep(for: .milliseconds(5)) }
+    XCTAssertEqual(released, 1)
     XCTAssertNil(player.failure)
-    player.release = {
+    player.release = { _ in
       throw NSError(
         domain: NSOSStatusErrorDomain, code: AVAudioSession.ErrorCode.unspecified.rawValue)
     }
     player.stop()
+    for _ in 0..<100 where player.failure == nil { try await Task.sleep(for: .milliseconds(5)) }
     XCTAssertNotNil(player.failure)
   }
 }

@@ -1,3 +1,4 @@
+import SafariServices
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -19,6 +20,7 @@ private struct FeedPanel: View {
   @State private var model: FeedSubscriptions
   @State private var input = ""
   @State private var choosing = false
+  @State private var importingList = false
   @State private var token = ""
   @State private var disconnecting = false
   @State private var removal: FeedSubscription?
@@ -60,6 +62,13 @@ private struct FeedPanel: View {
       }
       readwiseSection
       Section {
+        Button("Import a reading list…") { importingList = true }
+      } footer: {
+        Text(
+          "Choose a file or connect Instapaper in Safari. Check your account on \(model.account.server.origin) before saving."
+        )
+      }
+      Section {
         NavigationLink("Sending from other apps") { ConnectedApps() }
       }
     }
@@ -76,6 +85,9 @@ private struct FeedPanel: View {
       Button(feed.isActive ? "Pause" : "Resume") { toggle(feed) }
       Button("Unsubscribe…") { removal = feed }
       Button("Cancel", role: .cancel) {}
+    }
+    .sheet(isPresented: $importingList) {
+      ReadingListImport(url: model.account.server.readingLists).ignoresSafeArea()
     }
     .sheet(item: $removal) { FeedRemoval(feed: $0, model: model) }
     .fileImporter(
@@ -354,4 +366,14 @@ private struct FeedPanel: View {
       }
     }
   }
+}
+
+private struct ReadingListImport: UIViewControllerRepresentable {
+  let url: URL
+
+  func makeUIViewController(context: Context) -> SFSafariViewController {
+    SFSafariViewController(url: url)
+  }
+
+  func updateUIViewController(_ controller: SFSafariViewController, context: Context) {}
 }
