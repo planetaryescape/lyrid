@@ -142,7 +142,7 @@ struct VoiceServiceForm: View {
           if compatible {
             Picker("Service", selection: $base) {
               ForEach(list.bases, id: \.self) { Text($0).tag($0) }
-            }
+            }.followsTheme()
             TextField("Model ID", text: $model, prompt: .quiet("Model ID"))
             TextField("Voice ID", text: $voice, prompt: .quiet("Voice ID"))
           }

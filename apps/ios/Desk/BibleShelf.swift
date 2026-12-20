@@ -76,7 +76,7 @@ struct BibleShelf: View {
               ForEach(Set(editions.map(\.language)).sorted(), id: \.self) { code in
                 Text(Locale.current.localizedString(forIdentifier: code) ?? code).tag(code)
               }
-            }
+            }.followsTheme()
             TextField("Find an edition", text: $search, prompt: .quiet("Find an edition"))
               .autocorrectionDisabled()
           }
