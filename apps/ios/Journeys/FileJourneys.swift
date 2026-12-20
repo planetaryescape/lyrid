@@ -94,7 +94,63 @@ import XCTest
     XCTAssertTrue(range.contains(value), "\(name) had brightness \(value)")
   }
 
+  private func checkPicker(_ name: String) throws {
+    let button = reach("Typeface")
+    let shot = button.screenshot()
+    picture(name, shot)
+    let image = try XCTUnwrap(shot.image.cgImage)
+    let width = image.width / 3
+    let height = image.height / 2
+    let right = image.width - min(height, image.width / 20)
+    let area = CGRect(x: right - width, y: image.height / 4, width: width, height: height)
+    let value = try XCTUnwrap(image.cropping(to: area))
+    let gray = try XCTUnwrap(CGColorSpace(name: CGColorSpace.linearGray))
+    var pixels = [UInt8](repeating: 0, count: width * height)
+    try pixels.withUnsafeMutableBytes { buffer in
+      let context = try XCTUnwrap(
+        CGContext(
+          data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+          bytesPerRow: width, space: gray, bitmapInfo: CGImageAlphaInfo.none.rawValue))
+      context.draw(value, in: CGRect(x: 0, y: 0, width: width, height: height))
+    }
+    let dark = try Double(XCTUnwrap(pixels.min())) / 255
+    let light = try Double(XCTUnwrap(pixels.max())) / 255
+    XCTAssertGreaterThanOrEqual((light + 0.05) / (dark + 0.05), 4.5, name)
+  }
+
+  func testTypefaceValueFollowsThePage() async throws {
+    app.terminate()
+    continueAfterFailure = true
+    let device = XCUIDevice.shared
+    let before = device.appearance
+    defer { device.appearance = before }
+    device.appearance = .dark
+    try start()
+    account("Settings")
+    tap("Night theme")
+    try await checkPage("settings-night", brightness: 0...100)
+    try checkPicker("typeface-night")
+    tap("Typeface")
+    tap("Book")
+    tap("Paper theme")
+    try await checkPage("settings-paper", brightness: 175...255)
+    try checkPicker("typeface-paper")
+    tap("Auto theme")
+    try await checkPage("settings-dark", brightness: 0...100)
+    try checkPicker("typeface-dark")
+    device.appearance = .light
+    try await checkPage("settings-light", brightness: 175...255)
+    try checkPicker("typeface-light")
+    device.appearance = .dark
+    try await checkPage("settings-dark-again", brightness: 0...100)
+    try checkPicker("typeface-dark-again")
+    let selected = reach("Typeface")
+    XCTAssertTrue(selected.label.contains("Book") || selected.value as? String == "Book")
+  }
+
   func testThePageFollowsTheDeviceInAutomatic() async throws {
+    app.terminate()
+    continueAfterFailure = true
     let device = XCUIDevice.shared
     let before = device.appearance
     defer { device.appearance = before }

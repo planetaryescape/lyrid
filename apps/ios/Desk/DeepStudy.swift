@@ -81,10 +81,10 @@ struct DeepStudy: View {
     Section {
       Picker("First verse", selection: $first) {
         ForEach(verses) { Text($0.label).tag(Optional($0.id)) }
-      }
+      }.followsTheme()
       Picker("Last verse", selection: $last) {
         ForEach(endings) { Text($0.label).tag(Optional($0.id)) }
-      }
+      }.followsTheme()
       Button(desk.starting ? "Starting the study…" : "Start study") {
         Task { await start(nil) }
       }.buttonStyle(DeskButton(primary: true)).disabled(desk.starting)
