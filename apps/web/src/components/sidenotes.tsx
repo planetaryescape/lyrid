@@ -25,7 +25,11 @@ import { type MarginMode, measureGutter } from "@/lib/margin-mode";
 import { type MarkColor, markColor } from "@/lib/mark-colours";
 import { getArticleBody, getParagraphs } from "@/lib/paragraphs";
 import type { ReaderSettings } from "@/lib/reader-settings";
-import { findOccurrenceRange, findTextRange } from "@/lib/text-range";
+import {
+  findOccurrenceRange,
+  findSavedRange,
+  findTextRange,
+} from "@/lib/text-range";
 import { usePrefersReducedMotion } from "@/lib/use-margin-mode";
 
 const COLLAPSED_HEIGHT = 20;
@@ -46,6 +50,8 @@ export interface SidenoteAnnotation {
 
 export interface SidenoteUserNote {
   _id: string;
+  paragraphIndex?: number;
+  occurrence?: number;
   selectedText: string;
   contentPlain: string;
   annotationId?: string;
@@ -85,6 +91,8 @@ type Entry =
       key: string;
       kind: "note";
       id: string;
+      paragraphIndex?: number;
+      occurrence?: number;
       text: string;
       selectedText: string;
     }
@@ -242,6 +250,8 @@ export function Sidenotes({
         id: n._id,
         text: first.trim(),
         selectedText: n.selectedText,
+        paragraphIndex: n.paragraphIndex,
+        occurrence: n.occurrence,
       });
     }
     return list;
@@ -320,7 +330,16 @@ export function Sidenotes({
       } else if (entry.kind === "note") {
         let range = ranges.current.map.get(entry.key);
         if (range === undefined) {
-          range = findTextRange(body, entry.selectedText);
+          const preferred =
+            entry.paragraphIndex === undefined
+              ? null
+              : (getParagraphs(body)[entry.paragraphIndex] ?? null);
+          range = findSavedRange(
+            body,
+            entry.selectedText,
+            preferred,
+            entry.occurrence,
+          );
           ranges.current.map.set(entry.key, range);
         }
         rect = firstRect(range?.getClientRects());

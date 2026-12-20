@@ -38,7 +38,7 @@ export function ApiTokens() {
   return (
     <SettingsSection
       title="Sending from other apps"
-      description="A token lets another app add articles to your library and read your highlights on them. It can't read anything else or change your account."
+      description="A token lets another app save articles, highlight passages and add notes. It can read your highlights and check save status. Your note text stays private."
     >
       {created && (
         <div className="rounded-md bg-[var(--reader-chip)] p-4">

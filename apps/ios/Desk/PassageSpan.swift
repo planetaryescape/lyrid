@@ -44,7 +44,9 @@ extension Story {
 
   func span(of quote: String, near hint: Int?) -> PassageSpan? {
     let target = quote.utf16.filter { !$0.isSpace }
-    guard target.count >= 12 else { return nil }
+    let short = target.count < 12
+    guard !target.isEmpty, !short || (hint != nil && quote.contains(where: \.isWhitespace))
+    else { return nil }
     var letters = [UInt16]()
     var places = [(paragraph: Int, offset: Int)]()
     for (index, line) in paragraphs.enumerated() {
@@ -64,8 +66,16 @@ extension Story {
         let span = PassageSpan(
           first.paragraph, NSRange(location: first.offset, length: 1), through: last.paragraph,
           NSRange(location: last.offset, length: 1))
-        if hint == nil || first.paragraph == hint { return span }
-        if found == nil { found = span }
+        if short {
+          if first.paragraph == hint, first.paragraph != last.paragraph,
+            words(in: span).split(whereSeparator: \.isWhitespace) == quote.split(whereSeparator: \.isWhitespace)
+          {
+            return span
+          }
+        } else {
+          if hint == nil || first.paragraph == hint { return span }
+          if found == nil { found = span }
+        }
       }
       start += 1
     }

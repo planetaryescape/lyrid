@@ -52,6 +52,9 @@ export interface OfflineNote {
   _id: string;
   articleId: string;
   selectedText: string;
+  highlightId?: string;
+  paragraphIndex?: number;
+  occurrence?: number;
   selectedStartOffset?: number;
   selectedEndOffset?: number;
   unitIndex?: number;
