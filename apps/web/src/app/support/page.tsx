@@ -19,8 +19,47 @@ export default function SupportPage() {
       <h2>If you can’t sign in</h2>
       <p>
         Try your passkey or password on the <Link href="/">sign-in page</Link>.
-        If you’ve lost access, write from the email address you used for your
-        invitation. You can still read local copies in the iPhone and iPad app.
+        If you’ve lost access to the hosted library, use your invitation email
+        address to contact support. If someone else runs your server, ask them
+        for help with your account.
+      </p>
+      <h2 id="your-server">Connect to your own server</h2>
+      <p>
+        Use the same address on each device, such as https://read.example.org.
+        Include the port if you use one. Leave off the page path. Each server
+        keeps its own accounts, books and notes.
+      </p>
+      <ul>
+        <li>
+          On the web, choose <strong>Use another server</strong> at sign-in.
+          Check the address, sign in there and bookmark the page.
+        </li>
+        <li>
+          On iPhone or iPad with Marginalia 1.2 or later, choose{" "}
+          <strong>Sign in → Use your own server</strong>. Enter the address,
+          then sign in with your email and password.
+        </li>
+        <li>
+          In Chrome, sign in on the web first. Open Marginalia Capture’s
+          options, enter the address and choose <strong>Connect</strong>. To
+          switch, finish any waiting saves and choose{" "}
+          <strong>Change server</strong>.
+        </li>
+      </ul>
+      <h2 id="capture">Mark a passage on the original page</h2>
+      <p>
+        With Marginalia Capture 0.4 or later, click the extension on an article
+        and wait for it to save. Select a passage and choose{" "}
+        <strong>Highlight</strong> or <strong>Add note</strong>. If you write a
+        note, choose <strong>Save note</strong> and wait for “Note saved” before
+        you leave. Choose <strong>Open note</strong> to see the passage in your
+        library.
+      </p>
+      <p>
+        If you reopen the article in a new tab, click the extension again. Check
+        that you’re using the same server and account. The tools work in article
+        text. They skip PDFs and fields you can type in.{" "}
+        <Link href="/privacy#capture">See what Capture shares</Link>.
       </p>
       <h2>Before you go offline</h2>
       <p>
