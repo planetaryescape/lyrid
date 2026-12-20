@@ -411,7 +411,7 @@ struct ImportView: View {
             Picker("Keep in", selection: $draft.deviceOnly) {
               Text("Your account").tag(false)
               Text("This device only").tag(true)
-            }.accessibilityIdentifier("article.destination")
+            }.followsTheme().accessibilityIdentifier("article.destination")
             if draft.needsSignIn(account) { Problem(ArticleDraft.signIn) }
           }
           if draft.pasting {

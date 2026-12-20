@@ -167,6 +167,19 @@ struct PaperMenu<Value: Hashable, Choices: View>: View {
   }
 }
 
+private struct PickerTheme: ViewModifier {
+  @Environment(\.colorScheme) private var scheme
+
+  func body(content: Content) -> some View {
+    let palette = DeskLook.shared.theme.palette ?? (scheme == .dark ? .night : .paper)
+    content.id(palette.ink)
+  }
+}
+
+extension Picker {
+  func followsTheme() -> some View { modifier(PickerTheme()) }
+}
+
 struct PaperSwitch: ToggleStyle {
   func makeBody(configuration: Configuration) -> some View {
     Toggle(isOn: configuration.$isOn) { configuration.label }

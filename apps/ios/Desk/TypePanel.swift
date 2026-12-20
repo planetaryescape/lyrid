@@ -56,7 +56,7 @@ struct TypePanel: View {
       TypeSample(choice: type.choice, size: base * type.choice.scale)
       Picker("Typeface", selection: $type.choice.face) {
         ForEach(Typeface.allCases) { Text($0.label).tag($0) }
-      }
+      }.followsTheme()
       LabeledContent("Size") {
         Slider(value: $type.choice.scale, in: ReadingType.scales, step: 0.05)
           .frame(maxWidth: 190).tint(DeskColor.track)
@@ -66,20 +66,20 @@ struct TypePanel: View {
         Text("Snug").tag(0.16)
         Text("Even").tag(0.32)
         Text("Airy").tag(0.5)
-      }
+      }.followsTheme()
       Picker("Width", selection: $type.choice.width) {
         Text("Narrow").tag(520.0)
         Text("Even").tag(660.0)
         Text("Wide").tag(800.0)
-      }
+      }.followsTheme()
       Picker("Paragraphs", selection: $type.choice.indented) {
         Text("Spaced").tag(false)
         Text("Indented").tag(true)
-      }
+      }.followsTheme()
       Toggle("Justify text", isOn: $type.choice.justified)
       Picker("Drop cap", selection: $type.choice.dropCap) {
         ForEach(DropCap.allCases) { Text($0.label).tag($0) }
-      }
+      }.followsTheme()
       if type.choice.dropCap != .off {
         Stepper(
           "Drop cap height: \(type.choice.dropLines) lines", value: $type.choice.dropLines,

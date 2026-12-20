@@ -287,16 +287,16 @@ struct AnswerSettings: View {
   var body: some View {
     Picker("Length", selection: $length) {
       ForEach(AnswerOptions.Length.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
-    }
+    }.followsTheme()
     Picker("Reading level", selection: $level) {
       ForEach(AnswerOptions.Level.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
-    }
+    }.followsTheme()
     Picker("Depth", selection: $depth) {
       ForEach(AnswerOptions.Depth.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
-    }
+    }.followsTheme()
     Picker("Search the web", selection: $web) {
       ForEach(AnswerOptions.Web.allCases, id: \.self) { Text($0.label).tag($0) }
-    }
+    }.followsTheme()
   }
 }
 

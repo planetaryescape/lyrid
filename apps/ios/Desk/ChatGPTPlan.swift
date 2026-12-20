@@ -117,7 +117,7 @@ struct ChatGPTPlanSection: View {
         let same = plan.state.profiles.filter { $0.label == profile.label }.count
         Text(profile.label + (same > 1 ? " · " + profile.id.suffix(5) : "")).tag(profile.id)
       }
-    }.disabled(busy)
+    }.followsTheme().disabled(busy)
   }
 
   @ViewBuilder private func connection(_ profile: PlanProfile) -> some View {
@@ -138,7 +138,7 @@ struct ChatGPTPlanSection: View {
         ) {
           Text("Auto · " + (first?.display_name ?? "Available models")).tag("")
           ForEach(plan.models) { item in Text(item.display_name).tag(item.id) }
-        }.disabled(busy || account.deviceAnswers)
+        }.followsTheme().disabled(busy || account.deviceAnswers)
       } else if problem != nil {
         Button("Check available models") {
           run { try await plan.loadModels() }
