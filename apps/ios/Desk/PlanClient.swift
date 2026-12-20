@@ -78,6 +78,11 @@ struct PlanEvents {
     return nil
   }
 
+  private static func refused(_ item: [String: Any]) -> Bool {
+    guard let content = item["content"] as? [[String: Any]] else { return false }
+    return content.contains { $0["type"] as? String == "refusal" }
+  }
+
   mutating func read(_ line: String) throws -> String? {
     if completed { return nil }
     if !line.isEmpty {
@@ -98,8 +103,19 @@ struct PlanEvents {
     guard let event = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
       let type = event["type"] as? String
     else { throw PlanFailure.interrupted }
+    let part = event["part"] as? [String: Any]
+    let item = event["item"] as? [String: Any]
+    let response = event["response"] as? [String: Any]
+    let output = response?["output"] as? [[String: Any]]
+    if part?["type"] as? String == "refusal" || item.map(Self.refused) == true
+      || output?.contains(where: Self.refused) == true
+    {
+      throw PlanFailure.filtered
+    }
     switch type {
-    case "response.output_text.delta", "response.refusal.delta":
+    case "response.refusal.delta", "response.refusal.done":
+      throw PlanFailure.filtered
+    case "response.output_text.delta":
       guard let delta = event["delta"] as? String, text.utf8.count + delta.utf8.count < 2_000_000
       else {
         throw PlanFailure.interrupted
@@ -108,11 +124,12 @@ struct PlanEvents {
       return delta
     case "response.completed": completed = true
     case "error", "response.failed":
-      let response = event["response"] as? [String: Any]
       let reason = (response?["error"] ?? event["error"]) as? [String: Any] ?? event
       throw PlanFailure.response(
         0, code: reason["code"] as? String, param: reason["param"] as? String)
-    case "response.incomplete": throw PlanFailure.interrupted
+    case "response.incomplete":
+      let details = response?["incomplete_details"] as? [String: Any]
+      throw details?["reason"] as? String == "content_filter" ? PlanFailure.filtered : .interrupted
     default: break
     }
     return nil
@@ -334,6 +351,7 @@ struct PlanClient: Sendable {
     } catch {
       try Task.checkCancellation()
       if let failure = error as? PlanFailure {
+        if failure == .filtered { throw failure }
         throw record(http, events.text.isEmpty || failure == .limit ? failure : .interrupted)
       }
       throw events.text.isEmpty ? error : PlanFailure.interrupted

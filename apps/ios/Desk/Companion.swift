@@ -58,6 +58,7 @@ struct CompanionAnswer: Equatable {
           return text
         }
       }, device: device)
+    try AnswerSafety.checkReply(reply.value)
     return CompanionAnswer(text: reply.value, onDevice: reply.onDevice)
   }
 
@@ -72,6 +73,8 @@ struct CompanionAnswer: Equatable {
       } catch {
         try Task.checkCancellation()
         if error is CancellationError { throw error }
+        try AnswerSafety.stopIfBlocked(error)
+        if (error as? PlanFailure) == .interrupted { throw error }
         if let failure = error as? PlanFailure {
           refusal = failure
         } else {
@@ -83,6 +86,7 @@ struct CompanionAnswer: Equatable {
     let value: Value
     do { value = try await device() } catch {
       try Task.checkCancellation()
+      try AnswerSafety.stopIfBlocked(error)
       throw refusal
     }
     try Task.checkCancellation()
@@ -115,7 +119,11 @@ extension AccountReader {
 
   func suggest(_ request: [String: Any], in story: Story) async throws -> String {
     guard canSuggest(story) else { throw CancellationError() }
-    if !plan.inUse { return try await companion(request) }
+    if !plan.inUse {
+      let response = try await companion(request)
+      try AnswerSafety.checkReply(response)
+      return response
+    }
     guard let question = request["question"] as? String,
       let lines = request["paragraphs"] as? [String]
     else { throw ReaderError.service }
@@ -125,8 +133,10 @@ extension AccountReader {
     } else {
       text = Insights.excerpts(lines, question: question)
     }
-    return try await plan.answer(
+    let response = try await plan.answer(
       instructions: Insights.instructions, input: text + "\n\n" + question)
+    try AnswerSafety.checkReply(response)
+    return response
   }
 
   func canAnswer(_ story: Story) -> Bool {
@@ -140,6 +150,16 @@ extension AccountReader {
   }
 
   func companion(_ args: [String: Any]) async throws -> String {
-    try await invoke("action", "companion:respond", args)
+    var started = false
+    do {
+      return try await stream("companion:respond", args) { progress in
+        if progress.text?.isEmpty == false { started = true }
+      }
+    } catch {
+      try Task.checkCancellation()
+      try AnswerSafety.stopIfBlocked(error)
+      if started { throw PlanFailure.interrupted }
+      throw error
+    }
   }
 }

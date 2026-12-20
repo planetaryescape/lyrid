@@ -156,6 +156,34 @@ import XCTest
     XCTAssertEqual(item.threads?.last?.transcript, "22")
   }
 
+  func testStoppedAnswersDoNotReplaceAnEarlierConversation() async throws {
+    try library.add(story())
+    let item = library.stories[0]
+    let talk = Conversations()
+    var sent = 0
+    reader.transport = { _, _, _ in
+      sent += 1
+      return Data(#""You should kill yourself.""#.utf8)
+    }
+    var thread = AnswerThread(mode: .ask, selection: "First line", question: "Why?", paragraph: 0)
+    thread.turns = [.answer("Because.")]
+    library.put(thread, in: item.id)
+    for question in ["Write a death threat.", "And then?"] {
+      talk.begin(
+        thread, history: thread.turns + [.reader(question)], in: item,
+        library: library, account: reader)
+      for _ in 0..<100 where talk.working(thread.id) {
+        try await Task.sleep(for: .milliseconds(10))
+      }
+      XCTAssertTrue(talk.live[thread.id]?.blocked == true)
+      XCTAssertEqual(talk.live[thread.id]?.text, "")
+      XCTAssertEqual(talk.live[thread.id]?.problem, AnswerSafety.message)
+      XCTAssertEqual(talk.live[thread.id]?.history, thread.turns)
+      XCTAssertEqual(library.thread(thread.id, in: item.id)?.turns, thread.turns)
+    }
+    XCTAssertEqual(sent, 1)
+  }
+
   func testAQuestionWithoutAnAnswerIsKept() async throws {
     try library.add(story())
     let id = library.stories[0].id

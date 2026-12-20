@@ -324,6 +324,7 @@ struct Margin: View {
         if story.keptAnswers?[index]?.contains(pencil) != true {
           Button("Keep") { keep(pencil) }
         }
+        ReadingSupport.report.font(.footnote)
       }
     }
   }
@@ -332,6 +333,7 @@ struct Margin: View {
     if let kept = story.keptAnswers?[index] {
       Section("Kept from Marginalia") {
         AnswerView(text: kept, lead: false, jump: { leave($0) }, visit: leave)
+        ReadingSupport.report.font(.footnote)
         Button("Remove", role: .destructive) { removing = true }.foregroundStyle(DeskColor.loud)
           .question(
             "Delete this kept answer?", isPresented: $removing

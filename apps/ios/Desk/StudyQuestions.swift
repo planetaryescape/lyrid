@@ -73,6 +73,12 @@ struct StudyQuestion: Decodable, Equatable, Identifiable {
   func ask(_ account: AccountReader) async {
     guard canAsk else { return }
     let question = draft.trimmed.clipped(to: Self.characterLimit).trimmed
+    do {
+      try AnswerSafety.checkQuestion(question)
+    } catch {
+      problem = error.plain
+      return
+    }
     busy = true
     problem = nil
     defer { busy = false }
