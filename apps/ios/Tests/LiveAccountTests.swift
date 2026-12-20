@@ -43,6 +43,11 @@ import XCTest
     XCTAssertEqual(reply.absoluteString, "marginalia-chatgpt://callback?code=one&state=two")
   }
 
+  func testServerCheckRecognisesAnInstalledReader() async throws {
+    try XCTSkipUnless(ProcessInfo.processInfo.environment["MARGINALIA_LIVE_CHECK"] == "1")
+    try await ServerCheck.verify(.hosted)
+  }
+
   func testFreshInstallReachesSignIn() async throws {
     try await checkSignIn(previous: nil)
   }

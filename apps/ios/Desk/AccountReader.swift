@@ -5,7 +5,7 @@ import WebKit
   nonisolated static var root: URL { ReaderServer.selected(in: .standard).root }
   nonisolated static var connection: URL { root.appending(path: "ios") }
   private(set) var server: ReaderServer
-  let browser: WKWebView
+  private(set) var browser: WKWebView
   var preferenceRevision = 0
   var owner: String?
   let preferences: UserDefaults
@@ -43,31 +43,53 @@ import WebKit
   @ObservationIgnored var listeners = [String: (ReplyProgress) -> Void]()
   @ObservationIgnored private var retry: Task<Void, Never>?
   @ObservationIgnored private var failures = 0
+  private(set) var leavingOnDevice = false
   var failed = false
   private(set) var missingBridge = false
   var loading = false
 
   init(configuration supplied: WKWebViewConfiguration? = nil, preferences: UserDefaults = .standard)
   {
-    let configuration = supplied ?? WKWebViewConfiguration()
     self.preferences = preferences
-    server = ReaderServer.selected(in: preferences)
+    let selected = ReaderServer.selected(in: preferences)
+    server = selected
     measuringSince = preferences.dictionary(forKey: "measuringSince") as? [String: Date] ?? [:]
     offline = OfflineLibrary(preferences: preferences)
-    let previous = preferences.string(forKey: "downloadOwner")
+    let previous = preferences.string(forKey: "downloadOwner").flatMap { key in
+      selected.remoteKey(key) == nil ? nil : key
+    }
     offlineOwner = previous
     plan = PlanSession(reader: previous)
-    configuration.allowsInlineMediaPlayback = true
-    let channel = AccountChannel()
-    let replies = ReplyChannel()
-    configuration.userContentController.add(channel, name: "readingAccount")
-    configuration.userContentController.add(replies, name: "readingReply")
-    browser = WKWebView(frame: .zero, configuration: configuration)
+    browser = Self.makeBrowser(for: selected, in: preferences, using: supplied)
     super.init()
     offline.account = self
     offline.load(offlineOwner)
+    attach()
+  }
+
+  private static func makeBrowser(
+    for server: ReaderServer, in preferences: UserDefaults,
+    using supplied: WKWebViewConfiguration? = nil
+  ) -> WKWebView {
+    let configuration = supplied ?? WKWebViewConfiguration()
+    if supplied == nil, server != .hosted {
+      let key = "readerSession|" + server.origin
+      let id = preferences.string(forKey: key).flatMap(UUID.init(uuidString:)) ?? UUID()
+      preferences.set(id.uuidString, forKey: key)
+      configuration.websiteDataStore = WKWebsiteDataStore(forIdentifier: id)
+    }
+    configuration.allowsInlineMediaPlayback = true
+    return WKWebView(frame: .zero, configuration: configuration)
+  }
+
+  private func attach() {
+    let channel = AccountChannel()
+    let replies = ReplyChannel()
     channel.reader = self
     replies.reader = self
+    let handlers = browser.configuration.userContentController
+    handlers.add(channel, name: "readingAccount")
+    handlers.add(replies, name: "readingReply")
     browser.navigationDelegate = self
     browser.uiDelegate = self
     browser.scrollView.contentInsetAdjustmentBehavior = .never
@@ -77,16 +99,55 @@ import WebKit
     ReaderServer.selected(in: .standard).contains(url)
   }
 
-  func select(_ next: ReaderServer) -> Bool {
-    guard !signedIn else { return false }
-    browser.stopLoading()
+  func select(
+    _ next: ReaderServer, checking verify: @MainActor (ReaderServer) async throws -> Void = ServerCheck.verify
+  ) async throws {
+    let signOut = Refusal(reason: "Sign out before changing servers.")
+    guard !signedIn, !leavingOnDevice else { throw signOut }
+    let previous = browser
+    try await verify(next)
+    try Task.checkCancellation()
+    guard !signedIn, !leavingOnDevice, browser === previous else { throw signOut }
+    detach()
     preferences.set(next.origin, forKey: ReaderServer.preference)
     server = next
+    signedOut = false
+    browser = Self.makeBrowser(for: next, in: preferences)
+    attach()
     connect()
-    return true
+  }
+
+  private func detach() {
+    retry?.cancel()
+    failures = 0
+    browser.navigationDelegate = nil
+    browser.uiDelegate = nil
+    browser.stopLoading()
+  }
+
+  func leaveOnDevice() async {
+    guard signedIn, !leavingOnDevice else { return }
+    leavingOnDevice = true
+    let previous = browser
+    detach()
+    connected(nil, leaving: true)
+    browser = Self.makeBrowser(for: server, in: preferences)
+    attach()
+    let cookies = previous.configuration.websiteDataStore.httpCookieStore
+    if let host = server.root.host() {
+      for cookie in await cookies.allCookies() {
+        let domain = cookie.domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        if host == domain || host.hasSuffix("." + domain) {
+          await cookies.deleteCookie(cookie)
+        }
+      }
+    }
+    leavingOnDevice = false
+    connect()
   }
 
   func connect() {
+    guard !leavingOnDevice else { return }
     retry?.cancel()
     missingBridge = false
     failed = false
@@ -115,18 +176,22 @@ import WebKit
     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
   ) {
     let page = action.targetFrame?.isMainFrame == true
-    let allowed = action.request.url.map {
-      $0.path == "/ios" && server.contains($0)
+    let allowed = page && webView === browser && action.request.url.map(server.acceptsConnection) == true
+    if page, webView === browser, !allowed {
+      loading = false
+      failed = true
+      missingBridge = true
     }
-    decisionHandler(page && allowed == true ? .allow : .cancel)
+    decisionHandler(allowed ? .allow : .cancel)
   }
 
   func webView(
     _ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
     decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void
   ) {
-    if let http = response.response as? HTTPURLResponse,
-      response.isForMainFrame, !(200..<300).contains(http.statusCode)
+    guard webView === browser else { return decisionHandler(.cancel) }
+    if let http = response.response as? HTTPURLResponse, response.isForMainFrame,
+       http.statusCode != 200 || http.url.map(server.acceptsConnection) != true
     {
       loading = false
       failed = true
@@ -138,6 +203,7 @@ import WebKit
   }
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    guard webView === browser else { return }
     loading = false
     failed = false
     failures = 0
@@ -147,7 +213,7 @@ import WebKit
     _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
     withError error: Error
   ) {
-    guard (error as NSError).code != NSURLErrorCancelled else { return }
+    guard webView === browser, (error as NSError).code != NSURLErrorCancelled else { return }
     lost()
   }
 
@@ -155,7 +221,9 @@ import WebKit
     self.webView(webView, didFailProvisionalNavigation: navigation, withError: error)
   }
 
-  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { lost() }
+  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    if webView === browser { lost() }
+  }
 
   private func lost() {
     loading = false
