@@ -201,14 +201,24 @@ Run `xcodegen generate` from this directory. Open the Marginalia scheme and run 
 To repeat the guest reading checks, use a dedicated simulator. They add local articles and notes. Replace `$SIMULATOR_ID` with its UUID. Checks that ask real questions need the Gemma download in that simulator. Leave out both model flags to skip them.
 
 ```bash
-agent-work run -- env TEST_RUNNER_MARGINALIA_READING_SESSION=1 MARGINALIA_READING_SESSION=1 TEST_RUNNER_MARGINALIA_MODEL_CHECK=1 MARGINALIA_MODEL_CHECK=1 xcodebuild test -jobs 5 -scheme ReadingSession -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -parallel-testing-enabled NO
+TEST_RUNNER_MARGINALIA_READING_SESSION=1 MARGINALIA_READING_SESSION=1 TEST_RUNNER_MARGINALIA_MODEL_CHECK=1 MARGINALIA_MODEL_CHECK=1 agent-work run -- xcodebuild test -jobs 5 -scheme ReadingSession -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -parallel-testing-enabled NO
 ```
 
-To run the app tests, use the Marginalia scheme. The optional live check opens the public sign-in page in a fresh WebKit session. It also checks that the page follows a silent recording and stops moving when you pause. The model check uses the installed Gemma weights. To test Apple Intelligence separately, add `TEST_RUNNER_MARGINALIA_APPLE_CHECK=1 MARGINALIA_APPLE_CHECK=1` after `env` on a device with Apple Intelligence enabled. That test calls Apple’s model directly, even when Gemma is installed.
+To run the app tests, use the Marginalia scheme. The optional live check opens the public sign-in page in a fresh WebKit session. It also checks that the page follows a silent recording and stops moving when you pause. The model check uses the installed Gemma weights. To test Apple Intelligence separately, add `TEST_RUNNER_MARGINALIA_APPLE_CHECK=1 MARGINALIA_APPLE_CHECK=1` before `agent-work` on a device with Apple Intelligence enabled. That test calls Apple’s model directly, even when Gemma is installed.
 
 ```bash
-agent-work run -- env TEST_RUNNER_MARGINALIA_LIVE_CHECK=1 MARGINALIA_LIVE_CHECK=1 TEST_RUNNER_MARGINALIA_MODEL_CHECK=1 MARGINALIA_MODEL_CHECK=1 xcodebuild test -jobs 5 -scheme Marginalia -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -parallel-testing-enabled NO
+TEST_RUNNER_MARGINALIA_LIVE_CHECK=1 MARGINALIA_LIVE_CHECK=1 TEST_RUNNER_MARGINALIA_MODEL_CHECK=1 MARGINALIA_MODEL_CHECK=1 agent-work run -- xcodebuild test -jobs 5 -scheme Marginalia -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -parallel-testing-enabled NO
 ```
+
+Use a separate simulator or test phone for the longer checks. Set each flag with and without the `TEST_RUNNER_` prefix, as above.
+
+| Flag | What the test does |
+| --- | --- |
+| `MARGINALIA_DOWNLOAD_CHECK=1` | Downloads the pinned 2.59 GB file, pauses after the first 1%, resumes the partial transfer and verifies the digest. It leaves the installed model alone. |
+| `MARGINALIA_PLAYBACK_CHECK=1` | The Marginalia scheme plays 45 paragraphs at double speed with the output muted. Lock the phone after playback resumes. The log counts paragraphs that start in the background. The ReadingSession scheme returns to the Home Screen for 18 seconds and checks that the voice kept reading. |
+| `MARGINALIA_PUBLISHER_CHECK=1` | Saves the publisher article that returned HTTP 429 and reopens it from local storage. |
+
+The [offline tests](Tests/OfflineReadingTests.swift) also cover damaged files, low disk space, expired links and cancelling a retry after a memory warning. The optional model run checks both a neutral explanation and a harmful draft. Test actual interruptions, storage and memory pressure on a phone before relying on simulator results.
 
 Check the last uploaded build first. Increment the build number in the project specification, regenerate and archive for a generic iOS device. Distribute to internal TestFlight. Check [Personal](https://appstoreconnect.apple.com/apps/6846271739/testflight/ios) for the correct build, tester, VALID processing state and IN_BETA_TESTING status.
 
