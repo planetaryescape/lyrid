@@ -68,6 +68,8 @@
 	<true/>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Unlock your downloaded reading when you are offline.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Connect to the Marginalia server you choose on your local network so you can read and sync your library.</string>
 	<key>PlanKeychainGroup</key>
 	<string>$(AppIdentifierPrefix)xyz.planetaryescape.Marginalia</string>
 	<key>UIAppFonts</key>

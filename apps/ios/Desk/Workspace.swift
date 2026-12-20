@@ -41,7 +41,8 @@ struct Workspace: View {
 
   private var entrance: some View {
     ZStack {
-      AccountConnection(reader: account).opacity(0).allowsHitTesting(false)
+      AccountConnection(reader: account).id(ObjectIdentifier(account.browser))
+        .opacity(0).allowsHitTesting(false)
         .accessibilityHidden(true)
       desk
     }
