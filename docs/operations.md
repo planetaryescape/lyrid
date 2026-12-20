@@ -2,6 +2,12 @@
 
 This app supports Vercel/Next.js and Cloudflare/vinext frontends with a separate Convex backend. Deploying the frontend does not deploy Convex. Read the access warning before exposing a new installation.
 
+## Readers connect through the web address
+
+Give readers the HTTPS address of the web app, such as `https://read.example.org`. Keep the Convex cloud and site URLs in the deployment settings. See [how to connect](../README.md#connect-to-your-own-server).
+
+Set `SITE_URL` to the web origin, including a nonstandard port if you use one. The reader endpoints accept browser requests from that origin by default. Set `READER_ORIGINS` to a comma-separated list only if you need an explicit allowlist. The list replaces the default, so include the web origin. Each reader keeps its own sessions, passkeys and offline data.
+
 ## Cloudflare deployment
 
 The optional vinext frontend runs on Cloudflare Workers through the `MarginaliaReader` Alchemy stack. The original Next.js and Vercel build remains available. Frontend deployment does not deploy Convex or move account data.
@@ -15,7 +21,7 @@ READER_DOMAIN=read.example.com
 READER_ZONE_NAME=example.com
 ```
 
-On the deployment machine, put the intended backend's `NEXT_PUBLIC_CONVEX_URL` and `NEXT_PUBLIC_CONVEX_SITE_URL` in the ignored root `.env.local`. Set `READER_DOMAIN` and `READER_ZONE_NAME` for your installation, and configure Convex `SITE_URL` and `READER_ORIGINS` for that canonical origin.
+On the deployment machine, put the intended backend's `NEXT_PUBLIC_CONVEX_URL` and `NEXT_PUBLIC_CONVEX_SITE_URL` in the ignored root `.env.local`. Set `READER_DOMAIN` and `READER_ZONE_NAME` for your installation, and configure Convex `SITE_URL` for that canonical origin. Include it in `READER_ORIGINS` if you set an explicit list.
 
 ```bash
 bun install --frozen-lockfile
@@ -33,7 +39,7 @@ Select the existing Convex deployment explicitly before any backend update. `con
 
 The stack reads `READER_DOMAIN` and `READER_ZONE_NAME` from the deployment machine's environment, not from shared source. Both are required for stage `prod` and must be lowercase DNS hostnames without a scheme, port or path. `READER_DOMAIN` is the complete reader hostname, such as `read.example.com`; `READER_ZONE_NAME` is its existing Cloudflare zone, such as `example.com`, accessible to the selected Alchemy profile. Other stages do not bind a custom domain or require these two values. See the root `.env.example` for the public configuration names; keep actual values in ignored `.env.local`.
 
-For a new installation, configure the matching Convex backend URLs, then set backend `SITE_URL` and `READER_ORIGINS` to `https://<READER_DOMAIN>` before claiming an owner. Changing these variables on an existing installation can move live traffic and invalidate hostname-bound passkeys. Preserve the current values during an upgrade, review `bun run infra:plan`, and coordinate any domain move explicitly. Never use a deploy to discover which domain or state store belongs to an installation.
+For a new installation, configure the matching Convex backend URLs, then set backend `SITE_URL` to `https://<READER_DOMAIN>` before claiming an owner. Changing these variables on an existing installation can move live traffic and invalidate hostname-bound passkeys. Preserve the current values during an upgrade, review `bun run infra:plan`, and coordinate any domain move explicitly. Never use a deploy to discover which domain or state store belongs to an installation.
 
 ## Access control
 

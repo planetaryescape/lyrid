@@ -212,6 +212,7 @@ describe("one-time tokens in the URL", () => {
     await act(async () => root.render(<AuthGate>desk</AuthGate>));
     expect(location.href).not.toContain("secret-invite");
     expect(document.body.textContent).toContain("Set up your reader");
+    expect(document.body.textContent).not.toContain("Use another server");
     expect(document.querySelector('input[name="name"]')).not.toBeNull();
     expect(toast).not.toHaveBeenCalled();
   });
@@ -349,6 +350,41 @@ describe("sign-in focus transitions", () => {
     await act(async () => control.click());
   }
 
+  it("opens only the chosen server and keeps the current sign-in on this page", async () => {
+    history.replaceState(null, "", "/read/private?note=mine#page");
+    await act(async () => root.render(<AuthGate>desk</AuthGate>));
+    await activate("Use email and password");
+    const password = document.querySelector<HTMLInputElement>(
+      'input[name="password"]',
+    )!;
+    password.value = "unsubmitted";
+    await activate("Use another server");
+    const field = document.querySelector<HTMLInputElement>("dialog input")!;
+    expect(document.activeElement).toBe(field);
+    const enter = async (value: string) => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )?.set?.call(field, value);
+      await act(async () => {
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+    await enter("https://new.example.org/#invite=hidden");
+    await activate("Open reader");
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(document.querySelector("dialog a")).toBeNull();
+    await enter("read.example.org:8443");
+    const to = document.querySelector<HTMLAnchorElement>("dialog a")!;
+    expect(to.href).toBe("https://read.example.org:8443/");
+    expect(to.rel).toContain("noreferrer");
+    expect(to.target).not.toBe("_blank");
+    await activate("Cancel");
+    expect(password.value).toBe("unsubmitted");
+    expect(signIn).not.toHaveBeenCalled();
+    expect(passkeySignIn).not.toHaveBeenCalled();
+  });
+
   it("does not steal focus on initial load", async () => {
     const outside = document.createElement("button");
     document.body.append(outside);
@@ -473,6 +509,7 @@ describe("sign-in focus transitions", () => {
     expect(toggle.disabled).toBe(true);
     const requestAccess = button("Request access");
     expect(requestAccess.disabled).toBe(true);
+    expect(button("Use another server").disabled).toBe(true);
     await act(async () => requestAccess.click());
     expect(document.querySelector("h1")?.textContent).toBe("Your reading desk");
     await act(async () => toggle.click());

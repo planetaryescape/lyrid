@@ -6,6 +6,16 @@ Choose a reading window, continue an article, or find something by asking for it
 
 Readers sign in with a passkey or password, and each sees only their own library. Signup is closed: people request access and the owner approves them under **Readers**, which issues a one-time invite. Read [access control](docs/operations.md#access-control) before deploying your own copy.
 
+## Connect to your own server
+
+Use the web address of your Marginalia installation, for example `https://read.example.org`. Each server has its own accounts, library and notes.
+
+- **Web** — Open that address directly or choose **Use another server** on the sign-in screen or in **Account**. Your browser opens the server in this tab. Sign in there and bookmark the address.
+- **Chrome** — Open [Marginalia Capture](docs/capture.md) and enter the same address under **Your reader**. Choose **Connect** and sign in on your server.
+- **iPhone and iPad** — Open **Sign in**, choose **Use your own server** and enter the address. Use your email and password.
+
+If you run the server, [configure its web address and create the owner account](docs/operations.md#first-owner-setup) first.
+
 ## Run locally
 
 Use Bun 1.3.4 or newer, Node.js 24+ for Portless, and a Convex account. [Portless](https://github.com/vercel-labs/portless) is pinned as a web dev dependency and installed by Bun; no global installation is needed. Start from a checkout of this repo:

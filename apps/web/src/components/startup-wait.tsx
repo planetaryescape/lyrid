@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { ReaderServer } from "@/components/reader-server";
 import { FAILURE_COPY } from "@/lib/failure-copy";
 import {
   reportStartupStall,
@@ -96,6 +97,7 @@ function StartupUnavailable({ onRetry }: { onRetry: () => void }) {
         <button type="button" className="app-button w-full" onClick={onRetry}>
           Try again
         </button>
+        <ReaderServer />
       </div>
     </main>
   );
