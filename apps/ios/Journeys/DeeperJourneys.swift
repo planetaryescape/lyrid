@@ -128,7 +128,7 @@ import XCTest
   func testAWordGetsItsMeaningAndAParagraphItsNotes() throws {
     try start()
     read()
-    passage("Every harbour keeps two records").tap()
+    tapPassage("Every harbour keeps two records")
     write("Both records count.", in: "Write a margin note")
     settled("margin-typed")
     tap("Explain")
@@ -142,7 +142,7 @@ import XCTest
     for _ in 0..<4 where !note.exists { app.swipeUp(velocity: .slow) }
     see("Both records count.")
     settled("article-noted")
-    passage("The ridge road kept the same kind").tap()
+    tapPassage("The ridge road kept the same kind")
     see("In the margin")
     settled("annotation")
     tap("Keep in your notes")

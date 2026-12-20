@@ -27,7 +27,7 @@ import XCTest
   func testAChosenWordShowsItsMeaningAndStaysInTheMargin() throws {
     try start()
     read()
-    passage("Every harbour keeps two records").tap()
+    tapPassage("Every harbour keeps two records")
     tap("Define")
     see("Which word?")
     let passage = app.textViews["definition.passage"].firstMatch
@@ -46,7 +46,7 @@ import XCTest
   func testANoteSurvivesLeavingItsEditor() throws {
     try start(failing: "userNotes:create")
     read()
-    passage("Every harbour keeps two records").tap()
+    tapPassage("Every harbour keeps two records")
     tap("Add another note")
     let editor = app.textViews["Your note"]
     XCTAssertTrue(editor.waitForExistence(timeout: 6))
@@ -62,7 +62,7 @@ import XCTest
     see("Not saved yet")
     settled("notes-unfinished")
     closeNotes()
-    passage("Every harbour keeps two records").tap()
+    tapPassage("Every harbour keeps two records")
     tap("Finish your note")
     XCTAssertTrue(editor.waitForExistence(timeout: 6))
     XCTAssertEqual(editor.value as? String, "The lock keeps its own time.")
@@ -71,7 +71,7 @@ import XCTest
   func testAQuestionWaitsForItsAnswer() throws {
     try start(failing: "companion:respond")
     read()
-    passage("Every harbour keeps two records").tap()
+    tapPassage("Every harbour keeps two records")
     write("Who keeps the second one?", in: "Ask about this passage")
     tap("Ask")
     see("Who keeps the second one?")
