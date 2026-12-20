@@ -13,7 +13,20 @@
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import puppeteer, { type Browser, type Page } from "puppeteer-core";
+import { highlightInputSchema } from "@marginalia/capture/contract";
+import { Schema } from "effect";
+
+declare global {
+  interface Window {
+    publisherEvents?: string[];
+  }
+}
+
+import puppeteer, {
+  type Browser,
+  type Page,
+  type WebWorker,
+} from "puppeteer-core";
 
 interface LoadedExtension {
   id: string;
@@ -118,6 +131,18 @@ const highlights = new Map<
   string,
   { id: string; articleId: string; text: string }
 >();
+const notes = new Map<
+  string,
+  {
+    id: string;
+    articleId: string;
+    text: string;
+    note: string;
+    highlightId: string;
+  }
+>();
+let dropNoteReply = false;
+let noteAttempts = 0;
 const uploads = new Map<string, Uint8Array>();
 const pdfImports = new Map<
   string,
@@ -155,27 +180,57 @@ const disposableReader = disposable
           });
         }
         if (url.pathname === "/api/v1/saved") {
-          const page = saved.get(url.searchParams.get("url") ?? "");
+          const requested = url.searchParams.get("url");
+          const page =
+            saved.get(requested ?? "") ??
+            [...saved.values()].find((entry) => entry.readUrl === requested);
           return page
             ? Response.json({
                 saved: true,
                 articleId: page.id,
                 title: page.title,
                 readUrl: page.readUrl,
-                notes: 0,
+                notes: [...notes.values()].filter(
+                  (n) => n.articleId === page.id,
+                ).length,
                 marks: [...highlights.values()].filter(
                   (h) => h.articleId === page.id,
                 ).length,
-                ...(page.needsText ? { needsText: true } : {}),
+                needsText: page.needsText || undefined,
               })
             : Response.json({ saved: false });
         }
         if (
-          request.method === "POST" &&
+          request.method === "GET" &&
           /^\/api\/v1\/articles\/[^/]+\/highlights$/.test(url.pathname)
         ) {
           const articleId = url.pathname.split("/")[4] ?? "";
-          const body = (await request.json()) as { text: string };
+          const page = [...saved.values()].find((p) => p.id === articleId);
+          if (!page) return new Response("", { status: 404 });
+          return Response.json({
+            articleId,
+            title: page.title,
+            highlights: [...highlights.values()]
+              .filter((h) => h.articleId === articleId)
+              .map((h) => ({
+                id: h.id,
+                kind: "highlight",
+                text: h.text,
+                paragraphIndex: 0,
+                occurrence: 0,
+                createdAt: 100,
+              })),
+          });
+        }
+        if (
+          request.method === "POST" &&
+          /^\/api\/v1\/articles\/[^/]+\/(highlights|notes)$/.test(url.pathname)
+        ) {
+          const articleId = url.pathname.split("/")[4] ?? "";
+          const body = Schema.decodeUnknownSync(highlightInputSchema)(
+            await request.json(),
+          );
+          if (!body.clientKey) return new Response(null, { status: 400 });
           const page = [...saved.values()].find((p) => p.id === articleId);
           if (!page) return new Response("", { status: 404 });
           if (body.text.includes("Sidebar")) {
@@ -187,8 +242,33 @@ const disposableReader = disposable
               { status: 422 },
             );
           }
-          const id = `hl-${highlights.size + 1}`;
+          const previous = notes.get(body.clientKey);
+          if (body.note && !url.pathname.endsWith("/notes"))
+            return new Response("", { status: 400 });
+          const id =
+            previous?.highlightId ??
+            body.highlightId ??
+            `hl-${highlights.size + 1}`;
+          const created = !highlights.has(id);
           highlights.set(id, { id, articleId, text: body.text });
+          if (body.note) {
+            noteAttempts++;
+            if (!previous)
+              notes.set(body.clientKey, {
+                id: `note-${notes.size + 1}`,
+                articleId,
+                text: body.text,
+                note: body.note,
+                highlightId: id,
+              });
+            if (dropNoteReply) {
+              dropNoteReply = false;
+              return Response.json(
+                { code: "offline", error: "Connection interrupted." },
+                { status: 503 },
+              );
+            }
+          }
           return Response.json(
             {
               id,
@@ -199,7 +279,8 @@ const disposableReader = disposable
               text: body.text,
               paragraphIndex: 0,
               occurrence: 0,
-              created: true,
+              created,
+              noteId: body.note ? notes.get(body.clientKey)?.id : undefined,
             },
             { status: 201 },
           );
@@ -362,6 +443,10 @@ const disposableReader = disposable
             { status: existing ? 200 : 201 },
           );
         }
+        if (url.pathname.startsWith("/read/"))
+          return new Response(article, {
+            headers: { "content-type": "text/html;charset=utf-8" },
+          });
         if (url.pathname === "/state")
           return Response.json({ saved: [...saved.values()] });
         if (url.pathname === "/mode") {
@@ -373,6 +458,26 @@ const disposableReader = disposable
     })
   : null;
 
+let otherServerReady = false;
+let receivedAuthorization = false;
+const otherReader = disposable
+  ? Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(request) {
+        if (request.headers.has("authorization")) receivedAuthorization = true;
+        if (
+          new URL(request.url).pathname === "/api/reader/extension-token" &&
+          otherServerReady
+        ) {
+          return Response.json({ token: "mrg_switchReaderFixture" });
+        }
+        return new Response(null, { status: 404 });
+      },
+    })
+  : null;
+otherReader?.unref();
+
 const work = await mkdtemp(join(tmpdir(), "marginalia-e2e-"));
 const extensionDir = join(work, "extension");
 const profile = join(work, "profile");
@@ -381,32 +486,42 @@ const manifest = JSON.parse(
   await readFile(join(extensionDir, "manifest.json"), "utf8"),
 );
 manifest.host_permissions = [`${readerUrl}/*`];
+if (otherReader) manifest.host_permissions.push(`${otherReader.url.origin}/*`);
 await writeFile(
   join(extensionDir, "manifest.json"),
   JSON.stringify(manifest, null, 2),
 );
 if (shots) await mkdir(shots, { recursive: true });
 
-async function launch(): Promise<{
-  browser: Browser;
-  extension: LoadedExtension;
-}> {
+async function launch(install: boolean) {
   const browser = await puppeteer.launch({
     executablePath: chromium,
     headless: true,
     userDataDir: profile,
     enableExtensions: [extensionDir],
-    args: ["--no-first-run"],
+    args: ["--no-first-run", `${articles}/join`],
   });
-  let extension: LoadedExtension | undefined;
-  for (let attempt = 0; attempt < 40 && !extension; attempt += 1) {
-    await sleep(250);
-    extension = [...(await browser.extensions()).values()].find(
-      (value) => value.name === "Marginalia Capture",
-    );
+  try {
+    let extension: LoadedExtension | undefined;
+    for (let attempt = 0; attempt < 40 && !extension; attempt += 1) {
+      await sleep(250);
+      extension = [...(await browser.extensions()).values()].find(
+        (value) => value.name === "Marginalia Capture",
+      );
+    }
+    if (!extension) throw new Error("The extension did not load");
+    const settings = `chrome-extension://${extension.id}/options.html`;
+    if (install)
+      await browser.waitForTarget((target) => target.url() === settings);
+    const tabs = await browser.pages();
+    const page = tabs.find((tab) => tab.url() === settings) ?? tabs[0];
+    if (!page) throw new Error("No test page");
+    for (const tab of tabs) if (tab !== page) await tab.close();
+    return { browser, extension, page };
+  } catch (error) {
+    await browser.close();
+    throw error;
   }
-  if (!extension) throw new Error("The extension did not load");
-  return { browser, extension };
 }
 
 async function cardText(page: Page) {
@@ -431,6 +546,83 @@ async function clickCard(page: Page, label: string) {
   await page.mouse.click(box.x, box.y);
 }
 
+async function selectPassage(page: Page, index = 1) {
+  return page.evaluate((paragraph) => {
+    const node = document.querySelectorAll("p")[paragraph]?.firstChild;
+    if (!node) throw new Error("No passage to select");
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    return range.toString();
+  }, index);
+}
+
+async function onPageMarks(page: Page, extension: LoadedExtension) {
+  return page.evaluate((id) => {
+    const marks = CSS.highlights.get(`marginalia-${id}`);
+    return marks ? Array.from(marks, (range) => range.toString()) : [];
+  }, extension.id);
+}
+
+async function inspectTools(page: Page, worker: WebWorker, label = "") {
+  return worker.evaluate(
+    async ({ url, label }) => {
+      const tab = (await chrome.tabs.query({})).find((tab) => tab.url === url);
+      if (!tab?.id) return null;
+      const [inspected] = await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        func: (name: string) => {
+          const host = document.getElementById("marginalia-reading-tools");
+          if (!host) return null;
+          const root = chrome.dom.openOrClosedShadowRoot(host);
+          const button = [...(root?.querySelectorAll("button") ?? [])].find(
+            (b) => b.textContent === name,
+          );
+          const rect = button?.getBoundingClientRect();
+          const pos = host.getBoundingClientRect();
+          return {
+            text: root?.querySelector(".card")?.textContent ?? "",
+            fits:
+              pos.left >= 0 &&
+              pos.right <= innerWidth &&
+              pos.top >= 0 &&
+              pos.bottom <= innerHeight,
+            point: rect
+              ? { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
+              : null,
+            frame: !!root?.querySelector("iframe"),
+          };
+        },
+        args: [label],
+      });
+      return inspected?.result ?? null;
+    },
+    { url: page.url(), label },
+  );
+}
+
+async function clickTool(page: Page, worker: WebWorker, label: string) {
+  await waitFor(
+    `${label} in the selection menu`,
+    async () => !!(await inspectTools(page, worker, label))?.point,
+  );
+  const button = (await inspectTools(page, worker, label))?.point;
+  if (!button) throw new Error(`Missing button ${label}`);
+  await page.mouse.click(button.x, button.y);
+}
+
+async function editorIn(page: Page, extension: LoadedExtension) {
+  const url = `chrome-extension://${extension.id}/note.html`;
+  const editor = await page.waitForFrame(
+    (frame) => frame.url().split("#")[0] === url,
+    { timeout: 7500 },
+  );
+  await editor.waitForSelector("#note", { visible: true, timeout: 7500 });
+  return editor;
+}
+
 async function tokenOf(options: Page) {
   return options.evaluate(async () => {
     const stored = await chrome.storage.local.get("outbox");
@@ -447,11 +639,12 @@ async function lookup(token: string, url: string) {
   return (await response.json()) as { saved: boolean };
 }
 
-let { browser, extension } = await launch();
-
+let active: Browser | undefined;
 try {
+  const { browser, extension, page } = await launch(true);
+  active = browser;
   if (!disposable && !knownToken) {
-    const signIn = await browser.newPage();
+    const signIn = page;
     await signIn.goto(`${readerUrl}/`);
     const status = await signIn.evaluate(
       async ({ email, password }) => {
@@ -467,17 +660,24 @@ try {
     );
     console.log("sign-in status", status);
     check("the test reader accepts the sign-in", status === 200);
-    await signIn.close();
   }
 
-  const options = await browser.newPage();
-  await options.goto(`chrome-extension://${extension.id}/options.html`);
+  const options = page;
+  const settings = `chrome-extension://${extension.id}/options.html`;
+  if (page.url() !== settings) await options.goto(settings);
   await waitFor("the setup form", () =>
-    options.$eval("#setup", (node) => !(node as HTMLElement).hidden),
+    options.$eval("#setup", (node) => !node.hasAttribute("hidden")),
   );
-  const editReader = (value: string) =>
-    options.evaluate((address) => {
-      const input = document.getElementById("origin") as HTMLInputElement;
+  if (shots)
+    await options.screenshot({
+      path: join(shots, "setup.png"),
+      fullPage: true,
+    });
+  const editReader = (value: string, tab = options) =>
+    tab.evaluate((address) => {
+      const input = document.getElementById("origin");
+      if (!(input instanceof HTMLInputElement))
+        throw new Error("No reader address field");
       input.value = address;
       input.dispatchEvent(new Event("input"));
       return document.querySelector("#privacy")?.getAttribute("href");
@@ -505,11 +705,19 @@ try {
   } else {
     if (disposable) {
       await options.click("#connect");
-      await waitFor("the reader upgrade instructions", () =>
-        options.$eval("#message", (node) =>
-          node.textContent.includes("update its web app"),
-        ),
-      );
+      await waitFor("the reader upgrade instructions", async () => {
+        const message = await options.$eval(
+          "#message",
+          (node) => node.textContent,
+        );
+        if (
+          message &&
+          !message.includes("Connecting") &&
+          !message.includes("update its web app")
+        )
+          throw new Error(message);
+        return message.includes("update its web app");
+      });
       check(
         "an older reader leaves setup open for retry",
         await options.$eval(
@@ -532,12 +740,18 @@ try {
     "a reader token is stored",
     typeof token === "string" && token.startsWith("mrg_"),
   );
-  if (shots) await options.screenshot({ path: join(shots, "connected.png") });
+  if (shots)
+    await options.screenshot({
+      path: join(shots, "connected.png"),
+      fullPage: true,
+    });
 
-  const page = await browser.newPage();
   await page.goto(`${articles}/join`);
   const articleUrl = `${articles}/article?run=${Date.now()}`;
   await page.goto(articleUrl);
+  await page.emulateMediaFeatures([
+    { name: "prefers-color-scheme", value: "light" },
+  ]);
   await sleep(300);
   await page.bringToFront();
   await extension.triggerAction(page);
@@ -566,38 +780,102 @@ try {
     await page.screenshot({ path: join(shots, "undone.png") });
   }
 
+  await page.keyboard.press("Escape");
+  check("Escape dismisses the receipt", !(await cardText(page)));
   await page.bringToFront();
+  const selection = await selectPassage(page);
   await extension.triggerAction(page);
   await waitFor("the save card to come back", async () =>
     (await cardText(page)).includes("Saved"),
+  );
+  check(
+    "a first save offers to highlight the selection or add a note",
+    (await cardText(page)).includes("Highlight selection") &&
+      (await cardText(page)).includes("Add note"),
+  );
+  if (disposable) {
+    await page.evaluate(() => getSelection()?.removeAllRanges());
+    await clickCard(page, "Add note");
+    const draft = await editorIn(page, extension);
+    check(
+      "the save receipt carries the selected passage into a note",
+      (await draft.$eval("#quote", (el) => el.textContent)) === selection,
+    );
+    await draft.type("#note", "Keep this draft until I decide.");
+    await page.keyboard.press("Escape");
+    await waitFor(
+      "confirmation before dropping a draft",
+      async () =>
+        (await draft.$eval("#cancel", (el) => el.textContent)) === "Discard",
+    );
+    check(
+      "Escape protects an unfinished note",
+      (await draft.$eval("#note", (el) =>
+        el instanceof HTMLTextAreaElement ? el.value : "",
+      )) !== "",
+    );
+    await draft.locator("#cancel").click();
+    await waitFor("the discarded draft to close", async () => draft.detached);
+    check(
+      "discarding leaves the library unchanged",
+      notes.size === 0 && highlights.size === 0,
+    );
+    await selectPassage(page);
+    await extension.triggerAction(page);
+    await waitFor("the highlight action to return", async () =>
+      (await cardText(page)).includes("Highlight selection"),
+    );
+  }
+  await clickCard(page, "Highlight selection");
+  await waitFor("the first selection to be marked", async () =>
+    (await cardText(page)).includes("Highlighted"),
+  );
+  check(
+    "the highlight keeps the exact selection",
+    await page.evaluate(
+      (text) =>
+        document
+          .getElementById("marginalia-capture-card")
+          ?.shadowRoot?.querySelector("blockquote")?.textContent === text,
+      selection,
+    ),
+  );
+  await page.evaluate(() => window.getSelection()?.removeAllRanges());
+  await page.mouse.click(4, 4);
+  check("clicking the page dismisses the card", !(await cardText(page)));
+  check(
+    "a mark stays on the exact passage when the card closes",
+    (await onPageMarks(page, extension)).at(0) === selection,
   );
   await extension.triggerAction(page);
   await waitFor("the already-saved card", async () =>
     (await cardText(page)).includes("In your library"),
   );
-  check("a saved page is recognised", true);
+  check(
+    "a saved page shows its mark count",
+    (await cardText(page)).includes("1 mark"),
+  );
   if (shots) {
     await sleep(300);
     await page.screenshot({ path: join(shots, "already.png") });
   }
 
-  const badge = await options.evaluate(async (url) => {
+  const worker = await (
+    await browser.waitForTarget(
+      (target) =>
+        target.type() === "service_worker" &&
+        target.url().startsWith(`chrome-extension://${extension.id}/`),
+    )
+  ).worker();
+  if (!worker) throw new Error("The extension worker is unavailable");
+  const badge = await worker.evaluate(async (url) => {
     const tabs = await chrome.tabs.query({});
     const tab = tabs.find((value) => value.url === url);
     return tab?.id ? chrome.action.getBadgeText({ tabId: tab.id }) : "";
   }, articleUrl);
   check("the toolbar marks a saved page", badge === "✓");
 
-  await page.evaluate(() => {
-    const p = document.querySelectorAll("p")[1];
-    if (!p?.firstChild) throw new Error("No paragraph to select");
-    const range = document.createRange();
-    range.setStart(p.firstChild, 0);
-    range.setEnd(p.firstChild, 36);
-    const sel = window.getSelection();
-    sel?.removeAllRanges();
-    sel?.addRange(range);
-  });
+  await selectPassage(page, 2);
   await page.bringToFront();
   await extension.triggerAction(page);
   await waitFor("the highlight button on an already-saved page", async () =>
@@ -607,18 +885,218 @@ try {
   await waitFor("the highlighted card", async () =>
     (await cardText(page)).includes("Highlighted"),
   );
-  check("a selected passage becomes a highlight", true);
+  await page.evaluate(() => window.getSelection()?.removeAllRanges());
+  check(
+    "two passages stay marked in this tab",
+    (await onPageMarks(page, extension)).length === 2,
+  );
   if (shots) {
     await sleep(300);
     await page.screenshot({ path: join(shots, "highlighted.png") });
+    await page.emulateMediaFeatures([
+      { name: "prefers-color-scheme", value: "dark" },
+      { name: "prefers-reduced-motion", value: "reduce" },
+    ]);
+    await page.setViewport({ width: 320, height: 428 });
+    await page.screenshot({ path: join(shots, "dark-narrow.png") });
+    check(
+      "the narrow card fits without horizontal scrolling",
+      await page.evaluate(() => {
+        const card = document
+          .getElementById("marginalia-capture-card")
+          ?.shadowRoot?.querySelector(".card");
+        return (
+          !!card &&
+          card.scrollWidth <= card.clientWidth &&
+          card.getBoundingClientRect().right <= innerWidth
+        );
+      }),
+    );
+    await page.setViewport({ width: 800, height: 600 });
   }
   await clickCard(page, "Undo");
   await waitFor("highlight undo confirmation", async () =>
     (await cardText(page)).includes("Removed"),
   );
-  check("undo removes a highlight created by the extension", true);
+  const remaining = await onPageMarks(page, extension);
+  check(
+    "undo removes only the most recent mark",
+    remaining.length === 1 && remaining[0] === selection,
+  );
+  if (disposable) {
+    await page.keyboard.press("Escape");
+    const previousCount = highlights.size;
+    const markedText = await selectPassage(page, 3);
+    await waitFor(
+      "the selection menu",
+      async () => !!(await inspectTools(page, worker, "Add note"))?.point,
+    );
+    const menu = await inspectTools(page, worker, "Highlight");
+    check(
+      "selecting alone leaves the library unchanged",
+      !!menu?.point &&
+        menu.fits &&
+        highlights.size === previousCount &&
+        notes.size === 0,
+    );
+    if (shots) await page.screenshot({ path: join(shots, "tools.png") });
+    await clickTool(page, worker, "Highlight");
+    await waitFor("a new inline highlight", async () =>
+      (await onPageMarks(page, extension)).includes(markedText),
+    );
+    check(
+      "highlighting on the page keeps the article in view",
+      page.url() === articleUrl &&
+        highlights.size === previousCount + 1 &&
+        !(await cardText(page)),
+    );
+    await clickTool(page, worker, "Undo");
+    await waitFor(
+      "inline undo",
+      async () => (await onPageMarks(page, extension)).length === 1,
+    );
+    check(
+      "inline undo keeps the earlier highlight",
+      highlights.size === previousCount,
+    );
+    await page.evaluate(() => {
+      const log: string[] = [];
+      document.addEventListener("keydown", (event) => log.push(event.key));
+      document.addEventListener("input", (event) =>
+        log.push(
+          event.target instanceof HTMLTextAreaElement ? event.target.value : "",
+        ),
+      );
+      window.addEventListener("message", (event) =>
+        log.push(JSON.stringify(event.data)),
+      );
+      window.publisherEvents = log;
+    });
+    const forNote = await selectPassage(page, 2);
+    await clickTool(page, worker, "Add note");
+    const editor = await editorIn(page, extension);
+    const thought = "Come back to this before Friday.";
+    await editor.type("#note", thought);
+    check(
+      "the note editor belongs to the extension and quotes the passage",
+      (await editor.$eval("#quote", (q) => q.textContent)) === forNote,
+    );
+    check(
+      "the publisher cannot read note input or keystrokes",
+      await page.evaluate((thought) => {
+        const events = window.publisherEvents;
+        return (
+          !!events &&
+          !events.join("").includes(thought) &&
+          !document.documentElement.innerHTML.includes(thought) &&
+          !document.getElementById("marginalia-reading-tools")?.shadowRoot
+        );
+      }, thought),
+    );
+    check(
+      "dark editor fits the viewport",
+      !!(await inspectTools(page, worker))?.fits,
+    );
+    if (shots) await page.screenshot({ path: join(shots, "note.png") });
+    dropNoteReply = true;
+    await page.keyboard.down("Control");
+    await page.keyboard.press("Enter");
+    await page.keyboard.up("Control");
+    await editor.waitForFunction(
+      () => document.getElementById("save")?.textContent === "Try again",
+      { timeout: 8000 },
+    );
+    check(
+      "a lost response keeps the private draft",
+      (await editor.$eval("#note", (node) =>
+        node instanceof HTMLTextAreaElement ? node.value : "",
+      )) === thought,
+    );
+    await editor.locator("#save").click();
+    await waitFor("the note receipt", async () =>
+      Boolean((await inspectTools(page, worker))?.text.includes("Note saved")),
+    );
+    const written = [...notes.values()][0];
+    check(
+      "a retry keeps one note and one matching highlight",
+      noteAttempts === 2 &&
+        notes.size === 1 &&
+        written?.text === forNote &&
+        written.note === thought &&
+        written.articleId === saved.get(articleUrl)?.id &&
+        highlights.get(written.highlightId)?.text === forNote,
+    );
+    check(
+      "receipt and browser storage omit the private note",
+      !(await inspectTools(page, worker))?.text.includes(thought) &&
+        (await worker.evaluate(
+          async (text) =>
+            !JSON.stringify([
+              await chrome.storage.local.get(null),
+              await chrome.storage.session.get(null),
+            ]).includes(text),
+          thought,
+        )),
+    );
+    await page.reload();
+    await waitFor(
+      "saved marks on reload",
+      async () => (await onPageMarks(page, extension)).length === 2,
+    );
+    check(
+      "reloading restores the marks without another toolbar click",
+      (await onPageMarks(page, extension)).includes(forNote),
+    );
+    const point = await page.evaluate((id) => {
+      const range = Array.from(CSS.highlights.get(`marginalia-${id}`) ?? [])[0];
+      const rect =
+        range instanceof Range ? range.getClientRects()[0] : undefined;
+      return rect ? { x: rect.left + 8, y: rect.top + rect.height / 2 } : null;
+    }, extension.id);
+    if (!point) throw new Error("No first highlight to click");
+    await page.mouse.click(point.x, point.y);
+    await clickTool(page, worker, "Add note");
+    const onExisting = await editorIn(page, extension);
+    await onExisting.type("#note", "Keep the argument.");
+    await onExisting.locator("#save").click();
+    await waitFor(
+      "the note on an existing highlight",
+      async () => notes.size === 2,
+    );
+    check(
+      "clicking a highlight adds a note without duplicating it",
+      highlights.size === 2 && [...notes.values()][1]?.text === selection,
+    );
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => {
+      const box = document.createElement("div");
+      box.contentEditable = "true";
+      box.textContent = "A private draft.";
+      document.body.prepend(box);
+      box.focus();
+      window.getSelection()?.selectAllChildren(box);
+    });
+    await sleep(300);
+    check(
+      "no annotation tools in an editable field",
+      !(await inspectTools(page, worker)),
+    );
+    await page.evaluate(() => {
+      document.querySelector("[contenteditable]")?.remove();
+      window.getSelection()?.removeAllRanges();
+    });
+    await page.evaluate(() => history.pushState({}, "", "/next"));
+    await waitFor(
+      "navigation to clear the old marks",
+      async () => (await onPageMarks(page, extension)).length === 0,
+    );
+    check(
+      "marks clear when the site switches articles",
+      !(await cardText(page)),
+    );
+  }
 
-  const pdf = await browser.newPage();
+  const pdf = page;
   const pdfUrl = `${articles}/pdf?run=${Date.now()}`;
   await pdf.goto(pdfUrl);
   await sleep(500);
@@ -641,7 +1119,7 @@ try {
       "undo removes a PDF saved from the browser",
       !(await lookup(token ?? "", pdfUrl)).saved,
     );
-    const scanned = await browser.newPage();
+    const scanned = page;
     await scanned.goto(`${articles}/pdf-scanned`);
     await sleep(500);
     await scanned.bringToFront();
@@ -651,7 +1129,6 @@ try {
       return text.includes("Not saved") && text.includes("scanned");
     });
     check("a scanned PDF is refused honestly", true);
-    await scanned.close();
   } else {
     await waitFor("the terminal PDF result card", async () => {
       const text = await cardText(pdf);
@@ -663,9 +1140,9 @@ try {
     });
     check("a PDF finishes through the browser PDF pipeline", true);
   }
-  await pdf.close();
 
   if (disposable && disposableReader) {
+    await page.goto(settings);
     const linkOnlyUrl = `${articles}/article?paywall=1&run=${Date.now()}`;
     const linkReply = await options.evaluate(async (targetUrl) => {
       return (await chrome.runtime.sendMessage({
@@ -677,7 +1154,7 @@ try {
       "a link can be saved without opening it",
       Boolean(linkReply.ok && linkReply.link?.needsText),
     );
-    const upgraded = await browser.newPage();
+    const upgraded = page;
     await upgraded.goto(linkOnlyUrl);
     await sleep(300);
     await upgraded.bringToFront();
@@ -693,8 +1170,20 @@ try {
       "opening a link-only save upgrades it in place without duplicating",
       savedAfterUpgrade.saved && !savedAfterUpgrade.needsText,
     );
-    await upgraded.close();
-    const second = await browser.newPage();
+    const readUrl = saved.get(articleUrl)?.readUrl;
+    if (!readUrl) throw new Error("The article has no reading link");
+    await page.goto(readUrl);
+    await extension.triggerAction(page);
+    await waitFor("the reader's own copy", async () =>
+      (await cardText(page)).includes("In your library"),
+    );
+    await clickCard(page, "Open");
+    await waitFor("the card to close", async () => !(await cardText(page)));
+    check(
+      "Open reuses the same reading tab",
+      (await browser.pages()).length === 1 && page.url() === readUrl,
+    );
+    const second = page;
     await second.goto(`${articles}/join`);
     const offlineUrl = `${articles}/article?offline=${Date.now()}`;
     await second.goto(offlineUrl);
@@ -702,15 +1191,34 @@ try {
     await second.bringToFront();
     await extension.triggerAction(second);
     await waitFor("the queued card", async () =>
-      (await cardText(second)).includes("Saved for later"),
+      (await cardText(second)).includes("Waiting to send"),
     );
     check("an offline save waits on the device", true);
-    if (shots) await second.screenshot({ path: join(shots, "queued.png") });
+    if (shots) {
+      await sleep(300);
+      await second.screenshot({ path: join(shots, "queued.png") });
+    }
+    await second.keyboard.press("Escape");
+    await extension.triggerAction(second);
+    await waitFor("a repeated offline save", async () =>
+      (await cardText(second)).includes("Waiting to send"),
+    );
+    await clickCard(second, "Cancel send");
+    await waitFor("cancel confirmation", async () =>
+      (await cardText(second)).includes("Canceled in this browser"),
+    );
+    check("cancel works without a connection", !saved.has(offlineUrl));
+    await extension.triggerAction(second);
+    await waitFor("the requeued article", async () =>
+      (await cardText(second)).includes("Waiting to send"),
+    );
 
+    check("the run reused one tab", (await browser.pages()).length === 1);
     await browser.close();
-    ({ browser, extension } = await launch());
-    const again = await browser.newPage();
-    await again.goto(`chrome-extension://${extension.id}/options.html`);
+    const restart = await launch(false);
+    active = restart.browser;
+    const again = restart.page;
+    await again.goto(`chrome-extension://${restart.extension.id}/options.html`);
 
     await waitFor("the waiting capture to survive", async () =>
       again.evaluate(async () => {
@@ -723,22 +1231,43 @@ try {
       }),
     );
     check("a queued save survives a browser restart", true);
+    await again.waitForSelector("#waiting li");
+    const count = await again.$$eval("#items li", (rows) => rows.length);
+    check(
+      "pending and completed saves are separate",
+      count > 0 &&
+        (await again.$$eval("#waiting li", (rows) => rows.length)) === 1,
+    );
+    check(
+      "a browser receipt reopens the right article",
+      await again.$$eval(
+        "#items a",
+        (links, url) => links.some((a) => a.href === url),
+        saved.get(articleUrl)?.readUrl,
+      ),
+    );
     if (shots)
-      await again.screenshot({ path: join(shots, "options-queue.png") });
+      await again.screenshot({
+        path: join(shots, "options-queue.png"),
+        fullPage: true,
+      });
+    await again.click("#clear");
+    await again.keyboard.press("Escape");
+    check(
+      "canceling keeps the receipts",
+      (await again.$$eval("#items li", (rows) => rows.length)) === count,
+    );
+    await again.click("#clear");
+    await again.click("#accept");
+    await again.waitForSelector("#history", { hidden: true });
+    check(
+      "clearing receipts leaves waiting articles and the library intact",
+      saved.has(articleUrl) &&
+        (await again.$$eval("#waiting li", (rows) => rows.length)) === 1,
+    );
 
     await fetch(`${readerUrl}/mode?value=ok`);
-    await again.evaluate(async () => {
-      const reply = (await chrome.runtime.sendMessage({ type: "status" })) as {
-        view?: { items?: { id: string; readUrl: string | null }[] };
-      };
-      const pending = (reply.view?.items ?? []).find(
-        (item) => item.readUrl === null,
-      );
-      if (pending) {
-        await chrome.runtime.sendMessage({ type: "retry", id: pending.id });
-        await chrome.runtime.sendMessage({ type: "pump" });
-      }
-    });
+    await again.click("#waiting li button");
     await waitFor(
       "the queued save to reach the reader",
       async () => {
@@ -748,11 +1277,76 @@ try {
       20_000,
     );
     check("a reconnected browser sends what it kept", true);
-    await browser.close();
+    if (otherReader) {
+      const original = await tokenOf(again);
+      const otherOrigin = otherReader.url.origin;
+      await again.click("#change");
+      await editReader(`${otherOrigin}/feed`, again);
+      await again.click("#connect");
+      await waitFor(
+        "a path to be refused",
+        async () =>
+          (await again.$eval("#message", (el) => el.textContent))?.includes(
+            "without a page path",
+          ) ?? false,
+      );
+      await again.click("#back");
+      check(
+        "cancelling a switch keeps the original reader",
+        (await tokenOf(again)) === original &&
+          (await again.$eval("#library", (el) => el.getAttribute("href"))) ===
+            readerUrl,
+      );
+      await again.click("#change");
+      await editReader(otherOrigin, again);
+      await again.click("#connect");
+      await waitFor(
+        "the other server to refuse the connection",
+        async () =>
+          (await again.$eval("#message", (el) => el.textContent))?.includes(
+            "update its web app",
+          ) ?? false,
+      );
+      check(
+        "failed switching keeps the connected reader",
+        (await tokenOf(again)) === original,
+      );
+      otherServerReady = true;
+      await again.waitForSelector("#connect:enabled");
+      await again.click("#connect");
+      await waitFor(
+        "the other reader to connect",
+        async () =>
+          (await tokenOf(again)) === "mrg_switchReaderFixture" &&
+          (await again.$eval("#reader", (el) => el.textContent)) ===
+            otherReader.url.host,
+      );
+      check(
+        "the alternate server receives no previous token",
+        !receivedAuthorization,
+      );
+      check(
+        "a switch hides the old title and article link",
+        await again.$eval(
+          "#items",
+          (node) =>
+            node.textContent?.includes("Article from a previous connection") ===
+              true && !node.querySelector("a"),
+        ),
+      );
+    }
+    const finalTabs = await active.pages();
+    check("restart reused one tab", finalTabs.length === 1);
+    if (finalTabs.length !== 1)
+      console.error(
+        "Unexpected tabs",
+        finalTabs.map((tab) => new URL(tab.url()).protocol),
+      );
   }
 } finally {
-  await browser.close().catch(() => {});
+  await active?.close();
   await rm(work, { recursive: true, force: true });
+  otherReader?.stop(true);
   disposableReader?.stop(true);
   articleServer.stop(true);
 }

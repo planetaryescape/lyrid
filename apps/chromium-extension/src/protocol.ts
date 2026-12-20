@@ -1,10 +1,13 @@
 import {
   extractedSchema,
+  highlightInputSchema,
   highlightReceiptSchema,
   httpUrlSchema,
   linkReceiptSchema,
+  pageMarksSchema,
   pdfStartSchema,
   pdfStatusSchema,
+  receiptSchema,
   savedPageSchema,
 } from "@marginalia/capture/contract";
 import { Schema } from "effect";
@@ -33,18 +36,31 @@ export const commandSchema = Schema.Union([
   Schema.Struct({ type: Schema.Literal("undo"), id: Schema.String }),
   Schema.Struct({ type: Schema.Literal("retry"), id: Schema.String }),
   Schema.Struct({ type: Schema.Literal("remove"), id: Schema.String }),
+  Schema.Struct({ type: Schema.Literal("cancelSend"), id: Schema.String }),
   Schema.Struct({ type: Schema.Literal("clear") }),
+  Schema.Struct({
+    type: Schema.Literal("clearReceipts"),
+    ids: Schema.Array(Schema.String),
+  }),
   Schema.Struct({ type: Schema.Literal("disconnect") }),
   Schema.Struct({
     type: Schema.Literal("pump"),
     id: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({
+    type: Schema.Literal("marks"),
+    articleId: receiptSchema.fields.articleId,
+    binding: Schema.String,
+  }),
+  Schema.Struct({
     type: Schema.Literal("highlight"),
-    articleId: Schema.String,
-    text: Schema.String,
-    prefix: Schema.optionalKey(Schema.String),
-    suffix: Schema.optionalKey(Schema.String),
+    articleId: receiptSchema.fields.articleId,
+    ...selectionSchema.fields,
+    key: Schema.optionalKey(
+      Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{1,96}$/)),
+    ),
+    note: highlightInputSchema.fields.note,
+    highlightId: highlightInputSchema.fields.highlightId,
     binding: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({
@@ -88,9 +104,11 @@ export const viewSchema = Schema.Struct({
     Schema.Struct({
       id: Schema.String,
       title: Schema.String,
+      kind: Schema.Literals(["pending", "saved"]),
       status: Schema.String,
       readUrl: Schema.NullOr(httpUrlSchema),
       canRetry: Schema.Boolean,
+      canUndo: Schema.Boolean,
     }),
   ),
 });
@@ -103,6 +121,7 @@ export const replySchema = Schema.Struct({
   saved: Schema.optionalKey(Schema.NullOr(savedPageSchema)),
   undo: Schema.optionalKey(Schema.Literals(["removed", "kept", "failed"])),
   highlight: Schema.optionalKey(highlightReceiptSchema),
+  marks: Schema.optionalKey(pageMarksSchema.fields.highlights),
   link: Schema.optionalKey(linkReceiptSchema),
   uploadUrl: Schema.optionalKey(httpUrlSchema),
   pdfStart: Schema.optionalKey(pdfStartSchema),
@@ -141,9 +160,37 @@ export const extractionMessage = Schema.Union([
 
 export type ExtractionMessage = typeof extractionMessage.Type;
 
+export const savedDocumentSchema = Schema.Struct({
+  articleId: receiptSchema.fields.articleId,
+  url: httpUrlSchema,
+  readUrl: httpUrlSchema,
+  binding: Schema.NonEmptyString,
+});
+export type SavedDocument = typeof savedDocumentSchema.Type;
+export type PageCommand = Extract<
+  Command,
+  { type: "marks" | "highlight" | "undoHighlight" }
+>;
+export type OpenReader = { type: "open"; url: string };
+export type PageMessage =
+  | { type: "reset" | "deactivate" | "navigation" }
+  | { type: "annotate"; page: SavedDocument; restore: boolean }
+  | { type: "card"; state: CardState; url?: string };
+
 export type CardState =
-  | { kind: "saving"; title: string; detail?: string }
-  | { kind: "saved"; id: string; title: string; readUrl: string }
+  | {
+      kind: "saving";
+      title: string;
+      detail?: string;
+      captureSelection?: boolean;
+    }
+  | {
+      kind: "saved";
+      id: string;
+      title: string;
+      readUrl: string;
+      byline?: string;
+    }
   | {
       kind: "pdfReading";
       importId: string;
@@ -169,15 +216,22 @@ export type CardState =
       quote: string;
       readUrl: string;
       error?: string;
+      existing?: boolean;
     }
-  | { kind: "queued"; id: string; title: string; detail: string }
+  | {
+      kind: "queued";
+      id: string;
+      title: string;
+      detail: string;
+      canRetry: boolean;
+      missingHighlight?: boolean;
+    }
   | {
       kind: "already";
       title: string;
       readUrl: string;
       notes: number;
       marks: number;
-      hasSelection?: boolean;
     }
   | {
       kind: "unsupported";
@@ -186,4 +240,5 @@ export type CardState =
       readerUrl?: string;
     }
   | { kind: "removed"; message: string }
-  | { kind: "error"; message: string; readerUrl?: string };
+  | { kind: "error"; message: string; readerUrl?: string; settings?: boolean }
+  | { kind: "undoFailed"; message: string; id: string; canRetry: boolean };

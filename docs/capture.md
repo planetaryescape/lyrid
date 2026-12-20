@@ -5,11 +5,9 @@ action saves it. The page says so, with **Open** and **Undo**. It works on
 pages you are signed in to, because the article is taken from the page in your
 browser, the same way the iPhone share sheet does it.
 
-## What this promises, and how it was checked
+## What happens when you save
 
-These are the outcomes the extension is built to, each proven in a real
-Chromium with the built extension loaded on 2026-12-14
-([evidence](capture-evidence/chromium/README.md)):
+The [browser test](../apps/chromium-extension/scripts/e2e.ts) runs against a disposable reader. It passed 53 checks on 20 December 2026. The [earlier screenshots](capture-evidence/chromium/README.md) show the December 14 build.
 
 1. **A fresh install reaches its first saved article in four actions:** load the
    unpacked extension, click its icon, connect, click its icon on an article.
@@ -23,13 +21,13 @@ Chromium with the built extension loaded on 2026-12-14
    confirmation there.
 4. **Undo takes it back.** The card's **Undo** removes the article the
    extension just saved. Once you have written on it, it stays.
-5. **Offline saves wait and then send.** The card says **Saved for later**; the
+5. **Offline saves wait and then send.** The card says **Waiting to send**. The
    article is sent after reconnecting, including after a browser restart.
 6. **Connecting uses the reader's own sign-in.** The extension asks your reader
    for a token for the account already signed in there; you never see it.
 7. **The tick checks addresses Chrome makes available.** When you switch
    tabs or load a page, the extension can send its address to your reader
-   to check whether you saved it. It extracts article text only on a save.
+   to check whether you saved it. After a save it can also look up your marks.
    See the [extension privacy policy](capture-privacy.md).
 
 ## Install and connect
@@ -48,9 +46,9 @@ Chromium with the built extension loaded on 2026-12-14
 4. Open an article and click the icon, or press `Alt+Shift+S`. The card confirms
    the save.
 
-The address is one HTTPS origin. Loopback HTTP is accepted for a local reader.
-Paths, queries, fragments and credentials in the address are refused, so a
-token can only go to the reader itself.
+Use the address where you read Marginalia, such as `read.example.org` or `https://read.example.org:8443`. Omit any page path, query, fragment or credentials. Use HTTPS. A local development reader on localhost or 127.0.0.1 can use HTTP.
+
+Under **Browser saves**, choose **Change server**. Finish pending saves first. A failed connection leaves your current reader in place. A successful switch hides earlier titles and links. Each pending article stays with the token and server that accepted it.
 
 ## What it does
 
@@ -67,13 +65,9 @@ token can only go to the reader itself.
 - **Wait when offline.** A failed send stays in the extension's outbox with the
   same article and identity and is retried with backoff. The card offers
   **Try again**.
-- **Highlight a passage.** Select text in an article and choose **Highlight in
-  Marginalia** from the context menu, press `Alt+Shift+H`, or click **Highlight
-  selection** on the card for an already-saved page. If the article is not in
-  your library yet, the extension saves it first. The server anchors the quote
-  to the stored article's paragraph model (`POST /api/v1/articles/{id}/highlights`)
-  and refuses honestly if the text is outside the saved article body. **Undo**
-  removes a highlight the extension just added.
+- **Highlight on the original page.** After saving, select text and choose **Highlight** or **Add note**. You can also select text before saving and use the actions on the receipt. The context menu and `Alt+Shift+H` save the article first if needed. **Undo** removes the new highlight.
+- **Write a note.** Choose **Add note** on a selection or click a mark. Choose **Save note** and then **Open note** to see it beside the passage in Marginalia. A failed send keeps the draft open for retry. Press Escape twice to discard a draft. Notes need a connection. Leaving the page loses an unsaved draft.
+- **Return to the page.** A reload in the same tab restores marks while Chrome still grants access. On another visit, click Marginalia again to activate the tools. The extension checks the surrounding text for repeated passages. If it cannot place a mark, open the saved copy in your reader. The tools work in the main article on a web page. They leave editable fields and PDFs alone.
 - **Save a PDF.** Open a PDF in Chromium and click the toolbar icon or press
   `Alt+Shift+S`. The extension reads the PDF bytes from the tab with your page
   cookies, uploads them to Marginalia's PDF pipeline (up to 60 MB and 1,500
@@ -91,23 +85,21 @@ token can only go to the reader itself.
 ## What it does not do
 
 - It is Chromium only. Firefox and Safari need their own packaging.
-- It does not prove AI processing finished; **Open** shows the reader's page,
-  where that work continues.
+- **Open** takes you to the saved article. Marginalia may still be preparing it.
 
 ## Privacy and storage
 
 - Permissions are `activeTab`, `scripting`, `storage`, `alarms` and
   `contextMenus`. There is no history, tabs, cookie, background content script
   or `<all_urls>` permission. Reading a page's text or PDF bytes is allowed by
-  your click or shortcut on that page and ends when the page is left. The
-  reader origin is requested at connect and can be revoked in Chromium's
-  extension settings.
+  your click or shortcut. Chrome can keep that access on the same origin. The extension stops the tools when you leave the article or switch servers. Revoke server access in Chromium’s extension settings.
 - The token is created on your reader for the signed-in account, named
   **Chrome extension**, and appears under **Sources → Sending from other apps**. Revoke
   it there and the extension stops working. It is kept in extension-local
   storage, never sync storage, page messages, URLs or logs. Local storage is
   not encrypted; someone with your browser profile or extension debugging can
   read it.
+- The page can see a selection and may detect highlights. A separate extension frame keeps the note editor out of the site’s document. The [privacy policy](capture-privacy.md) covers drafts, surrounding text, storage and deletion.
 - Article HTML, title, author and source URL are private local data, sent only
   to your reader through its API. The extension never renders the extracted
   HTML.
@@ -174,7 +166,7 @@ server and a disposable reader, loads the built extension in Chromium, and
 checks connect, save, duplicate, badge, undo, selected-passage highlighting and
 undo, authenticated PDF upload and undo, scanned PDF refusal, link-only saving
 and in-place upgrade, the offline queue, a browser restart and the later send.
-It prints one line per check.
+It also checks the note editor, recovery after a lost response, a tab reload and switching servers. It prints one line per check.
 
 To run the same checks against a reader you can sign in to, without touching
 your own library:
