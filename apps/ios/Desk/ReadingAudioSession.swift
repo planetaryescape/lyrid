@@ -10,7 +10,9 @@ actor ReadingAudioSession {
   func activate(_ id: UUID) throws {
     try Task.checkCancellation()
     let session = AVAudioSession.sharedInstance()
-    try session.setCategory(.playback, mode: .spokenAudio)
+    if session.category != .playback || session.mode != .spokenAudio || !session.categoryOptions.isEmpty {
+      try session.setCategory(.playback, mode: .spokenAudio)
+    }
     try Task.checkCancellation()
     try session.setActive(true)
     owner = id
@@ -25,9 +27,29 @@ actor ReadingAudioSession {
     #endif
     clip.enableRate = true
     clip.rate = rate
-    guard clip.prepareToPlay() else { throw ReaderError.service }
+    guard clip.prepareToPlay() else { throw OutputUnavailable() }
     try Task.checkCancellation()
     return clip
+  }
+
+  struct OutputUnavailable: Error {}
+
+  @MainActor static func startClip(
+    _ data: Data, rate: Float, for id: UUID, start: (AVAudioPlayer) -> Bool
+  ) async throws -> AVAudioPlayer {
+    for delay in [0, 200, 600] {
+      if delay != 0 { try await Task.sleep(for: .milliseconds(delay)) }
+      do {
+        let clip = try await shared.prepare(data, rate: rate, for: id)
+        try Task.checkCancellation()
+        if start(clip) { return clip }
+        clip.delegate = nil
+        clip.stop()
+      } catch is OutputUnavailable {
+        try Task.checkCancellation()
+      }
+    }
+    throw OutputUnavailable()
   }
 
   func release(_ id: UUID) throws {
