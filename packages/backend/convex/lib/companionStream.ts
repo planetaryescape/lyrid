@@ -2,6 +2,7 @@
 // provider can't send OpenRouter's server-side `openrouter:web_search` tool,
 // so the reading companion talks to each API directly. OpenRouter and OpenAI
 // share the chat-completions stream format; Anthropic has its own.
+import { AnswerBlocked, providerRefusal } from "./answerSafety";
 import { completeResponses, streamResponses } from "./chatgptResponses";
 import { searchCompletionSchema } from "./librarySearch";
 import {
@@ -43,6 +44,13 @@ export type StreamEvent =
   /** The model stopped because it hit the output cap, not because it was done. */
   | { type: "truncated" }
   | { type: "error"; error: unknown };
+
+async function requestFailure(response: Response) {
+  const detail = await response.text().catch(() => "");
+  return providerRefusal.safeParse(parse(detail)).success
+    ? new AnswerBlocked()
+    : providerFailure(response.status, detail);
+}
 
 function anthropicHeaders(apiKey: string) {
   return {
@@ -124,6 +132,7 @@ async function* chatCompletionEvents(
         finish_reason?: string | null;
         delta?: {
           content?: string | null;
+          refusal?: string | null;
           annotations?: {
             type: string;
             url_citation?: { url: string; title?: string };
@@ -137,6 +146,13 @@ async function* chatCompletionEvents(
       return;
     }
     const delta = chunk.choices?.[0]?.delta;
+    if (
+      chunk.choices?.[0]?.finish_reason === "content_filter" ||
+      delta?.refusal
+    ) {
+      yield { type: "error", error: new AnswerBlocked() };
+      return;
+    }
     if (chunk.choices?.[0]?.finish_reason === "length") truncated = true;
     if (delta?.content) yield { type: "text", text: delta.content };
     for (const annotation of delta?.annotations ?? []) {
@@ -161,6 +177,13 @@ async function* anthropicEvents(
     if (!event) continue;
     if (event.type === "error") {
       yield { type: "error", error: event.error };
+      return;
+    }
+    if (
+      event.type === "message_delta" &&
+      event.delta?.stop_reason === "refusal"
+    ) {
+      yield { type: "error", error: new AnswerBlocked() };
       return;
     }
     if (
@@ -231,8 +254,7 @@ export async function* streamChat({
   });
 
   if (!response.ok || !response.body) {
-    const detail = await response.text().catch(() => "");
-    yield { type: "error", error: providerFailure(response.status, detail) };
+    yield { type: "error", error: await requestFailure(response) };
     return;
   }
 
@@ -305,12 +327,15 @@ async function completeJsonRequest({
     body: JSON.stringify(body),
     signal,
   });
-  if (!response.ok)
-    throw providerFailure(
-      response.status,
-      await response.text().catch(() => ""),
-    );
+  if (!response.ok) throw await requestFailure(response);
   const json = await response.json();
+  if (
+    providerRefusal.safeParse(json).success ||
+    json?.stop_reason === "refusal" ||
+    json?.choices?.[0]?.finish_reason === "content_filter" ||
+    json?.choices?.[0]?.message?.refusal
+  )
+    throw new AnswerBlocked();
   if (target.provider === "anthropic") {
     const message = json as {
       content?: { type: string; text?: string }[];
