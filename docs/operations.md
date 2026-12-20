@@ -106,6 +106,14 @@ Include owner/auth component records in backups. Rolling back only the frontend 
 
 ## Current deployment
 
+**2026-12-20 Chrome Web Store release 0.3.0:** Marginalia Capture `0.3.0` (`okmmpgjpgjlpbogiaghamjhbickfpoib`, built from `fd60a81`, SHA-256 `e90d50281da5304d1ab0d063c32dca0cdc3a3c427fed4b1466797d1960605636`) is approved and live on the [Chrome Web Store](https://chromewebstore.google.com/detail/marginalia-capture/okmmpgjpgjlpbogiaghamjhbickfpoib), superseding `0.2.0` (published `2026-12-16`). Adds selected-passage highlights (`Alt+Shift+H` and context menu), authenticated PDF import, right-click link saving (`contextMenus`), and self-hosted setup endpoint messages (`2117764`). Verify the live store version:
+
+```bash
+curl -sL https://chromewebstore.google.com/detail/marginalia-capture/okmmpgjpgjlpbogiaghamjhbickfpoib | grep -oE '"0\.[0-9]+\.[0-9]+"' | head -n 1
+```
+
+Expect `"0.3.0"`.
+
 **2026-12-17 Notes map gap-routed detours, `writeConnected` key validation, and iOS 1.1 train:** the Convex backend `stoic-hare-718` (updated 13:01:15 UTC) and the Vercel frontend `dpl_removed` (live from 13:16:03 UTC) both run `c95bea12` (#186; routes blocked iOS idea-map detours along card gaps with rounded corners, validates `from` key length in `writeConnected` before inserting `userNotes`, and encodes web detail cache keys with `JSON.stringify`). The snapshot before that backend update is `marginalia-before-c95bea1.zip` (timestamp `1797512088946607200`, 47 MB, with file storage, ZIP-tested). App Store version `1.0` (Build 20) reached `READY_FOR_SALE`, so #187 (`4c44095c`) bumped `MARKETING_VERSION` to `1.1`, and iOS TestFlight `1.1` Build 28 (`51ad0fbc-ade4-4487-903d-a10f30b88696`) is `VALID` and `IN_BETA_TESTING` in `Personal`, attached to `Invited readers` with external Beta App Review in `WAITING_FOR_REVIEW` (`autoNotifyEnabled: true`). To roll back the website, promote `dpl_removed` (`bf92051c`). Verify the live headers, Notes route, auth session endpoint, and closed image proxy after a web deploy:
 
 ```bash

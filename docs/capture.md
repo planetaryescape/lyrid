@@ -7,9 +7,11 @@ browser, the same way the iPhone share sheet does it.
 
 ## What this promises, and how it was checked
 
-These are the outcomes the extension is built to, each proven in a real
-Chromium with the built extension loaded on 2026-12-14
-([evidence](capture-evidence/chromium/README.md)):
+These are the outcomes the extension is built to. Version 0.2.0 was proven in
+Chromium on 2026-12-14 ([v0.2.0 evidence](capture-evidence/chromium/README.md)),
+and version 0.3.0 (live on the [Chrome Web Store](https://chromewebstore.google.com/detail/marginalia-capture/okmmpgjpgjlpbogiaghamjhbickfpoib))
+adds highlights, PDF import, link saving, and self-hosted endpoint checks
+verified by `bun apps/chromium-extension/scripts/e2e.ts`:
 
 1. **A fresh install reaches its first saved article in four actions:** load the
    unpacked extension, click its icon, connect, click its icon on an article.
@@ -34,19 +36,27 @@ Chromium with the built extension loaded on 2026-12-14
 
 ## Install and connect
 
-1. At the repository root run `bun install --frozen-lockfile`, then
-   `bun run --cwd apps/chromium-extension build`.
-2. In Chromium open `chrome://extensions`, enable Developer mode, choose
-   **Load unpacked**, and select `apps/chromium-extension/dist`. After a
-   rebuild, reload the extension there; restarting the browser alone is not a
-   rebuild.
-3. Pin **Marginalia Capture**. Click its icon once: the setup page opens.
-   Enter your reader's address, for example `https://reader.bhekani.com`, and
-   choose **Connect**. Chromium asks for access to that one origin. If you are
-   not signed in to the reader, its sign-in page opens; the setup page connects
-   by itself when you are done.
-4. Open an article and click the icon, or press `Alt+Shift+S`. The card confirms
-   the save.
+Install **Marginalia Capture** (version `0.3.0`) from the [Chrome Web Store](https://chromewebstore.google.com/detail/marginalia-capture/okmmpgjpgjlpbogiaghamjhbickfpoib).
+
+For local development from a checkout:
+
+```sh
+bun install --frozen-lockfile
+bun run --cwd apps/chromium-extension build
+```
+
+1. Open `chrome://extensions`, enable Developer mode, choose **Load unpacked**,
+   and select `apps/chromium-extension/dist`. After a rebuild, reload the
+   extension there; restarting the browser alone is not a rebuild.
+2. Pin **Marginalia Capture** and click its icon once to open setup.
+3. Keep `https://reader.bhekani.com` or replace it with your self-hosted reader
+   address, then choose **Connect**. Chromium asks for access to that one
+   origin. If you are signed out, the reader sign-in page opens and setup
+   connects automatically once you finish signing in. If a self-hosted reader
+   answers `404` or `405` on `/api/reader/extension-token`, setup tells you to
+   update its web app.
+4. Open an article or PDF and click the icon, or press `Alt+Shift+S`. The card
+   confirms the save.
 
 The address is one HTTPS origin. Loopback HTTP is accepted for a local reader.
 Paths, queries, fragments and credentials in the address are refused, so a
@@ -159,9 +169,10 @@ storage, permissions and UI stay in `apps/chromium-extension`.
 The delivery layer still uses Effect 4.1.5, as Guide's contribution chose. It
 was kept on evidence: the code is small, tested through real HTTP and storage
 seams, and its typed failure handling is the part of the extension least worth
-rewriting. It costs about 126 KB of the 219 KB of JavaScript; that has no
-visible effect on a local extension that runs on a click. Removing it would
-rewrite the durable core, not the product, so it is not part of this change.
+rewriting. The built extension ships about 251 KB of JavaScript (`background.js`
+199 KB, `extract.js` 40 KB, `card.js` 8 KB, `options.js` 4 KB), which loads
+locally on a click without visible delay. Removing Effect would rewrite the
+durable core without changing the product.
 
 ## Disposable end-to-end check
 

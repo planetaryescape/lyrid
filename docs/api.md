@@ -132,10 +132,28 @@ Content-Type: application/json
 
 The server resolves `paragraphIndex` and `occurrence` against the stored
 article HTML using the reader's leaf-block paragraph numbering, using `prefix`
-and `suffix` to disambiguate repeated quotes. A new mark answers `201`; a
-matching `clientKey` replay answers `200`. If the passage does not appear in
-the stored article text, the API refuses with `422 passage_not_found` rather
-than attaching the mark to the wrong paragraph.
+and `suffix` to disambiguate repeated quotes. `kind` defaults to `highlight`
+(also accepts `underline`). A new mark answers `201`; a matching `clientKey`
+replay for the same article answers `200`:
+
+```json
+{
+  "id": "j97…",
+  "articleId": "k57…",
+  "title": "The quiet death of the three-pane layout",
+  "readUrl": "https://reader.bhekani.com/read/k57…",
+  "kind": "highlight",
+  "text": "shipped the same window",
+  "paragraphIndex": 3,
+  "occurrence": 0,
+  "created": true
+}
+```
+
+Normalized `text` is bounded to 32,000 UTF-8 bytes (`400 invalid_request`). If
+the passage does not appear in the stored article text, the API returns
+`422 passage_not_found`. Reusing a `clientKey` that belongs to another article
+returns `409 conflict`.
 
 ```
 DELETE /api/v1/articles/{articleId}/highlights/{highlightId}
@@ -159,12 +177,24 @@ Content-Type: application/json
 }
 ```
 
-Validates the address as a public web URL without credentials or local hosts.
-If the article already exists in the library, the API returns `200` with
-`created: false` and its note and mark counts. Otherwise the server fetches and
-extracts the article; if extraction fails, it keeps a link-only placeholder
-with `needsText: true` that a later tab save upgrades in place without creating
-a second article.
+Validates the address as a public web URL without credentials or local hosts
+(`400 invalid_request` on refusal; `413 too_large` when extracted text exceeds
+storage limits). A new item answers `201`; an existing article answers `200`
+with `created: false` and its `notes` and `marks` counts:
+
+```json
+{
+  "articleId": "k57…",
+  "title": "The quiet death of the three-pane layout",
+  "readUrl": "https://reader.bhekani.com/read/k57…",
+  "created": true,
+  "needsText": false
+}
+```
+
+When server extraction fails, the API keeps a link-only placeholder with
+`needsText: true` that a later tab save upgrades in place without creating a
+second article.
 
 ## Import a PDF
 
@@ -183,11 +213,15 @@ Content-Type: application/json
 ```
 
 Send `{ "externalId": "marginalia:chromium:…", "storageId": "…", "fileName": "paper.pdf", "url": "https://…" }`.
-Returns `202 { "status": "reading", "importId": "…" }` (or `200 { "status": "ready", … }`
-if the URL is already in the library). Poll `GET /api/v1/pdfs/{importId}` until
-`status` is `ready` (with `articleId`, `readUrl`, `title`, and `pages`) or
-`failed` (with `failure` and `error`, including `scanned`, `too_long`,
-`protected`, `empty`, and `unreadable`). Up to 1,500 pages are accepted.
+Returns `202 { "status": "reading", "importId": "…" }` (or `200 { "status": "ready", "articleId": "…", "title": "…", "readUrl": "…", "created": false }`
+if the URL is already extracted in the library). Errors include `400 invalid_request`,
+`409 conflict` (storage blob already claimed), `413 too_large`, and `429 busy`
+(at most two concurrent active PDF imports per library).
+
+Poll `GET /api/v1/pdfs/{importId}` until `status` is `ready` (with `articleId`,
+`readUrl`, `title`, `pages`, and `created`) or `failed` (with `failure` and
+`error`, including `scanned`, `too_long`, `too_slow`, `protected`, `empty`, and
+`unreadable`). Up to 1,500 pages are accepted.
 
 ## Read highlights back
 

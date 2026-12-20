@@ -1,5 +1,12 @@
 # Chromium release evidence
 
+> Historical v0.2.0 capture run (2026-12-14). Version 0.3.0 (PR #183, `fd60a81`,
+> published on the [Chrome Web Store](https://chromewebstore.google.com/detail/marginalia-capture/okmmpgjpgjlpbogiaghamjhbickfpoib)
+> on 2026-12-20) superseded item 5: the extension now imports open PDF tabs
+> (up to 60 MB and 1,500 pages) and refuses scanned PDFs honestly, highlights
+> selected passages, and saves links without opening them. Run
+> `bun apps/chromium-extension/scripts/e2e.ts` for the current verification run.
+
 Run on 2026-12-14 with Chromium 155.0.8059.84 on Linux, the built unpacked
 extension, a disposable profile and the reader on `http://localhost:3107`
 (a loopback Convex backend and the website from this branch). No production
