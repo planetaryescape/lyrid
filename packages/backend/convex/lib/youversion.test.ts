@@ -1,3 +1,7 @@
+import {
+  buildSdkVersionHeaderValue,
+  SDK_VERSION_HEADER_NAME,
+} from "@youversion/platform-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseBibleReference } from "./bible";
 import { fetchBiblePassage } from "./bibleProvider";
@@ -28,7 +32,7 @@ function provider() {
     const id = Number(url.pathname.split("/")[3]);
     if (url.pathname.includes("/passages/"))
       return Response.json({
-        id: "JHN.3.16-17",
+        id: url.pathname.split("/").at(-1),
         reference: "John 3:16-17",
         content: html,
       });
@@ -94,6 +98,70 @@ describe("authorized Bible catalogue and display-only comparison", () => {
     expect(JSON.stringify(result)).not.toContain("test-only-app-credential");
     await expect(fetchBiblePassage(ref, "niv")).rejects.toThrow("reading-only");
   });
+  it.each([
+    100, 2692, 1588, 89, 103,
+  ])("links the Lockman notice for edition %i even when it only contains a copyright line", async (id) => {
+    vi.stubGlobal("fetch", provider());
+    const { panes } = await fetchYouVersionComparison(ref, [3034, id]);
+    expect(panes[0].publisherUrl).not.toContain("lockman.org");
+    expect(panes[1].publisherUrl).toBe("https://www.lockman.org/");
+    expect(panes[1].copyright).toContain("Current publisher copyright");
+    expect(panes[1].copyright).toContain("Scripture quotations from");
+    expect(panes[1].copyright).toContain("Used by permission");
+    if (id === 89 || id === 103)
+      expect(panes[1].copyright).toContain("www.NuevaBiblia.com (Español)");
+  });
+
+  it("uses the whole-book credit when a single chapter is the entire book", async () => {
+    vi.stubGlobal("fetch", provider());
+    const jude = parseBibleReference("Jude 1");
+    if (!jude) throw new Error("Missing chapter");
+    const { panes } = await fetchYouVersionComparison(jude, [1588, 2692]);
+    for (const pane of panes) {
+      expect(pane.copyright).not.toContain("Scripture quotations");
+      expect(pane.copyright).toContain("La Habra, Calif. Used by permission.");
+    }
+  });
+
+  it("uses the SDK without caching a passage beyond the response policy", async () => {
+    const store = new Map<string, string>();
+    const cache = {
+      get: async (key: string) => store.get(key) ?? null,
+      put: async (key: string, body: string) => {
+        store.set(key, body);
+      },
+    };
+    const fake = provider();
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      const app = { "X-YVP-App-Key": "test-only-app-credential" };
+      expect(options.headers).toEqual(
+        url.includes("/bibles/")
+          ? { ...app, [SDK_VERSION_HEADER_NAME]: buildSdkVersionHeaderValue() }
+          : app,
+      );
+      expect(options.redirect).toBe("error");
+      const response = await fake(url);
+      response.headers.set(
+        "cache-control",
+        url.includes("/passages/")
+          ? "private, no-store"
+          : "public, max-age=600",
+      );
+      return response;
+    });
+    vi.stubGlobal("fetch", request);
+    const first = await fetchYouVersionComparison(ref, [100], cache);
+    const second = await fetchYouVersionComparison(ref, [100], cache);
+    expect(second).toEqual(first);
+    expect(request).toHaveBeenCalledTimes(4);
+    expect(Array.from(store.values())).not.toContainEqual(
+      expect.stringContaining("Provider text"),
+    );
+    expect(Array.from(store.keys()).join()).not.toContain(
+      "test-only-app-credential",
+    );
+  });
+
   it("bounds display to two distinct versions within one chapter before fetching", async () => {
     const fetch = provider();
     vi.stubGlobal("fetch", fetch);

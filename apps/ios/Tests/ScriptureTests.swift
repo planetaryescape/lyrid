@@ -64,6 +64,51 @@ final class ScriptureTests: XCTestCase {
     XCTAssertEqual(story.scripture?.displayVersionId, 111)
   }
 
+  func testOnlyCurrentEditionsWithPublisherCreditsCanOpen() {
+    func pane(
+      _ id: Int, _ notice: String = "Used by permission.",
+      _ link: String = "https://www.lockman.org/"
+    ) -> EditionPane {
+      EditionPane(
+        id: id, title: "Edition", abbreviation: "T", language: nil, reference: "John 3:16",
+        html: "<p>Test</p>", copyright: notice, publisher: "Publisher", publisherUrl: link)
+    }
+    func valid(_ panes: [EditionPane], for ids: [Int], token: String = "current") -> Bool {
+      EditionDisplay.Reading(panes: panes, token: token).permitsDisplay(ids, token: "current")
+    }
+    let bsb = pane(3034, "Public domain", "https://www.bible.com/versions/3034")
+    for id in [100, 2692, 1588, 89, 103] {
+      XCTAssertTrue(valid([bsb, pane(id)], for: [id, 3034]))
+      XCTAssertFalse(valid([pane(id, "    ")], for: [id]))
+      XCTAssertFalse(
+        valid([pane(id, "Used by permission.", "https://lockman.org.example.com/")], for: [id]))
+    }
+    XCTAssertFalse(valid([bsb], for: [3034, 100]))
+    XCTAssertFalse(valid([pane(100)], for: [2692]))
+    XCTAssertFalse(valid([bsb], for: [3034], token: "previous"))
+    XCTAssertFalse(valid([pane(111)], for: [111]))
+    XCTAssertFalse(valid([pane(3034, "Credit", "file:///test")], for: [3034]))
+  }
+
+  func testIncompleteCreditsLeaveTheStudyTextAvailable() async {
+    let account = AccountReader(preferences: UserDefaults(suiteName: UUID().uuidString)!)
+    account.owner = "reader"
+    account.transport = { _, _, args in
+      try JSONSerialization.data(withJSONObject: [
+        "panes": [], "token": try XCTUnwrap(args["displayToken"]),
+      ])
+    }
+    var story = Story(title: "John 3:16", paragraphs: ["3:16 Study"])
+    story.scripture = Scripture(reference: "John 3:16", displayVersionId: 100)
+    let display = EditionDisplay()
+    await display.show(story, with: account)
+    XCTAssertNil(display.primary)
+    XCTAssertTrue(display.verses.isEmpty)
+    XCTAssertFalse(display.loading)
+    XCTAssertTrue(display.problem?.contains("World English Bible") == true)
+    XCTAssertEqual(story.paragraphs, ["3:16 Study"])
+  }
+
   func testAnEditionThatCannotOpenSaysWhyAndShowsNothing() async {
     let account = AccountReader(preferences: UserDefaults(suiteName: UUID().uuidString)!)
     account.owner = "reader"
