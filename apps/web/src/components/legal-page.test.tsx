@@ -28,6 +28,28 @@ describe("public legal notices", () => {
     expect(text).toContain("public-domain World English Bible");
   });
 
+  it("takes readers from highlighting help to the extension’s privacy policy", () => {
+    const support = new DOMParser().parseFromString(
+      renderToStaticMarkup(<SupportPage />),
+      "text/html",
+    );
+    const privacy = new DOMParser().parseFromString(
+      renderToStaticMarkup(<PrivacyPage />),
+      "text/html",
+    );
+    const link = support.querySelector<HTMLAnchorElement>(
+      'main a[href="/privacy#capture"]',
+    );
+    expect(link?.hash).toBe("#capture");
+    expect(privacy.querySelector("#capture + p")?.textContent).toContain(
+      "160 characters",
+    );
+    expect(
+      privacy.querySelector("main #capture ~ p a[href$='/capture-privacy.md']")
+        ?.textContent,
+    ).toBe("Marginalia Capture privacy policy");
+  });
+
   it.each([
     [PrivacyPage, privacyMetadata, "Privacy Policy"],
     [TermsPage, termsMetadata, "Terms of Service"],

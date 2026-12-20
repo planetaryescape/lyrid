@@ -7,11 +7,34 @@ export const metadata: Metadata = {
   description: "What Marginalia stores, when it shares data, and your choices.",
 };
 
+function CapturePrivacy() {
+  return (
+    <section aria-labelledby="capture" className="space-y-5">
+      <h2 id="capture">Saving from Chrome</h2>
+      <p>
+        Marginalia Capture uses the server you choose. When you highlight or
+        save a note, that server receives your selection and up to 160
+        characters on either side to locate it. Saving a note also sends the
+        words you wrote. The site can see your selection. You write your note in
+        the extension’s own editor. An unsaved draft lives only in memory.
+      </p>
+      <p>
+        The{" "}
+        <a href="https://github.com/planetaryescape/marginalia/blob/main/docs/capture-privacy.md">
+          Marginalia Capture privacy policy
+        </a>{" "}
+        explains which page addresses the extension can check, what it keeps in
+        your browser and how to revoke access.
+      </p>
+    </section>
+  );
+}
+
 export default function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy Policy"
-      updatedAt={{ dateTime: "2026-12-15", label: "15 December 2026" }}
+      updatedAt={{ dateTime: "2026-12-20", label: "20 December 2026" }}
     >
       <p>
         Bhekani Khumalo runs Marginalia. You can read on your iPhone or iPad
@@ -180,6 +203,8 @@ export default function PrivacyPage() {
         are sent to an embedding provider and stored in the operator&apos;s
         remote library index. This is not enabled for other readers by default.
       </p>
+
+      <CapturePrivacy />
 
       <h2>Cookies and your device</h2>
       <p>
