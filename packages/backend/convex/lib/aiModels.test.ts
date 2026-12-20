@@ -41,6 +41,40 @@ describe("generateObjectWithFallback", () => {
   beforeEach(() => {
     generateObject.mockReset();
   });
+  it("recognises a policy refusal inside an SDK error even on a 403", async () => {
+    generateObject.mockRejectedValueOnce(
+      new APICallError({
+        message: "Forbidden",
+        statusCode: 403,
+        url: "https://api.openai.com/v1/responses",
+        requestBodyValues: {},
+        data: { error: { code: "content_policy_violation" } },
+      }),
+    );
+    await expect(
+      generateObjectWithFallback({
+        schema: z.object({ ok: z.boolean() }),
+        targets: [target("first"), target("second")],
+        prompt: "Explain the passage",
+      }),
+    ).rejects.toThrow("safety");
+    expect(generateObject).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not retry a filtered object as a parse or provider failure", async () => {
+    generateObject.mockRejectedValueOnce(
+      Object.assign(unparseable(), { finishReason: "content-filter" }),
+    );
+    await expect(
+      generateObjectWithFallback({
+        schema: z.object({ ok: z.boolean() }),
+        targets: [target("first"), target("second")],
+        prompt: "Summarise the chapter",
+      }),
+    ).rejects.toThrow("safety");
+    expect(generateObject).toHaveBeenCalledTimes(1);
+  });
+
   it("reports numeric usage and resolved model without retaining provider bodies", async () => {
     const observe = vi.fn();
     generateObject.mockResolvedValueOnce({
