@@ -9,6 +9,7 @@ import { BibleSettings } from "@/components/bible-settings";
 import { InlineError } from "@/components/in-place";
 import { FeedbackPreferences } from "@/components/interaction-feedback";
 import { OwnerSetupLink } from "@/components/owner-setup-link";
+import { ReaderServer } from "@/components/reader-server";
 import { ConfirmAction } from "@/components/settings-confirm";
 import {
   confirmControl,
@@ -377,6 +378,7 @@ export default function AccountPage() {
             >
               Sign out
             </button>
+            <ReaderServer disabled={busy} />
           </div>
         </div>
       </SettingsSection>
