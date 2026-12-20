@@ -10,6 +10,7 @@ import {
   safeReadUrl,
   strict,
 } from "./contract";
+import { readerAddress } from "./origin";
 
 describe("shared personal API fixtures", () => {
   test("the extracted article fixtures implement the documented personal API", () => {
@@ -62,6 +63,32 @@ describe("shared personal API fixtures", () => {
         ),
       ),
     ).toBe(false);
+  });
+
+  test("a server address takes readers to the web app on the selected port", () => {
+    expect(readerAddress(" READ.Example.org:8443/ ")).toBe(
+      "https://read.example.org:8443",
+    );
+    expect(readerAddress("https://read.example.org:443")).toBe(
+      "https://read.example.org",
+    );
+    expect(readerAddress("https://[::1]:9443")).toBe("https://[::1]:9443");
+    expect(readerAddress("http://localhost:3107")).toBe(
+      "http://localhost:3107",
+    );
+    for (const value of [
+      "not a website",
+      "broken",
+      "reader.convex.cloud",
+      "https://reader.convex.site",
+      "//example.org",
+      "https://example.org:0",
+      "user@reader.example.org",
+      "https://example.org?#",
+      "https://read.example.org/path/..",
+      "https://a.example.org\\@b.example.org",
+    ])
+      expect(readerAddress(value)).toBeNull();
   });
 
   test("reader settings reject ambiguous or unsafe destinations", () => {

@@ -5,6 +5,7 @@
  */
 export function parseReaderOrigin(value: string): string | null {
   try {
+    if (!/^https?:\/\/[^\s\\/?#@%]+\/?$/i.test(value)) return null;
     const url = new URL(value);
     const local = ["localhost", "127.0.0.1"].includes(url.hostname);
     if (
@@ -14,6 +15,7 @@ export function parseReaderOrigin(value: string): string | null {
       url.pathname !== "/" ||
       url.search ||
       url.hash ||
+      url.port === "0" ||
       url.hostname.includes("*")
     ) {
       return null;
@@ -22,4 +24,23 @@ export function parseReaderOrigin(value: string): string | null {
   } catch {
     return null;
   }
+}
+
+export function readerAddress(input: string): string | null {
+  const text = input.trim();
+  const origin = parseReaderOrigin(
+    text.includes("://") ? text : `https://${text}`,
+  );
+  if (!origin) return null;
+  const { hostname } = new URL(origin);
+  if (hostname.endsWith(".convex.cloud") || hostname.endsWith(".convex.site"))
+    return null;
+  if (
+    !text.includes("://") &&
+    !hostname.includes(".") &&
+    !hostname.includes(":") &&
+    hostname !== "localhost"
+  )
+    return null;
+  return origin;
 }
