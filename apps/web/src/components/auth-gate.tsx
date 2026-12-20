@@ -25,6 +25,7 @@ import { OwnerOnboardingGate } from "@/components/owner-onboarding-gate";
 import { OwnerRegistration } from "@/components/owner-registration";
 import { PageGoalCelebration } from "@/components/page-goal";
 import { ReaderOpening } from "@/components/reader-opening";
+import { ReaderServer } from "@/components/reader-server";
 import { SourceLink } from "@/components/source-link";
 import { StartupWait } from "@/components/startup-wait";
 import { UnclaimedReader } from "@/components/unclaimed-reader";
@@ -788,6 +789,7 @@ function SignIn({
             Request access
           </button>
         )}
+        {!signingUp && !factor && <ReaderServer disabled={busy} />}
         {error && !errorField && (
           <p
             id={factor ? codeErrorId : formErrorId}
