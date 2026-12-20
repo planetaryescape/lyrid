@@ -20,6 +20,7 @@ import XCTest
   private func openArticle(paragraphs custom: [String]? = nil) throws -> XCUIElement {
     try XCTSkipUnless(ProcessInfo.processInfo.environment["MARGINALIA_READING_SESSION"] == "1")
     continueAfterFailure = false
+    app.launchEnvironment["MARGINALIA_MUTED_PLAYBACK"] = "1"
     app.launch()
     tap(app.buttons["Add"].firstMatch)
     tap(app.buttons["Add link or text"].firstMatch)
@@ -148,6 +149,32 @@ import XCTest
     tap(chooser)
     XCTAssertTrue(automatic.waitForExistence(timeout: 10))
     XCTAssertTrue(automatic.isSelected)
+  }
+
+  func testBundledVoiceKeepsReadingInTheBackground() async throws {
+    try XCTSkipUnless(ProcessInfo.processInfo.environment["MARGINALIA_PLAYBACK_CHECK"] == "1")
+    let paragraphs = (1...12).map {
+      "Day \($0). We walked along the river and watched the ferry leave the quay."
+    }
+    _ = try openArticle(paragraphs: paragraphs)
+    tap(app.buttons["Listen"].firstMatch)
+    let status = app.buttons.matching(
+      NSPredicate(format: "label CONTAINS '¶' AND label CONTAINS 'of 12' AND NOT label CONTAINS 'Preparing'")
+    ).firstMatch
+    XCTAssertTrue(status.waitForExistence(timeout: 25))
+    let before = status.label
+    record("Before leaving the reader")
+    XCUIDevice.shared.press(.home)
+    XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10))
+    try await Task.sleep(for: .seconds(18))
+    XCTAssertEqual(app.state, .runningBackground)
+    app.activate()
+    XCTAssertTrue(status.waitForExistence(timeout: 10))
+    XCTAssertNotEqual(status.label, before)
+    XCTAssertTrue(app.buttons["Pause"].firstMatch.exists)
+    record("Reading continued in the background")
+    tap(app.buttons["More listening options"].firstMatch)
+    tap(app.buttons["Stop listening"].firstMatch)
   }
 
   func testFollowWorksWithinALongParagraphAndSeekingStaysPaused() async throws {
