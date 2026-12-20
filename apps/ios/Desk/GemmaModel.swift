@@ -2,7 +2,7 @@ import Foundation
 import LiteRTLM
 
 enum LocalModelError: Error {
-  case download, verification, empty, unavailable
+  case download, expired, verification, empty, unavailable
 }
 
 actor GemmaModel {
@@ -12,15 +12,17 @@ actor GemmaModel {
   static let cache = URL.cachesDirectory.appending(path: "GemmaReading")
   private var engine: Engine?
   private var current: (id: UUID, task: Task<String, Error>, speculative: Bool)?
+  private var running = [UUID: Task<String, Error>]()
+  private var unloads = 0
 
   func unload() async {
-    let previous = current
-    previous?.task.cancel()
-    _ = await previous?.task.result
-    if current?.id == previous?.id {
-      current = nil
-      engine = nil
-    }
+    unloads += 1
+    defer { unloads -= 1 }
+    let work = running
+    for task in work.values { task.cancel() }
+    for task in work.values { _ = await task.result }
+    current = nil
+    engine = nil
   }
 
   func respond(
@@ -28,6 +30,12 @@ actor GemmaModel {
     speculative: Bool = false
   ) async throws -> String {
     try Task.checkCancellation()
+    guard unloads == 0 else { throw LocalModelError.unavailable }
+    if speculative
+      && ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
+    {
+      throw CancellationError()
+    }
     let prior = current
     if prior != nil && speculative { throw CancellationError() }
     if prior?.speculative == true { prior?.task.cancel() }
@@ -38,7 +46,11 @@ actor GemmaModel {
       return try await generate(instructions, input, maxTokens, schema)
     }
     current = (id, task, speculative)
-    defer { if current?.id == id { current = nil } }
+    running[id] = task
+    defer {
+      running[id] = nil
+      if current?.id == id { current = nil }
+    }
     return try await withTaskCancellationHandler {
       let result = try await task.value
       try Task.checkCancellation()

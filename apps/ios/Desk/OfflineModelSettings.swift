@@ -5,13 +5,14 @@ struct OfflineModelSettings: View {
   @Environment(\.openURL) private var openURL
   @State private var offline = OfflineModels.shared
   @State private var confirmingRemoval = false
+  @State private var restarting = false
   @State private var checkingApple = false
   @State private var appleAnswered: Bool?
   var body: some View {
     Section {
       if Insights.available {
         VStack(alignment: .leading, spacing: 10) {
-          Text("Apple Intelligence")
+          Text("Built-in answers")
           if checkingApple {
             ProgressView("Trying an offline question…")
           } else {
@@ -21,11 +22,11 @@ struct OfflineModelSettings: View {
                   .foregroundStyle(DeskColor.muted)
               } else {
                 Problem(
-                  "Apple Intelligence couldn’t answer. Try again or check Gemma before you go offline."
+                  "Your device couldn’t answer. Try again or check the offline download."
                 )
               }
             }
-            Button("Check Apple Intelligence") { checkingApple = true }
+            Button("Check built-in answers") { checkingApple = true }
               .buttonStyle(DeskButton())
           }
         }
@@ -42,15 +43,16 @@ struct OfflineModelSettings: View {
         }
       } else {
         VStack(alignment: .leading, spacing: 8) {
-          LabeledContent("Apple Intelligence", value: offline.appleState)
-          if offline.appleNeedsSettings, let url = URL(string: UIApplication.openSettingsURLString) {
+          LabeledContent("Built-in answers", value: offline.appleState)
+          if offline.appleNeedsSettings, let url = URL(string: UIApplication.openSettingsURLString)
+          {
             Button("Open iOS Settings") { openURL(url) }.buttonStyle(DeskButton())
           }
         }
         .buttonStyle(.borderless)
       }
       VStack(alignment: .leading, spacing: 10) {
-        Text("Offline reading model · Gemma 4 E2B")
+        Text("Downloaded answers")
         switch offline.status {
         case .absent:
           Text(
@@ -63,6 +65,18 @@ struct OfflineModelSettings: View {
             offline.download()
           }
           .buttonStyle(DeskButton())
+          if offline.canResume {
+            Button("Start over") { restarting = true }
+              .frame(minHeight: 44)
+              .question("Start the download again?", isPresented: $restarting) {
+                Button("Start over", role: .destructive) { offline.download(startOver: true) }
+                Button("Cancel", role: .cancel) {}
+              } message: {
+                Text(
+                  "This drops the partial file and downloads all 2.59 GB again. Your reading and notes stay on this device."
+                )
+              }
+          }
         case .downloading(let percent):
           ProgressView("Downloading \(percent)%", value: Double(percent), total: 100)
           Button("Pause download") { offline.cancel() }.buttonStyle(DeskButton())
@@ -81,26 +95,26 @@ struct OfflineModelSettings: View {
             .frame(minHeight: 44, alignment: .leading)
             .padding(.top, 16)
         case .removing:
-          ProgressView("Removing Gemma…")
+          ProgressView("Removing the download…")
         }
-        if let problem = offline.problem {
+        if offline.status != .testing, let problem = offline.problem {
           Problem(problem)
         }
       }
       .buttonStyle(.borderless)
-      .question("Remove Gemma from this device?", isPresented: $confirmingRemoval) {
+      .question("Remove the offline download?", isPresented: $confirmingRemoval) {
         Button("Remove 2.59 GB download", role: .destructive) { offline.remove() }
         Button("Cancel", role: .cancel) {}
       } message: {
         Text(
-          "Offline questions will stop using Gemma until you download the 2.59 GB model again. Your notes and saved articles stay."
+          "You can download the 2.59 GB file again. Your notes and saved articles stay on this device."
         )
       }
     } header: {
       Text("On this device")
     } footer: {
       Text(
-        "Offline questions use Gemma first, then Apple Intelligence when available. Your notes sync when you reconnect; answers and definitions made on this device stay on this device."
+        "Offline questions use the download first, then built-in answers when available. Your notes sync when you reconnect."
       )
       .foregroundStyle(DeskColor.muted)
     }

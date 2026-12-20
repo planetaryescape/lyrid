@@ -15,6 +15,147 @@ import XCTest
     add(attachment)
   }
 
+  func testDownloadRequiresEnoughSpaceAndRecognisesStorageErrors() {
+    XCTAssertNoThrow(try GemmaDownload.requireSpace(nil))
+    XCTAssertNoThrow(try GemmaDownload.requireSpace(GemmaDownload.size))
+    XCTAssertThrowsError(try GemmaDownload.requireSpace(GemmaDownload.size - 1)) {
+      XCTAssertTrue(GemmaDownload.outOfSpace($0))
+    }
+    let write = NSError(
+      domain: NSURLErrorDomain, code: NSURLErrorCannotWriteToFile,
+      userInfo: [NSUnderlyingErrorKey: NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))])
+    XCTAssertTrue(GemmaDownload.outOfSpace(write))
+    XCTAssertFalse(GemmaDownload.outOfSpace(URLError(.timedOut)))
+  }
+
+  func testOnlyAnExpiredResumeLinkRequiresRestartingTheDownload() {
+    func check(_ code: Int, _ resuming: Bool) throws {
+      try GemmaDownload.validate(
+        HTTPURLResponse(
+          url: GemmaDownload.url, statusCode: code,
+          httpVersion: nil, headerFields: nil), resuming: resuming)
+    }
+    for code in [401, 403, 404, 410, 412, 416] {
+      XCTAssertThrowsError(try check(code, true)) {
+        guard case LocalModelError.expired = $0 else { return XCTFail("Wrong recovery") }
+      }
+    }
+    for (code, resuming) in [(403, false), (500, true), (503, false)] {
+      XCTAssertThrowsError(try check(code, resuming)) {
+        guard case LocalModelError.download = $0 else { return XCTFail("Lost a resumable file") }
+      }
+    }
+    XCTAssertNoThrow(try check(206, true))
+    XCTAssertNoThrow(try check(200, false))
+  }
+
+  func testVerificationRejectsTruncationAndSameSizeDamage() throws {
+    let file = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: file) }
+    let digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    try Data("abc".utf8).write(to: file)
+    XCTAssertNoThrow(try GemmaDownload.verify(file, size: 3, digest: digest))
+    for text in ["ab", "abd"] {
+      try Data(text.utf8).write(to: file)
+      XCTAssertThrowsError(try GemmaDownload.verify(file, size: 3, digest: digest))
+    }
+  }
+
+  func testWarningDuringCheckRequiresANewSuccessfulAnswer() async throws {
+    let models = OfflineModels()
+    models.tryAnswer = { try await Task.sleep(for: .seconds(30)) }
+    models.test()
+    for _ in 0..<100 where models.status != .testing {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTAssertEqual(models.status, .testing)
+    await models.releaseMemory(underPressure: true)
+    XCTAssertFalse(models.gemmaAvailable)
+    XCTAssertTrue(models.problem?.contains("memory") == true)
+    models.tryAnswer = {}
+    for _ in 0..<100 where models.status != .ready {
+      models.test()
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTAssertEqual(models.status, .ready)
+    XCTAssertNil(models.problem)
+    await models.releaseMemory(underPressure: false)
+    XCTAssertTrue(models.gemmaAvailable)
+  }
+
+  func testAQueuedCheckCannotUndoAMemoryWarning() async throws {
+    let models = OfflineModels()
+    models.tryAnswer = { XCTFail("The check should have been cancelled before loading the model.") }
+    models.test()
+    XCTAssertEqual(models.status, .testing)
+    await models.releaseMemory(underPressure: true)
+    for _ in 0..<100 where models.status == .testing {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTAssertEqual(models.status, .installed)
+    XCTAssertFalse(models.gemmaAvailable)
+    XCTAssertTrue(models.problem?.contains("memory") == true)
+  }
+
+  func testCancellingARetryKeepsGemmaPausedAfterAMemoryWarning() async throws {
+    let models = OfflineModels()
+    models.tryAnswer = {}
+    models.test()
+    for _ in 0..<100 where models.status != .ready {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTAssertEqual(models.status, .ready)
+    await models.releaseMemory(underPressure: true)
+    var started = false
+    models.tryAnswer = {
+      started = true
+      try await Task.sleep(for: .seconds(30))
+    }
+    models.test()
+    for _ in 0..<100 where !started {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTAssertTrue(started)
+    models.cancel()
+    for _ in 0..<100 where models.status == .testing {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTAssertEqual(models.status, .installed)
+    XCTAssertFalse(models.gemmaAvailable)
+    XCTAssertTrue(models.problem?.contains("memory") == true)
+  }
+
+  func testLiveModelCanPauseResumeAndPassVerification() async throws {
+    try XCTSkipUnless(ProcessInfo.processInfo.environment["MARGINALIA_DOWNLOAD_CHECK"] == "1")
+    try await GemmaDownload.checkSpace()
+    let (progress, update) = AsyncStream<Int>.makeStream()
+    let first = ResumableDownload { value in update.yield(value) }
+    let download = Task {
+      defer { update.finish() }
+      return try await first.run(url: GemmaDownload.url, resumeData: nil)
+    }
+    for await percent in progress where percent >= 1 {
+      download.cancel()
+      break
+    }
+    do {
+      let (file, response) = try await download.value
+      defer { try? FileManager.default.removeItem(at: file) }
+      XCTFail(
+        "Pause did not stop the transfer. HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)")
+      return
+    } catch let error as URLError {
+      XCTAssertEqual(error.code, .cancelled)
+    }
+    let partial = try XCTUnwrap(first.resumeData)
+    let second = ResumableDownload { _ in }
+    let (file, response) = try await second.run(url: GemmaDownload.url, resumeData: partial)
+    defer { try? FileManager.default.removeItem(at: file) }
+    let http = try XCTUnwrap(response as? HTTPURLResponse)
+    XCTAssertEqual(http.statusCode, 206)
+    try await Task.detached { try GemmaDownload.verify(file) }.value
+  }
+
   func testOfflineCheckNeedsTheRequestedWord() async throws {
     try await OfflineCheck.run { _, _ in " Ready.\n" }
     for response in ["not ready", "Already", ""] {
@@ -61,6 +202,21 @@ import XCTest
       XCTAssertFalse(reply.text.contains("⟦"), reply.text)
       XCTAssertFalse(reply.text.contains("["), reply.text)
     }
+  }
+
+  func testGemmaCanBeCheckedAgainAfterReleasingTheLoadedModel() async throws {
+    try requireGemma()
+    try await OfflineCheck.gemma()
+    let models = OfflineModels()
+    await models.releaseMemory(underPressure: true)
+    XCTAssertFalse(models.gemmaAvailable)
+    models.test()
+    for _ in 0..<600 where models.status != .ready {
+      try await Task.sleep(for: .milliseconds(100))
+      if models.status == .installed && models.problem != nil { break }
+    }
+    XCTAssertEqual(models.status, .ready, models.problem ?? "")
+    XCTAssertTrue(models.gemmaAvailable)
   }
 
   func testGemmaUsesTheSelectedSentence() async throws {
