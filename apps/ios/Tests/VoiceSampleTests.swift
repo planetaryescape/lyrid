@@ -128,6 +128,43 @@ import AVFoundation
     try await session.release(current)
   }
 
+  func testAClipCanRecoverWhenTheAudioRouteIsChanging() async throws {
+    let session = ReadingAudioSession.shared
+    let id = UUID()
+    let wave = try EnglishSpeech.wave(Array(repeating: 0, count: 12_000))
+    try await session.activate(id)
+    var starts = 0
+    let clip = try await ReadingAudioSession.startClip(wave, rate: 1.5, for: id) { _ in
+      starts += 1
+      return starts == 2
+    }
+    XCTAssertEqual(starts, 2)
+    XCTAssertEqual(clip.rate, 1.5, accuracy: 0.01)
+    clip.stop()
+    try await session.release(id)
+  }
+
+  func testCancellingDuringOutputRecoveryPreventsFurtherStarts() async throws {
+    let session = ReadingAudioSession.shared
+    let id = UUID()
+    let wave = try EnglishSpeech.wave(Array(repeating: 0, count: 12_000))
+    try await session.activate(id)
+    var starts = 0
+    let playback = Task {
+      try await ReadingAudioSession.startClip(wave, rate: 1, for: id) { _ in
+        starts += 1
+        withUnsafeCurrentTask { $0?.cancel() }
+        return false
+      }
+    }
+    do {
+      _ = try await playback.value
+      XCTFail("Cancelled playback must stop")
+    } catch is CancellationError {}
+    XCTAssertEqual(starts, 1)
+    try await session.release(id)
+  }
+
   func testARealPreviewReachesTheEnd() async throws {
     let sample = SpokenClip(try EnglishSpeech.wave(Array(repeating: 0, count: 12_000)))
     defer { sample.stop() }

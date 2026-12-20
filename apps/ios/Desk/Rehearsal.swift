@@ -48,10 +48,15 @@
       return known ?? scene
     }
 
+    private var displayToken: String?
+
     func begin(_ account: AccountReader) {
       guard account.transport == nil else { return }
       account.transport = { [weak self, replies, broken, failing] kind, path, args in
         if broken || path == failing { throw ReaderError.unreachable }
+        if path == "bible:activeLicensedReading", let token = self?.displayToken {
+          return try JSONEncoder().encode(token)
+        }
         let key = "\(kind) \(path)"
         let asked = args["articleId"] as? String
         let scene = self?.scene(of: asked) ?? ""
@@ -61,6 +66,13 @@
           print("Rehearsal has no reply for", key)
           if kind == "mutation" { return Data("null".utf8) }
           throw ReaderError.service
+        }
+        if path == "bibleReading:readComparison", var reading = reply as? [String: Any],
+          let token = args["displayToken"] as? String
+        {
+          self?.displayToken = token
+          reading["token"] = token
+          reply = reading
         }
         if path == "documentImports:generateUploadUrl" { reply = "http://127.0.0.1:9/upload" }
         if path == Self.opening, let asked, var opened = reply as? [String: Any],

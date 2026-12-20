@@ -5,6 +5,7 @@ import type { IngestExternalResult } from "./actions/ingestExternal";
 import type { IngestExternalLinkResult } from "./actions/ingestExternalLink";
 import { type ResolvedToken, TOKEN_PREFIX } from "./apiTokens";
 import { authComponent, createAuth } from "./auth";
+import { filteredAnswer, providerRefusal } from "./lib/answerSafety";
 import { streamWithFallback } from "./lib/answerStream";
 import {
   retrieveArticleContext,
@@ -943,6 +944,8 @@ async function searchLibrary(
         });
       } catch (error) {
         if (request.signal.aborted) break;
+        if (providerRefusal.safeParse(error).success)
+          return filteredAnswer(headers);
         console.error(`Library search: ${target.id} failed`);
         await ai.noteFailure(error).catch(() => {});
         if (isTerminalChatGPTError(error))

@@ -46,6 +46,12 @@ import XCTest
         unknown.append(key)
         throw ReaderError.service
       }
+      if path == "bibleReading:readComparison",
+        var reading = try JSONSerialization.jsonObject(with: reply) as? [String: Any]
+      {
+        reading["token"] = args["displayToken"]
+        return try JSONSerialization.data(withJSONObject: reading)
+      }
       return reply
     }
   }

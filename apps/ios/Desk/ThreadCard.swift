@@ -68,7 +68,9 @@ struct ThreadCard: View {
           actions(thread)
         }
         .padding(.vertical, 6).id(Self.place(id))
-        if live == nil, !thread.turns.isEmpty, canContinue(thread) { question(thread) }
+        if live == nil || live?.blocked == true, !thread.turns.isEmpty, canContinue(thread) {
+          question(thread)
+        }
       } header: {
         Text(
           thread.label
@@ -116,7 +118,7 @@ struct ThreadCard: View {
     }
     if let problem = live.problem {
       Problem(problem)
-      if account.plan.active?.status == .limit {
+      if !live.blocked && account.plan.active?.status == .limit {
         HStack(spacing: 12) {
           Button("Manage usage") { openURL(PlanSession.usage) }.buttonStyle(DeskButton())
           Button("Try again") {
@@ -139,7 +141,7 @@ struct ThreadCard: View {
         if working {
           Button("Stop") { conversations.stop(id) }.buttonStyle(RoomyButton())
         } else {
-          if !thread.turns.isEmpty && live == nil {
+          if !thread.turns.isEmpty && (live == nil || live?.blocked == true) {
             if thread.kept {
               Text("Kept").foregroundStyle(DeskColor.soft).padding(.trailing, 8)
             } else {
@@ -151,30 +153,30 @@ struct ThreadCard: View {
           if !thread.turns.isEmpty {
             ReadingSupport.report.labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
           }
-        if !thread.copiesNote {
-          icon(
-            live == nil && !thread.turns.isEmpty ? "Answer again" : "Try again",
-            "arrow.counterclockwise"
-          ) {
-            again(thread)
+          if !thread.copiesNote && live?.blocked != true {
+            icon(
+              live == nil && !thread.turns.isEmpty ? "Answer again" : "Try again",
+              "arrow.counterclockwise"
+            ) {
+              again(thread)
+            }
           }
-        }
-        if !thread.turns.isEmpty {
-          icon(copied ? "Copied" : "Copy answer", copied ? "checkmark" : "doc.on.doc") {
-            UIPasteboard.general.string = thread.transcript
-            copied = true
+          if !thread.turns.isEmpty {
+            icon(copied ? "Copied" : "Copy answer", copied ? "checkmark" : "doc.on.doc") {
+              UIPasteboard.general.string = thread.transcript
+              copied = true
+            }
           }
-        }
-        Menu {
-          Button("Delete answer", systemImage: "trash", role: .destructive) {
-            if thread.kept || thread.turns.count > 1 { deleting = true } else { drop(thread) }
+          Menu {
+            Button("Delete answer", systemImage: "trash", role: .destructive) {
+              if thread.kept || thread.turns.count > 1 { deleting = true } else { drop(thread) }
+            }
+          } label: {
+            Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
+              .accessibilityLabel("More answer actions")
           }
-        } label: {
-          Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
-            .accessibilityLabel("More answer actions")
+          .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
-      }
       }
     }
     .font(.subheadline)
@@ -218,7 +220,7 @@ struct ThreadCard: View {
     .id(Self.compose(id))
     .onAppear { if followUp.isEmpty { followUp = thread.asked ?? "" } }
     .onChange(of: followUp) {
-      guard live == nil else { return }
+      guard live == nil || live?.blocked == true else { return }
       var typed = thread
       typed.asked = followUp.isEmpty ? nil : followUp
       story.put(typed)

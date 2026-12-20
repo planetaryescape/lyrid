@@ -44,6 +44,7 @@
     "@extractus/article-extractor": "^8.0.14",
     "@planetaryescape/epub-engine": "npm:@jsr/planetaryescape__epub-engine@0.0.3",
     "@xmldom/xmldom": "0.9.12",
+    "@youversion/platform-core": "3.3.0",
     "ai": "^6.0.27",
     "better-auth": "~1.6.15",
     "convex": "1.46.0",

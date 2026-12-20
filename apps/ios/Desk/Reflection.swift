@@ -59,6 +59,7 @@ struct Reflection: View {
         if thinking {
           Text("Thinking alongside you…").font(.caption).foregroundStyle(DeskColor.muted)
         }
+        if prompts != nil { ReadingSupport.report.font(.footnote) }
         if story.prompts != nil {
           TextField(
             "Write your answer",

@@ -23,11 +23,10 @@ import Observation
   func play() async throws {
     let start = Task {
       try await ReadingAudioSession.shared.activate(sessionID)
-      let player = try await ReadingAudioSession.shared.prepare(bytes, rate: rate, for: sessionID)
-      try Task.checkCancellation()
-      player.delegate = self
-      audio = player
-      guard player.play() else { throw ReaderError.service }
+      audio = try await ReadingAudioSession.startClip(bytes, rate: rate, for: sessionID) { player in
+        player.delegate = self
+        return player.play()
+      }
     }
     activation = start
     defer { activation = nil }

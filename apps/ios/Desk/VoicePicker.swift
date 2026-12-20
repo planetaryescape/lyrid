@@ -73,7 +73,7 @@ struct VoicePicker: View {
       if keyless {
         Section {
           Text(
-            "Device voices work offline. Connect a voice or reading service below to use account voices."
+            "Device voices work offline. Account voices need a connected service."
           )
           .foregroundStyle(DeskColor.muted)
         }
@@ -84,9 +84,11 @@ struct VoicePicker: View {
             NavigationLink {
               VoiceServiceForm(services: services, provider: provider, changed: reload)
             } label: {
-              let key = list.saved.first { $0.provider == provider }
+              let enabled = list.providers.contains(provider)
+              let saved = list.saved.contains { $0.provider == provider }
               LabeledContent(
-                SpeechServices.name(provider), value: key == nil ? "Connect" : "Connected")
+                SpeechServices.name(provider),
+                value: !enabled ? "Unavailable" : saved ? "Connected" : "Connect")
             }
           }
           NavigationLink("Reading services") {
@@ -94,9 +96,6 @@ struct VoicePicker: View {
           }
         } header: {
           Text("Voice services")
-        } footer: {
-          Text("OpenRouter voices are available in Reading services.").foregroundStyle(
-            DeskColor.muted)
         }
       } else if keyless, services.list != nil {
         Section {

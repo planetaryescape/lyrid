@@ -103,7 +103,9 @@ The mobile reader uses the [World English Bible](https://ebible.org/eng-web/copy
 | La Biblia de las Américas | 89 |
 | Nueva Biblia de las Américas | 103 |
 
-On 15 December 2026 the live service returned all six IDs with attribution. The [mobile reader](../apps/ios/Desk/EditionDisplay.swift) limits requests to these editions, including comparisons and saved passages. If you open a passage saved from another web edition, the app shows the same reference in the World English Bible. Your choice on the web stays the same.
+On 20 December 2026 the [YouVersion SDK](https://developers.youversion.com/sdks/javascript/index) returned John 3:16 for all six editions. The [server](../packages/backend/convex/lib/youversion.ts) keeps the copyright notice that comes with the passage. For the five Lockman editions it also supplies the publisher’s link and permission notice. A complete book such as Jude needs a different credit from a selected passage.
+
+The [mobile reader](../apps/ios/Desk/EditionDisplay.swift) checks the display session, the editions and their credits before showing the text. A saved web edition outside this list opens at the same reference in the World English Bible. Your choice on the web stays the same.
 
 On the web, highlighting words or attaching a note saves the selection with the mark. Listening and voice previews use the public-domain text even when another edition is on screen. If that source is missing, playback stops.
 
