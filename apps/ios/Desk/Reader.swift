@@ -71,7 +71,10 @@ struct Reader: View {
   @AppStorage("paragraphNumbers") private var numbers = false
   @AppStorage("readerFocus") private var focus = false
   @AppStorage("readerMargins") private var margins = true
-  @State private var currentLine: Int?
+  @State private var lineAtFocus: Int?
+  private var currentLine: Int? {
+    moved || scrolling || follow ? lineAtFocus : nil
+  }
   @State private var panels = ReaderPanels()
   @State private var conversations = Conversations()
   @State private var alongside = Alongside()
@@ -115,7 +118,7 @@ struct Reader: View {
               let rect = proxy.frame(in: .scrollView)
               return rect.minY <= height * 0.4 && rect.maxY + 22 > height * 0.4
             } action: { active in
-              if active { currentLine = index }
+              if active { lineAtFocus = index }
             }
             .opacity(
               focus && (currentLine ?? story.lead(max(0, place))) != index
