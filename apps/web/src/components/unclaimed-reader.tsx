@@ -1,6 +1,7 @@
 "use client";
 
 import { OwnerSetupFrame } from "@/components/owner-setup-frame";
+import { ReaderServer } from "@/components/reader-server";
 
 export function UnclaimedReader() {
   return (
@@ -16,6 +17,7 @@ export function UnclaimedReader() {
         Visiting this page can’t make someone the owner. Other readers can join
         once the owner sends them an invitation.
       </p>
+      <ReaderServer />
     </OwnerSetupFrame>
   );
 }

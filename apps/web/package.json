@@ -24,6 +24,7 @@
     "@dagrejs/dagre": "^1",
     "@litert-lm/core": "0.20.1",
     "@marginalia/backend": "workspace:*",
+    "@marginalia/capture": "workspace:*",
     "@noble/hashes": "2.4.0",
     "@planetaryescape/reader": "github:planetaryescape/reader#v0.1.4",
     "@radix-ui/react-dropdown-menu": "^2",

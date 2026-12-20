@@ -180,5 +180,11 @@ it("explains owner setup without offering public registration or an access reque
     "Visiting this page can’t make someone the owner",
   );
   expect(document.querySelector("form")).toBeNull();
-  expect(document.querySelector("button")).toBeNull();
+  expect(
+    Array.from(
+      document.querySelectorAll("button"),
+      (button) => button.textContent,
+    ),
+  ).toEqual(["Use another server"]);
+  expect(document.querySelector("input")).toBeNull();
 });
