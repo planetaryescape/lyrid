@@ -140,6 +140,24 @@ it("errors a mid-answer idle timeout without replaying the answer", async () => 
   expect(streamChat).toHaveBeenCalledTimes(1);
 });
 
+it("does not ask another provider after a content filter stops the answer", async () => {
+  streamChat.mockImplementation(async function* () {
+    yield { type: "error", error: { code: "content_policy_violation" } };
+  });
+  const failure = vi.fn();
+  const response = await streamWithFallback(
+    [],
+    targets,
+    false,
+    signal(),
+    failure,
+  );
+  expect(response.status).toBe(422);
+  expect(await response.json()).toMatchObject({ code: "content_filtered" });
+  expect(streamChat).toHaveBeenCalledTimes(1);
+  expect(failure).not.toHaveBeenCalled();
+});
+
 it("never switches a terminal ChatGPT limit to a paid key", async () => {
   streamChat.mockImplementation(async function* () {
     yield {

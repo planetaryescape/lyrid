@@ -3,10 +3,12 @@ import Observation
 
 @MainActor @Observable final class Conversations {
   struct Live: Equatable {
-    var text = ""
+    var preview = AnswerPreview()
+    var text: String { preview.text }
     var model: String?
     var modelName: String?
     var working = true
+    var blocked = false
     var problem: String?
     var history = [AnswerThread.Turn]()
   }
@@ -47,7 +49,7 @@ import Observation
           input: thread.planPrompt(story, history: history, options: options)
         ) { fragment, model in
           guard !Task.isCancelled, owner == account.owner else { return }
-          self?.live[id]?.text += fragment
+          self?.live[id]?.preview.append(fragment)
           self?.live[id]?.model = model.id
           self?.live[id]?.modelName = "ChatGPT plan"
         }
@@ -63,17 +65,22 @@ import Observation
     let device: (() async throws -> String)? =
       OfflineModels.shared.available && thread.allowsDevice(for: history)
       ? { [weak self] in
-        self?.live[id]?.text = ""
+        if self?.live[id]?.preview.blocked == true { throw AnswerSafety.stopped }
+        if self?.live[id]?.preview.received == true { throw PlanFailure.interrupted }
+        self?.live[id]?.preview = AnswerPreview()
         self?.live[id]?.model = nil
         self?.live[id]?.modelName = nil
         return try await thread.onDevice(story, history: history)
       } : nil
     jobs[id] = Task { [weak self] in
       do {
+        try AnswerSafety.checkQuestion(
+          history.last(where: { !$0.answers })?.content ?? thread.question)
         let reply = try await Companion.answer(
           deviceOnly: account.deviceAnswers, cloud: ask, device: device)
         try Task.checkCancellation()
         guard let self, account.owner == owner else { return }
+        if self.live[id]?.preview.blocked == true { throw AnswerSafety.stopped }
         var done = library.thread(id, in: story.id) ?? thread
         done.turns = history + [.answer(reply.text)]
         if done.asked == history.last?.content { done.asked = nil }
@@ -90,8 +97,14 @@ import Observation
         self.live[id] = nil
       } catch {
         guard let self, !Task.isCancelled, owner == account.owner else { return }
+        let blocked = error is AnswerSafety || self.live[id]?.preview.blocked == true
+        if blocked {
+          self.live[id]?.history = thread.turns
+          self.live[id]?.blocked = true
+        }
         self.live[id]?.working = false
-        self.live[id]?.problem = error.plain
+        self.live[id]?.preview = AnswerPreview()
+        self.live[id]?.problem = blocked ? AnswerSafety.message : error.plain
       }
     }
   }
@@ -118,7 +131,7 @@ import Observation
       live[id]?.model = model
       live[id]?.modelName = progress.modelName
     }
-    if let text = progress.text { live[id]?.text += text }
+    if let text = progress.text { live[id]?.preview.append(text) }
   }
 }
 

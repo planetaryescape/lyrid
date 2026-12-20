@@ -340,6 +340,7 @@ struct AnnotationSheet: View {
         Feedback.shared.tap()
         copied = true
       }
+      ReadingSupport.reportRow
     }
   }
 

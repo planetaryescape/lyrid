@@ -2,6 +2,8 @@
 // accepts only a narrow request: streaming, `store: false`, the whole history
 // in `input` every time, the system prompt as `instructions`, and none of the
 // sampling, output-cap or conversation-state parameters.
+
+import { AnswerBlocked } from "./answerSafety";
 import {
   CHATGPT_CONFIG_ERROR,
   CHATGPT_PLAN_NOT_ENABLED,
@@ -164,14 +166,28 @@ export function responsesBody(model: string, messages: ChatMessage[]) {
   };
 }
 
+interface ResponseItem {
+  content?: { type?: string }[];
+}
+
+function refused(item: ResponseItem) {
+  return (
+    Array.isArray(item?.content) &&
+    item.content.some((part) => part?.type === "refusal")
+  );
+}
+
 interface ResponsesEvent {
   type?: string;
+  part?: { type?: string };
+  item?: ResponseItem;
   delta?: string;
   code?: string;
   message?: string;
   error?: { code?: string; message?: string };
   response?: {
     status?: number;
+    output?: ResponseItem[];
     error?: { code?: string; message?: string } | null;
     incomplete_details?: { reason?: string } | null;
   };
@@ -218,6 +234,15 @@ export async function* streamResponses({
   for await (const data of dataLines(response.body)) {
     const event = parseJson<ResponsesEvent>(data);
     if (!event) continue;
+    if (
+      event.part?.type === "refusal" ||
+      (event.item && refused(event.item)) ||
+      (Array.isArray(event.response?.output) &&
+        event.response.output.some(refused))
+    ) {
+      yield { type: "error", error: new AnswerBlocked() };
+      return;
+    }
     switch (event.type) {
       case "response.output_text.delta":
         if (event.delta) yield { type: "text", text: event.delta };
@@ -237,7 +262,15 @@ export async function* streamResponses({
         };
         return;
       }
+      case "response.refusal.delta":
+      case "response.refusal.done":
+        yield { type: "error", error: new AnswerBlocked() };
+        return;
       case "response.incomplete":
+        if (event.response?.incomplete_details?.reason === "content_filter") {
+          yield { type: "error", error: new AnswerBlocked() };
+          return;
+        }
         yield {
           type: "error",
           error: new ChatGPTRequestError(

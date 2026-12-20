@@ -89,6 +89,7 @@ import type * as lib_annotationKinds from "../lib/annotationKinds.js";
 import type * as lib_annotationOutputBudget from "../lib/annotationOutputBudget.js";
 import type * as lib_annotationPolicy from "../lib/annotationPolicy.js";
 import type * as lib_annotationTags from "../lib/annotationTags.js";
+import type * as lib_answerSafety from "../lib/answerSafety.js";
 import type * as lib_answerStream from "../lib/answerStream.js";
 import type * as lib_appleBooksImport from "../lib/appleBooksImport.js";
 import type * as lib_articleAsk from "../lib/articleAsk.js";
@@ -401,6 +402,7 @@ declare const fullApi: ApiFromModules<{
   "lib/annotationOutputBudget": typeof lib_annotationOutputBudget;
   "lib/annotationPolicy": typeof lib_annotationPolicy;
   "lib/annotationTags": typeof lib_annotationTags;
+  "lib/answerSafety": typeof lib_answerSafety;
   "lib/answerStream": typeof lib_answerStream;
   "lib/appleBooksImport": typeof lib_appleBooksImport;
   "lib/articleAsk": typeof lib_articleAsk;

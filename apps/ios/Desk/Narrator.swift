@@ -325,23 +325,32 @@ final class Narrator: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelega
       do {
         let bytes = try await source.load()
         guard let self, !Task.isCancelled, self.recording === source else { return }
-        let clip = try await ReadingAudioSession.shared.prepare(
-          bytes, rate: self.rate, for: self.sessionID)
-        guard !Task.isCancelled, self.recording === source else { return }
-        clip.delegate = self
-        if clip.rate != self.rate { clip.rate = self.rate }
-        #if DEBUG
-          self.prepared?(clip)
-        #endif
-        self.audio = clip
-        if self.playing {
-          guard clip.play() else { throw ReaderError.service }
-          self.began = Date()
+        let clip = try await ReadingAudioSession.startClip(
+          bytes, rate: self.rate, for: self.sessionID
+        ) { clip in
+          clip.delegate = self
+          if clip.rate != self.rate { clip.rate = self.rate }
+          #if DEBUG
+            self.prepared?(clip)
+          #endif
+          return !self.playing || clip.play()
         }
+        guard !Task.isCancelled, self.recording === source else {
+          clip.stop()
+          return
+        }
+        self.audio = clip
+        if self.playing { self.began = Date() }
         self.arrived()
         self.update()
       } catch {
         guard let self, !Task.isCancelled, self.recording === source else { return }
+        if error is ReadingAudioSession.OutputUnavailable {
+          self.pause()
+          self.releaseAudio()
+          self.failure = "Audio output stopped. Check your headphones or speaker, then tap Play."
+          return
+        }
         self.fallBack(error)
       }
     }

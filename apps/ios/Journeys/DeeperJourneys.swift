@@ -98,6 +98,10 @@ import XCTest
     tap("What did I love recently?")
     see("Two of your articles agree")
     settled("library-answer")
+    tap("Report an answer")
+    see("Email support")
+    see("Copy email address")
+    picture("report-answer")
   }
 
   func testGoalsTopicsAndNotesCanBeChanged() throws {
@@ -138,13 +142,16 @@ import XCTest
     for _ in 0..<4 where !note.exists { app.swipeUp(velocity: .slow) }
     see("Both records count.")
     settled("article-noted")
-    for _ in 0..<3 { app.swipeUp(velocity: .slow) }
-    see("The ridge road kept the same kind").tap()
+    passage("The ridge road kept the same kind").tap()
     see("In the margin")
     settled("annotation")
     tap("Keep in your notes")
     see("Kept in your notes")
     picture("annotation-kept")
+    tap("Report an answer")
+    see("Email support")
+    see("Copy email address")
+    settled("annotation-report")
   }
 
   func testPassagesEditionsAndStudiesOpen() throws {

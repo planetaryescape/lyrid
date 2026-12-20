@@ -39,7 +39,7 @@ struct ChatGPTPlanSection: View {
       Text("Use your ChatGPT plan")
     } footer: {
       Text(
-        "Free to connect. Use your plan for Ask, Define and summaries on this device. If it can’t answer, Marginalia tries a downloaded model. Voice, search and account indexing use separate services."
+        "Use an existing plan for Ask, Define and summaries on this device. If the connection fails, Marginalia can try an offline answer. Voice, search and library indexing use separate services."
       )
       .foregroundStyle(DeskColor.muted)
     }

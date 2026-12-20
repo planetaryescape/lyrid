@@ -32,18 +32,25 @@ struct SpeechServices: Decodable {
 }
 
 @MainActor @Observable final class VoiceServices {
+  private var loadedFor: String?
   private(set) var list: SpeechServices?
   private(set) var problem: String?
   private(set) var busy = false
 
   func load(_ account: AccountReader) async {
-    let owner = account.owner
     problem = nil
+    if loadedFor != account.owner { list = nil }
+    loadedFor = nil
+    guard let owner = account.owner else { return }
     do {
       let next: SpeechServices = try await account.query("speechConnections:list")
-      if !Task.isCancelled, account.owner == owner { list = next }
+      if !Task.isCancelled, account.owner == owner {
+        list = next
+        loadedFor = owner
+      }
     } catch {
       if !Task.isCancelled, account.owner == owner {
+        list = nil
         problem = error.told("Couldn’t check your voice services. Try again.")
       }
     }
@@ -53,7 +60,9 @@ struct SpeechServices: Decodable {
     _ provider: String, key: String, base: String, model: String, voice: String,
     account: AccountReader
   ) async throws -> Data {
-    guard !busy, let owner = account.owner, list?.providers.contains(provider) == true else {
+    guard !busy, let owner = account.owner, owner == loadedFor,
+      list?.providers.contains(provider) == true, !key.trimmed.isEmpty
+    else {
       throw ReaderError.login
     }
     busy = true
@@ -75,7 +84,9 @@ struct SpeechServices: Decodable {
   }
 
   func remove(_ provider: String, _ account: AccountReader) async throws {
-    guard !busy, let owner = account.owner else { throw ReaderError.login }
+    guard !busy, let owner = account.owner, owner == loadedFor,
+      list?.saved.contains(where: { $0.provider == provider }) == true
+    else { throw ReaderError.login }
     busy = true
     defer { busy = false }
     try await account.send("speechConnections:remove", ["provider": provider])
@@ -168,7 +179,7 @@ struct VoiceServiceForm: View {
       Button("Cancel", role: .cancel) {}
     } message: {
       Text(
-        "Marginalia keeps your key encrypted in your account and sends \(recipient) the sample and text you choose for this voice. Disconnect here to stop future requests."
+        "Marginalia encrypts your key in your account. \(recipient) receives a sample now. When you listen, it receives the passage and up to four clips ahead. Your service may charge for both. Disconnect here to stop future requests."
       )
     }
     .question("Disconnect \(name)?", isPresented: $removing) {
@@ -190,7 +201,14 @@ struct VoiceServiceForm: View {
       visible = false; key = ""; stop()
     }
     .onChange(of: account.owner) { _, _ in
-      key = ""; stop()
+      approval = false
+      removing = false
+      key = ""
+      base = ""
+      model = ""
+      voice = ""
+      result = nil
+      stop()
     }
     .onChange(of: player.playing) { _, playing in if playing { stop() } }
     .onReceive(
@@ -216,7 +234,7 @@ struct VoiceServiceForm: View {
   }
 
   private func submit(connect: Bool) {
-    guard !services.busy, let owner = account.owner else { return }
+    guard !services.busy, let owner = account.owner, !connect || complete else { return }
     stop()
     let attempt = ticket
     result = nil

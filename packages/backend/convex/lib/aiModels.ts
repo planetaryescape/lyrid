@@ -11,6 +11,7 @@ import {
 } from "ai";
 import { ConvexError } from "convex/values";
 import { toJSONSchema, type ZodType } from "zod";
+import { AnswerBlocked, answerStopped, providerRefusal } from "./answerSafety";
 import {
   ChatGPTRequestError,
   completeResponses,
@@ -228,6 +229,8 @@ export async function generateObjectWithFallback<T>(options: {
           attempt.abort(caught);
           options.signal?.throwIfAborted();
           const error = underlyingAIError(caught);
+          if (providerRefusal.safeParse(error).success)
+            throw new ConvexError(answerStopped);
           lastError = error;
           await options.onFailure?.(error).catch(() => {});
           // The plan's own limits are the reader's to see, not a reason to
@@ -268,6 +271,8 @@ export async function generateObjectWithFallback<T>(options: {
         attempt.abort(caught);
         options.signal?.throwIfAborted();
         const error = underlyingAIError(caught);
+        if (providerRefusal.safeParse(error).success)
+          throw new ConvexError(answerStopped);
         lastError = error;
         // A refused key may belong to one of the reader's providers; another may still work
         if (isAuthError(error)) {
@@ -339,6 +344,7 @@ async function generateParsedObject<T>(
         // The application owns fallback and parse retry; avoid hidden SDK spend.
         maxRetries: 0,
       });
+      if (providerRefusal.safeParse(result).success) throw new AnswerBlocked();
       const parsed = options.schema.safeParse(result.object);
       observed = true;
       reportGeneration(
@@ -373,6 +379,7 @@ async function generateParsedObject<T>(
         );
       }
       options.signal.throwIfAborted();
+      if (providerRefusal.safeParse(error).success) throw new AnswerBlocked();
       if (
         attempt >= (options.maxParseAttempts ?? PARSE_ATTEMPTS) ||
         !isUnparseableAnswer(error)

@@ -4,7 +4,7 @@ import Security
 
 enum PlanFailure: Error, Equatable, LocalizedError {
   case cancelled, invalid, accountChanged, permission, unavailable, reconnect, limit, configuration,
-    temporary, interrupted, keychain, ineligible, model, expiredCode, verifyAccess
+    temporary, interrupted, keychain, ineligible, model, expiredCode, verifyAccess, filtered
 
   var errorDescription: String? {
     switch self {
@@ -23,6 +23,7 @@ enum PlanFailure: Error, Equatable, LocalizedError {
     case .configuration:
       "This connection can’t use the requested feature. Check for a Marginalia update."
     case .temporary: "ChatGPT couldn’t answer just now."
+    case .filtered: AnswerSafety.message
     case .interrupted: "The answer stopped partway through. Try again."
     case .keychain: "Couldn’t open the saved connection. Unlock this device and try again."
     }
@@ -30,6 +31,8 @@ enum PlanFailure: Error, Equatable, LocalizedError {
 
   static func response(_ status: Int, code: String?, param: String? = nil) -> Self {
     switch code {
+    case "content_filter", "content_policy_violation", "safety_violation", "moderation_blocked":
+      return .filtered
     case "subscription_sharing_usage_limit_exceeded": return .limit
     case "subscription_sharing_user_not_eligible": return .ineligible
     case "model_not_found", "model_not_available": return .model
