@@ -1,6 +1,22 @@
 import XCTest
 
 @MainActor final class AccountJourneys: JourneyCase {
+  func testInvalidReaderAddressLeavesTheOriginalSignInAvailable() throws {
+    try start(signedIn: false)
+    account("Sign in")
+    tap("Use your own server")
+    see("Choose a server")
+    let field = app.textFields["https://read.example.org"]
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    field.tap()
+    field.typeText("https://read.example.org/library")
+    tap("Use this server")
+    see("Enter an HTTPS address")
+    tap("Cancel")
+    see("reader.bhekani.com")
+    see("Continue with a passkey")
+  }
+
   func testSettingsOpenEveryAccountScreen() throws {
     try start(theme: "sepia")
     account("Settings")

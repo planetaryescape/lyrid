@@ -87,6 +87,8 @@ struct ReaderSettings: View {
   @State private var lastChange: (() -> Void)?
   @State private var disabling = false
   @State private var leaving = false
+  @State private var choosingServer = false
+  @State private var leavingLocally = false
   @State private var reader: ReaderIdentity?
 
   var body: some View {
@@ -185,6 +187,7 @@ struct ReaderSettings: View {
           }
         }
         Section(reader.map { $0.email + ($0.isOwner ? " · Owner" : "") } ?? "Account") {
+          LabeledContent("Server", value: account.server.origin)
           NavigationLink("Signing in") { SigningIn() }
           NavigationLink("Reading services") { ProviderKeys(changed: load) }
           NavigationLink("Reading sources") { FeedSources() }
@@ -204,12 +207,24 @@ struct ReaderSettings: View {
         if reader?.isOwner == true { OwnerSection() }
       } else {
         Section("Account") {
-          if account.away {
-            Text("You’re offline. Your account settings need a connection.")
-              .foregroundStyle(DeskColor.muted)
-            Button("Try again") { account.reconnect() }.buttonStyle(DeskButton())
+          LabeledContent("Server", value: account.server.origin)
+          if account.leavingOnDevice {
+            ProgressView("Signing out…")
           } else {
-            SignInButton()
+            if account.away {
+              Text(account.missingBridge ? ServerCheck.missing.reason : "Couldn’t reach your server.")
+                .foregroundStyle(DeskColor.muted)
+              Button("Try again") { account.reconnect() }.buttonStyle(DeskButton())
+            } else {
+              SignInButton()
+            }
+            if account.signedIn {
+              Button("Sign out on this device") { leavingLocally = true }
+            } else {
+              Button(account.server == .hosted ? "Use your own server" : "Change server") {
+                choosingServer = true
+              }
+            }
           }
         }
       }
@@ -240,11 +255,24 @@ struct ReaderSettings: View {
       }
     }
     .navigationTitle("Settings").environment(\.inSettings, true)
+    .sheet(isPresented: $choosingServer) { ReaderServerPicker() }
+    .question("Sign out on this device?", isPresented: $leavingLocally) {
+      Button("Sign out on this device", role: .destructive) {
+        Task { await account.leaveOnDevice() }
+      }
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text("Your downloads and unsent changes stay locked here until you sign in to the same server and account. Your session on the server may stay active.")
+    }
     .question(
       "You’re still signed in",
       isPresented: Binding(get: { stuck != nil }, set: { if !$0 { stuck = nil } })
     ) {
       Button("Try again", action: signOut)
+      Button("Sign out on this device") {
+        stuck = nil
+        leavingLocally = true
+      }
       Button("Cancel", role: .cancel) {}
     } message: {
       Text(stuck ?? "")
@@ -376,6 +404,7 @@ struct ReaderSettings: View {
 
   private func load() async {
     guard let owner = account.owner else {
+      reader = nil
       voices = nil
       models = nil
       scripture = nil

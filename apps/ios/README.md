@@ -10,9 +10,9 @@ Open **Settings → Reading sources → Import a reading list**. Safari opens th
 
 ## Connect to your own reader
 
-Choose **Sign in → Use your own server**. Enter the HTTPS address you use in your browser, such as `https://read.example.com`, without a path. Confirm the address before entering your email and password. Your reader needs the `/ios` page and its matching Convex backend. Use your existing account. A new installation needs [first owner setup](../../docs/operations.md#first-owner-setup) on the web first.
+Choose **Sign in → Use your own server**. Enter a hostname like `read.example.com` or the full HTTPS address, including a port if needed (`https://read.example.com:8443`). Leave off page paths and use the web address of the reader. Marginalia checks the address in a private session before saving it. Check which server you’re signing in to before entering a password. Your reader needs the `/ios` page and its matching Convex backend. Use your existing account. A new installation needs [first owner setup](../../docs/operations.md#first-owner-setup) on the web first.
 
-The app remembers the server on this device. Sign out before switching servers. Account downloads and unsent edits stay with the original server and reader. Native passkeys are available only for the domain associated with this build.
+The app remembers the server on this device. Sign out before switching servers. If a server is unreachable, choose **Sign out on this device** under Settings. This clears the sign-in on this device. The old session can stay active on the server. Downloads and unsent edits stay locked until you sign in to the same account on that server again. Native passkeys are available only for the domain associated with this build.
 
 ## Take an article offline
 

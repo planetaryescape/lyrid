@@ -10,9 +10,7 @@ struct LibraryRequest: Equatable {
   ]
 
   init?(_ url: URL) {
-    guard url.scheme == AccountReader.root.scheme, url.host == AccountReader.root.host,
-      url.port == nil || url.port == 443
-    else { return nil }
+    guard AccountReader.internalPage(url) else { return nil }
     if url.path == "/saved" {
       shelf = .saved
       return
