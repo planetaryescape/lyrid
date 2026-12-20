@@ -47,6 +47,14 @@ export const externalHighlightSchema = z.object({
 
 export type ExternalHighlight = z.infer<typeof externalHighlightSchema>;
 
+export const externalNoteSchema = externalHighlightSchema.extend({
+  note: z.string().trim().min(1).max(12_000),
+  clientKey: z.string().trim().min(1).max(128),
+  highlightId: z.string().trim().min(1).max(128).optional(),
+});
+
+export type ExternalNote = z.infer<typeof externalNoteSchema>;
+
 export const externalLinkSchema = z.object({
   externalId: z.string().trim().min(1).max(200),
   url: z.url({ protocol: /^https?$/ }).max(2048),
@@ -73,8 +81,14 @@ export function externalGuid(externalId: string): string {
   return `external:${externalId}`;
 }
 
-export function highlightsPathArticleId(pathname: string): string | null {
-  const match = /^\/api\/v1\/articles\/([^/]+)\/highlights\/?$/.exec(pathname);
+export function highlightsPathArticleId(
+  pathname: string,
+  notes = false,
+): string | null {
+  const pattern = notes
+    ? /^\/api\/v1\/articles\/([^/]+)\/notes\/?$/
+    : /^\/api\/v1\/articles\/([^/]+)\/highlights\/?$/;
+  const match = pattern.exec(pathname);
   if (!match) return null;
   try {
     return decodeURIComponent(match[1]);

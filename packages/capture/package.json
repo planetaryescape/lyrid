@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     "./contract": "./src/contract.ts",
+    "./limits": "./src/limits.ts",
     "./origin": "./src/origin.ts",
     "./outbox": "./src/outbox.ts",
     "./delivery": "./src/delivery.ts"

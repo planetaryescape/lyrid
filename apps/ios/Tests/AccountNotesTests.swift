@@ -152,6 +152,38 @@ import XCTest
       Notebook.Place(article: "a", quote: "work takes time", paragraph: 3).index(in: story), 2)
   }
 
+  func testBrowserNoteStaysWithTheMarkedCopyAndOpensFromNotes() async throws {
+    let data = Data("""
+      {"_id":"n","articleId":"a","selectedText":"the bell","contentPlain":"Before dawn.",
+       "highlightId":"m","paragraphIndex":1,"occurrence":1,"createdAt":1,"updatedAt":1}
+      """.utf8)
+    let note = try JSONDecoder().decode(AccountNote.self, from: data)
+    let preview = try JSONDecoder().decode(Notebook.Note.self, from: data)
+    var story = Story(
+      title: "Ferry", paragraphs: ["We heard the bell.", "A pause.", "First the bell, then the bell again."])
+    story.pageSource = PageSource(
+      sourceId: "a", paragraphWords: [4, 7], nativeIndices: [0, 2], coverage: "",
+      timeZone: "UTC", goalWords: nil, pendingGoalDay: nil, pendingGoalWords: nil)
+    var state = ReaderSync(article: "a")
+    state.noteRows = [note]
+    story.sync = state
+    XCTAssertEqual(story.accountNotes(at: 2), [note])
+    XCTAssertTrue(story.accountNotes(at: 0).isEmpty)
+    XCTAssertEqual(story.landmarks, [2])
+    let link = Notebook.Item.note(preview).place
+    XCTAssertEqual(link.note, "n")
+    XCTAssertEqual(link.index(in: story), 2)
+    let row = AccountMark(
+      _id: "m", text: note.selectedText, paragraphIndex: note.paragraphIndex, kind: "highlight",
+      occurrence: note.occurrence)
+    try await AccountReader().exchangeInk(&story, state: &state, rows: [row])
+    XCTAssertEqual(story.strokes(2).first?.offset, 21)
+    XCTAssertEqual(story.accountNotes(at: 2), [note])
+    XCTAssertTrue(story.articleNotes.isEmpty)
+    let restored = try JSONDecoder().decode(Story.self, from: JSONEncoder().encode(story))
+    XCTAssertEqual(restored.accountNotes(at: 2), [note])
+  }
+
   func testQuoteAcrossParagraphsOpensWhereItStarts() {
     let story = Story(title: "Essay", paragraphs: ["Start.", "One two", "three four."])
     XCTAssertEqual(Notebook.Place(article: "a", quote: "two\n\nthree").index(in: story), 1)

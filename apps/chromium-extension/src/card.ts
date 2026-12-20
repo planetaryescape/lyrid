@@ -1,327 +1,395 @@
-import type { CardState } from "./protocol";
+import {
+  forgetHighlight,
+  pageChanged,
+  rememberSelection,
+  showHighlight,
+} from "./page-highlights";
+import { css, element, icon, loadFonts, type paths } from "./paper";
+import type {
+  CardState,
+  Command,
+  OpenReader,
+  PageMessage,
+  Reply,
+} from "./protocol";
+
+type CardAction =
+  | Extract<
+      Command,
+      { type: "cancelSend" | "retry" | "undo" | "undoHighlight" }
+    >
+  | {
+      type: "checkPdf";
+      importId: string;
+      externalId: string;
+      binding: string;
+      url: string;
+      fileName: string;
+    }
+  | { type: "connect" | "save" }
+  | OpenReader
+  | { type: "highlightSelection"; run: () => Promise<CardState> };
+
+import { ReadingTools } from "./reading-tools";
 
 const HOST_ID = "marginalia-capture-card";
-
 let host: HTMLElement | null = null;
 let body: HTMLElement | null = null;
 let dismiss: number | undefined;
 let generation = 0;
+const tools = new ReadingTools(
+  close,
+  (event) => host !== null && event.composedPath().includes(host),
+);
 
-const css = `
-:host { all: initial; }
-* { box-sizing: border-box; }
-.card {
-  font-family: "DM Sans", ui-sans-serif, -apple-system, system-ui, sans-serif;
-  background: #faf8f5;
-  color: #201d1b;
-  border: 1px solid rgba(32, 29, 27, .16);
-  border-radius: 14px;
-  box-shadow: 0 1px 0 rgba(32, 29, 27, .04), 0 16px 44px rgba(32, 29, 27, .2);
-  padding: 14px 16px 12px;
-  animation: rise 170ms cubic-bezier(.2, .8, .2, 1);
-}
-@media (prefers-color-scheme: dark) {
-  .card { background: #201d1b; color: #f3f1ef; border-color: rgba(243, 241, 239, .16); box-shadow: 0 16px 44px rgba(0, 0, 0, .55); }
-}
-.head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 9px; margin-bottom: 2px; border-bottom: 1px solid rgba(32, 29, 27, .1); }
-@media (prefers-color-scheme: dark) { .head { border-bottom-color: rgba(243, 241, 239, .12); } }
-.wordmark { font-family: "Newsreader", Georgia, serif; font-size: 12.5px; letter-spacing: .02em; opacity: .62; }
-.close { width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: none; color: inherit; opacity: .55; cursor: pointer; display: grid; place-items: center; }
-.close:hover { opacity: .9; }
-.close svg { width: 13px; height: 13px; }
-.kicker { margin: 12px 0 5px; font-size: 10.5px; font-weight: 500; letter-spacing: .1em; text-transform: uppercase; color: #5e5751; }
-@media (prefers-color-scheme: dark) { .kicker, .detail, .meta, .quiet { color: #bdb3aa; } }
-.title { margin: 0 0 10px; font-family: "Newsreader", Georgia, serif; font-weight: 400; font-size: 19px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.quote { margin: 0 0 11px; padding-left: 10px; border-left: 2px solid rgba(32, 29, 27, .26); font-family: "Newsreader", Georgia, serif; font-style: italic; font-size: 14px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-@media (prefers-color-scheme: dark) { .quote { border-left-color: rgba(243, 241, 239, .3); } }
-.detail { margin: 0 0 11px; font-size: 12.5px; line-height: 1.5; color: #5e5751; }
-.meta { margin: 0 0 10px; font-size: 12px; color: #5e5751; }
-.actions { display: flex; align-items: center; gap: 12px; margin-top: 2px; }
-.open { border: 0; border-radius: 8px; background: #201d1b; color: #faf8f5; font: inherit; font-size: 13px; font-weight: 500; padding: 8px 16px; cursor: pointer; }
-.quiet { border: 0; background: none; font: inherit; font-size: 12.5px; color: #5e5751; padding: 8px 2px; cursor: pointer; text-decoration: underline; text-decoration-color: rgba(32, 29, 27, .28); text-underline-offset: 3px; }
-@media (prefers-color-scheme: dark) {
-  .open { background: #f3f1ef; color: #201d1b; }
-  .quiet { text-decoration-color: rgba(243, 241, 239, .3); }
-}
-button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
-button[disabled] { opacity: .5; cursor: default; }
-@keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
-@media (prefers-reduced-motion: reduce) { .card { animation: none; } }
-@media print { :host { display: none; } }
-`;
-
-function element<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className?: string,
-  text?: string,
-): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
-
-function button(label: string, className: string, action: () => void) {
+function button(
+  label: string,
+  className: string,
+  command: CardAction,
+  glyph?: keyof typeof paths,
+  marked?: Extract<CardState, { kind: "highlighted" }>,
+) {
   const node = element("button", className, label);
   node.type = "button";
-  node.addEventListener("click", (event) => {
-    if (!event.isTrusted || node.disabled) return;
-    action();
+  if (glyph) node.append(icon(glyph));
+  node.addEventListener("mousedown", (event) => event.preventDefault());
+  node.addEventListener("click", async (event) => {
+    if (!event.isTrusted || node.disabled || !node.isConnected) return;
+    const row = node.parentElement;
+    if (!row || row.hasAttribute("aria-busy")) return;
+    const at = generation;
+    row.setAttribute("aria-busy", "true");
+    node.setAttribute("aria-disabled", "true");
+    try {
+      if (command.type === "highlightSelection") {
+        const state = await command.run();
+        if (at === generation) render(state);
+        return;
+      }
+      const reply: CardState | Reply | undefined =
+        await chrome.runtime.sendMessage(command);
+      if (marked && reply && "message" in reply && reply.message) {
+        const removed = "undo" in reply && reply.undo === "removed";
+        if (removed) forgetHighlight(marked.highlightId);
+        if (at === generation)
+          render(
+            removed
+              ? { kind: "removed", message: reply.message }
+              : { ...marked, error: reply.message },
+          );
+        return;
+      }
+      if (at !== generation) return;
+      if (reply && "kind" in reply) {
+        render(reply);
+      } else if (!reply?.ok) {
+        throw new Error("Action unavailable");
+      } else if (command.type === "open" || command.type === "connect") {
+        close();
+      }
+    } catch {
+      if (at !== generation) return;
+      const failure = element(
+        "p",
+        "detail actionError",
+        "Marginalia couldn’t finish. Reload this page and try again.",
+      );
+      failure.setAttribute("role", "alert");
+      if (row.nextElementSibling?.classList.contains("actionError"))
+        row.nextElementSibling.remove();
+      row.after(failure);
+    } finally {
+      row.removeAttribute("aria-busy");
+      node.removeAttribute("aria-disabled");
+    }
   });
   return node;
 }
 
-async function send(input: unknown): Promise<CardState | null> {
-  try {
-    const reply: unknown = await chrome.runtime.sendMessage(input);
-    if (
-      typeof reply === "object" &&
-      reply !== null &&
-      "kind" in reply &&
-      typeof reply.kind === "string"
-    )
-      return reply as CardState;
-    return null;
-  } catch {
-    return null;
-  }
-}
-
 function close() {
-  generation += 1;
+  generation++;
   if (dismiss !== undefined) clearTimeout(dismiss);
+  dismiss = undefined;
   host?.remove();
   host = null;
   body = null;
   document.removeEventListener("keydown", onKey, true);
+  document.removeEventListener("pointerdown", onOutside, true);
 }
 
-function ensure(): HTMLElement {
-  if (host && body) return body;
-  const existing = document.getElementById(HOST_ID);
-  if (existing) existing.remove();
+function ensure() {
+  if (host?.isConnected && body) return body;
   host = document.createElement("div");
   host.id = HOST_ID;
   host.style.cssText =
-    "all: initial !important; position: fixed !important; z-index: 2147483647 !important; right: 20px !important; bottom: 20px !important; width: 344px !important; max-width: calc(100vw - 32px) !important; display: block !important;";
+    "all: initial !important; position: fixed !important; z-index: 2147483647 !important; right: 16px !important; bottom: 16px !important; width: 372px !important; max-width: calc(100vw - 32px) !important; display: block !important;";
   const shadow = host.attachShadow({ mode: "open" });
-  const style = element("style");
+  const style = element("style", "");
   style.textContent = css;
-  body = element("div");
+  body = element("div", "surface");
   shadow.append(style, body);
   document.documentElement.append(host);
   document.addEventListener("keydown", onKey, true);
   return body;
 }
 
+function onOutside(event: PointerEvent) {
+  if (event.isTrusted && host && !event.composedPath().includes(host)) close();
+}
+
 function onKey(event: KeyboardEvent) {
-  if (event.key !== "Escape" || !host) return;
+  if (event.key !== "Escape" || event.isComposing || !host?.isConnected) return;
   event.stopPropagation();
   close();
 }
 
-function actions(...nodes: HTMLElement[]) {
-  const row = element("div", "actions");
-  row.append(...nodes);
-  return row;
+function open(url: string, label = "Open", style = "open") {
+  return button(label, style, { type: "open", url }, "open");
 }
 
-function open(readUrl: string) {
-  return button("Open", "open", () => {
-    void send({ type: "open", url: readUrl });
+function noteButton(write: () => void) {
+  const note = element("button", "note", "Add note");
+  note.type = "button";
+  note.append(icon("note"));
+  note.addEventListener("mousedown", (event) => event.preventDefault());
+  note.addEventListener("click", (event) => {
+    if (
+      event.isTrusted &&
+      note.isConnected &&
+      !note.parentElement?.hasAttribute("aria-busy")
+    )
+      write();
   });
+  return note;
+}
+
+function settings() {
+  return button("Browser saves", "open", { type: "connect" }, "open");
 }
 
 function undo(id: string) {
-  return button("Undo", "quiet", async () => {
-    const at = generation;
-    const next = await send({ type: "undo", id });
-    if (next && at === generation) render(next);
-  });
+  return button("Undo", "undo", { type: "undo", id }, "undo");
 }
 
 function meta(notes: number, marks: number) {
-  const notesLabel = `${notes} ${notes === 1 ? "note" : "notes"}`;
-  const marksLabel = `${marks} ${marks === 1 ? "mark" : "marks"}`;
-  if (notes === 0 && marks === 0) return "No notes or marks yet.";
-  if (marks === 0) return notesLabel;
-  if (notes === 0) return marksLabel;
-  return `${notesLabel} · ${marksLabel}`;
+  const labels = [];
+  if (notes) labels.push(`${notes} ${notes === 1 ? "note" : "notes"}`);
+  if (marks) labels.push(`${marks} ${marks === 1 ? "mark" : "marks"}`);
+  return labels.join(" · ");
 }
 
 function render(state: CardState) {
-  generation += 1;
+  generation++;
   const target = ensure();
-  if (dismiss !== undefined) {
-    clearTimeout(dismiss);
-    dismiss = undefined;
-  }
-  const card = element("div", "card");
-  card.setAttribute("role", "status");
-  card.setAttribute("aria-live", "polite");
-
+  if (dismiss !== undefined) clearTimeout(dismiss);
+  dismiss = undefined;
+  const focused = host?.shadowRoot?.activeElement;
+  const card = element("section", "card");
+  card.setAttribute("aria-label", "Marginalia");
   const head = element("div", "head");
-  head.append(element("span", "wordmark", "Marginalia"));
   const closeButton = element("button", "close");
   closeButton.type = "button";
   closeButton.setAttribute("aria-label", "Close");
-  closeButton.innerHTML =
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
+  closeButton.setAttribute("aria-keyshortcuts", "Escape");
+  closeButton.title = "Close (Esc)";
+  closeButton.append(icon("close"));
   closeButton.addEventListener("click", close);
-  head.append(closeButton);
-  card.append(head);
-
-  if (state.kind === "saving") {
-    card.append(
-      element("p", "kicker", "Saving"),
-      element("h2", "title", state.title || "Reading this page…"),
-    );
-    if (state.detail) card.append(element("p", "detail", state.detail));
-  } else if (state.kind === "saved") {
-    const row = state.id
-      ? actions(open(state.readUrl), undo(state.id))
-      : actions(open(state.readUrl));
-    card.append(
-      element("p", "kicker", "Saved"),
-      element("h2", "title", state.title),
-      row,
-    );
-  } else if (state.kind === "pdfReading") {
-    card.append(
-      element("p", "kicker", "Still reading"),
-      element("h2", "title", state.fileName),
-      element("p", "detail", "This PDF is still being read in Marginalia."),
-      actions(
-        button("Check again", "open", () => {
-          void send({
-            type: "checkPdf",
-            importId: state.importId,
-            externalId: state.externalId,
-            binding: state.binding,
-            url: state.url,
-            fileName: state.fileName,
-          });
-        }),
-        button("Open Marginalia", "quiet", () => {
-          void send({ type: "open", url: state.readerUrl });
-        }),
-      ),
-    );
-  } else if (state.kind === "savedLink") {
-    const row = state.id
-      ? actions(open(state.readUrl), undo(state.id))
-      : actions(open(state.readUrl));
-    card.append(
-      element("p", "kicker", "Saved link"),
-      element("h2", "title", state.title),
-      element("p", "detail", state.detail),
-      row,
-    );
-  } else if (state.kind === "highlighted") {
-    card.append(
-      element("p", "kicker", "Highlighted"),
-      element("h2", "title", state.title),
-      element("blockquote", "quote", state.quote),
-    );
-    if (state.error) card.append(element("p", "detail", state.error));
-    card.append(
-      actions(
-        open(state.readUrl),
-        button("Undo", "quiet", async () => {
-          const at = generation;
-          const next = await send({
-            type: "undoHighlight",
-            articleId: state.articleId,
-            highlightId: state.highlightId,
-            binding: state.binding,
-            title: state.title,
-            quote: state.quote,
-            readUrl: state.readUrl,
-          });
-          if (next && at === generation) render(next);
-        }),
-      ),
-    );
-  } else if (state.kind === "queued") {
-    card.append(
-      element("p", "kicker", "Saved for later"),
-      element("h2", "title", state.title),
-      element("p", "detail", state.detail),
-      actions(
-        button("Try again", "quiet", async () => {
-          const at = generation;
-          const next = await send({ type: "retry", id: state.id });
-          if (next && at === generation) render(next);
-        }),
-        undo(state.id),
-      ),
-    );
-  } else if (state.kind === "already") {
-    const row = state.hasSelection
-      ? actions(
-          open(state.readUrl),
-          button("Highlight selection", "quiet", () => {
-            void send({ type: "highlightSelection" });
-          }),
-        )
-      : actions(open(state.readUrl));
-    card.append(
-      element("p", "kicker", "In your library"),
-      element("h2", "title", state.title),
-      element("p", "meta", meta(state.notes, state.marks)),
-      row,
-    );
-  } else if (state.kind === "unsupported") {
-    const row = element("div", "actions");
-    if (state.readerUrl)
-      row.append(
-        button("Open Marginalia", "open", () => {
-          void send({ type: "open", url: state.readerUrl });
-        }),
-      );
-    row.append(button("Close", "quiet", close));
-    card.append(
-      element("p", "kicker", "Not saved"),
-      element("h2", "title", state.title),
-      element("p", "detail", state.detail),
-      row,
-    );
-  } else if (state.kind === "removed") {
-    card.append(
-      element("p", "kicker", "Removed"),
-      element("p", "detail", state.message),
-    );
-    dismiss = setTimeout(close, 5000) as unknown as number;
-  } else {
-    card.append(
-      element("p", "kicker", "Not saved"),
-      element("p", "detail", state.message),
-      actions(
-        button("Try again", "open", () => {
-          void send({ type: "save" });
-        }),
-        state.readerUrl
-          ? button("Open Marginalia", "quiet", () => {
-              void send({ type: "open", url: state.readerUrl });
-            })
-          : button("Close", "quiet", close),
-      ),
-    );
+  const library = button("", "library", { type: "connect" }, "library");
+  library.title = "Browser saves";
+  library.setAttribute("aria-label", "Browser saves");
+  head.append(element("span", "brand", "Marginalia"), library, closeButton);
+  const status = element("div", "status");
+  status.setAttribute("role", "status");
+  status.setAttribute("aria-atomic", "true");
+  const actions = element("div", "actions");
+  card.append(head, status);
+  function heading(label: string, title?: string, glyph?: keyof typeof paths) {
+    const line = element("p", "label", label);
+    if (glyph) line.prepend(icon(glyph));
+    status.append(line);
+    if (title) {
+      const text = element("h2", "title", title);
+      text.dir = "auto";
+      status.append(text);
+    }
   }
-
+  function detail(text?: string, className = "detail") {
+    if (!text) return;
+    const line = element("p", className, text);
+    line.dir = "auto";
+    status.append(line);
+  }
+  switch (state.kind) {
+    case "saving":
+      heading("Saving", state.title || "Reading this page…", "wait");
+      detail(state.detail);
+      break;
+    case "saved":
+    case "savedLink":
+    case "already":
+      heading(
+        state.kind === "already"
+          ? "In your library"
+          : state.kind === "savedLink"
+            ? "Saved link"
+            : "Saved to your library",
+        state.title,
+        "mark",
+      );
+      if (state.kind === "savedLink") detail(state.detail);
+      if (state.kind === "saved") detail(state.byline, "byline");
+      if (state.kind === "already")
+        detail(meta(state.notes, state.marks), "byline");
+      actions.append(open(state.readUrl));
+      if (state.kind !== "savedLink") {
+        const selected = tools.actionsForSelection(state.readUrl);
+        if (selected)
+          actions.append(
+            button(
+              "Highlight selection",
+              "highlight",
+              { type: "highlightSelection", run: selected.highlight },
+              "highlight",
+            ),
+            noteButton(selected.note),
+          );
+      }
+      if (state.kind !== "already" && state.id) actions.append(undo(state.id));
+      break;
+    case "pdfReading":
+      heading("Preparing PDF", state.fileName, "wait");
+      detail("Marginalia is still reading this PDF.");
+      actions.append(
+        button("Check again", "open", {
+          type: "checkPdf",
+          importId: state.importId,
+          externalId: state.externalId,
+          binding: state.binding,
+          url: state.url,
+          fileName: state.fileName,
+        }),
+        open(state.readerUrl, "Open Marginalia", "quiet"),
+      );
+      break;
+    case "highlighted": {
+      heading(
+        state.existing ? "Already highlighted" : "Highlighted",
+        state.title,
+        "highlight",
+      );
+      const quote = element("blockquote", "quote");
+      quote.dir = "auto";
+      quote.append(element("span", "", state.quote));
+      status.append(quote);
+      detail(state.error);
+      actions.append(open(state.readUrl));
+      if (tools.hasMark(state.highlightId))
+        actions.append(noteButton(() => tools.writeOnMark(state.highlightId)));
+      if (!state.existing)
+        actions.append(
+          button(
+            "Undo",
+            "undo",
+            {
+              type: "undoHighlight",
+              articleId: state.articleId,
+              highlightId: state.highlightId,
+              binding: state.binding,
+            },
+            "undo",
+            state,
+          ),
+        );
+      break;
+    }
+    case "queued":
+      heading("Waiting to send", state.title);
+      detail(
+        state.detail === "Waiting for a connection."
+          ? "Kept in this browser. Marginalia will try again when you’re online."
+          : state.detail,
+      );
+      if (state.missingHighlight)
+        detail(
+          "Only the article is queued. Highlight this passage again after it saves.",
+        );
+      actions.append(
+        state.canRetry
+          ? button("Try again", "open", { type: "retry", id: state.id })
+          : settings(),
+        button("Cancel send", "undo", { type: "cancelSend", id: state.id }),
+      );
+      break;
+    case "unsupported":
+      heading("Not saved", state.title);
+      detail(state.detail);
+      if (state.readerUrl)
+        actions.append(open(state.readerUrl, "Open Marginalia"));
+      break;
+    case "removed":
+      heading("Removed");
+      detail(state.message);
+      dismiss = window.setTimeout(close, 6500);
+      break;
+    case "undoFailed":
+      heading(state.canRetry ? "Couldn’t undo" : "Kept in your library");
+      detail(state.message);
+      if (state.canRetry) actions.append(undo(state.id));
+      break;
+    case "error":
+      heading("Couldn’t finish");
+      detail(state.message);
+      if (state.settings) actions.append(settings());
+      else if (state.readerUrl)
+        actions.append(open(state.readerUrl, "Open Marginalia"));
+      else actions.append(button("Try again", "open", { type: "save" }));
+      break;
+  }
+  if (actions.childElementCount) card.append(actions);
+  document.removeEventListener("pointerdown", onOutside, true);
+  if (
+    ["saved", "savedLink", "highlighted", "already", "removed"].includes(
+      state.kind,
+    )
+  )
+    document.addEventListener("pointerdown", onOutside, true);
   target.replaceChildren(card);
+  if (focused) closeButton.focus({ preventScroll: true });
 }
 
-chrome.runtime.onMessage.addListener((message: unknown, sender) => {
-  if (sender.id !== chrome.runtime.id) return false;
-  if (
-    typeof message === "object" &&
-    message !== null &&
-    "type" in message &&
-    message.type === "card" &&
-    "state" in message
-  ) {
-    render(message.state as CardState);
-  }
-  return false;
-});
+function resetPage() {
+  tools.stop();
+  close();
+}
+
+window.addEventListener("pagehide", resetPage);
+loadFonts();
+chrome.runtime.onMessage.addListener(
+  (message: PageMessage, sender, respond) => {
+    if (sender.id !== chrome.runtime.id || sender.tab || !message) return false;
+    if (message.type === "reset" || pageChanged()) resetPage();
+    if (message.type === "deactivate") {
+      tools.stop();
+      respond({ ok: true });
+    }
+    if (message.type === "annotate") {
+      tools.start(message.page, message.restore);
+      respond({ ok: true });
+    }
+    if (message.type === "card") {
+      if (message.url && message.url !== document.URL.split("#")[0]) {
+        respond({ ok: false });
+        return false;
+      }
+      tools.dismiss();
+      const { state } = message;
+      if (state.kind === "saving" && state.captureSelection)
+        rememberSelection();
+      if (state.kind === "highlighted")
+        showHighlight(state.highlightId, state.quote);
+      render(state);
+      respond({ ok: true });
+    }
+    return false;
+  },
+);

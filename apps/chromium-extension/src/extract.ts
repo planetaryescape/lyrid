@@ -1,18 +1,16 @@
 import { Readability } from "@mozilla/readability";
-import type { SelectionQuote } from "./protocol";
+import { readSelection, type SelectionRead } from "./selection";
 
 const MAX_PDF_BYTES = 60 * 1024 * 1024;
-const MAX_HIGHLIGHT_BYTES = 32_000;
 const CHUNK_BYTES = 262_144;
 const PORT_FALLBACK_MAX_BYTES = 25 * 1024 * 1024;
 const url = location.href;
-const opId =
-  (globalThis as { __mrgCaptureOpId?: string }).__mrgCaptureOpId ?? "";
-
-type SelectionRead =
-  | { kind: "none" }
-  | { kind: "too_large" }
-  | { kind: "ok"; quote: SelectionQuote };
+declare global {
+  interface Window {
+    __mrgCaptureOpId?: string;
+  }
+}
+const opId = window.__mrgCaptureOpId ?? "";
 
 function fail(
   reason: "pdf_large" | "pdf_failed" | "short" | "large",
@@ -30,46 +28,6 @@ function fail(
       ...(selection?.kind === "too_large" ? { selectionTooLarge: true } : {}),
     })
     .catch(() => {});
-}
-
-function readSelection(): SelectionRead {
-  const selection = window.getSelection();
-  if (!selection || selection.rangeCount === 0 || selection.isCollapsed)
-    return { kind: "none" };
-  const text = selection.toString().replace(/\s+/g, " ").trim();
-  if (!text) return { kind: "none" };
-  if (new TextEncoder().encode(text).byteLength > MAX_HIGHLIGHT_BYTES)
-    return { kind: "too_large" };
-  const range = selection.getRangeAt(0);
-  const root = document.body ?? document.documentElement;
-  let prefix = "";
-  let suffix = "";
-  if (root) {
-    try {
-      const before = document.createRange();
-      before.selectNodeContents(root);
-      before.setEnd(range.startContainer, range.startOffset);
-      prefix = before.toString().replace(/\s+/g, " ").trim().slice(-160);
-    } catch {
-      prefix = "";
-    }
-    try {
-      const after = document.createRange();
-      after.selectNodeContents(root);
-      after.setStart(range.endContainer, range.endOffset);
-      suffix = after.toString().replace(/\s+/g, " ").trim().slice(0, 160);
-    } catch {
-      suffix = "";
-    }
-  }
-  return {
-    kind: "ok",
-    quote: {
-      text,
-      ...(prefix ? { prefix } : {}),
-      ...(suffix ? { suffix } : {}),
-    },
-  };
 }
 
 function pdfFileName(href: string): string {

@@ -21,6 +21,7 @@ export type KeptNote = Pick<
   | "_id"
   | "articleId"
   | "selectedText"
+  | "paragraphIndex"
   | "unitIndex"
   | "contentPlain"
   | "createdAt"

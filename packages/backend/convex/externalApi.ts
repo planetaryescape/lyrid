@@ -1,12 +1,15 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
-import { ownedArticleCard } from "./access";
+import type { Doc } from "./_generated/dataModel";
+import type { MutationCtx } from "./_generated/server";
+import { ownedArticle, ownedArticleCard } from "./access";
 import {
   EXPIRE_AFTER_MS,
   MAX_PDF_BYTES,
   STALE_AFTER_MS,
 } from "./documentImports";
 import { internalMutation, internalQuery } from "./functions";
+import { plainNoteHtml } from "./lib/appleBooksImport";
 import { findImportArticle } from "./lib/articleIdentity";
 import {
   EXTENSION_EXTERNAL_PREFIX,
@@ -15,11 +18,15 @@ import {
 } from "./lib/externalApi";
 import { articleUse, deleteArticle } from "./lib/feedRemoval";
 import { importLibraryActive } from "./lib/importJobs";
-import { anchorQuoteInHtml, normalizeQuoteText } from "./lib/paragraphAnchor";
-import { assertBytes } from "./lib/readerBodies";
-import { withText } from "./lib/sharedText";
+import {
+  anchorQuoteInHtml,
+  extractParagraphs,
+  normalizeQuoteText,
+} from "./lib/paragraphAnchor";
+import { sha256Hex } from "./lib/tokens";
 import { isHexSha256, storedSha256AsHex } from "./lib/uploadFingerprint";
 import { READER_LIMITS, spendReaderLimit } from "./limits";
+import { insertNote } from "./userNotes";
 
 const MAX_ACTIVE_IMPORTS = 2;
 const GRANT_TTL_MS = 60 * 60_000;
@@ -109,8 +116,24 @@ export const articleSummaryById = internalQuery({
   },
 });
 
+function articleHtml(article: Doc<"articles">) {
+  return (
+    article.contentHtml ??
+    (article.content ?? "")
+      .split(/\n+/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map(plainNoteHtml)
+      .join("")
+  );
+}
+
 export const highlightsForArticle = internalQuery({
-  args: { userId: v.string(), articleId: v.string() },
+  args: {
+    userId: v.string(),
+    articleId: v.string(),
+    anchors: v.optional(v.boolean()),
+  },
   handler: async (ctx, args) => {
     const id = ctx.db.normalizeId("articles", args.articleId);
     if (!id) return null;
@@ -118,20 +141,41 @@ export const highlightsForArticle = internalQuery({
     if (!article) return null;
     const rows = await ctx.db
       .query("highlights")
-      .withIndex("by_article", (q) => q.eq("articleId", id))
+      .withIndex("by_userId_and_articleId", (q) =>
+        q.eq("userId", args.userId).eq("articleId", id),
+      )
       .take(500);
+    const source =
+      args.anchors &&
+      rows.length &&
+      !article.bible &&
+      article.bookUnitCount === undefined
+        ? await ownedArticle(ctx, id, args.userId)
+        : null;
+    const paragraphs = source ? extractParagraphs(articleHtml(source)) : [];
+    const hashes = new Map<number, Promise<string>>();
+    function paragraphHash(index: number | undefined) {
+      if (index === undefined || !paragraphs[index]) return;
+      const hash = hashes.get(index) ?? sha256Hex(paragraphs[index]);
+      hashes.set(index, hash);
+      return hash;
+    }
     return {
       articleId: id,
       title: article.title,
-      highlights: rows
-        .filter((row) => row.userId === args.userId)
-        .map((row) => ({
+      highlights: await Promise.all(
+        rows.map(async (row) => ({
           id: row._id,
           kind: row.kind,
           text: row.text,
           paragraphIndex: row.paragraphIndex ?? null,
           createdAt: row.createdAt,
+          occurrence: args.anchors ? (row.occurrence ?? null) : undefined,
+          paragraphHash: args.anchors
+            ? await paragraphHash(row.paragraphIndex)
+            : undefined,
         })),
+      ),
     };
   },
 });
@@ -199,6 +243,43 @@ export const deleteExternalArticle = internalMutation({
   },
 });
 
+async function insertCaptureMark(
+  ctx: MutationCtx,
+  article: Doc<"articles">,
+  kind: Doc<"highlights">["kind"],
+  anchored: { text: string; paragraphIndex: number; occurrence?: number },
+  clientKey?: string,
+) {
+  const legacyDefault = await ctx.db
+    .query("legacyMarkDefaults")
+    .withIndex("by_userId_and_kind", (q) =>
+      q.eq("userId", article.userId).eq("kind", kind),
+    )
+    .unique();
+  const highlightId = await ctx.db.insert("highlights", {
+    articleId: article._id,
+    kind,
+    color: legacyDefault?.color,
+    ...anchored,
+    clientKey,
+    licensedQuote: article.bible?.displayVersionId ? true : undefined,
+    userId: article.userId,
+    source: "marginalia",
+    createdAt: Date.now(),
+  });
+  await ctx.scheduler.runAfter(0, internal.actions.readwiseSync.pushHighlight, {
+    highlightId,
+  });
+  await ctx.scheduler.runAfter(
+    0,
+    internal.actions.embedReaderActivity.embedHighlight,
+    { highlightId },
+  );
+  const mark = await ctx.db.get("highlights", highlightId);
+  if (!mark) throw new Error("The new highlight is missing.");
+  return mark;
+}
+
 export const createExternalHighlight = internalMutation({
   args: {
     userId: v.string(),
@@ -208,107 +289,119 @@ export const createExternalHighlight = internalMutation({
     prefix: v.optional(v.string()),
     suffix: v.optional(v.string()),
     clientKey: v.optional(v.string()),
+    note: v.optional(
+      v.object({ body: v.string(), highlightId: v.optional(v.string()) }),
+    ),
   },
   handler: async (ctx, args) => {
     const id = ctx.db.normalizeId("articles", args.articleId);
-    const rawArticle = id ? await ctx.db.get("articles", id) : null;
-    if (!rawArticle || rawArticle.userId !== args.userId)
-      return { ok: false as const, reason: "not_found" as const };
+    const article = id ? await ownedArticle(ctx, id, args.userId) : null;
+    const missing = { ok: false, reason: "not_found" } as const;
+    const conflict = { ok: false, reason: "conflict" } as const;
+    const unplaced = { ok: false, reason: "passage_not_found" } as const;
+    if (!article) return missing;
     if (
-      rawArticle.bookUnitCount !== undefined ||
-      rawArticle.extractionStatus !== "extracted"
+      article.bookUnitCount !== undefined ||
+      article.extractionStatus !== "extracted"
     )
-      return { ok: false as const, reason: "passage_not_found" as const };
-
-    const normalized = normalizeQuoteText(args.text);
-    if (!normalized)
-      return { ok: false as const, reason: "passage_not_found" as const };
-    if (new TextEncoder().encode(normalized).byteLength > 32_000)
+      return unplaced;
+    const text = normalizeQuoteText(args.text);
+    if (!text) return unplaced;
+    if (new TextEncoder().encode(text).byteLength > 32_000)
       return { ok: false as const, reason: "too_large" as const };
-    assertBytes(normalized, 32_000, "Marked passage");
+    const { note, clientKey, userId } = args;
+    if (note && (!clientKey || !note.body.trim() || note.body.length > 12_000))
+      return conflict;
+    const previous =
+      note && clientKey
+        ? await ctx.db
+            .query("userNotes")
+            .withIndex("by_user_client_key", (q) =>
+              q.eq("userId", userId).eq("clientKey", clientKey),
+            )
+            .unique()
+        : null;
+    if (
+      previous &&
+      (previous.articleId !== article._id ||
+        previous.contentPlain !== note?.body ||
+        previous.selectedText !== text ||
+        !previous.highlightId ||
+        (note?.highlightId && previous.highlightId !== note.highlightId))
+    )
+      return conflict;
 
-    if (args.clientKey !== undefined) {
-      const existing = await ctx.db
+    const requested = previous?.highlightId ?? note?.highlightId;
+    let mark: Doc<"highlights"> | null = null;
+    if (requested) {
+      const markId = ctx.db.normalizeId("highlights", requested);
+      mark = markId ? await ctx.db.get("highlights", markId) : null;
+      if (
+        !mark ||
+        mark.userId !== userId ||
+        mark.articleId !== article._id ||
+        mark.unitIndex !== undefined
+      )
+        return missing;
+      if (normalizeQuoteText(mark.text) !== text) return conflict;
+    } else if (clientKey) {
+      mark = await ctx.db
         .query("highlights")
         .withIndex("by_user_client_key", (q) =>
-          q.eq("userId", args.userId).eq("clientKey", args.clientKey),
+          q.eq("userId", userId).eq("clientKey", clientKey),
         )
         .unique();
-      if (existing) {
-        if (existing.articleId !== rawArticle._id)
-          return { ok: false as const, reason: "conflict" as const };
-        return {
-          ok: true as const,
-          id: existing._id,
-          articleId: rawArticle._id,
-          title: rawArticle.title,
-          kind: existing.kind,
-          text: existing.text,
-          paragraphIndex: existing.paragraphIndex ?? null,
-          occurrence: existing.occurrence ?? null,
-          created: false,
-        };
-      }
-    }
-
-    const article = await withText(ctx, rawArticle);
-    const html =
-      article.contentHtml ??
-      (article.content
-        ? article.content
-            .split(/\n+/)
-            .map((line) => line.trim())
-            .filter(Boolean)
-            .map((line) => `<p>${line}</p>`)
-            .join("")
-        : "");
-    const anchored = anchorQuoteInHtml(html, normalized, {
-      prefix: args.prefix,
-      suffix: args.suffix,
-    });
-    if (!anchored)
-      return { ok: false as const, reason: "passage_not_found" as const };
-
-    const legacyDefault = await ctx.db
-      .query("legacyMarkDefaults")
-      .withIndex("by_userId_and_kind", (q) =>
-        q.eq("userId", args.userId).eq("kind", args.kind),
+      if (
+        mark &&
+        (mark.articleId !== article._id ||
+          mark.text !== text ||
+          mark.kind !== args.kind)
       )
-      .unique();
-
-    const highlightId = await ctx.db.insert("highlights", {
-      articleId: rawArticle._id,
-      kind: args.kind,
-      color: legacyDefault?.color,
-      text: anchored.text,
-      paragraphIndex: anchored.paragraphIndex,
-      occurrence: anchored.occurrence,
-      clientKey: args.clientKey,
-      licensedQuote: rawArticle.bible?.displayVersionId ? true : undefined,
-      userId: args.userId,
-      source: "marginalia",
-      createdAt: Date.now(),
-    });
-    await ctx.scheduler.runAfter(
-      0,
-      internal.actions.readwiseSync.pushHighlight,
-      { highlightId },
-    );
-    await ctx.scheduler.runAfter(
-      0,
-      internal.actions.embedReaderActivity.embedHighlight,
-      { highlightId },
-    );
+        return conflict;
+    }
+    const created = !mark;
+    if (!mark) {
+      const anchored = anchorQuoteInHtml(articleHtml(article), text, {
+        prefix: args.prefix,
+        suffix: args.suffix,
+        requireUnique: Boolean(note || args.prefix || args.suffix),
+      });
+      if (!anchored) return unplaced;
+      mark = await insertCaptureMark(
+        ctx,
+        article,
+        args.kind,
+        anchored,
+        clientKey,
+      );
+    }
+    let noteId = previous?._id;
+    if (note && !noteId) {
+      noteId = await insertNote(ctx, {
+        userId,
+        articleId: article._id,
+        highlightId: mark._id,
+        selectedText: text,
+        paragraphIndex: mark.paragraphIndex,
+        occurrence: mark.occurrence,
+        licensedQuote: mark.licensedQuote,
+        clientKey,
+        content: plainNoteHtml(note.body),
+        contentPlain: note.body,
+      });
+    }
     return {
       ok: true as const,
-      id: highlightId,
-      articleId: rawArticle._id,
-      title: rawArticle.title,
-      kind: args.kind,
-      text: anchored.text,
-      paragraphIndex: anchored.paragraphIndex,
-      occurrence: anchored.occurrence ?? null,
-      created: true,
+      id: mark._id,
+      articleId: article._id,
+      title: article.title,
+      kind: mark.kind,
+      text,
+      paragraphIndex: mark.paragraphIndex ?? null,
+      occurrence: mark.occurrence ?? null,
+      created,
+      noteId,
+      noteCreated: Boolean(noteId && !previous),
     };
   },
 });

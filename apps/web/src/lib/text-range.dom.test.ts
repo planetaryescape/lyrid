@@ -2,7 +2,12 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { markOccurrence, placeOccurrence } from "./highlights";
 import { occurrencesBefore } from "./lookups";
-import { findOccurrenceRange, findTextRange, rangeText } from "./text-range";
+import {
+  findOccurrenceRange,
+  findSavedRange,
+  findTextRange,
+  rangeText,
+} from "./text-range";
 
 let body: HTMLElement;
 
@@ -54,6 +59,26 @@ describe("rangeText", () => {
 
   it("keeps the article's own superscripts outside annotations", () => {
     expect(rangeText(rangeOver("Plain", "text."))).toBe("Plain x2 text.");
+  });
+});
+
+describe("passages saved from the browser", () => {
+  it("locates an overlapping, case-sensitive quote in the selected paragraph", () => {
+    body.innerHTML =
+      '<p data-para="1">banana</p><p data-para="2">ANA banana</p>';
+    const preferred = body.querySelector<HTMLElement>('[data-para="2"]');
+    const range = findSavedRange(body, "ana", preferred, 1);
+    expect(range?.startContainer).toBe(preferred?.firstChild);
+    expect(range?.startOffset).toBe(7);
+    expect(range?.toString()).toBe("ana");
+    expect(findSavedRange(body, "ana", preferred, 2)).toBeNull();
+    expect(findSavedRange(body, "ana", null, 1)).toBeNull();
+  });
+
+  it("keeps the original lookup for a note with no stored location", () => {
+    expect(findSavedRange(body, "They take", null)?.toString()).toBe(
+      "They take",
+    );
   });
 });
 

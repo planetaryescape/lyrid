@@ -24,6 +24,26 @@ import {
 } from "./lib/readerBodies";
 import { ANNOTATION_NOT_FOUND, missing, NOTE_NOT_FOUND } from "./lib/refusals";
 
+export async function insertNote(
+  ctx: MutationCtx,
+  note: Omit<
+    Doc<"userNotes">,
+    "_id" | "_creationTime" | "createdAt" | "updatedAt"
+  >,
+) {
+  validateNote(note.content, note.contentPlain);
+  assertBytes(note.selectedText, 32_000, "Selection");
+  const now = Date.now();
+  const id = await ctx.db.insert("userNotes", {
+    ...note,
+    createdAt: now,
+    updatedAt: now,
+  });
+  const stored = await ctx.db.get(id);
+  if (stored) await queueNoteIndex(ctx, stored);
+  return id;
+}
+
 export const create = mutation({
   args: {
     articleId: v.id("articles"),
@@ -39,8 +59,6 @@ export const create = mutation({
   },
   handler: async (ctx, args) => {
     const article = await requireArticle(ctx, args.articleId, ctx.readerId);
-    validateNote(args.content, args.contentPlain);
-    assertBytes(args.selectedText, 32_000, "Selection");
     if (args.prompt) assertBytes(args.prompt, 16_000, "Prompt");
     validateIndex(args.unitIndex, "unit");
     const { clientKey } = args;
@@ -74,8 +92,7 @@ export const create = mutation({
       // anchored by its passage, so it still sits beside its line
       if (!annotation) annotationId = undefined;
     }
-    const now = Date.now();
-    const noteId = await ctx.db.insert("userNotes", {
+    return insertNote(ctx, {
       userId: ctx.readerId,
       articleId: args.articleId,
       selectedText: args.selectedText,
@@ -88,12 +105,7 @@ export const create = mutation({
       prompt: args.prompt,
       content: args.content,
       contentPlain: args.contentPlain,
-      createdAt: now,
-      updatedAt: now,
     });
-    const note = await ctx.db.get(noteId);
-    if (note) await queueNoteIndex(ctx, note);
-    return noteId;
   },
 });
 
@@ -233,10 +245,17 @@ export const listPreviews = query({
 });
 
 export const getPreviewById = query({
-  args: { noteId: v.id("userNotes") },
+  args: { noteId: v.string() },
   handler: async (ctx, args) => {
-    const row = await ctx.db.get(args.noteId);
-    return row?.userId === ctx.readerId ? notePreview(row) : null;
+    const id = ctx.db.normalizeId("userNotes", args.noteId);
+    const row = id ? await ctx.db.get(id) : null;
+    if (
+      !row ||
+      row.userId !== ctx.readerId ||
+      !(await ownedArticle(ctx, row.articleId, ctx.readerId))
+    )
+      return null;
+    return notePreview(row);
   },
 });
 

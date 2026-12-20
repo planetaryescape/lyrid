@@ -1,4 +1,5 @@
 import { Schema, type SchemaAST } from "effect";
+import { MAX_NOTE_LENGTH } from "./limits";
 
 export const MAX_REQUEST_BYTES = 2_000_000;
 export const MAX_PDF_BYTES = 60 * 1024 * 1024;
@@ -64,6 +65,10 @@ export const savedLookupSchema = Schema.Union([
 ]);
 
 export const highlightInputSchema = Schema.Struct({
+  note: Schema.optionalKey(
+    Schema.Trim.check(Schema.isBetweenLength(1, MAX_NOTE_LENGTH)),
+  ),
+  highlightId: Schema.optionalKey(receiptSchema.fields.articleId),
   text: Schema.Trim.check(Schema.isBetweenLength(1, 32_000)),
   kind: Schema.optionalKey(Schema.Literals(["highlight", "underline"])),
   prefix: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(400))),
@@ -76,6 +81,7 @@ export const highlightInputSchema = Schema.Struct({
 export type HighlightInput = typeof highlightInputSchema.Type;
 
 export const highlightReceiptSchema = Schema.Struct({
+  noteId: Schema.optionalKey(receiptSchema.fields.articleId),
   id: receiptSchema.fields.articleId,
   articleId: receiptSchema.fields.articleId,
   title: Schema.String,
@@ -90,6 +96,26 @@ export const highlightReceiptSchema = Schema.Struct({
 });
 
 export type HighlightReceipt = typeof highlightReceiptSchema.Type;
+
+export const pageMarkSchema = Schema.Struct({
+  id: highlightReceiptSchema.fields.id,
+  kind: highlightReceiptSchema.fields.kind,
+  text: highlightInputSchema.fields.text,
+  paragraphIndex: highlightReceiptSchema.fields.paragraphIndex,
+  occurrence: Schema.optionalKey(highlightReceiptSchema.fields.occurrence),
+  paragraphHash: Schema.optionalKey(
+    Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
+  ),
+  createdAt: Schema.Number,
+});
+
+export type PageMark = typeof pageMarkSchema.Type;
+
+export const pageMarksSchema = Schema.Struct({
+  articleId: receiptSchema.fields.articleId,
+  title: Schema.String,
+  highlights: Schema.Array(pageMarkSchema).check(Schema.isMaxLength(500)),
+});
 
 export const linkReceiptSchema = Schema.Struct({
   articleId: receiptSchema.fields.articleId,

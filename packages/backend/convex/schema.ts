@@ -1431,6 +1431,9 @@ export default defineSchema({
     .index("by_user_article", ["userId", "articleId"]),
 
   userNotes: defineTable({
+    highlightId: v.optional(v.id("highlights")),
+    paragraphIndex: v.optional(v.number()),
+    occurrence: v.optional(v.number()),
     importedDocument: v.optional(importedDocumentProvenance),
     licensedQuote: v.optional(v.boolean()),
     clientKey: v.optional(v.string()),

@@ -26,6 +26,7 @@ import {
   externalArticleSchema,
   externalHighlightSchema,
   externalLinkSchema,
+  externalNoteSchema,
   externalPdfStartSchema,
   externalPdfUploadUrlSchema,
   highlightItemPath,
@@ -1135,18 +1136,22 @@ http.route({
   pathPrefix: "/api/v1/articles/",
   method: "POST",
   handler: httpAction(async (ctx, request) => {
-    const articleId = highlightsPathArticleId(new URL(request.url).pathname);
+    const { pathname } = new URL(request.url);
+    const notes = highlightsPathArticleId(pathname, true);
+    const articleId = notes ?? highlightsPathArticleId(pathname);
     if (!articleId)
       return apiJson(404, { code: "not_found", error: "Not found." });
     const caller = await apiCaller(ctx, request);
     if ("response" in caller) return caller.response;
-    const parsed = externalHighlightSchema.safeParse(
-      await request.json().catch(() => null),
-    );
+    const body = await request.json().catch(() => null);
+    const note = notes ? externalNoteSchema.safeParse(body) : null;
+    const parsed = note ?? externalHighlightSchema.safeParse(body);
     if (!parsed.success)
       return apiJson(400, {
         code: "invalid_request",
-        error: "Send text, with optional kind, prefix, suffix and clientKey.",
+        error: notes
+          ? "Send the passage, a note of up to 12,000 characters and a client key."
+          : "Send text, with optional kind, prefix, suffix and clientKey.",
       });
     const result = await ctx.runMutation(
       internal.externalApi.createExternalHighlight,
@@ -1158,6 +1163,9 @@ http.route({
         prefix: parsed.data.prefix,
         suffix: parsed.data.suffix,
         clientKey: parsed.data.clientKey,
+        note: note?.success
+          ? { body: note.data.note, highlightId: note.data.highlightId }
+          : undefined,
       },
     );
     if (!result.ok) {
@@ -1169,20 +1177,22 @@ http.route({
       if (result.reason === "passage_not_found")
         return apiJson(422, {
           code: "passage_not_found",
-          error: "That passage isn't in the saved article text.",
+          error:
+            "The saved article has no clear match. Try selecting a longer passage.",
         });
       if (result.reason === "conflict")
         return apiJson(409, {
           code: "conflict",
-          error: "That highlight key belongs to another article.",
+          error: "This request conflicts with a saved mark or note.",
         });
       return apiJson(404, {
         code: "not_found",
         error: "No article with this ID in your library.",
       });
     }
-    return apiJson(result.created ? 201 : 200, {
+    return apiJson(result.created || result.noteCreated ? 201 : 200, {
       id: result.id,
+      noteId: result.noteId,
       articleId: result.articleId,
       title: result.title,
       readUrl: `${siteUrl()}/read/${result.articleId}`,
@@ -1209,6 +1219,7 @@ http.route({
       {
         userId: caller.userId,
         articleId,
+        anchors: new URL(request.url).searchParams.get("anchors") === "1",
       },
     );
     if (!found)

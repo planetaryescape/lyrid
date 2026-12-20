@@ -216,7 +216,15 @@ export default function ReadPage() {
       ? undefined
       : article.annotationStatus,
   );
-  const readerData = useReaderPreviews(articleKey, unit, scopeReady);
+  const linkedNote = searchParams.get("note");
+  const linkedMark = searchParams.get("mark");
+  const readerData = useReaderPreviews(
+    articleKey,
+    unit,
+    scopeReady,
+    linkedNote,
+    linkedMark,
+  );
   const {
     annotations: storedAnnotations,
     notes: articleNotes,
@@ -354,14 +362,20 @@ export default function ReadPage() {
     isBook && bookFormat === "epub",
   );
   // A link from Notes names the passage to land on, e.g. `?quote=`.
-  const landingParagraph = Number.parseInt(searchParams.get("p") ?? "", 10);
+  const noteTarget = articleNotes?.find((note) => note._id === linkedNote);
+  const markTarget = highlightDocs?.find((mark) => mark._id === linkedMark);
+  const landingParagraph =
+    noteTarget?.paragraphIndex ??
+    markTarget?.paragraphIndex ??
+    Number.parseInt(searchParams.get("p") ?? "", 10);
   const landed = useQuoteLanding(
     articleRef,
-    searchParams.get("quote"),
+    noteTarget?.selectedText ?? markTarget?.text ?? searchParams.get("quote"),
     paragraphs.version,
     Number.isFinite(landingParagraph) && landingParagraph >= 0
       ? landingParagraph
       : null,
+    noteTarget?.occurrence ?? markTarget?.occurrence,
   );
   // Reopening an unfinished article, or a book's part, returns to where the reader stopped.
   // A link that names a passage lands there instead.
@@ -392,6 +406,8 @@ export default function ReadPage() {
         hasTarget:
           searchParams.get("quote") !== null ||
           searchParams.get("p") !== null ||
+          linkedNote !== null ||
+          linkedMark !== null ||
           epubFragment === "pending" ||
           epubFragment === "resolved",
       })
@@ -1200,7 +1216,6 @@ export default function ReadPage() {
   );
 
   // A link from Notes lands on its line, then opens the note or answer it was for, once.
-  const linkedNote = searchParams.get("note");
   const linkedAnswer = searchParams.get("answer");
   const openedLink = useRef<string | null>(null);
   useEffect(() => {
@@ -1210,7 +1225,7 @@ export default function ReadPage() {
     const action = openAfterLanding({
       // Summary/whole-article answers need no matching body quote. Hydrate the
       // owned saved answer independently; passage landing can still finish later.
-      landed: Boolean(linkedAnswer) || landed,
+      landed: Boolean(linkedAnswer || noteTarget) || landed,
       note: linkedNote,
       answer: linkedAnswer,
       // Deep links may name an answer beyond the first preview page.
@@ -1224,6 +1239,7 @@ export default function ReadPage() {
     else openAnswer(action.id);
   }, [
     landed,
+    noteTarget,
     linkedNote,
     linkedAnswer,
     savedThreads,

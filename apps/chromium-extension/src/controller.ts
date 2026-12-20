@@ -100,6 +100,7 @@ export class Controller extends Context.Service<
         let saved: SavedPage | null | undefined;
         let undone: "removed" | "kept" | "failed" | undefined;
         let highlight: HighlightReceipt | undefined;
+        let marks: Reply["marks"];
         let link: LinkReceipt | undefined;
         let uploadUrl: string | undefined;
         let pdfStart: PdfStart | undefined;
@@ -146,6 +147,20 @@ export class Controller extends Context.Service<
                   "Settings changed during extraction. Capture again for the intended reader.",
               });
             }
+            const pending = state.items.find(
+              (item) =>
+                item.kind === "pending" &&
+                item.binding === command.binding &&
+                item.article.url === command.page.url &&
+                item.article.title === command.page.title &&
+                item.article.author === command.page.author &&
+                item.article.html === command.page.html,
+            );
+            if (pending?.kind === "pending") {
+              itemId = pending.article.externalId;
+              message = "This copy is already waiting to send.";
+              break;
+            }
             const id = yield* identity.next();
             const article = yield* Schema.decodeUnknownEffect(articleSchema)(
               {
@@ -164,10 +179,11 @@ export class Controller extends Context.Service<
             );
             const next = enqueue(state.items, article, command.binding);
             if (!next.ok) {
-              return yield* new CommandRefused({
-                message:
-                  "Outbox full (20 items or 6 MB). Remove items before capturing again. This page was not queued.",
-              });
+              ok = false;
+              reason = "full";
+              message =
+                "This browser has reached its limit of 20 items or 6 MB. Clear old receipts or remove a pending save, then try again.";
+              break;
             }
             state = { ...state, items: next.items };
             dirty = true;
@@ -200,6 +216,7 @@ export class Controller extends Context.Service<
             }
             break;
           }
+          case "marks":
           case "highlight": {
             const config = state.config;
             if (!config) {
@@ -221,18 +238,46 @@ export class Controller extends Context.Service<
                 message: "Allow access to this reader first.",
               });
             }
-            const keyId = yield* identity.next();
-            const result = yield* delivery.highlight(
-              config,
-              command.articleId,
-              {
-                text: command.text,
-                kind: "highlight",
-                ...(command.prefix ? { prefix: command.prefix } : {}),
-                ...(command.suffix ? { suffix: command.suffix } : {}),
-                clientKey: `marginalia:chromium:${keyId}`,
-              },
-            );
+            if (command.type === "marks") {
+              const result = yield* delivery.marks(config, command.articleId);
+              if (result.kind === "loaded") marks = result.marks;
+              else {
+                ok = false;
+                reason = result.kind;
+                message = "Couldn’t load your highlights.";
+                if (result.kind === "auth") {
+                  state = { ...state, authBlocked: true };
+                  dirty = true;
+                }
+              }
+              break;
+            }
+            if (
+              (command.highlightId && !command.note) ||
+              (command.note && !command.key)
+            ) {
+              return yield* new CommandRefused({
+                message: "Select the passage again before adding a note.",
+              });
+            }
+            if (new TextEncoder().encode(command.text).length > 32_000) {
+              return yield* new CommandRefused({
+                message: "Select a shorter passage and try again.",
+              });
+            }
+            const {
+              type: _type,
+              binding: _binding,
+              articleId,
+              key,
+              ...passage
+            } = command;
+            const keyId = key ?? (yield* identity.next());
+            const result = yield* delivery.highlight(config, articleId, {
+              ...passage,
+              kind: "highlight",
+              clientKey: `marginalia:chromium:${keyId}`,
+            });
             if (result.kind === "auth") {
               state = { ...state, authBlocked: true };
               dirty = true;
@@ -247,14 +292,16 @@ export class Controller extends Context.Service<
             } else if (result.kind === "not_found") {
               ok = false;
               reason = "not_found";
-              message = "That article is no longer in your library.";
+              message = command.note
+                ? "The reader couldn’t find this passage or doesn’t support browser notes yet."
+                : "That article is no longer in your library.";
             } else if (result.kind === "failed") {
               ok = false;
               reason = "failed";
               message = result.message;
             } else {
               highlight = result.receipt;
-              message = "Highlight saved.";
+              message = highlight.noteId ? "Note saved." : "Highlight saved.";
             }
             break;
           }
@@ -532,8 +579,9 @@ export class Controller extends Context.Service<
                   : value.externalId) === command.id,
             );
             if (!item) {
-              message = "Nothing to undo.";
-              undone = "removed";
+              message =
+                "This browser no longer has the receipt. Check your library.";
+              undone = "kept";
               break;
             }
             if (!config || item.binding !== config.binding) {
@@ -542,62 +590,12 @@ export class Controller extends Context.Service<
               undone = "kept";
               break;
             }
-            if (item.kind === "pending") {
-              const remove = () => {
-                state = {
-                  ...state,
-                  items: state.items.filter((value) => value !== item),
-                };
-                dirty = true;
-              };
-              if (!item.article.url) {
-                remove();
-                message = "Removed from the queue. It had no web address.";
-                undone = "removed";
-                break;
-              }
-              const found = yield* delivery.lookup(config, item.article.url);
-              if (found.kind === "none") {
-                remove();
-                message =
-                  "Removed from the queue. It never reached your library.";
-                undone = "removed";
-                break;
-              }
-              if (found.kind === "auth") {
-                state = { ...state, authBlocked: true };
-                dirty = true;
-                message =
-                  "Marginalia refused the saved token. Sign in again, then undo.";
-                undone = "failed";
-                break;
-              }
-              if (found.kind === "failed") {
-                message =
-                  "Couldn't check your library. The queued save is still here.";
-                undone = "failed";
-                break;
-              }
-              const result = yield* delivery.undo(config, found.page.articleId);
-              if (result === "deleted" || result === "missing") {
-                remove();
-                message = "Removed from your library.";
-                undone = "removed";
-              } else if (result === "has_notes") {
-                message =
-                  "You've written on this article, so it stays in your library.";
-                undone = "kept";
-              } else if (result === "auth") {
-                state = { ...state, authBlocked: true };
-                dirty = true;
-                message =
-                  "Marginalia refused the saved token. Sign in again, then undo.";
-                undone = "failed";
-              } else {
-                message =
-                  "Couldn't reach the reader. The article may still be there.";
-                undone = "failed";
-              }
+            if (item.kind === "pending" || !item.receipt.created) {
+              message =
+                item.kind === "pending"
+                  ? "This copy is still waiting. Cancel it in browser saves."
+                  : "This article was already in your library. It stays there.";
+              undone = "kept";
               break;
             }
             const result = yield* delivery.undo(config, item.receipt.articleId);
@@ -643,6 +641,19 @@ export class Controller extends Context.Service<
             message = "Retry requested with the original payload and identity.";
             break;
           }
+          case "cancelSend": {
+            const remaining = state.items.filter(
+              (item) =>
+                item.kind !== "pending" ||
+                item.article.externalId !== command.id,
+            );
+            dirty = remaining.length !== state.items.length;
+            if (dirty) state = { ...state, items: remaining };
+            message = dirty
+              ? "Canceled in this browser. Any copy already in your library stays there."
+              : "This copy is no longer waiting to send.";
+            break;
+          }
           case "remove":
             state = {
               ...state,
@@ -656,6 +667,19 @@ export class Controller extends Context.Service<
             dirty = true;
             message =
               "Local item removed. This does not delete a server article.";
+            break;
+          case "clearReceipts":
+            state = {
+              ...state,
+              items: state.items.filter(
+                (item) =>
+                  item.kind !== "saved" ||
+                  !command.ids.includes(item.externalId),
+              ),
+            };
+            dirty = true;
+            message =
+              "Receipts cleared. Your library and pending saves are unchanged.";
             break;
           case "clear":
             state = { ...state, items: [] };
@@ -710,7 +734,7 @@ export class Controller extends Context.Service<
           }
         }
         if (dirty) yield* storage.write(state).pipe(Effect.uninterruptible);
-        return {
+        const response = {
           ok,
           message,
           view: view(state),
@@ -724,6 +748,7 @@ export class Controller extends Context.Service<
           ...(itemId !== undefined ? { itemId } : {}),
           ...(reason !== undefined ? { reason } : {}),
         };
+        return marks === undefined ? response : { ...response, marks };
       }, serial.withPermit);
 
       return Controller.of({ execute });

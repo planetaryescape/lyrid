@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Marginalia Capture",
-  "version": "0.3.0",
-  "description": "Save what you read to Marginalia with one click.",
+  "version": "0.4.0",
+  "description": "Save articles and PDFs. Highlight passages and write notes on the original page. Find them again in Marginalia.",
   "minimum_chrome_version": "120",
   "permissions": [
     "activeTab",
@@ -45,6 +45,7 @@
   "web_accessible_resources": [
     {
       "resources": [
+        "note.html",
         "newsreader.woff2",
         "newsreader-italic.woff2",
         "dm-sans.woff2"
