@@ -9,7 +9,7 @@ import WebKit
     _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
   ) {
     guard message.frameInfo.isMainFrame, let url = message.frameInfo.request.url,
-      let reader, reader.server.contains(url), message.webView === reader.browser
+      let reader, reader.server.acceptsConnection(url), message.webView === reader.browser
     else { return }
     if let key = message.body as? String {
       reader.connected(key.isEmpty ? nil : reader.server.localKey(key))
@@ -32,7 +32,7 @@ struct ReplyProgress: Equatable {
     _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
   ) {
     guard message.frameInfo.isMainFrame, let url = message.frameInfo.request.url,
-      let reader, reader.server.contains(url), message.webView === reader.browser,
+      let reader, reader.server.acceptsConnection(url), message.webView === reader.browser,
       let part = message.body as? [String: String], let ticket = part["ticket"]
     else { return }
     reader.listeners[ticket]?(
@@ -183,10 +183,12 @@ extension AccountReader {
         reason: "This needs an online answer. You can change how Marginalia answers in Settings.")
     }
     let data: Data
+    let page = browser
     if let transport {
       data = try await transport(kind, path, args)
     } else {
-      guard let url = browser.url, server.contains(url), let remoteOwner = server.remoteKey(owner)
+      guard let url = page.url, server.acceptsConnection(url),
+        let remoteOwner = server.remoteKey(owner)
       else { throw ReaderError.login }
       let script = """
         if (location.origin !== expectedOrigin) return {lost: 'page'};
@@ -215,7 +217,7 @@ extension AccountReader {
       let ticket = ticket.isEmpty && path == "library:ask" ? UUID().uuidString : ticket
       do {
         let value = try await withTaskCancellationHandler {
-          try await browser.callAsyncJavaScript(
+          try await page.callAsyncJavaScript(
             script,
             arguments: [
               "kind": kind, "path": path, "input": args, "account": remoteOwner, "ticket": ticket,
@@ -224,11 +226,12 @@ extension AccountReader {
             ], in: nil, contentWorld: .page)
         } onCancel: {
           guard !ticket.isEmpty else { return }
-          Task { @MainActor [browser] in
-            _ = try? await browser.evaluateJavaScript(
+          Task { @MainActor in
+            _ = try? await page.evaluateJavaScript(
               "window.marginaliaRequests?.['\(ticket)']?.abort(); null")
           }
         }
+        guard browser === page else { throw ReaderError.login }
         let reply = value as? [String: String]
         if let reason = reply?["refusal"] { throw Refusal(reason: reason) }
         if reply?["lost"] != nil { throw ReaderError.unreachable }
@@ -247,12 +250,12 @@ extension AccountReader {
     {
       return try JSONDecoder().decode(T.self, from: data)
     }
-    guard self.owner == owner else { throw ReaderError.login }
+    guard self.owner == owner, browser === page else { throw ReaderError.login }
     if kind == "query" { try Task.checkCancellation() }
     do {
       guard data.count > 64_000 else { return try JSONDecoder().decode(T.self, from: data) }
       let reply = try await Self.decode(T.self, data)
-      guard self.owner == owner else { throw ReaderError.login }
+      guard self.owner == owner, browser === page else { throw ReaderError.login }
       return reply
     } catch ReaderError.login { throw ReaderError.login } catch {
       Self.log.error(

@@ -191,7 +191,7 @@ struct SignIn: View {
           heading
           Text(account.server.origin).font(.footnote).foregroundStyle(DeskColor.pencil)
           if account.missingBridge {
-            Problem("This address doesn’t serve /ios. Check the address or update your Marginalia web app.")
+            Problem(ServerCheck.missing.reason)
           }
           if !account.signedIn && !form.busy && !form.waiting
             && (form.step == .passkey || form.step == .password)
@@ -212,7 +212,9 @@ struct SignIn: View {
       .background(DeskColor.page.ignoresSafeArea())
       .foregroundStyle(DeskColor.ink)
       .toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+        ToolbarItem(placement: .cancellationAction) {
+          Button("Close") { dismiss() }.disabled(form.busy)
+        }
       }
       .onSubmit(next)
       .onChange(of: form.step) { _, step in
@@ -230,12 +232,10 @@ struct SignIn: View {
       }
     }
     .tint(DeskColor.ink)
-    .sheet(isPresented: $choosingServer) {
-      ReaderServerPicker { server in
-        guard account.select(server) else { return false }
-        form = SignInForm()
-        return true
-      }
+    .sheet(isPresented: $choosingServer) { ReaderServerPicker() }
+    .onChange(of: account.server) {
+      form = SignInForm()
+      focus = nil
     }
     .escape { if !form.busy { dismiss() } }
     .interactiveDismissDisabled(form.busy)

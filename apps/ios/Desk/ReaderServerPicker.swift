@@ -2,44 +2,67 @@ import SwiftUI
 
 struct ReaderServerPicker: View {
   @Environment(\.dismiss) private var dismiss
+  @Environment(AccountReader.self) private var account
   @State private var address = ""
+  @State private var checking: ReaderServer?
   @State private var problem: String?
-  let select: (ReaderServer) -> Bool
 
   var body: some View {
     NavigationStack {
       PaperForm {
         Section {
-          TextField("https://reader.example.com", text: $address)
+          TextField("https://read.example.org", text: $address)
             .keyboardType(.URL).plainInput()
-            .onSubmit { choose(address) }
-          Button("Use this server") { choose(address) }.disabled(address.trimmed.isEmpty)
+            .onSubmit { choose() }
+            .onChange(of: address) { problem = nil }
+          if let checking {
+            ProgressView("Checking \(checking.origin)…")
+          } else {
+            Button("Use this server", action: choose).disabled(address.trimmed.isEmpty)
+          }
           if let problem { Problem(problem) }
         } header: {
           Text("Reader address")
         } footer: {
-          Text("Use the website where you read Marginalia. Only choose a server you trust with your password and library. Custom servers use password sign-in.")
+          Text("Enter the web address of a Marginalia server you trust. You’ll sign in with your email and password. Each server keeps its own library.")
         }
-        Section {
-          Button("Use \(ReaderServer.hosted.origin)") { choose(ReaderServer.hosted.origin) }
+        if account.server != .hosted {
+          Section {
+            Button("Use \(ReaderServer.hosted.origin)") { checking = .hosted }
+          }
         }
       }
+      .disabled(checking != nil)
       .navigationTitle("Choose a server")
       .toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+        ToolbarItem(placement: .cancellationAction) {
+          Button("Cancel") {
+            checking = nil
+            dismiss()
+          }
+        }
+      }
+      .task(id: checking) {
+        guard let candidate = checking else { return }
+        do {
+          try await account.select(candidate)
+          dismiss()
+        } catch {
+          guard !Task.isCancelled else { return }
+          problem = error.told("Couldn’t reach this server. Check the address and your connection.")
+          checking = nil
+        }
       }
     }
+    .tint(DeskColor.ink)
   }
 
-  private func choose(_ address: String) {
-    guard let server = ReaderServer(address) else {
-      problem = "Enter an HTTPS address without a path, query, or login details."
+  private func choose() {
+    guard let server = ReaderServer.entered(address) else {
+      problem = "Enter an HTTPS address without a page path or sign-in details."
       return
     }
-    guard select(server) else {
-      problem = "Sign out before changing servers."
-      return
-    }
-    dismiss()
+    problem = nil
+    checking = server
   }
 }
