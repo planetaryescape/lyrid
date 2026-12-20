@@ -35,6 +35,11 @@ import XCTest
     let invite = "https://read.example.org/#invite=a-long-enough-invitation-token"
     XCTAssertEqual(SignInForm.invitation(in: invite, server: custom), "a-long-enough-invitation-token")
     XCTAssertNil(SignInForm.invitation(in: invite))
+    XCTAssertEqual(
+      custom.readingLists.absoluteString, "https://read.example.org/feeds?section=reading-lists")
+    XCTAssertEqual(
+      ReaderServer.hosted.readingLists.absoluteString,
+      "https://reader.bhekani.com/feeds?section=reading-lists")
     XCTAssertTrue(custom.contains(custom.root.appending(path: "ios")))
     XCTAssertFalse(custom.contains(ReaderServer.hosted.root))
     XCTAssertFalse(custom.contains(try XCTUnwrap(URL(string: "https://read.example.org:8443/ios"))))
@@ -255,10 +260,11 @@ final class DeskRouteTests: XCTestCase {
     XCTAssertEqual(search.text, "tea")
   }
 
-  func testStudyHelpAndSessionLinksStayInTheApp() {
+  func testTimedSessionsStayInTheAppAndTheWebResolvesUnknownDurations() {
     XCTAssertEqual(route("/help/deep-study"), .studyHelp)
     XCTAssertNil(route("/help/deep-study/other"))
-    XCTAssertEqual(route("/session/abc"), .desk)
+    XCTAssertEqual(route("/session/abc"), .web)
+    XCTAssertEqual(route("/feeds?section=reading-lists"), .web)
     XCTAssertEqual(route("/session/abc?m=10"), .time(10))
     XCTAssertEqual(route("/session/abc?m=25"), .time(20))
     XCTAssertEqual(route("/?m=3&session=abc"), .time(5))

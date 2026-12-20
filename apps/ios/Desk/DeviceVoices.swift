@@ -75,6 +75,9 @@ enum DeviceVoices {
     -> AVSpeechUtterance
   {
     let line = AVSpeechUtterance(string: text)
+    #if DEBUG
+      if ReadingAudioSession.muted { line.volume = 0 }
+    #endif
     line.voice = voice
     line.rate = min(AVSpeechUtteranceMaximumSpeechRate, AVSpeechUtteranceDefaultSpeechRate * rate)
     line.postUtteranceDelay = 0.22 / Double(rate)
@@ -83,8 +86,8 @@ enum DeviceVoices {
 }
 
 @MainActor @Observable
-final class VoicePreview: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
-  private var clip: AVAudioPlayer?
+final class VoicePreview: NSObject, AVSpeechSynthesizerDelegate {
+  private var clip: SpokenClip?
   private var request: Task<Void, Never>?
   private(set) var problem: String?
   var loading: Bool { request != nil }
@@ -119,32 +122,21 @@ final class VoicePreview: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDe
       do {
         let bytes = try await EnglishSpeech.shared.render(text, with: voice)
         guard let self, !Task.isCancelled else { return }
-        let audio = try AVAudioPlayer(data: bytes)
-        audio.delegate = self
-        audio.enableRate = true
-        audio.rate = rate
-        guard audio.prepareToPlay(), audio.play() else { throw ReaderError.service }
-        clip = audio
-        request = nil
+        let sample = SpokenClip(bytes, rate: rate)
+        sample.ended = { [weak self, weak sample] finished in
+          guard let self, self.clip === sample else { return }
+          self.stop()
+          if !finished { self.problem = "Playback stopped. Try another voice." }
+        }
+        clip = sample
+        try await sample.play()
+        if !Task.isCancelled { request = nil }
       } catch {
         guard !Task.isCancelled else { return }
-        self?.request = nil
+        self?.stop()
         self?.problem = "Couldn’t play the sample. Try another voice."
       }
     }
-  }
-
-  nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-    Task { @MainActor in
-      if clip === player {
-        clip = nil
-        if !flag { problem = "Playback stopped. Try another voice." }
-      }
-    }
-  }
-
-  nonisolated func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
-    audioPlayerDidFinishPlaying(player, successfully: false)
   }
 
   func stop() {

@@ -238,11 +238,16 @@ struct VoiceServiceForm: View {
         guard let bytes, ticket == attempt else { return }
         if player.playing { player.pause() }
         do {
-          let sound = try SpokenClip(bytes)
-          sound.ended = { if ticket == attempt { stop() } }
+          let sound = SpokenClip(bytes)
+          sound.ended = { finished in
+            guard ticket == attempt else { return }
+            stop()
+            if !finished { result = "Connected. The sample stopped. Try it in Account voice." }
+          }
           sample = sound
-          try sound.play()
+          try await sound.play()
         } catch {
+          guard ticket == attempt else { return }
           stop()
           result = "Connected. The sample couldn’t play. Try it in Account voice."
         }

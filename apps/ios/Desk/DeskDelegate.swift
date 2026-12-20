@@ -1,6 +1,10 @@
 import UIKit
 
 final class DeskDelegate: NSObject, UIApplicationDelegate {
+  func applicationDidReceiveMemoryWarning(_ application: UIApplication) {
+    Task { await OfflineModels.shared.releaseMemory(underPressure: true) }
+  }
+
   func application(
     _ application: UIApplication, configurationForConnecting session: UISceneSession,
     options: UIScene.ConnectionOptions
