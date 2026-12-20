@@ -11,12 +11,29 @@ struct EditionPane: Decodable, Equatable, Identifiable {
   let copyright: String
   let publisher: String
   let publisherUrl: String
+
+  var hasCredit: Bool {
+    guard !copyright.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+      !publisher.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+      let link = URL(string: publisherUrl), link.scheme == "https",
+      let host = link.host()?.lowercased(), !host.isEmpty
+    else { return false }
+    if id == 3034 { return true }
+    return (host == "www.lockman.org" || host == "lockman.org")
+      && copyright.localizedCaseInsensitiveContains("used by permission")
+  }
 }
 
 @MainActor @Observable final class EditionDisplay {
   struct Reading: Decodable {
     let panes: [EditionPane]
     let token: String
+
+    func permitsDisplay(_ ids: [Int], token requested: String) -> Bool {
+      token == requested && !ids.isEmpty && panes.count == ids.count
+        && Set(ids) == Set(panes.map(\.id))
+        && panes.allSatisfy { BibleEdition.mobileEditions[$0.id] != nil && $0.hasCredit }
+    }
   }
 
   private(set) var primary: EditionPane?
@@ -47,6 +64,12 @@ struct EditionPane: Decodable, Equatable, Identifiable {
         "action", "bibleReading:readComparison",
         ["reference": scripture.reference, "versionIds": ids, "displayToken": wanted])
       guard token == wanted, !Task.isCancelled else { return }
+      guard reading.permitsDisplay(ids, token: wanted) else {
+        throw Refusal(
+          reason:
+            "Couldn’t verify the edition and its credits. You can still read the World English Bible."
+        )
+      }
       loading = false
       primary = reading.panes.first { $0.id == selected }
       other = reading.panes.first { $0.id == comparing && $0.id != primary?.id }

@@ -109,6 +109,7 @@
         "@extractus/article-extractor": "^8.0.14",
         "@planetaryescape/epub-engine": "npm:@jsr/planetaryescape__epub-engine@0.0.3",
         "@xmldom/xmldom": "0.9.12",
+        "@youversion/platform-core": "3.3.0",
         "ai": "^6.0.27",
         "better-auth": "~1.6.15",
         "convex": "1.46.0",
@@ -797,6 +798,8 @@
     "@xtuc/ieee754": ["@xtuc/ieee754@1.2.0", "", {}, "sha512-DX8nKgqcGwsc0eJSqYt5lwP4DH5FlHnmuWWBRy7X0NcaGR0ZtuyeESgMwTYVEtxmsNGY+qit4QYT/MIYTOTPeA=="],
 
     "@xtuc/long": ["@xtuc/long@4.2.2", "", {}, "sha512-NuHqBY1PB/D8xU6s/thBgOAiAP7HOYDQ32+BFZILJ8ivkUkAHQnWfn6WhL79Owj1qmUnoN/YPhktdIoucipkAQ=="],
+
+    "@youversion/platform-core": ["@youversion/platform-core@3.3.0", "", { "dependencies": { "zod": "4.6.7" }, "peerDependencies": { "jsdom": "^24.0.0 || ^28.0.0" }, "optionalPeers": ["jsdom"] }, "sha512-T2kAkEOLqK8XmxqXIE6mraSdxMxh9STQUIPBolxQH/EqpsxPCTSKOlu0tLHNaGbgvH0lVdcPki27AhmSd7j+pw=="],
 
     "acorn": ["acorn@8.19.0", "", { "bin": { "acorn": "bin/acorn" } }, "sha512-oJlA3XiRm7Cyk6qFD2Jn8ak9B7jSy0qy00ADO3+8dpT0LSjFihQYv4C02LFCSYJV3Q37xYwwRy5m+IpIiUzqWw=="],
 
