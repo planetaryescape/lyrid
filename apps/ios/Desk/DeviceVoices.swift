@@ -5,7 +5,46 @@ import SwiftUI
 enum DeviceVoices {
   static let preference = "deviceVoiceID"
 
-  static var installed: [AVSpeechSynthesisVoice] {
+  struct Unavailable: Error {}
+  typealias Find = @Sendable (String, String) async throws -> AVSpeechSynthesisVoice?
+
+  private static let queue = DispatchQueue(
+    label: "xyz.planetaryescape.Marginalia.voices", qos: .userInitiated)
+
+  static func lookup<Value: Sendable>(
+    within timeout: Duration = .seconds(12), _ value: @escaping @Sendable () -> Value
+  ) async throws -> Value {
+    try Task.checkCancellation()
+    let (stream, reply) = AsyncStream<Value>.makeStream()
+    let work = DispatchWorkItem {
+      reply.yield(value())
+      reply.finish()
+    }
+    let deadline = Task {
+      try await Task.sleep(for: timeout)
+      reply.finish()
+    }
+    defer {
+      work.cancel()
+      deadline.cancel()
+    }
+    queue.async(execute: work)
+    var iterator = stream.makeAsyncIterator()
+    let result = await iterator.next()
+    try Task.checkCancellation()
+    guard let result else { throw Unavailable() }
+    return result
+  }
+
+  static let find: Find = { text, selected in
+    try await lookup { best(for: text, selected: selected) }
+  }
+
+  static func choices() async throws -> [InstalledVoiceChoice] {
+    try await lookup { choices(installed) }
+  }
+
+  private static var installed: [AVSpeechSynthesisVoice] {
     AVSpeechSynthesisVoice.speechVoices().filter { $0.voiceTraits.isEmpty }
   }
 
@@ -22,7 +61,7 @@ enum DeviceVoices {
     } ?? code
   }
 
-  static func best(for excerpt: String, selected: String) -> AVSpeechSynthesisVoice? {
+  private static func best(for excerpt: String, selected: String) -> AVSpeechSynthesisVoice? {
     if !selected.isEmpty, let preferred = AVSpeechSynthesisVoice(identifier: selected) {
       return preferred
     }
@@ -44,7 +83,7 @@ enum DeviceVoices {
     } ?? fallback
   }
 
-  static func choices(
+  private static func choices(
     _ voices: [AVSpeechSynthesisVoice], preferred: [String] = Locale.preferredLanguages
   ) -> [InstalledVoiceChoice] {
     func order(_ voice: AVSpeechSynthesisVoice) -> (Int, Int, Int, String, String) {
@@ -88,7 +127,8 @@ enum DeviceVoices {
 @MainActor @Observable
 final class VoicePreview: NSObject, AVSpeechSynthesizerDelegate {
   private var clip: SpokenClip?
-  private var request: Task<Void, Never>?
+  private(set) var request: Task<Void, Never>?
+  @ObservationIgnored var findVoice = DeviceVoices.find
   private(set) var problem: String?
   var loading: Bool { request != nil }
   var clipActive: Bool { loading || clip != nil }
@@ -110,10 +150,20 @@ final class VoicePreview: NSObject, AVSpeechSynthesizerDelegate {
       sample(voice: local, text: text, rate: rate)
       return
     }
-    let voice = DeviceVoices.best(for: text, selected: selected)
-    let sample = DeviceVoices.utterance(text, voice: voice, rate: rate)
-    line = sample
-    speaker.speak(sample)
+    request = Task { [weak self, findVoice] in
+      do {
+        let voice = try await findVoice(text, selected)
+        guard let self, !Task.isCancelled else { return }
+        let sample = DeviceVoices.utterance(text, voice: voice, rate: rate)
+        request = nil
+        line = sample
+        speaker.speak(sample)
+      } catch {
+        guard !Task.isCancelled else { return }
+        self?.request = nil
+        self?.problem = "The device voice didn’t respond. Try another voice."
+      }
+    }
   }
 
   private func sample(voice: EnglishVoice, text: String, rate: Float) {
@@ -162,16 +212,49 @@ final class VoicePreview: NSObject, AVSpeechSynthesizerDelegate {
   }
 }
 
-struct InstalledVoiceChoice: Identifiable {
+struct InstalledVoiceChoice: Identifiable, Sendable {
   let id: String
   let name: String
   let detail: String
   var available = true
 }
 
+@MainActor @Observable final class DeviceVoiceMenu {
+  private(set) var voices = DeviceVoiceMenu.included
+  private(set) var failed = false
+  private(set) var request: Task<Void, Never>?
+  static let included =
+    [
+      InstalledVoiceChoice(
+        id: "", name: "Automatic",
+        detail: "Maeve for English, an installed voice for other languages")
+    ]
+    + EnglishVoice.allCases.map {
+      InstalledVoiceChoice(id: $0.rawValue, name: $0.rawValue, detail: $0.accent)
+    }
+
+  func refresh(
+    _ load: @escaping @Sendable () async throws -> [InstalledVoiceChoice] = {
+      try await DeviceVoices.choices()
+    }
+  ) {
+    guard request == nil else { return }
+    failed = false
+    request = Task { [weak self] in
+      defer { self?.request = nil }
+      do {
+        let found = try await load()
+        self?.voices = Self.included + found
+      } catch {
+        self?.failed = true
+      }
+    }
+  }
+}
+
 struct InstalledVoiceList: View {
   let title: String
-  let voices: [InstalledVoiceChoice]
+  let menu: DeviceVoiceMenu
   let selected: String
   let preview: VoicePreview
   let guidance: String
@@ -184,6 +267,7 @@ struct InstalledVoiceList: View {
   @State private var sampling: String?
 
   private var results: [InstalledVoiceChoice] {
+    let voices = menu.voices
     let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
     if query.isEmpty { return voices }
     return voices.filter { "\($0.name) \($0.detail)".localizedStandardContains(query) }
@@ -228,16 +312,26 @@ struct InstalledVoiceList: View {
           Text(guidance).textCase(nil).foregroundStyle(DeskColor.muted)
         }
       }
+      if menu.request != nil {
+        ProgressView("Finding installed voices…")
+      } else if menu.failed {
+        VStack(alignment: .leading, spacing: 8) {
+          Text("Couldn’t load installed voices. The four English voices are still available.")
+          Button("Try again") { menu.refresh() }
+        }
+      }
     }
     .navigationTitle(title)
     .navigationBarTitleDisplayMode(.inline)
     .searching($search, prompt: "Find a voice")
     .overlay {
-      if results.isEmpty { PaperBlank(search: search) }
+      if results.isEmpty && menu.request == nil && !menu.failed { PaperBlank(search: search) }
     }
     .onDisappear { preview.stop() }
     .onChange(of: search) { preview.stop() }
-    .onChange(of: phase) { if phase != .active { preview.stop() } }
+    .onChange(of: phase, initial: true) {
+      if phase == .active { menu.refresh() } else { preview.stop() }
+    }
     .onChange(of: player.rate) { preview.stop() }
     .onChange(of: player.playing) { if player.playing { preview.stop() } }
   }
@@ -275,14 +369,15 @@ struct DeviceVoicePicker: View {
   @AppStorage(DeviceVoices.preference) private var selected = ""
   @Environment(Narrator.self) private var player
   let preview: VoicePreview
-  @State private var voices = [InstalledVoiceChoice]()
+  @State private var menu = DeviceVoiceMenu()
   @Environment(\.scenePhase) private var phase
 
   var body: some View {
-    let current = voices.first { $0.id == selected }
+    let current = menu.voices.first { $0.id == selected }
+    let missing = menu.request != nil || menu.failed ? "Installed voice" : "Voice unavailable"
     NavigationLink {
       InstalledVoiceList(
-        title: "Device voice", voices: voices, selected: selected, preview: preview,
+        title: "Device voice", menu: menu, selected: selected, preview: preview,
         guidance: "Tap the speaker to listen. Tap a name to use that voice.",
         sample: { preview.play(selected: $0, rate: player.rate) },
         choose: {
@@ -290,7 +385,7 @@ struct DeviceVoicePicker: View {
           player.chooseDeviceVoice($0)
         })
     } label: {
-      LabeledContent("Device voice", value: current?.name ?? "Voice unavailable")
+      LabeledContent("Device voice", value: current?.name ?? missing)
     }
     .accessibilityIdentifier("listen.deviceVoice")
     .onChange(of: player.rate) { preview.stop() }
@@ -300,15 +395,7 @@ struct DeviceVoicePicker: View {
         preview.stop()
         return
       }
-      voices =
-        [
-          InstalledVoiceChoice(
-            id: "", name: "Automatic",
-            detail: "Maeve for English, an installed voice for other languages")
-        ]
-        + EnglishVoice.allCases.map {
-          InstalledVoiceChoice(id: $0.rawValue, name: $0.rawValue, detail: $0.accent)
-        } + DeviceVoices.choices(DeviceVoices.installed)
+      if !DeviceVoiceMenu.included.contains(where: { $0.id == selected }) { menu.refresh() }
     }
     Button {
       if preview.playing {

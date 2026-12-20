@@ -36,6 +36,80 @@ import AVFoundation
     return account
   }
 
+  func testInstalledVoicesNeverWaitOnTheMainThread() async throws {
+    let main = try await DeviceVoices.lookup { Thread.isMainThread }
+    XCTAssertFalse(main)
+  }
+
+  func testASlowVoiceSearchCanTimeOutAndBeTriedAgain() async throws {
+    let never = DispatchSemaphore(value: 0)
+    do {
+      _ = try await DeviceVoices.lookup(within: .milliseconds(80)) {
+        _ = never.wait(timeout: .now() + 4)
+        return "Too late"
+      }
+      XCTFail("The search should time out")
+    } catch is DeviceVoices.Unavailable {}
+    never.signal()
+    let result = try await DeviceVoices.lookup { "Ready" }
+    XCTAssertEqual(result, "Ready")
+  }
+
+  func testBundledChoicesStayAvailableWhenTheVoiceListFails() async throws {
+    let menu = DeviceVoiceMenu()
+    let expected = ["", "Maeve", "Hugh", "Zoey", "Miles"]
+    XCTAssertEqual(menu.voices.map(\.id), expected)
+    menu.refresh { throw DeviceVoices.Unavailable() }
+    await menu.request?.value
+    XCTAssertTrue(menu.failed)
+    XCTAssertEqual(menu.voices.map(\.id), expected)
+    menu.refresh { [.init(id: "a", name: "A", detail: "English")] }
+    await menu.request?.value
+    XCTAssertFalse(menu.failed)
+    XCTAssertEqual(menu.voices.map(\.id), expected + ["a"])
+  }
+
+  func testStoppingWhileFindingAVoiceDoesNotStartAPreview() async throws {
+    let preview = VoicePreview()
+    let search = AsyncStream<Void>.makeStream()
+    let started = AsyncStream<Void>.makeStream()
+    preview.findVoice = { _, _ in
+      started.continuation.yield(())
+      for await _ in search.stream { break }
+      throw DeviceVoices.Unavailable()
+    }
+    preview.play(selected: "system", rate: 1)
+    for await _ in started.stream { break }
+    let pending = try XCTUnwrap(preview.request)
+    preview.stop()
+    search.continuation.finish()
+    await pending.value
+    XCTAssertNil(preview.problem)
+    XCTAssertFalse(preview.playing)
+  }
+
+  func testAStalledInstalledVoiceLeavesTheReaderAtTheParagraph() async throws {
+    let player = Narrator()
+    defer { player.stop() }
+    player.activate = { _ in }
+    player.release = { _ in }
+    player.findVoice = { _, _ in throw DeviceVoices.Unavailable() }
+    let story = Story(title: "The ferry", paragraphs: ["One.", "Two."])
+    player.story = story
+    player.index = 1
+    player.chooseDeviceVoice("system")
+    player.resume()
+    let deadline = ContinuousClock.now + .seconds(2)
+    while player.failure == nil, ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTAssertNotNil(player.failure)
+    XCTAssertFalse(player.preparing)
+    XCTAssertFalse(player.playing)
+    XCTAssertEqual(player.story?.id, story.id)
+    XCTAssertEqual(player.index, 1)
+  }
+
   func testPreviewsDoNotSendAnyTextOrArticleID() async {
     let (samples, account, player) = (samples(), reader(), Narrator())
     samples.toggle("heart", account, player)
