@@ -138,7 +138,7 @@ struct ReaderSettings: View {
         Picker("Answer with", selection: $deviceOnly) {
           Text("Online, then on device").tag(false)
           Text("This device only").tag(true)
-        }
+        }.followsTheme()
         Toggle("Suggest thoughts in the margin", isOn: $suggestions)
       } header: {
         Text("Ask and Define")
@@ -319,7 +319,7 @@ struct ReaderSettings: View {
       Text(name)
     } currentValueLabel: {
       Text(visible.map(catalogue.short) ?? "Automatic")
-    }
+    }.followsTheme()
   }
 
   private func setModel(_ chosen: String, role: String) {
@@ -349,7 +349,7 @@ struct ReaderSettings: View {
           Text("Articles only").tag("articles")
           Text("Articles and Bible").tag("mixed")
           Text("Bible only").tag("bible")
-        }
+        }.followsTheme()
         if !translations.isEmpty {
           Picker(
             "Translation",
@@ -359,7 +359,7 @@ struct ReaderSettings: View {
               Text(translation.available ? translation.name : "\(translation.name), not available")
                 .tag(translation.code).disabled(!translation.available)
             }
-          }
+          }.followsTheme()
         }
       }
     }
