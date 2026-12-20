@@ -1,7 +1,7 @@
 "use client";
 import { api } from "@marginalia/backend/convex/_generated/api";
 import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
-import { usePaginatedQuery } from "convex/react";
+import { usePaginatedQuery, useQuery } from "convex/react";
 import { useEffect, useMemo } from "react";
 import { useOffline, useOfflineArticle } from "./offline/context";
 import {
@@ -13,6 +13,31 @@ import {
 import type { OfflineThread } from "./offline/types";
 import type { ThreadPreview } from "./reader-previews";
 
+type Positioned = { _id: string; articleId: string; unitIndex?: number };
+
+function missingLink(
+  id: string | null,
+  rows: Positioned[] | undefined,
+  enabled: boolean,
+): id is string {
+  return Boolean(enabled && id && !rows?.some((row) => row._id === id));
+}
+
+function includeLink<T extends Positioned>(
+  rows: T[],
+  linked: T | null | undefined,
+  articleId: string,
+  unitIndex: number | undefined,
+) {
+  if (
+    !linked ||
+    linked.articleId !== articleId ||
+    linked.unitIndex !== unitIndex
+  )
+    return rows;
+  return rows.some((row) => row._id === linked._id) ? rows : [linked, ...rows];
+}
+
 /** Reader-page seam: skip until article classification and book unit resolve.
  * The first page immediately supplies margin text/anchors, not empty markers.
  * Do not treat the loaded lengths as exact counts when `hasMore` is true. */
@@ -20,6 +45,8 @@ export function useReaderPreviews(
   articleId: Id<"articles">,
   unitIndex: number | undefined,
   enabled: boolean,
+  noteId: string | null,
+  markId: string | null,
 ) {
   const { status, outbox, refreshItem } = useOffline();
   const offline = useOfflineArticle(articleId, unitIndex ?? null);
@@ -84,6 +111,10 @@ export function useReaderPreviews(
     unitIndex,
   ]);
 
+  const linkedNote = useQuery(
+    api.userNotes.getPreviewById,
+    missingLink(noteId, liveNotes, enabled) ? { noteId } : "skip",
+  );
   const effectiveNotes = useMemo(() => {
     const base =
       liveNotes ??
@@ -91,8 +122,10 @@ export function useReaderPreviews(
         ? (cachedSource.notes as unknown as typeof notes.results)
         : undefined);
     if (base === undefined) return undefined;
-    return applyNoteOverlay(base, outbox, articleId, unitIndex);
+    const rows = includeLink(base, linkedNote, articleId, unitIndex);
+    return applyNoteOverlay(rows, outbox, articleId, unitIndex);
   }, [
+    linkedNote,
     liveNotes,
     status.isOfflineMode,
     cachedSource,
@@ -101,6 +134,12 @@ export function useReaderPreviews(
     unitIndex,
   ]);
 
+  const highlightId =
+    effectiveNotes?.find((n) => n._id === noteId)?.highlightId ?? markId;
+  const linkedMark = useQuery(
+    api.highlights.getPresentationById,
+    missingLink(highlightId, liveMarks, enabled) ? { highlightId } : "skip",
+  );
   const effectiveMarks = useMemo(() => {
     const base =
       liveMarks ??
@@ -108,8 +147,10 @@ export function useReaderPreviews(
         ? (cachedSource.highlights as unknown as typeof marks.results)
         : undefined);
     if (base === undefined) return undefined;
-    return applyHighlightOverlay(base, outbox, articleId, unitIndex);
+    const rows = includeLink(base, linkedMark, articleId, unitIndex);
+    return applyHighlightOverlay(rows, outbox, articleId, unitIndex);
   }, [
+    linkedMark,
     liveMarks,
     status.isOfflineMode,
     cachedSource,

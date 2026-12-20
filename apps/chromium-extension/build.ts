@@ -9,6 +9,7 @@ const result = await Bun.build({
     "src/card.ts",
     "src/extract.ts",
     "src/options.ts",
+    "src/note.ts",
   ],
   outdir: "dist",
   target: "browser",
@@ -16,7 +17,13 @@ const result = await Bun.build({
   minify: true,
 });
 if (!result.success) throw new Error("Extension bundle failed");
-for (const name of ["manifest.json", "options.html", "options.css"]) {
+for (const name of [
+  "manifest.json",
+  "options.html",
+  "options.css",
+  "note.html",
+  "note.css",
+]) {
   await copyFile(
     `${import.meta.dir}/${name}`,
     `${import.meta.dir}/dist/${name}`,

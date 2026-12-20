@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { secondReaderTest } from "../test/owner";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
+import type { ExternalNote } from "./lib/externalApi";
 import { storedSha256AsHex } from "./lib/uploadFingerprint";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -382,6 +383,215 @@ describe("knowing and undoing an extension save", () => {
       },
     );
     expect(refusedDelete.status).toBe(404);
+  });
+
+  it("keeps a passage and a private reader note together across retries and devices", async () => {
+    const { t, reader, owner } = await secondReaderTest(modules);
+    const { token } = await reader.action(api.apiTokens.create, {
+      name: "Browser",
+    });
+    const other = await owner.action(api.apiTokens.create, {
+      name: "Another browser",
+    });
+    const { articleId } = await (
+      await send(t, token, {
+        ...EXTENSION_ARTICLE,
+        html: "<p>We heard the bell before dawn.</p><p>First the bell, then the bell again.</p>",
+      })
+    ).json();
+    const path = `/api/v1/articles/${articleId}`;
+    const write = (body: ExternalNote, key = token) =>
+      t.fetch(`${path}/notes`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${key}`,
+        },
+        body: JSON.stringify(body),
+      });
+    const input = {
+      text: "the bell",
+      prefix: "then",
+      suffix: "again.",
+      note: 'A reminder <for me> & her.\n"Time"',
+      clientKey: "marginalia:chromium:note-1",
+    };
+    expect((await write(input, other.token)).status).toBe(404);
+    expect((await write({ ...input, note: "  " })).status).toBe(400);
+    expect((await write({ ...input, clientKey: "" })).status).toBe(400);
+    expect((await write({ ...input, note: "n".repeat(12_001) })).status).toBe(
+      400,
+    );
+    expect((await write({ ...input, text: "Navigation" })).status).toBe(422);
+    expect((await write({ ...input, prefix: "", suffix: "" })).status).toBe(
+      422,
+    );
+    expect(
+      await reader.query(api.highlights.listByArticle, { articleId }),
+    ).toHaveLength(0);
+    expect(
+      await reader.query(api.userNotes.listByArticle, { articleId }),
+    ).toHaveLength(0);
+
+    const saved = await write(input);
+    expect(saved.status).toBe(201);
+    const receipt = await saved.json();
+    expect(receipt).toMatchObject({
+      articleId,
+      id: expect.any(String),
+      noteId: expect.any(String),
+      text: input.text,
+      paragraphIndex: 1,
+      occurrence: 1,
+      created: true,
+    });
+    const retry = await write(input);
+    expect(retry.status).toBe(200);
+    expect(await retry.json()).toEqual({ ...receipt, created: false });
+    expect((await write({ ...input, note: "Changed" })).status).toBe(409);
+    const notes = await reader.query(api.userNotes.listByArticle, {
+      articleId,
+    });
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toMatchObject({
+      _id: receipt.noteId,
+      highlightId: receipt.id,
+      selectedText: input.text,
+      paragraphIndex: 1,
+      occurrence: 1,
+      contentPlain: input.note,
+      content:
+        "<p>A reminder &lt;for me&gt; &amp; her.<br>&quot;Time&quot;</p>",
+    });
+    expect(
+      await reader.query(api.userNotes.listPreviewsByArticle, {
+        articleId,
+        paginationOpts: { cursor: null, numItems: 10 },
+      }),
+    ).toMatchObject({
+      page: [
+        {
+          _id: receipt.noteId,
+          paragraphIndex: 1,
+          occurrence: 1,
+          contentPlain: input.note,
+        },
+      ],
+    });
+    expect(
+      await owner.query(api.highlights.getPresentationById, {
+        highlightId: receipt.id,
+      }),
+    ).toBeNull();
+    expect(
+      await reader.query(api.highlights.getPresentationById, {
+        highlightId: "bad-id",
+      }),
+    ).toBeNull();
+    expect(
+      await reader.query(api.highlights.getPresentationById, {
+        highlightId: receipt.id,
+      }),
+    ).toMatchObject({
+      _id: receipt.id,
+      text: input.text,
+      paragraphIndex: 1,
+      occurrence: 1,
+    });
+    expect(
+      await owner.query(api.userNotes.getPreviewById, {
+        noteId: receipt.noteId,
+      }),
+    ).toBeNull();
+    expect(
+      await reader.query(api.userNotes.getPreviewById, { noteId: "bad-id" }),
+    ).toBeNull();
+    expect(
+      await reader.query(api.userNotes.getPreviewById, {
+        noteId: receipt.noteId,
+      }),
+    ).toMatchObject({
+      _id: receipt.noteId,
+      highlightId: receipt.id,
+      paragraphIndex: 1,
+      occurrence: 1,
+    });
+    const restored = await t.fetch(`${path}/highlights?anchors=1`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const response = await restored.json();
+    expect(response.highlights).toEqual([
+      {
+        id: receipt.id,
+        kind: "highlight",
+        text: input.text,
+        paragraphIndex: 1,
+        occurrence: 1,
+        paragraphHash: expect.stringMatching(/^[0-9a-f]{64}$/),
+        createdAt: expect.any(Number),
+      },
+    ]);
+    expect(JSON.stringify([response, receipt])).not.toContain("A reminder");
+    expect(JSON.stringify(response)).not.toContain("First the");
+    expect((await undo(t, token, articleId)).status).toBe(409);
+    await reader.mutation(api.userNotes.update, {
+      noteId: receipt.noteId,
+      content: "<p>Edited.</p>",
+      contentPlain: "Edited.",
+    });
+    expect((await write(input)).status).toBe(409);
+    expect(
+      await reader.query(api.userNotes.listByArticle, { articleId }),
+    ).toMatchObject([{ contentPlain: "Edited." }]);
+  });
+
+  it("writes against an existing reader underline without moving it or making a second mark", async () => {
+    const { t, reader } = await secondReaderTest(modules);
+    const { token } = await reader.action(api.apiTokens.create, {
+      name: "Browser",
+    });
+    const { articleId } = await (
+      await send(t, token, EXTENSION_ARTICLE)
+    ).json();
+    const text = "shipped the same window";
+    const highlightId = await reader.mutation(api.highlights.create, {
+      articleId,
+      kind: "underline",
+      text,
+      paragraphIndex: 0,
+    });
+    const write = (body: ExternalNote) =>
+      t.fetch(`/api/v1/articles/${articleId}/notes`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(body),
+      });
+    const input = {
+      text,
+      highlightId,
+      note: "Keep this",
+      clientKey: "marginalia:chromium:note-underlined",
+    };
+    expect((await write({ ...input, highlightId: "bad-id" })).status).toBe(404);
+    expect((await write({ ...input, text: "other" })).status).toBe(409);
+    const response = await write(input);
+    expect(response.status).toBe(201);
+    expect(await response.json()).toMatchObject({
+      id: highlightId,
+      noteId: expect.any(String),
+      created: false,
+      kind: "underline",
+    });
+    expect((await write(input)).status).toBe(200);
+    expect(
+      await reader.query(api.highlights.listByArticle, { articleId }),
+    ).toHaveLength(1);
+    expect(
+      await reader.query(api.userNotes.listByArticle, { articleId }),
+    ).toHaveLength(1);
   });
 
   it("saves links with SSRF guards, deduplicates with tab saves, and upgrades placeholders in place", async () => {

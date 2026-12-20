@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AnswerUnfold } from "@/components/note-unfold";
 import { getParagraphs, useParagraphs } from "./paragraphs";
+import { findSavedRange, rangeText } from "./text-range";
 
 let root: Root;
 let version = 0;
@@ -90,6 +91,20 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   vi.unstubAllGlobals();
+});
+
+it("keeps a marked passage across adjacent paragraphs without merging words", async () => {
+  await render(undefined);
+  const body = document.querySelector<HTMLElement>("[data-article-body]")!;
+  const range = findSavedRange(
+    body,
+    "the piece. Second paragraph",
+    body.querySelector("p"),
+  );
+  expect(range && rangeText(range)).toBe("the piece. Second paragraph");
+  const before = body.textContent;
+  await settle();
+  expect(body.textContent).toBe(before);
 });
 
 describe("the opening letter", () => {

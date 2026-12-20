@@ -1,7 +1,7 @@
 "use client";
 import { type RefObject, useEffect, useRef, useState } from "react";
 import { getArticleBody } from "@/lib/paragraphs";
-import { findTextRange } from "@/lib/text-range";
+import { findSavedRange } from "@/lib/text-range";
 
 /**
  * Scrolls the article to the passage a `?quote=` link names, once per quote.
@@ -17,7 +17,11 @@ export function useQuoteLanding(
   quote: string | null,
   version: number,
   paragraphIndex: number | null = null,
+  occurrence?: number,
 ) {
+  const target = quote
+    ? JSON.stringify([quote, paragraphIndex, occurrence])
+    : null;
   const landed = useRef<string | null>(null);
   const [landedQuote, setLandedQuote] = useState<string | null>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `version` signals the article was re-tagged
@@ -27,7 +31,7 @@ export function useQuoteLanding(
       setLandedQuote(null);
       return;
     }
-    if (landed.current === quote) return;
+    if (landed.current === target) return;
     const body = getArticleBody(containerRef.current);
     if (!body) return;
     // Prefer the saved paragraph (0-based, `data-para` is 1-based) when the quote repeats
@@ -37,16 +41,16 @@ export function useQuoteLanding(
         : body.querySelector<HTMLElement>(
             `[data-para="${paragraphIndex + 1}"]`,
           );
-    const range = findTextRange(body, quote, preferred);
+    const range = findSavedRange(body, quote, preferred, occurrence);
     if (!range) return;
-    landed.current = quote;
-    setLandedQuote(quote);
+    landed.current = target;
+    setLandedQuote(target);
     const node = range.startContainer;
     const el = node instanceof Element ? node : node.parentElement;
     // A deep link lands where the reader is starting, so there is no smooth scroll to follow.
     el?.scrollIntoView({ block: "center", behavior: "instant" });
-  }, [containerRef, quote, version, paragraphIndex]);
-  return quote !== null && landedQuote === quote;
+  }, [containerRef, quote, version, paragraphIndex, occurrence, target]);
+  return target !== null && landedQuote === target;
 }
 
 /**

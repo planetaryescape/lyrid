@@ -27,6 +27,19 @@ import XCTest
     try? FileManager.default.removeItem(at: folder)
   }
 
+  func testShortBrowserSelectionNeedsItsParagraphAndExactWordBoundary() async throws {
+    var story = Story(title: "Sky", paragraphs: ["A new", "day.", "A new", "day."])
+    let row = AccountMark(_id: "m", text: "new day", paragraphIndex: 2, kind: "highlight")
+    var state = ReaderSync(article: "id")
+    try await reader.exchangeInk(&story, state: &state, rows: [row])
+    XCTAssertEqual(story.markedParagraphs, [2, 3])
+    XCTAssertEqual(story.strokes(2).first?.text, "new")
+    XCTAssertEqual(story.strokes(3).first?.text, "day")
+    XCTAssertNil(story.span(of: "new day", near: nil))
+    XCTAssertNil(story.span(of: "newday", near: 2))
+    XCTAssertNil(story.span(of: "ne wday", near: 2))
+  }
+
   func testAWebsiteMarkAcrossParagraphsShowsInEachOne() async throws {
     for quote in [
       "sang all morning. Nobody came. The tea", "sang all morning.Nobody came.The tea",

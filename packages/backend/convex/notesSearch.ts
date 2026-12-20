@@ -53,22 +53,24 @@ export const find = query({
         hit.kind === "note"
           ? {
               kind: "note" as const,
-              id: hit.row._id as string,
+              id: hit.row._id,
               articleId: hit.row.articleId,
               articleTitle: article.title,
               text: trim(hit.row.contentPlain),
               quote: hit.row.selectedText,
-              paragraphIndex: undefined,
+              paragraphIndex: hit.row.paragraphIndex,
+              occurrence: hit.row.occurrence,
               unitIndex: hit.row.unitIndex,
             }
           : {
               kind: "highlight" as const,
-              id: hit.row._id as string,
+              id: hit.row._id,
               articleId: hit.row.articleId,
               articleTitle: article.title,
               text: trim(hit.row.text),
               quote: hit.row.text,
               paragraphIndex: hit.row.paragraphIndex,
+              occurrence: hit.row.occurrence,
               unitIndex: hit.row.unitIndex,
             },
       );

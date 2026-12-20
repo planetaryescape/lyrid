@@ -5,6 +5,7 @@ import {
   PermissionUnavailable,
   ReaderPermission,
 } from "./authority";
+import { readerPermission } from "./reader-permission";
 import {
   CaptureStorage,
   decodeState,
@@ -46,7 +47,8 @@ export const permissionLayer = Layer.succeed(
   ReaderPermission.of({
     contains: (origin) =>
       Effect.tryPromise({
-        try: () => chrome.permissions.contains({ origins: [`${origin}/*`] }),
+        try: () =>
+          chrome.permissions.contains({ origins: [readerPermission(origin)] }),
         catch: () => new PermissionUnavailable(),
       }),
   }),

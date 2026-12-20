@@ -46,6 +46,12 @@ function tagParagraphs(body: HTMLElement): HTMLElement[] {
   }
   leaves.forEach((el, i) => {
     const label = String(i + 1);
+    if (
+      i > 0 &&
+      el.previousSibling instanceof Element &&
+      !el.previousSibling.matches(UI_HOST)
+    )
+      el.before(" ");
     if (el.dataset.para !== label) el.dataset.para = label;
   });
   const author = body

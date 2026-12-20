@@ -132,6 +132,9 @@ struct AccountNote: Codable, Equatable {
   var annotationId: String?
   var createdAt: Double?
   var clientKey: String?
+  var paragraphIndex: Int?
+  var occurrence: Int?
+  var highlightId: String?
 }
 
 struct AccountMark: Decodable {
@@ -253,15 +256,25 @@ extension Story {
     return copy
   }
 
+  func place(of note: AccountNote) -> Int? {
+    guard !note.selectedText.isEmpty else { return nil }
+    if let id = note.highlightId, let mark = ink?.values.first(where: { $0.remote == id }),
+      paragraphs.indices.contains(mark.paragraph)
+    {
+      return mark.paragraph
+    }
+    return anchor(note.selectedText, at: native(note.paragraphIndex))
+  }
+
   func accountNotes(at index: Int) -> [AccountNote] {
     (sync?.noteRows ?? []).filter {
-      $0.annotationId == nil && !$0.selectedText.isEmpty && anchor($0.selectedText) == index
+      $0.annotationId == nil && place(of: $0) == index
     }
   }
 
   var articleNotes: [AccountNote] {
     (sync?.noteRows ?? []).filter {
-      $0.annotationId == nil && ($0.selectedText.isEmpty || anchor($0.selectedText) == nil)
+      $0.annotationId == nil && place(of: $0) == nil
     }
   }
 
