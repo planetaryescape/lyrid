@@ -127,6 +127,21 @@ import XCTest
     return found
   }
 
+  func tapPassage(_ words: String, file: StaticString = #filePath, line: UInt = #line) {
+    let paragraph = passage(words, file: file, line: line)
+    let window = app.frame
+    let visible = paragraph.frame.intersection(window)
+    let bar = app.navigationBars.firstMatch
+    let top = bar.exists ? max(visible.minY, bar.frame.maxY) : visible.minY
+    guard !visible.isEmpty, top < visible.maxY else {
+      XCTFail("\(words) is outside the visible page", file: file, line: line)
+      return
+    }
+    let offset = CGVector(
+      dx: visible.midX - window.minX, dy: (top + visible.maxY) / 2 - window.minY)
+    app.coordinate(withNormalizedOffset: .zero).withOffset(offset).tap()
+  }
+
   func option(_ label: String, tapping: Bool = true) {
     app.navigationBars.buttons["Article options"].tap()
     let short = label.replacingOccurrences(of: "Open original", with: "Original")
