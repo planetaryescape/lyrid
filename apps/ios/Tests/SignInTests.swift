@@ -160,12 +160,11 @@ import XCTest
 @MainActor final class AccountSettingsTests: XCTestCase {
   private var sent = [String]()
 
-  private func account(_ replies: [String: String], refuse: String? = nil) -> AccountReader {
+  private func account(_ replies: [String: String]) -> AccountReader {
     let account = AccountReader(preferences: UserDefaults(suiteName: UUID().uuidString)!)
     account.owner = "reader"
     account.transport = { kind, path, _ in
       self.sent.append("\(kind) \(path)")
-      if let refuse { throw Refusal(reason: refuse) }
       guard let reply = replies[path] else { throw ReaderError.service }
       return Data(reply.utf8)
     }
@@ -199,11 +198,41 @@ import XCTest
     XCTAssertNil(ring.ending("openai"))
   }
 
+  func testUnavailableServicesAndOldPermissionsNeverSendAKey() async {
+    let ring = ProviderKeyring()
+    let voices = VoiceServices()
+    let account = account([
+      "providerCredentials:capabilities": #"{"unavailable":["openai"]}"#,
+      "providerCredentials:list": "[]",
+      "speechConnections:list": #"{"providers":["xai"],"bases":[],"saved":[]}"#,
+    ])
+    await ring.load(account)
+    await voices.load(account)
+    sent.removeAll()
+    let denied = await ring.save("unused", for: ProviderKeyring.providers[1], account)
+    XCTAssertFalse(denied)
+    await XCTAssertThrowsErrorAsync(
+      try await voices.connect(
+        "deepgram", key: "unused", base: "", model: "", voice: "", account: account)
+    ) { _ in }
+    account.owner = "another-reader"
+    let stale = await ring.save("unused", for: ProviderKeyring.providers[0], account)
+    XCTAssertFalse(stale)
+    await XCTAssertThrowsErrorAsync(
+      try await voices.connect(
+        "xai", key: "unused", base: "", model: "", voice: "", account: account)
+    ) { _ in }
+    XCTAssertTrue(sent.isEmpty)
+  }
+
   func testTheServersOwnReasonReachesTheReader() async {
     let ring = ProviderKeyring()
-    let saved = await ring.save(
-      "bad", for: ProviderKeyring.providers[0], account([:], refuse: "OpenRouter refused this key.")
-    )
+    let reader = account([
+      "providerCredentials:capabilities": "{}", "providerCredentials:list": "[]",
+    ])
+    await ring.load(reader)
+    reader.transport = { _, _, _ in throw Refusal(reason: "OpenRouter refused this key.") }
+    let saved = await ring.save("bad", for: ProviderKeyring.providers[0], reader)
     XCTAssertFalse(saved)
     XCTAssertEqual(ring.problem?.text, "OpenRouter refused this key.")
   }

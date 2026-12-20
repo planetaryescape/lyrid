@@ -34,6 +34,7 @@ import SwiftUI
     Provider(id: "anthropic", name: "Anthropic", hint: "Reading and margin notes."),
   ]
 
+  private var loadedFor: String?
   private(set) var unavailable = Set<String>()
   private(set) var saved = [Saved]()
   private(set) var loaded = false
@@ -48,7 +49,11 @@ import SwiftUI
   func load(_ account: AccountReader) async {
     failure = nil
     loaded = false
-    let owner = account.owner
+    loadedFor = nil
+    saved = []
+    unavailable = []
+    problem = nil
+    guard let owner = account.owner else { return }
     do {
       async let rows: [Saved] = account.query("providerCredentials:list")
       async let access: Capabilities = account.query("providerCredentials:capabilities")
@@ -56,12 +61,20 @@ import SwiftUI
       guard !Task.isCancelled, account.owner == owner else { return }
       saved = keys
       unavailable = Set(permissions.unavailable ?? [])
+      loadedFor = owner
       loaded = true
-    } catch { if !Task.isCancelled { failure = error.blocking("Couldn’t load your keys.") } }
+    } catch {
+      if !Task.isCancelled, owner == account.owner {
+        failure = error.blocking("Couldn’t load your keys.")
+      }
+    }
   }
 
   func save(_ key: String, for provider: Provider, _ account: AccountReader) async -> Bool {
-    await run(provider, "Couldn’t save this key. Check your connection and try again.") {
+    guard loaded, loadedFor == account.owner, !unavailable.contains(provider.id),
+      !key.trimmed.isEmpty
+    else { return false }
+    return await run(provider, "Couldn’t save this key. Check your connection and try again.") {
       let made: Saved = try await account.invoke(
         "action", "providerCredentials:save",
         ["provider": provider.id, "apiKey": key, "allowProcessing": true])
@@ -71,7 +84,7 @@ import SwiftUI
   }
 
   func allow(_ provider: Provider, _ account: AccountReader) async -> Bool {
-    guard !unavailable.contains(provider.id),
+    guard loaded, loadedFor == account.owner, !unavailable.contains(provider.id),
       let index = saved.firstIndex(where: {
         $0.provider == provider.id && $0.needsPermission == true
       }),
@@ -92,7 +105,8 @@ import SwiftUI
   }
 
   func remove(_ provider: Provider, _ account: AccountReader) async -> Bool {
-    await run(provider, "Couldn’t remove this key. Try again.") {
+    guard loaded, loadedFor == account.owner, ending(provider.id) != nil else { return false }
+    return await run(provider, "Couldn’t remove this key. Try again.") {
       try await account.send("providerCredentials:remove", ["provider": provider.id])
       saved.removeAll { $0.provider == provider.id }
     }
@@ -131,7 +145,9 @@ struct ProviderKeys: View {
           !keyring.unavailable.contains($0.id) || keyring.ending($0.id) != nil
         }
         if choices.isEmpty {
-          Text("This account uses the reading tools on your device.")
+          Text(
+            "This account can’t connect additional services. You can still use device voices and search for exact words."
+          )
         }
         ForEach(choices) { provider in row(provider) }
         if let progress = catchUp.progress {
@@ -144,10 +160,15 @@ struct ProviderKeys: View {
       } else {
         ProgressView("Loading your keys…")
       }
-      Section {
-        Text(
-          "Keys are encrypted and never shown again. Without an OpenAI or OpenRouter key, search finds exact words only."
-        ).font(.footnote).foregroundStyle(DeskColor.pencil)
+      if keyring.loaded,
+        ProviderKeyring.providers.contains(where: { !keyring.unavailable.contains($0.id) })
+      {
+        Section {
+          Text(
+            "Marginalia encrypts your keys in your account. You can remove them here at any time."
+          )
+          .font(.footnote).foregroundStyle(DeskColor.pencil)
+        }
       }
     }
     .navigationTitle("Reading services")
