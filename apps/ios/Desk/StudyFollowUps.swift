@@ -80,9 +80,14 @@ struct StudyFollowUps: View {
           Text("The sources of this study do not cover this question.").font(.footnote)
             .foregroundStyle(DeskColor.muted)
         }
-        CitedParagraph(
-          text: CitedText(text: answer.answer, evidenceIds: answer.evidenceIds), sources: sources,
-          open: open)
+        if (try? AnswerSafety.checkReply(answer.answer)) != nil {
+          CitedParagraph(
+            text: CitedText(text: answer.answer, evidenceIds: answer.evidenceIds), sources: sources,
+            open: open)
+        } else {
+          Problem(AnswerSafety.message)
+        }
+        ReadingSupport.report.font(.footnote)
       } else {
         Text(item.note).font(.subheadline).foregroundStyle(DeskColor.muted)
       }

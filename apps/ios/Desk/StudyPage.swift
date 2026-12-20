@@ -93,6 +93,7 @@ struct StudyPage: View {
       StudyResult(
         run: run, findings: findings, sources: session.sources(), anchor: anchor,
         open: { evidence = StudyCitation(run: run.runId, source: $0) })
+      if run.teaching != nil || !findings.isEmpty { ReadingSupport.report.font(.footnote) }
       StudyFollowUps(
         run: run.runId, sources: session.sources(),
         open: { evidence = StudyCitation(run: run.runId, source: $0) },

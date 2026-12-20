@@ -400,6 +400,25 @@ private final class PlanReplyStub: URLProtocol {
     XCTAssertEqual(try events.finish(), "Blue.")
   }
 
+  func testSafetyRefusalsStopEvenAfterAnOpeningSentence() throws {
+    for event in [
+      #"{"type":"response.refusal.delta","delta":"Sorry"}"#,
+      #"{"type":"response.refusal.done"}"#,
+      #"{"type":"response.content_part.added","part":{"type":"refusal"}}"#,
+      #"{"type":"response.output_item.done","item":{"content":[{"type":"refusal"}]}}"#,
+      #"{"type":"response.completed","response":{"output":[{"content":[{"type":"refusal"}]}]}}"#,
+      #"{"type":"response.incomplete","response":{"incomplete_details":{"reason":"content_filter"}}}"#,
+      #"{"type":"response.failed","response":{"error":{"code":"content_policy_violation"}}}"#,
+    ] {
+      var events = PlanEvents()
+      _ = try events.read(#"data: {"type":"response.output_text.delta","delta":"Opening."}"#)
+      XCTAssertEqual(try events.read(""), "Opening.")
+      _ = try events.read("data: " + event)
+      XCTAssertThrowsError(try events.read("")) { XCTAssertEqual($0 as? PlanFailure, .filtered) }
+      XCTAssertThrowsError(try events.finish())
+    }
+  }
+
   func testUsageLimitPausesOneProfileAndDoesNotTryOtherAccounts() async throws {
     let reader = UUID().uuidString
     let box = PlanVault(reader: reader)

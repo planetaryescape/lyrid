@@ -32,7 +32,8 @@ import SwiftUI
   private var owner: String?
   private(set) var exchanges = [Exchange]()
   private(set) var waiting: String?
-  private(set) var partial = ""
+  private var preview = AnswerPreview()
+  var partial: String { preview.text }
   private(set) var problem: String?
 
   static func cited(_ answer: String) -> [String] {
@@ -59,12 +60,13 @@ import SwiftUI
     if owner != current { exchanges.removeAll(); owner = current }
     waiting = question
     problem = nil
-    partial = ""
+    preview = AnswerPreview()
     defer {
       waiting = nil
-      partial = ""
+      preview = AnswerPreview()
     }
     do {
+      try AnswerSafety.checkQuestion(question)
       if account.deviceAnswers || account.plan.inUse || exchanges.last?.local == true {
         try await answerHere(question, owner: current, account: account)
         return
@@ -72,7 +74,7 @@ import SwiftUI
       let reply: Reply = try await account.stream(
         "library:ask", ["question": question, "history": history]
       ) { [weak self] in
-        if current == account.owner, !Task.isCancelled { self?.partial += $0.text ?? "" }
+        if current == account.owner, !Task.isCancelled { self?.preview.append($0.text ?? "") }
       }
       try Task.checkCancellation()
       guard current == account.owner else { return }
@@ -80,6 +82,8 @@ import SwiftUI
         problem = reply.problem ?? "No answer came back. Try again."
         return
       }
+      guard !preview.blocked else { throw AnswerSafety.stopped }
+      try AnswerSafety.checkReply(text)
       var exchange = Exchange(question: question, answer: text)
       let ids = Self.cited(text)
       if !ids.isEmpty {
@@ -91,16 +95,27 @@ import SwiftUI
     } catch {
       guard !Task.isCancelled, current == account.owner else { return }
       if error is CancellationError { return }
+      if error is AnswerSafety || preview.blocked {
+        problem = AnswerSafety.message
+        return
+      }
+      if preview.received {
+        problem = PlanFailure.interrupted.localizedDescription
+        return
+      }
       if account.deviceAnswers || account.plan.inUse || exchanges.last?.local == true {
         problem =
           error is PlanFailure
           ? error.plain : error.told("Couldn’t read your downloads. Try again.")
         return
       }
-      if (try? await answerHere(question, owner: current, account: account)) != true,
-        current == account.owner, !Task.isCancelled
-      {
-        problem = error.told("Couldn’t reach your library. Check your connection and try again.")
+      let failure = error.told("Couldn’t reach your library. Check your connection and try again.")
+      do {
+        try AnswerSafety.stopIfBlocked(error)
+        try await answerHere(question, owner: current, account: account)
+      } catch {
+        guard current == account.owner, !Task.isCancelled else { return }
+        problem = error is AnswerSafety ? AnswerSafety.message : failure
       }
     }
   }
@@ -137,7 +152,7 @@ import SwiftUI
       do {
         answer = try await account.plan.answer(instructions: instructions, input: input) {
           [weak self] piece, _ in
-          if owner == account.owner && !Task.isCancelled { self?.partial += piece }
+          if owner == account.owner && !Task.isCancelled { self?.preview.append(piece) }
         }
         exchange.registration = registration
       } catch {
@@ -145,17 +160,26 @@ import SwiftUI
         guard !(error is CancellationError), owner == account.owner else {
           throw CancellationError()
         }
-        partial = ""
+        try AnswerSafety.stopIfBlocked(error)
+        guard !preview.blocked else { throw AnswerSafety.stopped }
+        guard !preview.received else { throw PlanFailure.interrupted }
+        preview = AnswerPreview()
         if let failure = error as? PlanFailure, failure != .temporary {
           problem = failure.localizedDescription
         }
       }
     }
     if answer == nil, OfflineModels.shared.available {
-      answer = try? await Insights.localAnswer(instructions: instructions, input: input).text
+      do {
+        answer = try await Insights.localAnswer(instructions: instructions, input: input).text
+      } catch {
+        try AnswerSafety.stopIfBlocked(error)
+      }
     }
     try Task.checkCancellation()
     guard owner == account.owner else { throw CancellationError() }
+    guard !preview.blocked else { throw AnswerSafety.stopped }
+    if let answer { try AnswerSafety.checkReply(answer) }
     exchange.answer =
       answer ?? "Here are the closest passages in your downloads.\n\n"
       + sources.map {

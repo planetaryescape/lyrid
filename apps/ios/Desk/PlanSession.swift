@@ -305,12 +305,15 @@ extension PlanFailure: PlainError {}
               if let issue = active?.status.issue { throw issue }
               do {
                 let answer = try await client.stream(
-                  model, access: access, instructions: instructions, input: input
+                  model, access: access,
+                  instructions: instructions + "\n" + AnswerSafety.instructions,
+                  input: input
                 ) { fragment, model in
                   try self.current(session)
                   delta(fragment, model)
                 }
                 try current(session)
+                try AnswerSafety.checkReply(answer)
                 return answer
               } catch PlanFailure.model {
                 try current(session)

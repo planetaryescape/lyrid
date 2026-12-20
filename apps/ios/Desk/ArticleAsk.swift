@@ -61,6 +61,7 @@ struct ArticleAsk: View {
       } else {
         if !story.summary.isEmpty {
           AnswerView(text: story.summary, lead: false, jump: { _ in }, visit: { _ in })
+          ReadingSupport.report.font(.footnote)
         }
         if canAsk { Button(story.summary.isEmpty ? "Summarise" : "Redo", action: summarise) }
       }
