@@ -85,6 +85,38 @@ describe("anchorQuoteInHtml", () => {
     });
   });
 
+  it("leaves tied matches unplaced for captures, including ties across paragraphs", () => {
+    const options = { requireUnique: true };
+    expect(
+      anchorQuoteInHtml("<p>slow then slow</p>", "slow", options),
+    ).toBeNull();
+    expect(
+      anchorQuoteInHtml(
+        "<p>read slowly</p><p>read</p><p>slowly</p>",
+        "read slowly",
+        options,
+      ),
+    ).toBeNull();
+    expect(
+      anchorQuoteInHtml("<p>read slowly</p><p>read slowly</p>", "slowly", {
+        ...options,
+        prefix: "read",
+      }),
+    ).toBeNull();
+    expect(
+      anchorQuoteInHtml(
+        "<p>read slowly</p><p>read</p><p>slowly now</p>",
+        "read slowly",
+        { ...options, suffix: "now" },
+      ),
+    ).toEqual({ text: "read slowly", paragraphIndex: 1 });
+    expect(anchorQuoteInHtml("<p>slow then slow</p>", "slow")).toEqual({
+      text: "slow",
+      paragraphIndex: 0,
+      occurrence: 0,
+    });
+  });
+
   it("returns null when the quote is absent from the stored article HTML", () => {
     expect(
       anchorQuoteInHtml(article, "Subscribe to our weekly newsletter"),

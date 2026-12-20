@@ -31,6 +31,9 @@ const FIELDS = {
   ],
   userNotes: [
     "unitIndex",
+    "highlightId",
+    "paragraphIndex",
+    "occurrence",
     "selectedText",
     "selectedStartOffset",
     "selectedEndOffset",
