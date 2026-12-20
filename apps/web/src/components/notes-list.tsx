@@ -315,9 +315,14 @@ function NoteRow({
   return (
     <div className="group">
       <Opens
-        href={at(note.selectedText || undefined, undefined, note.unitIndex, {
-          note: note._id,
-        })}
+        href={at(
+          note.selectedText || undefined,
+          note.paragraphIndex,
+          note.unitIndex,
+          {
+            note: note._id,
+          },
+        )}
         className="block"
       >
         {note.selectedText && (

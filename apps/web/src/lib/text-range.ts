@@ -6,6 +6,17 @@ import {
 } from "@planetaryescape/reader";
 import { occurrencesBefore } from "./lookups";
 
+export function findSavedRange(
+  root: HTMLElement,
+  text: string,
+  preferred: HTMLElement | null,
+  occurrence?: number,
+) {
+  if (occurrence === undefined) return findTextRange(root, text, preferred);
+  if (!preferred || !root.contains(preferred)) return null;
+  return createTextQuoteIndex(preferred).find(text, { occurrence });
+}
+
 export {
   findTextRange,
   normalizeText,

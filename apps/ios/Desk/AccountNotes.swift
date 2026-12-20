@@ -12,6 +12,7 @@ extension AccountReader: NotesSource {}
     let _id: String
     let articleId: String
     let selectedText: String
+    var paragraphIndex: Int?
     let contentPlain: String
     let unitIndex: Int?
     let createdAt: Double
@@ -148,7 +149,8 @@ extension AccountReader: NotesSource {}
       switch self {
       case .note(let note):
         Place(
-          article: note.articleId, quote: note.selectedText, unit: note.unitIndex, note: note.id)
+          article: note.articleId, quote: note.selectedText, paragraph: note.paragraphIndex,
+          unit: note.unitIndex, note: note.id)
       case .mark(let mark):
         Place(
           article: mark.articleId, quote: mark.text, paragraph: mark.paragraphIndex,
@@ -217,7 +219,7 @@ extension AccountReader: NotesSource {}
         if let index = starts.lastIndex(where: { $0 <= found.location }) { matches.append(index) }
         from = found.location + max(1, found.length)
       }
-      guard let paragraph else { return matches.first ?? story.position }
+      guard let paragraph = story.native(paragraph) ?? paragraph else { return matches.first ?? story.position }
       return matches.min { abs($0 - paragraph) < abs($1 - paragraph) }
         ?? (story.paragraphs.indices.contains(paragraph) ? paragraph : story.position)
     }

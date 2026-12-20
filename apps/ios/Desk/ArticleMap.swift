@@ -115,8 +115,7 @@ struct ArticleMap: View {
 
 extension Story {
   var landmarks: Set<Int> {
-    let written = (sync?.noteRows ?? []).filter { !$0.selectedText.isEmpty }
-      .compactMap { anchor($0.selectedText) }
+    let written = (sync?.noteRows ?? []).compactMap { place(of: $0) }
     return markedParagraphs.union(notes.keys).union((keptAnswers ?? [:]).keys).union(written)
       .union((threads ?? []).filter(\.kept).compactMap(\.paragraph))
   }

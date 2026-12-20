@@ -15,9 +15,7 @@ struct ArticleNotes: View {
   @State private var problem: String?
 
   private var places: [Int] {
-    let rows = (story.sync?.noteRows ?? []).compactMap { note in
-      note.selectedText.isEmpty ? nil : story.anchor(note.selectedText)
-    }
+    let rows = (story.sync?.noteRows ?? []).compactMap { story.place(of: $0) }
     return Set(rows).union(story.notes.keys).union(story.markedParagraphs)
       .filter { story.paragraphs.indices.contains($0) }.sorted()
   }
