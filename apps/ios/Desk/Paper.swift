@@ -177,7 +177,7 @@ private struct PickerTheme: ViewModifier {
 }
 
 extension Picker {
-  func followsTheme() -> some View { modifier(PickerTheme()) }
+  @MainActor func followsTheme() -> some View { modifier(PickerTheme()) }
 }
 
 struct PaperSwitch: ToggleStyle {
