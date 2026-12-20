@@ -13,9 +13,20 @@ const from = (origin?: string) =>
   });
 
 describe("reader origins", () => {
-  it("defaults to the production reader", () => {
-    expect(readerOrigins(undefined)).toEqual(["https://reader.bhekani.com"]);
-    expect(readerOrigins("  ")).toEqual(["https://reader.bhekani.com"]);
+  it("uses the hosted reader only when no site is configured", () => {
+    expect(readerOrigins("  ", "")).toEqual(["https://reader.bhekani.com"]);
+  });
+
+  it("uses the configured site and respects an explicit list of allowed origins", () => {
+    const site = "https://pages.example.org:8443/";
+    expect(readerOrigins(" ", site)).toEqual([
+      "https://pages.example.org:8443",
+    ]);
+    expect(readerOrigins("https://other.example.org", site)).toEqual([
+      "https://other.example.org",
+    ]);
+    expect(readerOrigins("", "https://bad.example.org/login")).toEqual([]);
+    expect(readerOrigins("*", site)).toEqual([]);
   });
 
   it("parses a list, trims trailing slashes and drops wildcards", () => {

@@ -3,8 +3,10 @@ const DEFAULT_ORIGINS = "https://reader.bhekani.com";
 /** The browser origins allowed to call the reader endpoints directly. */
 export function readerOrigins(
   env: string | undefined = process.env.READER_ORIGINS,
+  site: string | undefined = process.env.SITE_URL,
 ): string[] {
-  return (env?.trim() ? env : DEFAULT_ORIGINS)
+  const fallback = site?.trim() || DEFAULT_ORIGINS;
+  return (env?.trim() ? env : fallback)
     .split(",")
     .map((origin) => origin.trim().replace(/\/$/, ""))
     .filter((origin) => {
