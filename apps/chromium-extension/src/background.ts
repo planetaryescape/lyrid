@@ -9,10 +9,22 @@ import { FetchHttpClient, HttpClient } from "effect/http";
 import { identityLayer, permissionLayer, storageLayer } from "./chromium";
 import { Controller, execute } from "./controller";
 import {
+  activatePage,
+  address,
+  forgetAllPages,
+  forgetPage,
+  pageCommand,
+  resumePage,
+  sendToPage,
+} from "./page-session";
+import {
   type CardState,
+  commandSchema,
   extractionMessage,
+  type Reply,
   type SelectionQuote,
 } from "./protocol";
+import { readerPermission } from "./reader-permission";
 
 const MENU_HIGHLIGHT = "marginalia-highlight";
 const MENU_SAVE_LINK = "marginalia-save-link";
@@ -84,16 +96,6 @@ const grantedUploadUrls = new Map<
   { opId: string; url: string; uploadUrl: string }
 >();
 
-function address(value: string): string {
-  try {
-    const url = new URL(value);
-    url.hash = "";
-    return url.href;
-  } catch {
-    return value;
-  }
-}
-
 function sleep(ms: number) {
   return new Promise<void>((resolve) => setTimeout(resolve, ms));
 }
@@ -152,7 +154,7 @@ async function extract(
     await chrome.scripting.executeScript({
       target: { tabId },
       func: (id: string) => {
-        (globalThis as { __mrgCaptureOpId?: string }).__mrgCaptureOpId = id;
+        window.__mrgCaptureOpId = id;
       },
       args: [opId],
     });
@@ -172,32 +174,22 @@ async function extract(
   return arrived;
 }
 
-async function showCard(tabId: number, state: CardState) {
-  const message = { type: "card", state };
-  try {
-    await chrome.tabs.sendMessage(tabId, message);
-  } catch {
-    try {
-      await chrome.scripting.executeScript({
-        target: { tabId },
-        files: ["card.js"],
-      });
-      await chrome.tabs.sendMessage(tabId, message);
-    } catch {}
-  }
+async function showCard(tabId: number, state: CardState, url?: string) {
+  if (url && address((await chrome.tabs.get(tabId)).url ?? "") !== address(url))
+    return;
+  await sendToPage(tabId, { type: "card", state, url }).catch(() => {});
 }
 
-function failedSave(
-  reply: { message: string; view?: { authBlocked: boolean } },
-  origin: string,
-): CardState {
+function failedSave(reply: Reply, origin: string): CardState {
   if (reply.view?.authBlocked)
     return {
       kind: "error",
-      message: "Marginalia needs you to sign in again.",
-      readerUrl: origin,
+      message: "Reconnect this browser to save to Marginalia.",
+      settings: true,
     };
-  return { kind: "error", message: reply.message };
+  if (reply.reason === "full")
+    return { kind: "error", message: reply.message, settings: true };
+  return { kind: "error", message: reply.message, readerUrl: origin };
 }
 
 async function pollPdfImport(
@@ -324,6 +316,10 @@ async function ensureConnected(tabId: number) {
     );
     return null;
   }
+  if (status.view?.authBlocked) {
+    await showCard(tabId, failedSave(status, origin));
+    return null;
+  }
   return { origin, binding: status.view?.binding ?? "" };
 }
 
@@ -380,32 +376,36 @@ async function saveTab(tabId: number, rawUrl: string) {
   if (!reader) return;
   const { origin, binding } = reader;
 
-  await showCard(tabId, { kind: "saving", title: "" });
+  await showCard(
+    tabId,
+    { kind: "saving", title: "", captureSelection: true },
+    url,
+  );
 
   const lookup = await run({ type: "lookup", url });
-  if (!lookup.ok) {
+  if (!lookup.ok || lookup.view?.authBlocked) {
     await showCard(tabId, failedSave(lookup, origin));
     return;
   }
   if (lookup.saved && !lookup.saved.needsText) {
-    let hasSelection = false;
-    try {
-      const results = await chrome.scripting.executeScript({
-        target: { tabId },
-        func: () => Boolean(window.getSelection()?.toString().trim()),
-      });
-      hasSelection = Boolean(results[0]?.result);
-    } catch {
-      hasSelection = false;
-    }
-    await showCard(tabId, {
-      kind: "already",
-      title: lookup.saved.title,
-      readUrl: lookup.saved.readUrl,
-      notes: lookup.saved.notes,
-      marks: lookup.saved.marks,
-      ...(hasSelection ? { hasSelection: true } : {}),
-    });
+    await activatePage(
+      tabId,
+      url,
+      lookup.saved.readUrl,
+      binding,
+      lookup.saved.marks > 0,
+    );
+    await showCard(
+      tabId,
+      {
+        kind: "already",
+        title: lookup.saved.title,
+        readUrl: lookup.saved.readUrl,
+        notes: lookup.saved.notes,
+        marks: lookup.saved.marks,
+      },
+      url,
+    );
     return;
   }
 
@@ -427,33 +427,45 @@ async function saveTab(tabId: number, rawUrl: string) {
   }
 
   const page: Extracted = { ...extracted.page, url };
-  const queued = await run({ type: "enqueue", page, binding });
-  if (!queued.ok) {
-    await showCard(tabId, { kind: "error", message: queued.message });
-    return;
-  }
-  const added = queued.view?.items.at(-1);
-  await run({ type: "pump" });
-  const after = await run({ type: "status" });
-  const item = added
-    ? after.view?.items.find((value) => value.id === added.id)
-    : undefined;
-  if (item?.readUrl) {
+  const result = await deliverPage(page, binding, origin);
+  if (result.kind === "saved") {
     badgeCache.set(`${binding}\n${url}`, { saved: true, at: Date.now() });
     setBadge(tabId, true);
-    await showCard(tabId, {
+    result.byline = page.author?.trim();
+    await activatePage(tabId, url, result.readUrl, binding, !result.id);
+  }
+  await showCard(tabId, result, url);
+}
+
+async function deliverPage(page: Extracted, binding: string, origin: string) {
+  const queued = await run({ type: "enqueue", page, binding });
+  if (!queued.ok || !queued.itemId) return failedSave(queued, origin);
+  return sendPage(queued.itemId);
+}
+
+async function sendPage(id: string): Promise<CardState> {
+  const reply = await run({ type: "pump", id });
+  if (!reply.ok)
+    return { kind: "error", message: reply.message, settings: true };
+  const item = reply.view?.items.find((item) => item.id === id);
+  if (!item)
+    return { kind: "removed", message: "This page is no longer queued." };
+  if (item.readUrl)
+    return {
       kind: "saved",
-      id: added?.id ?? "",
+      id: item.canUndo ? id : "",
       title: item.title,
       readUrl: item.readUrl,
-    });
-  } else
-    await showCard(tabId, {
-      kind: "queued",
-      id: added?.id ?? "",
-      title: added?.title ?? page.title,
-      detail: item?.status ?? "No connection right now.",
-    });
+    };
+  if (item.kind === "saved")
+    return { kind: "error", message: item.status, settings: true };
+  return {
+    kind: "queued",
+    id,
+    title: item.title,
+    detail: item.status,
+    canRetry: item.canRetry,
+  };
 }
 
 async function highlightTabSelection(
@@ -490,10 +502,11 @@ async function highlightTabSelection(
   await showCard(tabId, {
     kind: "saving",
     title: "Highlighting passage…",
+    captureSelection: true,
   });
 
   const lookup = await run({ type: "lookup", url });
-  if (!lookup.ok) {
+  if (!lookup.ok || lookup.view?.authBlocked) {
     await showCard(tabId, failedSave(lookup, origin));
     return;
   }
@@ -569,29 +582,14 @@ async function highlightTabSelection(
       return;
     }
     const page: Extracted = { ...extracted.page, url };
-    const queued = await run({ type: "enqueue", page, binding });
-    if (!queued.ok) {
-      await showCard(tabId, { kind: "error", message: queued.message });
+    const result = await deliverPage(page, binding, origin);
+    if (result.kind !== "saved") {
+      if (result.kind === "queued") result.missingHighlight = true;
+      await showCard(tabId, result);
       return;
     }
-    const added = queued.view?.items.at(-1);
-    await run({ type: "pump" });
-    const after = await run({ type: "status" });
-    const item = added
-      ? after.view?.items.find((value) => value.id === added.id)
-      : undefined;
-    if (!item?.readUrl) {
-      await showCard(tabId, {
-        kind: "queued",
-        id: added?.id ?? "",
-        title: added?.title ?? page.title,
-        detail:
-          "Saved for later. Highlight this passage in Marginalia once it finishes sending.",
-      });
-      return;
-    }
-    readUrl = item.readUrl;
-    articleId = new URL(item.readUrl).pathname.split("/").pop();
+    readUrl = result.readUrl;
+    articleId = new URL(readUrl).pathname.split("/").pop();
     badgeCache.set(`${binding}\n${url}`, { saved: true, at: Date.now() });
     setBadge(tabId, true);
   }
@@ -630,15 +628,27 @@ async function highlightTabSelection(
 
   badgeCache.set(`${binding}\n${url}`, { saved: true, at: Date.now() });
   setBadge(tabId, true);
-  await showCard(tabId, {
-    kind: "highlighted",
-    articleId: marked.highlight.articleId,
-    highlightId: marked.highlight.id,
+  await showCard(
+    tabId,
+    {
+      kind: "highlighted",
+      articleId: marked.highlight.articleId,
+      highlightId: marked.highlight.id,
+      existing: !marked.highlight.created,
+      binding,
+      title: marked.highlight.title,
+      quote: marked.highlight.text,
+      readUrl: marked.highlight.readUrl,
+    },
+    url,
+  );
+  await activatePage(
+    tabId,
+    url,
+    marked.highlight.readUrl,
     binding,
-    title: marked.highlight.title,
-    quote: marked.highlight.text,
-    readUrl: marked.highlight.readUrl,
-  });
+    Boolean(lookup.saved?.marks),
+  );
 }
 
 async function saveLinkFromTab(tabId: number, rawLinkUrl: string) {
@@ -721,55 +731,35 @@ async function undo(
     const status = await run({ type: "status" });
     badgeCache.delete(`${status.view?.binding ?? ""}\n${address(url)}`);
     setBadge(tabId, false);
-    return { kind: "removed", message: reply.message };
-  }
-  return { kind: "error", message: reply.message };
-}
-
-async function undoHighlight(input: {
-  articleId: string;
-  highlightId: string;
-  binding: string;
-  title: string;
-  quote: string;
-  readUrl: string;
-}): Promise<CardState> {
-  const reply = await run({
-    type: "undoHighlight",
-    articleId: input.articleId,
-    highlightId: input.highlightId,
-    binding: input.binding,
-  });
-  if (reply.undo === "removed") {
+    await forgetPage(tabId);
+    await chrome.tabs
+      .sendMessage(tabId, { type: "deactivate" })
+      .catch(() => {});
     return { kind: "removed", message: reply.message };
   }
   return {
-    kind: "highlighted",
-    articleId: input.articleId,
-    highlightId: input.highlightId,
-    binding: input.binding,
-    title: input.title,
-    quote: input.quote,
-    readUrl: input.readUrl,
-    error: reply.message || "Couldn't remove that highlight. Try again.",
+    kind: "undoFailed",
+    id,
+    message: reply.message,
+    canRetry: reply.undo !== "kept",
   };
 }
 
-async function retry(id: string): Promise<CardState> {
-  await run({ type: "retry", id });
-  await run({ type: "pump", id });
-  const reply = await run({ type: "status" });
-  const item = reply.view?.items.find((value) => value.id === id);
-  if (!item)
-    return { kind: "removed", message: "This page is no longer queued." };
-  if (item.readUrl)
-    return {
-      kind: "saved",
-      id,
-      title: item.title,
-      readUrl: item.readUrl,
-    };
-  return { kind: "queued", id, title: item.title, detail: item.status };
+async function retry(
+  id: string,
+  tabId: number,
+  url: string,
+): Promise<CardState> {
+  const reply = await run({ type: "retry", id });
+  if (!reply.ok)
+    return { kind: "error", message: reply.message, settings: true };
+  const result = await sendPage(id);
+  if (result.kind === "saved") {
+    badgeCache.delete(`${reply.view?.binding ?? ""}\n${address(url)}`);
+    setBadge(tabId, true);
+    await activatePage(tabId, url, result.readUrl, reply.view?.binding ?? "");
+  }
+  return result;
 }
 
 const badgeCache = new Map<string, { saved: boolean; at: number }>();
@@ -791,7 +781,7 @@ async function refreshBadge(tabId: number, rawUrl: string) {
   if (!Schema.is(httpUrlSchema)(url)) return;
   const status = await run({ type: "status" });
   const binding = status.ok ? (status.view?.binding ?? "") : "";
-  if (!binding) {
+  if (!binding || status.view?.authBlocked) {
     setBadge(tabId, false);
     return;
   }
@@ -812,8 +802,13 @@ async function refreshBadge(tabId: number, rawUrl: string) {
 
 async function clearBadges() {
   badgeCache.clear();
+  await forgetAllPages();
   const tabs = await chrome.tabs.query({});
-  for (const tab of tabs) if (tab.id !== undefined) setBadge(tab.id, false);
+  for (const tab of tabs) {
+    if (tab.id === undefined) continue;
+    setBadge(tab.id, false);
+    void chrome.tabs.sendMessage(tab.id, { type: "reset" }).catch(() => {});
+  }
 }
 
 const pendingTab = new Map<number, number>();
@@ -842,8 +837,35 @@ chrome.tabs.onActivated.addListener(({ tabId }) => {
 
 chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
   if (!change.url && change.status !== "complete") return;
+  void resumePage(tabId, tab.url ?? "", change.status === "complete").catch(
+    () => {},
+  );
+  if (change.url)
+    void chrome.tabs.sendMessage(tabId, { type: "navigation" }).catch(() => {});
   if (tab.url) scheduleBadge(tabId, tab.url);
   else setBadge(tabId, false);
+});
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  const timer = pendingTab.get(tabId);
+  if (timer !== undefined) clearTimeout(timer);
+  pendingTab.delete(tabId);
+  void forgetPage(tabId);
+});
+async function checkReaderAccess() {
+  const { view } = await run({ type: "status" });
+  if (
+    view?.origin &&
+    (await chrome.permissions.contains({
+      origins: [readerPermission(view.origin)],
+    }))
+  )
+    return;
+  await clearBadges();
+}
+
+chrome.permissions.onRemoved.addListener(() => {
+  void checkReaderAccess().catch(clearBadges);
 });
 
 const saving = new Set<number>();
@@ -855,7 +877,8 @@ function withTabLock(tabId: number, work: () => Promise<void>) {
     .catch(() =>
       showCard(tabId, {
         kind: "error",
-        message: "Something went wrong. Nothing was saved.",
+        message: "Check your library before trying again.",
+        settings: true,
       }),
     )
     .finally(() => saving.delete(tabId));
@@ -895,7 +918,7 @@ function setupContextMenus() {
 chrome.contextMenus?.onClicked.addListener((info, tab) => {
   if (tab?.id === undefined) return;
   const tabId = tab.id;
-  if (info.menuItemId === MENU_HIGHLIGHT) {
+  if (info.menuItemId === MENU_HIGHLIGHT && !info.editable) {
     withTabLock(tabId, () =>
       highlightTabSelection(tabId, tab.url ?? "", info.selectionText),
     );
@@ -1055,14 +1078,30 @@ chrome.runtime.onConnect.addListener((port) => {
   });
 });
 
-chrome.runtime.onMessage.addListener((input: unknown, sender, sendResponse) => {
+async function openInReader(url: string, windowId: number) {
+  const reader = await run({ type: "status" });
+  if (new URL(url).origin !== reader.view?.origin) return false;
+  const tabs = await chrome.tabs.query({ windowId });
+  const existing = tabs.find(
+    (tab) => tab.url === url || tab.pendingUrl === url,
+  );
+  if (existing?.id !== undefined)
+    await chrome.tabs.update(existing.id, { active: true });
+  else await chrome.tabs.create({ url, windowId });
+  return true;
+}
+
+chrome.runtime.onMessage.addListener((input, sender, sendResponse) => {
   if (sender.id !== chrome.runtime.id) return false;
   const decoded = Schema.decodeUnknownResult(
     Schema.Struct({ type: Schema.String }),
   )(input);
   if (Result.isFailure(decoded)) return false;
   const type = decoded.success.type;
-  if (sender.url === chrome.runtime.getURL("options.html")) {
+  if (
+    sender.frameId === 0 &&
+    sender.url === chrome.runtime.getURL("options.html")
+  ) {
     run(input).then(
       (reply) => {
         if (reply.ok && (type === "configure" || type === "disconnect"))
@@ -1075,6 +1114,20 @@ chrome.runtime.onMessage.addListener((input: unknown, sender, sendResponse) => {
   }
   if (sender.tab?.id === undefined || sender.frameId !== 0) return false;
   const tabId = sender.tab.id;
+  if (type === "marks" || type === "highlight" || type === "undoHighlight") {
+    const command = Schema.decodeUnknownResult(commandSchema)(input);
+    if (Result.isFailure(command) || command.success.type !== type)
+      return false;
+    pageCommand(tabId, sender.url ?? "", command.success, run).then(
+      sendResponse,
+      () =>
+        sendResponse({
+          ok: false,
+          message: "Marginalia couldn’t finish. Try again.",
+        }),
+    );
+    return true;
+  }
   if (type === "pdfGrant") {
     const payload = input as {
       opId?: unknown;
@@ -1139,66 +1192,69 @@ chrome.runtime.onMessage.addListener((input: unknown, sender, sendResponse) => {
     const url = Schema.decodeUnknownResult(httpUrlSchema)(
       (input as { url?: unknown }).url,
     );
-    if (Result.isSuccess(url)) void chrome.tabs.create({ url: url.success });
-    sendResponse({ ok: true });
-    return false;
+    if (Result.isFailure(url)) return false;
+    openInReader(url.success, sender.tab.windowId).then(
+      (ok) => sendResponse({ ok }),
+      () => sendResponse({ ok: false }),
+    );
+    return true;
   }
   if (type === "connect") {
-    void chrome.runtime.openOptionsPage();
-    sendResponse({ ok: true });
-    return false;
+    chrome.runtime.openOptionsPage().then(
+      () => sendResponse({ ok: true }),
+      () => sendResponse({ ok: false }),
+    );
+    return true;
+  }
+  if (type === "cancelSend") {
+    const action = Schema.decodeUnknownResult(commandSchema)(input);
+    if (Result.isFailure(action) || action.success.type !== type) return false;
+    const { id } = action.success;
+    run({ type, id }).then(
+      (reply) => {
+        const item = reply.view?.items.find((entry) => entry.id === id);
+        if (item?.readUrl)
+          sendResponse({
+            kind: "saved",
+            id: item.canUndo ? id : "",
+            title: item.title,
+            readUrl: item.readUrl,
+          });
+        else
+          sendResponse(
+            reply.ok
+              ? { kind: "removed", message: reply.message }
+              : { kind: "error", message: reply.message, settings: true },
+          );
+      },
+      () =>
+        sendResponse({
+          kind: "error",
+          message: "Couldn't cancel this save.",
+          settings: true,
+        }),
+    );
+    return true;
   }
   if (type === "retry") {
-    const id = (input as { id?: unknown }).id;
-    if (typeof id !== "string") return false;
-    retry(id).then(sendResponse, () =>
+    const action = Schema.decodeUnknownResult(commandSchema)(input);
+    if (Result.isFailure(action) || action.success.type !== type) return false;
+    const { id } = action.success;
+    retry(id, tabId, sender.url ?? "").then(sendResponse, () =>
       sendResponse({ kind: "error", message: "Still offline." }),
     );
     return true;
   }
   if (type === "undo") {
-    const id = (input as { id?: unknown }).id;
-    if (typeof id !== "string") return false;
+    const action = Schema.decodeUnknownResult(commandSchema)(input);
+    if (Result.isFailure(action) || action.success.type !== type) return false;
+    const { id } = action.success;
     undo(id, tabId, sender.url ?? "").then(sendResponse, () =>
-      sendResponse({ kind: "error", message: "Undo didn't finish." }),
-    );
-    return true;
-  }
-  if (type === "undoHighlight") {
-    const payload = input as {
-      articleId?: unknown;
-      highlightId?: unknown;
-      binding?: unknown;
-      title?: unknown;
-      quote?: unknown;
-      readUrl?: unknown;
-    };
-    if (
-      typeof payload.articleId !== "string" ||
-      typeof payload.highlightId !== "string" ||
-      typeof payload.binding !== "string" ||
-      typeof payload.title !== "string" ||
-      typeof payload.quote !== "string" ||
-      typeof payload.readUrl !== "string"
-    )
-      return false;
-    undoHighlight({
-      articleId: payload.articleId,
-      highlightId: payload.highlightId,
-      binding: payload.binding,
-      title: payload.title,
-      quote: payload.quote,
-      readUrl: payload.readUrl,
-    }).then(sendResponse, () =>
       sendResponse({
-        kind: "highlighted",
-        articleId: payload.articleId as string,
-        highlightId: payload.highlightId as string,
-        binding: payload.binding as string,
-        title: payload.title as string,
-        quote: payload.quote as string,
-        readUrl: payload.readUrl as string,
-        error: "Undo didn't finish. Try again.",
+        kind: "undoFailed",
+        id,
+        canRetry: true,
+        message: "Undo didn’t finish.",
       }),
     );
     return true;
@@ -1244,11 +1300,6 @@ chrome.runtime.onMessage.addListener((input: unknown, sender, sendResponse) => {
     sendResponse({ ok: true });
     return false;
   }
-  if (type === "highlightSelection") {
-    withTabLock(tabId, () => highlightTabSelection(tabId, sender.url ?? ""));
-    sendResponse({ ok: true });
-    return false;
-  }
   return false;
 });
 
@@ -1266,5 +1317,8 @@ chrome.runtime.onStartup.addListener(() => {
 chrome.runtime.onInstalled.addListener((details) => {
   setupContextMenus();
   wake();
-  if (details.reason === "install") void chrome.runtime.openOptionsPage();
+  if (details.reason === "install")
+    void run({ type: "status" }).then((status) => {
+      if (!status.view?.origin) return chrome.runtime.openOptionsPage();
+    });
 });

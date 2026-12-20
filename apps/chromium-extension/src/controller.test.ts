@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { highlightInputSchema } from "@marginalia/capture/contract";
 import { CaptureDelivery } from "@marginalia/capture/delivery";
 import { Effect, Layer, ManagedRuntime, Redacted, Schema } from "effect";
 import { FetchHttpClient } from "effect/http";
@@ -94,12 +95,35 @@ async function scenario() {
             })
           : Response.json({ saved: false });
       }
+      if (request.method === "GET" && where.pathname.endsWith("/highlights")) {
+        const articleId = where.pathname.split("/")[4] ?? "";
+        if (mode === "auth") return new Response("", { status: 401 });
+        return Response.json({
+          articleId: mode === "unsafe" ? "a-different-copy" : articleId,
+          title: "A readable article",
+          highlights: [...highlights.values()]
+            .filter((h) => h.articleId === articleId)
+            .map((h) => ({
+              id: h.id,
+              kind: "highlight",
+              text: h.text,
+              paragraphIndex: 2,
+              createdAt: now,
+              occurrence: where.searchParams.has("anchors") ? 1 : undefined,
+              paragraphHash: where.searchParams.has("anchors")
+                ? "a".repeat(64)
+                : undefined,
+            })),
+        });
+      }
       if (
         request.method === "POST" &&
-        /^\/api\/v1\/articles\/[^/]+\/highlights$/.test(where.pathname)
+        /^\/api\/v1\/articles\/[^/]+\/(highlights|notes)$/.test(where.pathname)
       ) {
         const articleId = where.pathname.split("/")[4] ?? "";
-        const payload = JSON.parse(body) as { text: string };
+        const payload = Schema.decodeUnknownSync(highlightInputSchema)(
+          JSON.parse(body),
+        );
         if (payload.text.includes("missing")) {
           return Response.json(
             {
@@ -109,12 +133,18 @@ async function scenario() {
             { status: 422 },
           );
         }
-        const id = `hl-${highlights.size + 1}`;
+        const id = payload.highlightId ?? `hl-${highlights.size + 1}`;
         highlights.set(id, { id, articleId, text: payload.text });
         return Response.json(
           {
             id,
-            articleId,
+            noteId:
+              where.pathname.endsWith("/notes") &&
+              payload.note &&
+              mode !== "empty"
+                ? "kept-note"
+                : undefined,
+            articleId: mode === "unsafe" ? "wrong-reader-copy" : articleId,
             title: "A readable article",
             readUrl: `${server.url.origin}/read/${articleId}`,
             kind: "highlight",
@@ -507,6 +537,31 @@ test("authorization stops the whole outbox, and token changes never rebind captu
   expect(s.bodies).toHaveLength(2);
 });
 
+test("switching servers hides receipt titles and keeps pending articles on their original connection", async () => {
+  const s = await scenario();
+  await s.queue("Private reading");
+  await s.command({ type: "pump" });
+  await s.queue("Pending reading");
+  const changed = await s.command({
+    type: "configure",
+    origin: "https://read.example.org:8443",
+    token: "mrg_fixture",
+  });
+  expect(changed.view?.origin).toBe("https://read.example.org:8443");
+  expect(changed.view?.items).toHaveLength(2);
+  for (const row of changed.view?.items ?? []) {
+    expect(row.title).toBe("Article from a previous connection");
+    expect(row.readUrl).toBeNull();
+    expect(row.canRetry).toBe(false);
+    expect(row.canUndo).toBe(false);
+  }
+  await s.command({ type: "pump" });
+  expect(s.bodies).toHaveLength(1);
+  await s.configure();
+  await s.command({ type: "pump" });
+  expect(s.bodies).toHaveLength(2);
+});
+
 test("Retry-After persists across restart and throttles other queued captures", async () => {
   const s = await scenario();
   await s.queue();
@@ -571,6 +626,61 @@ test("unsafe receipts stay pending, private capture removal and unreadable stora
   );
   expect((await s.command({ type: "pump" })).ok).toBe(false);
   expect(await readFile(s.file, "utf8")).toContain("keep me");
+});
+
+test("repeat captures reuse an identical pending article across restarts and leave other saves alone", async () => {
+  const s = await scenario();
+  const first = await s.queue();
+  const second = await s.queue("A different article");
+  await s.restart();
+  const repeated = await s.queue();
+  expect(repeated.itemId).toBe(first.itemId);
+  expect(repeated.itemId).not.toBe(second.itemId);
+  expect(repeated.view?.items.map((item) => item.kind)).toEqual([
+    "pending",
+    "pending",
+  ]);
+  const revision = await s.queue("A readable article", "<p>Revised text</p>");
+  expect(revision.itemId).not.toBe(first.itemId);
+  const sent = await s.command({ type: "pump", id: repeated.itemId });
+  expect(sent.view?.items.map((item) => item.kind)).toEqual([
+    "saved",
+    "pending",
+    "pending",
+  ]);
+  expect(sent.view?.items[0]?.readUrl).toBeTruthy();
+  expect(s.bodies).toHaveLength(1);
+  await s.configure("mrg_separate");
+  const other = await s.queue("A different article");
+  expect(other.itemId).not.toBe(second.itemId);
+  expect(other.view?.items[0]?.readUrl).toBeNull();
+  expect(other.view?.items[0]?.kind).toBe("saved");
+  expect(other.view?.items[1]?.canRetry).toBe(false);
+});
+
+test("clearing selected receipts keeps pending saves and newer receipts", async () => {
+  const s = await scenario();
+  const first = await s.queue("Earlier");
+  await s.command({ type: "pump" });
+  const second = await s.queue("Next");
+  const third = await s.queue("Later");
+  await s.command({ type: "pump", id: third.itemId });
+  if (!first.itemId || !second.itemId || !third.itemId)
+    throw new Error("Missing capture receipt");
+  const cleared = await s.command({
+    type: "clearReceipts",
+    ids: [first.itemId, second.itemId],
+  });
+  expect(cleared.ok).toBe(true);
+  expect(cleared.view?.items.map((item) => item.id)).toEqual([
+    second.itemId,
+    third.itemId,
+  ]);
+  expect(cleared.view?.items.map((item) => item.kind)).toEqual([
+    "pending",
+    "saved",
+  ]);
+  expect(s.articles.size).toBe(2);
 });
 
 test("queue limits refuse without evicting existing captures; concurrent operations serialize", async () => {
@@ -781,14 +891,14 @@ test("a page already in the library is recognised without saving it again", asyn
   expect(s.articles.size).toBe(1);
 });
 
-test("undo removes a queued capture before it is sent", async () => {
+test("canceling a pending send works offline and only removes the local copy", async () => {
   const s = await scenario();
   const queued = await s.queue();
-  const id = queued.view?.items[0]?.id;
-  const undone = await s.command({ type: "undo", id });
-  expect(undone.undo).toBe("removed");
-  expect(undone.message).toContain("never reached your library");
-  expect(undone.view?.items).toHaveLength(0);
+  s.mode("unavailable");
+  const reply = await s.command({ type: "cancelSend", id: queued.itemId });
+  expect(reply.message).toContain("Canceled");
+  expect(reply.view?.items).toHaveLength(0);
+  expect(s.bodies).toHaveLength(0);
   expect(s.articles.size).toBe(0);
 });
 
@@ -815,18 +925,33 @@ test("undo deletes a saved article and keeps one the reader wrote on", async () 
   ).toBeNull();
 });
 
-test("undo of a queued save checks the reader when its reply was lost", async () => {
+test("losing a reply never gives a queued save permission to delete by URL", async () => {
   const s = await scenario();
   const queued = await s.queue();
-  const id = queued.view?.items[0]?.id;
+  const id = queued.itemId;
   s.mode("lost");
   await s.command({ type: "pump" });
   expect(s.articles.size).toBe(1);
-  const undone = await s.command({ type: "undo", id });
-  expect(undone.undo).toBe("removed");
-  expect(undone.message).toContain("Removed from your library");
-  expect(s.articles.size).toBe(0);
-  expect(undone.view?.items).toHaveLength(0);
+  expect((await s.command({ type: "undo", id })).undo).toBe("kept");
+  const canceled = await s.command({ type: "cancelSend", id });
+  expect(canceled.view?.items).toHaveLength(0);
+  expect(s.articles.size).toBe(1);
+});
+
+test("a late cancellation or duplicate receipt cannot undo an existing article", async () => {
+  const s = await scenario();
+  const queued = await s.queue();
+  const id = queued.itemId;
+  s.mode("lost");
+  await s.command({ type: "pump" });
+  s.mode("ok");
+  await s.command({ type: "retry", id });
+  await s.command({ type: "pump", id });
+  const cancel = await s.command({ type: "cancelSend", id });
+  expect(cancel.view?.items[0]?.kind).toBe("saved");
+  expect(cancel.view?.items[0]?.canUndo).toBe(false);
+  expect((await s.command({ type: "undo", id })).undo).toBe("kept");
+  expect(s.articles.size).toBe(1);
 });
 
 test("manual retry sends the capture whose card was used", async () => {
@@ -884,6 +1009,89 @@ test("highlight creates, refuses unmatched passages, and undoes cleanly", async 
     binding: "0".repeat(64),
   });
   expect(wrongBinding.ok).toBe(false);
+});
+
+test("a private note uses the note route, a stable key and a confirmed receipt", async () => {
+  const s = await scenario();
+  const binding = (await s.command({ type: "status" })).view?.binding;
+  const request = {
+    type: "highlight",
+    articleId: "book",
+    binding,
+    text: "another morning",
+    prefix: "before",
+    suffix: "after",
+    key: "attempt",
+    note: "Wait for the bell.",
+    highlightId: "known",
+  };
+  const response = await s.command(request);
+  expect(response.highlight?.noteId).toBe("kept-note");
+  expect(response.highlight?.id).toBe("known");
+  expect(JSON.parse(s.bodies[0] ?? "")).toEqual({
+    text: request.text,
+    kind: "highlight",
+    prefix: "before",
+    suffix: "after",
+    clientKey: "marginalia:chromium:attempt",
+    note: request.note,
+    highlightId: "known",
+  });
+  await s.command(request);
+  expect(s.bodies[1]).toBe(s.bodies[0]);
+  expect(await readFile(s.file, "utf8")).not.toContain(request.note);
+  expect(JSON.stringify(response)).not.toContain(request.note);
+  s.mode("empty");
+  expect((await s.command(request)).ok).toBe(false);
+  s.mode("unsafe");
+  expect((await s.command(request)).ok).toBe(false);
+  const count = s.bodies.length;
+  for (const input of [
+    { ...request, note: "   " },
+    { ...request, note: "x".repeat(12_001) },
+    { ...request, key: "" },
+    { ...request, text: "é".repeat(16001) },
+    { ...request, binding: "other" },
+  ]) {
+    expect((await s.command(input)).ok).toBe(false);
+  }
+  s.permission(false);
+  expect((await s.command(request)).ok).toBe(false);
+  expect(s.bodies.length).toBe(count);
+});
+
+test("only the current reader can restore the requested article's marks", async () => {
+  const s = await scenario();
+  const binding = (await s.command({ type: "status" })).view?.binding;
+  await s.command({
+    type: "highlight",
+    articleId: "a",
+    binding,
+    text: "this one",
+  });
+  await s.command({
+    type: "highlight",
+    articleId: "other",
+    binding,
+    text: "that one",
+  });
+  const request = { type: "marks", articleId: "a", binding };
+  expect((await s.command(request)).marks).toMatchObject([
+    { text: "this one", occurrence: 1, paragraphHash: "a".repeat(64) },
+  ]);
+  const count = s.bodies.length;
+  expect((await s.command({ ...request, binding: "bad" })).ok).toBe(false);
+  expect(s.bodies.length).toBe(count);
+  s.mode("unsafe");
+  expect((await s.command(request)).marks).toBeUndefined();
+  s.mode("auth");
+  expect((await s.command(request)).view?.authBlocked).toBe(true);
+});
+
+test("an expired browser receipt cannot claim an article was removed", async () => {
+  const s = await scenario();
+  expect((await s.command({ type: "undo", id: "missing" })).undo).toBe("kept");
+  expect(s.bodies.length).toBe(0);
 });
 
 test("saveLink saves extracted and placeholder links and supports undo", async () => {
