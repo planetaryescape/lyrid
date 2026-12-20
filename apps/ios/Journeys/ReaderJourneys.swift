@@ -73,7 +73,7 @@ import XCTest
   func testMarginNotesCanBeCopiedSteppedAndAdded() throws {
     try start(failing: "alongside:requestAhead")
     read()
-    passage("The ridge road kept the same kind").tap()
+    tapPassage("The ridge road kept the same kind")
     see("In the margin")
     tap("Copy this note")
     see("Copied")
@@ -92,7 +92,7 @@ import XCTest
     XCTAssertTrue(question.staticTexts["Write new margin notes?"].waitForExistence(timeout: 6))
     settled("notes-replace")
     answer("Keep these")
-    passage("The ridge road kept the same kind").tap()
+    tapPassage("The ridge road kept the same kind")
     tap("Hide this note")
     XCTAssertTrue(question.staticTexts["Hide this note?"].waitForExistence(timeout: 6))
     settled("note-hide")
@@ -140,7 +140,7 @@ import XCTest
     app.typeKey("j", modifierFlags: [])
     app.typeKey("j", modifierFlags: [])
     settled("wide-cursor")
-    passage("A gauge is precise").tap()
+    tapPassage("A gauge is precise")
     see("In the margin")
     see("Highlight paragraph")
     settled("wide-open")
@@ -251,9 +251,11 @@ import XCTest
   func testAWordIsDefinedInsideTheApp() throws {
     try start()
     read()
-    passage("Every harbour keeps two records").tap()
+    tapPassage("Every harbour keeps two records")
+    see("In the margin")
     settled("margin-account")
     tap("Define")
+    see("Which word?")
     settled("define")
   }
 
