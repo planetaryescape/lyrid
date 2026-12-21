@@ -72,6 +72,39 @@ async function waitFor(
   throw new Error(`Timed out waiting for ${what}`);
 }
 
+async function triggerActionFor(
+  extension: LoadedExtension,
+  page: Page,
+  what: string,
+  predicate: () => Promise<boolean>,
+  timeout = 15_000,
+) {
+  await page.bringToFront();
+  await waitFor(
+    `page visibility before ${what}`,
+    () => page.evaluate(() => document.visibilityState === "visible"),
+    5_000,
+  );
+  const deadline = Date.now() + timeout;
+  const before = await cardText(page);
+  let lastTrigger = 0;
+  let attempts = 0;
+  while (Date.now() < deadline) {
+    if (attempts === 0 || (Date.now() - lastTrigger >= 2_500 && attempts < 3)) {
+      const current = await cardText(page);
+      if (attempts === 0 || current === before) {
+        await page.bringToFront();
+        await extension.triggerAction(page);
+        lastTrigger = Date.now();
+        attempts += 1;
+      }
+    }
+    if (await predicate()) return;
+    await sleep(150);
+  }
+  throw new Error(`Timed out waiting for ${what}`);
+}
+
 const words = Array.from(
   { length: 40 },
   (_, index) =>
@@ -752,10 +785,7 @@ try {
   await page.emulateMediaFeatures([
     { name: "prefers-color-scheme", value: "light" },
   ]);
-  await sleep(300);
-  await page.bringToFront();
-  await extension.triggerAction(page);
-  await waitFor("the save card", async () =>
+  await triggerActionFor(extension, page, "the save card", async () =>
     (await cardText(page)).includes("Saved"),
   );
   check(
@@ -784,9 +814,11 @@ try {
   check("Escape dismisses the receipt", !(await cardText(page)));
   await page.bringToFront();
   const selection = await selectPassage(page);
-  await extension.triggerAction(page);
-  await waitFor("the save card to come back", async () =>
-    (await cardText(page)).includes("Saved"),
+  await triggerActionFor(
+    extension,
+    page,
+    "the save card to come back",
+    async () => (await cardText(page)).includes("Saved"),
   );
   check(
     "a first save offers to highlight the selection or add a note",
@@ -821,9 +853,11 @@ try {
       notes.size === 0 && highlights.size === 0,
     );
     await selectPassage(page);
-    await extension.triggerAction(page);
-    await waitFor("the highlight action to return", async () =>
-      (await cardText(page)).includes("Highlight selection"),
+    await triggerActionFor(
+      extension,
+      page,
+      "the highlight action to return",
+      async () => (await cardText(page)).includes("Highlight selection"),
     );
   }
   await clickCard(page, "Highlight selection");
@@ -847,8 +881,7 @@ try {
     "a mark stays on the exact passage when the card closes",
     (await onPageMarks(page, extension)).at(0) === selection,
   );
-  await extension.triggerAction(page);
-  await waitFor("the already-saved card", async () =>
+  await triggerActionFor(extension, page, "the already-saved card", async () =>
     (await cardText(page)).includes("In your library"),
   );
   check(
@@ -876,10 +909,11 @@ try {
   check("the toolbar marks a saved page", badge === "✓");
 
   await selectPassage(page, 2);
-  await page.bringToFront();
-  await extension.triggerAction(page);
-  await waitFor("the highlight button on an already-saved page", async () =>
-    (await cardText(page)).includes("Highlight selection"),
+  await triggerActionFor(
+    extension,
+    page,
+    "the highlight button on an already-saved page",
+    async () => (await cardText(page)).includes("Highlight selection"),
   );
   await clickCard(page, "Highlight selection");
   await waitFor("the highlighted card", async () =>
@@ -1099,12 +1133,12 @@ try {
   const pdf = page;
   const pdfUrl = `${articles}/pdf?run=${Date.now()}`;
   await pdf.goto(pdfUrl);
-  await sleep(500);
-  await pdf.bringToFront();
-  await extension.triggerAction(pdf);
   if (disposable) {
-    await waitFor("the authenticated PDF save card", async () =>
-      (await cardText(pdf)).includes("Saved"),
+    await triggerActionFor(
+      extension,
+      pdf,
+      "the authenticated PDF save card",
+      async () => (await cardText(pdf)).includes("Saved"),
     );
     check(
       "a PDF behind sign-in saves with the page's cookies",
@@ -1121,23 +1155,30 @@ try {
     );
     const scanned = page;
     await scanned.goto(`${articles}/pdf-scanned`);
-    await sleep(500);
-    await scanned.bringToFront();
-    await extension.triggerAction(scanned);
-    await waitFor("the scanned PDF refusal", async () => {
-      const text = await cardText(scanned);
-      return text.includes("Not saved") && text.includes("scanned");
-    });
+    await triggerActionFor(
+      extension,
+      scanned,
+      "the scanned PDF refusal",
+      async () => {
+        const text = await cardText(scanned);
+        return text.includes("Not saved") && text.includes("scanned");
+      },
+    );
     check("a scanned PDF is refused honestly", true);
   } else {
-    await waitFor("the terminal PDF result card", async () => {
-      const text = await cardText(pdf);
-      return (
-        text.includes("Saved") ||
-        text.includes("In your library") ||
-        text.includes("Not saved")
-      );
-    });
+    await triggerActionFor(
+      extension,
+      pdf,
+      "the terminal PDF result card",
+      async () => {
+        const text = await cardText(pdf);
+        return (
+          text.includes("Saved") ||
+          text.includes("In your library") ||
+          text.includes("Not saved")
+        );
+      },
+    );
     check("a PDF finishes through the browser PDF pipeline", true);
   }
 
@@ -1156,11 +1197,11 @@ try {
     );
     const upgraded = page;
     await upgraded.goto(linkOnlyUrl);
-    await sleep(300);
-    await upgraded.bringToFront();
-    await extension.triggerAction(upgraded);
-    await waitFor("the upgraded article card", async () =>
-      (await cardText(upgraded)).includes("Saved"),
+    await triggerActionFor(
+      extension,
+      upgraded,
+      "the upgraded article card",
+      async () => (await cardText(upgraded)).includes("Saved"),
     );
     const savedAfterUpgrade = (await lookup(token ?? "", linkOnlyUrl)) as {
       saved: boolean;
@@ -1173,8 +1214,7 @@ try {
     const readUrl = saved.get(articleUrl)?.readUrl;
     if (!readUrl) throw new Error("The article has no reading link");
     await page.goto(readUrl);
-    await extension.triggerAction(page);
-    await waitFor("the reader's own copy", async () =>
+    await triggerActionFor(extension, page, "the reader's own copy", async () =>
       (await cardText(page)).includes("In your library"),
     );
     await clickCard(page, "Open");
@@ -1188,9 +1228,7 @@ try {
     const offlineUrl = `${articles}/article?offline=${Date.now()}`;
     await second.goto(offlineUrl);
     await fetch(`${readerUrl}/mode?value=offline`);
-    await second.bringToFront();
-    await extension.triggerAction(second);
-    await waitFor("the queued card", async () =>
+    await triggerActionFor(extension, second, "the queued card", async () =>
       (await cardText(second)).includes("Waiting to send"),
     );
     check("an offline save waits on the device", true);
@@ -1199,18 +1237,22 @@ try {
       await second.screenshot({ path: join(shots, "queued.png") });
     }
     await second.keyboard.press("Escape");
-    await extension.triggerAction(second);
-    await waitFor("a repeated offline save", async () =>
-      (await cardText(second)).includes("Waiting to send"),
+    await triggerActionFor(
+      extension,
+      second,
+      "a repeated offline save",
+      async () => (await cardText(second)).includes("Waiting to send"),
     );
     await clickCard(second, "Cancel send");
     await waitFor("cancel confirmation", async () =>
       (await cardText(second)).includes("Canceled in this browser"),
     );
     check("cancel works without a connection", !saved.has(offlineUrl));
-    await extension.triggerAction(second);
-    await waitFor("the requeued article", async () =>
-      (await cardText(second)).includes("Waiting to send"),
+    await triggerActionFor(
+      extension,
+      second,
+      "the requeued article",
+      async () => (await cardText(second)).includes("Waiting to send"),
     );
 
     check("the run reused one tab", (await browser.pages()).length === 1);
