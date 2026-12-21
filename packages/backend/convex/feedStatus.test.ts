@@ -71,6 +71,7 @@ describe("compact source status", () => {
       total: 0,
       failed: 0,
       failingTitle: null,
+      failingFeedId: null,
     });
     await f.t.run((ctx) => ctx.db.insert("feeds", feed()));
     expect(
@@ -136,7 +137,7 @@ describe("compact source status", () => {
 
   it("never invents readiness, including writes into populated legacy libraries", async () => {
     const t = await ownerTest(modules);
-    await t.run((ctx) =>
+    const failedFeedId = await t.run((ctx) =>
       ctx.db.insert("feeds", { ...feed(), lastError: "legacy failure" }),
     );
     expect(await t.query(api.feedStatus.status, {})).toEqual({
@@ -144,6 +145,7 @@ describe("compact source status", () => {
       total: null,
       failed: null,
       failingTitle: null,
+      failingFeedId: null,
     });
     await t.run((ctx) =>
       metadataContext(ctx).db.insert("feeds", feed("default_user", "new")),
@@ -158,6 +160,7 @@ describe("compact source status", () => {
       total: 2,
       failed: 1,
       failingTitle: "Example",
+      failingFeedId: failedFeedId,
     });
     await migrate(t);
     expect(await t.query(api.feedStatus.status, {})).toMatchObject({
@@ -280,6 +283,7 @@ describe("compact source status", () => {
       total: expected.length,
       failed: expected.filter((f) => f.lastError).length,
       failingTitle: null,
+      failingFeedId: null,
     });
     expect(await f.reader.query(api.feedStatus.status, {})).toMatchObject({
       total: 2,

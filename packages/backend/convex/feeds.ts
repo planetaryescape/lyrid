@@ -237,6 +237,41 @@ export const toggleActive = mutation({
   },
 });
 
+export const updateUrl = mutation({
+  args: {
+    feedId: v.id("feeds"),
+    url: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const feed = await ctx.db.get(args.feedId);
+    if (feed?.userId !== ctx.readerId) throw new Error("Feed not found");
+    const error = validFeedEntry({ url: args.url, title: feed.title });
+    if (error) throw new Error(error);
+    const url = feedUrl(args.url);
+    const existing =
+      (await ctx.db
+        .query("feeds")
+        .withIndex("by_user_url", (q) =>
+          q.eq("userId", ctx.readerId).eq("url", url),
+        )
+        .first()) ??
+      (await ctx.db
+        .query("feeds")
+        .withIndex("by_user_url", (q) =>
+          q.eq("userId", ctx.readerId).eq("url", args.url),
+        )
+        .first());
+    if (existing && existing._id !== args.feedId) {
+      throw new Error("Feed already exists");
+    }
+    await ctx.db.patch(args.feedId, {
+      url,
+      lastError: undefined,
+      checkingSince: undefined,
+    });
+  },
+});
+
 // --- Internal ---
 
 export const listActive = internalQuery({
