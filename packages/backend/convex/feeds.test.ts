@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ownerTest } from "../test/owner";
-import { internal } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 
 const modules = import.meta.glob("./**/*.ts");
 const OWNER = "default_user";
@@ -193,5 +193,36 @@ describe("polling a newly added feed", () => {
     await poll();
     const [feed] = await t.run((ctx) => ctx.db.query("feeds").collect());
     expect(feed?.lastError).toBe("Feed returned 410");
+  });
+
+  it("updates a failing feed URL, clears its error, and rejects duplicates", async () => {
+    const { t, poll } = await fixture();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("gone", { status: 410 })),
+    );
+    await poll();
+    const [first] = await t.run((ctx) => ctx.db.query("feeds").collect());
+    if (!first) throw new Error("Missing feed");
+    expect(first.lastError).toBe("Feed returned 410");
+
+    await t.mutation(api.feeds.updateUrl, {
+      feedId: first._id,
+      url: "https://new.example.com/rss.xml",
+    });
+    const updated = await t.run((ctx) => ctx.db.get(first._id));
+    expect(updated?.url).toBe("https://new.example.com/rss.xml");
+    expect(updated?.lastError).toBeUndefined();
+
+    const otherId = await t.mutation(api.feeds.add, {
+      url: "https://other.example.com/feed.xml",
+      title: "Other",
+    });
+    await expect(
+      t.mutation(api.feeds.updateUrl, {
+        feedId: otherId,
+        url: "https://new.example.com/rss.xml",
+      }),
+    ).rejects.toThrow("Feed already exists");
   });
 });

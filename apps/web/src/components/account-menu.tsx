@@ -4,7 +4,7 @@ import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import * as Popover from "@radix-ui/react-popover";
 import { useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
-import { UserRound } from "lucide-react";
+import { ChevronRight, UserRound } from "lucide-react";
 import Link from "next/link";
 import { Component, type ReactNode, useEffect, useId, useState } from "react";
 import { AboutLyrid } from "@/components/about-lyrid";
@@ -112,17 +112,26 @@ function ThemeRow() {
 export function sourceStatus(
   readwise: ReadwiseStatus | null | undefined,
   feeds: FeedStatus | null | undefined,
-) {
-  if (readwise?.error) return { line: "Readwise sync failed.", failed: true };
+): { line: string; failed: boolean; unknown?: boolean; href?: string } {
+  if (readwise?.error)
+    return {
+      line: "Readwise sync failed.",
+      failed: true,
+      href: "/feeds#readwise",
+    };
   if (feeds?.ready && feeds.failed === 1)
     return {
       line: `“${feeds.failingTitle}” couldn’t be fetched.`,
       failed: true,
+      href: feeds.failingFeedId
+        ? `/feeds#feed-${feeds.failingFeedId}`
+        : "/feeds#failing-feeds",
     };
   if (feeds?.ready && feeds.failed > 1)
     return {
       line: `${feeds.failed} sources couldn’t be fetched.`,
       failed: true,
+      href: "/feeds#failing-feeds",
     };
 
   if (!feeds?.ready || readwise === undefined)
@@ -133,6 +142,7 @@ export function sourceStatus(
           : "Checking source status…",
       failed: false,
       unknown: true,
+      ...(feeds === null ? { href: "/feeds" } : {}),
     };
   const parts: string[] = [];
   if (readwise) {
@@ -263,7 +273,12 @@ function AccountMenuContent({
             collisionPadding={12}
             className="reader-menu z-50 w-72 max-w-[calc(100vw-24px)] p-1.5 outline-none"
           >
-            <DropdownMenu.Label className="px-2.5 pt-2 pb-2.5 font-normal">
+            <DropdownMenu.Label
+              className={cn(
+                "px-2.5 pt-2 font-normal",
+                status.href ? "pb-1" : "pb-2.5",
+              )}
+            >
               <span className="block truncate text-sm font-medium text-[var(--ink)]">
                 {reader?.email}
               </span>
@@ -272,17 +287,32 @@ function AccountMenuContent({
                   Owner
                 </span>
               )}
-              <span
+              {!status.href && (
+                <span className="mt-1.5 block text-xs leading-snug text-[var(--reader-muted)]">
+                  {status.line}
+                </span>
+              )}
+            </DropdownMenu.Label>
+            {status.href && (
+              <DropdownMenu.Item
                 className={cn(
-                  "mt-1.5 block text-xs leading-snug",
+                  "flex min-h-11 sm:min-h-9 cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-2 font-sans text-xs leading-snug outline-none data-[highlighted]:bg-[var(--reader-chip)]",
                   status.failed
                     ? "text-[var(--danger)]"
                     : "text-[var(--reader-muted)]",
                 )}
+                asChild
               >
-                {status.line}
-              </span>
-            </DropdownMenu.Label>
+                <Link href={status.href}>
+                  <span className="min-w-0 flex-1">{status.line}</span>
+                  <ChevronRight
+                    size={14}
+                    aria-hidden
+                    className="shrink-0 opacity-75"
+                  />
+                </Link>
+              </DropdownMenu.Item>
+            )}
             {retryStatus && (
               <DropdownMenu.Item className={MENU_ITEM} onSelect={retryStatus}>
                 Retry source status

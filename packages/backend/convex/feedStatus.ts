@@ -17,6 +17,7 @@ export const status = query({
         total: null,
         failed: null,
         failingTitle: null,
+        failingFeedId: null,
       };
     const failure =
       counts.failed === 1
@@ -34,6 +35,7 @@ export const status = query({
       total: counts.total,
       failed: counts.failed,
       failingTitle: failure?.title ?? null,
+      failingFeedId: failure?.feedId ?? null,
     };
   },
 });

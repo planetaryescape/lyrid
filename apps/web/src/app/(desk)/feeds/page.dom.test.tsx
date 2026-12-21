@@ -22,6 +22,7 @@ const state = vi.hoisted(() => ({
   removeFeed: vi.fn(),
   keepFeed: vi.fn(),
   toggleActive: vi.fn(),
+  updateUrl: vi.fn(),
   pollNow: vi.fn(),
   addBatch: vi.fn(),
 }));
@@ -58,6 +59,7 @@ vi.mock("convex/react", () => ({
     if (ref === "feeds.remove") return state.removeFeed;
     if (ref === "feedSuggestions.keep") return state.keepFeed;
     if (ref === "feeds.toggleActive") return state.toggleActive;
+    if (ref === "feeds.updateUrl") return state.updateUrl;
     if (ref === "feeds.addBatch") return state.addBatch;
     return vi.fn().mockResolvedValue(null);
   },
@@ -123,6 +125,7 @@ beforeEach(() => {
   state.feeds = [feed("f1", "alpha"), feed("f2", "beta")];
   state.removeFeed.mockReset().mockResolvedValue(null);
   state.toggleActive.mockReset().mockResolvedValue(null);
+  state.updateUrl.mockReset().mockResolvedValue(null);
   state.pollStatus = null;
   state.pollNow.mockReset().mockResolvedValue(null);
   state.addBatch
@@ -498,5 +501,52 @@ describe("dropping an OPML file on the page", () => {
     await act(async () => button("Retry")?.click());
     expect(state.toggleActive).toHaveBeenCalledTimes(2);
     expect(document.querySelector(".inline-error")).toBeNull();
+  });
+
+  it("jumps to a failing feed from the URL hash and lets the reader check again or edit its URL", async () => {
+    state.feeds = [
+      feed("f1", "alpha"),
+      {
+        ...feed("f2", "ByteByteGo Newsletter"),
+        lastError: "Feed returned 403",
+      },
+    ];
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    window.location.hash = "#feed-f2";
+    await act(async () => root.render(<FeedsPage />));
+
+    const row = document.getElementById("feed-f2");
+    expect(row).not.toBeNull();
+    expect(scrollIntoView).toHaveBeenCalled();
+    expect(row?.textContent).toContain("Error: Feed returned 403");
+    expect(row?.textContent).toContain("Check again");
+
+    await act(async () => button("Check again")?.click());
+    expect(state.pollNow).toHaveBeenCalledTimes(1);
+
+    const editBtn = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Edit URL for ByteByteGo Newsletter"]',
+    );
+    await act(async () => editBtn?.click());
+    const input = document.querySelector<HTMLInputElement>(
+      'input[aria-label="Feed URL for ByteByteGo Newsletter"]',
+    );
+    expect(input?.value).toBe("https://ByteByteGo Newsletter.example/feed.xml");
+    const setValue = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )?.set;
+    await act(async () => {
+      setValue?.call(input, "https://blog.bytebytego.com/feed");
+      input?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => button("Save")?.click());
+    expect(state.updateUrl).toHaveBeenCalledWith({
+      feedId: "f2",
+      url: "https://blog.bytebytego.com/feed",
+    });
+    expect(state.pollNow).toHaveBeenCalledTimes(2);
+    window.location.hash = "";
   });
 });
