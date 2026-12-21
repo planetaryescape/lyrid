@@ -1,35 +1,41 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
   <defs>
-    <radialGradient id="sky" cx="26%" cy="22%" r="86%">
-      <stop offset="0%" stop-color="#1f263c"/>
-      <stop offset="62%" stop-color="#141824"/>
-      <stop offset="100%" stop-color="#0d1018"/>
+    <radialGradient id="paper" cx="28%" cy="18%" r="92%">
+      <stop offset="0%" stop-color="#fdfbf5"/>
+      <stop offset="60%" stop-color="#f2ecdf"/>
+      <stop offset="100%" stop-color="#e2d8c3"/>
     </radialGradient>
-    <radialGradient id="glow" cx="358" cy="336" r="78" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#f4f1ea" stop-opacity="0.26"/>
-      <stop offset="48%" stop-color="#89a8ff" stop-opacity="0.1"/>
-      <stop offset="100%" stop-color="#89a8ff" stop-opacity="0"/>
+    <radialGradient id="ribbon" cx="56%" cy="52%" r="76%">
+      <stop offset="0%" stop-color="#243770"/>
+      <stop offset="55%" stop-color="#131e3f"/>
+      <stop offset="100%" stop-color="#090e20"/>
     </radialGradient>
-    <linearGradient id="lead" x1="112" y1="136" x2="374" y2="349" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#7d9cf5" stop-opacity="0"/>
-      <stop offset="42%" stop-color="#89a8ff" stop-opacity="0.68"/>
-      <stop offset="86%" stop-color="#f4f1ea" stop-opacity="1"/>
-      <stop offset="100%" stop-color="#f4f1ea" stop-opacity="1"/>
+    <linearGradient id="meteor" x1="164" y1="112" x2="334" y2="266" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7ca6ff" stop-opacity="0"/>
+      <stop offset="38%" stop-color="#b2ceff" stop-opacity="0.78"/>
+      <stop offset="82%" stop-color="#fce9ba" stop-opacity="1"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="1"/>
     </linearGradient>
-    <linearGradient id="upper" x1="216" y1="108" x2="394" y2="253" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#7d9cf5" stop-opacity="0"/>
-      <stop offset="82%" stop-color="#b8cdff" stop-opacity="0.95"/>
-      <stop offset="100%" stop-color="#dce7ff" stop-opacity="1"/>
-    </linearGradient>
-    <linearGradient id="lower" x1="106" y1="254" x2="252" y2="373" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#7d9cf5" stop-opacity="0"/>
-      <stop offset="82%" stop-color="#89a8ff" stop-opacity="0.88"/>
-      <stop offset="100%" stop-color="#b8cdff" stop-opacity="0.96"/>
-    </linearGradient>
+    <radialGradient id="bloom" cx="328" cy="262" r="78" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fff9ea" stop-opacity="0.92"/>
+      <stop offset="28%" stop-color="#f5d89a" stop-opacity="0.45"/>
+      <stop offset="62%" stop-color="#7da6ff" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#7da6ff" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="ribbonClip">
+      <path d="M 130 0 L 382 0 L 382 428 L 256 352 L 130 428 Z"/>
+    </clipPath>
   </defs>
-  <rect width="512" height="512" fill="url(#sky)"/>
-  <circle cx="358" cy="336" r="78" fill="url(#glow)"/>
-  <path d="M 216 108 L 392 238 A 9.5 9.5 0 1 1 380 253 Z" fill="url(#upper)"/>
-  <path d="M 112 136 L 370 321 A 19 19 0 1 1 346 351 Z" fill="url(#lead)"/>
-  <path d="M 106 254 L 250 359 A 8 8 0 1 1 240 372 Z" fill="url(#lower)"/>
+  <rect width="512" height="512" fill="url(#paper)"/>
+  <path d="M 130 14 L 382 14 L 382 442 L 256 366 L 130 442 Z" fill="#1a150e" opacity="0.16"/>
+  <path d="M 130 0 L 382 0 L 382 428 L 256 352 L 130 428 Z" fill="url(#ribbon)"/>
+  <g clip-path="url(#ribbonClip)">
+    <path d="M 146 0 L 146 402 L 256 336 L 366 402 L 366 0" fill="none" stroke="#f0d9a3" stroke-width="2.5" opacity="0.44"/>
+    <circle cx="308" cy="96" r="5" fill="#fffaf0"/>
+    <circle cx="282" cy="122" r="2.5" fill="#d8e4ff" opacity="0.78"/>
+    <circle cx="322" cy="142" r="2.6" fill="#e5eeff" opacity="0.82"/>
+    <circle cx="328" cy="262" r="78" fill="url(#bloom)"/>
+    <path d="M 164 114 Q 248 186 333 257 A 9 9 0 1 1 321 271 Q 240 194 164 114 Z" fill="url(#meteor)"/>
+    <circle cx="328" cy="263" r="6.5" fill="#ffffff"/>
+  </g>
 </svg>
