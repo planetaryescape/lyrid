@@ -1,5 +1,5 @@
 "use client";
-import { api } from "@marginalia/backend/convex/_generated/api";
+import { api } from "@lyrid/backend/convex/_generated/api";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import * as Popover from "@radix-ui/react-popover";
 import { useQuery } from "convex/react";
@@ -7,9 +7,9 @@ import type { FunctionReturnType } from "convex/server";
 import { UserRound } from "lucide-react";
 import Link from "next/link";
 import { Component, type ReactNode, useEffect, useId, useState } from "react";
+import { AboutLyrid } from "@/components/about-lyrid";
 import { InstallAppContent, useInstallPrompt } from "@/components/install-app";
 import { ago } from "@/components/readwise-card";
-import { SOURCE_URL } from "@/components/source-link";
 import { useReaderSettings } from "@/lib/reader-settings";
 import { THEMES } from "@/lib/reader-themes";
 import { emitCommand } from "@/lib/shortcuts";
@@ -217,6 +217,7 @@ function AccountMenuContent({
   const { installed, prompt, clearPrompt } = useInstallPrompt();
   const [menuOpen, setMenuOpen] = useState(false);
   const [installOpen, setInstallOpen] = useState(false);
+  const [aboutOpen, setAboutOpen] = useState(false);
   const status = sourceStatus(readwise, feeds);
 
   useEffect(() => {
@@ -328,10 +329,11 @@ function AccountMenuContent({
               Keyboard shortcuts
               <kbd className="reader-kbd text-[11px]">?</kbd>
             </DropdownMenu.Item>
-            <DropdownMenu.Item className={MENU_ITEM} asChild>
-              <a href={SOURCE_URL} target="_blank" rel="noreferrer">
-                About Marginalia
-              </a>
+            <DropdownMenu.Item
+              className={MENU_ITEM}
+              onSelect={() => setAboutOpen(true)}
+            >
+              About Lyrid
             </DropdownMenu.Item>
           </DropdownMenu.Content>
         </DropdownMenu.Portal>
@@ -343,6 +345,7 @@ function AccountMenuContent({
           onDone={() => setInstallOpen(false)}
         />
       )}
+      <AboutLyrid open={aboutOpen} onClose={() => setAboutOpen(false)} />
     </Popover.Root>
   );
 }

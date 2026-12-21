@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import type { Doc } from "@marginalia/backend/convex/_generated/dataModel";
+import type { Doc } from "@lyrid/backend/convex/_generated/dataModel";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";

@@ -1,4 +1,4 @@
-import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
+import type { Id } from "@lyrid/backend/convex/_generated/dataModel";
 import { describe, expect, it } from "vitest";
 import {
   groupLookups,

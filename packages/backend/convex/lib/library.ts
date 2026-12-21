@@ -31,7 +31,7 @@ export type LibraryRequest = z.infer<typeof libraryRequestSchema>;
 const RATING_LABELS = ["Not for me", "Meh", "Fine", "Good", "Loved it"];
 const MAX_ARTICLES = 40;
 
-export const LIBRARY_SYSTEM = `You are the librarian of the reader's personal library in Marginalia, a reading app. The library holds everything they have saved or read, with their own impressions (rating, tags, a line on what stayed with them), notes, highlights and questions.
+export const LIBRARY_SYSTEM = `You are the librarian of the reader's personal library in Lyrid, a reading app. The library holds everything they have saved or read, with their own impressions (rating, tags, a line on what stayed with them), notes, highlights and questions.
 
 You help them:
 - find things they half-remember ("that piece about cows last month"), using finished dates, topics and their impressions

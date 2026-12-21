@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
+import type { Id } from "@lyrid/backend/convex/_generated/dataModel";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -18,7 +18,7 @@ vi.mock("convex/react", () => ({
   }),
   useMutation: () => mocks.remove,
 }));
-vi.mock("@marginalia/backend/convex/_generated/api", () => ({
+vi.mock("@lyrid/backend/convex/_generated/api", () => ({
   api: { feeds: { removalPreview: "preview", remove: "remove" } },
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn() } }));

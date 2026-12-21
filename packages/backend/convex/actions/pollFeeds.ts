@@ -80,7 +80,7 @@ async function fetchFeed(
     signal.throwIfAborted();
     if (Date.now() >= reservationUntil)
       throw new Error("Feed network reservation expired");
-    const headers: Record<string, string> = { "User-Agent": "Marginalia/1.0" };
+    const headers: Record<string, string> = { "User-Agent": "Lyrid/1.0" };
     // Redirects are not the representation whose validators were committed.
     if (representationUrl === (validators.representationUrl ?? url)) {
       if (validators.etag) headers["If-None-Match"] = validators.etag;

@@ -70,7 +70,7 @@ extension AccountReader {
     async throws -> String
   {
     let turns = thread.turns.map(\.fields)
-    let model = thread.model ?? (thread.onDevice ? "Marginalia for iOS" : nil)
+    let model = thread.model ?? (thread.onDevice ? "Lyrid for iOS" : nil)
     if let row, row.keptAt != nil {
       if row.turns.starts(with: thread.turns) { return row._id }
       guard thread.fitting == thread.turns.count else {

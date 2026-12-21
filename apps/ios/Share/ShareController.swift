@@ -75,7 +75,7 @@ final class ShareController: UIViewController {
     }
     save.undo = { [weak self] in self?.forget(link) }
     save.read = { [weak self] in self?.open(.saved(link)) }
-    save.stage = .saved(ready ? "Ready to read offline" : "Downloads when you open Marginalia")
+    save.stage = .saved(ready ? "Ready to read offline" : "Downloads when you open Lyrid")
   }
 
   private func forget(_ link: URL) {

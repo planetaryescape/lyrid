@@ -1,4 +1,4 @@
-# Read with Marginalia
+# Read with Lyrid
 
 Use the app as a reading desk: choose a piece, read it with context, and keep the useful marks and thoughts.
 
@@ -30,15 +30,15 @@ Select text or press `Enter` at a paragraph. Choose **Explain**, **Simplify**, *
 
 If no model can answer, the web reader looks up the word in [Open English Wordnet](https://en-word.net/downloads). The first lookup downloads an 8.2 MB dictionary. The iPhone and iPad apps include it for offline use.
 
-Marginalia saves completed AI definitions in your dictionary. Looking up a word in Wordnet alone adds nothing to your history. For other answers, choose **Keep** to save a copy with the passage.
+Lyrid saves completed AI definitions in your dictionary. Looking up a word in Wordnet alone adds nothing to your history. For other answers, choose **Keep** to save a copy with the passage.
 
-For **Ask**, type a question, choose **Quick** or **Deep** and press `Enter`. OpenRouter models can also search the web when you allow it. If an online service can’t start an answer, Marginalia can use excerpts from the open text to answer on your device. Follow-up questions in that conversation stay on the device.
+For **Ask**, type a question, choose **Quick** or **Deep** and press `Enter`. OpenRouter models can also search the web when you allow it. If an online service can’t start an answer, Lyrid can use excerpts from the open text to answer on your device. Follow-up questions in that conversation stay on the device.
 
 Press `j` or `k` to move by paragraph or Bible verse. Press `Enter` to see the actions and their keys. Press `Escape` to close the menu. In a Bible reading the cursor follows the entire verse, including lines in other paragraphs. A screen reader announces the reference and text. Click in the text to leave verse navigation.
 
-Margin notes give cross-references, context, tensions and questions. They also point out fallacies, hidden assumptions, unsupported claims, other explanations, strong points and the crux of an argument. A connection is a starting point, not verified evidence. Follow its sources and compare it to the original article. To save one, open it and choose **Keep**. It then appears in Notes as "Marginalia's note", with its passage, and stays there if the margin is written again later. Delete it from Notes. Keep and Delete also work without a connection, and are sent when it returns. In the web reader, choose **Discuss** on an open margin note to start or resume a conversation thread seeded with that note; keeping that thread preserves its link to the margin note (the iPhone and iPad sheet has replies and **Hide this note**, without a separate **Discuss** action). Choose **Hide** to remove a margin note for yourself without changing other readers' copies (requires a connection on the web). Sidenotes show reply counts beside the note label, with a `+` sign when older notes are not loaded yet. **Copy**, beside Keep, copies the passage as a quotation, then the note, then a link to the article. It pastes as Markdown in a plain editor and as formatted text in a rich one. The arrows in the same row go to the previous and the next margin note of the text, and show which note you are on. On a keyboard, `m` opens the next margin note and `Shift+m` the previous one. With no note open, `m` opens the first one at or below the top of the window. On a phone, the same controls are under the unfolded note. Summary and idea-map controls give a second view without replacing the article.
+Margin notes give cross-references, context, tensions and questions. They also point out fallacies, hidden assumptions, unsupported claims, other explanations, strong points and the crux of an argument. A connection is a starting point, not verified evidence. Follow its sources and compare it to the original article. To save one, open it and choose **Keep**. It then appears in Notes as "Lyrid's note", with its passage, and stays there if the margin is written again later. Delete it from Notes. Keep and Delete also work without a connection, and are sent when it returns. In the web reader, choose **Discuss** on an open margin note to start or resume a conversation thread seeded with that note; keeping that thread preserves its link to the margin note (the iPhone and iPad sheet has replies and **Hide this note**, without a separate **Discuss** action). Choose **Hide** to remove a margin note for yourself without changing other readers' copies (requires a connection on the web). Sidenotes show reply counts beside the note label, with a `+` sign when older notes are not loaded yet. **Copy**, beside Keep, copies the passage as a quotation, then the note, then a link to the article. It pastes as Markdown in a plain editor and as formatted text in a rich one. The arrows in the same row go to the previous and the next margin note of the text, and show which note you are on. On a keyboard, `m` opens the next margin note and `Shift+m` the previous one. With no note open, `m` opens the first one at or below the top of the window. On a phone, the same controls are under the unfolded note. Summary and idea-map controls give a second view without replacing the article.
 
-When a text has too few margin notes for you, open the reader menu and choose **More margin notes**. Marginalia reads the text again with the notes it has, and adds notes on passages that have none. This can take a minute. The notes that are there stay. When the model that writes the notes is at least as strong as the one that wrote the shared reading, the new notes go to every reader who has the same text. When your model is weaker, or when a stronger chosen model fails and falls back to a weaker one, Marginalia writes the new notes privately to your own margin and leaves the shared reading unchanged. A margin holds at most twice its usual number of notes. In a book, the request is for the part you are reading. In an article of more than about 20,000 words, it covers the first 20,000 words while you are in them. Past that, it covers the section you are reading. A Bible passage does not have this control, and an article has it only after its first margin notes are written. In the iPhone and iPad app, choose it in the article menu.
+When a text has too few margin notes for you, open the reader menu and choose **More margin notes**. Lyrid reads the text again with the notes it has, and adds notes on passages that have none. This can take a minute. The notes that are there stay. When the model that writes the notes is at least as strong as the one that wrote the shared reading, the new notes go to every reader who has the same text. When your model is weaker, or when a stronger chosen model fails and falls back to a weaker one, Lyrid writes the new notes privately to your own margin and leaves the shared reading unchanged. A margin holds at most twice its usual number of notes. In a book, the request is for the part you are reading. In an article of more than about 20,000 words, it covers the first 20,000 words while you are in them. Past that, it covers the section you are reading. A Bible passage does not have this control, and an article has it only after its first margin notes are written. In the iPhone and iPad app, choose it in the article menu.
 
 On a Bible passage, select text and choose **Deep study**. The study records the containing verses and WEB source identity, not licensed display text. Reopen results through **Bible tools → Saved deep studies**; history is read-only. Findings can be empty, partial or insufficient when evidence does not support a conclusion. **Retry study** and **Refresh study** explicitly request another run. A changed source requires a new selection and run.
 
@@ -52,11 +52,11 @@ Rate the article in the impression panel at its end, with `r`, or from **More ac
 
 ### Get answers on a flight
 
-Open the article on the laptop you’ll take with you. In **Reading settings → Answers → Offline answers**, choose **Download · 2.4 GB**. Keep the tab open until you see **Ready offline**. Marginalia checks the file and asks a sample question. You can stop the download and resume it later.
+Open the article on the laptop you’ll take with you. In **Reading settings → Answers → Offline answers**, choose **Download · 2.4 GB**. Keep the tab open until you see **Ready offline**. Lyrid checks the file and asks a sample question. You can stop the download and resume it later.
 
 Use **Check offline answers** before you leave. In **Your account → Offline reading**, turn on **Keep unread items on this device** and wait for the unread count to sync. The two downloads are separate. If you change browsers or clear site data, you may need to download them again. **Remove** under Offline answers leaves your articles and kept answers in place.
 
-This option needs a browser with WebGPU and enough storage. If the browser already has its own model, Marginalia can also use it without a separate download.
+This option needs a browser with WebGPU and enough storage. If the browser already has its own model, Lyrid can also use it without a separate download.
 
 ## Adjust the reader
 
@@ -82,7 +82,7 @@ Open settings with `,`. Choose paper/sepia/snow or dark palettes, or Auto to fol
 
 Focus mode, paragraph numbers and the annotation map are optional. Under **Models**, choose **Automatic** or a model for annotations, quick answers and deep answers. On iPhone or iPad, [connect ChatGPT on the device](reading-services.md). Auto prefers GPT-6.3 Astra if your plan offers it. The hosted web reader needs its own connection. Choose answer length, level and web search separately.
 
-With an OpenRouter key, you can choose three models under **Marginalia** for new annotations. Gemini 4 Neon, Claude Opus 5.5 and GPT-6.3 Astra read the piece independently. Gemini checks the findings and writes the notes. This option normally uses four paid model calls per piece.
+With an OpenRouter key, you can choose three models under **Lyrid** for new annotations. Gemini 4 Neon, Claude Opus 5.5 and GPT-6.3 Astra read the piece independently. Gemini checks the findings and writes the notes. This option normally uses four paid model calls per piece.
 
 ## Listen from your place
 
@@ -96,7 +96,7 @@ Press Space to pause or resume. Use `[` and `]` to move by paragraph. After thre
 
 ## Main navigation
 
-The header has four rooms. **Marginalia** (the wordmark) opens the desk, the page where you choose what to read next. The current room is underlined.
+The header has four rooms. **Lyrid** (the wordmark) opens the desk, the page where you choose what to read next. The current room is underlined.
 
 - **Library:** ask questions across your articles, and browse shelves in the URL (`?shelf=`): **Up next** (unread, with archive), **Saved** (articles you queued), **Loved** and **Finished** (your impressions, with stars and what stayed with you). `/saved` opens the Saved shelf.
 - **Notes:** revisit saved notes and follow them back to the source article.
@@ -108,7 +108,7 @@ The avatar at the right of the header opens the account menu:
 - **Sources:** add feeds, import OPML, pause subscriptions, sync Readwise Reader and import reading lists. A new feed is fetched on the next 30-minute poll, or straight away with **Check now**, and brings in at most its three newest posts from the last 30 days. Later checks also skip posts older than 30 days, so resuming a quiet feed won't import its archive. Feeds without usable dates contribute only their first three entries per check. Posts you already have from Reader or a pasted URL aren't added twice. **Check now** clears the previous errors while feeds wait or run. A progress strip stays visible as you scroll, and each feed shows whether it is waiting or being checked. The bar shimmers until the total is known, then fills from the real count. A failed check shows its new error beside the feed. Removing a feed asks what to do with its articles: keep them, remove the ones you never opened, or remove all of them. Articles with your highlights or notes always stay. Removed articles that are also in Readwise Reader are deleted there too.
 - **Readers** (owner only): approve access requests, copy invite links and disable readers. The menu shows how many requests are waiting.
 - **Account:** sign-in methods, AI provider keys, connected apps, touch feedback, offline reading and account deletion. **Offline reading** shows what is saved on this device and holds **Keep unread items on this device**, **Sync now** and **Clear local copy**.
-- **Install app**, **Keyboard shortcuts** (`?`) and **About Marginalia**, which links to the source repository.
+- **Install app**, **Keyboard shortcuts** (`?`) and **About Lyrid**, which links to the source repository.
 
 The menu opens with Enter or Space, moves with the arrow keys, and closes with Escape, which returns focus to the avatar.
 

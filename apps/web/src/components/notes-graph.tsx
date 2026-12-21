@@ -1,5 +1,5 @@
 "use client";
-import { api } from "@marginalia/backend/convex/_generated/api";
+import { api } from "@lyrid/backend/convex/_generated/api";
 import { useAction, useConvex, useQuery } from "convex/react";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import {

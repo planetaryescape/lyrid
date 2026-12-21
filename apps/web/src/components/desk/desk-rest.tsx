@@ -1,6 +1,6 @@
 "use client";
-import { api } from "@marginalia/backend/convex/_generated/api";
-import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
+import { api } from "@lyrid/backend/convex/_generated/api";
+import type { Id } from "@lyrid/backend/convex/_generated/dataModel";
 import { useMutation, useQuery } from "convex/react";
 import { motion, useReducedMotion } from "framer-motion";
 import Link from "next/link";

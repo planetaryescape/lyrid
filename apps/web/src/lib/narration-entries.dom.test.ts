@@ -1,9 +1,6 @@
 // @vitest-environment happy-dom
 
-import {
-  narrationSource,
-  validateNarration,
-} from "@marginalia/backend/narration";
+import { narrationSource, validateNarration } from "@lyrid/backend/narration";
 import { describe, expect, it } from "vitest";
 import { buildQueue } from "./listen-queue";
 import { narrationEntries, narrationSample, spokenBlock } from "./spoken-text";

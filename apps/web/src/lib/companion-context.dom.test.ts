@@ -3,7 +3,7 @@
 import {
   LOCAL_PARAGRAPH_CHARS,
   MAX_CONTEXT_CHARS,
-} from "@marginalia/backend/local-context";
+} from "@lyrid/backend/local-context";
 import { expect, it } from "vitest";
 import {
   companionContext,

@@ -1567,7 +1567,7 @@ export default defineSchema({
     }),
 
   // Every Define the reader completed, kept or not: the raw material of the
-  // personal dictionary. `sense` is the one line of Marginalia's text kept
+  // personal dictionary. `sense` is the one line of Lyrid's text kept
   // without Keep, because it is the reader's own dictionary entry.
   lookups: defineTable({
     userId: v.string(),

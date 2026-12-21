@@ -1,5 +1,5 @@
 "use client";
-import { api } from "@marginalia/backend/convex/_generated/api";
+import { api } from "@lyrid/backend/convex/_generated/api";
 import { useQuery } from "convex/react";
 
 /** Observe before registering any work. Receipt only fences/evicts memory: no

@@ -1,5 +1,5 @@
-import { safeReadUrl } from "@marginalia/capture/contract";
-import { MAX_ATTEMPTS } from "@marginalia/capture/outbox";
+import { safeReadUrl } from "@lyrid/capture/contract";
+import { MAX_ATTEMPTS } from "@lyrid/capture/outbox";
 import type { View } from "./protocol";
 import type { State } from "./storage";
 

@@ -13,7 +13,7 @@
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { highlightInputSchema } from "@marginalia/capture/contract";
+import { highlightInputSchema } from "@lyrid/capture/contract";
 import { Schema } from "effect";
 
 declare global {
@@ -506,7 +506,7 @@ async function launch(install: boolean) {
     for (let attempt = 0; attempt < 40 && !extension; attempt += 1) {
       await sleep(250);
       extension = [...(await browser.extensions()).values()].find(
-        (value) => value.name === "Marginalia Capture",
+        (value) => value.name === "Lyrid Capture",
       );
     }
     if (!extension) throw new Error("The extension did not load");

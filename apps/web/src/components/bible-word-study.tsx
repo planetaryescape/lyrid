@@ -1,6 +1,6 @@
 "use client";
-import { parseBibleReference } from "@marginalia/backend/bible";
-import { api } from "@marginalia/backend/convex/_generated/api";
+import { parseBibleReference } from "@lyrid/backend/bible";
+import { api } from "@lyrid/backend/convex/_generated/api";
 import { useAction } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { useEffect, useId, useRef, useState } from "react";

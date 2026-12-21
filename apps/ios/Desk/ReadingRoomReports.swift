@@ -262,7 +262,7 @@ struct RoomActivity: Decodable {
             )
           }
           if article.aiMarginNotes > 0 {
-            Text("Marginalia’s notes opened · \(article.aiMarginNotes)")
+            Text("Lyrid’s notes opened · \(article.aiMarginNotes)")
           }
           if let time = article.lastImportedAt {
             Text(

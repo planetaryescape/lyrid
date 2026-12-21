@@ -1,4 +1,4 @@
-import type { HighlightReceipt, PageMark } from "@marginalia/capture/contract";
+import type { HighlightReceipt, PageMark } from "@lyrid/capture/contract";
 import {
   clearHighlights,
   forgetHighlight,
@@ -41,7 +41,7 @@ async function send(input: PageCommand | OpenReader): Promise<Reply> {
     const reply: Reply | undefined = await chrome.runtime.sendMessage(input);
     if (reply) return reply;
   } catch {}
-  return { ok: false, message: "Reconnect Marginalia and try again." };
+  return { ok: false, message: "Reconnect Lyrid and try again." };
 }
 
 export class ReadingTools {
@@ -278,7 +278,7 @@ export class ReadingTools {
         const menu = this.menu;
         const reply = await send({ type: "open", url: url.href });
         if (reply.ok) menu?.close();
-        else menu?.show([], "Couldn’t open Marginalia.");
+        else menu?.show([], "Couldn’t open Lyrid.");
       },
     };
   }

@@ -75,7 +75,7 @@ export const { onCreate, onUpdate, onDelete } = authComponent.triggersApi();
 
 export const createAuthOptions = (ctx: GenericCtx<DataModel>) =>
   ({
-    appName: "Marginalia",
+    appName: "Lyrid",
     baseURL: {
       allowedHosts: [
         new URL(process.env.SITE_URL ?? "https://reader.bhekani.com").host,
@@ -178,7 +178,7 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) =>
     },
     plugins: [
       passkey({
-        rpName: "Marginalia",
+        rpName: "Lyrid",
         origin: [
           process.env.SITE_URL ?? "https://reader.bhekani.com",
           "http://localhost:3107",
@@ -202,7 +202,7 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) =>
           },
         },
       }),
-      twoFactor({ issuer: "Marginalia" }),
+      twoFactor({ issuer: "Lyrid" }),
       convex({ authConfig }),
     ],
   }) satisfies BetterAuthOptions;

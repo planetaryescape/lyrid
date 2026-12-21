@@ -1,6 +1,6 @@
 "use client";
-import { api } from "@marginalia/backend/convex/_generated/api";
-import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
+import { api } from "@lyrid/backend/convex/_generated/api";
+import type { Id } from "@lyrid/backend/convex/_generated/dataModel";
 import { useMutation } from "convex/react";
 import { useId, useState } from "react";
 import { failureSentence } from "@/lib/failure-copy";
@@ -32,8 +32,8 @@ export function ArticleRecovery({
         {pending
           ? "Fetching the article. The text will appear here when it’s ready."
           : web
-            ? "Marginalia couldn’t get the text. If you can open the page, copy the article and paste it here."
-            : "Marginalia couldn’t get the text."}
+            ? "Lyrid couldn’t get the text. If you can open the page, copy the article and paste it here."
+            : "Lyrid couldn’t get the text."}
       </p>
       {web && (
         <a

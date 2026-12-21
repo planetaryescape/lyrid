@@ -1,6 +1,6 @@
 "use client";
-import type { BibleSuggestion, ReadingScope } from "@marginalia/backend/bible";
-import { api } from "@marginalia/backend/convex/_generated/api";
+import type { BibleSuggestion, ReadingScope } from "@lyrid/backend/bible";
+import { api } from "@lyrid/backend/convex/_generated/api";
 import { useAction } from "convex/react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";

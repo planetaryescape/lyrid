@@ -1,6 +1,6 @@
 "use client";
-import { api } from "@marginalia/backend/convex/_generated/api";
-import { READING_LIST_BATCH } from "@marginalia/backend/reading-list";
+import { api } from "@lyrid/backend/convex/_generated/api";
+import { READING_LIST_BATCH } from "@lyrid/backend/reading-list";
 import { useMutation } from "convex/react";
 import { ConvexError } from "convex/values";
 import { FileUp } from "lucide-react";
@@ -374,10 +374,10 @@ function ImportPreview({
             </p>
           )}
           <p className="leading-relaxed text-[var(--reader-muted)]">
-            Marginalia will save new links, titles, dates, folders and tags to
-            your account and fetch each article from its site. A connected
-            search provider can receive article text for indexing and may charge
-            for it. Existing articles stay as they are.
+            Lyrid will save new links, titles, dates, folders and tags to your
+            account and fetch each article from its site. A connected search
+            provider can receive article text for indexing and may charge for
+            it. Existing articles stay as they are.
           </p>
         </>
       )}
@@ -392,7 +392,7 @@ function ImportPreview({
       )}
       {finished && progress.added > 0 && (
         <p className="text-[var(--reader-muted)]">
-          New links are in Saved. Marginalia is fetching their text. Some sites
+          New links are in Saved. Lyrid is fetching their text. Some sites
           require a subscription.
         </p>
       )}

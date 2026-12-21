@@ -1,4 +1,4 @@
-import { api } from "@marginalia/backend/convex/_generated/api";
+import { api } from "@lyrid/backend/convex/_generated/api";
 import { fetchAuthAction, getToken } from "@/lib/auth-server";
 
 // Sign in with ChatGPT returns here (CHATGPT_REDIRECT_URI). The code and state

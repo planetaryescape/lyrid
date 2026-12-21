@@ -1,6 +1,6 @@
 "use client";
-import { api } from "@marginalia/backend/convex/_generated/api";
-import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
+import { api } from "@lyrid/backend/convex/_generated/api";
+import type { Id } from "@lyrid/backend/convex/_generated/dataModel";
 import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -395,7 +395,7 @@ function MarkRow({ mark, at }: { mark: KeptMark; at: LinkTo }) {
   );
 }
 
-/** One of Marginalia's answers the reader kept: a pencil line that opens in place. */
+/** One of Lyrid's answers the reader kept: a pencil line that opens in place. */
 function KeptAnswerRow({
   thread,
   at,

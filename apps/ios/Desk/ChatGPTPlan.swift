@@ -39,7 +39,7 @@ struct ChatGPTPlanSection: View {
       Text("Use your ChatGPT plan")
     } footer: {
       Text(
-        "Use an existing plan for Ask, Define and summaries on this device. If the connection fails, Marginalia can try an offline answer. Voice, search and library indexing use separate services."
+        "Use an existing plan for Ask, Define and summaries on this device. If the connection fails, Lyrid can try an offline answer. Voice, search and library indexing use separate services."
       )
       .foregroundStyle(DeskColor.muted)
     }
@@ -63,7 +63,7 @@ struct ChatGPTPlanSection: View {
       Button("Cancel", role: .cancel) { prior = nil }
     } message: {
       Text(
-        "When you ask for help, Marginalia sends OpenAI your question, relevant text, notes and previous turns. Your connection stays in the Keychain on this device. You can disconnect at any time."
+        "When you ask for help, Lyrid sends OpenAI your question, relevant text, notes and previous turns. Your connection stays in the Keychain on this device. You can disconnect at any time."
       )
     }
     .question("You’re using your ChatGPT plan", isPresented: $welcome) {
@@ -96,7 +96,7 @@ struct ChatGPTPlanSection: View {
       Button("Cancel", role: .cancel) {}
     } message: {
       Text(
-        "Marginalia will send OpenAI nearby passages, up to three related notes and excerpts at the end of a piece. Suggestions and closing questions count toward your plan even if you don’t open them."
+        "Lyrid will send OpenAI nearby passages, up to three related notes and excerpts at the end of a piece. Suggestions and closing questions count toward your plan even if you don’t open them."
       )
     }
   }
@@ -207,7 +207,7 @@ struct ChatGPTPlanSection: View {
     run {
       if try await !plan.disconnect(remove: remove) {
         problem =
-          "Signed out here. ChatGPT couldn’t confirm the change. Disconnect Marginalia in ChatGPT settings too."
+          "Signed out here. ChatGPT couldn’t confirm the change. Disconnect Lyrid in ChatGPT settings too."
       }
     }
   }

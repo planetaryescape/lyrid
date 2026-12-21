@@ -1,12 +1,12 @@
 "use client";
-import { api } from "@marginalia/backend/convex/_generated/api";
-import type { Doc, Id } from "@marginalia/backend/convex/_generated/dataModel";
+import { api } from "@lyrid/backend/convex/_generated/api";
+import type { Doc, Id } from "@lyrid/backend/convex/_generated/dataModel";
 import {
   DEVICE_MODEL,
   isDeviceAnswer,
   localUsage,
-} from "@marginalia/backend/local-context";
-import type { PreparedReference } from "@marginalia/backend/prepared-representation";
+} from "@lyrid/backend/local-context";
+import type { PreparedReference } from "@lyrid/backend/prepared-representation";
 import { useMutation } from "convex/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { abortable } from "./abortable";

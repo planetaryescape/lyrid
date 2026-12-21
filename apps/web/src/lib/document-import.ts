@@ -37,10 +37,10 @@ export function firstDocument(files: Iterable<File>): File | null {
 /** A problem with the file itself, found before anything is uploaded. */
 export function problemWithFile(file: File): string | null {
   const format = documentFormat(file);
-  if (!format) return "Marginalia reads PDF and EPUB files.";
+  if (!format) return "Lyrid reads PDF and EPUB files.";
   const limit = format === "epub" ? MAX_EPUB_MB : MAX_PDF_MB;
   if (file.size > limit * 1024 * 1024)
-    return `That file is over ${limit} MB, which is more than Marginalia can read.`;
+    return `That file is over ${limit} MB, which is more than Lyrid can read.`;
   if (file.size === 0) return "That file is empty.";
   return null;
 }
@@ -52,14 +52,14 @@ export const FAILURE_COPY: Record<
   scanned: {
     sentence: "This PDF is scanned pages, with no text to read.",
     detail:
-      "Marginalia can only read PDFs that contain text. Nothing was added to your library.",
+      "Lyrid can only read PDFs that contain text. Nothing was added to your library.",
   },
   too_long: {
-    sentence: "This PDF is longer than Marginalia can read.",
+    sentence: "This PDF is longer than Lyrid can read.",
     detail: "It has more than 1,500 pages. Nothing was added to your library.",
   },
   empty: {
-    sentence: "Marginalia found no text it could read in this PDF.",
+    sentence: "Lyrid found no text it could read in this PDF.",
     detail: "Nothing was added to your library.",
   },
   too_slow: {
@@ -68,7 +68,7 @@ export const FAILURE_COPY: Record<
       "It may be too large or too complex. Nothing was added to your library.",
   },
   unreadable: {
-    sentence: "Marginalia couldn't open this PDF.",
+    sentence: "Lyrid couldn't open this PDF.",
     detail:
       "It may be damaged or locked with a password. Nothing was added to your library.",
   },
@@ -91,13 +91,12 @@ export function importFailureCopy(
   switch (failure) {
     case "empty":
       return {
-        sentence: "Marginalia found no text it could read in this EPUB.",
+        sentence: "Lyrid found no text it could read in this EPUB.",
         detail: "Nothing was added to your library.",
       };
     case "too_long":
       return {
-        sentence:
-          "This EPUB is larger or more complex than Marginalia can read.",
+        sentence: "This EPUB is larger or more complex than Lyrid can read.",
         detail: "Nothing was added to your library.",
       };
     case "too_slow":
@@ -108,7 +107,7 @@ export function importFailureCopy(
     case "unreadable":
     case "scanned":
       return {
-        sentence: "Marginalia couldn't open this EPUB.",
+        sentence: "Lyrid couldn't open this EPUB.",
         detail:
           "It may be damaged or unsupported. Nothing was added to your library.",
       };

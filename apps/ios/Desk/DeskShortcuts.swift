@@ -13,7 +13,7 @@ struct StoryEntity: AppEntity {
   init(locked id: UUID) {
     self.id = id
     title = "Locked article"
-    source = "Open Marginalia to unlock it"
+    source = "Open Lyrid to unlock it"
     minutes = nil
   }
 
@@ -127,7 +127,7 @@ struct SaveArticleIntent: AppIntent {
 
   @Parameter(title: "Link", requestValueDialog: "Which link do you want to save?") var link: URL
 
-  static var parameterSummary: some ParameterSummary { Summary("Save \(\.$link) to Marginalia") }
+  static var parameterSummary: some ParameterSummary { Summary("Save \(\.$link) to Lyrid") }
 
   @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
     guard link.isArticle else { throw ReaderError.invalid }
@@ -136,7 +136,7 @@ struct SaveArticleIntent: AppIntent {
     await library.receive()
     let saved = library.stories.first { $0.url?.secured == link.secured }
     guard let saved else {
-      return .result(dialog: "Saved. The text downloads the next time you open Marginalia.")
+      return .result(dialog: "Saved. The text downloads the next time you open Lyrid.")
     }
     return .result(dialog: "Saved “\(saved.title)”. It’s ready to read offline.")
   }

@@ -179,14 +179,14 @@ struct VoiceServiceForm: View {
       Button("Cancel", role: .cancel) {}
     } message: {
       Text(
-        "Marginalia encrypts your key in your account. \(recipient) receives a sample now. When you listen, it receives the passage and up to four clips ahead. Your service may charge for both. Disconnect here to stop future requests."
+        "Lyrid encrypts your key in your account. \(recipient) receives a sample now. When you listen, it receives the passage and up to four clips ahead. Your service may charge for both. Disconnect here to stop future requests."
       )
     }
     .question("Disconnect \(name)?", isPresented: $removing) {
       Button("Disconnect", role: .destructive) { submit(connect: false) }
       Button("Cancel", role: .cancel) {}
     } message: {
-      Text("Marginalia will remove this key from your account. Your device voices will still work.")
+      Text("Lyrid will remove this key from your account. Your device voices will still work.")
     }
     .onAppear {
       visible = true

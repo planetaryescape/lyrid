@@ -121,7 +121,7 @@ function languageModel(
       return createOpenAI({
         baseURL: OPENROUTER_BASE_URL,
         apiKey: target.apiKey,
-        headers: { "X-Title": "Marginalia" },
+        headers: { "X-Title": "Lyrid" },
         ...(denyDataCollection ? { fetch: privateOpenRouterFetch } : {}),
       }).chat(target.model);
     case "openai":

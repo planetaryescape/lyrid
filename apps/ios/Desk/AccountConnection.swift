@@ -119,7 +119,7 @@ extension AccountReader {
     if added.needsText == true {
       let missing = Refusal(
         reason:
-          "The link is in your library. Open the page in Safari and share the article to Marginalia, or paste its text."
+          "The link is in your library. Open the page in Safari and share the article to Lyrid, or paste its text."
       )
       guard let html = try await page(url) else { throw missing }
       try Task.checkCancellation()
@@ -180,7 +180,7 @@ extension AccountReader {
     guard let owner else { throw ReaderError.login }
     if deviceAnswers && Companion.onlineOnly.contains(path) {
       throw Refusal(
-        reason: "This needs an online answer. You can change how Marginalia answers in Settings.")
+        reason: "This needs an online answer. You can change how Lyrid answers in Settings.")
     }
     let data: Data
     let page = browser

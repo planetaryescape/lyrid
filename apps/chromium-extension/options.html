@@ -3,13 +3,13 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Browser saves · Marginalia</title>
+    <title>Browser saves · Lyrid</title>
     <link rel="stylesheet" href="options.css">
   </head>
   <body>
     <main>
       <header>
-        <div class="brand"><img width="34" height="34" src="icon-48.png" alt="">Marginalia</div>
+        <div class="brand"><img width="34" height="34" src="icon-48.png" alt="">Lyrid</div>
         <a id="library" hidden>Open library</a>
       </header>
       <section id="setup" hidden>
@@ -23,14 +23,14 @@
             <input id="origin" inputmode="url" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="url" placeholder="https://reader.bhekani.com" aria-describedby="address sharing" required>
             <button id="connect" type="submit" class="primary" aria-describedby="sharing">Connect</button>
           </div>
-          <p class="fine" id="address">If you host Marginalia yourself, enter the address you open in your browser.</p>
+          <p class="fine" id="address">If you host Lyrid yourself, enter the address you open in your browser.</p>
           <button type="button" class="quiet" id="back" hidden>Cancel</button>
         </form>
       </section>
       <p id="message" class="message" role="status"></p>
       <section id="disclosure" hidden>
         <h2>What you share</h2>
-        <p>When you open or switch tabs, Marginalia checks the addresses Chrome lets it see. A tick on the toolbar means you’ve already saved the page.</p>
+        <p>When you open or switch tabs, Lyrid checks the addresses Chrome lets it see. A tick on the toolbar means you’ve already saved the page.</p>
         <p>When you save an article, your reader receives the text, title, author and address. This includes pages you sign in to read. Saving a PDF or a link sends the file or link.</p>
         <p>When you highlight or save a note, your reader gets the passage, nearby words and any note you wrote. The site can see which words you marked. You type your note in the extension.</p>
         <p>Sign in on your reader. This browser keeps an access token, pending articles and receipts for saved items. You can remove them here.</p>
@@ -55,22 +55,22 @@
           <ul id="items"></ul>
           <p class="fine">Clearing receipts frees space in this browser. Your library stays intact.</p>
         </section>
-        <p class="lede" id="empty">Your first save will appear here. Open an article and click the Marginalia icon in your toolbar.</p>
+        <p class="lede" id="empty">Your first save will appear here. Open an article and click the Lyrid icon in your toolbar.</p>
         <p class="fine" id="capacity" role="status"></p>
         <section id="guide">
           <h2>While you read</h2>
           <dl>
-            <div><dt>Save an article or PDF</dt><dd id="shortcut">Click the Marginalia icon</dd></div>
+            <div><dt>Save an article or PDF</dt><dd id="shortcut">Click the Lyrid icon</dd></div>
             <div><dt>Highlight a passage</dt><dd id="highlight">Right-click selected text</dd></div>
             <div><dt>Add a note</dt><dd>Select text or click a highlight</dd></div>
-            <div><dt>Show highlights in a new tab</dt><dd>Click the Marginalia icon</dd></div>
+            <div><dt>Show highlights in a new tab</dt><dd>Click the Lyrid icon</dd></div>
             <div><dt>Save a link</dt><dd>Right-click the link</dd></div>
           </dl>
         </section>
         <button id="disconnect" type="button" class="quiet">Disconnect this browser</button>
       </section>
       <footer>
-        <a href="https://github.com/planetaryescape/marginalia/blob/main/docs/capture-privacy.md">Extension privacy</a>
+        <a href="https://github.com/planetaryescape/lyrid/blob/main/docs/capture-privacy.md">Extension privacy</a>
         <a id="privacy" hidden>Reader privacy</a>
       </footer>
     </main>

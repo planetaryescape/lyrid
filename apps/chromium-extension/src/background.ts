@@ -1,9 +1,5 @@
-import {
-  type Extracted,
-  httpUrlSchema,
-  strict,
-} from "@marginalia/capture/contract";
-import { CaptureDelivery } from "@marginalia/capture/delivery";
+import { type Extracted, httpUrlSchema, strict } from "@lyrid/capture/contract";
+import { CaptureDelivery } from "@lyrid/capture/delivery";
 import { Layer, ManagedRuntime, Result, Schema } from "effect";
 import { FetchHttpClient, HttpClient } from "effect/http";
 import { identityLayer, permissionLayer, storageLayer } from "./chromium";
@@ -184,7 +180,7 @@ function failedSave(reply: Reply, origin: string): CardState {
   if (reply.view?.authBlocked)
     return {
       kind: "error",
-      message: "Reconnect this browser to save to Marginalia.",
+      message: "Reconnect this browser to save to Lyrid.",
       settings: true,
     };
   if (reply.reason === "full")
@@ -234,7 +230,7 @@ async function pollPdfImport(
         kind: "unsupported",
         title: "This PDF couldn't be saved",
         detail:
-          status.error || "Open it in Marginalia's add menu to check the file.",
+          status.error || "Open it in Lyrid's add menu to check the file.",
         readerUrl: origin,
       });
       return;
@@ -263,7 +259,7 @@ async function finishPdfImport(
   await showCard(tabId, {
     kind: "saving",
     title: fileName,
-    detail: "Reading PDF in Marginalia…",
+    detail: "Reading PDF in Lyrid…",
   });
   const started = await run({
     type: "startPdf",
@@ -333,7 +329,7 @@ function refusalCard(
       title: "This PDF couldn't be saved",
       detail:
         extracted.detail ||
-        "Open it in Marginalia's add menu to keep its text and page numbers.",
+        "Open it in Lyrid's add menu to keep its text and page numbers.",
       readerUrl: origin,
     };
   }
@@ -356,8 +352,7 @@ function refusalCard(
   return {
     kind: "unsupported",
     title: "No article text here",
-    detail:
-      "Marginalia keeps the article itself, not feeds, apps or browser pages.",
+    detail: "Lyrid keeps the article itself, not feeds, apps or browser pages.",
     readerUrl: origin,
   };
 }
@@ -368,7 +363,7 @@ async function saveTab(tabId: number, rawUrl: string) {
     await showCard(tabId, {
       kind: "unsupported",
       title: "This page can't be saved",
-      detail: "Marginalia saves articles on the web, not browser pages.",
+      detail: "Lyrid saves articles on the web, not browser pages.",
     });
     return;
   }
@@ -478,7 +473,7 @@ async function highlightTabSelection(
     await showCard(tabId, {
       kind: "unsupported",
       title: "This page can't be highlighted",
-      detail: "Marginalia highlights passages in web articles.",
+      detail: "Lyrid highlights passages in web articles.",
     });
     return;
   }
@@ -617,7 +612,7 @@ async function highlightTabSelection(
         kind: "unsupported",
         title: "Passage not in saved article",
         detail:
-          "That text isn't part of the saved article body. Open it in Marginalia to mark inside the article.",
+          "That text isn't part of the saved article body. Open it in Lyrid to mark inside the article.",
         readerUrl: readUrl ?? origin,
       });
       return;
@@ -657,7 +652,7 @@ async function saveLinkFromTab(tabId: number, rawLinkUrl: string) {
     await showCard(tabId, {
       kind: "unsupported",
       title: "This link can't be saved",
-      detail: "Marginalia saves public web links.",
+      detail: "Lyrid saves public web links.",
     });
     return;
   }
@@ -668,7 +663,7 @@ async function saveLinkFromTab(tabId: number, rawLinkUrl: string) {
   await showCard(tabId, {
     kind: "saving",
     title: "Saving link…",
-    detail: "Reading the linked page in Marginalia…",
+    detail: "Reading the linked page in Lyrid…",
   });
 
   const saved = await run({ type: "saveLink", url: linkUrl, binding });
@@ -708,7 +703,7 @@ async function saveLinkFromTab(tabId: number, rawLinkUrl: string) {
       id: saved.itemId ?? "",
       title: receipt.title,
       detail:
-        "Marginalia couldn't read that page directly. Open it and click Marginalia to save the full text.",
+        "Lyrid couldn't read that page directly. Open it and click Lyrid to save the full text.",
       readUrl: receipt.readUrl,
     });
     return;
@@ -772,7 +767,7 @@ function setBadge(tabId: number, saved: boolean) {
   }
   void chrome.action.setTitle({
     tabId,
-    title: saved ? "In your Marginalia library" : "Save to Marginalia",
+    title: saved ? "In your Lyrid library" : "Save to Lyrid",
   });
 }
 
@@ -904,12 +899,12 @@ function setupContextMenus() {
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({
       id: MENU_HIGHLIGHT,
-      title: "Highlight in Marginalia",
+      title: "Highlight in Lyrid",
       contexts: ["selection"],
     });
     chrome.contextMenus.create({
       id: MENU_SAVE_LINK,
-      title: "Save link to Marginalia",
+      title: "Save link to Lyrid",
       contexts: ["link"],
     });
   });
@@ -1123,7 +1118,7 @@ chrome.runtime.onMessage.addListener((input, sender, sendResponse) => {
       () =>
         sendResponse({
           ok: false,
-          message: "Marginalia couldn’t finish. Try again.",
+          message: "Lyrid couldn’t finish. Try again.",
         }),
     );
     return true;

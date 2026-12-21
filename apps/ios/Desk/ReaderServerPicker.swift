@@ -24,7 +24,7 @@ struct ReaderServerPicker: View {
         } header: {
           Text("Reader address")
         } footer: {
-          Text("Enter the web address of a Marginalia server you trust. You’ll sign in with your email and password. Each server keeps its own library.")
+          Text("Enter the web address of a Lyrid server you trust. You’ll sign in with your email and password. Each server keeps its own library.")
         }
         if account.server != .hosted {
           Section {

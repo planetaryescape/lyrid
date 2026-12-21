@@ -84,8 +84,8 @@ struct PageSave: View {
         .safeAreaInset(edge: .bottom) {
           Text(
             stopped
-              ? "Marginalia didn’t find an article here. Choose Save to keep what you see."
-              : "Marginalia saves this as soon as the article appears."
+              ? "Lyrid didn’t find an article here. Choose Save to keep what you see."
+              : "Lyrid saves this as soon as the article appears."
           )
           .font(.footnote).multilineTextAlignment(.center)
           .frame(maxWidth: .infinity).padding(12).background(DeskColor.surface)

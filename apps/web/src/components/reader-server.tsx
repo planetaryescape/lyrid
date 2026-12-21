@@ -1,5 +1,5 @@
 "use client";
-import { readerAddress } from "@marginalia/capture/origin";
+import { readerAddress } from "@lyrid/capture/origin";
 import { useId, useRef, useState, useSyncExternalStore } from "react";
 import { useNativeReader } from "@/lib/ios-reader";
 
@@ -63,8 +63,8 @@ export function ReaderServer({ disabled = false }: { disabled?: boolean }) {
             Choose a server
           </h2>
           <p className="mt-3 mb-6 text-sm text-[var(--reader-muted)]">
-            Enter the address of a Marginalia server you trust. You’ll sign in
-            there. Each server keeps its own library.
+            Enter the address of a Lyrid server you trust. You’ll sign in there.
+            Each server keeps its own library.
           </p>
           <form
             onSubmit={(event) => {

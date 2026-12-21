@@ -1,6 +1,6 @@
-# Marginalia
+# Lyrid
 
-A personal reading desk with contextual AI marginalia, notes and a searchable library.
+A personal reading desk with contextual margin notes, notes and a searchable library.
 
 Choose a reading window, continue an article, or find something by asking for it. While reading, explain a passage, follow connections to your notes, save highlights, or record what stayed with you. RSS, pasted links, optional Readwise Reader sync and articles sent from other apps feed the same library. The website keeps your unread library on each device, so you can [read and annotate without a connection](docs/mobile-and-pwa.md#read-and-write-offline).
 
@@ -8,10 +8,10 @@ Readers sign in with a passkey or password, and each sees only their own library
 
 ## Connect to your own server
 
-Use the web address of your Marginalia installation, for example `https://read.example.org`. Each server has its own accounts, library and notes.
+Use the web address of your Lyrid installation, for example `https://read.example.org`. Each server has its own accounts, library and notes.
 
 - **Web** — Open that address directly or choose **Use another server** on the sign-in screen or in **Account**. Your browser opens the server in this tab. Sign in there and bookmark the address.
-- **Chrome** — Sign in on your server, then open [Marginalia Capture](docs/capture.md). Enter the same address under **Reader address** and choose **Connect**. If you’re already connected, finish pending saves and choose **Change server**.
+- **Chrome** — Sign in on your server, then open [Lyrid Capture](docs/capture.md). Enter the same address under **Reader address** and choose **Connect**. If you’re already connected, finish pending saves and choose **Change server**.
 - **iPhone and iPad** — Open **Sign in**, choose **Use your own server** and enter the address. Use your email and password.
 
 If you run the server, [configure its web address and create the owner account](docs/operations.md#first-owner-setup) first.
@@ -39,7 +39,7 @@ bun run --cwd apps/web dev
 
 On first run, Portless may ask for administrator approval to trust its local HTTPS certificate and bind port 443. Approve these prompts on your development machine. If certificate trust was skipped, run `bun run --cwd apps/web portless trust`.
 
-Open **https://marginalia.localhost**. Set `SITE_URL=https://marginalia.localhost` on your isolated Convex deployment so sign-in trusts the Portless origin. The existing numbered localhost origins remain supported; the Portless-assigned loopback port of the web dev server is not the browser origin. Add an RSS feed in **Sources**, or paste an article URL into the desk's search. For AI annotations and search, set `PROVIDER_KEYS_ENCRYPTION_KEY` on your Convex deployment and add your own provider key in Your account; see [setup](docs/development.md#enable-ai). Ordinary library data lives in Convex, not in the web process.
+Open **https://lyrid.localhost**. Set `SITE_URL=https://lyrid.localhost` on your isolated Convex deployment so sign-in trusts the Portless origin. The existing numbered localhost origins remain supported; the Portless-assigned loopback port of the web dev server is not the browser origin. Add an RSS feed in **Sources**, or paste an article URL into the desk's search. For AI annotations and search, set `PROVIDER_KEYS_ENCRYPTION_KEY` on your Convex deployment and add your own provider key in Your account; see [setup](docs/development.md#enable-ai). Ordinary library data lives in Convex, not in the web process.
 
 To create the first owner, run `bun run setup:owner` from the checkout. It uses the deployment configured in `packages/backend/.env.local`; pass `--deployment deployment-name` to select another explicitly. The command opens a short-lived setup handoff without printing the setup token. Create your owner account, optionally add a passkey, then choose how to start your library. An existing owner is sent to sign-in and `/setup` instead, without resetting their account. See [first owner setup](docs/operations.md#first-owner-setup).
 

@@ -82,7 +82,7 @@ import Foundation
     turn = UUID()
     saving = false
     problem =
-      "Marginalia stopped waiting. The article may still reach your account. If you save it again without changes, you won’t get a second copy."
+      "Lyrid stopped waiting. The article may still reach your account. If you save it again without changes, you won’t get a second copy."
   }
 
   private func send(

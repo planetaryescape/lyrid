@@ -16,7 +16,7 @@ export class ReaderPermission extends Context.Service<
       origin: string,
     ) => Effect.Effect<boolean, PermissionUnavailable>;
   }
->()("@marginalia/capture/ReaderPermission") {}
+>()("@lyrid/capture/ReaderPermission") {}
 
 export class CaptureIdentity extends Context.Service<
   CaptureIdentity,
@@ -27,4 +27,4 @@ export class CaptureIdentity extends Context.Service<
       token: Redacted.Redacted<string>,
     ) => Effect.Effect<string, IdentityUnavailable>;
   }
->()("@marginalia/capture/Identity") {}
+>()("@lyrid/capture/Identity") {}

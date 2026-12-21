@@ -71,8 +71,7 @@ beforeEach(async () => {
   navigations.length = 0;
   dismissals.length = 0;
   const t = convexTest(schema, {
-    "./_generated/api.js": () =>
-      import("@marginalia/backend/convex/_generated/api"),
+    "./_generated/api.js": () => import("@lyrid/backend/convex/_generated/api"),
   });
   const ids = await t.run(async (ctx) => {
     const articleId = await ctx.db.insert("articles", {
@@ -190,7 +189,7 @@ describe("an imported PDF that becomes readable", () => {
     expect(document.querySelector("[title]")).toBeNull();
     expect(document.body.textContent).not.toContain("Couldn't read this");
     expect(document.querySelector('[role="alert"]')?.textContent).toContain(
-      "Marginalia hit an internal error while importing this book.",
+      "Lyrid hit an internal error while importing this book.",
     );
     expect(document.body.textContent).toContain("expand Diagnostic details");
     expect(document.body.textContent).not.toContain("damaged");
@@ -404,7 +403,7 @@ describe("an imported PDF that becomes readable", () => {
   it("keeps the unreadable fallback when no failure is present", () => {
     view({ ...failed, failure: undefined }, false);
     expect(document.body.textContent).toContain(
-      "Marginalia couldn't open this PDF.",
+      "Lyrid couldn't open this PDF.",
     );
   });
 

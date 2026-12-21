@@ -239,7 +239,7 @@ export function NoteUnfold({
 }
 
 /**
- * On a phone one of Marginalia's answers unfolds in the flow: under the
+ * On a phone one of Lyrid's answers unfolds in the flow: under the
  * passage's paragraph, or at the top of the article for a question about the
  * whole piece. The card inside keeps its follow-up and Keep, and folds on
  * Escape itself.

@@ -1,4 +1,4 @@
-import { parseBibleReference } from "@marginalia/backend/bible";
+import { parseBibleReference } from "@lyrid/backend/bible";
 
 export interface StudySelection {
   referenceKey: string;

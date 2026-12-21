@@ -6,8 +6,8 @@ enum DeskIntentError: Error, CustomLocalizedStringResourceConvertible {
 
   var localizedStringResource: LocalizedStringResource {
     switch self {
-    case .empty: "There is nothing to read on this device. Save an article in Marginalia first."
-    case .silent: "Marginalia couldn’t start reading aloud. Open the app and try again."
+    case .empty: "There is nothing to read on this device. Save an article in Lyrid first."
+    case .silent: "Lyrid couldn’t start reading aloud. Open the app and try again."
     }
   }
 }
@@ -42,7 +42,7 @@ extension AppIntent {
 struct OpenDeskIntent: AppIntent {
   static let title: LocalizedStringResource = "Open reading desk"
   static let description = IntentDescription(
-    "Opens Marginalia at the desk.", categoryName: "Read")
+    "Opens Lyrid at the desk.", categoryName: "Read")
   static let supportedModes: IntentModes = .foreground(.immediate)
 
   @MainActor func perform() async throws -> some IntentResult {

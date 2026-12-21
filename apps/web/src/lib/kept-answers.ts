@@ -1,4 +1,4 @@
-import type { Doc } from "@marginalia/backend/convex/_generated/dataModel";
+import type { Doc } from "@lyrid/backend/convex/_generated/dataModel";
 import type { CompanionMode } from "./companion";
 import { MODE_LABELS } from "./margin-answers";
 import type { NotePreview, ThreadPreview } from "./reader-previews";
@@ -19,7 +19,7 @@ export type KeptPreview =
       note: NotePreview;
     };
 
-/** A legacy copy is only attributed to Marginalia with a matching body hash,
+/** A legacy copy is only attributed to Lyrid with a matching body hash,
  * heading, exact passage and unit. No transcript is downloaded to classify it.
  * A confirming thread on a later page remains conservative until loaded. */
 export function splitPreviewNotes(
@@ -116,7 +116,7 @@ function bodyMatches(bodyHtml: string, thread: Doc<"companionThreads">) {
  * The copy has no marker, only a shape (one <h3>, then only <p> blocks), and
  * BK's own notes can take that shape too: the editor allows level-3 headings,
  * and "Explain" is as good a heading as any. So neither the shape nor the
- * heading and passage decide authorship. A note counts as Marginalia's only
+ * heading and passage decide authorship. A note counts as Lyrid's only
  * when its body text is the assistant transcript of a thread saved on the same
  * passage with that heading, which every answer had before answers became
  * temporary. A copy whose thread was since deleted reads as BK's own note: it
@@ -146,7 +146,7 @@ interface SplitNotes {
   answers: KeptAnswer[];
 }
 
-/** BK's own notes, and separately everything Marginalia said that he kept. */
+/** BK's own notes, and separately everything Lyrid said that he kept. */
 export function splitNotes(
   notes: Doc<"userNotes">[],
   threads: Doc<"companionThreads">[],

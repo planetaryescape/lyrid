@@ -37,7 +37,7 @@ await writeFile(
   [
     "LiteRT-LM for Web and @litertjs/utils · Copyright 2025–2026 Google LLC",
     "https://github.com/google-ai-edge/LiteRT-LM",
-    "Marginalia bundles and minifies the JavaScript worker.",
+    "Lyrid bundles and minifies the JavaScript worker.",
     "Optional download: Gemma 4 E2B IT · Google",
     "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm",
     apache,

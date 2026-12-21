@@ -1,5 +1,5 @@
 "use client";
-import { api } from "@marginalia/backend/convex/_generated/api";
+import { api } from "@lyrid/backend/convex/_generated/api";
 import type { ConvexReactClient } from "convex/react";
 import { useConvexAuth, useMutation, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
@@ -328,7 +328,7 @@ function ReaderAccessGate({
     return (
       <main id="main-content" tabIndex={-1} className="auth-screen">
         <div className="w-full max-w-sm">
-          <p className="font-serif text-2xl mb-10">Marginalia</p>
+          <p className="font-serif text-2xl mb-10">Lyrid</p>
           <h1 className="font-serif text-3xl mb-3">No access right now</h1>
           <p className="text-sm text-[var(--reader-muted)] mb-7">
             This account can't open the reader. It may have been disabled, or it
@@ -401,7 +401,7 @@ function Reconnect() {
   return (
     <main id="main-content" tabIndex={-1} className="auth-screen">
       <div className="w-full max-w-sm">
-        <p className="font-serif text-2xl mb-10">Marginalia</p>
+        <p className="font-serif text-2xl mb-10">Lyrid</p>
         <p role="status" className="text-sm text-[var(--reader-muted)] mb-7">
           Reconnecting to your library…
         </p>
@@ -614,7 +614,7 @@ function SignIn({
       className="auth-screen bg-[var(--reader-bg)] text-[var(--reader-fg)]"
     >
       <div className="w-full max-w-sm">
-        <p className="font-serif text-2xl mb-10">Marginalia</p>
+        <p className="font-serif text-2xl mb-10">Lyrid</p>
         <LockKeyhole size={24} className="mb-4 text-[var(--reader-muted)]" />
         <h1 className="font-serif text-3xl mb-3">
           {invite
@@ -856,7 +856,7 @@ export function RequestAccess({
       className="auth-screen bg-[var(--reader-bg)] text-[var(--reader-fg)]"
     >
       <div className="w-full max-w-sm">
-        <p className="font-serif text-2xl mb-10">Marginalia</p>
+        <p className="font-serif text-2xl mb-10">Lyrid</p>
         <h1 className="font-serif text-3xl mb-3">Request access</h1>
         {done ? (
           <p role="status" className="text-sm mb-7">
@@ -865,8 +865,8 @@ export function RequestAccess({
         ) : (
           <>
             <p className="text-sm text-[var(--reader-muted)] mb-7">
-              Marginalia is a small, invite-only reader. Leave your details and
-              the owner may send you an invite.
+              Lyrid is a small, invite-only reader. Leave your details and the
+              owner may send you an invite.
             </p>
             <form
               onSubmit={submit}

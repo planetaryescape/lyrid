@@ -47,7 +47,7 @@ export const unlink = mutation({
 /**
  * Saves a note written from the graph and links it to the idea it was
  * written beside, so it appears on the map at once. Notes belong to an
- * article, so a vault idea needs one Marginalia has connected it to.
+ * article, so a vault idea needs one Lyrid has connected it to.
  */
 export const writeConnected = mutation({
   args: {

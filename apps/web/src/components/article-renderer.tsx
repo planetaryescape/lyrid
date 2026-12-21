@@ -1,6 +1,6 @@
 "use client";
-import { api } from "@marginalia/backend/convex/_generated/api";
-import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
+import { api } from "@lyrid/backend/convex/_generated/api";
+import type { Id } from "@lyrid/backend/convex/_generated/dataModel";
 import { ArticleRenderer as SharedArticleRenderer } from "@planetaryescape/reader";
 import { useMutation } from "convex/react";
 import { memo, useCallback } from "react";

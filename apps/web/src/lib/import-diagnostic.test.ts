@@ -73,6 +73,6 @@ it("does not blame a damaged book for an internal import failure", () => {
       errorType: "type_error",
     }),
   ).toBe(
-    "Marginalia hit an internal error while importing this book. Try again, or expand Diagnostic details to share the import reference.",
+    "Lyrid hit an internal error while importing this book. Try again, or expand Diagnostic details to share the import reference.",
   );
 });

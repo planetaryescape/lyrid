@@ -1,4 +1,4 @@
-import type { PageCredit } from "@marginalia/backend/reading-activity";
+import type { PageCredit } from "@lyrid/backend/reading-activity";
 import {
   addCell,
   cellWeights,
@@ -9,7 +9,7 @@ import {
   type PageGoalSchedule,
   scheduledGoal,
   unionCoverage,
-} from "@marginalia/backend/reading-pages";
+} from "@lyrid/backend/reading-pages";
 
 export type PageCoverageConfig = PageGoalSchedule & {
   sourceId: string;

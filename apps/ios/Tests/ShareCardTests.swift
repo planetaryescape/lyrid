@@ -14,7 +14,7 @@ import XCTest
     save.source = "journal.example.com"
     save.read = {}
     save.undo = {}
-    save.stage = .saved("Downloads when you open Marginalia")
+    save.stage = .saved("Downloads when you open Lyrid")
     let scene = try XCTUnwrap(
       UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
     let window = UIWindow(windowScene: scene)

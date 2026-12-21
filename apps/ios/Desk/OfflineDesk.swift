@@ -153,7 +153,12 @@ struct OfflineDesk: View {
     }
     .scrollBounceBehavior(.basedOnSize)
     .scrollDismissesKeyboard(.interactively)
-    .background(DeskColor.page.ignoresSafeArea())
+    .background {
+      ZStack(alignment: .top) {
+        DeskColor.page.ignoresSafeArea()
+        LyridSky()
+      }
+    }
     .foregroundStyle(DeskColor.ink)
     .tint(DeskColor.ink)
     .onGeometryChange(for: Double.self) {

@@ -1,4 +1,4 @@
-import type { api } from "@marginalia/backend/convex/_generated/api";
+import type { api } from "@lyrid/backend/convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
 import Link from "next/link";
 import { Skeleton, SkeletonBar } from "@/components/in-place";

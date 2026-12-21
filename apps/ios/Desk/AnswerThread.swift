@@ -46,7 +46,7 @@ struct AnswerThread: Codable, Equatable, Identifiable {
   var refused: Bool?
 
   var label: String { annotation?.label ?? mode.label }
-  var source: String { annotation == nil ? "Marginalia’s answer" : "Marginalia’s note" }
+  var source: String { annotation == nil ? "Lyrid’s answer" : "Lyrid’s note" }
   var copiesNote: Bool { annotation != nil && turns.count < 2 }
   var title: String { question ?? (mode == .define ? selection : label) }
   var preview: String { turns.last(where: \.answers).map { AnswerText.plain($0.content) } ?? "" }

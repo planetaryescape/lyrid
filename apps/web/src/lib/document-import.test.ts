@@ -38,7 +38,7 @@ describe("firstDocument", () => {
 describe("problemWithFile", () => {
   it("names what is wrong in a plain sentence", () => {
     expect(problemWithFile(file("a.png", "image/png"))).toBe(
-      "Marginalia reads PDF and EPUB files.",
+      "Lyrid reads PDF and EPUB files.",
     );
     expect(
       problemWithFile(

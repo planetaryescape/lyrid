@@ -5,7 +5,7 @@ import {
   type MarkKind,
   PEN_COLORS,
   type PenColor,
-} from "@marginalia/backend/mark-colours";
+} from "@lyrid/backend/mark-colours";
 
 export {
   HIGHLIGHTER_COLORS,

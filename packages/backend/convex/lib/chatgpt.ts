@@ -45,7 +45,7 @@ export const CHATGPT_RECONNECT =
 export const CHATGPT_PLAN_NOT_ENABLED =
   "ChatGPT didn't allow this reader to use your plan. Connect again and allow plan usage to use it here.";
 export const CHATGPT_USE_APP =
-  "Connect ChatGPT from Settings in the Marginalia app on your iPhone or iPad.";
+  "Connect ChatGPT from Settings in the Lyrid app on your iPhone or iPad.";
 export const CHATGPT_CONFIG_ERROR =
   "This server's ChatGPT sign-in is misconfigured. Ask the reader's owner to check it.";
 
@@ -141,7 +141,7 @@ export function authorizeUrl(
   if (loginHint) params.login_hint = loginHint;
   if (consent) params.prompt = "consent";
   if (hostId) params.ext_agent_host_id = hostId;
-  if (config.clientId === NEW_AGENT) params.agent_name_hint = "Marginalia";
+  if (config.clientId === NEW_AGENT) params.agent_name_hint = "Lyrid";
   for (const [key, value] of Object.entries(params))
     url.searchParams.set(key, value);
   return url.toString();

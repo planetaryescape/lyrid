@@ -3,7 +3,7 @@ import {
   crossInto,
   localUsage,
   localUsageSentence,
-} from "@marginalia/backend/local-context";
+} from "@lyrid/backend/local-context";
 import type { CompanionMode } from "./companion";
 import { getArticleBody, getParagraphs, paragraphText } from "./paragraphs";
 

@@ -1,10 +1,10 @@
-import type { EpubDiagnostic } from "@marginalia/backend/epub-diagnostics";
+import type { EpubDiagnostic } from "@lyrid/backend/epub-diagnostics";
 
 export function importDiagnosticCopy(
   diagnostic: EpubDiagnostic,
 ): string | null {
   if (diagnostic.code === "unexpected_failure")
-    return "Marginalia hit an internal error while importing this book. Try again, or expand Diagnostic details to share the import reference.";
+    return "Lyrid hit an internal error while importing this book. Try again, or expand Diagnostic details to share the import reference.";
   const observed = diagnostic.observed?.toLocaleString();
   const limit = diagnostic.limit?.toLocaleString();
   if (observed === undefined && limit === undefined) return null;

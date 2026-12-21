@@ -2,7 +2,7 @@ Open English Wordnet 2026
 https://en-word.net/downloads
 https://creativecommons.org/licenses/by/4.0/
 
-Marginalia uses definitions, word forms, parts of speech and pronunciation from the Open English Wordnet team, based on Princeton WordNet. Marginalia indexes these entries for offline reading, combines duplicate forms and orders the meanings by usage in the selected sentence. You can download the original data at the address above.
+Lyrid uses definitions, word forms, parts of speech and pronunciation from the Open English Wordnet team, based on Princeton WordNet. Lyrid indexes these entries for offline reading, combines duplicate forms and orders the meanings by usage in the selected sentence. You can download the original data at the address above.
 
 This software and database is being provided to you, the LICENSEE, by
 the Open English Wordnet team under the Creative Commons Attribution 4.0

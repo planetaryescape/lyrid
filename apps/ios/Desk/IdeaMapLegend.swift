@@ -6,7 +6,7 @@ extension IdeaGraph.Edge {
     let text =
       switch first.type {
       case "linked": "you linked these"
-      case "connection": "Marginalia noticed"
+      case "connection": "Lyrid noticed"
       case "article": first.text.hasPrefix("From") ? "from this article" : "same article"
       case "similar": "close in meaning"
       case "tag":

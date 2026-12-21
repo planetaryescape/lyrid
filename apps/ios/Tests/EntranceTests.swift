@@ -35,9 +35,13 @@ import XCTest
       DeskErrand.desk, .resume, .listen(nil), .listen(id), .time(5), .time(30), .story(id), .pdf,
       .saved(URL(string: "https://example.com/a?b=c&d=e#f")!),
     ] {
+      XCTAssertEqual(errand.url.scheme, "lyrid")
       XCTAssertEqual(DeskErrand(errand.url), errand, errand.url.absoluteString)
     }
+    XCTAssertEqual(DeskErrand(try XCTUnwrap(URL(string: "marginalia://resume"))), .resume)
+    XCTAssertEqual(DeskErrand(try XCTUnwrap(URL(string: "marginalia://desk?minutes=10"))), .time(10))
     for text in [
+      "lyrid://story/nope", "lyrid://saved?url=javascript:alert(1)", "lyrid://desk?minutes=7", "lyrid://account",
       "marginalia://story/nope", "marginalia://saved?url=javascript:alert(1)", "marginalia://desk?minutes=7", "marginalia://account",
       "https://reader.bhekani.com/story/\(id)",
     ] {

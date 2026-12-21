@@ -10,7 +10,8 @@ enum DeskErrand: Equatable, Sendable {
   case pdf
   case saved(URL)
 
-  static let scheme = "marginalia"
+  static let scheme = "lyrid"
+  static let schemes: Set<String> = ["lyrid", "marginalia"]
 
   var url: URL {
     var parts = URLComponents()
@@ -36,7 +37,7 @@ enum DeskErrand: Equatable, Sendable {
   }
 
   init?(_ url: URL) {
-    guard url.scheme == Self.scheme,
+    guard let scheme = url.scheme, Self.schemes.contains(scheme),
       let parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
     else { return nil }
     let id = UUID(uuidString: String(parts.path.dropFirst()))

@@ -1,4 +1,4 @@
-import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
+import type { Id } from "@lyrid/backend/convex/_generated/dataModel";
 import type { Fits } from "@/components/desk/time-choices";
 import type { TopicMatch } from "@/lib/topic-card";
 import type { Card } from "@/lib/use-suggestion-deck";

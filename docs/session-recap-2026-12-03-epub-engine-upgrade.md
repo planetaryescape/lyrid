@@ -42,7 +42,7 @@ After deployment, the book was imported once, followed by its source annotations
 - Changed: [Apple Books import guide](apple-books-import.md), preparation and retry documentation.
 - Upstream: [EPUB PR #3](https://github.com/planetaryescape/epub/pull/3).
 - Upstream design and release evidence: `planetaryescape/epub`, `docs/consumer-owned-resource-budgets.md`.
-- CI: [Marginalia upgrade checks](https://github.com/planetaryescape/marginalia/actions/runs/47155481117).
+- CI: [Marginalia upgrade checks](https://github.com/planetaryescape/lyrid/actions/runs/47155481117).
 
 Private source archives, annotation snapshots, import journals, backups and verification logs remain outside Git under `~/.local/share/marginalia/`. This recap deliberately excludes annotation text and live record identifiers.
 

@@ -1,5 +1,5 @@
 import * as dagre from "@dagrejs/dagre";
-import type { Doc } from "@marginalia/backend/convex/_generated/dataModel";
+import type { Doc } from "@lyrid/backend/convex/_generated/dataModel";
 
 export type Idea = NonNullable<Doc<"summaries">["ideas"]>[number];
 export type Link = NonNullable<Doc<"summaries">["links"]>[number];

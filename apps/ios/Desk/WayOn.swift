@@ -18,8 +18,8 @@ extension Error {
   func blocking(_ outcome: String) -> String {
     switch self as? ReaderError {
     case .login: plain
-    case .unreachable: "\(outcome) Marginalia can’t be reached. Check your connection."
-    case .service: "\(outcome) Marginalia couldn’t answer. Wait a moment, then try again."
+    case .unreachable: "\(outcome) Lyrid can’t be reached. Check your connection."
+    case .service: "\(outcome) Lyrid couldn’t answer. Wait a moment, then try again."
     case nil where self is URLError: ReaderError.unreachable.blocking(outcome)
     default: "\(outcome) \(plain)"
     }
@@ -152,7 +152,7 @@ private struct Notices: ViewModifier {
   func body(content: Content) -> some View {
     content
       .question(
-        "Marginalia",
+        "Lyrid",
         isPresented: Binding(
           get: { showing && library.message != nil }, set: { if !$0 { library.message = nil } })
       ) {

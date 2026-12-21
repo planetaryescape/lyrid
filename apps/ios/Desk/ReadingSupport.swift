@@ -1,10 +1,10 @@
 import SwiftUI
 
 enum ReadingSupport {
-  static let address = "marginalia@bhekani.com"
+  static let address = "lyrid@bhekani.com"
   static let email = URL(string: "mailto:" + address)!
   static let reportEmail = email.appending(queryItems: [
-    URLQueryItem(name: "subject", value: "Report a Marginalia answer")
+    URLQueryItem(name: "subject", value: "Report a Lyrid answer")
   ])
 
   static var copyAddress: some View {

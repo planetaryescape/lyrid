@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 
-import type { ReadingScope } from "@marginalia/backend/bible";
+import type { ReadingScope } from "@lyrid/backend/bible";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

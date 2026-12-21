@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 
-import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
+import type { Id } from "@lyrid/backend/convex/_generated/dataModel";
 import { act, type RefObject, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -20,7 +20,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("convex/react", () => ({
   useMutation: (ref: string) => (mocks as never)[ref],
 }));
-vi.mock("@marginalia/backend/convex/_generated/api", () => ({
+vi.mock("@lyrid/backend/convex/_generated/api", () => ({
   api: {
     companionThreads: {
       keep: "keepThread",
@@ -349,9 +349,7 @@ it("reuses exact preparation across Ask turns and annotation renders; recovers o
     sourceHash: "a".repeat(64),
     representationHash: "b".repeat(64),
   };
-  const { sourceHash } = await import(
-    "@marginalia/backend/prepared-representation"
-  );
+  const { sourceHash } = await import("@lyrid/backend/prepared-representation");
   reference.sourceHash = await sourceHash("original");
   const calls: { path: string; body: Record<string, unknown> }[] = [];
   let miss = false;
@@ -398,9 +396,7 @@ it("reuses exact preparation across Ask turns and annotation renders; recovers o
 });
 
 it("invalidates preparation on prose changes and refuses an ambiguous generation replay", async () => {
-  const { sourceHash } = await import(
-    "@marginalia/backend/prepared-representation"
-  );
+  const { sourceHash } = await import("@lyrid/backend/prepared-representation");
   const calls: string[] = [];
   vi.stubGlobal(
     "fetch",

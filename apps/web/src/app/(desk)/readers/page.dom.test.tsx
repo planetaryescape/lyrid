@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
   setStatus: vi.fn(),
 }));
 
-vi.mock("@marginalia/backend/convex/_generated/api", () => ({
+vi.mock("@lyrid/backend/convex/_generated/api", () => ({
   api: new Proxy(
     {},
     {

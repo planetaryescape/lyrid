@@ -1,6 +1,6 @@
 # Save what you read from Chromium
 
-The extension sends the article you are on to your Marginalia library. One
+The extension sends the article you are on to your Lyrid library. One
 action saves it. The page says so, with **Open** and **Undo**. It works on
 pages you are signed in to, because the article is taken from the page in your
 browser, the same way the iPhone share sheet does it.
@@ -38,7 +38,7 @@ The [browser test](../apps/chromium-extension/scripts/e2e.ts) runs against a dis
    **Load unpacked**, and select `apps/chromium-extension/dist`. After a
    rebuild, reload the extension there; restarting the browser alone is not a
    rebuild.
-3. Pin **Marginalia Capture**. Click its icon once: the setup page opens.
+3. Pin **Lyrid Capture**. Click its icon once: the setup page opens.
    Enter your reader's address, for example `https://reader.bhekani.com`, and
    choose **Connect**. Chromium asks for access to that one origin. If you are
    not signed in to the reader, its sign-in page opens; the setup page connects
@@ -46,7 +46,7 @@ The [browser test](../apps/chromium-extension/scripts/e2e.ts) runs against a dis
 4. Open an article and click the icon, or press `Alt+Shift+S`. The card confirms
    the save.
 
-Use the address where you read Marginalia, such as `read.example.org` or `https://read.example.org:8443`. Omit any page path, query, fragment or credentials. Use HTTPS. A local development reader on localhost or 127.0.0.1 can use HTTP.
+Use the address where you read Lyrid, such as `read.example.org` or `https://read.example.org:8443`. Omit any page path, query, fragment or credentials. Use HTTPS. A local development reader on localhost or 127.0.0.1 can use HTTP.
 
 Under **Browser saves**, choose **Change server**. Finish pending saves first. A failed connection leaves your current reader in place. A successful switch hides earlier titles and links. Each pending article stays with the token and server that accepted it.
 
@@ -66,17 +66,17 @@ Under **Browser saves**, choose **Change server**. Finish pending saves first. A
   same article and identity and is retried with backoff. The card offers
   **Try again**.
 - **Highlight on the original page.** After saving, select text and choose **Highlight** or **Add note**. You can also select text before saving and use the actions on the receipt. The context menu and `Alt+Shift+H` save the article first if needed. **Undo** removes the new highlight.
-- **Write a note.** Choose **Add note** on a selection or click a mark. Choose **Save note** and then **Open note** to see it beside the passage in Marginalia. A failed send keeps the draft open for retry. Press Escape twice to discard a draft. Notes need a connection. Leaving the page loses an unsaved draft.
-- **Return to the page.** A reload in the same tab restores marks while Chrome still grants access. On another visit, click Marginalia again to activate the tools. The extension checks the surrounding text for repeated passages. If it cannot place a mark, open the saved copy in your reader. The tools work in the main article on a web page. They leave editable fields and PDFs alone.
+- **Write a note.** Choose **Add note** on a selection or click a mark. Choose **Save note** and then **Open note** to see it beside the passage in Lyrid. A failed send keeps the draft open for retry. Press Escape twice to discard a draft. Notes need a connection. Leaving the page loses an unsaved draft.
+- **Return to the page.** A reload in the same tab restores marks while Chrome still grants access. On another visit, click Lyrid again to activate the tools. The extension checks the surrounding text for repeated passages. If it cannot place a mark, open the saved copy in your reader. The tools work in the main article on a web page. They leave editable fields and PDFs alone.
 - **Save a PDF.** Open a PDF in Chromium and click the toolbar icon or press
   `Alt+Shift+S`. The extension reads the PDF bytes from the tab with your page
-  cookies, uploads them to Marginalia's PDF pipeline (up to 60 MB and 1,500
+  cookies, uploads them to Lyrid's PDF pipeline (up to 60 MB and 1,500
   pages), and shows **Open** and **Undo** once ready. Scanned PDFs without a
   text layer are refused honestly with the same rule as the reader's add menu.
 - **Save a link without opening it.** Right-click any public web link and
-  choose **Save link to Marginalia**. The server fetches and extracts the
+  choose **Save link to Lyrid**. The server fetches and extracts the
   linked page (`POST /api/v1/links`), deduplicating against tab saves. If a
-  site blocks server extraction, Marginalia keeps the link and upgrades it in
+  site blocks server extraction, Lyrid keeps the link and upgrades it in
   place when you later open and save the page from its tab.
 - **Refuse honestly.** Pages without article text, scanned PDFs, and passages
   outside the saved article body are refused in plain words. Nothing is saved
@@ -85,7 +85,7 @@ Under **Browser saves**, choose **Change server**. Finish pending saves first. A
 ## What it does not do
 
 - It is Chromium only. Firefox and Safari need their own packaging.
-- **Open** takes you to the saved article. Marginalia may still be preparing it.
+- **Open** takes you to the saved article. Lyrid may still be preparing it.
 
 ## Privacy and storage
 
@@ -143,7 +143,7 @@ reader's error is shown as it is, rather than as a network failure.
 
 ## The shared contract and the queue
 
-`@marginalia/capture` owns article and receipt parsing, request size checks,
+`@lyrid/capture` owns article and receipt parsing, request size checks,
 delivery classification, the identity-preserving outbox and JSON fixtures in
 `packages/capture/fixtures`. The extension consumes it directly; browser
 storage, permissions and UI stay in `apps/chromium-extension`.

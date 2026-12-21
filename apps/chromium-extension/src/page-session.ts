@@ -1,4 +1,4 @@
-import { httpUrlSchema, safeReadUrl } from "@marginalia/capture/contract";
+import { httpUrlSchema, safeReadUrl } from "@lyrid/capture/contract";
 import { Schema } from "effect";
 import {
   type PageCommand,
@@ -107,7 +107,7 @@ export async function pageCommand(
     return {
       ok: false,
       reason: "inactive",
-      message: "Click Marginalia to work on this page again.",
+      message: "Click Lyrid to work on this page again.",
     };
   }
   const result = await run(command);

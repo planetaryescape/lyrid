@@ -1,5 +1,5 @@
 "use client";
-import { api } from "@marginalia/backend/convex/_generated/api";
+import { api } from "@lyrid/backend/convex/_generated/api";
 import * as Popover from "@radix-ui/react-popover";
 import { useMutation, useQuery } from "convex/react";
 import {
@@ -841,7 +841,7 @@ export function ReaderSettingsPanel({
               <p className="text-[12.5px] text-[var(--reader-muted)]">Models</p>
               {models && !models.available.length ? (
                 <p className="text-[12.5px] leading-relaxed text-[var(--reader-fg-soft)]">
-                  For online answers and marginalia,{" "}
+                  For online answers and margin notes,{" "}
                   <Link
                     href="/account"
                     onClick={() => setOpen(false)}
@@ -865,7 +865,7 @@ export function ReaderSettingsPanel({
                     onChange={setModel}
                   />
                   <ModelRow
-                    label="Marginalia"
+                    label="Lyrid"
                     modelRole="annotations"
                     models={models}
                     onChange={setModel}
@@ -879,7 +879,7 @@ export function ReaderSettingsPanel({
                     />
                   )}
                   <p className="text-[11.5px] leading-relaxed text-[var(--reader-muted)]">
-                    Marginalia writes the automatic notes, the end-of-article
+                    Lyrid writes the automatic notes, the end-of-article
                     reflection and summaries. Changes apply to the next one it
                     writes. If a model fails, another of your models steps in.
                     The list comes from the keys in Your account.

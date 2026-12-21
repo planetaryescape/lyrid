@@ -1,6 +1,6 @@
 "use client";
-import { api } from "@marginalia/backend/convex/_generated/api";
-import { formatPages } from "@marginalia/backend/reading-pages";
+import { api } from "@lyrid/backend/convex/_generated/api";
+import { formatPages } from "@lyrid/backend/reading-pages";
 import { useConvexAuth, useMutation, useQuery } from "convex/react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";

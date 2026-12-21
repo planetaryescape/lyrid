@@ -12,16 +12,16 @@ enum PlanFailure: Error, Equatable, LocalizedError {
     case .invalid: "Couldn’t verify this sign-in. Start again."
     case .accountChanged: "That’s a different account. Choose the one you saved or add a new one."
     case .permission: "This sign-in didn’t include plan usage. Allow it when you reconnect."
-    case .unavailable: "Your plan doesn’t list a model Marginalia can use."
+    case .unavailable: "Your plan doesn’t list a model Lyrid can use."
     case .reconnect: "Sign in to ChatGPT again to continue using your plan."
     case .limit:
-      "ChatGPT reported a usage limit for Marginalia. Check your usage before trying again."
+      "ChatGPT reported a usage limit for Lyrid. Check your usage before trying again."
     case .expiredCode: "This sign-in expired. Start again to get a new code."
     case .verifyAccess: "ChatGPT couldn’t verify your plan. Try again later."
     case .ineligible: "Your account or workspace can’t use its ChatGPT plan here."
     case .model: "That model isn’t available on this plan."
     case .configuration:
-      "This connection can’t use the requested feature. Check for a Marginalia update."
+      "This connection can’t use the requested feature. Check for a Lyrid update."
     case .temporary: "ChatGPT couldn’t answer just now."
     case .filtered: AnswerSafety.message
     case .interrupted: "The answer stopped partway through. Try again."
@@ -133,7 +133,7 @@ struct PlanAuthorization {
       query["id_token_hint"] = previous.credentials?.identity
       if previous.status == .permission { query["prompt"] = "consent" }
     } else if registered == nil {
-      query["agent_name_hint"] = "Marginalia"
+      query["agent_name_hint"] = "Lyrid"
     }
     var parts = URLComponents(string: Self.issuer + "/api/accounts/authorize")
     parts?.percentEncodedQuery = Self.form(query)

@@ -1,5 +1,5 @@
-import { parseBibleReference } from "@marginalia/backend/bible";
-import { localUsage } from "@marginalia/backend/local-context";
+import { parseBibleReference } from "@lyrid/backend/bible";
+import { localUsage } from "@lyrid/backend/local-context";
 import { occurrencesBefore } from "./lookups";
 
 /**

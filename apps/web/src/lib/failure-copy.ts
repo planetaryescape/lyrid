@@ -6,8 +6,7 @@ import { ConvexError } from "convex/values";
  * provider or a limit stay on the server and arrive through `failureSentence`.
  */
 export const FAILURE_COPY = {
-  unreachable:
-    "Couldn't reach Marginalia. Check your connection and try again.",
+  unreachable: "Couldn't reach Lyrid. Check your connection and try again.",
   save: "Couldn't save. Try again.",
 } as const;
 

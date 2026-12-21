@@ -26,7 +26,7 @@ export const request = internalMutation({
       throw new ConvexError("Article not available for marginalia.");
     if (isReannotateClaimed(article))
       throw new ConvexError(
-        "Marginalia is already re-reading this article. Its new notes arrive shortly.",
+        "Lyrid is already re-reading this article. Its new notes arrive shortly.",
       );
     const input = await annotationInput(ctx, article);
     const row = await manualState(ctx, args.articleId);
@@ -41,7 +41,7 @@ export const request = internalMutation({
     const attempts = row?.input === input ? row.attempts + 1 : 1;
     if (attempts > MANUAL_ANNOTATION_ATTEMPTS)
       throw new ConvexError(
-        "Marginalia could not finish after three attempts. Change the input or AI settings before trying again.",
+        "Lyrid could not finish after three attempts. Change the input or AI settings before trying again.",
       );
     const fields = {
       ...args,

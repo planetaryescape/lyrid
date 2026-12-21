@@ -80,7 +80,7 @@ struct OfflineControls: View {
         Text(
           "This removes your account’s articles and books from this device. They stay in your account. Articles you keep only on this device stay here, and so does anything with changes your account doesn’t have yet."
             + (offline.on
-              ? " Unread items download again the next time you open Marginalia." : "")
+              ? " Unread items download again the next time you open Lyrid." : "")
         )
       }
     if library.activeAccount == nil {

@@ -456,7 +456,7 @@ import XCTest
     try await reader.reconcile(library.stories[0].id, refresh: true)
     var held = library.stories[0]
     let thread = try XCTUnwrap(held.threads?.first)
-    XCTAssertEqual([thread.source, thread.label], ["Marginalia’s note", "Crux"])
+    XCTAssertEqual([thread.source, thread.label], ["Lyrid’s note", "Crux"])
     XCTAssertTrue(held.threads(beside: 1).isEmpty)
     XCTAssertEqual(held.remark(copiedBy: thread)?.id, "n9")
     held.remarks = nil

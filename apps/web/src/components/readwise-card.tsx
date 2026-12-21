@@ -1,5 +1,5 @@
 "use client";
-import { api } from "@marginalia/backend/convex/_generated/api";
+import { api } from "@lyrid/backend/convex/_generated/api";
 import { useAction, useMutation, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
 import { RefreshCw } from "lucide-react";
@@ -227,9 +227,9 @@ function ConnectReadwise({ deployment }: { deployment: boolean }) {
         .
       </p>
       <p className="mt-2 text-[13px] leading-relaxed text-[var(--reader-muted)]">
-        Marginalia sends highlights and archive updates to Readwise. If you
-        enable AI, your providers may receive imported text for search and
-        margin notes. They may charge for this work.
+        Lyrid sends highlights and archive updates to Readwise. If you enable
+        AI, your providers may receive imported text for search and margin
+        notes. They may charge for this work.
       </p>
       <div className="mt-2 flex flex-wrap gap-2">
         <input

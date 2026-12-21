@@ -42,7 +42,7 @@ export function InstallAppContent({
       >
         <div className="flex items-center justify-between gap-2">
           <h2 id={headingId} className="font-medium">
-            Marginalia on your home screen
+            Lyrid on your home screen
           </h2>
           <Popover.Close
             aria-label="Close install instructions"
@@ -66,7 +66,7 @@ export function InstallAppContent({
                 await prompt.userChoice;
                 onDone();
               } catch {
-                setHint("Use your browser’s menu to install Marginalia.");
+                setHint("Use your browser’s menu to install Lyrid.");
               } finally {
                 clearPrompt();
               }

@@ -479,7 +479,7 @@ export const remove = mutation({
     const row = await ctx.db.get("highlights", args.highlightId);
     if (row?.userId !== ctx.readerId) throw missing(HIGHLIGHT_NOT_FOUND);
     await ctx.db.delete("highlights", args.highlightId);
-    // Only marks that started in Marginalia are removed from Reader; deleting an
+    // Only marks that started in Lyrid are removed from Reader; deleting an
     // imported Reader highlight here never deletes it there
     if (row.readerHighlightId && row.source !== "reader") {
       await ctx.scheduler.runAfter(

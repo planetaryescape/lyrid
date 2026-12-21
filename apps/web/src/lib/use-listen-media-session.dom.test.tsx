@@ -100,7 +100,7 @@ it("names the article and hands the media keys to the player while listening", a
   expect((session.metadata as FakeMetadata).init).toMatchObject({
     title: "On walking",
     artist: "example.com",
-    album: "Marginalia",
+    album: "Lyrid",
   });
   expect(session.playbackState).toBe("playing");
   handlers.get("nexttrack")?.();
