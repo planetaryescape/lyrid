@@ -182,7 +182,7 @@ extension UIResponder {
 
   func claimTopmost() {
     scopes.removeAll { $0.host == nil }
-    guard singleEnabled, !Self.isEditable(Self.firstResponder) else { return }
+    guard singleEnabled, !Self.keepsFirstResponder(Self.firstResponder) else { return }
     let windows = UIApplication.shared.connectedScenes
       .compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
     guard let window = windows.first(where: \.isKeyWindow),
@@ -198,7 +198,7 @@ extension UIResponder {
   }
 
   func claimIfNeeded(for host: KeyHost) {
-    guard singleEnabled, !Self.isEditable(Self.firstResponder),
+    guard singleEnabled, !Self.keepsFirstResponder(Self.firstResponder),
       let window = host.view.window,
       let presentation = host.presentation,
       presentation === Self.topPresentation(in: window)
@@ -255,6 +255,14 @@ extension UIResponder {
     UIApplication.shared.sendAction(
       #selector(UIResponder.marginaliaCaptureFirstResponder(_:)), to: nil, from: nil, for: nil)
     return ResponderProbe.current
+  }
+
+  static func keepsFirstResponder(_ responder: UIResponder?) -> Bool {
+    if isEditable(responder) { return true }
+    guard let textView = responder as? UITextView, isVisibleInteractive(textView) else {
+      return false
+    }
+    return textView.selectedRange.length > 0 || textView.selectedTextRange?.isEmpty == false
   }
 
   static func isEditable(_ responder: UIResponder?) -> Bool {
