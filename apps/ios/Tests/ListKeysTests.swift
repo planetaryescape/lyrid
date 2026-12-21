@@ -77,5 +77,12 @@ import XCTest
     let readOnlyText = UITextView()
     readOnlyText.isEditable = false
     XCTAssertFalse(KeyBoard.isEditable(readOnlyText))
+    XCTAssertFalse(KeyBoard.keepsFirstResponder(readOnlyText))
+    readOnlyText.text = "He caught a bass."
+    readOnlyText.selectedRange = NSRange(location: 12, length: 4)
+    XCTAssertFalse(KeyBoard.isEditable(readOnlyText))
+    XCTAssertTrue(KeyBoard.keepsFirstResponder(readOnlyText))
+    readOnlyText.isHidden = true
+    XCTAssertFalse(KeyBoard.keepsFirstResponder(readOnlyText))
   }
 }

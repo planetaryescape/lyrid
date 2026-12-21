@@ -218,6 +218,12 @@ struct PassageText: UIViewRepresentable {
       (other as? UITapGestureRecognizer)?.numberOfTapsRequired ?? 0 > 1
     }
 
+    func textViewDidChangeSelection(_ textView: UITextView) {
+      if textView.selectedRange.length == 0 {
+        KeyBoard.shared.scheduleClaimTopmost()
+      }
+    }
+
     func textView(
       _ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]
     ) -> UIMenu? {
