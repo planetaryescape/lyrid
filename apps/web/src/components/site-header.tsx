@@ -2,8 +2,10 @@
 import { Home, Library, NotebookPen, Search } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { useRef } from "react";
 import { AccountMenu } from "@/components/account-menu";
 import { requestFinder } from "@/lib/finder-request";
+import { triggerLyridShower } from "@/lib/lyrid-shower";
 import { cn } from "@/lib/utils";
 
 export interface NavItem {
@@ -40,10 +42,20 @@ export function isCurrentRoom(pathname: string, href: string): boolean {
 export function SiteHeader() {
   const pathname = usePathname();
   const settingsPage = SETTINGS_PAGES[pathname];
+  const taps = useRef<number[]>([]);
+  const onMarkClick = () => {
+    const now = Date.now();
+    taps.current = [...taps.current.filter((t) => now - t < 1400), now];
+    if (taps.current.length >= 3) {
+      taps.current = [];
+      triggerLyridShower();
+    }
+  };
   return (
     <header className="shrink-0 mx-auto w-full max-w-[1180px] px-5 md:px-10 h-14 md:h-16 flex items-center gap-4 md:gap-6">
       <Link
         href="/"
+        onClick={onMarkClick}
         aria-current={pathname === "/" ? "page" : undefined}
         className={cn("inline-flex items-center gap-2.5", roomClass)}
       >

@@ -10,9 +10,11 @@ import { DeskPick } from "@/components/desk/desk-pick";
 import { ContinueShortcut, DeskRest } from "@/components/desk/desk-rest";
 import { DocumentDrop } from "@/components/desk/document-drop";
 import { ImportSlot } from "@/components/desk/import-slot";
+import { LyridSky } from "@/components/desk/lyrid-sky";
 import { QueryBoundary } from "@/components/desk/query-boundary";
 import { type Fits, TimeChoices } from "@/components/desk/time-choices";
 import { parseDeskLink } from "@/lib/desk-link";
+import { lyridShowerStatus } from "@/lib/lyrid-shower";
 import { useOffline } from "@/lib/offline/context";
 import { offlineDeskCounts } from "@/lib/offline/library";
 import { useShortcuts } from "@/lib/shortcuts";
@@ -147,6 +149,7 @@ export function Desk({
     day: "numeric",
     month: "long",
   });
+  const shower = lyridShowerStatus();
 
   const timeProps = {
     chosen: chosen?.minutes ?? null,
@@ -159,11 +162,17 @@ export function Desk({
     <main
       id="main-content"
       tabIndex={-1}
-      className="mx-auto w-full max-w-[760px] px-5 md:px-10 pt-[clamp(0.75rem,4svh,3.5rem)] pb-[clamp(1rem,3svh,2rem)] flex flex-col gap-y-[clamp(1rem,3svh,1.75rem)]"
+      className="relative mx-auto w-full max-w-[760px] px-5 md:px-10 pt-[clamp(0.75rem,4svh,3.5rem)] pb-[clamp(1rem,3svh,2rem)] flex flex-col gap-y-[clamp(1rem,3svh,1.75rem)]"
     >
-      <div>
+      <LyridSky />
+      <div className="relative z-10">
         <p className="text-[13px] text-[var(--ink-muted)] [@media(max-height:699px)]:hidden">
           {today}
+          {shower.badge && (
+            <span className="ml-2 text-[var(--reader-muted)]">
+              · {shower.badge}
+            </span>
+          )}
         </p>
         <h1 className="mt-3 font-serif font-light tracking-tight leading-[1.02] text-[clamp(3rem,6vw,4.5rem)]">
           How much time

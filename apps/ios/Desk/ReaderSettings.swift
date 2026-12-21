@@ -246,6 +246,7 @@ struct ReaderSettings: View {
       Section {
         Link(ReadingSupport.address, destination: ReadingSupport.email)
           .contextMenu { ReadingSupport.copyAddress }
+        NavigationLink("About Lyrid") { AboutLyrid() }
         NavigationLink("Open source licenses") { ReadingLicenses() }
         ForEach(LegalPage.allCases, id: \.self) { page in
           NavigationLink(page.rawValue) { LegalText(page: page) }
