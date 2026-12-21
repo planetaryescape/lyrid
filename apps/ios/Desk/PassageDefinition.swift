@@ -470,6 +470,13 @@ struct DefinitionSelection: UIViewRepresentable {
     }
 
     init(select: @escaping (String, Int) -> Void) { self.select = select }
+
+    func textViewDidChangeSelection(_ textView: UITextView) {
+      if textView.selectedRange.length == 0 {
+        KeyBoard.shared.scheduleClaimTopmost()
+      }
+    }
+
     func textView(
       _ textView: UITextView, editMenuForTextIn range: NSRange,
       suggestedActions: [UIMenuElement]
