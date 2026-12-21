@@ -30,6 +30,7 @@ interface MenuFixture {
         total: number | null;
         failed: number | null;
         failingTitle: string | null;
+        failingFeedId?: string | null;
       }
     | undefined;
   queryError: boolean;
@@ -45,7 +46,13 @@ const data = vi.hoisted(
       syncedAt: Date.now() - 12 * 60_000,
       error: null,
     },
-    feeds: { ready: true, total: 1, failed: 0, failingTitle: null },
+    feeds: {
+      ready: true,
+      total: 1,
+      failed: 0,
+      failingTitle: null,
+      failingFeedId: null,
+    },
     queryError: false,
     subscriptions: [],
     waiting: 2,
@@ -102,7 +109,13 @@ beforeEach(() => {
     syncedAt: Date.now() - 12 * 60_000,
     error: null,
   };
-  data.feeds = { ready: true, total: 1, failed: 0, failingTitle: null };
+  data.feeds = {
+    ready: true,
+    total: 1,
+    failed: 0,
+    failingTitle: null,
+    failingFeedId: null,
+  };
   data.queryError = false;
   data.subscriptions = [];
   data.waiting = 2;
@@ -141,7 +154,13 @@ describe("sourceStatus", () => {
     expect(
       sourceStatus(
         { connected: true, syncedAt: now - 12 * 60_000, error: null },
-        { ready: true, total: 2, failed: 0, failingTitle: null },
+        {
+          ready: true,
+          total: 2,
+          failed: 0,
+          failingTitle: null,
+          failingFeedId: null,
+        },
       ),
     ).toEqual({
       line: "Readwise synced 12 min ago · 2 sources",
@@ -149,32 +168,52 @@ describe("sourceStatus", () => {
     });
   });
 
-  it("names a failed Readwise sync in one sentence", () => {
+  it("names a failed Readwise sync in one sentence with a direct link", () => {
     expect(
       sourceStatus(
         { connected: true, syncedAt: null, error: "outage" },
-        { ready: true, total: 2, failed: 2, failingTitle: null },
+        {
+          ready: true,
+          total: 2,
+          failed: 2,
+          failingTitle: null,
+          failingFeedId: null,
+        },
       ),
-    ).toEqual({ line: "Readwise sync failed.", failed: true });
+    ).toEqual({
+      line: "Readwise sync failed.",
+      failed: true,
+      href: "/feeds#readwise",
+    });
   });
 
-  it("names one failed feed, or counts several", () => {
+  it("names one failed feed with its direct anchor, or counts several", () => {
     expect(
       sourceStatus(null, {
         ready: true,
         total: 5,
         failed: 1,
         failingTitle: "Example",
-      }).line,
-    ).toBe("“Example” couldn’t be fetched.");
+        failingFeedId: "feed_123" as never,
+      }),
+    ).toEqual({
+      line: "“Example” couldn’t be fetched.",
+      failed: true,
+      href: "/feeds#feed-feed_123",
+    });
     expect(
       sourceStatus(null, {
         ready: true,
         total: 5,
         failed: 2,
         failingTitle: null,
-      }).line,
-    ).toBe("2 sources couldn’t be fetched.");
+        failingFeedId: null,
+      }),
+    ).toEqual({
+      line: "2 sources couldn’t be fetched.",
+      failed: true,
+      href: "/feeds#failing-feeds",
+    });
   });
 
   it("preserves empty/singular counts, disconnected and first-pending wording", () => {
@@ -186,6 +225,7 @@ describe("sourceStatus", () => {
           total: 0,
           failed: 0,
           failingTitle: null,
+          failingFeedId: null,
         },
       ),
     ).toEqual({
@@ -200,6 +240,7 @@ describe("sourceStatus", () => {
           total: 1,
           failed: 0,
           failingTitle: null,
+          failingFeedId: null,
         },
       ),
     ).toEqual({
@@ -211,13 +252,18 @@ describe("sourceStatus", () => {
         { connected: true, syncedAt: null, error: "known failure" },
         undefined,
       ),
-    ).toEqual({ line: "Readwise sync failed.", failed: true });
+    ).toEqual({
+      line: "Readwise sync failed.",
+      failed: true,
+      href: "/feeds#readwise",
+    });
     expect(
       sourceStatus(undefined, {
         ready: true,
         total: 0,
         failed: 0,
         failingTitle: null,
+        failingFeedId: null,
       }),
     ).toMatchObject({ unknown: true });
   });
@@ -260,21 +306,30 @@ describe("AccountMenu", () => {
       total: 18,
       failed: 1,
       failingTitle: "Paused example",
+      failingFeedId: "feed_paused",
     };
     await render();
     expect(trigger().getAttribute("aria-label")).toBe(
       "Account, a source needs attention",
     );
-    expect(document.querySelector("[role=menu]")?.textContent).toContain(
-      "“Paused example” couldn’t be fetched.",
+    const failingLink = menuItems().find((item) =>
+      item.textContent?.includes("“Paused example” couldn’t be fetched."),
     );
+    expect(failingLink?.getAttribute("href")).toBe("/feeds#feed-feed_paused");
     data.readwise.error = "Readwise fixture error";
     await render();
-    expect(document.querySelector("[role=menu]")?.textContent).toContain(
-      "Readwise sync failed.",
+    const readwiseLink = menuItems().find((item) =>
+      item.textContent?.includes("Readwise sync failed."),
     );
+    expect(readwiseLink?.getAttribute("href")).toBe("/feeds#readwise");
     data.readwise.error = null;
-    data.feeds = { ready: true, total: 18, failed: 0, failingTitle: null };
+    data.feeds = {
+      ready: true,
+      total: 18,
+      failed: 0,
+      failingTitle: null,
+      failingFeedId: null,
+    };
     await render();
     expect(trigger().getAttribute("aria-label")).toBe("Account");
     expect(document.querySelector("[role=menu]")?.textContent).toContain(
@@ -358,7 +413,13 @@ describe("AccountMenu", () => {
   it("marks the avatar when a source fails, and clears when it recovers", async () => {
     await render();
     expect(container.querySelector("[data-source-status=failed]")).toBeNull();
-    data.feeds = { ready: true, total: 1, failed: 1, failingTitle: "Example" };
+    data.feeds = {
+      ready: true,
+      total: 1,
+      failed: 1,
+      failingTitle: "Example",
+      failingFeedId: "feed_1",
+    };
     await render();
     expect(
       container.querySelector("[data-source-status=failed]"),
@@ -366,7 +427,13 @@ describe("AccountMenu", () => {
     expect(trigger().getAttribute("aria-label")).toBe(
       "Account, a source needs attention",
     );
-    data.feeds = { ready: true, total: 1, failed: 0, failingTitle: null };
+    data.feeds = {
+      ready: true,
+      total: 1,
+      failed: 0,
+      failingTitle: null,
+      failingFeedId: null,
+    };
     await render();
     expect(container.querySelector("[data-source-status=failed]")).toBeNull();
   });

@@ -52,6 +52,7 @@ export default function FeedsPage() {
   const addFeed = useMutation(api.feeds.add);
   const addBatch = useMutation(api.feeds.addBatch);
   const toggleActive = useMutation(api.feeds.toggleActive);
+  const updateUrl = useMutation(api.feeds.updateUrl);
   const pollNow = useAction(api.feeds.pollNow);
   const [polling, setPolling] = useState(false);
   const [requestedRun, setRequestedRun] = useState<number | null>(null);
@@ -100,9 +101,13 @@ export default function FeedsPage() {
     feedId: Id<"feeds">;
     retry: () => void;
   } | null>(null);
-  // One feed's removal is open at a time; touching another row closes it.
   const [removingId, setRemovingId] = useState<Id<"feeds"> | null>(null);
-  // Results of the reader's own add and import, shown where they acted
+  const [editingId, setEditingId] = useState<Id<"feeds"> | null>(null);
+  const [editingUrl, setEditingUrl] = useState("");
+  const [savingUrl, setSavingUrl] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [targetedId, setTargetedId] = useState<string | null>(null);
+  const scrolledHashRef = useRef<string | null>(null);
   const [added, setAdded] = useState(false);
   const [importResult, setImportResult] = useState<string | null>(null);
   const [importOutcomes, setImportOutcomes] = useState<OpmlOutcome[]>([]);
@@ -242,9 +247,94 @@ export default function FeedsPage() {
     setAdding(false);
   };
 
+  const startEdit = (feed: { _id: Id<"feeds">; url: string }) => {
+    setRemovingId(null);
+    setEditingId(feed._id);
+    setEditingUrl(feed.url);
+    setEditError(null);
+  };
+
+  const saveEdit = async (
+    feed: { _id: Id<"feeds">; isActive: boolean },
+    e?: React.FormEvent,
+  ) => {
+    e?.preventDefault();
+    const nextUrl = editingUrl.trim();
+    if (!nextUrl) return;
+    setSavingUrl(true);
+    setEditError(null);
+    try {
+      await updateUrl({ feedId: feed._id, url: nextUrl });
+      setEditingId(null);
+      setEditingUrl("");
+      if (feed.isActive) void checkNow();
+    } catch (error) {
+      setEditError(
+        error instanceof Error ? error.message : "Couldn't update that URL.",
+      );
+    }
+    setSavingUrl(false);
+  };
+
+  useEffect(() => {
+    const focusHash = () => {
+      const hash = window.location.hash;
+      if (!hash) {
+        scrolledHashRef.current = null;
+        setTargetedId(null);
+        return;
+      }
+      if (hash === "#readwise") {
+        const el = document.getElementById("readwise");
+        if (!el || scrolledHashRef.current === hash) return;
+        scrolledHashRef.current = hash;
+        setTargetedId("readwise");
+        el.scrollIntoView({
+          block: "center",
+          behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)")
+            .matches
+            ? "auto"
+            : "smooth",
+        });
+        return;
+      }
+      if (!feeds) return;
+      const targetFeed =
+        hash === "#failing-feeds"
+          ? feeds.find((item) => Boolean(item.lastError))
+          : hash.startsWith("#feed-")
+            ? feeds.find((item) => `#feed-${item._id}` === hash)
+            : undefined;
+      if (!targetFeed) return;
+      const el = document.getElementById(`feed-${targetFeed._id}`);
+      if (!el || scrolledHashRef.current === hash) return;
+      scrolledHashRef.current = hash;
+      setTargetedId(targetFeed._id);
+      el.scrollIntoView({
+        block: "center",
+        behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)")
+          .matches
+          ? "auto"
+          : "smooth",
+      });
+      el.querySelector<HTMLElement>("[data-nav-item]")?.focus({
+        preventScroll: true,
+      });
+    };
+    focusHash();
+    const onHashChange = () => {
+      scrolledHashRef.current = null;
+      focusHash();
+    };
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, [feeds]);
+
   return (
     <SettingsPage title="Sources">
-      <ReadwiseCard />
+      <div id="readwise" className="scroll-mt-6">
+        <ReadwiseCard />
+      </div>
       <ReadingListImport />
 
       <SettingsSection
@@ -418,11 +508,20 @@ export default function FeedsPage() {
               !queued &&
               serverChecking &&
               feed.checkingSince !== undefined;
+            const hasError = !queued && !running && Boolean(feed.lastError);
+            const editing = editingId === feed._id;
+            const targeted = targetedId === feed._id;
             return (
               <div
                 key={feed._id}
+                id={`feed-${feed._id}`}
                 data-nav-row
-                className="[content-visibility:auto] [contain-intrinsic-size:auto_76px]"
+                data-feed-failed={hasError ? "true" : undefined}
+                className={`scroll-mt-6 [content-visibility:auto] [contain-intrinsic-size:auto_76px] ${
+                  targeted
+                    ? "rounded-md bg-[var(--reader-chip)]/60 px-2 -mx-2"
+                    : ""
+                }`}
               >
                 <ChangeWash
                   value={feed.lastFetchedAt}
@@ -471,23 +570,90 @@ export default function FeedsPage() {
                         />
                       </div>
                     )}
-                    {!queued && !running && feed.lastError && (
-                      <p
-                        role="alert"
-                        className="text-[13px] text-[var(--danger)]"
+                    {hasError && (
+                      <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                        <p
+                          role="alert"
+                          className="text-[13px] text-[var(--danger)]"
+                        >
+                          Error: {feed.lastError}
+                        </p>
+                        {!editing && feed.isActive && (
+                          <button
+                            type="button"
+                            disabled={checking}
+                            onClick={() => void checkNow()}
+                            className={textControl}
+                          >
+                            Check again
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    {editing && (
+                      <form
+                        onSubmit={(e) => void saveEdit(feed, e)}
+                        className="mt-2 flex flex-wrap items-center gap-2"
                       >
-                        Error: {feed.lastError}
-                      </p>
+                        <input
+                          type="url"
+                          value={editingUrl}
+                          onChange={(e) => setEditingUrl(e.target.value)}
+                          aria-label={`Feed URL for ${feed.title}`}
+                          className={`${fieldControl} max-w-md flex-1`}
+                        />
+                        <button
+                          type="submit"
+                          disabled={savingUrl || !editingUrl.trim()}
+                          className={primaryControl}
+                        >
+                          {savingUrl ? "Saving…" : "Save"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingId(null);
+                            setEditError(null);
+                          }}
+                          className={textControl}
+                        >
+                          Cancel
+                        </button>
+                        {editError && (
+                          <p
+                            role="alert"
+                            className="w-full text-[13px] text-[var(--danger)]"
+                          >
+                            {editError}
+                          </p>
+                        )}
+                      </form>
                     )}
                   </div>
-                  {/* Shown on hover and focus, and always on touch screens */}
-                  <div className="flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
+                  <div
+                    className={`flex items-center gap-1 transition-opacity ${
+                      hasError || editing
+                        ? "opacity-100"
+                        : "opacity-0 group-hover:opacity-100 focus-within:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100"
+                    }`}
+                  >
+                    {!editing && (
+                      <button
+                        type="button"
+                        aria-label={`Edit URL for ${feed.title}`}
+                        onClick={() => startEdit(feed)}
+                        className={textControl}
+                      >
+                        Edit URL
+                      </button>
+                    )}
                     <button
                       type="button"
                       data-nav-action="toggle"
                       aria-label={`${feed.isActive ? "Pause" : "Resume"} ${feed.title}`}
                       onClick={() => {
                         setRemovingId(null);
+                        setEditingId(null);
                         void toggle(feed._id);
                       }}
                       className={textControl}
@@ -498,7 +664,10 @@ export default function FeedsPage() {
                       type="button"
                       data-nav-action="remove"
                       aria-label={`Remove ${feed.title}`}
-                      onClick={() => setRemovingId(feed._id)}
+                      onClick={() => {
+                        setEditingId(null);
+                        setRemovingId(feed._id);
+                      }}
                       className={destructiveControl}
                     >
                       Remove
