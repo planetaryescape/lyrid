@@ -24,19 +24,19 @@ export function AboutLyrid({
   const titleId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [pulse, setPulse] = useState(0);
-  const status = lyridShowerStatus();
 
   useEffect(() => {
+    if (!open) return;
     const dialog = dialogRef.current;
     if (!dialog) return;
-    if (open) {
-      if (!dialog.open) dialog.showModal();
-    } else if (dialog.open) {
-      dialog.close();
-    }
+    if (!dialog.open) dialog.showModal();
+    return () => {
+      if (dialog.open) dialog.close();
+    };
   }, [open]);
 
   useEffect(() => {
+    if (!open) return;
     const dialog = dialogRef.current;
     if (!dialog) return;
     if ("closedBy" in HTMLDialogElement.prototype) return;
@@ -52,7 +52,11 @@ export function AboutLyrid({
     };
     dialog.addEventListener("click", onBackdropClick);
     return () => dialog.removeEventListener("click", onBackdropClick);
-  }, []);
+  }, [open]);
+
+  if (!open) return null;
+
+  const status = lyridShowerStatus();
 
   const launchMeteor = () => {
     setPulse((count) => count + 1);
