@@ -1,24 +1,45 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
   <defs>
-    <linearGradient id="lead" x1="106" y1="130" x2="380" y2="352" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#4e72d8" stop-opacity="0.06"/>
-      <stop offset="46%" stop-color="#334c96" stop-opacity="0.8"/>
-      <stop offset="86%" stop-color="#191d2b" stop-opacity="1"/>
-      <stop offset="100%" stop-color="#191d2b" stop-opacity="1"/>
+    <radialGradient id="paper" cx="28%" cy="18%" r="92%">
+      <stop offset="0%" stop-color="#fdfbf5"/>
+      <stop offset="60%" stop-color="#f2ecdf"/>
+      <stop offset="100%" stop-color="#e2d8c3"/>
+    </radialGradient>
+    <radialGradient id="ribbon" cx="56%" cy="52%" r="76%">
+      <stop offset="0%" stop-color="#243770"/>
+      <stop offset="55%" stop-color="#131e3f"/>
+      <stop offset="100%" stop-color="#090e20"/>
+    </radialGradient>
+    <linearGradient id="meteor" x1="158" y1="108" x2="338" y2="270" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7ca6ff" stop-opacity="0"/>
+      <stop offset="35%" stop-color="#b2ceff" stop-opacity="0.8"/>
+      <stop offset="82%" stop-color="#fce9ba" stop-opacity="1"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="1"/>
     </linearGradient>
-    <linearGradient id="upper" x1="212" y1="102" x2="398" y2="254" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#4e72d8" stop-opacity="0.06"/>
-      <stop offset="84%" stop-color="#4e72d8" stop-opacity="0.96"/>
-      <stop offset="100%" stop-color="#4e72d8" stop-opacity="1"/>
-    </linearGradient>
-    <linearGradient id="lower" x1="102" y1="252" x2="254" y2="376" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#4e72d8" stop-opacity="0.06"/>
-      <stop offset="84%" stop-color="#4e72d8" stop-opacity="0.9"/>
-      <stop offset="100%" stop-color="#4e72d8" stop-opacity="0.96"/>
-    </linearGradient>
+    <radialGradient id="bloom" cx="330" cy="264" r="82" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fff9ea" stop-opacity="0.92"/>
+      <stop offset="30%" stop-color="#f5d89a" stop-opacity="0.45"/>
+      <stop offset="65%" stop-color="#7da6ff" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#7da6ff" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="squircle">
+      <rect width="512" height="512" rx="116"/>
+    </clipPath>
+    <clipPath id="ribbonClip">
+      <path d="M 122 0 L 390 0 L 390 434 L 256 354 L 122 434 Z"/>
+    </clipPath>
   </defs>
-  <rect width="512" height="512" rx="112" fill="#faf8f5"/>
-  <path d="M 212 102 L 395 236 A 11.5 11.5 0 1 1 381 254 Z" fill="url(#upper)"/>
-  <path d="M 106 130 L 376 322 A 22.5 22.5 0 1 1 348 357 Z" fill="url(#lead)"/>
-  <path d="M 102 252 L 252 361 A 10 10 0 1 1 240 377 Z" fill="url(#lower)"/>
+  <g clip-path="url(#squircle)">
+    <rect width="512" height="512" fill="url(#paper)"/>
+    <path d="M 122 14 L 390 14 L 390 448 L 256 368 L 122 448 Z" fill="#1a150e" opacity="0.16"/>
+    <path d="M 122 0 L 390 0 L 390 434 L 256 354 L 122 434 Z" fill="url(#ribbon)"/>
+    <g clip-path="url(#ribbonClip)">
+      <path d="M 138 0 L 138 408 L 256 338 L 374 408 L 374 0" fill="none" stroke="#f0d9a3" stroke-width="3" opacity="0.46"/>
+      <circle cx="312" cy="96" r="5.5" fill="#fffaf0"/>
+      <circle cx="330" cy="264" r="82" fill="url(#bloom)"/>
+      <path d="M 158 110 Q 248 186 336 258 A 10 10 0 1 1 323 274 Q 240 194 158 110 Z" fill="url(#meteor)"/>
+      <circle cx="330" cy="266" r="7.5" fill="#ffffff"/>
+    </g>
+    <rect x="3" y="3" width="506" height="506" rx="113" fill="none" stroke="#2c2419" stroke-width="6" opacity="0.12"/>
+  </g>
 </svg>
