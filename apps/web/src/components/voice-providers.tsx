@@ -1,5 +1,5 @@
 "use client";
-import { api } from "@marginalia/backend/convex/_generated/api";
+import { api } from "@lyrid/backend/convex/_generated/api";
 import { useAction, useMutation, useQuery } from "convex/react";
 import { useEffect, useId, useRef, useState } from "react";
 import { failureSentence } from "@/lib/failure-copy";

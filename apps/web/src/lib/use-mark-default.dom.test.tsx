@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import type { api } from "@marginalia/backend/convex/_generated/api";
+import type { api } from "@lyrid/backend/convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
 import { act, useSyncExternalStore } from "react";
 import { createRoot, hydrateRoot, type Root } from "react-dom/client";
@@ -49,7 +49,7 @@ vi.mock("convex/react", () => ({
       () => mocks.status,
     ),
 }));
-vi.mock("@marginalia/backend/convex/_generated/api", () => ({
+vi.mock("@lyrid/backend/convex/_generated/api", () => ({
   api: { highlights: { legacyDefaults: "status", stampUncoloured: "stamp" } },
 }));
 

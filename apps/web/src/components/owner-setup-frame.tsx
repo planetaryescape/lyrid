@@ -20,7 +20,7 @@ export function OwnerSetupFrame({
       className="auth-screen bg-[var(--reader-bg)] text-[var(--reader-fg)] outline-none"
     >
       <div className="w-full max-w-md">
-        <p className="mb-8 font-serif text-2xl">Marginalia</p>
+        <p className="mb-8 font-serif text-2xl">Lyrid</p>
         {step && (
           <p className="mb-3 text-sm text-[var(--reader-muted)]">{step}</p>
         )}

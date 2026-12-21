@@ -1,6 +1,6 @@
 "use client";
-import type { ReadingScope } from "@marginalia/backend/bible";
-import { api } from "@marginalia/backend/convex/_generated/api";
+import type { ReadingScope } from "@lyrid/backend/bible";
+import { api } from "@lyrid/backend/convex/_generated/api";
 import { useMutation } from "convex/react";
 import { Check } from "lucide-react";
 import { useRef, useState } from "react";

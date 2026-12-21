@@ -2,7 +2,7 @@ import {
   type PreparedReference,
   prepareResponseSchema,
   sourceHash,
-} from "@marginalia/backend/prepared-representation";
+} from "@lyrid/backend/prepared-representation";
 import { abortable } from "./abortable";
 import { companionContext } from "./companion-context";
 import { postReaderRequest } from "./reader-transport";

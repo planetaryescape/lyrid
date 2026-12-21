@@ -1,4 +1,4 @@
-import { ARTICLE_NOT_FOUND } from "@marginalia/backend/refusals";
+import { ARTICLE_NOT_FOUND } from "@lyrid/backend/refusals";
 import { ConvexError } from "convex/values";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 

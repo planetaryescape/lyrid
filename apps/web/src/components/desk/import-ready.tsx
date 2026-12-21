@@ -1,6 +1,6 @@
 "use client";
-import { api } from "@marginalia/backend/convex/_generated/api";
-import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
+import { api } from "@lyrid/backend/convex/_generated/api";
+import type { Id } from "@lyrid/backend/convex/_generated/dataModel";
 import { useMutation } from "convex/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -124,7 +124,7 @@ export function ImportReady({
       <p className="mt-3 text-[15px] text-[var(--pencil)]">
         {isBook && row.firstUnitTitle && row.firstUnitMinutes !== undefined
           ? `Starts with “${row.firstUnitTitle}”, ${row.firstUnitMinutes} min.`
-          : "Marginalia reads alongside you as you go."}
+          : "Lyrid reads alongside you as you go."}
       </p>
       <div className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-2">
         <Link

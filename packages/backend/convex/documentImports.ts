@@ -75,7 +75,7 @@ export const generateUploadUrl = mutation({
     const { sha256, size } = args;
     if (sha256 === undefined || size === undefined)
       throw new ConvexError(
-        "Marginalia has been updated. Reload the page and try again.",
+        "Lyrid has been updated. Reload the page and try again.",
       );
     if (!isHexSha256(sha256) || !Number.isSafeInteger(size) || size < 0)
       throw new ConvexError("That file couldn't be checked. Try again.");
@@ -83,7 +83,7 @@ export const generateUploadUrl = mutation({
       args.format === "epub" ? EPUB_LIMITS.archiveBytes : MAX_PDF_BYTES;
     if (size > maxBytes)
       throw new ConvexError(
-        `That file is over ${maxBytes / 1024 / 1024} MB, which is more than Marginalia can read.`,
+        `That file is over ${maxBytes / 1024 / 1024} MB, which is more than Lyrid can read.`,
       );
     if (!(await spendReaderLimit(ctx, ctx.readerId, "pdfImport")))
       throw new ConvexError(READER_LIMITS.pdfImport.message);
@@ -157,7 +157,7 @@ export const start = mutation({
         ok: false as const,
         // A grant issued before hashes existed can never match
         error: unused.some((g) => g.sha256 === undefined)
-          ? "Marginalia has been updated. Reload the page and try again."
+          ? "Lyrid has been updated. Reload the page and try again."
           : "That upload didn't come from you.",
       };
 
@@ -174,13 +174,13 @@ export const start = mutation({
       return refuse(
         args.format === "epub"
           ? "Choose an EPUB file."
-          : "Marginalia reads PDF files.",
+          : "Lyrid reads PDF files.",
       );
     const maxBytes =
       args.format === "epub" ? EPUB_LIMITS.archiveBytes : MAX_PDF_BYTES;
     if (file.size > maxBytes)
       return refuse(
-        `That file is over ${maxBytes / 1024 / 1024} MB, which is more than Marginalia can read.`,
+        `That file is over ${maxBytes / 1024 / 1024} MB, which is more than Lyrid can read.`,
       );
 
     const reading = await ctx.db

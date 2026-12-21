@@ -47,7 +47,7 @@ describe("public legal notices", () => {
     expect(
       privacy.querySelector("main #capture ~ p a[href$='/capture-privacy.md']")
         ?.textContent,
-    ).toBe("Marginalia Capture privacy policy");
+    ).toBe("Lyrid Capture privacy policy");
   });
 
   it.each([
@@ -58,9 +58,9 @@ describe("public legal notices", () => {
     const html = renderToStaticMarkup(<Page />);
     const document = new DOMParser().parseFromString(html, "text/html");
     expect(document.querySelector("main h1")?.textContent).toBe(title);
-    expect(metadata.title).toBe(`${title} · Marginalia`);
+    expect(metadata.title).toBe(`${title} · Lyrid`);
     expect(document.querySelector('header a[href="/"]')?.textContent).toBe(
-      "Marginalia",
+      "Lyrid",
     );
     expect(document.querySelector("main article")?.textContent).toContain(
       "Bhekani Khumalo",
@@ -72,9 +72,9 @@ describe("public legal notices", () => {
       document.querySelector('footer a[href="/support"]')?.textContent,
     ).toBe("Support");
     expect(
-      document.querySelector('main a[href="mailto:support@example.com"]')
+      document.querySelector('main a[href="mailto:lyrid@bhekani.com"]')
         ?.textContent,
-    ).toBe("support@example.com");
+    ).toBe("lyrid@bhekani.com");
     expect(document.querySelector('footer a[href="/terms"]')?.textContent).toBe(
       "Terms of Service",
     );

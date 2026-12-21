@@ -1358,7 +1358,7 @@ describe("the owner's own plan on their own server", () => {
     });
     const { params, calls, result } = await appConnect(t);
     expect(params.get("client_id")).toBe("dynamic_agent_client");
-    expect(params.get("agent_name_hint")).toBe("Marginalia");
+    expect(params.get("agent_name_hint")).toBe("Lyrid");
     expect(params.get("ext_agent_host_id")).toBe(HOST_ID);
     expect(params.get("redirect_uri")).toBe(CALLBACK);
     expect(result).toEqual({ status: "connected" });

@@ -1114,7 +1114,7 @@ html[data-reader-theme] .reader-indented .reader-prose p {
 
 /* ───────────────────────── Reader: companion ───────────────────────── */
 
-/* Marginalia's marks are pencil, never the highlighter: ::highlight allows the text-decoration longhands (MDN) */
+/* Lyrid's marks are pencil, never the highlighter: ::highlight allows the text-decoration longhands (MDN) */
 ::highlight(companion-passage),
 ::highlight(companion-pending) {
   background-color: color-mix(in srgb, var(--reader-fg) 6%, transparent);
@@ -1132,7 +1132,7 @@ html[data-reader-theme] .reader-indented .reader-prose p {
 }
 
 /* Highlighter and pen tools. The reader package registers user-highlight and
-   user-underline for every mark; Marginalia paints each mark under its own
+   user-underline for every mark; Lyrid paints each mark under its own
    colour's name instead (use-mark-paint.ts), so those two stay unpainted. The
    package's stylesheet loads after this one, so the extra `html` is what wins. */
 html ::highlight(user-highlight),
@@ -2298,5 +2298,76 @@ html:is(.dark, [data-reader-theme="night"], [data-reader-theme="dusk"], [data-re
 
   .mwg-switch:checked::before {
     background-color: HighlightText;
+  }
+}
+
+.lyrid-meteor {
+  position: absolute;
+  height: 1.5px;
+  border-radius: 9999px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--reader-fg) 22%, #7d9cf5 78%) 72%,
+    var(--reader-fg) 100%
+  );
+  opacity: 0;
+  transform: translate3d(0, 0, 0) rotate(38deg);
+  will-change: transform, opacity;
+}
+
+.dark .lyrid-meteor {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(137, 168, 255, 0.55) 70%,
+    rgba(244, 241, 234, 0.92) 100%
+  );
+}
+
+.lyrid-chart-streak {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .lyrid-meteor {
+    animation-name: lyrid-glide;
+    animation-timing-function: cubic-bezier(0.16, 0.72, 0.3, 1);
+    animation-fill-mode: both;
+  }
+
+  .lyrid-chart-streak {
+    animation: lyrid-chart-flash 1.1s ease-out forwards;
+  }
+}
+
+@keyframes lyrid-glide {
+  0% {
+    opacity: 0;
+    transform: translate3d(-110px, -86px, 0) rotate(38deg) scaleX(0.45);
+  }
+  18% {
+    opacity: 0.22;
+  }
+  60% {
+    opacity: 0.16;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(130px, 102px, 0) rotate(38deg) scaleX(1);
+  }
+}
+
+@keyframes lyrid-chart-flash {
+  0% {
+    opacity: 0;
+    transform: translate3d(-34px, -26px, 0);
+  }
+  20% {
+    opacity: 0.95;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(18px, 14px, 0);
   }
 }

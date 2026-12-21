@@ -1,4 +1,4 @@
-import { parseBibleReference } from "@marginalia/backend/bible";
+import { parseBibleReference } from "@lyrid/backend/bible";
 
 /** Match study notes by verse identity, never by pretending two translations quote alike. */
 export function bibleDisplayAnchors(

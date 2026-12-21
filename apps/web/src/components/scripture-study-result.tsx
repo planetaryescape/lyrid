@@ -1,11 +1,11 @@
 "use client";
 
-import { referenceFromKey } from "@marginalia/backend/scripture-references";
+import { referenceFromKey } from "@lyrid/backend/scripture-references";
 import type {
   StudyEvidence,
   StudyFinding,
   StudyTeaching,
-} from "@marginalia/backend/scripture-study";
+} from "@lyrid/backend/scripture-study";
 import type { ReactNode } from "react";
 import { useId, useRef, useState } from "react";
 import { InlineError, SavedMark } from "./in-place";

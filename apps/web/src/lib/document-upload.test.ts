@@ -21,8 +21,7 @@ beforeEach(async () => {
   uploads = [];
   states = [];
   const t = convexTest(schema, {
-    "./_generated/api.js": () =>
-      import("@marginalia/backend/convex/_generated/api"),
+    "./_generated/api.js": () => import("@lyrid/backend/convex/_generated/api"),
   });
   const { storageId, importId } = await t.run(async (ctx) => {
     const storageId = await ctx.storage.store(new Blob(["book"]));
@@ -88,10 +87,7 @@ describe("document upload", () => {
 
   it("refuses unsupported and empty files before requesting storage", async () => {
     for (const [file, error] of [
-      [
-        new File(["image"], "cover.png"),
-        "Marginalia reads PDF and EPUB files.",
-      ],
+      [new File(["image"], "cover.png"), "Lyrid reads PDF and EPUB files."],
       [new File([], "book.epub"), "That file is empty."],
     ] as const) {
       expect(await uploadDocument(file, operations, () => {})).toEqual({

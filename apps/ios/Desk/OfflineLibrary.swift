@@ -328,7 +328,7 @@ extension Story {
       record.unfinished = false
       if record.failed > 0 {
         problem =
-          "\(record.failed) \(record.failed == 1 ? "item" : "items") didn’t download. Marginalia tries again soon."
+          "\(record.failed) \(record.failed == 1 ? "item" : "items") didn’t download. Lyrid tries again soon."
         later()
       } else {
         strikes = 0
@@ -337,7 +337,7 @@ extension Story {
       guard self.pass === pass else { return }
       problem =
         error is StoreError
-        ? error.plain : "Your library didn’t finish downloading. Marginalia tries again soon."
+        ? error.plain : "Your library didn’t finish downloading. Lyrid tries again soon."
       later()
     }
     syncing = false

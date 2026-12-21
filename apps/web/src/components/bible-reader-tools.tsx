@@ -1,7 +1,7 @@
 "use client";
-import { BIBLE_BOOKS, parseBibleReference } from "@marginalia/backend/bible";
-import { api } from "@marginalia/backend/convex/_generated/api";
-import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
+import { BIBLE_BOOKS, parseBibleReference } from "@lyrid/backend/bible";
+import { api } from "@lyrid/backend/convex/_generated/api";
+import type { Id } from "@lyrid/backend/convex/_generated/dataModel";
 import * as Popover from "@radix-ui/react-popover";
 import { useAction, useMutation } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
@@ -59,7 +59,7 @@ export function BibleReaderTools({
       (annotationStatus === "annotated" && reflectionMissing)
     )
       void resumeAnnotations({ articleId }).catch(() =>
-        toast.error("Marginalia is paused. Use Re-annotate to try again."),
+        toast.error("Lyrid is paused. Use Re-annotate to try again."),
       );
   }, [
     articleId,

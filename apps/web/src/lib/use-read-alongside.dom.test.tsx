@@ -11,7 +11,7 @@ vi.mock("convex/react", () => ({
   useQuery: (_ref: unknown, args: unknown) =>
     args === "skip" ? undefined : working,
 }));
-vi.mock("@marginalia/backend/convex/_generated/api", () => ({
+vi.mock("@lyrid/backend/convex/_generated/api", () => ({
   api: { alongside: { requestAhead: "r", workingSections: "w" } },
 }));
 

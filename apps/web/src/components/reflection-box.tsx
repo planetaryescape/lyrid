@@ -1,5 +1,5 @@
 "use client";
-import { api } from "@marginalia/backend/convex/_generated/api";
+import { api } from "@lyrid/backend/convex/_generated/api";
 import { useMutation } from "convex/react";
 import { motion } from "framer-motion";
 import { type MutableRefObject, useEffect, useRef, useState } from "react";

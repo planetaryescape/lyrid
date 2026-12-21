@@ -29,8 +29,7 @@ beforeEach(async () => {
   files.length = 0;
   current = undefined;
   const t = convexTest(schema, {
-    "./_generated/api.js": () =>
-      import("@marginalia/backend/convex/_generated/api"),
+    "./_generated/api.js": () => import("@lyrid/backend/convex/_generated/api"),
   });
   importId = await t.run(async (ctx) => {
     const storageId = await ctx.storage.store(new Blob(["fixture"]));

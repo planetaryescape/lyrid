@@ -7,7 +7,7 @@ import { ArticleRenderer } from "./article-renderer";
 
 const mocks = vi.hoisted(() => ({ viewed: vi.fn() }));
 vi.mock("convex/react", () => ({ useMutation: () => mocks.viewed }));
-vi.mock("@marginalia/backend/convex/_generated/api", () => ({
+vi.mock("@lyrid/backend/convex/_generated/api", () => ({
   api: { annotations: { markViewed: "markViewed" } },
 }));
 afterEach(() => {

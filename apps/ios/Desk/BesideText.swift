@@ -72,8 +72,8 @@ struct BesideNote: View {
       ThreadNote(thread: thread, working: conversations.working(thread.id)) {
         panels.show(.passage(Passage(id: index, answer: thread.id)))
       }
-    case .kept(let kept): pencil(AnswerText.plain(kept), label: "Marginalia’s answer", lines: 5)
-    case .pencil(let remark): pencil(remark, label: "Marginalia", lines: 4)
+    case .kept(let kept): pencil(AnswerText.plain(kept), label: "Lyrid’s answer", lines: 5)
+    case .pencil(let remark): pencil(remark, label: "Lyrid", lines: 4)
     }
   }
 

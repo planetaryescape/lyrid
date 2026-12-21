@@ -1,10 +1,10 @@
 "use client";
-import { api } from "@marginalia/backend/convex/_generated/api";
-import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
+import { api } from "@lyrid/backend/convex/_generated/api";
+import type { Id } from "@lyrid/backend/convex/_generated/dataModel";
 import {
   sectionRanges,
   sectionToQueueFrom,
-} from "@marginalia/backend/reading-sections";
+} from "@lyrid/backend/reading-sections";
 import { useMutation, useQuery } from "convex/react";
 import { useEffect, useMemo, useRef } from "react";
 

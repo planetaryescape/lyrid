@@ -1,5 +1,5 @@
 "use client";
-import { api } from "@marginalia/backend/convex/_generated/api";
+import { api } from "@lyrid/backend/convex/_generated/api";
 import { useQuery } from "convex/react";
 import { motion, useReducedMotion } from "framer-motion";
 import { ArrowUp } from "lucide-react";

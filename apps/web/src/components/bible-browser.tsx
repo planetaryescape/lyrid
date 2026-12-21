@@ -1,6 +1,6 @@
 "use client";
-import { BIBLE_BOOKS } from "@marginalia/backend/bible";
-import { api } from "@marginalia/backend/convex/_generated/api";
+import { BIBLE_BOOKS } from "@lyrid/backend/bible";
+import { api } from "@lyrid/backend/convex/_generated/api";
 import { useAction } from "convex/react";
 import { useRouter } from "next/navigation";
 import { useId, useState } from "react";

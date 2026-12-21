@@ -1,5 +1,35 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
-  <rect width="512" height="512" fill="#201d1b"/>
-  <path d="M139 346V166h30l87 123 87-123h30v180h-32V220l-85 118-85-118v126z" fill="#f3f1ef"/>
-  <path d="M138 369h235" stroke="#7d9cf5" stroke-width="10"/>
+  <defs>
+    <radialGradient id="sky" cx="26%" cy="22%" r="86%">
+      <stop offset="0%" stop-color="#1f263c"/>
+      <stop offset="62%" stop-color="#141824"/>
+      <stop offset="100%" stop-color="#0d1018"/>
+    </radialGradient>
+    <radialGradient id="glow" cx="358" cy="336" r="78" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f4f1ea" stop-opacity="0.26"/>
+      <stop offset="48%" stop-color="#89a8ff" stop-opacity="0.1"/>
+      <stop offset="100%" stop-color="#89a8ff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="lead" x1="112" y1="136" x2="374" y2="349" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7d9cf5" stop-opacity="0"/>
+      <stop offset="42%" stop-color="#89a8ff" stop-opacity="0.68"/>
+      <stop offset="86%" stop-color="#f4f1ea" stop-opacity="1"/>
+      <stop offset="100%" stop-color="#f4f1ea" stop-opacity="1"/>
+    </linearGradient>
+    <linearGradient id="upper" x1="216" y1="108" x2="394" y2="253" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7d9cf5" stop-opacity="0"/>
+      <stop offset="82%" stop-color="#b8cdff" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#dce7ff" stop-opacity="1"/>
+    </linearGradient>
+    <linearGradient id="lower" x1="106" y1="254" x2="252" y2="373" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7d9cf5" stop-opacity="0"/>
+      <stop offset="82%" stop-color="#89a8ff" stop-opacity="0.88"/>
+      <stop offset="100%" stop-color="#b8cdff" stop-opacity="0.96"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#sky)"/>
+  <circle cx="358" cy="336" r="78" fill="url(#glow)"/>
+  <path d="M 216 108 L 392 238 A 9.5 9.5 0 1 1 380 253 Z" fill="url(#upper)"/>
+  <path d="M 112 136 L 370 321 A 19 19 0 1 1 346 351 Z" fill="url(#lead)"/>
+  <path d="M 106 254 L 250 359 A 8 8 0 1 1 240 372 Z" fill="url(#lower)"/>
 </svg>

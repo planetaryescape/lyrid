@@ -277,7 +277,7 @@ export const findArticle = internalQuery({
       )
       .first();
     if (linked || !args.url) return linked;
-    // Already in Marginalia from a feed or a pasted URL
+    // Already in Lyrid from a feed or a pasted URL
     return findImportArticle(ctx, args.userId, args.url);
   },
 });
@@ -291,7 +291,7 @@ export const linkArticle = internalMutation({
   },
 });
 
-/** Archiving in Reader takes the article out of Marginalia's queue too. */
+/** Archiving in Reader takes the article out of Lyrid's queue too. */
 export const markArchived = internalMutation({
   args: { userId: v.string(), articleId: v.id("articles") },
   handler: async (ctx, args) => {
@@ -488,7 +488,7 @@ export const importHighlight = internalMutation({
       )
       .first();
     if (byId) return finish(false);
-    // A highlight pushed from Marginalia comes back from Reader on the next
+    // A highlight pushed from Lyrid comes back from Reader on the next
     // sync, possibly before its Reader id was stored
     if (await hasHighlightText(ctx, args.userId, args.articleId, normalized)) {
       return finish(false);

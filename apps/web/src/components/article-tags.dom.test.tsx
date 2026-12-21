@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
+import type { Id } from "@lyrid/backend/convex/_generated/dataModel";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,7 +7,7 @@ import { ArticleTags } from "./article-tags";
 
 const tags = vi.hoisted(() => ({ value: undefined as unknown }));
 vi.mock("convex/react", () => ({ useQuery: () => tags.value }));
-vi.mock("@marginalia/backend/convex/_generated/api", () => ({
+vi.mock("@lyrid/backend/convex/_generated/api", () => ({
   api: { tags: { forArticle: "forArticle" } },
 }));
 

@@ -1,7 +1,7 @@
 "use client";
-import { api } from "@marginalia/backend/convex/_generated/api";
-import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
-import { citedScriptureReferences } from "@marginalia/backend/scripture-references";
+import { api } from "@lyrid/backend/convex/_generated/api";
+import type { Id } from "@lyrid/backend/convex/_generated/dataModel";
+import { citedScriptureReferences } from "@lyrid/backend/scripture-references";
 import { useMutation, useQuery } from "convex/react";
 import {
   ArrowUp,

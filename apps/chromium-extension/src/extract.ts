@@ -166,7 +166,7 @@ async function capturePdf() {
     if (read.reason === "large") {
       fail(
         "pdf_large",
-        `This PDF is over ${MAX_PDF_BYTES / 1024 / 1024} MB, which is more than Marginalia can read.`,
+        `This PDF is over ${MAX_PDF_BYTES / 1024 / 1024} MB, which is more than Lyrid can read.`,
       );
     } else {
       fail("pdf_failed", "The browser couldn't finish reading this PDF.");
@@ -231,7 +231,7 @@ async function capturePdf() {
   }
 
   if (!storageId) {
-    fail("pdf_failed", "Couldn't upload this PDF to Marginalia.");
+    fail("pdf_failed", "Couldn't upload this PDF to Lyrid.");
     return;
   }
 

@@ -321,7 +321,7 @@ describe("PWA resources", () => {
     expect((await w.dispatch("fetch"))?.status).toBe(500);
   });
 
-  it("cleans up only obsolete Marginalia caches and enables navigation preload", async () => {
+  it("cleans up only obsolete Lyrid caches and enables navigation preload", async () => {
     const w = worker();
     await w.dispatch("activate");
     expect(w.caches.delete.mock.calls).toEqual([["marginalia-offline-v1"]]);

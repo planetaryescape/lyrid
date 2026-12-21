@@ -1,7 +1,7 @@
 "use client";
-import { api } from "@marginalia/backend/convex/_generated/api";
-import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
-import type { StudyTeaching } from "@marginalia/backend/scripture-study";
+import { api } from "@lyrid/backend/convex/_generated/api";
+import type { Id } from "@lyrid/backend/convex/_generated/dataModel";
+import type { StudyTeaching } from "@lyrid/backend/scripture-study";
 import { useMutation, useQuery } from "convex/react";
 import { useEffect, useRef, useState } from "react";
 import { failureSentence } from "@/lib/failure-copy";

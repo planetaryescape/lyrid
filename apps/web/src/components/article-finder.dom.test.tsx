@@ -58,7 +58,7 @@ vi.mock("convex/react", () => ({
           : noteHits.current,
   useMutation: (fn: string) => (fn === "record" ? record : save),
 }));
-vi.mock("@marginalia/backend/convex/_generated/api", () => ({
+vi.mock("@lyrid/backend/convex/_generated/api", () => ({
   api: {
     discoveryRevision: { current: "revision" },
     actions: {

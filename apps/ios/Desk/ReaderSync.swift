@@ -174,7 +174,7 @@ struct AccountAnswer: Decodable {
       paragraphEnd: paragraphEnd.flatMap { story.native($0) }, inSummary: summaryDefinition,
       turns: turns, model: model, modelName: modelName,
       onDevice: model == "device:ios" || model == "device:browser"
-        || model == "Marginalia for iOS",
+        || model == "Lyrid for iOS" || model == "Marginalia for iOS",
       kept: keptAt != nil)
   }
 }

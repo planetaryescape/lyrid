@@ -3,7 +3,7 @@
 import {
   representationHash,
   sourceHash,
-} from "@marginalia/backend/prepared-representation";
+} from "@lyrid/backend/prepared-representation";
 import { afterEach, expect, it, vi } from "vitest";
 import { preparedAsk } from "./prepared-ask";
 

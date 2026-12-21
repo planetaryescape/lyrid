@@ -5,8 +5,8 @@ import {
   mergePageCredit,
   type ReadingCheckpoint,
   readingCheckpointSchema,
-} from "@marginalia/backend/reading-activity";
-import { ARTICLE_NOT_FOUND } from "@marginalia/backend/refusals";
+} from "@lyrid/backend/reading-activity";
+import { ARTICLE_NOT_FOUND } from "@lyrid/backend/refusals";
 import { ConvexError } from "convex/values";
 import { z } from "zod";
 import { tokenSessionGeneration } from "./convex-token";

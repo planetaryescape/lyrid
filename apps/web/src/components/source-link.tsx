@@ -1,9 +1,9 @@
 import { Github } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-export const SOURCE_URL = "https://github.com/planetaryescape/marginalia";
+export const SOURCE_URL = "https://github.com/planetaryescape/lyrid";
 
-/** Marginalia is open source; anyone may star, fork or read the code. */
+/** Lyrid is open source; anyone may star, fork or read the code. */
 export function SourceLink({ className }: { className?: string }) {
   return (
     <a
@@ -16,7 +16,7 @@ export function SourceLink({ className }: { className?: string }) {
       )}
     >
       <Github size={16} aria-hidden />
-      Marginalia is open source on GitHub
+      Lyrid is open source on GitHub
     </a>
   );
 }

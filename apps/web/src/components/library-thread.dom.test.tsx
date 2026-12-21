@@ -15,7 +15,7 @@ vi.mock("convex/react", () => ({
     return args === "skip" ? undefined : cited.rows;
   },
 }));
-vi.mock("@marginalia/backend/convex/_generated/api", () => ({
+vi.mock("@lyrid/backend/convex/_generated/api", () => ({
   api: { citedArticles: { byIds: "byIds" } },
 }));
 

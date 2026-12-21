@@ -68,7 +68,7 @@ import SwiftUI
         return await enter(account)
       case .invite:
         guard let invitation = Self.invitation(in: link, server: account.server) else {
-          problem = "That isn’t a Marginalia invite link. Copy the whole link from your invitation."
+          problem = "That isn’t a Lyrid invite link. Copy the whole link from your invitation."
           return false
         }
         guard password.utf16.count >= Self.shortest else {
@@ -263,13 +263,13 @@ struct SignIn: View {
   private var detail: String {
     switch form.step {
     case .passkey, .password:
-      "Signing in syncs your library, reading position, notes and ratings with Marginalia. You can read on this device without an account."
+      "Signing in syncs your library, reading position, notes and ratings with Lyrid. You can read on this device without an account."
     case .code: "Enter the code from your authenticator app."
     case .recovery: "Enter one of the recovery codes you saved. Each works once."
     case .invite:
-      "Paste your invitation link and choose a password. Marginalia syncs your library, reading position, notes and ratings across devices."
+      "Paste your invitation link and choose a password. Lyrid syncs your library, reading position, notes and ratings across devices."
     case .request:
-      "Marginalia is a small, invite-only reader. Leave your details and the owner may send you an invite."
+      "Lyrid is a small, invite-only reader. Leave your details and the owner may send you an invite."
     case .sent: form.answer
     case .refused:
       "This account can’t open the reader. It may be turned off, or it was never approved. Ask the owner who invited you, or sign out to use a different account."
@@ -307,7 +307,7 @@ struct SignIn: View {
     case .passkey, .sent, .refused: EmptyView()
     }
     if form.step == .password && account.server == .hosted {
-      Text("Forgotten it? Use your passkey instead. Marginalia can’t reset a password yet.")
+      Text("Forgotten it? Use your passkey instead. Lyrid can’t reset a password yet.")
         .font(.footnote).foregroundStyle(DeskColor.pencil)
     }
     if let problem = form.problem { Problem(problem) }

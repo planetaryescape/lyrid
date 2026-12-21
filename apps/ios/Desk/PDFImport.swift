@@ -128,7 +128,7 @@ private struct PDFImporter: ViewModifier {
         Button("Cancel", role: .cancel) {}
       } message: { _ in
         Text(
-          "In your account, Marginalia writes margin notes and you can read it anywhere. On this device, the file isn’t uploaded."
+          "In your account, Lyrid writes margin notes and you can read it anywhere. On this device, the file isn’t uploaded."
         )
       }
   }

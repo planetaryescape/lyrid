@@ -4,8 +4,8 @@ import { LegalPage } from "@/components/legal-page";
 import { SOURCE_URL } from "@/components/source-link";
 
 export const metadata: Metadata = {
-  title: "Terms of Service · Marginalia",
-  description: "The terms for using Marginalia and its connected services.",
+  title: "Terms of Service · Lyrid",
+  description: "The terms for using Lyrid and its connected services.",
 };
 
 export default function TermsPage() {
@@ -15,7 +15,7 @@ export default function TermsPage() {
       updatedAt={{ dateTime: "2026-12-13", label: "13 December 2026" }}
     >
       <p>
-        These terms govern the Marginalia reading service operated by Bhekani
+        These terms govern the Lyrid reading service operated by Bhekani
         Khumalo. By using the service, you agree to these terms. If you do not
         agree, do not use it. Independently hosted copies may have different
         operators and terms.
@@ -23,14 +23,13 @@ export default function TermsPage() {
 
       <h2>Access and cost</h2>
       <p>
-        Marginalia is free and has no ads. You can use the local reader on
-        iPhone or iPad without signing in. Hosted accounts require an
-        invitation. An invitation does not guarantee permanent access. AI, voice
-        and other connected services may charge you under their own terms.
-        Connecting a key can start background work, including indexing imported
-        articles. You pay any provider charges. A ChatGPT connection covers
-        eligible reading requests in Marginalia. Account voices use a separate
-        service.
+        Lyrid is free and has no ads. You can use the local reader on iPhone or
+        iPad without signing in. Hosted accounts require an invitation. An
+        invitation does not guarantee permanent access. AI, voice and other
+        connected services may charge you under their own terms. Connecting a
+        key can start background work, including indexing imported articles. You
+        pay any provider charges. A ChatGPT connection covers eligible reading
+        requests in Lyrid. Account voices use a separate service.
       </p>
       <p>
         Keep your account, passkeys, recovery codes and API tokens secure. Do
@@ -52,22 +51,22 @@ export default function TermsPage() {
       <h2>Your content and third-party rights</h2>
       <p>
         You keep the rights you hold in your own notes and other original
-        contributions. You allow Marginalia and its service providers to store,
+        contributions. You allow Lyrid and its service providers to store,
         process and display that material as needed to provide the features you
         use, including connected AI and synchronization features described in
         the <Link href="/privacy">Privacy Policy</Link>.
       </p>
       <p>
         Articles, Bible translations and other imported material remain subject
-        to their owners&apos; copyright and license terms. Access through
-        Marginalia does not grant redistribution, bulk downloading, model
-        training or other rights beyond those licenses. Translation availability
-        and permitted storage or AI use can differ by provider. Do not remove
-        required attribution. AI commentary is separate from the source text and
-        is not an official publisher annotation or endorsement.
+        to their owners&apos; copyright and license terms. Access through Lyrid
+        does not grant redistribution, bulk downloading, model training or other
+        rights beyond those licenses. Translation availability and permitted
+        storage or AI use can differ by provider. Do not remove required
+        attribution. AI commentary is separate from the source text and is not
+        an official publisher annotation or endorsement.
       </p>
       <p>
-        Marginalia&apos;s source code is available under the licenses in its{" "}
+        Lyrid&apos;s source code is available under the licenses in its{" "}
         <a href={SOURCE_URL}>source repository</a>. Those software licenses do
         not license imported articles, Scripture or other readers&apos; data.
       </p>
@@ -102,11 +101,10 @@ export default function TermsPage() {
         protect the service, comply with law or address misuse.
       </p>
       <p>
-        You may stop using Marginalia at any time. Invited readers can delete
-        their accounts in Your account. See the Privacy Policy for how deletion
-        and retained copies are handled. For help or a dispute, contact Bhekani
-        Khumalo at{" "}
-        <a href="mailto:support@example.com">support@example.com</a>.
+        You may stop using Lyrid at any time. Invited readers can delete their
+        accounts in Your account. See the Privacy Policy for how deletion and
+        retained copies are handled. For help or a dispute, contact Bhekani
+        Khumalo at <a href="mailto:lyrid@bhekani.com">lyrid@bhekani.com</a>.
       </p>
 
       <h2>Responsibility and changes</h2>

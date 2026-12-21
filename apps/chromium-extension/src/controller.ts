@@ -7,8 +7,8 @@ import {
   parseReaderOrigin,
   type SavedPage,
   strict,
-} from "@marginalia/capture/contract";
-import { CaptureDelivery } from "@marginalia/capture/delivery";
+} from "@lyrid/capture/contract";
+import { CaptureDelivery } from "@lyrid/capture/delivery";
 import {
   beginAttempt,
   eligible,
@@ -16,7 +16,7 @@ import {
   finishAttempt,
   type Item,
   MAX_ITEMS,
-} from "@marginalia/capture/outbox";
+} from "@lyrid/capture/outbox";
 import { Clock, Context, Effect, Layer, Schema, Semaphore } from "effect";
 import {
   CaptureIdentity,
@@ -71,7 +71,7 @@ export class Controller extends Context.Service<
   {
     readonly execute: (command: Command) => Effect.Effect<Reply, CommandError>;
   }
->()("@marginalia/capture/Controller") {
+>()("@lyrid/capture/Controller") {
   static readonly layer = Layer.effect(
     Controller,
     Effect.gen(function* () {
@@ -195,7 +195,7 @@ export class Controller extends Context.Service<
             const config = state.config;
             if (!config) {
               return yield* new CommandRefused({
-                message: "Connect Marginalia to check your library.",
+                message: "Connect Lyrid to check your library.",
               });
             }
             if (!(yield* permission.contains(config.origin))) {
@@ -208,7 +208,7 @@ export class Controller extends Context.Service<
               state = { ...state, authBlocked: true };
               dirty = true;
               message =
-                "Marginalia refused the saved token. Sign in again from the extension's settings.";
+                "Lyrid refused the saved token. Sign in again from the extension's settings.";
             } else if (result.kind === "failed") {
               message = "The reader could not be reached.";
             } else {
@@ -221,7 +221,7 @@ export class Controller extends Context.Service<
             const config = state.config;
             if (!config) {
               return yield* new CommandRefused({
-                message: "Connect Marginalia to highlight passages.",
+                message: "Connect Lyrid to highlight passages.",
               });
             }
             if (
@@ -284,7 +284,7 @@ export class Controller extends Context.Service<
               ok = false;
               reason = "auth";
               message =
-                "Marginalia refused the saved token. Sign in again from the extension's settings.";
+                "Lyrid refused the saved token. Sign in again from the extension's settings.";
             } else if (result.kind === "passage_not_found") {
               ok = false;
               reason = "passage_not_found";
@@ -308,7 +308,7 @@ export class Controller extends Context.Service<
           case "undoHighlight": {
             const config = state.config;
             if (!config) {
-              message = "Connect Marginalia first.";
+              message = "Connect Lyrid first.";
               undone = "failed";
               break;
             }
@@ -338,7 +338,7 @@ export class Controller extends Context.Service<
               state = { ...state, authBlocked: true };
               dirty = true;
               message =
-                "Marginalia refused the saved token. Sign in again, then undo.";
+                "Lyrid refused the saved token. Sign in again, then undo.";
               undone = "failed";
             } else {
               message =
@@ -351,7 +351,7 @@ export class Controller extends Context.Service<
             const config = state.config;
             if (!config) {
               return yield* new CommandRefused({
-                message: "Connect Marginalia to save links.",
+                message: "Connect Lyrid to save links.",
               });
             }
             if (
@@ -381,7 +381,7 @@ export class Controller extends Context.Service<
               ok = false;
               reason = "auth";
               message =
-                "Marginalia refused the saved token. Sign in again from the extension's settings.";
+                "Lyrid refused the saved token. Sign in again from the extension's settings.";
             } else if (result.kind === "invalid") {
               ok = false;
               reason = "invalid";
@@ -418,7 +418,7 @@ export class Controller extends Context.Service<
             const config = state.config;
             if (!config) {
               return yield* new CommandRefused({
-                message: "Connect Marginalia to save PDFs.",
+                message: "Connect Lyrid to save PDFs.",
               });
             }
             if (
@@ -446,7 +446,7 @@ export class Controller extends Context.Service<
               ok = false;
               reason = "auth";
               message =
-                "Marginalia refused the saved token. Sign in again from the extension's settings.";
+                "Lyrid refused the saved token. Sign in again from the extension's settings.";
             } else if (result.kind === "too_large" || result.kind === "rate") {
               ok = false;
               reason = result.kind;
@@ -464,7 +464,7 @@ export class Controller extends Context.Service<
             const config = state.config;
             if (!config) {
               return yield* new CommandRefused({
-                message: "Connect Marginalia to save PDFs.",
+                message: "Connect Lyrid to save PDFs.",
               });
             }
             if (
@@ -495,7 +495,7 @@ export class Controller extends Context.Service<
               ok = false;
               reason = "auth";
               message =
-                "Marginalia refused the saved token. Sign in again from the extension's settings.";
+                "Lyrid refused the saved token. Sign in again from the extension's settings.";
             } else if (result.kind === "failed") {
               ok = false;
               reason = "failed";
@@ -510,7 +510,7 @@ export class Controller extends Context.Service<
             const config = state.config;
             if (!config) {
               return yield* new CommandRefused({
-                message: "Connect Marginalia to check PDF imports.",
+                message: "Connect Lyrid to check PDF imports.",
               });
             }
             if (
@@ -534,7 +534,7 @@ export class Controller extends Context.Service<
               ok = false;
               reason = "auth";
               message =
-                "Marginalia refused the saved token. Sign in again from the extension's settings.";
+                "Lyrid refused the saved token. Sign in again from the extension's settings.";
             } else if (result.kind === "missing") {
               ok = false;
               reason = "missing";
@@ -615,7 +615,7 @@ export class Controller extends Context.Service<
               state = { ...state, authBlocked: true };
               dirty = true;
               message =
-                "Marginalia refused the saved token. Sign in again, then undo.";
+                "Lyrid refused the saved token. Sign in again, then undo.";
               undone = "failed";
             } else {
               message =

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 
-import type { ReadingCheckpoint } from "@marginalia/backend/reading-activity";
-import { cellWeights, coverageWords } from "@marginalia/backend/reading-pages";
+import type { ReadingCheckpoint } from "@lyrid/backend/reading-activity";
+import { cellWeights, coverageWords } from "@lyrid/backend/reading-pages";
 import { act, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

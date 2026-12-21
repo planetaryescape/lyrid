@@ -377,7 +377,7 @@ import XCTest
     failing = { _, id in id == "bad" ? ReaderError.service : nil }
     await sync()
     XCTAssertEqual(Set(kept), ["a1", "a2"])
-    XCTAssertEqual(offline.problem, "1 item didn’t download. Marginalia tries again soon.")
+    XCTAssertEqual(offline.problem, "1 item didn’t download. Lyrid tries again soon.")
     XCTAssertEqual(offline.record.synced, clock)
   }
 

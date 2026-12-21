@@ -1,5 +1,5 @@
 "use client";
-import type { EpubDiagnostic } from "@marginalia/backend/epub-diagnostics";
+import type { EpubDiagnostic } from "@lyrid/backend/epub-diagnostics";
 import type { DocumentFormat } from "@/lib/document-import";
 import { importDiagnosticCopy } from "@/lib/import-diagnostic";
 import { useShortcuts } from "@/lib/shortcuts";

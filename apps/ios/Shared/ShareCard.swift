@@ -28,7 +28,7 @@ import SwiftUI
     switch stage {
     case .saving: source
     case .saved(let note): [source, note].filter { !$0.isEmpty }.joined(separator: "\n")
-    case .kept: "Marginalia couldn’t remove this. Try again, or delete it in Downloads."
+    case .kept: "Lyrid couldn’t remove this. Try again, or delete it in Downloads."
     case .failed(let reason): reason
     }
   }
@@ -58,7 +58,7 @@ struct ShareCard: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 0) {
           HStack {
-            Text("Marginalia").font(.system(.headline, design: .serif, weight: .regular))
+            Text("Lyrid").font(.system(.headline, design: .serif, weight: .regular))
             Spacer()
             Button("Close", systemImage: "xmark", action: save.close)
               .labelStyle(.iconOnly).font(.body.weight(.medium))

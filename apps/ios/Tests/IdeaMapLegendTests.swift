@@ -15,7 +15,7 @@ final class IdeaMapLegendTests: XCTestCase {
 
   func testALinkSaysWhyInAFewWords() {
     XCTAssertEqual(edge("a", "b", ("linked", "x")).phrase, "you linked these")
-    XCTAssertEqual(edge("a", "b", ("connection", "x")).phrase, "Marginalia noticed")
+    XCTAssertEqual(edge("a", "b", ("connection", "x")).phrase, "Lyrid noticed")
     XCTAssertEqual(edge("a", "b", ("article", "From Rain")).phrase, "from this article")
     XCTAssertEqual(edge("a", "b", ("article", "Both from Rain")).phrase, "same article")
     XCTAssertEqual(
@@ -28,7 +28,7 @@ final class IdeaMapLegendTests: XCTestCase {
       centre: "a", nodes: [node("a", "vault", 0), node("b", "note", 1), node("c", "note", 1)],
       edges: [])
     XCTAssertEqual(graph.kinds, ["note", "vault"])
-    XCTAssertEqual(IdeaGraph.Node.title("answer"), "Marginalia’s answer, kept")
+    XCTAssertEqual(IdeaGraph.Node.title("answer"), "Lyrid’s answer, kept")
   }
 
   func testCaptionsKeepClearOfEachOtherAndOfFaintIdeas() {

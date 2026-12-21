@@ -1,10 +1,10 @@
 "use client";
-import { api } from "@marginalia/backend/convex/_generated/api";
-import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
+import { api } from "@lyrid/backend/convex/_generated/api";
+import type { Id } from "@lyrid/backend/convex/_generated/dataModel";
 import {
   formatPages,
   WORDS_PER_ESTIMATED_PAGE,
-} from "@marginalia/backend/reading-pages";
+} from "@lyrid/backend/reading-pages";
 import { useAction, useMutation, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
 import {

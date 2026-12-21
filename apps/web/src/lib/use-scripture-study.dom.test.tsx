@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
+import type { Id } from "@lyrid/backend/convex/_generated/dataModel";
 import { getFunctionName } from "convex/server";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -15,7 +15,7 @@ vi.mock("convex/react", () => ({
   useMutation: (fn: Parameters<typeof getFunctionName>[0]) =>
     getFunctionName(fn) === "scriptureStudy:start" ? mock.admit : mock.cancel,
 }));
-vi.mock("@marginalia/backend/prepared-representation", () => ({
+vi.mock("@lyrid/backend/prepared-representation", () => ({
   sourceHash: mock.hash,
 }));
 // SAFETY: Test-only opaque IDs are never submitted to a real backend.

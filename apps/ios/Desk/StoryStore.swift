@@ -85,7 +85,7 @@ final class StoryStore: @unchecked Sendable {
     guard version <= 1 else {
       throw StoreError(
         errorDescription:
-          "A newer version of Marginalia saved these downloads. Update Marginalia in the App Store to open them."
+          "A newer version of Lyrid saved these downloads. Update Lyrid in the App Store to open them."
       )
     }
     if version == 0 {

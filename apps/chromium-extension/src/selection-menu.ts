@@ -104,7 +104,7 @@ export class SelectionMenu {
     this.finishEditor();
     this.panel.className = "card";
     this.panel.setAttribute("role", "group");
-    this.panel.setAttribute("aria-label", "Marginalia");
+    this.panel.setAttribute("aria-label", "Lyrid");
     this.panel.replaceChildren();
     if (status) {
       const text = element("span", "status", status);
@@ -131,7 +131,7 @@ export class SelectionMenu {
     blocked: () => void,
   ) {
     const frame = element("iframe", "");
-    frame.title = "Add a note in Marginalia";
+    frame.title = "Add a note in Lyrid";
     frame.referrerPolicy = "no-referrer";
     const url = new URL(chrome.runtime.getURL("note.html"));
     const key = Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) =>

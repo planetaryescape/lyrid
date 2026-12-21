@@ -1,4 +1,4 @@
-import { api } from "@marginalia/backend/convex/_generated/api";
+import { api } from "@lyrid/backend/convex/_generated/api";
 import { fetchAuthAction, getToken } from "@/lib/auth-server";
 
 export async function GET(request: Request) {

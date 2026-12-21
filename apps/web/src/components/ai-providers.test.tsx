@@ -113,7 +113,7 @@ describe("ChatGPT plan in AI providers", () => {
       "chatgpt:connection": { signIn: "app", connection: null },
     };
     const html = renderToStaticMarkup(<AiProviders />);
-    expect(html).toContain("open Settings in the Marginalia app");
+    expect(html).toContain("open Settings in the Lyrid app");
     expect(html).not.toContain("Continue with ChatGPT");
   });
 
@@ -199,7 +199,7 @@ describe("catch-up status", () => {
     expect(renderToStaticMarkup(<AiProviders />)).not.toContain("Catching up");
     fixture.results["catchUp:status"] = { articlesQueued: 1, itemsQueued: 30 };
     expect(renderToStaticMarkup(<AiProviders />)).toContain(
-      "Catching up on what was saved without a key: 30 items indexed for search and 1 article sent for marginalia so far.",
+      "Catching up on what was saved without a key: 30 items indexed for search and 1 article sent for margin notes so far.",
     );
   });
 });

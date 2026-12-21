@@ -369,7 +369,7 @@ import XCTest
     tap(row)
     XCTAssertTrue(app.buttons["Listen"].firstMatch.waitForExistence(timeout: 10))
     let saved = app.buttons.matching(
-      NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Marginalia’s answer", "kept")
+      NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Lyrid’s answer", "kept")
     ).firstMatch
     if !saved.exists { app.swipeUp(velocity: .slow) }
     tap(saved)

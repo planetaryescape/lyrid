@@ -97,7 +97,7 @@ struct ContinueView: View {
       VStack(alignment: .leading, spacing: 8) {
         Text("Your desk is clear.").font(.system(.headline, design: .serif))
           .foregroundStyle(DeskColor.ink)
-        Text("Share an article with Marginalia to read it offline.").font(.caption)
+        Text("Share an article with Lyrid to read it offline.").font(.caption)
           .foregroundStyle(DeskColor.pencil)
       }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }

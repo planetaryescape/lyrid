@@ -2,7 +2,7 @@ import {
   coverageWords,
   emptyCoverage,
   startOfLocalDay,
-} from "@marginalia/backend/reading-pages";
+} from "@lyrid/backend/reading-pages";
 import { describe, expect, it } from "vitest";
 import { PageCoverageClock, visiblePageCells } from "./page-coverage";
 import { ReadingClock } from "./reading-clock";

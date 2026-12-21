@@ -9,7 +9,7 @@ import { useEffect } from "react";
 
 /**
  * Applies the reader theme to <html> and keeps the app's light/dark mode in
- * step with it, so Marginalia's own dark-mode rules follow the reader theme.
+ * step with it, so Lyrid's own dark-mode rules follow the reader theme.
  */
 export function useReaderTheme(settings: ReaderSettings) {
   const { theme, resolvedTheme, setTheme } = useTheme();

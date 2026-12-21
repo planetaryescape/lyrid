@@ -54,7 +54,7 @@ import XCTest
     app.navigationBars["New note"].buttons["Save"].tap()
     see("Your words are still here")
     picture("note-failed")
-    XCUIDevice.shared.system.open(try XCTUnwrap(URL(string: "marginalia://resume")))
+    XCUIDevice.shared.system.open(try XCTUnwrap(URL(string: "lyrid://resume")))
     XCTAssertTrue(editor.waitForNonExistence(timeout: 10))
     _ = app.navigationBars.buttons["Article options"].waitForExistence(timeout: 12)
     picture("note-resumed")
@@ -100,8 +100,8 @@ import XCTest
       ).firstMatch.tap()
     }
     share.tap()
-    let app = safari.cells["Marginalia"].firstMatch
-    XCTAssertTrue(app.waitForExistence(timeout: 15), "The share sheet has no Marginalia")
+    let app = safari.cells["Lyrid"].firstMatch
+    XCTAssertTrue(app.waitForExistence(timeout: 15), "The share sheet has no Lyrid")
     app.tap()
     XCTAssertTrue(safari.staticTexts["Saved"].waitForExistence(timeout: 20))
     picture("share-saved")
@@ -118,8 +118,8 @@ import XCTest
     let search = home.searchFields.firstMatch
     XCTAssertTrue(search.waitForExistence(timeout: 10))
     search.tap()
-    search.typeText("Marginalia")
-    home.cells.matching(NSPredicate(format: "label BEGINSWITH %@", "Marginalia")).firstMatch.tap()
+    search.typeText("Lyrid")
+    home.cells.matching(NSPredicate(format: "label BEGINSWITH %@", "Lyrid")).firstMatch.tap()
     XCTAssertTrue(
       home.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Add Widget")).firstMatch
         .waitForExistence(timeout: 10))

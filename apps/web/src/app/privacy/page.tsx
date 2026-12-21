@@ -3,8 +3,8 @@ import Link from "next/link";
 import { LegalPage } from "@/components/legal-page";
 
 export const metadata: Metadata = {
-  title: "Privacy Policy · Marginalia",
-  description: "What Marginalia stores, when it shares data, and your choices.",
+  title: "Privacy Policy · Lyrid",
+  description: "What Lyrid stores, when it shares data, and your choices.",
 };
 
 function CapturePrivacy() {
@@ -12,16 +12,16 @@ function CapturePrivacy() {
     <section aria-labelledby="capture" className="space-y-5">
       <h2 id="capture">Saving from Chrome</h2>
       <p>
-        Marginalia Capture uses the server you choose. When you highlight or
-        save a note, that server receives your selection and up to 160
-        characters on either side to locate it. Saving a note also sends the
-        words you wrote. The site can see your selection. You write your note in
-        the extension’s own editor. An unsaved draft lives only in memory.
+        Lyrid Capture uses the server you choose. When you highlight or save a
+        note, that server receives your selection and up to 160 characters on
+        either side to locate it. Saving a note also sends the words you wrote.
+        The site can see your selection. You write your note in the extension’s
+        own editor. An unsaved draft lives only in memory.
       </p>
       <p>
         The{" "}
-        <a href="https://github.com/planetaryescape/marginalia/blob/main/docs/capture-privacy.md">
-          Marginalia Capture privacy policy
+        <a href="https://github.com/planetaryescape/lyrid/blob/main/docs/capture-privacy.md">
+          Lyrid Capture privacy policy
         </a>{" "}
         explains which page addresses the extension can check, what it keeps in
         your browser and how to revoke access.
@@ -37,10 +37,10 @@ export default function PrivacyPage() {
       updatedAt={{ dateTime: "2026-12-20", label: "20 December 2026" }}
     >
       <p>
-        Bhekani Khumalo runs Marginalia. You can read on your iPhone or iPad
-        without an account. The hosted library is free and requires an
-        invitation. Independent copies have their own operators. We have no ads
-        and we don’t sell your personal data.
+        Bhekani Khumalo runs Lyrid. You can read on your iPhone or iPad without
+        an account. The hosted library is free and requires an invitation.
+        Independent copies have their own operators. We have no ads and we don’t
+        sell your personal data.
       </p>
 
       <h2>What we store and why</h2>
@@ -71,11 +71,11 @@ export default function PrivacyPage() {
         </li>
       </ul>
 
-      <h2>When data leaves Marginalia</h2>
+      <h2>When data leaves Lyrid</h2>
       <p>
         Vercel hosts the website and the sign-in page in the iPhone and iPad
         app. It uses your IP address to estimate your city and country for
-        network security. Marginalia does not request your GPS location. See{" "}
+        network security. Lyrid does not request your GPS location. See{" "}
         <a href="https://vercel.com/legal/privacy-notice">
           Vercel’s privacy notice
         </a>
@@ -87,27 +87,27 @@ export default function PrivacyPage() {
         can access stored data for support and administration.
       </p>
       <p>
-        When two readers add the same text, Marginalia stores one copy of it,
-        and each reader reaches that copy only through their own library.
-        Marginalia writes its margin notes, main point, closing prompts, full
-        summary, idea map, search vectors and prepared read-aloud text once, and
-        gives the same result to both. A nearly identical copy from the same
-        link can receive the same margin notes. This shared reading is written
-        from the text alone. It contains no title, link, note, highlight,
-        question, reply or rating. The summaries of a book and its parts are
-        also written once, from the text and the title of the book, for readers
-        whose copies have the same title. Another reader receives a shared
-        reading only by adding the same text themselves. A reading that is ready
-        when you add a text shows that another reader has that text, but not
-        who. Margin notes that use your own notes and library are written
-        separately and stay in your library.
+        When two readers add the same text, Lyrid stores one copy of it, and
+        each reader reaches that copy only through their own library. Lyrid
+        writes its margin notes, main point, closing prompts, full summary, idea
+        map, search vectors and prepared read-aloud text once, and gives the
+        same result to both. A nearly identical copy from the same link can
+        receive the same margin notes. This shared reading is written from the
+        text alone. It contains no title, link, note, highlight, question, reply
+        or rating. The summaries of a book and its parts are also written once,
+        from the text and the title of the book, for readers whose copies have
+        the same title. Another reader receives a shared reading only by adding
+        the same text themselves. A reading that is ready when you add a text
+        shows that another reader has that text, but not who. Margin notes that
+        use your own notes and library are written separately and stay in your
+        library.
       </p>
       <p>
         When you enable an online model, it can receive reading text, questions,
         recent conversation, notes and highlights. We support OpenAI, including
         eligible ChatGPT plans, Anthropic and OpenRouter. OpenRouter forwards
-        requests to the model provider. If a model can’t answer, Marginalia can
-        try another connected model. Connecting a provider or adding reading
+        requests to the model provider. If a model can’t answer, Lyrid can try
+        another connected model. Connecting a provider or adding reading
         material can start automatic annotations and indexing. These can use
         provider credits even when you haven’t asked a question.
       </p>
@@ -126,7 +126,7 @@ export default function PrivacyPage() {
         the same dictionary file for everyone. That request leaves out your
         selected word and the page you’re reading. An AI explanation uses the
         model settings described above. For the operator’s own online AI
-        definitions, Marginalia also checks the word alone at dictionaryapi.dev.
+        definitions, Lyrid also checks the word alone at dictionaryapi.dev.
       </p>
       <p>
         When online help is unavailable, a model in your browser can answer
@@ -136,9 +136,9 @@ export default function PrivacyPage() {
         stores the file until you remove it or the browser clears site data.
       </p>
       <p>
-        When a model defines a word, Marginalia saves the word, its sentence and
-        its meaning to your account. Using the built-in dictionary alone leaves
-        no lookup history. If you keep an answer, we also save your follow-ups.
+        When a model defines a word, Lyrid saves the word, its sentence and its
+        meaning to your account. Using the built-in dictionary alone leaves no
+        lookup history. If you keep an answer, we also save your follow-ups.
         Offline changes sync when you reconnect. We keep on-device conversations
         out of online follow-ups, AI search and generated suggestions.
         Disconnect a provider in Your account to stop new requests through that
@@ -186,14 +186,14 @@ export default function PrivacyPage() {
       <p>
         Opening an article or Scripture source contacts its provider. Bible
         reading is off by default. Enabling it allows passage retrieval. You
-        request Bible marginalia separately. Third-party services have their own
-        policies.
+        request Bible margin notes separately. Third-party services have their
+        own policies.
       </p>
       <p>
         The licensed Bible catalogue and comparison view use YouVersion. Passage
         references are sent to its API, and Bible fonts and styles load from its
         services and font providers. When you highlight a passage or attach a
-        note, Marginalia saves the words you select with it. Listening, voice
+        note, Lyrid saves the words you select with it. Listening, voice
         previews and study tools use the public-domain World English Bible. A
         temporary code keeps one comparison open per account. It contains no
         Scripture text.
@@ -209,7 +209,7 @@ export default function PrivacyPage() {
       <h2>Cookies and your device</h2>
       <p>
         Authentication uses cookies to keep you signed in. Browser storage
-        remembers reading and interface preferences. Marginalia does not use
+        remembers reading and interface preferences. Lyrid does not use
         advertising cookies.
       </p>
       <p>
@@ -248,32 +248,32 @@ export default function PrivacyPage() {
         text in the Keychain until import or removal. Your device contacts sites
         directly for shared links. If a download fails, the app can try again in
         a private browser on your device. Open page saves a local copy when the
-        article appears. If you add a link to your account, Marginalia can also
-        send the title and article text from your device when the server can’t
-        read the page. Local copies of pasted text, links and files remain
-        readable to anyone who can open the app, even after you sign out.
+        article appears. If you add a link to your account, Lyrid can also send
+        the title and article text from your device when the server can’t read
+        the page. Local copies of pasted text, links and files remain readable
+        to anyone who can open the app, even after you sign out.
       </p>
       <p>
         When you sign in, Ask, Explain, Summarize and Define can send the title,
         your question and reading text to your account models, including text
         from local articles. Choose This device only in Settings to process
-        questions locally. Marginalia tries Gemma if installed, then Apple’s
-        model when available. With This device only, Ask your library searches
-        your downloads and topic search is off. Searching your account by title
-        or text still sends the search to Marginalia. Your online voice and
-        automatic processing of the account library have separate settings.
-        Account notes, definitions and answers you keep can still sync. The
-        English dictionary works offline. Looking up a word in the built-in
-        dictionary alone doesn’t send the word to a provider.
+        questions locally. Lyrid tries Gemma if installed, then Apple’s model
+        when available. With This device only, Ask your library searches your
+        downloads and topic search is off. Searching your account by title or
+        text still sends the search to Lyrid. Your online voice and automatic
+        processing of the account library have separate settings. Account notes,
+        definitions and answers you keep can still sync. The English dictionary
+        works offline. Looking up a word in the built-in dictionary alone
+        doesn’t send the word to a provider.
       </p>
       <p>
         Open on this device only keeps the text and page numbers of a PDF on
         your device. If you add a PDF from the share sheet to your account,
-        Marginalia sends its title and text. When you choose to upload a PDF or
-        EPUB from Files, Marginalia sends the file and its name to your account
-        to prepare it for reading. Spotlight can index article text and notes on
-        your device. Widgets and shortcuts can show titles on your Home Screen
-        or Lock Screen.
+        Lyrid sends its title and text. When you choose to upload a PDF or EPUB
+        from Files, Lyrid sends the file and its name to your account to prepare
+        it for reading. Spotlight can index article text and notes on your
+        device. Widgets and shortcuts can show titles on your Home Screen or
+        Lock Screen.
       </p>
       <p>
         If you choose to download Gemma, your device contacts Hugging Face and
@@ -297,9 +297,9 @@ export default function PrivacyPage() {
       <p>
         For access, correction, a copy of your data, removal of an access
         request or other privacy questions, email{" "}
-        <a href="mailto:support@example.com">support@example.com</a>. If
-        you use an independent copy, contact its operator. Keep credentials and
-        personal reading material out of email and public issues.
+        <a href="mailto:lyrid@bhekani.com">lyrid@bhekani.com</a>. If you use an
+        independent copy, contact its operator. Keep credentials and personal
+        reading material out of email and public issues.
       </p>
       <p>
         Your rights depend on applicable data-protection law and may include

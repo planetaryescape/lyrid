@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => {
     loadMore: vi.fn(),
   };
 });
-vi.mock("@marginalia/backend/convex/_generated/api", () => ({
+vi.mock("@lyrid/backend/convex/_generated/api", () => ({
   api: {
     suggestions: {
       forWindow: "head",

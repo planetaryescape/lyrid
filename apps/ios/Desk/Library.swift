@@ -176,7 +176,7 @@ enum ReaderError: String, LocalizedError {
   case format = "This link isn’t a web page. Paste the text to read it offline."
   case size = "This page is too large to download. Paste the text instead."
   case empty = "No readable text found. Open the original and paste the article text."
-  case login = "Sign in to Marginalia first."
+  case login = "Sign in to Lyrid first."
   case gone = "This article is no longer in your library. The copy on this device is still here."
   case service = "That didn’t go through. Try again."
   case companion =
@@ -185,7 +185,7 @@ enum ReaderError: String, LocalizedError {
     "This device couldn’t answer. Change Answer with in Settings, or check your offline model."
   case unanswered =
     "No answer came back. Check your connection and your model in Settings, then try again."
-  case unreachable = "Couldn’t reach Marginalia. Check your connection and try again."
+  case unreachable = "Couldn’t reach Lyrid. Check your connection and try again."
   case downloading = "This article is downloading. Remove it when the download stops."
   case invalid = "Enter a web address that starts with https:// or paste article text."
   var errorDescription: String? { rawValue }
@@ -264,7 +264,7 @@ enum ReaderError: String, LocalizedError {
       Self.log.error("Downloads did not open: \(String(describing: error), privacy: .public)")
       loadFailure =
         (error as? StoreError)?.errorDescription
-        ?? "Marginalia couldn’t open your downloads. The files are still on this device. You can’t save new ones until they open."
+        ?? "Lyrid couldn’t open your downloads. The files are still on this device. You can’t save new ones until they open."
     }
   }
 

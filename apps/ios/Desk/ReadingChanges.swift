@@ -551,7 +551,7 @@ extension AccountReader {
         args["selection"] = story.paragraphs[i]
         args["paragraphIndex"] = story.shared(i)
         args["turns"] = [["role": "assistant", "content": value]]
-        args["model"] = "Marginalia for iOS"
+        args["model"] = "Lyrid for iOS"
         let id: String = try await mutate("companionThreads:keep", args)
         state.answerIDs[i] = id
       } else if let id = state.answerIDs[i] {

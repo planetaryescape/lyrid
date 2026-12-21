@@ -1,4 +1,4 @@
-import type { Doc } from "@marginalia/backend/convex/_generated/dataModel";
+import type { Doc } from "@lyrid/backend/convex/_generated/dataModel";
 import { expect, it } from "vitest";
 import { legacyAnswer } from "./kept-answers";
 

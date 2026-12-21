@@ -230,7 +230,7 @@ describe("saving one picture", () => {
     expect(put).toHaveBeenCalledTimes(1);
   });
 
-  it("asks Marginalia's server for a site that refuses, and remembers the site", async () => {
+  it("asks Lyrid's server for a site that refuses, and remembers the site", async () => {
     const { put, fetched } = browser(async () => {
       throw new TypeError("Failed to fetch");
     });

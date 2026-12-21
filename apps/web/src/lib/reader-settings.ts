@@ -1,7 +1,7 @@
 import "./zod-config";
 import { useReaderSettings as useStoredReaderSettings } from "@planetaryescape/reader";
 
-// Keeps the key Marginalia has always used, so stored settings survive the move to the package.
+// Keeps the key Lyrid has always used, so stored settings survive the move to the package.
 const SETTINGS_STORAGE_KEY = "marginalia:reader-settings";
 
 export {

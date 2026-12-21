@@ -1,7 +1,7 @@
 "use client";
-import { api } from "@marginalia/backend/convex/_generated/api";
-import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
-import { countWords, pageSourceKey } from "@marginalia/backend/reading-pages";
+import { api } from "@lyrid/backend/convex/_generated/api";
+import type { Id } from "@lyrid/backend/convex/_generated/dataModel";
+import { countWords, pageSourceKey } from "@lyrid/backend/reading-pages";
 import { useMutation } from "convex/react";
 import { useCallback, useEffect, useState } from "react";
 import type { PageCoverageConfig } from "./page-coverage";

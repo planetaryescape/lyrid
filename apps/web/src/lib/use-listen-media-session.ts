@@ -81,7 +81,7 @@ export function useListenMediaSession(
     session.metadata = new MediaMetadata({
       title,
       artist: author ?? hostname(url) ?? "",
-      album: "Marginalia",
+      album: "Lyrid",
       artwork: artworkFor(container?.current),
     });
     const paused = () => controls.current.status === "paused";

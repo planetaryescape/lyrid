@@ -19,7 +19,7 @@ export interface StartupStall {
 
 export type StartupStallSink = (message: string, stall: StartupStall) => void;
 
-export const STARTUP_STALL_MESSAGE = "Marginalia startup unavailable";
+export const STARTUP_STALL_MESSAGE = "Lyrid startup unavailable";
 
 /**
  * Reports each phase's stall once per page load, however many times the

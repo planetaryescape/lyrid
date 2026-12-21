@@ -19,7 +19,7 @@ struct ReadingLicenses: View {
           return try String(contentsOf: url, encoding: .utf8)
         }.joined(separator: "\n\n")
       } catch {
-        notices = "Couldn’t open the licenses. Contact support@example.com for a copy."
+        notices = "Couldn’t open the licenses. Contact lyrid@bhekani.com for a copy."
       }
     }
   }

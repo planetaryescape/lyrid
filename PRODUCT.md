@@ -1,6 +1,6 @@
-# Marginalia product boundaries
+# Lyrid product boundaries
 
-Marginalia is a personal reading app: find something worth reading, read it with context, and keep the marks and thoughts that make the article useful later. This document records the product visible in the current implementation and the requests available from the development conversation. It is not a claim to recover decisions from conversations that are no longer available.
+Lyrid is a personal reading app: find something worth reading, read it with context, and keep the marks and thoughts that make the article useful later. This document records the product visible in the current implementation and the requests available from the development conversation. It is not a claim to recover decisions from conversations that are no longer available.
 
 ## Intended use
 

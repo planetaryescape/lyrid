@@ -1,4 +1,4 @@
-import type { api } from "@marginalia/backend/convex/_generated/api";
+import type { api } from "@lyrid/backend/convex/_generated/api";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import {
   type DocumentFormat,
@@ -38,7 +38,7 @@ export async function uploadDocument(
   if (!format)
     return {
       ok: false,
-      error: "Marginalia reads PDF and EPUB files.",
+      error: "Lyrid reads PDF and EPUB files.",
     } as const;
   const problem = problemWithFile(file);
   if (problem) return { ok: false, error: problem } as const;

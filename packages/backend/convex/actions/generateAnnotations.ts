@@ -324,7 +324,7 @@ async function annotateArticle(
   const reannotating = article.annotationStatus === "annotated";
   if (!article.content) return;
 
-  // Marginalia use the keys of the library that owns the article
+  // Lyrid use the keys of the library that owns the article
   const ai = await loadReaderAI(ctx, article.userId, {
     roles: ["annotations"],
   });

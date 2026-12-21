@@ -310,7 +310,7 @@ struct AuthenticatorCodes: View {
         }
       }
     } header: {
-      Text("Add Marginalia to your authenticator")
+      Text("Add Lyrid to your authenticator")
     }
   }
 

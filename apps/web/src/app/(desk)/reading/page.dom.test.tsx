@@ -91,7 +91,7 @@ vi.mock("convex/react", () => ({
   useMutation: (ref: string) => (mocks as never)[ref],
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
-vi.mock("@marginalia/backend/convex/_generated/api", () => ({
+vi.mock("@lyrid/backend/convex/_generated/api", () => ({
   api: {
     stats: { readingRoom: "room", readingTopics: "topics" },
     readingPages: { overview: "pageOverview", setGoal: "setPageGoal" },

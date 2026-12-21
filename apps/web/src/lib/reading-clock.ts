@@ -1,6 +1,6 @@
-import type { PageCredit } from "@marginalia/backend/reading-activity";
-import { capDwell } from "@marginalia/backend/reading-activity";
-import { dayKey, startOfLocalDay } from "@marginalia/backend/reading-pages";
+import type { PageCredit } from "@lyrid/backend/reading-activity";
+import { capDwell } from "@lyrid/backend/reading-activity";
+import { dayKey, startOfLocalDay } from "@lyrid/backend/reading-pages";
 import { PageCoverageClock, type PageCoverageConfig } from "./page-coverage";
 
 export const READING_IDLE_MS = 90_000;

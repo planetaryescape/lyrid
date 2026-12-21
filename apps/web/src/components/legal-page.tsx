@@ -18,7 +18,7 @@ export function LegalPage({
           href="/"
           className="inline-flex min-h-11 items-center font-serif text-2xl underline-offset-4 hover:underline"
         >
-          Marginalia
+          Lyrid
         </Link>
       </header>
       <main

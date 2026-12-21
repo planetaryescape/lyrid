@@ -83,7 +83,7 @@ it("independently refuses an oversized stored EPUB without spending its matching
     }),
   ).toEqual({
     ok: false,
-    error: "That file is over 32 MB, which is more than Marginalia can read.",
+    error: "That file is over 32 MB, which is more than Lyrid can read.",
   });
   expect(
     await f.t.run((ctx) => ctx.db.query("documentImports").take(1)),

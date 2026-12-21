@@ -181,7 +181,7 @@ struct ReaderSettings: View {
                 set: { account.measure($0, for: readerID) }))
           } footer: {
             Text(
-              "For your goals and stats, share time spent reading and which parts of your articles you read on this device with Marginalia. Your place still syncs when this is off. Turning it off stops future counts."
+              "For your goals and stats, share time spent reading and which parts of your articles you read on this device with Lyrid. Your place still syncs when this is off. Turning it off stops future counts."
             )
             .foregroundStyle(DeskColor.muted)
           }
@@ -193,7 +193,7 @@ struct ReaderSettings: View {
           NavigationLink("Reading sources") { FeedSources() }
           Button("Sign out") { leaving = true }
             .question(
-              "Sign out of Marginalia on this device?", isPresented: $leaving
+              "Sign out of Lyrid on this device?", isPresented: $leaving
             ) {
               Button("Sign out", role: .destructive, action: signOut)
               Button("Cancel", role: .cancel) {}
@@ -235,7 +235,7 @@ struct ReaderSettings: View {
           Text("Offline reading")
         } footer: {
           Text(
-            "Marginalia keeps your unread articles and unfinished books on this device, with their pictures, highlights and notes. Finished items leave this device. If you turn this off, the automatic copies leave too. Articles you downloaded yourself and unsent changes stay. Licensed Bible editions need a connection."
+            "Lyrid keeps your unread articles and unfinished books on this device, with their pictures, highlights and notes. Finished items leave this device. If you turn this off, the automatic copies leave too. Articles you downloaded yourself and unsent changes stay. Licensed Bible editions need a connection."
           ).foregroundStyle(DeskColor.muted)
         }
       }
@@ -246,6 +246,7 @@ struct ReaderSettings: View {
       Section {
         Link(ReadingSupport.address, destination: ReadingSupport.email)
           .contextMenu { ReadingSupport.copyAddress }
+        NavigationLink("About Lyrid") { AboutLyrid() }
         NavigationLink("Open source licenses") { ReadingLicenses() }
         ForEach(LegalPage.allCases, id: \.self) { page in
           NavigationLink(page.rawValue) { LegalText(page: page) }

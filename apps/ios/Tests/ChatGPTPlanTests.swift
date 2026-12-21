@@ -276,7 +276,7 @@ private final class PlanReplyStub: URLProtocol {
     let query = try form(url)
     XCTAssertEqual(url.host, "auth.openai.com")
     XCTAssertEqual(query["client_id"], "dynamic_agent_client")
-    XCTAssertEqual(query["agent_name_hint"], "Marginalia")
+    XCTAssertEqual(query["agent_name_hint"], "Lyrid")
     XCTAssertEqual(query["redirect_uri"], callback.absoluteString)
     XCTAssertEqual(query["ext_agent_host_id"], host)
     XCTAssertEqual(query["code_challenge_method"], "S256")

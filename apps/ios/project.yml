@@ -17,7 +17,7 @@ settings:
     DEVELOPMENT_TEAM: WAVMJLFY95
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "1.2"
-    CURRENT_PROJECT_VERSION: "30"
+    CURRENT_PROJECT_VERSION: "31"
     TARGETED_DEVICE_FAMILY: "1,2"
     CODE_SIGN_STYLE: Automatic
 targets:
@@ -77,8 +77,8 @@ targets:
       properties:
         PlanKeychainGroup: $(AppIdentifierPrefix)xyz.planetaryescape.Marginalia
         NSFaceIDUsageDescription: Unlock your downloaded reading when you are offline.
-        NSLocalNetworkUsageDescription: Connect to the Marginalia server you choose on your local network so you can read and sync your library.
-        CFBundleDisplayName: Marginalia
+        NSLocalNetworkUsageDescription: Connect to the Lyrid server you choose on your local network so you can read and sync your library.
+        CFBundleDisplayName: Lyrid
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         ITSAppUsesNonExemptEncryption: false
@@ -95,19 +95,19 @@ targets:
             LSItemContentTypes: [org.idpf.epub-container]
         CFBundleURLTypes:
           - CFBundleURLName: xyz.planetaryescape.Marginalia
-            CFBundleURLSchemes: [marginalia]
+            CFBundleURLSchemes: [lyrid, marginalia]
         BGTaskSchedulerPermittedIdentifiers: [xyz.planetaryescape.Marginalia.receive]
         UIApplicationShortcutItems:
-          - UIApplicationShortcutItemType: marginalia://resume
+          - UIApplicationShortcutItemType: lyrid://resume
             UIApplicationShortcutItemTitle: Continue reading
             UIApplicationShortcutItemIconSymbolName: book
-          - UIApplicationShortcutItemType: marginalia://listen
+          - UIApplicationShortcutItemType: lyrid://listen
             UIApplicationShortcutItemTitle: Read aloud
             UIApplicationShortcutItemIconSymbolName: headphones
-          - UIApplicationShortcutItemType: marginalia://desk?minutes=10
+          - UIApplicationShortcutItemType: lyrid://desk?minutes=10
             UIApplicationShortcutItemTitle: I have 10 minutes
             UIApplicationShortcutItemIconSymbolName: clock
-          - UIApplicationShortcutItemType: marginalia://pdf
+          - UIApplicationShortcutItemType: lyrid://pdf
             UIApplicationShortcutItemTitle: Open PDF or EPUB
             UIApplicationShortcutItemIconSymbolName: doc.richtext
         UILaunchScreen: {}
@@ -129,7 +129,7 @@ targets:
     info:
       path: Share/Info.plist
       properties:
-        CFBundleDisplayName: Marginalia
+        CFBundleDisplayName: Lyrid
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
@@ -162,7 +162,7 @@ targets:
     info:
       path: Widgets/Info.plist
       properties:
-        CFBundleDisplayName: Marginalia
+        CFBundleDisplayName: Lyrid
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:

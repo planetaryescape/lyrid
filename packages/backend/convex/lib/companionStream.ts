@@ -64,7 +64,7 @@ function bearerHeaders(apiKey: string) {
   return {
     Authorization: `Bearer ${apiKey}`,
     "Content-Type": "application/json",
-    "X-Title": "Marginalia",
+    "X-Title": "Lyrid",
   };
 }
 

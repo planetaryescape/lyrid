@@ -44,7 +44,7 @@ vi.mock("convex/react", () => ({
           loadMore: vi.fn(),
         },
 }));
-vi.mock("@marginalia/backend/convex/_generated/api", () => ({
+vi.mock("@lyrid/backend/convex/_generated/api", () => ({
   api: {
     userNotes: { listPreviews: "listAll", remove: "removeNote" },
     companionThreads: {
@@ -140,7 +140,7 @@ describe("the Notes page", () => {
     await render();
     expect(host.textContent).not.toContain("No notes yet");
     const [line] = lines();
-    expect(line.textContent).toContain("Marginalia’s answer · Define");
+    expect(line.textContent).toContain("Lyrid’s answer · Define");
     expect(line.getAttribute("aria-expanded")).toBe("false");
     expect(host.textContent).not.toContain("A small mountain lake.");
     await act(async () => line.click());
@@ -158,7 +158,7 @@ describe("the Notes page", () => {
     ];
     await render();
     expect(lines()[0].textContent).toContain(
-      "Marginalia’s note · Fallacy · straw man",
+      "Lyrid’s note · Fallacy · straw man",
     );
     expect(host.textContent).not.toContain("Explain");
   });
@@ -172,7 +172,7 @@ describe("the Notes page", () => {
     ).toBeGreaterThan(0);
     const text = host.textContent ?? "";
     expect(text.indexOf("My own thought")).toBeLessThan(
-      text.indexOf("Marginalia’s answer"),
+      text.indexOf("Lyrid’s answer"),
     );
     // One article heading for both
     expect(host.querySelectorAll("a.text-xl")).toHaveLength(1);
@@ -281,9 +281,7 @@ describe("the Notes page", () => {
     await render();
     const text = host.textContent ?? "";
     expect(text.indexOf("first note")).toBeLessThan(text.indexOf("a mark"));
-    expect(text.indexOf("a mark")).toBeLessThan(
-      text.indexOf("Marginalia’s answer"),
-    );
+    expect(text.indexOf("a mark")).toBeLessThan(text.indexOf("Lyrid’s answer"));
   });
 
   it("links a note, a mark and a kept answer to the reader at their line", async () => {

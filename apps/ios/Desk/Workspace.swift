@@ -207,7 +207,7 @@ struct Workspace: View {
                 if account.owner == nil, original.accountID != nil {
                   if library.loadFailure != nil {
                     bar(
-                      "Your downloads won’t open, so new notes last only while Marginalia stays open. Connect to your account to keep them."
+                      "Your downloads won’t open, so new notes last only while Lyrid stays open. Connect to your account to keep them."
                     )
                   } else if account.signedOut {
                     bar("You’re signed out. Your notes stay on this device until you sign in.")
@@ -262,7 +262,7 @@ struct Workspace: View {
       if let errand = DeskErrand(url) {
         door.errand = errand
       } else {
-        library.message = "This link doesn’t open anything in Marginalia."
+        library.message = "This link doesn’t open anything in Lyrid."
       }
     } else if BookUpload.isBook(url) {
       article = nil
@@ -525,7 +525,7 @@ struct Workspace: View {
               choose: { choosingPDF = true }, unlock: unlockDownloads, receive: arrive,
               keyed: clear && tab == .desk && destination == nil
             )
-            .navigationTitle("Marginalia").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("Lyrid").navigationBarTitleDisplayMode(.inline)
             .navigationDestination(item: $destination) { choice in
               switch choice {
               case .dictionary: DeviceDictionary(open: { read($0, at: $1) }, visit: visit)
@@ -746,11 +746,11 @@ struct LocalNotes: View {
                     Text(story.paragraphs[index]).font(.system(.body, design: .serif)).italic()
                       .lineLimit(3)
                     ForEach(story.threads(at: index).filter(\.kept)) {
-                      Text("Marginalia · " + $0.preview).font(.callout)
+                      Text("Lyrid · " + $0.preview).font(.callout)
                         .foregroundStyle(DeskColor.muted)
                     }
                     if let answer = story.keptAnswers?[index] {
-                      Text("Marginalia · " + AnswerText.plain(answer)).font(.callout)
+                      Text("Lyrid · " + AnswerText.plain(answer)).font(.callout)
                         .foregroundStyle(DeskColor.muted)
                     }
                   }
@@ -761,7 +761,7 @@ struct LocalNotes: View {
               Button {
                 open(story, 0)
               } label: {
-                Text("Marginalia · " + thread.preview).font(.callout)
+                Text("Lyrid · " + thread.preview).font(.callout)
                   .foregroundStyle(DeskColor.muted)
               }.buttonStyle(.plain)
             }

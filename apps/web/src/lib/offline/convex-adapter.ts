@@ -1,6 +1,6 @@
-import { api } from "@marginalia/backend/convex/_generated/api";
-import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
-import type { ReadingCheckpoint } from "@marginalia/backend/reading-activity";
+import { api } from "@lyrid/backend/convex/_generated/api";
+import type { Id } from "@lyrid/backend/convex/_generated/dataModel";
+import type { ReadingCheckpoint } from "@lyrid/backend/reading-activity";
 import type { ConvexReactClient } from "convex/react";
 import { drainCheckpoints } from "@/lib/checkpoint-queue";
 import { CONVEX_SITE_URL } from "@/lib/convex-site";

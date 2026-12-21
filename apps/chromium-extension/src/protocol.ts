@@ -9,7 +9,7 @@ import {
   pdfStatusSchema,
   receiptSchema,
   savedPageSchema,
-} from "@marginalia/capture/contract";
+} from "@lyrid/capture/contract";
 import { Schema } from "effect";
 
 export const selectionSchema = Schema.Struct({

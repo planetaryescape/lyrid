@@ -74,7 +74,7 @@ struct ImportedDocument: Decodable, Equatable {
 
   var opening: String {
     guard units != nil, let firstUnitTitle, let firstUnitMinutes else {
-      return "Marginalia reads alongside you as you go."
+      return "Lyrid reads alongside you as you go."
     }
     return "Starts with “\(firstUnitTitle)”, \(Int(firstUnitMinutes)) min."
   }
@@ -85,7 +85,7 @@ struct ImportedDocument: Decodable, Equatable {
     }
     return (
       "Couldn’t complete this import",
-      ImportCopy(sentence: "Something went wrong while Marginalia read this file. Try again.")
+      ImportCopy(sentence: "Something went wrong while Lyrid read this file. Try again.")
     )
   }
 }

@@ -36,7 +36,7 @@ vi.mock("convex/react", () => ({
   useMutation: () => mocks.save,
   useAction: () => mocks.add,
 }));
-vi.mock("@marginalia/backend/convex/_generated/api", () => ({
+vi.mock("@lyrid/backend/convex/_generated/api", () => ({
   api: {
     articles: { findByUrl: "findByUrl" },
     savedArticles: { save: "save" },

@@ -20,7 +20,7 @@ vi.mock("convex/react", () => ({
     return referenced.value;
   },
 }));
-vi.mock("@marginalia/backend/convex/_generated/api", () => ({
+vi.mock("@lyrid/backend/convex/_generated/api", () => ({
   api: {
     annotations: { referencedArticle: "referencedArticle" },
     savedArticles: { save: "save" },

@@ -1,4 +1,4 @@
-import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
+import type { Id } from "@lyrid/backend/convex/_generated/dataModel";
 import { readLink } from "@/lib/notes-groups";
 
 export type LookupRow = {

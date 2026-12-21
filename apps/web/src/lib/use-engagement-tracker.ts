@@ -1,7 +1,7 @@
 "use client";
-import { api } from "@marginalia/backend/convex/_generated/api";
-import type { ReadingCheckpoint } from "@marginalia/backend/reading-activity";
-import { dayKey } from "@marginalia/backend/reading-pages";
+import { api } from "@lyrid/backend/convex/_generated/api";
+import type { ReadingCheckpoint } from "@lyrid/backend/reading-activity";
+import { dayKey } from "@lyrid/backend/reading-pages";
 import { useMutation } from "convex/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { drainCheckpoints, queueCheckpoints } from "./checkpoint-queue";

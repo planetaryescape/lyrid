@@ -3,7 +3,7 @@ import Link from "next/link";
 import { LegalPage } from "@/components/legal-page";
 
 export const metadata: Metadata = {
-  title: "Support · Marginalia",
+  title: "Support · Lyrid",
   description: "Get help with your library, offline reading, voice or account.",
 };
 
@@ -12,9 +12,9 @@ export default function SupportPage() {
     <LegalPage title="Support" updatedAt={null}>
       <p>
         Email Bhekani Khumalo at{" "}
-        <a href="mailto:support@example.com">support@example.com</a>.
-        Include your device, app build or browser, and what happened. Leave out
-        passwords, recovery codes, API keys and private reading material.
+        <a href="mailto:lyrid@bhekani.com">lyrid@bhekani.com</a>. Include your
+        device, app build or browser, and what happened. Leave out passwords,
+        recovery codes, API keys and private reading material.
       </p>
       <h2>If you can’t sign in</h2>
       <p>
@@ -35,21 +35,20 @@ export default function SupportPage() {
           Check the address, sign in there and bookmark the page.
         </li>
         <li>
-          On iPhone or iPad with Marginalia 1.2 or later, choose{" "}
+          On iPhone or iPad with Lyrid 1.2 or later, choose{" "}
           <strong>Sign in → Use your own server</strong>. Enter the address,
           then sign in with your email and password.
         </li>
         <li>
-          In Chrome, sign in on the web first. Open Marginalia Capture’s
-          options, enter the address and choose <strong>Connect</strong>. To
-          switch, finish any waiting saves and choose{" "}
-          <strong>Change server</strong>.
+          In Chrome, sign in on the web first. Open Lyrid Capture’s options,
+          enter the address and choose <strong>Connect</strong>. To switch,
+          finish any waiting saves and choose <strong>Change server</strong>.
         </li>
       </ul>
       <h2 id="capture">Mark a passage on the original page</h2>
       <p>
-        With Marginalia Capture 0.4 or later, click the extension on an article
-        and wait for it to save. Select a passage and choose{" "}
+        With Lyrid Capture 0.4 or later, click the extension on an article and
+        wait for it to save. Select a passage and choose{" "}
         <strong>Highlight</strong> or <strong>Add note</strong>. If you write a
         note, choose <strong>Save note</strong> and wait for “Note saved” before
         you leave. Choose <strong>Open note</strong> to see the passage in your
@@ -94,15 +93,15 @@ export default function SupportPage() {
       <p>
         If an answer is harmful or offensive, email the support address above.
         On iPhone or iPad, choose Report an answer in the margin or open the
-        definition menu. You choose what to share. Marginalia doesn’t attach the
+        definition menu. You choose what to share. Lyrid doesn’t attach the
         passage or answer.
       </p>
       <h2>Save a page or book</h2>
       <p>
-        In Safari, tap Share and choose Marginalia. The page saves as soon as
-        the card opens. Choose Read now to open the article or Don’t keep this
-        to undo the save. Check Downloads before going offline. If Safari shared
-        only a link, Marginalia needs a connection to get the text.
+        In Safari, tap Share and choose Lyrid. The page saves as soon as the
+        card opens. Choose Read now to open the article or Don’t keep this to
+        undo the save. Check Downloads before going offline. If Safari shared
+        only a link, Lyrid needs a connection to get the text.
       </p>
       <p>
         Tap Add and choose Open PDF or EPUB. A PDF needs selectable text. Choose
@@ -119,8 +118,8 @@ export default function SupportPage() {
       <h2>If the site asks for a browser</h2>
       <p>
         On iPhone or iPad, go to Downloads and choose Open page beside the
-        waiting link. Complete any check the site shows. Marginalia saves a copy
-        on your device when the article appears. If the text is visible and the
+        waiting link. Complete any check the site shows. Lyrid saves a copy on
+        your device when the article appears. If the text is visible and the
         page stays open, tap Save.
       </p>
       <p>
