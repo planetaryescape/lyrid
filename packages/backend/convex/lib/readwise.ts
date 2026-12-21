@@ -179,7 +179,7 @@ export async function createHighlight(
     body: JSON.stringify({
       parent_id: parentId,
       content: text,
-      saved_using: "Marginalia",
+      saved_using: "Lyrid",
     }),
   });
   const body = (await response.json()) as { id: string };

@@ -5,7 +5,7 @@ An app with a personal token can save articles, add highlights and notes, and re
 ## Tokens
 
 Create a token under **Sources → Sending from other apps**. The token starts with
-`mrg_` and is shown once; Marginalia keeps only its SHA-256 hash. Each reader
+`mrg_` and is shown once; Lyrid keeps only its SHA-256 hash. Each reader
 can have up to 10 tokens. Revoking a token, disabling a reader or deleting the
 account stops it working at once.
 
@@ -141,7 +141,7 @@ DELETE /api/v1/articles/{articleId}/highlights/{highlightId}
 
 Removes a highlight created by this app (`clientKey` starting with
 `marginalia:chromium:`) and answers `200 { "deleted": true }`. Highlights
-created inside Marginalia or in another library answer `404 not_found`.
+created inside Lyrid or in another library answer `404 not_found`.
 
 ## Save a note with its passage
 

@@ -30,7 +30,7 @@ struct IdeaGraph: Decodable {
       switch kind {
       case "note": "Your note"
       case "highlight": "Your highlight"
-      case "answer": "Marginalia’s answer, kept"
+      case "answer": "Lyrid’s answer, kept"
       case "vault": "From your vault"
       case "article": "Article"
       default: "Idea"

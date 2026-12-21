@@ -1,12 +1,12 @@
-# Marginalia Capture privacy policy
+# Lyrid Capture privacy policy
 
-Bhekani Khumalo maintains Marginalia Capture. Contact marginalia@bhekani.com with privacy questions.
+Bhekani Khumalo maintains Lyrid Capture. Contact lyrid@bhekani.com with privacy questions.
 
-You can connect to the hosted reader or your own Marginalia server. When you connect, the extension uses your existing sign-in on the reader you choose. It stores that reader’s address and an access token in this Chrome profile. The extension does not receive your password.
+You can connect to the hosted reader or your own Lyrid server. When you connect, the extension uses your existing sign-in on the reader you choose. It stores that reader’s address and an access token in this Chrome profile. The extension does not receive your password.
 
 When you save a page, the extension sends its address to your reader to check for an existing copy. To update the toolbar tick, it can also check addresses Chrome makes available when you activate a tab or a page loads. This includes pages on your reader’s site and pages where Chrome still grants access after a click. Addresses can include query parameters. The extension does not request your Chrome history.
 
-For a new save, the extension extracts the article from the open page. It sends the article HTML, title, address and available author name to your reader. These can include private material from pages where you have signed in. When you save an open PDF tab, the extension reads the PDF bytes using your browser session and uploads them to the file upload address returned by your reader. When you choose **Save link to Marginalia**, the extension sends the link address to your reader so your reader can fetch it. The confirmation card can show the article title, a quote you just highlighted and counts of notes and marks. It does not display note text.
+For a new save, the extension extracts the article from the open page. It sends the article HTML, title, address and available author name to your reader. These can include private material from pages where you have signed in. When you save an open PDF tab, the extension reads the PDF bytes using your browser session and uploads them to the file upload address returned by your reader. When you choose **Save link to Lyrid**, the extension sends the link address to your reader so your reader can fetch it. The confirmation card can show the article title, a quote you just highlighted and counts of notes and marks. It does not display note text.
 
 After you save an article, selecting text brings up the tools. Selecting alone leaves your library unchanged. When you highlight a passage or save a note, your chosen server receives the selected text and up to 160 characters on each side to find the passage in your copy. When you save a note the server also receives the text you wrote.
 
@@ -18,4 +18,4 @@ In **Browser saves**, choose **Cancel send** for a waiting article or **Clear** 
 
 The extension sends data only to your chosen reader. It does not sell your data or use it for advertising. The [hosted reader’s privacy policy](https://reader.bhekani.com/privacy) explains hosting, service providers, automatic processing, retention and account deletion. If you connect another reader, check its operator’s policy.
 
-Marginalia Capture’s use and transfer of information from Chrome APIs follows the [Chrome Web Store User Data Policy](https://developer.chrome.com/docs/webstore/program-policies/limited-use), including its Limited Use requirements.
+Lyrid Capture’s use and transfer of information from Chrome APIs follows the [Chrome Web Store User Data Policy](https://developer.chrome.com/docs/webstore/program-policies/limited-use), including its Limited Use requirements.

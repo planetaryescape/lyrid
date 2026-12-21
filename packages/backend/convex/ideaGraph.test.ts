@@ -445,7 +445,7 @@ describe("idea graph edges", () => {
     expect(edge?.reasons.map((r) => r.text)).toEqual(["Shared tag: focus"]);
   });
 
-  it("joins an article to the vault note Marginalia connected it to, from either side", async () => {
+  it("joins an article to the vault note Lyrid connected it to, from either side", async () => {
     const { t, owner } = await secondReaderTest(modules);
     const ids = await t.run(async (ctx) => {
       const article = await addArticle(ctx, OWNER, "Alpha");
@@ -1237,7 +1237,7 @@ describe("edge reasons", () => {
     const ids = await t.run(async (ctx) => {
       const one = await addArticle(ctx, OWNER, "One");
       const two = await addArticle(ctx, OWNER, "Two");
-      // Marginalia wrote the connection on Two, pointing back at One
+      // Lyrid wrote the connection on Two, pointing back at One
       await addAnnotation(ctx, two, { articleRefId: one });
       return {
         a: nodeKey("note", await addNote(ctx, OWNER, one, "on one")),

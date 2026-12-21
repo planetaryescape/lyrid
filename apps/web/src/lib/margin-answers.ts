@@ -1,4 +1,4 @@
-import type { Doc } from "@marginalia/backend/convex/_generated/dataModel";
+import type { Doc } from "@lyrid/backend/convex/_generated/dataModel";
 import type { SidenoteAnswer } from "@/components/sidenotes";
 import { answerPreview } from "./answer-preview";
 import type { CompanionMode, CompanionThread } from "./companion";
@@ -30,7 +30,7 @@ export function answerLabel({
 export const answerSource = ({
   annotation,
 }: Pick<CompanionThread, "mode" | "annotation">) =>
-  annotation ? "Marginalia’s note" : "Marginalia’s answer";
+  annotation ? "Lyrid’s note" : "Lyrid’s answer";
 
 const labelOf = (
   thread: Pick<CompanionThread, "mode" | "annotation">,
@@ -38,7 +38,7 @@ const labelOf = (
 ) => (kept ? `${answerLabel(thread)} · kept` : answerLabel(thread));
 
 /**
- * Everything Marginalia has said on this article as margin notes: this visit's
+ * Everything Lyrid has said on this article as margin notes: this visit's
  * answers, then saved answers not already among them. An answer's identity is
  * its id, never its passage and question: asking the same thing of a kept
  * passage again is a new answer and must show.

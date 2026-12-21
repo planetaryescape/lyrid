@@ -2,7 +2,7 @@ import "./zod-config";
 import {
   READING_LIST_LIMIT,
   type ReadingListEntry,
-} from "@marginalia/backend/reading-list";
+} from "@lyrid/backend/reading-list";
 import { parse } from "csv-parse/browser/esm/sync";
 import { Parser } from "htmlparser2";
 

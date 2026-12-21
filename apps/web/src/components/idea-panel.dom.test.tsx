@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import type { api } from "@marginalia/backend/convex/_generated/api";
+import type { api } from "@lyrid/backend/convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
 import { ConvexError } from "convex/values";
 import { act } from "react";

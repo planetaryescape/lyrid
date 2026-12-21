@@ -1,4 +1,4 @@
-import type { PageMark } from "@marginalia/capture/contract";
+import type { PageMark } from "@lyrid/capture/contract";
 import type { SelectionQuote } from "./protocol";
 
 export type Passage = { range: Range; quote: SelectionQuote };

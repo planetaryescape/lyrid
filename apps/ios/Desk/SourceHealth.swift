@@ -82,7 +82,7 @@ struct CatchUp: Decodable, Equatable {
       itemsQueued > 0
         ? "\(Int(itemsQueued)) \(itemsQueued == 1 ? "item" : "items") indexed for search" : nil,
       articlesQueued > 0
-        ? "\(Int(articlesQueued)) \(articlesQueued == 1 ? "article" : "articles") sent for marginalia"
+        ? "\(Int(articlesQueued)) \(articlesQueued == 1 ? "article" : "articles") sent for margin notes"
         : nil,
     ].compactMap { $0 }
     return "Catching up on what was saved without a key"

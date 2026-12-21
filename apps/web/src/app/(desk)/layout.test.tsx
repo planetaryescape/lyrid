@@ -176,7 +176,7 @@ describe("Reading desk navigation", () => {
     expect(header).not.toContain("Saved");
     expect(header).not.toContain("Sources");
     expect(header).not.toContain("Keyboard shortcuts");
-    expect(header).not.toContain("Install Marginalia");
+    expect(header).not.toContain("Install Lyrid");
     expect(header).not.toContain("github.com");
   });
 

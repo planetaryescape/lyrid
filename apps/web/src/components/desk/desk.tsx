@@ -1,6 +1,6 @@
 "use client";
-import { api } from "@marginalia/backend/convex/_generated/api";
-import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
+import { api } from "@lyrid/backend/convex/_generated/api";
+import type { Id } from "@lyrid/backend/convex/_generated/dataModel";
 import { useConvex, useQuery } from "convex/react";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";

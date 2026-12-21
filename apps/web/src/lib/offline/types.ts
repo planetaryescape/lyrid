@@ -1,6 +1,6 @@
-import type { api } from "@marginalia/backend/convex/_generated/api";
-import type { MarkColor, MarkKind } from "@marginalia/backend/mark-colours";
-import type { ReadingCheckpoint } from "@marginalia/backend/reading-activity";
+import type { api } from "@lyrid/backend/convex/_generated/api";
+import type { MarkColor, MarkKind } from "@lyrid/backend/mark-colours";
+import type { ReadingCheckpoint } from "@lyrid/backend/reading-activity";
 import type { FunctionArgs } from "convex/server";
 import type { AnnotationKind } from "../margin-kinds";
 

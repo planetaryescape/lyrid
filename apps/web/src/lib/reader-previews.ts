@@ -1,4 +1,4 @@
-import type { api } from "@marginalia/backend/convex/_generated/api";
+import type { api } from "@lyrid/backend/convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
 import type { SidenoteAnswer } from "@/components/sidenotes";
 import { answerPreview } from "./answer-preview";

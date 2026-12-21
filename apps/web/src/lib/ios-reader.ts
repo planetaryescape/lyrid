@@ -1,4 +1,4 @@
-import { countWords, pageSourceKey } from "@marginalia/backend/reading-pages";
+import { countWords, pageSourceKey } from "@lyrid/backend/reading-pages";
 import type { ConvexReactClient } from "convex/react";
 import { useConvex, useConvexAuth } from "convex/react";
 import { makeFunctionReference } from "convex/server";
@@ -310,7 +310,7 @@ export function readingClient(
         args.allowProcessing !== true
       ) {
         const message =
-          "Update Marginalia to choose what you share with this service.";
+          "Update Lyrid to choose what you share with this service.";
         throw Object.assign(new Error(message), { data: message });
       }
       if (path === "readingPages:prepareSource") {

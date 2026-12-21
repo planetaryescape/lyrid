@@ -4,9 +4,9 @@ import {
   estimatePassageMinutes,
   parseBibleSearchReference,
   type ReadingScope,
-} from "@marginalia/backend/bible";
-import { api } from "@marginalia/backend/convex/_generated/api";
-import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
+} from "@lyrid/backend/bible";
+import { api } from "@lyrid/backend/convex/_generated/api";
+import type { Id } from "@lyrid/backend/convex/_generated/dataModel";
 import { useAction, useMutation } from "convex/react";
 import { Link2, Search, X } from "lucide-react";
 import Link from "next/link";
@@ -394,7 +394,7 @@ export function ArticleFinder({
             ? "Link saved. Open the original and paste the text to read it here."
             : alreadyExists
               ? "Already in your library. Opening it."
-              : "Added. Marginalia is on its way.",
+              : "Added. Lyrid is on its way.",
         );
         if (
           queryRef.current === requestedText &&

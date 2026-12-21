@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import type { api } from "@marginalia/backend/convex/_generated/api";
+import type { api } from "@lyrid/backend/convex/_generated/api";
 import type { FunctionArgs } from "convex/server";
 import { act, type PropsWithChildren } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -66,7 +66,7 @@ vi.mock("convex/react", () => ({
     ref === "similar" ? mocks.similar : ref === "warm" ? mocks.warm : undefined,
   useMutation: (ref: string) => (ref === "write" ? mocks.write : undefined),
 }));
-vi.mock("@marginalia/backend/convex/_generated/api", () => ({
+vi.mock("@lyrid/backend/convex/_generated/api", () => ({
   api: {
     discoveryRevision: { current: "revision", graph: "graph" },
     ideaGraph: {

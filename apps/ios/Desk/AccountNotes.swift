@@ -944,7 +944,7 @@ private struct KeptAnswer<Quote: View>: View {
             .accessibilityHidden(true)
           VStack(alignment: .leading, spacing: 2) {
             Text(
-              (answer.annotation == nil ? "Marginalia’s answer · " : "Marginalia’s note · ")
+              (answer.annotation == nil ? "Lyrid’s answer · " : "Lyrid’s note · ")
                 + answer.label
             ).font(.footnote)
             if !expanded, let subject {

@@ -327,7 +327,7 @@ describe("AccountMenu", () => {
       "Account",
       "Install app",
       "Keyboard shortcuts?",
-      "About Marginalia",
+      "About Lyrid",
     ]);
     expect(document.querySelector("[role=menu]")?.textContent).toContain(
       "Owner",

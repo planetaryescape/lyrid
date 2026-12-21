@@ -1,4 +1,4 @@
-import type { LibraryFindMatch } from "@marginalia/backend/library-search";
+import type { LibraryFindMatch } from "@lyrid/backend/library-search";
 
 export type TopicMatch = LibraryFindMatch;
 

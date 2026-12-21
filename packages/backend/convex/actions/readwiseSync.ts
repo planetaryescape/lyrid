@@ -18,7 +18,7 @@ import {
 
 // Unread queues only: the RSS Feed tab and Archive stay in Reader
 const LOCATIONS: ReaderLocation[] = ["new", "later", "shortlist"];
-// Text documents Marginalia can annotate; PDFs, EPUBs, tweets and videos are skipped
+// Text documents Lyrid can annotate; PDFs, EPUBs, tweets and videos are skipped
 const IMPORTABLE = new Set(["article", "email", "rss"]);
 // Spread annotation runs out rather than starting them all together
 const ANNOTATION_SPACING_MS = 8_000;
@@ -225,7 +225,7 @@ export const sync = internalAction({
   },
 });
 
-/** Sends a highlighter or pen mark made in Marginalia to Reader. */
+/** Sends a highlighter or pen mark made in Lyrid to Reader. */
 export const pushHighlight = internalAction({
   args: { highlightId: v.id("highlights") },
   handler: async (ctx, args): Promise<void> => {
@@ -316,7 +316,7 @@ export const deleteReaderDocument = internalAction({
   },
 });
 
-/** Archives the article in Reader when it's finished in Marginalia. */
+/** Archives the article in Reader when it's finished in Lyrid. */
 export const archiveArticle = internalAction({
   args: { userId: v.string(), articleId: v.id("articles") },
   handler: async (ctx, args): Promise<void> => {

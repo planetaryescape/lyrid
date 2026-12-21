@@ -8,7 +8,7 @@ import {
   PART_MISSING,
   SIGN_IN,
   STATUS_CHANGED,
-} from "@marginalia/backend/refusals";
+} from "@lyrid/backend/refusals";
 import { ConvexError } from "convex/values";
 import { describe, expect, it, vi } from "vitest";
 import { articleCard, bookUnitKey, type OfflineStore } from "./db";

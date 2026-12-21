@@ -1,4 +1,4 @@
-# Read the Bible in Marginalia
+# Read the Bible in Lyrid
 
 Enable **Your account → Bible reading → Enable Bible reading**. The setting is off by default and belongs to your account, not your browser or other readers.
 
@@ -35,7 +35,7 @@ ESV, **New Living Translation** and The Message are not in the verified active e
 
 Select text to highlight it, write a note, or ask the companion a question. Your chosen edition supplies the displayed Scripture; **World English Bible (WEB)** supplies AI summaries, idea maps, marginalia and passage explanations. Source disclosure and publisher attribution appear as fine print after the passage. The standard summary entry point remains above the text, with **More actions → Summary** and `u` as additional ways to open it. The usual **Before you go** reflections and response field remain at the bottom. WEB-based margin notes and summary jumps attach to licensed text by verse identity, not by claiming identical English wording.
 
-Marginalia is generated on demand. Reopening reuses the WEB study source and your notes; licensed display text is never saved as an article body. When a licensed display provides verse markers, Scripture notes are attached to the matching displayed verse even when its text spans several display blocks. The note stays grounded in WEB; matching by verse does not claim that two editions use identical wording. If the display has no usable verse markers, notes cannot be placed on that licensed text. The study source is stored separately for each display edition so notes and highlight positions do not cross translations. Each exact reference is a separate reading: `Romans 8` and `Romans 8:1-10` do not automatically share marks.
+Lyrid is generated on demand. Reopening reuses the WEB study source and your notes; licensed display text is never saved as an article body. When a licensed display provides verse markers, Scripture notes are attached to the matching displayed verse even when its text spans several display blocks. The note stays grounded in WEB; matching by verse does not claim that two editions use identical wording. If the display has no usable verse markers, notes cannot be placed on that licensed text. The study source is stored separately for each display edition so notes and highlight positions do not cross translations. Each exact reference is a separate reading: `Romans 8` and `Romans 8:1-10` do not automatically share marks.
 
 Scripture notes follow the passage's genre and supplied context. They distinguish textual observation, interpretation and application, and may return no margin notes when nothing useful is supported. Missing evidence does not license named scholarly, manuscript, original-language or cross-reference claims. To request a fresh reading of this passage, choose **More actions → Re-annotate with latest vault**. This is explicit and applies to the selected passage only; there is no library-wide refresh. A failed refresh leaves the previous notes and reflection in place, and a saved reflection response is retained.
 
@@ -93,7 +93,7 @@ Turn Bible reading off in **Your account** to remove its discovery controls and 
 
 ## Which editions open on iPhone and iPad
 
-The mobile reader uses the [World English Bible](https://ebible.org/eng-web/copyright.htm) for study, whole-verse marks and narration. When you have a connection, you can also open the following editions if [YouVersion](https://developers.youversion.com/error-codes) still lists them for Marginalia.
+The mobile reader uses the [World English Bible](https://ebible.org/eng-web/copyright.htm) for study, whole-verse marks and narration. When you have a connection, you can also open the following editions if [YouVersion](https://developers.youversion.com/error-codes) still lists them for Lyrid.
 
 | Edition | Version ID |
 | --- | --- |
@@ -113,7 +113,7 @@ On the web, highlighting words or attaching a note saves the selection with the 
 
 The **World English Bible (WEB)** remains the public-domain study source and a directly readable edition. Licensed editions use the normal reader and a policy-limited shared HTTP cache, never a silent WEB substitution. See the [direct access research](research/bible-direct-access.md) for provider-specific access and obligations.
 
-Marginalia's YouVersion app is **Live** after the operator accepted the available agreements and completed Make Live. The existing app key is stored in the personal family 1Password Private vault as **Marginalia — YouVersion API** and configured only on the backend. No app key is sent to the browser, including in font stylesheet URLs.
+Lyrid's YouVersion app is **Live** after the operator accepted the available agreements and completed Make Live. The existing app key is stored in the personal family 1Password Private vault as **Lyrid — YouVersion API** and configured only on the backend. No app key is sent to the browser, including in font stylesheet URLs.
 
 Set `YOUVERSION_APP_KEY` on the intended Convex deployment using the vault value, then set `YOUVERSION_READING_ENABLED=true` after verifying live status and accepted licenses. Removing either value disables licensed requests and cached access, and retires active displays. The client never requests `all_available=true`. It refreshes attribution within the provider's cache lifetime, requires notices before displaying text, includes footnotes, and links to the publisher. Accepting a reading license does not authorize personalized AI features.
 

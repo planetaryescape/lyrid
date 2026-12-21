@@ -92,7 +92,7 @@ function button(
       const failure = element(
         "p",
         "detail actionError",
-        "Marginalia couldn’t finish. Reload this page and try again.",
+        "Lyrid couldn’t finish. Reload this page and try again.",
       );
       failure.setAttribute("role", "alert");
       if (row.nextElementSibling?.classList.contains("actionError"))
@@ -185,7 +185,7 @@ function render(state: CardState) {
   dismiss = undefined;
   const focused = host?.shadowRoot?.activeElement;
   const card = element("section", "card");
-  card.setAttribute("aria-label", "Marginalia");
+  card.setAttribute("aria-label", "Lyrid");
   const head = element("div", "head");
   const closeButton = element("button", "close");
   closeButton.type = "button";
@@ -197,7 +197,7 @@ function render(state: CardState) {
   const library = button("", "library", { type: "connect" }, "library");
   library.title = "Browser saves";
   library.setAttribute("aria-label", "Browser saves");
-  head.append(element("span", "brand", "Marginalia"), library, closeButton);
+  head.append(element("span", "brand", "Lyrid"), library, closeButton);
   const status = element("div", "status");
   status.setAttribute("role", "status");
   status.setAttribute("aria-atomic", "true");
@@ -258,7 +258,7 @@ function render(state: CardState) {
       break;
     case "pdfReading":
       heading("Preparing PDF", state.fileName, "wait");
-      detail("Marginalia is still reading this PDF.");
+      detail("Lyrid is still reading this PDF.");
       actions.append(
         button("Check again", "open", {
           type: "checkPdf",
@@ -268,7 +268,7 @@ function render(state: CardState) {
           url: state.url,
           fileName: state.fileName,
         }),
-        open(state.readerUrl, "Open Marginalia", "quiet"),
+        open(state.readerUrl, "Open Lyrid", "quiet"),
       );
       break;
     case "highlighted": {
@@ -306,7 +306,7 @@ function render(state: CardState) {
       heading("Waiting to send", state.title);
       detail(
         state.detail === "Waiting for a connection."
-          ? "Kept in this browser. Marginalia will try again when you’re online."
+          ? "Kept in this browser. Lyrid will try again when you’re online."
           : state.detail,
       );
       if (state.missingHighlight)
@@ -323,8 +323,7 @@ function render(state: CardState) {
     case "unsupported":
       heading("Not saved", state.title);
       detail(state.detail);
-      if (state.readerUrl)
-        actions.append(open(state.readerUrl, "Open Marginalia"));
+      if (state.readerUrl) actions.append(open(state.readerUrl, "Open Lyrid"));
       break;
     case "removed":
       heading("Removed");
@@ -341,7 +340,7 @@ function render(state: CardState) {
       detail(state.message);
       if (state.settings) actions.append(settings());
       else if (state.readerUrl)
-        actions.append(open(state.readerUrl, "Open Marginalia"));
+        actions.append(open(state.readerUrl, "Open Lyrid"));
       else actions.append(button("Try again", "open", { type: "save" }));
       break;
   }

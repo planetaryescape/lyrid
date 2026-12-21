@@ -26,7 +26,7 @@ const state = vi.hoisted(() => ({
   addBatch: vi.fn(),
 }));
 
-vi.mock("@marginalia/backend/convex/_generated/api", () => ({
+vi.mock("@lyrid/backend/convex/_generated/api", () => ({
   api: new Proxy(
     {},
     {
@@ -481,7 +481,7 @@ describe("dropping an OPML file on the page", () => {
       drag("drop", [png]);
     });
     expect(document.querySelector(".inline-error")?.textContent).toBe(
-      "Marginalia imports OPML files, which end in .opml or .xml.",
+      "Lyrid imports OPML files, which end in .opml or .xml.",
     );
     expect(toast.error).not.toHaveBeenCalled();
     expect(toast.success).not.toHaveBeenCalled();

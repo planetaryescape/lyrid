@@ -1,10 +1,10 @@
-import { SCRIPTURE_STUDY_SOURCE_NOTICES } from "@marginalia/backend/scripture-study";
+import { SCRIPTURE_STUDY_SOURCE_NOTICES } from "@lyrid/backend/scripture-study";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { LegalPage } from "@/components/legal-page";
 
 export const metadata: Metadata = {
-  title: "How Deep study works · Marginalia",
+  title: "How Deep study works · Lyrid",
   description:
     "The context and sources behind a study, your notes and follow-up questions.",
 };

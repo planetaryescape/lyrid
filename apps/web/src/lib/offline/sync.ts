@@ -1,7 +1,7 @@
 import "../zod-config";
-import { articleImageUrls } from "@marginalia/backend/article-images";
-import type { ReadingCheckpoint } from "@marginalia/backend/reading-activity";
-import { FINAL_REFUSALS, SIGN_IN } from "@marginalia/backend/refusals";
+import { articleImageUrls } from "@lyrid/backend/article-images";
+import type { ReadingCheckpoint } from "@lyrid/backend/reading-activity";
+import { FINAL_REFUSALS, SIGN_IN } from "@lyrid/backend/refusals";
 import { ConvexError } from "convex/values";
 import { z } from "zod";
 import type { AnnotationKind } from "../margin-kinds";

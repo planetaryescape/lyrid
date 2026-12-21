@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
+import type { Id } from "@lyrid/backend/convex/_generated/dataModel";
 import { getFunctionName } from "convex/server";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";

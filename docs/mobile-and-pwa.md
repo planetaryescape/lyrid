@@ -1,4 +1,4 @@
-# Use Marginalia on your phone
+# Use Lyrid on your phone
 
 Open [reader.bhekani.com](https://reader.bhekani.com) in your phone's browser before signing in with a passkey. The established `marginalia-drab.vercel.app` page alias redirects to this canonical host and keeps the requested path, query and browser fragment. Use the desk to choose a reading time or search for an article, then tap the pick or a result to read it. You can use the main reading flows on a phone with a connection; installation is optional.
 
@@ -7,10 +7,10 @@ Open [reader.bhekani.com](https://reader.bhekani.com) in your phone's browser be
 Open the avatar at the right of the header and choose **Install app** for installation instructions.
 
 - **iPhone or iPad:** open in Safari, tap **Share → Add to Home Screen**, then **Add**. Keep **Open as Web App** enabled if Safari offers it.
-- **Android:** tap **Install app** in Marginalia when offered, or use **Install app / Add to Home screen** in Chrome's menu.
+- **Android:** tap **Install app** in Lyrid when offered, or use **Install app / Add to Home screen** in Chrome's menu.
 - **Desktop:** use the install control in a supporting browser's address bar or menu.
 
-Launch the new home-screen icon. A supporting browser opens Marginalia in a standalone window without its normal address bar. Installation availability depends on the browser; iOS does not expose Chrome's in-page install prompt.
+Launch the new home-screen icon. A supporting browser opens Lyrid in a standalone window without its normal address bar. Installation availability depends on the browser; iOS does not expose Chrome's in-page install prompt.
 
 ## Read and write with touch
 
@@ -33,7 +33,7 @@ Tap **Test feedback** on your iPhone with haptics enabled, then try navigation a
 
 ## Read and write offline
 
-Marginalia automatically syncs your full unread library (unread articles, unfinished PDF and EPUB books, their pictures, existing annotations, highlights, notes, kept answers, summaries, and reading places) to your device when you are signed in online. Text comes first and pictures follow; **Your account → Offline reading** shows "Downloading pictures…" while they arrive. A change made on another device arrives at the next sync, and only the changed article or book part is downloaded again.
+Lyrid automatically syncs your full unread library (unread articles, unfinished PDF and EPUB books, their pictures, existing annotations, highlights, notes, kept answers, summaries, and reading places) to your device when you are signed in online. Text comes first and pictures follow; **Your account → Offline reading** shows "Downloading pictures…" while they arrive. A change made on another device arrives at the next sync, and only the changed article or book part is downloaded again.
 
 To keep nothing on a device, clear **Keep unread items on this device** under **Your account → Offline reading**. That removes the downloaded library and its pictures from this device only, and other open tabs follow. Changes that were not sent are kept and still go out.
 
@@ -41,9 +41,9 @@ To download the library again from nothing, press **Clear local copy** on the sa
 
 While offline, you can launch the installed app, browse the reading desk and Library Up next, search synced titles locally, open synced articles and book parts, record reading progress, mark items done or unread, archive an Up next row and undo that, create, recolour, edit, or delete highlights, pen marks, and notes, keep a margin note or a new answer, add a follow-up, save a definition and delete a kept note or answer. These changes queue in IndexedDB and go out when your connection returns. Reading time for articles waits in a separate queue in the browser's local storage, which keeps the newest 64 entries.
 
-Licensed Bible editions stay online-only and are never cached for offline reading. [Offline answers](reader-guide.md#get-answers-on-a-flight) can handle Ask, Explain, Simplify and Define using excerpts from your open article or chapter. The English dictionary and the four English voices work after their first download. Installed device voices can also work offline. Web search, Deep study and account voices need a connection. The Notes and account pages, answers to the reflection questions, loving or rating an article, hiding a margin note on the web, More margin notes and writing the margin again also need a connection. A picture in a web article is missing offline when its publisher refuses both the browser and Marginalia's server, or when it is larger than 8 MiB.
+Licensed Bible editions stay online-only and are never cached for offline reading. [Offline answers](reader-guide.md#get-answers-on-a-flight) can handle Ask, Explain, Simplify and Define using excerpts from your open article or chapter. The English dictionary and the four English voices work after their first download. Installed device voices can also work offline. Web search, Deep study and account voices need a connection. The Notes and account pages, answers to the reflection questions, loving or rating an article, hiding a margin note on the web, More margin notes and writing the margin again also need a connection. A picture in a web article is missing offline when its publisher refuses both the browser and Lyrid's server, or when it is larger than 8 MiB.
 
-On a connection that doesn’t respond, such as plane Wi-Fi, Marginalia can take up to four seconds to open the cached page and another six seconds to open the saved library. You can read while it tries to reconnect.
+On a connection that doesn’t respond, such as plane Wi-Fi, Lyrid can take up to four seconds to open the cached page and another six seconds to open the saved library. You can read while it tries to reconnect.
 
 The saved copy opens without asking for a passkey or password, and it has no age limit. Anyone who holds the unlocked device can read it until the device reaches the server and the server answers that you are signed out. Sign out before you hand a device to someone else. See [limitations](limitations.md#reliability-and-scale).
 

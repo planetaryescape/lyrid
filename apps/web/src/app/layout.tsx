@@ -81,13 +81,13 @@ const fontVariables = [
   .join(" ");
 
 export const metadata: Metadata = {
-  title: "Marginalia",
+  title: "Lyrid",
   description:
-    "A personal reading desk with contextual marginalia, notes and a searchable library.",
-  applicationName: "Marginalia",
+    "A quiet reading desk with margin notes, highlights and a searchable library.",
+  applicationName: "Lyrid",
   appleWebApp: {
     capable: true,
-    title: "Marginalia",
+    title: "Lyrid",
     statusBarStyle: "default",
   },
   icons: { icon: "/favicon.ico", apple: "/icons/apple-touch-icon.png" },

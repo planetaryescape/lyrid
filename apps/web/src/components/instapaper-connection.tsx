@@ -1,11 +1,11 @@
 "use client";
-import { api } from "@marginalia/backend/convex/_generated/api";
+import { api } from "@lyrid/backend/convex/_generated/api";
 import {
   INSTAPAPER_PAGE_SIZE,
   READING_LIST_LIMIT,
   type ReadingListEntry,
   uniqueReadingList,
-} from "@marginalia/backend/reading-list";
+} from "@lyrid/backend/reading-list";
 import { useAction, useMutation, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
 import { useId, useRef, useState } from "react";
@@ -97,8 +97,8 @@ export function InstapaperConnection({
       </summary>
       <div className="space-y-3 text-sm">
         <p className="text-[var(--reader-muted)]">
-          Marginalia reads your list when you ask. The original articles and
-          folders stay in Instapaper.
+          Lyrid reads your list when you ask. The original articles and folders
+          stay in Instapaper.
         </p>
         {account.connected ? (
           <div className="flex flex-wrap items-center gap-2">

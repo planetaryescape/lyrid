@@ -151,7 +151,7 @@ export class CaptureDelivery extends Context.Service<
       importId: string,
     ) => Effect.Effect<PdfStatusResult>;
   }
->()("@marginalia/capture/Delivery") {
+>()("@lyrid/capture/Delivery") {
   static readonly layer = Layer.effect(
     CaptureDelivery,
     Effect.gen(function* () {
@@ -331,7 +331,7 @@ export class CaptureDelivery extends Context.Service<
             "Capture.InvalidReceipt": () =>
               Effect.succeed<HighlightResult>({
                 kind: "failed",
-                message: "Unexpected reply from Marginalia.",
+                message: "Unexpected reply from Lyrid.",
               }),
             "Capture.NetworkUnavailable": () =>
               Effect.succeed<HighlightResult>({
@@ -435,7 +435,7 @@ export class CaptureDelivery extends Context.Service<
             "Capture.InvalidReceipt": () =>
               Effect.succeed<LinkSaveResult>({
                 kind: "failed",
-                message: "Unexpected reply from Marginalia.",
+                message: "Unexpected reply from Lyrid.",
               }),
             "Capture.NetworkUnavailable": () =>
               Effect.succeed<LinkSaveResult>({
@@ -478,7 +478,7 @@ export class CaptureDelivery extends Context.Service<
           if (response.status === 413) {
             const message = yield* errorMessage(
               response,
-              "That PDF is over 60 MB, which is more than Marginalia can read.",
+              "That PDF is over 60 MB, which is more than Lyrid can read.",
             );
             return { kind: "too_large", message };
           }
@@ -509,7 +509,7 @@ export class CaptureDelivery extends Context.Service<
             "Capture.InvalidReceipt": () =>
               Effect.succeed<PdfUploadUrlResult>({
                 kind: "failed",
-                message: "Unexpected upload reply from Marginalia.",
+                message: "Unexpected upload reply from Lyrid.",
               }),
             "Capture.NetworkUnavailable": () =>
               Effect.succeed<PdfUploadUrlResult>({
@@ -575,7 +575,7 @@ export class CaptureDelivery extends Context.Service<
             "Capture.InvalidReceipt": () =>
               Effect.succeed<PdfStartResult>({
                 kind: "failed",
-                message: "Unexpected reply from Marginalia.",
+                message: "Unexpected reply from Lyrid.",
               }),
             "Capture.NetworkUnavailable": () =>
               Effect.succeed<PdfStartResult>({

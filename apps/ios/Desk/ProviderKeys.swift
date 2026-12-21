@@ -24,7 +24,7 @@ import SwiftUI
         id == "openrouter"
         ? " OpenRouter forwards requests to the services that run your chosen models." : ""
       return
-        "Marginalia stores your key encrypted. \(name) can receive articles, books, questions and notes for answers and automatic margin notes.\(search)\(voice)\(relay) This can use paid credit, even when the app is closed. Remove the key to stop future requests."
+        "Lyrid stores your key encrypted. \(name) can receive articles, books, questions and notes for answers and automatic margin notes.\(search)\(voice)\(relay) This can use paid credit, even when the app is closed. Remove the key to stop future requests."
     }
   }
 
@@ -165,7 +165,7 @@ struct ProviderKeys: View {
       {
         Section {
           Text(
-            "Marginalia encrypts your keys in your account. You can remove them here at any time."
+            "Lyrid encrypts your keys in your account. You can remove them here at any time."
           )
           .font(.footnote).foregroundStyle(DeskColor.pencil)
         }

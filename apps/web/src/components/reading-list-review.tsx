@@ -1,4 +1,4 @@
-import type { ReadingListEntry } from "@marginalia/backend/reading-list";
+import type { ReadingListEntry } from "@lyrid/backend/reading-list";
 import { useRef, useState } from "react";
 import { textControl } from "./settings-controls";
 

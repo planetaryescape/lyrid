@@ -3,7 +3,7 @@ import type {
   StudyEvidence,
   StudyFinding,
   StudyTeaching,
-} from "@marginalia/backend/scripture-study";
+} from "@lyrid/backend/scripture-study";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

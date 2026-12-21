@@ -1,4 +1,4 @@
-import { readerAddress } from "@marginalia/capture/origin";
+import { readerAddress } from "@lyrid/capture/origin";
 import type { Reply, View } from "./protocol";
 import { readerPermission } from "./reader-permission";
 
@@ -138,7 +138,7 @@ async function token(origin: string): Promise<TokenResult> {
     if (response.status === 404 || response.status === 405) {
       return {
         kind: "failed",
-        message: `Check the address. If ${origin} is your Marginalia reader, update its web app to support extension sign-in.`,
+        message: `Check the address. If ${origin} is your Lyrid reader, update its web app to support extension sign-in.`,
       };
     }
     if (!response.ok) {

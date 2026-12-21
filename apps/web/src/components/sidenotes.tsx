@@ -57,7 +57,7 @@ export interface SidenoteUserNote {
   annotationId?: string;
 }
 
-/** One of Marginalia's answers to the reader: temporary, or kept. */
+/** One of Lyrid's answers to the reader: temporary, or kept. */
 export interface SidenoteAnswer {
   id: string;
   /** "Define", "Explain", … with " · kept" once the answer is kept. */
@@ -187,7 +187,7 @@ export function Sidenotes({
   waitingAnchor?: string | null;
   /** The annotation whose card is open, if any. */
   openId: string | null;
-  /** Marginalia's answers, each a note beside its passage. */
+  /** Lyrid's answers, each a note beside its passage. */
   answers?: SidenoteAnswer[];
   /** The answer whose card is open, if any; only one note is open at a time. */
   openAnswerId?: string | null;

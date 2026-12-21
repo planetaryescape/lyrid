@@ -1,5 +1,5 @@
 "use client";
-import { api } from "@marginalia/backend/convex/_generated/api";
+import { api } from "@lyrid/backend/convex/_generated/api";
 import { usePaginatedQuery } from "convex/react";
 import Link from "next/link";
 import { MatchRow, matchRowClass } from "@/components/library-matches";

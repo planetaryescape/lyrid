@@ -1,5 +1,5 @@
 "use client";
-import { api } from "@marginalia/backend/convex/_generated/api";
+import { api } from "@lyrid/backend/convex/_generated/api";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import * as Popover from "@radix-ui/react-popover";
 import { useQuery } from "convex/react";
@@ -330,7 +330,7 @@ function AccountMenuContent({
             </DropdownMenu.Item>
             <DropdownMenu.Item className={MENU_ITEM} asChild>
               <a href={SOURCE_URL} target="_blank" rel="noreferrer">
-                About Marginalia
+                About Lyrid
               </a>
             </DropdownMenu.Item>
           </DropdownMenu.Content>

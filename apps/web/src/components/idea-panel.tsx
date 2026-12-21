@@ -1,5 +1,5 @@
 "use client";
-import { api } from "@marginalia/backend/convex/_generated/api";
+import { api } from "@lyrid/backend/convex/_generated/api";
 import { useAction, useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { ConvexError } from "convex/values";
@@ -193,8 +193,8 @@ export function NodePanel({
         </div>
       ) : (
         <p className="text-[13px] text-[var(--reader-muted)]">
-          Marginalia hasn’t tied this vault note to an article yet, so notes
-          can’t be written beside it. Open one of your notes to write.
+          Lyrid hasn’t tied this vault note to an article yet, so notes can’t be
+          written beside it. Open one of your notes to write.
         </p>
       )}
     </div>
@@ -380,7 +380,7 @@ export function EdgePanel({
               role="status"
               className="mb-3 text-[14.5px] text-[var(--pencil)]"
             >
-              Marginalia is looking at the two together…
+              Lyrid is looking at the two together…
             </p>
           )}
           {explained.status === "done" && (
@@ -392,8 +392,8 @@ export function EdgePanel({
                 {explained.reason}
               </p>
               <p className="mb-4 text-[12.5px] text-[var(--reader-muted)]">
-                Marginalia noticed this · generated when you selected it. What
-                it means is yours to say.
+                Lyrid noticed this · generated when you selected it. What it
+                means is yours to say.
               </p>
             </>
           )}

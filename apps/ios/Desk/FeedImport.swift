@@ -22,7 +22,7 @@ enum FeedFileError: String, LocalizedError {
   case count = "Import up to 2,000 feeds at a time."
   case empty = "This file contains no feed URLs."
   case invalid = "Choose a valid OPML or XML file."
-  case incomplete = "Marginalia did not confirm every feed in this batch."
+  case incomplete = "Lyrid did not confirm every feed in this batch."
   var errorDescription: String? { rawValue }
 }
 

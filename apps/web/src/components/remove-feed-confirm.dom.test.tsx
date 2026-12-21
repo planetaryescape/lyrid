@@ -20,7 +20,7 @@ vi.mock("convex/react", () => ({
   useQuery: () => mocks.preview,
   useMutation: () => mocks.remove,
 }));
-vi.mock("@marginalia/backend/convex/_generated/api", () => ({
+vi.mock("@lyrid/backend/convex/_generated/api", () => ({
   api: { feeds: { removalPreview: "preview", remove: "remove" } },
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));

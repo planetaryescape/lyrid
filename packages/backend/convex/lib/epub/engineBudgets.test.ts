@@ -2,7 +2,7 @@ import { strToU8, zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 import { parseMarginaliaImport } from "./engineAdapter";
 
-describe("Marginalia engine resource profile", () => {
+describe("Lyrid engine resource profile", () => {
   it("packs a large chapter without changing word or combined-byte limits", async () => {
     const bytes = zipSync(
       {

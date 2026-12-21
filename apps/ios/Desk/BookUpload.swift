@@ -72,12 +72,12 @@ import UniformTypeIdentifiers
   static func explain(_ failure: String?) -> String {
     switch failure {
     case "protected":
-      "This book is protected, so Marginalia can’t read it. Choose a copy without DRM."
+      "This book is protected, so Lyrid can’t read it. Choose a copy without DRM."
     case "not_epub": "This file isn’t a valid EPUB."
-    case "too_long": "This book is larger or more complex than Marginalia can read."
+    case "too_long": "This book is larger or more complex than Lyrid can read."
     case "too_slow": "This book took too long to read. Try again."
-    case "empty": "Marginalia found no text in this book."
-    default: "Marginalia couldn’t open this book. The file may be damaged."
+    case "empty": "Lyrid found no text in this book."
+    default: "Lyrid couldn’t open this book. The file may be damaged."
     }
   }
 
@@ -201,7 +201,7 @@ import UniformTypeIdentifiers
     guard size <= kind.megabytes * 1024 * 1024 else {
       throw StoreError(
         errorDescription:
-          "That file is over \(kind.megabytes) MB, which is more than Marginalia can read.")
+          "That file is over \(kind.megabytes) MB, which is more than Lyrid can read.")
     }
     let data = try Data(contentsOf: file)
     return (data, SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
@@ -226,7 +226,7 @@ struct BookUploadSheet: View {
               Label(upload.file.lastPathComponent, systemImage: "book.closed")
             } description: {
               Text(
-                "Marginalia will upload this file and its name to your account so you can read it on your other devices."
+                "Lyrid will upload this file and its name to your account so you can read it on your other devices."
               )
             } actions: {
               if !account.signedIn || account.signedOut {

@@ -1,5 +1,5 @@
 "use client";
-import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
+import type { Id } from "@lyrid/backend/convex/_generated/dataModel";
 import Link from "next/link";
 import { useId, useRef, useState } from "react";
 import { RemoveFeedConfirm } from "./remove-feed-confirm";

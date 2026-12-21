@@ -53,7 +53,7 @@ export async function fetchPublisherImage(
   let url = publicImageUrl(source);
   for (let hop = 0; url && hop <= MAX_REDIRECTS; hop += 1) {
     const response = await fetcher(url, {
-      headers: { "User-Agent": "Marginalia/1.0", Accept: "image/*" },
+      headers: { "User-Agent": "Lyrid/1.0", Accept: "image/*" },
       redirect: "manual",
       signal: deadline,
     });

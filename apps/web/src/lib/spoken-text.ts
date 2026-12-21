@@ -1,5 +1,5 @@
-import { parseBibleReference } from "@marginalia/backend/bible";
-import type { NarrationKind } from "@marginalia/backend/narration";
+import { parseBibleReference } from "@lyrid/backend/bible";
+import type { NarrationKind } from "@lyrid/backend/narration";
 import { studyVerseElement } from "./bible-study-selection";
 import { paragraphText } from "./paragraphs";
 

@@ -21,7 +21,7 @@ struct AccountDeletion: View {
         if let problem { Problem(problem) }
       } footer: {
         Text(
-          "This signs you out and starts deleting your library, notes, highlights, keys and connected services. Marginalia also removes your account downloads and ChatGPT connection from this device. Articles you saved only on this device stay here. This can’t be undone."
+          "This signs you out and starts deleting your library, notes, highlights, keys and connected services. Lyrid also removes your account downloads and ChatGPT connection from this device. Articles you saved only on this device stay here. This can’t be undone."
         ).foregroundStyle(DeskColor.muted)
       }
     }
@@ -81,12 +81,12 @@ extension AccountReader {
       do {
         if try await !plan.erase(reader: id) {
           library.message =
-            "Your account is signed out. ChatGPT couldn’t confirm the change. Disconnect Marginalia in ChatGPT settings too."
+            "Your account is signed out. ChatGPT couldn’t confirm the change. Disconnect Lyrid in ChatGPT settings too."
         }
       } catch { retry = true }
       if retry {
         library.message =
-          "Some data from a deleted account remains here. Marginalia will try again next time you open the app."
+          "Some data from a deleted account remains here. Lyrid will try again next time you open the app."
       } else {
         let remaining = (preferences.stringArray(forKey: "deletedDownloads") ?? []).filter {
           $0 != id

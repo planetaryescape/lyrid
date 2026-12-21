@@ -19,7 +19,7 @@ struct GlanceEntry: TimelineEntry {
 struct GlanceProvider: TimelineProvider {
   static let sample = DeskGlance(
     current: DeskGlance.Piece(
-      id: UUID(), title: "The case for reading slowly", source: "Marginalia", minutes: 12,
+      id: UUID(), title: "The case for reading slowly", source: "Lyrid", minutes: 12,
       progress: 0.4))
 
   func placeholder(in context: Context) -> GlanceEntry {

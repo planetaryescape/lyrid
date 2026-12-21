@@ -1,6 +1,6 @@
 "use client";
-import { api } from "@marginalia/backend/convex/_generated/api";
-import type { Doc, Id } from "@marginalia/backend/convex/_generated/dataModel";
+import { api } from "@lyrid/backend/convex/_generated/api";
+import type { Doc, Id } from "@lyrid/backend/convex/_generated/dataModel";
 import { useMutation, useQuery } from "convex/react";
 import { Star } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";

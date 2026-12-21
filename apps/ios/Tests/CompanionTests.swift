@@ -166,7 +166,7 @@ import XCTest
     let parts = try XCTUnwrap(
       URLComponents(url: ReadingSupport.reportEmail, resolvingAgainstBaseURL: false))
     XCTAssertEqual(parts.scheme, "mailto")
-    XCTAssertEqual(parts.path, "marginalia@bhekani.com")
+    XCTAssertEqual(parts.path, "lyrid@bhekani.com")
     XCTAssertEqual(parts.queryItems?.map(\.name), ["subject"])
   }
 

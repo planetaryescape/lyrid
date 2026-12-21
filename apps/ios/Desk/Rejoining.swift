@@ -175,7 +175,7 @@ extension Library {
     {
       stories.append(twins.remove(at: there))
       message =
-        "This article has another copy here with notes that haven’t reached your account. Marginalia kept that copy so you can read them."
+        "This article has another copy here with notes that haven’t reached your account. Lyrid kept that copy so you can read them."
     } else {
       onDelete?(story)
     }

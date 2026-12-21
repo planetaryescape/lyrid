@@ -1,7 +1,7 @@
 "use client";
 
-import { api } from "@marginalia/backend/convex/_generated/api";
-import { formatPages } from "@marginalia/backend/reading-pages";
+import { api } from "@lyrid/backend/convex/_generated/api";
+import { formatPages } from "@lyrid/backend/reading-pages";
 import { useConvexConnectionState, useQuery } from "convex/react";
 import { Maximize, Minimize, Moon, Sun } from "lucide-react";
 import Link from "next/link";
@@ -132,7 +132,7 @@ export function ReadingDisplay() {
       <div className={styles.sheet}>
         <header className={styles.header}>
           <Link href="/" className={styles.wordmark}>
-            Marginalia
+            Lyrid
           </Link>
           <span className={styles.connection} data-connected={connected}>
             <span aria-hidden="true" />

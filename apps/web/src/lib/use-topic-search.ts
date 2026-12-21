@@ -1,9 +1,9 @@
 "use client";
-import { api } from "@marginalia/backend/convex/_generated/api";
+import { api } from "@lyrid/backend/convex/_generated/api";
 import {
   libraryFindResponseSchema,
   librarySearchResponseSchema,
-} from "@marginalia/backend/library-search";
+} from "@lyrid/backend/library-search";
 import { useConvex } from "convex/react";
 import { useEffect, useMemo, useState } from "react";
 import { authClient } from "@/lib/auth-client";

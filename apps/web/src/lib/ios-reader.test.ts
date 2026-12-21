@@ -178,7 +178,7 @@ it("preserves binary speech clips across the WebKit JSON boundary", async () => 
   );
   await expect(
     send("me", "action", "speechConnections:connect", {}),
-  ).rejects.toThrow("Update Marginalia");
+  ).rejects.toThrow("Update Lyrid");
   expect(client.action).toHaveBeenCalledTimes(2);
   expect(
     await send("me", "action", "speechConnections:connect", {

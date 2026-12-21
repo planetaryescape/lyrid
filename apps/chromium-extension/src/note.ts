@@ -1,4 +1,4 @@
-import { MAX_NOTE_LENGTH } from "@marginalia/capture/limits";
+import { MAX_NOTE_LENGTH } from "@lyrid/capture/limits";
 
 function edit(port: MessagePort, passage: string) {
   const form = document.querySelector("form")!;

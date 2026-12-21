@@ -6,7 +6,7 @@ import { ArticleBackMatter } from "./article-back-matter";
 
 const saveResponse = vi.fn();
 vi.mock("convex/react", () => ({ useMutation: () => saveResponse }));
-vi.mock("@marginalia/backend/convex/_generated/api", () => ({
+vi.mock("@lyrid/backend/convex/_generated/api", () => ({
   api: { reflections: { saveResponse: "saveResponse" } },
 }));
 vi.mock("framer-motion", () => ({

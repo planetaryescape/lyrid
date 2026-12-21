@@ -3,7 +3,7 @@ import WebKit
 
 @MainActor final class ServerCheck: NSObject, WKNavigationDelegate {
   static let missing = Refusal(
-    reason: "This site didn’t open Marginalia for iPhone and iPad. Check the address or update the web app."
+    reason: "This site didn’t open Lyrid for iPhone and iPad. Check the address or update the web app."
   )
   private let server: ReaderServer
   private var problem: Error?

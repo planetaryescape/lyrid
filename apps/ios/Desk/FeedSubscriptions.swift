@@ -18,9 +18,9 @@ extension FeedSubscription {
       return "This feed is no longer at this address. Find its new address, or unsubscribe."
     }
     if ["401", "403", "429"].contains(where: lastError.contains) {
-      return "The site refused the last check. Marginalia tries again later."
+      return "The site refused the last check. Lyrid tries again later."
     }
-    return "The last check didn’t finish. Marginalia tries again later."
+    return "The last check didn’t finish. Lyrid tries again later."
   }
 
   init(_ feed: StoryFeed) {

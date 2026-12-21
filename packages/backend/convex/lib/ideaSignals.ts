@@ -1,5 +1,5 @@
 // What sits near an idea, signal by signal: links the reader drew, ideas on
-// the same article, shared tags, Marginalia's connections. Every read asks the
+// the same article, shared tags, Lyrid's connections. Every read asks the
 // graph's read budget first (lib/ideaGraph.ts#ReadBudget), and takes only the
 // documents the caller needs.
 import type { Doc, Id } from "../_generated/dataModel";
@@ -292,7 +292,7 @@ export async function activeTags(
   return tags.sort((a, b) => a.count - b.count);
 }
 
-/** Marginalia's connection notes on an article: which vault notes and articles it tied in. */
+/** Lyrid's connection notes on an article: which vault notes and articles it tied in. */
 export async function connectionsOnArticle(
   ctx: Db,
   userId: string,

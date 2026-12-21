@@ -52,7 +52,7 @@ vi.mock("convex/react", () => ({
   }),
   useMutation: (ref: string) => (mocks as never)[ref],
 }));
-vi.mock("@marginalia/backend/convex/_generated/api", () => ({
+vi.mock("@lyrid/backend/convex/_generated/api", () => ({
   api: {
     userNotes: {
       listPreviewsByArticle: "notes",
@@ -150,7 +150,7 @@ async function render(onAnswerDeleted?: (id: string) => void) {
 const answerLines = () =>
   Array.from(host.querySelectorAll<HTMLElement>('[data-hand="pencil"] button'));
 
-describe("notes pane: your notes and Marginalia's kept answers", () => {
+describe("notes pane: your notes and Lyrid's kept answers", () => {
   it("sanitizes only changed content and preserves unchanged prose DOM and selection across unrelated updates", async () => {
     mocks.notes = [
       note({
@@ -254,7 +254,7 @@ describe("notes pane: your notes and Marginalia's kept answers", () => {
     mocks.threads = [thread({ keptAt: 5000 })];
     await render();
     const [line] = answerLines();
-    expect(line.textContent).toContain("Marginalia’s answer · Define");
+    expect(line.textContent).toContain("Lyrid’s answer · Define");
     expect(line.getAttribute("aria-expanded")).toBe("false");
     expect(host.textContent).not.toContain("A small mountain lake.");
     expect(mocks.bodyCalls).toEqual([]);
@@ -396,9 +396,7 @@ describe("notes pane: your notes and Marginalia's kept answers", () => {
     ];
     await render();
     const [line] = answerLines();
-    expect(line.textContent).toContain(
-      "Marginalia’s note · Fallacy · straw man",
-    );
+    expect(line.textContent).toContain("Lyrid’s note · Fallacy · straw man");
     await act(async () => line.click());
     expect(host.textContent).toContain("Critics say less.");
     expect(mocks.bodyCalls).toEqual([]);

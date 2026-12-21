@@ -1,5 +1,5 @@
 "use client";
-import { api } from "@marginalia/backend/convex/_generated/api";
+import { api } from "@lyrid/backend/convex/_generated/api";
 import { useMutation, useQuery } from "convex/react";
 import Link from "next/link";
 import { useState } from "react";
@@ -23,7 +23,7 @@ export function BibleSettings() {
         className="my-3 text-sm text-[var(--reader-muted)]"
       >
         Optional. Find passages by topic or reading time, then read with your
-        own notes and AI marginalia in the normal reader. Your chosen
+        own notes and automatic margin notes in the normal reader. Your chosen
         translation is displayed; public-domain WEB supplies the AI study text.
       </p>
       <label className="flex min-h-11 items-center gap-3 text-sm">

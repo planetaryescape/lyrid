@@ -8,7 +8,7 @@ enum PDFReadError: String, LocalizedError {
   case scanned = "This PDF has no selectable text. Choose a PDF with a text layer."
   case size = "Choose a PDF no larger than 60 MiB."
   case long = "This PDF has too much text. Split it into smaller files and try again."
-  case transfer = "This PDF is too large to share. Open it from Files in Marginalia instead."
+  case transfer = "This PDF is too large to share. Open it from Files in Lyrid instead."
   case missing = "Part of this shared PDF is missing. Share it again or open it from Files."
   var errorDescription: String? { rawValue }
 }

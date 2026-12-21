@@ -1,4 +1,4 @@
-import type { api } from "@marginalia/backend/convex/_generated/api";
+import type { api } from "@lyrid/backend/convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
 
 export type Graph = FunctionReturnType<typeof api.ideaGraph.graph>;
@@ -10,7 +10,7 @@ export type NodeKind = GraphNode["kind"];
 export const KIND_LABELS: Record<NodeKind, string> = {
   note: "Your note",
   highlight: "Your highlight",
-  answer: "Marginalia's answer, kept",
+  answer: "Lyrid's answer, kept",
   vault: "From your vault",
   article: "Article",
 };
@@ -21,7 +21,7 @@ export function edgeLabel(edge: GraphEdge): string {
   if (!first) return "";
   const text = {
     linked: "you linked these",
-    connection: "Marginalia noticed",
+    connection: "Lyrid noticed",
     article: first.text.startsWith("From")
       ? "from this article"
       : "same article",

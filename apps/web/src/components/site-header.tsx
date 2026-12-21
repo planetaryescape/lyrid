@@ -45,9 +45,16 @@ export function SiteHeader() {
       <Link
         href="/"
         aria-current={pathname === "/" ? "page" : undefined}
-        className={roomClass}
+        className={cn("inline-flex items-center gap-2.5", roomClass)}
       >
-        Marginalia
+        <img
+          src="/icons/mark.svg"
+          alt=""
+          width={22}
+          height={22}
+          className="rounded-[5px] shrink-0"
+        />
+        <span>Lyrid</span>
       </Link>
       <nav
         aria-label="Main"

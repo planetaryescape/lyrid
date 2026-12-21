@@ -2,7 +2,7 @@ import {
   READING_LIST_LIMIT,
   type ReadingListEntry,
   uniqueReadingList,
-} from "@marginalia/backend/reading-list";
+} from "@lyrid/backend/reading-list";
 import { Unzip, UnzipInflate } from "fflate";
 import {
   noLinks,

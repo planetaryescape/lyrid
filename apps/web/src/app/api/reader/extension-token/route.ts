@@ -1,4 +1,4 @@
-import { api } from "@marginalia/backend/convex/_generated/api";
+import { api } from "@lyrid/backend/convex/_generated/api";
 import { ConvexHttpClient } from "convex/browser";
 import { ConvexError } from "convex/values";
 import { getToken } from "@/lib/auth-server";

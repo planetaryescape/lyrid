@@ -7,8 +7,7 @@ import { type UploadState, uploadDocument } from "./document-upload";
 
 it("keeps real EPUB metadata through hashing and upload progress", async () => {
   const t = convexTest(schema, {
-    "./_generated/api.js": () =>
-      import("@marginalia/backend/convex/_generated/api"),
+    "./_generated/api.js": () => import("@lyrid/backend/convex/_generated/api"),
   });
   const ids = await t.run(async (ctx) => {
     const storageId = await ctx.storage.store(new Blob(["fixture"]));

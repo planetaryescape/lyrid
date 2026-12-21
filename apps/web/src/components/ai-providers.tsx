@@ -1,5 +1,5 @@
 "use client";
-import { api } from "@marginalia/backend/convex/_generated/api";
+import { api } from "@lyrid/backend/convex/_generated/api";
 import { useAction, useMutation, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
 import { useEffect, useId, useState } from "react";
@@ -221,7 +221,7 @@ function ProviderRow({
 const CHATGPT_USAGE_URL = "https://chatgpt.com/settings/usage";
 
 const CHATGPT_IN_APP =
-  "To connect your plan, open Settings in the Marginalia app on your iPhone or iPad.";
+  "To connect your plan, open Settings in the Lyrid app on your iPhone or iPad.";
 
 const CHATGPT_RESULTS: Record<string, string> = {
   connected: "ChatGPT connected.",
@@ -459,9 +459,9 @@ function ChatGPTPlan({
             <span className="font-medium">ChatGPT plan</span>
             <span className="text-[var(--reader-muted)]">
               {" "}
-              · Sign in for answers, definitions and marginalia. We use GPT-6.3
-              Astra when your plan offers it, unless you choose another model.
-              Search needs an OpenAI or OpenRouter key.
+              · Sign in for answers, definitions and margin notes. We use
+              GPT-6.3 Astra when your plan offers it, unless you choose another
+              model. Search needs an OpenAI or OpenRouter key.
             </span>
           </p>
           {permissionControl}
@@ -500,7 +500,7 @@ export function AiProviders() {
     <SettingsSection
       id="ai-providers"
       title="AI providers and models"
-      description="Choose which providers may help you read. If one cannot answer, Marginalia may try another connected model. Remove a connection here to stop sharing. Saved keys are encrypted."
+      description="Choose which providers may help you read. If one cannot answer, Lyrid may try another connected model. Remove a connection here to stop sharing. Saved keys are encrypted."
     >
       <div>
         {capabilities &&
@@ -545,7 +545,7 @@ function CatchUpStatus() {
       ? `${plural(progress.itemsQueued, "item", "items")} indexed for search`
       : "",
     progress.articlesQueued
-      ? `${plural(progress.articlesQueued, "article", "articles")} sent for marginalia`
+      ? `${plural(progress.articlesQueued, "article", "articles")} sent for margin notes`
       : "",
   ].filter(Boolean);
   return (

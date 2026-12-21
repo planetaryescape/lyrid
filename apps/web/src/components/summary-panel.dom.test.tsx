@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
-import type { Doc, Id } from "@marginalia/backend/convex/_generated/dataModel";
-import { sourceHash } from "@marginalia/backend/prepared-representation";
+import type { Doc, Id } from "@lyrid/backend/convex/_generated/dataModel";
+import { sourceHash } from "@lyrid/backend/prepared-representation";
 import { ConvexError } from "convex/values";
 import { act, type RefObject } from "react";
 import { createRoot, type Root } from "react-dom/client";

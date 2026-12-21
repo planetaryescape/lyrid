@@ -23,7 +23,7 @@ export const css = `
   --wash: #412c190e;
   --accent: #365bb0;
   --mark: #fae6ac;
-  font: 400 14px/1.5 "Marginalia Sans", system-ui, sans-serif;
+  font: 400 14px/1.5 "Lyrid Sans", system-ui, sans-serif;
   color: var(--ink);
   background: var(--paper);
   border: 1px solid var(--rule);
@@ -54,15 +54,15 @@ export const css = `
 }
 .head, .label, .actions, button { display: flex; align-items: center; }
 .head { justify-content: space-between; border-bottom: 1px solid var(--rule); padding-bottom: 9px; gap: 6px; }
-.brand { margin-right: auto; font: 400 18px/1 "Marginalia Serif", Georgia, serif; letter-spacing: -.4px; padding-top: 3px; }
+.brand { margin-right: auto; font: 400 18px/1 "Lyrid Serif", Georgia, serif; letter-spacing: -.4px; padding-top: 3px; }
 .label { margin: 15px 0 7px; gap: 6px; font-size: 13px; line-height: 1.3; font-weight: 500; color: var(--soft); }
 .label svg { color: var(--accent); }
 .title, .quote, .byline, .detail { margin: 0; }
 .title, .quote, .byline { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
-.title { font: 400 25px/1.17 "Marginalia Serif", Georgia, serif; letter-spacing: -.52px; text-wrap: pretty; }
+.title { font: 400 25px/1.17 "Lyrid Serif", Georgia, serif; letter-spacing: -.52px; text-wrap: pretty; }
 .byline, .detail { color: var(--soft); margin-top: 5px; }
 .byline { -webkit-line-clamp: 2; font-size: 13px; }
-.quote { font: italic 400 18px/1.43 "Marginalia Serif", Georgia, serif; margin: 10px 0 4px; padding: 0 3px; -webkit-line-clamp: 4; }
+.quote { font: italic 400 18px/1.43 "Lyrid Serif", Georgia, serif; margin: 10px 0 4px; padding: 0 3px; -webkit-line-clamp: 4; }
 .quote span { background-color: var(--mark); padding: 2px 3px 0; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 .actions { flex-wrap: wrap; gap: 6px; margin-top: 17px; }
 button {
@@ -117,14 +117,14 @@ export function icon(name: keyof typeof paths) {
 
 export function loadFonts() {
   for (const [family, file, style] of [
-    ["Marginalia Serif", "newsreader", "normal"],
-    ["Marginalia Serif", "newsreader-italic", "italic"],
-    ["Marginalia Sans", "dm-sans", "normal"],
+    ["Lyrid Serif", "newsreader", "normal"],
+    ["Lyrid Serif", "newsreader-italic", "italic"],
+    ["Lyrid Sans", "dm-sans", "normal"],
   ] as const) {
     const url = chrome.runtime.getURL(`${file}.woff2`);
     const face = new FontFace(family, `url("${url}")`, {
       style,
-      weight: family === "Marginalia Sans" ? "400 500" : "400",
+      weight: family === "Lyrid Sans" ? "400 500" : "400",
       display: "swap",
     });
     document.fonts.add(face);

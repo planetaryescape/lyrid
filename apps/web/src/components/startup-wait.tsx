@@ -87,7 +87,7 @@ function StartupUnavailable({ onRetry }: { onRetry: () => void }) {
   return (
     <main className="auth-screen">
       <div className="w-full max-w-sm" role="alert">
-        <p className="font-serif text-2xl mb-10">Marginalia</p>
+        <p className="font-serif text-2xl mb-10">Lyrid</p>
         <h1 className="font-serif text-3xl mb-3">
           Your reader isn't available right now
         </h1>

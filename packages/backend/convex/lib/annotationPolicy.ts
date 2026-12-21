@@ -1,4 +1,4 @@
-// Marginalia cost real model time, so only articles the reader will realistically
+// Lyrid cost real model time, so only articles the reader will realistically
 // read are annotated straight away. Longer ones wait ("deferred") until the desk
 // is about to offer them (D-DES-056).
 const ANNOTATE_AT_IMPORT_MAX_MINUTES = 20;

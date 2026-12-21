@@ -1,5 +1,5 @@
-import { parseReaderOrigin, strict } from "@marginalia/capture/contract";
-import { itemsSchema } from "@marginalia/capture/outbox";
+import { parseReaderOrigin, strict } from "@lyrid/capture/contract";
+import { itemsSchema } from "@lyrid/capture/outbox";
 import { Context, Effect, Schema } from "effect";
 
 export const tokenSchema = Schema.String.check(
@@ -40,7 +40,7 @@ export class CaptureStorage extends Context.Service<
     >;
     readonly write: (state: State) => Effect.Effect<void, StorageUnavailable>;
   }
->()("@marginalia/capture/Storage") {}
+>()("@lyrid/capture/Storage") {}
 
 export const decodeState = (raw: unknown) =>
   raw === undefined

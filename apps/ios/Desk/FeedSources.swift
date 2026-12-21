@@ -135,7 +135,7 @@ private struct FeedPanel: View {
     } header: {
       Text("Feeds")
     } footer: {
-      Text("New posts join your library. Marginalia will offer them when you sit down to read.")
+      Text("New posts join your library. Lyrid will offer them when you sit down to read.")
         .foregroundStyle(DeskColor.muted)
     }
     .disabled(model.busy)

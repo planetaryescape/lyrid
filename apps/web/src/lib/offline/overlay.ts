@@ -1,6 +1,6 @@
-import { advanceProgress, nextUnitIndex } from "@marginalia/backend/book-picks";
-import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
-import { furthestParagraph } from "@marginalia/backend/reading-activity";
+import { advanceProgress, nextUnitIndex } from "@lyrid/backend/book-picks";
+import type { Id } from "@lyrid/backend/convex/_generated/dataModel";
+import { furthestParagraph } from "@lyrid/backend/reading-activity";
 import type { ThreadPreview } from "../reader-previews";
 import type {
   OfflineArticleData,

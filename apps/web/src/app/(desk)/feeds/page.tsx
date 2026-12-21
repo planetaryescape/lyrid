@@ -1,6 +1,6 @@
 "use client";
-import { api } from "@marginalia/backend/convex/_generated/api";
-import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
+import { api } from "@lyrid/backend/convex/_generated/api";
+import type { Id } from "@lyrid/backend/convex/_generated/dataModel";
 import { useAction, useMutation, useQuery } from "convex/react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ApiTokens } from "@/components/api-tokens";
@@ -205,7 +205,7 @@ export default function FeedsPage() {
     if (file) void importOpml(file);
     else
       setImportFailure({
-        message: "Marginalia imports OPML files, which end in .opml or .xml.",
+        message: "Lyrid imports OPML files, which end in .opml or .xml.",
       });
   };
 

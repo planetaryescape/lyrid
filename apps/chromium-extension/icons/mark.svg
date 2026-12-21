@@ -1,5 +1,24 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="lead" x1="106" y1="130" x2="380" y2="352" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4e72d8" stop-opacity="0.06"/>
+      <stop offset="46%" stop-color="#334c96" stop-opacity="0.8"/>
+      <stop offset="86%" stop-color="#191d2b" stop-opacity="1"/>
+      <stop offset="100%" stop-color="#191d2b" stop-opacity="1"/>
+    </linearGradient>
+    <linearGradient id="upper" x1="212" y1="102" x2="398" y2="254" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4e72d8" stop-opacity="0.06"/>
+      <stop offset="84%" stop-color="#4e72d8" stop-opacity="0.96"/>
+      <stop offset="100%" stop-color="#4e72d8" stop-opacity="1"/>
+    </linearGradient>
+    <linearGradient id="lower" x1="102" y1="252" x2="254" y2="376" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4e72d8" stop-opacity="0.06"/>
+      <stop offset="84%" stop-color="#4e72d8" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#4e72d8" stop-opacity="0.96"/>
+    </linearGradient>
+  </defs>
   <rect width="512" height="512" rx="112" fill="#faf8f5"/>
-  <path d="M139 346V166h30l87 123 87-123h30v180h-32V220l-85 118-85-118v126z" fill="#201d1b"/>
-  <path d="M138 369h235" stroke="#7d9cf5" stroke-width="20" stroke-linecap="round"/>
+  <path d="M 212 102 L 395 236 A 11.5 11.5 0 1 1 381 254 Z" fill="url(#upper)"/>
+  <path d="M 106 130 L 376 322 A 22.5 22.5 0 1 1 348 357 Z" fill="url(#lead)"/>
+  <path d="M 102 252 L 252 361 A 10 10 0 1 1 240 377 Z" fill="url(#lower)"/>
 </svg>

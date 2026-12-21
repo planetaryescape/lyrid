@@ -1,4 +1,4 @@
-import type { Doc, Id } from "@marginalia/backend/convex/_generated/dataModel";
+import type { Doc, Id } from "@lyrid/backend/convex/_generated/dataModel";
 import type { NotePreview, ThreadPreview } from "./reader-previews";
 
 /** A kept answer as the Notes page receives it: the record without its embedding. */
@@ -95,7 +95,7 @@ export function groupByArticle(
     const keptAt = thread.keptAt ?? thread.updatedAt;
     add(thread.articleId, keptAt, { type: "answer", at: keptAt, thread });
   }
-  // Your words lead, then your marks, then Marginalia's kept answers; time orders within each
+  // Your words lead, then your marks, then Lyrid's kept answers; time orders within each
   const rank = { note: 0, mark: 1, answer: 2 } as const;
   for (const g of groups.values())
     g.items.sort((a, b) => rank[a.type] - rank[b.type] || a.at - b.at);

@@ -1,7 +1,7 @@
 "use client";
-import { api } from "@marginalia/backend/convex/_generated/api";
-import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
-import { sourceHash } from "@marginalia/backend/prepared-representation";
+import { api } from "@lyrid/backend/convex/_generated/api";
+import type { Id } from "@lyrid/backend/convex/_generated/dataModel";
+import { sourceHash } from "@lyrid/backend/prepared-representation";
 import { useMutation } from "convex/react";
 import {
   useCallback,

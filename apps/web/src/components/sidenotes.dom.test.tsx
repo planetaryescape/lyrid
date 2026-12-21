@@ -839,7 +839,7 @@ describe("the open card in the column", () => {
   });
 });
 
-describe("Marginalia's answers in the column", () => {
+describe("Lyrid's answers in the column", () => {
   const opened = vi.fn();
   const closed = vi.fn();
   function Answers({

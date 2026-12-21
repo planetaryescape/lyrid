@@ -35,13 +35,11 @@ const MAX_FILE_NAME_CHARS = 200;
 const PDF_FAILURE_MESSAGES: Record<string, string> = {
   scanned: "This PDF looks like scanned images without selectable text.",
   protected: "This PDF is password-protected.",
-  too_long:
-    "This PDF is over 1,500 pages, which is more than Marginalia can read.",
+  too_long: "This PDF is over 1,500 pages, which is more than Lyrid can read.",
   empty: "No readable text was found in this PDF.",
-  too_slow:
-    "Reading this PDF timed out. Try opening it in Marginalia's add menu.",
+  too_slow: "Reading this PDF timed out. Try opening it in Lyrid's add menu.",
   unreadable: "This PDF couldn't be read.",
-  not_epub: "Marginalia reads PDF files here.",
+  not_epub: "Lyrid reads PDF files here.",
 };
 
 export const articleByExternalId = internalQuery({
@@ -467,7 +465,7 @@ export const generateExternalPdfUploadUrl = internalMutation({
       return {
         ok: false as const,
         reason: "too_large" as const,
-        error: `That PDF is over ${MAX_PDF_BYTES / 1024 / 1024} MB, which is more than Marginalia can read.`,
+        error: `That PDF is over ${MAX_PDF_BYTES / 1024 / 1024} MB, which is more than Lyrid can read.`,
       };
     if (!(await spendReaderLimit(ctx, args.userId, "pdfImport")))
       return {
@@ -578,13 +576,13 @@ export const startExternalPdfImport = internalMutation({
       return {
         ok: false as const,
         reason: "invalid" as const,
-        error: "Marginalia reads PDF files.",
+        error: "Lyrid reads PDF files.",
       };
     if (file.size > MAX_PDF_BYTES)
       return {
         ok: false as const,
         reason: "too_large" as const,
-        error: `That PDF is over ${MAX_PDF_BYTES / 1024 / 1024} MB, which is more than Marginalia can read.`,
+        error: `That PDF is over ${MAX_PDF_BYTES / 1024 / 1024} MB, which is more than Lyrid can read.`,
       };
 
     const reading = await ctx.db

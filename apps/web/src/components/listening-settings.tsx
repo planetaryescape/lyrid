@@ -1,10 +1,7 @@
 "use client";
-import { api } from "@marginalia/backend/convex/_generated/api";
-import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
-import {
-  type NarrationKind,
-  VOICE_SAMPLE,
-} from "@marginalia/backend/narration";
+import { api } from "@lyrid/backend/convex/_generated/api";
+import type { Id } from "@lyrid/backend/convex/_generated/dataModel";
+import { type NarrationKind, VOICE_SAMPLE } from "@lyrid/backend/narration";
 import { useMutation, useQuery } from "convex/react";
 import { Download, Play, Square } from "lucide-react";
 import Link from "next/link";

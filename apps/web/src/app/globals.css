@@ -1114,7 +1114,7 @@ html[data-reader-theme] .reader-indented .reader-prose p {
 
 /* ───────────────────────── Reader: companion ───────────────────────── */
 
-/* Marginalia's marks are pencil, never the highlighter: ::highlight allows the text-decoration longhands (MDN) */
+/* Lyrid's marks are pencil, never the highlighter: ::highlight allows the text-decoration longhands (MDN) */
 ::highlight(companion-passage),
 ::highlight(companion-pending) {
   background-color: color-mix(in srgb, var(--reader-fg) 6%, transparent);
@@ -1132,7 +1132,7 @@ html[data-reader-theme] .reader-indented .reader-prose p {
 }
 
 /* Highlighter and pen tools. The reader package registers user-highlight and
-   user-underline for every mark; Marginalia paints each mark under its own
+   user-underline for every mark; Lyrid paints each mark under its own
    colour's name instead (use-mark-paint.ts), so those two stay unpainted. The
    package's stylesheet loads after this one, so the extra `html` is what wins. */
 html ::highlight(user-highlight),

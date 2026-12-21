@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 
-import { sourceHash } from "@marginalia/backend/prepared-representation";
+import { sourceHash } from "@lyrid/backend/prepared-representation";
 import { getFunctionName } from "convex/server";
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";

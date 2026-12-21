@@ -1,11 +1,11 @@
 "use client";
-import { api } from "@marginalia/backend/convex/_generated/api";
-import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
+import { api } from "@lyrid/backend/convex/_generated/api";
+import type { Id } from "@lyrid/backend/convex/_generated/dataModel";
 import { useQuery } from "convex/react";
 
 /**
- * The topics Marginalia gave the article, small and in pencil under the title
- * (blueprint 02, Tags). They are Marginalia's labels, so they are not links
+ * The topics Lyrid gave the article, small and in pencil under the title
+ * (blueprint 02, Tags). They are Lyrid's labels, so they are not links
  * and carry none of the reader's pen. Nothing shows until there is one.
  */
 export function ArticleTags({ articleId }: { articleId: Id<"articles"> }) {

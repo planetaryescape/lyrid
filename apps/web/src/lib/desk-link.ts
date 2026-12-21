@@ -1,4 +1,4 @@
-import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
+import type { Id } from "@lyrid/backend/convex/_generated/dataModel";
 
 // The longest window the suggestion queries accept
 const MAX_WINDOW_MINUTES = 180;

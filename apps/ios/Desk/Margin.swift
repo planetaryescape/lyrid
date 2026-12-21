@@ -66,7 +66,7 @@ struct Margin: View {
             }
           }
           if canAsk {
-            Section("Ask Marginalia") {
+            Section("Ask Lyrid") {
               AskField(prompt: "Ask about this passage", text: $question, calls: questioning) {
                 ask(.ask, $0)
               }
@@ -311,14 +311,14 @@ struct Margin: View {
   @ViewBuilder private var remarks: some View {
     let found = story.remarks(at: index)
     if !found.isEmpty {
-      Section("Marginalia’s notes") {
+      Section("Lyrid’s notes") {
         ForEach(found) { item in
           AnnotationNote(remark: item) { remark = item }.padding(.vertical, 4)
         }
       }
     }
     if let pencil = story.pencil?[index] {
-      Section("Marginalia noticed") {
+      Section("Lyrid noticed") {
         Text(pencil).font(.system(.body, design: .serif)).foregroundStyle(DeskColor.pencil)
           .textSelection(.enabled)
         if story.keptAnswers?[index]?.contains(pencil) != true {
@@ -331,7 +331,7 @@ struct Margin: View {
 
   @ViewBuilder private var older: some View {
     if let kept = story.keptAnswers?[index] {
-      Section("Kept from Marginalia") {
+      Section("Kept from Lyrid") {
         AnswerView(text: kept, lead: false, jump: { leave($0) }, visit: leave)
         ReadingSupport.report.font(.footnote)
         Button("Remove", role: .destructive) { removing = true }.foregroundStyle(DeskColor.loud)

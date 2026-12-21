@@ -1,4 +1,4 @@
-import type { PageMark } from "@marginalia/capture/contract";
+import type { PageMark } from "@lyrid/capture/contract";
 import { PageText, type Passage, readSelection } from "./selection";
 
 type MarkedPassage = Passage & { id: string; kind: PageMark["kind"] };

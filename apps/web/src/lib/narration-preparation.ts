@@ -1,7 +1,7 @@
 "use client";
-import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
-import type { NarrationKind } from "@marginalia/backend/narration";
-import { SIGN_IN } from "@marginalia/backend/refusals";
+import type { Id } from "@lyrid/backend/convex/_generated/dataModel";
+import type { NarrationKind } from "@lyrid/backend/narration";
+import { SIGN_IN } from "@lyrid/backend/refusals";
 import { ConvexHttpClient } from "convex/browser";
 import { makeFunctionReference } from "convex/server";
 import { ConvexError } from "convex/values";

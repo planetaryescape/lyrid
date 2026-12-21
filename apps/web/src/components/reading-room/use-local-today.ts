@@ -1,4 +1,4 @@
-import { dayKey, startOfLocalDay } from "@marginalia/backend/reading-pages";
+import { dayKey, startOfLocalDay } from "@lyrid/backend/reading-pages";
 import { useEffect, useState } from "react";
 
 const pad = (n: number) => String(n).padStart(2, "0");

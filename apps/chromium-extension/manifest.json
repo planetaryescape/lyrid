@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Marginalia Capture",
-  "version": "0.4.0",
-  "description": "Save articles and PDFs. Highlight passages and write notes on the original page. Find them again in Marginalia.",
+  "name": "Lyrid Capture",
+  "version": "0.5.0",
+  "description": "Save articles and PDFs. Highlight passages and write notes on the original page. Find them again in Lyrid.",
   "minimum_chrome_version": "120",
   "permissions": [
     "activeTab",
@@ -18,7 +18,7 @@
   ],
   "background": { "service_worker": "background.js", "type": "module" },
   "action": {
-    "default_title": "Save to Marginalia",
+    "default_title": "Save to Lyrid",
     "default_icon": {
       "16": "icon-16.png",
       "32": "icon-32.png",
@@ -38,7 +38,7 @@
     },
     "highlight-selection": {
       "suggested_key": { "default": "Alt+Shift+H", "mac": "Alt+Shift+H" },
-      "description": "Highlight selected text in Marginalia"
+      "description": "Highlight selected text in Lyrid"
     }
   },
   "options_ui": { "page": "options.html", "open_in_tab": true },

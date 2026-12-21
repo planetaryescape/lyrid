@@ -211,7 +211,7 @@ export function tagReason(name: string): Reason {
   return { type: "tag", text: `Shared tag: ${name}` };
 }
 export function connectionReason(what: string): Reason {
-  return { type: "connection", text: `Marginalia connected ${what}` };
+  return { type: "connection", text: `Lyrid connected ${what}` };
 }
 
 /** What a candidate has gathered: why it is near the centre, and how strongly. */

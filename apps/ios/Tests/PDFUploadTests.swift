@@ -67,7 +67,7 @@ import XCTest
     await XCTAssertThrowsErrorAsync(try await self.upload().run(account)) {
       XCTAssertEqual(
         $0.localizedDescription,
-        "This PDF is scanned pages, with no text to read. Marginalia can only read PDFs that contain text."
+        "This PDF is scanned pages, with no text to read. Lyrid can only read PDFs that contain text."
       )
     }
   }
@@ -81,7 +81,7 @@ import XCTest
     XCTAssertThrowsError(try BookUpload.read(file, .epub)) {
       XCTAssertEqual(
         $0.localizedDescription,
-        "That file is over 32 MB, which is more than Marginalia can read.")
+        "That file is over 32 MB, which is more than Lyrid can read.")
     }
     XCTAssertEqual(try BookUpload.read(file, .pdf).0.count, 33 * 1024 * 1024)
   }

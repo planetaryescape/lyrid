@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { api } from "@marginalia/backend/convex/_generated/api";
+import { api } from "@lyrid/backend/convex/_generated/api";
 import { ConvexProvider, ConvexReactClient } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { convexTest } from "convex-test";
@@ -86,8 +86,7 @@ beforeEach(async () => {
   grant = Promise.withResolvers<string>();
   started = Promise.withResolvers<void>();
   const t = convexTest(schema, {
-    "./_generated/api.js": () =>
-      import("@marginalia/backend/convex/_generated/api"),
+    "./_generated/api.js": () => import("@lyrid/backend/convex/_generated/api"),
   });
   const ids = await t.run(async (ctx) => {
     const articleId = await ctx.db.insert("articles", {

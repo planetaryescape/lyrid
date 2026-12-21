@@ -1,7 +1,7 @@
 "use client";
-import { api } from "@marginalia/backend/convex/_generated/api";
-import type { Id } from "@marginalia/backend/convex/_generated/dataModel";
-import { SIGN_IN } from "@marginalia/backend/refusals";
+import { api } from "@lyrid/backend/convex/_generated/api";
+import type { Id } from "@lyrid/backend/convex/_generated/dataModel";
+import { SIGN_IN } from "@lyrid/backend/refusals";
 import { ConvexHttpClient } from "convex/browser";
 import { ConvexError } from "convex/values";
 import { useMemo } from "react";

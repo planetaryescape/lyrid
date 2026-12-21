@@ -3,8 +3,8 @@ import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { highlightInputSchema } from "@marginalia/capture/contract";
-import { CaptureDelivery } from "@marginalia/capture/delivery";
+import { highlightInputSchema } from "@lyrid/capture/contract";
+import { CaptureDelivery } from "@lyrid/capture/delivery";
 import { Effect, Layer, ManagedRuntime, Redacted, Schema } from "effect";
 import { FetchHttpClient } from "effect/http";
 import { TestClock } from "effect/testing";
@@ -307,7 +307,7 @@ async function scenario() {
           readUrl: "https://attacker.example/read/fixture",
         });
       const raw: unknown = JSON.parse(body);
-      const { articleSchema } = await import("@marginalia/capture/contract");
+      const { articleSchema } = await import("@lyrid/capture/contract");
       const article = Schema.decodeUnknownSync(articleSchema)(raw, {
         onExcessProperty: "error",
       });

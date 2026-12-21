@@ -53,7 +53,7 @@ final class SourceHealthTests: XCTestCase {
       "Catching up on what was saved without a key…")
     XCTAssertEqual(
       CatchUp(articlesQueued: 1, itemsQueued: 12).line,
-      "Catching up on what was saved without a key: 12 items indexed for search and 1 article sent for marginalia so far."
+      "Catching up on what was saved without a key: 12 items indexed for search and 1 article sent for margin notes so far."
     )
   }
 }

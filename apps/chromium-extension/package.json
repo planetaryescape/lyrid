@@ -1,5 +1,5 @@
 {
-  "name": "@marginalia/chromium-extension",
+  "name": "@lyrid/chromium-extension",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -9,7 +9,7 @@
     "test": "bun test src"
   },
   "dependencies": {
-    "@marginalia/capture": "workspace:*",
+    "@lyrid/capture": "workspace:*",
     "@mozilla/readability": "0.6.0",
     "effect": "4.1.5"
   },
