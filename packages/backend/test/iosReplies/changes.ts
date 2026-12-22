@@ -161,6 +161,7 @@ export async function changeThings(
     title: "Tea",
     text: "Green tea.\nBlack tea.",
   });
+  await change("articles:remove", { articleId: harbour });
 }
 
 export async function leave(

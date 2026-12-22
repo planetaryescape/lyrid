@@ -311,16 +311,8 @@ enum ReaderError: String, LocalizedError {
 
   func removeDownloads(for account: String) throws -> (removed: [Story], kept: [Story]) {
     let store = try opened()
-    let file = directory.appending(path: "Library.json")
     var removed = (stories + hidden + twins).filter { $0.accountID == account }
-    if FileManager.default.fileExists(atPath: file.path) {
-      let saved = try JSONDecoder().decode([Story].self, from: Data(contentsOf: file))
-      let kept = saved.filter { $0.accountID != account }
-      if kept.count != saved.count {
-        removed += saved.filter { $0.accountID == account }
-        try JSONEncoder().encode(kept).write(to: file, options: .atomic)
-      }
-    }
+    removed += try removeMigrated { $0.accountID == account }
     let visible = stories.filter { $0.accountID != account }
     let other = hidden.filter { $0.accountID != account }
     let paired = twins.filter { $0.accountID != account }
@@ -332,6 +324,36 @@ enum ReaderError: String, LocalizedError {
     twins = paired
     reading.subtract(removed.map(\.id))
     return (removed, kept)
+  }
+
+  private func removeMigrated(where leaves: (Story) -> Bool) throws -> [Story] {
+    let file = directory.appending(path: "Library.json")
+    guard FileManager.default.fileExists(atPath: file.path) else { return [] }
+    let saved = try JSONDecoder().decode([Story].self, from: Data(contentsOf: file))
+    let leaving = saved.filter(leaves)
+    if !leaving.isEmpty {
+      try JSONEncoder().encode(saved.filter { !leaves($0) }).write(to: file, options: .atomic)
+    }
+    return leaving
+  }
+
+  func held(_ article: String, for owner: String) -> [Story] {
+    (stories + hidden + twins).filter { $0.copies(article, for: owner) }
+  }
+
+  func erase(_ article: String, for owner: String) async throws {
+    let before = (stories, hidden, twins)
+    let leaving =
+      try removeMigrated { $0.copies(article, for: owner) } + held(article, for: owner)
+    guard !leaving.isEmpty else { return }
+    stories.removeAll { $0.copies(article, for: owner) }
+    hidden.removeAll { $0.copies(article, for: owner) }
+    twins.removeAll { $0.copies(article, for: owner) }
+    do { try persist() } catch {
+      (stories, hidden, twins) = before
+      throw error
+    }
+    await PictureShelf.shared.forget(leaving, keeping: stories + hidden + twins)
   }
 
   func save() {
