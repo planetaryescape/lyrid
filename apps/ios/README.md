@@ -6,7 +6,7 @@ The desk opens with a choice of 5, 10, 20 or 30+ minutes. It offers one piece at
 
 ## Import a reading list
 
-Open **Settings → Reading sources → Import a reading list**. Safari opens the selected server’s import page. Check which account you’re using, then choose an export or connect Instapaper if the server offers it. Review the links before saving.
+Open **Settings → Sources → Import a reading list**. Safari opens the selected server’s import page. Check which account you’re using, then choose an export or connect Instapaper if the server offers it. Review the links before saving.
 
 ## Connect to your own reader
 
@@ -22,7 +22,7 @@ Share a page with Lyrid from any app. It saves as soon as the share card opens. 
 
 Lyrid also keeps your unread library on the device for you. While the app is open and online, it downloads all unread articles and unfinished books, pictures included, and checks again every 15 minutes. A later check downloads only the articles and book parts that changed. When you finish or archive an item, its automatic copy leaves the device. An article you downloaded yourself, a copy you are reading and anything with unsent changes stay.
 
-The controls are at the top of **Downloads** and in **Settings → Offline reading**. They show how much is on the device, the last sync and anything that did not download. **Sync now** checks at once. **Clear local copy** removes your account’s copies after it asks, but keeps articles that exist only on this device and anything with unsent changes. Turn off **Keep unread items on this device** to stop the downloads and remove the automatic copies. The choice applies to this device only.
+The controls are at the top of **Downloads** and in **Settings → This device**. They show how much is on the device, the last sync and anything that did not download. **Sync now** checks at once. **Clear local copy** removes your account’s copies after it asks, but keeps articles that exist only on this device and anything with unsent changes. Turn off **Keep unread items on this device** to stop the downloads and remove the automatic copies. The choice applies to this device only.
 
 If a download stops, the app goes on from the missing items the next time you open it. After a failure it waits longer before each new try, up to 15 minutes. In Low Data Mode it waits until you turn the mode off. Licensed Bible editions are never downloaded this way. If you delete a download, it stays away until you open it again. **Sync now** does not bring it back. For a book, turn the switch off and on again.
 
@@ -37,13 +37,13 @@ If a download stops, the app goes on from the missing items the next time you op
 
 ## Before a flight, check the voice and ask a question
 
-Open **Settings → Device voice**. Search by name, language or region. Tap a speaker to hear a sample at your reading speed. Tap a name to choose it. **Automatic** reads English with Maeve. Hugh, Zoey and Miles also come with the app. For other languages, Automatic looks for an installed voice that speaks the language. If you have a connected voice, open **Account voice** to try the same sentences. Each account preview can cost money. For more choices on iPhone, open **Settings → Accessibility → Read & Speak → Voices** and [download a voice](https://support.apple.com/en-mide/guide/iphone/iph96b214f0/27/ios/27) before leaving Wi-Fi.
+Open **Settings → Voices → Device voice**. Search by name, language or region. Tap a speaker to hear a sample at your reading speed. Tap a name to choose it. **Automatic** reads English with Maeve. Hugh, Zoey and Miles also come with the app. For other languages, Automatic looks for an installed voice that speaks the language. If you have a connected voice, open **Account voice** to try the same sentences. Each account preview can cost money. For more choices on iPhone, open **Settings → Accessibility → Read & Speak → Voices** and [download a voice](https://support.apple.com/en-mide/guide/iphone/iph96b214f0/27/ios/27) before leaving Wi-Fi.
 
 In **On this device**, tap **Check built-in answers** if it’s available. This asks Apple’s model a short question even if Gemma is installed. Look for **Ready for offline reading**. For Gemma 4 E2B, choose **Download for offline reading**. The model file takes 2.59 GB plus space for its cache. Keep the app open while it downloads and runs a short question. If the download stops, choose **Resume download**. If the saved link expires, start again. After a low-memory warning, run **Check offline reading** to enable downloaded answers again. If you enable margin suggestions, the app considers nearby passages locally. It can leave a question in the margin without turning the page.
 
 Try a downloaded article in airplane mode. Define a word and ask which part of the sentence supports the definition. Offline answers use Gemma first, then Apple Intelligence if available. If neither can run, the English dictionary, local reading, notes, highlights and installed voices still work. For an account article, choose **On device** to keep a question local even when connected.
 
-When you reconnect, the app syncs account reading positions, highlights, notes, kept answers, reflections, ratings and saved items. Signing out hides account downloads. If you reopen the app offline, choose **Unlock offline downloads** and confirm with Face ID, Touch ID or your device passcode. The app uses WebKit for account sign-in and licensed Bible reading. Open **Settings → Reading services** to connect a paid voice. Turn on **Count reading time and pages** if you want to track totals. That choice applies to this account on this device. You can still resume at your last paragraph with counting off.
+When you reconnect, the app syncs account reading positions, highlights, notes, kept answers, reflections, ratings and saved items. Signing out hides account downloads. If you reopen the app offline, choose **Unlock offline downloads** and confirm with Face ID, Touch ID or your device passcode. The app uses WebKit for account sign-in and licensed Bible reading. Open **Settings → Voices → Account voice** to connect a paid voice. Turn on **Count reading time and pages** in **Settings → Reading** if you want to track totals. That choice applies to this account on this device. You can still resume at your last paragraph with counting off.
 
 ## Explore your account
 
@@ -61,7 +61,7 @@ Choose **Open PDF or EPUB** in the add menu, drop a PDF on the desk or share one
 
 Select a word and choose **Define**. You can also tap the paragraph, choose **Define**, then tap a word. For a phrase, select the words and choose **Define in context**. The underline shows the occurrence you picked. The sheet uses your paper, type size, spacing and font.
 
-[Open English Wordnet](https://en-word.net/downloads) supplies English meanings offline. An online question can send text from a local article to your chosen service. In **Settings → Ask and Define**, choose **This device only** to keep these requests local. **Ask a follow-up** keeps the word and earlier answer in the margin.
+[Open English Wordnet](https://en-word.net/downloads) supplies English meanings offline. An online question can send text from a local article to your chosen service. In **Settings → AI services → Ask and Define**, choose **This device only** to keep these requests local. **Ask a follow-up** keeps the word and earlier answer in the margin.
 
 Definitions from local articles stay in **Device dictionary**. Online definitions for account articles can sync to the reading room. Browsing dictionary entries alone adds nothing to your history.
 
@@ -79,7 +79,7 @@ In Library, choose **Ask your library** and tap a citation to open its source. W
 
 ## The English dictionary ships with the app
 
-**Council of readers** in Settings is off by default. When you turn it on, three models read each new piece and Gemini writes the margin, the summary and the idea map from their findings. It costs several times more than one model.
+**Council of readers** in **Settings → AI services** is off by default. When you turn it on, three models read each new piece and Gemini writes the margin, the summary and the idea map from their findings. It costs several times more than one model.
 Xcode uses macOS SQLite to index the [dictionary shared with the web reader](../web/public/dictionary/english-2026.tsv.gz) inside the app bundle. The [licence and attribution](../web/public/dictionary/OpenEnglishWordnet.txt) appear under **Open source licenses**. To rebuild the dictionary from the pinned 2026 edition, run these commands from the repository root after installing the workspace dependencies.
 
 ```sh
@@ -91,11 +91,11 @@ The [builder](../../scripts/wordnet/compile.ts) checks the source digest. If the
 
 ## Use your ChatGPT plan on this device
 
-Open Settings and choose **Continue with ChatGPT**. Read what goes to OpenAI and connect in the system browser. The [connection](../../docs/operations.md#chatgpt-plan) stays in this device’s Keychain. Repeat on each device. **Auto** prefers GPT-6.3 Astra if your plan lists it. Choose **Reading model** to change it.
+Open **Settings → AI services** and choose **Continue with ChatGPT**. Read what goes to OpenAI and connect in the system browser. The [connection](../../docs/operations.md#chatgpt-plan) stays in this device’s Keychain. Repeat on each device. **Auto** prefers GPT-6.3 Astra if your plan lists it. Choose **Reading model** to change it.
 
 **Use plan for margin suggestions** is a separate choice. The app can send nearby paragraphs and relevant notes as you read. Turn off **Suggest thoughts in the margin** to stop suggestions altogether.
 
-If you reach your limit, choose **Manage usage** in Settings. Lyrid pauses the plan and can answer on the device. Choose **Try again** to resume or **Other reading services** to switch to a provider that may charge for each answer.
+If you reach your limit, choose **Manage usage** in **Settings → AI services**. Lyrid pauses the plan and can answer on the device. Choose **Try again** to resume or **Other reading services** to switch to a provider that may charge for each answer.
 
 ## Do everything in the app in build 10
 
@@ -114,7 +114,7 @@ Sign-in, provider keys, sources, readers and Bible reading are all in the app no
 
 ## Find your way out of every problem in build 11
 
-- When something fails, the message says what happened and shows the button that fixes it: **Try again**, **Sign in** or **Open Settings**.
+- When something fails, the message says what happened and shows the button that fixes it. For a missing service, **Connect a service** opens the page where you connect one.
 - If your session ends, your downloads stay. Sign in again to send what you wrote.
 - Links, pasted text and PDFs go to your account when you are signed in. Choose **This device only** or **Open on this device only** to keep one private to the phone.
 - If a waiting link isn’t a web page, or the page is too large, choose **Paste the text** beside it.
@@ -151,7 +151,7 @@ On an iPad, when the app’s window is at least 800 points wide:
 
 With a keyboard:
 
-- Press ⌘1 to ⌘4 for the Desk, Library, Notes and, when you are signed in, the reading room. Press ⌘/ for the full list of shortcuts, or open it from Settings.
+- Press ⌘1 to ⌘4 for the Desk, Library, Notes and, when you are signed in, the reading room. Press ⌘/ for the full list of shortcuts, or open it from **Settings → Help and about**.
 - In an article, press J and K to move between paragraphs and M to go to the next margin note. One key explains, simplifies, defines or highlights the paragraph.
 - Press Return to open the paragraph. Then one key explains it, underlines it, copies it or starts a note. Press Esc to close it.
 - To turn off single-key shortcuts, use the switch at the end of the list. Those with ⌘ still work.

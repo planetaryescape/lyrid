@@ -46,7 +46,7 @@ struct BibleShelf: View {
         ProgressView("Loading Bibles…")
       } else if !enabled && failure == nil {
         Section {
-          NavigationLink("Enable Bible reading in Settings") { ReaderSettings() }
+          NavigationLink("Enable Bible reading in Settings") { ReadingSettings() }
         }
       } else if account.owner == nil {
         SignedOutBlank("Sign in to read the Bible", systemImage: "book.closed")

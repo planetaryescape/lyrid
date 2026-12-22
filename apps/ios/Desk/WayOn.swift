@@ -32,16 +32,35 @@ extension Error {
 }
 
 enum WayOn: Equatable {
-  case signIn, settings
+  case signIn
+  case settings(SettingsPage?)
 
   init?(_ sentence: String) {
     if sentence.hasPrefix("Sign in") || sentence.hasPrefix("You’re signed out") {
       self = .signIn
     } else if sentence.contains("in Settings") {
-      self = .settings
+      self = .settings(Self.page(sentence))
     } else {
       return nil
     }
+  }
+
+  private static func page(_ sentence: String) -> SettingsPage? {
+    let services = [
+      "provider", "reading service", "ChatGPT", "key", "connections", "OpenRouter", "Answer with",
+      "how Lyrid answers", "model",
+    ].contains { sentence.contains($0) }
+    let bible = sentence.contains("Bible reading")
+    if services { return bible ? nil : .services }
+    if bible { return .reading }
+    return sentence.contains("voice") ? .voices : nil
+  }
+
+  static func title(_ sentence: String, _ page: SettingsPage?) -> String {
+    guard let page else { return "Open Settings" }
+    let connects = sentence.contains(/\b(Connect|connect|Reconnect|Add)\b/)
+    return connects && [.services, .voices].contains(page)
+      ? "Connect a service" : "Open \(page.title)"
   }
 }
 
@@ -62,23 +81,28 @@ struct SignInButton: View {
 
 struct SettingsButton: View {
   @State private var showing = false
+  let title: String
+  let page: SettingsPage?
 
   var body: some View {
-    Button("Open Settings") { showing = true }
-      .sheet(isPresented: $showing) { SettingsSheet() }
+    Button(title) { showing = true }
+      .sheet(isPresented: $showing) { SettingsSheet(page: page) }
   }
 }
 
 struct SettingsSheet: View {
   @Environment(\.dismiss) private var dismiss
+  let page: SettingsPage?
 
   var body: some View {
     NavigationStack {
-      ReaderSettings()
-        .toolbar {
-          ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
-        }
-        .escape { dismiss() }
+      Group {
+        if let page { SettingsPageView(page: page) } else { ReaderSettings() }
+      }
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+      }
+      .escape { dismiss() }
     }
     .tint(DeskColor.ink).presentationBackground(DeskColor.page)
   }
@@ -87,14 +111,19 @@ struct SettingsSheet: View {
 struct WayOnButton: View {
   @Environment(AccountReader.self) private var account
   @Environment(\.inSettings) private var inSettings
+  private let sentence: String
   private let way: WayOn?
 
-  init(_ sentence: String) { way = WayOn(sentence) }
+  init(_ sentence: String) {
+    self.sentence = sentence
+    way = WayOn(sentence)
+  }
 
   var body: some View {
     switch way {
     case .signIn where account.owner == nil: SignInButton().buttonStyle(DeskLink())
-    case .settings where !inSettings: SettingsButton().buttonStyle(DeskLink())
+    case .settings(let page) where !inSettings:
+      SettingsButton(title: WayOn.title(sentence, page), page: page).buttonStyle(DeskLink())
     default: EmptyView()
     }
   }
@@ -142,6 +171,7 @@ private struct Notices: ViewModifier {
   @Environment(AccountReader.self) private var account
   @State private var signingIn = false
   @State private var settings = false
+  @State private var page: SettingsPage?
   let showing: Bool
 
   private var way: WayOn? {
@@ -158,7 +188,11 @@ private struct Notices: ViewModifier {
       ) {
         switch way {
         case .signIn: Button("Sign in") { signingIn = true }
-        case .settings: Button("Open Settings") { settings = true }
+        case .settings(let place):
+          Button(WayOn.title(library.message ?? "", place)) {
+            page = place
+            settings = true
+          }
         case nil: EmptyView()
         }
         Button(way == nil ? "OK" : "Not now", role: .cancel) {}
@@ -166,7 +200,7 @@ private struct Notices: ViewModifier {
         Text(library.message ?? "")
       }
       .sheet(isPresented: $signingIn) { SignIn() }
-      .sheet(isPresented: $settings) { SettingsSheet() }
+      .sheet(isPresented: $settings) { SettingsSheet(page: page) }
   }
 }
 

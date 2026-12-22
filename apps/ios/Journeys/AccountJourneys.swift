@@ -21,18 +21,24 @@ import XCTest
     try start(theme: "sepia")
     account("Settings")
     settled("settings")
-    for (link, title) in [
-      ("Signing in", "Signing in"), ("Reading services", "Reading services"),
-      ("Reading sources", "Sources"),
+    for (page, link) in [
+      ("Account", "Signing in"), ("AI services", "Reading services"), ("Voices", "Account voice"),
     ] {
+      tap(page)
+      XCTAssertTrue(app.navigationBars[page].waitForExistence(timeout: 8))
+      settled(page)
       tap(link)
-      XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 8))
+      XCTAssertTrue(app.navigationBars[link].waitForExistence(timeout: 8))
       settled(link)
       back()
+      back()
     }
-    tap("Account voice")
-    settled("voices")
-    back()
+    for page in ["Reading", "Sources", "This device", "Help and about"] {
+      tap(page)
+      XCTAssertTrue(app.navigationBars[page].waitForExistence(timeout: 8))
+      settled("settings-" + page)
+      back()
+    }
   }
 
   func testTheOwnerReachesReadersAndSetup() throws {

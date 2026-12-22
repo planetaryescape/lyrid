@@ -32,10 +32,37 @@ import XCTest
   func testEachReasonLeadsToTheScreenThatFixesIt() {
     XCTAssertEqual(WayOn(ReaderError.login.rawValue), .signIn)
     XCTAssertEqual(WayOn(ReaderError.companion.rawValue), .signIn)
-    XCTAssertEqual(WayOn(ReaderError.device.rawValue), .settings)
+    XCTAssertEqual(WayOn(ReaderError.device.rawValue), .settings(.services))
     XCTAssertEqual(
-      WayOn(Refusal(reason: "Enable Bible reading in Your account first.").reason), .settings)
+      WayOn(Refusal(reason: "Enable Bible reading in Your account first.").reason),
+      .settings(.reading))
     XCTAssertNil(WayOn(ReaderError.unreachable.rawValue))
+  }
+
+  func testAMissingServiceLeadsStraightToWhereItIsConnected() {
+    let places: [(String, SettingsPage?, String)] = [
+      ("Connect an AI provider in Your account for Study.", .services, "Connect a service"),
+      (
+        "Search needs an OpenAI or OpenRouter key. Add one in Your account.", .services,
+        "Connect a service"
+      ),
+      (
+        "Your OpenRouter key was refused. Check it in Your account.", .services, "Open AI services"
+      ),
+      (
+        "Connect xAI in Your account or choose another voice.", .voices, "Connect a service"
+      ),
+      (
+        "The study could not start. Check in Settings that Bible reading is on and an AI provider is connected, then try again.",
+        nil, "Open Settings"
+      ),
+    ]
+    for (sentence, page, title) in places {
+      let reason = Refusal(reason: sentence).reason
+      XCTAssertEqual(WayOn(reason), .settings(page), sentence)
+      XCTAssertEqual(WayOn.title(reason, page), title, sentence)
+    }
+    XCTAssertEqual(WayOn(ReaderError.companion.rawValue), .signIn)
   }
 
   func testTheWebsitesNameForSettingsNeverReachesTheReader() {
