@@ -1,6 +1,6 @@
 # Architecture
 
-Follow a reading action through the web client, Convex data and external services. The system has five workspace packages, a native app and one shared dependency:
+Follow a reading action through the web client, Convex data and external services. The system has six workspace packages, a native app and one shared dependency:
 
 | Package | Owns | Entry points |
 | --- | --- | --- |
@@ -102,4 +102,4 @@ The vault HTTP endpoints require a bearer key, separate from reader sessions and
 
 ## Access boundary
 
-Every public Convex function runs for one signed-in reader: `convex/functions.ts` derives `ctx.readerId` from the session, never from client arguments. The owner keeps the original `default_user` library ID; other readers get their own. Document lookups check ownership through `access.ts` (`ownedArticle`, `requireArticle`). Per-reader request budgets in `limits.ts` cap AI calls, key changes and API use. Requests from other apps carry a personal API token instead of a session and reach only that token's library. Read [operations](docs/operations.md#access-control) before deploying personal data.
+Personal Convex queries, mutations and actions run for one signed-in reader: `convex/functions.ts` derives `ctx.readerId` from the session, never from client arguments. The owner keeps the original `default_user` library ID; other readers get their own. Document lookups check ownership through `access.ts` (`ownedArticle`, `requireArticle`). Public share pages are the explicit unauthenticated exception: `shares.ts` uses raw `query` and `mutation` endpoints scoped to a share token (`openShare`), strips personal links and email addresses (`publicHtml`, `publicPlainText`, `withoutLibraryLinks`), and exposes report moderation only through `ownerQuery` and `ownerMutation`. Per-reader request budgets in `limits.ts` cap AI calls, share link creation, key changes and API use. Requests from other apps carry a personal API token instead of a session and reach only that token's library. Read [operations](docs/operations.md#access-control) before deploying personal data.
