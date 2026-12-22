@@ -31,10 +31,15 @@ type ArticleProps = Omit<
   annotations: (Omit<SharedProps["annotations"][number], "type"> & {
     type: string;
   })[];
+  guest?: boolean;
 };
 
 export const ArticleRenderer = memo(
-  function ArticleRenderer({ annotations, ...props }: ArticleProps) {
+  function ArticleRenderer({
+    annotations,
+    guest = false,
+    ...props
+  }: ArticleProps) {
     const markViewed = useMutation(api.annotations.markViewed);
     const onViewed = useCallback(
       (annotationId: string) =>
@@ -49,7 +54,7 @@ export const ArticleRenderer = memo(
         // SAFETY: the package only reads `type` as a string (a colour and label lookup with a fallback) and writes it to data-type, so a kind it doesn't list renders as a generic mark.
         annotations={annotations as SharedProps["annotations"]}
         sanitize={sanitizeArticleHtml}
-        onViewed={onViewed}
+        onViewed={guest ? undefined : onViewed}
         className="prose prose-lg md:prose-xl dark:prose-invert max-w-none
           prose-headings:font-serif prose-headings:font-medium prose-headings:tracking-tight
           prose-h2:text-2xl prose-h2:mt-12 prose-h2:mb-4
@@ -74,6 +79,7 @@ export const ArticleRenderer = memo(
     before.activeAnnotationId === after.activeAnnotationId &&
     before.onAnnotationSelect === after.onAnnotationSelect &&
     before.wrapperClassName === after.wrapperClassName &&
+    before.guest === after.guest &&
     before.annotations.length === after.annotations.length &&
     before.annotations.every((annotation, index) => {
       const next = after.annotations[index];

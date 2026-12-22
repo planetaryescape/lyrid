@@ -46,6 +46,7 @@ export interface SidenoteAnnotation {
   fallacyName?: string;
   articleRefId?: string;
   isShared?: boolean;
+  guest?: boolean;
 }
 
 export interface SidenoteUserNote {
@@ -84,6 +85,7 @@ type Entry =
       fallacyName?: string;
       articleRefId?: string;
       isShared?: boolean;
+      guest?: boolean;
       replies: number;
       text: string;
     }
@@ -166,6 +168,9 @@ export function Sidenotes({
   onOpenAnswer,
   onClose,
   onOpenNotes,
+  noteLabel = "your note",
+  openNoteId,
+  onOpenNote,
   openCard,
 }: {
   containerRef: React.RefObject<HTMLElement | null>;
@@ -193,7 +198,10 @@ export function Sidenotes({
   openAnswerId?: string | null;
   onOpenAnswer?: (id: string) => void;
   onClose: () => void;
-  onOpenNotes: () => void;
+  onOpenNotes?: () => void;
+  noteLabel?: string;
+  openNoteId?: string | null;
+  onOpenNote?: (id: string) => void;
   /** The open note's card; it takes the note's place in the column. */
   openCard?: ReactNode;
 }) {
@@ -209,7 +217,9 @@ export function Sidenotes({
     ? `c:${openAnswerId}`
     : openId
       ? `a:${openId}`
-      : undefined;
+      : openNoteId
+        ? `n:${openNoteId}`
+        : undefined;
 
   const entries = useMemo<Entry[]>(() => {
     const list: Entry[] = [];
@@ -234,6 +244,7 @@ export function Sidenotes({
         fallacyName: a.fallacyName,
         articleRefId: a.articleRefId,
         isShared: a.isShared,
+        guest: a.guest,
         replies: repliesByAnnotation.get(a._id) ?? 0,
         text: plainNote(a.content),
       });
@@ -699,7 +710,7 @@ export function Sidenotes({
         const detail =
           entry.kind === "annotation" ? kindLabel(entry.type, entry) : null;
         const label = isNote
-          ? "your note"
+          ? noteLabel
           : entry.kind === "answer"
             ? entry.label
             : (detail?.name ?? "");
@@ -807,7 +818,9 @@ export function Sidenotes({
                   aria-label={`${label}${replyLabel ? `, ${replyLabel}` : ""}: ${entry.text}`}
                   onClick={() =>
                     isNote
-                      ? onOpenNotes()
+                      ? onOpenNote
+                        ? onOpenNote(entry.id)
+                        : onOpenNotes?.()
                       : isAnswer
                         ? onOpenAnswer?.(entry.id)
                         : openMark(entry.id)

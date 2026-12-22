@@ -10,6 +10,14 @@ Click the search bar or press `/` to open the floating picker. Type a title, aut
 
 Suggestions never include something you've read. An article leaves Up next and the time choices when you press **Done** at its end, when you scroll to the end (95%) after at least 40% of its estimated time spent actively reading across all your visits, or when you archive it in Readwise Reader. To dismiss one without reading it, use the archive button on its Up next row in Library (or `x`); the toast offers Undo. To put a finished article back, press **Mark unread**. It sits beside **Done** at the end of a finished article and in the reader's **More actions** menu; on a phone it also replaces Done in the bottom bar.
 
+To share an article, open it on the website and choose **More actions → Share article…**. Then choose what the link shows:
+
+- **With your notes:** the article, the margin notes, the summary, and your highlights, notes, kept answers and reflection. Some margin notes quote your other notes or name other articles in your library. They are included.
+- **Without your notes:** the article, the summary and the margin notes that Lyrid wrote from the text alone.
+- **Article only:** the text.
+
+Anyone with the link can read it without an account. They cannot ask questions, look up words or use anything else that costs money. **Add to my Lyrid** gives them their own copy, without your notes. Each choice has its own link, and the link shows your later changes. **Turn link off** stops it at once, and a new link gets a new address. Books and Bible passages do not have this control. Before you share a newsletter, read it for links that are personal to you, such as an unsubscribe link.
+
 To delete an article or a book, open it while you have a connection. On the website, choose **More actions → Delete article…** or **Delete book…**. On iPhone and iPad, the control is at the end of **Article options**, from version 1.3. The dialog counts the highlights, notes, saved answers and reflections that go with it, and the changes on this device that were not sent yet. Choose **Delete article** or **Delete book** to confirm. You cannot undo this. Your reading time and the words you looked up stay. In the app, words that are only in the device dictionary go with the article, and the dialog says so. The copy in Readwise Reader also stays, with its highlights. Feed checks and Readwise sync do not bring the article back. To get it again, add its link yourself. Bible passages do not have this control.
 
 Paste an `http`/`https` article URL into the same picker to import it. Extraction and annotation can take time; importing a URL does not guarantee its publisher exposes readable content.
