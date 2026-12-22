@@ -126,6 +126,7 @@ describe("one-time tokens in the URL", () => {
     "/terms",
     "/support",
     "/help/deep-study",
+    "/shared/link-token",
   ])("keeps %s public for authenticated disabled or unapproved accounts without page queries", async (pathname) => {
     state.authenticated = true;
     state.reader = null;
@@ -140,6 +141,11 @@ describe("one-time tokens in the URL", () => {
       ),
     ).toEqual([]);
     expect(state.mutate).not.toHaveBeenCalled();
+  });
+  it("asks a visitor to sign in before they add a shared article", async () => {
+    history.replaceState(null, "", "/shared/link-token/add");
+    await act(async () => root.render(<AuthGate>Add this article</AuthGate>));
+    expect(document.body.textContent).not.toContain("Add this article");
   });
   it("keeps the reader-shaped loading state without mounting private content before authorization", async () => {
     state.authenticated = true;

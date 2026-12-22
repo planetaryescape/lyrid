@@ -151,6 +151,9 @@ const SETTINGS_TABS: { id: Tab; label: string }[] = [
   { id: "answers", label: "Answers" },
   { id: "listen", label: "Voices" },
 ];
+const GUEST_TABS = SETTINGS_TABS.filter(
+  ({ id }) => id === "look" || id === "text",
+);
 
 function Segmented<T extends string>({
   value,
@@ -290,8 +293,9 @@ export interface ReaderSettingsPanelProps {
   paragraphCount?: number;
   update: (patch: Partial<ReaderSettings>) => void;
   resetText: () => void;
-  listening: boolean;
-  onToggleListen: () => void;
+  listening?: boolean;
+  onToggleListen?: () => void;
+  guest?: boolean;
   /** What the Listen tab's samples read; absent until the article loads. */
   voiceSample?: VoiceSampleSource;
   /** The listening speed, which the Listen tab's slider sets. */
@@ -305,12 +309,14 @@ export function ReaderSettingsPanel({
   paragraphCount,
   update,
   resetText,
-  listening,
+  listening = false,
   onToggleListen,
+  guest = false,
   voiceSample,
   listenSpeed,
   onOpenChange,
 }: ReaderSettingsPanelProps) {
+  const tabs = guest ? GUEST_TABS : SETTINGS_TABS;
   const [tab, setTab] = useState<Tab>("look");
   const [open, setOpen] = useState(false);
   const tabsId = useId();
@@ -319,17 +325,18 @@ export function ReaderSettingsPanel({
   const dropCapLabelId = useId();
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
   // Changing a tool's default never repaints marks already made
-  const setMarkDefault = useSetMarkDefault();
+  const setMarkDefault = useSetMarkDefault(!guest);
   // The `,` shortcut opens the panel without going through Radix's callback
   useEffect(() => {
     onOpenChange?.(open);
   }, [open, onOpenChange]);
   useCommand("open-settings", () => setOpen(true));
   useCommand("open-listening", () => {
+    if (guest) return;
     setTab("listen");
     setOpen(true);
   });
-  const models = useQuery(api.userSettings.getModels, {});
+  const models = useQuery(api.userSettings.getModels, guest ? "skip" : {});
   const setModelMutation = useMutation(api.userSettings.setModel);
   // A refused change stays under the models, with Retry; the select shows the saved model again
   const [modelFailed, setModelFailed] = useState<{
@@ -377,7 +384,7 @@ export function ReaderSettingsPanel({
             aria-label="Reading settings sections"
             className="flex flex-1 rounded-[10px] bg-[var(--reader-chip)] p-[3px]"
           >
-            {SETTINGS_TABS.map((option, index) => {
+            {tabs.map((option, index) => {
               const selected = tab === option.id;
               return (
                 <button
@@ -395,17 +402,14 @@ export function ReaderSettingsPanel({
                   onKeyDown={(e) => {
                     let nextIndex: number | null = null;
                     if (e.key === "ArrowRight")
-                      nextIndex = (index + 1) % SETTINGS_TABS.length;
+                      nextIndex = (index + 1) % tabs.length;
                     else if (e.key === "ArrowLeft")
-                      nextIndex =
-                        (index - 1 + SETTINGS_TABS.length) %
-                        SETTINGS_TABS.length;
+                      nextIndex = (index - 1 + tabs.length) % tabs.length;
                     else if (e.key === "Home") nextIndex = 0;
-                    else if (e.key === "End")
-                      nextIndex = SETTINGS_TABS.length - 1;
+                    else if (e.key === "End") nextIndex = tabs.length - 1;
                     if (nextIndex === null) return;
                     e.preventDefault();
-                    setTab(SETTINGS_TABS[nextIndex].id);
+                    setTab(tabs[nextIndex].id);
                     tabRefs.current[nextIndex]?.focus();
                   }}
                   className={cn(
@@ -494,22 +498,26 @@ export function ReaderSettingsPanel({
                 </div>
               </div>
 
-              <SwatchRow
-                label="Pen"
-                shape="dot"
-                value={settings.pen}
-                options={PENS}
-                onChange={(pen) => void setMarkDefault("underline", pen)}
-              />
-              <SwatchRow
-                label="Highlighter"
-                shape="marker"
-                value={settings.highlighter}
-                options={HIGHLIGHTERS}
-                onChange={(highlighter) =>
-                  void setMarkDefault("highlight", highlighter)
-                }
-              />
+              {!guest && (
+                <>
+                  <SwatchRow
+                    label="Pen"
+                    shape="dot"
+                    value={settings.pen}
+                    options={PENS}
+                    onChange={(pen) => void setMarkDefault("underline", pen)}
+                  />
+                  <SwatchRow
+                    label="Highlighter"
+                    shape="marker"
+                    value={settings.highlighter}
+                    options={HIGHLIGHTERS}
+                    onChange={(highlighter) =>
+                      void setMarkDefault("highlight", highlighter)
+                    }
+                  />
+                </>
+              )}
 
               <div className="h-px bg-[var(--reader-border)]" />
 
@@ -535,16 +543,18 @@ export function ReaderSettingsPanel({
                   active={settings.focus}
                   onClick={() => update({ focus: !settings.focus })}
                 />
-                <ToggleTile
-                  icon={<Headphones size={15} />}
-                  label={listening ? "Stop listening" : "Listen"}
-                  active={listening}
-                  isToggle={false}
-                  onClick={() => {
-                    setOpen(false);
-                    onToggleListen();
-                  }}
-                />
+                {onToggleListen && (
+                  <ToggleTile
+                    icon={<Headphones size={15} />}
+                    label={listening ? "Stop listening" : "Listen"}
+                    active={listening}
+                    isToggle={false}
+                    onClick={() => {
+                      setOpen(false);
+                      onToggleListen();
+                    }}
+                  />
+                )}
               </div>
             </div>
           )}

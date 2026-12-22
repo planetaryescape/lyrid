@@ -102,9 +102,12 @@ function browserDefaults(): { colors: Defaults; persisted: boolean } | null {
   };
 }
 
-function useLegacyDefaultsState() {
+function useLegacyDefaultsState(signedIn = true) {
   const { settings } = useReaderSettings();
-  const status = useQuery(api.highlights.legacyDefaults, {});
+  const status = useQuery(
+    api.highlights.legacyDefaults,
+    signedIn ? {} : "skip",
+  );
   const readerId = status?.readerId;
   const hydrated = useSyncExternalStore(
     subscribeHydration,
@@ -249,9 +252,9 @@ export function useLegacyMarkDefaults() {
 }
 
 /** Synchronous local change. Freezing old marks never waits on the network. */
-export function useSetMarkDefault() {
+export function useSetMarkDefault(signedIn = true) {
   const { settings, update } = useReaderSettings();
-  const { freeze } = useLegacyDefaultsState();
+  const { freeze } = useLegacyDefaultsState(signedIn);
   return useCallback(
     (kind: MarkKind, color: string) => {
       const next =

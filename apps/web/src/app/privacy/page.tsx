@@ -34,7 +34,7 @@ export default function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy Policy"
-      updatedAt={{ dateTime: "2026-12-20", label: "20 December 2026" }}
+      updatedAt={{ dateTime: "2026-12-22", label: "22 December 2026" }}
     >
       <p>
         Bhekani Khumalo runs Lyrid. You can read on your iPhone or iPad without
@@ -85,6 +85,15 @@ export default function PrivacyPage() {
         Convex stores application data and runs the backend and authentication.
         Account permissions separate readers’ libraries. Authorized operators
         can access stored data for support and administration.
+      </p>
+      <p>
+        When you create a share link for an article, anyone with the link can
+        read it without an account. You choose whether it shows your highlights,
+        notes, kept answers and reflection, only Lyrid’s notes and summary, or
+        only the text. Margin notes shown with your notes can quote your other
+        notes or name other articles in your library. The link shows later
+        changes until you turn it off or delete the article. A person who added
+        the article to their own Lyrid keeps that copy.
       </p>
       <p>
         When two readers add the same text, Lyrid stores one copy of it, and

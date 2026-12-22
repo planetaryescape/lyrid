@@ -75,6 +75,7 @@ import {
 import { ScriptureStudyHistory } from "@/components/scripture-study-history";
 import { studyReferenceLabel } from "@/components/scripture-study-result";
 import { SelectionToolbar } from "@/components/selection-toolbar";
+import { ShareArticleDialog } from "@/components/share-article-dialog";
 import { Sidenotes } from "@/components/sidenotes";
 import { SummaryPanel } from "@/components/summary-panel";
 import { FINISH_ARTICLE } from "@/components/view-transition";
@@ -1572,6 +1573,7 @@ export default function ReadPage() {
   );
 
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const requestDelete = async () => {
     if (offline.status.isOfflineMode || navigator.onLine === false) {
@@ -2037,6 +2039,7 @@ export default function ReadPage() {
             : () => void addMoreNotes()
         }
         menuButtonRef={menuButtonRef}
+        onShare={article.bible || isBook ? null : () => setSharing(true)}
         onDelete={article.bible ? null : () => void requestDelete()}
         settings={{
           settings,
@@ -2073,6 +2076,15 @@ export default function ReadPage() {
           },
         }}
       />
+
+      {sharing && (
+        <ShareArticleDialog
+          articleId={articleKey}
+          title={article.title}
+          returnFocus={menuButtonRef}
+          onClose={() => setSharing(false)}
+        />
+      )}
 
       {confirmingDelete && (
         <DeleteArticleDialog
