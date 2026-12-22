@@ -1,7 +1,7 @@
 import { type FunctionReference, getFunctionName } from "convex/server";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AuthGate, RequestAccess } from "./auth-gate";
+import { AuthGate } from "./auth-gate";
 
 const state = vi.hoisted(() => ({
   pathname: "/",
@@ -28,7 +28,7 @@ vi.mock("convex/react", () => ({
       case "auth:currentReader":
         return state.reader;
       case "ownerSetup:availability":
-        return { claimed: true };
+        return { claimed: true, signUpsOpen: true };
       case "ownerSetup:status":
         return { step: "available" };
       default:
@@ -77,21 +77,17 @@ describe("reader gate", () => {
     state.pathname = pathname;
     const html = renderToStaticMarkup(<AuthGate>private library</AuthGate>);
     expect(html).not.toContain("private library");
-    expect(html).toContain("Request access");
+    expect(html).toContain("Create an account");
   });
 
-  it("links the notices from sign-in and request-access footers", () => {
-    for (const html of [
-      renderToStaticMarkup(<AuthGate>desk</AuthGate>),
-      renderToStaticMarkup(<RequestAccess onBack={() => {}} />),
-    ]) {
-      expect(html).toContain('href="/privacy"');
-      expect(html).toContain('href="/terms"');
-      expect(html).toContain('aria-label="Legal"');
-    }
+  it("links the notices from the sign-in footer", () => {
+    const html = renderToStaticMarkup(<AuthGate>desk</AuthGate>);
+    expect(html).toContain('href="/privacy"');
+    expect(html).toContain('href="/terms"');
+    expect(html).toContain('aria-label="Legal"');
   });
 
-  it("lets approved readers in", () => {
+  it("lets readers in", () => {
     state.authenticated = true;
     state.reader = { isOwner: false, email: "r@example.com", name: "R" };
     expect(renderToStaticMarkup(<AuthGate>desk</AuthGate>)).toBe("desk");
@@ -104,15 +100,5 @@ describe("reader gate", () => {
     expect(html).not.toContain("desk");
     expect(html).toContain("No access right now");
     expect(html).toContain("Sign out");
-  });
-
-  it("offers a way to request access from the sign-in screen", () => {
-    expect(renderToStaticMarkup(<AuthGate>desk</AuthGate>)).toContain(
-      "Request access",
-    );
-    const form = renderToStaticMarkup(<RequestAccess onBack={() => {}} />);
-    expect(form).toContain('name="email"');
-    expect(form).toContain('name="name"');
-    expect(form).toContain('maxLength="500"');
   });
 });

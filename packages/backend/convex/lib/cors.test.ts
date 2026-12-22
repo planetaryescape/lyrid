@@ -13,8 +13,8 @@ const from = (origin?: string) =>
   });
 
 describe("reader origins", () => {
-  it("uses the hosted reader only when no site is configured", () => {
-    expect(readerOrigins("  ", "")).toEqual(["https://reader.bhekani.com"]);
+  it("falls back to a local address when no site is configured", () => {
+    expect(readerOrigins("  ", "")).toEqual(["https://lyrid.localhost"]);
   });
 
   it("uses the configured site and respects an explicit list of allowed origins", () => {
@@ -45,15 +45,15 @@ describe("reader origins", () => {
 });
 
 describe("reader CORS headers", () => {
-  const origins = ["https://reader.bhekani.com"];
+  const origins = ["https://reader.example.com"];
 
   it("echoes an allowed origin and exposes Server-Timing", () => {
     const headers = readerCorsHeaders(
-      from("https://reader.bhekani.com"),
+      from("https://reader.example.com"),
       origins,
     );
     expect(headers["Access-Control-Allow-Origin"]).toBe(
-      "https://reader.bhekani.com",
+      "https://reader.example.com",
     );
     expect(headers["Access-Control-Allow-Methods"]).toBe("POST, OPTIONS");
     expect(headers["Access-Control-Allow-Headers"]).toBe(
@@ -62,7 +62,7 @@ describe("reader CORS headers", () => {
     expect(headers["Access-Control-Expose-Headers"]).toBe(
       "Server-Timing, X-Companion-Model, X-Reader-Prework-Rejection",
     );
-    expect(headers["Timing-Allow-Origin"]).toBe("https://reader.bhekani.com");
+    expect(headers["Timing-Allow-Origin"]).toBe("https://reader.example.com");
     expect(headers.Vary).toBe("Origin");
     expect(headers["Access-Control-Allow-Credentials"]).toBeUndefined();
   });
@@ -82,7 +82,7 @@ describe("reader CORS headers", () => {
       new Response("no", {
         status: 401,
         headers: {
-          "Access-Control-Allow-Origin": "https://reader.bhekani.com",
+          "Access-Control-Allow-Origin": "https://reader.example.com",
           "Server-Timing": "auth;dur=1",
           "Timing-Allow-Origin": "*",
           "X-Companion-Model": "private-model",
@@ -99,10 +99,10 @@ describe("reader CORS headers", () => {
   });
 
   it("answers a preflight with 204", () => {
-    const response = readerPreflight(from("https://reader.bhekani.com"));
+    const response = readerPreflight(from("https://reader.example.com"));
     expect(response.status).toBe(204);
     expect(response.headers.get("Access-Control-Allow-Origin")).toBe(
-      "https://reader.bhekani.com",
+      "https://reader.example.com",
     );
   });
 });

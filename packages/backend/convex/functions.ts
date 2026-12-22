@@ -20,6 +20,7 @@ import "./lib/sharedTextTriggers";
 import "./lib/edgeExplanationTriggers";
 import "./lib/discoveryRevisionTriggers";
 import "./lib/offlineRevisionTriggers";
+import "./lib/openSignUpLimits";
 
 export * from "./_generated/server";
 

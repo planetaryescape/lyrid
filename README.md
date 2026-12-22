@@ -4,7 +4,12 @@ A personal reading desk with contextual margin notes, notes and a searchable lib
 
 Choose a reading window, continue an article, or find something by asking for it. While reading, explain a passage, follow connections to your notes, save highlights, or record what stayed with you. RSS, pasted links, optional Readwise Reader sync and articles sent from other apps feed the same library. The website keeps your unread library on each device, so you can [read and annotate without a connection](docs/mobile-and-pwa.md#read-and-write-offline).
 
-Readers sign in with a passkey or password, and each sees only their own library. Signup is closed: people request access and the owner approves them under **Readers**, which issues a one-time invite. Read [access control](docs/operations.md#access-control) before deploying your own copy.
+Each reader signs in with a passkey or password and sees only their own library.
+
+## Sign up, or host it yourself
+
+- **Sign up** at [reader.bhekani.com](https://reader.bhekani.com). Choose **Create an account**. It is free, and you do not need an invitation.
+- **Host it yourself** from this repository. You keep the database, the files and the accounts. The [self-hosting guide](docs/self-hosting.md) lists the accounts you need and what can cost money.
 
 ## Connect to your own server
 
@@ -14,7 +19,7 @@ Use the web address of your Lyrid installation, for example `https://read.exampl
 - **Chrome** — Sign in on your server, then open [Lyrid Capture](docs/capture.md). Enter the same address under **Reader address** and choose **Connect**. If you’re already connected, finish pending saves and choose **Change server**.
 - **iPhone and iPad** — Open **Sign in**, choose **Use your own server** and enter the address. Use your email and password.
 
-If you run the server, [configure its web address and create the owner account](docs/operations.md#first-owner-setup) first.
+If you run the server, follow the [self-hosting guide](docs/self-hosting.md) first.
 
 ## Run locally
 
@@ -54,6 +59,7 @@ bun run build
 
 ## Documentation
 
+- [Host Lyrid yourself](docs/self-hosting.md)
 - [Set up integrations and development](docs/development.md)
 - [Send articles in from other apps](docs/api.md)
 - [Save pages, highlights and PDFs from Chromium](docs/capture.md)

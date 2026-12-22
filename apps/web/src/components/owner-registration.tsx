@@ -71,9 +71,8 @@ export function OwnerRegistration({
       title="Make this reader yours"
     >
       <p className="mb-6 text-sm text-[var(--reader-muted)]">
-        You’ll own this reader. Only people you invite can create accounts.
-        Choose a password to keep in your password manager; next, you can add a
-        passkey.
+        You’ll own this reader. Choose a password to keep in your password
+        manager; next, you can add a passkey.
       </p>
       <form onSubmit={submit} className="space-y-4" aria-busy={busy}>
         <label className="block text-sm">

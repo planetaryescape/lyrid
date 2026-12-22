@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { internal } from "./_generated/api";
+import { components, internal } from "./_generated/api";
 import { internalMutation, type MutationCtx } from "./_generated/server";
 import { DEFAULT_USER_ID } from "./lib/constants";
 import { readwiseConnection } from "./readwise";
@@ -85,6 +85,19 @@ async function scheduleFor(
   }
 }
 
+const PAUSED_WHEN_IDLE = new Set<Job>(["feeds", "readwise", "preAnnotate"]);
+
+async function hasLiveSession(ctx: MutationCtx, authId: string) {
+  const session = await ctx.runQuery(components.betterAuth.adapter.findOne, {
+    model: "session",
+    where: [
+      { field: "userId", value: authId },
+      { field: "expiresAt", operator: "gt", value: Date.now() },
+    ],
+  });
+  return Boolean(session);
+}
+
 /**
  * Cron entry point: schedules one background job for the owner's library and
  * every active reader, a bounded page at a time. Per-library pacing and
@@ -108,9 +121,16 @@ export const fanOut = internalMutation({
       .query("readers")
       .withIndex("by_status", (q) => q.eq("status", "active"))
       .paginate({ numItems: PAGE_SIZE, cursor: args.cursor ?? null });
-    for (const reader of page.page)
-      if (reader.libraryId !== DEFAULT_USER_ID && !reader.deletingAt)
-        await schedule(reader.libraryId);
+    for (const reader of page.page) {
+      if (reader.libraryId === DEFAULT_USER_ID || reader.deletingAt) continue;
+      if (
+        reader.openSignUp &&
+        PAUSED_WHEN_IDLE.has(args.job) &&
+        !(await hasLiveSession(ctx, reader.authId))
+      )
+        continue;
+      await schedule(reader.libraryId);
+    }
     if (!page.isDone)
       await ctx.scheduler.runAfter(0, internal.background.fanOut, {
         job: args.job,

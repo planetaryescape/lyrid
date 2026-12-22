@@ -18,11 +18,10 @@ import { getReaderSession } from "./access";
 import authConfig from "./auth.config";
 import authSchema from "./betterAuth/schema";
 import { DEFAULT_USER_ID } from "./lib/constants";
-import { sha256Hex } from "./lib/tokens";
-import { claimInvite } from "./waitlist";
+import { normalizeEmail, sha256Hex, siteUrl } from "./lib/tokens";
+import { openLibrary } from "./signUp";
 
-const SIGNUP_CLOSED = "This is a private reader. Public signup is disabled.";
-const INVITE_INVALID = "This invite link is invalid or has expired.";
+const MAX_NAME_CHARS = 100;
 
 const authFunctions: AuthFunctions = internal.auth;
 export const authComponent = createClient<DataModel, typeof authSchema>(
@@ -52,9 +51,7 @@ export const authComponent = createClient<DataModel, typeof authSchema>(
             });
             return;
           }
-          // Otherwise only a reserved, matching invite may create an account
-          if (!(await claimInvite(ctx, user)))
-            throw new Error("Public registration is disabled");
+          await openLibrary(ctx, user);
         },
         onUpdate: async (_ctx, next, previous) => {
           if (next.email !== previous.email)
@@ -78,16 +75,16 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) =>
     appName: "Lyrid",
     baseURL: {
       allowedHosts: [
-        new URL(process.env.SITE_URL ?? "https://reader.bhekani.com").host,
+        new URL(siteUrl()).host,
         "localhost:3107",
         "localhost:3108",
       ],
-      fallback: process.env.SITE_URL ?? "https://reader.bhekani.com",
+      fallback: siteUrl(),
     },
     advanced: { trustedProxyHeaders: true },
     secret: process.env.BETTER_AUTH_SECRET,
     trustedOrigins: [
-      process.env.SITE_URL ?? "https://reader.bhekani.com",
+      siteUrl(),
       "http://localhost:3107",
       "http://localhost:3108",
     ],
@@ -141,49 +138,57 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) =>
             });
         }
         if (request.path !== "/sign-up/email") return;
-        const invite = request.headers?.get("x-reader-invite");
         const setup = request.headers?.get("x-reader-setup");
-        const token = invite || setup;
         const email =
           typeof request.body?.email === "string"
-            ? request.body.email.trim().toLowerCase()
+            ? normalizeEmail(request.body.email)
             : "";
-        if (!token || !email || token.length > 200)
-          throw new APIError("FORBIDDEN", { message: SIGNUP_CLOSED });
-        const hash = await sha256Hex(token);
+        if (!email || email.length > 254)
+          throw new APIError("BAD_REQUEST", {
+            code: "INVALID_EMAIL",
+            message: "Enter a valid email address.",
+          });
         if (!("runMutation" in ctx))
           throw new APIError("FORBIDDEN", {
             message: "Signup requires a writable context",
           });
-        try {
-          if (invite)
-            await ctx.runMutation(internal.waitlist.reserveInvite, {
-              hash,
-              email,
-            });
-          else
+        if (setup) {
+          try {
+            if (setup.length > 200) throw new Error("Invalid setup token");
             await ctx.runMutation(internal.access.reserveSetup, {
-              hash,
+              hash: await sha256Hex(setup),
               email,
             });
-        } catch {
-          throw new APIError("FORBIDDEN", {
-            message: invite
-              ? INVITE_INVALID
-              : "Owner setup is closed or this link has expired.",
-          });
+          } catch {
+            throw new APIError("FORBIDDEN", {
+              message: "Owner setup is closed or this link has expired.",
+            });
+          }
+        } else {
+          const answer: "open" | "closed" | "busy" = await ctx.runMutation(
+            internal.signUp.admit,
+            {},
+          );
+          if (answer === "closed")
+            throw new APIError("FORBIDDEN", {
+              code: "SIGN_UP_CLOSED",
+              message: "This reader isn't accepting new accounts.",
+            });
+          if (answer === "busy")
+            throw new APIError("TOO_MANY_REQUESTS", {
+              code: "TOO_MANY_REQUESTS",
+              message: "Too many new accounts right now. Try again later.",
+            });
         }
+        if (typeof request.body.name === "string")
+          request.body.name = request.body.name.trim().slice(0, MAX_NAME_CHARS);
         request.body.email = email;
       }),
     },
     plugins: [
       passkey({
         rpName: "Lyrid",
-        origin: [
-          process.env.SITE_URL ?? "https://reader.bhekani.com",
-          "http://localhost:3107",
-          "http://localhost:3108",
-        ],
+        origin: [siteUrl(), "http://localhost:3107", "http://localhost:3108"],
         authenticatorSelection: { userVerification: "required" },
         registration: {
           afterVerification: async ({ verification }) => {
