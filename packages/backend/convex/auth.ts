@@ -18,6 +18,7 @@ import { getReaderSession } from "./access";
 import authConfig from "./auth.config";
 import authSchema from "./betterAuth/schema";
 import { DEFAULT_USER_ID } from "./lib/constants";
+import { iosHandoff } from "./lib/iosHandoff";
 import { normalizeEmail, sha256Hex, siteUrl } from "./lib/tokens";
 import { openLibrary } from "./signUp";
 
@@ -125,6 +126,9 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) =>
         // limits that matter stay on sign-in and sign-up.
         "/get-session": false,
         "/convex/token": false,
+        "/ios-handoff/capabilities": false,
+        "/ios-handoff/issue": { window: 60, max: 20 },
+        "/ios-handoff/redeem": { window: 60, max: 20 },
         "/sign-in/email": { window: 60, max: 8 },
         "/sign-up/email": { window: 60, max: 3 },
       },
@@ -227,6 +231,14 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) =>
         },
       }),
       twoFactor({ issuer: "Lyrid" }),
+      iosHandoff({
+        isAdmitted: async (userId) => {
+          if (!("runQuery" in ctx)) return false;
+          return await ctx.runQuery(internal.access.isAdmitted, {
+            authId: userId,
+          });
+        },
+      }),
       convex({ authConfig }),
     ],
   }) satisfies BetterAuthOptions;
