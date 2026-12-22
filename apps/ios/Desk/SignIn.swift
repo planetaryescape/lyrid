@@ -123,6 +123,7 @@ import SwiftUI
         ? "Passkey sign-in didn’t finish. Try again or use your password."
         : error.plain
     }
+    if failure.limited, step == .join { return "Too many sign-ups right now. Try again later." }
     if failure.limited { return "Too many attempts. Wait a minute and try again." }
     if failure.status >= 500 { return ReaderError.service.rawValue }
     switch step {

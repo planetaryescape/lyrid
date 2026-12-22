@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { spendAuthBudget } from "./access";
+import { authBudgetLeft, spendAuthBudget } from "./access";
 import { internalMutation, type MutationCtx } from "./functions";
 import { initializeEmptyMetadata } from "./lib/articleMetadata";
 import { DEFAULT_USER_ID } from "./lib/constants";
@@ -15,29 +15,27 @@ export const SIGN_UP_LIMITS = {
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 
-async function windowIsFull(ctx: MutationCtx, max: number, windowMs: number) {
-  const recent = await ctx.db.query("readers").order("desc").take(max);
-  const oldest = recent.at(-1);
-  return (
-    recent.length === max &&
-    oldest !== undefined &&
-    oldest.createdAt > Date.now() - windowMs
-  );
-}
-
-async function accountsAreFull(ctx: MutationCtx) {
-  return (
-    (await windowIsFull(ctx, SIGN_UP_LIMITS.accountsPerHour, HOUR_MS)) ||
-    (await windowIsFull(ctx, SIGN_UP_LIMITS.accountsPerDay, 24 * HOUR_MS))
-  );
-}
+const ACCOUNT_BUDGETS = [
+  {
+    scope: "signup:hour",
+    max: SIGN_UP_LIMITS.accountsPerHour,
+    windowMs: HOUR_MS,
+  },
+  {
+    scope: "signup:day",
+    max: SIGN_UP_LIMITS.accountsPerDay,
+    windowMs: 24 * HOUR_MS,
+  },
+];
 
 export const admit = internalMutation({
   args: {},
   returns: v.union(v.literal("open"), v.literal("closed"), v.literal("busy")),
   handler: async (ctx) => {
     if (!(await signUpsOpen(ctx))) return "closed" as const;
-    if (await accountsAreFull(ctx)) return "busy" as const;
+    for (const { scope, max, windowMs } of ACCOUNT_BUDGETS)
+      if (!(await authBudgetLeft(ctx, scope, max, windowMs)))
+        return "busy" as const;
     return (await spendAuthBudget(
       ctx,
       "signup-attempt",
@@ -55,16 +53,9 @@ export async function openLibrary(
 ): Promise<void> {
   if (user._id === DEFAULT_USER_ID || !(await signUpsOpen(ctx)))
     throw new Error("Sign-up is closed");
-  if (
-    (await accountsAreFull(ctx)) ||
-    !(await spendAuthBudget(
-      ctx,
-      "signup",
-      SIGN_UP_LIMITS.accountsPerHour,
-      HOUR_MS,
-    ))
-  )
-    throw new Error("Too many new accounts");
+  for (const { scope, max, windowMs } of ACCOUNT_BUDGETS)
+    if (!(await spendAuthBudget(ctx, scope, max, windowMs)))
+      throw new Error("Too many new accounts");
   const email = normalizeEmail(user.email);
   await ctx.db.insert("readers", {
     authId: user._id,

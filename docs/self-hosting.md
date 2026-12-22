@@ -74,10 +74,11 @@ You now have a private Lyrid at `http://localhost:3107`. Other devices cannot re
 
 You need a Convex account and a web host. The steps below use Convex production and Vercel.
 
-1. In `packages/backend`, sign in and create a Convex project:
+1. In `packages/backend`, sign in and create a Convex project. If you tried Lyrid on this computer first, stop that backend. The command below replaces the local deployment in `.env.local`, and does not copy its data:
 
    ```bash
-   bunx convex dev --once
+   bunx convex login
+   bunx convex dev --once --configure new
    ```
 
 2. Choose the web address that readers will use, such as `https://read.example.com`. Set it on the production deployment, with two new secrets:
@@ -147,6 +148,8 @@ bunx convex deploy
 ```
 
 Then deploy the web app again. Always update the backend first.
+
+For a copy on one computer, stop both servers, then run `git pull` and `bun install --frozen-lockfile`. Start them again as in steps 2 and 5. The running backend loads the new code by itself.
 
 ## If something fails
 

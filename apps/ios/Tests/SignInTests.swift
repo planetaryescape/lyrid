@@ -249,7 +249,7 @@ import XCTest
     for message in [
       "This server isn’t accepting new accounts.",
       "This email already has an account. Sign in instead.",
-      "Too many attempts. Wait a minute and try again.",
+      "Too many sign-ups right now. Try again later.",
     ] {
       _ = await form.submit(account)
       XCTAssertEqual(form.problem, message)

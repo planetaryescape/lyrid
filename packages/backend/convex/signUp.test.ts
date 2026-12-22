@@ -172,35 +172,65 @@ describe("open sign-up", () => {
   it("limits new accounts by the hour and by the day", async () => {
     vi.useFakeTimers();
     const { t } = await secondReaderTest(modules);
-    await t.run(async (ctx) => {
-      const existing = await ctx.db.query("readers").first();
-      if (existing) await ctx.db.patch(existing._id, { createdAt: 0 });
-    });
     const create = (id: string) =>
       t.mutation(internal.auth.onCreate, {
         model: "user",
         doc: { _id: id, email: `${id}@example.com` },
       });
-    for (let i = 0; i < SIGN_UP_LIMITS.accountsPerHour; i++)
-      await create(`hour${i}`);
+    const { accountsPerHour, accountsPerDay } = SIGN_UP_LIMITS;
+    let made = 0;
+    for (let hour = 0; made < accountsPerDay; hour++) {
+      for (let i = 0; i < accountsPerHour; i++) await create(`reader${made++}`);
+      await expect(create("late")).rejects.toThrow("Too many new accounts");
+      expect(await t.mutation(internal.signUp.admit, {})).toBe("busy");
+      vi.advanceTimersByTime(60 * 60_000);
+      await t.mutation(internal.access.sweepAuthAttempts, {});
+    }
+    await t.run(async (ctx) => {
+      for (const reader of await ctx.db.query("readers").collect())
+        await ctx.db.delete(reader._id);
+    });
     await expect(create("late")).rejects.toThrow("Too many new accounts");
     expect(await t.mutation(internal.signUp.admit, {})).toBe("busy");
-    vi.advanceTimersByTime(60 * 60_000);
-    await create("late");
-    await t.run(async (ctx) => {
-      for (let i = 0; i < SIGN_UP_LIMITS.accountsPerDay; i++)
-        await ctx.db.insert("readers", {
-          authId: `day${i}`,
-          libraryId: `day${i}`,
-          status: "active",
-          email: `day${i}@example.com`,
-          name: "Day",
-          createdAt: Date.now(),
-        });
-    });
-    expect(await t.mutation(internal.signUp.admit, {})).toBe("busy");
-    vi.advanceTimersByTime(25 * 60 * 60_000);
+    vi.advanceTimersByTime(24 * 60 * 60_000);
     expect(await t.mutation(internal.signUp.admit, {})).toBe("open");
+    await create("late");
+  });
+});
+
+describe("deleting an open account", () => {
+  it("leaves an old request and invite for the same address alone", async () => {
+    vi.useFakeTimers();
+    const { t } = await secondReaderTest(modules);
+    const email = "asked@example.com";
+    await t.run(async (ctx) => {
+      const requestId = await ctx.db.insert("accessRequests", {
+        email,
+        name: "Asked",
+        status: "approved",
+        createdAt: 1,
+      });
+      await ctx.db.insert("invites", {
+        tokenHash: "b".repeat(64),
+        email,
+        requestId,
+        expiresAt: 1,
+        createdAt: 1,
+      });
+    });
+    await signUp(t, { email });
+    const { client, userId } = await clientFor(t, email);
+    await client.mutation(api.account.deleteMine, { confirmation: "DELETE" });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    const left = await t.run(async (ctx) => ({
+      readers: (await ctx.db.query("readers").collect()).map(
+        (reader) => reader.libraryId,
+      ),
+      requests: (await ctx.db.query("accessRequests").collect()).length,
+      invites: (await ctx.db.query("invites").collect()).length,
+    }));
+    expect(left.readers).not.toContain(userId);
+    expect(left).toMatchObject({ requests: 1, invites: 1 });
   });
 });
 
