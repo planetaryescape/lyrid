@@ -5,6 +5,7 @@ import {
   normalizeAppleQuote,
   plainNoteHtml,
 } from "./lib/appleBooksImport";
+import { claimImportKey } from "./lib/articleIdentity";
 import { DEFAULT_USER_ID } from "./lib/constants";
 import { colorFitsKind } from "./lib/markColours";
 import { withUnitText } from "./lib/sharedText";
@@ -60,7 +61,7 @@ export const importAnnotations = internalMutation({
           q.eq("userId", DEFAULT_USER_ID).eq("key", key),
         )
         .unique();
-      if (receipt) {
+      if (receipt?.articleId) {
         if (receipt.articleId !== article._id)
           throw new ConvexError(
             "Source annotation already belongs to another book.",
@@ -133,11 +134,7 @@ export const importAnnotations = internalMutation({
         });
         notesCreated++;
       }
-      await ctx.db.insert("articleImportKeys", {
-        userId: DEFAULT_USER_ID,
-        articleId: article._id,
-        key,
-      });
+      await claimImportKey(ctx, DEFAULT_USER_ID, key, article._id);
       created++;
     }
     for (const document of batch.documents) {
@@ -152,7 +149,7 @@ export const importAnnotations = internalMutation({
           q.eq("userId", DEFAULT_USER_ID).eq("key", key),
         )
         .unique();
-      if (receipt) {
+      if (receipt?.articleId) {
         if (receipt.articleId !== article._id)
           throw new ConvexError(
             "Source document already belongs to another book.",
@@ -174,11 +171,7 @@ export const importAnnotations = internalMutation({
           paths: document.paths,
         },
       });
-      await ctx.db.insert("articleImportKeys", {
-        userId: DEFAULT_USER_ID,
-        articleId: article._id,
-        key,
-      });
+      await claimImportKey(ctx, DEFAULT_USER_ID, key, article._id);
       notesCreated++;
     }
     return { created, skipped, notesCreated, unplaced: 0 };

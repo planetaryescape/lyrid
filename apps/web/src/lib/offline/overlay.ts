@@ -52,6 +52,16 @@ function mayBeSaved(create: OfflineMutation) {
   return Boolean(create.sending) || (create.attempts > 0 && !create.blocked);
 }
 
+export function forgetArticleInOutbox(
+  { entries, ids }: OfflineOutboxState,
+  articleId: string,
+): OfflineOutboxState {
+  return {
+    entries: entries.filter((entry) => entry.articleId !== articleId),
+    ids,
+  };
+}
+
 export function compactOutbox(
   existing: OfflineMutation[],
   incoming: OfflineMutation,

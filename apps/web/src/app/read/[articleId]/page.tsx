@@ -45,6 +45,7 @@ import {
 import { BibleWordStudy } from "@/components/bible-word-study";
 import { BookContents, BookUnitNav } from "@/components/book-unit-nav";
 import { CompanionCard } from "@/components/companion-card";
+import { DeleteArticleDialog } from "@/components/delete-article-dialog";
 import { QueryBoundary } from "@/components/desk/query-boundary";
 import { ImpressionSummary } from "@/components/impression-panel";
 import { InlineError } from "@/components/in-place";
@@ -1570,6 +1571,22 @@ export default function ReadPage() {
     [articleKey, restoreArticle, attemptToolbar, offline],
   );
 
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const requestDelete = async () => {
+    if (offline.status.isOfflineMode || navigator.onLine === false) {
+      toast.error(`Reconnect to delete this ${isBook ? "book" : "article"}.`);
+      return;
+    }
+    if (await prepareReadingSurface()) setConfirmingDelete(true);
+  };
+  const handleDeleted = () => {
+    invalidateTopicSearchCache();
+    void offline.forgetArticle(articleId);
+    toast.success(`Deleted “${article?.title ?? "Untitled"}”`);
+    router.push(back.href, { scroll: false });
+  };
+
   const handleAnnotationSelect = useCallback(
     (annotationId: string | null) => {
       // The click that ends selecting text inside an annotated sentence is a
@@ -2019,6 +2036,8 @@ export default function ReadPage() {
             ? null
             : () => void addMoreNotes()
         }
+        menuButtonRef={menuButtonRef}
+        onDelete={article.bible ? null : () => void requestDelete()}
         settings={{
           settings,
           update: updateSettings,
@@ -2054,6 +2073,17 @@ export default function ReadPage() {
           },
         }}
       />
+
+      {confirmingDelete && (
+        <DeleteArticleDialog
+          articleId={articleKey}
+          title={article.title}
+          isBook={isBook}
+          returnFocus={menuButtonRef}
+          onClose={() => setConfirmingDelete(false)}
+          onDeleted={handleDeleted}
+        />
+      )}
 
       {/* Fixed at the bottom, but next to the toolbar in Tab order, so its
           controls are reached before the article, not after its back matter */}

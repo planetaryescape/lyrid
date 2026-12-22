@@ -192,7 +192,11 @@ describe("removing a feed", () => {
     );
     expect(aliases).toHaveLength(2);
     const targets = await t.run(async (ctx) =>
-      Promise.all(aliases.map((row) => ctx.db.get(row.articleId))),
+      Promise.all(
+        aliases.map((row) =>
+          row.articleId ? ctx.db.get("articles", row.articleId) : null,
+        ),
+      ),
     );
     expect(targets.map((article) => article?.title).sort()).toEqual([
       "highlighted",

@@ -4,6 +4,15 @@ import type { Doc } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
 
 export const feedRemovalPhase = v.union(
+  v.literal("highlights"),
+  v.literal("userNotes"),
+  v.literal("companionThreads"),
+  v.literal("impressions"),
+  v.literal("bookIndexState"),
+  v.literal("bookIndexUnits"),
+  v.literal("bookPassages"),
+  v.literal("bookUnits"),
+  v.literal("marginaliaPasses"),
   v.literal("annotations"),
   v.literal("summaries"),
   v.literal("reflections"),
@@ -30,6 +39,7 @@ export const feedRemovalJob = v.union(
     userId: v.string(),
     articleId: v.id("articles"),
     phase: feedRemovalPhase,
+    byReader: v.optional(v.literal(true)),
   }),
   v.object({
     userId: v.string(),

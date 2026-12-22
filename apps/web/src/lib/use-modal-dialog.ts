@@ -45,7 +45,9 @@ export function useModalDialog(
       dialog.removeEventListener("keydown", onKeyDown);
       if (dialog.open) dialog.close();
       const target =
-        previous instanceof HTMLElement && previous !== document.body
+        previous instanceof HTMLElement &&
+        previous !== document.body &&
+        previous.isConnected
           ? previous
           : returnFocus?.current;
       if (target?.isConnected) target.focus({ preventScroll: true });

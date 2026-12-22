@@ -245,6 +245,7 @@ export const latest = query({
     const article = row.articleId
       ? await ctx.db.get("articles", row.articleId)
       : null;
+    if (row.articleId && !article) return null;
     return {
       _id: row._id,
       fileName: row.fileName,
