@@ -87,6 +87,6 @@ describe("registration feedback", () => {
     );
     expect(
       registrationFailure({ code: "TOO_MANY_REQUESTS" }, "reader").message,
-    ).toContain("Wait a minute");
+    ).toContain("Try again later");
   });
 });

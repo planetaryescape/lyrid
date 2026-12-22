@@ -194,6 +194,16 @@ async function recordAttempt(
   else await ctx.db.insert("authAttempts", { scope, startedAt: now, count: 1 });
 }
 
+export async function authBudgetLeft(
+  ctx: MutationCtx,
+  scope: string,
+  max: number,
+  windowMs: number,
+): Promise<boolean> {
+  const row = await attemptRow(ctx, scope);
+  return attemptsUsed(row, Date.now(), windowMs) < max;
+}
+
 /** Spends one unit of an unauthenticated fixed-window budget, if any is left. */
 export async function spendAuthBudget(
   ctx: MutationCtx,
@@ -241,7 +251,7 @@ export const sweepAuthAttempts = internalMutation({
     const stale = await ctx.db
       .query("authAttempts")
       .withIndex("by_startedAt", (q) =>
-        q.lt("startedAt", Date.now() - 2 * 60 * 60_000),
+        q.lt("startedAt", Date.now() - 25 * 60 * 60_000),
       )
       .take(200);
     for (const row of stale) await ctx.db.delete("authAttempts", row._id);

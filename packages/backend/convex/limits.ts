@@ -63,7 +63,7 @@ export const READER_LIMITS = {
     max: 60,
     windowMs: 30 * 24 * 60 * 60_000,
     message:
-      "You've added 60 documents in the last 30 days, which is the limit here.",
+      "You've uploaded 60 documents in the last 30 days, which is the limit here.",
   },
   newArticles: {
     max: 500,

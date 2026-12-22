@@ -53,6 +53,8 @@ Anyone can create an account after the owner account exists. A deployment withou
 bunx convex env set SIGN_UPS closed
 ```
 
+This command changes the deployment that `packages/backend/.env.local` names. Add `--prod` if your readers use the production deployment.
+
 Existing readers keep their access. Remove the variable to open sign-up again. There is no email provider, so Lyrid does not check that a reader owns the email address and cannot reset a password by email.
 
 These limits protect the operator. The server refuses more, with a message that says what to do.
@@ -61,7 +63,7 @@ These limits protect the operator. The server refuses more, with a message that 
 | --- | --- | --- |
 | Sign-up attempts | 30 a minute | The whole server |
 | New accounts | 20 an hour, 100 a day | The whole server |
-| Documents | 60 in 30 days | Each account made through open sign-up |
+| Document uploads, including failed ones | 60 in 30 days | Each account made through open sign-up |
 | New articles | 500 a day | Each account made through open sign-up |
 | Feeds | 50 | Each account made through open sign-up |
 
@@ -69,7 +71,9 @@ Feed checks, Readwise sync and early annotations stop for an account made throug
 
 New accounts cannot use the operator's keys. AI, voice and Readwise need the reader's own key, and the operator must [approve each service](reading-services.md) first. Licensed Bible translations need `YOUVERSION_OPEN_SIGN_UPS=true`.
 
-The owner can disable an account under **Readers**. Old invite links open the ordinary sign-up form. Old access requests and invites stay in the `accessRequests` and `invites` tables until someone deletes them.
+The owner can disable an account under **Readers**. Old invite links open the ordinary sign-up form. Old access requests and invites stay in the `accessRequests` and `invites` tables. Deleting an account removes only the invite that created it and the request behind that invite.
+
+An older backend without the `openSignUp` field refuses the new reader rows. To go back after someone signs up, keep that field in the schema.
 
 Better Auth rate-limits every auth route at 100 requests a minute per client, with counts stored in the database; password sign-in allows 8 and sign-up 3 a minute (`convex/auth.ts`). `/get-session` and `/convex/token` are exempt because every page load calls them and they only answer for a valid session cookie. Keep that exemption if you change the limits: on those routes each check costs a database read and write. An hourly cron sweeps stale sign-in budgets.
 

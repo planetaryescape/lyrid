@@ -120,7 +120,8 @@ export function OwnerOnboarding() {
         <OwnerSetupFrame title="Your reader is ready">
           <p className="mb-6 text-sm text-[var(--reader-muted)]">
             You’re the owner. Add reading whenever you like. Other people can
-            create accounts on the sign-in page. AI setup is optional.
+            create accounts on the sign-in page, unless you close sign-up. AI
+            setup is optional.
           </p>
           <Link href="/library" className="app-button w-full">
             Open my library

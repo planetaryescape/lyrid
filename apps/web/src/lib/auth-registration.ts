@@ -22,7 +22,10 @@ export function registrationFailure(
   if (error.status === 429 || error.code === "TOO_MANY_REQUESTS")
     return {
       field: null,
-      message: "Too many attempts. Wait a minute and try again.",
+      message:
+        mode === "reader"
+          ? "Too many sign-ups right now. Try again later."
+          : "Too many attempts. Wait a minute and try again.",
     };
   if (error.code === "PASSWORD_TOO_SHORT")
     return { field: "password", message: PASSWORD_LENGTH_HINT };
