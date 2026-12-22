@@ -32,6 +32,7 @@ function safeHttpUrl(value: string | undefined): string | null {
   }
 }
 
+import { useAiServiceNotice } from "@/components/ai-service-notice";
 import { AnnotationCard } from "@/components/annotation-card";
 import { ArticleAsk } from "@/components/article-ask";
 import { ArticleBackMatter } from "@/components/article-back-matter";
@@ -45,6 +46,11 @@ import {
 import { BibleWordStudy } from "@/components/bible-word-study";
 import { BookContents, BookUnitNav } from "@/components/book-unit-nav";
 import { CompanionCard } from "@/components/companion-card";
+import {
+  AiFailure,
+  ConnectService,
+  useServiceNeeded,
+} from "@/components/connect-service";
 import { DeleteArticleDialog } from "@/components/delete-article-dialog";
 import { QueryBoundary } from "@/components/desk/query-boundary";
 import { ImpressionSummary } from "@/components/impression-panel";
@@ -256,6 +262,8 @@ export default function ReadPage() {
     (offline.status.isOfflineMode
       ? ((offlineRecord?.reflection ?? null) as typeof liveReflection)
       : undefined);
+  const aiServiceNotice = useAiServiceNotice();
+  const serviceNeeded = useServiceNeeded();
   const impression = useQuery(api.impressions.getByArticle, {
     articleId: articleKey,
   });
@@ -880,6 +888,7 @@ export default function ReadPage() {
   const [toolbarFailure, setToolbarFailure] = useState<{
     message: string;
     retry: () => Promise<void>;
+    ai?: boolean;
   } | null>(null);
   const [toolbarRetrying, setToolbarRetrying] = useState(false);
   const [headingElement, setHeadingElement] =
@@ -899,6 +908,24 @@ export default function ReadPage() {
     },
     [],
   );
+  const requestReannotation = async (): Promise<void> => {
+    if (serviceNeeded) {
+      setToolbarFailure({
+        message: "Couldn't re-annotate.",
+        retry: requestReannotation,
+        ai: true,
+      });
+      return;
+    }
+    await attemptToolbar("Couldn't re-annotate.", async () => {
+      const status = await reannotate({ articleId: articleId as any });
+      if (status === "unchanged")
+        toast("These notes already use your latest reading.");
+      else if (status === "running")
+        toast("Already re-annotating this article.");
+      else toast.success("Re-annotating with latest vault…");
+    });
+  };
   const addMoreNotes = useCallback(async (): Promise<void> => {
     const waiting = toast.loading("Looking for more to note…");
     const reading = getParagraphs(getArticleBody(articleRef.current))[
@@ -931,6 +958,7 @@ export default function ReadPage() {
             ? error.data
             : "Couldn't add more notes.",
         retry: addMoreNotes,
+        ai: true,
       });
     }
   }, [
@@ -2018,21 +2046,7 @@ export default function ReadPage() {
           isBook ? undefined : () => emitCommand("toggle-summary")
         }
         onMarkUnread={article.finishedAt === undefined ? null : handleRestore}
-        onReannotate={
-          isBook
-            ? null
-            : () =>
-                void attemptToolbar("Couldn't re-annotate.", async () => {
-                  const status = await reannotate({
-                    articleId: articleId as any,
-                  });
-                  if (status === "unchanged")
-                    toast("These notes already use your latest reading.");
-                  else if (status === "running")
-                    toast("Already re-annotating this article.");
-                  else toast.success("Re-annotating with latest vault…");
-                })
-        }
+        onReannotate={isBook ? null : () => void requestReannotation()}
         onMoreNotes={
           article.bible || (!isBook && article.annotationStatus !== "annotated")
             ? null
@@ -2137,15 +2151,19 @@ export default function ReadPage() {
 
       {toolbarFailure && (
         <div className="fixed z-40 left-3 right-3 top-[calc(3.5rem+env(safe-area-inset-top))] rounded-md bg-[var(--reader-surface)] p-3 font-sans ring-1 ring-[var(--reader-border)] sm:left-auto sm:right-[calc(var(--notes-inset)+1.5rem)] sm:max-w-sm">
-          <InlineError
-            message={toolbarFailure.message}
-            busy={toolbarRetrying}
-            onRetry={async () => {
-              setToolbarRetrying(true);
-              await toolbarFailure.retry();
-              setToolbarRetrying(false);
-            }}
-          />
+          {toolbarFailure.ai && serviceNeeded ? (
+            <ConnectService onDismiss={() => setToolbarFailure(null)} />
+          ) : (
+            <InlineError
+              message={toolbarFailure.message}
+              busy={toolbarRetrying}
+              onRetry={async () => {
+                setToolbarRetrying(true);
+                await toolbarFailure.retry();
+                setToolbarRetrying(false);
+              }}
+            />
+          )}
         </div>
       )}
 
@@ -2446,6 +2464,11 @@ export default function ReadPage() {
                     );
                   }}
                   canGenerate={!isBook}
+                  notice={
+                    article.annotationStatus === "annotated"
+                      ? undefined
+                      : aiServiceNotice
+                  }
                   onExpandedChange={setSummaryOpen}
                   contentVersion={paragraphs.version}
                 />
@@ -2805,13 +2828,15 @@ export default function ReadPage() {
               ) : null}
             </QueryBoundary>
             {studyPane?.error && (
-              <InlineError
-                message={studyPane.error}
-                onRetry={() => {
-                  if (studyPane.studyId) void closeStudy();
-                  else void startStudy(studyPane.selection);
-                }}
-              />
+              <AiFailure>
+                <InlineError
+                  message={studyPane.error}
+                  onRetry={() => {
+                    if (studyPane.studyId) void closeStudy();
+                    else void startStudy(studyPane.selection);
+                  }}
+                />
+              </AiFailure>
             )}
           </div>
         </ReaderPane>

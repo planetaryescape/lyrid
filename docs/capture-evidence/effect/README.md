@@ -81,7 +81,7 @@ Bun 1.4.4; the repository's package-manager declaration remains Bun 1.3.4.
 
 Minified IIFE output, browser target, built with the same Bun version:
 
-| Bundle | PR baseline `f3a0f1f` | Effect migration |
+| Bundle | PR baseline `fbe8adc` | Effect migration |
 | --- | ---: | ---: |
 | Background | 79,261 bytes | 165,232 bytes |
 | Popup | 79,322 bytes | 119,441 bytes |

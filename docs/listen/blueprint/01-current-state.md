@@ -1,6 +1,6 @@
 # 01: Current state
 
-Read at origin/main `a1c3b87` (2026-10-20). Paths are under `apps/web/src/` unless they start with `packages/`.
+Read at origin/main `49ae37e` (2026-10-20). Paths are under `apps/web/src/` unless they start with `packages/`.
 
 ## Listen is the Web Speech API with a name-pattern voice picker
 

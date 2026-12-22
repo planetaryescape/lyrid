@@ -1,8 +1,8 @@
 # Topic search first card is about 1 s, just over the target
 
-Status: mostly fixed; the text-match first card (D-DES-072) shipped 2026-10-29. A repeated query takes about 106–148 ms live over the direct path (`1e481d1`). A query never seen before still pays for its embedding, 0.8–1.4 s, and the title-first card that should cover it hasn't been measured live.
+Status: mostly fixed; the text-match first card (D-DES-072) shipped 2026-10-29. A repeated query takes about 106–148 ms live over the direct path (`f86dc6d`). A query never seen before still pays for its embedding, 0.8–1.4 s, and the title-first card that should cover it hasn't been measured live.
 
-Measured live 2026-10-16 after rung 3c (`9a90018`): `POST /api/reader/library/find` takes about 1.05 s end to end warm. `Server-Timing` shows about 550 ms on the server, of which embedding the query is about 500 ms (search 4 ms, load 44 ms). The rest (about 500 ms) is the hop from the browser through the Vercel proxy to Convex. Before 3c the first result took 6.7–8.8 s.
+Measured live 2026-10-16 after rung 3c (`83d00bd`): `POST /api/reader/library/find` takes about 1.05 s end to end warm. `Server-Timing` shows about 550 ms on the server, of which embedding the query is about 500 ms (search 4 ms, load 44 ms). The rest (about 500 ms) is the hop from the browser through the Vercel proxy to Convex. Before 3c the first result took 6.7–8.8 s.
 
 To reach the under-1 s target: cache query embeddings for repeated and prefix-similar queries, and call the Convex site endpoint directly from the picker instead of through the proxy (check CORS and auth for that path first).
 
@@ -14,7 +14,7 @@ On a hit the Server-Timing stage is `embed-cached` instead of `embed`, and no em
 
 What remains is the proxy hop, about 500 ms per search from the browser through the Vercel proxy to Convex. The fix is still to call the Convex site endpoint directly from the picker, after checking CORS and auth on that path.
 
-## Measured after the cache, 2026-10-16 (`1a8c940`)
+## Measured after the cache, 2026-10-16 (`1a8f98b`)
 
 Three calls to `POST /api/reader/library/find` from a signed-in browser, one after another:
 
@@ -37,7 +37,7 @@ The picker now posts `library/find` and `library/search` straight to `${NEXT_PUB
 - The proxy still serves companion, engagement and every other path, and remains the fallback for these two.
 - Local development (`localhost`) is not in the default origins, so it falls back to the proxy. Add the origin to `READER_ORIGINS` on a dev deployment to test the direct path.
 
-## Measured after the direct call, 2026-10-16 (`221f633`)
+## Measured after the direct call, 2026-10-16 (`e7a5ec0`)
 
 The topic picker now calls `your-deployment.convex.site/api/library/find` directly (Resource Timing shows that host). Typing queries in the live desk, a run of `find` calls measured 1,421, 510, 798, 265, 137, 148, 142, 106 and 997 ms, read from Resource Timing. The cached calls took about 106 to 148 ms, against about 505 ms through the proxy. A query never seen before still pays for its embedding, about 0.8 to 1.4 s. Server-Timing isn't visible cross-origin without `Timing-Allow-Origin`, so these are browser-side durations only.
 

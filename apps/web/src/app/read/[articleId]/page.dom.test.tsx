@@ -64,6 +64,8 @@ const state = vi.hoisted(() => ({
   html: "",
   licensed: false,
   summarize: vi.fn(async () => {}),
+  reannotate: vi.fn(async () => "scheduled"),
+  capabilities: null as { text: boolean } | null,
   reflection: null as {
     _id: string;
     strongestPoint: string;
@@ -109,6 +111,7 @@ vi.mock("convex/react", () => ({
     const name = getFunctionName(ref);
     if (name === "annotations:listByArticle") return annotations;
     if (name === "reflections:getByArticle") return state.reflection;
+    if (name === "providerCredentials:capabilities") return state.capabilities;
     if (
       [
         "userNotes:listByArticle",
@@ -130,7 +133,9 @@ vi.mock("convex/react", () => ({
   useAction: (ref: Parameters<typeof getFunctionName>[0]) =>
     getFunctionName(ref) === "actions/summarize:generate"
       ? state.summarize
-      : state.asyncNoop,
+      : getFunctionName(ref) === "articles:requestReannotate"
+        ? state.reannotate
+        : state.asyncNoop,
   useConvex: () => ({ query: state.query }),
   usePaginatedQuery: (
     ref: Parameters<typeof getFunctionName>[0],
@@ -395,7 +400,18 @@ vi.mock("@/components/article-back-matter", () => ({
   },
 }));
 vi.mock("@/components/reader-toolbar", () => ({
-  ReaderToolbar: ({ tools }: { tools?: React.ReactNode }) => <>{tools}</>,
+  ReaderToolbar: ({
+    tools,
+    onReannotate,
+  }: {
+    tools?: React.ReactNode;
+    onReannotate: (() => void) | null;
+  }) => (
+    <>
+      {tools}
+      <button id="fixture-reannotate" onClick={() => onReannotate?.()} />
+    </>
+  ),
 }));
 vi.mock("@/components/bible-reader-tools", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/components/bible-reader-tools")>()),
@@ -455,6 +471,8 @@ beforeEach(() => {
   state.fragmented = false;
   state.clicked = [];
   state.thread = null;
+  state.capabilities = null;
+  state.reannotate.mockClear();
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -508,6 +526,25 @@ it("keeps the original link and draft available after a failed article repair", 
   });
   expect(panel.textContent).toContain("Your copy is still here");
   expect(area.value).toBe("From the harbour.");
+});
+
+it("offers a service instead of claiming to re-annotate without one", async () => {
+  state.capabilities = { text: false };
+  await act(async () => root.render(<ReadPage />));
+  const press = () =>
+    act(async () => document.getElementById("fixture-reannotate")?.click());
+  await press();
+  expect(state.reannotate).not.toHaveBeenCalled();
+  expect(document.body.textContent).toContain("Connect a service");
+  const later = [...document.querySelectorAll("button")].find(
+    (button) => button.textContent === "Not now",
+  );
+  await act(async () => later?.click());
+  expect(document.body.textContent).not.toContain("Connect a service");
+  state.capabilities = { text: true };
+  await act(async () => root.render(<ReadPage />));
+  await press();
+  expect(state.reannotate).toHaveBeenCalledOnce();
 });
 
 it("offers the next chapter on a phone and only finishes on the final chapter", async () => {

@@ -1,6 +1,6 @@
 # Shared library plan
 
-Status on 2026-12-15: all three original steps merged in #142 (2026-12-14) and were extended in #163 (`1ec6b70`, live 2026-12-15) with shared embedding and prepared-narration caches, single-model personal notes and read-alongside passes, private fallback for weaker More margin notes, and instant placement of weaker cached commentary with background upgrade of the shared reading. The one-time text backfill ran once on 2026-12-14. Facts about the code before sharing are from `4fd4eed`.
+Status on 2026-12-15: all three original steps merged in #142 (2026-12-14) and were extended in #163 (`78cccb5`, live 2026-12-15) with shared embedding and prepared-narration caches, single-model personal notes and read-alongside passes, private fallback for weaker More margin notes, and instant placement of weaker cached commentary with background upgrade of the shared reading. The one-time text backfill ran once on 2026-12-14. Facts about the code before sharing are from `5824e32`.
 
 When two readers add the same article, PDF or book, Marginalia stores one copy and serves it to both. The companion reads that copy once and writes one set of margin notes for both. Nothing else is shared.
 

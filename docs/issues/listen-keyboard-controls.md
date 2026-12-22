@@ -2,7 +2,7 @@
 
 Status: done 2026-10-28. Decision D-TTS-027 in `docs/listen/blueprint/07-decisions.md`. The pill follows the toolbar in Tab order; Space, `[` and `]` control Listen while it's on; Media Session handlers took the media keys; the pill says Paused; Previous replays the wash when it restarts a paragraph.
 
-Found in the 2026-10-28 QA run on reader.bhekani.com (frontend `06cae83`), in the keyboard-only charter. It's usability friction, not a broken requirement.
+Found in the 2026-10-28 QA run on reader.bhekani.com (frontend `01dc3a4`), in the keyboard-only charter. It's usability friction, not a broken requirement.
 
 ## What happens
 

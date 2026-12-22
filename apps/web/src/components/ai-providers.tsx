@@ -12,7 +12,7 @@ import {
   quietControl,
   textControl,
 } from "./settings-controls";
-import { SettingsSection } from "./settings-section";
+import { SettingsSection, useLinkedSection } from "./settings-section";
 
 type Provider = "openrouter" | "openai" | "anthropic";
 
@@ -496,9 +496,11 @@ export function AiProviders() {
   const capabilities = useQuery(api.providerCredentials.capabilities, {});
   const unavailable = new Set(capabilities?.unavailable);
   const [confirming, setConfirming] = useState<Confirming>(null);
+  useLinkedSection("ai-providers", capabilities !== undefined);
   return (
     <SettingsSection
       id="ai-providers"
+      className="scroll-mt-20"
       title="AI providers and models"
       description="Choose which providers may help you read. If one cannot answer, Lyrid may try another connected model. Remove a connection here to stop sharing. Saved keys are encrypted."
     >
@@ -509,6 +511,16 @@ export function AiProviders() {
             <p className="py-2 text-sm text-[var(--reader-muted)]">
               Online models are off for this account. On iPhone and iPad, open
               Settings to check offline models.
+            </p>
+          )}
+        {capabilities &&
+          saved?.length === 0 &&
+          !capabilities.text &&
+          unavailable.size < PROVIDERS.length && (
+            <p className="py-2 text-sm text-[var(--reader-muted)]">
+              No AI service is connected yet. Add a key from any service below.
+              If you have a ChatGPT plan, you can use it without a key in the
+              iPhone and iPad app.
             </p>
           )}
         {capabilities &&

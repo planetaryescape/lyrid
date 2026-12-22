@@ -2,14 +2,14 @@
 
 > The design layer for an app whose features already work. It sets a concept ("Print, pencil and pen"), a map of three rooms, the journeys, and each screen's look and feel. It ships in rungs to the live reader.
 
-Marginalia was built feature by feature, and on 2026-10-16 the owner judged that the design had never been considered (D-DES-001). This blueprint was written that day from four sources: his request, his remarks while using the app on 2026-10-14 and 2026-10-15, the requests recorded in `docs/decisions.md`, and an audit of the live app at origin/main `bc23f5e`. It began without a design conversation, as proposals for the owner to confirm; through the day he confirmed them and added the product's purpose and foundation in his own words ([08](08-decisions.md)). It's meant for a coding agent that saw none of this, so it carries the reasoning as well as the result.
+Marginalia was built feature by feature, and on 2026-10-16 the owner judged that the design had never been considered (D-DES-001). This blueprint was written that day from four sources: his request, his remarks while using the app on 2026-10-14 and 2026-10-15, the requests recorded in `docs/decisions.md`, and an audit of the live app at origin/main `9c25558`. It began without a design conversation, as proposals for the owner to confirm; through the day he confirmed them and added the product's purpose and foundation in his own words ([08](08-decisions.md)). It's meant for a coding agent that saw none of this, so it carries the reasoning as well as the result.
 
 ## Reading order
 
 | # | Document | What it covers |
 |---|---|---|
 | 00 | [Overview](00-overview.md) | What this work is, how it should feel, principles, scope, non-goals |
-| 01 | [Current state](01-current-state.md) | The audit: what works and what's wrong, with code references at `bc23f5e` |
+| 01 | [Current state](01-current-state.md) | The audit: what works and what's wrong, with code references at `9c25558` |
 | 02 | [Design concept](02-design-concept.md) | The concept, the map, journeys, shared patterns, key moments, tokens, motion, the design gate |
 | 03 | [Reader](03-reader.md) | The page, margin sidenotes, toolbar, front and back matter, finishing, phone |
 | 04 | [Desk](04-desk.md) | Hierarchy, time choices, the pick on the desk, Continue, topic search, bringing your own, empty and error |

@@ -1,6 +1,22 @@
 # Lyrid product boundaries
 
+<!-- impeccable:product-schema 1 -->
+
 Lyrid is a personal reading app: find something worth reading, read it with context, and keep the marks and thoughts that make the article useful later. This document records the product visible in the current implementation and the requests available from the development conversation. It is not a claim to recover decisions from conversations that are no longer available.
+
+## Platform
+
+web
+
+The iPhone and iPad app in `apps/ios` is native SwiftUI.
+
+## Users
+
+People who save more articles than they read, and who have a short time to read one. A second group runs Lyrid on their own server.
+
+## Positioning
+
+A read-later app starts with the list of saved articles. Lyrid starts with a question, "How much time do you have?", and gives one article that fits. It then writes notes in the margin that test the argument and link it to the reader's own notes.
 
 ## Intended use
 
@@ -9,6 +25,12 @@ Use Home as a reading desk rather than a scrolling feed. Choose a time window, r
 The implemented inputs are RSS/Atom feeds, OPML subscriptions, pasted article URLs, PDF and EPUB files, text pasted in the iPhone and iPad app, optional Readwise Reader sync, pages saved from a Chromium browser with the [extension](docs/capture.md) and articles other apps send through the [API](docs/api.md). The optional vault indexer adds Markdown notes to the contextual retrieval corpus; it does not edit the original vault.
 
 Try the core path: **Home → search or time window → article → highlight or note → Notes/Library**.
+
+## Operating context
+
+- Readers use the website, the iPhone and iPad app, or the Chromium extension. The hosted reader and a self-hosted server run the same code.
+- Margin notes, summaries and answers need an AI service that the reader connects and pays for. Reading, highlights, notes, feeds and device voices work without one.
+- The website and the app keep unread articles for reading offline.
 
 ## User-requested constraints
 
@@ -32,6 +54,18 @@ Verify these through [the reader guide](docs/reader-guide.md), the desk-layout t
 - Activity: reading sessions, engagement metrics and a weekly overview.
 
 Use `?` in the app to discover the current keyboard map. AI output is assistance, not a verified factual source; inspect linked material and the original article.
+
+## Evidence on hand
+
+- The [website](https://lyrid.planetaryescape.xyz) shows real notes, a summary and a map that Lyrid made for one public essay. Its source is `apps/site`.
+- There are no testimonials, user counts, press quotes or benchmarks. Do not invent them.
+
+## Product principles
+
+1. Offer one article that fits the time, not a list to manage.
+2. A margin note is a reason to look again. It can be wrong, and the product says so.
+3. The reader decides what to keep, and their notes and history are never replaced.
+4. Lyrid stays useful without an AI service, and says plainly when a feature needs one.
 
 ## Boundaries, not silent commitments
 

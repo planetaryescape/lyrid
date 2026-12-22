@@ -6,6 +6,7 @@ import { ArrowUp } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { AiFailure } from "@/components/connect-service";
 import { QueryBoundary } from "@/components/desk/query-boundary";
 import { InlineError } from "@/components/in-place";
 import { Keycap } from "@/components/keycap";
@@ -150,7 +151,11 @@ function Librarian() {
             streaming={streaming}
           />
           {error && (
-            <p className="mt-6 text-[13px] text-[var(--danger)]">{error}</p>
+            <div className="mt-6">
+              <AiFailure>
+                <p className="text-[13px] text-[var(--danger)]">{error}</p>
+              </AiFailure>
+            </div>
           )}
         </>
       )}

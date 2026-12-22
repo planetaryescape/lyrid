@@ -1,4 +1,4 @@
-// Frozen CPU oracle from b2adecda stats.ts (legacyReadings/metrics/daily).
+// Frozen CPU oracle from 7f230428 stats.ts (legacyReadings/metrics/daily).
 // Deliberately retains the old rescans; do not optimize alongside the query.
 import type { Doc } from "../convex/_generated/dataModel";
 import { dayKey, type statsPeriod } from "../convex/lib/statsPeriod";

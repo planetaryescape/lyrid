@@ -1,10 +1,10 @@
 # The background fan-out test fails now and then
 
-`convex/background.test.ts > background fan-out > pages through many readers and staggers their jobs` failed once in a full backend run on 2026-10-16 at `800263e`. It then passed in three full runs and three runs on its own, with no code change in between. The failing assertion was never captured.
+`convex/background.test.ts > background fan-out > pages through many readers and staggers their jobs` failed once in a full backend run on 2026-10-16 at `22f03cd`. It then passed in three full runs and three runs on its own, with no code change in between. The failing assertion was never captured.
 
-## What has been tried at 8d7408a
+## What has been tried at 329aa1c
 
-Checked against `origin/main` 8d7408a (branch `fix/flaky-fanout`). No failure reproduced, so no code changed.
+Checked against `origin/main` 329aa1c (branch `fix/flaky-fanout`). No failure reproduced, so no code changed.
 
 - 300 sequential runs of `bunx vitest run convex/background.test.ts`, no other load: 300 pass, 0 fail.
 - Six full backend suites (`bunx vitest run`) in parallel, each in a loop, with the machine at load average about 600: at least 197 full-suite runs failed. The failures were 5s timeouts in `account`, `isolation`, `access`, `catchUp`, `importPdf` and others. None was in `background.test.ts`, and the exact pass count was not recorded before the loop was stopped.
@@ -20,7 +20,7 @@ Three full backend runs on 2026-10-28, under load, failed only in large-data tes
 
 ## A speech retry test timed out at 5 s, 2026-12-14
 
-The `check` job on `main` at `33e0ab7` failed in `convex/speech.test.ts:373`, the start of the test "gives up on rate limits after two retries". The runner's only error was "Test timed out in 5000ms"; the log endpoint needs admin rights, so no more detail could be read. The same file passed on the pull request's own run at `2bf8e05`, and the whole file passes in 1.79 s locally (44 tests at `33e0ab7`).
+The `check` job on `main` at `5fe7241` failed in `convex/speech.test.ts:373`, the start of the test "gives up on rate limits after two retries". The runner's only error was "Test timed out in 5000ms"; the log endpoint needs admin rights, so no more detail could be read. The same file passed on the pull request's own run at `2bf8e05`, and the whole file passes in 1.79 s locally (44 tests at `5fe7241`).
 
 That test and the two before it ("spends one budget unit per call, not per retry" and "retries a rate-limited request after 1 s and then 3 s, and succeeds") now pass an explicit 15 s timeout. They use fake timers, so the 4 s of retry delays is simulated; the `settled` helper advances the clock in up to 1000 steps and returns the action's promise even if it has not settled. Whether the failure was that loop running out under load or a real stall is not proven.
 

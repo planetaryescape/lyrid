@@ -41,7 +41,7 @@ For each spike, record what was tried, the result, the date and the conclusion u
 
 ### S4 result (2026-10-16)
 
-Tried on the live reader at origin/main `3794180`, 1440×900, Night, on a long article (8,442 px body): 40 wheel scrolls of 1,500 px with `agent-browser scroll`, which fire real scroll events. At the end `scrollY` was 7,542 of a 7,542 maximum and `.reading-progress` had `width: 100%`. The audit's fifth-of-the-width reading came from scrolling without scroll events, so `use-engagement-tracker.ts` never re-measured. Conclusion: not a bug; no action. Rung 1 still recolours the bar, which today uses the crossref-to-question annotation gradient (`globals.css` `.reading-progress`).
+Tried on the live reader at origin/main `551ea96`, 1440×900, Night, on a long article (8,442 px body): 40 wheel scrolls of 1,500 px with `agent-browser scroll`, which fire real scroll events. At the end `scrollY` was 7,542 of a 7,542 maximum and `.reading-progress` had `width: 100%`. The audit's fifth-of-the-width reading came from scrolling without scroll events, so `use-engagement-tracker.ts` never re-measured. Conclusion: not a bug; no action. Rung 1 still recolours the bar, which today uses the crossref-to-question annotation gradient (`globals.css` `.reading-progress`).
 
 ### S2 result (2026-10-16)
 
@@ -152,7 +152,7 @@ Everything injected was removed by a full reload (verified: 0 clone nodes and 0 
 
 # Marginalia design spikes S3 and S5
 
-Measured 2026-10-16 on the live app at 1440x900. Code read at origin/main 037e305. No notes, highlights, saves, reads or skips were pressed. Four time choices were made (the session budget): cold 5, warm 5, cold 10, warm 10. Three topic searches were run (budget 8).
+Measured 2026-10-16 on the live app at 1440x900. Code read at origin/main f63e61c. No notes, highlights, saves, reads or skips were pressed. Four time choices were made (the session budget): cold 5, warm 5, cold 10, warm 10. Three topic searches were run (budget 8).
 
 ### S3 result (2026-10-16)
 
@@ -250,7 +250,7 @@ The measurements used a private library and are not published here.
 
 **Question.** Which PDF text extraction runs in Convex, or beside it, and keeps headings and paragraphs well enough to read and annotate?
 
-**Setup.** Repo read at `origin/main` 574f3912303da152351a991654b3a12bef5e2125 (clean checkout). Nothing written to the repo, no Convex call made. Throwaway code was local (`lib/bench.ts`, `lib/structure.ts`). Samples, all openly licensed:
+**Setup.** Repo read at `origin/main` fc1df24aee37892e7cc6578bc413e0ada73f3536 (clean checkout). Nothing written to the repo, no Convex call made. Throwaway code was local (`lib/bench.ts`, `lib/structure.ts`). Samples, all openly licensed:
 - Pro Git 2.1.450 (CC BY-NC-SA, github.com/progit/progit2 release), 501 pages, Asciidoctor PDF, has an outline of 22 chapters and 123 entries in total.
 - "Attention Is All You Need" (arXiv 1706.03762, 15 pages, single column, footnotes, rotated arXiv stamp).
 - "Deep Residual Learning" (arXiv 1512.03385, 12 pages, two-column CVPR). Added because the Attention paper is single column.

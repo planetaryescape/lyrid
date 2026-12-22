@@ -5,6 +5,7 @@ import type { Id } from "@lyrid/backend/convex/_generated/dataModel";
 import { useMutation, useQuery } from "convex/react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { z } from "zod";
+import { AiFailure } from "./connect-service";
 
 const pendingQuestionSchema = z.object({
   question: z.string().trim().min(1).max(2000),
@@ -249,9 +250,14 @@ export function ScriptureStudyFollowUps({
         </p>
       )}
       {error && (
-        <p role="alert" className="font-sans text-[14px] text-[var(--danger)]">
-          {error}
-        </p>
+        <AiFailure>
+          <p
+            role="alert"
+            className="font-sans text-[14px] text-[var(--danger)]"
+          >
+            {error}
+          </p>
+        </AiFailure>
       )}
     </section>
   );
