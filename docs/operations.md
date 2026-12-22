@@ -143,7 +143,13 @@ Study validates drafts before publication and feeds fixed, finding-specific erro
 
 ## Deploy
 
-First, select the intended deployment and take a backup using the Convex dashboard/export tools. Then verify locally:
+First, select the intended deployment and take a backup. Run this in `packages/backend`, and keep the file outside the repository, because it holds every reader's library:
+
+```bash
+bunx convex export --include-file-storage --path ~/lyrid-backup.zip
+```
+
+Then verify locally:
 
 ```bash
 bun run check
@@ -211,7 +217,10 @@ Then check the app itself:
 3. Read an existing article; annotations, settings and source links appear.
 4. Check Notes and saved activity without changing real content. Test writes only in isolated fixtures or a separate deployment.
 5. Check browser errors, overflow at mobile width and selected light/dark themes.
-6. Check `/manifest.webmanifest`, `/sw.js` and install icons; launch from a phone's home screen and confirm the worker's offline fallback. Follow [the PWA verification steps](mobile-and-pwa.md#verify-a-deployed-pwa).
+6. Open a share link in a private window, signed out. Use a link that shows notes and an article that has a summary. The shared page uses the reader's own components, so a change to a signed-in page can stop it from loading.
+7. Check `/manifest.webmanifest`, `/sw.js` and install icons; launch from a phone's home screen and confirm the worker's offline fallback. Follow [the PWA verification steps](mobile-and-pwa.md#verify-a-deployed-pwa).
+
+The public website in `apps/site` is a separate static page with [its own release steps](../apps/site/README.md#release-the-website).
 
 To roll back the frontend, promote the previously verified Vercel deployment using its dashboard. That does **not** roll back Convex code or data. Use a compatible backend version and explicit restore plan; never clear tables as a shortcut.
 
@@ -291,7 +300,7 @@ For loopback development, the server path requires `CHATGPT_PLAN_ENABLED=true` a
 | Symptom | Check / action |
 | --- | --- |
 | App fails before loading | Confirm the `.convex.cloud` URL in `apps/web/.env.local`; restart Next after changing it |
-| Reader says "Your reader isn't available right now" | Opening waited 30 seconds for the session, the reader record or owner setup. Open the browser console for one `Marginalia startup unavailable` entry per waiting phase (`session`, `reader` or `onboarding`) with connection counts only. Then check the Convex dashboard for deployment health and usage; the app cannot see why the library is unreachable. See [startup availability](limitations.md#startup-availability) |
+| Reader says "Your reader isn't available right now" | Opening waited 30 seconds for the session, the reader record or owner setup. Open the browser console for one `Lyrid startup unavailable` entry per waiting phase (`session`, `reader` or `onboarding`) with connection counts only. Then check the Convex dashboard for deployment health and usage; the app cannot see why the library is unreachable. See [startup availability](limitations.md#startup-availability) |
 | Queries work but AI HTTP calls fail | Confirm the `.convex.site` URL and deployment-side provider key; inspect Convex action logs |
 | No annotation output | Check extraction and annotation status; inspect model errors/quota before manually retrying one article |
 | Answer stops mid-stream | Retry; do not treat the incomplete answer as finished. Check provider/network logs |

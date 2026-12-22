@@ -4,7 +4,7 @@ These remain after the polish pass. They are not reasons to replace settled UI d
 
 ## Resolve before a confidential or multi-user release
 
-- **Credential verification pending:** owner-only authentication is deployed, anonymous access is denied. Passkey sign-in after sign-out, authenticator enrollment, token refresh and phone/PWA sign-in still need testing. Follow the [account verification steps](operations.md#moving-an-existing-installation-to-owner-accounts).
+- **Credential verification pending:** [anyone can create an account](operations.md#access-control) unless the operator closes sign-up, and each reader sees only their own library. Passkey sign-in after sign-out, authenticator enrollment, token refresh and phone/PWA sign-in still need testing. Follow the [account verification steps](operations.md#moving-an-existing-installation-to-owner-accounts).
 - **AI quotas:** authentication blocks anonymous requests, but there is no owner spending quota. Authorized reading, re-annotation, sync and companion requests can still incur provider spend. Saving a key also starts a paced [catch-up](operations.md#catching-up-after-a-key-is-saved) of work skipped without one, which spends on that reader's key.
 - **Older skipped articles:** articles skipped for lack of a key before skip reasons were recorded aren't caught up automatically; use **Re-annotate** on each.
 - **Shared dev/live backend:** the hosted reader uses a Convex development deployment. Separate it with an explicit backup and migration plan.

@@ -78,6 +78,10 @@ Set these values on the Convex deployment. Keep secrets off the web client. [Dev
 | `READWISE_APPROVED` | Set to `true` to enable Readwise for other readers. Check the [sync behaviour](operations.md#readwise-sync) first. |
 | `INSTAPAPER_CLIENT_ID`, `INSTAPAPER_CLIENT_SECRET` and `SITE_URL` | Register `SITE_URL/api/instapaper/callback`. The owner can instead use a personal access token. For other readers, obtain [Instapaper’s approval](https://www.instapaper.com/developers/overview/authentication) for the application, then enable OAuth with `INSTAPAPER_APPROVED=true`. |
 
+The hosted reader accepts keys for `openrouter`, `openai` and `anthropic`, and speech from `openrouter`, `xai` and `deepgram`. The owner of an installation can use the same services without approval. To stop other readers from using their connections, remove the provider from the list. Their saved keys stay, and Lyrid does not use them.
+
+Without a text provider, a reader on the website sees a short note above each article and a **Connect a service** button where a feature needs one. See [the reader guide](reader-guide.md#choose-an-article).
+
 Leave approvals empty or false for other readers until the operator has checked the relevant contracts, sensitive data terms and downstream services. Apps that use a model router must check the providers it can select. Permission from the reader is a separate step. A previously saved key requires **Allow this key**. Old ChatGPT grants require a new sign-in. A reader can remove a disabled connection.
 
 Before opening access, run the [App Store checks](app-store-review.md). Check actual provider availability, billing, retention and revocation with disposable accounts. Automated provider checks use fixtures. They do not establish production entitlements or voice quality.

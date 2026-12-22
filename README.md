@@ -1,6 +1,6 @@
 # Lyrid
 
-A personal reading desk with contextual margin notes, notes and a searchable library.
+A personal reading desk with contextual margin notes, notes and a searchable library. See what it does at [lyrid.planetaryescape.xyz](https://lyrid.planetaryescape.xyz).
 
 Choose a reading window, continue an article, or find something by asking for it. While reading, explain a passage, follow connections to your notes, save highlights, or record what stayed with you. RSS, pasted links, optional Readwise Reader sync and articles sent from other apps feed the same library. The website keeps your unread library on each device, so you can [read and annotate without a connection](docs/mobile-and-pwa.md#read-and-write-offline).
 
@@ -72,6 +72,7 @@ bun run build
 - [Understand the architecture](ARCHITECTURE.md)
 - [Product boundaries](PRODUCT.md) and [recorded decisions](docs/decisions.md)
 - [Web design conventions](apps/web/DESIGN.md)
+- [Change or release the public website](apps/site/README.md)
 - [Deploy, verify and troubleshoot](docs/operations.md)
 - [Remaining limitations](docs/limitations.md)
 
