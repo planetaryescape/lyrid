@@ -119,8 +119,8 @@ export function OwnerOnboarding() {
       return (
         <OwnerSetupFrame title="Your reader is ready">
           <p className="mb-6 text-sm text-[var(--reader-muted)]">
-            You’re the owner. Add reading whenever you like, and invite other
-            readers from Readers. AI setup is optional.
+            You’re the owner. Add reading whenever you like. Other people can
+            create accounts on the sign-in page. AI setup is optional.
           </p>
           <Link href="/library" className="app-button w-full">
             Open my library
@@ -137,8 +137,8 @@ export function OwnerOnboarding() {
       return (
         <OwnerSetupFrame title="This setup is for the reader owner">
           <p className="mb-6 text-sm text-[var(--reader-muted)]">
-            Your invited account already has its own library. You don’t need to
-            claim this reader.
+            Your account already has its own library. You don’t need to claim
+            this reader.
           </p>
           <Link href="/library" className="app-button w-full">
             Open my library

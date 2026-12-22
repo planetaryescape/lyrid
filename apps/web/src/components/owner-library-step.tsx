@@ -31,7 +31,7 @@ export function OwnerLibraryStep({
     >
       <p className="mb-6 text-sm text-[var(--reader-muted)]">
         Start with a library you already have, a link, or a PDF or EPUB. You can
-        read without setting up AI. Integrations and invitations can wait.
+        read without setting up AI. Integrations can wait.
       </p>
       <div className="space-y-3" aria-busy={busy}>
         <button

@@ -1,15 +1,12 @@
 "use client";
 import { api } from "@lyrid/backend/convex/_generated/api";
 import type { ConvexReactClient } from "convex/react";
-import { useConvexAuth, useMutation, useQuery } from "convex/react";
-import { ConvexError } from "convex/values";
+import { useConvexAuth, useQuery } from "convex/react";
 import { Fingerprint, LockKeyhole } from "lucide-react";
 import { usePathname } from "next/navigation";
 import {
   type CSSProperties,
-  type Dispatch,
   type ReactNode,
-  type SetStateAction,
   useCallback,
   useEffect,
   useId,
@@ -26,7 +23,7 @@ import { OwnerRegistration } from "@/components/owner-registration";
 import { PageGoalCelebration } from "@/components/page-goal";
 import { ReaderOpening } from "@/components/reader-opening";
 import { ReaderServer } from "@/components/reader-server";
-import { SourceLink } from "@/components/source-link";
+import { SelfHostChoice } from "@/components/self-host-choice";
 import { StartupWait } from "@/components/startup-wait";
 import { UnclaimedReader } from "@/components/unclaimed-reader";
 import { authClient } from "@/lib/auth-client";
@@ -57,32 +54,17 @@ function preloadShell() {
   ]);
 }
 
-export const ALREADY_SIGNED_IN =
-  "You're already signed in. Sign out to use an invite link.";
+export const ALREADY_SIGNED_IN = "You're already signed in.";
 
 export interface FragmentTokens {
   invite: string;
   setup: string;
 }
 
-interface AccessRequestDraft {
-  email: string;
-  name: string;
-  note: string;
-}
-
-type AccessRequestDraftUpdater = Dispatch<
-  SetStateAction<AccessRequestDraft | null>
->;
-
-interface AccessRequestDraftState {
-  requestDraft: AccessRequestDraft | null;
-  onRequestDraftChange: AccessRequestDraftUpdater;
-}
-
 /**
- * Takes the one-time #invite= and #setup= tokens from the URL and removes
- * the fragment, keeping the path and query, so they never linger in history.
+ * Takes the #setup= token, or an #invite= from an older link, and removes the
+ * fragment, keeping the path and query, so neither lingers in history. An old
+ * invite only opens the sign-up form.
  */
 export function takeFragmentTokens(
   win: Pick<Window, "location" | "history">,
@@ -110,11 +92,6 @@ export function AuthGate({
   const { settings } = useReaderSettings();
   useReaderTheme(settings);
   const pathname = usePathname();
-  // This gate stays mounted across public notices and background auth checks.
-  // Keep only the access-request draft here, never passwords or browser storage.
-  const [requestDraft, setRequestDraft] = useState<AccessRequestDraft | null>(
-    null,
-  );
   // Only these static notices are public; every reading route stays gated.
   if (
     pathname === "/support" ||
@@ -125,13 +102,7 @@ export function AuthGate({
   )
     return children;
   return (
-    <ReaderAccessGate
-      convexClient={convexClient}
-      requestDraft={requestDraft}
-      onRequestDraftChange={setRequestDraft}
-    >
-      {children}
-    </ReaderAccessGate>
+    <ReaderAccessGate convexClient={convexClient}>{children}</ReaderAccessGate>
   );
 }
 
@@ -141,12 +112,10 @@ const OPEN_SAVED_COPY_AFTER_MS = 6_000;
 function ReaderAccessGate({
   children,
   convexClient,
-  requestDraft,
-  onRequestDraftChange,
 }: {
   children: ReactNode;
   convexClient: ConvexReactClient | null;
-} & AccessRequestDraftState) {
+}) {
   const pathname = usePathname();
   const { settings } = useReaderSettings();
   const { isAuthenticated, isLoading } = useConvexAuth();
@@ -155,9 +124,6 @@ function ReaderAccessGate({
     null,
   );
   useEffect(() => setCachedSession(readOfflineSessionHint()), []);
-  useEffect(() => {
-    if (isAuthenticated) onRequestDraftChange(null);
-  }, [isAuthenticated, onRequestDraftChange]);
   // Better Auth's own answer: a session here while Convex says signed out
   // means a token fetch failed, not that the reader signed out
   const { data: session, refetch } = authClient.useSession();
@@ -223,7 +189,6 @@ function ReaderAccessGate({
   const checked = useRef(false);
   useEffect(() => {
     if (!fragment || isLoading) return;
-    // An invite opened while signed in is never sent anywhere
     if (!checked.current && isAuthenticated && fragment.invite)
       toast(ALREADY_SIGNED_IN);
     checked.current = true;
@@ -331,8 +296,8 @@ function ReaderAccessGate({
           <p className="font-serif text-2xl mb-10">Lyrid</p>
           <h1 className="font-serif text-3xl mb-3">No access right now</h1>
           <p className="text-sm text-[var(--reader-muted)] mb-7">
-            This account can't open the reader. It may have been disabled, or it
-            was never approved. Sign out to use a different account.
+            This account can't open the reader. The owner may have turned it
+            off. Sign out to use a different account.
           </p>
           <button
             className="app-button w-full"
@@ -343,13 +308,7 @@ function ReaderAccessGate({
         </div>
       </main>
     );
-  return (
-    <SignIn
-      fragment={fragment}
-      requestDraft={requestDraft}
-      onRequestDraftChange={onRequestDraftChange}
-    />
-  );
+  return <SignIn fragment={fragment} />;
 }
 
 /** How long a reconnect waits before trying by itself. */
@@ -425,15 +384,10 @@ function Reconnect() {
   );
 }
 
-function SignIn({
-  fragment,
-  requestDraft,
-  onRequestDraftChange,
-}: { fragment: FragmentTokens | null } & AccessRequestDraftState) {
+function SignIn({ fragment }: { fragment: FragmentTokens | null }) {
   const availability = useQuery(api.ownerSetup.availability, {});
   const [setup, setSetup] = useState("");
-  const [invite, setInvite] = useState("");
-  const [requesting, setRequesting] = useState(requestDraft !== null);
+  const [joining, setJoining] = useState(false);
   const [passwordForm, setPasswordForm] = useState(false);
   const [factor, setFactor] = useState(false);
   const [backup, setBackup] = useState(false);
@@ -446,13 +400,12 @@ function SignIn({
   const formErrorId = useId();
   useEffect(() => {
     if (!fragment) return;
-    const invited = fragment.invite;
-    const owner = invited ? "" : fragment.setup;
-    if (invited) setInvite(invited);
-    if (owner) setSetup(owner);
-    if (invited || owner) setPasswordForm(true);
+    if (fragment.setup) setSetup(fragment.setup);
+    else if (fragment.invite) setJoining(true);
+    if (fragment.setup || fragment.invite) setPasswordForm(true);
   }, [fragment]);
-  const signingUp = Boolean(setup || invite);
+  const signUpsOpen = availability?.signUpsOpen === true;
+  const signingUp = joining && signUpsOpen;
   useEffect(() => {
     if (!passwordForm || signingUp || factor) return;
     if (
@@ -473,16 +426,15 @@ function SignIn({
   }, [passwordForm, signingUp, factor]);
   const formRef = useRef<HTMLFormElement>(null);
   const passkeyRef = useRef<HTMLButtonElement>(null);
-  const step =
-    requesting && !signingUp
-      ? "request"
-      : factor
-        ? backup
-          ? "recovery"
-          : "authenticator"
-        : passwordForm
-          ? "password"
-          : "passkey";
+  const step = signingUp
+    ? "join"
+    : factor
+      ? backup
+        ? "recovery"
+        : "authenticator"
+      : passwordForm
+        ? "password"
+        : "passkey";
   const previousStep = useRef(step);
   useEffect(() => {
     // Move focus only when the reader changes steps, not on load or errors.
@@ -538,19 +490,11 @@ function SignIn({
           ? await authClient.signUp.email({
               email,
               password,
-              name: invite ? name || email : "Reader owner",
-              fetchOptions: {
-                headers: invite
-                  ? { "x-reader-invite": invite }
-                  : { "x-reader-setup": setup },
-              },
+              name: name || email,
             })
           : await authClient.signIn.email({ email, password });
         if (result.error) {
-          if (signingUp)
-            showIssue(
-              registrationFailure(result.error, invite ? "invite" : "owner"),
-            );
+          if (signingUp) showIssue(registrationFailure(result.error, "reader"));
           else
             setError(
               "Couldn't sign in. Check your email and password, or try your passkey.",
@@ -563,10 +507,7 @@ function SignIn({
           result.data.twoFactorRedirect
         )
           setFactor(true);
-        else {
-          setSetup("");
-          setInvite("");
-        }
+        else setJoining(false);
       }
     } catch {
       setError(
@@ -589,24 +530,13 @@ function SignIn({
         onCreated={() => setSetup("")}
       />
     );
-  if (!invite && availability === undefined)
+  if (availability === undefined)
     return (
       <main id="main-content" tabIndex={-1} className="auth-screen">
         <p role="status">Checking this reader…</p>
       </main>
     );
-  if (!invite && availability?.claimed === false) return <UnclaimedReader />;
-  if (requesting && !signingUp)
-    return (
-      <RequestAccess
-        initialDraft={requestDraft}
-        onDraftChange={onRequestDraftChange}
-        onBack={() => {
-          onRequestDraftChange(null);
-          setRequesting(false);
-        }}
-      />
-    );
+  if (!availability.claimed) return <UnclaimedReader />;
   return (
     <main
       id="main-content"
@@ -617,22 +547,20 @@ function SignIn({
         <p className="font-serif text-2xl mb-10">Lyrid</p>
         <LockKeyhole size={24} className="mb-4 text-[var(--reader-muted)]" />
         <h1 className="font-serif text-3xl mb-3">
-          {invite
-            ? "Set up your reader"
-            : setup
-              ? "Make this reader yours"
-              : factor
-                ? "One more check"
-                : "Your reading desk"}
+          {signingUp
+            ? "Create your account"
+            : factor
+              ? "One more check"
+              : "Your reading desk"}
         </h1>
         <p className="text-sm text-[var(--reader-muted)] mb-7">
           {signingUp
-            ? "Choose your fallback password. Add a passkey after signing in for quicker access next time."
+            ? "Save your password in a password manager, because Lyrid can't reset it by email. You can add a passkey after you sign in."
             : factor
               ? "Enter your authenticator code, or use a saved recovery code."
               : "Sign in to return to your articles and notes."}
         </p>
-        {!passwordForm && !factor && (
+        {!signingUp && !passwordForm && !factor && (
           <button
             ref={passkeyRef}
             disabled={busy}
@@ -659,7 +587,7 @@ function SignIn({
             {busy ? "Signing in…" : "Continue with a passkey"}
           </button>
         )}
-        {(passwordForm || factor) && (
+        {(signingUp || passwordForm || factor) && (
           <form
             ref={formRef}
             onSubmit={submit}
@@ -686,7 +614,7 @@ function SignIn({
               </label>
             ) : (
               <>
-                {invite && (
+                {signingUp && (
                   <label className="block text-sm">
                     Your name
                     <input
@@ -747,13 +675,11 @@ function SignIn({
             <button className="app-button w-full" disabled={busy}>
               {busy
                 ? "Please wait…"
-                : invite
+                : signingUp
                   ? "Create my account"
-                  : setup
-                    ? "Claim my reader"
-                    : factor
-                      ? "Verify and sign in"
-                      : "Sign in"}
+                  : factor
+                    ? "Verify and sign in"
+                    : "Sign in"}
             </button>
           </form>
         )}
@@ -776,17 +702,23 @@ function SignIn({
                 : "Use email and password"}
           </button>
         )}
-        {!signingUp && !factor && (
+        {signUpsOpen && !factor && (
           <button
+            type="button"
             disabled={busy}
-            className="min-h-11 w-full text-sm text-[var(--reader-muted)]"
+            className={
+              signingUp
+                ? "min-h-11 w-full text-sm text-[var(--reader-muted)] mt-2"
+                : "app-button secondary w-full mt-2"
+            }
             onClick={() => {
-              onRequestDraftChange({ email: "", name: "", note: "" });
-              setRequesting(true);
+              setJoining(!signingUp);
+              setPasswordForm(false);
               setError("");
+              setErrorField(null);
             }}
           >
-            Request access
+            {signingUp ? "Back to sign in" : "Create an account"}
           </button>
         )}
         {!signingUp && !factor && <ReaderServer disabled={busy} />}
@@ -800,148 +732,7 @@ function SignIn({
           </p>
         )}
       </div>
-      <SourceLink className="mt-10" />
-      <LegalFooter />
-    </main>
-  );
-}
-
-export function RequestAccess({
-  onBack,
-  initialDraft,
-  onDraftChange,
-}: {
-  onBack: () => void;
-  initialDraft?: AccessRequestDraft | null;
-  onDraftChange?: AccessRequestDraftUpdater;
-}) {
-  const request = useMutation(api.waitlist.request);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [done, setDone] = useState("");
-  const errorId = useId();
-  const emailRef = useRef<HTMLInputElement>(null);
-  useEffect(() => emailRef.current?.focus(), []);
-  async function submit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setBusy(true);
-    setError("");
-    const fields = new FormData(event.currentTarget);
-    const submittedDraft = initialDraft ?? null;
-    try {
-      const result = await request({
-        email: String(fields.get("email") ?? ""),
-        name: String(fields.get("name") ?? ""),
-        note: String(fields.get("note") ?? "") || undefined,
-      });
-      // A later request or edit must not be cleared by this completion.
-      onDraftChange?.((current) =>
-        current === submittedDraft ? null : current,
-      );
-      setDone(result.message);
-    } catch (e) {
-      setError(
-        e instanceof ConvexError && typeof e.data === "string"
-          ? e.data
-          : "Couldn't send your request. Try again.",
-      );
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <main
-      id="main-content"
-      tabIndex={-1}
-      className="auth-screen bg-[var(--reader-bg)] text-[var(--reader-fg)]"
-    >
-      <div className="w-full max-w-sm">
-        <p className="font-serif text-2xl mb-10">Lyrid</p>
-        <h1 className="font-serif text-3xl mb-3">Request access</h1>
-        {done ? (
-          <p role="status" className="text-sm mb-7">
-            {done}
-          </p>
-        ) : (
-          <>
-            <p className="text-sm text-[var(--reader-muted)] mb-7">
-              Lyrid is a small, invite-only reader. Leave your details and the
-              owner may send you an invite.
-            </p>
-            <form
-              onSubmit={submit}
-              onInput={(event) => {
-                const fields = new FormData(event.currentTarget);
-                onDraftChange?.({
-                  email: String(fields.get("email") ?? ""),
-                  name: String(fields.get("name") ?? ""),
-                  note: String(fields.get("note") ?? ""),
-                });
-              }}
-              className="space-y-4"
-            >
-              <label className="block text-sm">
-                Email
-                <input
-                  ref={emailRef}
-                  className="app-input mt-2"
-                  name="email"
-                  type="email"
-                  autoComplete="email"
-                  defaultValue={initialDraft?.email ?? ""}
-                  maxLength={254}
-                  aria-invalid={Boolean(error) || undefined}
-                  aria-describedby={error ? errorId : undefined}
-                  required
-                />
-              </label>
-              <label className="block text-sm">
-                Name
-                <input
-                  className="app-input mt-2"
-                  name="name"
-                  autoComplete="name"
-                  defaultValue={initialDraft?.name ?? ""}
-                  maxLength={100}
-                  aria-invalid={Boolean(error) || undefined}
-                  aria-describedby={error ? errorId : undefined}
-                  required
-                />
-              </label>
-              <label className="block text-sm">
-                What you'd like to read with it{" "}
-                <span className="text-[var(--reader-muted)]">(optional)</span>
-                <textarea
-                  className="app-input mt-2"
-                  name="note"
-                  defaultValue={initialDraft?.note ?? ""}
-                  rows={3}
-                  maxLength={500}
-                />
-              </label>
-              <button className="app-button w-full" disabled={busy}>
-                {busy ? "Sending…" : "Request access"}
-              </button>
-            </form>
-          </>
-        )}
-        <button
-          className="min-h-11 w-full text-sm text-[var(--reader-muted)] mt-2"
-          onClick={onBack}
-        >
-          Back to sign in
-        </button>
-        {error && (
-          <p
-            id={errorId}
-            role="alert"
-            className="mt-4 text-sm text-[var(--reader-fg)]"
-          >
-            {error}
-          </p>
-        )}
-      </div>
-      <SourceLink className="mt-10" />
+      <SelfHostChoice signUpsOpen={signUpsOpen} className="mt-10" />
       <LegalFooter />
     </main>
   );

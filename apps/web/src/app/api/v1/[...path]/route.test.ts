@@ -22,7 +22,7 @@ describe("public API v1 proxy", () => {
     vi.stubEnv("NEXT_PUBLIC_CONVEX_SITE_URL", "");
     vi.stubEnv("NEXT_PUBLIC_CONVEX_URL", "");
     const res = await GET(
-      new Request("https://reader.bhekani.com/api/v1/articles"),
+      new Request("https://reader.example.com/api/v1/articles"),
       ctx,
     );
     expect(res.status).toBe(503);
@@ -32,7 +32,7 @@ describe("public API v1 proxy", () => {
 
   it("rejects oversized POST payloads by UTF-8 byte length with no-store", async () => {
     const res = await POST(
-      new Request("https://reader.bhekani.com/api/v1/articles", {
+      new Request("https://reader.example.com/api/v1/articles", {
         method: "POST",
         headers: { "content-length": "3000000" },
         body: "{}",
@@ -46,7 +46,7 @@ describe("public API v1 proxy", () => {
 
   it("forwards valid requests with Cache-Control: no-store", async () => {
     const res = await POST(
-      new Request("https://reader.bhekani.com/api/v1/articles?limit=10", {
+      new Request("https://reader.example.com/api/v1/articles?limit=10", {
         method: "POST",
         headers: { Authorization: "Bearer mrg_test" },
         body: '{"url":"https://example.com"}',
@@ -64,7 +64,7 @@ describe("public API v1 proxy", () => {
   it("forwards nested highlight delete and PDF upload URL paths", async () => {
     const del = await DELETE(
       new Request(
-        "https://reader.bhekani.com/api/v1/articles/art1/highlights/hl1",
+        "https://reader.example.com/api/v1/articles/art1/highlights/hl1",
         {
           method: "DELETE",
           headers: { Authorization: "Bearer mrg_test" },
@@ -83,7 +83,7 @@ describe("public API v1 proxy", () => {
     );
 
     const pdf = await POST(
-      new Request("https://reader.bhekani.com/api/v1/pdfs/upload-url", {
+      new Request("https://reader.example.com/api/v1/pdfs/upload-url", {
         method: "POST",
         headers: { Authorization: "Bearer mrg_test" },
         body: '{"sha256":"abc","size":10}',

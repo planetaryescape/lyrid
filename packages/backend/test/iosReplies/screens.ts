@@ -63,9 +63,6 @@ export async function openScreens(
     "tagMerge:pending",
     "userSettings:getModels",
     "userSettings:getSpeechVoice",
-    "waitlist:listInvites",
-    "waitlist:listRequests",
-    "waitlist:pendingCount",
   ])
     await query(path);
 

@@ -1,35 +1,9 @@
-import { api } from "../../convex/_generated/api";
-import type { Id } from "../../convex/_generated/dataModel";
 import { addReader } from "../owner";
 import { at, type SampleAccount, staySignedIn } from "./harness";
 
-type Requests = {
-  pending: { _id: Id<"accessRequests">; email: string }[];
-};
-
 export async function admitPeople(account: SampleAccount) {
-  const { t, reply, call } = account;
+  const { t } = account;
   at("2026-05-12", "11:00");
-  const asks = [
-    { name: "Sample Reader One", email: "one@example.com" },
-    { name: "Sample Reader Two", email: "two@example.com" },
-    {
-      name: "Sample Reader Three",
-      email: "three@example.com",
-      note: "I keep a notebook beside every gauge I own.",
-    },
-    { name: "Sample Reader Four", email: "four@example.com" },
-  ];
-  for (const ask of asks) await t.mutation(api.waitlist.request, ask);
-  const { pending } = await call<Requests>("query", "waitlist:listRequests");
-  const asked = (email: string) => {
-    const found = pending.find((row) => row.email === email);
-    if (!found) throw new Error(`${email} did not ask`);
-    return { requestId: found._id };
-  };
-  await reply("action", "waitlist:approve", asked("one@example.com"));
-  await call("action", "waitlist:approve", asked("four@example.com"));
-  await reply("mutation", "waitlist:decline", asked("two@example.com"));
   await addReader(t as never, {
     email: "paused@example.com",
     status: "disabled",

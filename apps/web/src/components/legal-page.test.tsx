@@ -1,9 +1,14 @@
 // @vitest-environment happy-dom
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import PrivacyPage, { metadata as privacyMetadata } from "@/app/privacy/page";
 import SupportPage, { metadata as supportMetadata } from "@/app/support/page";
 import TermsPage, { metadata as termsMetadata } from "@/app/terms/page";
+
+vi.mock("@/lib/operator", () => ({
+  OPERATOR_NAME: "Sample Operator",
+  OPERATOR_EMAIL: "help@example.com",
+}));
 
 describe("public legal notices", () => {
   it("explains how the sign-in host estimates location", () => {
@@ -50,6 +55,12 @@ describe("public legal notices", () => {
     ).toBe("Lyrid Capture privacy policy");
   });
 
+  it.each([PrivacyPage, TermsPage])("names whoever runs this copy", (Page) => {
+    const html = renderToStaticMarkup(<Page />);
+    expect(html).toContain("Sample Operator");
+    expect(html).not.toMatch(/invit/i);
+  });
+
   it.each([
     [PrivacyPage, privacyMetadata, "Privacy Policy"],
     [TermsPage, termsMetadata, "Terms of Service"],
@@ -62,9 +73,6 @@ describe("public legal notices", () => {
     expect(document.querySelector('header a[href="/"]')?.textContent).toBe(
       "Lyrid",
     );
-    expect(document.querySelector("main article")?.textContent).toContain(
-      "Bhekani Khumalo",
-    );
     expect(
       document.querySelector('footer a[href="/privacy"]')?.textContent,
     ).toBe("Privacy Policy");
@@ -72,9 +80,9 @@ describe("public legal notices", () => {
       document.querySelector('footer a[href="/support"]')?.textContent,
     ).toBe("Support");
     expect(
-      document.querySelector('main a[href="mailto:lyrid@bhekani.com"]')
+      document.querySelector('main a[href="mailto:help@example.com"]')
         ?.textContent,
-    ).toBe("lyrid@bhekani.com");
+    ).toBe("help@example.com");
     expect(document.querySelector('footer a[href="/terms"]')?.textContent).toBe(
       "Terms of Service",
     );

@@ -138,11 +138,6 @@ export async function changeThings(
     readerId: readers[0]._id,
     status: "active",
   });
-  const invites = await call<{ _id: string }[]>(
-    "query",
-    "waitlist:listInvites",
-  );
-  await change("waitlist:revokeInvite", { inviteId: invites[0]._id });
   const tokens = await call<{ id: string }[]>("query", "apiTokens:list");
   await change("apiTokens:revoke", { tokenId: tokens[0].id });
   await change("speechConnections:remove", { provider: "xai" });

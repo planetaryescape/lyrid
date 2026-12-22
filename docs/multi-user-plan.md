@@ -1,5 +1,7 @@
 # Multi-user plan
 
+This plan is history. Sign-up opened to everyone on 22 December 2026, and the waitlist and invites were removed. See [access control](operations.md#access-control) for the current rules.
+
 Marginalia currently serves one owner. This plan opens it to a small set of approved readers who bring their own AI credentials. Each phase is deployable on its own and keeps the owner's library working.
 
 ## Decisions
