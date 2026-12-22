@@ -1096,6 +1096,20 @@ import XCTest
     XCTAssertEqual(catchUp?.line, "Catching up on what was saved without a key…")
   }
 
+  func testDeletingTheArticleSaysWhatGoesAndRemovesItsCopy() async throws {
+    let story = try await read()
+    let article = try XCTUnwrap(story.sync?.article)
+    let preview: DeletionPreview? = try await account.query(
+      "articles:deletionPreview", ["articleId": article])
+    XCTAssertEqual(
+      preview?.marks(unsent: 0), "This also deletes 2 highlights, 2 notes, 3 saved answers and 1 reflection.")
+    XCTAssertNil(preview?.sources)
+    try await account.delete(article)
+    XCTAssertEqual(sent("articles:remove").map { $0["articleId"] as? String }, [article])
+    XCTAssertEqual(library.stories, [])
+    XCTAssertEqual(account.deletedArticles, [article])
+  }
+
   func testAnUploadedBookReachesTheDesk() async throws {
     let desk = DeskImport()
     await desk.load(account)

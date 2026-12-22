@@ -334,6 +334,20 @@ enum ReaderError: String, LocalizedError {
     return (removed, kept)
   }
 
+  func held(_ article: String, for owner: String) -> [Story] {
+    (stories + hidden + twins).filter { $0.copies(article, for: owner) }
+  }
+
+  func erase(_ article: String, for owner: String) async throws {
+    let leaving = held(article, for: owner)
+    guard !leaving.isEmpty else { return }
+    stories.removeAll { $0.copies(article, for: owner) }
+    hidden.removeAll { $0.copies(article, for: owner) }
+    twins.removeAll { $0.copies(article, for: owner) }
+    try persist()
+    await PictureShelf.shared.forget(leaving, keeping: stories + hidden + twins)
+  }
+
   func save() {
     guard store != nil || !stories.isEmpty else { return }
     do {

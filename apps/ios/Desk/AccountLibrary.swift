@@ -64,6 +64,9 @@ struct AccountLibrary: View {
       }.id(account.owner)
     }
     .onChange(of: request) { if request != nil { path = [] } }
+    .onChange(of: account.deletedArticles) { _, deleted in
+      path.removeAll { deleted.contains($0.id) }
+    }
     .onChange(of: account.owner, initial: true) { _, owner in
       if lastOwner != owner {
         path = []
@@ -158,6 +161,10 @@ private struct AccountShelves: View {
       request = nil
     }
     .onChange(of: term) { if term.isEmpty { tagged = false } }
+    .onChange(of: account.deletedArticles) { _, deleted in
+      if archived.map({ deleted.contains($0.id) }) == true { archived = nil }
+      refresh()
+    }
     .sheet(item: $editing) { row in
       ShelfActions(owner: owner, row: row) { action, stamp in
         if action == .archive {

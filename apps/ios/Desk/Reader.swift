@@ -519,6 +519,12 @@ struct Reader: View {
         }.escape { panels.current = nil }
       }
     case .keys: KeySheet()
+    case .delete:
+      ArticleDeletion(story: story) {
+        let reading = player.story?.remoteID.map { OfflineCopies.part($0).article }
+        if reading != nil, reading == story.sync?.article { player.stop() }
+        panels.close { dismiss() }
+      }
     case .ask:
       ArticleAsk(
         story: $story, conversations: conversations, question: question(-1), jump: jump,
@@ -681,7 +687,10 @@ struct Reader: View {
         $0.unit == nil && account.owner == story.accountID ? alongside.writing : nil
       },
       adding: canAddNotes ? alongside.writing : nil,
-      article: story.sync?.article, url: story.url,
+      article: story.sync?.article,
+      deletion: story.canBeDeleted
+        ? "Delete \(story.sync?.unit == nil ? "article" : "book")…" : nil,
+      url: story.url,
       paragraphs: story.url == nil ? story.paragraphs : [], away: trail.last.map(wayBackTitle),
       landmarks: landmarks.prefix(5).map { .init(id: $0, title: landmarkTitle($0)) })
   }

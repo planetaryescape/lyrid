@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum ReaderPanel: Identifiable {
-  case options, map, style, chapters, ask, notes, unsubscribe, study, keys
+  case options, map, style, chapters, ask, notes, unsubscribe, study, keys, delete
   case passage(Passage)
   case define(Passage)
   case remark(Annotation)
@@ -22,6 +22,7 @@ enum ReaderPanel: Identifiable {
     case .unsubscribe: "unsubscribe"
     case .study: "study"
     case .keys: "keys"
+    case .delete: "delete"
     case .word(let passage): "word:\(passage.id)"
     case .passage(let passage): "passage:\(passage.id)"
     case .define(let passage): "define:\(passage.id)"

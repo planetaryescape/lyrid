@@ -273,6 +273,31 @@ import XCTest
     XCTAssertTrue(app.navigationBars.buttons["Reading style"].isHittable)
   }
 
+  func testAnArticleIsDeletedAfterAQuestion() throws {
+    try start()
+    read()
+    option("Delete article…")
+    see("This permanently deletes the article from your library.")
+    settled("delete")
+    app.navigationBars.buttons["Keep"].tap()
+    XCTAssertTrue(app.navigationBars.buttons["Reading style"].waitForExistence(timeout: 6))
+    option("Delete article…")
+    see("This permanently deletes the article from your library.")
+    tap("Delete article")
+    see("How much time do you have?")
+    XCTAssertTrue(app.navigationBars.buttons["Reading style"].waitForNonExistence(timeout: 6))
+  }
+
+  func testDeletingWithoutAConnectionAsksToReconnect() throws {
+    try start(failing: "articles:deletionPreview")
+    read()
+    option("Delete article…")
+    see("Reconnect to delete this article.")
+    picture("delete-offline")
+    XCTAssertTrue(app.buttons["Try again"].isHittable)
+    XCTAssertFalse(app.collectionViews.buttons["Delete article"].exists)
+  }
+
   func testTheDeskFindsATopicAndTheMapOpens() throws {
     try start()
     write("harbour\n", in: "Find an article by topic, or paste a link")

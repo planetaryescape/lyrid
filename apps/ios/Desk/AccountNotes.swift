@@ -513,6 +513,12 @@ private struct AccountNotesDeck: View {
           }
       }
     }
+    .onChange(of: account.deletedArticles) {
+      mapModel.markDirty()
+      Task {
+        if list { await notebook.refresh() } else { await mapModel.revalidate(account) }
+      }
+    }
   }
 }
 

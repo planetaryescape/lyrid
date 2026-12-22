@@ -188,6 +188,7 @@ struct OfflineDesk: View {
       choose(choice)
     }
     .onChange(of: query) { failure = nil }
+    .onChange(of: account.deletedArticles) { reading += 1 }
     .onChange(of: phase) { _, value in
       guard value == .active, let ask else { return }
       if ask.resting || picks.deal.phase == .failed { reading += 1 }
