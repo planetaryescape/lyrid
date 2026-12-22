@@ -84,6 +84,10 @@ Run at the repository root:
 | `bun run test` | Script tests (`scripts/deep-study`, `scripts/owner-setup`, `scripts/apple-books`), then web tests, backend pure/mutation tests and indexer tests |
 | `bun run check` | Lint → typecheck → tests |
 | `bun run build` | Production Next.js build |
+| `bun run dev:vinext` | Runs the web app with vinext, the build for Cloudflare Workers |
+| `bun run build:vinext` | Production vinext build. See [Cloudflare deployment](operations.md#cloudflare-deployment) |
+| `bun run infra:dev` | Runs the Alchemy stack in its `dev` stage, with the root `.env.local` |
+| `bun run infra:plan` | Shows what a Cloudflare deployment would change. Run it before `bun run infra:deploy` |
 
 The Chromium capture client builds as part of the workspace build. Its unpacked
 installation, privacy limits, durable outbox and disposable smoke procedure are

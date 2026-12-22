@@ -1,6 +1,6 @@
 # The iPhone and iPad app cannot delete an article
 
-Status: done 2026-12-22 in version 1.3 (build 33). Found the same day while the website got **Delete article…**. The text below describes the app before the change.
+Status: done 2026-12-22. Apple approved it in version 1.4 (build 34), which replaced 1.3 (build 33) before review. Found the same day while the website got **Delete article…**. The text below describes the app before the change.
 
 The website deletes an article through `articles.remove` and shows what goes with it from `articles.deletionPreview`. The app has no control for this. A reader who uses only the app must open the website to delete an article.
 
