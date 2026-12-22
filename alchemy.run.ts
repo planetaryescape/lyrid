@@ -22,10 +22,10 @@ export default Alchemy.Stack(
       ),
       "NEXT_PUBLIC_CONVEX_SITE_URL",
     );
-    const operatorName = yield* Config.string("NEXT_PUBLIC_OPERATOR_NAME").pipe(
+    const operatorName = yield* Config.String("NEXT_PUBLIC_OPERATOR_NAME").pipe(
       Config.withDefault(""),
     );
-    const operatorEmail = yield* Config.string(
+    const operatorEmail = yield* Config.String(
       "NEXT_PUBLIC_OPERATOR_EMAIL",
     ).pipe(Config.withDefault(""));
     const hostname = Schema.String.check(
