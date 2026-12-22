@@ -1,3 +1,5 @@
+import { cn } from "@/lib/utils";
+
 // The five control roles for settings pages. Settings controls use these,
 // not ad hoc button styles, so every settings page reads the same.
 
@@ -13,7 +15,7 @@ export const quietControl =
 export const destructiveControl = `${quietControl} text-[var(--reader-fg-soft)]`;
 
 /** The confirming half of a destructive action. */
-export const confirmControl = `${quietControl} text-[var(--danger)]`;
+export const confirmControl = cn(quietControl, "text-[var(--danger)]");
 
 /** Inline links such as "Details" and "import an OPML file". */
 export const textControl =
