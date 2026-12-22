@@ -5,8 +5,7 @@ import XCTest
     try start(signedIn: false)
     account("Sign in")
     for (step, name) in [
-      ("Use email and password", "sign-in-email"), ("I have an invite", "sign-in-invite"),
-      ("Request access", "sign-in-request"),
+      ("Use email and password", "sign-in-email"), ("Create an account", "sign-in-join"),
     ] {
       tap(step)
       settled(name)

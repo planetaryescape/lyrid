@@ -95,8 +95,7 @@ async function signedInReader(
 }
 
 const CORS_HEADERS = {
-  "Access-Control-Allow-Origin":
-    process.env.SITE_URL ?? "https://reader.bhekani.com",
+  "Access-Control-Allow-Origin": siteUrl(),
   "Access-Control-Allow-Methods": "POST, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type, Authorization",
   "Access-Control-Expose-Headers": "X-Companion-Model, Server-Timing",

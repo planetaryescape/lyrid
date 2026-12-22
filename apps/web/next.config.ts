@@ -1,13 +1,33 @@
 import type { NextConfig } from "next";
 
+export function localBackendSources(
+  urls: (string | undefined)[] = [
+    process.env.NEXT_PUBLIC_CONVEX_URL,
+    process.env.NEXT_PUBLIC_CONVEX_SITE_URL,
+  ],
+) {
+  const hosts = urls.flatMap((value) => {
+    const url = value && URL.canParse(value.trim()) && new URL(value.trim());
+    return url &&
+      url.protocol === "http:" &&
+      ["127.0.0.1", "localhost"].includes(url.hostname)
+      ? [url.host]
+      : [];
+  });
+  const http = hosts.map((host) => ` http://${host}`).join("");
+  return { http, all: http + hosts.map((host) => ` ws://${host}`).join("") };
+}
+
+const local = localBackendSources();
+
 const contentSecurityPolicy = [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'",
   "style-src 'self' 'unsafe-inline' https://cdn.youversion.com",
-  "img-src 'self' https: data: blob:",
+  `img-src 'self' https: data: blob:${local.http}`,
   "font-src 'self' data: https://cdn.youversion.com",
-  "media-src 'self' https: blob: data:",
-  "connect-src 'self' https: wss:",
+  `media-src 'self' https: blob: data:${local.http}`,
+  `connect-src 'self' https: wss:${local.all}`,
   "worker-src 'self' blob:",
   "frame-ancestors 'none'",
   "object-src 'none'",

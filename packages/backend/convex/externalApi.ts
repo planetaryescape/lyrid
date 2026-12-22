@@ -18,6 +18,7 @@ import {
 } from "./lib/externalApi";
 import { articleUse, deleteArticle } from "./lib/feedRemoval";
 import { importLibraryActive } from "./lib/importJobs";
+import { spendDocumentAllowance } from "./lib/openSignUpLimits";
 import {
   anchorQuoteInHtml,
   extractParagraphs,
@@ -472,6 +473,12 @@ export const generateExternalPdfUploadUrl = internalMutation({
         ok: false as const,
         reason: "rate_limited" as const,
         error: READER_LIMITS.pdfImport.message,
+      };
+    if (!(await spendDocumentAllowance(ctx, args.userId)))
+      return {
+        ok: false as const,
+        reason: "rate_limited" as const,
+        error: READER_LIMITS.documentsMonthly.message,
       };
     await ctx.db.insert("uploadGrants", {
       userId: args.userId,

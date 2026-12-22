@@ -153,7 +153,9 @@ export const openPassage = action({
 export const catalogue = action({
   args: {},
   handler: async (ctx) => {
-    await ctx.runQuery(internal.bible.requireEnabled, { userId: ctx.readerId });
+    await ctx.runQuery(internal.bible.requireLicensed, {
+      userId: ctx.readerId,
+    });
     await requireReaderLimit(ctx, ctx.readerId, "api");
     const versions = await fetchYouVersionCatalogue(sharedBibleCache(ctx));
     await ctx.runQuery(internal.bible.requireEnabled, { userId: ctx.readerId });

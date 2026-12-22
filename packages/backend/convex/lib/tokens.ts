@@ -1,4 +1,4 @@
-/** Lowercase hex SHA-256, used to store setup and invite tokens by hash only. */
+/** Lowercase hex SHA-256, used to store setup tokens by hash only. */
 export async function sha256Hex(text: string): Promise<string> {
   const digest = await crypto.subtle.digest(
     "SHA-256",
@@ -20,14 +20,11 @@ export function newToken(): string {
     .replace(/=+$/, "");
 }
 
-export function siteUrl(): string {
-  return (process.env.SITE_URL ?? "https://reader.bhekani.com").replace(
-    /\/+$/,
-    "",
-  );
-}
+export const DEFAULT_SITE_URL = "https://lyrid.localhost";
 
-export const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+export function siteUrl(): string {
+  return (process.env.SITE_URL?.trim() || DEFAULT_SITE_URL).replace(/\/+$/, "");
+}
 
 export function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
