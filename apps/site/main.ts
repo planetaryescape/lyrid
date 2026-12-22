@@ -1,56 +1,64 @@
 import { setTheScene } from "./hero/scene";
 
-type Piece = { title: string; slug: string; minutes: number };
+type Piece = { title: string; token: string; minutes: number };
 
 const pile: Record<string, Piece[]> = {
   "5": [
     {
       title: "The Ordinary Work of Love",
-      slug: "the-ordinary-work-of-love",
+      token: "xJWUA83fHeDXhgBeFnrVcy1KM_5DXup7xaLOLquPoaE",
       minutes: 3,
     },
     {
       title: "Ubudlelwano: Nourishing Connections and Community",
-      slug: "ubudlelwano-nourishing-connections",
+      token: "3apvAo_-dJc590WyQ-XwA6dVQSg6PH_C0rL9Qbdae18",
       minutes: 4,
     },
     {
       title: "Reflecting on Self-Awareness and Success",
-      slug: "reflecting-on-self-awareness-and",
+      token: "BwTZ1A_EyWJflfjDRW9V-v4qzZZ2FzlHVXcClu_kUxM",
       minutes: 4,
     },
   ],
   "10": [
     {
       title: "Creating more improves your taste",
-      slug: "creating-more-improves-your-taste",
+      token: "SjiMcxPj7hqyBWuXeEjJQ3BgMTYn3A2UIm4pclKXFIU",
       minutes: 9,
     },
-    { title: "Optimise for vibes", slug: "optimise-for-vibes", minutes: 9 },
-    { title: "Writing Is Thinking", slug: "writing-is-thinking", minutes: 7 },
+    {
+      title: "Optimise for vibes",
+      token: "RuSZ_aZVOfTk6lThnK81ClX1Z8vaBcp6OH4BSVnmrAI",
+      minutes: 9,
+    },
+    {
+      title: "Writing Is Thinking",
+      token: "ennApFRiYWKamYI6OCjL0iLI6wN6YqNy6GmiREsOtH8",
+      minutes: 7,
+    },
   ],
   "20": [
     {
       title: "Nobody wants to be the villager",
-      slug: "nobody-wants-to-be-the-villager",
+      token: "dGJU4ZhKtwNKLm8Bhlav68QycFH72OviYsKs_Bx8FRI",
       minutes: 11,
     },
     {
       title: "37 things I’ve learned in 37 years",
-      slug: "37-things-ive-learned-in-37-years",
+      token: "fsDYIk_Y97EvJE1vSMa2cBefgMlowvY43w0KRAf1IAg",
       minutes: 12,
     },
     {
       title:
         "She’s been nothing but needy. And that’s taught me a lot about love",
-      slug: "shes-been-nothing-but-needy-and-thats",
+      token: "nNdGqJ84KqDXjf6fdxr6HZTiIxxY12YJlcXX1IPXifQ",
       minutes: 14,
     },
   ],
   "30": [
     {
       title: "Traveling Makes Kings (and Exiles)",
-      slug: "traveling-makes-kings-and-exiles",
+      token: "05jQ-g1JV3EMb511YdpQDDMJPVlntcqu17ZfzXKQoEo",
       minutes: 23,
     },
   ],
@@ -216,7 +224,7 @@ another.addEventListener("click", () => {
   find("h2", panel(time)).textContent = pick.title;
   find(".meta span", panel(time)).textContent = `${pick.minutes} min`;
   find<HTMLAnchorElement>("a", panel(time)).href =
-    `https://justreflections.bhekani.com/p/${pick.slug}`;
+    `https://reader.bhekani.com/shared/${pick.token}`;
   arrive();
 });
 again.addEventListener("click", () => {
