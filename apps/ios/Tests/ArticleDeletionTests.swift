@@ -309,8 +309,9 @@ import XCTest
     XCTAssertEqual(empty.marks(unsent: 0), "You have no highlights or notes in it.")
     XCTAssertNil(empty.marks(unsent: 1))
     XCTAssertNil(empty.sources)
+    XCTAssertNil(empty.links)
     let full = try preview(
-      #""highlights":1,"userNotes":2,"companionThreads":0,"impressions":1,"reflections":1,"partial":false,"fromFeed":true,"inReader":true"#
+      #""highlights":1,"userNotes":2,"companionThreads":0,"impressions":1,"reflections":1,"partial":false,"fromFeed":true,"inReader":true,"shared":true"#
     )
     XCTAssertEqual(
       full.marks(unsent: 0),
@@ -319,6 +320,10 @@ import XCTest
       full.sources,
       "The copy in Readwise Reader stays, with its highlights. Lyrid won’t add it again from your feeds and Readwise Reader. You can still add its link yourself."
     )
+    let check = DeletionCheck(preview: full, unsent: 0, words: 0, history: false)
+    XCTAssertTrue(
+      check.facts("article").contains(
+        "\n\nIts share links stop working. Adding it again doesn’t bring them back.\n\n"))
     let many = try preview(
       #""highlights":500,"userNotes":0,"companionThreads":0,"impressions":0,"reflections":0,"partial":true,"fromFeed":true,"inReader":false"#
     )

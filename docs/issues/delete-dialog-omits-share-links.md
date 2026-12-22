@@ -1,6 +1,6 @@
 # The delete confirmation does not say that share links stop
 
-Status: open
+Status: done 2026-12-22 on the website, and in the app from version 1.4.1 (build 35). The text below describes them before the change.
 Priority: medium
 
 ## What happens

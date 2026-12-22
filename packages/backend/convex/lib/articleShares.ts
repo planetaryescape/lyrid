@@ -2,9 +2,11 @@ import { defineTable } from "convex/server";
 import { type Infer, v } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
+import { articleAddress } from "./articleUrl";
 import { DEFAULT_USER_ID } from "./constants";
 import { hasText, withText } from "./sharedText";
 import { metadataLibraryActive } from "./shelfCounts";
+import { sha256Hex } from "./tokens";
 
 export const shareLevel = v.union(
   v.literal("everything"),
@@ -20,12 +22,15 @@ export const articleShares = defineTable({
   token: v.string(),
   fullText: v.optional(v.boolean()),
   takenDownAt: v.optional(v.number()),
+  deletedArticle: v.optional(
+    v.object({ title: v.string(), identity: v.array(v.string()) }),
+  ),
   createdAt: v.number(),
 })
   .index("by_token", ["token"])
   .index("by_takenDownAt", ["takenDownAt"])
   .index("by_articleId_and_level", ["articleId", "level"])
-  .index("by_userId", ["userId"]);
+  .index("by_userId_and_takenDownAt", ["userId", "takenDownAt"]);
 
 export const reportReason = v.union(
   v.literal("copyright"),
@@ -115,21 +120,59 @@ export async function discardShare(ctx: MutationCtx, id: Id<"articleShares">) {
   await ctx.db.delete("articleShares", id);
 }
 
-export async function discardArticleShares(
-  ctx: MutationCtx,
-  articleId: Id<"articles">,
-) {
-  const shares = await ctx.db
+export const linksOf = (ctx: ReadCtx, articleId: Id<"articles">) =>
+  ctx.db
     .query("articleShares")
     .withIndex("by_articleId_and_level", (q) => q.eq("articleId", articleId))
     .collect();
-  for (const share of shares) await discardShare(ctx, share._id);
+
+export const hasOpenLinks = async (ctx: ReadCtx, articleId: Id<"articles">) =>
+  (await linksOf(ctx, articleId)).some((share) => !share.takenDownAt);
+
+const identityOf = ({ guid, url, textHash }: Doc<"articles">) => {
+  const address = articleAddress(url) ?? url.trim();
+  return Promise.all(
+    [
+      ...(guid ? [`guid:${guid}`] : []),
+      ...(address ? [`address:${address}`] : []),
+      ...(textHash ? [`text:${textHash}`] : []),
+    ].map(sha256Hex),
+  );
+};
+
+export async function takenDownBefore(ctx: ReadCtx, article: Doc<"articles">) {
+  const down = await ctx.db
+    .query("articleShares")
+    .withIndex("by_userId_and_takenDownAt", (q) =>
+      q.eq("userId", article.userId).gt("takenDownAt", 0),
+    )
+    .collect();
+  if (!down.some((share) => share.deletedArticle)) return [];
+  const identity = new Set(await identityOf(article));
+  return down.filter((share) =>
+    share.deletedArticle?.identity.some((key) => identity.has(key)),
+  );
+}
+
+export async function closeArticleShares(
+  ctx: MutationCtx,
+  article: Doc<"articles">,
+) {
+  for (const share of await linksOf(ctx, article._id))
+    if (share.takenDownAt)
+      await ctx.db.patch("articleShares", share._id, {
+        deletedArticle: {
+          title: article.title,
+          identity: await identityOf(article),
+        },
+      });
+    else await discardShare(ctx, share._id);
 }
 
 export async function purgeArticleShares(ctx: MutationCtx, userId: string) {
   const shares = await ctx.db
     .query("articleShares")
-    .withIndex("by_userId", (q) => q.eq("userId", userId))
+    .withIndex("by_userId_and_takenDownAt", (q) => q.eq("userId", userId))
     .take(100);
   for (const share of shares) await discardShare(ctx, share._id);
   return shares.length;
