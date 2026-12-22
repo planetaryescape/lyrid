@@ -8,7 +8,7 @@ const INLINE =
 
 function renderInline(
   text: string,
-  onJump: (index: number) => void,
+  onJump: ((index: number) => void) | undefined,
 ): ReactNode[] {
   const nodes: ReactNode[] = [];
   let last = 0;
@@ -34,7 +34,7 @@ function renderInline(
       );
     } else if (italic) {
       nodes.push(<em key={index}>{italic}</em>);
-    } else if (ref) {
+    } else if (ref && onJump) {
       const first = Number(ref.match(/\d+/)?.[0]);
       nodes.push(
         <button
@@ -92,7 +92,7 @@ export const CompanionAnswer = memo(function CompanionAnswer({
   text: string;
   lead: boolean;
   streaming: boolean;
-  onJump: (index: number) => void;
+  onJump?: (index: number) => void;
   /** Uses reader typography when the answer has its own pane. */
   readable?: boolean;
 }) {

@@ -7,29 +7,32 @@ import { failureSentence } from "@/lib/failure-copy";
 import { useModalDialog } from "@/lib/use-modal-dialog";
 import { cn } from "@/lib/utils";
 import { primaryControl, quietControl, textControl } from "./settings-controls";
+import { UncheckedNotes } from "./unchecked-notes";
 
-type Links = NonNullable<ReturnType<typeof useQuery<typeof api.shares.mine>>>;
-type Level = keyof Links;
+type Links = NonNullable<ReturnType<typeof useQuery<typeof api.shares.links>>>;
+type Kind = Links["kind"];
+type Level = Exclude<keyof Links, "kind">;
 
 const LEVELS: { id: Level; label: string; detail: string }[] = [
   {
     id: "everything",
     label: "With your notes",
     detail:
-      "The article, Lyrid’s margin notes and summary, and your highlights, notes, kept answers and reflection.",
+      "Lyrid’s margin notes and summary, and your highlights, notes, kept answers and reflection.",
   },
   {
     id: "margin",
     label: "Without your notes",
-    detail:
-      "The article, with Lyrid’s summary and the margin notes it wrote from the text alone.",
+    detail: "Lyrid’s margin notes and summary, and nothing you wrote.",
   },
-  {
-    id: "text",
-    label: "Article only",
-    detail: "The text, with no notes, highlights or summary.",
-  },
+  { id: "text", label: "No notes", detail: "No notes, highlights or summary." },
 ];
+
+const WHAT = {
+  article: "",
+  passage: "The link shows the whole passage, in the World English Bible.",
+  book: "The link shows notes and short quotes. It never shows the text of the book.",
+} satisfies Record<Kind, string>;
 
 export const shareAddress = (origin: string, token: string) =>
   `${origin}/shared/${token}`;
@@ -49,16 +52,22 @@ export function ShareArticleDialog({
   const addressRef = useRef<HTMLInputElement>(null);
   const titleId = useId();
   const detailId = useId();
-  const links = useQuery(api.shares.mine, { articleId });
+  const links = useQuery(api.shares.links, { articleId });
   const create = useMutation(api.shares.create);
   const stop = useMutation(api.shares.stop);
   const [level, setLevel] = useState<Level>("margin");
+  const [owned, setOwned] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   useModalDialog(dialogRef, true, returnFocus);
 
-  const token = links?.[level] ?? null;
+  const link = links?.[level] ?? null;
+  const token = link?.token ?? null;
+  const fullText = owned ?? link?.fullText ?? false;
+  const takenDown =
+    links && LEVELS.some(({ id }) => links[id]?.takenDown === true);
+  const canShare = links !== null && !takenDown;
   const address = token ? shareAddress(window.location.origin, token) : "";
 
   const attempt = async (fallback: string, work: () => Promise<string>) => {
@@ -87,13 +96,30 @@ export function ShareArticleDialog({
   const share = () =>
     attempt("Couldn’t make the link. Try again.", async () =>
       copy(
-        address ||
-          shareAddress(
-            window.location.origin,
-            await create({ articleId, level }),
-          ),
+        shareAddress(
+          window.location.origin,
+          token && link?.fullText === fullText
+            ? token
+            : await create({ articleId, level, fullText }),
+        ),
       ),
     );
+
+  const confirmRight = (checked: boolean) => {
+    setOwned(checked);
+    if (!token) return;
+    void attempt("Couldn’t change the link. Try again.", async () => {
+      try {
+        await create({ articleId, level, fullText: checked });
+      } catch (reason) {
+        setOwned(null);
+        throw reason;
+      }
+      return checked
+        ? "The link now shows the full text."
+        : "The link now shows only the opening.";
+    });
+  };
 
   const turnOff = () =>
     attempt("Couldn’t turn the link off. Try again.", async () => {
@@ -122,15 +148,23 @@ export function ShareArticleDialog({
         <p id={detailId} className="mt-3 text-[var(--reader-fg-soft)]">
           This article has no text to share yet.
         </p>
+      ) : takenDown ? (
+        <p id={detailId} className="mt-3 text-[var(--reader-fg-soft)]">
+          The person who runs this site took the shared page down, so its links
+          are off.
+        </p>
       ) : (
         <>
           <p id={detailId} className="mt-3 text-[var(--reader-fg-soft)]">
             Anyone with the link can read it without an account. The link shows
             later changes too, until you turn it off.
+            {links && WHAT[links.kind] && ` ${WHAT[links.kind]}`}
           </p>
           <fieldset className="mt-4" disabled={busy}>
             <legend className="sr-only">What to share</legend>
-            {LEVELS.map((option) => (
+            {LEVELS.filter(
+              ({ id }) => id !== "text" || links?.kind !== "book",
+            ).map((option) => (
               <label
                 key={option.id}
                 className={cn(
@@ -145,6 +179,7 @@ export function ShareArticleDialog({
                   checked={option.id === level}
                   onChange={() => {
                     setLevel(option.id);
+                    setOwned(null);
                     setStatus("");
                     setError("");
                   }}
@@ -166,11 +201,32 @@ export function ShareArticleDialog({
               </label>
             ))}
           </fieldset>
-          {level === "everything" && (
-            <p className="mt-3 leading-relaxed text-[var(--reader-fg-soft)]">
-              Some margin notes can quote your other notes or name other
-              articles in your library. They are included.
-            </p>
+          {links?.kind === "article" && (
+            <label className="mt-3 flex cursor-pointer items-start gap-3 px-3">
+              <input
+                type="checkbox"
+                checked={fullText}
+                disabled={busy}
+                onChange={(event) => confirmRight(event.target.checked)}
+                className="mt-1 accent-[var(--reader-fg)]"
+              />
+              <span>
+                <span className="block font-medium">
+                  I wrote this, or I have permission to republish it
+                </span>
+                <span className="mt-0.5 block leading-relaxed text-[var(--reader-fg-soft)]">
+                  {fullText
+                    ? "The link shows the full text."
+                    : "The link shows the opening and sends people to the original for the rest."}
+                </span>
+              </span>
+            </label>
+          )}
+          {links && level !== "text" && (
+            <UncheckedNotes
+              articleId={articleId}
+              withQuestion={level === "everything"}
+            />
           )}
           {address && (
             <input
@@ -185,7 +241,7 @@ export function ShareArticleDialog({
         </>
       )}
       <div className="mt-5 flex flex-wrap items-center gap-2">
-        {links !== null && (
+        {canShare && (
           <button
             type="button"
             className={primaryControl}
@@ -198,7 +254,7 @@ export function ShareArticleDialog({
         <button type="button" className={quietControl} onClick={onClose}>
           Close
         </button>
-        {token && (
+        {canShare && token && (
           <button
             type="button"
             className={cn(textControl, "ml-auto")}

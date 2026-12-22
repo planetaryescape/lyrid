@@ -93,10 +93,14 @@ export default function PrivacyPage() {
         When you create a share link for an article, anyone with the link can
         read it without an account. You choose whether it shows your highlights,
         notes, kept answers and reflection, only Lyrid’s notes and summary, or
-        only the text. Margin notes shown with your notes can quote your other
-        notes or name other articles in your library. The link shows later
-        changes until you turn it off or delete the article. A person who added
-        the article to their own Lyrid keeps that copy.
+        no notes. It shows the full text only if you confirm that you may
+        republish it. Lyrid leaves out margin notes that can quote your other
+        notes until you include them, and removes unsubscribe and tracking links
+        and your account email from the text. The link shows later changes until
+        you turn it off or delete the article. A person who added the article to
+        their own Lyrid keeps that copy. When someone reports a shared page, the
+        operator sees the report, the page and your account email, and can take
+        the page down.
       </p>
       <p>
         When two readers add the same text, Lyrid stores one copy of it, and

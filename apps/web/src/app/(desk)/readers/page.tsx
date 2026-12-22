@@ -2,6 +2,7 @@
 import { api } from "@lyrid/backend/convex/_generated/api";
 import { useMutation, useQuery } from "convex/react";
 import { useState } from "react";
+import { ReportedLinks } from "@/components/reported-links";
 import { ConfirmAction } from "@/components/settings-confirm";
 import { quietControl, settingsRow } from "@/components/settings-controls";
 import { SettingsPage, SettingsSection } from "@/components/settings-section";
@@ -131,6 +132,7 @@ export default function ReadersPage() {
           })}
         </div>
       </SettingsSection>
+      <ReportedLinks />
     </SettingsPage>
   );
 }

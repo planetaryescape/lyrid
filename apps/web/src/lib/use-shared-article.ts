@@ -9,10 +9,14 @@ type Row<Name extends "marginNotes" | "highlights" | "notes" | "answers"> =
 export type SharedMarginNote = Row<"marginNotes">;
 export type SharedNote = Row<"notes">;
 export type SharedAnswer = Row<"answers">;
+export type SharedHighlight = Row<"highlights">;
+export type SharedPage = NonNullable<
+  FunctionReturnType<typeof api.shares.open>
+>;
 
 const PAGE = { initialNumItems: 50 };
 
-function useEveryPage<
+export function useEveryPage<
   Page extends { status: string; loadMore: (n: number) => void },
 >(page: Page) {
   const { status, loadMore } = page;

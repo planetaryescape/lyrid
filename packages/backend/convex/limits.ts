@@ -65,6 +65,11 @@ export const READER_LIMITS = {
     message:
       "You've uploaded 60 documents in the last 30 days, which is the limit here.",
   },
+  shareLinks: {
+    max: 20,
+    windowMs: 24 * 60 * 60_000,
+    message: "You've made 20 links in a day, which is the limit here.",
+  },
   newArticles: {
     max: 500,
     windowMs: 24 * 60 * 60_000,
@@ -122,6 +127,7 @@ const bucket = v.union(
   v.literal("apiTokenCreate"),
   v.literal("pdfImport"),
   v.literal("documentsMonthly"),
+  v.literal("shareLinks"),
   v.literal("newArticles"),
   v.literal("alongsideDaily"),
   v.literal("alongsideRetrieval"),

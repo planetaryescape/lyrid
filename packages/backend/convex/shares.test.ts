@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { secondReaderTest } from "../test/owner";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { publicAddress, type ShareLevel } from "./lib/articleShares";
+import type { ShareLevel } from "./lib/articleShares";
+import { publicAddress, publicHtml, publicPlainText } from "./lib/publicText";
 
 vi.mock("./lib/router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./lib/router")>()),
@@ -137,8 +138,11 @@ async function setup(fields: Record<string, unknown> = {}) {
 
 type Setup = Awaited<ReturnType<typeof setup>>;
 
-const link = ({ owner, articleId }: Setup, level: ShareLevel) =>
-  owner.mutation(api.shares.create, { articleId, level });
+const link = (
+  { owner, articleId }: Setup,
+  level: ShareLevel,
+  fullText = true,
+) => owner.mutation(api.shares.create, { articleId, level, fullText });
 
 async function everythingAt({ t }: Setup, token: string) {
   const args = { token, paginationOpts: FIRST };
@@ -152,15 +156,13 @@ async function everythingAt({ t }: Setup, token: string) {
   });
 }
 
+const UNCHECKED = ["PERSONAL-QUESTION", "PERSONAL-LINK", "REFLECTION-QUESTION"];
 const OWN = [
-  "PERSONAL-QUESTION",
-  "PERSONAL-LINK",
   '"HIGHLIGHT"',
   "OWN-NOTE",
   "OWN-REPLY",
   "OWN-QUESTION",
   "KEPT-ANSWER",
-  "REFLECTION-QUESTION",
   "REFLECTION-RESPONSE",
 ];
 const LYRID = ["LYRID-NOTE", "SUMMARY"];
@@ -186,7 +188,8 @@ describe("what a visitor without an account can read", () => {
     const seen = await everythingAt(fixture, await link(fixture, level));
     expect(seen).toContain("The first claim. The second claim.");
     for (const text of shown) expect(seen).toContain(text);
-    for (const text of [...hidden, ...NEVER]) expect(seen).not.toContain(text);
+    for (const text of [...hidden, ...UNCHECKED, ...NEVER])
+      expect(seen).not.toContain(text);
   });
 
   it("gives each level its own link and repeats the same one", async () => {
@@ -196,10 +199,153 @@ describe("what a visitor without an account can read", () => {
     expect(text).not.toBe(all);
     expect(await link(fixture, "everything")).toBe(all);
     expect(
-      await fixture.owner.query(api.shares.mine, {
+      await fixture.owner.query(api.shares.links, {
         articleId: fixture.articleId,
       }),
-    ).toEqual({ everything: all, margin: null, text });
+    ).toEqual({
+      kind: "article",
+      everything: { token: all, fullText: true, takenDown: false },
+      margin: null,
+      text: { token: text, fullText: true, takenDown: false },
+    });
+  });
+
+  it("shows margin notes that can quote other notes only after a check", async () => {
+    const fixture = await setup();
+    const { owner, reader, articleId } = fixture;
+    const token = await link(fixture, "everything");
+    const { page } = await owner.query(api.shares.unchecked, {
+      articleId,
+      paginationOpts: FIRST,
+    });
+    expect(page.map((note) => note.content)).toEqual([
+      "PERSONAL-QUESTION, see mine",
+      "PERSONAL-LINK",
+    ]);
+    const [first] = page;
+    if (!first) throw new Error("No note");
+    const choice = { articleId, noteIds: [first._id], question: true };
+    await expect(
+      reader.mutation(api.shares.allow, { ...choice, okToShare: true }),
+    ).rejects.toThrow();
+    await owner.mutation(api.shares.allow, { ...choice, okToShare: true });
+    const seen = await everythingAt(fixture, token);
+    expect(seen).toContain("PERSONAL-QUESTION");
+    expect(seen).toContain("REFLECTION-QUESTION");
+    expect(seen).not.toContain("PERSONAL-LINK");
+    await owner.mutation(api.shares.allow, { ...choice, okToShare: false });
+    expect(await everythingAt(fixture, token)).not.toContain("QUESTION, see");
+  });
+});
+
+describe("a text that the sharer may not republish", () => {
+  const long = {
+    content: `The first claim. ${"Later words. ".repeat(200)}END`,
+  };
+
+  it("shows the opening and the original address, and not the text", async () => {
+    const fixture = await setup({
+      ...long,
+      contentHtml: "<p>HTML-BODY</p>",
+      wordCount: 400,
+    });
+    const token = await link(fixture, "everything", false);
+    const seen = await everythingAt(fixture, token);
+    expect(seen).toContain("The first claim.");
+    expect(seen).toContain("https://example.com/post?id=7");
+    expect(seen).toContain("LYRID-NOTE");
+    expect(seen).not.toContain("END");
+    expect(seen).not.toContain("HTML-BODY");
+  });
+
+  it("stops highlights before they add up to the article", async () => {
+    const fixture = await setup({ ...long, wordCount: 1_000 });
+    await fixture.t.run(async (ctx) => {
+      for (let index = 0; index < 20; index++)
+        await ctx.db.insert("highlights", {
+          userId: OWNER,
+          articleId: fixture.articleId,
+          kind: "highlight",
+          text: "word ".repeat(200),
+          createdAt: 1,
+        });
+    });
+    const token = await link(fixture, "everything", false);
+    const { page, isDone } = await fixture.t.query(api.shares.highlights, {
+      token,
+      paginationOpts: FIRST,
+    });
+    expect(isDone).toBe(true);
+    expect(page.map((row) => row.text).join("").length).toBeLessThanOrEqual(
+      600,
+    );
+  });
+
+  it("changes the same link when the sharer confirms the right", async () => {
+    const fixture = await setup();
+    const token = await link(fixture, "text", false);
+    expect(await link(fixture, "text", true)).toBe(token);
+    expect(await fixture.t.query(api.shares.open, { token })).toMatchObject({
+      whole: true,
+    });
+  });
+});
+
+describe("reports", () => {
+  it("lets a visitor report and only the owner act", async () => {
+    const fixture = await setup();
+    const { t, owner, reader, articleId } = fixture;
+    const token = await link(fixture, "margin");
+    const other = await link(fixture, "text");
+    for (let index = 0; index < 12; index++)
+      await t.mutation(api.shares.report, {
+        token,
+        reason: "copyright",
+        detail: "x".repeat(2_000),
+      });
+    await expect(reader.query(api.shares.reported, {})).rejects.toThrow();
+    const [row] = await owner.query(api.shares.reported, {});
+    expect(row).toMatchObject({ title: "A post", takenDown: false });
+    expect(row?.reports).toHaveLength(10);
+    expect(row?.reports[0]?.detail).toHaveLength(1_000);
+    const choice = { articleId, decision: "take_down" as const };
+    await expect(reader.mutation(api.shares.decide, choice)).rejects.toThrow();
+    await owner.mutation(api.shares.decide, choice);
+    expect(await t.query(api.shares.open, { token })).toBeNull();
+    expect(await t.query(api.shares.open, { token: other })).toBeNull();
+    await owner.mutation(api.shares.stop, { articleId, level: "margin" });
+    await expect(link(fixture, "margin")).rejects.toThrow("took this link");
+    await expect(link(fixture, "everything")).rejects.toThrow("took this link");
+    await owner.mutation(api.shares.decide, {
+      articleId,
+      decision: "put_back",
+    });
+    expect(await t.query(api.shares.open, { token })).not.toBeNull();
+    expect(await owner.query(api.shares.reported, {})).toEqual([]);
+  });
+
+  it("limits how many links another reader makes in a day", async () => {
+    const { t, reader, readerLibraryId } = await setup();
+    const ids = await t.run((ctx) =>
+      Promise.all(
+        Array.from({ length: 21 }, (_, index) =>
+          ctx.db.insert("articles", {
+            userId: readerLibraryId,
+            guid: `g${index}`,
+            url: "",
+            title: "Theirs",
+            content: "Text",
+            extractionStatus: "extracted",
+            annotationStatus: "annotated",
+            createdAt: 1,
+          }),
+        ),
+      ),
+    );
+    const create = (articleId: Id<"articles">) =>
+      reader.mutation(api.shares.create, { articleId, level: "margin" });
+    for (const id of ids.slice(0, 20)) await create(id);
+    await expect(create(ids[20] as Id<"articles">)).rejects.toThrow();
   });
 });
 
@@ -257,17 +403,42 @@ describe("who can share", () => {
     await expect(reader.mutation(api.shares.create, args)).rejects.toThrow();
     await expect(reader.mutation(api.shares.stop, args)).rejects.toThrow();
     await expect(t.mutation(api.shares.create, args)).rejects.toThrow();
-    expect(await reader.query(api.shares.mine, { articleId })).toBeNull();
+    expect(await reader.query(api.shares.links, { articleId })).toBeNull();
   });
 
-  it("refuses a book", async () => {
-    const fixture = await setup({ bookUnitCount: 2 });
-    await expect(link(fixture, "text")).rejects.toThrow("not books");
-    expect(
-      await fixture.owner.query(api.shares.mine, {
-        articleId: fixture.articleId,
+  it("shares a reader's notes on a book and never its text", async () => {
+    const fixture = await setup({
+      bookUnitCount: 2,
+      bookOutline: [{ title: "PART-ONE", minutes: 1 }],
+    });
+    await expect(link(fixture, "text")).rejects.toThrow("shared as text");
+    const seen = await everythingAt(fixture, await link(fixture, "everything"));
+    expect(seen).toContain("OWN-NOTE");
+    expect(seen).toContain("PART-ONE");
+    expect(seen).not.toContain("The first claim. The second claim.");
+    expect(seen).not.toContain("example.com");
+  });
+
+  it("shares a Bible passage in full without a confirmation", async () => {
+    const fixture = await setup({
+      bible: {
+        reference: "John 3:16",
+        translation: "web",
+        copyright: "Public domain",
+      },
+    });
+    await fixture.t.run((ctx) =>
+      ctx.db.insert("userSettings", {
+        userId: OWNER,
+        bibleEnabled: true,
+        updatedAt: 1,
       }),
-    ).toBeNull();
+    );
+    const token = await link(fixture, "text", false);
+    expect(await fixture.t.query(api.shares.open, { token })).toMatchObject({
+      kind: "passage",
+      whole: true,
+    });
   });
 });
 
@@ -308,6 +479,21 @@ describe("adding a shared article", () => {
     });
     expect(marks.flat()).toEqual([]);
     expect(await add(reader, token)).toEqual({ articleId });
+  });
+
+  it("fetches the original when the text was not shared", async () => {
+    const fixture = await setup();
+    const token = await link(fixture, "margin", false);
+    const fetched = vi.fn().mockRejectedValue(new Error("offline"));
+    vi.stubGlobal("fetch", fetched);
+    const { articleId } = await add(fixture.reader, token);
+    vi.unstubAllGlobals();
+    const row = await fixture.t.run((ctx) => ctx.db.get(articleId));
+    expect(row).toMatchObject({
+      userId: fixture.readerLibraryId,
+      url: "https://example.com/post?id=7",
+    });
+    expect(row?.content ?? "").not.toContain("claim");
   });
 
   it("opens the sharer's own copy for the sharer", async () => {
@@ -353,6 +539,45 @@ describe("account deletion", () => {
   });
 });
 
+describe("personal parts of a text", () => {
+  const clean = (html: string) => publicHtml(html, ["me@example.com"]);
+
+  it.each([
+    [
+      '<p>Read <a href="https://a.com/x?utm_source=m&amp;p=1">this</a></p>',
+      '<p>Read <a href="https://a.com/x?p=1">this</a></p>',
+    ],
+    ['<a href="https://a.com/unsubscribe/9">Leave</a>', "Leave"],
+    [
+      '<a href="https://a.com/z/9"><b>Unsubscribe</b></a>',
+      "<b>Unsubscribe</b>",
+    ],
+    ['<a title="a>b" href="https://click.a.com/9">Go</a> on', "Go on"],
+    ['<a href="mailto:me@example.com">Write</a>', "Write"],
+    ['<a href="#note-1">1</a>', '<a href="#note-1">1</a>'],
+    ['<img src="https://a.com/p.png" width="1" height="1">', ""],
+    ['<img src="https://a.com/open/9.gif">', ""],
+    [
+      '<img src="https://a.com/p.png" alt="A" data-id="9" onerror="x">',
+      '<img alt="A" src="https://a.com/p.png">',
+    ],
+    ["<!-- id 9 --><p data-who='9' style='x'>Hi</p>", "<p>Hi</p>"],
+    ["<style>.a{}</style><p>2 < 3</p>", "<p>2 &lt; 3</p>"],
+  ])("turns %s into %s", (html, expected) => {
+    expect(clean(html)).toBe(expected);
+  });
+
+  it("hides the address of the sharer and keeps every offset", () => {
+    const text =
+      "To Me@Example.com: https://a.com/v?token=abc and https://a.com/ok end";
+    const result = publicPlainText(text, ["me@example.com"]);
+    expect(result).toHaveLength(text.length);
+    expect(result).not.toMatch(/me@example|token/i);
+    expect(result).toContain("https://a.com/ok end");
+    expect(clean(`<p>${text}</p>`)).toBe(`<p>${result}</p>`);
+  });
+});
+
 describe("the public address", () => {
   it.each([
     ["https://a.com/x?p=1#y", "https://a.com/x?p=1"],
@@ -360,6 +585,7 @@ describe("the public address", () => {
     ["https://a.com/x?access_token=1&email=me", "https://a.com/x"],
     ["mailto:reader-forwarded-email/1", null],
     ["", null],
+    ["https://click.a.com/x", null],
   ])("turns %s into %s", (raw, expected) => {
     expect(publicAddress(raw)).toBe(expected);
   });

@@ -2,6 +2,7 @@ import { defineTable } from "convex/server";
 import { type Infer, v } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
+import { DEFAULT_USER_ID } from "./constants";
 import { hasText, withText } from "./sharedText";
 import { metadataLibraryActive } from "./shelfCounts";
 
@@ -17,25 +18,63 @@ export const articleShares = defineTable({
   articleId: v.id("articles"),
   level: shareLevel,
   token: v.string(),
+  fullText: v.optional(v.boolean()),
+  takenDownAt: v.optional(v.number()),
   createdAt: v.number(),
 })
   .index("by_token", ["token"])
+  .index("by_takenDownAt", ["takenDownAt"])
   .index("by_articleId_and_level", ["articleId", "level"])
+  .index("by_userId", ["userId"]);
+
+export const reportReason = v.union(
+  v.literal("copyright"),
+  v.literal("private"),
+  v.literal("harmful"),
+  v.literal("other"),
+);
+
+export const shareReports = defineTable({
+  shareId: v.id("articleShares"),
+  userId: v.string(),
+  reason: reportReason,
+  detail: v.optional(v.string()),
+  createdAt: v.number(),
+})
+  .index("by_shareId", ["shareId"])
   .index("by_userId", ["userId"]);
 
 type ReadCtx = Pick<QueryCtx, "db">;
 
+export const sharedKind = (
+  article: Doc<"articles">,
+): "article" | "book" | "passage" =>
+  article.bible ? "passage" : article.bookUnitCount ? "book" : "article";
+
 export const canShare = (article: Doc<"articles">) =>
-  article.bible === undefined &&
-  article.bookUnitCount === undefined &&
-  hasText(article);
+  article.bible
+    ? article.bible.translation === "web" && hasText(article)
+    : Boolean(article.bookUnitCount) || hasText(article);
+
+export const showsText = (
+  share: Pick<Doc<"articleShares">, "fullText">,
+  article: Doc<"articles">,
+) => {
+  const kind = sharedKind(article);
+  return kind === "passage" || (kind === "article" && share.fullText === true);
+};
 
 export async function openShare(ctx: ReadCtx, token: string) {
   const share = await ctx.db
     .query("articleShares")
     .withIndex("by_token", (q) => q.eq("token", token))
     .unique();
-  if (!share || !(await metadataLibraryActive(ctx, share.userId))) return null;
+  if (
+    !share ||
+    share.takenDownAt ||
+    !(await metadataLibraryActive(ctx, share.userId))
+  )
+    return null;
   const article = await ctx.db.get("articles", share.articleId);
   if (article?.userId !== share.userId || !canShare(article)) return null;
   return { share, article };
@@ -46,6 +85,36 @@ export async function openSharedText(ctx: ReadCtx, token: string) {
   return opened && { ...opened, article: await withText(ctx, opened.article) };
 }
 
+export async function sharerEmails(ctx: ReadCtx, userId: string) {
+  const row =
+    userId === DEFAULT_USER_ID
+      ? await ctx.db
+          .query("readerAccess")
+          .withIndex("by_key", (q) => q.eq("key", "owner"))
+          .unique()
+      : await ctx.db
+          .query("readers")
+          .withIndex("by_libraryId", (q) => q.eq("libraryId", userId))
+          .first();
+  return row?.email ? [row.email] : [];
+}
+
+export async function discardReports(
+  ctx: MutationCtx,
+  shareId: Id<"articleShares">,
+) {
+  const reports = await ctx.db
+    .query("shareReports")
+    .withIndex("by_shareId", (q) => q.eq("shareId", shareId))
+    .collect();
+  for (const report of reports) await ctx.db.delete("shareReports", report._id);
+}
+
+export async function discardShare(ctx: MutationCtx, id: Id<"articleShares">) {
+  await discardReports(ctx, id);
+  await ctx.db.delete("articleShares", id);
+}
+
 export async function discardArticleShares(
   ctx: MutationCtx,
   articleId: Id<"articles">,
@@ -54,7 +123,7 @@ export async function discardArticleShares(
     .query("articleShares")
     .withIndex("by_articleId_and_level", (q) => q.eq("articleId", articleId))
     .collect();
-  for (const share of shares) await ctx.db.delete("articleShares", share._id);
+  for (const share of shares) await discardShare(ctx, share._id);
 }
 
 export async function purgeArticleShares(ctx: MutationCtx, userId: string) {
@@ -62,27 +131,8 @@ export async function purgeArticleShares(ctx: MutationCtx, userId: string) {
     .query("articleShares")
     .withIndex("by_userId", (q) => q.eq("userId", userId))
     .take(100);
-  for (const share of shares) await ctx.db.delete("articleShares", share._id);
+  for (const share of shares) await discardShare(ctx, share._id);
   return shares.length;
-}
-
-const PERSONAL_PARAMETER =
-  /^(utm_.*|fbclid|gclid|msclkid|yclid|mc_.*|igshid|mkt_tok|_hs.*|ref_src|ref_url|.*(token|auth|session|secret|signature|jwt|email|password|api_?key).*|sig|key|uid|user|user_?id|subscriber.*)$/i;
-
-export function publicAddress(raw: string): string | null {
-  let url: URL;
-  try {
-    url = new URL(raw.trim());
-  } catch {
-    return null;
-  }
-  if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-  url.username = "";
-  url.password = "";
-  url.hash = "";
-  for (const name of [...url.searchParams.keys()])
-    if (PERSONAL_PARAMETER.test(name)) url.searchParams.delete(name);
-  return url.href;
 }
 
 export const withoutLibraryLinks = (text: string) =>

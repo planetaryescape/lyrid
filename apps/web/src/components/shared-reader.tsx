@@ -10,7 +10,6 @@ import {
 } from "react";
 import { readerMeta } from "@/lib/article-meta";
 import { useHighlights } from "@/lib/highlights";
-import { answerLabel } from "@/lib/margin-answers";
 import { kindLabel, kindOf } from "@/lib/margin-kinds";
 import {
   flashParagraph,
@@ -30,31 +29,27 @@ import {
 import { findSavedRange } from "@/lib/text-range";
 import { useMarginMode } from "@/lib/use-margin-mode";
 import { useMarkPaint } from "@/lib/use-mark-paint";
-import {
-  type SharedAnswer,
-  type SharedMarginNote,
-  type SharedNote,
-  useSharedArticle,
-} from "@/lib/use-shared-article";
+import { useSharedArticle } from "@/lib/use-shared-article";
 import { cn } from "@/lib/utils";
 import { AddSharedArticle } from "./add-shared-article";
 import { ArticleRenderer } from "./article-renderer";
-import { CompanionAnswer } from "./companion-answer";
 import { CardQuote, MarginCard } from "./margin-card";
 import { READER_COLUMN, READER_HEADING } from "./reader-opening";
 import { ReaderSettingsPanel } from "./reader-settings-panel";
+import { ReportLinkDialog } from "./report-link-dialog";
+import { textControl } from "./settings-controls";
+import { SharedExcerpt } from "./shared-excerpt";
+import { MarginNoteBody, Prose, WrittenNotes } from "./shared-notes";
 import { type SidenoteAnnotation, Sidenotes } from "./sidenotes";
 import { SummaryPanel } from "./summary-panel";
 
 const NOTE_LABEL = "reader’s note";
-const SMALL_LABEL =
-  "text-[11px] font-medium uppercase tracking-wider text-[var(--reader-muted)]";
 
 const INTRO = {
   everything:
-    "Shared from Lyrid with the reader’s own notes. “You” in a margin note is the person who shared it.",
-  margin: "Shared from Lyrid with its margin notes.",
-  text: "Shared from Lyrid.",
+    "A Lyrid reader shared this, with their own notes. “You” in a margin note is that reader.",
+  margin: "A Lyrid reader shared this, with the notes in its margin.",
+  text: "A Lyrid reader shared this.",
 } as const;
 
 type Open = {
@@ -62,114 +57,6 @@ type Open = {
   id: string;
   paragraphIndex: number | null;
 };
-
-function Prose({ children }: { children: ReactNode }) {
-  return (
-    <p className="whitespace-pre-wrap font-serif text-[15px] leading-relaxed text-[var(--reader-fg)]">
-      {children}
-    </p>
-  );
-}
-
-function MarginNoteBody({
-  note,
-  replies,
-  onJump,
-}: {
-  note: SharedMarginNote;
-  replies: SharedNote[];
-  onJump: (index: number) => void;
-}) {
-  return (
-    <div className="pb-2">
-      <CardQuote>{note.anchorText}</CardQuote>
-      <CompanionAnswer
-        text={note.content}
-        lead={false}
-        streaming={false}
-        onJump={onJump}
-      />
-      {replies.length > 0 && (
-        <div className="mt-4 space-y-3 border-t border-[var(--reader-border)] pt-3">
-          <p className={SMALL_LABEL}>Reader’s thoughts</p>
-          {replies.map((reply) => (
-            <Prose key={reply._id}>{reply.contentPlain}</Prose>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function WrittenNotes({
-  notes,
-  answers,
-  reflection,
-  onJump,
-}: {
-  notes: SharedNote[];
-  answers: SharedAnswer[];
-  reflection: { question: string; response: string } | null;
-  onJump: (index: number) => void;
-}) {
-  if (!notes.length && !answers.length && !reflection) return null;
-  return (
-    <section
-      aria-labelledby="shared-notes"
-      className="mt-16 border-t border-[var(--reader-border)] pt-8 font-sans"
-    >
-      <h2 id="shared-notes" className="font-serif text-2xl">
-        The reader’s notes
-      </h2>
-      <ul className="mt-6 space-y-8">
-        {notes.map((note) => {
-          const passage = note.selectedText || note.prompt;
-          return (
-            <li key={note._id}>
-              {passage && <CardQuote>{passage}</CardQuote>}
-              <Prose>{note.contentPlain}</Prose>
-            </li>
-          );
-        })}
-        {answers.map((answer) => (
-          <li key={answer._id}>
-            <p className={cn(SMALL_LABEL, "mb-2")}>
-              {answerLabel(answer)} · Lyrid’s answer
-            </p>
-            {answer.selection && <CardQuote>{answer.selection}</CardQuote>}
-            {answer.question && (
-              <p className="mb-2 text-sm font-medium">{answer.question}</p>
-            )}
-            <div className="space-y-3">
-              {answer.turns.map((turn, index) =>
-                turn.role === "user" ? (
-                  <p key={index} className="text-sm font-medium">
-                    {turn.content}
-                  </p>
-                ) : (
-                  <CompanionAnswer
-                    key={index}
-                    text={turn.content}
-                    lead={false}
-                    streaming={false}
-                    onJump={onJump}
-                  />
-                ),
-              )}
-            </div>
-          </li>
-        ))}
-        {reflection && (
-          <li>
-            <p className={cn(SMALL_LABEL, "mb-2")}>Reflection</p>
-            <p className="mb-2 text-sm font-medium">{reflection.question}</p>
-            <Prose>{reflection.response}</Prose>
-          </li>
-        )}
-      </ul>
-    </section>
-  );
-}
 
 function Notice({ children }: { children: ReactNode }) {
   return (
@@ -187,10 +74,12 @@ export function SharedReader({ token }: { token: string }) {
     useSharedArticle(token);
   const { settings, update, resetText } = useReaderSettings();
   const articleRef = useRef<HTMLElement>(null);
-  const ready = Boolean(shared);
+  const ready = shared?.whole === true;
   const paragraphs = useParagraphs(articleRef, ready);
   const marginMode = useMarginMode(articleRef, ready, settings);
   const [open, setOpen] = useState<Open | null>(null);
+  const [reporting, setReporting] = useState(false);
+  const reportButtonRef = useRef<HTMLButtonElement>(null);
   const close = useCallback(() => setOpen(null), []);
 
   const marks = useHighlights({
@@ -266,13 +155,13 @@ export function SharedReader({ token }: { token: string }) {
       <Notice>
         <h1 className="mb-3 font-serif text-3xl">This link is off</h1>
         <p className="text-sm text-[var(--reader-muted)]">
-          The person who shared this article turned the link off or deleted the
-          article.
+          The person who shared it turned the link off, or it was taken down.
         </p>
       </Notice>
     );
 
-  const { article, summary, reflection, level } = shared;
+  const { article, summary, reflection, level, kind, whole, parts } = shared;
+  const canAdd = whole || article.url !== null;
   const openMargin =
     open?.kind === "margin"
       ? marginNotes.find((note) => note._id === open.id)
@@ -374,7 +263,7 @@ export function SharedReader({ token }: { token: string }) {
               resetText={resetText}
               paragraphCount={0}
             />
-            <AddSharedArticle token={token} />
+            {canAdd && <AddSharedArticle token={token} />}
           </div>
         </div>
       </header>
@@ -389,7 +278,10 @@ export function SharedReader({ token }: { token: string }) {
             settings.focus && "reader-focus",
             settings.align === "justify" && "reader-justify",
             settings.paragraphs === "indented" && "reader-indented",
-            settings.dropCap !== "off" && !article.uploaded && "reader-dropcap",
+            settings.dropCap !== "off" &&
+              whole &&
+              !article.uploaded &&
+              "reader-dropcap",
           )}
           data-reading-author={article.author}
           data-dropcap-style={settings.dropCap}
@@ -418,7 +310,7 @@ export function SharedReader({ token }: { token: string }) {
             <p className="font-sans text-sm text-[var(--ink-muted)]">
               {readerMeta({
                 url: article.url ?? "",
-                uploaded: article.uploaded,
+                uploaded: article.uploaded && kind !== "book",
                 author: article.author,
                 minutes: article.estimatedReadMinutes,
               })}
@@ -453,49 +345,96 @@ export function SharedReader({ token }: { token: string }) {
               contentVersion={paragraphs.version}
             />
           )}
-          <div dir="auto">
-            <ArticleRenderer
-              guest
-              content={article.content}
-              contentHtml={article.contentHtml}
-              annotations={marginNotes}
-              activeAnnotationId={openMargin?._id ?? null}
-              onAnnotationSelect={selectMarginNote}
+          {whole ? (
+            <div dir="auto">
+              <ArticleRenderer
+                guest
+                content={article.content}
+                contentHtml={article.contentHtml}
+                annotations={marginNotes}
+                activeAnnotationId={openMargin?._id ?? null}
+                onAnnotationSelect={selectMarginNote}
+              />
+            </div>
+          ) : (
+            <SharedExcerpt
+              kind={kind}
+              level={level}
+              opening={article.opening}
+              url={article.url}
+              parts={parts}
+              marginNotes={marginNotes}
+              highlights={highlights}
+              notes={notes}
             />
-          </div>
+          )}
+          {article.credit && (
+            <p className="mt-10 font-sans text-[13px] text-[var(--ink-muted)]">
+              {article.credit}
+            </p>
+          )}
           <WrittenNotes
+            parts={parts}
             notes={standalone}
             answers={writtenAnswers}
             reflection={reflection}
-            onJump={jump}
+            onJump={whole ? jump : undefined}
           />
           <footer className="mt-16 flex flex-wrap items-center justify-between gap-4 border-t border-[var(--reader-border)] pt-8 font-sans text-sm text-[var(--reader-fg-soft)]">
-            <p className="max-w-sm leading-relaxed">
-              Add this article to your own Lyrid to highlight it, write notes
-              and ask questions about it.
+            {canAdd && (
+              <>
+                <p className="max-w-sm leading-relaxed">
+                  Add this to your own Lyrid to highlight it, write notes and
+                  ask questions about it.
+                </p>
+                <AddSharedArticle token={token} />
+              </>
+            )}
+            <p className="w-full text-[13px] text-[var(--reader-muted)]">
+              A reader made this page. Lyrid did not check it.{" "}
+              <button
+                ref={reportButtonRef}
+                type="button"
+                className={cn(textControl, "text-[13px]")}
+                onClick={() => setReporting(true)}
+              >
+                Report this page
+              </button>
             </p>
-            <AddSharedArticle token={token} />
           </footer>
         </article>
       </main>
 
-      <Sidenotes
-        containerRef={articleRef}
-        mode={marginMode}
-        version={paragraphs.version}
-        layoutKey={settings}
-        annotations={annotations}
-        userNotes={notes}
-        marks={marks}
-        waiting={false}
-        openId={openMargin?._id ?? null}
-        noteLabel={NOTE_LABEL}
-        openNoteId={openNote?._id ?? null}
-        onOpenNote={(id) => setOpen({ kind: "note", id, paragraphIndex: null })}
-        onClose={close}
-        openCard={card(true)}
-      />
-      {marginMode !== "sidenotes" && card(false)}
+      {whole && (
+        <>
+          <Sidenotes
+            containerRef={articleRef}
+            mode={marginMode}
+            version={paragraphs.version}
+            layoutKey={settings}
+            annotations={annotations}
+            userNotes={notes}
+            marks={marks}
+            waiting={false}
+            openId={openMargin?._id ?? null}
+            noteLabel={NOTE_LABEL}
+            openNoteId={openNote?._id ?? null}
+            onOpenNote={(id) =>
+              setOpen({ kind: "note", id, paragraphIndex: null })
+            }
+            onClose={close}
+            openCard={card(true)}
+          />
+          {marginMode !== "sidenotes" && card(false)}
+        </>
+      )}
+      {reporting && (
+        <ReportLinkDialog
+          token={token}
+          returnFocus={reportButtonRef}
+          onClose={() => setReporting(false)}
+        />
+      )}
     </>
   );
 }

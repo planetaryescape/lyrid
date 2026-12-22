@@ -5,7 +5,7 @@ import {
   appleBooksProvenance,
   importedDocumentProvenance,
 } from "./lib/appleBooksImport";
-import { articleShares } from "./lib/articleShares";
+import { articleShares, shareReports } from "./lib/articleShares";
 import { currentReportingTables } from "./lib/currentReportingSchema";
 import { discoveryEpochs } from "./lib/discoveryRevisionSchema";
 import { edgeExplanationState } from "./lib/edgeExplanations";
@@ -663,6 +663,7 @@ export default defineSchema({
     // The reading unit the anchor offsets belong to, for a note on a book
     unitIndex: v.optional(v.number()),
     commentaryId: v.optional(v.id("sharedCommentaries")),
+    okToShare: v.optional(v.boolean()),
     createdAt: v.number(),
   })
     .index("by_article", ["articleId"])
@@ -1115,6 +1116,7 @@ export default defineSchema({
     questionForYou: v.string(),
     userResponse: v.optional(v.string()),
     respondedAt: v.optional(v.number()),
+    okToShare: v.optional(v.boolean()),
     createdAt: v.number(),
   })
     .index("by_article", ["articleId"])
@@ -1481,6 +1483,7 @@ export default defineSchema({
     }),
 
   articleShares,
+  shareReports,
 
   lovedArticles: defineTable({
     userId: v.string(),
