@@ -92,6 +92,17 @@ it("shows the reader's writing and calls only the public functions", async () =>
   expect(state.asked.filter((name) => !name.startsWith("shares:"))).toEqual([]);
 });
 
+it("shows a summary to a signed-out visitor without a private question", async () => {
+  state.open = {
+    ...page,
+    level: "text",
+    summary: { gist: "A lamp burns all night.", thesis: "Light needs care." },
+  };
+  await render();
+  expect(document.querySelector('[aria-label="Summary"]')).not.toBeNull();
+  expect(state.asked.filter((name) => !name.startsWith("shares:"))).toEqual([]);
+});
+
 it("does not ask for the reader's notes at the article-only level", async () => {
   state.open = { ...page, level: "text" };
   await render();

@@ -7,9 +7,12 @@ import { useNativeReader } from "@/lib/ios-reader";
 import { primaryControl, textControl } from "./settings-controls";
 
 /** The iPhone app has its own settings and offline models, so it never needs this. */
-export function useServiceNeeded() {
+export function useServiceNeeded(canConnect = true) {
   const native = useNativeReader();
-  const capabilities = useQuery(api.providerCredentials.capabilities, {});
+  const capabilities = useQuery(
+    api.providerCredentials.capabilities,
+    canConnect ? {} : "skip",
+  );
   return !native && capabilities?.text === false;
 }
 
