@@ -19,12 +19,17 @@ import {
   needsAnnotationStart,
 } from "./lib/annotationPolicy";
 import {
+  deletedByReader,
   findImportArticle,
   rememberImportIdentity,
 } from "./lib/articleIdentity";
 import { biblePreferences } from "./lib/bibleSettings";
 import { EXTRACT_PAGE } from "./lib/constants";
 import { bumpFeedArticleCount } from "./lib/feedArticleCount";
+import {
+  deleteArticleForReader,
+  previewReaderDeletion,
+} from "./lib/feedRemoval";
 import { validateArticleSize } from "./lib/importContent";
 import { importLibraryActive } from "./lib/importJobs";
 import {
@@ -189,6 +194,31 @@ export const restore = mutation({
   },
 });
 
+export const deletionPreview = query({
+  args: { articleId: v.id("articles") },
+  handler: async (ctx, { articleId }) => {
+    const article = await ownedArticle(ctx, articleId, ctx.readerId);
+    if (!article || article.bible) return null;
+    return {
+      ...(await previewReaderDeletion(ctx, articleId)),
+      fromFeed: article.feedId !== undefined,
+      inReader: article.readerDocumentId !== undefined,
+    };
+  },
+});
+
+export const remove = mutation({
+  args: { articleId: v.id("articles") },
+  returns: v.null(),
+  handler: async (ctx, { articleId }) => {
+    const article = await requireArticle(ctx, articleId, ctx.readerId);
+    if (article.bible)
+      throw new ConvexError("Bible passages can’t be deleted.");
+    await deleteArticleForReader(ctx, article);
+    return null;
+  },
+});
+
 export const listPendingExtraction = query({
   args: {},
   handler: async (ctx) => {
@@ -273,6 +303,7 @@ async function upsertFeedArticle(
     }
     return { articleId: existing._id, created: false };
   }
+  if (await deletedByReader(ctx, args)) return null;
   validateArticleSize(args);
   const id = await ctx.db.insert("articles", args);
   await bumpFeedArticleCount(ctx, args.feedId, args.userId, 1);
@@ -290,7 +321,11 @@ async function upsertFeedArticle(
 
 export const insert = internalMutation({
   args: feedInsertArgs,
-  handler: async (ctx, args) => (await upsertFeedArticle(ctx, args)).articleId,
+  handler: async (ctx, args) => {
+    const row = await upsertFeedArticle(ctx, args);
+    if (!row) throw new Error("The reader deleted this article");
+    return row.articleId;
+  },
 });
 
 export const upsertFeed = internalMutation({
@@ -479,6 +514,18 @@ const insertExtractedArgs = {
 export const insertExtracted = internalMutation({
   args: insertExtractedArgs,
   handler: async (ctx, args) => (await upsertExtractedRow(ctx, args)).articleId,
+});
+
+export const insertFromReader = internalMutation({
+  args: insertExtractedArgs,
+  handler: async (ctx, args) => {
+    if (
+      (await deletedByReader(ctx, args)) &&
+      !(await findImportArticle(ctx, args.userId, args.url, args.guid))
+    )
+      return null;
+    return (await upsertExtractedRow(ctx, args)).articleId;
+  },
 });
 
 /** Same writer, with a transactionally accurate create/reuse result for the API. */

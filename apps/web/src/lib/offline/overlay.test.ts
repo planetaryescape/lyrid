@@ -6,8 +6,10 @@ import {
   applyNoteOverlay,
   applyThreadOverlay,
   compactOutbox,
+  forgetArticleInOutbox,
   offlineTempId,
   resolveOfflineNoteBody,
+  unsentWork,
   withReadPlace,
 } from "./overlay";
 import type {
@@ -33,6 +35,34 @@ function mutation(
 }
 
 describe("offline outbox compaction and overlays", () => {
+  it("counts the reader's own unsent work in one article", () => {
+    const note = {
+      type: "note.create" as const,
+      clientKey: "k",
+      selectedText: "",
+      content: "<p>Mine</p>",
+      contentPlain: "Mine",
+    };
+    const entries = [
+      mutation({ ...note, articleId: "a1" }),
+      mutation({ ...note, articleId: "a2" }),
+      mutation({ type: "article.restore", articleId: "a1" }),
+    ];
+    expect(unsentWork(entries, "a1")).toBe(1);
+  });
+
+  it("drops only the deleted article's unsent changes", () => {
+    const kept = mutation({ type: "article.restore", articleId: "a2" });
+    const state = {
+      entries: [mutation({ type: "article.restore", articleId: "a1" }), kept],
+      ids: {},
+    };
+    expect(forgetArticleInOutbox(state, "a1")).toEqual({
+      entries: [kept],
+      ids: {},
+    });
+  });
+
   it("keeps the latest transcript in its book part across reloads and discards unsent removals", () => {
     const place = { articleId: "a1", unitIndex: 3 };
     const answer = {

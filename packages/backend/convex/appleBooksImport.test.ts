@@ -1,6 +1,7 @@
 import { makeFunctionReference } from "convex/server";
 import { afterEach, expect, it, vi } from "vitest";
 import { ownerTest } from "../test/owner";
+import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { appleAnnotation, placeAppleAnnotation } from "./lib/appleBooksImport";
 import { sha256Hex } from "./lib/tokens";
@@ -130,6 +131,40 @@ it("replays without duplicates and preserves edits and deletion tombstones", asy
       "Owner edit",
     );
   });
+});
+
+it("imports the marks again after the reader deletes the book and adds it back", async () => {
+  vi.useFakeTimers();
+  try {
+    const { t, articleId, input } = await fixture();
+    await t.mutation(importAnnotations, input());
+    const copy = await t.run(async (ctx) => {
+      const book = await ctx.db.get("articles", articleId);
+      const unit = await ctx.db.query("bookUnits").unique();
+      if (!book || !unit) throw new Error("Missing fixture records");
+      return { book, unit };
+    });
+    await t.mutation(api.articles.remove, { articleId });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    const again = await t.run(async (ctx) => {
+      const { _id: _book, _creationTime: _bookAt, ...book } = copy.book;
+      const { _id: _unit, _creationTime: _unitAt, ...unit } = copy.unit;
+      const id = await ctx.db.insert("articles", book);
+      await ctx.db.insert("bookUnits", { ...unit, articleId: id });
+      return id;
+    });
+    const batch = { ...input(), articleId: again };
+    expect(await t.mutation(importAnnotations, batch)).toMatchObject({
+      created: 1,
+      notesCreated: 1,
+    });
+    expect(await t.mutation(importAnnotations, batch)).toMatchObject({
+      created: 0,
+      skipped: 1,
+    });
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("retains default Apple underlines as graphite underlines", async () => {

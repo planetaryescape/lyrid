@@ -2,7 +2,7 @@
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { ArrowLeft, Headphones, MoreHorizontal, Square } from "lucide-react";
 import Link from "next/link";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, type RefObject, useState } from "react";
 import { toast } from "sonner";
 import { safeHttpUrl } from "@/lib/safe-url";
 import {
@@ -67,6 +67,8 @@ export interface ReaderToolbarProps {
   /** Absent for a book, whose margin is written a part at a time. */
   onReannotate: (() => void) | null;
   onMoreNotes: (() => void) | null;
+  onDelete: (() => void) | null;
+  menuButtonRef?: RefObject<HTMLButtonElement | null>;
   settings: Omit<ReaderSettingsPanelProps, "onOpenChange">;
 }
 
@@ -91,6 +93,8 @@ export function ReaderToolbar({
   onMarkUnread,
   onReannotate,
   onMoreNotes,
+  onDelete,
+  menuButtonRef,
   settings,
   tools,
   unitIndex,
@@ -177,6 +181,7 @@ export function ReaderToolbar({
             >
               <DropdownMenu.Trigger asChild>
                 <button
+                  ref={menuButtonRef}
                   type="button"
                   className={BUTTON}
                   aria-label="More actions"
@@ -293,6 +298,17 @@ export function ReaderToolbar({
                           Re-annotate with latest vault
                         </DropdownMenu.Item>
                       )}
+                    </>
+                  )}
+                  {onDelete && (
+                    <>
+                      <DropdownMenu.Separator className="my-1 mx-1.5 h-px bg-[var(--reader-border)]" />
+                      <DropdownMenu.Item
+                        className={cn(MENU_ITEM, "text-[var(--ink-soft)]")}
+                        onSelect={onDelete}
+                      >
+                        {unitIndex == null ? "Delete article…" : "Delete book…"}
+                      </DropdownMenu.Item>
                     </>
                   )}
                 </DropdownMenu.Content>

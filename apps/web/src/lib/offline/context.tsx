@@ -20,6 +20,7 @@ import { syncOfflineImages } from "./images";
 import {
   applyBookProgressOverlay,
   enqueueInOutbox,
+  forgetArticleInOutbox,
   withReadPlace,
 } from "./overlay";
 import {
@@ -56,6 +57,7 @@ export interface OfflineContextValue {
   triggerSync: (manual?: boolean) => Promise<void>;
   refreshItem: (place: SyncedPlace) => void;
   discardMutation: (id: string) => Promise<void>;
+  forgetArticle: (articleId: string) => Promise<void>;
   clearLocalLibrary: () => Promise<void>;
   setDownloadsOn: (on: boolean) => Promise<void>;
   rememberPlace: (articleId: string, place: ReadPlace) => void;
@@ -439,6 +441,30 @@ export function OfflineProvider({
     [readerId],
   );
 
+  const forgetArticle = useCallback(
+    async (articleId: string) => {
+      for (const [key, timer] of refreshTimers.current) {
+        if (!key.startsWith(`${articleId}:`)) continue;
+        window.clearTimeout(timer);
+        refreshTimers.current.delete(key);
+      }
+      const forget = async () => {
+        await Promise.allSettled([
+          idbOfflineStore.deleteArticle(articleId),
+          idbOfflineStore.changeOutbox((state) =>
+            forgetArticleInOutbox(state, articleId),
+          ),
+        ]);
+        await refreshLocalCache().catch(() => {});
+      };
+      const writing = [downloadInFlight.current?.run, flushQueue.current];
+      await forget();
+      await Promise.allSettled(writing);
+      await forget();
+    },
+    [refreshLocalCache],
+  );
+
   const clearLocalLibrary = useCallback(() => {
     abortRef.current?.abort();
     abortRef.current = new AbortController();
@@ -567,6 +593,7 @@ export function OfflineProvider({
       triggerSync,
       refreshItem,
       discardMutation,
+      forgetArticle,
       clearLocalLibrary,
       setDownloadsOn,
       rememberPlace,
@@ -584,6 +611,7 @@ export function OfflineProvider({
       triggerSync,
       refreshItem,
       discardMutation,
+      forgetArticle,
       clearLocalLibrary,
       setDownloadsOn,
       rememberPlace,
@@ -618,6 +646,7 @@ const FALLBACK_OFFLINE_CONTEXT: OfflineContextValue = {
   triggerSync: async () => {},
   refreshItem: () => {},
   discardMutation: async () => {},
+  forgetArticle: async () => {},
   clearLocalLibrary: async () => {},
   setDownloadsOn: async () => {},
   rememberPlace: () => {},

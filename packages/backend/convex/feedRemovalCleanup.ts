@@ -1,12 +1,15 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
-import { internalMutation } from "./functions";
+import type { Doc, Id } from "./_generated/dataModel";
+import { internalMutation, type MutationCtx } from "./functions";
+import { retireImportKeys } from "./lib/articleIdentity";
 import {
   articleUseWithoutReflections,
   finishFeedArticleProof,
   removes,
 } from "./lib/feedRemoval";
 import { resumeFeedRemoval } from "./lib/feedRemovalState";
+import { nodeKey } from "./lib/ideaGraph";
 import { metadataLibraryRetained } from "./lib/shelfCounts";
 import { detachKeepArticleReferences } from "./scriptureKeeps";
 import { purgeStudyArticle } from "./scriptureStudyCleanup";
@@ -78,6 +81,15 @@ export const prepare = internalMutation({
 });
 
 const nextPhase = {
+  highlights: "userNotes",
+  userNotes: "companionThreads",
+  companionThreads: "impressions",
+  impressions: "bookIndexState",
+  bookIndexState: "bookIndexUnits",
+  bookIndexUnits: "bookPassages",
+  bookPassages: "bookUnits",
+  bookUnits: "marginaliaPasses",
+  marginaliaPasses: "annotations",
   annotations: "summaries",
   summaries: "reflections",
   reflections: "savedArticles",
@@ -85,6 +97,92 @@ const nextPhase = {
   lovedArticles: "articleTags",
   articleTags: null,
 } as const;
+
+const IDEA_KINDS = {
+  highlights: "highlight",
+  userNotes: "note",
+  companionThreads: "answer",
+} as const;
+
+const BOOK_TEXT_BATCH = 4;
+const BOOK_ROW_BATCH = 64;
+
+type BookPhase =
+  | "bookIndexState"
+  | "bookIndexUnits"
+  | "bookPassages"
+  | "bookUnits"
+  | "marginaliaPasses";
+
+function isBookPhase(
+  phase: Doc<"feedArticleCleanup">["phase"],
+): phase is BookPhase {
+  return (
+    phase === "bookIndexState" ||
+    phase === "bookIndexUnits" ||
+    phase === "bookPassages" ||
+    phase === "bookUnits" ||
+    phase === "marginaliaPasses"
+  );
+}
+
+function bookRows(
+  ctx: MutationCtx,
+  phase: BookPhase,
+  userId: string,
+  articleId: Id<"articles">,
+) {
+  switch (phase) {
+    case "bookIndexState":
+      return ctx.db
+        .query(phase)
+        .withIndex("by_userId_and_articleId", (q) =>
+          q.eq("userId", userId).eq("articleId", articleId),
+        )
+        .take(BOOK_ROW_BATCH);
+    case "bookIndexUnits":
+      return ctx.db
+        .query(phase)
+        .withIndex("by_userId_and_articleId_and_stage_and_unitIndex", (q) =>
+          q.eq("userId", userId).eq("articleId", articleId),
+        )
+        .take(BOOK_ROW_BATCH);
+    case "bookPassages":
+      return ctx.db
+        .query(phase)
+        .withIndex("by_userId_and_articleId_and_unitIndex", (q) =>
+          q.eq("userId", userId).eq("articleId", articleId),
+        )
+        .take(BOOK_ROW_BATCH);
+    case "bookUnits":
+      return ctx.db
+        .query(phase)
+        .withIndex("by_userId_and_articleId_and_index", (q) =>
+          q.eq("userId", userId).eq("articleId", articleId),
+        )
+        .take(BOOK_TEXT_BATCH);
+    case "marginaliaPasses":
+      return ctx.db
+        .query(phase)
+        .withIndex("by_userId_and_articleId_and_sectionIndex", (q) =>
+          q.eq("userId", userId).eq("articleId", articleId),
+        )
+        .take(BOOK_ROW_BATCH);
+  }
+}
+
+async function discardUnitStatus(ctx: MutationCtx, unit: Doc<"bookUnits">) {
+  const status = await ctx.db
+    .query("bookUnitStatus")
+    .withIndex("by_userId_and_articleId_and_index", (q) =>
+      q
+        .eq("userId", unit.userId)
+        .eq("articleId", unit.articleId)
+        .eq("index", unit.index),
+    )
+    .unique();
+  if (status) await ctx.db.delete(status._id);
+}
 
 /** Only an absent immutable source ID is cleanup authority. No state row can
  * be recreated by an obsolete callback, and no network slot is touched here.
@@ -97,6 +195,15 @@ export const discard = internalMutation({
     const args = await ctx.db.get(jobId);
     if (!args || args.phase === "checking" || args.phase === "feed") return;
     if (await ctx.db.get(args.articleId)) return;
+    if (
+      args.byReader &&
+      (await retireImportKeys(ctx, args.userId, args.articleId))
+    ) {
+      await ctx.scheduler.runAfter(0, internal.feedRemovalCleanup.discard, {
+        jobId,
+      });
+      return;
+    }
     if (await detachKeepArticleReferences(ctx, args.userId, args.articleId)) {
       await ctx.scheduler.runAfter(0, internal.feedRemovalCleanup.discard, {
         jobId,
@@ -141,6 +248,14 @@ export const discard = internalMutation({
         });
         return;
       }
+    } else if (isBookPhase(args.phase)) {
+      const rows = await bookRows(ctx, args.phase, args.userId, args.articleId);
+      for (const row of rows) {
+        if ("wordCount" in row) await discardUnitStatus(ctx, row);
+        await ctx.db.delete(row._id);
+      }
+      if (!rows.length)
+        await ctx.db.patch(jobId, { phase: nextPhase[args.phase] });
     } else {
       const row = await ctx.db
         .query(args.phase)
@@ -149,10 +264,25 @@ export const discard = internalMutation({
       // This cannot arise from accepted saves: saveResponse checks the source
       // in the same transaction, and eligibility checks every answered row.
       // If an out-of-band writer broke that invariant, preserve private prose.
-      if (row && "userResponse" in row && row.userResponse !== undefined)
+      if (
+        !args.byReader &&
+        row &&
+        "userResponse" in row &&
+        row.userResponse !== undefined
+      )
         throw new Error("Cannot discard a reader's reflection response");
-      if (row) await ctx.db.delete(row._id);
-      else {
+      if (row) {
+        await ctx.db.delete(row._id);
+        if (
+          args.phase === "highlights" ||
+          args.phase === "userNotes" ||
+          args.phase === "companionThreads"
+        )
+          await ctx.scheduler.runAfter(0, internal.ideaLinks.sweep, {
+            userId: args.userId,
+            key: nodeKey(IDEA_KINDS[args.phase], row._id),
+          });
+      } else {
         await ctx.db.patch(jobId, { phase: nextPhase[args.phase] });
         await ctx.scheduler.runAfter(0, internal.feedRemovalCleanup.discard, {
           jobId,

@@ -36,6 +36,7 @@ const handlers = {
   onToggleSummary: vi.fn(),
   onReannotate: vi.fn(),
   onMoreNotes: vi.fn(),
+  onDelete: vi.fn(),
 };
 
 function props(over: Partial<ReaderToolbarProps> = {}): ReaderToolbarProps {
@@ -238,18 +239,16 @@ describe("overflow menu", () => {
       "Mark unread",
       "More margin notes",
       "Re-annotate with latest vault",
+      "Delete article…",
     ]);
     const original = menuItems().find((el) => label(el) === "Open original");
     expect(original?.getAttribute("href")).toBe("https://example.com/post");
-    // The two margin actions are last, after a hairline
     const separators = document.querySelectorAll("[role=separator]");
-    expect(separators).toHaveLength(2);
+    expect(separators).toHaveLength(3);
     expect(separators[1].nextElementSibling?.textContent).toBe(
       "More margin notes",
     );
-    expect(menuItems().at(-1)?.textContent).toBe(
-      "Re-annotate with latest vault",
-    );
+    expect(separators[2].nextElementSibling).toBe(menuItems().at(-1));
   });
 
   it("asks for more margin notes, and offers neither margin action where none applies", async () => {
@@ -260,11 +259,12 @@ describe("overflow menu", () => {
     await key(more, "Enter");
     expect(handlers.onMoreNotes).toHaveBeenCalledTimes(1);
 
-    await render({ onMoreNotes: null, onReannotate: null });
+    await render({ onMoreNotes: null, onReannotate: null, onDelete: null });
     if (trigger().getAttribute("aria-expanded") !== "true")
       await key(trigger(), "Enter");
     expect(menuItems().map(label)).toContain("Copy link");
     expect(menuItems().map(label)).not.toContain("More margin notes");
+    expect(menuItems().map(label)).not.toContain("Delete article…");
     expect(document.querySelectorAll("[role=separator]")).toHaveLength(1);
   });
 

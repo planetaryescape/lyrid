@@ -60,7 +60,12 @@ export async function ingestArticle(
         ...row,
         importId: article.importId,
       })
-    : await ctx.runMutation(internal.articles.insertExtracted, row);
+    : await ctx.runMutation(
+        article.readerDocumentId
+          ? internal.articles.insertFromReader
+          : internal.articles.insertExtracted,
+        row,
+      );
 
   return articleId;
 }
