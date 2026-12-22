@@ -33,7 +33,7 @@ The first screen is about the moment when read-later apps stop helping: 1,000 ar
 
 | Use | Size |
 | --- | --- |
-| Page title | Newsreader 300, up to 5.75rem |
+| Page title | Newsreader 300, up to 5rem |
 | Section title | Newsreader 300, up to 3.875rem |
 | Print | Newsreader 400, up to 1.625rem |
 | Controls and text | DM Sans, 0.9375rem to 1.0625rem |
