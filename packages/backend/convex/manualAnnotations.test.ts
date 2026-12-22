@@ -12,6 +12,7 @@ import {
 import { api, internal } from "./_generated/api";
 import { MANUAL_ANNOTATION_LEASE_MS } from "./lib/manualAnnotations";
 import { buildMarginaliaContext } from "./lib/marginaliaContext";
+import { NO_PROVIDER_MESSAGE } from "./lib/providers";
 import schema from "./schema";
 
 const model = vi.hoisted(() => ({ generate: vi.fn(), version: 3 }));
@@ -816,7 +817,7 @@ describe("manual reannotation consuming lifecycle", () => {
     expect((await f.margin()).notes).toHaveLength(1);
   });
 
-  it("preserves output on provider/no-key failure and allows only three explicit attempts", async () => {
+  it("preserves output on provider failure, allows only three explicit attempts, and spends none without a key", async () => {
     const f = await fixture();
     model.generate.mockRejectedValue(new Error("fixture provider failure"));
     for (let n = 1; n <= 3; n++) {
@@ -828,9 +829,8 @@ describe("manual reannotation consuming lifecycle", () => {
     expect(model.generate).toHaveBeenCalledTimes(3);
     expect((await f.margin()).notes[0].content).toBe("Successful old note");
     const noKey = await fixture(false);
-    await noKey.request();
-    await noKey.run();
-    expect(await noKey.state()).toMatchObject({ status: "failed" });
+    await expect(noKey.request()).rejects.toThrow(NO_PROVIDER_MESSAGE);
+    expect(await noKey.state()).toBeNull();
     expect(model.generate).toHaveBeenCalledTimes(3);
     expect((await noKey.margin()).reflections[0].strongestPoint).toBe(
       "Successful old reflection",

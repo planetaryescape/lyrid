@@ -12,6 +12,8 @@ import {
   manualLeaseActive,
   manualState,
 } from "./lib/manualAnnotations";
+import { NO_PROVIDER_MESSAGE } from "./lib/providers";
+import { readerProviders } from "./lib/readerAI";
 import { articleWithText } from "./lib/sharedText";
 import { CLAIM_TTL_MS, isReannotateClaimed } from "./reannotateBackfill";
 
@@ -38,6 +40,8 @@ export const request = internalMutation({
       await ctx.db.patch(row._id, { status: "complete" });
       return "unchanged";
     }
+    if (!(await readerProviders(ctx, args.userId)).providers.length)
+      throw new ConvexError(NO_PROVIDER_MESSAGE);
     const attempts = row?.input === input ? row.attempts + 1 : 1;
     if (attempts > MANUAL_ANNOTATION_ATTEMPTS)
       throw new ConvexError(
