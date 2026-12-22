@@ -184,7 +184,7 @@ export const SummaryPanel = memo(function SummaryPanel({
 }) {
   const reduced = useReducedMotion();
   const generate = useAction(api.actions.summarize.generate);
-  const serviceNeeded = useServiceNeeded();
+  const serviceNeeded = useServiceNeeded(canGenerate);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // A stored summary starts folded on later visits; a fresh one opens
