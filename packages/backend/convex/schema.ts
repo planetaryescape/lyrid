@@ -525,7 +525,7 @@ export default defineSchema({
   articleImportKeys: defineTable({
     userId: v.string(),
     key: v.string(),
-    articleId: v.id("articles"),
+    articleId: v.optional(v.id("articles")),
   })
     .index("by_userId_and_key", ["userId", "key"])
     .index("by_userId", ["userId"])

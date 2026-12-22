@@ -7,6 +7,7 @@ import {
   archivePreferences,
 } from "./lib/accountArchive";
 import {
+  claimImportKey,
   findImportArticle,
   rememberImportIdentity,
 } from "./lib/articleIdentity";
@@ -70,12 +71,13 @@ async function inspectItem(
   const key = await sha256Hex(
     `account-archive:v1:${item.source}:${item.archiveHash}:${item.article._id}`,
   );
-  const receipt = await ctx.db
+  const known = await ctx.db
     .query("articleImportKeys")
     .withIndex("by_userId_and_key", (q) =>
       q.eq("userId", DEFAULT_USER_ID).eq("key", key),
     )
     .unique();
+  const receipt = known?.articleId;
   const byReader = await ctx.db
     .query("articles")
     .withIndex("by_userId_and_readerDocumentId", (q) =>
@@ -97,7 +99,7 @@ async function inspectItem(
       ? byIdentity
       : null;
   const stored = receipt
-    ? await ctx.db.get("articles", receipt.articleId)
+    ? await ctx.db.get("articles", receipt)
     : (byReader ?? sameIdentity);
   const existing = stored && (await withText(ctx, stored));
   let conflict = Boolean(
@@ -282,11 +284,7 @@ export const importOne = internalMutation({
         true,
       );
     }
-    await ctx.db.insert("articleImportKeys", {
-      userId: DEFAULT_USER_ID,
-      key: plan.key,
-      articleId: article._id,
-    });
+    await claimImportKey(ctx, DEFAULT_USER_ID, plan.key, article._id);
     return {
       status: plan.status,
       highlightsToCreate: plan.newHighlights.length,

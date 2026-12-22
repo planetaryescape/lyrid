@@ -3,12 +3,14 @@ import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { removeFromQueueStats } from "../readingQueue";
+import { retireImportIdentity } from "./articleIdentity";
 import { bumpFeedArticleCount } from "./feedArticleCount";
 import {
   type CheckingRemoval,
   READER_DELETE_SPACING_MS,
   resumeFeedRemoval,
 } from "./feedRemovalState";
+import { nodeKey } from "./ideaGraph";
 
 /** What happens to a feed's articles when the reader unsubscribes. */
 export const feedArticlesChoice = v.union(
@@ -265,6 +267,7 @@ export async function deleteArticle(
   ctx: MutationCtx,
   article: Doc<"articles">,
   proofId?: Id<"feedArticleCleanup">,
+  byReader = false,
 ): Promise<void> {
   const current = await ctx.db.get(article._id);
   if (!current) return;
@@ -277,7 +280,9 @@ export async function deleteArticle(
   const cleanup = {
     userId: article.userId,
     articleId: article._id,
-    phase: "annotations" as const,
+    ...(byReader
+      ? { phase: "highlights" as const, byReader: true as const }
+      : { phase: "annotations" as const }),
   };
   if (jobId) {
     const proof = await ctx.db.get(jobId);
@@ -313,11 +318,76 @@ export async function deleteArticle(
   await ctx.scheduler.runAfter(0, internal.feedRemovalCleanup.discard, {
     jobId,
   });
-  await ctx.scheduler.runAfter(0, internal.articleImportKeys.discard, {
-    userId: article.userId,
-    articleId: article._id,
-  });
+  if (byReader) await retireImportIdentity(ctx, current);
+  else
+    await ctx.scheduler.runAfter(0, internal.articleImportKeys.discard, {
+      userId: article.userId,
+      articleId: article._id,
+    });
   await bumpFeedArticleCount(ctx, article.feedId, article.userId, -1);
   // A deleted article only removes a candidate connection, which adds nothing
   // for the margin to read, so it deliberately doesn't move the fingerprint.
+}
+
+export async function deleteArticleForReader(
+  ctx: MutationCtx,
+  article: Doc<"articles">,
+) {
+  const checking = await ctx.db
+    .query("feedArticleCleanup")
+    .withIndex("by_articleId", (q) => q.eq("articleId", article._id))
+    .unique();
+  if (checking?.phase === "checking") {
+    await ctx.db.delete(checking._id);
+    await resumeFeedRemoval(ctx, checking);
+  }
+  const book = await ctx.db
+    .query("books")
+    .withIndex("by_userId_and_articleId", (q) =>
+      q.eq("userId", article.userId).eq("articleId", article._id),
+    )
+    .unique();
+  if (book) await ctx.db.delete(book._id);
+  await deleteArticle(ctx, article, undefined, true);
+  await ctx.scheduler.runAfter(0, internal.ideaLinks.sweep, {
+    userId: article.userId,
+    key: nodeKey("article", article._id),
+  });
+}
+
+export async function previewReaderDeletion(
+  ctx: QueryCtx,
+  articleId: Id<"articles">,
+) {
+  const budget = new PreviewReadBudget();
+  const counts = {
+    highlights: 0,
+    userNotes: 0,
+    companionThreads: 0,
+    impressions: 0,
+    reflections: 0,
+  };
+  for (const table of [
+    "impressions",
+    "reflections",
+    "highlights",
+    "userNotes",
+    "companionThreads",
+  ] as const) {
+    const rows = ctx.db
+      .query(table)
+      .withIndex("by_article", (q) => q.eq("articleId", articleId))
+      [Symbol.asyncIterator]();
+    while (true) {
+      const row = await budget.read(async () => {
+        const next = await rows.next();
+        return next.done ? null : next.value;
+      });
+      if (row === undefined) return { ...counts, partial: true };
+      if (row === null) break;
+      if (!("strongestPoint" in row) || row.userResponse !== undefined)
+        counts[table]++;
+    }
+  }
+  return { ...counts, partial: false };
 }
