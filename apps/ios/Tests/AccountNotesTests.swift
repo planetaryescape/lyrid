@@ -119,6 +119,8 @@ import XCTest
     XCTAssertTrue(notebook.hits(for: "another search", beyond: []).isEmpty)
     XCTAssertTrue(notebook.groups(matching: "absent").isEmpty)
     XCTAssertEqual(source.calls.last?.args["query"] as? String, "slow soft")
+    notebook.dropHits(in: ["c"])
+    XCTAssertTrue(notebook.hits(for: "slow soft", beyond: groups).isEmpty)
   }
 
   func testOneLetterDoesNotSearchTheAccount() async {

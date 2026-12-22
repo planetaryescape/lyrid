@@ -311,6 +311,10 @@ extension AccountReader: NotesSource {}
     return hits.filter { !known.contains($0.id) }
   }
 
+  func dropHits(in articles: Set<String>) {
+    hits.removeAll { articles.contains($0.articleId) }
+  }
+
   func refresh() async {
     turn += 1
     let mine = turn
@@ -511,6 +515,13 @@ private struct AccountNotesDeck: View {
               Button("Notes list", systemImage: "list.bullet") { list = true }
             }
           }
+      }
+    }
+    .onChange(of: account.deletedArticles) {
+      mapModel.markDirty()
+      notebook.dropHits(in: account.deletedArticles)
+      Task {
+        if list { await notebook.refresh() } else { await mapModel.revalidate(account) }
       }
     }
   }

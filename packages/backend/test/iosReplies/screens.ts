@@ -135,6 +135,7 @@ export async function openScreens(
   });
   await query("citedArticles:byIds", { ids: [harbour, lanterns] });
   await query("feeds:removalPreview", { feedId: feeds.tide });
+  await query("articles:deletionPreview", { articleId: harbour });
 
   await query("home:upNextPage", page(8));
   await query("savedArticles:page", page(12));

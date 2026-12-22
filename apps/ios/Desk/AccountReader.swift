@@ -7,6 +7,7 @@ import WebKit
   private(set) var server: ReaderServer
   private(set) var browser: WKWebView
   var preferenceRevision = 0
+  var deletedArticles = Set<String>()
   var owner: String?
   let preferences: UserDefaults
   private(set) var measuringSince: [String: Date] {

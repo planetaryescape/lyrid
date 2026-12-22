@@ -10,6 +10,7 @@ struct ArticleChoices: Equatable {
   var rewriting: Bool?
   var adding: Bool?
   var article: String?
+  var deletion: String?
   var url: URL?
   var paragraphs: [String]
   var away: String?
@@ -94,6 +95,11 @@ private struct ArticleItems: View {
     }
     Button("Listen from here", systemImage: "headphones") { choose(.listen) }
     if spread { sending } else { ControlGroup { sending } }
+    if let deletion = choices.deletion {
+      if !spread { Divider() }
+      Button(deletion, systemImage: "trash", role: .destructive) { choose(.show(.delete)) }
+        .foregroundStyle(DeskColor.loud)
+    }
   }
 
   @ViewBuilder private var standing: some View {

@@ -1,6 +1,6 @@
-# Readers can delete an article from the website
+# Readers can delete an article
 
-Open the article and choose **More actions → Delete article…**. A book shows **Delete book…**. The dialog counts what goes with it and starts on **Keep**.
+Open the article and choose **More actions → Delete article…**. A book shows **Delete book…**. The dialog counts what goes with it and starts on **Keep**. On iPhone and iPad, the control is at the end of **Article options**, from version 1.3 (build 33).
 
 | Goes | Stays |
 | --- | --- |
@@ -14,7 +14,7 @@ Feed checks and Readwise sync skip a deleted article. The reader can add it agai
 
 ## Deploy and roll back
 
-Deploy the backend before the website. The schema change makes `articleImportKeys.articleId` optional. After the first deletion, the earlier schema no longer matches the data, so do not roll the backend back to a version before this one. To roll back the website, promote the earlier deployment and leave the backend as it is.
+Deploy the backend before the website. The schema change makes `articleImportKeys.articleId` optional. After the first deletion, the earlier schema no longer matches the data, so do not roll the backend back to a version before this one. To roll back the website, promote the earlier deployment and leave the backend as it is. The app from version 1.3 needs `articles:deletionPreview` and `articles:remove` in the website’s list of allowed functions. A website deployment without them still works, but the app cannot delete until a deployment with them is live again.
 
 ## What was checked
 
@@ -23,6 +23,6 @@ Deploy the backend before the website. The schema change makes `articleImportKey
 - On the live site, the pages, headers and session route answer as expected. The deployed script has the control, and a signed-out request for the deletion preview is refused.
 - No article was deleted on the live site, so the signed-in flow there is not checked.
 
-## Not included
+## The iPhone and iPad app
 
-The iPhone and iPad app does not have the control yet. See [the issue](../issues/ios-delete-article.md).
+The app calls the backend through a list of allowed functions on the website. Deploy the website with `articles:deletionPreview` and `articles:remove` in that list before you release the app. The app removes every copy of the article from the device, including a copy that the reader saved by hand. See [the issue](../issues/ios-delete-article.md).
