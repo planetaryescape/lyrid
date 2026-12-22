@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { LegalPage } from "@/components/legal-page";
+import { OperatorContact } from "@/components/operator-contact";
+import { SOURCE_URL } from "@/components/source-link";
 
 export const metadata: Metadata = {
   title: "Support · Lyrid",
@@ -11,17 +13,25 @@ export default function SupportPage() {
   return (
     <LegalPage title="Support" updatedAt={null}>
       <p>
-        Email Bhekani Khumalo at{" "}
-        <a href="mailto:lyrid@bhekani.com">lyrid@bhekani.com</a>. Include your
-        device, app build or browser, and what happened. Leave out passwords,
-        recovery codes, API keys and private reading material.
+        For help, contact <OperatorContact />. Include your device, app build or
+        browser, and what happened. Leave out passwords, recovery codes, API
+        keys and private reading material.
       </p>
       <h2>If you can’t sign in</h2>
       <p>
         Try your passkey or password on the <Link href="/">sign-in page</Link>.
-        If you’ve lost access to the hosted library, use your invitation email
-        address to contact support. If someone else runs your server, ask them
-        for help with your account.
+        If you’ve lost access to the hosted library, contact support from the
+        email address on your account. If someone else runs your server, ask
+        them for help with your account.
+      </p>
+      <h2 id="host-it-yourself">Host Lyrid yourself</h2>
+      <p>
+        You can sign up here, or run your own copy. The code is open source at{" "}
+        <a href={SOURCE_URL}>github.com/planetaryescape/lyrid</a>. The{" "}
+        <a href={`${SOURCE_URL}/blob/main/docs/self-hosting.md`}>
+          self-hosting guide
+        </a>{" "}
+        lists the accounts you need and what can cost money.
       </p>
       <h2 id="your-server">Connect to your own server</h2>
       <p>
@@ -154,8 +164,7 @@ export default function SupportPage() {
       </p>
       <h2>Remove your account</h2>
       <p>
-        If you have an invitation account, open{" "}
-        <Link href="/account#delete-account">Your account</Link> and choose
+        Open <Link href="/account#delete-account">Your account</Link> and choose
         Delete my account. In the iPhone and iPad app, start in Settings →
         Account, sign-in and deletion. Save a copy of anything you want to keep
         before typing DELETE and confirming. For privacy requests, use the email

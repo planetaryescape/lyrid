@@ -35,6 +35,6 @@ Use `?` in the app to discover the current keyboard map. AI output is assistance
 
 ## Boundaries, not silent commitments
 
-Readers sign in and each has their own library; the owner's keeps the original `default_user` ID. Access is invite-only through the owner-approved waitlist. Separating production from development data still needs an explicit decision.
+Readers sign in and each has their own library; the owner's keeps the original `default_user` ID. Anyone can create an account, unless the operator closes sign-up. Separating production from development data still needs an explicit decision.
 
 Do not turn a polish pass into a multi-user rewrite, replace the reading-first design, discard older saved content, or bulk-import a personal vault. See [decisions](docs/decisions.md) before making those changes.

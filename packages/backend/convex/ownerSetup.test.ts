@@ -9,6 +9,7 @@ it("exposes only whether an owner has claimed this deployment", async () => {
   const t = readerTest(modules);
   expect(await t.query(api.ownerSetup.availability, {})).toEqual({
     claimed: false,
+    signUpsOpen: false,
   });
   expect(await t.query(api.ownerSetup.status, {})).toEqual({
     step: "not-owner",
@@ -16,6 +17,7 @@ it("exposes only whether an owner has claimed this deployment", async () => {
   const owner = await ownerTest(modules);
   expect(await owner.query(api.ownerSetup.availability, {})).toEqual({
     claimed: true,
+    signUpsOpen: true,
   });
 });
 
@@ -36,6 +38,7 @@ it("prepares an expiring setup link without revealing or storing its plaintext t
   });
   expect(await t.query(api.ownerSetup.availability, {})).toEqual({
     claimed: false,
+    signUpsOpen: false,
   });
 });
 

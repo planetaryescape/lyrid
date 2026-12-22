@@ -3,11 +3,30 @@ import {
   unstable_getResponseFromNextConfig,
 } from "next/experimental/testing/server";
 import { describe, expect, it } from "vitest";
-import nextConfig from "./next.config";
+import nextConfig, { localBackendSources } from "./next.config";
 
 async function responseFor(url: string) {
   return unstable_getResponseFromNextConfig({ url, nextConfig });
 }
+
+describe("a backend on the same computer", () => {
+  it("lets pages reach only a loopback backend without HTTPS", () => {
+    expect(
+      localBackendSources(["http://127.0.0.1:3210", "http://127.0.0.1:3211"]),
+    ).toEqual({
+      http: " http://127.0.0.1:3210 http://127.0.0.1:3211",
+      all: " http://127.0.0.1:3210 http://127.0.0.1:3211 ws://127.0.0.1:3210 ws://127.0.0.1:3211",
+    });
+    expect(
+      localBackendSources([
+        "https://your-deployment.convex.cloud",
+        "http://example.com",
+        "not a url",
+        undefined,
+      ]),
+    ).toEqual({ http: "", all: "" });
+  });
+});
 
 describe("legacy Vercel alias redirect", () => {
   it("redirects page destinations to the canonical host and preserves the path and query", async () => {

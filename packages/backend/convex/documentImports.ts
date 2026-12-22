@@ -11,6 +11,7 @@ import {
 import { EPUB_LIMITS } from "./lib/epub/archive";
 import { epubFailureEvent, importDiagnostic } from "./lib/importDiagnostics";
 import { importLibraryActive } from "./lib/importJobs";
+import { spendDocumentAllowance } from "./lib/openSignUpLimits";
 import { isHexSha256, storedSha256AsHex } from "./lib/uploadFingerprint";
 import { READER_LIMITS, spendReaderLimit } from "./limits";
 
@@ -87,6 +88,8 @@ export const generateUploadUrl = mutation({
       );
     if (!(await spendReaderLimit(ctx, ctx.readerId, "pdfImport")))
       throw new ConvexError(READER_LIMITS.pdfImport.message);
+    if (!(await spendDocumentAllowance(ctx, ctx.readerId)))
+      throw new ConvexError(READER_LIMITS.documentsMonthly.message);
     await ctx.db.insert("uploadGrants", {
       userId: ctx.readerId,
       issuedAt: Date.now(),

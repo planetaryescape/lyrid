@@ -5,7 +5,7 @@ vi.mock("./auth-server", () => auth);
 
 import { proxyReaderRequest } from "./reader-proxy";
 
-const URL = "https://reader.bhekani.com/api/reader/companion";
+const URL = "https://reader.example.com/api/reader/companion";
 
 beforeEach(() => {
   vi.stubEnv("NEXT_PUBLIC_CONVEX_SITE_URL", "https://fixture.convex.site");
@@ -28,7 +28,7 @@ describe("proxyReaderRequest", () => {
       new Request(URL, {
         method: "POST",
         headers: {
-          origin: "https://reader.bhekani.com",
+          origin: "https://reader.example.com",
           "sec-fetch-site": "cross-site",
         },
         body: "{}",
@@ -67,7 +67,7 @@ describe("proxyReaderRequest", () => {
       new Request(URL, {
         method: "POST",
         headers: {
-          origin: "https://reader.bhekani.com",
+          origin: "https://reader.example.com",
           "sec-fetch-site": "same-origin",
           "content-length": "50000",
         },
@@ -84,7 +84,7 @@ describe("proxyReaderRequest", () => {
       new Request(URL, {
         method: "POST",
         headers: {
-          origin: "https://reader.bhekani.com",
+          origin: "https://reader.example.com",
           "sec-fetch-site": "same-origin",
         },
         body: multiByte,
@@ -101,7 +101,7 @@ describe("proxyReaderRequest", () => {
       new Request(URL, {
         method: "POST",
         headers: {
-          origin: "https://reader.bhekani.com",
+          origin: "https://reader.example.com",
           "sec-fetch-site": "same-origin",
         },
         body: "{}",
@@ -117,7 +117,7 @@ describe("proxyReaderRequest", () => {
       new Request(URL, {
         method: "POST",
         headers: {
-          origin: "https://reader.bhekani.com",
+          origin: "https://reader.example.com",
           "sec-fetch-site": "same-origin",
         },
         body: "{}",

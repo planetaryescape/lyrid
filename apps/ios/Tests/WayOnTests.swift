@@ -193,8 +193,7 @@ import XCTest
 
   func testANewAccountIsNotCreatedTwiceWhenTheLibraryIsSlow() async {
     let form = SignInForm()
-    form.step = .invite
-    form.link = "https://reader.bhekani.com/#invite=a-long-enough-invitation-token"
+    form.step = .join
     form.name = "Sam"
     form.email = "sam@example.com"
     form.password = "a long password"

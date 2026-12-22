@@ -222,8 +222,6 @@ function AccountMenuContent({
 }) {
   const reader = useQuery(api.auth.currentReader, {});
   const isOwner = reader?.isOwner === true;
-  const waiting =
-    useQuery(api.waitlist.pendingCount, isOwner ? {} : "skip") ?? 0;
   const { installed, prompt, clearPrompt } = useInstallPrompt();
   const [menuOpen, setMenuOpen] = useState(false);
   const [installOpen, setInstallOpen] = useState(false);
@@ -328,14 +326,7 @@ function AccountMenuContent({
             </DropdownMenu.Item>
             {isOwner && (
               <DropdownMenu.Item className={MENU_ITEM} asChild>
-                <Link href="/readers">
-                  Readers
-                  {waiting > 0 && (
-                    <span className="text-[var(--reader-muted)]">
-                      {waiting} waiting
-                    </span>
-                  )}
-                </Link>
+                <Link href="/readers">Readers</Link>
               </DropdownMenu.Item>
             )}
             <DropdownMenu.Item className={MENU_ITEM} asChild>

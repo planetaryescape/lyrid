@@ -74,32 +74,6 @@ extension AccountReader {
     } catch { throw ReaderError.unreachable }
   }
 
-  func requestAccess(email: String, name: String, note: String) async throws -> String {
-    let target = server
-    let page = browser
-    try await arrive(page, at: target)
-    var details = ["email": email, "name": name]
-    if !note.isEmpty { details["note"] = note }
-    let script = """
-      if (location.origin !== expectedOrigin) throw Error('Not connected');
-      for (let i = 0; i < 40 && !window.marginaliaGuest; i++) await new Promise(done => setTimeout(done, 200));
-      try { return {value: (await window.marginaliaGuest(details)).message}; }
-      catch (error) { if (typeof error?.data === 'string') return {refusal: error.data}; throw error; }
-      """
-    let reply: [String: String]
-    do {
-      reply =
-        try await page.callAsyncJavaScript(
-          script, arguments: ["details": details, "expectedOrigin": target.origin],
-          in: nil, contentWorld: .page)
-        as? [String: String] ?? [:]
-    } catch { throw ReaderError.unreachable }
-    guard server == target, page === browser else { throw ReaderError.login }
-    if let reason = reply["refusal"] { throw Refusal(reason: reason) }
-    guard let message = reply["value"] else { throw ReaderError.unreachable }
-    return message
-  }
-
   func admit() async -> Admission {
     guard door == nil else { return owner == nil ? .waiting : .welcome }
     let page = browser
