@@ -5,6 +5,7 @@ Follow a reading action through the web client, Convex data and external service
 | Package | Owns | Entry points |
 | --- | --- | --- |
 | `apps/web` | Next.js App Router UI, reading interactions, browser preferences | `src/app`, `src/components`, `src/lib` |
+| `apps/site` | The public website, one static page | `index.html`, `styles.css`, `main.ts`, [its README](apps/site/README.md) |
 | `apps/chromium-extension` | Chromium Manifest V3 extension for one-action page, highlight and PDF capture | `src/background.ts`, `src/controller.ts`, `src/options.ts`, [capture guide](docs/capture.md) |
 | `@planetaryescape/reader` (dependency, not a workspace package) | Article rendering, paragraph numbering, quote highlights, the reader settings model and theme CSS | Pinned as a git tag in `apps/web/package.json` |
 | `packages/backend` | Convex schema, queries/mutations/actions, AI, ingestion and sync | `convex/schema.ts`, `convex/http.ts`, `convex/crons.ts` |

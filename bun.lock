@@ -34,6 +34,14 @@
         "typescript": "^5.9.3",
       },
     },
+    "apps/site": {
+      "name": "@lyrid/site",
+      "version": "0.0.0",
+      "devDependencies": {
+        "@types/bun": "^1.4.5",
+        "typescript": "^5.9.3",
+      },
+    },
     "apps/web": {
       "name": "@lyrid/web",
       "version": "0.0.0",
@@ -420,6 +428,8 @@
     "@lyrid/capture": ["@lyrid/capture@workspace:packages/capture"],
 
     "@lyrid/chromium-extension": ["@lyrid/chromium-extension@workspace:apps/chromium-extension"],
+
+    "@lyrid/site": ["@lyrid/site@workspace:apps/site"],
 
     "@lyrid/vault-indexer": ["@lyrid/vault-indexer@workspace:packages/vault-indexer"],
 
