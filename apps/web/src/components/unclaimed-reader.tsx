@@ -15,7 +15,7 @@ export function UnclaimedReader() {
       </pre>
       <p className="text-sm text-[var(--reader-muted)]">
         Visiting this page can’t make someone the owner. Other people can sign
-        up once the reader has an owner.
+        up once the reader has an owner, unless the owner closes sign-up.
       </p>
       <ReaderServer />
     </OwnerSetupFrame>
