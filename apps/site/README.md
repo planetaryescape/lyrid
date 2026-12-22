@@ -9,6 +9,17 @@ bun run --cwd apps/site build
 
 The build goes to `apps/site/dist`.
 
+## Change the articles in the pile
+
+**Read now** opens a public Lyrid share link. The source holds ten links.
+
+1. In Lyrid, open an article that you wrote or may republish. Choose **More actions → Share article… → Without your notes**. Turn on **I wrote this, or I have permission to republish it**, or the link shows only the opening.
+2. Add the title, the reading time and the last part of the link (after `/shared/`) to `pile` in `main.ts`.
+3. The first article for each time is also in `index.html`, for visitors without JavaScript. Change both files.
+4. Open the link signed out, then release the website.
+
+The buttons depend on settings in the Lyrid account that made the links, and Lyrid does not know that the website uses them. A button breaks when someone chooses **Turn link off**, deletes the article or takes the page down. A new link has a new address, so it needs a new release. If someone turns off the full text, the address stays the same but the page shows only the opening.
+
 ## Release the website
 
 A merge does not publish the page. It is on Cloudflare Pages, and you upload each release from a clean checkout of `main`.
@@ -28,7 +39,7 @@ A merge does not publish the page. It is on Cloudflare Pages, and you upload eac
    ```bash
    bunx wrangler pages deploy dist --project-name your-project --branch main
    ```
-4. Open the public address. Pick a time, then repeat with reduced motion and at phone width.
+4. Open the public address, signed out. Pick each time and choose **Read now**, then **Another** and **Read now** again. Every article must open in Lyrid with its full text. Repeat with reduced motion and at phone width.
 
 To go back, open the project in the Cloudflare dashboard, find an earlier deployment and choose **Rollback to this deployment**.
 
