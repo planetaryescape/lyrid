@@ -67,12 +67,13 @@ These limits protect the operator. The server refuses more, with a message that 
 | Document uploads, including failed ones | 60 in 30 days | Each account made through open sign-up |
 | New articles | 500 a day | Each account made through open sign-up |
 | Feeds | 50 | Each account made through open sign-up |
+| Share links created | 20 a day | Every reader except the owner |
 
 Feed checks, Readwise sync and early annotations stop for an account made through open sign-up when it has no live session. A session lasts 30 days and renews with use. The values are in `convex/signUp.ts`, `convex/limits.ts` and `convex/lib/openSignUpLimits.ts`.
 
 New accounts cannot use the operator's keys. AI, voice and Readwise need the reader's own key, and the operator must [approve each service](reading-services.md) first. Licensed Bible translations need `YOUVERSION_OPEN_SIGN_UPS=true`.
 
-The owner can disable an account under **Readers**. Old invite links open the ordinary sign-up form. Old access requests and invites stay in the `accessRequests` and `invites` tables. Deleting an account removes only the invite that created it and the request behind that invite.
+The owner can disable an account under **Settings → Readers**. Reported share pages also appear there (`shares:reported`, `shares:decide`): taking a page down stops public access at once and prevents that reader from sharing the article again until the owner restores it. Old invite links open the ordinary sign-up form. Old access requests and invites stay in the `accessRequests` and `invites` tables. Deleting an account removes only the invite that created it and the request behind that invite.
 
 An older backend without the `openSignUp` field refuses the new reader rows. To go back after someone signs up, keep that field in the schema.
 
