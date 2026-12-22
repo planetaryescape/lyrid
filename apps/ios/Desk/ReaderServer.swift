@@ -40,6 +40,31 @@ struct ReaderServer: Equatable, Sendable {
     preferences.string(forKey: preference).flatMap(Self.init) ?? .hosted
   }
 
+  static var associatedWebCredentialDomains: [String] {
+    let configured =
+      Bundle.main.object(forInfoDictionaryKey: "AssociatedWebCredentialDomains") as? [String]
+    return configured ?? [ReaderServer.hosted.root.host() ?? "reader.bhekani.com"]
+  }
+
+  func supportsNativePasskey(
+    associatedDomains: [String] = ReaderServer.associatedWebCredentialDomains
+  ) -> Bool {
+    guard (root.port ?? 443) == 443, let host = root.host()?.lowercased() else { return false }
+    return associatedDomains.contains { entry in
+      let clean =
+        entry.trimmingCharacters(in: .whitespacesAndNewlines)
+        .lowercased()
+        .split(separator: "?", maxSplits: 1)
+        .first
+        .map(String.init) ?? ""
+      if clean.hasPrefix("*.") {
+        let suffix = String(clean.dropFirst(1))
+        return host.hasSuffix(suffix) && host.count > suffix.count
+      }
+      return host == clean
+    }
+  }
+
   var readingLists: URL {
     root.appending(path: "feeds").appending(queryItems: [
       URLQueryItem(name: "section", value: "reading-lists")

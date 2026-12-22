@@ -6,6 +6,7 @@ import SwiftUI
   enum Focus: Hashable { case name, email, password, code }
 
   private struct Entry: Decodable { let twoFactorRedirect: Bool? }
+  private struct HandoffCapabilities: Decodable { let browserPasskeySignIn: Bool? }
 
   static let shortest = 12
 
@@ -67,15 +68,50 @@ import SwiftUI
 
   func passkey(
     _ account: AccountReader,
-    ask: (ASAuthorizationRequest) async throws -> ASAuthorizationResult
+    associatedDomains: [String] = ReaderServer.associatedWebCredentialDomains,
+    ask: (ASAuthorizationRequest) async throws -> ASAuthorizationResult,
+    browserAsk: (URL, String) async throws -> URL = BrowserPasskeySession.authenticate
   ) async -> Bool {
     await run {
-      let offer: PasskeyOffer = try await account.auth("/passkey/generate-authenticate-options")
-      guard case .passkeyAssertion(let assertion) = try await ask(offer.signIn()) else {
-        throw ReaderError.unreachable
+      let target = account.server
+      if target.supportsNativePasskey(associatedDomains: associatedDomains) {
+        let offer: PasskeyOffer = try await account.auth("/passkey/generate-authenticate-options")
+        guard case .passkeyAssertion(let assertion) = try await ask(offer.signIn()) else {
+          throw ReaderError.unreachable
+        }
+        guard account.server == target else { throw BrowserPasskeyError.serverChanged }
+        let _: Acknowledgement = try await account.auth(
+          "/passkey/verify-authentication", ["response": PasskeyOffer.answer(assertion)])
+        guard account.server == target else { throw BrowserPasskeyError.serverChanged }
+        return await enter(account)
       }
-      let _: Acknowledgement = try await account.auth(
-        "/passkey/verify-authentication", ["response": PasskeyOffer.answer(assertion)])
+
+      do {
+        let capabilities: HandoffCapabilities = try await account.auth(
+          "/ios-handoff/capabilities")
+        guard capabilities.browserPasskeySignIn == true else {
+          throw BrowserPasskeyError.unsupportedServer
+        }
+      } catch let failure as DoorFailure where failure.status == 404 {
+        throw BrowserPasskeyError.unsupportedServer
+      }
+
+      guard account.server == target else { throw BrowserPasskeyError.serverChanged }
+      let handoff = PasskeyHandoff()
+      let callback = try await browserAsk(
+        handoff.signInURL(for: target), PasskeyHandoff.callbackScheme)
+      guard account.server == target else { return false }
+      guard let code = handoff.extractCode(from: callback) else {
+        throw BrowserPasskeyError.invalidCallback
+      }
+      do {
+        let _: Acknowledgement = try await account.auth(
+          "/ios-handoff/redeem", ["code": code, "verifier": handoff.verifier])
+      } catch let failure as DoorFailure where failure.code == "READER_REFUSED" {
+        step = .refused
+        return false
+      }
+      guard account.server == target else { return false }
       return await enter(account)
     }
   }
@@ -109,6 +145,8 @@ import SwiftUI
       where error.code == .canceled
     {
       return false
+    } catch BrowserPasskeyError.cancelled {
+      return false
     } catch is CancellationError {
       return false
     } catch {
@@ -118,6 +156,19 @@ import SwiftUI
   }
 
   private func explain(_ error: Error) -> String {
+    if let handoffError = error as? BrowserPasskeyError {
+      switch handoffError {
+      case .cancelled:
+        return ""
+      case .unsupportedServer:
+        return
+          "This server needs an update to support passkey sign-in from the app. Use your email and password instead."
+      case .serverChanged:
+        return "The selected server changed before sign-in finished. Try again."
+      case .invalidCallback, .presentationUnavailable:
+        return "Passkey sign-in didn’t finish. Try again or use your password."
+      }
+    }
     guard let failure = error as? DoorFailure else {
       return error is ASAuthorizationError
         ? "Passkey sign-in didn’t finish. Try again or use your password."
@@ -276,7 +327,7 @@ struct SignIn: View {
         .font(.footnote).foregroundStyle(DeskColor.pencil)
     case .passkey, .refused: EmptyView()
     }
-    if form.step == .password && account.server == .hosted {
+    if form.step == .password {
       Text("Forgotten it? Use your passkey instead. Lyrid can’t reset a password yet.")
         .font(.footnote).foregroundStyle(DeskColor.pencil)
     }
@@ -309,16 +360,12 @@ struct SignIn: View {
       switch form.step {
       case _ where form.waiting: primary("Open my library", action: submit)
       case .passkey:
-        if account.server == .hosted {
-          primary("Continue with a passkey", symbol: "person.badge.key", action: passkey)
-          link("Use email and password", .password)
-        } else {
-          primary("Use email and password") { form.step = .password }
-        }
+        primary("Continue with a passkey", symbol: "person.badge.key", action: passkey)
+        link("Use email and password", .password)
         link("Create an account", .join)
       case .password:
         primary("Sign in", action: submit)
-        link(account.server == .hosted ? "Use a passkey" : "Back to sign in", .passkey)
+        link("Use a passkey", .passkey)
       case .code:
         primary("Verify and sign in", action: submit)
         link("Use a recovery code", .recovery)

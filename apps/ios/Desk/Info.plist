@@ -71,6 +71,10 @@
 	<string>Unlock your downloaded reading when you are offline.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Connect to the Lyrid server you choose on your local network so you can read and sync your library.</string>
+	<key>AssociatedWebCredentialDomains</key>
+	<array>
+		<string>reader.bhekani.com</string>
+	</array>
 	<key>PlanKeychainGroup</key>
 	<string>$(AppIdentifierPrefix)xyz.planetaryescape.Marginalia</string>
 	<key>UIAppFonts</key>
