@@ -1,6 +1,6 @@
 # A reader can share a taken-down article again after deleting it
 
-Status: open
+Status: done 2026-12-22. The take-down now stays with the title and hashes of the feed ID, address and stored text. The text below describes the backend before the change.
 Priority: high
 
 ## What happens

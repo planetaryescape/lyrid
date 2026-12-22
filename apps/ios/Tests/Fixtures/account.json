@@ -110,7 +110,7 @@
   "query apiTokens:list": [{"createdAt":1778585400000,"id":"00000000000000000010567apiTokens","last4":"Dfkw","lastUsedAt":null,"name":"Laptop"},{"createdAt":1778585400000,"id":"00000000000000000010568apiTokens","last4":"6djA","lastUsedAt":null,"name":"Old tablet"}],
   "query articleMetadata:counts": {"loved":2,"ready":true,"saved":3},
   "query articleMetadata:headers": [{"article":{"title":"The harbour that learned to listen","url":"https://quayside-review.example.com/essays/the-harbour-that-listened"},"articleId":"000000000000000000010024articles"},{"article":{"title":"Lanterns on the ridge road","url":"https://slowlight.example.org/notes/lanterns-on-the-ridge"},"articleId":"000000000000000000010033articles"},{"article":{"title":"The unmarked valley","url":"upload:00000000000010468documentImports"},"articleId":"000000000000000000010471articles"}],
-  "query articles:deletionPreview": {"companionThreads":3,"fromFeed":false,"highlights":2,"impressions":0,"inReader":false,"partial":false,"reflections":1,"userNotes":2},
+  "query articles:deletionPreview": {"companionThreads":3,"fromFeed":false,"highlights":2,"impressions":0,"inReader":false,"partial":false,"reflections":1,"shared":false,"userNotes":2},
   "query articles:findByUrl": {"_id":"000000000000000000010033articles","estimatedReadMinutes":3,"saved":true,"title":"Lanterns on the ridge road"},
   "query auth:currentReader": {"email":"owner@example.com","isOwner":true,"name":"Owner fixture"},
   "query bible:activeLicensedReading": "73b233d0-0d88-4a02-8722-c813b384a5a9",

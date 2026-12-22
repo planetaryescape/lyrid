@@ -1,8 +1,9 @@
 /// <reference types="vite/client" />
+import type { WithoutSystemFields } from "convex/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { secondReaderTest } from "../test/owner";
 import { api } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import type { ShareLevel } from "./lib/articleShares";
 import { publicAddress, publicHtml, publicPlainText } from "./lib/publicText";
 
@@ -324,6 +325,95 @@ describe("reports", () => {
     expect(await owner.query(api.shares.reported, {})).toEqual([]);
   });
 
+  it("keeps a take-down when the reader deletes the article and adds it again", async () => {
+    const fixture = await setup({ textHash: "same-text" });
+    const { t, owner, articleId } = fixture;
+    const token = await link(fixture, "margin");
+    await link(fixture, "text");
+    await owner.mutation(api.shares.decide, {
+      articleId,
+      decision: "take_down",
+    });
+    expect(
+      await owner.query(api.articles.deletionPreview, { articleId }),
+    ).toMatchObject({ shared: false });
+    await owner.mutation(api.articles.remove, { articleId });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+
+    const add = (fields: Partial<WithoutSystemFields<Doc<"articles">>>) =>
+      t.run((ctx) =>
+        ctx.db.insert("articles", {
+          userId: OWNER,
+          guid: "new",
+          url: "https://example.com/new",
+          title: "Another title",
+          content: "Some text.",
+          extractionStatus: "extracted",
+          annotationStatus: "annotated",
+          createdAt: 2,
+          ...fields,
+        }),
+      );
+    const share = (id: Id<"articles">) =>
+      owner.mutation(api.shares.create, { articleId: id, level: "text" });
+    const sameAddress = await add({
+      url: "http://www.example.com/post/?token=abc123&id=7&utm_medium=x",
+    });
+    const sameGuid = await add({ guid: "https://example.com/post" });
+    const sameText = await add({ guid: "upload:2", textHash: "same-text" });
+    for (const id of [sameAddress, sameGuid, sameText]) {
+      await expect(share(id)).rejects.toThrow("took this link");
+      expect(
+        await owner.query(api.shares.links, { articleId: id }),
+      ).toMatchObject({
+        everything: null,
+        margin: { takenDown: true },
+        text: { takenDown: true },
+      });
+    }
+    await share(await add({}));
+
+    expect(await owner.query(api.shares.reported, {})).toMatchObject([
+      { articleId, title: "A post", takenDown: true },
+    ]);
+    await owner.mutation(api.shares.decide, {
+      articleId,
+      decision: "put_back",
+    });
+    expect(await owner.query(api.shares.reported, {})).toEqual([]);
+    expect(await t.query(api.shares.open, { token })).toBeNull();
+    await share(sameAddress);
+  });
+
+  it("does not hold one reader's take-down against another", async () => {
+    const fixture = await setup();
+    const { t, owner, reader, readerLibraryId, articleId } = fixture;
+    await link(fixture, "text");
+    await owner.mutation(api.shares.decide, {
+      articleId,
+      decision: "take_down",
+    });
+    await owner.mutation(api.articles.remove, { articleId });
+    const theirs = await t.run((ctx) =>
+      ctx.db.insert("articles", {
+        userId: readerLibraryId,
+        guid: "https://example.com/post",
+        url: "https://example.com/post?id=7",
+        title: "A post",
+        content: "Some text.",
+        extractionStatus: "extracted",
+        annotationStatus: "annotated",
+        createdAt: 2,
+      }),
+    );
+    expect(
+      await reader.mutation(api.shares.create, {
+        articleId: theirs,
+        level: "text",
+      }),
+    ).toBeTruthy();
+  });
+
   it("limits how many links another reader makes in a day", async () => {
     const { t, reader, readerLibraryId } = await setup();
     const ids = await t.run((ctx) =>
@@ -364,7 +454,11 @@ describe("when a link stops", () => {
   it("closes every link when the article is deleted", async () => {
     const fixture = await setup();
     const { t, owner, articleId } = fixture;
+    const shared = () =>
+      owner.query(api.articles.deletionPreview, { articleId });
+    expect(await shared()).toMatchObject({ shared: false });
     const token = await link(fixture, "everything");
+    expect(await shared()).toMatchObject({ shared: true });
     await owner.mutation(api.articles.remove, { articleId });
     expect(await everythingAt(fixture, token)).not.toContain("claim");
     expect(
@@ -526,6 +620,8 @@ describe("account deletion", () => {
         articleId,
         level: "text",
         token: "theirs",
+        takenDownAt: 1,
+        deletedArticle: { title: "A post", identity: ["key"] },
         createdAt: 1,
       }),
     );

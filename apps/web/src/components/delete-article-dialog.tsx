@@ -121,6 +121,12 @@ export function DeleteArticleDialog({
         {preview ? (
           <>
             {own && <p>{own}</p>}
+            {preview.shared && (
+              <p>
+                Its share links stop working. Adding it again doesn’t bring them
+                back.
+              </p>
+            )}
             {unsent > 0 && (
               <p>
                 {unsent === 1
