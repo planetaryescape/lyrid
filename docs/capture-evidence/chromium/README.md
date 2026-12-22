@@ -1,5 +1,14 @@
 # Chromium release evidence
 
+> Historical v0.2.0 capture run (2026-12-14). Lyrid Capture `0.5.0` (live on the
+> [Chrome Web Store](https://chromewebstore.google.com/detail/lyrid-capture/okmmpgjpgjlpbogiaghamjhbickfpoib))
+> superseded item 5. The extension now imports open PDF tabs (up to 60 MB and
+> 1,500 pages) and refuses scanned PDFs honestly, highlights selected passages,
+> writes notes on the original page, and saves links without opening them. To
+> run the current verification suite, build the extension first with
+> `bun run --cwd apps/chromium-extension build` and then run
+> `bun apps/chromium-extension/scripts/e2e.ts`.
+
 Run on 2026-12-14 with Chromium 155.0.8059.84 on Linux, the built unpacked
 extension, a disposable profile and the reader on `http://localhost:3107`
 (a loopback Convex backend and the website from this branch). No production

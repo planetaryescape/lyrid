@@ -9,8 +9,8 @@ browser, the same way the iPhone share sheet does it.
 
 The [browser test](../apps/chromium-extension/scripts/e2e.ts) runs against a disposable reader. It passed 53 checks on 20 December 2026. The [earlier screenshots](capture-evidence/chromium/README.md) show the December 14 build.
 
-1. **A fresh install reaches its first saved article in four actions:** load the
-   unpacked extension, click its icon, connect, click its icon on an article.
+1. **A fresh install reaches its first saved article in four actions:** install
+   the extension, click its icon, connect, click its icon on an article.
    No token is copied and no settings form is filled in by hand.
 2. **A save is one action.** The toolbar icon or `Alt+Shift+S` saves the active
    page and shows a card in the page. There is no popup and no second step.
@@ -32,19 +32,26 @@ The [browser test](../apps/chromium-extension/scripts/e2e.ts) runs against a dis
 
 ## Install and connect
 
-1. At the repository root run `bun install --frozen-lockfile`, then
-   `bun run --cwd apps/chromium-extension build`.
-2. In Chromium open `chrome://extensions`, enable Developer mode, choose
-   **Load unpacked**, and select `apps/chromium-extension/dist`. After a
-   rebuild, reload the extension there; restarting the browser alone is not a
-   rebuild.
-3. Pin **Lyrid Capture**. Click its icon once: the setup page opens.
-   Enter your reader's address, for example `https://reader.bhekani.com`, and
-   choose **Connect**. Chromium asks for access to that one origin. If you are
-   not signed in to the reader, its sign-in page opens; the setup page connects
-   by itself when you are done.
-4. Open an article and click the icon, or press `Alt+Shift+S`. The card confirms
-   the save.
+Install **Lyrid Capture** (version `0.5.0`) from the [Chrome Web Store](https://chromewebstore.google.com/detail/lyrid-capture/okmmpgjpgjlpbogiaghamjhbickfpoib).
+
+For local development from a checkout:
+
+```sh
+bun install --frozen-lockfile
+bun run --cwd apps/chromium-extension build
+```
+
+Open `chrome://extensions`, enable Developer mode, choose **Load unpacked**, and select `apps/chromium-extension/dist`. After a rebuild, reload the extension there. Restarting the browser alone is not a rebuild.
+
+1. Pin **Lyrid Capture** and click its icon once to open setup.
+2. Keep `https://reader.bhekani.com` or enter your self-hosted reader address,
+   then choose **Connect**. Chromium asks for access to that one origin. If you
+   are not signed in to the reader, its sign-in page opens and the setup page
+   connects by itself when you finish signing in. If a self-hosted reader
+   answers `404` or `405` on `/api/reader/extension-token`, setup tells you to
+   update its web app.
+3. Open an article or PDF and click the icon, or press `Alt+Shift+S`. The card
+   confirms the save.
 
 Use the address where you read Lyrid, such as `read.example.org` or `https://read.example.org:8443`. Omit any page path, query, fragment or credentials. Use HTTPS. A local development reader on localhost or 127.0.0.1 can use HTTP.
 
@@ -151,9 +158,10 @@ storage, permissions and UI stay in `apps/chromium-extension`.
 The delivery layer still uses Effect 4.1.5, as the original contribution chose. It
 was kept on evidence: the code is small, tested through real HTTP and storage
 seams, and its typed failure handling is the part of the extension least worth
-rewriting. It costs about 126 KB of the 219 KB of JavaScript; that has no
-visible effect on a local extension that runs on a click. Removing it would
-rewrite the durable core, not the product, so it is not part of this change.
+rewriting. The built extension ships about 288 KB of JavaScript (`background.js`
+204 KB, `extract.js` 44 KB, `card.js` 30 KB, `options.js` 9 KB, `note.js` 2 KB),
+which loads locally on a click without visible delay. Removing Effect would
+rewrite the durable core without changing the product.
 
 ## Disposable end-to-end check
 
