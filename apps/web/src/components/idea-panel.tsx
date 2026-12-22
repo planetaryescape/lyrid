@@ -5,6 +5,7 @@ import type { FunctionReturnType } from "convex/server";
 import { ConvexError } from "convex/values";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { AiFailure } from "@/components/connect-service";
 import { InlineError } from "@/components/in-place";
 import { type GraphEdge, type GraphNode, KIND_LABELS } from "@/lib/idea-kinds";
 import { readLink } from "@/lib/notes-groups";
@@ -399,16 +400,18 @@ export function EdgePanel({
           )}
           {explained.status === "error" && (
             <div className="mb-4">
-              <p className="mb-2 text-[14px] text-[var(--danger)]">
-                {explained.message}
-              </p>
-              <button
-                type="button"
-                className={SECONDARY}
-                onClick={() => setAttempt((n) => n + 1)}
-              >
-                Try again
-              </button>
+              <AiFailure>
+                <p className="mb-2 text-[14px] text-[var(--danger)]">
+                  {explained.message}
+                </p>
+                <button
+                  type="button"
+                  className={SECONDARY}
+                  onClick={() => setAttempt((n) => n + 1)}
+                >
+                  Try again
+                </button>
+              </AiFailure>
             </div>
           )}
         </>

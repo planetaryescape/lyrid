@@ -87,6 +87,11 @@ describe("the librarian thread", () => {
     expect(host.textContent).toContain("First answer.");
   });
 
+  it("stops the loading shimmer when a question ends without an answer", () => {
+    render(turns.slice(0, 1));
+    expect(host.querySelector('[role="status"]')).toBeNull();
+  });
+
   it("shows the loading shimmer for an answer still to arrive", () => {
     render(
       [

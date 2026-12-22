@@ -12,6 +12,7 @@ import { getArticleBody, getParagraphs, paragraphText } from "@/lib/paragraphs";
 import { useCommand } from "@/lib/shortcuts";
 import { usePrefersReducedMotion as useReducedMotion } from "@/lib/use-margin-mode";
 import { cn } from "@/lib/utils";
+import { AiFailure, ConnectService, useServiceNeeded } from "./connect-service";
 
 const loadIdeaMap = () => import("./idea-map");
 const IdeaMap = lazy(() =>
@@ -161,6 +162,7 @@ export const SummaryPanel = memo(function SummaryPanel({
   canGenerate = true,
   onExpandedChange,
   studySource = false,
+  notice,
 }: {
   articleId: Id<"articles"> | null;
   title: string;
@@ -177,9 +179,12 @@ export const SummaryPanel = memo(function SummaryPanel({
   /** Invalidates DOM-derived fallback word counts only when the prose changes. */
   contentVersion?: number;
   studySource?: boolean;
+  /** Takes the place of the offer to summarise until the reader asks for one. */
+  notice?: React.ReactNode;
 }) {
   const reduced = useReducedMotion();
   const generate = useAction(api.actions.summarize.generate);
+  const serviceNeeded = useServiceNeeded();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // A stored summary starts folded on later visits; a fresh one opens
@@ -263,32 +268,40 @@ export const SummaryPanel = memo(function SummaryPanel({
       )}
     >
       <AnimatePresence mode="popLayout" initial={false}>
-        {state === "idle" && canGenerate && (
-          <motion.button
-            key="idle"
-            type="button"
-            onClick={run}
-            disabled={loading}
-            initial={reduced ? false : { opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={
-              reduced
-                ? undefined
-                : { opacity: 0, transition: { duration: 0.15 } }
-            }
-            className="group w-full py-1 text-left text-[14px] leading-[1.55] text-[var(--pencil)] hover:text-[var(--ink)] transition-colors"
-          >
-            {error ?? "Summary, key claims and a map, before you start"}
-            {!error && (
-              <ArrowRight
-                size={14}
-                aria-hidden
-                className="ml-1.5 inline align-[-2px] transition-transform motion-reduce:transition-none group-hover:translate-x-0.5"
-              />
-            )}
-            <span className="sr-only">Summarize this article</span>
-          </motion.button>
+        {state === "idle" && canGenerate && notice && !error && (
+          <div key="notice">{notice}</div>
         )}
+        {state === "idle" && canGenerate && error && serviceNeeded && (
+          <ConnectService key="connect" />
+        )}
+        {state === "idle" &&
+          canGenerate &&
+          (error ? !serviceNeeded : !notice) && (
+            <motion.button
+              key="idle"
+              type="button"
+              onClick={run}
+              disabled={loading}
+              initial={reduced ? false : { opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={
+                reduced
+                  ? undefined
+                  : { opacity: 0, transition: { duration: 0.15 } }
+              }
+              className="group w-full py-1 text-left text-[14px] leading-[1.55] text-[var(--pencil)] hover:text-[var(--ink)] transition-colors"
+            >
+              {error ?? "Summary, key claims and a map, before you start"}
+              {!error && (
+                <ArrowRight
+                  size={14}
+                  aria-hidden
+                  className="ml-1.5 inline align-[-2px] transition-transform motion-reduce:transition-none group-hover:translate-x-0.5"
+                />
+              )}
+              <span className="sr-only">Summarize this article</span>
+            </motion.button>
+          )}
 
         {state === "loading" && (
           <motion.div
@@ -527,9 +540,11 @@ export const SummaryPanel = memo(function SummaryPanel({
         )}
       </AnimatePresence>
       {error && summary && (
-        <p role="alert" className="px-5 pb-4 text-sm">
-          {error}
-        </p>
+        <AiFailure>
+          <p role="alert" className="px-5 pb-4 text-sm">
+            {error}
+          </p>
+        </AiFailure>
       )}
     </motion.section>
   );

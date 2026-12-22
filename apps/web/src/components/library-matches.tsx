@@ -78,8 +78,11 @@ export function LibraryMatches({ query }: { query: string }) {
           {result.error ? (
             <p role="alert" className="text-[13px] text-[var(--danger)]">
               {result.error}{" "}
-              <Link href="/account" className="underline underline-offset-2">
-                Open Your account
+              <Link
+                href="/account#ai-providers"
+                className="underline underline-offset-2"
+              >
+                Connect a service
               </Link>
             </p>
           ) : (

@@ -5,6 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CompanionThread } from "@/lib/companion";
 import { CompanionCard } from "./companion-card";
 
+const capabilities = vi.hoisted(() => ({ text: true }));
+vi.mock("convex/react", async (original) => ({
+  ...(await original<typeof import("convex/react")>()),
+  useQuery: () => capabilities,
+}));
+
 let root: Root;
 let host: HTMLDivElement;
 const callbacks = {
@@ -184,6 +190,25 @@ describe("definitions beside the passage", () => {
       "The answer appears exactly once.",
     );
   });
+});
+
+it("offers a service when a reader without one asks a question", () => {
+  const failed = (
+    <Fixture
+      mode="ask"
+      data={{ status: "error", error: "Check your account." }}
+    />
+  );
+  capabilities.text = false;
+  try {
+    act(() => root.render(failed));
+    expect(
+      host.querySelector('a[href="/account#ai-providers"]')?.textContent,
+    ).toBe("Connect a service");
+    expect(host.textContent).not.toContain("Check your account.");
+  } finally {
+    capabilities.text = true;
+  }
 });
 
 describe("CompanionCard reader pane", () => {

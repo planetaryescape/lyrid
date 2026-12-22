@@ -919,11 +919,11 @@ export function ArticleFinder({
                 <>
                   {result.error}{" "}
                   <Link
-                    href="/account"
+                    href="/account#ai-providers"
                     onClick={closeFinder}
                     className="underline underline-offset-2"
                   >
-                    Open Your account
+                    Connect a service
                   </Link>
                 </>
               ) : (

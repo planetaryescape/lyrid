@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect } from "react";
 import { cn } from "@/lib/utils";
 import { SyncBar } from "./sync-bar";
 
@@ -19,6 +19,14 @@ const textClass: Record<SettingsStatus["tone"], string> = {
   progress: "text-[var(--reader-muted)]",
   failed: "text-[var(--danger)]",
 };
+
+/** Scrolls to a linked section once it has loaded; the browser looks for it too early. */
+export function useLinkedSection(id: string, loaded: boolean) {
+  useEffect(() => {
+    if (loaded && window.location.hash === `#${id}`)
+      document.getElementById(id)?.scrollIntoView();
+  }, [id, loaded]);
+}
 
 /**
  * Page frame for Sources, Account and Readers: one 680px column. The header

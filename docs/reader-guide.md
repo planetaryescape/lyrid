@@ -22,7 +22,7 @@ To delete an article or a book, open it while you have a connection. On the webs
 
 Paste an `http`/`https` article URL into the same picker to import it. Extraction and annotation can take time; importing a URL does not guarantee its publisher exposes readable content.
 
-If you have no AI provider, extracted articles still appear in **Up next** and the desk’s time choices. Missing or empty articles stay out of those choices. Open books from the library.
+If you have no AI service, a short note above the article says so and links to **Your account**. Choose **Don’t show again** to put it away on that device. If you try a summary, a question or another AI feature on the website before you connect a service, Lyrid tells you what is missing and gives you a **Connect a service** button. Extracted articles still appear in **Up next** and the desk’s time choices. Missing or empty articles stay out of those choices. Open books from the library.
 
 ## Bring your reading list with you
 
