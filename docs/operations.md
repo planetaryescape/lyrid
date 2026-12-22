@@ -285,7 +285,7 @@ Without a usable key, marginalia are skipped (`annotationStatus: "skipped"`, `sk
 
 ## ChatGPT plan
 
-On iPhone and iPad, open **Settings → Continue with ChatGPT**. Each reader connects on each device. The [native client](../apps/ios/Desk/PlanSession.swift) opens the system browser, checks the reply and stores the connection in that device’s Keychain. Questions go directly to OpenAI. No change to the hosted server enables this path.
+On iPhone and iPad, open **Settings → AI services → Continue with ChatGPT**. Each reader connects on each device. The [native client](../apps/ios/Desk/PlanSession.swift) opens the system browser, checks the reply and stores the connection in that device’s Keychain. Questions go directly to OpenAI. No change to the hosted server enables this path.
 
 - **Auto** prefers GPT-6.3 Astra when the account lists it. The reader can choose a specific model or connect another account. **Use plan for margin suggestions** needs separate permission.
 - At a usage limit, the app pauses the plan. Check [usage](https://chatgpt.com/settings/usage) before choosing **Try again**. A supported question can fall back to the device. To use paid keys instead, choose **Other reading services**.

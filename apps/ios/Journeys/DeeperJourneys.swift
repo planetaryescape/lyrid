@@ -18,6 +18,7 @@ import XCTest
   func testSigningInCanBeChangedSafely() throws {
     try start()
     account("Settings")
+    tap("Account")
     tap("Signing in")
     tap("Remove iPhone passkey")
     alert("passkey-remove")
@@ -31,18 +32,17 @@ import XCTest
   func testSettingsShowModelsBibleAndFeedback() throws {
     try start()
     account("Settings")
-    for (name, label) in [
-      ("settings-models", "Annotations"), ("settings-bible", "Look in"),
-      ("settings-account", "Reading services"), ("settings-end", "Test feedback"),
+    for (page, name, label) in [
+      ("AI services", "settings-models", "Annotations"), ("Reading", "settings-bible", "Look in"),
+      ("This device", "settings-end", "Test feedback"),
     ] {
+      tap(page)
       _ = reach(label)
       settled(name)
+      back()
     }
-    let leaving = app.buttons["Sign out"].firstMatch
-    for _ in 0..<8 where !(leaving.exists && leaving.frame.minY > 160) {
-      app.swipeDown(velocity: .slow)
-    }
-    leaving.tap()
+    tap("Account")
+    tap("Sign out")
     see("locked, until you sign in again")
     settled("settings-sign-out")
     answer("Cancel")
@@ -64,16 +64,14 @@ import XCTest
     alert("app-revoke")
   }
 
-  func testTheOwnerDecidesARequest() throws {
+  func testTheOwnerCanManageReaders() throws {
     try start()
     account("Settings")
     tap("Readers")
-    tap("Decline Sample Reader Three")
-    alert("reader-decline")
-    tap("Approve Sample Reader Three")
-    settled("reader-link")
-    tap("Disable")
+    tap("Disable guest@example.com")
     alert("reader-disable")
+    tap("Enable paused@example.com")
+    settled("reader-enable")
   }
 
   func testTheShelvesCanBeSearchedAndManaged() throws {

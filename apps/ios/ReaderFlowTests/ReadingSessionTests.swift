@@ -125,6 +125,7 @@ import XCTest
     tap(app.buttons["Settings"].firstMatch)
     let chooser = app.buttons["listen.deviceVoice"].firstMatch
     XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10))
+    tap(app.buttons["Voices"].firstMatch)
     for _ in 0..<5 where !chooser.exists || !chooser.isHittable {
       app.swipeUp(velocity: .slow)
     }

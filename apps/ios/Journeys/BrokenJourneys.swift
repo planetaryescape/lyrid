@@ -21,7 +21,11 @@ import XCTest
     retry.tap()
     XCTAssertTrue(retry.waitForExistence(timeout: 8))
     XCTAssertTrue(retry.isHittable)
-    for place in ["Signing in", "Reading services", "Account voice"] {
+    for (page, place) in [
+      ("Account", "Signing in"), ("AI services", "Reading services"), ("Voices", "Account voice"),
+    ] {
+      tap(page)
+      defer { back() }
       let link = app.buttons[place]
       for _ in 0..<8 where !(link.exists && link.isHittable) { app.swipeUp(velocity: .slow) }
       guard link.exists, link.isHittable else { continue }

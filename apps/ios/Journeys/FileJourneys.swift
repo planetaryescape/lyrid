@@ -60,6 +60,7 @@ import XCTest
   func testOfflineReadingCanBeTurnedOnAndCleared() throws {
     try start()
     account("Settings")
+    tap("This device")
     let control = app.descendants(matching: .any)["Keep unread items on this device"].firstMatch
     for _ in 0..<14 where !(control.exists && control.isHittable) {
       app.swipeUp(velocity: .slow)
@@ -127,6 +128,7 @@ import XCTest
     device.appearance = .dark
     try start()
     account("Settings")
+    tap("Reading")
     tap("Night theme")
     try await checkPage("settings-night", brightness: 0...100)
     try checkPicker("typeface-night")
