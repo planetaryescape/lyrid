@@ -67,6 +67,7 @@ export interface ReaderToolbarProps {
   /** Absent for a book, whose margin is written a part at a time. */
   onReannotate: (() => void) | null;
   onMoreNotes: (() => void) | null;
+  onShare: (() => void) | null;
   onDelete: (() => void) | null;
   menuButtonRef?: RefObject<HTMLButtonElement | null>;
   settings: Omit<ReaderSettingsPanelProps, "onOpenChange">;
@@ -93,6 +94,7 @@ export function ReaderToolbar({
   onMarkUnread,
   onReannotate,
   onMoreNotes,
+  onShare,
   onDelete,
   menuButtonRef,
   settings,
@@ -257,6 +259,11 @@ export function ReaderToolbar({
                     <Kbd>v</Kbd>
                   </DropdownMenu.Item>
                   <DropdownMenu.Separator className="my-1 mx-1.5 h-px bg-[var(--reader-border)]" />
+                  {onShare && (
+                    <DropdownMenu.Item className={MENU_ITEM} onSelect={onShare}>
+                      Share article…
+                    </DropdownMenu.Item>
+                  )}
                   <DropdownMenu.Item className={MENU_ITEM} onSelect={copyLink}>
                     Copy link
                   </DropdownMenu.Item>

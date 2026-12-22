@@ -98,7 +98,8 @@ export function AuthGate({
     pathname === "/privacy" ||
     pathname === "/terms" ||
     pathname === "/help/deep-study" ||
-    pathname === "/ios"
+    pathname === "/ios" ||
+    /^\/shared\/[^/]+$/.test(pathname)
   )
     return children;
   return (

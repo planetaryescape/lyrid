@@ -5,6 +5,7 @@ import {
   appleBooksProvenance,
   importedDocumentProvenance,
 } from "./lib/appleBooksImport";
+import { articleShares } from "./lib/articleShares";
 import { currentReportingTables } from "./lib/currentReportingSchema";
 import { discoveryEpochs } from "./lib/discoveryRevisionSchema";
 import { edgeExplanationState } from "./lib/edgeExplanations";
@@ -1478,6 +1479,8 @@ export default defineSchema({
       dimensions: 1536,
       filterFields: ["userId"],
     }),
+
+  articleShares,
 
   lovedArticles: defineTable({
     userId: v.string(),

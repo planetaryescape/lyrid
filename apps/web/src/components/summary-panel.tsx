@@ -143,6 +143,12 @@ function Layer({
   );
 }
 
+type ShownSummary = Pick<
+  Doc<"summaries">,
+  "gist" | "thesis" | "ideas" | "links" | "flow" | "claims"
+> &
+  Partial<Pick<Doc<"summaries">, "_id" | "model">>;
+
 export const SummaryPanel = memo(function SummaryPanel({
   articleId,
   title,
@@ -156,12 +162,12 @@ export const SummaryPanel = memo(function SummaryPanel({
   onExpandedChange,
   studySource = false,
 }: {
-  articleId: Id<"articles">;
+  articleId: Id<"articles"> | null;
   title: string;
   content?: string;
   contentHtml?: string;
   wordCount: number | undefined;
-  summary: Doc<"summaries"> | null | undefined;
+  summary: ShownSummary | null | undefined;
   containerRef: React.RefObject<HTMLElement | null>;
   onJump: (index: number) => void;
   /** False for a book: its one point is written once, and a map of the part on screen would replace it. */
@@ -193,15 +199,16 @@ export const SummaryPanel = memo(function SummaryPanel({
     return () => onExpandedChange?.(false);
   }, [expanded, onExpandedChange]);
   const [layers, setLayers] = useState<Layers>(
-    () => openLayers.get(articleId) ?? NO_LAYERS,
+    () => (articleId && openLayers.get(articleId)) || NO_LAYERS,
   );
   const setLayer = (layer: keyof Layers, open: boolean) => {
     const next = { ...layers, [layer]: open };
-    openLayers.set(articleId, next);
+    if (articleId) openLayers.set(articleId, next);
     setLayers(next);
   };
 
   const run = async () => {
+    if (!articleId) return;
     const epoch = ++requestEpoch.current;
     const paragraphs = studySource
       ? (content ?? "").split(/\n\n+/).filter(Boolean)
@@ -473,9 +480,11 @@ export const SummaryPanel = memo(function SummaryPanel({
                                 </li>
                               ))}
                             </ol>
-                            <p className="mt-3 text-[12px] text-[var(--reader-muted)]">
-                              Redo this summary to get the idea map.
-                            </p>
+                            {canGenerate && (
+                              <p className="mt-3 text-[12px] text-[var(--reader-muted)]">
+                                Redo this summary to get the idea map.
+                              </p>
+                            )}
                           </>
                         )}
                       </div>
@@ -485,10 +494,14 @@ export const SummaryPanel = memo(function SummaryPanel({
                       variants={reduced ? itemReduced : item}
                       className="mt-4 pt-3 flex items-center gap-3 border-t border-[var(--reader-border)] text-[11px] text-[var(--reader-muted)]"
                     >
-                      <span className="font-mono">
-                        {modelName(summary.model)}
-                      </span>
-                      <span>·</span>
+                      {summary.model && (
+                        <>
+                          <span className="font-mono">
+                            {modelName(summary.model)}
+                          </span>
+                          <span>·</span>
+                        </>
+                      )}
                       <span>{words.toLocaleString()} words</span>
                       {canGenerate && (
                         <button

@@ -7,6 +7,7 @@ import { purgeArticleMetadata } from "./articleMetadata";
 import { purgeImages } from "./bookImages";
 import { internalMutation, type MutationCtx, mutation } from "./functions";
 import { purgeLegacyMarkDefaults } from "./highlights";
+import { purgeArticleShares } from "./lib/articleShares";
 import { DEFAULT_USER_ID } from "./lib/constants";
 import { purgeCurrentReporting } from "./lib/currentReporting";
 import { purgeDictionary } from "./lib/dictionaryIndex";
@@ -361,6 +362,8 @@ const STEPS: Step[] = [
     if (sources) return sources;
     const edges = await purgeEdgeExplanations(ctx, userId);
     if (edges) return edges;
+    const shares = await purgeArticleShares(ctx, userId);
+    if (shares) return shares;
     const feedArticles = await purgeFeedArticleCleanup(ctx, userId);
     if (feedArticles) return feedArticles;
     return (await purgeMetadata(ctx, userId)) || PAGE_EMPTY;

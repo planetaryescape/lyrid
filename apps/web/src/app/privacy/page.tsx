@@ -90,6 +90,15 @@ export default function PrivacyPage() {
         can access stored data for support and administration.
       </p>
       <p>
+        When you create a share link for an article, anyone with the link can
+        read it without an account. You choose whether it shows your highlights,
+        notes, kept answers and reflection, only Lyrid’s notes and summary, or
+        only the text. Margin notes shown with your notes can quote your other
+        notes or name other articles in your library. The link shows later
+        changes until you turn it off or delete the article. A person who added
+        the article to their own Lyrid keeps that copy.
+      </p>
+      <p>
         When two readers add the same text, Lyrid stores one copy of it, and
         each reader reaches that copy only through their own library. Lyrid
         writes its margin notes, main point, closing prompts, full summary, idea

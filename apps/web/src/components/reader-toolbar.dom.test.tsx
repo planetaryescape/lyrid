@@ -36,6 +36,7 @@ const handlers = {
   onToggleSummary: vi.fn(),
   onReannotate: vi.fn(),
   onMoreNotes: vi.fn(),
+  onShare: vi.fn(),
   onDelete: vi.fn(),
 };
 
@@ -234,6 +235,7 @@ describe("overflow menu", () => {
       "Summary",
       "Rate this article",
       "Love this article",
+      "Share article…",
       "Copy link",
       "Open original",
       "Mark unread",

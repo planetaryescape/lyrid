@@ -107,6 +107,7 @@ export function kindLabel(
     fallacyName?: string;
     articleRefId?: string;
     isShared?: boolean;
+    guest?: boolean;
   } = {},
 ): KindLabel {
   const kind = kindOf(type);
@@ -115,6 +116,7 @@ export function kindLabel(
     type === "fallacy" && detail.fallacyName
       ? `${kind.name} · ${detail.fallacyName}`
       : kind.name;
+  if (detail.guest) return { name, family: kind.family };
   if (type === "cross_reference")
     return {
       name,
