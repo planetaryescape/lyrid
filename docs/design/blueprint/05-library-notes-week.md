@@ -47,7 +47,7 @@ Notes is your commonplace book: every note and mark you made, grouped by article
 - **No boxes:** articles are separated by space and a hairline. Each note row is the hand's rule, not a card.
 - **Clicking a note** opens the article at that line with the note open in the margin. The hand-off keeps the line, the note and the pen colour.
 
-Showing marks in Notes needs one new paginated query over the `highlights` table's `by_userId` index. It's the one data-side addition in this document. Today Notes reads only `userNotes.listAll`, and `highlights` exposes only `listByArticle` (origin/main `bc23f5e`).
+Showing marks in Notes needs one new paginated query over the `highlights` table's `by_userId` index. It's the one data-side addition in this document. Today Notes reads only `userNotes.listAll`, and `highlights` exposes only `listByArticle` (origin/main `9c25558`).
 
 Each highlight document carries a 1536-dimension `embedding`. That's the same bytes-read problem the 2026-10-15 performance pass found with `articles`, so the query must paginate and must not return the embedding. If that isn't cheap, ship Notes without marks first and add them in the next rung ([07](07-roadmap.md)).
 

@@ -5,7 +5,7 @@ Every decision from the planning session on 2026-10-22, including the options we
 ## The arc, briefly
 
 1. The owner: "the text to speech on this app is a joke, it's some wacky robotic voice. there's lots of great and cheap and even free sometimes services that can do some brilliant text to speech when i want to listen to an article. Do some research and create a /blueprint for a more sensible TTS please"
-2. We read Listen at origin/main `a1c3b87`. It uses the Web Speech API and picks a voice by name pattern, so the voice depends entirely on the device ([01](01-current-state.md)).
+2. We read Listen at origin/main `49ae37e`. It uses the Web Speech API and picks a voice by name pattern, so the voice depends entirely on the device ([01](01-current-state.md)).
 3. We looked first at dedicated TTS vendors (ElevenLabs, Google Cloud, Azure, Polly, Cartesia, Inworld). Each would need readers to get a new key.
 4. Then we found OpenRouter's speech endpoint, which serves 36 speech models on the key most readers have already saved. That moved the design from "add a TTS vendor" to "use the key we have".
 5. OpenAI's own TTS models turned out to shut down on 2027-01-06, so OpenAI-direct speech was dropped.

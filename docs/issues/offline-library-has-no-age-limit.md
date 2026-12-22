@@ -1,6 +1,6 @@
 # The saved library opens without a sign-in check and never expires
 
-Status: open, needs a decision. Found on 2026-12-14 in the documentation audit of offline reading, against `main` at `d456039e`.
+Status: open, needs a decision. Found on 2026-12-14 in the documentation audit of offline reading, against `main` at `f2a574c5`.
 
 ## What happens
 
