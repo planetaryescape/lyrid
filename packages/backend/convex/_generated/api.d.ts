@@ -161,6 +161,7 @@ import type * as lib_importContent from "../lib/importContent.js";
 import type * as lib_importDiagnostics from "../lib/importDiagnostics.js";
 import type * as lib_importJobs from "../lib/importJobs.js";
 import type * as lib_ingest from "../lib/ingest.js";
+import type * as lib_iosHandoff from "../lib/iosHandoff.js";
 import type * as lib_legacyReporting from "../lib/legacyReporting.js";
 import type * as lib_legacyReportingSchema from "../lib/legacyReportingSchema.js";
 import type * as lib_library from "../lib/library.js";
@@ -483,6 +484,7 @@ declare const fullApi: ApiFromModules<{
   "lib/importDiagnostics": typeof lib_importDiagnostics;
   "lib/importJobs": typeof lib_importJobs;
   "lib/ingest": typeof lib_ingest;
+  "lib/iosHandoff": typeof lib_iosHandoff;
   "lib/legacyReporting": typeof lib_legacyReporting;
   "lib/legacyReportingSchema": typeof lib_legacyReportingSchema;
   "lib/library": typeof lib_library;
