@@ -40,7 +40,7 @@ interface MenuFixture {
 
 const data = vi.hoisted(
   (): MenuFixture => ({
-    reader: { isOwner: true, email: "bk@example.com", name: "BK" },
+    reader: { isOwner: true, email: "owner@example.com", name: "Owner" },
     readwise: {
       connected: true,
       syncedAt: Date.now() - 12 * 60_000,
@@ -103,7 +103,7 @@ beforeEach(() => {
       removeEventListener() {},
     }),
   });
-  data.reader = { isOwner: true, email: "bk@example.com", name: "BK" };
+  data.reader = { isOwner: true, email: "owner@example.com", name: "Owner" };
   data.readwise = {
     connected: true,
     syncedAt: Date.now() - 12 * 60_000,

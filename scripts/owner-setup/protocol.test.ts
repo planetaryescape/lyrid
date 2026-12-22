@@ -2,8 +2,8 @@ import { expect, it } from "bun:test";
 import { parseDeployment, parsePreparedSetup } from "./protocol";
 
 it("parses deployment names without treating flags as backend targets", () => {
-  expect(parseDeployment("dev:diligent-owl-394")).toBe("diligent-owl-394");
-  expect(parseDeployment("diligent-owl-394")).toBe("diligent-owl-394");
+  expect(parseDeployment("dev:quiet-otter-123")).toBe("quiet-otter-123");
+  expect(parseDeployment("quiet-otter-123")).toBe("quiet-otter-123");
   expect(parseDeployment("anonymous:anonymous-agent")).toBe("anonymous-agent");
   expect(parseDeployment(undefined)).toBeNull();
   expect(parseDeployment("--prod")).toBeNull();

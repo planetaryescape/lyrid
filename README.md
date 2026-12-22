@@ -68,7 +68,6 @@ bun run build
 - [Web design conventions](apps/web/DESIGN.md)
 - [Deploy, verify and troubleshoot](docs/operations.md)
 - [Remaining limitations](docs/limitations.md)
-- [Polish-pass verification](docs/verification.md)
 
 ## License
 

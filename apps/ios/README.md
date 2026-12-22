@@ -222,7 +222,7 @@ Use a separate simulator or test phone for the longer checks. Set each flag with
 | --- | --- |
 | `MARGINALIA_DOWNLOAD_CHECK=1` | Downloads the pinned 2.59 GB file, pauses after the first 1%, resumes the partial transfer and verifies the digest. It leaves the installed model alone. |
 | `MARGINALIA_PLAYBACK_CHECK=1` | The Lyrid scheme plays 45 paragraphs at double speed with the output muted. Lock the phone after playback resumes. The log counts paragraphs that start in the background. The ReadingSession scheme returns to the Home Screen for 18 seconds and checks that the voice kept reading. |
-| `MARGINALIA_PUBLISHER_CHECK=1` | Saves the publisher article that returned HTTP 429 and reopens it from local storage. |
+| `MARGINALIA_PUBLISHER_URL` | Saves the long article at this address and reopens it from local storage. |
 
 The [offline tests](Tests/OfflineReadingTests.swift) also cover damaged files, low disk space, expired links and cancelling a retry after a memory warning. The optional model run checks both a neutral explanation and a harmful draft. Test actual interruptions, storage and memory pressure on a phone before relying on simulator results.
 

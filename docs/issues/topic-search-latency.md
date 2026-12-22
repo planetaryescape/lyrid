@@ -39,7 +39,7 @@ The picker now posts `library/find` and `library/search` straight to `${NEXT_PUB
 
 ## Measured after the direct call, 2026-10-16 (`221f633`)
 
-The topic picker now calls `stoic-hare-718.eu-west-1.convex.site/api/library/find` directly (Resource Timing shows that host). Typing queries in the live desk, a run of `find` calls measured 1,421, 510, 798, 265, 137, 148, 142, 106 and 997 ms, read from Resource Timing. The cached calls took about 106 to 148 ms, against about 505 ms through the proxy. A query never seen before still pays for its embedding, about 0.8 to 1.4 s. Server-Timing isn't visible cross-origin without `Timing-Allow-Origin`, so these are browser-side durations only.
+The topic picker now calls `your-deployment.convex.site/api/library/find` directly (Resource Timing shows that host). Typing queries in the live desk, a run of `find` calls measured 1,421, 510, 798, 265, 137, 148, 142, 106 and 997 ms, read from Resource Timing. The cached calls took about 106 to 148 ms, against about 505 ms through the proxy. A query never seen before still pays for its embedding, about 0.8 to 1.4 s. Server-Timing isn't visible cross-origin without `Timing-Allow-Origin`, so these are browser-side durations only.
 
 What remains is the embedding call for a new query. Closing it needs a faster embedding provider or prediction, not transport. Titles are now predicted (next section).
 
@@ -56,7 +56,7 @@ Asked for by the owner on 2026-10-17 (D-DES-069). Typing words that match an art
 
 ## Text match as the first card (feat/topic-text-first-card)
 
-Asked for by BK on 2026-10-29 (D-DES-072). For a topic that matches no title, the best full-text match on the article's text is the first card while the query is embedded.
+Asked for by the owner on 2026-10-29 (D-DES-072). For a topic that matches no title, the best full-text match on the article's text is the first card while the query is embedded.
 
 - Index: `articles.search_content`, full text on `content`, filtered by `userId` and `extractionStatus`. It is the second search index on `articles`. Convex backfills it on deploy.
 - Query: `titleSearch.matchText` runs for `ctx.readerId` only. It reads at most 5 hits from each of two indexes: `search_content` for articles that hold their own text, and `search_words` for articles whose text is shared, where it reads the text's distinct words. It returns a hit only when every typed word of three or more letters (stop words aside, the last as a prefix) is a whole word in its title, excerpt or text, drops a second copy of the same URL, and returns `find`'s card fields, unread first. The rule is `convex/lib/textMatchStrength.ts`.

@@ -2,7 +2,7 @@
 
 Checked 2026-10-26. These findings correct the impression that every copyrighted translation requires a separately negotiated, paid agreement before any app use. Published API terms can grant permission; access for display, retention and AI processing still need to be checked separately.
 
-Implementation update: the app is now Live with verified entitled NIV/NASB access. The intended reader integration displays licensed text transiently in the normal reader and uses a separately labeled public-domain WEB source for AI. Comparison is explicitly opt-in there, not a separate reading experience. The earlier account-vetting notes below describe the sequence of checks, not the current portal status. See the [reading guide](../bible-reading.md) and [release verification](../releases/2026-10-26-bible-comparison.md).
+Implementation update: the app is now Live with verified entitled NIV/NASB access. The intended reader integration displays licensed text transiently in the normal reader and uses a separately labeled public-domain WEB source for AI. Comparison is explicitly opt-in there, not a separate reading experience. The earlier account-vetting notes below describe the sequence of checks, not the current portal status. See the [reading guide](../bible-reading.md).
 
 Caching follow-up: direct inspection of the live passage and metadata response headers confirmed shared one-hour HTTP caching; the font stylesheet permits one day. This supports a policy-limited shared server response cache, distinct from saved reading/AI sources. It does not establish permission for a week-long NIV cache. The public-domain WEB source is cached separately for seven days.
 
@@ -25,7 +25,7 @@ Both publisher agreements were readable during the follow-up. Account license ac
 
 An authenticated, server-side smoke check with the existing app key subsequently confirmed all four IDs in the default entitled Bible collection (`all_available` was not enabled). Actual passage requests for `JHN.3.16` succeeded for NIV 2011 and NASB 2020, with HTML and current attribution present. The check did not persist passage text or send it to an AI provider.
 
-The operator then completed Make Live; a fresh portal inspection verified **LIVE**. The existing key was saved to the personal family 1Password Private vault as **Marginalia — YouVersion API**, configured on the backend without logging its value, and the temporary secret template was removed. A full entitlement-filtered metadata request returned 1,485 editions across 1,262 language tags. The real comparison adapter retrieved both NIV 2011 and NASB 2020 for `John 3:16-21`, including current attribution and privately fetched font CSS.
+The operator then completed Make Live; a fresh portal inspection verified **LIVE**. The key was configured on the backend without logging its value. A full entitlement-filtered metadata request returned 1,485 editions across 1,262 language tags. The real comparison adapter retrieved both NIV 2011 and NASB 2020 for `John 3:16-21`, including current attribution and privately fetched font CSS.
 
 ## Practical routes
 
