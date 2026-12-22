@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <radialGradient id="paper" cx="28%" cy="18%" r="92%">
+      <stop offset="0%" stop-color="#fdfbf5"/>
+      <stop offset="60%" stop-color="#f2ecdf"/>
+      <stop offset="100%" stop-color="#e2d8c3"/>
+    </radialGradient>
+    <radialGradient id="ribbon" cx="56%" cy="52%" r="76%">
+      <stop offset="0%" stop-color="#243770"/>
+      <stop offset="55%" stop-color="#131e3f"/>
+      <stop offset="100%" stop-color="#090e20"/>
+    </radialGradient>
+    <linearGradient id="meteor" x1="164" y1="112" x2="334" y2="266" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7ca6ff" stop-opacity="0"/>
+      <stop offset="38%" stop-color="#b2ceff" stop-opacity="0.78"/>
+      <stop offset="82%" stop-color="#fce9ba" stop-opacity="1"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="1"/>
+    </linearGradient>
+    <radialGradient id="bloom" cx="328" cy="262" r="78" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fff9ea" stop-opacity="0.92"/>
+      <stop offset="28%" stop-color="#f5d89a" stop-opacity="0.45"/>
+      <stop offset="62%" stop-color="#7da6ff" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#7da6ff" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="ribbonClip">
+      <path d="M 130 0 L 382 0 L 382 428 L 256 352 L 130 428 Z"/>
+    </clipPath>
+  </defs>
+  <rect width="512" height="512" fill="url(#paper)"/>
+  <path d="M 130 14 L 382 14 L 382 442 L 256 366 L 130 442 Z" fill="#1a150e" opacity="0.16"/>
+  <path d="M 130 0 L 382 0 L 382 428 L 256 352 L 130 428 Z" fill="url(#ribbon)"/>
+  <g clip-path="url(#ribbonClip)">
+    <path d="M 146 0 L 146 402 L 256 336 L 366 402 L 366 0" fill="none" stroke="#f0d9a3" stroke-width="2.5" opacity="0.44"/>
+    <circle cx="308" cy="96" r="5" fill="#fffaf0"/>
+    <circle cx="282" cy="122" r="2.5" fill="#d8e4ff" opacity="0.78"/>
+    <circle cx="322" cy="142" r="2.6" fill="#e5eeff" opacity="0.82"/>
+    <circle cx="328" cy="262" r="78" fill="url(#bloom)"/>
+    <path d="M 164 114 Q 248 186 333 257 A 9 9 0 1 1 321 271 Q 240 194 164 114 Z" fill="url(#meteor)"/>
+    <circle cx="328" cy="263" r="6.5" fill="#ffffff"/>
+  </g>
+</svg>

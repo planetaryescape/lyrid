@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lyrid: one article at a time, not a pile of 1,000</title>
+<meta name="description" content="Lyrid hands you one saved article that fits the time you have, then reads it with you and writes its doubts in the margin. Sign up, or host it yourself.">
+<meta name="theme-color" content="#faf8f5">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Lyrid">
+<meta property="og:title" content="Read-later apps are great, until 1,000 articles are waiting">
+<meta property="og:description" content="Lyrid hands you one saved article that fits the time you have, then reads it with you and writes its doubts in the margin.">
+<link rel="icon" href="./images/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="./styles.css">
+<script type="module" src="./main.ts"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the main text</a>
+<div class="rail" id="rail" aria-hidden="true"></div>
+
+<header class="top">
+  <a class="brand" href="#top" aria-label="Lyrid, top of the page"><img src="./images/mark.svg" alt="" width="26" height="26"><span>Lyrid</span></a>
+  <nav aria-label="Page">
+    <a href="#margin">Margin notes</a>
+    <a href="#save">Ways to save</a>
+    <a href="#ask-first">Before you start</a>
+    <a class="nav-host" href="#ways">Host it yourself</a>
+    <a class="button" href="https://reader.bhekani.com">Sign up</a>
+  </nav>
+</header>
+
+<main id="main">
+<section class="desk" id="top">
+  <div class="words">
+    <h1>Read-later apps are great, until 1,000 articles are waiting</h1>
+    <p class="lead">Then every visit starts with the pile. Lyrid starts with a question, and hands you one article that fits.</p>
+    <form class="chooser">
+      <fieldset>
+        <legend>How much time do you have?</legend>
+        <div class="times">
+          <label><input type="radio" name="time" value="5" id="t5"><span>5<small> min</small></span></label>
+          <label><input type="radio" name="time" value="10" id="t10"><span>10<small> min</small></span></label>
+          <label><input type="radio" name="time" value="20" id="t20"><span>20<small> min</small></span></label>
+          <label><input type="radio" name="time" value="30" id="t30"><span>30+<small> min</small></span></label>
+        </div>
+      </fieldset>
+    </form>
+    <p class="aside before">Pick a time to get an article.</p>
+    <p class="aside after">From the maker’s newsletter. The other 999 can wait. <button type="button" id="again" hidden>Show me the pile again</button></p>
+    <p class="ways-in"><a class="button" href="https://reader.bhekani.com">Sign up</a> <a class="button quiet" href="#ways">Host it yourself</a></p>
+  </div>
+  <div class="scene" id="scene">
+    <canvas aria-hidden="true"></canvas>
+    <noscript><img class="poster" src="./pile.webp" width="1600" height="1035" alt=""></noscript>
+    <div class="stacks" aria-hidden="true">
+      <div data-time="5"><span>5 min</span></div>
+      <div data-time="10"><span>10 min</span></div>
+      <div data-time="20"><span>20 min</span></div>
+      <div data-time="30"><span>30+ min</span></div>
+    </div>
+    <div class="picks">
+      <article class="pick p5" data-time="5">
+        <h2>The Ordinary Work of Love</h2>
+        <p class="meta">justreflections.bhekani.com · <span>3 min</span></p>
+        <p class="act"><a class="button" href="https://justreflections.bhekani.com/p/the-ordinary-work-of-love">Read now</a></p>
+      </article>
+      <article class="pick p10" data-time="10">
+        <h2>Creating more improves your taste</h2>
+        <p class="meta">justreflections.bhekani.com · <span>9 min</span></p>
+        <p class="act"><a class="button" href="https://justreflections.bhekani.com/p/creating-more-improves-your-taste">Read now</a></p>
+      </article>
+      <article class="pick p20" data-time="20">
+        <h2>Nobody wants to be the villager</h2>
+        <p class="meta">justreflections.bhekani.com · <span>11 min</span></p>
+        <p class="act"><a class="button" href="https://justreflections.bhekani.com/p/nobody-wants-to-be-the-villager">Read now</a></p>
+      </article>
+      <article class="pick p30" data-time="30">
+        <h2>Traveling Makes Kings (and Exiles)</h2>
+        <p class="meta">justreflections.bhekani.com · <span>23 min</span></p>
+        <p class="act"><a class="button" href="https://justreflections.bhekani.com/p/traveling-makes-kings-and-exiles">Read now</a></p>
+      </article>
+      <button type="button" class="button quiet" id="another" hidden>Another</button>
+    </div>
+  </div>
+  <p class="sr" id="said" role="status"></p>
+</section>
+
+<section aria-labelledby="pitch-h">
+  <div class="wrap">
+    <h2 id="pitch-h">Good writing is easy to believe. Watch this page.</h2>
+    <p class="lead">The large type is a sales pitch. The margin is what a second reader would say to it.</p>
+    <div class="spread">
+      <p class="print">You save things because you mean to read them. Then you have ten free minutes, and you spend them choosing. <span class="line">The long list is what stops you</span>, so Lyrid keeps the list and shows you one article.</p>
+      <aside class="note push"><h3>Assumption</h3><p>Maybe you were only tired. One article at a time does not fix that.</p></aside>
+    </div>
+    <div class="spread">
+      <p class="print">Not in the mood for that one? Ask for another, or start with a topic. <span class="line">You will finish what you save.</span></p>
+      <aside class="note push"><h3>Unsupported</h3><p>Nobody can promise this. A smaller start is all that is on offer.</p></aside>
+    </div>
+    <div class="spread">
+      <p class="print">Then Lyrid reads along with you. <span class="line">Everyone who reads well reads with a pencil</span>, and this one is already sharpened.</p>
+      <aside class="note push"><h3>Fallacy · hasty generalisation</h3><p>Everyone? Plenty of careful readers never write in a margin.</p></aside>
+    </div>
+    <div class="spread">
+      <p class="print"><span class="line">A question beside the sentence, while you are still nodding at it, is what makes you look twice.</span></p>
+      <aside class="note support"><h3>Crux</h3><p>The whole idea rests on this. Test it on an article you already agree with.</p></aside>
+    </div>
+    <div class="spread">
+      <p class="print">And <span class="line">you still make up your own mind.</span></p>
+      <aside class="note support"><h3>Strong point</h3><p>True, and it matters, because the notes can be wrong too.</p></aside>
+    </div>
+    <p class="fine">These notes were written for this page. The notes in the next part are Lyrid’s own.</p>
+  </div>
+</section>
+
+<section id="margin" aria-labelledby="real-h">
+  <div class="wrap">
+    <h2 id="real-h">Lyrid writes notes like these</h2>
+    <p class="lead">These are notes that Lyrid wrote on a real essay, <a href="https://justreflections.bhekani.com/p/nobody-wants-to-be-the-villager">Nobody wants to be the villager</a>. To get notes on your own articles, you connect <a href="#ask-first">an AI service</a>.</p>
+    <figure class="shot">
+      <picture>
+        <source media="(max-width: 700px)" srcset="./images/reader-note-phone.webp" width="300" height="500">
+        <img src="./images/reader-note.webp" width="980" height="688" alt="An open margin note in the Lyrid reader. It marks the lines: You can hire a moving company. They arrive, they carry the boxes, they do the work, and that’s that. The note says: Fallacy, false dilemma. This sets up a false choice: either pay a commercial service and sacrifice intimacy, or recruit friends for arduous physical labour and build community. It ignores the reasonable middle ground where friends hire movers to protect everyone’s backs and weekends, and then gather for an unburdened meal afterward." loading="lazy">
+      </picture>
+      <figcaption>An open note in the browser reader. You can answer it, keep it or hide it.</figcaption>
+    </figure>
+    <div class="spread">
+      <blockquote class="print"><span class="line">The more life is lived in private lanes, self-managed and app-mediated, the more our relationships are forced to survive on narration.</span></blockquote>
+      <aside class="note push"><h3>Another explanation</h3><p>Apps and suburban privacy are one factor, but life-stage demands offer an equally compelling explanation. As careers, children, and eldercare compress free hours, narration becomes a triage strategy for maintaining long-term bonds across packed schedules, not simply an ideological retreat into hyper-individualism.</p></aside>
+    </div>
+    <div class="spread">
+      <blockquote class="print"><span class="line">A lot of real closeness is built in exactly the kind of time that looks wasteful to the productive mind.</span></blockquote>
+      <aside class="note support"><h3>Crux</h3><p>The essay’s central thesis depends directly on this premise. If deep social trust cannot be maintained through efficient, structured, high-quality appointments, then our modern productivity habits inevitably erode belonging.</p></aside>
+    </div>
+    <div class="spread">
+      <blockquote class="print"><span class="line">A villager isn’t simply someone who likes people. A villager is someone whose life can be entered.</span></blockquote>
+      <aside class="note support"><h3>Strong point</h3><p>This offers a precise, demanding definition of community that moves beyond sentimental affection. It establishes operational interruptibility and permeable routines as the real tests of whether someone belongs to a village.</p></aside>
+    </div>
+    <p class="caution">A margin note is a reason to look again. It can be wrong, and it can miss things. Reply to it, keep it or hide it.</p>
+  </div>
+</section>
+
+<section aria-labelledby="depths-h">
+  <div class="wrap">
+    <h2 id="depths-h">Not sure it is worth eleven minutes? Go in by steps.</h2>
+    <p class="lead">Every summary has three depths. Stop at the one that answers you. Lyrid wrote this one for the same essay.</p>
+    <div class="depth one">
+      <h3>The one point</h3>
+      <p>Affection survives, but without shared inconvenience and unhurried presence, friendships shrink into updates, so we must choose to be needed and to share time.</p>
+    </div>
+    <div class="depth short">
+      <h3>In short</h3>
+      <p>Friendships have grown thin because people now live their lives privately and outsource the small inconveniences that once bound them together, so catch-ups become reporting rather than shared living. The author argues that real community requires being willing to be needed and to share unhurried, unjustified time, and that comfort and independence left unchecked quietly become isolation.</p>
+    </div>
+    <div class="depth">
+      <h3>The map</h3>
+      <div class="map">
+        <svg viewBox="0 0 1000 552" preserveAspectRatio="none" aria-hidden="true">
+          <defs><marker id="tip" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1 7 4 1 7" fill="none" stroke="currentColor" stroke-width="1.4"/></marker></defs>
+          <g fill="none" stroke="currentColor" stroke-width="1.5" marker-end="url(#tip)">
+            <path d="M205 104H263"/>
+            <path d="M367 168V230"/>
+            <path d="M205 296H263"/>
+            <path d="M470 296H528"/>
+            <path d="M735 296H793"/>
+            <path d="M632 424V362"/>
+            <path d="M735 455 806 362"/>
+            <path d="M897 424V362"/>
+            <path d="M102 40V14H897V230" stroke-dasharray="6 5"/>
+            <path d="M795 455 724 362" stroke-dasharray="6 5"/>
+          </g>
+        </svg>
+        <ol>
+          <li class="n-a"><b>Premise</b> Awkward reunions signal missing overlap <small>Leads to the evidence on convenience.</small></li>
+          <li class="n-b"><b>Evidence</b> Convenience removes relational opportunity <small>Leads to the claim about updates.</small></li>
+          <li class="n-d"><b>Claim</b> Means enable avoiding need <small>Supports the evidence on convenience.</small></li>
+          <li class="n-c"><b>Claim</b> Friendship reduced to exchanging updates <small>Leads to the conclusion.</small></li>
+          <li class="n-f"><b>Claim</b> Unhurried time builds closeness <small>Supports the claim about updates and the conclusion.</small></li>
+          <li class="n-g"><b>Evidence</b> Shared memory from showing up <small>Illustrates the conclusion. Pulls against the claim about updates.</small></li>
+          <li class="n-h"><b>Conclusion</b> Be someone whose life can be entered</li>
+          <li class="n-e"><b>Counterpoint</b> Boundary language justifies avoiding obligation <small>Supports the claim about means. Pulls against the conclusion.</small></li>
+        </ol>
+      </div>
+      <p class="fine">Drawn again for this page from the map Lyrid made.<span class="wide"> A dashed line means that two ideas pull against each other.</span></p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="talk-h">
+  <div class="wrap">
+    <h2 id="talk-h">Stuck, curious or unconvinced? Ask on the page.</h2>
+    <div class="talk">
+      <div>
+        <blockquote class="print"><mark>The more we learn to love others and move focus away from ourselves, the happier we will be in life.</mark></blockquote>
+        <p class="fine from">From <a href="https://justreflections.bhekani.com/p/love-yourself-is-not-good-advice">“Love yourself” is not good advice</a>. The answer beside it is about the same essay.</p>
+        <p class="pen-note">Highlight a line, underline it or write a note beside it. The bright colours on a page are always yours.</p>
+        <h3>Ask about the whole article</h3>
+        <p>“Where is this argument weakest?” is a good first question.</p>
+        <h3>Meet your old notes again</h3>
+        <p>When a passage touches something you wrote about another article, Lyrid can link the two in the margin.</p>
+      </div>
+      <div class="cards">
+        <article class="card">
+          <h3>Ask</h3>
+          <p class="you">What about people who already give too much?</p>
+          <p><strong>The article doesn’t address this, and its argument as written doesn’t fit people who already give too much.</strong></p>
+          <p>The author’s claim rests on a diagnosis: we are “all seeking our own self-interest” and think about ourselves “too much”. Outward focus is the cure for that. Someone who habitually overgives, such as a chronic people-pleaser, a caregiver who burns out, or a person with no boundaries, doesn’t match that diagnosis.</p>
+        </article>
+        <article class="card">
+          <h3>Define</h3>
+          <p class="word">Tsundoku</p>
+          <p>The habit of buying books and letting them pile up unread, or the pile itself.</p>
+        </article>
+        <p class="fine">Both answers are Lyrid’s, shortened.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="save" aria-labelledby="save-h">
+  <div class="wrap">
+    <h2 id="save-h">Save as much as you like. You still get one at a time.</h2>
+    <dl class="sources">
+      <div><dt>A link</dt><dd>Paste it into the search box. Some sites block the text, and then Lyrid keeps the link and lets you paste the words in.</dd></div>
+      <div><dt>A PDF or an EPUB</dt><dd>Drop it on the page. A PDF needs selectable text. An EPUB must be free of copy protection.</dd></div>
+      <div><dt>Feeds you follow</dt><dd>Add an RSS feed. New posts arrive on their own, and old ones do not flood in.</dd></div>
+      <div><dt>A list you already have</dt><dd>Import the export file from another app. You choose which links to bring.</dd></div>
+      <div><dt>Your iPhone or iPad</dt><dd>Share a page from Safari. The app also opens files and reads aloud, and you can use it without an account. It needs iOS 26 or later. <a href="https://apps.apple.com/app/lyrid-reader/id6846271739">Lyrid Reader on the App Store</a></dd></div>
+      <div><dt>Your browser</dt><dd>Save the page you are on with one click, or highlight it where you found it. <a href="https://chromewebstore.google.com/detail/lyrid-capture/okmmpgjpgjlpbogiaghamjhbickfpoib">Lyrid Capture on the Chrome Web Store</a></dd></div>
+    </dl>
+  </div>
+</section>
+
+<section id="ask-first" aria-labelledby="honest-h">
+  <div class="wrap">
+    <h2 id="honest-h">Four things to know before you start</h2>
+    <div class="answers">
+      <h3>The notes need an AI service that you connect</h3>
+      <p>Margin notes, summaries and answers come from a model on your own account with a provider. The provider sees the text you read and can charge you for it. Reading, highlights, notes, feeds and the built-in voices work without one.</p>
+      <h3>The notes can be wrong</h3>
+      <p>Lyrid can call a fair point a fallacy, or miss a bad one. Check a note against the article before you trust it.</p>
+      <h3>Whoever runs the server holds the library</h3>
+      <p>Each reader has a separate library. The maker of Lyrid runs the hosted version. If that is not right for you, run your own.</p>
+      <h3>You can read on a flight</h3>
+      <p>Lyrid keeps your unread articles on your device. You can read, highlight and write notes offline, and it sends your changes when you reconnect.</p>
+    </div>
+  </div>
+</section>
+
+<section class="lamp" id="ways" aria-labelledby="ways-h">
+  <div class="wrap">
+    <h2 id="ways-h">Use this desk, or build your own</h2>
+    <div class="doors">
+      <article>
+        <h3>Use the hosted one</h3>
+        <p>Make an account at reader.bhekani.com, save one link and pick a time. Reading works straight away. Margin notes start when you connect an AI service.</p>
+        <p><a class="button" href="https://reader.bhekani.com">Sign up</a></p>
+      </article>
+      <article>
+        <h3>Host it yourself</h3>
+        <p>Lyrid is open source under MIT or Apache 2.0. You need Bun and a Convex account for the database. The iPhone app and the Chrome extension can connect to your server.</p>
+        <p><a class="button" href="https://github.com/planetaryescape/lyrid">Get the code on GitHub</a></p>
+      </article>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="lamp">
+  <div class="wrap foot">
+    <p><span class="say">Lyrid</span> Say LIH-rid.</p>
+    <ul>
+      <li><a href="https://reader.bhekani.com">Open Lyrid</a></li>
+      <li><a href="https://github.com/planetaryescape/lyrid">Source code</a></li>
+      <li><a href="https://reader.bhekani.com/support">Support</a></li>
+      <li><a href="https://reader.bhekani.com/privacy">Privacy</a></li>
+      <li><a href="https://reader.bhekani.com/terms">Terms</a></li>
+      <li><a href="https://bhekani.com">Made by Bhekani Khumalo</a></li>
+    </ul>
+  </div>
+</footer>
+</body>
+</html>
