@@ -58,13 +58,82 @@ extension Story {
   }
 }
 
-extension AccountReader {
-  func sendChanges(in article: String) async {
-    guard let owner, let library else { return }
-    for story in library.stories
-    where story.copies(article, for: owner) && story.sync?.pending(story) == true {
-      try? await reconcile(story.id, refresh: false)
+struct DeletionCheck: Equatable {
+  let preview: DeletionPreview?
+  let unsent: Int
+  let words: Int
+  let history: Bool
+
+  func facts(_ kind: String) -> String {
+    let waiting =
+      switch unsent {
+      case 0: nil as String?
+      case 1: "1 change on this device was not sent yet. It is deleted too."
+      default: "\(unsent) changes on this device were not sent yet. They are deleted too."
+      }
+    let late =
+      history
+      ? "Some reading time or words you looked up on this device could not be sent. They are deleted too."
+      : nil
+    let local =
+      switch words {
+      case 0: nil as String?
+      case 1: "1 word you looked up is only in this device’s dictionary. It is deleted too."
+      default:
+        "\(words) words you looked up are only in this device’s dictionary. They are deleted too."
+      }
+    guard let preview else {
+      return [
+        "This \(kind) is no longer in your library. This permanently deletes the copy on this device. You can’t undo it.",
+        waiting, late, local,
+      ].compactMap(\.self).joined(separator: "\n\n")
     }
+    let stays =
+      history || words > 0
+      ? "Reading time and looked-up words that are already in your account stay."
+      : "Your reading time and the words you looked up stay."
+    return [
+      "This permanently deletes the \(kind) from your library. You can’t undo it.",
+      preview.marks(unsent: unsent), waiting, late, local,
+      [stays, preview.sources].compactMap(\.self).joined(separator: " "),
+    ].compactMap(\.self).joined(separator: "\n\n")
+  }
+}
+
+extension AccountReader {
+  func checkDeletion(of article: String) async throws -> DeletionCheck {
+    guard let owner, let library else { throw ReaderError.login }
+    let history = try await sendChanges(in: article, for: owner)
+    let found: Found<DeletionPreview> = try await query(
+      "articles:deletionPreview", ["articleId": article])
+    guard self.owner == owner else { throw ReaderError.login }
+    let copies = library.held(article, for: owner)
+    return DeletionCheck(
+      preview: found.value,
+      unsent: copies.reduce(0) { $0 + $1.unsentChanges },
+      words: copies.reduce(0) { $0 + ($1.dictionaryLookups ?? []).count { $0.localOnly == true } },
+      history: history)
+  }
+
+  private func sendChanges(in article: String, for owner: String) async throws -> Bool {
+    guard let library else { throw ReaderError.login }
+    var failed = false
+    for id in library.stories.filter({ $0.copies(article, for: owner) }).map(\.id) {
+      while inFlight.contains(id) { try await Task.sleep(for: .milliseconds(100)) }
+      guard let story = library.stories.first(where: { $0.id == id }),
+        story.sync?.pending(story) == true
+      else { continue }
+      do { try await reconcile(id, refresh: false) } catch {
+        failed = failed || library.stories.contains { $0.id == id && holdsHistory($0) }
+      }
+    }
+    return failed
+      || library.twins.contains { $0.copies(article, for: owner) && holdsHistory($0) }
+  }
+
+  private func holdsHistory(_ story: Story) -> Bool {
+    story.dictionaryLookups?.contains { $0.localOnly != true } == true
+      || measuring(story.accountID) && story.readingTimes?.isEmpty == false
   }
 
   func delete(_ article: String) async throws {
@@ -79,7 +148,7 @@ extension AccountReader {
     do {
       try await send("articles:remove", ["articleId": article])
     } catch {
-      guard await isGone(article) else { throw error }
+      guard await isGone(article, for: owner) else { throw error }
     }
     BookDownloads.shared.cancel(article)
     deletedArticles.insert(article)
@@ -92,23 +161,21 @@ extension AccountReader {
     }
   }
 
-  private func isGone(_ article: String) async -> Bool {
+  private func isGone(_ article: String, for owner: String) async -> Bool {
+    guard self.owner == owner else { return false }
     do {
       try await stillHeld(["articleId": article])
       return false
-    } catch { return error as? ReaderError == .gone }
+    } catch { return self.owner == owner && error as? ReaderError == .gone }
   }
 }
 
 struct ArticleDeletion: View {
   @Environment(AccountReader.self) private var account
-  @Environment(Library.self) private var library
   @Environment(\.dismiss) private var dismiss
   let story: Story
   let deleted: () -> Void
-  @State private var preview: DeletionPreview?
-  @State private var checked = false
-  @State private var unsent = 0
+  @State private var check: DeletionCheck?
   @State private var deleting = false
   @State private var loadProblem: String?
   @State private var problem: String?
@@ -123,8 +190,8 @@ struct ArticleDeletion: View {
         Section {
           Text("Delete “\(story.title)”?").font(.system(.title2, design: .serif))
             .accessibilityAddTraits(.isHeader)
-          if checked {
-            Text(facts).fixedSize(horizontal: false, vertical: true)
+          if let check {
+            Text(check.facts(kind)).fixedSize(horizontal: false, vertical: true)
           } else if let loadProblem {
             RetryRow(message: loadProblem) {
               account.reconnect()
@@ -134,7 +201,7 @@ struct ArticleDeletion: View {
             ProgressView("Checking what you saved in it…")
           }
         }
-        if checked {
+        if check != nil {
           Section {
             Button(
               deleting ? "Deleting…" : "Delete \(kind)", role: .destructive, action: remove
@@ -157,43 +224,14 @@ struct ArticleDeletion: View {
     .interactiveDismissDisabled(deleting)
   }
 
-  private var facts: String {
-    let waiting =
-      switch unsent {
-      case 0: nil as String?
-      case 1: "1 change on this device was not sent yet. It is deleted too."
-      default: "\(unsent) changes on this device were not sent yet. They are deleted too."
-      }
-    guard let preview else {
-      return [
-        "This \(kind) is no longer in your library. This permanently deletes the copy on this device. You can’t undo it.",
-        waiting,
-      ].compactMap(\.self).joined(separator: "\n\n")
-    }
-    return [
-      "This permanently deletes the \(kind) from your library. You can’t undo it.",
-      preview.marks(unsent: unsent), waiting,
-      ["Your reading time and the words you looked up stay.", preview.sources]
-        .compactMap(\.self).joined(separator: " "),
-    ].compactMap(\.self).joined(separator: "\n\n")
-  }
-
   private func load() async {
-    guard !deleting, !checked else { return }
+    guard !deleting, check == nil else { return }
     loadProblem = nil
     guard let owner = account.owner, owner == story.accountID else {
       loadProblem = account.signedOut ? "Sign in to delete this \(kind)." : reconnect
       return
     }
-    await account.sendChanges(in: article)
-    do {
-      let found: Found<DeletionPreview> = try await account.query(
-        "articles:deletionPreview", ["articleId": article])
-      guard account.owner == owner else { return }
-      preview = found.value
-      unsent = library.held(article, for: owner).reduce(0) { $0 + $1.unsentChanges }
-      checked = true
-    } catch {
+    do { check = try await account.checkDeletion(of: article) } catch {
       if !Task.isCancelled {
         loadProblem = said(error, "Couldn’t check what you saved in it. Try again.")
       }
@@ -211,6 +249,12 @@ struct ArticleDeletion: View {
     Task {
       defer { deleting = false }
       do {
+        let latest = try await account.checkDeletion(of: article)
+        guard latest == check else {
+          check = latest
+          problem = "What you saved in it has changed. Read the new list before you delete it."
+          return
+        }
         try await account.delete(article)
         AccessibilityNotification.Announcement("Deleted “\(story.title)”").post()
         deleted()

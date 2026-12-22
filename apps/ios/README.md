@@ -194,7 +194,7 @@ Build 23 ([PR #173](https://github.com/planetaryescape/lyrid/pull/173), `6d5b1d1
 
 ## Delete an article or a book in build 33
 
-Open the article and choose **Article options → Delete article…**. A book shows **Delete book…**. The sheet counts the highlights, notes, saved answers and reflections that go with it. You need a connection. After the deletion, the app also removes every copy on this device, including one you downloaded yourself. Bible passages do not have this control. An article saved only on this device is deleted in **Downloads**.
+Open the article and choose **Article options → Delete article…**. A book shows **Delete book…**. The sheet counts the highlights, notes, saved answers and reflections that go with it. It sends waiting reading time and looked-up words first, and says so if any of them would be lost. Words found by an answer on this device, or through your ChatGPT plan, are saved only in the device dictionary, so the sheet counts them too. If the counts change before you confirm, it asks again. You need a connection. After the deletion, the app also removes every copy on this device, including one you downloaded yourself. Bible passages do not have this control. An article saved only on this device is deleted in **Downloads**.
 
 If the article was already deleted on the website, the same control removes the copy on this device.
 

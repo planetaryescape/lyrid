@@ -14,7 +14,7 @@ Feed checks and Readwise sync skip a deleted article. The reader can add it agai
 
 ## Deploy and roll back
 
-Deploy the backend before the website. The schema change makes `articleImportKeys.articleId` optional. After the first deletion, the earlier schema no longer matches the data, so do not roll the backend back to a version before this one. To roll back the website, promote the earlier deployment and leave the backend as it is.
+Deploy the backend before the website. The schema change makes `articleImportKeys.articleId` optional. After the first deletion, the earlier schema no longer matches the data, so do not roll the backend back to a version before this one. To roll back the website, promote the earlier deployment and leave the backend as it is. The app from version 1.3 needs `articles:deletionPreview` and `articles:remove` in the website’s list of allowed functions. A website deployment without them still works, but the app cannot delete until a deployment with them is live again.
 
 ## What was checked
 

@@ -1,3 +1,4 @@
+import SQLite3
 import XCTest
 
 @testable import Marginalia
@@ -10,6 +11,8 @@ import XCTest
   private var held = Set<String>()
   private var refusal: Error?
   private var during: (() -> Void)?
+  private var highlights = 0
+  private var historyRefusal: Error?
 
   override func setUp() async throws {
     folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
@@ -38,6 +41,14 @@ import XCTest
       during?()
       if let refusal { throw refusal }
       held.remove(id)
+      return Data("null".utf8)
+    case "articles:deletionPreview":
+      guard held.contains(id) else { return Data("null".utf8) }
+      return Data(
+        #"{"highlights":\#(highlights),"userNotes":0,"companionThreads":0,"impressions":0,"reflections":0,"partial":false,"fromFeed":false,"inReader":false}"#
+          .utf8)
+    case "readingActivity:checkpoint", "lookups:record":
+      if let historyRefusal { throw historyRefusal }
       return Data("null".utf8)
     case "readerBootstrap:get":
       return Data(
@@ -152,6 +163,117 @@ import XCTest
     during = { [weak self] in XCTAssertEqual(self?.account.inFlight, [story.id]) }
     try await account.delete("a1")
     XCTAssertEqual(library.stories, [])
+  }
+
+  private func lookup(_ story: Story, localOnly: Bool) throws -> DefinitionRecord {
+    try DefinitionRecord(
+      context: XCTUnwrap(DefinitionContext(story: story, paragraph: 0, selection: "One")),
+      answer: "A number.", localOnly: localOnly)
+  }
+
+  func testReadingTimeAndWordsAreSentBeforeTheQuestion() async throws {
+    var mine = copy("a1")
+    let start = Date.now
+    account.measure(true, for: "reader", now: start)
+    let time = ReadingTime(id: UUID(), start: start, end: start.addingTimeInterval(60))
+    mine.readingTimes = [time.id: time]
+    mine.dictionaryLookups = [try lookup(mine, localOnly: false)]
+    try library.insert([mine])
+    historyRefusal = ReaderError.service
+
+    let refused = try await account.checkDeletion(of: "a1")
+    XCTAssertTrue(refused.history)
+    XCTAssertTrue(refused.facts("article").contains("could not be sent"))
+    XCTAssertFalse(refused.facts("article").contains("Your reading time"))
+
+    historyRefusal = nil
+    let sent = try await account.checkDeletion(of: "a1")
+    XCTAssertFalse(sent.history)
+    XCTAssertTrue(
+      sent.facts("article").contains("Your reading time and the words you looked up stay."))
+    XCTAssertEqual(
+      Set(calls.filter { $0 != "articles:deletionPreview" }),
+      [
+        "readingActivity:checkpoint", "lookups:record",
+      ])
+  }
+
+  func testWordsOnlyOnThisDeviceAreCounted() async throws {
+    var mine = copy("a1")
+    mine.dictionaryLookups = [try lookup(mine, localOnly: true)]
+    try library.insert([mine])
+    let check = try await account.checkDeletion(of: "a1")
+    XCTAssertEqual(check.words, 1)
+    XCTAssertFalse(check.history)
+    XCTAssertTrue(
+      check.facts("article").contains("1 word you looked up is only in this device’s dictionary."))
+  }
+
+  func testAChangeAfterTheQuestionIsNoticed() async throws {
+    try library.insert([copy("a1")])
+    let first = try await account.checkDeletion(of: "a1")
+    let same = try await account.checkDeletion(of: "a1")
+    XCTAssertEqual(first, same)
+    highlights = 1
+    let later = try await account.checkDeletion(of: "a1")
+    XCTAssertNotEqual(first, later)
+  }
+
+  func testTheQuestionWaitsForASyncInProgress() async throws {
+    let story = copy("a1")
+    try library.insert([story])
+    account.inFlight = [story.id]
+    let check = Task { try await account.checkDeletion(of: "a1") }
+    try await Task.sleep(for: .milliseconds(250))
+    XCTAssertEqual(calls, [])
+    account.inFlight = []
+    _ = try await check.value
+    XCTAssertEqual(calls, ["articles:deletionPreview"])
+  }
+
+  func testAnotherAccountCannotConfirmTheDeletion() async throws {
+    try library.insert([copy("a1")])
+    held = []
+    refusal = ReaderError.service
+    during = { [weak self] in self?.account.owner = "someone" }
+    do {
+      try await account.delete("a1")
+      XCTFail("The deletion did not fail")
+    } catch {}
+    XCTAssertEqual(stored, ["a1"])
+    XCTAssertFalse(calls.contains("readerBootstrap:get"))
+  }
+
+  func testTheMigratedFileLosesOnlyThisCopy() async throws {
+    let file = folder.appending(path: "Library.json")
+    try JSONEncoder().encode([copy("a1"), copy("a1", owner: "someone"), copy("a2")])
+      .write(to: file)
+    try library.insert([copy("a1")])
+    try await account.delete("a1")
+    let kept = try JSONDecoder().decode([Story].self, from: Data(contentsOf: file))
+    XCTAssertEqual(kept.map(\.title), ["a1", "a2"])
+    XCTAssertEqual(kept.first?.accountID, "someone")
+  }
+
+  private func sql(_ statement: String) throws {
+    var database: OpaquePointer?
+    defer { sqlite3_close(database) }
+    XCTAssertEqual(
+      sqlite3_open(folder.appending(path: "Library.sqlite").path, &database), SQLITE_OK)
+    XCTAssertEqual(sqlite3_exec(database, statement, nil, nil, nil), SQLITE_OK)
+  }
+
+  func testAFailedCleanupCanRunAgain() async throws {
+    let story = copy("a1")
+    try library.insert([story])
+    try sql("CREATE TRIGGER hold BEFORE DELETE ON stories BEGIN SELECT RAISE(ABORT,'busy'); END")
+    try await account.delete("a1")
+    XCTAssertEqual(library.stories, [story])
+    XCTAssertNotNil(library.message)
+    try sql("DROP TRIGGER hold")
+    try await account.delete("a1")
+    XCTAssertEqual(library.stories, [])
+    XCTAssertEqual(stored, [])
   }
 
   func testUnsentChangesAreCounted() {
