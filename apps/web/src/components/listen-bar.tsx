@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { onThisWebsite } from "@/lib/failure-copy";
 import { formatSpeed } from "@/lib/listen-speed";
 import { onVoiceProgress, voiceProgress } from "@/lib/local-voices";
 import type { ListenStatus } from "@/lib/use-natural-voice";
@@ -225,7 +226,7 @@ export function ListenBar({
             {view.kind === "failed" && (
               <>
                 <span className="listen-msg" role="alert">
-                  {view.error ?? "The voice stopped."}
+                  {onThisWebsite(view.error ?? "The voice stopped.")}
                 </span>
                 <button
                   type="button"
@@ -290,14 +291,14 @@ export function ListenBar({
                   </button>
                 ) : (
                   <Link
-                    href="/account#voice-providers"
+                    href="/account/services#voice-providers"
                     target="_blank"
                     rel="noopener noreferrer"
-                    title="Opens Your account"
+                    title="Opens Settings"
                     className="listen-link"
                     data-strong=""
                   >
-                    Connect a voice in Your account
+                    Connect a voice in Settings
                   </Link>
                 )}
                 {view.deviceSupported && !onPlayLocal && (

@@ -6,7 +6,6 @@ import {
   WORDS_PER_ESTIMATED_PAGE,
 } from "@lyrid/backend/reading-pages";
 import { useAction, useMutation, useQuery } from "convex/react";
-import { ConvexError } from "convex/values";
 import {
   Check,
   ChevronRight,
@@ -19,6 +18,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { failureSentence } from "@/lib/failure-copy";
 
 function safeHttpUrl(value: string | undefined): string | null {
   if (!value) return null;
@@ -953,10 +953,7 @@ export default function ReadPage() {
     } catch (error) {
       toast.dismiss(waiting);
       setToolbarFailure({
-        message:
-          error instanceof ConvexError && typeof error.data === "string"
-            ? error.data
-            : "Couldn't add more notes.",
+        message: failureSentence(error, "Couldn't add more notes."),
         retry: addMoreNotes,
         ai: true,
       });

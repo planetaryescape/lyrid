@@ -10,7 +10,7 @@ Status: done on 2026-12-14. Raised the same day from the review of [PR #127](htt
 4. **The resume place was behind.** The reading page writes its newest place into the stored copy each time it saves it, for articles and books. The manifest carries the place separately from `contentVersion`, so a place from another device arrives without a download.
 5. **The reading queue had no reader.** Each queued entry now carries its reader's id and is sent only for that reader. An entry for a deleted article is dropped and no longer blocks the rest.
 
-A setting to turn downloads off was added at the same time: **Your account → Offline reading → Keep unread items on this device**.
+A setting to turn downloads off was added at the same time: **Settings → This device → Keep unread items on this device**.
 
 ## What is still true
 

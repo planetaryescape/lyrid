@@ -78,8 +78,8 @@ export default function SupportPage() {
         your account signed in so you can unlock your downloads offline.
       </p>
       <p>
-        On your laptop, open Your account → Offline reading. Turn on Keep unread
-        items on this device and wait for your library to sync. To ask questions
+        On your laptop, open Settings → This device. Turn on Keep unread items
+        on this device and wait for your library to sync. To ask questions
         offline, open an article and choose Reading settings → Answers → Offline
         answers. If your browser offers the 2.4 GB download, keep the tab open
         until it says Ready offline. Try a question before you leave.
@@ -154,7 +154,10 @@ export default function SupportPage() {
       <p>
         Switch to a device voice to keep listening offline. Account voices need
         a connection. Check the service and key you chose in{" "}
-        <Link href="/account#voice-providers">Your account</Link>.
+        <Link href="/account/services#voice-providers">
+          Settings → AI and voices
+        </Link>
+        .
       </p>
       <h2>Move a reading list</h2>
       <p>
@@ -164,12 +167,12 @@ export default function SupportPage() {
       </p>
       <h2>Remove your account</h2>
       <p>
-        Open <Link href="/account#delete-account">Your account</Link> and choose
-        Delete my account. In the iPhone and iPad app, start in Settings →
-        Account, sign-in and deletion. Save a copy of anything you want to keep
-        before typing DELETE and confirming. For privacy requests, use the email
-        address above. Read the <Link href="/privacy">Privacy Policy</Link> for
-        details.
+        Open <Link href="/account#delete-account">Settings → Account</Link> and
+        choose Delete my account. In the iPhone and iPad app, start in Settings
+        → Account, sign-in and deletion. Save a copy of anything you want to
+        keep before typing DELETE and confirming. For privacy requests, use the
+        email address above. Read the{" "}
+        <Link href="/privacy">Privacy Policy</Link> for details.
       </p>
     </LegalPage>
   );

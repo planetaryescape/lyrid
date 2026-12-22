@@ -4,6 +4,7 @@ import { useMutation, useQuery } from "convex/react";
 import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
+import { SettingsSection } from "@/components/settings-section";
 
 export function BibleSettings() {
   const preferences = useQuery(api.bible.preferences, {});
@@ -14,18 +15,17 @@ export function BibleSettings() {
   );
   const [busy, setBusy] = useState(false);
   return (
-    <section className="account-section" aria-labelledby="bible-settings-title">
-      <h2 id="bible-settings-title" className="font-serif text-2xl">
-        Bible reading
-      </h2>
-      <p
-        id="bible-settings-description"
-        className="my-3 text-sm text-[var(--reader-muted)]"
-      >
-        Optional. Find passages by topic or reading time, then read with your
-        own notes and automatic margin notes in the normal reader. Your chosen
-        translation is displayed; public-domain WEB supplies the AI study text.
-      </p>
+    <SettingsSection
+      title="Bible reading"
+      description={
+        <p id="bible-settings-description">
+          Optional. Find passages by topic or reading time, then read with your
+          own notes and automatic margin notes in the normal reader. Your chosen
+          translation is displayed; public-domain WEB supplies the AI study
+          text.
+        </p>
+      }
+    >
       <label className="flex min-h-11 items-center gap-3 text-sm">
         <input
           type="checkbox"
@@ -50,7 +50,7 @@ export function BibleSettings() {
         Enable Bible reading
       </label>
       {preferences?.enabled && (
-        <div className="mt-4 space-y-4">
+        <div className="space-y-4">
           <label className="block text-sm">
             Default translation
             <select
@@ -111,6 +111,6 @@ export function BibleSettings() {
           </p>
         </div>
       )}
-    </section>
+    </SettingsSection>
   );
 }

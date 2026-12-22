@@ -373,10 +373,11 @@ describe("AccountMenu", () => {
       "Your reading",
       "Sources",
       "Readers",
-      "Account",
+      "Settings",
       "Install app",
       "Keyboard shortcuts?",
       "About Lyrid",
+      "Sign out",
     ]);
     expect(document.querySelector("[role=menu]")?.textContent).toContain(
       "Owner",
@@ -465,7 +466,7 @@ describe("AccountMenu", () => {
     await render();
     trigger().focus();
     await key(trigger(), "Enter");
-    expect(menuItems()).toHaveLength(7);
+    expect(menuItems()).toHaveLength(8);
     const first = document.activeElement as HTMLElement;
     expect(first.textContent).toBe("Your reading");
     await key(first, "ArrowDown");

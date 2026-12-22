@@ -43,7 +43,7 @@ function AiServiceNotice({ onDismiss }: { onDismiss: () => void }) {
   return (
     <SuggestionNote sentence="No AI service is connected, so this article has no margin notes or summary. You can still read, highlight and write notes.">
       <a
-        href="/account#ai-providers"
+        href="/account/services#ai-providers"
         className="inline-flex min-h-11 items-center text-sm text-[var(--reader-fg)] underline underline-offset-4"
       >
         Connect a service

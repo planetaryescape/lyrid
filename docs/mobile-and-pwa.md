@@ -14,7 +14,7 @@ Launch the new home-screen icon. A supporting browser opens Lyrid in a standalon
 
 ## Read and write with touch
 
-The bottom bar has four slots: **Desk**, **Library**, **Notes** and **Search**. Search opens the article picker; from another room it opens on the desk. **Your reading** is not on the bar: it's the first item in the avatar menu at the top right on phones (or press `g w`). Sources, Readers and Account sit in the same menu, which also shows a red dot when a source fails. Open **Your account** there to manage credentials and interaction feedback.
+The bottom bar has four slots: **Desk**, **Library**, **Notes** and **Search**. Search opens the article picker; from another room it opens on the desk. **Your reading** is not on the bar: it's the first item in the avatar menu at the top right on phones (or press `g w`). Sources, Readers, **Settings** and **Sign out** sit in the same menu, which also shows a red dot when a source fails. Settings has its own menu: Account, Reading, AI and voices, Sources, This device and, for the owner, Readers.
 
 While reading:
 
@@ -25,23 +25,23 @@ While reading:
 
 The desk is one column: the date, the question, the time choices, the slot for your pick and the search. Under 700 px of height the date is hidden. Up next is a shelf in Library; the search picker reaches any article. Library and the other desk pages scroll within the shared navigation.
 
-After the auth rollout, use a passkey or fallback password to sign in. Enrollment happens in **Your account**. Sessions persist between visits, though browser and installed-PWA storage can differ and may require separate initial sign-ins. No magic links or email setup are required.
+After the auth rollout, use a passkey or fallback password to sign in. Enrollment happens in **Settings → Account**. Sessions persist between visits, though browser and installed-PWA storage can differ and may require separate initial sign-ins. No magic links or email setup are required.
 
-In **Your account → Touch feedback**, choose haptics and optional quiet sounds. Sounds default to off. **Test feedback** uses a best-effort iPhone fallback: Safari's native switch control can produce a brief tap during a touch action. This is not a general vibration API, and installing the PWA does not provide one. Older browsers and device settings may prevent the tap. Reduced-motion preferences disable feedback.
+In **Settings → This device**, choose haptics and optional quiet sounds. Sounds default to off. **Test feedback** uses a best-effort iPhone fallback: Safari's native switch control can produce a brief tap during a touch action. This is not a general vibration API, and installing the PWA does not provide one. Older browsers and device settings may prevent the tap. Reduced-motion preferences disable feedback.
 
 Tap **Test feedback** on your iPhone with haptics enabled, then try navigation and a reader action. Test Safari and the installed PWA separately. The tap should not move focus, change reader settings, vibrate continuously or play sounds unless you enabled them. If silent, check Reduce Motion and device haptic settings; soft tap sounds remain optional. Safari's [switch control](https://webkit.org/blog/15054/an-html-switch-control/) arrived in 17.4, but its use for haptics is a workaround, not a platform guarantee.
 
 ## Read and write offline
 
-Lyrid automatically syncs your full unread library (unread articles, unfinished PDF and EPUB books, their pictures, existing annotations, highlights, notes, kept answers, summaries, and reading places) to your device when you are signed in online. Text comes first and pictures follow; **Your account → Offline reading** shows "Downloading pictures…" while they arrive. A change made on another device arrives at the next sync, and only the changed article or book part is downloaded again.
+Lyrid automatically syncs your full unread library (unread articles, unfinished PDF and EPUB books, their pictures, existing annotations, highlights, notes, kept answers, summaries, and reading places) to your device when you are signed in online. Text comes first and pictures follow; **Settings → This device** shows "Downloading pictures…" while they arrive. A change made on another device arrives at the next sync, and only the changed article or book part is downloaded again.
 
-To keep nothing on a device, clear **Keep unread items on this device** under **Your account → Offline reading**. That removes the downloaded library and its pictures from this device only, and other open tabs follow. Changes that were not sent are kept and still go out.
+To keep nothing on a device, clear **Keep unread items on this device** under **Settings → This device**. That removes the downloaded library and its pictures from this device only, and other open tabs follow. Changes that were not sent are kept and still go out.
 
 To download the library again from nothing, press **Clear local copy** on the same page. Downloads stay on, changes that were not sent are kept, and the next sync fetches everything again. **Sync now** starts that sync without waiting.
 
 While offline, you can launch the installed app, browse the reading desk and Library Up next, search synced titles locally, open synced articles and book parts, record reading progress, mark items done or unread, archive an Up next row and undo that, create, recolour, edit, or delete highlights, pen marks, and notes, keep a margin note or a new answer, add a follow-up, save a definition and delete a kept note or answer. These changes queue in IndexedDB and go out when your connection returns. Reading time for articles waits in a separate queue in the browser's local storage, which keeps the newest 64 entries.
 
-Licensed Bible editions stay online-only and are never cached for offline reading. [Offline answers](reader-guide.md#get-answers-on-a-flight) can handle Ask, Explain, Simplify and Define using excerpts from your open article or chapter. The English dictionary and the four English voices work after their first download. Installed device voices can also work offline. Web search, Deep study and account voices need a connection. The Notes and account pages, answers to the reflection questions, loving or rating an article, hiding a margin note on the web, More margin notes and writing the margin again also need a connection. A picture in a web article is missing offline when its publisher refuses both the browser and Lyrid's server, or when it is larger than 8 MiB.
+Licensed Bible editions stay online-only and are never cached for offline reading. [Offline answers](reader-guide.md#get-answers-on-a-flight) can handle Ask, Explain, Simplify and Define using excerpts from your open article or chapter. The English dictionary and the four English voices work after their first download. Installed device voices can also work offline. Web search, Deep study and account voices need a connection. The Notes and settings pages, answers to the reflection questions, loving or rating an article, hiding a margin note on the web, More margin notes and writing the margin again also need a connection. A picture in a web article is missing offline when its publisher refuses both the browser and Lyrid's server, or when it is larger than 8 MiB.
 
 On a connection that doesn’t respond, such as plane Wi-Fi, Lyrid can take up to four seconds to open the cached page and another six seconds to open the saved library. You can read while it tries to reconnect.
 
@@ -49,18 +49,18 @@ The saved copy opens without asking for a passkey or password, and it has no age
 
 A short notice appears when you go offline and each time the number of waiting changes changes. Then it clears, so it does not cover the text.
 
-Signing out removes the downloaded library and its pictures from the device. Changes that were not sent stay on the device, and are sent the next time you sign in to the same account there. If the server refuses a new or edited note, for example because its article was deleted, the note stays in **Your account → Offline reading** until you discard it.
+Signing out removes the downloaded library and its pictures from the device. Changes that were not sent stay on the device, and are sent the next time you sign in to the same account there. If the server refuses a new or edited note, for example because its article was deleted, the note stays in **Settings → This device** until you discard it.
 
 ### Messages you can see
 
 | Message | Where | What it means and what to do |
 | --- | --- | --- |
-| "N items didn't download. They'll be retried." | Your account → Offline reading | Some articles or book parts failed. The next sync tries them again; **Sync now** tries at once. |
-| "Your library didn't finish downloading." | Your account → Offline reading | The sync stopped part-way. Press **Sync now** with a connection. |
-| "Some changes haven't synced yet. They'll be retried." | Your account → Offline reading | At least one queued change failed without a final refusal. It stays queued and goes out on a later sync. |
-| "Downloads are off, but the copy on this device is not removed yet." | Your account → Offline reading | The setting is saved but the removal failed. Press **Clear local copy**. |
-| "Couldn't clear the copy on this device. Try again." | Your account → Offline reading | The browser refused the removal. Press **Clear local copy** again. |
-| "Couldn't save this setting on this device. Try again." | Your account → Offline reading | The browser refused to store the setting. Change it again. |
+| "N items didn't download. They'll be retried." | Settings → This device | Some articles or book parts failed. The next sync tries them again; **Sync now** tries at once. |
+| "Your library didn't finish downloading." | Settings → This device | The sync stopped part-way. Press **Sync now** with a connection. |
+| "Some changes haven't synced yet. They'll be retried." | Settings → This device | At least one queued change failed without a final refusal. It stays queued and goes out on a later sync. |
+| "Downloads are off, but the copy on this device is not removed yet." | Settings → This device | The setting is saved but the removal failed. Press **Clear local copy**. |
+| "Couldn't clear the copy on this device. Try again." | Settings → This device | The browser refused the removal. Press **Clear local copy** again. |
+| "Couldn't save this setting on this device. Try again." | Settings → This device | The browser refused to store the setting. Change it again. |
 | "Couldn't remove the downloaded library from this device. Clear this site's data in your browser settings." | On sign-out | You are signed out, but the copy is still on the device. Clear the site's data in the browser. |
 | "This reading is not available offline on this device. Licensed Bible editions and items not yet synced require a connection." | Reader | The item was never downloaded. Open it once with a connection, or wait for a sync to finish. |
 
@@ -76,7 +76,7 @@ bun run --cwd apps/web start
 
 Use HTTPS for a deployed app; browsers also allow service workers on localhost. Check `/manifest.webmanifest`, `/sw.js`, `/offline.html` and the manifest's PNG icons on that same origin. In DevTools → Application, confirm the worker controls the page and caches the app shell, static assets, and `/offline.html`.
 
-For an offline test, first visit online while signed in and wait for the unread library sync in **Your account → Offline reading** to finish. Disconnect or stop the local frontend, then reload `/` or an article URL. The synced desk and unread articles open from local storage; highlights, notes, and Done actions queue and sync back once the connection returns. The worker saves a page for `/`, `/library` and article addresses only, and fetches all three after a finished sync, so they need no earlier visit. Every other address, such as `/account` or `/notes`, shows `/offline.html` on a load without a connection.
+For an offline test, first visit online while signed in and wait for the unread library sync in **Settings → This device** to finish. Disconnect or stop the local frontend, then reload `/` or an article URL. The synced desk and unread articles open from local storage; highlights, notes, and Done actions queue and sync back once the connection returns. The worker saves a page for `/`, `/library` and article addresses only, and fetches all three after a finished sync, so they need no earlier visit. Every other address, such as `/account` or `/notes`, shows `/offline.html` on a load without a connection.
 
 Pictures that the publisher refuses to the browser come through the backend route `POST /api/offline/image`. It answers only the origins in the backend's `READER_ORIGINS`, so on a website address outside that list those pictures are not saved. Check the route from a terminal, signed out:
 

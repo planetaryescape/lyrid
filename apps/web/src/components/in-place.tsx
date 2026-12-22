@@ -1,5 +1,6 @@
 "use client";
 import type { ReactNode } from "react";
+import { onThisWebsite } from "@/lib/failure-copy";
 import { useChangeWash } from "@/lib/use-timed-flag";
 
 /**
@@ -45,7 +46,7 @@ export function InlineError({
   return (
     <p role="alert" className="inline-error">
       <span className="inline-error-dot" aria-hidden="true" />
-      <span>{message}</span>{" "}
+      <span>{onThisWebsite(message)}</span>{" "}
       <button
         type="button"
         onClick={onRetry}

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useRef } from "react";
 import { AccountMenu } from "@/components/account-menu";
+import { SETTINGS_PAGES } from "@/components/settings-nav";
 import { requestFinder } from "@/lib/finder-request";
 import { triggerLyridShower } from "@/lib/lyrid-shower";
 import { cn } from "@/lib/utils";
@@ -27,12 +28,6 @@ export const ROOMS: NavItem[] = [
  * The settings pages name themselves here instead of in their own column, so
  * the page title is the only heading a settings page has.
  */
-export const SETTINGS_PAGES: Record<string, string> = {
-  "/feeds": "Sources",
-  "/readers": "Readers",
-  "/account": "Account",
-};
-
 /** A room is current on its own path and anything beneath it. */
 export function isCurrentRoom(pathname: string, href: string): boolean {
   return pathname === href || pathname.startsWith(`${href}/`);

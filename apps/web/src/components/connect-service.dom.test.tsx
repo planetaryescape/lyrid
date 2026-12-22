@@ -40,7 +40,7 @@ it("offers the way to connect a service, then the failure once one is connected"
   await render();
   expect(host.textContent).not.toContain("It failed.");
   expect(host.querySelector("a")?.getAttribute("href")).toBe(
-    "/account#ai-providers",
+    "/account/services#ai-providers",
   );
   fixture.capabilities = { text: true };
   await render();

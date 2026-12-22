@@ -37,7 +37,7 @@ openssl rand -base64 32   # copy the output into the next prompt
 bunx convex env set PROVIDER_KEYS_ENCRYPTION_KEY
 ```
 
-Open **Your account → AI providers**. Save an OpenRouter, OpenAI or Anthropic key. The [ChatGPT connection](operations.md#chatgpt-plan) runs on iPhone and iPad. Server-side testing requires a loopback deployment. Review what each service receives. The server checks the key with the provider and encrypts it. The account page shows only the last four characters. Search and Ask your library need an OpenAI or OpenRouter key for embeddings. The backend has no shared AI key.
+Open **Settings → AI and voices**. Save an OpenRouter, OpenAI or Anthropic key. The [ChatGPT connection](operations.md#chatgpt-plan) runs on iPhone and iPad. Server-side testing requires a loopback deployment. Review what each service receives. The server checks the key with the provider and encrypts it. The page shows only the last four characters. Search and Ask your library need an OpenAI or OpenRouter key for embeddings. The backend has no shared AI key.
 
 [Reading services](reading-services.md) lists the deployment settings, the order in which models answer and the checks for paid voices. For readers other than the owner, keep external services off until the operator has the required agreements. An existing connection also needs the reader’s permission. Readers can open extracted articles, write notes and highlight text without any provider.
 

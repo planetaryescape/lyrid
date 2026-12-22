@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { InlineError } from "@/components/in-place";
+import { onThisWebsite } from "@/lib/failure-copy";
 import { useListKeys } from "@/lib/list-nav";
 import { useTopicSearch } from "@/lib/use-topic-search";
 import { cn, formatReadTime } from "@/lib/utils";
@@ -77,9 +78,9 @@ export function LibraryMatches({ query }: { query: string }) {
         <div className="mt-4">
           {result.error ? (
             <p role="alert" className="text-[13px] text-[var(--danger)]">
-              {result.error}{" "}
+              {onThisWebsite(result.error)}{" "}
               <Link
-                href="/account#ai-providers"
+                href="/account/services#ai-providers"
                 className="underline underline-offset-2"
               >
                 Connect a service

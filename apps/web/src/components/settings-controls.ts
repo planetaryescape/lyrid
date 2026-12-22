@@ -27,4 +27,4 @@ export const fieldControl =
 
 /** A list row inside a section, separated by a hairline. */
 export const settingsRow =
-  "flex flex-wrap items-center justify-between gap-3 border-b border-[var(--reader-border)] py-3";
+  "flex flex-wrap items-center justify-between gap-3 border-b border-[var(--reader-border)] py-3 last:border-b-0";

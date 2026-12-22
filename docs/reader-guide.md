@@ -30,7 +30,7 @@ To delete an article or a book, open it while you have a connection. On the webs
 
 Paste an `http`/`https` article URL into the same picker to import it. Extraction and annotation can take time; importing a URL does not guarantee its publisher exposes readable content.
 
-If you have no AI service, a short note above the article says so and links to **Your account**. Choose **Don’t show again** to put it away on that device. If you try a summary, a question or another AI feature on the website before you connect a service, Lyrid tells you what is missing and gives you a **Connect a service** button. Extracted articles still appear in **Up next** and the desk’s time choices. Missing or empty articles stay out of those choices. Open books from the library.
+If you have no AI service, a short note above the article says so and links to **Settings → AI and voices**. Choose **Don’t show again** to put it away on that device. If you try a summary, a question or another AI feature on the website before you connect a service, Lyrid tells you what is missing and gives you a **Connect a service** button. Extracted articles still appear in **Up next** and the desk’s time choices. Missing or empty articles stay out of those choices. Open books from the library.
 
 ## Bring your reading list with you
 
@@ -72,7 +72,7 @@ Rate the article in the impression panel at its end, with `r`, or from **More ac
 
 Open the article on the laptop you’ll take with you. In **Reading settings → Answers → Offline answers**, choose **Download · 2.4 GB**. Keep the tab open until you see **Ready offline**. Lyrid checks the file and asks a sample question. You can stop the download and resume it later.
 
-Use **Check offline answers** before you leave. In **Your account → Offline reading**, turn on **Keep unread items on this device** and wait for the unread count to sync. The two downloads are separate. If you change browsers or clear site data, you may need to download them again. **Remove** under Offline answers leaves your articles and kept answers in place.
+Use **Check offline answers** before you leave. In **Settings → This device**, turn on **Keep unread items on this device** and wait for the unread count to sync. The two downloads are separate. If you change browsers or clear site data, you may need to download them again. **Remove** under Offline answers leaves your articles and kept answers in place.
 
 This option needs a browser with WebGPU and enough storage. If the browser already has its own model, Lyrid can also use it without a separate download.
 
@@ -108,7 +108,7 @@ Choose **Listen** to start at the reading line. From the top you’ll hear the t
 
 - **Maeve**, **Hugh**, **Zoey** and **Miles** read English on the device. Choose **Download all four voices** to save about 71 MB now, or start listening to download them as you go. Wait for **English voices are ready offline** before a flight. During playback, choose **Change voice** to switch.
 - **Device voice** uses a voice installed on this device. Leave **Prepare this text with AI** off for local speech. If you turn it on, the connected model receives passages for punctuation, table labels and code explanations. Model charges can apply.
-- **Account voices** use a connected service. Samples and playback can cost money. The hourly estimates exclude [text preparation](listen/narration-preparation.md). Check the provider’s price before you listen. Open **Your account → Reading aloud** to manage [voice providers](reading-services.md).
+- **Account voices** use a connected service. Samples and playback can cost money. The hourly estimates exclude [text preparation](listen/narration-preparation.md). Check the provider’s price before you listen. Open **Settings → AI and voices** to manage [voice providers](reading-services.md).
 
 Press Space to pause or resume. Use `[` and `]` to move by paragraph. After three seconds, Previous restarts the current paragraph. You can also use media keys or headphone buttons. The player follows long paragraphs. With account audio the position is approximate. Scroll or jump elsewhere to read on your own. Choose **Follow** to come back. The speed slider runs from 0.8× to 2×. The browser remembers your choice. Device speech picks up a new speed on the next paragraph.
 

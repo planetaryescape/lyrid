@@ -47,7 +47,7 @@ describe("the notice for a reader with no AI service", () => {
     open();
     expect(host.textContent).toContain("No AI service is connected");
     expect(host.querySelector("a")?.getAttribute("href")).toBe(
-      "/account#ai-providers",
+      "/account/services#ai-providers",
     );
   });
 

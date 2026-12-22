@@ -2,11 +2,11 @@
 import { api } from "@lyrid/backend/convex/_generated/api";
 import { useAction, useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
-import { ConvexError } from "convex/values";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { AiFailure } from "@/components/connect-service";
 import { InlineError } from "@/components/in-place";
+import { failureSentence } from "@/lib/failure-copy";
 import { type GraphEdge, type GraphNode, KIND_LABELS } from "@/lib/idea-kinds";
 import { readLink } from "@/lib/notes-groups";
 import { cn } from "@/lib/utils";
@@ -21,12 +21,6 @@ const SECONDARY =
   "rounded-md bg-[var(--reader-chip)] px-3 py-1.5 text-[13.5px] text-[var(--reader-fg-soft)] hover:text-[var(--reader-fg)] transition-colors disabled:opacity-50";
 const PRIMARY =
   "rounded-md bg-[var(--reader-fg)] px-3 py-1.5 text-[13.5px] text-[var(--reader-bg)] disabled:opacity-50";
-
-function errorText(error: unknown, fallback: string): string {
-  return error instanceof ConvexError && typeof error.data === "string"
-    ? error.data
-    : fallback;
-}
 
 function formatDay(at: number) {
   return new Date(at).toLocaleDateString("en-US", {
@@ -239,7 +233,7 @@ export function Composer({
       });
       onSaved(key);
     } catch (error) {
-      setFailure(errorText(error, "Couldn't save the note."));
+      setFailure(failureSentence(error, "Couldn't save the note."));
       setSaving(false);
     }
   }
@@ -323,7 +317,7 @@ export function EdgePanel({
       await run();
     } catch (error) {
       setLinkFailure({
-        message: errorText(error, fallback),
+        message: failureSentence(error, fallback),
         retry: () => void change(fallback, run),
       });
     }
@@ -360,7 +354,10 @@ export function EdgePanel({
         if (live)
           setExplained({
             status: "error",
-            message: errorText(error, "Couldn't explain this one just now."),
+            message: failureSentence(
+              error,
+              "Couldn't explain this one just now.",
+            ),
           });
       });
     return () => {

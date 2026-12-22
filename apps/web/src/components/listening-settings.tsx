@@ -532,11 +532,11 @@ export function ListeningSettings({
       )}
       <p className="text-[12.5px] leading-relaxed text-[var(--reader-fg-soft)]">
         <Link
-          href="/account#voice-providers"
+          href="/account/services#voice-providers"
           onClick={onAddKey}
           className="inline-flex min-h-11 items-center underline underline-offset-2 sm:min-h-0"
         >
-          {noKey ? "Connect a voice in Your account" : "Manage voice providers"}
+          {noKey ? "Connect a voice in Settings" : "Manage voice providers"}
         </Link>
         {noKey && !local && " or use the device voice."}
       </p>

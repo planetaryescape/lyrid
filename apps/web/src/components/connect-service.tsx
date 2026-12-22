@@ -25,7 +25,7 @@ export function ConnectService({ onDismiss }: { onDismiss?: () => void }) {
     >
       <span>Connect an AI service to use this.</span>
       <Link
-        href="/account#ai-providers"
+        href="/account/services#ai-providers"
         target="_blank"
         rel="noreferrer"
         className={primaryControl}

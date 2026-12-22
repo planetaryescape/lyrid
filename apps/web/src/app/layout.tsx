@@ -130,10 +130,10 @@ export default function RootLayout({
                 Skip to content
               </a>
               <div className="min-h-dvh outline-none">{children}</div>
-              <Toaster position="bottom-center" />
               <KeyboardShortcuts />
             </ConvexClientProvider>
           </AltHintProvider>
+          <Toaster position="bottom-center" />
           <PwaRuntime />
           <InteractionFeedback />
           <ReaderRoomMemory />

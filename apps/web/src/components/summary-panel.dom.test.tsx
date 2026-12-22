@@ -196,7 +196,7 @@ describe("SummaryPanel layers", () => {
       await act(async () => commands.toggle());
       await vi.waitFor(() =>
         expect(
-          document.querySelector('a[href="/account#ai-providers"]'),
+          document.querySelector('a[href="/account/services#ai-providers"]'),
         ).not.toBeNull(),
       );
       expect(text()).not.toContain("Check your account.");

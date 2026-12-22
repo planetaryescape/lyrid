@@ -44,8 +44,11 @@ export function BibleStudy() {
         <h1 className="font-serif text-4xl">Available Bibles</h1>
         <p className="mt-4">
           Bible reading is off.{" "}
-          <Link className="underline underline-offset-4" href="/account">
-            Enable it in Your account
+          <Link
+            className="underline underline-offset-4"
+            href="/account/reading"
+          >
+            Turn it on in Settings
           </Link>{" "}
           to browse translations.
         </p>

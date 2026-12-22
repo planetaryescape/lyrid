@@ -143,7 +143,6 @@ export function ReadingListImport() {
     >
       <SettingsSection
         title="Reading lists"
-        className="pb-12"
         description="Bring your saved articles from Pocket, Instapaper, Raindrop.io, Safari, GoodLinks, Karakeep, Omnivore, Matter, Readwise Reader or another reader."
       >
         {!preview && (
