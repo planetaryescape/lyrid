@@ -63,7 +63,7 @@ The progress bar is in `--ink-muted` with an ink fill. It's progress, not the re
 
 ## Up next lives in Library
 
-Up next is no longer on the desk (D-DES-035). It's a Library shelf ([05](05-library-notes-week.md#library)), and archiving moves with it: today the archive action exists only on the desk's Up next rows (`(desk)/page.tsx`, origin/main `de6f560`), so the rung that removes the rows from the desk adds the shelf with archive in the same release (D-DES-052).
+Up next is no longer on the desk (D-DES-035). It's a Library shelf ([05](05-library-notes-week.md#library)), and archiving moves with it: today the archive action exists only on the desk's Up next rows (`(desk)/page.tsx`, origin/main `cd4fad2`), so the rung that removes the rows from the desk adds the shelf with archive in the same release (D-DES-052).
 
 On the shelf, each row is a serif title and one meta line (source · minutes · "annotating" if annotation is still running), separated by hairlines. The archive action appears at the row's right on hover and on keyboard focus, and is always visible on touch devices (`apps/web/DESIGN.md`: delete must be reachable by keyboard and touch). Archiving slides the row out (`--motion-move`) with the existing Undo toast.
 

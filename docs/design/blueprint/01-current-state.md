@@ -1,6 +1,6 @@
 # 01: Current state
 
-Audited on 2026-10-16 against the live app at https://reader.bhekani.com, built from origin/main `bc23f5e`. The audit was signed in as the owner, using the Night theme at 1440×900 and 390×844. Code references are at the same SHA. The screens are described in words only, because the repo is public and the live library is personal (D-DES-016).
+Audited on 2026-10-16 against the live app at https://reader.bhekani.com, built from origin/main `9c25558`. The audit was signed in as the owner, using the Night theme at 1440×900 and 390×844. Code references are at the same SHA. The screens are described in words only, because the repo is public and the live library is personal (D-DES-016).
 
 The short version: the parts are good and the whole is unplanned. The typography and palettes would survive a design team's review. The hierarchy, the use of colour, the margin and the navigation would not.
 

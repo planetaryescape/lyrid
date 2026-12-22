@@ -100,7 +100,7 @@ Phones keep today's bottom bar, renamed to the glossary: **Ask · Notes · Liste
 
 It reads in order of increasing detail, so the owner can stop at any layer (D-DES-047):
 
-1. **The one point:** one sentence. Often enough to decide whether to read on. Always present; today `thesis` is optional in `summaries` and shown second, after the gist (`summary-panel.tsx`, origin/main `67798dc`).
+1. **The one point:** one sentence. Often enough to decide whether to read on. Always present; today `thesis` is optional in `summaries` and shown second, after the gist (`summary-panel.tsx`, origin/main `c35d109`).
 2. **The short summary** (today's `gist`).
 3. **The idea map.**
 

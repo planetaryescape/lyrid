@@ -2,14 +2,14 @@
 
 > Listen reads the open article aloud in a natural voice, synthesized paragraph by paragraph through the reader's own OpenRouter key and played through one audio element with lock-screen controls.
 
-Planned on 2026-10-22 from one request by the owner: "the text to speech on this app is a joke, it's some wacky robotic voice. there's lots of great and cheap and even free sometimes services that can do some brilliant text to speech when i want to listen to an article. Do some research and create a /blueprint for a more sensible TTS please". He delegated the design, so most decisions are ours and marked for him to confirm where they're his call. The current code was read at origin/main `a1c3b87`. This blueprint is for a coding agent that never saw the session, so it carries the reasoning as well as the result.
+Planned on 2026-10-22 from one request by the owner: "the text to speech on this app is a joke, it's some wacky robotic voice. there's lots of great and cheap and even free sometimes services that can do some brilliant text to speech when i want to listen to an article. Do some research and create a /blueprint for a more sensible TTS please". He delegated the design, so most decisions are ours and marked for him to confirm where they're his call. The current code was read at origin/main `49ae37e`. This blueprint is for a coding agent that never saw the session, so it carries the reasoning as well as the result.
 
 ## Reading order
 
 | # | Document | What it covers |
 |---|---|---|
 | 00 | [Overview](00-overview.md) | What changes, the listening loop, how it should feel, principles, scope, non-goals |
-| 01 | [Current state](01-current-state.md) | Today's Web Speech Listen and the backend it will use, with code references at `a1c3b87` |
+| 01 | [Current state](01-current-state.md) | Today's Web Speech Listen and the backend it will use, with code references at `49ae37e` |
 | 02 | [Design concept](02-design-concept.md) | "Read to you": journeys, key moments, the bar, settings, motion, the design gate |
 | 03 | [Voices and providers](03-voices-and-providers.md) | The speech catalog, the OpenRouter request, errors, Settings › Listening, cost |
 | 04 | [Synthesis and cache](04-synthesis-and-cache.md) | Spoken text, the `speechClips` table, the action, budget and retention |

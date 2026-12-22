@@ -1,6 +1,6 @@
 # Dragging does not select words in the Bible reader
 
-Status: corrected in the 2026-10-26 Scripture margins candidate; deployed Dia smoke pending. Reported against the reader deployed from `ce31fa3` / documentation baseline `268ed8d`.
+Status: corrected in the 2026-10-26 Scripture margins candidate; deployed Dia smoke pending. Reported against the reader deployed from `6c3067b` / documentation baseline `5348eb3`.
 
 The reader reported that dragging across passage words does not select them. This is before choosing **Highlight**, not a report that an otherwise working Highlight save disappears. Expected: native selection stays visible and the passage toolbar opens for an in-reader selection. Do not solve this by disabling normal reading tools or changing saved marks.
 

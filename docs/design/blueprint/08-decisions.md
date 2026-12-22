@@ -13,7 +13,7 @@ Change a decision only by adding a new entry that replaces the old one.
 
 1. Marginalia was built feature-first. It started in April 2026, got a large polish pass on 2026-10-11 (one-screen Home, floating search, keyboard map, PWA), and then took on archive, dark-theme fixes, performance and Readwise import on 2026-10-14 and 2026-10-15.
 2. Each request was met behaviourally. On 2026-10-16 the owner judged the result: the features work, but nobody designed the product as a whole.
-3. No design conversation took place. This blueprint comes from four sources: the owner's request, his remarks while using the app, the constraints recorded in `docs/decisions.md`, and an audit of the live app at origin/main `bc23f5e` ([01](01-current-state.md)).
+3. No design conversation took place. This blueprint comes from four sources: the owner's request, his remarks while using the app, the constraints recorded in `docs/decisions.md`, and an audit of the live app at origin/main `9c25558` ([01](01-current-state.md)).
 4. The audit found strong typography and palettes, plus one excellent moment: the margin card. Around them, everything carries equal weight. Annotations hide behind superscript numbers, the pen colour paints the chrome, and the navigation has grown to seven destinations.
 5. We read the existing code's own vocabulary, *pen* and *highlighter*, as the start of a concept. Three hands write on the page: print, pencil and pen. The blueprint proposes that concept and asks the owner to confirm it (Q1).
 
@@ -152,7 +152,7 @@ Change a decision only by adding a new entry that replaces the old one.
 
 ### D-DES-037: Once an article is open, the reader keeps the owner there, reading, reflecting and not too impressionable. (owner)
 - **The owner, 2026-10-16:** "When an article has been selected, the reader should optimise to keep me there and keep me reading and keep me reflecting on this article and it's connections to other things I've read and importantly, help me not be too impressionable by telling me about tensions, counterpoints, showing me logical fallacies, etc. That's why I love that bottom section so much because sometimes when I read an article that's written well, i believe the author too much because of recency bias and just being enamoured about a well written thing."
-- **Found:** the reflection prompt already says its job is "to slow down premature agreement" (`generateAnnotations.ts#L112`, origin/main `75a3eae`). The design hadn't put it at the centre.
+- **Found:** the reflection prompt already says its job is "to slow down premature agreement" (`generateAnnotations.ts#L112`, origin/main `ccf46fd`). The design hadn't put it at the centre.
 
 ### D-DES-038: The margin leans toward pushback, close to balance; fallacy is its own kind; kinds come in three families; nothing moves on automatically. (owner; kinds proposed by Claude and agreed)
 - **The owner, 2026-10-16:** "margin should lean towards pushbacck but very close to balance. fallacy should be it's own visible kind, you can think of any other kinds that help a piece logically that I havenn't thought of besides falacy. Yes, connections can read articles i dind't mark, it can be a discovery tool as well. No moving on automatically."
@@ -202,7 +202,7 @@ Change a decision only by adding a new entry that replaces the old one.
 
 ### D-DES-050: The reader's notes pane is non-modal: the article stays usable while it's open. (owner)
 - **The owner, 2026-10-16:** "the notes pane when it's open I can't do anything, I don't like that" and "I wan tto be able to have notes open and still do things on the article".
-- **Shipped** at origin/main `76d3820`: the pane is an `<aside>`, not an open `<dialog>`; on wide screens it docks at 380 px and the text shifts left (`--notes-inset`); on phones it's a half-height sheet. A new passage selected while a note is open saves the first note before starting the second.
+- **Shipped** at origin/main `a7345f2`: the pane is an `<aside>`, not an open `<dialog>`; on wide screens it docks at 380 px and the text shifts left (`--notes-inset`); on phones it's a half-height sheet. A new passage selected while a note is open saves the first note before starting the second.
 - **Invariant:** never use an open `<dialog>` for non-blocking UI; `lib/shortcuts.ts` and `margin-card.tsx` treat `dialog[open]` as modal.
 
 ### D-DES-051: The foundation: AI as a thinking partner. It thinks with the owner, never for him, and never waits to be told. (owner)

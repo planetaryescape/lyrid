@@ -3,7 +3,7 @@
 ## For the contributor
 
 - **Q1, partly answered.** D-EPUB-017 approves purple to `cobalt`, compatible with Apple underlines only. `colorFitsKind` forbids `cobalt` for highlights. Confirm the purple-highlight mapping and other underline colours before Phase 4; preserve source kinds rather than inventing conversions (D-EPUB-023).
-- **Q2, answered.** Stack on `fix/local-auth-onboarding` at `bed850d`, not `origin/main`; D-EPUB-016 supersedes D-EPUB-014. Include the blueprint in the parser PR (D-EPUB-015).
+- **Q2, answered.** Stack on `fix/local-auth-onboarding` at `d7a0881`, not `origin/main`; D-EPUB-016 supersedes D-EPUB-014. Include the blueprint in the parser PR (D-EPUB-015).
 - **Q3.** Footnotes as margin notes (Phase 3): keep in the first layout PR, or ship structure and images first and footnotes in a follow-up?
 
 ## For the owner (through the contributor)
@@ -13,7 +13,7 @@
 
 ## Verify in code before Phase 1
 
-Read at origin/main `ca37968`; recheck at the current `origin/main`.
+Read at origin/main `2a3ebb9`; recheck at the current `origin/main`.
 
 - **V1.** How the `@planetaryescape/reader` package and `components/book-unit-nav.tsx` treat `<img>`, `figure` and `class` in unit HTML. The DOMPurify config in `components/article-renderer.tsx` adds tags and attributes on top of defaults.
 - **V2.** How Notes and the reader handle a book highlight without `unitIndex`. This decides whether `highlights.unplaced` is needed or absence of a position is enough.
@@ -24,7 +24,7 @@ Read at origin/main `ca37968`; recheck at the current `origin/main`.
 
 ## Code findings, 2026-11-04
 
-Fetched upstream `main`, still `ca37968`. Inspected the same code on the parser branch, whose additional parent commits touch auth and local startup only.
+Fetched upstream `main`, still `2a3ebb9`. Inspected the same code on the parser branch, whose additional parent commits touch auth and local startup only.
 
 - **V1, checked.** `@planetaryescape/reader` sanitizes then renders the supplied HTML without flattening it. Marginalia's DOMPurify policy keeps default image/figure tags and adds `class`. `BookUnitNav` changes `?unit=N`. The parser emits inert `data-epub-image` references, not fetchable URLs; the later import action must replace them with owned storage URLs or captions. Internal links resolve to `?unit=N#epub-…` after splitting. Reader click interception and fragment restoration still need browser verification in the UI PR, not a claim from the pure parser tests.
 - **V2, checked.** `highlights.listMine` includes marks without `unitIndex`, while a book reader calls `listByArticle` with an exact unit index. Notes builds a quote/paragraph link even without a unit index. Absence alone therefore does not meet the no-jump requirement for unplaced imports: the annotations PR must change the Notes link projection and decide its explicit unplaced contract before schema approval.
