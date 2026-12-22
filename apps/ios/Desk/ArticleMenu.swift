@@ -10,6 +10,7 @@ struct ArticleChoices: Equatable {
   var rewriting: Bool?
   var adding: Bool?
   var article: String?
+  var sharing: Bool
   var deletion: String?
   var url: URL?
   var paragraphs: [String]
@@ -94,6 +95,11 @@ private struct ArticleItems: View {
       Button("Follow along", systemImage: "headphones") { choose(.follow) }
     }
     Button("Listen from here", systemImage: "headphones") { choose(.listen) }
+    if choices.sharing {
+      Button("Share article…", systemImage: "link.badge.plus") {
+        choose(.show(.share))
+      }
+    }
     if spread { sending } else { ControlGroup { sending } }
     if let deletion = choices.deletion {
       if !spread { Divider() }

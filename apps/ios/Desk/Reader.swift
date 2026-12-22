@@ -519,6 +519,7 @@ struct Reader: View {
         }.escape { panels.current = nil }
       }
     case .keys: KeySheet()
+    case .share: ArticleSharing(story: story)
     case .delete:
       ArticleDeletion(story: story) {
         let reading = player.story?.remoteID.map { OfflineCopies.part($0).article }
@@ -688,6 +689,7 @@ struct Reader: View {
       },
       adding: canAddNotes ? alongside.writing : nil,
       article: story.sync?.article,
+      sharing: story.canBeShared,
       deletion: story.canBeDeleted
         ? "Delete \(story.sync?.unit == nil ? "article" : "book")…" : nil,
       url: story.url,

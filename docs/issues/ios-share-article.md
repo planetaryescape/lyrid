@@ -1,13 +1,9 @@
 # The iPhone and iPad app cannot share an article
 
-Status: open. Found 2026-12-22 while the website got **Share article…**.
+Status: built, waits for the App Store release of version 1.4. Found 2026-12-22 while the website got **Share article…**.
 
-The website makes, copies and turns off share links through `shares.mine`, `shares.create` and `shares.stop`. The app has no control for this. A reader who uses only the app must open the website to share an article.
+**Article options → Share article…** has the same choices as the website for articles, books and Bible passages. It makes, copies, shares and turns off links, changes whether a link shows the full text, and lists the older notes to check. The code is in `ArticleSharing.swift`.
 
 ## Done when
 
-- **Article options** has **Share article…** with the same three choices as the website. Books and Bible passages do not have it.
-- The app shows which links are on, opens the system share sheet with the chosen link, and can turn a link off.
-- Without a connection, the app says that the reader must reconnect.
-
-The backend needs no change. The app can call only the functions in `ios-reader-paths.ts`, so that list needs the three functions. This needs an App Store release.
+- Version 1.4 is in the App Store.
