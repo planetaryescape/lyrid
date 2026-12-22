@@ -62,6 +62,21 @@ describe("ChatGPT plan in AI providers", () => {
       expect(input).toContain('data-1p-ignore="true"');
   });
 
+  it("tells a reader with nothing connected what to do", () => {
+    fixture.results = {
+      "providerCredentials:list": [],
+      "providerCredentials:capabilities": {
+        ...capabilities,
+        text: false,
+        providers: [],
+      },
+      "chatgpt:connection": null,
+    };
+    expect(renderToStaticMarkup(<AiProviders />)).toContain(
+      "No AI service is connected yet",
+    );
+  });
+
   it("lets readers remove unavailable connections without starting a new one", () => {
     fixture.results = {
       "providerCredentials:list": [

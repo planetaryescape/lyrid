@@ -33,6 +33,7 @@ const Answer = memo(function Answer({
   text: string;
   streaming: boolean;
 }) {
+  if (!text && !streaming) return null;
   if (!text)
     return (
       <div

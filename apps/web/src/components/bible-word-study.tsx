@@ -7,6 +7,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { DisplayedWord } from "@/lib/bible-verses";
 import { failureSentence } from "@/lib/failure-copy";
 import { safeHttpUrl } from "@/lib/safe-url";
+import { AiFailure } from "./connect-service";
 import { DefinitionQuote } from "./definition-quote";
 import { EnglishMeanings } from "./english-meanings";
 
@@ -30,6 +31,7 @@ export function BibleWordStudy({
   const [busy, setBusy] = useState(false);
   const [explaining, setExplaining] = useState(false);
   const [error, setError] = useState("");
+  const [explainError, setExplainError] = useState("");
   const generation = useRef(0);
   const getWords = useAction(api.actions.bible.originalWords);
   const explain = useAction(api.actions.bible.explainOriginalWord);
@@ -46,6 +48,7 @@ export function BibleWordStudy({
     setBusy(true);
     setError("");
     setExplanation("");
+    setExplainError("");
     setStudy(null);
     try {
       const result = await getWords({ reference: requestedVerse });
@@ -156,6 +159,7 @@ export function BibleWordStudy({
                         generation.current++;
                         setSelected(index);
                         setExplanation("");
+                        setExplainError("");
                         setExplaining(false);
                       }}
                     >
@@ -225,6 +229,7 @@ export function BibleWordStudy({
                       const request = ++generation.current;
                       setExplaining(true);
                       setError("");
+                      setExplainError("");
                       setExplanation("");
                       try {
                         const result = await explain({
@@ -235,7 +240,7 @@ export function BibleWordStudy({
                           setExplanation(result.explanation);
                       } catch (failure) {
                         if (generation.current === request)
-                          setError(
+                          setExplainError(
                             failureSentence(
                               failure,
                               "Couldn't explain this word. Please retry.",
@@ -251,6 +256,11 @@ export function BibleWordStudy({
                       ? "Explaining with source context…"
                       : "Explain this original word"}
                   </button>
+                  {explainError ? (
+                    <AiFailure>
+                      <p role="alert">{explainError}</p>
+                    </AiFailure>
+                  ) : null}
                 </div>
               ) : null}
               {explanation ? (

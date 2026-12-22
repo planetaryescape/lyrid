@@ -10,7 +10,7 @@ import {
   settingsRow,
   textControl,
 } from "./settings-controls";
-import { SettingsSection } from "./settings-section";
+import { SettingsSection, useLinkedSection } from "./settings-section";
 
 const names = {
   xai: "xAI · Grok",
@@ -31,6 +31,10 @@ export function VoiceProviders() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const errorId = useId();
+  useLinkedSection(
+    "voice-providers",
+    info !== undefined && voices !== undefined,
+  );
   const [audio, setAudio] = useState<Blob>();
   const output = useRef<HTMLAudioElement>(null);
   useEffect(() => {
@@ -91,7 +95,7 @@ export function VoiceProviders() {
     new Set([...available, ...savedByProvider.keys()]),
   );
   return (
-    <div id="voice-providers" className="scroll-mt-8">
+    <div id="voice-providers" className="scroll-mt-20">
       <SettingsSection
         title="Reading aloud"
         description={

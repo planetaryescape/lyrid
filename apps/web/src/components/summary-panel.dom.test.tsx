@@ -7,7 +7,11 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const generate = vi.fn(async () => undefined);
-vi.mock("convex/react", () => ({ useAction: () => generate }));
+const capabilities = vi.hoisted(() => ({ text: true }));
+vi.mock("convex/react", () => ({
+  useAction: () => generate,
+  useQuery: () => capabilities,
+}));
 // Motion's exit and entrance animations don't finish under happy-dom, so the
 // test renders the final state straight away.
 vi.mock("framer-motion", async () => {
@@ -162,6 +166,43 @@ describe("SummaryPanel layers", () => {
     expect(JSON.stringify(generate.mock.calls)).not.toContain(
       "Licensed-dom-canary",
     );
+  });
+  it("gives way to a notice until the reader asks for a summary", async () => {
+    generate.mockRejectedValueOnce(new ConvexError("Check your connections."));
+    await act(async () =>
+      root.render(
+        <SummaryPanel
+          articleId={articleId}
+          title="A saved article"
+          wordCount={120}
+          summary={null}
+          containerRef={{ current: container }}
+          onJump={vi.fn()}
+          notice={<p>No service</p>}
+        />,
+      ),
+    );
+    expect(text()).toContain("No service");
+    expect(text()).not.toContain("Summary, key claims");
+    await act(async () => commands.toggle());
+    await vi.waitFor(() => expect(text()).toContain("Check your connections."));
+    expect(text()).not.toContain("No service");
+  });
+  it("offers a service instead of a failure to a reader who has none", async () => {
+    capabilities.text = false;
+    try {
+      generate.mockRejectedValueOnce(new ConvexError("Check your account."));
+      await render(null);
+      await act(async () => commands.toggle());
+      await vi.waitFor(() =>
+        expect(
+          document.querySelector('a[href="/account#ai-providers"]'),
+        ).not.toBeNull(),
+      );
+      expect(text()).not.toContain("Check your account.");
+    } finally {
+      capabilities.text = true;
+    }
   });
   it("shows the one point first, then the gist and the map on request", async () => {
     await render(summaryWithMap);

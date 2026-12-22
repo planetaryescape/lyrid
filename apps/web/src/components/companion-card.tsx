@@ -18,6 +18,7 @@ import { definitionClueQuestion } from "@/lib/lookups";
 import { answerLabel } from "@/lib/margin-answers";
 import { modelName } from "@/lib/models";
 import { CompanionAnswer } from "./companion-answer";
+import { AiFailure } from "./connect-service";
 import { DefinitionQuote } from "./definition-quote";
 import { EnglishMeanings } from "./english-meanings";
 import { InlineError } from "./in-place";
@@ -277,7 +278,7 @@ export function CompanionCard({
               Connect a model for context
             </a>
           ) : (
-            <>
+            <AiFailure>
               <span className="text-[var(--danger)]">{thread.error}</span>
               <button
                 type="button"
@@ -286,7 +287,7 @@ export function CompanionCard({
               >
                 Retry
               </button>
-            </>
+            </AiFailure>
           )}
         </div>
       )}
