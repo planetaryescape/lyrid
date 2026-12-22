@@ -371,32 +371,40 @@ legend {
 }
 .times {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin: 12px 0 0 -14px;
+  gap: 10px;
+  margin-top: 16px;
 }
 .times label {
   position: relative;
-  padding: 4px 14px;
-  border-radius: 6px;
-  color: var(--muted);
-  cursor: pointer;
-  transition: color 160ms;
-}
-.times label:hover {
+  padding: 7px 18px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
   background: var(--surface);
+  box-shadow: 0 2px 0 var(--border-strong);
+  text-align: center;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: translate 220ms var(--settle), box-shadow 220ms var(--settle), border-color 160ms;
+}
+.times label:hover,
+.times label.call {
+  translate: 0 -4px;
+  border-color: var(--ink);
+  box-shadow: 0 6px 0 -1px var(--border-strong), 0 14px 20px -8px rgb(68 48 33 / 0.35);
+}
+.times label:active,
+.times label:has(:checked) {
+  translate: 0 2px;
+  box-shadow: none;
 }
 .times label:has(:checked) {
-  color: var(--ink);
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--bg);
 }
 .times span {
-  font: 400 2.5rem/1.2 var(--serif);
+  font: 400 2.25rem/1.2 var(--serif);
   letter-spacing: -0.02em;
-}
-.times label:has(:checked) span {
-  text-decoration: underline;
-  text-decoration-thickness: 1.5px;
-  text-underline-offset: 0.18em;
 }
 .times small {
   margin-left: 5px;
@@ -415,7 +423,38 @@ legend {
 }
 .times label:has(:focus-visible) {
   outline: 2px solid var(--ink);
-  outline-offset: 1px;
+  outline-offset: 3px;
+}
+.stacks {
+  visibility: hidden;
+  opacity: 0;
+}
+body:has([name="time"]:checked) .scene.live .stacks {
+  visibility: visible;
+  opacity: 1;
+  transition: opacity 300ms 1.5s;
+}
+.stacks div {
+  position: absolute;
+  pointer-events: auto;
+  cursor: pointer;
+}
+.stacks span {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  translate: -50% 0;
+  color: var(--pencil);
+  font-size: 0.9375rem;
+  white-space: nowrap;
+}
+.stacks div:hover span,
+body:has(#t5:checked) .stacks [data-time="5"] span,
+body:has(#t10:checked) .stacks [data-time="10"] span,
+body:has(#t20:checked) .stacks [data-time="20"] span,
+body:has(#t30:checked) .stacks [data-time="30"] span {
+  color: var(--ink);
+  font-weight: 600;
 }
 .picks {
   container-type: size;
@@ -454,22 +493,23 @@ body:has(#t30:checked) .p30 {
   display: block;
 }
 .pick {
-  padding: 13cqw 12cqw 0;
+  padding: 13cqw 11cqw 0 12cqw;
 }
 .pick h2 {
   max-width: none;
-  font-size: clamp(1.5rem, 9.4cqw, 3rem);
+  font-size: clamp(1.1875rem, 8.8cqw, 3rem);
   font-weight: 400;
   line-height: 1.08;
   letter-spacing: -0.02em;
 }
 .meta {
-  margin-top: 14px;
+  margin-top: 4cqw;
   color: var(--muted);
-  font-size: 0.9375rem;
+  font-size: clamp(0.75rem, 4.9cqw, 0.9375rem);
+  white-space: nowrap;
 }
 .act {
-  margin-top: 20px;
+  margin-top: 6cqw;
 }
 #another {
   position: absolute;
@@ -477,9 +517,8 @@ body:has(#t30:checked) .p30 {
   left: 12cqw;
 }
 .aside {
-  min-height: 42px;
   margin-top: 18px;
-  line-height: 42px;
+  line-height: 1.6;
   color: var(--pencil);
   font-size: 0.9375rem;
 }
@@ -805,11 +844,6 @@ dd a {
   }
 }
 
-@media (max-width: 380px) {
-  .brand span {
-    display: none;
-  }
-}
 @media (max-width: 960px) {
   .top nav a:not(.button, .nav-host) {
     display: none;
@@ -825,7 +859,7 @@ dd a {
     grid-template-columns: minmax(0, 1fr);
   }
 }
-@media (max-width: 900px) {
+@media (max-width: 1080px) {
   .desk {
     display: flex;
     flex-direction: column;
@@ -840,11 +874,19 @@ dd a {
     position: relative;
     inset: auto;
     order: 1;
-    height: min(116vw, 640px);
-    margin: 4px calc(-1 * var(--gutter)) 0;
+    height: min(134vw, 680px);
+    margin: 10px calc(-1 * var(--gutter)) 0;
+    mask-image: linear-gradient(transparent, black 44px);
   }
   .ways-in {
     order: 3;
+  }
+  .times {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .stacks span {
+    display: none;
   }
   .aside {
     order: 2;
@@ -901,14 +943,42 @@ dd a {
     width: 24px;
   }
   .times {
-    justify-content: space-between;
-    margin-inline: -10px;
+    gap: 8px;
   }
   .times label {
-    padding-inline: 10px;
+    padding-inline: 4px;
   }
   .times span {
-    font-size: 2.125rem;
+    font-size: 1.875rem;
+  }
+  .times small {
+    margin-left: 3px;
+  }
+}
+@media (max-width: 480px) {
+  .times span {
+    font-size: 1.625rem;
+  }
+  .times small {
+    font-size: 0.75rem;
+  }
+}
+
+@media (max-width: 380px) {
+  .meta {
+    white-space: normal;
+  }
+  .brand span {
+    display: none;
+  }
+  .times {
+    gap: 6px;
+  }
+  .times label {
+    padding-inline: 0;
+  }
+  .times span {
+    font-size: 1.375rem;
   }
 }
 

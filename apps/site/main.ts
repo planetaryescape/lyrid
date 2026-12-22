@@ -77,6 +77,13 @@ const chosen = () =>
 const panel = (time: string) =>
   find<HTMLElement>(`.pick[data-time="${time}"]`, picks);
 
+const times = [
+  ...document.querySelectorAll<HTMLInputElement>('input[name="time"]'),
+];
+const labels = times.map((time) => time.closest("label") ?? time);
+const stacks = [...document.querySelectorAll<HTMLElement>(".stacks > div")];
+const which = (time: string) => times.findIndex(({ value }) => value === time);
+
 let keepFocus = false;
 
 const flatten = () => {
@@ -96,6 +103,13 @@ const start = () => {
       scene,
       find<HTMLCanvasElement>("canvas", scene),
       () => still.matches,
+      () => {
+        const { left, width } = scene.getBoundingClientRect();
+        return labels.map((label) => {
+          const box = label.getBoundingClientRect();
+          return ((box.left + box.width / 2 - left) / width) * 2 - 1;
+        });
+      },
       (sheet) => {
         picks.classList.toggle("here", Boolean(sheet));
         if (!sheet) return;
@@ -106,6 +120,13 @@ const start = () => {
         picks.style.top = `${sheet.top}px`;
         picks.style.width = `${sheet.width}px`;
         picks.style.height = `${sheet.height}px`;
+      },
+      (frames) => {
+        frames.forEach(({ left, top, width, height }, i) => {
+          stacks[i]?.style.setProperty("inset", `${top}px auto auto ${left}px`);
+          stacks[i]?.style.setProperty("width", `${width}px`);
+          stacks[i]?.style.setProperty("height", `${height}px`);
+        });
       },
     );
     if (!desk) {
@@ -118,7 +139,10 @@ const start = () => {
       flatten();
     });
     again.hidden = false;
-    if (chosen()) desk.handOver();
+    find(".before").textContent =
+      "Pick one. All 1,000 sheets will sort themselves.";
+    const time = chosen();
+    if (time) desk.handOver(which(time));
     return desk;
   } catch (error) {
     console.error(error);
@@ -127,11 +151,48 @@ const start = () => {
 };
 
 let desk: ReturnType<typeof start>;
+let touched = false;
+const wait = (time: number) =>
+  new Promise((resolve) => setTimeout(resolve, time));
+const hint = async () => {
+  await wait(2600);
+  for (const [i, label] of labels.entries()) {
+    if (touched || chosen() || still.matches) return;
+    label.classList.add("call");
+    desk?.beckon(i);
+    await wait(420);
+    label.classList.remove("call");
+  }
+  if (!touched) desk?.beckon(undefined);
+};
+const beckon = (i: number | undefined) => {
+  touched = true;
+  desk?.beckon(i);
+};
+[labels, stacks].forEach((group) => {
+  group.forEach((element, i) => {
+    element.addEventListener("pointerenter", (event) => {
+      if (event instanceof PointerEvent && event.pointerType === "mouse")
+        beckon(i);
+    });
+    element.addEventListener("pointerleave", () => beckon(undefined));
+  });
+});
+times.forEach((time, i) => {
+  time.addEventListener("focus", () => {
+    if (time.matches(":focus-visible") && !chosen()) beckon(i);
+  });
+  time.addEventListener("blur", () => beckon(undefined));
+});
+stacks.forEach((stack, i) => {
+  stack.addEventListener("click", () => times[i]?.click());
+});
 document.fonts
   .load("500 40px Newsreader")
   .catch(() => [])
   .then(() => {
     desk = start();
+    if (desk) hint();
   });
 
 const arrive = () => {
@@ -140,7 +201,7 @@ const arrive = () => {
   another.hidden = (pile[time]?.length ?? 0) < 2;
   const pick = pile[time]?.[place.get(time) ?? 0];
   if (pick) said.textContent = `${pick.title}, ${pick.minutes} min`;
-  desk?.handOver();
+  desk?.handOver(which(time));
 };
 
 another.addEventListener("click", () => {

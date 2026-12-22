@@ -45,13 +45,19 @@
         </div>
       </fieldset>
     </form>
-    <p class="ways-in"><a class="button" href="https://reader.bhekani.com">Sign up</a> <a class="button quiet" href="#ways">Host it yourself</a></p>
-    <p class="aside before">There are 1,000 sheets in this pile. Pick a time.</p>
+    <p class="aside before">Pick a time to get an article.</p>
     <p class="aside after">From the maker’s newsletter. The other 999 can wait. <button type="button" id="again" hidden>Show me the pile again</button></p>
+    <p class="ways-in"><a class="button" href="https://reader.bhekani.com">Sign up</a> <a class="button quiet" href="#ways">Host it yourself</a></p>
   </div>
   <div class="scene" id="scene">
     <canvas aria-hidden="true"></canvas>
     <noscript><img class="poster" src="./pile.webp" width="1600" height="1035" alt=""></noscript>
+    <div class="stacks" aria-hidden="true">
+      <div data-time="5"><span>5 min</span></div>
+      <div data-time="10"><span>10 min</span></div>
+      <div data-time="20"><span>20 min</span></div>
+      <div data-time="30"><span>30+ min</span></div>
+    </div>
     <div class="picks">
       <article class="pick p5" data-time="5">
         <h2>The Ordinary Work of Love</h2>

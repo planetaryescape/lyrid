@@ -43,10 +43,10 @@ export const typeset = (size: number) => {
       brush.fillStyle = "#777";
       brush.fillRect(left, y - width * 0.03, measure * 0.42, width * 0.014);
       y += width * 0.07;
-    } else y = top + height * 0.62;
+    } else y = top + height * 0.69;
     brush.fillStyle = page === BLANK ? "#2c2c2c" : "#8a8a8a";
     let left_ = 3 + Math.floor(roll() * 4);
-    while (y < top + height * (page === BLANK ? 0.82 : 0.9)) {
+    while (y < top + height * (page === BLANK ? 0.78 : 0.9)) {
       const last = left_ === 0;
       brush.fillRect(
         left,

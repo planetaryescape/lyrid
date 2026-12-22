@@ -10,9 +10,12 @@ The first screen is about the moment when read-later apps stop helping: 1,000 ar
 
 - `hero/` draws the pile with WebGL2 and no library. There are exactly 1,000 sheets. The sheets show titles from the public Just Reflections newsletter. The lines under each title are drawn, not text.
 - `heap.ts` puts each sheet on top of the sheets below it. `scene.ts` moves the sheets, the lamp shadow and the camera. `shaders.ts` lights the paper.
-- When the visitor picks a time, the pile becomes one stack and one sheet comes forward. The title and buttons on that sheet are HTML, so a keyboard and a screen reader can use them.
-- The pile lifts a little under the pointer. Drawing stops when nothing moves and when the pile is off the screen.
-- With reduced motion, the pile changes to the stack at once. Without WebGL2 or JavaScript, `images/pile.webp` shows the pile and a plain sheet shows the article. Capture it again when the pile changes.
+- The four times are buttons, because plain numbers did not look like something to press. A line under them says what a press does. Once after load, each button lifts in turn and its sheets lift with it. If the visitor points at a button, only the sheets for that time lift.
+- When the visitor picks a time, the pile sorts itself into four stacks, one for each time. One sheet then comes out of the stack for the chosen time. On a wide screen the stacks have labels, and a click on a stack picks its time. Below 1081 px the camera rises, and each stack sits under its own button.
+- The sizes of the stacks are part of the picture. They are not data about a real library.
+- The title and buttons on the chosen sheet are HTML, so a keyboard and a screen reader can use them.
+- The pointer blows air through the sheets. `hero/breeze.ts` gives each sheet its own speed and spin, and the sheet falls back to its place. Drawing stops when nothing moves and when the pile is off the screen.
+- With reduced motion, the pile changes to the stacks at once, and the pointer moves nothing. Without WebGL2 or JavaScript, `images/pile.webp` shows the pile and a plain sheet shows the article. Capture it again when the pile changes.
 
 ## The page is laid out like the reader
 
@@ -38,7 +41,7 @@ The first screen is about the moment when read-later apps stop helping: 1,000 ar
 
 ## Motion
 
-The pile takes about 2.5 seconds to become a stack. Pencil lines draw as their sentence enters the window. With reduced motion, the lines are already drawn.
+The pile takes about 2.5 seconds to become four stacks and one article. Pencil lines draw as their sentence enters the window. With reduced motion, the lines are already drawn.
 
 ## Content rules
 

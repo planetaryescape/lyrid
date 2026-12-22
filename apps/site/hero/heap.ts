@@ -108,20 +108,33 @@ export const pileUp = (
   return { poses, depth };
 };
 
-export const straighten = (corner: Vec, scale: number): Pose[] => {
-  const roll = dice(7);
-  let height = 0;
-  return Array.from({ length: SHEETS }, () => {
-    height += 0.0031 / scale;
+export const straighten = (corner: Vec, count: number): Pose[] => {
+  const roll = dice(7 + count);
+  const askew = (roll() - 0.5) * 0.12;
+  return Array.from({ length: count }, (_, place) => {
     const stray = roll() < 0.05 ? 3 : 1;
     return {
       at: [
         corner[0] + (roll() - 0.5) * 0.035 * stray,
-        corner[1] + height,
+        (place + 1) * 0.0031,
         corner[2] + (roll() - 0.5) * 0.035 * stray,
       ],
-      facing: turn([0, 1, 0], 0.32 + (roll() - 0.5) * 0.05 * stray),
+      facing: turn([0, 1, 0], askew + (roll() - 0.5) * 0.05 * stray),
       curl: [0, 0, 0],
     };
   });
+};
+
+const SHARES = [190, 340, 290, 180];
+
+export const deal = () => {
+  const roll = dice(23);
+  const piles = SHARES.flatMap((share, pile) =>
+    Array.from({ length: share }, () => pile),
+  );
+  for (let i = piles.length - 1; i > 0; i--) {
+    const j = Math.floor(roll() * (i + 1));
+    [piles[i], piles[j]] = [piles[j] ?? 0, piles[i] ?? 0];
+  }
+  return piles;
 };
