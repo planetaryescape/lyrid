@@ -4,7 +4,7 @@ This document sits inside the design blueprint's concept, "Print, pencil and pen
 
 ## What this is to the person
 
-BK reaches for Listen when he wants the article but can't, or doesn't want to, keep his eyes on it: walking, cooking, eyes tired at the end of the day, or wanting to take in a long piece while doing something with his hands. Sometimes he reads along; often the phone is in his pocket. What he cares about is the voice: whether it sounds like a person reading to him or like a machine reading at him. Today it's the machine, and he called it "a joke" (D-TTS-001).
+The owner reaches for Listen when he wants the article but can't, or doesn't want to, keep his eyes on it: walking, cooking, eyes tired at the end of the day, or wanting to take in a long piece while doing something with his hands. Sometimes he reads along; often the phone is in his pocket. What he cares about is the voice: whether it sounds like a person reading to him or like a machine reading at him. Today it's the machine, and he called it "a joke" (D-TTS-001).
 
 ## The concept: "Read to you"
 
@@ -100,9 +100,9 @@ In the pill, play/pause is primary. Previous, next and speed are secondary. Stop
 
 ## Taste references
 
-BK named none in this session, so these are proposals:
+The owner named none in this session, so these are proposals:
 
-- **Readwise Reader's text-to-speech.** BK imports from Reader, so he knows it. Its docs describe "top-tier AI voices", and its player has a "jump to current position" button that returns the page to where the audio is. We take that button as Follow. We don't take word-by-word highlighting, if a reference offers it (D-TTS-006): it turns listening into watching.
+- **Readwise Reader's text-to-speech.** the owner imports from Reader, so he knows it. Its docs describe "top-tier AI voices", and its player has a "jump to current position" button that returns the page to where the audio is. We take that button as Follow. We don't take word-by-word highlighting, if a reference offers it (D-TTS-006): it turns listening into watching.
 - **Overcast.** Speed that sounds natural at 1.5× and a player with very few controls. We take the restraint and the speed steps.
 - **A good audiobook narrator.** The voice disappears behind the text. This is the bar for choosing the default voice in S1.
 
@@ -154,8 +154,8 @@ The voices, their one-word characters and the rates are placeholders until S1 an
 
 A rung that touches Listen is done when, on the deployed app:
 
-1. A comp or HTML prototype of its moments was approved by BK before building (the pill states and settings).
+1. A comp or HTML prototype of its moments was approved by the owner before building (the pill states and settings).
 2. Screenshots of the pill in every state, in all six themes, at desktop and phone widths, read against this document.
-3. BK listens to a real article for five minutes on his phone with the screen locked, and the moments in the table are checked by doing them: starting, scrolling away and Follow, speed, skip from headphones, a forced failure, the end.
+3. The owner listens to a real article for five minutes on his phone with the screen locked, and the moments in the table are checked by doing them: starting, scrolling away and Follow, speed, skip from headphones, a forced failure, the end.
 4. Journeys 1–5 are walked end to end without a break in wording or state.
 5. With reduced motion on, every moment still reads.

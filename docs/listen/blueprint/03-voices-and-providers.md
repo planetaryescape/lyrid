@@ -28,7 +28,7 @@ export interface SpeechVoice {
 
 Every model gets the same 2,000-character block cap, even where a model takes more, because the cap also bounds the wait for one clip and the cost of one failure (D-TTS-006). Kokoro's 4,096-token limit sits comfortably above it.
 
-Each model keeps two or three voices after S1. A voice survives S1 only if it reads all three test articles verbatim and sounds like a narrator, not an announcer or an assistant. Rung 1 ships Kokoro · Heart alone, BK's pick from S1 (D-TTS-024). Rung 1b adds the other S1 Kokoro voices to Settings. The other three arrive in rung 3. If Gemini Flash-Lite fails the verbatim test, Voxtral 3 (`mistralai/voxtral-mini-tts-3-0`, about $0.70 an hour) takes its place in the catalog.
+Each model keeps two or three voices after S1. A voice survives S1 only if it reads all three test articles verbatim and sounds like a narrator, not an announcer or an assistant. Rung 1 ships Kokoro · Heart alone, the owner's pick from S1 (D-TTS-024). Rung 1b adds the other S1 Kokoro voices to Settings. The other three arrive in rung 3. If Gemini Flash-Lite fails the verbatim test, Voxtral 3 (`mistralai/voxtral-mini-tts-3-0`, about $0.70 an hour) takes its place in the catalog.
 
 ## The request
 

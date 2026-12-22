@@ -27,7 +27,7 @@ The desk is one column: the date, the question, the time choices, the slot for y
 
 After the auth rollout, use a passkey or fallback password to sign in. Enrollment happens in **Your account**. Sessions persist between visits, though browser and installed-PWA storage can differ and may require separate initial sign-ins. No magic links or email setup are required.
 
-In **Your account → Touch feedback**, choose haptics and optional quiet sounds. Sounds default to off. **Test feedback** uses a best-effort iPhone fallback: Safari's native switch control can produce a brief tap during a touch action. This is not a general vibration API, and installing the PWA does not provide one. Older browsers and device settings may prevent the tap. Reduced-motion preferences disable feedback. See [follow-up verification](verification.md#search-rejections-and-iphone-feedback) for deployment status and device-test limits.
+In **Your account → Touch feedback**, choose haptics and optional quiet sounds. Sounds default to off. **Test feedback** uses a best-effort iPhone fallback: Safari's native switch control can produce a brief tap during a touch action. This is not a general vibration API, and installing the PWA does not provide one. Older browsers and device settings may prevent the tap. Reduced-motion preferences disable feedback.
 
 Tap **Test feedback** on your iPhone with haptics enabled, then try navigation and a reader action. Test Safari and the installed PWA separately. The tap should not move focus, change reader settings, vibrate continuously or play sounds unless you enabled them. If silent, check Reduce Motion and device haptic settings; soft tap sounds remain optional. Safari's [switch control](https://webkit.org/blog/15054/an-html-switch-control/) arrived in 17.4, but its use for haptics is a workaround, not a platform guarantee.
 
@@ -102,7 +102,7 @@ The worker uses network-first with Navigation Preload enabled for app-shell HTML
 
 ## What was tested
 
-These checks are from 12 October 2026, before the app kept a library on the device. They show that the worker installs and serves `/offline.html`. They do not test offline reading; [the release record](releases/2026-12-14-offline-reading.md) says what was checked for that.
+These checks are from 12 October 2026, before the app kept a library on the device. They show that the worker installs and serves `/offline.html`. They do not test offline reading.
 
 Chromium checks covered all six desk destinations at **320×568, 390×844, 430×932** and a **1440×900** desktop viewport, plus reader controls, settings, rating panels, search-to-article navigation, untouched note-editor focus, selection tools and question inputs. The inspected desk routes had no horizontal page overflow. The browser exposed the native install prompt; the production worker activated, cached the offline screen and served it with the local frontend stopped. Restarting the frontend restored the desk.
 

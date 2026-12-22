@@ -41,7 +41,7 @@ Notes is your commonplace book: every note and mark you made, grouped by article
  ▍"…most days are cut into pieces too small to return"         ← a highlight, in your highlighter
 ```
 
-- **Only what was kept.** Marginalia's answers and margin notes appear here only when BK pressed **Keep** (D-DES-045, D-DES-073). His own notes and reflections are always here.
+- **Only what was kept.** Marginalia's answers and margin notes appear here only when the owner pressed **Keep** (D-DES-045, D-DES-073). His own notes and reflections are always here.
 - **Your words lead.** A note is your text in `--type-ui` ink with a 2 px pen-coloured rule. Saved AI answers collapse to one pencil line ("Marginalia's answer · Explain ▸", or "Marginalia's note · Fallacy · straw man ▸" for a kept margin note) and expand in place. Today both sit in the same box at the same weight ([01](01-current-state.md#collection-pages-are-boxes-in-two-thirds-of-the-page)).
 - **Highlights and underlines** appear under their article in the reader's highlighter and pen. Today Notes shows only notes, and marks are invisible outside the reader. This makes journey 4 ("Keep this") end somewhere.
 - **No boxes:** articles are separated by space and a hairline. Each note row is the hand's rule, not a card.
@@ -59,7 +59,7 @@ A room of its own, reached from the header and never linked from the reader or t
 
 A mirror, not a scoreboard (D-DES-057): no streaks, goals or nudges. Real graphics, built with the `dataviz` skill's rules:
 
-- When BK reads: hour of day by day of week, short against long.
+- When the owner reads: hour of day by day of week, short against long.
 - What he reads: topics from tags (D-DES-059), as a topic map he can click into, with what he finishes, lingers on and skips.
 - Where he lingers: time per paragraph, grouped by topic.
 - How he reads: time choices made, Another presses, finishes, abandons.
@@ -67,16 +67,16 @@ A mirror, not a scoreboard (D-DES-057): no streaks, goals or nudges. Real graphi
 
 ### Dictionary
 
-Every word BK looked up, laid out like a printed dictionary (D-DES-058): headwords in alphabetical order with thumb-index letters down the side and a search field; each entry gives the word, its part of speech, the sense he met it in, the sentence he met it in (in italic, with its article), and when. A word met twice shows both senses. Opening an entry's sentence takes him to that line in the article.
+Every word the owner looked up, laid out like a printed dictionary (D-DES-058): headwords in alphabetical order with thumb-index letters down the side and a search field; each entry gives the word, its part of speech, the sense he met it in, the sentence he met it in (in italic, with its article), and when. A word met twice shows both senses. Opening an entry's sentence takes him to that line in the article.
 
-Lookups are recorded on every Define, whether or not BK kept the answer (D-DES-045 makes answers temporary; the record of the lookup is his, not Marginalia's answer).
+Lookups are recorded on every Define, whether or not the owner kept the answer (D-DES-045 makes answers temporary; the record of the lookup is his, not Marginalia's answer).
 
 ## Your week (inside Your reading)
 
 The approved rung 5b comp replaced "This week" with the Your reading room's own opening view. The room opens on one sentence ("This month you read for 6 hours over 19 days, mostly in short sittings before 9 a.m."), with the period as a quiet text control ("This month ▾"), then the pictures from [Stats](#stats).
 
 - The hour-by-day heat map takes the place of the daily rhythm bars, because it shows when as well as how much.
-- The week's notes stay in Notes, not in a "What you kept" list, because the room is a mirror of how BK reads, not a second copy of what he kept.
+- The week's notes stay in Notes, not in a "What you kept" list, because the room is a mirror of how the owner reads, not a second copy of what he kept.
 - The room says in one line when a period has more visits than it reads.
 
 ## Done when (rooms)

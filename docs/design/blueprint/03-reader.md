@@ -98,7 +98,7 @@ Phones keep today's bottom bar, renamed to the glossary: **Ask · Notes · Liste
 
 "Summarize this article" stays above the text as one quiet line, not a bordered card: "Summary, key claims and a map, before you start →" in `--type-pencil`. Opening it expands in place, in pencil, above the text. It never covers the text.
 
-It reads in order of increasing detail, so BK can stop at any layer (D-DES-047):
+It reads in order of increasing detail, so the owner can stop at any layer (D-DES-047):
 
 1. **The one point:** one sentence. Often enough to decide whether to read on. Always present; today `thesis` is optional in `summaries` and shown second, after the gist (`summary-panel.tsx`, origin/main `67798dc`).
 2. **The short summary** (today's `gist`).
@@ -114,14 +114,14 @@ The menu keeps its actions (Ask, Explain, Simplify, Define, Highlight, Underline
 - **Bible readings move by verse:** j and k step one verse at a time in reading order. A verse can cross blocks, so the cursor is a text range painted with the CSS Custom Highlight API (`::highlight(verse-cursor)`), a faint `--reader-focus` tint with no change to the Bible markup. Verse numbers, footnotes and headings are not part of it. The page scrolls so the verse's first line sits near the middle, below the bar's `scroll-padding-top`. The passage keys, `Enter` and `o` act on the verse, and a polite live region announces its reference and text (D-DES-071).
 - **Order by hand:** first the pen actions that mark the page (Highlight, Underline, Note), then a hairline, then the pencil actions that ask Marginalia (Explain, Simplify, Define, Ask), then Copy.
 - **Highlight:** sweeps the selection (`--motion-sweep`) and adds a pen tick in the margin.
-- **Explain, Simplify, Define and Ask:** each opens its answer as an open note in the margin beside the passage (on phones, in the flow below it), not in a separate panel. Answers write in pencil as they stream. ¶ references in an answer are links that scroll to and briefly wash the cited paragraph. These tools exist so BK never leaves the page to understand something (D-DES-039).
-- **Kept answers mark their passage in pencil**, a faint `--surface` wash or a `--pencil-rule` underline, never in the highlighter colour. Today `companion-saved` marks look like BK's own highlights, which blurs whose hand is whose (D-DES-020, D-DES-051).
+- **Explain, Simplify, Define and Ask:** each opens its answer as an open note in the margin beside the passage (on phones, in the flow below it), not in a separate panel. Answers write in pencil as they stream. ¶ references in an answer are links that scroll to and briefly wash the cited paragraph. These tools exist so the owner never leaves the page to understand something (D-DES-039).
+- **Kept answers mark their passage in pencil**, a faint `--surface` wash or a `--pencil-rule` underline, never in the highlighter colour. Today `companion-saved` marks look like the owner's own highlights, which blurs whose hand is whose (D-DES-020, D-DES-051).
 - **Answers are temporary until kept.** An answer stays in the margin while the article is open, including across a refresh, and disappears when the article is closed. **Keep** on the answer saves it to Notes. A follow-up doesn't keep it. Today every finished answer is saved automatically (`apps/web/src/lib/companion.ts#L204`); that changes (D-DES-045).
 - **Length:** an answer is as long as it needs to be and no longer. A definition is a line; an explanation a short paragraph; Ask runs longer only when the question needs it (D-DES-042).
 
 ## Getting back to where you were
 
-Every jump inside the article (a ¶ reference in an answer or card, the paragraph map, a summary or idea-map link) remembers where BK was reading. A quiet pencil chip, "↩ Back to ¶N", appears under the toolbar (above the bottom bar on phones) and returns him to that exact line. Jumps stack, so two jumps go back in two steps. The chip disappears once he's back, including when he scrolls back on his own; plain scrolling never adds an entry (D-DES-053).
+Every jump inside the article (a ¶ reference in an answer or card, the paragraph map, a summary or idea-map link) remembers where the owner was reading. A quiet pencil chip, "↩ Back to ¶N", appears under the toolbar (above the bottom bar on phones) and returns him to that exact line. Jumps stack, so two jumps go back in two steps. The chip disappears once he's back, including when he scrolls back on his own; plain scrolling never adds an entry (D-DES-053).
 
 ## What each tool sees
 
@@ -133,13 +133,13 @@ Every AI call gets the context its question needs, not the whole document (D-DES
 | Explain, Simplify | The passage and a paragraph either side, plus the summary |
 | Ask about a passage | The passage, the passages found by searching this document for the question, plus the summary |
 | Ask about the article | The passages found by searching the document, plus the outline (for a book, the chapter summaries) |
-| Annotation | The section being annotated, plus the outline and BK's related notes |
+| Annotation | The section being annotated, plus the outline and the owner's related notes |
 
-The summary is always there as background: the one point and the short summary are written at import, in the same call that annotates (D-DES-054). The idea map is generated when BK opens it. The summary at the top of the article opens collapsed.
+The summary is always there as background: the one point and the short summary are written at import, in the same call that annotates (D-DES-054). The idea map is generated when the owner opens it. The summary at the top of the article opens collapsed.
 
 ## Books and long documents
 
-A long document is indexed, not sent (D-DES-055). At import it's split into sections (chapters from PDF or HTML headings, else fixed-size parts), each embedded and given a short summary; the section summaries form the outline any call can carry cheaply. Annotation follows the reading: the import pass covers the outline and the first section, and reading alongside (D-DES-041) annotates the section ahead as BK goes. Nothing annotates a whole book up front. The book's one point and short summary come from its section summaries; it may have an idea map per chapter. S7 and S8 (results in [09](09-open-questions.md)) settled the method: `unpdf` in a Convex Node action reading the upload from storage, page by page; structure-aligned reading units of about 1,500–4,000 tokens (about 7 minutes), split at paragraph breaks above about 6,000; about 300-token passages for embeddings. A book's text is stored by section, because a whole book exceeds the article row limit. Scanned PDFs (under about 100 characters a page) are refused with an explanation.
+A long document is indexed, not sent (D-DES-055). At import it's split into sections (chapters from PDF or HTML headings, else fixed-size parts), each embedded and given a short summary; the section summaries form the outline any call can carry cheaply. Annotation follows the reading: the import pass covers the outline and the first section, and reading alongside (D-DES-041) annotates the section ahead as the owner goes. Nothing annotates a whole book up front. The book's one point and short summary come from its section summaries; it may have an idea map per chapter. S7 and S8 (results in [09](09-open-questions.md)) settled the method: `unpdf` in a Convex Node action reading the upload from storage, page by page; structure-aligned reading units of about 1,500–4,000 tokens (about 7 minutes), split at paragraph breaks above about 6,000; about 300-token passages for embeddings. A book's text is stored by section, because a whole book exceeds the article row limit. Scanned PDFs (under about 100 characters a page) are refused with an explanation.
 
 ## Links in the article
 
@@ -152,16 +152,16 @@ Modifier-click (⌘ or Ctrl) keeps the browser's own new-tab behaviour for peopl
 
 ## Connections and discovery
 
-A connection note can point at an article in the library, read or unread, not only at a vault note (D-DES-040). Today a `cross_reference` must cite a vault note (`generateAnnotations.ts#L101`). A connection to an article shows that article's title and reading time and one action, **Save for later**. It is never a link, because following it would leave the page. Saved articles get a boost when picks are made, so the connection finds BK in a later session.
+A connection note can point at an article in the library, read or unread, not only at a vault note (D-DES-040). Today a `cross_reference` must cite a vault note (`generateAnnotations.ts#L101`). A connection to an article shows that article's title and reading time and one action, **Save for later**. It is never a link, because following it would leave the page. Saved articles get a boost when picks are made, so the connection finds the owner in a later session.
 
 ## Reading alongside
 
 Annotation runs in two passes (D-DES-041):
 
 - **On import,** as today (`actions/extractArticle.ts#L113`): the whole article, so the desk can offer it.
-- **While reading:** when BK opens the article, and as he moves through it, Marginalia looks at the part ahead of him with what he has done so far (highlights, questions, notes) and adds notes there. The "Reading alongside you…" line marks where it's working.
+- **While reading:** when the owner opens the article, and as he moves through it, Marginalia looks at the part ahead of him with what he has done so far (highlights, questions, notes) and adds notes there. The "Reading alongside you…" line marks where it's working.
 
-The second pass runs only when something has changed (D-DES-046). Each article records when it was last annotated and a fingerprint of what the margin drew on: BK's notes and marks, the library articles it connected to, and the vault. On open, if nothing relevant has arrived since, the margin is current and no model call is made. If something has, only the new material and the passages ahead are annotated; existing notes stay where they are, so the margin never reshuffles under him.
+The second pass runs only when something has changed (D-DES-046). Each article records when it was last annotated and a fingerprint of what the margin drew on: the owner's notes and marks, the library articles it connected to, and the vault. On open, if nothing relevant has arrived since, the margin is current and no model call is made. If something has, only the new material and the passages ahead are annotated; existing notes stay where they are, so the margin never reshuffles under him.
 
 Density replaces the fixed count (D-DES-042). Today the prompt asks for 3–7 notes and the code caps at 10 (`lib/constants.ts#L10`). The new budget is per length of text (for example, on average at most one note per screen of text), with the S2 layout rules keeping crowded passages calm.
 
@@ -171,7 +171,7 @@ The floating "Ask about this article /" pill stays on wide screens, but it must 
 
 ## Notes panel
 
-The side panel stays for the list of all notes on this article (`n`). It docks beside the text and never blocks the article: BK can scroll, select, highlight and start another note while it's open (D-DES-050). On phones it's a half-height sheet. Three changes remain:
+The side panel stays for the list of all notes on this article (`n`). It docks beside the text and never blocks the article: the owner can scroll, select, highlight and start another note while it's open (D-DES-050). On phones it's a half-height sheet. Three changes remain:
 
 - **Your words lead:** your text in `--type-ui` ink with a 2 px pen rule on its left. A saved AI answer is collapsed to its first line in pencil, with "Marginalia's answer" in meta, and expands on click.
 - **Quoted lines** stay italic serif in `--ink-muted`.
@@ -185,7 +185,7 @@ The end of the article is back matter, in this order:
 2. **Your impression:** stars with labels (D-DES-005), tags as quiet chips, "What stayed with you?" as a borderless field with a hairline under it.
 3. **Done:** the single primary button of the back matter, solid ink.
 
-Nothing moves on automatically (D-DES-038). The back matter is a pause for reflection; BK leaves when he chooses. A reflection he writes on an annotation or in "What stayed with you?" saves automatically, because it's his own writing (D-DES-045).
+Nothing moves on automatically (D-DES-038). The back matter is a pause for reflection; the owner leaves when he chooses. A reflection he writes on an annotation or in "What stayed with you?" saves automatically, because it's his own writing (D-DES-045).
 
 Pressing Done marks the article finished:
 

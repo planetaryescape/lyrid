@@ -2,7 +2,7 @@
 
 ## The foundation: AI as a thinking partner
 
-BK, 2026-10-16: "This whole app fits in the philosophy I believe in that AI should be a thinking partner. It's not thinking for me and I'm not thinking for it and just telling it what to do. It's thinking with me and we're working together. It's augmenting my thinking" (D-DES-051)
+The owner, 2026-10-16: "This whole app fits in the philosophy I believe in that AI should be a thinking partner. It's not thinking for me and I'm not thinking for it and just telling it what to do. It's thinking with me and we're working together. It's augmenting my thinking" (D-DES-051)
 
 Every other decision in this blueprint is a case of this one. There are two common ways to put AI into a reading app, and Marginalia rejects both:
 
@@ -26,13 +26,13 @@ Marginalia is the third kind: it **thinks with you**. You and it read the same a
 
 Before building anything, ask three questions:
 
-1. **Who does the thinking?** If the feature replaces BK's judgement (concluding, deciding or summarising his view), it's wrong. If it gives him something to think with, it's right.
+1. **Who does the thinking?** If the feature replaces the owner's judgement (concluding, deciding or summarising his view), it's wrong. If it gives him something to think with, it's right.
 2. **Does it keep him reading?** If it pulls attention off the page or turns reading into managing, it's wrong.
-3. **Whose hand is it?** Marginalia's contribution is pencil and temporary. BK's is pen and permanent. A feature that blurs the two is wrong.
+3. **Whose hand is it?** Marginalia's contribution is pencil and temporary. The owner's is pen and permanent. A feature that blurs the two is wrong.
 
 ## Why Marginalia exists
 
-BK, 2026-10-16: "when i was using readwise reader when i land I am overwhelmed with a tonne of articles I need to read and i dn't know where to start. picking a time is great because sometimes I just have 5 mins to read and I don't want to start soemthing and then be stopped midway, etc. It's a better way to get something to read and read it." (D-DES-033)
+The owner, 2026-10-16: "when i was using readwise reader when i land I am overwhelmed with a tonne of articles I need to read and i dn't know where to start. picking a time is great because sometimes I just have 5 mins to read and I don't want to start soemthing and then be stopped midway, etc. It's a better way to get something to read and read it." (D-DES-033)
 
 A read-later pile turns reading into triage: you land, see everything you haven't read, and don't know where to start. Marginalia answers one question instead: *how much time do you have?* It then hands over one thing you can finish in that time. The pile stays out of sight. Everything else (the margin notes, your marks, the library) serves reading that one thing well.
 
@@ -42,13 +42,13 @@ Once an article is open, the reader has three jobs (D-DES-037, D-DES-039): keep 
 
 ## What this blueprint is
 
-Marginalia works. It imports articles from feeds, Readwise Reader, pasted links and an API. It writes AI margin notes against the reader's own notes, picks articles for a time window, and keeps highlights, notes, ratings and reading activity. What it lacks is design: a single idea of what the product is, a hierarchy on each screen, and one way of doing each thing. BK, 2026-10-16: "focus on the design aspect. The functions but i don't think the design was considered" (D-DES-001).
+Marginalia works. It imports articles from feeds, Readwise Reader, pasted links and an API. It writes AI margin notes against the reader's own notes, picks articles for a time window, and keeps highlights, notes, ratings and reading activity. What it lacks is design: a single idea of what the product is, a hierarchy on each screen, and one way of doing each thing. The owner, 2026-10-16: "focus on the design aspect. The functions but i don't think the design was considered" (D-DES-001).
 
 This blueprint designs the product around the functions that exist. It covers the concept, the map, the journeys and each screen's look and feel, in rungs that each ship to https://reader.bhekani.com. It changes behaviour only where the design needs it, and names each change (D-DES-015).
 
 ## Who it's for
 
-The first user is BK, who reads in the Night theme on a desktop and on his phone. Marginalia also has invited readers, each with their own library (`docs/multi-user-plan.md`). The design serves a reader with a mixed library of feeds and saved articles, a vault of notes behind the margin, and gaps of 5 to 30 minutes to read in.
+The first user is the owner, who reads in the Night theme on a desktop and on his phone. Marginalia also has invited readers, each with their own library (`docs/multi-user-plan.md`). The design serves a reader with a mixed library of feeds and saved articles, a vault of notes behind the margin, and gaps of 5 to 30 minutes to read in.
 
 ## What it should feel like
 
@@ -56,7 +56,7 @@ Reading a good book that a well-read friend has already been through with a penc
 
 ## Principles
 
-**Foundation:** AI as a thinking partner, never thinking for BK nor waiting to be told (D-DES-051). The principles below follow from it.
+**Foundation:** AI as a thinking partner, never thinking for the owner nor waiting to be told (D-DES-051). The principles below follow from it.
 
 0. **Never show the pile; offer what fits.** The desk shows one thing you can finish in the time you have, never the size of the backlog. An article longer than the window is offered only when nothing fits, and labelled as longer (D-DES-033, D-DES-034).
 0a. **Stay on the page.** Every tool answers beside the text. Nothing in the reader sends you away by default; links offer choices first and open in a background tab only if you ask (D-DES-039, D-DES-044).
@@ -82,7 +82,7 @@ Reading a good book that a well-read friend has already been through with a penc
 
 ## Non-goals
 
-- New features beyond the ones BK asked for in this blueprint. D-DES-001 began as "design only"; BK has since asked for the reading-alongside pass (D-DES-041), PDF import (D-DES-043), the link menu (D-DES-044) and library connections (D-DES-040), each recorded with his words. Vault sync from GitHub, splitting heavy article fields and the other performance steps proposed on 2026-10-15 are separate work.
+- New features beyond the ones the owner asked for in this blueprint. D-DES-001 began as "design only"; the owner has since asked for the reading-alongside pass (D-DES-041), PDF import (D-DES-043), the link menu (D-DES-044) and library connections (D-DES-040), each recorded with his words. Vault sync from GitHub, splitting heavy article fields and the other performance steps proposed on 2026-10-15 are separate work.
 - A data migration, or replacing saved notes, marks or history (D-DES-013).
 - A new type family or palette (D-DES-017).
 - Offline reading (`docs/limitations.md`). Deferred, not rejected.

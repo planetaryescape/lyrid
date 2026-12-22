@@ -4,10 +4,10 @@ These remain after the polish pass. They are not reasons to replace settled UI d
 
 ## Resolve before a confidential or multi-user release
 
-- **Credential verification pending:** owner-only authentication is deployed, anonymous access is denied, and the owner confirmed library access and passkey enrollment. Passkey sign-in after sign-out, authenticator enrollment, token refresh and phone/PWA sign-in still need testing. Follow the [account verification steps](operations.md#roll-out-owner-authentication).
+- **Credential verification pending:** owner-only authentication is deployed, anonymous access is denied. Passkey sign-in after sign-out, authenticator enrollment, token refresh and phone/PWA sign-in still need testing. Follow the [account verification steps](operations.md#moving-an-existing-installation-to-owner-accounts).
 - **AI quotas:** authentication blocks anonymous requests, but there is no owner spending quota. Authorized reading, re-annotation, sync and companion requests can still incur provider spend. Saving a key also starts a paced [catch-up](operations.md#catching-up-after-a-key-is-saved) of work skipped without one, which spends on that reader's key.
 - **Older skipped articles:** articles skipped for lack of a key before skip reasons were recorded aren't caught up automatically; use **Re-annotate** on each.
-- **Shared dev/live backend:** the existing production web app uses a Convex development deployment also used locally. Separate it with an explicit backup/migration plan.
+- **Shared dev/live backend:** the hosted reader uses a Convex development deployment. Separate it with an explicit backup and migration plan.
 - Reading text, questions and notes can reach connected model and voice providers. Readwise can receive reading activity and highlights. Before opening these services to other readers, check the [provider approvals](reading-services.md#operators-control-which-connections-are-available), retention terms and [release review](app-store-review.md).
 
 See [operations](operations.md#access-control) before deploying sensitive content. None of these is fixed by hiding the frontend URL.
@@ -56,7 +56,7 @@ Verify changes with [development](development.md#make-a-safe-change); do not use
 ## Tooling and verification
 
 - Isolated PR CI runs the ordinary check and build with placeholder public Convex URLs and no deployment secrets. It does not prove deployed backend behavior or signed-in end-to-end reading; see [development](development.md#commands).
-- React Doctor reports legacy patterns elsewhere in the reader, plus non-blocking warnings in changed files. The pass removes reported changed-file errors and adds regression coverage rather than rewriting every hook; see [verification](verification.md).
+- React Doctor reports legacy patterns elsewhere in the reader, plus non-blocking warnings in changed files. The pass removes reported changed-file errors and adds regression coverage rather than rewriting every hook.
 - Next/Turbopack may emit parser warnings for valid `::highlight(...)` CSS. Keep browser verification of saved marks; do not replace the selectors with invalid pseudo-classes to silence a warning.
 - There is no browser end-to-end suite in CI. Component/static markup tests and pure/mutation tests do not prove focus/layout across every device.
 

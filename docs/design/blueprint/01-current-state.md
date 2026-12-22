@@ -14,7 +14,7 @@ Keep these. The redesign builds on them (D-DES-017).
 - **The margin card.** Clicking an annotation in the reader opens a card in the right margin, tied to its line by a thin connector, with a category dot, a paragraph tag and the quoted line (`margin-card.tsx`). This is the best moment in the app and the seed of the concept.
 - **The paragraph map.** A minimap of the article on the left, with annotation dots. It's quiet, useful and original.
 - **"Before you go".** The end of an article has a strongest point, a weakest assumption, a counterview and a question for the reader. It's good back matter.
-- **Floating controls in dark themes** were fixed on 2026-10-15 (`.reader-float`), after BK found them "a bit jarring" (D-DES-007).
+- **Floating controls in dark themes** were fixed on 2026-10-15 (`.reader-float`), after the owner found them "a bit jarring" (D-DES-007).
 
 ## What's wrong
 
@@ -95,7 +95,7 @@ Primary, secondary and destructive actions aren't distinguishable by look. ([02]
 
 ### Rating drifted from stars to squares
 
-BK asked for visible stars with labels (D-DES-005). The reader's impression panel uses `Star` icons, but Library's impressions column draws five small squares.
+The owner asked for visible stars with labels (D-DES-005). The reader's impression panel uses `Star` icons, but Library's impressions column draws five small squares.
 
 ### Small breakages at the end of an article
 
