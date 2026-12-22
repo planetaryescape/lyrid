@@ -110,7 +110,7 @@ A fresh deployment shows owner setup instructions, not sign-up. A visitor cannot
 
 If the setup link expires or a request fails, run the command again. It never resets a claimed owner. Once the owner account exists, setup progress is stored on that owner record and survives signing out or changing devices. A cancelled passkey prompt leaves the password fallback available. A successful passkey enrollment is not repeated if only saving the next step fails.
 
-Established owners without a setup-progress record keep their usual reading flow. They can open `/setup` or **Account → Reader setup** to start the guided steps deliberately. Completed setup is not reopened by a retry. Other readers cannot run owner setup. This flow does not replace account recovery and does not provide email password reset; save the fallback password in a password manager.
+Established owners without a setup-progress record keep their usual reading flow. They can open `/setup` or **Settings → Readers** (**Reader setup**) to start the guided steps deliberately. Completed setup is not reopened by a retry. Other readers cannot run owner setup. This flow does not replace account recovery and does not provide email password reset; save the fallback password in a password manager.
 
 ## Moving an existing installation to owner accounts
 
