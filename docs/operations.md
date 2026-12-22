@@ -31,7 +31,7 @@ bun run infra:plan
 bun run infra:deploy --no-input --yes
 ```
 
-Review the plan before deploying. Alchemy manages the Worker, vinext KV cache and configured custom domain. Worker dev and preview URLs are disabled. The frontend relies on Marginalia authentication, not a Cloudflare Access gate. Static assets use `apps/web/public/_headers` for service-worker cache and scope headers.
+Review the plan before deploying. Alchemy manages the Worker, vinext KV cache and configured custom domain. Worker dev and preview URLs are disabled. The frontend relies on Lyrid authentication, not a Cloudflare Access gate. Static assets use `apps/web/public/_headers` for service-worker cache and scope headers.
 
 State is local to the deployment machine. Preserve ignored `.alchemy` and the profile's state under `~/.alchemy`; do not deploy from another machine or checkout with empty state. Keep snapshots, credentials, private exports and domain-handoff records outside Git. Do not destroy or redeploy an old application's stack without checking which retained resources and hostname declarations it owns.
 
