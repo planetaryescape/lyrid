@@ -29,7 +29,7 @@ import XCTest
     XCTAssertNil(custom.remoteKey("default_user"))
   }
 
-  func testCustomReaderTrustsOnlyItsOwnInvitesAndBridge() throws {
+  func testCustomReaderTrustsOnlyItsOwnBridge() throws {
     let custom = try XCTUnwrap(ReaderServer("https://read.example.org"))
     for address in [
       "http://read.example.org", "https://read.example.org:0", "https://read.example.org:65536",
@@ -38,9 +38,6 @@ import XCTest
       "https://user@read.example.org", "https://read.example.org/path",
       "https://read.example.org?q", "https://read.example.org#invite=fake", "example.org",
     ] { XCTAssertNil(ReaderServer(address), address) }
-    let invite = "https://read.example.org/#invite=a-long-enough-invitation-token"
-    XCTAssertEqual(SignInForm.invitation(in: invite, server: custom), "a-long-enough-invitation-token")
-    XCTAssertNil(SignInForm.invitation(in: invite))
     XCTAssertEqual(
       custom.readingLists.absoluteString, "https://read.example.org/feeds?section=reading-lists")
     XCTAssertEqual(
@@ -60,8 +57,6 @@ import XCTest
     XCTAssertFalse(custom.contains(standard.root))
     XCTAssertFalse(standard.contains(custom.root))
     XCTAssertNil(custom.remoteKey(standard.localKey("reader")))
-    XCTAssertNil(SignInForm.invitation(
-      in: "https://read.example.org/#invite=a-long-enough-invitation-token", server: custom))
     XCTAssertEqual(custom.readingLists.absoluteString,
       "https://read.example.org:8443/feeds?section=reading-lists")
   }
@@ -149,7 +144,7 @@ import XCTest
   private struct Knock: Equatable {
     let path: String
     let fields: [String: String]
-    let invite: String?
+    let headers: [String: String]
   }
   private var knocks = [Knock]()
 
@@ -160,7 +155,7 @@ import XCTest
     account.door = { path, body, headers in
       self.knocks.append(
         Knock(
-          path: path, fields: body as? [String: String] ?? [:], invite: headers["x-reader-invite"]))
+          path: path, fields: body as? [String: String] ?? [:], headers: headers))
       let (status, text) = left.removeFirst()
       return DoorReply(status: status, body: Data(text.utf8))
     }
@@ -185,8 +180,8 @@ import XCTest
       [
         Knock(
           path: "/sign-in/email",
-          fields: ["email": "me@example.com", "password": "correct horse"], invite: nil),
-        Knock(path: "/two-factor/verify-totp", fields: ["code": "123456"], invite: nil),
+          fields: ["email": "me@example.com", "password": "correct horse"], headers: [:]),
+        Knock(path: "/two-factor/verify-totp", fields: ["code": "123456"], headers: [:]),
       ])
   }
 
@@ -216,12 +211,12 @@ import XCTest
     XCTAssertNil(form.problem)
   }
 
-  func testInviteIsSentOnlyWithAStrongPassword() async {
+  func testAnyoneCanCreateAnAccountWithAStrongPassword() async {
     let form = SignInForm()
-    form.step = .invite
-    form.link = "https://reader.bhekani.com/#invite=a-long-enough-invitation-token"
-    form.name = "Sam"
-    form.email = "sam@example.com"
+    form.step = .join
+    form.name = " Sam "
+    form.email = " sam@example.com "
+    XCTAssertFalse(form.ready)
     form.password = "short"
     let account = account([(200, "{}")])
     let early = await form.submit(account)
@@ -230,18 +225,35 @@ import XCTest
     form.password = "long enough now"
     let done = await form.submit(account)
     XCTAssertTrue(done)
-    XCTAssertEqual(knocks.first?.invite, "a-long-enough-invitation-token")
-    XCTAssertEqual(knocks.first?.path, "/sign-up/email")
+    XCTAssertEqual(
+      knocks,
+      [
+        Knock(
+          path: "/sign-up/email",
+          fields: ["name": "Sam", "email": "sam@example.com", "password": "long enough now"],
+          headers: [:])
+      ])
   }
 
-  func testInviteLinksFromOtherPlacesAreRefused() {
-    let token = "a-long-enough-invitation-token"
-    XCTAssertEqual(SignInForm.invitation(in: " \(token)\n"), token)
-    for text in [
-      "", "short", "two words that are long enough", "https://reader.bhekani.com/",
-      "http://reader.bhekani.com/#invite=\(token)", "https://example.com/#invite=\(token)",
-      "https://reader.bhekani.com/#invite=",
-    ] { XCTAssertNil(SignInForm.invitation(in: text), text) }
+  func testRefusedSignUpsSayWhatToDo() async {
+    let form = SignInForm()
+    form.step = .join
+    form.name = "Sam"
+    form.email = "sam@example.com"
+    form.password = "long enough now"
+    let account = account([
+      (403, #"{"code":"SIGN_UP_CLOSED"}"#),
+      (422, #"{"code":"USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL"}"#),
+      (429, #"{"code":"TOO_MANY_REQUESTS"}"#),
+    ])
+    for message in [
+      "This server isn’t accepting new accounts.",
+      "This email already has an account. Sign in instead.",
+      "Too many sign-ups right now. Try again later.",
+    ] {
+      _ = await form.submit(account)
+      XCTAssertEqual(form.problem, message)
+    }
   }
 
   func testPasskeyOffersKeepTheSiteAndDecodeSafeText() throws {

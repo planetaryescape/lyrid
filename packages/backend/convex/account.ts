@@ -600,14 +600,12 @@ const STEPS: Step[] = [
       .query("invites")
       .withIndex("by_email", (q) => q.eq("email", email))
       .take(BATCH);
-    const requests = await ctx.db
-      .query("accessRequests")
-      .withIndex("by_email", (q) => q.eq("email", email))
-      .take(BATCH);
-    for (const row of invites)
-      if (row.consumedBy === authId || !row.consumedBy)
-        await ctx.db.delete(row._id);
-    for (const row of requests) await ctx.db.delete(row._id);
+    for (const row of invites) {
+      if (row.consumedBy !== authId) continue;
+      if (row.requestId && (await ctx.db.get(row.requestId)))
+        await ctx.db.delete(row.requestId);
+      await ctx.db.delete(row._id);
+    }
     return 0;
   },
   rows((ctx, u) =>

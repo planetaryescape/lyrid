@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { LegalPage } from "@/components/legal-page";
+import { OperatorContact } from "@/components/operator-contact";
 import { SOURCE_URL } from "@/components/source-link";
+import { OPERATOR_NAME } from "@/lib/operator";
 
 export const metadata: Metadata = {
   title: "Terms of Service · Lyrid",
@@ -12,30 +14,30 @@ export default function TermsPage() {
   return (
     <LegalPage
       title="Terms of Service"
-      updatedAt={{ dateTime: "2026-12-13", label: "13 December 2026" }}
+      updatedAt={{ dateTime: "2026-12-22", label: "22 December 2026" }}
     >
       <p>
-        These terms govern the Lyrid reading service operated by Bhekani
-        Khumalo. By using the service, you agree to these terms. If you do not
-        agree, do not use it. Independently hosted copies may have different
-        operators and terms.
+        These terms govern the Lyrid reading service operated by {OPERATOR_NAME}
+        . By using the service, you agree to these terms. If you do not agree,
+        do not use it. Independently hosted copies may have different operators
+        and terms.
       </p>
 
       <h2>Access and cost</h2>
       <p>
         Lyrid is free and has no ads. You can use the local reader on iPhone or
-        iPad without signing in. Hosted accounts require an invitation. An
-        invitation does not guarantee permanent access. AI, voice and other
-        connected services may charge you under their own terms. Connecting a
-        key can start background work, including indexing imported articles. You
-        pay any provider charges. A ChatGPT connection covers eligible reading
-        requests in Lyrid. Account voices use a separate service.
+        iPad without signing in. Anyone can create an account here while sign-up
+        is open. An account does not guarantee permanent access, and we can
+        limit how much new accounts store. AI, voice and other connected
+        services may charge you under their own terms. Connecting a key can
+        start background work, including indexing imported articles. You pay any
+        provider charges. A ChatGPT connection covers eligible reading requests
+        in Lyrid. Account voices use a separate service.
       </p>
       <p>
         Keep your account, passkeys, recovery codes and API tokens secure. Do
-        not share an invitation or credentials with someone who is not
-        authorized to use them. Tell the operator if you believe your account
-        has been compromised.
+        not share your credentials. Tell the operator if you believe your
+        account has been compromised.
       </p>
 
       <h2>Acceptable use</h2>
@@ -101,10 +103,9 @@ export default function TermsPage() {
         protect the service, comply with law or address misuse.
       </p>
       <p>
-        You may stop using Lyrid at any time. Invited readers can delete their
-        accounts in Your account. See the Privacy Policy for how deletion and
-        retained copies are handled. For help or a dispute, contact Bhekani
-        Khumalo at <a href="mailto:lyrid@bhekani.com">lyrid@bhekani.com</a>.
+        You may stop using Lyrid at any time. Readers can delete their accounts
+        in Your account. See the Privacy Policy for how deletion and retained
+        copies are handled. For help or a dispute, contact <OperatorContact />.
       </p>
 
       <h2>Responsibility and changes</h2>

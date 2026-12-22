@@ -1,11 +1,11 @@
-const DEFAULT_ORIGINS = "https://reader.bhekani.com";
+import { DEFAULT_SITE_URL } from "./tokens";
 
 /** The browser origins allowed to call the reader endpoints directly. */
 export function readerOrigins(
   env: string | undefined = process.env.READER_ORIGINS,
   site: string | undefined = process.env.SITE_URL,
 ): string[] {
-  const fallback = site?.trim() || DEFAULT_ORIGINS;
+  const fallback = site?.trim() || DEFAULT_SITE_URL;
   return (env?.trim() ? env : fallback)
     .split(",")
     .map((origin) => origin.trim().replace(/\/$/, ""))

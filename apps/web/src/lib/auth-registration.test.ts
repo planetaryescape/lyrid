@@ -18,9 +18,9 @@ describe("registration feedback", () => {
     expect(registrationPasswordIssue("  a long password  ")).toBeNull();
   });
 
-  it.each<{ mode: "owner" | "invite" }>([
+  it.each<{ mode: "owner" | "reader" }>([
     { mode: "owner" },
-    { mode: "invite" },
+    { mode: "reader" },
   ])("identifies password errors for $mode registration", ({ mode }) => {
     expect(registrationFailure({ code: "PASSWORD_TOO_SHORT" }, mode)).toEqual({
       field: "password",
@@ -37,12 +37,12 @@ describe("registration feedback", () => {
     });
   });
 
-  it("keeps invitation and owner recovery instructions distinct", () => {
-    expect(registrationFailure({ status: 403 }, "invite").message).not.toBe(
+  it("keeps reader and owner recovery instructions distinct", () => {
+    expect(registrationFailure({ status: 403 }, "reader").message).not.toBe(
       registrationFailure({ status: 403 }, "owner").message,
     );
-    expect(registrationFailure({ status: 403 }, "invite").message).toContain(
-      "invited email",
+    expect(registrationFailure({ status: 403 }, "reader").message).toContain(
+      "accepting new accounts",
     );
     expect(
       registrationFailure({ code: "FORBIDDEN" }, "owner").message,
@@ -51,9 +51,8 @@ describe("registration feedback", () => {
 
   it.each([
     {
-      mode: "invite",
-      message:
-        "Couldn't create your account. Try again, or ask the owner for a new invitation.",
+      mode: "reader",
+      message: "Couldn't create your account. Try again.",
     },
     {
       mode: "owner",
@@ -61,19 +60,24 @@ describe("registration feedback", () => {
         "Couldn't create your owner account. Try again, or run bun run setup:owner for a fresh setup link.",
     },
   ] satisfies readonly {
-    mode: "invite" | "owner";
+    mode: "reader" | "owner";
     message: string;
-  }[])("does not disclose whether an account exists in $mode mode", ({
+  }[])("gives $mode recovery instructions for an unknown failure", ({
     mode,
     message,
   }) => {
-    expect(registrationFailure({ code: "USER_ALREADY_EXISTS" }, mode)).toEqual({
-      field: null,
-      message,
-    });
     expect(registrationFailure({ code: "UNKNOWN" }, mode)).toEqual({
       field: null,
       message,
+    });
+  });
+
+  it("sends an existing account to sign-in", () => {
+    expect(
+      registrationFailure({ code: "USER_ALREADY_EXISTS" }, "reader"),
+    ).toEqual({
+      field: "email",
+      message: "This email already has an account. Sign in instead.",
     });
   });
 
@@ -82,7 +86,7 @@ describe("registration feedback", () => {
       "Wait a minute",
     );
     expect(
-      registrationFailure({ code: "TOO_MANY_REQUESTS" }, "invite").message,
-    ).toContain("Wait a minute");
+      registrationFailure({ code: "TOO_MANY_REQUESTS" }, "reader").message,
+    ).toContain("Try again later");
   });
 });

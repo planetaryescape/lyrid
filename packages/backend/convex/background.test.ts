@@ -5,7 +5,7 @@ import {
   secondReaderTest,
   TEST_ENCRYPTION_KEY,
 } from "../test/owner";
-import { api, internal } from "./_generated/api";
+import { api, components, internal } from "./_generated/api";
 import { ownerDeploymentReadwiseToken } from "./lib/ownerTransition";
 import { decryptProviderKey, encryptProviderKey } from "./lib/providerKeys";
 
@@ -98,6 +98,34 @@ describe("background fan-out", () => {
     await t.mutation(internal.background.fanOut, { job: "queue" });
     expect(new Set(await scheduled(t, "readingQueue"))).toEqual(
       new Set([OWNER, readerLibraryId]),
+    );
+  });
+
+  it("pauses paid background work for an open sign-up with no live session", async () => {
+    const { t, readerLibraryId } = await secondReaderTest(modules);
+    const active = await addReader(t, { email: "active@example.com" });
+    const idle = await addReader(t, { email: "idle@example.com" });
+    await t.run(async (ctx) => {
+      for (const reader of await ctx.db.query("readers").collect())
+        if (reader.libraryId !== readerLibraryId)
+          await ctx.db.patch(reader._id, { openSignUp: true });
+    });
+    for (const userId of [idle.libraryId, readerLibraryId]) {
+      const session = await t.query(components.betterAuth.adapter.findOne, {
+        model: "session",
+        where: [{ field: "userId", value: userId }],
+      });
+      await t.mutation(components.betterAuth.adapter.updateOne, {
+        input: {
+          model: "session",
+          where: [{ field: "_id", value: session?._id }],
+          update: { expiresAt: Date.now() - 1 },
+        },
+      });
+    }
+    await t.mutation(internal.background.fanOut, { job: "feeds" });
+    expect(new Set(await scheduled(t, "pollFeeds"))).toEqual(
+      new Set([OWNER, readerLibraryId, active.libraryId]),
     );
   });
 

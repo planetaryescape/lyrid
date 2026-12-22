@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { LegalPage } from "@/components/legal-page";
+import { OperatorContact } from "@/components/operator-contact";
+import { OPERATOR_NAME } from "@/lib/operator";
 
 export const metadata: Metadata = {
   title: "Privacy Policy · Lyrid",
@@ -37,19 +39,20 @@ export default function PrivacyPage() {
       updatedAt={{ dateTime: "2026-12-22", label: "22 December 2026" }}
     >
       <p>
-        Bhekani Khumalo runs Lyrid. You can read on your iPhone or iPad without
-        an account. The hosted library is free and requires an invitation.
-        Independent copies have their own operators. We have no ads and we don’t
-        sell your personal data.
+        This Lyrid service is run by {OPERATOR_NAME}. You can read on your
+        iPhone or iPad without an account. The library here is free, and anyone
+        can create an account. Independent copies have their own operators. We
+        have no ads and we don’t sell your personal data.
       </p>
 
       <h2>What we store and why</h2>
       <ul>
         <li>
-          We use your name, email, access request and optional note to manage
-          invitations. Sign-in records can include your IP address, browser and
-          device details. We hash passwords. Your passkey private keys stay with
-          your device or password manager.
+          We use your name and email to run your account. If you asked for
+          access before sign-up opened, we still hold that request until you ask
+          us to remove it. Sign-in records can include your IP address, browser
+          and device details. We hash passwords. Your passkey private keys stay
+          with your device or password manager.
         </li>
         <li>
           Your account can hold subscriptions, article links, files and text,
@@ -305,10 +308,9 @@ export default function PrivacyPage() {
       </p>
       <p>
         For access, correction, a copy of your data, removal of an access
-        request or other privacy questions, email{" "}
-        <a href="mailto:lyrid@bhekani.com">lyrid@bhekani.com</a>. If you use an
-        independent copy, contact its operator. Keep credentials and personal
-        reading material out of email and public issues.
+        request or other privacy questions, contact <OperatorContact />. If you
+        use an independent copy, contact its operator. Keep credentials and
+        personal reading material out of email and public issues.
       </p>
       <p>
         Your rights depend on applicable data-protection law and may include

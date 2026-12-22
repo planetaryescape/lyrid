@@ -121,7 +121,6 @@ export const readerPaths = {
     "speech:clip",
     "speech:sample",
     "speechConnections:connect",
-    "waitlist:approve",
   ]),
   mutation: new Set([
     "account:deleteMine",
@@ -196,7 +195,5 @@ export const readerPaths = {
     "userNotes:update",
     "userSettings:setModel",
     "userSettings:setSpeechVoice",
-    "waitlist:decline",
-    "waitlist:revokeInvite",
   ]),
 };

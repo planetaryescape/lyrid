@@ -67,7 +67,7 @@ describe("private reader access", () => {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Origin: "https://reader.bhekani.com",
+          Origin: "https://reader.example.com",
           ...extra,
         },
         body: JSON.stringify(body),
@@ -198,7 +198,7 @@ describe("private reader access", () => {
       "fixture-only-secret-at-least-32-characters",
     );
     for (const [host, protocol, rpID] of [
-      ["reader.bhekani.com", "https", "reader.bhekani.com"],
+      ["reader.example.com", "https", "reader.example.com"],
       ["localhost:3108", "http", "localhost"],
     ]) {
       const response = await t.fetch(
@@ -306,7 +306,7 @@ describe("private reader access", () => {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Origin: "https://reader.bhekani.com",
+        Origin: "https://reader.example.com",
       },
       body: JSON.stringify({
         email: "stranger@example.com",

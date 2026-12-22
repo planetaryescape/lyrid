@@ -206,7 +206,7 @@ export default defineSchema({
     "unitIndex",
   ]),
   // Fixed-window budgets for unauthenticated endpoints: "password" (global),
-  // "password:<email>" and "waitlist". Stale rows are swept hourly.
+  // "password:<email>", "signup" and "signup-attempt". Stale rows are swept hourly.
   authAttempts: defineTable({
     scope: v.string(),
     startedAt: v.number(),
@@ -221,7 +221,7 @@ export default defineSchema({
     startedAt: v.number(),
     count: v.number(),
   }).index("by_userId_and_bucket", ["userId", "bucket"]),
-  // Public waitlist. Never reveals whether an email is already on it.
+  // Kept from the invite-only release. Nothing writes to it now.
   accessRequests: defineTable({
     email: v.string(),
     name: v.string(),
@@ -237,16 +237,13 @@ export default defineSchema({
   })
     .index("by_email", ["email"])
     .index("by_status_and_createdAt", ["status", "createdAt"]),
-  // One-time invites. Only the SHA-256 of the token is stored; the owner
-  // receives the plaintext link once, when approving.
+  // Kept from the invite-only release. Nothing writes to it now.
   invites: defineTable({
     tokenHash: v.string(),
     email: v.string(),
     name: v.optional(v.string()),
     requestId: v.optional(v.id("accessRequests")),
     expiresAt: v.number(),
-    // Set by the sign-up hook once the token checks out; the user trigger
-    // only consumes a recently reserved invite
     reservedAt: v.optional(v.number()),
     consumedAt: v.optional(v.number()),
     consumedBy: v.optional(v.string()),
@@ -277,6 +274,7 @@ export default defineSchema({
     status: v.union(v.literal("active"), v.literal("disabled")),
     email: v.optional(v.string()),
     name: v.optional(v.string()),
+    openSignUp: v.optional(v.boolean()),
     // Set when the reader deletes their account; the purge runs in batches
     deletingAt: v.optional(v.number()),
     createdAt: v.number(),

@@ -1009,28 +1009,17 @@ import XCTest
     XCTAssertEqual(apps.tokens.map(\.name), ["Old tablet"])
   }
 
-  func testTheOwnerSeesWhoIsWaitingAndReading() async throws {
+  func testTheOwnerSeesWhoIsReading() async throws {
     let access = ReaderAccess()
     await access.load(account)
     XCTAssertNil(access.failure)
-    XCTAssertEqual(access.pending.map(\.name), ["Sample Reader Three"])
-    XCTAssertEqual(access.pending.first?.note, "I keep a notebook beside every gauge I own.")
-    XCTAssertEqual(access.recent.map(\.status), ["approved", "approved", "declined"])
-    XCTAssertTrue(access.recent.allSatisfy { $0.decidedAt != nil })
-    XCTAssertEqual(access.invites.map(\.email), ["four@example.com", "one@example.com"])
     XCTAssertEqual(access.people.map(\.title), ["Sample Guest", "Sample Paused Reader"])
     XCTAssertEqual(access.people.map(\.active), [true, false])
-    await access.approve(try XCTUnwrap(access.pending.first), account)
-    XCTAssertEqual(access.link?.email, "one@example.com")
-    XCTAssertEqual(access.link?.url.fragment()?.hasPrefix("invite="), true)
-    await access.decline(try XCTUnwrap(access.pending.first), account)
-    await access.revoke(try XCTUnwrap(access.invites.first), account)
     await access.allow(false, try XCTUnwrap(access.people.first), account)
     XCTAssertNil(access.problem)
 
     let duties = OwnerDuties()
     await duties.load(account)
-    XCTAssertEqual(duties.badge, "1 waiting")
     XCTAssertTrue(duties.unfinished)
     let steps = OwnerSteps()
     await steps.load(account)

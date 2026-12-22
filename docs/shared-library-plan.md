@@ -207,7 +207,7 @@ A failed run is not tried again at every visit. Two nearly equal copies in one r
   - Against: in [MP3.com](https://www.law.uh.edu/faculty/cjoyce/copyright/release10/UGM.html) (US, 2000), users proved that they owned the CD, and the service still lost. It had made the copies itself.
   - Against: in [Ocilion](https://legalblogs.wolterskluwer.com/copyright-blog/internet-tv-services-under-the-scrutiny-of-eu-copyright-law-cjeu-ruling-in-ocilion/) (EU, 2023), one user started a recording and other users could open the same copy. The court refused the private-copy exception because the copies were commercial and scalable.
   - Pages that the server fetches are the weaker case, because Marginalia makes that copy. That is already true today.
-  - The research found no ruling on a read-it-later service. Get advice before the library opens beyond invited readers.
+  - The research found no ruling on a read-it-later service. Get advice about this. Sign-up opened to everyone on 22 December 2026, before any advice.
 
 ## Unresolved questions
 

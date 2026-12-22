@@ -5,8 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ReadersPage from "./page";
 
 const mocks = vi.hoisted(() => ({
-  approve: vi.fn(),
-  decline: vi.fn(),
   setStatus: vi.fn(),
 }));
 
@@ -22,27 +20,6 @@ vi.mock("@lyrid/backend/convex/_generated/api", () => ({
 vi.mock("convex/react", () => ({
   useQuery: (ref: unknown) => {
     if (ref === "auth.currentReader") return { isOwner: true };
-    if (ref === "waitlist.listRequests")
-      return {
-        pending: [
-          {
-            _id: "r1",
-            name: "Ann",
-            email: "ann@example.com",
-            note: null,
-            createdAt: 0,
-          },
-          {
-            _id: "r2",
-            name: "Cy",
-            email: "cy@example.com",
-            note: null,
-            createdAt: 0,
-          },
-        ],
-        recent: [],
-      };
-    if (ref === "waitlist.listInvites") return [];
     if (ref === "readers.list")
       return [
         {
@@ -56,29 +33,18 @@ vi.mock("convex/react", () => ({
       ];
     return undefined;
   },
-  useAction: (ref: unknown) =>
-    ref === "waitlist.approve" ? mocks.approve : vi.fn(),
   useMutation: (ref: unknown) => {
-    if (ref === "waitlist.decline") return mocks.decline;
     if (ref === "readers.setStatus") return mocks.setStatus;
     return vi.fn();
   },
 }));
 
 let root: Root;
-const writeText = vi.fn().mockResolvedValue(undefined);
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal("navigator", { clipboard: { writeText } });
   document.body.innerHTML = '<div id="root"></div>';
   root = createRoot(document.getElementById("root")!);
-  mocks.approve.mockReset().mockResolvedValue({
-    url: "https://example.com/invite/abc",
-    email: "ann@example.com",
-  });
-  mocks.decline.mockReset().mockResolvedValue(null);
   mocks.setStatus.mockReset().mockResolvedValue(null);
-  writeText.mockClear();
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -89,38 +55,10 @@ const button = (name: string) =>
   [...document.querySelectorAll("button")].find((b) => b.textContent === name);
 
 describe("Readers page", () => {
-  it("counts waiting requests and offers Approve and Decline for each", async () => {
+  it("lists readers without requests or invites", async () => {
     await act(async () => root.render(<ReadersPage />));
-    expect(document.body.textContent).toContain("2 waiting");
-    expect(
-      [...document.querySelectorAll("button")].filter(
-        (b) => b.textContent === "Approve",
-      ),
-    ).toHaveLength(2);
-    expect(
-      [...document.querySelectorAll("button")].filter(
-        (b) => b.textContent === "Decline",
-      ),
-    ).toHaveLength(2);
-  });
-
-  it("approves a request, then marks the invite link Copied in place", async () => {
-    await act(async () => root.render(<ReadersPage />));
-    await act(async () => button("Approve")?.click());
-    expect(mocks.approve).toHaveBeenCalledWith({ requestId: "r1" });
-    expect(document.body.textContent).toContain(
-      "Invite link for ann@example.com",
-    );
-
-    await act(async () => button("Copy")?.click());
-    expect(writeText).toHaveBeenCalledWith("https://example.com/invite/abc");
-    expect(button("Copied")).toBeDefined();
-  });
-
-  it("declines a request", async () => {
-    await act(async () => root.render(<ReadersPage />));
-    await act(async () => button("Decline")?.click());
-    expect(mocks.decline).toHaveBeenCalledWith({ requestId: "r1" });
+    expect(document.body.textContent).toContain("bo@example.com");
+    expect(document.body.textContent).not.toMatch(/request|invite|approve/i);
   });
 
   it("disables a reader only after the in-place confirm, and Keep cancels", async () => {
