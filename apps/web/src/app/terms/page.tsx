@@ -50,6 +50,14 @@ export default function TermsPage() {
         external services.
       </p>
 
+      <h2>Pages you share</h2>
+      <p>
+        A share link publishes a page. Show the full text only if you wrote it
+        or have permission to republish it. You are responsible for what your
+        links show. Anyone can report a shared page, and the operator can take
+        it down.
+      </p>
+
       <h2>Your content and third-party rights</h2>
       <p>
         You keep the rights you hold in your own notes and other original

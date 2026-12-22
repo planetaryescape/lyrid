@@ -193,6 +193,7 @@ import type * as lib_providerAccess from "../lib/providerAccess.js";
 import type * as lib_providerKeys from "../lib/providerKeys.js";
 import type * as lib_providerTarget from "../lib/providerTarget.js";
 import type * as lib_providers from "../lib/providers.js";
+import type * as lib_publicText from "../lib/publicText.js";
 import type * as lib_queryEmbeddingCache from "../lib/queryEmbeddingCache.js";
 import type * as lib_readableQueue from "../lib/readableQueue.js";
 import type * as lib_readerAI from "../lib/readerAI.js";
@@ -513,6 +514,7 @@ declare const fullApi: ApiFromModules<{
   "lib/providerKeys": typeof lib_providerKeys;
   "lib/providerTarget": typeof lib_providerTarget;
   "lib/providers": typeof lib_providers;
+  "lib/publicText": typeof lib_publicText;
   "lib/queryEmbeddingCache": typeof lib_queryEmbeddingCache;
   "lib/readableQueue": typeof lib_readableQueue;
   "lib/readerAI": typeof lib_readerAI;

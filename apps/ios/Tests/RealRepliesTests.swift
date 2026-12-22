@@ -1099,6 +1099,19 @@ import XCTest
     XCTAssertEqual(account.deletedArticles, [article])
   }
 
+  func testSharingReadsTheRealReplies() async throws {
+    let story = try await read()
+    let article = try XCTUnwrap(story.sync?.article)
+    try await account.shareLink(to: article, at: .margin, fullText: false)
+    let state = try await account.shareState(of: article)
+    XCTAssertEqual(state.links?.kind, .article)
+    XCTAssertEqual(state.links?.link(.margin)?.fullText, false)
+    XCTAssertFalse(state.notes.isEmpty)
+    XCTAssertNotNil(state.question)
+    try await account.allow(true, notes: [], question: true, in: article)
+    try await account.stopSharing(article, at: .margin)
+  }
+
   func testAnUploadedBookReachesTheDesk() async throws {
     let desk = DeskImport()
     await desk.load(account)

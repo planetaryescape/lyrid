@@ -150,6 +150,8 @@ import XCTest
     ).firstMatch
     if app.navigationBars["Article options"].exists {
       reveal(item, down: true, limit: 8)
+    } else if !item.wait(for: \.isHittable, toEqual: true, timeout: 3) {
+      app.collectionViews.firstMatch.swipeUp()
     }
     XCTAssertTrue(
       item.wait(for: \.isHittable, toEqual: true, timeout: 6), "\(label) can’t be reached")

@@ -156,6 +156,24 @@ export async function changeThings(
     title: "Tea",
     text: "Green tea.\nBlack tea.",
   });
+  await change("shares:create", {
+    articleId: harbour,
+    level: "margin",
+    fullText: false,
+  });
+  await reply("query", "shares:links", { articleId: harbour });
+  await reply("query", "shares:unchecked", {
+    articleId: harbour,
+    paginationOpts: { numItems: 50, cursor: null },
+  });
+  await reply("query", "shares:uncheckedQuestion", { articleId: harbour });
+  await change("shares:allow", {
+    articleId: harbour,
+    noteIds: [],
+    question: true,
+    okToShare: true,
+  });
+  await change("shares:stop", { articleId: harbour, level: "margin" });
   await change("articles:remove", { articleId: harbour });
 }
 

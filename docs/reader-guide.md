@@ -10,13 +10,21 @@ Click the search bar or press `/` to open the floating picker. Type a title, aut
 
 Suggestions never include something you've read. An article leaves Up next and the time choices when you press **Done** at its end, when you scroll to the end (95%) after at least 40% of its estimated time spent actively reading across all your visits, or when you archive it in Readwise Reader. To dismiss one without reading it, use the archive button on its Up next row in Library (or `x`); the toast offers Undo. To put a finished article back, press **Mark unread**. It sits beside **Done** at the end of a finished article and in the reader's **More actions** menu; on a phone it also replaces Done in the bottom bar.
 
-To share an article, open it on the website and choose **More actions → Share article…**. Then choose what the link shows:
+To share an article, a book or a Bible passage, open it and choose **Share article…**. On the website it is in **More actions**. On iPhone and iPad it is in **Article options**, from version 1.4. Then choose what the link shows:
 
-- **With your notes:** the article, the margin notes, the summary, and your highlights, notes, kept answers and reflection. Some margin notes quote your other notes or name other articles in your library. They are included.
-- **Without your notes:** the article, the summary and the margin notes that Lyrid wrote from the text alone.
-- **Article only:** the text.
+- **With your notes:** the margin notes, the summary, and your highlights, notes, kept answers and reflection.
+- **Without your notes:** the margin notes and the summary.
+- **No notes:** no notes, highlights or summary.
 
-Anyone with the link can read it without an account. They cannot ask questions, look up words or use anything else that costs money. **Add to my Lyrid** gives them their own copy, without your notes. Each choice has its own link, and the link shows your later changes. **Turn link off** stops it at once, and a new link gets a new address. Books and Bible passages do not have this control. Before you share a newsletter, read it for links that are personal to you, such as an unsubscribe link.
+A link shows the opening of the article and sends people to the original for the rest. To show the full text, turn on **I wrote this, or I have permission to republish it**. A Bible passage always shows in full, in the World English Bible. A book shows only notes and short quotes, never its text.
+
+Older margin notes can quote your other notes or name other articles you have. The link leaves them out. To include one, open the list of older notes, read the note and tick it.
+
+Lyrid removes unsubscribe links, tracking links and your email address from a page before it shows the text. Look at the page yourself before you send it, because a newsletter can name you in other ways.
+
+Anyone with the link can read it without an account. They cannot ask questions, look up words or use anything else that costs money. **Add to my Lyrid** gives them their own copy, without your notes. When the link shows only the opening, Lyrid gets their copy from the original address. Each choice has its own link, and the link shows your later changes. **Turn link off** stops it at once, and a new link gets a new address.
+
+Every shared page has **Report this page**. The person who runs the site sees reports in **Settings → Readers**, and can take the page down or put it back. After a page is taken down, its reader cannot share that article again. Other readers can make 20 new links a day.
 
 To delete an article or a book, open it while you have a connection. On the website, choose **More actions → Delete article…** or **Delete book…**. On iPhone and iPad, the control is at the end of **Article options**, from version 1.3. The dialog counts the highlights, notes, saved answers and reflections that go with it, and the changes on this device that were not sent yet. Choose **Delete article** or **Delete book** to confirm. You cannot undo this. Your reading time and the words you looked up stay. In the app, words that are only in the device dictionary go with the article, and the dialog says so. The copy in Readwise Reader also stays, with its highlights. Feed checks and Readwise sync do not bring the article back. To get it again, add its link yourself. Bible passages do not have this control.
 

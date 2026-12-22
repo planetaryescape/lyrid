@@ -11,6 +11,7 @@ const state = vi.hoisted(() => ({
   rows: {} as Record<string, unknown[]>,
   asked: [] as string[],
   none: [] as unknown[],
+  report: vi.fn(),
 }));
 const read = (reference: FunctionReference<"query">, args: unknown) => {
   const name = getFunctionName(reference);
@@ -30,7 +31,7 @@ vi.mock("convex/react", () => ({
       loadMore: vi.fn(),
     };
   },
-  useMutation: () => vi.fn(),
+  useMutation: () => state.report,
   useAction: () => vi.fn(),
 }));
 
@@ -39,10 +40,20 @@ const article = {
   author: "A. Fielding",
   url: "https://example.com/keeper",
   uploaded: false,
+  opening: null as string | null,
+  credit: null,
   content: "The lamp stayed lit.",
   contentHtml: "<p>The lamp stayed lit.</p>",
   wordCount: 4,
   estimatedReadMinutes: 1,
+};
+const page = {
+  kind: "article",
+  whole: true,
+  parts: [] as string[],
+  article,
+  summary: null,
+  reflection: null,
 };
 let root: Root;
 const render = () =>
@@ -54,6 +65,7 @@ beforeEach(() => {
   document.body.innerHTML = '<div id="root"></div>';
   root = createRoot(document.getElementById("root") as HTMLElement);
   state.signedIn = false;
+  state.report.mockReset().mockResolvedValue(null);
   state.asked = [];
   state.rows = {
     "shares:notes": [
@@ -61,9 +73,8 @@ beforeEach(() => {
     ],
   };
   state.open = {
+    ...page,
     level: "everything",
-    article,
-    summary: null,
     reflection: { question: "What stayed?", response: "The light" },
   };
 });
@@ -82,7 +93,7 @@ it("shows the reader's writing and calls only the public functions", async () =>
 });
 
 it("does not ask for the reader's notes at the article-only level", async () => {
-  state.open = { level: "text", article, summary: null, reflection: null };
+  state.open = { ...page, level: "text" };
   await render();
   expect(text()).toContain("The lamp stayed lit.");
   expect(text()).not.toContain("My own thought");
@@ -101,4 +112,75 @@ it("says when the link is off", async () => {
   state.open = null;
   await render();
   expect(document.querySelector("h1")?.textContent).toBe("This link is off");
+});
+
+const excerpt = {
+  ...page,
+  level: "everything",
+  whole: false,
+  article: {
+    ...article,
+    opening: "The lamp…",
+    content: "",
+    contentHtml: "",
+  },
+};
+const links = () =>
+  [...document.querySelectorAll("a")].map((link) => link.textContent);
+
+it("shows the opening, the notes and the original when the text is not shared", async () => {
+  state.open = excerpt;
+  state.rows["shares:marginNotes"] = [
+    {
+      _id: "m1",
+      type: "crux",
+      anchorText: "stayed lit",
+      content: "Everything turns on this, see ¶2.",
+    },
+  ];
+  state.rows["shares:highlights"] = [{ _id: "h1", text: "A marked line" }];
+  await render();
+  for (const shown of [
+    "The lamp…",
+    "Everything turns on this, see ¶2.",
+    "A marked line",
+    "My own thought",
+  ])
+    expect(text()).toContain(shown);
+  expect(links()).toContain("Read the original");
+  expect(document.querySelector('[title^="Jump to"]')).toBeNull();
+});
+
+it("names the part of a book and offers no copy of it", async () => {
+  state.open = {
+    ...excerpt,
+    kind: "book",
+    parts: ["Chapter one", "Chapter two"],
+    article: { ...excerpt.article, url: null, opening: null },
+  };
+  state.rows["shares:notes"] = [
+    { _id: "n1", unitIndex: 1, selectedText: "x", contentPlain: "A thought" },
+  ];
+  await render();
+  expect(text()).toContain("Chapter two");
+  expect(links()).not.toContain("Add to my Lyrid");
+  expect(links()).not.toContain("Read the original");
+});
+
+it("lets a visitor report the page", async () => {
+  await render();
+  const press = (name: string) =>
+    act(async () =>
+      [...document.querySelectorAll("button")]
+        .find((button) => button.textContent === name)
+        ?.click(),
+    );
+  await press("Report this page");
+  await press("Send report");
+  expect(state.report).toHaveBeenCalledWith({
+    token: "link-token",
+    reason: "copyright",
+    detail: "",
+  });
+  expect(text()).toContain("Your report was sent.");
 });

@@ -298,6 +298,28 @@ import XCTest
     XCTAssertFalse(app.collectionViews.buttons["Delete article"].exists)
   }
 
+  func testAnArticleIsSharedWithALink() throws {
+    try start()
+    read()
+    option("Share article…")
+    see("Without your notes · link on")
+    see("Share link")
+    settled("share")
+    tap("With your notes")
+    see("Create link")
+    tap("0 of")
+    see("These can quote your other notes")
+    settled("share-older-notes")
+  }
+
+  func testSharingWithoutAConnectionAsksToReconnect() throws {
+    try start(failing: "shares:links")
+    read()
+    option("Share article…")
+    see("Reconnect to share this.")
+    XCTAssertTrue(app.buttons["Try again"].isHittable)
+  }
+
   func testTheDeskFindsATopicAndTheMapOpens() throws {
     try start()
     write("harbour\n", in: "Find an article by topic, or paste a link")

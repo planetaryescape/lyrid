@@ -2053,7 +2053,7 @@ export default function ReadPage() {
             : () => void addMoreNotes()
         }
         menuButtonRef={menuButtonRef}
-        onShare={article.bible || isBook ? null : () => setSharing(true)}
+        onShare={() => setSharing(true)}
         onDelete={article.bible ? null : () => void requestDelete()}
         settings={{
           settings,
