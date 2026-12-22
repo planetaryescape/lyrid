@@ -140,6 +140,8 @@ For a local copy, leave out `--prod`. [Operations](operations.md#sign-up) lists 
 
 ## Update
 
+For a copy that is online:
+
 ```bash
 git pull
 bun install --frozen-lockfile

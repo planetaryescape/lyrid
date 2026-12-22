@@ -50,6 +50,7 @@ Personal Convex queries, mutations, actions and companion/Library/checkpoint HTT
 Anyone can create an account after the owner account exists. A deployment without an owner refuses sign-up. To close sign-up, set this on the Convex deployment:
 
 ```bash
+cd packages/backend
 bunx convex env set SIGN_UPS closed
 ```
 
