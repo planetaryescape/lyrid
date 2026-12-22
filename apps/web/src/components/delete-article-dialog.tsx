@@ -4,7 +4,6 @@ import type { Id } from "@lyrid/backend/convex/_generated/dataModel";
 import { useMutation, useQuery } from "convex/react";
 import { type RefObject, useEffect, useRef, useState } from "react";
 import { useModalDialog } from "@/lib/use-modal-dialog";
-import { cn } from "@/lib/utils";
 import { confirmControl, quietControl } from "./settings-controls";
 
 type Preview = NonNullable<
@@ -143,7 +142,7 @@ export function DeleteArticleDialog({
           type="button"
           onClick={() => preview && void confirm(preview)}
           disabled={deleting || !preview}
-          className={cn(confirmControl)}
+          className={confirmControl}
         >
           {deleting ? "Deleting…" : `Delete ${kind}`}
         </button>
