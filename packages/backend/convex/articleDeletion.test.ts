@@ -398,6 +398,40 @@ describe("deleting an article", () => {
     ).toBeNull();
   });
 
+  it("keeps the article out while a long list of addresses is still being retired", async () => {
+    const t = await ownerTest(modules);
+    const feedId = await feed(t);
+    const articleId = await t.mutation(
+      internal.articles.insertExtracted,
+      pasted(),
+    );
+    await t.run(async (ctx) => {
+      for (let n = 0; n < 120; n++)
+        await ctx.db.insert("articleImportKeys", {
+          userId: OWNER,
+          key: `receipt-${n}`,
+          articleId,
+        });
+    });
+    await poll(t, feedId, "late-guid");
+    await t.mutation(api.articles.remove, { articleId });
+    const moved = "https://example.com/moved";
+    const pending = await t.run(async (ctx) =>
+      (await ctx.db.query("articleImportKeys").collect()).filter(
+        (row) => row.articleId,
+      ),
+    );
+    expect(pending.length).toBeGreaterThan(0);
+    expect(await poll(t, feedId, "late-guid", moved)).toBeNull();
+    await settle(t);
+    expect(await poll(t, feedId, "late-guid", moved)).toBeNull();
+    expect(
+      (
+        await t.run((ctx) => ctx.db.query("articleImportKeys").collect())
+      ).filter((row) => row.articleId),
+    ).toEqual([]);
+  });
+
   it("leaves Readwise Reader alone and does not import the document again", async () => {
     vi.stubEnv("READWISE_TOKEN", "isolated-test-token");
     const requests: string[] = [];

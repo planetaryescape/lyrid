@@ -29,13 +29,14 @@ const opener = { current: null as HTMLElement | null };
 const onDeleted = vi.fn();
 let root: Root;
 
-const render = () =>
+const render = (unsent = 0) =>
   act(async () =>
     root.render(
       <DeleteArticleDialog
         articleId={"a1" as never}
         title="A post"
         isBook={false}
+        unsent={unsent}
         returnFocus={opener}
         onClose={onClose}
         onDeleted={onDeleted}
@@ -89,6 +90,24 @@ describe("the delete confirmation", () => {
     await render();
     expect(text()).not.toContain("40");
     expect(text()).toContain("all your highlights, notes, saved answers");
+  });
+
+  it("says that work this device has not sent goes too", async () => {
+    await render(2);
+    expect(text()).toContain("2 changes on this device were not sent yet.");
+    expect(text()).not.toContain("You have no highlights or notes in it.");
+  });
+
+  it("does not send the deletion after the connection is lost", async () => {
+    await render();
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    await act(async () => button("Delete article").click());
+    online.mockRestore();
+    expect(mocks.remove).not.toHaveBeenCalled();
+    expect(button("Keep").disabled).toBe(false);
+    expect(document.querySelector("[role=alert]")?.textContent).toBe(
+      "Reconnect to delete this article.",
+    );
   });
 
   it("waits for the count, and starts on Keep", async () => {

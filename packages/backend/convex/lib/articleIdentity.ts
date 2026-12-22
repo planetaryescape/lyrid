@@ -146,7 +146,7 @@ export async function retireImportIdentity(
     if (!existing)
       await ctx.db.insert("articleImportKeys", { userId: article.userId, key });
   }
-  return retireImportKeys(ctx, article.userId, article._id);
+  await retireImportKeys(ctx, article.userId, article._id);
 }
 
 export async function deletedByReader(
@@ -169,7 +169,15 @@ export async function deletedByReader(
         q.eq("userId", source.userId).eq("key", key),
       )
       .unique();
-    if (alias && !alias.articleId) return true;
+    if (!alias) continue;
+    const { articleId } = alias;
+    if (!articleId) return true;
+    if (await ctx.db.get("articles", articleId)) continue;
+    const cleanup = await ctx.db
+      .query("feedArticleCleanup")
+      .withIndex("by_articleId", (q) => q.eq("articleId", articleId))
+      .unique();
+    if (cleanup && "byReader" in cleanup && cleanup.byReader) return true;
   }
   return false;
 }

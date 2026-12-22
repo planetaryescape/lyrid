@@ -448,13 +448,19 @@ export function OfflineProvider({
         window.clearTimeout(timer);
         refreshTimers.current.delete(key);
       }
-      await Promise.allSettled([
-        idbOfflineStore.deleteArticle(articleId),
-        idbOfflineStore.changeOutbox((state) =>
-          forgetArticleInOutbox(state, articleId),
-        ),
-      ]);
-      await refreshLocalCache().catch(() => {});
+      const forget = async () => {
+        await Promise.allSettled([
+          idbOfflineStore.deleteArticle(articleId),
+          idbOfflineStore.changeOutbox((state) =>
+            forgetArticleInOutbox(state, articleId),
+          ),
+        ]);
+        await refreshLocalCache().catch(() => {});
+      };
+      const writing = [downloadInFlight.current?.run, flushQueue.current];
+      await forget();
+      await Promise.allSettled(writing);
+      await forget();
     },
     [refreshLocalCache],
   );

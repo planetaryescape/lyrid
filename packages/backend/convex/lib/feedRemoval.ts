@@ -318,14 +318,12 @@ export async function deleteArticle(
   await ctx.scheduler.runAfter(0, internal.feedRemovalCleanup.discard, {
     jobId,
   });
-  if (!byReader || (await retireImportIdentity(ctx, current)))
-    await ctx.scheduler.runAfter(
-      0,
-      byReader
-        ? internal.articleImportKeys.retire
-        : internal.articleImportKeys.discard,
-      { userId: article.userId, articleId: article._id },
-    );
+  if (byReader) await retireImportIdentity(ctx, current);
+  else
+    await ctx.scheduler.runAfter(0, internal.articleImportKeys.discard, {
+      userId: article.userId,
+      articleId: article._id,
+    });
   await bumpFeedArticleCount(ctx, article.feedId, article.userId, -1);
   // A deleted article only removes a candidate connection, which adds nothing
   // for the margin to read, so it deliberately doesn't move the fingerprint.

@@ -52,6 +52,21 @@ function mayBeSaved(create: OfflineMutation) {
   return Boolean(create.sending) || (create.attempts > 0 && !create.blocked);
 }
 
+const READER_WORK: ReadonlySet<OfflineMutation["type"]> = new Set([
+  "highlight.create",
+  "note.create",
+  "note.update",
+  "marginNote.keep",
+  "answer.keep",
+  "answer.update",
+]);
+
+export function unsentWork(entries: OfflineMutation[], articleId: string) {
+  return entries.filter(
+    (entry) => entry.articleId === articleId && READER_WORK.has(entry.type),
+  ).length;
+}
+
 export function forgetArticleInOutbox(
   { entries, ids }: OfflineOutboxState,
   articleId: string,

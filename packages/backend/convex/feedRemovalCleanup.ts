@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, type MutationCtx } from "./functions";
+import { retireImportKeys } from "./lib/articleIdentity";
 import {
   articleUseWithoutReflections,
   finishFeedArticleProof,
@@ -194,6 +195,15 @@ export const discard = internalMutation({
     const args = await ctx.db.get(jobId);
     if (!args || args.phase === "checking" || args.phase === "feed") return;
     if (await ctx.db.get(args.articleId)) return;
+    if (
+      args.byReader &&
+      (await retireImportKeys(ctx, args.userId, args.articleId))
+    ) {
+      await ctx.scheduler.runAfter(0, internal.feedRemovalCleanup.discard, {
+        jobId,
+      });
+      return;
+    }
     if (await detachKeepArticleReferences(ctx, args.userId, args.articleId)) {
       await ctx.scheduler.runAfter(0, internal.feedRemovalCleanup.discard, {
         jobId,

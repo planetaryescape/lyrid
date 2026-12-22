@@ -1,7 +1,6 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { internalMutation, type MutationCtx } from "./functions";
-import { retireImportKeys } from "./lib/articleIdentity";
 
 /** Account purge step: caller repeats while this returns a nonzero batch. */
 export async function purgeForReader(ctx: MutationCtx, userId: string) {
@@ -28,14 +27,5 @@ export const discard = internalMutation({
     for (const row of rows) await ctx.db.delete(row._id);
     if (rows.length === 100)
       await ctx.scheduler.runAfter(0, internal.articleImportKeys.discard, args);
-  },
-});
-
-export const retire = internalMutation({
-  args: { articleId: v.id("articles"), userId: v.string() },
-  handler: async (ctx, args) => {
-    if (await ctx.db.get("articles", args.articleId)) return;
-    if (await retireImportKeys(ctx, args.userId, args.articleId))
-      await ctx.scheduler.runAfter(0, internal.articleImportKeys.retire, args);
   },
 });

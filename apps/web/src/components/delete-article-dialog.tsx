@@ -16,7 +16,7 @@ const counted = (count: number, noun: string) =>
 
 const LIST = new Intl.ListFormat("en", { type: "conjunction" });
 
-function ownMarks(preview: Preview) {
+function ownMarks(preview: Preview, unsent: number) {
   if (preview.partial)
     return "This also deletes all your highlights, notes, saved answers, rating and reflections in it.";
   const marks = [
@@ -26,9 +26,8 @@ function ownMarks(preview: Preview) {
     ...counted(preview.reflections, "reflection"),
     ...(preview.impressions ? ["your rating and comments"] : []),
   ];
-  return marks.length
-    ? `This also deletes ${LIST.format(marks)}.`
-    : "You have no highlights or notes in it.";
+  if (marks.length) return `This also deletes ${LIST.format(marks)}.`;
+  return unsent ? null : "You have no highlights or notes in it.";
 }
 
 function sources(preview: Preview) {
@@ -52,6 +51,7 @@ export function DeleteArticleDialog({
   articleId,
   title,
   isBook,
+  unsent,
   returnFocus,
   onClose,
   onDeleted,
@@ -59,6 +59,7 @@ export function DeleteArticleDialog({
   articleId: Id<"articles">;
   title: string;
   isBook: boolean;
+  unsent: number;
   returnFocus?: RefObject<HTMLElement | null>;
   onClose: () => void;
   onDeleted: () => void;
@@ -69,6 +70,7 @@ export function DeleteArticleDialog({
   const [error, setError] = useState("");
   const latest = useQuery(api.articles.deletionPreview, { articleId });
   const preview = confirmed ?? latest;
+  const own = preview ? ownMarks(preview, unsent) : null;
   const deleting = confirmed !== null;
   const removeArticle = useMutation(api.articles.remove);
   useModalDialog(dialogRef, true, returnFocus);
@@ -76,6 +78,10 @@ export function DeleteArticleDialog({
   const kind = isBook ? "book" : "article";
 
   const confirm = async (seen: Preview) => {
+    if (navigator.onLine === false) {
+      setError(`Reconnect to delete this ${kind}.`);
+      return;
+    }
     setConfirmed(seen);
     setError("");
     try {
@@ -115,7 +121,14 @@ export function DeleteArticleDialog({
         </p>
         {preview ? (
           <>
-            <p>{ownMarks(preview)}</p>
+            {own && <p>{own}</p>}
+            {unsent > 0 && (
+              <p>
+                {unsent === 1
+                  ? "1 change on this device was not sent yet. It is deleted too."
+                  : `${unsent} changes on this device were not sent yet. They are deleted too.`}
+              </p>
+            )}
             <p>
               Your reading time and the words you looked up stay.{" "}
               {sources(preview)}

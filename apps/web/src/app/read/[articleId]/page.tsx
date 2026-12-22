@@ -108,7 +108,7 @@ import {
 import { nextSpeed } from "@/lib/listen-speed";
 import { defaultColor, type MarkColor, markColor } from "@/lib/mark-colours";
 import { useOffline } from "@/lib/offline/context";
-import { isOfflineTempId } from "@/lib/offline/overlay";
+import { isOfflineTempId, unsentWork } from "@/lib/offline/overlay";
 import { paragraphGeometry } from "@/lib/paragraph-geometry";
 import {
   getArticleBody,
@@ -2079,6 +2079,7 @@ export default function ReadPage() {
           articleId={articleKey}
           title={article.title}
           isBook={isBook}
+          unsent={unsentWork(offline.outbox, articleId)}
           returnFocus={menuButtonRef}
           onClose={() => setConfirmingDelete(false)}
           onDeleted={handleDeleted}
