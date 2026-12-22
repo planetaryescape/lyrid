@@ -15,7 +15,7 @@ The article stays the record. A clip is a cache of the article's words in a voic
 
 ## Who it's for
 
-The first user is BK, who wants to listen to an article instead of reading it, on a walk or with his eyes tired. Then every invited reader with an OpenRouter key. A reader without one keeps the device voice, named as such (D-TTS-013).
+The first user is the owner, who wants to listen to an article instead of reading it, on a walk or with his eyes tired. Then every invited reader with an OpenRouter key. A reader without one keeps the device voice, named as such (D-TTS-013).
 
 ## The listening loop
 

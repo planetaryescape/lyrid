@@ -8,7 +8,7 @@ Checked against `origin/main` 8d7408a (branch `fix/flaky-fanout`). No failure re
 
 - 300 sequential runs of `bunx vitest run convex/background.test.ts`, no other load: 300 pass, 0 fail.
 - Six full backend suites (`bunx vitest run`) in parallel, each in a loop, with the machine at load average about 600: at least 197 full-suite runs failed. The failures were 5s timeouts in `account`, `isolation`, `access`, `catchUp`, `importPdf` and others. None was in `background.test.ts`, and the exact pass count was not recorded before the loop was stopped.
-- 100 sequential runs through `agent-work run -- bunx vitest run convex/background.test.ts --maxWorkers=4`: 100 pass, 0 fail.
+- 100 sequential runs through `bunx vitest run convex/background.test.ts --maxWorkers=4`: 100 pass, 0 fail.
 
 ## What the test depends on
 

@@ -62,4 +62,4 @@ The root `bun run test` command runs the offline evaluator safety and pairing te
 
 ## First pilot status
 
-The first paired attempt on 2026-10-29 did not produce answers: both arms for `colossians-2-whole` ended in `dispatch_failed` before response or token-usage telemetry was recorded. The general `OpenRouter API` 1Password item still returned HTTP 401 when checked again at 18:10 UTC; an active item name is pending. The app's encrypted saved credential completed the live release smoke and remains inside the app. No reasoning or source-support comparison can be made from the failed operator run.
+The first paired attempt on 2026-10-29 did not produce answers: both arms for `colossians-2-whole` ended in `dispatch_failed` before response or token-usage telemetry was recorded. The operator key returned HTTP 401. No reasoning or source-support comparison can be made from the failed operator run.

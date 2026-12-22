@@ -164,15 +164,12 @@ import XCTest
   }
 
   func testPublisherArticleCanBeSavedAndReopenedOffline() async throws {
-    try XCTSkipUnless(ProcessInfo.processInfo.environment["MARGINALIA_PUBLISHER_CHECK"] == "1")
-    let url = try XCTUnwrap(
-      URL(
-        string:
-          "https://adventistbiblicalresearch.org/articles/the-role-of-gods-moral-law-including-sabbath-in-the-new-covenant"
-      ))
+    let address = ProcessInfo.processInfo.environment["MARGINALIA_PUBLISHER_URL"]
+    try XCTSkipIf(address == nil)
+    let url = try XCTUnwrap(address.flatMap(URL.init(string:)))
     let story = try await Story.collect(url)
     XCTAssertGreaterThan(story.wordCount, 10_000)
-    XCTAssertTrue(story.title.localizedCaseInsensitiveContains("covenant"), story.title)
+    XCTAssertFalse(story.title.isEmpty)
     let shelf = Library(directory: directory)
     try shelf.add(story)
     XCTAssertEqual(Library(directory: directory).stories.first?.paragraphs, story.paragraphs)

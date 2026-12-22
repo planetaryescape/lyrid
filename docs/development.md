@@ -22,7 +22,7 @@ Get the app running with [the README](../README.md#run-locally) first. Use your 
 
 Only deployment URLs belong in public web variables. Never prefix provider keys with `NEXT_PUBLIC_`, put secrets in docs, or commit a populated environment file. Use your password manager to inject secrets, or an ignored local env file.
 
-The web app uses `/api/auth/*` and authenticated Convex queries. For answers, the [reader](../apps/web/src/lib/reader-transport.ts) first tries the Convex site with a bearer token. It uses the same-origin `/api/reader/*` proxy if the request has not started or the server rejects it before generation. A failed connection after dispatch requires a manual retry to avoid duplicate charges. Use a separate backend with disposable content for owner setup tests. [The rollout guide](operations.md#roll-out-owner-authentication) explains claiming and credential recovery limits. Local `convex-test` fixtures exercise authentication without enrolling a real owner.
+The web app uses `/api/auth/*` and authenticated Convex queries. For answers, the [reader](../apps/web/src/lib/reader-transport.ts) first tries the Convex site with a bearer token. It uses the same-origin `/api/reader/*` proxy if the request has not started or the server rejects it before generation. A failed connection after dispatch requires a manual retry to avoid duplicate charges. Use a separate backend with disposable content for owner setup tests. [The rollout guide](operations.md#moving-an-existing-installation-to-owner-accounts) explains claiming and credential recovery limits. Local `convex-test` fixtures exercise authentication without enrolling a real owner.
 
 ## Enable AI
 

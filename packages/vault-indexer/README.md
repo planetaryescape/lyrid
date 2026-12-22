@@ -30,7 +30,7 @@ HTTP hash handling and account cleanup are integrated in this candidate. No live
 2. From `packages/backend`, explicitly start the internal migration driver on the verified deployment:
 
    ```sh
-   bunx convex run --deployment stoic-hare-718 --codegen disable vaultFiles:runBackfill '{"userId":"default_user"}'
+   bunx convex run --deployment your-deployment --codegen disable vaultFiles:runBackfill '{"userId":"default_user"}'
    ```
 
    Programmatic references use `internal.vaultFiles.runBackfill`; Convex CLI function names use `vaultFiles:runBackfill`, with no `internal:` prefix. The command does not push/deploy code. Verify the target deployment before running it.
@@ -40,13 +40,13 @@ HTTP hash handling and account cleanup are integrated in this candidate. No live
 3. Check completion with a lightweight internal query:
 
    ```sh
-   bunx convex run --deployment stoic-hare-718 --codegen disable vaultFiles:backfillStatus '{"userId":"default_user"}'
+   bunx convex run --deployment your-deployment --codegen disable vaultFiles:backfillStatus '{"userId":"default_user"}'
    ```
 
    Wait for `complete: true`; `afterPath` is a string or `null`, including an empty vault. For manual single-step recovery, the exact command is:
 
    ```sh
-   bunx convex run --deployment stoic-hare-718 --codegen disable vaultFiles:backfill '{"userId":"default_user"}'
+   bunx convex run --deployment your-deployment --codegen disable vaultFiles:backfill '{"userId":"default_user"}'
    ```
 
    Its programmatic reference is `internal.vaultFiles.backfill`. Each invocation advances one indexed file using at most two chunk-document seeks, then saves its cursor atomically. Stop/restart freely. Replacement/deletion and old append uploads update manifests in the same transaction, so a resumed/racing backfill cannot overwrite them. Leave tombstones intact.

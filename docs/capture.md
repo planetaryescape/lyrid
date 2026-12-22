@@ -148,7 +148,7 @@ delivery classification, the identity-preserving outbox and JSON fixtures in
 `packages/capture/fixtures`. The extension consumes it directly; browser
 storage, permissions and UI stay in `apps/chromium-extension`.
 
-The delivery layer still uses Effect 4.1.5, as Guide's contribution chose. It
+The delivery layer still uses Effect 4.1.5, as the original contribution chose. It
 was kept on evidence: the code is small, tested through real HTTP and storage
 seams, and its typed failure handling is the part of the extension least worth
 rewriting. It costs about 126 KB of the 219 KB of JavaScript; that has no

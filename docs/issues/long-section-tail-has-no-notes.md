@@ -10,7 +10,7 @@ Status: done, 2026-12-14. Found the same day in the review of [PR #144](https://
 
 ## What it does to stored data
 
-A text whose 12th section fits is cut exactly as before, so its stored rows do not change. On 2026-12-14 that was every text in the live library: 8 articles had more than 120,000 characters, the longest section was 28,877 characters, and the old and the new cut gave the same sections for each. The library held 27 pass rows for 9 articles and no shared reading of a section.
+A text whose 12th section fits is cut exactly as before, so its stored rows do not change.
 
 For a text whose cut does change, nothing is moved:
 
