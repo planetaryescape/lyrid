@@ -57,4 +57,4 @@ For a real-browser layout check, run `bun scripts/listen-follow-fixture.ts` and 
 
 `packages/backend/scripts/evaluate-narration.ts` exports `evaluateNarration(targets, outputPath, fixtureName?)` for a private authenticated harness supplying the reader's existing Quick chain. It is not a standalone credential loader. Do not commit target objects, provider keys or session identities with evaluation reports.
 
-Read the [research](../research/spoken-narration.md) for the reuse decision and source links. The reusable global skill is `~/.dotfiles/.skills/spoken-narration/SKILL.md`; it is not an application runtime dependency.
+Read the [research](../research/spoken-narration.md) for the reuse decision and source links.

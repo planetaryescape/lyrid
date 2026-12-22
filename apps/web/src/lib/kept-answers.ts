@@ -114,12 +114,12 @@ function bodyMatches(bodyHtml: string, thread: Doc<"companionThreads">) {
 /**
  * Whether a note is a copy of an answer the old "Add to notes" button made.
  * The copy has no marker, only a shape (one <h3>, then only <p> blocks), and
- * BK's own notes can take that shape too: the editor allows level-3 headings,
+ * The reader's own notes can take that shape too: the editor allows level-3 headings,
  * and "Explain" is as good a heading as any. So neither the shape nor the
  * heading and passage decide authorship. A note counts as Lyrid's only
  * when its body text is the assistant transcript of a thread saved on the same
  * passage with that heading, which every answer had before answers became
- * temporary. A copy whose thread was since deleted reads as BK's own note: it
+ * temporary. A copy whose thread was since deleted reads as the reader's own note: it
  * stays visible, just not folded.
  */
 export function legacyAnswer(
@@ -146,7 +146,7 @@ interface SplitNotes {
   answers: KeptAnswer[];
 }
 
-/** BK's own notes, and separately everything Lyrid said that he kept. */
+/** The reader's own notes, and separately everything Lyrid said that they kept. */
 export function splitNotes(
   notes: Doc<"userNotes">[],
   threads: Doc<"companionThreads">[],

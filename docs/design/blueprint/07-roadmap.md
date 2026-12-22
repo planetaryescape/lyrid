@@ -2,13 +2,13 @@
 
 ## Build philosophy
 
-- Skateboard → scooter → bicycle → motorbike → car. Each rung is a working, deployed Marginalia that BK uses the same day and that feels better in one way he'd notice.
-- Each rung fits one working session and ships to https://reader.bhekani.com through `docs/operations.md`. Frontend-only rungs deploy with Vercel. A rung that touches Convex takes a snapshot first and needs BK's approval before the backend deploy.
+- Skateboard → scooter → bicycle → motorbike → car. Each rung is a working, deployed Marginalia that the owner uses the same day and that feels better in one way he'd notice.
+- Each rung fits one working session and ships to https://reader.bhekani.com through `docs/operations.md`. Frontend-only rungs deploy with Vercel. A rung that touches Convex takes a snapshot first and needs the owner's approval before the backend deploy.
 - At most two new unknowns per rung. A rung that needs a third is split.
 - Stop after any rung and the app is whole: no half-migrated screens, no two button systems on one page.
 - A rung added later gets a letter (3b), so cited numbers keep their meaning.
 - "Tests pass" is required but never enough on its own. "It behaves as specified" isn't enough either. A rung is done when it passes the design gate in [02](02-design-concept.md#the-design-gate) (D-DES-027).
-- Every rung starts with a comp or HTML prototype of its screens and moments, in Night and Paper at 1440×900 and 390×844, approved by BK before code.
+- Every rung starts with a comp or HTML prototype of its screens and moments, in Night and Paper at 1440×900 and 390×844, approved by the owner before code.
 
 ## Status and order
 
@@ -32,9 +32,9 @@
 | 5c | It learns what I'd read | Live at `23b75b6`: taste profile built (26 signals). No feed or tag-merge suggestion qualifies yet, and no deferred articles exist, so the pre-annotation lift isn't measurable yet (`preAnnotate:preAnnotationReport`) |
 | 5d | My ideas, connected | Done: live at `09a1e2c`, edge polish `0f4c280` |
 | 6 | Settings are quiet | Done: live at `e1c0e30` |
-| 7 | It flies | Live at `a4e3fb7`: title morph seen live (320 ms). Finishing and the sweep checked only in a harness; finishing and the sweep later seen live; Safari and the installed PWA still need BK's hand check (sign-in) |
+| 7 | It flies | Live at `a4e3fb7`: title morph seen live (320 ms). Finishing and the sweep checked only in a harness; finishing and the sweep later seen live; Safari and the installed PWA still need the owner's hand check (sign-in) |
 
-Build in the order of the table (D-DES-052). Letters keep the numbers already cited; the order, not the number, is the sequence. The product questions that gated rungs are all answered except Q3 and Q4, which BK answers before rung 4. Spikes: S6 before 2f, S9 before 2c, S3 before 3, S5 before 3c, S7 and S8 before 3b, S1 before 7. S3 and S5 are done.
+Build in the order of the table (D-DES-052). Letters keep the numbers already cited; the order, not the number, is the sequence. The product questions that gated rungs are all answered except Q3 and Q4, which the owner answers before rung 4. Spikes: S6 before 2f, S9 before 2c, S3 before 3, S5 before 3c, S7 and S8 before 3b, S1 before 7. S3 and S5 are done.
 
 Two fixes shipped outside the rungs and stay: the notes pane no longer blocks the article (D-DES-050), and choosing a time keeps going through every article that fits (D-DES-031).
 
@@ -123,7 +123,7 @@ Two fixes shipped outside the rungs and stay: the notes pane no longer blocks th
 
 **Promise:** "When I don't know a word or a claim, I find out right here and carry on reading, and nothing is kept unless I choose."
 
-**Build:** [03 Passage menu](03-reader.md#passage-menu) and [Ask about this article](03-reader.md#ask-about-this-article). Each tool gets only its context budget plus the summary as background ([03 What each tool sees](03-reader.md#what-each-tool-sees), D-DES-054). Every Define lookup is recorded for the dictionary whether or not it's kept (D-DES-058). Kept answers carry a source marker so the notes pane can tell them from BK's own notes (deferred from 2a). Answers in the margin column (Ask-about-article answers at the top of the margin; on phones, in the flow). Session-scoped answer storage keyed by article, surviving refresh and cleared when the article closes. **Keep** writes the existing saved-thread record. The passage menu ordered by hand. Length discipline in the tool prompts (backend snapshot and deploy).
+**Build:** [03 Passage menu](03-reader.md#passage-menu) and [Ask about this article](03-reader.md#ask-about-this-article). Each tool gets only its context budget plus the summary as background ([03 What each tool sees](03-reader.md#what-each-tool-sees), D-DES-054). Every Define lookup is recorded for the dictionary whether or not it's kept (D-DES-058). Kept answers carry a source marker so the notes pane can tell them from the owner's own notes (deferred from 2a). Answers in the margin column (Ask-about-article answers at the top of the margin; on phones, in the flow). Session-scoped answer storage keyed by article, surviving refresh and cleared when the article closes. **Keep** writes the existing saved-thread record. The passage menu ordered by hand. Length discipline in the tool prompts (backend snapshot and deploy).
 
 **Design:** the approved rung 2b comp (Define, After a refresh, Kept).
 
@@ -137,7 +137,7 @@ Two fixes shipped outside the rungs and stay: the notes pane no longer blocks th
 
 ## Rung 2g: "It remembers how I read"
 
-**Previously:** visits, sessions and offer outcomes are recorded (`readingActivity`, `sessions`, `articleInteractions`), but not where BK lingers, and feeds have no outcome counts.
+**Previously:** visits, sessions and offer outcomes are recorded (`readingActivity`, `sessions`, `articleInteractions`), but not where the owner lingers, and feeds have no outcome counts.
 **Now:** time per paragraph is sampled while reading, and per-feed outcomes are counted. Nothing new to look at yet; the history starts accruing now because it can't be filled in later (D-DES-057).
 
 **Promise:** "From today, Marginalia remembers how I read, so the stats and taste it builds later start from real history."
@@ -238,7 +238,7 @@ Two fixes shipped outside the rungs and stay: the notes pane no longer blocks th
 ## Rung 2f: "It reads alongside me, and doesn't repeat itself"
 
 **Previously:** annotation runs once, at import.
-**Now:** a second pass runs as BK reads, ahead of where he is, informed by what he has marked and asked, and only when something relevant has changed since the last pass.
+**Now:** a second pass runs as the owner reads, ahead of where he is, informed by what he has marked and asked, and only when something relevant has changed since the last pass.
 
 **Promise:** "The margin fills in ahead of me as I read, and it costs nothing when nothing has changed."
 
@@ -306,7 +306,7 @@ Two fixes shipped outside the rungs and stay: the notes pane no longer blocks th
 ## Rung 5b: "Your reading, seen"
 
 **Previously:** "This week" shows a few charts and counters; looked-up words aren't findable anywhere.
-**Now:** a room of its own, Your reading, with stats as real graphics and a dictionary of every word BK looked up.
+**Now:** a room of its own, Your reading, with stats as real graphics and a dictionary of every word the owner looked up.
 
 **Promise:** "I can see how I read and what I'm drawn to, and every word I learned is in my own dictionary."
 
@@ -321,13 +321,13 @@ Two fixes shipped outside the rungs and stay: the notes pane no longer blocks th
 ## Rung 5c: "It learns what I'd read"
 
 **Previously:** picks rank by fit, recency and Saved; long articles are annotated only when they come up.
-**Now:** a taste model from recorded behaviour ranks picks and annotates likely reads ahead of time; Sources quietly suggests feeds BK almost always skips; tag merges are suggested.
+**Now:** a taste model from recorded behaviour ranks picks and annotates likely reads ahead of time; Sources quietly suggests feeds the owner almost always skips; tag merges are suggested.
 
 **Promise:** "What it offers me feels like what I'd choose, and it stops wasting effort on things I never read."
 
-**Build:** taste from finishes, dwell, skips, Another presses, ratings, loves and tags (D-DES-057); ahead-of-time annotation for likely reads (D-DES-056); feed suggestions; tag-merge suggestions (D-DES-059). Every suggestion is BK's to accept.
+**Build:** taste from finishes, dwell, skips, Another presses, ratings, loves and tags (D-DES-057); ahead-of-time annotation for likely reads (D-DES-056); feed suggestions; tag-merge suggestions (D-DES-059). Every suggestion is the owner's to accept.
 
-**Done when:** pre-annotated articles are opened at a measurably higher rate than a random sample; no suggestion acts without BK.
+**Done when:** pre-annotated articles are opened at a measurably higher rate than a random sample; no suggestion acts without the owner.
 
 **Tier:** Full (ranking and cost behaviour).
 
@@ -338,7 +338,7 @@ Two fixes shipped outside the rungs and stay: the notes pane no longer blocks th
 
 **Promise:** "I can see how my ideas connect, follow one to the next, and think by writing right there."
 
-**Build:** an edges query from what exists (embedding nearness over notes, highlights, kept answers and vault chunks; shared tags; same article; Marginalia connections; BK's own links, a new additive table). A local layout of about 15 nodes (d3-force or the dagre setup from rung 2e, whichever reads better). Edge reasons generated on selection only. A side panel to read, reply and create a connected note. Search to recentre. The list as a toggle. Backend snapshot and deploy.
+**Build:** an edges query from what exists (embedding nearness over notes, highlights, kept answers and vault chunks; shared tags; same article; Marginalia connections; the owner's own links, a new additive table). A local layout of about 15 nodes (d3-force or the dagre setup from rung 2e, whichever reads better). Edge reasons generated on selection only. A side panel to read, reply and create a connected note. Search to recentre. The list as a toggle. Backend snapshot and deploy.
 
 **Design:** comp of the graph centred on a note, an edge selected with its reason, and a new connected note, in Night and Paper at both widths.
 

@@ -10,34 +10,34 @@ For each spike, record what was tried, the result, the date and the conclusion u
 | S2 | Margin layout under load: with every annotation shown as a sidenote, how are collisions resolved at 1280 px and 1440 px, how much reflow and scroll jank does a 100+ paragraph article cause, and does in-flow unfolding on a phone keep the reading place? | Sidenotes are the concept's main bet (D-DES-019, D-DES-026). A crowded or janky margin defeats it. | [03](03-reader.md#the-margin) | Rung 2 |
 | S3 | Does prefetching `suggestions.forWindow` on hover or focus of a time choice bring perceived wait under 150 ms? Is a layout skeleton better than the current loader for the first sign-in load? | Choosing time is the desk's core action. The 2026-10-15 pass measured 0.47–1.1 s per window. | [04](04-desk.md#choosing-time) | Rung 3 |
 | S4 | When scrolled to the end of an article at 1440×900, does the top progress bar reach the end? In the 2026-10-16 audit it stayed at about a fifth of the width after an automated scroll. It may be an artifact of the automation. | If it's real, the finishing moment is broken. If not, no action. | [03](03-reader.md#finishing) | Rung 1 |
-| S5 | How long does topic search take today from the last keystroke to the first result, and how fast can the first card appear from search alone? | The first card must land before BK bounces (D-DES-036). | [04](04-desk.md#topic-search-the-second-way-in) | Rung 3 |
+| S5 | How long does topic search take today from the last keystroke to the first result, and how fast can the first card appear from search alone? | The first card must land before the owner bounces (D-DES-036). | [04](04-desk.md#topic-search-the-second-way-in) | Rung 3 |
 | S6 | What fingerprint tells cheaply whether anything relevant changed since an article was last annotated, and what does a reading-time pass cost per article? | The pass must cost nothing when nothing changed (D-DES-046). | [03](03-reader.md#reading-alongside) | Rung 2c |
 | S7 | Which PDF text extraction runs in Convex (or beside it) and keeps headings and paragraphs well enough to read and annotate? | PDFs become articles (D-DES-043). | [04](04-desk.md#bringing-your-own) | Rung 3b |
 | S8 | How should long documents be split (PDF outline, headings, fixed size), what does indexing a book cost in embeddings, and how well does searching within one document find the passages a question needs? | Books and long PDFs (D-DES-055). | [03](03-reader.md#books-and-long-documents) | Rung 3b |
-| S9 | What embedding similarity threshold maps a proposed tag onto an existing tag or alias without merging distinct topics, measured on BK's library and vault tags? | The tag vocabulary must resist growth without blurring topics (D-DES-059). | [02](02-design-concept.md#tags) | Rung 2c |
+| S9 | What embedding similarity threshold maps a proposed tag onto an existing tag or alias without merging distinct topics, measured on the owner's library and vault tags? | The tag vocabulary must resist growth without blurring topics (D-DES-059). | [02](02-design-concept.md#tags) | Rung 2c |
 
-## Product questions for BK
+## Product questions for the owner
 
 | # | Question | Status |
 |---|---|---|
-| Q1 | Is "Print, pencil and pen" the concept? The author speaks in print, Marginalia in pencil, you in your own pen. Or is there a different idea of what Marginalia is to you? | Answered by BK 2026-10-16: yes, "Print, pencil and pen" (D-DES-029) |
-| Q2 | Which reading products or physical objects do you admire, and for what? No references were recorded. | Answered by BK 2026-10-16: Tufte / gwern.net sidenotes, iA Writer and Things 3. Readwise Reader stays the dense counterexample (D-DES-029) |
-| Q3 | Navigation: three rooms (Desk, Library, Notes), with Saved as a Library shelf and This week as Notes → Your week? | Answered by BK 2026-10-16: yes, four rooms, Desk, Library, Notes and Your reading (D-DES-061) |
-| Q4 | Sources, Account and Readers grouped as Settings behind the account menu? | Answered by BK 2026-10-16: yes, behind the avatar (D-DES-061) |
-| Q5 | On a phone, should a margin note unfold under its paragraph instead of opening a bottom sheet? | Answered by BK 2026-10-16: unfold under the paragraph (D-DES-030) |
-| Q6 | On wide screens, should margin notes always show as quiet sidenotes, or stay hidden behind markers until you click? | Answered by BK 2026-10-16: always shown, quietly (D-DES-030) |
-| Q7 | Should the interface stop using your pen colour for links, buttons, drop caps and progress, so the pen colour only marks your own highlights and notes? | Answered by BK 2026-10-16: yes (D-DES-029) |
-| Q8 | Hide keycap hints by default (`?`, tooltips and holding a modifier reveal them)? | Answered by BK 2026-10-16: hide; reveal on `?` or holding Alt (D-DES-030) |
-| Q9 | Remove the GitHub link from the header and the reader toolbar? | Answered by BK 2026-10-16: yes; it moves to the account page footer (D-DES-029) |
-| Q10 | The decorative drop cap is on by default (`dropCap: "text"` in `@planetaryescape/reader`) and drawn in the pen colour. Should it default to off, or be drawn in ink? | Answered by BK 2026-10-16: drawn in ink, on by default, kept as a reader setting (D-DES-029) |
-| Q11 | Move "Re-annotate with latest vault" into the article's overflow menu? | Answered by BK 2026-10-16: yes (D-DES-029) |
-| Q12 | When you choose a time, should the pick appear on the desk itself instead of on a separate full-screen page? | Answered by BK 2026-10-16: on the desk, in the main slot (D-DES-030) |
-| Q13 | Should Up next leave the desk entirely, so the desk is only the question, the slot and search? Three rows are a small queue, which is what D-DES-033 avoids. | Answered by BK 2026-10-16: remove Up next from the desk; it lives in Library (D-DES-035) |
-| Q14 | With a time chosen, should a topic search offer only articles that fit it? | Decided by Claude, delegated by BK 2026-10-16: yes (D-DES-052) |
-| Q15 | When no article on a topic fits the time, should it say so and offer the shortest on that topic? | Decided by Claude, delegated by BK 2026-10-16: yes (D-DES-052) |
-| Q16 | Should Library keep the full list of topic matches for deliberate browsing? | Decided by Claude, delegated by BK 2026-10-16: yes (D-DES-052) |
-| Q17 | In the link menu, are "bookmark" and "add to reader" one action, Save for later into Marginalia's library? | Decided by Claude, delegated by BK 2026-10-16: one action, Save for later (D-DES-052) |
-| Q18 | Where does the Notes graph start when nothing is selected: the most recent note, or a search asking what BK is thinking about? | Open; blueprint assumes the most recent note, with search beside it (D-DES-062) |
+| Q1 | Is "Print, pencil and pen" the concept? The author speaks in print, Marginalia in pencil, you in your own pen. Or is there a different idea of what Marginalia is to you? | Answered by the owner 2026-10-16: yes, "Print, pencil and pen" (D-DES-029) |
+| Q2 | Which reading products or physical objects do you admire, and for what? No references were recorded. | Answered by the owner 2026-10-16: Tufte / gwern.net sidenotes, iA Writer and Things 3. Readwise Reader stays the dense counterexample (D-DES-029) |
+| Q3 | Navigation: three rooms (Desk, Library, Notes), with Saved as a Library shelf and This week as Notes → Your week? | Answered by the owner 2026-10-16: yes, four rooms, Desk, Library, Notes and Your reading (D-DES-061) |
+| Q4 | Sources, Account and Readers grouped as Settings behind the account menu? | Answered by the owner 2026-10-16: yes, behind the avatar (D-DES-061) |
+| Q5 | On a phone, should a margin note unfold under its paragraph instead of opening a bottom sheet? | Answered by the owner 2026-10-16: unfold under the paragraph (D-DES-030) |
+| Q6 | On wide screens, should margin notes always show as quiet sidenotes, or stay hidden behind markers until you click? | Answered by the owner 2026-10-16: always shown, quietly (D-DES-030) |
+| Q7 | Should the interface stop using your pen colour for links, buttons, drop caps and progress, so the pen colour only marks your own highlights and notes? | Answered by the owner 2026-10-16: yes (D-DES-029) |
+| Q8 | Hide keycap hints by default (`?`, tooltips and holding a modifier reveal them)? | Answered by the owner 2026-10-16: hide; reveal on `?` or holding Alt (D-DES-030) |
+| Q9 | Remove the GitHub link from the header and the reader toolbar? | Answered by the owner 2026-10-16: yes; it moves to the account page footer (D-DES-029) |
+| Q10 | The decorative drop cap is on by default (`dropCap: "text"` in `@planetaryescape/reader`) and drawn in the pen colour. Should it default to off, or be drawn in ink? | Answered by the owner 2026-10-16: drawn in ink, on by default, kept as a reader setting (D-DES-029) |
+| Q11 | Move "Re-annotate with latest vault" into the article's overflow menu? | Answered by the owner 2026-10-16: yes (D-DES-029) |
+| Q12 | When you choose a time, should the pick appear on the desk itself instead of on a separate full-screen page? | Answered by the owner 2026-10-16: on the desk, in the main slot (D-DES-030) |
+| Q13 | Should Up next leave the desk entirely, so the desk is only the question, the slot and search? Three rows are a small queue, which is what D-DES-033 avoids. | Answered by the owner 2026-10-16: remove Up next from the desk; it lives in Library (D-DES-035) |
+| Q14 | With a time chosen, should a topic search offer only articles that fit it? | Decided by Claude, delegated by the owner 2026-10-16: yes (D-DES-052) |
+| Q15 | When no article on a topic fits the time, should it say so and offer the shortest on that topic? | Decided by Claude, delegated by the owner 2026-10-16: yes (D-DES-052) |
+| Q16 | Should Library keep the full list of topic matches for deliberate browsing? | Decided by Claude, delegated by the owner 2026-10-16: yes (D-DES-052) |
+| Q17 | In the link menu, are "bookmark" and "add to reader" one action, Save for later into Marginalia's library? | Decided by Claude, delegated by the owner 2026-10-16: one action, Save for later (D-DES-052) |
+| Q18 | Where does the Notes graph start when nothing is selected: the most recent note, or a search asking what the owner is thinking about? | Open; blueprint assumes the most recent note, with search beside it (D-DES-062) |
 
 ### S4 result (2026-10-16)
 
@@ -148,7 +148,7 @@ Conclusion:
 
 #### Cleanup and caveats
 
-Everything injected was removed by a full reload (verified: 0 clone nodes and 0 prototype wrappers after reload). No notes, highlights, ratings or finishes were written. Four articles were opened, one of them several times. Production showed the signed-out screen once mid-run, then recovered after a reload with the same profile (the session in the profile was still valid). Prototype code and raw outputs are in the scratchpad (`/private/tmp/claude-501/-Users-bhekanik-code-planetaryescape-marginalia/ea7c940c-dd4b-4eb6-9d8b-27b90f1e0199/scratchpad/s2/`: `proto.js`, `phone.js`, `rec.js`, `m1280.txt`, `m1440b.txt`).
+Everything injected was removed by a full reload (verified: 0 clone nodes and 0 prototype wrappers after reload). No notes, highlights, ratings or finishes were written. Four articles were opened, one of them several times. Production showed the signed-out screen once mid-run, then recovered after a reload with the same profile (the session in the profile was still valid).
 
 # Marginalia design spikes S3 and S5
 
@@ -239,72 +239,18 @@ I estimate stage 5 is most of the 6.7–8.8 s, because it is the only stage that
 
 The current search takes 6.7–8.8 s from the last keystroke, and the model call is the likely cause. Adding `Server-Timing` first is cheap and would confirm the split before any redesign. Then build the search-only path behind a flag and compare its first-result time to the target above.
 
-## S9 and S6 spikes (aggregate only, no titles, notes, tag names or URLs)
+## S9 and S6 spikes
 
-Code read at `origin/main` d1d580f (`marginalia-deploy` worktree). Data read with `convex data ... --format jsonl` into the session scratchpad, not the repo. No mutations, no commits.
+The measurements used a private library and are not published here.
 
-### S9 result (2026-10-16)
-
-**Blocker: no embedding key.** The 1Password item "OpenAI API" exists, but its `OPENAI_API_KEY` and `credential` fields are empty (read with `op read` and `op item get --reveal`; length 0). No `OPENAI_API_KEY` or OpenRouter variable is set in the environment. I made no embedding calls and spent $0. The only embeddings available are the stored 1536-dimension `noteChunks.embedding` vectors, which embed note content, not tag names. So the precision/recall of *name* embeddings at 0.70 to 0.95 is **not measured**. Ollama has only chat models, and a different embedding space would not transfer a threshold.
-
-**What the data shows (1,772 chunks, 1,496 with tags):**
-- 120 distinct tags. 82 contain `/` (hierarchical paths) and 26 start with `#`. 62 of 120 appear on exactly one note.
-- Per-note frequency is steeply skewed: top tags cover 160, 140, 138, 79, 66, 62, 58, 55 notes, then it falls under 20 by rank 17.
-- Most of these are not a topic vocabulary. They are vault structure (archive/area/project/resource folders, daily/meeting markers) plus a smaller set of real topics. The seed list needs a filter before it becomes a topic vocabulary, for example "leaf of the path, minus structural roots".
-- String near-duplicates after lowercasing, stripping `#` and punctuation, and singularising:
-  - Full path equal: 6 groups covering 13 tags (`#x` vs `x`, `knowledge-management` vs `knowledgemanagement`, `resource` vs `resources`).
-  - Same last path segment: 21 groups covering 55 of 120 tags, collapsing to 86 distinct leaves. The same leaf appears under different roots (for example `areas/x`, `resources/x`, `#x`).
-- That is a different problem from "llm"/"llms". The seed's duplicates are mostly hierarchy and prefix variants, and plain string normalisation resolves them without any embedding.
-
-**Proxy test (weak, reported only for completeness).** I built 23 same and 25 different tag pairs from real tags, 4 further pairs dropped because a tag is absent. The first score was the cosine of the tags' content-centroids, which says nothing about name similarity. Precision/recall: at 0.70 P=0.50, R=0.26; at 0.75 P=0.33, R=0.13; at 0.80 P=0.38, R=0.13; at 0.90 P=0.25, R=0.04. Same-median cosine was 0.63 against 0.39 for different. Notes that share one tag set give 1.0 for unrelated tags. So centroids cannot stand in for names, and I ignore these numbers for the threshold.
-
-String normalisation alone (lowercase, strip `#` and punctuation, singularise, compare last path segment) matched 21 of 23 same pairs and falsely merged 1 of 25 different pairs. The false merge was the same leaf under two parents (a work-area prefix on one and none on the other), which is arguably the owner's call.
-
-**Conclusion.** Normalise first: it is cheap, deterministic, and catches most of the seed's duplicates. Run the embedding check only for what survives normalisation.
-
-**Recommendation**
-1. Pipeline: normalise (lowercase, strip `#`, split on `/` and keep the leaf, strip punctuation and hyphens, singularise) → exact match against tags and aliases → embedding check.
-2. Embed `name + one-line description` for each tag, not the bare name. Short single tokens (`llm`, `ai`) sit in a crowded neighbourhood in text-embedding-3-small, and hiring/interviewing-type pairs are the case where a description helps separate them. Bare names are unverified. Test both once a key exists.
-3. Threshold (unmeasured prior, not a result): auto-merge at >= 0.90, queue for owner confirmation between 0.80 and 0.90, treat as new below 0.80. Rung 2c should ship the thresholds as config, plus the queue, rather than a hard-coded merge.
-4. To close S9: a key in 1Password, then embed about 120 tags plus descriptions (under 5k tokens, under $0.001), score the labelled pairs, and fill in P/R from 0.70 to 0.95. I can rerun this with the same pairs.
-
-### S6 result (2026-10-16)
-
-**What the context builder reads** (`packages/backend/convex/lib/marginaliaContext.ts` at d1d580f):
-- Article text capped at 120,000 chars (`MAX_ARTICLE_CHARS`), split into up to 12 sections (min 3,000 chars each). Each section is embedded and vector-searched in `noteChunks` (8 per section, floor 0.5, max 12 chunks, max 2 per note) and in `userNotes`, `highlights` and `companionThreads` (5 per section, floor 0.45, max 5 of each, other articles only).
-- Plus the reader's own highlights, notes and threads on this article (10/10/8 caps), and today's date, publish date and source.
-- The vault search is per library (`userId` filter), and nothing in the context depends on the article's annotation status.
-
-**Which signals change what the model sees**
-- Change the output: new or edited `userNotes` (has `updatedAt`), `companionThreads` (`updatedAt`; a kept thread has `keptAt`), new highlights on this article, and newly indexed vault chunks (`noteChunks.indexedAt`).
-- Change often but rarely matter: library article count (an import adds an article but only matters if it is related; its notes and highlights are not yet there); `userNotes`/threads on unrelated topics.
-- Gaps: `highlights` has `createdAt` only, no `updatedAt`, so edits and deletions are invisible to a max-timestamp; pair it with a count. `noteChunks` deletions have the same problem.
-
-**Recommendation: two layers.**
-1. Cheap gate (decides whether to run retrieval at all), stored on `articles`: `marginaliaFingerprint { notesMax, threadsMax, highlightsMax, highlightsCount, vaultIndexedMax, passAt }`, a handful of numbers read from existing indexes (`by_user_recent` on notes). Skip if equal. Not a library article count.
-2. Precise gate (runs after retrieval, still before the model call): hash the *ids retrieved* for the upcoming section (sorted vault chunk ids, note ids, highlight ids, thread ids plus their `updatedAt`), compare with `articles.marginaliaContextHash`. This catches the case where the fingerprint moved but the retrieval for this section did not. Retrieval costs embeddings only (about $0.02 per 1M tokens, negligible).
-- Store both on `articles` (or a small `marginaliaPasses` table if per-section state is wanted, which I recommend for per-section triggers: key by `articleId + sectionIndex`).
-
-**Cost of today's import call** (default annotations chain is `openrouter:anthropic/claude-haiku-5.5`, then `anthropic:claude-haiku-5-5`, then `openai:gpt-6-luna`; `lib/providers.ts`, `ROLE_DEFAULTS`). Prices are not in the code. From the claude-api skill model table (cached 2026-10-06): Haiku 5.5 $0.10 in / $0.50 out per 1M tokens up to a 100K-token prompt ($0.50/$2.50 beyond), Sonnet 5.5 $2 / $10. OpenRouter adds its own fee, which I did not model.
-- Article length (2,188 articles with content; 2,032 with 100+ words, the annotation floor): median 1,358 words, 75th percentile 2,338, 90th 3,910, 99th 11,230; about 6.0 chars/word in the stored text; 8 articles exceed the 120k-char cap.
-- Token estimates: chars/4. System prompt 3,366 chars (about 840 tokens). Context 1.8k tokens typical (4 vault chunks of about 1,260 chars mean plus 3 short items) to 5.2k tokens full. Output assumed 1.5k visible plus 2k adaptive-thinking tokens (an assumption: I did not measure real output usage).
-- Input tokens per article: mean 5.7k (typical context) to 9.2k (full), p90 8.8k to 12.2k, max 33k to 36k.
-- Cost per article on Haiku 5.5: about $0.0023 mean to $0.0027 (full context), max $0.005. Backlog of 2,032 articles: about $4.70 to $5.40. Sonnet 5.5 for comparison: about $0.047 to $0.053 per article (about $95 to $108 for the backlog). Output tokens are about 45% of the Haiku cost, so the output assumption matters.
-- Reading-time pass: next section about 2.5k words (about 3.75k tokens) + outline (about 500) + system + context re-retrieved for that section only (1.8k to 5.2k) + about 400 instructions = about 7.3k to 10.7k input tokens; output 0.7k visible + 1k thinking. Haiku 5.5: about $0.0016 to $0.0019 per pass. Sonnet 5.5: about $0.032 to $0.038. A full read of a median article in section passes (about 1 to 2 passes) is therefore about the same cost as today's one-shot call, since the saving on input is offset by repeating the system prompt and context each time. On Haiku, 10 passes a day is about $0.02.
-- Prompt caching would help the reading pass: system prompt plus outline is a stable prefix (Haiku 5.5 cache-read price not in the skill table; Sonnet 5.5 is $0.20/M). I did not model it.
-
-**Recommended trigger and budget**
-- Trigger per section, not on open: when the reader's scroll reaches about 40% of the current section, queue the next section's pass; do it only if the cheap fingerprint changed or this section has no pass yet. On open alone wastes the call on readers who bounce; a fixed 40% of the whole article repeats the import pass.
-- Budget rule: cap at N passes per article (suggest 8) and a daily spend cap (suggest $0.25 on Haiku, which allows about 130 passes), counted in the table above. When the budget is hit, stop quietly and show nothing rather than an error. Pass results go to the existing annotation quality gate unchanged.
-- Rung 2f should keep the model on Haiku 5.5: Sonnet is about 20x the cost per pass.
-
-**Not verified:** real output token counts (needs a usage log from the import action); OpenRouter pricing for `anthropic/claude-haiku-5.5`; Haiku cache-read price; whether import runs have the vault context populated for most articles (annotated: 134 of 2,202 rows; 1,855 skipped, 213 failed in the snapshot).
+- **S9:** still open. It needs an embedding key and a labelled set of tag pairs.
+- **S6:** use two gates. First compare a few stored maximum timestamps and counts. Only when those moved, run retrieval and compare a hash of the retrieved ids. No model call runs when both match.
 
 ### S7 result (2026-10-16)
 
 **Question.** Which PDF text extraction runs in Convex, or beside it, and keeps headings and paragraphs well enough to read and annotate?
 
-**Setup.** Repo read at `origin/main` 574f3912303da152351a991654b3a12bef5e2125 (clean checkout). Nothing written to the repo, no Convex call made. Throwaway code is in (local scratchpad) (`lib/bench.ts`, `lib/structure.ts`). Samples, all openly licensed:
+**Setup.** Repo read at `origin/main` 574f3912303da152351a991654b3a12bef5e2125 (clean checkout). Nothing written to the repo, no Convex call made. Throwaway code was local (`lib/bench.ts`, `lib/structure.ts`). Samples, all openly licensed:
 - Pro Git 2.1.450 (CC BY-NC-SA, github.com/progit/progit2 release), 501 pages, Asciidoctor PDF, has an outline of 22 chapters and 123 entries in total.
 - "Attention Is All You Need" (arXiv 1706.03762, 15 pages, single column, footnotes, rotated arXiv stamp).
 - "Deep Residual Learning" (arXiv 1512.03385, 12 pages, two-column CVPR). Added because the Attention paper is single column.
@@ -382,7 +328,7 @@ Boundary quality:
 - Measured: embedding all seven schemes above, 1,333,191 tokens in total, cost $0.02666 on OpenRouter. So one scheme costs about 0.4 to 0.5 cent per 500-page book. Embedding cost is negligible against everything else; do not choose a scheme on cost.
 - Units of roughly 650 to 1,000 tokens did best on embeddings (section 3 below). Sizes over 8,191 tokens must be split before embedding or the call fails; I truncated at 8,000 in the test, which scores a 16,590-token section on its first half only.
 
-**3. Retrieval quality.** An OpenAI key was not available ("OpenAI API" in 1Password has empty credential fields; checked field lengths only, nothing printed). The OpenRouter item holds a key, and the app itself supports OpenRouter embeddings, so I used it for the real model, `openai/text-embedding-3-small`, on public text only. 10 hand-written questions against Pro Git, each with a gold phrase from the passage that answers it (found by grep before scoring; e.g. "Do not rebase commits that exist outside your repository" for "Why is rebasing dangerous once other people have my commits?"). A unit counts as a hit if it contains the gold phrase. Questions were worded away from the gold text, but this is 10 questions on one book by one author (me), so treat differences of one question as noise. BM25 is a self-written implementation (`k1=1.2`, `b=0.75`, stopwords, crude stemming). Hits among 10 questions:
+**3. Retrieval quality.** An OpenAI key was not available. The app itself supports OpenRouter embeddings, so I used it for the real model, `openai/text-embedding-3-small`, on public text only. 10 hand-written questions against Pro Git, each with a gold phrase from the passage that answers it (found by grep before scoring; e.g. "Do not rebase commits that exist outside your repository" for "Why is rebasing dangerous once other people have my commits?"). A unit counts as a hit if it contains the gold phrase. Questions were worded away from the gold text, but this is 10 questions on one book by one author (me), so treat differences of one question as noise. BM25 is a self-written implementation (`k1=1.2`, `b=0.75`, stopwords, crude stemming). Hits among 10 questions:
 
 | Unit | Units | BM25 top-1 / top-3 / top-5 | Embedding top-1 / top-3 / top-5 |
 |---|---|---|---|
@@ -419,6 +365,6 @@ What this shows:
 
 *Per-section summaries at import:* one Haiku 5.5 call per reading unit, prices from the claude-api skill model table (cached 2026-10-06): $0.10 in / $0.50 out per 1M tokens for prompts under 100K tokens; Message Batches run at 50% cost. For Pro Git's 123 outline sections: 201,317 input tokens plus about 300 tokens of instructions each (36,900) = 238,000 x $0.10/M = $0.024; output assumed 120 tokens per summary (an assumption, not measured; adaptive thinking on by default for this model could add) = 14,760 x $0.50/M = $0.007. Total about $0.03 for the book, about $0.016 on batch. Chapter summaries and the book's one point are then written from the section summaries (22 chapters x about 150 tokens of input plus a final call): well under a cent more. Together with embeddings the whole import costs about 3 to 4 cents for a 500-page book; the bill is the summary calls, not the vectors. Reasoning: the summaries are small, structured and run once, so use the cheap model, queue them after the book is readable, and let the outline fill in as they land.
 
-*"Next section" for book picks (D-DES-055):* the next reading unit after the last one BK read, in book order, where the reading unit is the grouped unit from step 2 (so "Chapter 4" in the desk copy is shown only when a unit is a whole chapter; otherwise show the unit title and its chapter, "Distributed Git, Contributing to a Project, part 2 of 3 - 12 min"). It is "last read" by furthest scroll position or done flag, not by what BK opened; the minutes shown are `ceil(unit words / 220)`. A unit is offered only when its minutes fit the chosen time, otherwise nothing from that book is offered. Never offer a unit past the next one.
+*"Next section" for book picks (D-DES-055):* the next reading unit after the last one the owner read, in book order, where the reading unit is the grouped unit from step 2 (so "Chapter 4" in the desk copy is shown only when a unit is a whole chapter; otherwise show the unit title and its chapter, "Distributed Git, Contributing to a Project, part 2 of 3 - 12 min"). It is "last read" by furthest scroll position or done flag, not by what the owner opened; the minutes shown are `ceil(unit words / 220)`. A unit is offered only when its minutes fit the chosen time, otherwise nothing from that book is offered. Never offer a unit past the next one.
 
 **What is not settled.** Real Convex deploy of `unpdf` (S7). Page-destination matching on PDFs whose outline points at wrong pages or uses named destinations (Pro Git's all resolved). Retrieval on a book that is not technical documentation, and on questions that need several passages. Embedding index size and query latency in Convex's vector index. A hybrid BM25 plus embeddings test.

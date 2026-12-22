@@ -80,7 +80,7 @@ function ReadingGlyph() {
 
 type Layers = { more: boolean; map: boolean };
 const NO_LAYERS: Layers = { more: false, map: false };
-// Which layers BK opened per article, kept for this page session
+// Which layers the reader opened per article, kept for this page session
 const openLayers = new Map<Id<"articles">, Layers>();
 
 function LayerToggle({

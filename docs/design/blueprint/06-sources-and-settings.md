@@ -7,7 +7,7 @@ Sources, Account and Readers are where the reader sets things up and then leaves
 The avatar sits at the right of the header. Its menu is a raised surface:
 
 ```
- bhekani…                      Owner
+ reader…                       Owner
  Readwise synced 12 min ago · 1 feed
  ───────────────────────────────────
  Sources
@@ -41,7 +41,7 @@ Every settings page is one column, 680 px wide, made of **sections**:
 
  Feeds                                                                  Check now
  [ https://example.com/feed.xml     ]   Add            or  import an OPML file
- bhekani.com          https://www.bhekani.com/rss.xml   fetched today     Pause · Remove
+ example.com          https://example.com/feed.xml       fetched today     Pause · Remove
 ```
 
 A section is:

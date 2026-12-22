@@ -81,116 +81,34 @@ If the setup link expires or a request fails, run the command again. It never re
 
 Established owners without a setup-progress record keep their usual reading flow. They can open `/setup` or **Account → Reader setup** to start the guided steps deliberately. Completed setup is not reopened by a retry. Invited readers keep their separate invitation journey and cannot run owner setup. This flow does not replace account recovery and does not provide email password reset; save the fallback password in a password manager.
 
-**Authentication is deployed.** The October 12 rollout denies anonymous `home:overview` queries and returns 401 from personal/AI HTTP endpoints. Public signup returns 403. The owner confirmed access to the existing library and enrolled a passkey; the final backup verifies one owner binding and passkey record with the setup token consumed. Passkey sign-in after sign-out and phone/PWA access still need testing. See [rollout verification](verification.md#owner-authentication-rollout).
+## Moving an existing installation to owner accounts
 
-## Roll out owner authentication
+Schedule a short maintenance window with the owner present. A new backend refuses the old frontend's unauthenticated requests until you promote the matching frontend and claim the owner account. Do not add a public bypass to avoid that window.
 
-Schedule a short maintenance window with the owner present. Backend-first deployment denies the old frontend's unauthenticated requests until the matching frontend is promoted and the reader is claimed. Do not add a public bypass to avoid that window.
+1. Export the deployment with file storage. Keep the previous frontend and backend source.
+2. Set a random `BETTER_AUTH_SECRET` of at least 32 characters on Convex. Set `SITE_URL` to the web app's HTTPS origin. Never put secrets in `NEXT_PUBLIC_*` variables.
+3. Run the checks and build the frontend. Deploy the backend, then promote the frontend. `convex dev --once` updates the selected deployment; it is not a verification command.
+4. Run `bun run setup:owner` and create the owner account. See [first owner setup](#first-owner-setup).
+5. In **Your account**, add a passkey. Sign out and sign in with it before you rely on it. Keep the password in a password manager. Sessions last up to 30 days and refresh during use.
+6. If you add authenticator codes, save the recovery codes **before** you verify. Verification can refresh the session and close the panel. There is no email provider, magic link or email password reset. An owner who loses every credential needs administrator recovery.
+7. Check that an anonymous backend query is refused, an anonymous companion request returns 401, the owner sees the existing library, and a signed-out session cannot be used again.
 
-1. Export the intended deployment, including storage. Retain the verified previous frontend and backend source. Verify the CLI deployment before any mutation: the reader currently uses a shared **dev** backend, not Convex production.
-2. Provision a random, password-manager-held `BETTER_AUTH_SECRET` of at least 32 characters on Convex. Set `SITE_URL=https://reader.bhekani.com`. Confirm the web deployment's cloud/site URLs match this backend. Never put secrets in `NEXT_PUBLIC_*` variables.
-3. Run checks and build the matching frontend. Deploy the backend only after approval, then promote the frontend promptly. `convex codegen` uploads bundles for analysis and generates bindings; the observed live check confirmed it had not activated these auth functions. `convex dev --once` is a live update, not a verification command.
-4. Generate a cryptographically random setup token and its lowercase SHA-256 hex digest on the administrator's computer. Keep the token in a private file or password manager, not terminal output, shell history or chat. Issue the digest with a ten-minute expiry through the deployment-admin CLI:
-
-   ```sh
-   cd packages/backend
-   # SETUP_HASH is the digest; EXPIRES_AT is the expiry in Unix milliseconds.
-   bunx convex run access:prepareSetup "{\"hash\":\"$SETUP_HASH\",\"expiresAt\":$EXPIRES_AT}"
-   ```
-
-   This is an internal mutation, not a public signup endpoint. Reissuing a token clears an uncompleted reservation; it refuses once an owner exists. The command contains only a hash, never the plaintext token.
-5. Open `https://reader.bhekani.com/#setup=<token>` privately. The UI immediately removes the fragment and sends the token in `x-reader-setup`. `#setup=` and `#invite=` fragments are removed on every load, signed in or not; a signed-in reader who opens an invite link is told to sign out first, and the token is never sent. Choose the owner's email and a password of at least 12 characters. Claiming consumes the token transactionally; signup without it remains closed.
-6. In **Your account**, add a passkey. Verify sign-out and passkey sign-in before relying on it. Keep the fallback password in a password manager. Sessions persist for up to 30 days and refresh during use. Password attempts have a shared eight-per-minute budget; passkeys remain available if that budget is flooded.
-7. Optionally set up authenticator codes. Save the displayed recovery codes **before** verifying: verification may refresh the session and close the panel. Password sign-in then asks for an authenticator or recovery code; passkeys instead require device verification. There is no email provider, magic-link or email password-reset flow. Losing all credentials requires administrator recovery; automatic owner reassignment is not implemented.
-8. Verify anonymous backend queries are denied, anonymous companion requests return 401 without provider activity, the owner sees the existing library, and sign-out denies session replay. Then check phone/PWA sign-in and installation on the reader domain.
-
-Passkeys are origin-bound. Development at `localhost:3107` or `localhost:3108` uses separate **localhost** credentials; production credentials do not work there. Raw LAN HTTP addresses and Vercel preview aliases are not trusted auth origins. Use the HTTPS reader domain for phone access. For another installation, set `SITE_URL` to its canonical HTTPS origin.
-
-Open the reader at `https://reader.bhekani.com` before signing in with a passkey. The established `marginalia-drab.vercel.app` alias redirects page URLs to that canonical host, preserving the path and query. API routes, Next assets, paths ending in a file extension and `/.well-known/` requests stay on their requested host. Browser fragments such as `#invite=<token>` and `#setup=<token>` are not sent in the HTTP request; the redirect does not add them to its `Location`, so the browser keeps the fragment for the canonical page to handle.
+Passkeys belong to one origin. A passkey for `localhost:3107` does not work on your public domain. Plain HTTP addresses on a local network and preview deployment addresses are not trusted sign-in origins.
 
 Include owner/auth component records in backups. Rolling back only the frontend does not remove backend auth; reverting to the previous public backend reopens personal content. Do not clear auth tables or detach the owner as a rollback shortcut.
 
-## Current deployment
+## Record each deployment outside the repository
 
-**2026-12-22 Red confirm buttons:** the Vercel frontend `dpl_removed` (live from 10:38 UTC) runs `f841257b` (#214). It is a website-only change of colour: every button that confirms a destructive action is now red. The backend stays at `e1915e40`. To roll back, promote `dpl_removed`.
+Keep the live deployment's names, IDs, snapshots and rollback targets in a private record. For each release, write down the source commit, the backend update time, the snapshot file and the frontend deployment to promote for a rollback.
 
-**Earlier on 2026-12-22, delete an article or book on iPhone and iPad:** the Vercel frontend `dpl_removed` (live from 10:13 UTC) ran `86b4f9be` (#212). It lets the app call `articles:deletionPreview` and `articles:remove`. The backend stays at `e1915e40`. iOS 1.3 build 33 (`019eba30-bf8f-48d7-b031-3a0c3358daa7`) comes from the same source. At 10:19 UTC it was `IN_BETA_TESTING` in `Personal`, and it was waiting for Beta App Review for `Invited readers`. App Store version 1.3 was `WAITING_FOR_REVIEW` and goes live by itself after approval. To roll back the website, promote `dpl_removed`. The app then cannot delete until a deployment with the two functions is live again. See [the release](releases/2026-12-22-delete-articles.md).
+If your web app uses a Convex **development** deployment, treat that deployment as live. `convex dev --once` changes it, and local mutations change real notes. A move to a separate production deployment needs a data migration, a backup and a matching web URL change. `convex deploy` alone does not do that.
 
-**Earlier on 2026-12-22, delete an article or book on the web:** the Convex backend `stoic-hare-718` (updated 07:53:16 UTC) and the Vercel frontend `dpl_removed` (live from 07:54 UTC) both ran `e1915e40` (#210). The snapshot before that backend update is `marginalia-before-e1915e4.zip` (48 MB, with file storage, owner-only, ZIP-tested). To roll back the website, promote `dpl_removed` and leave the backend as it is. The earlier backend schema does not accept the rows that a deletion leaves. Releases between 2026-12-17 and this one are not recorded here. See [the release](releases/2026-12-22-delete-articles.md).
+## Deep Study failures
 
-**2026-12-17 Notes map gap-routed detours, `writeConnected` key validation, and iOS 1.1 train:** the Convex backend `stoic-hare-718` (updated 13:01:15 UTC) and the Vercel frontend `dpl_removed` (live from 13:16:03 UTC) both run `c95bea12` (#186; routes blocked iOS idea-map detours along card gaps with rounded corners, validates `from` key length in `writeConnected` before inserting `userNotes`, and encodes web detail cache keys with `JSON.stringify`). The snapshot before that backend update is `marginalia-before-c95bea1.zip` (timestamp `1797512088946607200`, 47 MB, with file storage, ZIP-tested). App Store version `1.0` (Build 20) reached `READY_FOR_SALE`, so #187 (`4c44095c`) bumped `MARKETING_VERSION` to `1.1`, and iOS TestFlight `1.1` Build 28 (`51ad0fbc-ade4-4487-903d-a10f30b88696`) is `VALID` and `IN_BETA_TESTING` in `Personal`, attached to `Invited readers` with external Beta App Review in `WAITING_FOR_REVIEW` (`autoNotifyEnabled: true`). To roll back the website, promote `dpl_removed` (`bf92051c`). Verify the live headers, Notes route, auth session endpoint, and closed image proxy after a web deploy:
-
-```bash
-curl -sI https://reader.bhekani.com/notes | grep -iE '^(HTTP/|content-security-policy:|strict-transport-security:|x-content-type-options:|x-frame-options:|referrer-policy:|permissions-policy:|cross-origin-opener-policy:|cross-origin-resource-policy:)'
-curl -s -o /dev/null -w '%{http_code}\n' https://reader.bhekani.com/api/auth/get-session
-curl -sI 'https://reader.bhekani.com/_next/image?url=https%3A%2F%2Fexample.com%2Fa.png&w=64&q=75' | head -n 1
-```
-
-Expect `HTTP/2 200` with all eight security headers on `/notes`, `200` on `GET /api/auth/get-session`, and `HTTP/2 404` on `/_next/image`.
-
-**2026-12-16 Browser capture follow-ups and import-cycle lint enforcement:** the Convex backend `stoic-hare-718` (updated 17:52:25 UTC) and the Vercel frontend `dpl_removed` (live from 17:53:49 UTC) both ran `bf92051c` (#184; includes #183 selected-passage highlights, browser PDFs, and link saving plus #184 `suspicious/noImportCycles` and cycle-breaking refactors). The snapshot before that backend update is `marginalia-before-bf92051.zip` (timestamp `1797443503332572590`, 47 MB, with file storage, owner-only, and ZIP-tested). iOS TestFlight Build 27 (`ca2c85a5-25da-4883-9eb6-126f074255fa`) stayed live in `Personal` and `Invited readers`. To roll back to that prior website, promote `dpl_removed` (`5b714496`).
-
-**Earlier on 2026-12-16, Notes map tree arming, directional travel, and vault non-collapse:** the Convex backend `stoic-hare-718` ran `a48e2567` (#177, unchanged through #180; adds `ideaGraph.bundle` and `actions/ideaNeighbours:warm`), the Vercel frontend `dpl_removed` ran `5b714496` (#180; includes #177, #178, #179, and #180), and iOS TestFlight Build 27 (`ca2c85a5-25da-4883-9eb6-126f074255fa`) went live in `Personal` and `Invited readers`. To roll back to the prior website, promote `dpl_removed` (`989e015e`). See [the release](releases/2026-12-15-instant-notes-map.md).
-
-**Earlier on 2026-12-15, Instant Notes map and list navigation:** the Convex backend `stoic-hare-718` and the Vercel frontend `dpl_removed` both ran `6d5b1d17` (#173). The snapshot before that backend update is `marginalia-before-6d5b1d1.zip`. To roll back to the prior website, promote `dpl_removed`. See [the release](releases/2026-12-15-instant-notes-map.md).
-
-**Earlier on 2026-12-15, Web security headers, CSP, accessibility, and PWA pass:** the Vercel frontend `dpl_removed` ran `8d73675c` (#170, #171, #172; CSP decision recorded in #174). The Convex backend `stoic-hare-718` stayed at `1ec6b70` (#163). To roll back to the prior website, promote `dpl_removed`. See [the release](releases/2026-12-15-web-modern-guidance.md).
-
-**Earlier on 2026-12-15, Shared library hardening, shared caches, and margin discussions:** the backend `stoic-hare-718` (16:28:57 UTC) and the Vercel frontend `dpl_removed` (16:37:04 UTC) both ran `1ec6b70` (#163). The snapshot before that backend update is `marginalia-before-shared-upgrades-2026-12-15.zip`. To roll back the website, promote `dpl_removed`. See [the release](releases/2026-12-15-shared-library-upgrades.md).
-
-**Earlier on 2026-12-14, Privacy page and install panel:** the Vercel frontend `dpl_removed` runs `8f44e8e6` (#152), live from 19:35:29 UTC. It is a website-only change of text: both places now say that the website keeps unread articles and unfinished books on the device. The backend stays at `59363eaf`. To roll back, promote `dpl_removed`.
-
-**Earlier on 2026-12-14, no section longer than one reading:** the backend and the Vercel frontend `dpl_removed` both ran `59363eaf` (#151), live from 19:26:56 UTC. The snapshot before that backend update is `marginalia-before-long-sections.zip`. To roll back, promote `dpl_removed` and leave the backend as it is. See [the release](releases/2026-12-14-long-sections.md).
-
-**Earlier on 2026-12-14, Keep without a connection:** the backend and the Vercel frontend `dpl_removed` both ran `5eecb2c9` (#145), live from 17:13:36 UTC. The snapshot before that backend update is `marginalia-before-keep-offline.zip`. To roll back, promote `dpl_removed` and leave the backend as it is. See [the release](releases/2026-12-14-keep-offline.md).
-
-**Earlier on 2026-12-14, More margin notes in long texts:** the backend and the Vercel frontend `dpl_removed` both ran `73d706c1` (#144), live from 16:56:24 UTC. The snapshot before that backend update is `marginalia-before-more-notes-long-texts.zip`. To roll back, promote `dpl_removed`. The backend can stay, because the older website does not send the new optional argument. See [the release](releases/2026-12-14-more-notes-long-texts.md).
-
-**Earlier on 2026-12-14, shared library, More margin notes, Copy and note stepping:** the backend and the Vercel frontend `dpl_removed` both ran `99205fbf` (#142, which includes #140), live from 15:36:51 UTC. The snapshot before that backend update is `marginalia-before-shared-library.zip`. `sharedTextBackfill:run` ran once after the update and does not need another run. To roll back, promote `dpl_removed` and leave the backend as it is. See [the release](releases/2026-12-14-shared-library.md).
-
-**Earlier on 2026-12-14, keep a margin note:** the backend and the Vercel frontend `dpl_removed` both ran `d98b22a1` (#139), live from 12:50:08 UTC. The snapshot before that backend update is `marginalia-before-keep-margin-note.zip`. The frontend before it was `dpl_removed`. See [the release](releases/2026-12-14-keep-margin-note.md).
-
-**Earlier on 2026-12-14, lint clean-up:** the Vercel frontend `dpl_removed` ran `38595b62` (#136), live from 11:47:37 UTC. It was a website-only change with no change in behaviour. The frontend before it was `dpl_removed`.
-
-**Earlier on 2026-12-14, shared sign-in sentence:** the Vercel frontend `dpl_removed` ran `1546256d` (#134), live from 11:15:11 UTC. It was a website-only change with no change in behaviour. The frontend before it was `dpl_removed`.
-
-**Earlier on 2026-12-14, outbox refusal codes:** the backend and the Vercel frontend `dpl_removed` both ran `a471db79` (#132). The snapshot before that backend update is `marginalia-before-outbox-refusal-codes.zip`. See [the release](releases/2026-12-14-outbox-refusal-codes.md).
-
-**Earlier on 2026-12-14, offline copy gaps:** the backend and the Vercel frontend `dpl_removed` both ran `d33b649e` (#129). The snapshot before that backend update is `marginalia-before-offline-gaps.zip`. See [the release](releases/2026-12-14-offline-copy-gaps.md).
-
-**Earlier on 2026-12-14, offline reading:** the backend and the Vercel frontend `dpl_removed` both ran `4fd4eed5` (#127, which includes #126). The snapshot before that backend update is `marginalia-before-offline-reading.zip`. See [the release](releases/2026-12-14-offline-reading.md), which also records 24 seconds of failed sign-in. Releases between 2026-10-29 and this one are not recorded here.
-
-**2026-10-29 topic text-match first card:** the backend and the Vercel frontend `dpl_removed` both run `8d02cce`, the Deep Study release below plus #82. The snapshot before that backend update is `marginalia-before-main-781ff29.zip`. See [the release](releases/2026-10-29-topic-text-first-card.md), which also records a wrong website served from 17:53 to 17:57.
-
-**2026-10-29 Deep study quality:** backend `stoic-hare-718` and frontend `dpl_removed` run merged source `cec94f5` (#81). The live owner-contract study/follow-up and supplemental-source readback passed on Gemini 3.8 Flash. Signed-in Dia checks passed saved-study reopening, supplemental citations after reload and Stop during refresh. A blinded quality comparison remains unverified. See [the release](releases/2026-10-29-deep-study-quality.md).
-
-The established reader is **https://reader.bhekani.com**, hosted in Vercel's `planetaryescape` scope. At the time of this documentation pass, its frontend points at the Convex **development** deployment `stoic-hare-718` in `eu-west-1`. Local development has used that same backend.
-
-Treat it as live: `convex dev --once` uploads changes to the real reader's backend, and local mutations affect real notes. Moving to a separate production deployment requires a planned data migration, backup and coordinated web URL change; it is not accomplished by blindly running `convex deploy`.
-
-Verify the actual web environment and Convex dashboard before deploying. This record describes the observed setup, not a guarantee it remains unchanged.
-
-The deployed baseline before Deep Study is commit `82a4a8d5fdcbb990ff37e77600968be7c25971b3` (tree `c5d87315ca85f4ab12b72ea5b973f5a946e5ac9c`): backend `stoic-hare-718` and Vercel frontend deployment `dpl_removed`, aliased to the reader domain on 2026-10-26. See the [Scripture margins release](releases/2026-10-26-scripture-margins.md).
-
-**2026-10-29 Listen rung 2, exact feed counts and upload binding:** the backend and the Vercel frontend `dpl_removed` both run `e70e7b0` (#76–#79). The snapshot before that backend update is `marginalia-before-release-2026-10-29b.zip`. See [the release](releases/2026-10-29-listen-rung-2-and-fixes.md).
-
-**Earlier on 2026-10-29, kept answers and stale tabs:** the backend and the Vercel frontend `dpl_removed` both ran `25aba24`, which adds kept answers reopening on the selected words (#73) and refusing a stale tab's follow-up (#74). The snapshot before that backend update is `marginalia-before-release-2026-10-29.zip`. See [the release](releases/2026-10-29-kept-answers-and-stale-tabs.md).
-
-**Earlier, 2026-10-28 Listen keyboard controls and voice choice:** the backend and the Vercel frontend `dpl_removed` both ran `6462ce4`, which adds Listen's keyboard and media-key controls (#70) and choosing a Kokoro voice (#71). The snapshot before that backend update is `marginalia-before-voice-choice.zip`. See [the release](releases/2026-10-28-listen-keys-and-voice-choice.md), including the live check still to run.
-
-**Earlier on 2026-10-28, Listen natural voice and follow-ups:** the backend ran `0816ca1` on `stoic-hare-718`. The Vercel frontend `dpl_removed` ran `5a3c2bd`, which adds keyboard passage actions and verse-by-verse j/k (#67) to `0816ca1`. That commit adds the always-visible reader bar (#63), reasoning headroom so Explain isn't cut short (#64) and clip requests that no longer trigger the leave-site prompt (#65). The snapshot before #64 is `marginalia-before-explain-headroom.zip` (timestamp `1793192925705630616`). See the [Listen release](releases/2026-10-28-listen-natural-voice.md) for the snapshots, rollback target and what the live smoke did and didn't verify.
-
-Deploy Deep Study backend-first, then the matching frontend. Verify selection → Deep study → evidence → Keep → reopen → ordinary reading and finish in a signed-in reader session. Use a compatible API deep model; the ChatGPT-plan adapter cannot enforce the study output cap. Do not describe component fixtures or automated checks as proof of this live journey.
 
 If a study fails, inspect Convex logs for `scripture_study_failed` before retrying. The event identifies the run, model and failed phase (`setup`, `retrieval`, `generation` or `publication`), with an allowlisted error type, HTTP status and fixed diagnostic signals and parameter names. Nested provider errors are classified internally; their messages, prompts, evidence text, headers and credentials are not logged. An explicit Retry is a new bounded request and may incur provider cost.
 
 Study validates drafts before publication and feeds fixed, finding-specific errors into a bounded correction attempt. The application owns the combined two-dispatch budget; SDK parse retries are disabled inside each individual Study dispatch. Publication still validates independently. A run with no verifiable findings after correction fails with `findings_not_verified`; verified subsets disclose omissions. New run metadata includes `generation` and `contextSummary`, with model-attempt counts, chapter coverage and saved-note counts. Note prose is sent only as untrusted personal context: it is excluded from logs, shared caches, evidence records and metadata responses. This changes the Study policy version, not existing completed results; replay never starts a replacement run. If Retry reports a changed model policy for an older run, reselect the passage and start a new Study; its old result remains in history.
-
-**2026-10-27 Deep study verification:** backend commit `490ad6b26f47270d273e2db27ab6f300f91f74f6` fixes Google's rejection of nested `maxItems` bounds in the Study response grammar. A production-SDK differential reproduced HTTP 400 with the original grammar and succeeded when only `maxItems` was omitted. The Gemini wire adapter omits those bounds while the SDK, generation helper and publication still enforce the full local schema. Other providers and AI tasks are unchanged.
-
-The signed-in Dia journey completed for Psalms 23:4–6: three findings published, Aquifer and WEB evidence expanded, John 10:11 was kept with provenance, and the result reopened without creating another run. The kept passage opened from Saved as ordinary reading and finished successfully. Desktop split view and a narrow full-screen pane retained 24 px body text. The narrow check used a resized desktop browser, not a physical phone. No original Note draft was reloaded or discarded.
-
-The earlier 2026-10-16 release at commit `fae6801` followed a snapshot export and added feed-removal choices, including deleting removed articles from Readwise Reader; its earlier backend update from `bb7790c` stopped broken emoji from stalling imports. Before that, the 2026-10-15 release at `d95edca` moved Vercel functions to `dub1` beside Convex, and the 2026-10-16 backend update from `fbd775e` limited a new feed to its three newest posts from the prior month. The owner's 19 Readwise Reader RSS subscriptions were added directly, importing only posts published after 2026-10-16 01:03. Those releases stopped suggesting read articles, allowed Up next rows to be archived and finished articles to be marked unread, and carried over Reader archives. Earlier releases added personal API tokens and the [API for other apps](api.md), statistics/mobile/auth, the [search rejection and iPhone feedback fixes](verification.md#search-rejections-and-iphone-feedback), the [summary and mobile collision fixes](verification.md#summary-credit-reservation-and-mobile-collisions), and the [docked mobile Ask correction](verification.md#docked-mobile-ask-correction). The shared backend has the matching owner authentication component and retains paced Reader backfill. See [auth rollout verification](verification.md#owner-authentication-rollout). Backfill runs without keeping a browser or local frontend open.
 
 ## Deploy
 
@@ -209,22 +127,22 @@ cd packages/backend
 bunx convex deploy
 ```
 
-For the **existing reader**, that command targets a different deployment from the one currently used by the web app. Only after verifying the CLI points at `stoic-hare-718` and acknowledging this is a live backend update, use:
+If your web app uses a development deployment, check that the CLI points at it, then update it with:
 
 ```bash
 cd packages/backend
 bunx convex dev --once
 ```
 
-Set `NEXT_PUBLIC_CONVEX_URL` and `NEXT_PUBLIC_CONVEX_SITE_URL` in Vercel to the chosen backend URLs. Never include backend provider keys in Vercel public variables. The commands below name the existing reader's Vercel project and scope. For a new installation, replace both with your own in every command. From the repository root:
+Set `NEXT_PUBLIC_CONVEX_URL` and `NEXT_PUBLIC_CONVEX_SITE_URL` in Vercel to the chosen backend URLs. Never include backend provider keys in Vercel public variables. Replace `your-project` and `your-team` in every command. From the repository root:
 
 ```bash
-vercel link --yes --project marginalia --scope planetaryescape
-vercel pull --yes --environment=production --scope planetaryescape
+vercel link --yes --project your-project --scope your-team
+vercel pull --yes --environment=production --scope your-team
 grep -E '^NEXT_PUBLIC_[A-Z_]+=.*\[SENSITIVE\]' .vercel/.env.production.local
 ```
 
-Vercel hides sensitive variables from `vercel pull` and writes `[SENSITIVE]` in their place. A build accepts that text as the value of a public variable without an error. A server-only secret can stay hidden, because the build does not read it, so the `grep` looks only at `NEXT_PUBLIC_` variables. It must find nothing. The existing reader's two Convex addresses are saved as readable variables since 2026-12-14. If the `grep` finds a variable, save it again in Vercel as a readable one (`vercel env add <name> production --no-sensitive --force`) and pull again. A variable that is already set in the shell replaces the pulled value, so the build command removes both Convex URLs from its environment. Build, then check the output:
+Vercel hides sensitive variables from `vercel pull` and writes `[SENSITIVE]` in their place. A build accepts that text as the value of a public variable without an error. A server-only secret can stay hidden, because the build does not read it, so the `grep` looks only at `NEXT_PUBLIC_` variables. It must find nothing. If the `grep` finds a variable, save it again in Vercel as a readable one (`vercel env add <name> production --no-sensitive --force`) and pull again. A variable that is already set in the shell replaces the pulled value, so the build command removes both Convex URLs from its environment. Build, then check the output:
 
 ```bash
 env -u NEXT_PUBLIC_CONVEX_URL -u NEXT_PUBLIC_CONVEX_SITE_URL vercel build --yes --prod
@@ -235,19 +153,27 @@ grep -rhoE 'https://[a-z0-9.-]+\.convex\.(cloud|site)' .vercel/output | sort -u
 The first `grep` must find nothing. The second must list the chosen backend's `.convex.cloud` and `.convex.site` addresses. The only other address is `happy-otter-123`, an example inside the Convex library. Then upload without moving the reader domain:
 
 ```bash
-vercel deploy --prebuilt --prod --skip-domain --yes --scope planetaryescape
+vercel deploy --prebuilt --prod --skip-domain --yes --scope your-team
 vercel curl /api/auth/get-session --deployment <new-url> -- -s -i
 ```
 
 The auth request must return 200. Only then move the reader domain:
 
 ```bash
-vercel promote <new-url> --yes --scope planetaryescape
+vercel promote <new-url> --yes --scope your-team
 ```
 
 `vercel link` and `vercel pull` can change `.gitignore`; discard that change. These commands upload and change the public app. `vercel.json` installs with Bun, builds `apps/web` and serves `apps/web/.next`. `.vercelignore` keeps local caches, dependencies and populated env files out of uploads; inspect inputs with `vercel deploy --dry --format=json` if an upload is unexpectedly large. Turbo's build outputs exclude the running dev server's `.next/dev` cache.
 
-After deploy, verify the reader domain, not just the generated deployment URL:
+After deploy, verify the reader domain, not just the generated deployment URL. Expect 200 with the security headers on `/notes`, 200 from the session request and 404 from the image proxy:
+
+```bash
+curl -sI https://read.example.com/notes
+curl -s -o /dev/null -w '%{http_code}\n' https://read.example.com/api/auth/get-session
+curl -sI 'https://read.example.com/_next/image?url=https%3A%2F%2Fexample.com%2Fa.png&w=64&q=75' | head -n 1
+```
+
+Then check the app itself:
 
 1. Navigate through every main destination; header, palette and mobile active-route indicator remain stable.
 2. Open the desk's search with `/`; arrow navigation, Enter and Escape work.
@@ -302,7 +228,7 @@ This approved recovery mutation clears only the derived readable totals, increme
 Local synthetic coverage:
 
 ```sh
-agent-work run -- bun run --cwd packages/backend test convex/noProviderReading.test.ts convex/readableQueueMigration.test.ts convex/readableCandidates.test.ts convex/readableQueueBudget.test.ts --maxWorkers=3
+bun run --cwd packages/backend test convex/noProviderReading.test.ts convex/readableQueueMigration.test.ts convex/readableCandidates.test.ts convex/readableQueueBudget.test.ts --maxWorkers=3
 ```
 
 The fixtures cover the no-key import-to-reader journey, tenant isolation, more than 1,000 existing counted rows, interrupted scans, contribution changes, rollback generations, and native read/write limits. They use no live library, credential or provider requests.
@@ -344,7 +270,7 @@ For loopback development, the server path requires `CHATGPT_PLAN_ENABLED=true` a
 | Vault request returns 401 | The local and deployment vault keys must match |
 | Vault run exits non-zero | Old file index is preserved for failed replacements; resolve the error and rerun the same vault |
 | Route typecheck refers to an old path | `bun run typecheck` regenerates Next route types before checking |
-| Passkey sign-in fails on a Vercel alias | Open `https://reader.bhekani.com` and confirm the browser address changed there before signing in. Passkeys are scoped to the current origin; the established alias redirects page URLs before the app requests a credential. |
+| Passkey sign-in fails on a Vercel alias | Open the web app at its `SITE_URL` address and sign in there. Passkeys are scoped to the current origin. |
 | `::highlight` build warnings | Known Turbopack CSS parser warning for valid Custom Highlight API selectors; verify the actual marks in the browser |
 
 Logs may contain article titles, URLs and provider error bodies. Do not paste credentials or private passages into public issue reports.

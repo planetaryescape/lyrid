@@ -67,10 +67,7 @@
   },
   "overrides": [
     {
-      "includes": [
-        "docs/deep-study-evidence/**/*.json",
-        "apps/ios/Tests/Fixtures/**/*.json"
-      ],
+      "includes": ["apps/ios/Tests/Fixtures/**/*.json"],
       "formatter": { "enabled": false }
     }
   ],

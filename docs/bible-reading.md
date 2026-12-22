@@ -113,7 +113,7 @@ On the web, highlighting words or attaching a note saves the selection with the 
 
 The **World English Bible (WEB)** remains the public-domain study source and a directly readable edition. Licensed editions use the normal reader and a policy-limited shared HTTP cache, never a silent WEB substitution. See the [direct access research](research/bible-direct-access.md) for provider-specific access and obligations.
 
-Lyrid's YouVersion app is **Live** after the operator accepted the available agreements and completed Make Live. The existing app key is stored in the personal family 1Password Private vault as **Lyrid — YouVersion API** and configured only on the backend. No app key is sent to the browser, including in font stylesheet URLs.
+The hosted reader's YouVersion app is **Live**: its operator accepted the available agreements and completed Make Live. Each installation needs its own app key, set only on the backend. No app key is sent to the browser, including in font stylesheet URLs.
 
 Set `YOUVERSION_APP_KEY` on the intended Convex deployment using the vault value, then set `YOUVERSION_READING_ENABLED=true` after verifying live status and accepted licenses. Removing either value disables licensed requests and cached access, and retires active displays. The client never requests `all_available=true`. It refreshes attribution within the provider's cache lifetime, requires notices before displaying text, includes footnotes, and links to the publisher. Accepting a reading license does not authorize personalized AI features.
 

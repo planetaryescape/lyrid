@@ -2,11 +2,11 @@
 
 This document decides what Marginalia is to the person using it and how it should feel. Every screen in [03](03-reader.md)–[06](06-sources-and-settings.md) is written in its terms. It exists because Marginalia's features were each built to spec and the whole was never designed (D-DES-001). A builder who follows only the behaviour sections will rebuild today's app. This document is what's different.
 
-The concept below was the blueprint's proposal, built on BK's words and the code's own vocabulary, and BK confirmed it (D-DES-018, D-DES-029). It rests on the foundation in [00](00-overview.md#the-foundation-ai-as-a-thinking-partner): AI as a thinking partner (D-DES-051). Pencil and pen are that partnership made visible: Marginalia's contributions look like suggestions, BK's look like his.
+The concept below was the blueprint's proposal, built on the owner's words and the code's own vocabulary, and the owner confirmed it (D-DES-018, D-DES-029). It rests on the foundation in [00](00-overview.md#the-foundation-ai-as-a-thinking-partner): AI as a thinking partner (D-DES-051). Pencil and pen are that partnership made visible: Marginalia's contributions look like suggestions, the owner's look like his.
 
 ## What this is to the person
 
-Marginalia is the cure for the read-later pile. In Readwise Reader BK landed on "a tonne of articles I need to read and i dn't know where to start" (D-DES-033). Marginalia asks how much time he has and hands him one thing he can finish in it, because "sometimes I just have 5 mins to read and I don't want to start soemthing and then be stopped midway". In his words, it's "a better way to get something to read and read it". The pile exists, but he never has to look at it.
+Marginalia is the cure for the read-later pile. In Readwise Reader the owner landed on "a tonne of articles I need to read and i dn't know where to start" (D-DES-033). Marginalia asks how much time he has and hands him one thing he can finish in it, because "sometimes I just have 5 mins to read and I don't want to start soemthing and then be stopped midway". In his words, it's "a better way to get something to read and read it". The pile exists, but he never has to look at it.
 
 He reaches for it three ways: with an amount of time, with a topic he feels like reading about (D-DES-036), or with the thing itself, a link or a PDF (D-DES-043). Each way ends in one article offered with its reading time, never a list.
 
@@ -49,8 +49,8 @@ These are the words the reader thinks in. Every screen, button, empty state, toa
 | **Impression** | Your stars, tags and "what stayed with you" after reading | rating, impressions |
 | **Library** | Every article you have, with shelves: Up next, Saved, Loved, Finished | Library, Saved |
 | **Notes** | Your commonplace book of notes and marks | Notes |
-| **Your reading** | The room that shows BK his own reading: stats, topics and his dictionary (D-DES-057, D-DES-060) | This week, Activity, Reading activity |
-| **Dictionary** | Every word BK looked up, as a dictionary: headwords, the sense he met, the sentence he met it in (D-DES-058) | (new) |
+| **Your reading** | The room that shows the owner his own reading: stats, topics and his dictionary (D-DES-057, D-DES-060) | This week, Activity, Reading activity |
+| **Dictionary** | Every word the owner looked up, as a dictionary: headwords, the sense he met, the sentence he met it in (D-DES-058) | (new) |
 | **Tag** | A topic Marginalia gave an article, from a vocabulary that resists growth (D-DES-059) | (new) |
 | **Sources** | Where articles come from: feeds, Readwise Reader, links, the API | Sources, feeds |
 
@@ -210,7 +210,7 @@ Margin notes come in three families, each with one colour family, and the kind's
 |---|---|---|
 | Pushback | tension (counterpoint), fallacy, assumption, unsupported, other explanation | Slows premature agreement: a conflict, a reasoning error, an unstated premise, a claim without evidence, another cause that fits the same facts |
 | Support | strong point, crux | Says what survives: where the argument is well made, and the claim the rest depends on |
-| Connection | connection, context, question | Relates the passage to BK's notes and library, adds context he wouldn't have, or asks him something |
+| Connection | connection, context, question | Relates the passage to the owner's notes and library, adds context he wouldn't have, or asks him something |
 
 The mix leans toward pushback, close to balance. Pushback family colours are the warm end of the existing annotation palette (terracotta), support the sage end, connection the slate and purple. Exact values are set in rung 2c with the contrast test from rung 1.
 
@@ -218,13 +218,13 @@ The mix leans toward pushback, close to balance. Pushback family colours are the
 
 Marginalia gives each article one to three topic tags in the import call, from a vocabulary that resists growth (D-DES-059):
 
-1. Seeded from BK's own vault tags (`noteChunks.tags`), so topics are named his way.
+1. Seeded from the owner's own vault tags (`noteChunks.tags`), so topics are named his way.
 2. The call chooses from existing tags first, and may propose a new one only with a reason.
 3. A proposal is compared by embedding against tags and their aliases; a near match becomes that tag and the new name becomes an alias.
 4. A genuinely new tag starts as a hidden candidate and becomes real only after it recurs (for example on three articles); until then the article also gets its nearest existing tag.
-5. Drifting tags are suggested for merging ("'Hiring' and 'Interviewing' cover the same 14 articles. Merge?"); BK decides.
+5. Drifting tags are suggested for merging ("'Hiring' and 'Interviewing' cover the same 14 articles. Merge?"); the owner decides.
 
-Tags are Marginalia's labels, so pencil; BK's impression reactions ("Made me think") stay his, in pen. S9 sets the similarity threshold. Tags give topic search an instant first card (D-DES-036), the topic map in Your reading, and taste.
+Tags are Marginalia's labels, so pencil; the owner's impression reactions ("Made me think") stay his, in pen. S9 sets the similarity threshold. Tags give topic search an instant first card (D-DES-036), the topic map in Your reading, and taste.
 
 ### Materials and depth
 
@@ -268,12 +268,12 @@ Reduced motion (`prefers-reduced-motion: reduce`): every move becomes a 120 ms o
 
 ## Taste references
 
-BK confirmed these references (D-DES-029). Each is here for one quality, not its features.
+The owner confirmed these references (D-DES-029). Each is here for one quality, not its features.
 
 - **Tufte-style sidenotes (tufte-css) and gwern.net.** Notes set beside the line they belong to, in the margin the page already has. We take the sidenote placement and the quiet secondary voice. We don't take gwern's density or popups-within-popups.
 - **iA Writer.** Type does the design work. Chrome disappears while you work and returns when you reach for it. We take the fading chrome and the confidence of one typeface at a few sizes.
 - **Things 3.** Calm, one accent, and small moments that land (the checkbox, the item sliding away). We take "finishing is a felt moment" and the single-accent discipline.
-- **Readwise Reader**, as a counterexample. BK imports from it, and Marginalia replaces part of its job. Its strength is completeness. Its cost is a screen where every feature is visible at once. We take its keyboard completeness and leave its density.
+- **Readwise Reader**, as a counterexample. The owner imports from it, and Marginalia replaces part of its job. Its strength is completeness. Its cost is a screen where every feature is visible at once. We take its keyboard completeness and leave its density.
 - **A well-used paperback with pencil notes.** The physical model behind the concept: the author's print untouched, a reader's pencil in the margins, a few lines underlined in ink.
 
 ## Screens
@@ -351,7 +351,7 @@ See [05](05-library-notes-week.md) and [06](06-sources-and-settings.md) for thei
 
 A rung that touches a screen is done only when all of these hold (D-DES-027):
 
-1. **Comp first.** Before code, a comp or an HTML prototype of the rung's screens and key moments, in Night and Paper, at 1440×900 and 390×844, approved by BK. Brief any worker with this document and the comp, not only the behaviour.
+1. **Comp first.** Before code, a comp or an HTML prototype of the rung's screens and key moments, in Night and Paper, at 1440×900 and 390×844, approved by the owner. Brief any worker with this document and the comp, not only the behaviour.
 2. **Screenshots in every theme.** After building, screenshots of each touched screen in all six themes at both widths, read against this document. Check: does the eye land where [Hierarchy and restraint](#hierarchy-and-restraint) says? Is anything coloured that isn't someone's mark?
 3. **A design review against this document.** Run the `design-review` skill with this document as the brief. "Readable and not broken" is not a pass.
 4. **Key moments used, not inspected.** Each moment the rung touches is performed by hand on the deployed app, on a phone as well as a desktop, with reduced motion on and off.
