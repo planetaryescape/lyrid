@@ -26,3 +26,9 @@ Deploy the backend before the website. The schema change makes `articleImportKey
 ## The iPhone and iPad app
 
 The app calls the backend through a list of allowed functions on the website. Deploy the website with `articles:deletionPreview` and `articles:remove` in that list before you release the app. The app removes every copy of the article from the device, including a copy that the reader saved by hand. See [the issue](../issues/ios-delete-article.md).
+
+Checks for version 1.3 (build 33):
+
+- 668 unit tests ran on an iPhone simulator, with 17 skipped and no failures. They cover copies saved by hand, books, second copies, another account on the same device, a deletion that fails, and a device that cannot save.
+- Interface tests delete an article after the question, and refuse without a connection. They use recorded replies, not the live account.
+- On 22 December 2026, Apple accepted build 33 for review. Nobody has deleted an article with the app on a real phone yet.
