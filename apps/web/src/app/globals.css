@@ -602,7 +602,6 @@ html:is([data-reader-pane], [data-reader-pane-closing]) .reader-reflow { transit
 .app-input { display: block; width: 100%; min-height: 48px; border: 1px solid var(--reader-border-strong); border-radius: 10px; background: var(--reader-surface); color: var(--reader-fg); padding: 10px 12px; font-size: max(16px, 1rem); }
 .app-input:user-invalid,
 :is(input, textarea, select):user-invalid { border-color: var(--danger); }
-.account-section { padding-block: 24px; border-top: 1px solid var(--reader-border); }
 .mobile-menu-action { display: flex; align-items: center; width: 100%; min-height: 44px; padding: 8px 12px; border-radius: 10px; font-family: var(--font-dm-sans), sans-serif; font-size: 0.875rem; text-align: left; }
 .mobile-menu-action:hover { background: var(--reader-chip); }
 .list-row-surface { border-radius: 6px; transition: background-color var(--motion-press); }

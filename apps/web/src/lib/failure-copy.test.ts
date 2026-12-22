@@ -10,6 +10,15 @@ describe("failureSentence", () => {
     );
   });
 
+  it("names Settings, which is where the website keeps the connections", () => {
+    const error = new ConvexError(
+      "Your OpenRouter key was refused. Check it in Your account.",
+    );
+    expect(failureSentence(error, FAILURE_COPY.save)).toBe(
+      "Your OpenRouter key was refused. Check it in Settings.",
+    );
+  });
+
   it("falls back for a transport error rather than showing its raw message", () => {
     const error = new Error("Connection lost while action was in flight");
     expect(failureSentence(error, FAILURE_COPY.unreachable)).toBe(

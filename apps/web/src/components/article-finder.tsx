@@ -21,7 +21,11 @@ import {
   useNoteHits,
 } from "@/components/finder-notes";
 import { InlineError, Skeleton, SkeletonBar } from "@/components/in-place";
-import { FAILURE_COPY, failureSentence } from "@/lib/failure-copy";
+import {
+  FAILURE_COPY,
+  failureSentence,
+  onThisWebsite,
+} from "@/lib/failure-copy";
 import { consumeFinderRequest } from "@/lib/finder-request";
 import {
   isOnControl,
@@ -917,9 +921,9 @@ export function ArticleFinder({
             >
               {result.error ? (
                 <>
-                  {result.error}{" "}
+                  {onThisWebsite(result.error)}{" "}
                   <Link
-                    href="/account#ai-providers"
+                    href="/account/services#ai-providers"
                     onClick={closeFinder}
                     className="underline underline-offset-2"
                   >

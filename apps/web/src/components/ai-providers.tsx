@@ -110,7 +110,7 @@ function ProviderRow({
   }
 
   return (
-    <div className="border-b border-[var(--reader-border)] py-3">
+    <div className="border-b border-[var(--reader-border)] py-3 last:border-b-0">
       {saved ? (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="text-sm">
@@ -276,7 +276,7 @@ function ChatGPTPlan({
     <p className="mt-2 text-sm">{CHATGPT_IN_APP}</p>
   ) : native ? (
     <a
-      href="/account#ai-providers"
+      href="/account/services#ai-providers"
       target="_blank"
       rel="noreferrer"
       className={textControl}
@@ -317,7 +317,7 @@ function ChatGPTPlan({
   }
 
   return (
-    <div className="border-b border-[var(--reader-border)] py-3">
+    <div className="border-b border-[var(--reader-border)] py-3 last:border-b-0">
       {connection ? (
         <>
           <div className="flex flex-wrap items-center justify-between gap-3">

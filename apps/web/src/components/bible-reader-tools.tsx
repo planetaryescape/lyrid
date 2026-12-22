@@ -9,7 +9,7 @@ import { BookOpen, ChevronLeft, ChevronRight, Columns2, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { failureSentence } from "@/lib/failure-copy";
+import { failureSentence, onThisWebsite } from "@/lib/failure-copy";
 import { safeHttpUrl } from "@/lib/safe-url";
 import type { useBibleDisplay } from "@/lib/use-bible-display";
 import { BibleBrowser } from "./bible-browser";
@@ -136,7 +136,7 @@ export function BibleReaderTools({
             ) : null}
             {display?.error ? (
               <p role="alert" className="mb-4">
-                {display.error}{" "}
+                {onThisWebsite(display.error)}{" "}
                 <button
                   type="button"
                   className="min-h-11 underline"

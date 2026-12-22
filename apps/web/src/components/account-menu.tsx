@@ -10,6 +10,7 @@ import { Component, type ReactNode, useEffect, useId, useState } from "react";
 import { AboutLyrid } from "@/components/about-lyrid";
 import { InstallAppContent, useInstallPrompt } from "@/components/install-app";
 import { ago } from "@/components/readwise-card";
+import { signOutAndClearOffline } from "@/lib/offline/context";
 import { useReaderSettings } from "@/lib/reader-settings";
 import { THEMES } from "@/lib/reader-themes";
 import { emitCommand } from "@/lib/shortcuts";
@@ -161,7 +162,7 @@ export function sourceStatus(
 
 /**
  * The avatar at the right of the header. It holds the settings pages (Sources,
- * Readers for the owner, Account) and the rarely used actions, and shows one
+ * Readers for the owner, Settings) and the rarely used actions, and shows one
  * line of source status. Unknown status stays marked until it can be verified.
  */
 class SourceStatusBoundary extends Component<
@@ -330,7 +331,7 @@ function AccountMenuContent({
               </DropdownMenu.Item>
             )}
             <DropdownMenu.Item className={MENU_ITEM} asChild>
-              <Link href="/account">Account</Link>
+              <Link href="/account">Settings</Link>
             </DropdownMenu.Item>
             <DropdownMenu.Separator className={HAIRLINE} />
             <ThemeRow />
@@ -355,6 +356,13 @@ function AccountMenuContent({
               onSelect={() => setAboutOpen(true)}
             >
               About Lyrid
+            </DropdownMenu.Item>
+            <DropdownMenu.Separator className={HAIRLINE} />
+            <DropdownMenu.Item
+              className={MENU_ITEM}
+              onSelect={() => void signOutAndClearOffline()}
+            >
+              Sign out
             </DropdownMenu.Item>
           </DropdownMenu.Content>
         </DropdownMenu.Portal>

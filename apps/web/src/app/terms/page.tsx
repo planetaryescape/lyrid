@@ -112,8 +112,9 @@ export default function TermsPage() {
       </p>
       <p>
         You may stop using Lyrid at any time. Readers can delete their accounts
-        in Your account. See the Privacy Policy for how deletion and retained
-        copies are handled. For help or a dispute, contact <OperatorContact />.
+        in Settings → Account. See the Privacy Policy for how deletion and
+        retained copies are handled. For help or a dispute, contact{" "}
+        <OperatorContact />.
       </p>
 
       <h2>Responsibility and changes</h2>

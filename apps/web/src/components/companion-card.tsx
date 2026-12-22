@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { useRef, useState } from "react";
 import type { CompanionThread } from "@/lib/companion";
+import { onThisWebsite } from "@/lib/failure-copy";
 import { definitionClueQuestion } from "@/lib/lookups";
 import { answerLabel } from "@/lib/margin-answers";
 import { modelName } from "@/lib/models";
@@ -249,7 +250,7 @@ export function CompanionCard({
           before you{" "}
           <a
             className="underline"
-            href="/account#ai-providers"
+            href="/account/services#ai-providers"
             target="_blank"
             rel="noreferrer"
           >
@@ -270,7 +271,7 @@ export function CompanionCard({
         <div className="mt-3 flex items-center justify-between gap-3 text-[13px]">
           {dictionaryOnly && thread.errorCode === "no_provider" ? (
             <a
-              href="/account#ai-providers"
+              href="/account/services#ai-providers"
               className="quiet-link"
               target="_blank"
               rel="noreferrer"
@@ -279,7 +280,9 @@ export function CompanionCard({
             </a>
           ) : (
             <AiFailure>
-              <span className="text-[var(--danger)]">{thread.error}</span>
+              <span className="text-[var(--danger)]">
+                {thread.error && onThisWebsite(thread.error)}
+              </span>
               <button
                 type="button"
                 onClick={onRegenerate}

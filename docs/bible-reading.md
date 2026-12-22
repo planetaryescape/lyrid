@@ -1,6 +1,6 @@
 # Read the Bible in Lyrid
 
-Enable **Your account → Bible reading → Enable Bible reading**. The setting is off by default and belongs to your account, not your browser or other readers.
+Enable **Settings → Reading → Enable Bible reading**. The setting is off by default and belongs to your account, not your browser or other readers.
 
 ## Find a passage
 
@@ -21,7 +21,7 @@ In mixed mode, article results and Bible suggestions are retrieved independently
 
 ## Choose a Bible and open the normal reader
 
-Choose **All available Bibles** below the finder, or **Browse all available Bibles** in Your account. The `/bible` page lists the complete collection authorized for the app, not the unrestricted public YouVersion catalogue. The live API check on 26 October 2026 returned **1,485 editions across 1,262 language tags**; the app shows the current count, not a hard-coded list.
+Choose **All available Bibles** below the finder, or **Browse all available Bibles** in **Settings → Reading**. The `/bible` page lists the complete collection authorized for the app, not the unrestricted public YouVersion catalogue. The live API check on 26 October 2026 returned **1,485 editions across 1,262 language tags**; the app shows the current count, not a hard-coded list.
 
 Search by title, language tag, common abbreviation or version ID, or filter by language. Search covers the entire downloaded metadata catalogue, including rows not yet shown. Use **Show more versions** to browse the next rows. Your authorized preferred editions—NIV 2011, NASB 2020, NASB 1995 and NIV Anglicized 2011—appear first.
 
@@ -85,11 +85,11 @@ Use **Keep for later** on a citation from one of your published Study findings o
 
 When Bible recommendations are enabled, a Keep can be suggested for time fit or an explicit topic match. Article-only scope and Bible opt-out suppress Keeps. A reference offered in the last 24 hours or opened in the last seven days is cooled down. Completing that exact reference in any edition excludes it until you use the ordinary **Mark unread** action. Direct reference lookup is unchanged, and choosing **Keep** never opens the passage or creates another queue.
 
-Connect an AI provider in **Your account** for generated marginalia and recommendations on specific topics. Direct reference lookup, chapter browsing, highlights, personal notes, time-based starter recommendations and a limited set of topic starters work without an AI key. After a provider is connected, the existing catch-up process can annotate passages previously skipped for lack of a provider. To retry manually, choose **More actions → Re-annotate with latest vault** in the reader toolbar. Annotation jobs paused while Bible reading is off resume when you enable it and reopen the passage.
+Connect an AI provider in **Settings → AI and voices** for generated marginalia and recommendations on specific topics. Direct reference lookup, chapter browsing, highlights, personal notes, time-based starter recommendations and a limited set of topic starters work without an AI key. After a provider is connected, the existing catch-up process can annotate passages previously skipped for lack of a provider. To retry manually, choose **More actions → Re-annotate with latest vault** in the reader toolbar. Annotation jobs paused while Bible reading is off resume when you enable it and reopen the passage.
 
 AI chooses references and writes commentary; it never supplies the Scripture text. Read its annotations and reflections as interpretation, check cross-references, and consider the surrounding context. Bible readings use the same saved summary, tags, annotation and reflection workflow as articles, grounded in the saved WEB source. Older Bible readings that were annotated without reflections are queued for reflection-only repair when reopened; existing marginalia, viewing/dismissal state, personal notes and answered reflections are preserved.
 
-Turn Bible reading off in **Your account** to remove its discovery controls and block passage access. This does not delete saved passages or notes; enable it again to reopen them. Existing personal notes can still appear in your Notes collection.
+Turn Bible reading off in **Settings → Reading** to remove its discovery controls and block passage access. This does not delete saved passages or notes; enable it again to reopen them. Existing personal notes can still appear in your Notes collection.
 
 ## Which editions open on iPhone and iPad
 
@@ -132,4 +132,4 @@ bun run test
 
 The Bible tests cover opt-in, reader isolation, source filters, saved notes and highlights, retrieval failures, translation restrictions, short-passage annotations and reference validation. The control tests cover disabled discovery and Bible-only search without article requests.
 
-For browser verification, configure the web app's public Convex URL and sign in to a test reader. Check Home and Your account on desktop and mobile, open a passage, make a highlight and note, reopen it, then disable Bible reading and confirm its controls and search results disappear. Missing `NEXT_PUBLIC_CONVEX_URL` prevents the local app from loading; do not bypass authentication to run this check.
+For browser verification, configure the web app's public Convex URL and sign in to a test reader. Check Home and **Settings → Reading** on desktop and mobile, open a passage, make a highlight and note, reopen it, then disable Bible reading and confirm its controls and search results disappear. Missing `NEXT_PUBLIC_CONVEX_URL` prevents the local app from loading; do not bypass authentication to run this check.

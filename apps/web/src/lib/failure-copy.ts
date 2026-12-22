@@ -10,6 +10,11 @@ export const FAILURE_COPY = {
   save: "Couldn't save. Try again.",
 } as const;
 
+/** Server sentences say "Your account", which installed iPhone apps look for. */
+export function onThisWebsite(sentence: string): string {
+  return sentence.replace("in Your account", "in Settings");
+}
+
 /**
  * The server's own sentence when it sent one, otherwise the shared fallback. A
  * plain Error has no sentence for the reader: it is a network or transport
@@ -17,6 +22,6 @@ export const FAILURE_COPY = {
  */
 export function failureSentence(error: unknown, fallback: string): string {
   if (error instanceof ConvexError && typeof error.data === "string")
-    return error.data;
+    return onThisWebsite(error.data);
   return fallback;
 }

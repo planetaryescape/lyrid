@@ -120,7 +120,7 @@ Schedule a short maintenance window with the owner present. A new backend refuse
 2. Set a random `BETTER_AUTH_SECRET` of at least 32 characters on Convex. Set `SITE_URL` to the web app's HTTPS origin. Never put secrets in `NEXT_PUBLIC_*` variables.
 3. Run the checks and build the frontend. Deploy the backend, then promote the frontend. `convex dev --once` updates the selected deployment; it is not a verification command.
 4. Run `bun run setup:owner` and create the owner account. See [first owner setup](#first-owner-setup).
-5. In **Your account**, add a passkey. Sign out and sign in with it before you rely on it. Keep the password in a password manager. Sessions last up to 30 days and refresh during use.
+5. In **Settings → Account**, add a passkey. Sign out and sign in with it before you rely on it. Keep the password in a password manager. Sessions last up to 30 days and refresh during use.
 6. If you add authenticator codes, save the recovery codes **before** you verify. Verification can refresh the session and close the panel. There is no email provider, magic link or email password reset. An owner who loses every credential needs administrator recovery.
 7. Check that an anonymous backend query is refused, an anonymous companion request returns 401, the owner sees the existing library, and a signed-out session cannot be used again.
 
@@ -279,7 +279,7 @@ Without a usable key, marginalia are skipped (`annotationStatus: "skipped"`, `sk
 
 - It queues at most 10 jobs per batch, 3 seconds apart, and waits 45 seconds between batches. Each reader may run at most 30 batches an hour (`catchUp` in `limits.ts`); after that it waits ten minutes and tries again.
 - One run per library: saving keys again while it runs doesn't start another. Adding an embedding key to a text-only one restarts the scan so the embeddings are included.
-- Each item is tried once per run. It stops when nothing is left, or when the reader is disabled or being deleted. Your account → AI providers shows a status line while it runs.
+- Each item is tried once per run. It stops when nothing is left, or when the reader is disabled or being deleted. Settings → AI and voices shows a status line while it runs.
 - Articles skipped before skip reasons were recorded aren't included. Open them and use **Re-annotate**.
 - `actions/embedReaderActivity:backfill` takes a `userId` and embeds only that library's highlights and threads, for running by hand.
 

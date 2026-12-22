@@ -54,7 +54,7 @@ export function FeedbackPreferences() {
         {(["haptics", "sound"] as const).map((key) => (
           <label
             key={key}
-            className="flex min-h-12 items-center justify-between gap-4 border-b border-[var(--reader-border)] text-sm"
+            className="flex min-h-12 items-center justify-between gap-4 border-b border-[var(--reader-border)] text-sm last:border-b-0"
           >
             <span>
               {key === "haptics"

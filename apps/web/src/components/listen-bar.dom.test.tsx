@@ -236,8 +236,9 @@ it("shows the no-key choices with no dot, and Dismiss", async () => {
     onUseDeviceVoice: onUse,
   });
   expect(
-    document.querySelector('a[href="/account#voice-providers"]')?.textContent,
-  ).toBe("Connect a voice in Your account");
+    document.querySelector('a[href="/account/services#voice-providers"]')
+      ?.textContent,
+  ).toBe("Connect a voice in Settings");
   expect(dot().dataset.mode).toBe("none");
   await act(async () =>
     [...document.querySelectorAll("button")]

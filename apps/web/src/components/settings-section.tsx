@@ -1,5 +1,7 @@
+"use client";
 import { type ReactNode, useEffect } from "react";
 import { cn } from "@/lib/utils";
+import { SettingsNav } from "./settings-nav";
 import { SyncBar } from "./sync-bar";
 
 export type SettingsStatus = {
@@ -29,32 +31,30 @@ export function useLinkedSection(id: string, loaded: boolean) {
 }
 
 /**
- * Page frame for Sources, Account and Readers: one 680px column. The header
- * names the settings page (SETTINGS_PAGES in site-header.tsx).
+ * Page frame for every settings page: the settings menu, then one 680px
+ * column. The header names the page (SETTINGS_PAGES in settings-nav.tsx).
  */
 export function SettingsPage({
   title,
-  meta,
   children,
 }: {
   title: string;
-  meta?: ReactNode;
   children: ReactNode;
 }) {
   return (
-    <main
-      id="main-content"
-      tabIndex={-1}
-      className="mx-auto w-full max-w-[680px] px-5 pt-[clamp(0.75rem,4svh,3rem)] pb-16 md:px-0"
-    >
-      <h1 className="font-serif text-[clamp(2.25rem,5vw,46px)] font-light leading-[1.05] tracking-tight">
-        {title}
-      </h1>
-      {meta && (
-        <p className="mt-3 text-sm text-[var(--reader-muted)]">{meta}</p>
-      )}
-      <div className="mt-10 flex flex-col">{children}</div>
-    </main>
+    <div className="mx-auto flex w-full max-w-[1180px] flex-col gap-x-14 px-5 pt-[clamp(0.75rem,4svh,3rem)] md:px-10 lg:flex-row">
+      <SettingsNav />
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="w-full min-w-0 max-w-[680px] pb-16"
+      >
+        <h1 className="font-serif text-[clamp(2.25rem,5vw,46px)] font-light leading-[1.05] tracking-tight">
+          {title}
+        </h1>
+        <div className="mt-10 flex flex-col gap-12">{children}</div>
+      </main>
+    </div>
   );
 }
 

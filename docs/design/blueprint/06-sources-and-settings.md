@@ -12,18 +12,20 @@ The avatar sits at the right of the header. Its menu is a raised surface:
  ───────────────────────────────────
  Sources
  Readers                    2 waiting      ← owner only; count only when non-zero
- Account
+ Settings
  ───────────────────────────────────
  Theme   Auto Paper Sepia Snow Dusk Night Ink   ← swatches, live (D-DES-065)
  ───────────────────────────────────
  Install app
  Keyboard shortcuts                 ?
  About Marginalia                          ← includes the source link (D-DES-022)
+ ───────────────────────────────────
+ Sign out
 ```
 
 - The status line is the only place source health shows day to day ([02](02-design-concept.md#the-systems-own-state)).
 - When a source has failed, a small `--danger` dot sits on the avatar, and the status line reads what failed in one sentence.
-- Routes stay the same: `/feeds`, `/account`, `/readers`. These pages stay inside the desk frame (D-DES-008). In the header, a settings page shows as "Settings · Sources" so the reader knows where they are.
+- Routes: `/account`, `/account/reading`, `/account/services`, `/account/device`, `/feeds` and `/readers`. These pages stay inside the desk frame (D-DES-008). In the header, a settings page shows as "Settings · Sources" so the reader knows where they are.
 
 ## One form pattern
 
@@ -71,16 +73,14 @@ The bare "×" glyph disappears; every remove says Remove. Status pills ("Active"
 - **OPML import** is a text action beside the feed field, not a dashed drop zone. Dropping a file anywhere on the page still works.
 - **Feed rows** follow the shared row pattern: name, URL in meta, "fetched today", and Pause · Remove as quiet actions on hover, focus and touch.
 
-## Account
+## Account, Reading, AI and voices, This device
 
-Sections, in this order:
+This replaces the single Account page (22 December 2026). Every settings page shows the same menu: a column at the left from 1024 px, and a wrapped row above the title on smaller screens. Sources and Readers are in the menu too.
 
-1. Signing in (passkeys, authenticator codes, fallback password).
-2. AI providers and models.
-3. Touch feedback.
-4. Delete account, last, set apart, with the destructive pattern. As today, only non-owner readers see it.
-
-The page header shows the account email in meta. It doesn't repeat "Manage readers and requests" as a button, because Readers is in the avatar menu.
+- **Account:** who is signed in with Sign out, then Signing in (passkeys, password, authenticator codes), then Delete my account. The owner does not see the last one. Each password form asks for the current password itself.
+- **Reading:** the Look, Text and Answers controls that Aa shows in an article, then Bible reading.
+- **AI and voices:** AI providers and models, then Reading aloud.
+- **This device:** Offline reading, then Touch feedback.
 
 ## Readers (owner only)
 
@@ -88,7 +88,7 @@ Requests first ("2 waiting"), each with Approve as primary and Decline as quiet.
 
 ## Done when (settings)
 
-- Sources, Account and Readers are reachable from the avatar menu and gone from the main navigation, and old URLs still work.
+- Sources, Settings and Readers are reachable from the avatar menu and gone from the main navigation, and old URLs still work.
 - Only the five control roles above appear on these pages, in all six themes.
 - A failing Readwise sync shows a dot on the avatar and one sentence in the menu. Healthy sources show nothing beyond the status line.
 - The design gate in [02](02-design-concept.md#the-design-gate) passes for journey 5 ("Add where my reading comes from").

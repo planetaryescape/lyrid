@@ -6,6 +6,10 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const ownedFiles = [
   "app/(desk)/feeds/page.tsx",
   "app/(desk)/account/page.tsx",
+  "components/settings-nav.tsx",
+  "components/sign-in-settings.tsx",
+  "components/delete-account.tsx",
+  "components/offline-library-settings.tsx",
   "app/(desk)/readers/page.tsx",
   "components/readwise-card.tsx",
   "components/api-tokens.tsx",

@@ -95,234 +95,232 @@ export function VoiceProviders() {
     new Set([...available, ...savedByProvider.keys()]),
   );
   return (
-    <div id="voice-providers" className="scroll-mt-20">
-      <SettingsSection
-        title="Reading aloud"
-        description={
-          info && !providers.length && !options.length
-            ? "Use a voice installed on your device. Online voices are off for this account."
-            : "Device voices are free. Use OpenRouter for Kokoro, Grok or Deepgram, or connect a service below. Account voices bill separately from ChatGPT."
-        }
-      >
-        {options.length > 0 && (
-          <label className="block py-3 text-sm">
-            Account voice
-            <select
-              className={`${fieldControl} mt-1`}
-              disabled={busy}
-              value={voices?.selected ?? ""}
-              aria-invalid={!editing && Boolean(error) ? true : undefined}
-              aria-describedby={!editing && error ? errorId : undefined}
-              onChange={(event) => {
-                setError("");
-                setBusy(true);
-                setVoice({ voice: event.target.value })
-                  .catch(() =>
-                    setError("Couldn’t change your voice. Try again."),
-                  )
-                  .finally(() => setBusy(false));
-              }}
-            >
-              {!options.some((item) => item.id === voices?.selected) && (
-                <option value={voices?.selected} disabled>
-                  Choose a connected voice
-                </option>
-              )}
-              {options.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name} · {item.provider}
-                  {item.centsPerHour == null
-                    ? ""
-                    : ` · ~$${(item.centsPerHour / 100).toFixed(2)}/h`}
-                </option>
-              ))}
-            </select>
-            <span className="mt-1 block text-xs text-[var(--reader-muted)]">
-              Compare voices on the page in Reading settings. Rates are
-              estimates at normal speed, before text preparation.
-            </span>
-          </label>
-        )}
-        {providers.map((provider) => {
-          const saved = savedByProvider.get(provider);
-          const enabled = available.has(provider);
-          const action =
-            editing === provider ? "Cancel" : saved ? "Change" : "Connect";
-          return (
-            <div key={provider} className={settingsRow}>
-              <div className="min-w-0 flex-1 text-sm">
-                <span className="font-medium">{names[provider]}</span>
-                {saved && (
-                  <p className="break-words text-[var(--reader-muted)]">
-                    {saved.config
-                      ? `${saved.config.model} · ${saved.config.voice} · `
-                      : ""}
-                    Key ending {saved.last4}
-                    {!enabled && " · Unavailable"}
-                  </p>
-                )}
-              </div>
-              {enabled && (
-                <button
-                  type="button"
-                  className={textControl}
-                  disabled={busy}
-                  aria-label={`${action} ${names[provider]}`}
-                  aria-expanded={editing === provider}
-                  onClick={() => {
-                    setConfirm(null);
-                    setError("");
-                    setAudio(undefined);
-                    setEditing(editing === provider ? null : provider);
-                  }}
-                >
-                  {action}
-                </button>
-              )}
+    <SettingsSection
+      id="voice-providers"
+      className="scroll-mt-20"
+      title="Reading aloud"
+      description={
+        info && !providers.length && !options.length
+          ? "Use a voice installed on your device. Online voices are off for this account."
+          : "Device voices are free. Use OpenRouter for Kokoro, Grok or Deepgram, or connect a service below. Account voices bill separately from ChatGPT."
+      }
+    >
+      {options.length > 0 && (
+        <label className="block py-3 text-sm">
+          Account voice
+          <select
+            className={`${fieldControl} mt-1`}
+            disabled={busy}
+            value={voices?.selected ?? ""}
+            aria-invalid={!editing && Boolean(error) ? true : undefined}
+            aria-describedby={!editing && error ? errorId : undefined}
+            onChange={(event) => {
+              setError("");
+              setBusy(true);
+              setVoice({ voice: event.target.value })
+                .catch(() => setError("Couldn’t change your voice. Try again."))
+                .finally(() => setBusy(false));
+            }}
+          >
+            {!options.some((item) => item.id === voices?.selected) && (
+              <option value={voices?.selected} disabled>
+                Choose a connected voice
+              </option>
+            )}
+            {options.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name} · {item.provider}
+                {item.centsPerHour == null
+                  ? ""
+                  : ` · ~$${(item.centsPerHour / 100).toFixed(2)}/h`}
+              </option>
+            ))}
+          </select>
+          <span className="mt-1 block text-xs text-[var(--reader-muted)]">
+            Compare voices on the page in Reading settings. Rates are estimates
+            at normal speed, before text preparation.
+          </span>
+        </label>
+      )}
+      {providers.map((provider) => {
+        const saved = savedByProvider.get(provider);
+        const enabled = available.has(provider);
+        const action =
+          editing === provider ? "Cancel" : saved ? "Change" : "Connect";
+        return (
+          <div key={provider} className={settingsRow}>
+            <div className="min-w-0 flex-1 text-sm">
+              <span className="font-medium">{names[provider]}</span>
               {saved && (
-                <ConfirmAction
-                  label="Remove"
-                  ariaLabel={`Remove ${names[provider]}`}
-                  question={`Remove ${names[provider]}?`}
-                  confirmLabel="Remove"
-                  open={confirm === provider}
-                  busy={busy}
-                  onOpenChange={(open) => {
-                    setEditing(null);
-                    setConfirm(open ? provider : null);
-                  }}
-                  onConfirm={() => {
-                    setBusy(true);
-                    setError("");
-                    setAudio(undefined);
-                    remove({ provider })
-                      .then(() => setConfirm(null))
-                      .catch(() =>
-                        setError("Couldn’t remove this voice provider."),
-                      )
-                      .finally(() => setBusy(false));
-                  }}
-                />
-              )}
-              {editing === provider && (
-                <form
-                  className="grid w-full gap-3 text-sm"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    void save(provider, event.currentTarget);
-                  }}
-                >
-                  {provider === "compatible" && (
-                    <>
-                      <label>
-                        API base URL
-                        <select
-                          className={fieldControl}
-                          name="baseUrl"
-                          required
-                          defaultValue={initial?.baseUrl}
-                        >
-                          {info?.bases.map((base) => (
-                            <option key={base} value={base}>
-                              {base}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <div className="grid grid-cols-2 gap-3">
-                        <label>
-                          Model ID
-                          <input
-                            className={fieldControl}
-                            name="model"
-                            spellCheck={false}
-                            autoCapitalize="none"
-                            required
-                            defaultValue={initial?.model}
-                          />
-                        </label>
-                        <label>
-                          Voice ID
-                          <input
-                            className={fieldControl}
-                            name="voice"
-                            spellCheck={false}
-                            autoCapitalize="none"
-                            required
-                            defaultValue={initial?.voice}
-                          />
-                        </label>
-                      </div>
-                    </>
-                  )}
-                  <label>
-                    API key
-                    <input
-                      className={fieldControl}
-                      name="key"
-                      type="password"
-                      autoComplete="off"
-                      data-1p-ignore="true"
-                      aria-invalid={Boolean(error) || undefined}
-                      aria-describedby={error ? errorId : undefined}
-                      required
-                    />
-                  </label>
-                  <p className="text-xs leading-relaxed text-[var(--reader-fg-soft)]">
-                    The test sends one sample sentence to this provider.
-                    Standard rates apply. We encrypt your key after a successful
-                    test. When you listen, the provider can receive the current
-                    passage and up to three upcoming clips before you hear them.
-                  </p>
-                  <label className="flex items-start gap-2">
-                    <input
-                      name="permission"
-                      type="checkbox"
-                      className="mt-0.5"
-                      required
-                    />
-                    Allow this service to read my passages aloud when I select
-                    its voice.
-                  </label>
-                  <button
-                    type="submit"
-                    className={`${quietControl} justify-self-start`}
-                    disabled={busy}
-                  >
-                    {busy ? "Testing…" : "Test and save key"}
-                  </button>
-                </form>
+                <p className="break-words text-[var(--reader-muted)]">
+                  {saved.config
+                    ? `${saved.config.model} · ${saved.config.voice} · `
+                    : ""}
+                  Key ending {saved.last4}
+                  {!enabled && " · Unavailable"}
+                </p>
               )}
             </div>
-          );
-        })}
-        {audio && (
-          <div className="mt-3 text-sm">
-            <p role="status">Key saved. Listen to the sample.</p>
-            <audio
-              className="mt-2 w-full"
-              ref={output}
-              controls
-              aria-label="Voice test"
-            >
-              <track
-                kind="captions"
-                srcLang="en"
-                src="data:text/vtt,WEBVTT%0A%0A00:00:00.000%20--%3E%2000:00:12.000%0AThe%20train%20slowed%20as%20the%20first%20lights%20of%20the%20city%20came%20into%20view."
+            {enabled && (
+              <button
+                type="button"
+                className={textControl}
+                disabled={busy}
+                aria-label={`${action} ${names[provider]}`}
+                aria-expanded={editing === provider}
+                onClick={() => {
+                  setConfirm(null);
+                  setError("");
+                  setAudio(undefined);
+                  setEditing(editing === provider ? null : provider);
+                }}
+              >
+                {action}
+              </button>
+            )}
+            {saved && (
+              <ConfirmAction
+                label="Remove"
+                ariaLabel={`Remove ${names[provider]}`}
+                question={`Remove ${names[provider]}?`}
+                confirmLabel="Remove"
+                open={confirm === provider}
+                busy={busy}
+                onOpenChange={(open) => {
+                  setEditing(null);
+                  setConfirm(open ? provider : null);
+                }}
+                onConfirm={() => {
+                  setBusy(true);
+                  setError("");
+                  setAudio(undefined);
+                  remove({ provider })
+                    .then(() => setConfirm(null))
+                    .catch(() =>
+                      setError("Couldn’t remove this voice provider."),
+                    )
+                    .finally(() => setBusy(false));
+                }}
               />
-            </audio>
+            )}
+            {editing === provider && (
+              <form
+                className="grid w-full gap-3 text-sm"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void save(provider, event.currentTarget);
+                }}
+              >
+                {provider === "compatible" && (
+                  <>
+                    <label>
+                      API base URL
+                      <select
+                        className={fieldControl}
+                        name="baseUrl"
+                        required
+                        defaultValue={initial?.baseUrl}
+                      >
+                        {info?.bases.map((base) => (
+                          <option key={base} value={base}>
+                            {base}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <div className="grid grid-cols-2 gap-3">
+                      <label>
+                        Model ID
+                        <input
+                          className={fieldControl}
+                          name="model"
+                          spellCheck={false}
+                          autoCapitalize="none"
+                          required
+                          defaultValue={initial?.model}
+                        />
+                      </label>
+                      <label>
+                        Voice ID
+                        <input
+                          className={fieldControl}
+                          name="voice"
+                          spellCheck={false}
+                          autoCapitalize="none"
+                          required
+                          defaultValue={initial?.voice}
+                        />
+                      </label>
+                    </div>
+                  </>
+                )}
+                <label>
+                  API key
+                  <input
+                    className={fieldControl}
+                    name="key"
+                    type="password"
+                    autoComplete="off"
+                    data-1p-ignore="true"
+                    aria-invalid={Boolean(error) || undefined}
+                    aria-describedby={error ? errorId : undefined}
+                    required
+                  />
+                </label>
+                <p className="text-xs leading-relaxed text-[var(--reader-fg-soft)]">
+                  The test sends one sample sentence to this provider. Standard
+                  rates apply. We encrypt your key after a successful test. When
+                  you listen, the provider can receive the current passage and
+                  up to three upcoming clips before you hear them.
+                </p>
+                <label className="flex items-start gap-2">
+                  <input
+                    name="permission"
+                    type="checkbox"
+                    className="mt-0.5"
+                    required
+                  />
+                  Allow this service to read my passages aloud when I select its
+                  voice.
+                </label>
+                <button
+                  type="submit"
+                  className={`${quietControl} justify-self-start`}
+                  disabled={busy}
+                >
+                  {busy ? "Testing…" : "Test and save key"}
+                </button>
+              </form>
+            )}
           </div>
-        )}
-        {error && (
-          <p
-            id={errorId}
-            className="mt-2 text-sm text-[var(--danger)]"
-            role="alert"
+        );
+      })}
+      {audio && (
+        <div className="mt-3 text-sm">
+          <p role="status">Key saved. Listen to the sample.</p>
+          <audio
+            className="mt-2 w-full"
+            ref={output}
+            controls
+            aria-label="Voice test"
           >
-            {error}
-          </p>
-        )}
-      </SettingsSection>
-    </div>
+            <track
+              kind="captions"
+              srcLang="en"
+              src="data:text/vtt,WEBVTT%0A%0A00:00:00.000%20--%3E%2000:00:12.000%0AThe%20train%20slowed%20as%20the%20first%20lights%20of%20the%20city%20came%20into%20view."
+            />
+          </audio>
+        </div>
+      )}
+      {error && (
+        <p
+          id={errorId}
+          className="mt-2 text-sm text-[var(--danger)]"
+          role="alert"
+        >
+          {error}
+        </p>
+      )}
+    </SettingsSection>
   );
 }

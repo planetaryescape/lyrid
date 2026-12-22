@@ -127,7 +127,7 @@ describe("definitions beside the passage", () => {
       "A low singing voice.",
     );
     expect(
-      document.querySelector('a[href="/account#ai-providers"]'),
+      document.querySelector('a[href="/account/services#ai-providers"]'),
     ).not.toBeNull();
     expect(document.body.textContent).not.toContain("Retry");
     expect(document.body.textContent).not.toContain("No model");
@@ -203,7 +203,8 @@ it("offers a service when a reader without one asks a question", () => {
   try {
     act(() => root.render(failed));
     expect(
-      host.querySelector('a[href="/account#ai-providers"]')?.textContent,
+      host.querySelector('a[href="/account/services#ai-providers"]')
+        ?.textContent,
     ).toBe("Connect a service");
     expect(host.textContent).not.toContain("Check your account.");
   } finally {

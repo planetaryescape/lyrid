@@ -25,4 +25,4 @@ Choose one:
 
 ## Check the current behaviour
 
-Sign in at the website, wait for **Your account → Offline reading** to finish, turn the network off, and reload `/`. The library opens after the service worker and the gate time out, with no sign-in screen.
+Sign in at the website, wait for **Settings → This device** to finish, turn the network off, and reload `/`. The library opens after the service worker and the gate time out, with no sign-in screen.

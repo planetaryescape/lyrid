@@ -286,13 +286,11 @@ it("shows the action's sentence when a sample fails, with Retry", async () => {
   );
 });
 
-it("disables the voices and points to Your account without an OpenRouter key", async () => {
+it("disables the voices and points to Settings without an OpenRouter key", async () => {
   state.providers = [];
   await render();
   expect(radio(HEART).disabled).toBe(true);
-  expect(document.body.textContent).toContain(
-    "Connect a voice in Your account",
-  );
+  expect(document.body.textContent).toContain("Connect a voice in Settings");
 });
 
 it("marks the free voice in use and leaves disconnected account voices unselected", async () => {

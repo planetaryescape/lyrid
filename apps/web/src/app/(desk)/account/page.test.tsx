@@ -1,8 +1,17 @@
+import type { ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import DevicePage from "./device/page";
 import AccountPage from "./page";
+import ReadingSettingsPage from "./reading/page";
+import ServicesPage from "./services/page";
 
-const state = vi.hoisted(() => ({ isOwner: true }));
+const state = vi.hoisted(() => ({ isOwner: true, pathname: "/account" }));
+
+vi.mock("next/navigation", () => ({
+  usePathname: () => state.pathname,
+  useRouter: () => ({ replace: vi.fn() }),
+}));
 
 vi.mock("@lyrid/backend/convex/_generated/api", () => ({
   api: new Proxy(
@@ -33,50 +42,89 @@ vi.mock("@/lib/auth-client", () => ({
   },
 }));
 
-const html = () => renderToStaticMarkup(<AccountPage />);
+const html = (Page: ComponentType = AccountPage) =>
+  renderToStaticMarkup(<Page />);
+const sections = (page: string) =>
+  [...page.matchAll(/<h2[^>]*>(.*?)<\/h2>/g)].map((match) => match[1]);
+const menu = (page: string) => {
+  const nav =
+    page.match(/<nav aria-label="Settings"[\s\S]*?<\/nav>/)?.[0] ?? "";
+  return [...nav.matchAll(/href="([^"]+)"[^>]*>([^<]+)</g)].map(
+    ([, href, label]) => [href, label],
+  );
+};
 
-describe("Account page", () => {
+describe("settings", () => {
   beforeEach(() => {
     state.isOwner = true;
+    state.pathname = "/account";
   });
 
-  it("puts voices after models and before touch feedback, with the email in the header", () => {
-    const page = html();
-    const at = (text: string) => page.indexOf(text);
-    expect(page).toContain("bk@example.com");
-    expect(at(">Signing in</h2>")).toBeGreaterThan(-1);
-    expect(at(">Signing in</h2>")).toBeLessThan(
-      at(">AI providers and models</h2>"),
-    );
-    expect(at(">AI providers and models</h2>")).toBeLessThan(
-      at(">Reading aloud</h2>"),
-    );
-    expect(at(">Reading aloud</h2>")).toBeLessThan(at(">Touch feedback</h2>"));
+  it("shows the same menu on every page, with Readers for the owner only", () => {
+    const pages = [
+      ["/account", "Account"],
+      ["/account/reading", "Reading"],
+      ["/account/services", "AI and voices"],
+      ["/feeds", "Sources"],
+      ["/account/device", "This device"],
+    ];
+    for (const Page of [
+      AccountPage,
+      ReadingSettingsPage,
+      ServicesPage,
+      DevicePage,
+    ])
+      expect(menu(html(Page))).toEqual([...pages, ["/readers", "Readers"]]);
+    state.isOwner = false;
+    expect(menu(html())).toEqual(pages);
   });
 
-  it("drops the Readers button and API tokens", () => {
+  it("marks the page it is on", () => {
+    state.pathname = "/account/services";
+    expect(html(ServicesPage).match(/aria-current="page"[^>]*>[^<]+/g)).toEqual(
+      [expect.stringContaining(">AI and voices")],
+    );
+  });
+
+  it("keeps each group of settings on one page", () => {
+    state.isOwner = false;
+    expect(sections(html())).toEqual([
+      "Signed in",
+      "Signing in",
+      "Delete my account",
+    ]);
+    expect(sections(html(ReadingSettingsPage))).toEqual([
+      "Look, text and answers",
+      "Bible reading",
+    ]);
+    expect(sections(html(ServicesPage))).toEqual([
+      "AI providers and models",
+      "Reading aloud",
+    ]);
+    expect(sections(html(DevicePage))).toEqual([
+      "Offline reading",
+      "Touch feedback",
+    ]);
+  });
+
+  it("keeps the anchors that other pages link to", () => {
+    state.isOwner = false;
+    expect(html()).toContain('id="delete-account"');
+    expect(html(ServicesPage)).toContain('id="ai-providers"');
+    expect(html(ServicesPage)).toContain('id="voice-providers"');
+  });
+
+  it("shows who is signed in, with Sign out beside it", () => {
     const page = html();
-    expect(page).not.toContain("Manage readers and requests");
-    expect(page).not.toContain("Connected apps");
-    expect(page).not.toContain("Sending from other apps");
+    expect(page.indexOf("bk@example.com")).toBeLessThan(
+      page.indexOf(">Sign out<"),
+    );
+    expect(page.indexOf(">Sign out<")).toBeLessThan(
+      page.indexOf(">Signing in</h2>"),
+    );
   });
 
   it("hides Delete account from the owner", () => {
     expect(html()).not.toContain("Delete my account");
-  });
-
-  it("links from the header to the last section for non-owner deletion", () => {
-    state.isOwner = false;
-    const page = html();
-    expect(page).toContain('href="#delete-account"');
-    expect(page.indexOf('href="#delete-account"')).toBeLessThan(
-      page.indexOf(">Signing in</h2>"),
-    );
-    expect(page.indexOf('id="delete-account"')).toBeGreaterThan(
-      page.indexOf(">Touch feedback</h2>"),
-    );
-    expect(page.indexOf(">Delete my account</h2>")).toBeGreaterThan(
-      page.indexOf(">Touch feedback</h2>"),
-    );
   });
 });

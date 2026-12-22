@@ -157,8 +157,8 @@ export default function PrivacyPage() {
         lookup history. If you keep an answer, we also save your follow-ups.
         Offline changes sync when you reconnect. We keep on-device conversations
         out of online follow-ups, AI search and generated suggestions.
-        Disconnect a provider in Your account to stop new requests through that
-        connection.
+        Disconnect a provider in Settings → AI and voices to stop new requests
+        through that connection.
       </p>
       <p>
         Deep Study sends public-domain WEB verses, chapter context, relevant
@@ -240,9 +240,9 @@ export default function PrivacyPage() {
         Changes you make without a connection wait on the device until they are
         sent, also after you sign out. Signing out removes the downloaded
         library. If it cannot, the website tells you to clear its data in your
-        browser settings. To turn downloads off, open Your account, then Offline
-        reading. Clearing this site&apos;s data does not delete your server-side
-        account or library, but changes that were not sent are lost.
+        browser settings. To turn downloads off, open Settings → This device.
+        Clearing this site&apos;s data does not delete your server-side account
+        or library, but changes that were not sent are lost.
       </p>
 
       <h2>Reading on iPhone and iPad</h2>
@@ -301,14 +301,14 @@ export default function PrivacyPage() {
 
       <h2>Retention and your choices</h2>
       <p>
-        Archiving keeps your article. To delete your account, open Your account
-        → Delete my account, type DELETE and confirm. Access ends immediately
-        and we remove the library, saved credentials and sign-in records in the
-        background. The operator handles their own account separately. Deleting
-        your account in the iOS app also removes that account’s downloads on
-        this device, including unsynced changes. Copies on other devices, in
-        backups, logs and external services can outlast account deletion.
-        Removing the app can erase local work.
+        Archiving keeps your article. To delete your account, open Settings →
+        Account → Delete my account, type DELETE and confirm. Access ends
+        immediately and we remove the library, saved credentials and sign-in
+        records in the background. The operator handles their own account
+        separately. Deleting your account in the iOS app also removes that
+        account’s downloads on this device, including unsynced changes. Copies
+        on other devices, in backups, logs and external services can outlast
+        account deletion. Removing the app can erase local work.
       </p>
       <p>
         For access, correction, a copy of your data, removal of an access
