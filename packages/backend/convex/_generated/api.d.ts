@@ -31,6 +31,7 @@ import type * as actions_indexLibraryArticle from "../actions/indexLibraryArticl
 import type * as actions_ingestExternal from "../actions/ingestExternal.js";
 import type * as actions_ingestExternalLink from "../actions/ingestExternalLink.js";
 import type * as actions_moreNotes from "../actions/moreNotes.js";
+import type * as actions_passwords from "../actions/passwords.js";
 import type * as actions_pollFeeds from "../actions/pollFeeds.js";
 import type * as actions_readAlongside from "../actions/readAlongside.js";
 import type * as actions_readwiseSync from "../actions/readwiseSync.js";
@@ -352,6 +353,7 @@ declare const fullApi: ApiFromModules<{
   "actions/ingestExternal": typeof actions_ingestExternal;
   "actions/ingestExternalLink": typeof actions_ingestExternalLink;
   "actions/moreNotes": typeof actions_moreNotes;
+  "actions/passwords": typeof actions_passwords;
   "actions/pollFeeds": typeof actions_pollFeeds;
   "actions/readAlongside": typeof actions_readAlongside;
   "actions/readwiseSync": typeof actions_readwiseSync;

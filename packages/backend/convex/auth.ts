@@ -70,6 +70,14 @@ export const authComponent = createClient<DataModel, typeof authSchema>(
 );
 export const { onCreate, onUpdate, onDelete } = authComponent.triggersApi();
 
+function passwordRunner(ctx: GenericCtx<DataModel>) {
+  if (!("runAction" in ctx))
+    throw new APIError("FORBIDDEN", {
+      message: "Password checks require an action context",
+    });
+  return ctx;
+}
+
 export const createAuthOptions = (ctx: GenericCtx<DataModel>) =>
   ({
     appName: "Lyrid",
@@ -93,6 +101,17 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) =>
       enabled: true,
       minPasswordLength: 12,
       requireEmailVerification: false,
+      password: {
+        hash: (password) =>
+          passwordRunner(ctx).runAction(internal.actions.passwords.hash, {
+            password,
+          }),
+        verify: (args) =>
+          passwordRunner(ctx).runAction(
+            internal.actions.passwords.verify,
+            args,
+          ),
+      },
     },
     session: { expiresIn: 60 * 60 * 24 * 30, updateAge: 60 * 60 * 24 },
     rateLimit: {
