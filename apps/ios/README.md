@@ -12,7 +12,7 @@ Open **Settings → Sources → Import a reading list**. Safari opens the select
 
 Choose **Sign in → Use your own server**. Enter a hostname like `read.example.com` or the full HTTPS address, including a port if needed (`https://read.example.com:8443`). Leave off page paths and use the web address of the reader. Lyrid checks the address in a private session before saving it. Check which server you’re signing in to before entering a password. Your reader needs the `/ios` page and its matching Convex backend. Use your existing account. A new installation needs [first owner setup](../../docs/operations.md#first-owner-setup) on the web first.
 
-The app remembers the server on this device. Sign out before switching servers. If a server is unreachable, choose **Sign out on this device** under Settings. This clears the sign-in on this device. The old session can stay active on the server. Downloads and unsent edits stay locked until you sign in to the same account on that server again. Native passkeys are available only for the domain associated with this build.
+The app remembers the server on this device. Sign out before switching servers. If a server is unreachable, choose **Sign out on this device** under Settings. This clears the sign-in on this device. The old session can stay active on the server. Downloads and unsent edits stay locked until you sign in to the same account on that server again. Domains listed in the build's associated domains use native passkeys directly; other self-hosted servers use an ephemeral `ASWebAuthenticationSession` at `/ios/sign-in` with a PKCE-bound single-use handoff back to `lyrid://auth-callback`, and manage new passkeys in Safari.
 
 ## Take an article offline
 
