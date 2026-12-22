@@ -59,6 +59,17 @@ export const READER_LIMITS = {
     windowMs: 60 * 60_000,
     message: "Too many documents in the last hour. Try again later.",
   },
+  documentsMonthly: {
+    max: 60,
+    windowMs: 30 * 24 * 60 * 60_000,
+    message:
+      "You've added 60 documents in the last 30 days, which is the limit here.",
+  },
+  newArticles: {
+    max: 500,
+    windowMs: 24 * 60 * 60_000,
+    message: "You've added 500 articles today. Add more tomorrow.",
+  },
   // Reading-alongside passes (rung 2f): about $0.25 a day on Haiku. Used up, the
   // margin just stops filling ahead; nothing is shown to the reader.
   alongsideDaily: {
@@ -110,6 +121,8 @@ const bucket = v.union(
   v.literal("annotateAhead"),
   v.literal("apiTokenCreate"),
   v.literal("pdfImport"),
+  v.literal("documentsMonthly"),
+  v.literal("newArticles"),
   v.literal("alongsideDaily"),
   v.literal("alongsideRetrieval"),
   v.literal("bookIndex"),

@@ -2,33 +2,6 @@ import Foundation
 import Observation
 
 @MainActor @Observable final class ReaderAccess {
-  struct Request: Decodable, Equatable, Identifiable {
-    let _id: String
-    let email: String
-    let name: String
-    var note: String?
-    let status: String
-    let createdAt: Double
-    var decidedAt: Double?
-
-    var id: String { _id }
-    var decision: String {
-      "\(email) · \(status)" + (decidedAt.map { " " + ReaderAccess.day($0) } ?? "")
-    }
-  }
-
-  struct Invite: Decodable, Equatable, Identifiable {
-    let _id: String
-    let email: String
-    let expiresAt: Double
-
-    var id: String { _id }
-    func detail(now: Date = .now) -> String {
-      (expiresAt <= now.timeIntervalSince1970 * 1000 ? "Expired " : "Expires ")
-        + ReaderAccess.day(expiresAt)
-    }
-  }
-
   struct Person: Decodable, Equatable, Identifiable {
     let _id: String
     let email: String
@@ -46,25 +19,11 @@ import Observation
     }
   }
 
-  struct Link: Decodable, Equatable {
-    let url: URL
-    let email: String
-  }
-
-  private struct Requests: Decodable {
-    let pending: [Request]
-    let recent: [Request]
-  }
-
-  private(set) var pending = [Request]()
-  private(set) var recent = [Request]()
-  private(set) var invites = [Invite]()
   private(set) var people = [Person]()
   private(set) var loaded = false
   private(set) var failure: String?
   private(set) var forbidden = false
   private(set) var busy = false
-  var link: Link?
   var problem: String?
 
   nonisolated static func day(_ time: Double) -> String {
@@ -74,14 +33,8 @@ import Observation
   func load(_ account: AccountReader) async {
     guard let owner = account.owner else { return }
     do {
-      async let asked: Requests = account.query("waitlist:listRequests")
-      async let open: [Invite] = account.query("waitlist:listInvites")
-      async let readers: [Person] = account.query("readers:list")
-      let (requests, invites, people) = try await (asked, open, readers)
+      let people: [Person] = try await account.query("readers:list")
       guard account.owner == owner, !Task.isCancelled else { return }
-      pending = requests.pending
-      recent = requests.recent
-      self.invites = invites
       self.people = people
       loaded = true
       failure = nil
@@ -99,25 +52,6 @@ import Observation
     while !Task.isCancelled, account.owner != nil, !forbidden {
       if !busy { await load(account) }
       try? await Task.sleep(for: pause)
-    }
-  }
-
-  func approve(_ request: Request, _ account: AccountReader) async {
-    await run("Couldn’t approve this request. Try again.", account) {
-      self.link = try await account.invoke(
-        "action", "waitlist:approve", ["requestId": request._id])
-    }
-  }
-
-  func decline(_ request: Request, _ account: AccountReader) async {
-    await run("Couldn’t decline this request. Try again.", account) {
-      try await account.send("waitlist:decline", ["requestId": request._id])
-    }
-  }
-
-  func revoke(_ invite: Invite, _ account: AccountReader) async {
-    await run("Couldn’t revoke this invite. Try again.", account) {
-      try await account.send("waitlist:revokeInvite", ["inviteId": invite._id])
     }
   }
 

@@ -43,7 +43,33 @@ For a new installation, configure the matching Convex backend URLs, then set bac
 
 ## Access control
 
-Personal Convex queries, mutations, actions and companion/Library/checkpoint HTTP endpoints require a live reader session, and each reader reaches only their own library. Better Auth stores credentials in a local Convex component. The owner's library keeps its `default_user` IDs; `readerAccess` binds access to the owner and deployment issuer, and other readers join through owner-approved invites. Other apps use personal API tokens, which reach only their reader's [API endpoints](api.md). Signing out revokes session access, including through an otherwise unexpired JWT. Vault endpoints still use the separate `VAULT_INDEXER_API_KEY`.
+Personal Convex queries, mutations, actions and companion/Library/checkpoint HTTP endpoints require a live reader session, and each reader reaches only their own library. Better Auth stores credentials in a local Convex component. The owner's library keeps its `default_user` IDs; `readerAccess` binds access to the owner and deployment issuer, and every other reader gets a separate library when they [create an account](#sign-up). Other apps use personal API tokens, which reach only their reader's [API endpoints](api.md). Signing out revokes session access, including through an otherwise unexpired JWT. Vault endpoints still use the separate `VAULT_INDEXER_API_KEY`.
+
+### Sign-up
+
+Anyone can create an account after the owner account exists. A deployment without an owner refuses sign-up. To close sign-up, set this on the Convex deployment:
+
+```bash
+bunx convex env set SIGN_UPS closed
+```
+
+Existing readers keep their access. Remove the variable to open sign-up again. There is no email provider, so Lyrid does not check that a reader owns the email address and cannot reset a password by email.
+
+These limits protect the operator. The server refuses more, with a message that says what to do.
+
+| Limit | Value | Applies to |
+| --- | --- | --- |
+| Sign-up attempts | 30 a minute | The whole server |
+| New accounts | 20 an hour, 100 a day | The whole server |
+| Documents | 60 in 30 days | Each account made through open sign-up |
+| New articles | 500 a day | Each account made through open sign-up |
+| Feeds | 50 | Each account made through open sign-up |
+
+Feed checks, Readwise sync and early annotations stop for an account made through open sign-up when it has no live session. A session lasts 30 days and renews with use. The values are in `convex/signUp.ts`, `convex/limits.ts` and `convex/lib/openSignUpLimits.ts`.
+
+New accounts cannot use the operator's keys. AI, voice and Readwise need the reader's own key, and the operator must [approve each service](reading-services.md) first. Licensed Bible translations need `YOUVERSION_OPEN_SIGN_UPS=true`.
+
+The owner can disable an account under **Readers**. Old invite links open the ordinary sign-up form. Old access requests and invites stay in the `accessRequests` and `invites` tables until someone deletes them.
 
 Better Auth rate-limits every auth route at 100 requests a minute per client, with counts stored in the database; password sign-in allows 8 and sign-up 3 a minute (`convex/auth.ts`). `/get-session` and `/convex/token` are exempt because every page load calls them and they only answer for a valid session cookie. Keep that exemption if you change the limits: on those routes each check costs a database read and write. An hourly cron sweeps stale sign-in budgets.
 
@@ -75,11 +101,11 @@ bun run setup:owner
 
 The command selects the backend from `packages/backend/.env.local`. Use `--deployment deployment-name` to choose a target explicitly. It generates the owner token in memory, sends only its SHA-256 hash to the internal setup function, then opens a one-use loopback browser handoff. The real setup token is not printed, stored in a file or placed in a subprocess argument. The browser receives it in a fragment and immediately removes the fragment. The claim expires after ten minutes; an unopened local handoff closes after two minutes. `--no-open` prints the local handoff address instead of launching a browser; open it on the same machine while the command is running.
 
-A fresh deployment shows owner setup instructions, not public registration. A visitor cannot become the owner just by arriving first. The owner creates a named account with an email and password, then sees an optional passkey step and a choice to connect Readwise Reader, add an article or book, or start empty. AI configuration and invitations do not block reading.
+A fresh deployment shows owner setup instructions, not sign-up. A visitor cannot become the owner just by arriving first. The owner creates a named account with an email and password, then sees an optional passkey step and a choice to connect Readwise Reader, add an article or book, or start empty. AI configuration does not block reading.
 
 If the setup link expires or a request fails, run the command again. It never resets a claimed owner. Once the owner account exists, setup progress is stored on that owner record and survives signing out or changing devices. A cancelled passkey prompt leaves the password fallback available. A successful passkey enrollment is not repeated if only saving the next step fails.
 
-Established owners without a setup-progress record keep their usual reading flow. They can open `/setup` or **Account → Reader setup** to start the guided steps deliberately. Completed setup is not reopened by a retry. Invited readers keep their separate invitation journey and cannot run owner setup. This flow does not replace account recovery and does not provide email password reset; save the fallback password in a password manager.
+Established owners without a setup-progress record keep their usual reading flow. They can open `/setup` or **Account → Reader setup** to start the guided steps deliberately. Completed setup is not reopened by a retry. Other readers cannot run owner setup. This flow does not replace account recovery and does not provide email password reset; save the fallback password in a password manager.
 
 ## Moving an existing installation to owner accounts
 

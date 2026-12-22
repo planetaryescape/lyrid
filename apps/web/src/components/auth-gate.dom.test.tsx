@@ -23,6 +23,7 @@ import {
 
 const state = vi.hoisted(() => ({
   authenticated: false,
+  signUpsOpen: true,
   loading: false,
   reader: undefined as { isOwner: boolean } | null | undefined,
   ownerStatus: { step: "available" } as { step: string } | undefined,
@@ -49,7 +50,8 @@ vi.mock("convex/react", () => ({
     const name = getFunctionName(reference);
     state.queries(name, args);
     if (name === "auth:currentReader") return state.reader;
-    if (name === "ownerSetup:availability") return { claimed: true };
+    if (name === "ownerSetup:availability")
+      return { claimed: true, signUpsOpen: state.signUpsOpen };
     if (name === "ownerSetup:status") return state.ownerStatus;
     if (
       name === "readingPages:overview" &&
@@ -95,6 +97,7 @@ afterEach(async () => {
   await act(async () => root.unmount());
   document.body.innerHTML = "";
   state.authenticated = false;
+  state.signUpsOpen = true;
   state.loading = false;
   state.reader = undefined;
   state.ownerStatus = { step: "available" };
@@ -126,7 +129,7 @@ describe("one-time tokens in the URL", () => {
     "/terms",
     "/support",
     "/help/deep-study",
-  ])("keeps %s public for authenticated disabled or unapproved accounts without page queries", async (pathname) => {
+  ])("keeps %s public for authenticated disabled or unknown accounts without page queries", async (pathname) => {
     state.authenticated = true;
     state.reader = null;
     history.replaceState(null, "", pathname);
@@ -211,8 +214,7 @@ describe("one-time tokens in the URL", () => {
     history.replaceState(null, "", "/#invite=secret-invite");
     await act(async () => root.render(<AuthGate>desk</AuthGate>));
     expect(location.href).not.toContain("secret-invite");
-    expect(document.body.textContent).toContain("Set up your reader");
-    expect(document.body.textContent).not.toContain("Use another server");
+    expect(document.body.textContent).toContain("Create your account");
     expect(document.querySelector('input[name="name"]')).not.toBeNull();
     expect(toast).not.toHaveBeenCalled();
   });
@@ -407,19 +409,15 @@ describe("sign-in focus transitions", () => {
   it.each([
     false,
     true,
-  ])("focuses the access request and returns to the previous sign-in mode (password: %s)", async (password) => {
+  ])("focuses the sign-up form and returns to passkey sign-in (password: %s)", async (password) => {
     await act(async () => root.render(<AuthGate>desk</AuthGate>));
     if (password) await activate("Use email and password");
-    await activate("Request access");
+    await activate("Create an account");
     expect(document.activeElement).toBe(
-      document.querySelector('input[name="email"]'),
+      document.querySelector('input[name="name"]'),
     );
     await activate("Back to sign in");
-    expect(document.activeElement).toBe(
-      password
-        ? document.querySelector('input[name="email"]')
-        : button("Continue with a passkey"),
-    );
+    expect(document.activeElement).toBe(button("Continue with a passkey"));
     expect(state.mutate).not.toHaveBeenCalled();
   });
 
@@ -507,16 +505,16 @@ describe("sign-in focus transitions", () => {
       password ? "Use a passkey instead" : "Use email and password",
     );
     expect(toggle.disabled).toBe(true);
-    const requestAccess = button("Request access");
-    expect(requestAccess.disabled).toBe(true);
+    const createAccount = button("Create an account");
+    expect(createAccount.disabled).toBe(true);
     expect(button("Use another server").disabled).toBe(true);
-    await act(async () => requestAccess.click());
+    await act(async () => createAccount.click());
     expect(document.querySelector("h1")?.textContent).toBe("Your reading desk");
     await act(async () => toggle.click());
     expect(Boolean(document.querySelector("form"))).toBe(password);
     await act(async () => finish({ error: { message: "Fixture rejection" } }));
     expect(toggle.disabled).toBe(false);
-    expect(requestAccess.disabled).toBe(false);
+    expect(createAccount.disabled).toBe(false);
     await activate(toggle.textContent!);
     expect(document.activeElement).toBe(
       password
@@ -526,178 +524,73 @@ describe("sign-in focus transitions", () => {
   });
 });
 
-describe("access-request drafts", () => {
-  const draft = {
-    email: "qa@example.invalid",
-    name: "QA fixture",
-    note: "Browser-only draft. Do not submit.",
-  };
-
-  async function renderAt(pathname: string) {
-    history.replaceState(null, "", pathname);
-    await act(async () => root.render(<AuthGate>Page content</AuthGate>));
-  }
-
-  async function activate(label: string) {
-    const button = [...document.querySelectorAll("button")].find(
+describe("open sign-up", () => {
+  const press = async (label: string) => {
+    const control = [...document.querySelectorAll("button")].find(
       (element) => element.textContent === label,
-    )!;
-    await act(async () => button.click());
-  }
-
-  async function startDraft() {
-    await renderAt("/");
-    await activate("Request access");
-    await fillDraft(draft);
-  }
-
-  async function fillDraft(values: typeof draft) {
-    for (const [name, value] of Object.entries(values)) {
-      const input = document.querySelector<
-        HTMLInputElement | HTMLTextAreaElement
-      >(`[name="${name}"]`)!;
-      await act(async () => {
-        input.value = value;
-        input.dispatchEvent(new Event("input", { bubbles: true }));
-      });
-    }
-  }
-
-  function expectDraft(expected = draft) {
-    expect(document.querySelector("h1")?.textContent).toBe("Request access");
-    for (const [name, value] of Object.entries(expected))
-      expect(
-        document.querySelector<HTMLInputElement | HTMLTextAreaElement>(
-          `[name="${name}"]`,
-        )?.value,
-      ).toBe(value);
-  }
-
-  async function submit() {
-    await act(async () =>
+    );
+    if (!control) throw new Error(`${label} is missing`);
+    await act(async () => control.click());
+  };
+  const fill = (name: string, value: string) => {
+    const field = document.querySelector<HTMLInputElement>(
+      `input[name="${name}"]`,
+    );
+    if (!field) throw new Error(`${name} is missing`);
+    field.value = value;
+  };
+  const submit = () =>
+    act(async () => {
       document
-        .querySelector("form")!
-        .dispatchEvent(
+        .querySelector("form")
+        ?.dispatchEvent(
           new Event("submit", { bubbles: true, cancelable: true }),
-        ),
+        );
+    });
+
+  it("creates an account without an invite and offers self-hosting beside it", async () => {
+    signUp.mockResolvedValueOnce({ data: {} });
+    await act(async () => root.render(<AuthGate>desk</AuthGate>));
+    expect(document.body.textContent).toContain(
+      "Sign up here, or host it yourself.",
     );
-  }
-
-  it.each([
-    "/privacy",
-    "/terms",
-    "/support",
-  ])("returns from %s to the filled request form without submitting", async (pathname) => {
-    await startDraft();
-    await renderAt(pathname);
-    expect(document.body.textContent).toBe("Page content");
-    await renderAt("/");
-    expectDraft();
-    expect(document.activeElement).toBe(
-      document.querySelector('input[name="email"]'),
-    );
-    expect(state.mutate).not.toHaveBeenCalled();
-  });
-
-  it("keeps the draft across a background auth check", async () => {
-    await startDraft();
-    state.loading = true;
-    await renderAt("/");
-    expect(document.body.textContent).toContain("Opening your reader");
-    state.loading = false;
-    await renderAt("/");
-    expectDraft();
-    expect(state.mutate).not.toHaveBeenCalled();
-  });
-
-  it("clears a draft when explicitly returning to sign-in", async () => {
-    await startDraft();
-    await activate("Back to sign in");
-    await renderAt("/privacy");
-    await renderAt("/");
-    expect(document.querySelector("h1")?.textContent).toBe("Your reading desk");
-    await activate("Request access");
-    for (const input of document.querySelectorAll<
-      HTMLInputElement | HTMLTextAreaElement
-    >("input,textarea"))
-      expect(input.value).toBe("");
-  });
-
-  it("clears a submitted draft only after success", async () => {
-    state.mutate.mockResolvedValueOnce({ message: "Fixture request accepted" });
-    await startDraft();
+    expect(
+      document.querySelector(
+        'a[href="https://github.com/planetaryescape/lyrid"]',
+      ),
+    ).not.toBeNull();
+    await press("Create an account");
+    fill("name", "New Reader");
+    fill("email", "new@example.com");
+    fill("password", "a longer fixture password");
     await submit();
-    expect(document.body.textContent).toContain("Fixture request accepted");
-    expect(state.mutate).toHaveBeenCalledWith(draft);
-    await renderAt("/terms");
-    await renderAt("/");
-    expect(document.querySelector("h1")?.textContent).toBe("Your reading desk");
+    expect(signUp).toHaveBeenCalledWith({
+      name: "New Reader",
+      email: "new@example.com",
+      password: "a longer fixture password",
+    });
   });
 
-  it("keeps an unsuccessful draft through legal navigation without retrying it", async () => {
-    state.mutate.mockRejectedValueOnce(new Error("Fixture rejection"));
-    await startDraft();
+  it("points an existing account back to sign-in", async () => {
+    signUp.mockResolvedValueOnce({
+      error: { code: "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL", status: 422 },
+    });
+    await act(async () => root.render(<AuthGate>desk</AuthGate>));
+    await press("Create an account");
+    fill("password", "a longer fixture password");
     await submit();
-    expect(document.body.textContent).toContain("Couldn't send your request");
-    await renderAt("/privacy");
-    await renderAt("/");
-    expectDraft();
-    expect(state.mutate).toHaveBeenCalledTimes(1);
-  });
-
-  it.each([
-    "sign-in",
-    "auth check",
-  ])("does not clear a newer draft after %s when an older submission succeeds", async (transition) => {
-    let finish!: (result: { message: string }) => void;
-    state.mutate.mockReturnValueOnce(
-      new Promise<{ message: string }>((resolve) => {
-        finish = resolve;
-      }),
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+      "This email already has an account. Sign in instead.",
     );
-    await startDraft();
-    await submit();
-    if (transition === "sign-in") {
-      await activate("Back to sign in");
-      await activate("Request access");
-    } else {
-      state.loading = true;
-      await renderAt("/");
-      state.loading = false;
-      await renderAt("/");
-    }
-    // A new attempt may even contain exactly the same words as the old one.
-    const nextDraft = {
-      ...draft,
-      note: transition === "sign-in" ? draft.note : "A newer unsent note",
-    };
-    await fillDraft(nextDraft);
-    await act(async () =>
-      finish({ message: "The older request was accepted" }),
-    );
-    await renderAt("/privacy");
-    await renderAt("/");
-    expectDraft(nextDraft);
-    expect(state.mutate).toHaveBeenCalledTimes(1);
   });
 
-  it("clears the draft when the reader authenticates", async () => {
-    await startDraft();
-    state.authenticated = true;
-    state.reader = { isOwner: true };
-    await renderAt("/");
-    state.authenticated = false;
-    state.reader = undefined;
-    await renderAt("/");
-    expect(document.querySelector("h1")?.textContent).toBe("Your reading desk");
-  });
-
-  it("does not restore the draft after a new page load", async () => {
-    await startDraft();
-    await act(async () => root.unmount());
-    root = createRoot(document.getElementById("root")!);
-    await renderAt("/");
-    expect(document.querySelector("h1")?.textContent).toBe("Your reading desk");
+  it("offers only sign-in when the server is closed, even from an old invite", async () => {
+    state.signUpsOpen = false;
+    history.replaceState(null, "", "/#invite=old-invite");
+    await act(async () => root.render(<AuthGate>desk</AuthGate>));
+    expect(document.body.textContent).not.toContain("Create an account");
+    expect(document.body.textContent).not.toContain("Create my account");
+    expect(document.body.textContent).toContain("You can host Lyrid yourself.");
   });
 });
 

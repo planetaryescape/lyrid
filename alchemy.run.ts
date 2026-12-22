@@ -22,6 +22,12 @@ export default Alchemy.Stack(
       ),
       "NEXT_PUBLIC_CONVEX_SITE_URL",
     );
+    const operatorName = yield* Config.string("NEXT_PUBLIC_OPERATOR_NAME").pipe(
+      Config.withDefault(""),
+    );
+    const operatorEmail = yield* Config.string(
+      "NEXT_PUBLIC_OPERATOR_EMAIL",
+    ).pipe(Config.withDefault(""));
     const hostname = Schema.String.check(
       Schema.isPattern(/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$/u),
     );
@@ -37,6 +43,8 @@ export default Alchemy.Stack(
       env: {
         NEXT_PUBLIC_CONVEX_URL: convexUrl,
         NEXT_PUBLIC_CONVEX_SITE_URL: convexSiteUrl,
+        NEXT_PUBLIC_OPERATOR_NAME: operatorName,
+        NEXT_PUBLIC_OPERATOR_EMAIL: operatorEmail,
       },
       compatibility: { date: "2026-11-02", flags: ["nodejs_compat"] },
       workersDev: { enabled: false, previewsEnabled: false },

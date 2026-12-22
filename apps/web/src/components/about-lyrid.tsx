@@ -154,6 +154,7 @@ export function AboutLyrid({
           Lyrid is a quiet reading desk. Open it with five minutes or an hour,
           read without a feed, and keep your notes beside the text.
         </p>
+        <p>You can use Lyrid here, or host it yourself from the source code.</p>
         <p className="text-[13px] text-[var(--reader-muted)]">
           {status.sentence}
         </p>

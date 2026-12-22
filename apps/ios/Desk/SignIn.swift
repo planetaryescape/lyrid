@@ -2,8 +2,8 @@ import AuthenticationServices
 import SwiftUI
 
 @MainActor @Observable final class SignInForm {
-  enum Step: Equatable { case passkey, password, code, recovery, invite, request, sent, refused }
-  enum Focus: Hashable { case name, email, password, code, link, note }
+  enum Step: Equatable { case passkey, password, code, recovery, join, refused }
+  enum Focus: Hashable { case name, email, password, code }
 
   private struct Entry: Decodable { let twoFactorRedirect: Bool? }
 
@@ -20,23 +20,9 @@ import SwiftUI
   var password = ""
   var name = ""
   var code = ""
-  var link = ""
-  var note = ""
   private(set) var busy = false
   var problem: String?
-  private(set) var answer = ""
   private(set) var waiting = false
-
-  static func invitation(in text: String, server: ReaderServer = .hosted) -> String? {
-    let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard let parts = URLComponents(string: text), parts.host != nil else {
-      return text.count >= 20 && !text.contains(where: \.isWhitespace) ? text : nil
-    }
-    var query = URLComponents()
-    query.percentEncodedQuery = parts.percentEncodedFragment
-    guard let url = parts.url, server.contains(url) else { return nil }
-    return query.queryItems?.first { $0.name == "invite" }?.value.flatMap { $0.isEmpty ? nil : $0 }
-  }
 
   var ready: Bool {
     if waiting { return true }
@@ -44,9 +30,8 @@ import SwiftUI
     case .passkey: true
     case .password: !email.trimmed.isEmpty && !password.isEmpty
     case .code, .recovery: !code.trimmed.isEmpty
-    case .invite: !link.trimmed.isEmpty && !name.trimmed.isEmpty && !email.trimmed.isEmpty
-    case .request: !name.trimmed.isEmpty && !email.trimmed.isEmpty
-    case .sent, .refused: false
+    case .join: !name.trimmed.isEmpty && !email.trimmed.isEmpty && !password.isEmpty
+    case .refused: false
     }
   }
 
@@ -66,26 +51,16 @@ import SwiftUI
         let path = step == .code ? "/two-factor/verify-totp" : "/two-factor/verify-backup-code"
         let _: Acknowledgement = try await account.auth(path, ["code": code.trimmed])
         return await enter(account)
-      case .invite:
-        guard let invitation = Self.invitation(in: link, server: account.server) else {
-          problem = "That isn’t a Lyrid invite link. Copy the whole link from your invitation."
-          return false
-        }
+      case .join:
         guard password.utf16.count >= Self.shortest else {
           problem = "Use at least \(Self.shortest) characters in your password."
           return false
         }
         let _: Acknowledgement = try await account.auth(
           "/sign-up/email",
-          ["email": email.trimmed, "password": password, "name": name.trimmed],
-          headers: ["x-reader-invite": invitation])
+          ["email": email.trimmed, "password": password, "name": name.trimmed])
         return await enter(account)
-      case .request:
-        answer = try await account.requestAccess(
-          email: email.trimmed, name: name.trimmed, note: note.trimmed)
-        step = .sent
-        return false
-      case .passkey, .sent, .refused: return false
+      case .passkey, .refused: return false
       }
     }
   }
@@ -158,16 +133,19 @@ import SwiftUI
     case .password: return "Couldn’t sign in. Check your email and password, or use your passkey."
     case .code, .recovery:
       return "That code wasn’t accepted. Try a fresh code or a recovery code."
-    case .invite:
+    case .join:
+      if failure.code?.hasPrefix("USER_ALREADY_EXISTS") == true {
+        return "This email already has an account. Sign in instead."
+      }
       switch failure.code {
       case "PASSWORD_TOO_LONG": return "This password is too long. Choose a shorter one."
       case "INVALID_EMAIL": return "Enter a valid email address."
       default:
         return failure.status == 403
-          ? "This invitation can’t be used. Check that you’re using the invited email, or ask for a new link."
-          : "Couldn’t create your account. Try again, or ask for a new invitation."
+          ? "This server isn’t accepting new accounts."
+          : "Couldn’t create your account. Try again."
       }
-    case .request, .sent, .refused: return ReaderError.unreachable.rawValue
+    case .refused: return ReaderError.unreachable.rawValue
     }
   }
 }
@@ -202,6 +180,11 @@ struct SignIn: View {
           }
           fields
           actions
+          if form.step == .passkey || form.step == .join {
+            Text(
+              "You can also host Lyrid yourself. The code is open source at [github.com/planetaryescape/lyrid](https://github.com/planetaryescape/lyrid)."
+            ).font(.footnote).foregroundStyle(DeskColor.pencil)
+          }
           Link("Privacy policy", destination: LegalPage.privacy.address).font(.footnote)
         }
         .frame(maxWidth: 420, alignment: .leading)
@@ -222,9 +205,8 @@ struct SignIn: View {
           switch step {
           case .password: .email
           case .code, .recovery: .code
-          case .invite: .link
-          case .request: .name
-          case .passkey, .sent, .refused: nil
+          case .join: .name
+          case .passkey, .refused: nil
           }
       }
       .onChange(of: form.problem) { _, problem in
@@ -254,8 +236,7 @@ struct SignIn: View {
     switch form.step {
     case .passkey, .password: "Your reading desk"
     case .code, .recovery: "One more check"
-    case .invite: "Set up your reader"
-    case .request, .sent: "Request access"
+    case .join: "Create your account"
     case .refused: "No access right now"
     }
   }
@@ -266,13 +247,12 @@ struct SignIn: View {
       "Signing in syncs your library, reading position, notes and ratings with Lyrid. You can read on this device without an account."
     case .code: "Enter the code from your authenticator app."
     case .recovery: "Enter one of the recovery codes you saved. Each works once."
-    case .invite:
-      "Paste your invitation link and choose a password. Lyrid syncs your library, reading position, notes and ratings across devices."
-    case .request:
-      "Lyrid is a small, invite-only reader. Leave your details and the owner may send you an invite."
-    case .sent: form.answer
+    case .join:
+      account.server == .hosted
+        ? "Your library, reading position, notes and ratings sync across your devices. Lyrid can’t reset a password by email, so save yours in a password manager."
+        : "This creates an account on your own server. Save your password in a password manager."
     case .refused:
-      "This account can’t open the reader. It may be turned off, or it was never approved. Ask the owner who invited you, or sign out to use a different account."
+      "This account can’t open the reader. It may be turned off. Ask the person who runs this server, or sign out to use a different account."
     }
   }
 
@@ -287,24 +267,13 @@ struct SignIn: View {
           .keyboardType(form.step == .code ? .numberPad : .asciiCapable)
           .plainInput().focused($focus, equals: .code)
       }
-    case .invite:
-      PaperField("Invite link") {
-        TextField("", text: $form.link).keyboardType(.URL).plainInput()
-          .focused($focus, equals: .link)
-      }
+    case .join:
       name
       email(.username)
       password(.newPassword)
       Text("Use at least \(SignInForm.shortest) characters.")
         .font(.footnote).foregroundStyle(DeskColor.pencil)
-    case .request:
-      name
-      email(.emailAddress)
-      PaperField("What you’d like to read with it (optional)") {
-        TextField("", text: $form.note, axis: .vertical).lineLimit(3...6)
-          .padding(.vertical, 12).focused($focus, equals: .note)
-      }
-    case .passkey, .sent, .refused: EmptyView()
+    case .passkey, .refused: EmptyView()
     }
     if form.step == .password && account.server == .hosted {
       Text("Forgotten it? Use your passkey instead. Lyrid can’t reset a password yet.")
@@ -345,8 +314,7 @@ struct SignIn: View {
         } else {
           primary("Use email and password") { form.step = .password }
         }
-        link("I have an invite", .invite)
-        link("Request access", .request)
+        link("Create an account", .join)
       case .password:
         primary("Sign in", action: submit)
         link(account.server == .hosted ? "Use a passkey" : "Back to sign in", .passkey)
@@ -358,13 +326,9 @@ struct SignIn: View {
         primary("Verify and sign in", action: submit)
         link("Use an authenticator code", .code)
         link("Back to sign in", .passkey)
-      case .invite:
+      case .join:
         primary("Create my account", action: submit)
         link("Back to sign in", .passkey)
-      case .request:
-        primary("Request access", action: submit)
-        link("Back to sign in", .passkey)
-      case .sent: link("Back to sign in", .passkey)
       case .refused:
         primary("Sign out") { Task { await form.leave(account) } }
       }
@@ -395,10 +359,8 @@ struct SignIn: View {
 
   private func next() {
     switch focus {
-    case .link: focus = .name
     case .name: focus = .email
-    case .email where form.step != .request: focus = .password
-    case .email: focus = .note
+    case .email: focus = .password
     default: if form.ready { submit() }
     }
   }

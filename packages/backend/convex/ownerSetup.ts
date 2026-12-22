@@ -2,6 +2,7 @@ import { ConvexError, type Infer, v } from "convex/values";
 import { internal } from "./_generated/api";
 import { internalMutation, mutation, query } from "./_generated/server";
 import { getOwner } from "./access";
+import { signUpsOpen } from "./lib/signUps";
 
 const setupStep = v.union(
   v.literal("not-owner"),
@@ -13,13 +14,16 @@ const setupStep = v.union(
 
 export const availability = query({
   args: {},
-  returns: v.object({ claimed: v.boolean() }),
+  returns: v.object({ claimed: v.boolean(), signUpsOpen: v.boolean() }),
   handler: async (ctx) => {
     const owner = await ctx.db
       .query("readerAccess")
       .withIndex("by_key", (q) => q.eq("key", "owner"))
       .unique();
-    return { claimed: Boolean(owner?.authId) };
+    return {
+      claimed: Boolean(owner?.authId),
+      signUpsOpen: await signUpsOpen(ctx),
+    };
   },
 });
 

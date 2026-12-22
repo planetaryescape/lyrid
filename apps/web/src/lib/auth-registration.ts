@@ -17,7 +17,7 @@ export function registrationPasswordIssue(
 
 export function registrationFailure(
   error: { readonly code?: string; readonly status?: number },
-  mode: "invite" | "owner",
+  mode: "reader" | "owner",
 ): RegistrationIssue {
   if (error.status === 429 || error.code === "TOO_MANY_REQUESTS")
     return {
@@ -34,19 +34,24 @@ export function registrationFailure(
     };
   if (error.code === "INVALID_EMAIL")
     return { field: "email", message: "Enter a valid email address." };
+  if (error.code?.startsWith("USER_ALREADY_EXISTS"))
+    return {
+      field: "email",
+      message: "This email already has an account. Sign in instead.",
+    };
   if (error.code === "FORBIDDEN" || error.status === 403)
     return {
       field: null,
       message:
-        mode === "invite"
-          ? "This invitation can't be used. Check that you're using the invited email, or ask the owner for a new link."
+        mode === "reader"
+          ? "This reader isn't accepting new accounts."
           : "This setup link has expired or can't be used. Run bun run setup:owner on the deployment machine for a fresh link, or sign in if you already created your account.",
     };
   return {
     field: null,
     message:
-      mode === "invite"
-        ? "Couldn't create your account. Try again, or ask the owner for a new invitation."
+      mode === "reader"
+        ? "Couldn't create your account. Try again."
         : "Couldn't create your owner account. Try again, or run bun run setup:owner for a fresh setup link.",
   };
 }

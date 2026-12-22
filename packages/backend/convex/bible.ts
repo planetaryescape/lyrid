@@ -6,7 +6,11 @@ import { setAnnotationStatus } from "./articles";
 import { internalMutation, internalQuery, mutation, query } from "./functions";
 import { parseBibleReference } from "./lib/bible";
 import { bibleTranslations, requireTranslation } from "./lib/bibleProvider";
-import { biblePreferences, requireBible } from "./lib/bibleSettings";
+import {
+  biblePreferences,
+  licensedBibleAllowed,
+  requireBible,
+} from "./lib/bibleSettings";
 import { manualLeaseActive, manualState } from "./lib/manualAnnotations";
 import { READER_LIMITS, spendReaderLimit } from "./limits";
 
@@ -18,7 +22,12 @@ export const translations = query({
   args: {},
   handler: async (ctx) => {
     await requireBible(ctx, ctx.readerId);
-    return bibleTranslations();
+    const licensed = await licensedBibleAllowed(ctx, ctx.readerId);
+    return bibleTranslations().map((translation) => ({
+      ...translation,
+      available:
+        translation.available && (translation.code === "web" || licensed),
+    }));
   },
 });
 
@@ -26,11 +35,7 @@ export const activeLicensedReading = query({
   args: {},
   handler: async (ctx) => {
     if (!(await biblePreferences(ctx, ctx.readerId)).enabled) return null;
-    if (
-      process.env.YOUVERSION_READING_ENABLED !== "true" ||
-      !process.env.YOUVERSION_APP_KEY?.trim()
-    )
-      return null;
+    if (!(await licensedBibleAllowed(ctx, ctx.readerId))) return null;
     return (
       (
         await ctx.db
@@ -51,10 +56,7 @@ export const activateLicensedReading = internalMutation({
   },
   handler: async (ctx, args) => {
     await requireBible(ctx, args.userId);
-    if (
-      process.env.YOUVERSION_READING_ENABLED !== "true" ||
-      !process.env.YOUVERSION_APP_KEY?.trim()
-    )
+    if (!(await licensedBibleAllowed(ctx, args.userId)))
       throw new ConvexError("The licensed Bible connection is not enabled.");
     const row = await ctx.db
       .query("bibleReadingSessions")
@@ -94,7 +96,11 @@ export const setPreferences = mutation({
         (args.scope && args.scope !== "articles"))
     )
       throw new ConvexError("Enable Bible reading first.");
-    if (args.translation) requireTranslation(args.translation);
+    if (args.translation) {
+      const code = requireTranslation(args.translation);
+      if (code !== "web" && !(await licensedBibleAllowed(ctx, ctx.readerId)))
+        throw new ConvexError("That translation isn't available here.");
+    }
     const row = await ctx.db
       .query("userSettings")
       .withIndex("by_user", (q) => q.eq("userId", ctx.readerId))
@@ -133,6 +139,17 @@ export const setPreferences = mutation({
         .unique();
       if (lease) await ctx.db.delete(lease._id);
     }
+  },
+});
+
+export const requireLicensed = internalQuery({
+  args: { userId: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    await requireBible(ctx, args.userId);
+    if (!(await licensedBibleAllowed(ctx, args.userId)))
+      throw new ConvexError("The licensed Bible connection is not enabled.");
+    return null;
   },
 });
 

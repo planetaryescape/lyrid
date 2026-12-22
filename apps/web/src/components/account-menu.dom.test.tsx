@@ -35,7 +35,6 @@ interface MenuFixture {
     | undefined;
   queryError: boolean;
   subscriptions: string[];
-  waiting: number;
 }
 
 const data = vi.hoisted(
@@ -55,7 +54,6 @@ const data = vi.hoisted(
     },
     queryError: false,
     subscriptions: [],
-    waiting: 2,
   }),
 );
 
@@ -74,8 +72,6 @@ vi.mock("convex/react", () => ({
       case "feeds:list":
       case "waitlist:pending":
         throw new Error("Avatar must not subscribe to full lists");
-      case "waitlist:pendingCount":
-        return data.reader?.isOwner ? data.waiting : undefined;
       default:
         return undefined;
     }
@@ -118,7 +114,6 @@ beforeEach(() => {
   };
   data.queryError = false;
   data.subscriptions = [];
-  data.waiting = 2;
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -275,7 +270,6 @@ describe("AccountMenu", () => {
     expect(document.querySelector("[role=menu]")).toBeNull();
     expect(data.subscriptions).toContain("feedStatus:status");
     expect(data.subscriptions).not.toContain("feeds:list");
-    expect(data.subscriptions).not.toContain("waitlist:pending");
   });
 
   it("does not disguise loading or migration as healthy and recovers to exact status", async () => {
@@ -372,13 +366,13 @@ describe("AccountMenu", () => {
     }
   });
 
-  it("shows Readers with the waiting count to the owner only", async () => {
+  it("shows Readers to the owner only", async () => {
     await render();
     await key(trigger(), "Enter");
     expect(labels()).toEqual([
       "Your reading",
       "Sources",
-      "Readers2 waiting",
+      "Readers",
       "Account",
       "Install app",
       "Keyboard shortcuts?",
@@ -402,7 +396,6 @@ describe("AccountMenu", () => {
     data.reader = { isOwner: false, email: "r@example.com", name: "R" };
     await render();
     await key(trigger(), "Enter");
-    expect(labels()).not.toContain("Readers2 waiting");
     expect(labels()).toContain("Your reading");
     expect(labels().some((label) => label.startsWith("Readers"))).toBe(false);
     expect(document.querySelector("[role=menu]")?.textContent).not.toContain(
