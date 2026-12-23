@@ -385,9 +385,9 @@ describe("reports", () => {
     await share(sameAddress);
   });
 
-  it("closes links and keeps a take-down when the extension undoes a book", async () => {
+  it("keeps a shared book, and a take-down, when the extension undoes it", async () => {
     const guid = "external:marginalia:chromium:book";
-    const fixture = await setup({ guid, bookUnitCount: 1 });
+    const fixture = await setup({ guid, title: "A book", bookUnitCount: 1 });
     const { t, owner, articleId } = fixture;
     const undo = async (id: Id<"articles">) => {
       await t.run(async (ctx) => {
@@ -401,14 +401,13 @@ describe("reports", () => {
         for (const row of await ctx.db.query("reflections").collect())
           await ctx.db.delete("reflections", row._id);
       });
-      expect(
-        await t.mutation(internal.externalApi.deleteExternalArticle, {
-          userId: OWNER,
-          articleId: id,
-        }),
-      ).toEqual({ ok: true });
+      const result = await t.mutation(
+        internal.externalApi.deleteExternalArticle,
+        { userId: OWNER, articleId: id },
+      );
       await t.finishAllScheduledFunctions(vi.runAllTimers);
-      expect(await t.run((ctx) => ctx.db.get(id))).toBeNull();
+      const kept = (await t.run((ctx) => ctx.db.get(id))) !== null;
+      return { ...result, kept };
     };
     const saveAgain = () =>
       t.run((ctx) =>
@@ -428,20 +427,18 @@ describe("reports", () => {
       owner.mutation(api.shares.create, { articleId: id, level: "margin" });
 
     await share(articleId);
-    await undo(articleId);
-    expect(
-      await t.run((ctx) => ctx.db.query("articleShares").collect()),
-    ).toEqual([]);
-
-    const second = await saveAgain();
-    await share(second);
+    expect(await undo(articleId)).toEqual({
+      ok: false,
+      reason: "has_share_link",
+      kept: true,
+    });
     await owner.mutation(api.shares.decide, {
-      articleId: second,
+      articleId,
       decision: "take_down",
     });
-    await undo(second);
+    expect(await undo(articleId)).toEqual({ ok: true, kept: false });
     expect(await owner.query(api.shares.reported, {})).toMatchObject([
-      { articleId: second, title: "A book", takenDown: true },
+      { articleId, title: "A book", takenDown: true },
     ]);
     await expect(share(await saveAgain())).rejects.toThrow("took this link");
   });

@@ -109,8 +109,8 @@ An article that does not exist or belongs to another library answers
 also clears the article's tags, summaries, reflections and saved marker. It
 does not revoke the token.
 
-A share link does not count as writing, so an article with an open link is
-removed and the link stops working. The response does not say so.
+An article with an open share link is also kept, and answers
+`409 has_share_link`. The reader can turn the link off and try again.
 
 ## Add or undo a highlight
 

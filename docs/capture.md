@@ -61,9 +61,9 @@ Under **Browser saves**, choose **Change server**. Finish pending saves first. A
   counts reach the page.
 - **Undo.** `DELETE /api/v1/articles/{id}` removes an article this extension
   saved, if it has no notes, highlights, impressions, saved answers or answered
-  reflections. A refusal says the article stays. A share link does not protect
-  the article, and its links stop working. See
-  [the open issue](issues/share-links-on-other-deletion-paths.md).
+  reflections. It also keeps an article with an open share link. A refusal
+  says why the article stays. Version 0.5.0 and earlier give the notes reason
+  for a share link too.
 - **Wait when offline.** A failed send stays in the extension's outbox with the
   same article and identity and is retried with backoff. The card offers
   **Try again**.

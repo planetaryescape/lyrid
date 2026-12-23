@@ -286,6 +286,24 @@ describe("knowing and undoing an extension save", () => {
     expect(await t.run((ctx) => ctx.db.get(articleId))).not.toBeNull();
   });
 
+  it("keeps an article while its share link works", async () => {
+    const { t, reader } = await secondReaderTest(modules);
+    const { token } = await reader.action(api.apiTokens.create, {
+      name: "App",
+    });
+    const { articleId } = await (
+      await send(t, token, EXTENSION_ARTICLE)
+    ).json();
+    const link = { articleId, level: "margin" as const };
+    await reader.mutation(api.shares.create, link);
+    const refused = await undo(t, token, articleId);
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ code: "has_share_link" });
+    expect(await t.run((ctx) => ctx.db.get(articleId))).not.toBeNull();
+    await reader.mutation(api.shares.stop, link);
+    expect((await undo(t, token, articleId)).status).toBe(200);
+  });
+
   it("keeps one reader's save out of another's reach", async () => {
     const { t, owner, reader } = await secondReaderTest(modules);
     const mine = await reader.action(api.apiTokens.create, { name: "App" });

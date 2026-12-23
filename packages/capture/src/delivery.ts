@@ -40,7 +40,13 @@ export type Lookup =
   | { readonly kind: "auth" }
   | { readonly kind: "failed" };
 
-export type Undone = "deleted" | "has_notes" | "missing" | "auth" | "failed";
+export type Undone =
+  | "deleted"
+  | "has_notes"
+  | "has_share_link"
+  | "missing"
+  | "auth"
+  | "failed";
 
 export type MarksResult =
   | { readonly kind: "loaded"; readonly marks: readonly PageMark[] }
@@ -220,7 +226,14 @@ export class CaptureDelivery extends Context.Service<
             .pipe(Effect.mapError(() => new NetworkUnavailable()));
           if (response.status === 401 || response.status === 403) return "auth";
           if (response.status === 200) return "deleted";
-          if (response.status === 409) return "has_notes";
+          if (response.status === 409) {
+            const refusal = yield* HttpClientResponse.schemaBodyJson(
+              errorBodySchema,
+            )(response).pipe(Effect.orElseSucceed(() => ({ code: undefined })));
+            return refusal.code === "has_share_link"
+              ? "has_share_link"
+              : "has_notes";
+          }
           if (response.status === 404) return "missing";
           return "failed";
         });
