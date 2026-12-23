@@ -14,8 +14,11 @@ const plural = (n: number, partial: boolean) =>
 const alsoInReader = (n: number) =>
   n ? `, ${n} of them also from Readwise Reader` : "";
 
-const sharedToo = (n: number, partial: boolean) =>
-  n ? ` Share links to ${n}${partial ? "+" : ""} of them stop working.` : "";
+const sharedToo = (n: number, partial: boolean) => {
+  if (n)
+    return ` Share links to ${n}${partial ? "+" : ""} of them stop working.`;
+  return partial ? " Any share links to them stop working." : "";
+};
 
 /**
  * Asks what happens to a feed's articles before unsubscribing, in place under

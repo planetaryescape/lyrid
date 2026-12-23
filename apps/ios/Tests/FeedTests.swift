@@ -110,7 +110,8 @@ import XCTest
     XCTAssertTrue(counts.detail(.unread).contains("4 also came from Readwise"))
     XCTAssertTrue(counts.detail(.all).contains("10 also came from Readwise"))
     XCTAssertTrue(counts.detail(.all).contains("highlights or notes stay"))
-    XCTAssertFalse(counts.detail(.all).contains("Share links"))
+    XCTAssertTrue(counts.detail(.all).contains("Any share links to them stop working."))
+    XCTAssertFalse(counts.detail(.keep).contains("share links"))
   }
 
   func testRemovalSaysWhenShareLinksStop() {

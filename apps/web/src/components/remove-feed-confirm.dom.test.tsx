@@ -82,6 +82,17 @@ describe("removing a feed", () => {
     expect(document.body.textContent?.match(/Share links/g)).toHaveLength(1);
   });
 
+  it("warns about possible share links when the count stopped early", async () => {
+    mocks.preview = { ...preview, partial: true, allShared: 3 };
+    await render();
+    expect(document.body.textContent).toContain(
+      "Removes 9+ articles. Any share links to them stop working.",
+    );
+    expect(document.body.textContent).toContain(
+      "Share links to 3+ of them stop working.",
+    );
+  });
+
   it("sends the chosen option", async () => {
     await render();
     const all = document.querySelector<HTMLInputElement>("input[value='all']");

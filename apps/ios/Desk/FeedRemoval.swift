@@ -27,7 +27,8 @@ struct FeedPreview: Decodable {
     let shared = (choice == .unread ? unreadShared : allShared) ?? 0
     let links =
       shared > 0
-      ? " Share links to \(partial ? "at least \(shared)" : String(shared)) of them stop working." : ""
+      ? " Share links to \(partial ? "at least \(shared)" : String(shared)) of them stop working."
+      : partial ? " Any share links to them stop working." : ""
     let protected =
       choice == .unread
       ? "Anything you opened, saved, loved or marked stays."
