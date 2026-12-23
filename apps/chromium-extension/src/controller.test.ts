@@ -41,6 +41,7 @@ async function scenario() {
     | "oversize"
     | "empty"
     | "notes"
+    | "shared"
     | "unsafe" = "ok";
   let failFinalWrite = false;
   let failWrites = false;
@@ -253,6 +254,8 @@ async function scenario() {
       }
       if (request.method === "DELETE") {
         if (mode === "notes") return new Response("", { status: 409 });
+        if (mode === "shared")
+          return Response.json({ code: "has_share_link" }, { status: 409 });
         const id = where.pathname.split("/").at(-1);
         const found = [...articles.entries()].find(([, value]) => value === id);
         if (!found) return new Response("", { status: 404 });
@@ -902,7 +905,7 @@ test("canceling a pending send works offline and only removes the local copy", a
   expect(s.articles.size).toBe(0);
 });
 
-test("undo deletes a saved article and keeps one the reader wrote on", async () => {
+test("undo deletes a saved article and keeps one the reader wrote on or shared", async () => {
   const s = await scenario();
   const queued = await s.queue();
   const id = queued.view?.items[0]?.id;
@@ -913,7 +916,13 @@ test("undo deletes a saved article and keeps one the reader wrote on", async () 
   s.mode("notes");
   const kept = await s.command({ type: "undo", id });
   expect(kept.undo).toBe("kept");
+  expect(kept.message).toContain("written on this article");
   expect(kept.view?.items).toHaveLength(1);
+  s.mode("shared");
+  const shared = await s.command({ type: "undo", id });
+  expect(shared.undo).toBe("kept");
+  expect(shared.message).toContain("has a share link");
+  expect(shared.view?.items).toHaveLength(1);
   s.mode("ok");
   const undone = await s.command({ type: "undo", id });
   expect(undone.undo).toBe("removed");

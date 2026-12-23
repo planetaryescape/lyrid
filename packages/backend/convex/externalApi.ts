@@ -11,6 +11,7 @@ import {
 import { internalMutation, internalQuery } from "./functions";
 import { plainNoteHtml } from "./lib/appleBooksImport";
 import { findImportArticle } from "./lib/articleIdentity";
+import { hasOpenLinks } from "./lib/articleShares";
 import {
   EXTENSION_EXTERNAL_PREFIX,
   EXTENSION_GUID_PREFIX,
@@ -220,6 +221,8 @@ export const deleteExternalArticle = internalMutation({
       return { ok: false as const, reason: "not_found" as const };
     if ((await articleUse(ctx, article)).marked)
       return { ok: false as const, reason: "has_notes" as const };
+    if (await hasOpenLinks(ctx, article._id))
+      return { ok: false as const, reason: "has_share_link" as const };
     if (article.bookUnitCount !== undefined) {
       const book = await ctx.db
         .query("books")
