@@ -23,6 +23,7 @@ import {
   findImportArticle,
   rememberImportIdentity,
 } from "./lib/articleIdentity";
+import { hasOpenLinks } from "./lib/articleShares";
 import { biblePreferences } from "./lib/bibleSettings";
 import { EXTRACT_PAGE } from "./lib/constants";
 import { bumpFeedArticleCount } from "./lib/feedArticleCount";
@@ -203,6 +204,7 @@ export const deletionPreview = query({
       ...(await previewReaderDeletion(ctx, articleId)),
       fromFeed: article.feedId !== undefined,
       inReader: article.readerDocumentId !== undefined,
+      shared: await hasOpenLinks(ctx, articleId),
     };
   },
 });

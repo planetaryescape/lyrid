@@ -3,6 +3,7 @@ import SwiftUI
 struct DeletionPreview: Decodable, Equatable {
   let highlights, userNotes, companionThreads, impressions, reflections: Int
   let partial, fromFeed, inReader: Bool
+  let shared: Bool?
 
   func marks(unsent: Int) -> String? {
     if partial {
@@ -25,6 +26,11 @@ struct DeletionPreview: Decodable, Equatable {
     let kept = inReader ? "The copy in Readwise Reader stays, with its highlights. " : ""
     return
       "\(kept)Lyrid won’t add it again from \(Self.list(from)). You can still add its link yourself."
+  }
+
+  var links: String? {
+    shared == true
+      ? "Its share links stop working. Adding it again doesn’t bring them back." : nil
   }
 
   private static func list(_ words: [String]) -> String {
@@ -94,7 +100,7 @@ struct DeletionCheck: Equatable {
       : "Your reading time and the words you looked up stay."
     return [
       "This permanently deletes the \(kind) from your library. You can’t undo it.",
-      preview.marks(unsent: unsent), waiting, late, local,
+      preview.marks(unsent: unsent), preview.links, waiting, late, local,
       [stays, preview.sources].compactMap(\.self).joined(separator: " "),
     ].compactMap(\.self).joined(separator: "\n\n")
   }

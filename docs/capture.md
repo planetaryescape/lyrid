@@ -67,8 +67,10 @@ Under **Browser saves**, choose **Change server**. Finish pending saves first. A
   shows your note and mark counts. The note text stays in the reader; only
   counts reach the page.
 - **Undo.** `DELETE /api/v1/articles/{id}` removes an article this extension
-  saved, if it has no notes, highlights, impressions or saved mark. A refusal
-  says the article stays.
+  saved, if it has no notes, highlights, impressions, saved answers or answered
+  reflections. It also keeps an article with an open share link. A refusal
+  says why the article stays. Version 0.5.0 and earlier give the notes reason
+  for a share link too.
 - **Wait when offline.** A failed send stays in the extension's outbox with the
   same article and identity and is retried with backoff. The card offers
   **Try again**.

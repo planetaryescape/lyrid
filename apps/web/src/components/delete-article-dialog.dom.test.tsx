@@ -23,6 +23,7 @@ const empty = {
   partial: false,
   fromFeed: false,
   inReader: false,
+  shared: false,
 };
 const onClose = vi.fn();
 const opener = { current: null as HTMLElement | null };
@@ -83,6 +84,14 @@ describe("the delete confirmation", () => {
     expect(text()).toContain(
       "Lyrid won’t add it again from your feeds and Readwise Reader.",
     );
+  });
+
+  it("says that share links stop only when some are open", async () => {
+    await render();
+    expect(text()).not.toContain("share links");
+    mocks.preview = { ...empty, shared: true };
+    await render();
+    expect(text()).toContain("Its share links stop working.");
   });
 
   it("gives no false total when there is too much to count", async () => {

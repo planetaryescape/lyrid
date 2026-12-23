@@ -1124,6 +1124,11 @@ http.route({
         code: "has_notes",
         error: "You have written on this article, so it stays in your library.",
       });
+    if (result.reason === "has_share_link")
+      return apiJson(409, {
+        code: "has_share_link",
+        error: "This article has a share link, so it stays in your library.",
+      });
     return apiJson(404, {
       code: "not_found",
       error: "No article this app saved with that ID.",

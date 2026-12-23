@@ -102,14 +102,15 @@ DELETE /api/v1/articles/{articleId}
 
 Only an article this app saved can be removed: the article's external ID must
 start with `marginalia:chromium:`. An article this reader wrote on — a note, a
-highlight, an impression, an answered reflection, a saved mark — is kept and
+highlight, an impression, an answered reflection, a saved answer — is kept and
 answers `409 has_notes`, because deleting it would destroy the reader's words.
 An article that does not exist or belongs to another library answers
 `404 not_found`, and the same is true for an article another app added. Removal
 also clears the article's tags, summaries, reflections and saved marker. It
 does not revoke the token.
 
-
+An article with an open share link is also kept, and answers
+`409 has_share_link`. The reader can turn the link off and try again.
 
 ## Add or undo a highlight
 

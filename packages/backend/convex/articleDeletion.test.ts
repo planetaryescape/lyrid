@@ -202,6 +202,7 @@ describe("deleting an article", () => {
       partial: false,
       fromFeed: false,
       inReader: false,
+      shared: false,
     });
     await t.mutation(api.articles.remove, { articleId });
     expect(await t.query(api.articles.getById, { articleId })).toBeNull();
