@@ -1,6 +1,6 @@
 # A reader can share a taken-down article again after deleting it
 
-Status: done 2026-12-22. The take-down now stays with the title and hashes of the feed ID, address and stored text. The text below describes the backend before the change.
+Status: done 2026-12-22. The take-down now stays with the title and hashes of the feed ID, address and stored text. The text below describes the backend before the change. **Undo** in Lyrid Capture on a book still loses the take-down: see [the open issue](share-links-on-other-deletion-paths.md).
 Priority: high
 
 ## What happens
