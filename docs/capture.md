@@ -32,7 +32,7 @@ The [browser test](../apps/chromium-extension/scripts/e2e.ts) runs against a dis
 
 ## Install and connect
 
-Install **Lyrid Capture** (version `0.5.0`) from the [Chrome Web Store](https://chromewebstore.google.com/detail/lyrid-capture/okmmpgjpgjlpbogiaghamjhbickfpoib).
+Install **Lyrid Capture** from the [Chrome Web Store](https://chromewebstore.google.com/detail/lyrid-capture/okmmpgjpgjlpbogiaghamjhbickfpoib).
 
 For local development from a checkout:
 
