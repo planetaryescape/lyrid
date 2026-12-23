@@ -920,7 +920,7 @@ test("undo deletes a saved article and keeps one the reader wrote on or shared",
   expect(kept.view?.items).toHaveLength(1);
   s.mode("shared");
   const shared = await s.command({ type: "undo", id });
-  expect(shared.undo).toBe("kept");
+  expect(shared.undo).toBe("failed");
   expect(shared.message).toContain("has a share link");
   expect(shared.view?.items).toHaveLength(1);
   s.mode("ok");

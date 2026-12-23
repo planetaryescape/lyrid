@@ -614,7 +614,7 @@ export class Controller extends Context.Service<
             } else if (result === "has_share_link") {
               message =
                 "This article has a share link, so it stays in your library. Turn the link off in Lyrid first.";
-              undone = "kept";
+              undone = "failed";
             } else if (result === "auth") {
               state = { ...state, authBlocked: true };
               dirty = true;
