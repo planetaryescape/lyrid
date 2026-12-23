@@ -2,7 +2,7 @@
 import type { WithoutSystemFields } from "convex/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { secondReaderTest } from "../test/owner";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { ShareLevel } from "./lib/articleShares";
 import { publicAddress, publicHtml, publicPlainText } from "./lib/publicText";
@@ -383,6 +383,67 @@ describe("reports", () => {
     expect(await owner.query(api.shares.reported, {})).toEqual([]);
     expect(await t.query(api.shares.open, { token })).toBeNull();
     await share(sameAddress);
+  });
+
+  it("closes links and keeps a take-down when the extension undoes a book", async () => {
+    const guid = "external:marginalia:chromium:book";
+    const fixture = await setup({ guid, bookUnitCount: 1 });
+    const { t, owner, articleId } = fixture;
+    const undo = async (id: Id<"articles">) => {
+      await t.run(async (ctx) => {
+        for (const table of [
+          "highlights",
+          "userNotes",
+          "companionThreads",
+        ] as const)
+          for (const row of await ctx.db.query(table).collect())
+            await ctx.db.delete(table, row._id);
+        for (const row of await ctx.db.query("reflections").collect())
+          await ctx.db.delete("reflections", row._id);
+      });
+      expect(
+        await t.mutation(internal.externalApi.deleteExternalArticle, {
+          userId: OWNER,
+          articleId: id,
+        }),
+      ).toEqual({ ok: true });
+      await t.finishAllScheduledFunctions(vi.runAllTimers);
+      expect(await t.run((ctx) => ctx.db.get(id))).toBeNull();
+    };
+    const saveAgain = () =>
+      t.run((ctx) =>
+        ctx.db.insert("articles", {
+          userId: OWNER,
+          guid,
+          url: "",
+          title: "A book",
+          content: "Some text.",
+          bookUnitCount: 1,
+          extractionStatus: "extracted",
+          annotationStatus: "annotated",
+          createdAt: 2,
+        }),
+      );
+    const share = (id: Id<"articles">) =>
+      owner.mutation(api.shares.create, { articleId: id, level: "margin" });
+
+    await share(articleId);
+    await undo(articleId);
+    expect(
+      await t.run((ctx) => ctx.db.query("articleShares").collect()),
+    ).toEqual([]);
+
+    const second = await saveAgain();
+    await share(second);
+    await owner.mutation(api.shares.decide, {
+      articleId: second,
+      decision: "take_down",
+    });
+    await undo(second);
+    expect(await owner.query(api.shares.reported, {})).toMatchObject([
+      { articleId: second, title: "A book", takenDown: true },
+    ]);
+    await expect(share(await saveAgain())).rejects.toThrow("took this link");
   });
 
   it("does not hold one reader's take-down against another", async () => {

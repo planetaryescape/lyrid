@@ -148,9 +148,42 @@ describe("removing a feed", () => {
       total: 7,
       unread: 2,
       unreadInReader: 1,
+      unreadShared: 0,
       all: 5,
       allInReader: 1,
+      allShared: 0,
       partial: false,
+    });
+  });
+
+  it("counts the articles whose open share links would stop", async () => {
+    const { t, feedId } = await fixture();
+    await t.run(async (ctx) => {
+      const articles = await ctx.db.query("articles").collect();
+      for (const [title, takenDownAt] of [
+        ["untouched", undefined],
+        ["inReader", 1],
+        ["opened", undefined],
+        ["noted", undefined],
+      ] as const) {
+        const article = articles.find((row) => row.title === title);
+        if (!article) throw new Error(title);
+        for (const level of ["margin", "text"] as const)
+          await ctx.db.insert("articleShares", {
+            userId: OWNER,
+            articleId: article._id,
+            level,
+            token: `${title}-${level}`,
+            takenDownAt,
+            createdAt: 1,
+          });
+      }
+    });
+    expect(await t.query(api.feeds.removalPreview, { feedId })).toMatchObject({
+      unread: 2,
+      unreadShared: 1,
+      all: 5,
+      allShared: 2,
     });
   });
 
