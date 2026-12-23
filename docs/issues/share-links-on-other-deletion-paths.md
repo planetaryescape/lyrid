@@ -1,33 +1,27 @@
-# Two other ways to delete an article handle share links badly
+# Undo in Lyrid Capture stops share links without a warning
 
-Status: open. Found 2026-12-23 at `623871f6`, with a temporary backend test.
-Priority: medium
+Status: open, needs a decision. Found 2026-12-23. The two other problems that this issue described are fixed: see "Fixed on 23 December 2026" below.
+Priority: low
 
-**Delete article…** warns about share links and keeps a take-down. An article can also be deleted in two other ways, and they do not do both.
+An article can be deleted in four ways. This table shows what each one does with its share links.
 
-| How the article is deleted | Warns that links stop | Keeps a take-down |
+| How the article is deleted | Says that links stop | Keeps a take-down |
 | --- | --- | --- |
 | **Delete article…** or **Delete book…** | Yes | Yes |
-| Remove a feed and its articles | No | Yes |
+| Remove a feed and its articles | Yes, in the app from version 1.4.2 | Yes |
 | **Undo** in Lyrid Capture, on an article | No | Yes |
-| **Undo** in Lyrid Capture, on a book | No | **No** |
+| **Undo** in Lyrid Capture, on a book | No | Yes |
 
-## A take-down is lost when a book is undone
+## What is left
 
-`deleteExternalArticle` in `packages/backend/convex/externalApi.ts` sends a book to `books.discardBook`. That function deletes the article row itself. It does not call `deleteArticle`, so `closeArticleShares` does not run.
-
-The share rows stay, and they point at an article that is gone. Their links show nothing. A row that was taken down does not get `deletedArticle`, so `takenDownBefore` cannot match it. In the test, the reader saved the same book again and `shares.create` made a new link.
-
-Until this is fixed, the owner can disable the reader's account.
-
-## Links stop without a warning
-
-`articleUse` does not count a share link as use. An article that has a link but no highlights, notes, saved answers, rating or answered reflections goes with its feed. `feeds.removalPreview` does not say that links will stop, so the dialog on the website and the sheet in the app cannot say it. **Undo** in the extension does not ask at all.
+**Undo** removes an article that the extension saved, if the reader has not used it. `articleUse` does not count a share link as use, so an article with an open link is removed and its links stop. **Undo** does not ask a question first, so the reader does not learn this.
 
 ## Done when
 
-- A take-down blocks sharing after **Undo** on a book, when the same book is saved again.
-- **Undo** on a book leaves no share row for a link that was open.
-- The feed dialog and the app's sheet say how many shared articles will go, or articles with an open link stay.
 - Someone decides if **Undo** refuses an article with an open link, as it does for one with notes.
-- Backend tests cover each path in the table.
+- If it refuses, a backend test covers an article and a book, and the extension says why the article stays.
+
+## Fixed on 23 December 2026
+
+- **Undo** on a book lost a take-down, because `books.discardBook` deletes the article row itself and did not call `closeArticleShares`. It calls it now. Open links are removed, and a take-down stays when the reader saves the same book again.
+- Removing a feed did not say that links stop. `feeds.removalPreview` now returns `unreadShared` and `allShared`: the number of articles with an open link that each choice removes. The website and the app show that number.

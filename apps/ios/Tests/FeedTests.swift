@@ -110,6 +110,17 @@ import XCTest
     XCTAssertTrue(counts.detail(.unread).contains("4 also came from Readwise"))
     XCTAssertTrue(counts.detail(.all).contains("10 also came from Readwise"))
     XCTAssertTrue(counts.detail(.all).contains("highlights or notes stay"))
+    XCTAssertFalse(counts.detail(.all).contains("Share links"))
+  }
+
+  func testRemovalSaysWhenShareLinksStop() {
+    var counts = FeedPreview(
+      total: 9, unread: 2, unreadInReader: 0, all: 5, allInReader: 0, partial: false)
+    counts.unreadShared = 0
+    counts.allShared = 3
+    XCTAssertTrue(counts.detail(.all).contains("Share links to 3 of them stop working."))
+    XCTAssertFalse(counts.detail(.unread).contains("Share links"))
+    XCTAssertFalse(counts.detail(.keep).contains("Share links"))
   }
 
   func testRefreshAndActionsUseAccountBridgeAndPreserveFeedsAfterFailure() async {

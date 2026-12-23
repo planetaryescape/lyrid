@@ -3,6 +3,8 @@ import SwiftUI
 struct FeedPreview: Decodable {
   let total, unread, unreadInReader, all, allInReader: Int
   let partial: Bool
+  var unreadShared: Int?
+  var allShared: Int?
 
   enum Choice: String, CaseIterable {
     case keep, unread, all
@@ -22,11 +24,15 @@ struct FeedPreview: Decodable {
     if choice == .keep { return "\(quantity) \(noun) will stay in your library." }
     let reader = choice == .unread ? unreadInReader : allInReader
     let overlap = reader > 0 ? " \(reader) also came from Readwise Reader." : ""
+    let shared = (choice == .unread ? unreadShared : allShared) ?? 0
+    let links =
+      shared > 0
+      ? " Share links to \(partial ? "at least \(shared)" : String(shared)) of them stop working." : ""
     let protected =
       choice == .unread
       ? "Anything you opened, saved, loved or marked stays."
       : "Articles with highlights or notes stay."
-    return "\(quantity) \(noun) will leave your library.\(overlap) \(protected)"
+    return "\(quantity) \(noun) will leave your library.\(overlap)\(links) \(protected)"
   }
 }
 

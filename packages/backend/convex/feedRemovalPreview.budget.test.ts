@@ -118,8 +118,10 @@ describe("byte-bounded unsubscribe preview", () => {
       total: 1,
       unread: 0,
       unreadInReader: 0,
+      unreadShared: 0,
       all: 0,
       allInReader: 0,
+      allShared: 0,
       partial: true,
     });
     expect(result.metrics.bytesRead.used).toBeLessThan(10 * 1024 * 1024);
@@ -208,8 +210,10 @@ describe("byte-bounded unsubscribe preview", () => {
       total: 300,
       all: 296,
       allInReader: 296,
+      allShared: 0,
       unread: 294,
       unreadInReader: 294,
+      unreadShared: 0,
       partial: false,
     };
     expect((await f.preview()).value).toEqual(expected);
@@ -238,7 +242,9 @@ describe("byte-bounded unsubscribe preview", () => {
       all: 0,
       unread: 0,
       allInReader: 0,
+      allShared: 0,
       unreadInReader: 0,
+      unreadShared: 0,
       partial: false,
     });
     await f.article("", "another-library");

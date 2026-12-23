@@ -7,6 +7,7 @@ import {
   mutation,
   query,
 } from "./functions";
+import { firstLink } from "./lib/articleShares";
 import {
   feedEntry,
   feedUrl,
@@ -160,8 +161,10 @@ export const removalPreview = query({
       total: 0,
       unread: 0,
       unreadInReader: 0,
+      unreadShared: 0,
       all: 0,
       allInReader: 0,
+      allShared: 0,
       partial: false,
     };
     for (let scanned = 0; ; scanned++) {
@@ -177,16 +180,23 @@ export const removalPreview = query({
       if (article.userId !== ctx.readerId) continue;
       result.total++;
       const use = await previewArticleUse(ctx, article, budget);
-      if (use === null) {
+      const link =
+        use && removes("all", use)
+          ? await budget.read(() => firstLink(ctx, article._id))
+          : null;
+      if (use === null || link === undefined) {
         result.partial = true;
         break;
       }
+      const shared = link !== null && !link.takenDownAt;
       if (removes("all", use)) {
         result.all++;
+        if (shared) result.allShared++;
         if (article.readerDocumentId) result.allInReader++;
       }
       if (removes("unread", use)) {
         result.unread++;
+        if (shared) result.unreadShared++;
         if (article.readerDocumentId) result.unreadInReader++;
       }
     }

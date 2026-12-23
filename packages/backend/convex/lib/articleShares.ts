@@ -120,11 +120,16 @@ export async function discardShare(ctx: MutationCtx, id: Id<"articleShares">) {
   await ctx.db.delete("articleShares", id);
 }
 
-export const linksOf = (ctx: ReadCtx, articleId: Id<"articles">) =>
+const linkRows = (ctx: ReadCtx, articleId: Id<"articles">) =>
   ctx.db
     .query("articleShares")
-    .withIndex("by_articleId_and_level", (q) => q.eq("articleId", articleId))
-    .collect();
+    .withIndex("by_articleId_and_level", (q) => q.eq("articleId", articleId));
+
+export const linksOf = (ctx: ReadCtx, articleId: Id<"articles">) =>
+  linkRows(ctx, articleId).collect();
+
+export const firstLink = (ctx: ReadCtx, articleId: Id<"articles">) =>
+  linkRows(ctx, articleId).first();
 
 export const hasOpenLinks = async (ctx: ReadCtx, articleId: Id<"articles">) =>
   (await linksOf(ctx, articleId)).some((share) => !share.takenDownAt);
