@@ -50,8 +50,9 @@ Open `chrome://extensions`, enable Developer mode, choose **Load unpacked**, and
    connects by itself when you finish signing in. If a self-hosted reader
    answers `404` or `405` on `/api/reader/extension-token`, setup tells you to
    update its web app.
-3. Open an article or PDF and click the icon, or press `Alt+Shift+S`. The card
-   confirms the save.
+3. Open a web article or an HTTP(S) PDF tab and click the icon, or press
+   `Alt+Shift+S`. The card confirms the save. Upload local PDF files (`file:`
+   URLs) through the reader's add menu instead.
 
 Use the address where you read Lyrid, such as `read.example.org` or `https://read.example.org:8443`. Omit any page path, query, fragment or credentials. Use HTTPS. A local development reader on localhost or 127.0.0.1 can use HTTP.
 

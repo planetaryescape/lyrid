@@ -132,8 +132,8 @@ Content-Type: application/json
 The server resolves `paragraphIndex` and `occurrence` against the stored
 article HTML using the reader's leaf-block paragraph numbering, using `prefix`
 and `suffix` to disambiguate repeated quotes. `kind` defaults to `highlight`
-(also accepts `underline`). A new mark answers `201`. A matching `clientKey`
-replay for the same article answers `200`:
+(also accepts `underline`). A matching `clientKey` replay for the same article
+answers `200` with `created: false`. A new mark answers `201`:
 
 ```json
 {
@@ -151,8 +151,9 @@ replay for the same article answers `200`:
 
 Normalized `text` is bounded to 32,000 UTF-8 bytes (`400 invalid_request`). If
 the passage does not appear in the stored article text, the API returns
-`422 passage_not_found`. Reusing a `clientKey` that belongs to another article
-or conflicts with an existing mark or note returns `409 conflict`.
+`422 passage_not_found`. Reusing a `clientKey` that belongs to a mark on
+another article, or with different `text` or `kind`, returns `409 conflict`.
+Highlight-only requests do not check keys held only by notes.
 
 ```
 DELETE /api/v1/articles/{articleId}/highlights/{highlightId}
@@ -198,9 +199,9 @@ Content-Type: application/json
 ```
 
 Validates the address as a public web URL without credentials or local hosts
-(`400 invalid_request` on refusal). A new item answers `201`. An existing
-extracted article answers `200` with `created: false` and its `notes` and
-`marks` counts:
+(`400 invalid_request` on refusal). An existing extracted article answers `200`
+with `created: false` and its `notes` and `marks` counts. A new extracted item
+answers `201`:
 
 ```json
 {
@@ -214,8 +215,10 @@ extracted article answers `200` with `created: false` and its `notes` and
 
 When server extraction fails, or when extracted content exceeds storage limits,
 the API keeps a link-only placeholder and returns `201` for a new item or `200`
-for an existing article with `needsText: true`. A later tab save upgrades it in
-place without creating a second article.
+for an existing failed item with `needsText: true`. If a pending article for
+that URL already exists (for example, from a reading-list import), the API
+returns `200` with `needsText: false`. A later tab save upgrades a link-only
+placeholder in place without creating a second article.
 
 ## Import a PDF
 

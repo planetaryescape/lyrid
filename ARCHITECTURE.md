@@ -43,7 +43,7 @@ The action stores supported raster resources and registers each file in `bookIma
 
 `documentImports.sweepUploads` preserves storage claimed by either an import or a book image. A file stored just before an action dies remains unclaimed and is removed after the existing orphan grace period. Failed/expired imports use `books.discardBook`; article deletion and account deletion also drain image rows and blobs in bounded batches. Account deletion keeps its existing numeric purge-step positions.
 
-The desk accepts PDFs and DRM-free EPUBs. The token API accepts articles, links, highlights, notes and PDF uploads (`POST /api/v1/pdfs/upload-url`, `POST /api/v1/pdfs`, `GET /api/v1/pdfs/{importId}`), which import through the same `documentImports` pipeline. EPUB upload remains desk-only. Apple Books highlights and notes come in through [a local import](docs/apple-books-import.md). Publisher layout reduction and semantic footnotes remain later work. See the [EPUB blueprint](docs/epub/blueprint/README.md) and [limits](docs/limitations.md#epub-import-and-reading).
+The desk accepts PDFs and DRM-free EPUBs. The token API accepts articles, links, highlights, notes and PDF uploads (`POST /api/v1/pdfs/upload-url`, `POST /api/v1/pdfs`, `GET /api/v1/pdfs/{importId}`), which import through the same `documentImports` pipeline. EPUB upload has no token API endpoint, though the administrative [local Apple Books import](docs/apple-books-import.md) also uploads EPUBs alongside highlights and notes. Publisher layout reduction and semantic footnotes remain later work. See the [EPUB blueprint](docs/epub/blueprint/README.md) and [limits](docs/limitations.md#epub-import-and-reading).
 
 ### One stored text for several readers
 
