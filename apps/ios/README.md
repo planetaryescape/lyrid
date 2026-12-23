@@ -203,7 +203,7 @@ Apple approved version 1.4 (build 34, `a59a3546`) on 22 December 2026. It replac
 
 ## Share links in the delete sheet in 1.4.1 (build 35)
 
-When the article has an open share link, the delete sheet says that its links stop working and that adding the article again does not bring them back. The server sends this in `shared` from `articles.deletionPreview`. The field is optional in the app, so the sheet also works with an older self-hosted server.
+Apple approved version 1.4.1 (build 35, `7ff567a6`) on 23 December 2026. When the article has an open share link, the delete sheet says that its links stop working and that adding the article again does not bring them back. The server sends this in `shared` from `articles.deletionPreview`. The field is optional in the app, so the sheet also works with an older self-hosted server.
 
 ## Check an upgrade and release
 
