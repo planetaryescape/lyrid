@@ -90,15 +90,27 @@ function stubFetch(...steps: Step[]): Call[] {
   return calls;
 }
 
-/** Runs an action under fake time, stepping the clock until it settles. */
+const realYield = () =>
+  new Promise<void>((resolve) => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => {
+      channel.port1.close();
+      channel.port2.close();
+      resolve();
+    };
+    channel.port2.postMessage(null);
+  });
+
 async function settled<T>(work: Promise<T>): Promise<T> {
   let done = false;
   const tracked = work.finally(() => {
     done = true;
   });
   tracked.catch(() => {});
-  for (let step = 0; !done && step < 1000; step++)
-    await vi.advanceTimersByTimeAsync(100);
+  while (!done) {
+    if (vi.getTimerCount() > 0) await vi.advanceTimersToNextTimerAsync();
+    else await realYield();
+  }
   return work;
 }
 
@@ -382,7 +394,7 @@ describe("speech.clip", () => {
         .unique(),
     );
     expect(row?.count).toBe(1);
-  }, 15_000);
+  });
 
   it("retries a rate-limited request after 1 s and then 3 s, and succeeds", async () => {
     const { clip } = await setup();
@@ -392,7 +404,7 @@ describe("speech.clip", () => {
 
     expect(calls).toHaveLength(3);
     expect(calls.map((call) => call.at - calls[0].at)).toEqual([0, 1000, 4000]);
-  }, 15_000);
+  });
 
   it("gives up on rate limits after two retries", async () => {
     const { clip } = await setup();
@@ -400,7 +412,7 @@ describe("speech.clip", () => {
 
     await expect(clip()).rejects.toThrow(COPY.busy);
     expect(calls).toHaveLength(3);
-  }, 15_000);
+  });
 
   it.each([
     ["400", status(400), COPY.unreadable, 1],
