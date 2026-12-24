@@ -110,7 +110,7 @@ also clears the article's tags, summaries, reflections and saved marker. It
 does not revoke the token.
 
 An article with an open share link is also kept, and answers
-`409 has_share_link`. The reader can turn the link off and try again.
+`409 has_share_link`. The reader can turn off every link to the article and try again.
 
 ## Add or undo a highlight
 
