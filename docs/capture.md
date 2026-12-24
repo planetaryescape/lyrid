@@ -21,8 +21,8 @@ The [browser test](../apps/chromium-extension/scripts/e2e.ts) runs against a dis
    confirmation there.
 4. **Undo takes it back.** The card's **Undo** removes the article the
    extension just saved. Once you have written on it, it stays. It also stays
-   while a share link to it works. Turn the link off in Lyrid, then choose
-   **Undo** again.
+   while any share link to it works. Turn off every link to it in Lyrid, then
+   choose **Undo** again.
 5. **Offline saves wait and then send.** The card says **Waiting to send**. The
    article is sent after reconnecting, including after a browser restart.
 6. **Connecting uses the reader's own sign-in.** The extension asks your reader
