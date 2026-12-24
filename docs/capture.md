@@ -7,7 +7,7 @@ browser, the same way the iPhone share sheet does it.
 
 ## What happens when you save
 
-The [browser test](../apps/chromium-extension/scripts/e2e.ts) runs against a disposable reader. It passed 53 checks on 20 December 2026. The [earlier screenshots](capture-evidence/chromium/README.md) show the December 14 build.
+The [browser test](../apps/chromium-extension/scripts/e2e.ts) runs against a disposable reader. It last passed on 23 December 2026, for version 0.5.1. The [earlier screenshots](capture-evidence/chromium/README.md) show the December 14 build.
 
 1. **A fresh install reaches its first saved article in four actions:** install
    the extension, click its icon, connect, click its icon on an article.
@@ -20,7 +20,9 @@ The [browser test](../apps/chromium-extension/scripts/e2e.ts) runs against a dis
    extension read the address until you click, so the card, not the icon, is the
    confirmation there.
 4. **Undo takes it back.** The card's **Undo** removes the article the
-   extension just saved. Once you have written on it, it stays.
+   extension just saved. Once you have written on it, it stays. It also stays
+   while a share link to it works. Turn the link off in Lyrid, then choose
+   **Undo** again.
 5. **Offline saves wait and then send.** The card says **Waiting to send**. The
    article is sent after reconnecting, including after a browser restart.
 6. **Connecting uses the reader's own sign-in.** The extension asks your reader
