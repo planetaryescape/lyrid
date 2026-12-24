@@ -207,7 +207,7 @@ Apple approved version 1.4.1 (build 35, `7ff567a6`) on 23 December 2026. When th
 
 ## Share links in the feed removal question in 1.4.2 (build 36)
 
-When a feed's articles have open share links, the question says how many of the articles that go have links that stop working. The server sends this in `unreadShared` and `allShared` from `feeds.removalPreview`. The fields are optional in the app, so the question also works with an older self-hosted server.
+Version 1.4.2 (build 36, `7d84c3ec`) is live in the App Store since 24 December 2026. When a feed's articles have open share links, the question says how many of the articles that go have links that stop working. The server sends this in `unreadShared` and `allShared` from `feeds.removalPreview`. The fields are optional in the app, so the question also works with an older self-hosted server.
 
 ## Check an upgrade and release
 
