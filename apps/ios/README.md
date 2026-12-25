@@ -218,14 +218,16 @@ Run `xcodegen generate` from this directory. Open the `Marginalia` scheme (the X
 To repeat the guest reading checks, use a dedicated simulator. They add local articles and notes. Replace `$SIMULATOR_ID` with its UUID. Checks that ask real questions need the Gemma download in that simulator. Leave out both model flags to skip them.
 
 ```bash
-TEST_RUNNER_MARGINALIA_READING_SESSION=1 MARGINALIA_READING_SESSION=1 TEST_RUNNER_MARGINALIA_MODEL_CHECK=1 MARGINALIA_MODEL_CHECK=1 agent-work run -- xcodebuild test -jobs 5 -scheme ReadingSession -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -parallel-testing-enabled NO
+TEST_RUNNER_MARGINALIA_READING_SESSION=1 MARGINALIA_READING_SESSION=1 TEST_RUNNER_MARGINALIA_MODEL_CHECK=1 MARGINALIA_MODEL_CHECK=1 agent-work run -- xcodebuild test -jobs 5 -xcconfig CompileCache.xcconfig -scheme ReadingSession -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -parallel-testing-enabled NO
 ```
 
 To run the app tests, use the `Marginalia` scheme. The optional live check opens the public sign-in page in a fresh WebKit session. It also checks that the page follows a silent recording and stops moving when you pause. The model check uses the installed Gemma weights. To test Apple Intelligence separately, add `TEST_RUNNER_MARGINALIA_APPLE_CHECK=1 MARGINALIA_APPLE_CHECK=1` before `agent-work` on a device with Apple Intelligence enabled. That test calls Apple’s model directly, even when Gemma is installed.
 
 ```bash
-TEST_RUNNER_MARGINALIA_LIVE_CHECK=1 MARGINALIA_LIVE_CHECK=1 TEST_RUNNER_MARGINALIA_MODEL_CHECK=1 MARGINALIA_MODEL_CHECK=1 agent-work run -- xcodebuild test -jobs 5 -scheme Marginalia -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -parallel-testing-enabled NO
+TEST_RUNNER_MARGINALIA_LIVE_CHECK=1 MARGINALIA_LIVE_CHECK=1 TEST_RUNNER_MARGINALIA_MODEL_CHECK=1 MARGINALIA_MODEL_CHECK=1 agent-work run -- xcodebuild test -jobs 5 -xcconfig CompileCache.xcconfig -scheme Marginalia -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -parallel-testing-enabled NO
 ```
+
+`CompileCache.xcconfig` shares compiled Swift packages between worktrees. The cache is in `~/Library/Caches/lyrid-compile-cache` and has a 20 GB limit. Pass the file to every test build in a derived data folder, and leave it out of archives. The app’s own targets do not use the cache, because one edit would then compile the whole app again.
 
 Use a separate simulator or test phone for the longer checks. Set each flag with and without the `TEST_RUNNER_` prefix, as above.
 
