@@ -4,16 +4,15 @@ import type { Id } from "@lyrid/backend/convex/_generated/dataModel";
 import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { Archive, Bookmark } from "lucide-react";
-import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { InlineError } from "@/components/in-place";
 import {
   formatLibraryMeta,
   type LibraryFilter,
-  LibraryThumbnail,
   matchesLibraryFilter,
 } from "@/components/library-row";
+import { LibraryRowBody } from "@/components/library-row-body";
 import { deskScroller } from "@/lib/desk-scroll";
 import { useListKeys } from "@/lib/list-nav";
 import { useOffline } from "@/lib/offline/context";
@@ -220,52 +219,40 @@ export function UpNextShelf({ filter = "all" }: { filter?: LibraryFilter }) {
                 data-nav-row
                 className="group/row list-row-surface -mx-2 overflow-hidden border-b border-[var(--reader-border)] px-2 py-3.5"
               >
-                <Link
+                <LibraryRowBody
                   href={`/read/${article._id}`}
-                  data-nav-item
-                  className="flex items-start gap-4 outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--reader-focus)]"
-                >
-                  <div className="min-w-0 flex-1">
-                    <span className="line-clamp-2 font-serif text-[17px] sm:text-[18px] leading-snug">
-                      {article.title}
-                    </span>
-                    {article.excerpt && (
-                      <span className="mt-1 line-clamp-2 text-[13.5px] leading-relaxed text-[var(--reader-fg-soft)]">
-                        {article.excerpt}
-                      </span>
-                    )}
-                  </div>
-                  <LibraryThumbnail
-                    imageUrl={article.imageUrl}
-                    kind={article.kind}
-                    title={article.title}
-                  />
-                </Link>
-                <div className="mt-2 flex items-center justify-between gap-3">
-                  <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--reader-muted)]">
-                    {meta}
-                  </span>
-                  {/* Shown on hover and keyboard focus where there is a pointer, always on touch */}
-                  <div className="-my-1.5 -mr-2 flex shrink-0 items-center">
-                    <SaveButton
-                      articleId={article._id}
-                      title={article.title}
-                      onToggle={(saved) =>
-                        void toggleSaved(article._id, article.title, saved)
-                      }
-                    />
-                    <button
-                      type="button"
-                      data-nav-action="archive"
-                      onClick={() => void archive(article._id, article.title)}
-                      aria-label={`Archive ${article.title}`}
-                      title="Archive"
-                      className="flex h-9 w-9 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-full text-[var(--reader-muted)] transition-[opacity,background-color,color] duration-150 hover:bg-[var(--reader-chip)] hover:text-[var(--ink)] focus-visible:bg-[var(--reader-chip)] focus-visible:text-[var(--ink)] [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/row:opacity-100 [@media(hover:hover)]:group-focus-within/row:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100"
-                    >
-                      <Archive size={15} strokeWidth={1.6} />
-                    </button>
-                  </div>
-                </div>
+                  title={article.title}
+                  excerpt={article.excerpt}
+                  imageUrl={article.imageUrl}
+                  kind={article.kind}
+                  meta={meta}
+                  actions={
+                    <>
+                      {/* Shown on hover and keyboard focus where there is a pointer, always on touch */}
+                      <div className="-my-1.5 -mr-2 flex shrink-0 items-center">
+                        <SaveButton
+                          articleId={article._id}
+                          title={article.title}
+                          onToggle={(saved) =>
+                            void toggleSaved(article._id, article.title, saved)
+                          }
+                        />
+                        <button
+                          type="button"
+                          data-nav-action="archive"
+                          onClick={() =>
+                            void archive(article._id, article.title)
+                          }
+                          aria-label={`Archive ${article.title}`}
+                          title="Archive"
+                          className="flex h-9 w-9 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-full text-[var(--reader-muted)] transition-[opacity,background-color,color] duration-150 hover:bg-[var(--reader-chip)] hover:text-[var(--ink)] focus-visible:bg-[var(--reader-chip)] focus-visible:text-[var(--ink)] [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/row:opacity-100 [@media(hover:hover)]:group-focus-within/row:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100"
+                        >
+                          <Archive size={15} strokeWidth={1.6} />
+                        </button>
+                      </div>
+                    </>
+                  }
+                />
               </motion.li>
             );
           })}

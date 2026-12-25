@@ -14,6 +14,7 @@ import {
   LibraryThumbnail,
   matchesLibraryFilter,
 } from "@/components/library-row";
+import { LibraryRowBody } from "@/components/library-row-body";
 import { ConfirmAction } from "@/components/settings-confirm";
 import { deskScroller } from "@/lib/desk-scroll";
 import { navItems, useListKeys } from "@/lib/list-nav";
@@ -217,49 +218,33 @@ export function SavedShelf({ filter = "all" }: { filter?: LibraryFilter }) {
               data-saved-row={article._id}
               className="list-row-surface -mx-2 border-b border-[var(--reader-border)] px-2 py-3.5 [content-visibility:auto] [contain-intrinsic-size:auto_96px]"
             >
-              <Link
+              <LibraryRowBody
                 href={`/read/${article._id}`}
-                data-nav-item
-                className="flex items-start gap-4 outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--reader-focus)]"
-              >
-                <div className="min-w-0 flex-1">
-                  <span className={cn(titleClass, "line-clamp-2")}>
-                    {article.title}
-                  </span>
-                  {article.excerpt && (
-                    <span className="mt-1 line-clamp-2 text-[13.5px] leading-relaxed text-[var(--reader-fg-soft)]">
-                      {article.excerpt}
-                    </span>
-                  )}
-                </div>
-                <LibraryThumbnail
-                  imageUrl={article.imageUrl}
-                  kind={article.kind}
-                  title={article.title}
-                />
-              </Link>
-              <div className="mt-2 flex items-center justify-between gap-3">
-                <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--reader-muted)]">
-                  {shelfMeta(article)}
-                </span>
-                <div className="shrink-0">
-                  <ConfirmAction
-                    label="Remove"
-                    ariaLabel={`Remove ${article.title} from saved articles`}
-                    question="Remove from saved?"
-                    confirmLabel="Remove"
-                    open={confirming === article._id}
-                    onOpenChange={(open) => {
-                      setConfirming(open ? article._id : null);
-                      if (!open)
-                        rowFor(article._id)
-                          ?.querySelector<HTMLElement>("[data-nav-item]")
-                          ?.focus();
-                    }}
-                    onConfirm={() => void remove(article._id, article.title)}
-                  />
-                </div>
-              </div>
+                title={article.title}
+                excerpt={article.excerpt}
+                imageUrl={article.imageUrl}
+                kind={article.kind}
+                meta={shelfMeta(article)}
+                actions={
+                  <div className="shrink-0">
+                    <ConfirmAction
+                      label="Remove"
+                      ariaLabel={`Remove ${article.title} from saved articles`}
+                      question="Remove from saved?"
+                      confirmLabel="Remove"
+                      open={confirming === article._id}
+                      onOpenChange={(open) => {
+                        setConfirming(open ? article._id : null);
+                        if (!open)
+                          rowFor(article._id)
+                            ?.querySelector<HTMLElement>("[data-nav-item]")
+                            ?.focus();
+                      }}
+                      onConfirm={() => void remove(article._id, article.title)}
+                    />
+                  </div>
+                }
+              />
             </li>
           );
         })}
