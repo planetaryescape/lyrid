@@ -68,6 +68,7 @@ import SwiftUI
 struct OwnerSetup: View {
   @Environment(AccountReader.self) private var account
   @Environment(\.authorizationController) private var authorization
+  @Environment(\.openURL) private var openURL
   @Environment(\.dismiss) private var dismiss
   @State private var steps = OwnerSteps()
   @State private var methods = SignInMethods()
@@ -149,11 +150,17 @@ struct OwnerSetup: View {
   }
 
   @ViewBuilder private var security: some View {
-    if account.server == .hosted {
+    if account.server.supportsNativePasskey() {
       passkeySetup
     } else {
-      top("Keep your password safe", step: "Step 2 of 3 · Signing in")
-      text("Save your password in your password manager. This server uses password sign-in on this device.")
+      top("Make the next visit easier", step: "Step 2 of 3 · Signing in")
+      text(
+        "Keep your password in your password manager. You can also add a passkey in Safari and use it to sign in on this device."
+      )
+      Button("Add a passkey in the browser", systemImage: "safari") {
+        openURL(account.server.root.appending(path: "account"))
+      }
+      .buttonStyle(DeskButton())
       Button("Continue") { Task { await steps.reviewed(account) } }
         .buttonStyle(DeskButton(primary: true))
     }

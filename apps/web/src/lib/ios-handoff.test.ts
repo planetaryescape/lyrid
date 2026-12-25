@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   buildIosCallbackUrl,
+  checkIosHandoffCapabilities,
   IOS_AUTH_CALLBACK,
   issueIosHandoffCode,
   parseIosHandoffParams,
@@ -42,7 +43,28 @@ describe("ios-handoff helpers", () => {
     expect(parsed.searchParams.get("state")).toBe(VALID_STATE);
   });
 
-  it("issues a handoff code and distinguishes refused from failed responses", async () => {
+  it("checks capabilities and reports enabled, disabled, or unknown", async () => {
+    const enabledFetch = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(JSON.stringify({ browserPasskeySignIn: true }), {
+        status: 200,
+      }),
+    );
+    expect(await checkIosHandoffCapabilities(enabledFetch)).toBe("enabled");
+
+    const disabledFetch = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(JSON.stringify({ browserPasskeySignIn: false }), {
+        status: 200,
+      }),
+    );
+    expect(await checkIosHandoffCapabilities(disabledFetch)).toBe("disabled");
+
+    const missingFetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response("Not Found", { status: 404 }));
+    expect(await checkIosHandoffCapabilities(missingFetch)).toBe("unknown");
+  });
+
+  it("issues a handoff code and distinguishes refused, disabled, and failed responses", async () => {
     const okFetch = vi
       .fn<typeof fetch>()
       .mockResolvedValue(
@@ -53,12 +75,24 @@ describe("ios-handoff helpers", () => {
       code: VALID_CODE,
     });
 
-    const refusedFetch = vi
-      .fn<typeof fetch>()
-      .mockResolvedValue(new Response("refused", { status: 403 }));
+    const refusedFetch = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(JSON.stringify({ code: "READER_REFUSED" }), {
+        status: 403,
+      }),
+    );
     expect(await issueIosHandoffCode(VALID_CHALLENGE, refusedFetch)).toEqual({
       ok: false,
       kind: "refused",
+    });
+
+    const disabledFetch = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(JSON.stringify({ code: "HANDOFF_DISABLED" }), {
+        status: 403,
+      }),
+    );
+    expect(await issueIosHandoffCode(VALID_CHALLENGE, disabledFetch)).toEqual({
+      ok: false,
+      kind: "disabled",
     });
 
     const failedFetch = vi

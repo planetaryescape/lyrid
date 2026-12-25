@@ -1,7 +1,6 @@
 import AuthenticationServices
 import CryptoKit
 import Foundation
-import Security
 import UIKit
 
 enum BrowserPasskeyError: Error, Equatable {
@@ -29,8 +28,8 @@ struct PasskeyHandoff: Equatable, Sendable {
   }
 
   static func randomToken(byteCount: Int = 32) -> String {
-    var bytes = [UInt8](repeating: 0, count: byteCount)
-    _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+    var generator = SystemRandomNumberGenerator()
+    let bytes = (0..<byteCount).map { _ in UInt8.random(in: .min ... .max, using: &generator) }
     return base64Url(Data(bytes))
   }
 
@@ -74,6 +73,9 @@ struct PasskeyHandoff: Equatable, Sendable {
   ASWebAuthenticationPresentationContextProviding
 {
   private var session: ASWebAuthenticationSession?
+  private var continuation: CheckedContinuation<URL, Error>?
+  private var pendingResult: Result<URL, Error>?
+  private var settled = false
 
   func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
     let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
@@ -83,37 +85,70 @@ struct PasskeyHandoff: Equatable, Sendable {
     return scenes.first?.windows.first ?? ASPresentationAnchor()
   }
 
+  nonisolated static func mapError(_ error: Error?) -> Error {
+    if let authError = error as? ASWebAuthenticationSessionError {
+      switch authError.code {
+      case .canceledLogin:
+        return BrowserPasskeyError.cancelled
+      case .presentationContextNotProvided, .presentationContextInvalid:
+        return BrowserPasskeyError.presentationUnavailable
+      @unknown default:
+        return authError
+      }
+    }
+    return error ?? BrowserPasskeyError.invalidCallback
+  }
+
+  func attach(_ continuation: CheckedContinuation<URL, Error>) -> Bool {
+    if let result = pendingResult {
+      pendingResult = nil
+      continuation.resume(with: result)
+      return false
+    }
+    self.continuation = continuation
+    return true
+  }
+
+  func finish(_ result: Result<URL, Error>) {
+    session = nil
+    guard !settled else { return }
+    settled = true
+    if let pending = continuation {
+      continuation = nil
+      pending.resume(with: result)
+    } else {
+      pendingResult = result
+    }
+  }
+
   static func authenticate(url: URL, callbackScheme: String) async throws -> URL {
     let holder = BrowserPasskeySession()
     return try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { continuation in
+        guard holder.attach(continuation) else { return }
         let session = ASWebAuthenticationSession(
           url: url,
           callbackURLScheme: callbackScheme
         ) { callbackURL, error in
-          holder.session = nil
-          if let callbackURL {
-            continuation.resume(returning: callbackURL)
-          } else if let authError = error as? ASWebAuthenticationSessionError,
-            authError.code == .canceledLogin
-          {
-            continuation.resume(throwing: BrowserPasskeyError.cancelled)
-          } else {
-            continuation.resume(throwing: error ?? BrowserPasskeyError.invalidCallback)
+          Task { @MainActor in
+            if let callbackURL {
+              holder.finish(.success(callbackURL))
+            } else {
+              holder.finish(.failure(Self.mapError(error)))
+            }
           }
         }
         session.presentationContextProvider = holder
         session.prefersEphemeralWebBrowserSession = true
         holder.session = session
         if !session.start() {
-          holder.session = nil
-          continuation.resume(throwing: BrowserPasskeyError.presentationUnavailable)
+          holder.finish(.failure(BrowserPasskeyError.presentationUnavailable))
         }
       }
     } onCancel: {
       Task { @MainActor in
         holder.session?.cancel()
-        holder.session = nil
+        holder.finish(.failure(CancellationError()))
       }
     }
   }

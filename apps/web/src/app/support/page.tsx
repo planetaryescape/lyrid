@@ -47,7 +47,7 @@ export default function SupportPage() {
         <li>
           On iPhone or iPad with Lyrid 1.2 or later, choose{" "}
           <strong>Sign in → Use your own server</strong>. Enter the address,
-          then sign in with your email and password.
+          then sign in with your passkey or email and password.
         </li>
         <li>
           In Chrome, sign in on the web first. Open Lyrid Capture’s options,

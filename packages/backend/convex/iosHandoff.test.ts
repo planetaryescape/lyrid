@@ -178,7 +178,7 @@ describe("iOS PKCE browser sign-in handoff", () => {
     expect(laterGoodRedeem.status).toBe(400);
   });
 
-  it("refuses issuance and redemption for disabled readers", async () => {
+  it("refuses issuance for disabled readers", async () => {
     const { t } = await secondReaderTest(modules);
     const browserCookie = await signUpWithCookie(t, "disabled@example.com");
     const user = await t.query(components.betterAuth.adapter.findOne, {
@@ -207,6 +207,138 @@ describe("iOS PKCE browser sign-in handoff", () => {
       body: JSON.stringify({ challenge }),
     });
     expect(issued.status).toBe(403);
+  });
+
+  it("refuses redemption with no cookie when the reader is disabled after issuance", async () => {
+    const { t } = await secondReaderTest(modules);
+    const browserCookie = await signUpWithCookie(
+      t,
+      "disabled-redeem@example.com",
+    );
+    const verifier = newToken();
+    const challenge = await pkceS256Challenge(verifier);
+
+    const issued = await t.fetch("/api/auth/ios-handoff/issue", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: ORIGIN,
+        Cookie: browserCookie,
+      },
+      body: JSON.stringify({ challenge }),
+    });
+    expect(issued.status).toBe(200);
+    const { code } = (await issued.json()) as { code: string };
+
+    const user = await t.query(components.betterAuth.adapter.findOne, {
+      model: "user",
+      where: [{ field: "email", value: "disabled-redeem@example.com" }],
+    });
+    expect(user).toBeTruthy();
+    await t.run(async (ctx) => {
+      const row = await ctx.db
+        .query("readers")
+        .withIndex("by_authId", (q) => q.eq("authId", String(user?._id)))
+        .unique();
+      if (row) await ctx.db.patch(row._id, { status: "disabled" });
+    });
+
+    const redeemed = await t.fetch("/api/auth/ios-handoff/redeem", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: ORIGIN },
+      body: JSON.stringify({ code, verifier }),
+    });
+    expect(redeemed.status).toBe(403);
+    expect(cookieHeader(redeemed)).toBe("");
+  });
+
+  it("allows only one concurrent redemption of the same handoff code", async () => {
+    const { t } = await secondReaderTest(modules);
+    const browserCookie = await signUpWithCookie(t, "concurrent@example.com");
+    const verifier = newToken();
+    const challenge = await pkceS256Challenge(verifier);
+
+    const issued = await t.fetch("/api/auth/ios-handoff/issue", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: ORIGIN,
+        Cookie: browserCookie,
+      },
+      body: JSON.stringify({ challenge }),
+    });
+    expect(issued.status).toBe(200);
+    const { code } = (await issued.json()) as { code: string };
+
+    const [first, second] = await Promise.all([
+      t.fetch("/api/auth/ios-handoff/redeem", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: ORIGIN },
+        body: JSON.stringify({ code, verifier }),
+      }),
+      t.fetch("/api/auth/ios-handoff/redeem", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: ORIGIN },
+        body: JSON.stringify({ code, verifier }),
+      }),
+    ]);
+
+    const statuses = [first.status, second.status].sort((a, b) => a - b);
+    expect(statuses).toEqual([200, 400]);
+    const cookies = [cookieHeader(first), cookieHeader(second)].filter(Boolean);
+    expect(cookies).toHaveLength(1);
+    expect(cookies[0]).toContain("session_token=");
+  });
+
+  it("disables capabilities, issuance, and redemption when IOS_BROWSER_PASSKEY_HANDOFF is false", async () => {
+    const { t } = await secondReaderTest(modules);
+    const browserCookie = await signUpWithCookie(t, "offswitch@example.com");
+    const verifier = newToken();
+    const challenge = await pkceS256Challenge(verifier);
+
+    // Issue a code before disabling so we can verify redeem also respects the switch.
+    const issuedBefore = await t.fetch("/api/auth/ios-handoff/issue", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: ORIGIN,
+        Cookie: browserCookie,
+      },
+      body: JSON.stringify({ challenge }),
+    });
+    expect(issuedBefore.status).toBe(200);
+    const { code } = (await issuedBefore.json()) as { code: string };
+
+    vi.stubEnv("IOS_BROWSER_PASSKEY_HANDOFF", "false");
+
+    const capabilities = await t.fetch("/api/auth/ios-handoff/capabilities", {
+      method: "GET",
+      headers: { Origin: ORIGIN },
+    });
+    expect(capabilities.status).toBe(200);
+    expect(await capabilities.json()).toEqual({ browserPasskeySignIn: false });
+
+    const issued = await t.fetch("/api/auth/ios-handoff/issue", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: ORIGIN,
+        Cookie: browserCookie,
+      },
+      body: JSON.stringify({ challenge }),
+    });
+    expect(issued.status).toBe(403);
+    expect((await issued.json()) as { code?: string }).toMatchObject({
+      code: "HANDOFF_DISABLED",
+    });
+
+    const redeemed = await t.fetch("/api/auth/ios-handoff/redeem", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: ORIGIN },
+      body: JSON.stringify({ code, verifier }),
+    });
+    expect(redeemed.status).toBe(403);
+    expect(cookieHeader(redeemed)).toBe("");
   });
 
   it("rejects expired handoff codes", async () => {

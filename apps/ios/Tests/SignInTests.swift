@@ -1,3 +1,4 @@
+import AuthenticationServices
 import WebKit
 import XCTest
 
@@ -434,6 +435,50 @@ import XCTest
     )
     XCTAssertFalse(stale)
     XCTAssertFalse(redeemed)
+  }
+
+  func testBrowserPasskeySessionMapsPresentationErrorsAndResumesOnce() async throws {
+    let canceled = ASWebAuthenticationSessionError(.canceledLogin)
+    XCTAssertEqual(
+      BrowserPasskeySession.mapError(canceled) as? BrowserPasskeyError,
+      .cancelled)
+    let missingContext = ASWebAuthenticationSessionError(.presentationContextNotProvided)
+    XCTAssertEqual(
+      BrowserPasskeySession.mapError(missingContext) as? BrowserPasskeyError,
+      .presentationUnavailable)
+    let invalidContext = ASWebAuthenticationSessionError(.presentationContextInvalid)
+    XCTAssertEqual(
+      BrowserPasskeySession.mapError(invalidContext) as? BrowserPasskeyError,
+      .presentationUnavailable)
+    XCTAssertEqual(
+      BrowserPasskeySession.mapError(nil) as? BrowserPasskeyError,
+      .invalidCallback)
+
+    // Calling finish twice (e.g. completion handler + start() returning false) must not crash.
+    let holder = BrowserPasskeySession()
+    let expected = try XCTUnwrap(URL(string: "lyrid://auth-callback?code=abc&state=xyz"))
+    let result = try await withCheckedThrowingContinuation { continuation in
+      XCTAssertTrue(holder.attach(continuation))
+      holder.finish(.success(expected))
+      holder.finish(.failure(BrowserPasskeyError.presentationUnavailable))
+    }
+    XCTAssertEqual(result, expected)
+
+    // Calling finish before attach (e.g. task cancelled early) still resolves without hanging.
+    let cancelledHolder = BrowserPasskeySession()
+    cancelledHolder.finish(.failure(CancellationError()))
+    do {
+      _ = try await withCheckedThrowingContinuation { continuation in
+        XCTAssertFalse(cancelledHolder.attach(continuation))
+      }
+      XCTFail("Expected CancellationError")
+    } catch is CancellationError {}
+
+    // Random tokens are distinct and non-empty.
+    let first = PasskeyHandoff.randomToken()
+    let second = PasskeyHandoff.randomToken()
+    XCTAssertNotEqual(first, second)
+    XCTAssertEqual(first.count, 43)
   }
 }
 

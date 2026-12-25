@@ -57,14 +57,16 @@ export function constantTimeEqual(a: string, b: string): boolean {
 
 export function iosHandoff(options: {
   isAdmitted: (userId: string) => Promise<boolean>;
+  enabled?: () => boolean;
 }): BetterAuthPlugin {
+  const isEnabled = () => options.enabled?.() ?? true;
   return {
     id: "ios-handoff",
     endpoints: {
       iosHandoffCapabilities: createAuthEndpoint(
         "/ios-handoff/capabilities",
         { method: "GET" },
-        async (ctx) => ctx.json({ browserPasskeySignIn: true }),
+        async (ctx) => ctx.json({ browserPasskeySignIn: isEnabled() }),
       ),
       iosHandoffIssue: createAuthEndpoint(
         "/ios-handoff/issue",
@@ -74,6 +76,12 @@ export function iosHandoff(options: {
           use: [sessionMiddleware],
         },
         async (ctx) => {
+          if (!isEnabled()) {
+            throw new APIError("FORBIDDEN", {
+              code: "HANDOFF_DISABLED",
+              message: "Browser passkey sign-in is disabled on this server.",
+            });
+          }
           const { session, user } = ctx.context.session;
           if (!(await options.isAdmitted(user.id))) {
             throw new APIError("FORBIDDEN", {
@@ -101,6 +109,12 @@ export function iosHandoff(options: {
           body: redeemBodySchema,
         },
         async (ctx) => {
+          if (!isEnabled()) {
+            throw new APIError("FORBIDDEN", {
+              code: "HANDOFF_DISABLED",
+              message: "Browser passkey sign-in is disabled on this server.",
+            });
+          }
           const codeHash = await sha256Hex(ctx.body.code);
           const consumed =
             await ctx.context.internalAdapter.consumeVerificationValue(

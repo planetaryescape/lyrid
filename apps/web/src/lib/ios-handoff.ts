@@ -11,7 +11,9 @@ export interface IosHandoffParams {
 
 export type IosHandoffIssueResult =
   | { ok: true; code: string }
-  | { ok: false; kind: "refused" | "failed" };
+  | { ok: false; kind: "refused" | "disabled" | "failed" };
+
+export type IosHandoffAvailability = "enabled" | "disabled" | "unknown";
 
 export function parseIosHandoffParams(search: string): IosHandoffParams | null {
   const params = new URLSearchParams(search);
@@ -28,6 +30,32 @@ export function buildIosCallbackUrl(code: string, state: string): string {
   return `${IOS_AUTH_CALLBACK}?${query.toString()}`;
 }
 
+export async function checkIosHandoffCapabilities(
+  fetchImpl: typeof fetch = fetch,
+): Promise<IosHandoffAvailability> {
+  try {
+    const response = await fetchImpl("/api/auth/ios-handoff/capabilities", {
+      method: "GET",
+      credentials: "same-origin",
+      cache: "no-store",
+      redirect: "error",
+    });
+    if (!response.ok) return "unknown";
+    const payload: unknown = await response.json();
+    if (
+      payload &&
+      typeof payload === "object" &&
+      "browserPasskeySignIn" in payload &&
+      typeof payload.browserPasskeySignIn === "boolean"
+    ) {
+      return payload.browserPasskeySignIn ? "enabled" : "disabled";
+    }
+    return "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
 export async function issueIosHandoffCode(
   challenge: string,
   fetchImpl: typeof fetch = fetch,
@@ -42,6 +70,15 @@ export async function issueIosHandoffCode(
       body: JSON.stringify({ challenge }),
     });
     if (response.status === 403) {
+      const payload: unknown = await response.json().catch(() => null);
+      if (
+        payload &&
+        typeof payload === "object" &&
+        "code" in payload &&
+        payload.code === "HANDOFF_DISABLED"
+      ) {
+        return { ok: false, kind: "disabled" };
+      }
       return { ok: false, kind: "refused" };
     }
     if (!response.ok) {

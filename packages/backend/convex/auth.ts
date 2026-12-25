@@ -232,6 +232,9 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) =>
       }),
       twoFactor({ issuer: "Lyrid" }),
       iosHandoff({
+        enabled: () =>
+          process.env.IOS_BROWSER_PASSKEY_HANDOFF?.trim().toLowerCase() !==
+          "false",
         isAdmitted: async (userId) => {
           if (!("runQuery" in ctx)) return false;
           return await ctx.runQuery(internal.access.isAdmitted, {

@@ -141,6 +141,7 @@ struct SigningIn: View {
   @Environment(AccountReader.self) private var account
   @Environment(\.authorizationController) private var authorization
   @Environment(\.openURL) private var openURL
+  @Environment(\.scenePhase) private var phase
   @State private var methods = SignInMethods()
   @State private var removing: SignInMethods.Key?
 
@@ -176,6 +177,9 @@ struct SigningIn: View {
     .navigationTitle("Signing in")
     .disabled(methods.busy)
     .task { await methods.load(account) }
+    .onChange(of: phase) { _, now in
+      if now == .active, !methods.busy { Task { await methods.load(account) } }
+    }
     .question(
       "Remove \(removing?.title ?? "this passkey")?",
       isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),

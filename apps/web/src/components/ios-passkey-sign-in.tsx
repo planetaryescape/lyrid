@@ -1,34 +1,51 @@
 "use client";
 
 import { Fingerprint, LockKeyhole } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { authClient } from "@/lib/auth-client";
 import {
   buildIosCallbackUrl,
+  checkIosHandoffCapabilities,
+  type IosHandoffAvailability,
   type IosHandoffParams,
   issueIosHandoffCode,
   parseIosHandoffParams,
 } from "@/lib/ios-handoff";
 
+function isCancelledPasskeyError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const name =
+    "name" in error && typeof error.name === "string" ? error.name : "";
+  const code =
+    "code" in error && typeof error.code === "string" ? error.code : "";
+  return (
+    name === "AbortError" ||
+    name === "NotAllowedError" ||
+    code === "AUTH_CANCELLED"
+  );
+}
+
 export function IosPasskeySignIn({
   search,
   origin,
   onRedirect,
-  autoStart = true,
+  initialAvailability,
 }: {
   search?: string;
   origin?: string;
   onRedirect?: (url: string) => void;
-  autoStart?: boolean;
+  initialAvailability?: IosHandoffAvailability;
 }) {
   const [params, setParams] = useState<IosHandoffParams | null | undefined>(
     () => (search === undefined ? undefined : parseIosHandoffParams(search)),
   );
+  const [availability, setAvailability] = useState<
+    IosHandoffAvailability | "checking"
+  >(() => initialAvailability ?? "checking");
   const [hostLabel, setHostLabel] = useState(() => origin ?? "");
   const [busy, setBusy] = useState(false);
   const [returning, setReturning] = useState(false);
   const [error, setError] = useState("");
-  const startedRef = useRef(false);
 
   useEffect(() => {
     if (search === undefined && typeof window !== "undefined") {
@@ -39,14 +56,25 @@ export function IosPasskeySignIn({
     }
   }, [search, origin]);
 
+  useEffect(() => {
+    if (initialAvailability !== undefined || !params) return;
+    let active = true;
+    void checkIosHandoffCapabilities().then((result) => {
+      if (active) setAvailability(result);
+    });
+    return () => {
+      active = false;
+    };
+  }, [initialAvailability, params]);
+
   const startPasskey = useCallback(
-    async (active: IosHandoffParams, quiet: boolean) => {
+    async (active: IosHandoffParams) => {
       setBusy(true);
-      if (!quiet) setError("");
+      setError("");
       try {
         const result = await authClient.signIn.passkey();
         if (result?.error) {
-          if (!quiet) {
+          if (!isCancelledPasskeyError(result.error)) {
             setError(
               "Passkey sign-in didn't finish. Try again, or close this window to use your password.",
             );
@@ -55,6 +83,10 @@ export function IosPasskeySignIn({
         }
         const issued = await issueIosHandoffCode(active.challenge);
         if (!issued.ok) {
+          if (issued.kind === "disabled") {
+            setAvailability("disabled");
+            return;
+          }
           setError(
             issued.kind === "refused"
               ? "This account can't open this reader. Ask the server operator, or close this window to use another account."
@@ -69,8 +101,8 @@ export function IosPasskeySignIn({
         } else {
           window.location.assign(callbackUrl);
         }
-      } catch {
-        if (!quiet) {
+      } catch (caught) {
+        if (!isCancelledPasskeyError(caught)) {
           setError(
             "Passkeys aren't available here. Close this window and use your password instead.",
           );
@@ -81,12 +113,6 @@ export function IosPasskeySignIn({
     },
     [onRedirect],
   );
-
-  useEffect(() => {
-    if (!autoStart || !params || startedRef.current) return;
-    startedRef.current = true;
-    void startPasskey(params, true);
-  }, [autoStart, params, startPasskey]);
 
   return (
     <main
@@ -103,7 +129,8 @@ export function IosPasskeySignIn({
             {hostLabel}
           </p>
         )}
-        {params === undefined ? (
+        {params === undefined ||
+        (params !== null && availability === "checking") ? (
           <p role="status" className="text-sm text-[var(--reader-muted)]">
             Preparing passkey sign-in…
           </p>
@@ -112,18 +139,28 @@ export function IosPasskeySignIn({
             This sign-in request isn't valid. Close this window and try again
             from the Lyrid app.
           </p>
+        ) : availability === "disabled" ? (
+          <p role="alert" className="text-sm text-[var(--reader-danger)]">
+            Browser passkey sign-in isn't available on this server. Close this
+            window and sign in directly in the Lyrid app or with your password.
+          </p>
         ) : (
           <>
-            <p className="text-sm text-[var(--reader-muted)] mb-7">
+            <p className="text-sm text-[var(--reader-muted)] mb-3">
               {returning
                 ? "Returning to the Lyrid app…"
                 : "Use your passkey for this server to sign in to the Lyrid app."}
             </p>
+            {!returning && (
+              <p className="text-xs text-[var(--reader-muted)] mb-7">
+                Only continue if you just started signing in from the Lyrid app.
+              </p>
+            )}
             <button
               type="button"
               disabled={busy || returning}
               className="app-button w-full mb-4"
-              onClick={() => void startPasskey(params, false)}
+              onClick={() => void startPasskey(params)}
             >
               <Fingerprint size={20} />
               {returning
