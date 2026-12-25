@@ -218,12 +218,12 @@ export function UpNextShelf({ filter = "all" }: { filter?: LibraryFilter }) {
                 }
                 transition={{ duration: 0.24, ease: [0.2, 0.8, 0.2, 1] }}
                 data-nav-row
-                className="group/row list-row-surface -mx-2 flex items-center gap-3 overflow-hidden border-b border-[var(--reader-border)] px-2"
+                className="group/row list-row-surface -mx-2 flex flex-col sm:flex-row sm:items-center sm:gap-3 overflow-hidden border-b border-[var(--reader-border)] px-2"
               >
                 <Link
                   href={`/read/${article._id}`}
                   data-nav-item
-                  className="flex min-w-0 flex-1 items-start gap-3.5 py-3.5 pr-1 outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--reader-focus)]"
+                  className="flex min-w-0 flex-1 items-start gap-3.5 pt-3.5 pb-1.5 sm:py-3.5 pr-1 outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--reader-focus)]"
                 >
                   <div className="min-w-0 flex-1">
                     <span className="block line-clamp-2 font-serif text-[17px] sm:text-[18px] leading-snug">
@@ -247,7 +247,7 @@ export function UpNextShelf({ filter = "all" }: { filter?: LibraryFilter }) {
                   />
                 </Link>
                 {/* Shown on hover and keyboard focus where there is a pointer, always on touch */}
-                <div className="flex shrink-0 items-center">
+                <div className="flex shrink-0 items-center justify-end pb-1.5 sm:pb-0">
                   <SaveButton
                     articleId={article._id}
                     title={article.title}
