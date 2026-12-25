@@ -157,7 +157,7 @@ describe("IosPasskeySignIn", () => {
     );
   });
 
-  it("shows server passkey rejections while keeping user cancellations quiet", async () => {
+  it("shows server and network failures while keeping user cancellations quiet", async () => {
     const redirected = vi.fn();
     act(() => {
       root.render(
@@ -172,12 +172,33 @@ describe("IosPasskeySignIn", () => {
 
     passkeySignIn.mockResolvedValueOnce({
       data: null,
-      error: { code: "AUTH_CANCELLED", message: "cancelled" },
+      error: {
+        code: "ERROR_PASSTHROUGH_SEE_CAUSE_PROPERTY",
+        message: "The operation either timed out or was not allowed.",
+      },
     });
     await act(async () => {
       container.querySelector("button")?.click();
     });
     expect(container.querySelector('[role="alert"]')).toBeNull();
+
+    passkeySignIn.mockResolvedValueOnce({
+      data: null,
+      error: { code: "ERROR_CEREMONY_ABORTED", message: "aborted" },
+    });
+    await act(async () => {
+      container.querySelector("button")?.click();
+    });
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+
+    passkeySignIn.mockResolvedValueOnce({
+      data: null,
+      error: { code: "AUTH_CANCELLED", message: "network failure" },
+    });
+    await act(async () => {
+      container.querySelector("button")?.click();
+    });
+    expect(container.textContent).toContain("Passkey sign-in didn't finish.");
 
     passkeySignIn.mockResolvedValueOnce({
       data: null,

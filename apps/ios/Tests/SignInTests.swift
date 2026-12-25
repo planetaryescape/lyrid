@@ -392,6 +392,25 @@ import XCTest
       form.problem,
       "This server needs an update to support passkey sign-in from the app. Use your email and password instead."
     )
+
+    reader.door = { path, _, _ in
+      XCTAssertEqual(path, "/ios-handoff/capabilities")
+      return DoorReply(status: 200, body: Data(#"{"browserPasskeySignIn":false}"#.utf8))
+    }
+    let disabled = await form.passkey(
+      reader,
+      associatedDomains: ["reader.bhekani.com"],
+      ask: { _ in throw ReaderError.unreachable },
+      browserAsk: { _, _ in
+        XCTFail("Should not open browser when server disables handoff.")
+        throw BrowserPasskeyError.cancelled
+      }
+    )
+    XCTAssertFalse(disabled)
+    XCTAssertEqual(
+      form.problem,
+      "Browser passkey sign-in is disabled on this server. Use your email and password instead."
+    )
   }
 
   func testCancelledAndStaleBrowserPasskeyCallbacksNeverRedeem() async throws {

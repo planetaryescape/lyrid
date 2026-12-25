@@ -135,7 +135,7 @@ For a local copy, leave out `--prod`. [Operations](operations.md#sign-up) lists 
 
 ## Connect the apps
 
-- **iPhone and iPad:** choose **Sign in → Use your own server**, enter your address and sign in with a passkey or your email and password. The address must use HTTPS. If you compile your own iOS build with your server in Associated Domains and want to disable the browser passkey handoff, set `IOS_BROWSER_PASSKEY_HANDOFF=false` in Convex.
+- **iPhone and iPad:** choose **Sign in → Use your own server**, enter your address and sign in with a passkey or your email and password. The address must use HTTPS. If you compile your own iOS build with your server in Associated Domains, set `IOS_BROWSER_PASSKEY_HANDOFF=false` in Convex so other apps cannot invoke the custom-scheme browser passkey handoff on a domain that already uses native passkeys.
 - **Chrome:** enter your address under **Reader address** in [Lyrid Capture](capture.md).
 
 ## Update

@@ -6,6 +6,7 @@ import UIKit
 enum BrowserPasskeyError: Error, Equatable {
   case cancelled
   case unsupportedServer
+  case disabledByServer
   case invalidCallback
   case serverChanged
   case presentationUnavailable

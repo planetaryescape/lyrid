@@ -90,7 +90,7 @@ import SwiftUI
         let capabilities: HandoffCapabilities = try await account.auth(
           "/ios-handoff/capabilities")
         guard capabilities.browserPasskeySignIn == true else {
-          throw BrowserPasskeyError.unsupportedServer
+          throw BrowserPasskeyError.disabledByServer
         }
       } catch let failure as DoorFailure where failure.status == 404 {
         throw BrowserPasskeyError.unsupportedServer
@@ -163,6 +163,9 @@ import SwiftUI
       case .unsupportedServer:
         return
           "This server needs an update to support passkey sign-in from the app. Use your email and password instead."
+      case .disabledByServer:
+        return
+          "Browser passkey sign-in is disabled on this server. Use your email and password instead."
       case .serverChanged:
         return "The selected server changed before sign-in finished. Try again."
       case .invalidCallback, .presentationUnavailable:

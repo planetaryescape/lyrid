@@ -18,11 +18,21 @@ function isCancelledPasskeyError(error: unknown): boolean {
     "name" in error && typeof error.name === "string" ? error.name : "";
   const code =
     "code" in error && typeof error.code === "string" ? error.code : "";
-  return (
+  if (
     name === "AbortError" ||
     name === "NotAllowedError" ||
-    code === "AUTH_CANCELLED"
-  );
+    code === "ERROR_CEREMONY_ABORTED"
+  ) {
+    return true;
+  }
+  if (code === "ERROR_PASSTHROUGH_SEE_CAUSE_PROPERTY") {
+    const cause = "cause" in error ? error.cause : undefined;
+    if (cause && typeof cause === "object") {
+      return isCancelledPasskeyError(cause);
+    }
+    return true;
+  }
+  return false;
 }
 
 export function IosPasskeySignIn({
