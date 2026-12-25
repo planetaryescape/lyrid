@@ -174,7 +174,10 @@ extension AccountReader {
       let written = Set(remarks.map(\.content))
       updated.pencil = updated.pencil?.filter { !written.contains($0.value) }
     }
-    guard self.owner == owner, let index = library.stories.firstIndex(where: { $0.id == id }) else {
+    await library.waitUntilNotScrolling()
+    guard self.owner == owner, !Task.isCancelled,
+      let index = library.stories.firstIndex(where: { $0.id == id })
+    else {
       return
     }
     let now = library.stories[index]
@@ -237,8 +240,11 @@ extension AccountReader {
     updated.summary = now.summary
     updated.audioPosition = now.audioPosition
     updated.sync = state
-    library.stories[index] = updated.holdingOnlyItsOwnWords()
-    try await library.persistAside()
+    let finalStory = updated.holdingOnlyItsOwnWords()
+    if finalStory != now {
+      library.stories[index] = finalStory
+      try await library.persistAside()
+    }
     if updated.dictionaryLookups?.contains(where: { $0.localOnly != true }) == true {
       try await flushDefinitions(id)
     }

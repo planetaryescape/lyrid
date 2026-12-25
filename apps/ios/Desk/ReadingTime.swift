@@ -38,18 +38,44 @@ extension Reader {
       id: UUID(), start: start, end: start,
       timeZone: story.pageSource?.timeZone ?? TimeZone.current.identifier)
     var clock = PageClock()
+    var pendingSource = story.pageSource
+    var sourceDirty = false
+    var sampleDirty = false
     var saved = start
+
+    func commitPending(save: Bool) {
+      guard sampleDirty || sourceDirty else { return }
+      var updated = story
+      if sourceDirty, let source = pendingSource {
+        updated.pageSource = source
+        sourceDirty = false
+      }
+      if sampleDirty {
+        if updated.readingTimes == nil { updated.readingTimes = [:] }
+        updated.readingTimes?[sample.id] = sample
+        sampleDirty = false
+      }
+      story = updated
+      if save { library.saveAside() }
+    }
+
+    defer { commitPending(save: false) }
+
     while !Task.isCancelled {
       do { try await Task.sleep(for: .seconds(2)) } catch { return }
       let now = Date()
       guard account.measuring(story.accountID), phase == .active else { return }
+      if !sourceDirty, pendingSource == nil, let latest = story.pageSource {
+        pendingSource = latest
+      }
       var calendar = Calendar.current
-      if let zone = story.pageSource?.timeZone, let timeZone = TimeZone(identifier: zone) {
+      if let zone = pendingSource?.timeZone, let timeZone = TimeZone(identifier: zone) {
         calendar.timeZone = timeZone
       }
       if sample.timeZone != calendar.timeZone.identifier
         || !calendar.isDate(sample.start, inSameDayAs: now)
       {
+        if !scroll.scrolling { commitPending(save: false) }
         sample = ReadingTime(
           id: UUID(), start: now, end: now, timeZone: calendar.timeZone.identifier)
       }
@@ -57,17 +83,20 @@ extension Reader {
       sample.tick(
         at: now, lastActivity: lastActivity,
         listening: player.playing && player.story?.id == story.id)
-      if var source = story.pageSource {
+      sampleDirty = true
+      if var source = pendingSource {
         let listening = player.playing && player.story?.id == story.id
         let ms = readingText && !listening ? sample.active - previous : 0
+        let before = source
         clock.count(ms, visible: visibleCells, source: &source, sample: &sample)
-        if source != story.pageSource { story.pageSource = source }
+        if source != before {
+          pendingSource = source
+          sourceDirty = true
+        }
       }
-      if story.readingTimes == nil { story.readingTimes = [:] }
-      story.readingTimes?[sample.id] = sample
-      if now.timeIntervalSince(saved) >= 30 {
+      if now.timeIntervalSince(saved) >= 30 && !scroll.scrolling {
         saved = now
-        library.save()
+        commitPending(save: true)
       }
     }
   }

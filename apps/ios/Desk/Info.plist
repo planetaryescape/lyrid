@@ -2,6 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>AssociatedWebCredentialDomains</key>
+	<array>
+		<string>reader.bhekani.com</string>
+	</array>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>xyz.planetaryescape.Marginalia.receive</string>
@@ -65,16 +69,14 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>InboxKeychainGroup</key>
+	<string>$(AppIdentifierPrefix)xyz.planetaryescape.Marginalia.inbox</string>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Unlock your downloaded reading when you are offline.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Connect to the Lyrid server you choose on your local network so you can read and sync your library.</string>
-	<key>AssociatedWebCredentialDomains</key>
-	<array>
-		<string>reader.bhekani.com</string>
-	</array>
 	<key>PlanKeychainGroup</key>
 	<string>$(AppIdentifierPrefix)xyz.planetaryescape.Marginalia</string>
 	<key>UIAppFonts</key>
