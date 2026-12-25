@@ -40,6 +40,6 @@ jobs:
           path: .turbo/cache
           key: turbo-${{ runner.os }}-node24.22.1-bun1.3.4-${{ github.sha }}
           restore-keys: turbo-${{ runner.os }}-node24.22.1-bun1.3.4-
-      - run: mkdir -p .turbo/cache && find .turbo/cache -type f -mtime +7 -delete
+      - run: mkdir -p .turbo/cache && find .turbo/cache -type f -mmin +10080 -delete
       - run: bun run check
       - run: bun run build
