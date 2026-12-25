@@ -1,5 +1,6 @@
 "use client";
 import { useEffect } from "react";
+import { settleSweeps } from "@/lib/highlight-sweep";
 import type { MarkKind } from "@/lib/highlights";
 import {
   ALL_MARK_COLORS,
@@ -35,6 +36,7 @@ export function useMarkPaint(
         `mark-${color}`,
         new Highlight(...grouped.map((mark) => mark.range)),
       );
+    settleSweeps(marks.map((mark) => mark.range));
     return () => {
       for (const color of ALL_MARK_COLORS)
         CSS.highlights.delete(`mark-${color}`);

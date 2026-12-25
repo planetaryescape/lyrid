@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import DeskRoute, { DOUBLE_CHOICE_MS } from "@/components/desk/desk";
 import { SKELETON_DELAY_MS } from "@/components/desk/desk-pick";
+import { forgetDeskPlace } from "@/lib/desk-memory";
 import { markFinished, rememberedTitle } from "@/lib/title-handoff";
 import { ALT_HOLD_MS, AltHintProvider } from "@/lib/use-alt-hint";
 import { SAVED_MS } from "@/lib/use-timed-flag";
@@ -171,6 +172,7 @@ let root: Root;
 beforeEach(() => {
   vi.useFakeTimers();
   markFinished(Number.NEGATIVE_INFINITY);
+  forgetDeskPlace();
   state.overview = overview();
   state.pauseMotion = false;
   state.animations = [];

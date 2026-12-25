@@ -13,6 +13,7 @@ import {
 import { toast } from "sonner";
 import { authClient } from "@/lib/auth-client";
 import { forgetCheckpoints } from "@/lib/checkpoint-queue";
+import { forgetDeskPlace } from "@/lib/desk-memory";
 import { createConvexOfflineAdapter } from "./convex-adapter";
 import { idbOfflineStore } from "./db";
 import { detachedClient } from "./detached-client";
@@ -96,6 +97,7 @@ const OfflineContext = createContext<OfflineContextValue | null>(null);
 let downloads: { current: AbortController | null } | null = null;
 
 async function leaveDevice(clear: () => Promise<void>) {
+  forgetDeskPlace();
   downloads?.current?.abort();
   const session = await idbOfflineStore.getSession().catch(() => null);
   await clear().catch(() => {

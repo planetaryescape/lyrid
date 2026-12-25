@@ -8,6 +8,7 @@ import { useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { InlineError, SavedMark } from "@/components/in-place";
 import { OPEN_ARTICLE, ViewTransition } from "@/components/view-transition";
+import { type DeskPlace, rememberDeskPlace } from "@/lib/desk-memory";
 import { pickTransition } from "@/lib/pick-motion";
 import { isOnControl, useShortcuts } from "@/lib/shortcuts";
 import { createSingleFlight } from "@/lib/suggestion-deck";
@@ -85,8 +86,10 @@ export function DeskPick({
   sessionId,
   onClose,
   showKeys = false,
+  resume,
 }: {
   showKeys?: boolean;
+  resume?: DeskPlace;
   minutes: number;
   sessionId?: Id<"sessions">;
   /** Back to the slot's resting state. */
@@ -95,7 +98,7 @@ export function DeskPick({
   const router = useRouter();
   const convex = useConvex();
   const reduced = useReducedMotion();
-  const deck = useSuggestionDeck(minutes);
+  const deck = useSuggestionDeck(minutes, resume);
   const recorder = useSessionRecorder({
     requestedMinutes: minutes,
     existingId: sessionId,
@@ -182,6 +185,7 @@ export function DeskPick({
     return act(async () => {
       // The reader draws this title in the same commit, so the morph has a destination
       rememberTitle(card._id, card.title);
+      rememberDeskPlace({ minutes, ...deck.place });
       const sessionQuery = recorder.open(card._id);
       if (!mounted.current || visibleCard.current !== identity) return;
       router.push(`/read/${card._id}?${sessionQuery}`, {

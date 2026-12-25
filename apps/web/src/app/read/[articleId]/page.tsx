@@ -105,6 +105,8 @@ import {
   usePassageHighlight,
 } from "@/lib/companion";
 import { isSummarySelection } from "@/lib/companion-context";
+import { parseWindowMinutes } from "@/lib/desk-link";
+import { dropFromDeskPlace } from "@/lib/desk-memory";
 import { sweepHighlight } from "@/lib/highlight-sweep";
 import {
   findMark,
@@ -114,6 +116,7 @@ import {
 } from "@/lib/highlights";
 import { nextSpeed } from "@/lib/listen-speed";
 import { defaultColor, type MarkColor, markColor } from "@/lib/mark-colours";
+import { notePassages } from "@/lib/note-passages";
 import { useOffline } from "@/lib/offline/context";
 import { isOfflineTempId, unsentWork } from "@/lib/offline/overlay";
 import { paragraphGeometry } from "@/lib/paragraph-geometry";
@@ -338,7 +341,11 @@ export default function ReadPage() {
     },
     [],
   );
-  const back = backTarget(origin, sessionId);
+  const back = backTarget(
+    origin,
+    sessionId,
+    parseWindowMinutes(searchParams.get("minutes")),
+  );
   const [cursor, setCursor] = useState<number | null>(null);
   // What `o` last cycled through: a paragraph, or a verse by its key in a Bible reading.
   const passageCycle = useRef<{
@@ -817,6 +824,7 @@ export default function ReadPage() {
           occurrence: doc.occurrence,
           marked: true,
         })),
+      ...notePassages(articleNotes ?? []),
     ].filter((p) => p.selection),
   );
   const passageSources = useMemo<PassageSource[]>(
@@ -832,7 +840,9 @@ export default function ReadPage() {
     isOpen: (id) =>
       companion.thread?.id === id || companion.thread?.savedId === id,
     onOpen: ({ doc }) => {
-      if (
+      if (articleNotes?.some((note) => note._id === doc._id))
+        void requestOpenNotes();
+      else if (
         companion.thread?.id === doc._id ||
         companion.thread?.savedId === doc._id
       )
@@ -861,7 +871,8 @@ export default function ReadPage() {
   const saveMark = useCallback(
     async (kind: MarkKind, range: Range, color: MarkColor) => {
       // Sweeps at once; the saved mark takes over when the doc arrives
-      if (kind === "highlight") sweepHighlight(range, color);
+      const cancelSweep =
+        kind === "highlight" ? sweepHighlight(range, color) : undefined;
       const mark = {
         clientKey: crypto.randomUUID(),
         kind,
@@ -879,7 +890,12 @@ export default function ReadPage() {
         });
         return;
       }
-      await createHighlight({ articleId: articleId as any, ...mark });
+      try {
+        await createHighlight({ articleId: articleId as any, ...mark });
+      } catch (error) {
+        cancelSweep?.();
+        throw error;
+      }
     },
     [createHighlight, articleId, unit, offline],
   );
@@ -1561,6 +1577,7 @@ export default function ReadPage() {
         await finish();
       }
       markFinished();
+      dropFromDeskPlace(articleId);
       const destination = doneDestination(back);
       if (destination.finishing)
         router.push(destination.href, { transitionTypes: [FINISH_ARTICLE] });
@@ -1610,6 +1627,7 @@ export default function ReadPage() {
   const handleDeleted = () => {
     invalidateTopicSearchCache();
     void offline.forgetArticle(articleId);
+    dropFromDeskPlace(articleId);
     toast.success(`Deleted “${article?.title ?? "Untitled"}”`);
     router.push(back.href, { scroll: false });
   };

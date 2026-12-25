@@ -43,6 +43,15 @@ describe("backTarget", () => {
   });
 });
 
+describe("backTarget with a known time", () => {
+  it("goes straight to the desk, not through the session page", () => {
+    expect(backTarget("/", "s9", 5)).toEqual({
+      label: "Desk",
+      href: "/?m=5&session=s9",
+    });
+  });
+});
+
 describe("room memory", () => {
   it("records rooms, never reader paths", () => {
     expect(isReaderPath("/read/a1")).toBe(true);

@@ -24,7 +24,7 @@ function supportsHighlights() {
 }
 
 /**
- * Tints every kept answer's passage in the article, and the passage of any
+ * Tints every kept answer's and own note's passage in the article, and the passage of any
  * answer that has no margin note to return to, and reopens it on click. Uses the CSS Custom Highlight API, so the
  * article DOM is never modified.
  */

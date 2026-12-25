@@ -14,6 +14,11 @@ import { LyridSky } from "@/components/desk/lyrid-sky";
 import { QueryBoundary } from "@/components/desk/query-boundary";
 import { type Fits, TimeChoices } from "@/components/desk/time-choices";
 import { parseDeskLink } from "@/lib/desk-link";
+import {
+  type DeskPlace,
+  forgetDeskPlace,
+  recallDeskPlace,
+} from "@/lib/desk-memory";
 import { lyridShowerStatus } from "@/lib/lyrid-shower";
 import { useOffline } from "@/lib/offline/context";
 import { offlineDeskCounts } from "@/lib/offline/library";
@@ -33,6 +38,8 @@ type Chosen = {
   key: number;
   /** Set when a deep link brought a session that already exists. */
   sessionId?: Id<"sessions">;
+  /** The cards as they were left, on the way back from reading one. */
+  resume?: DeskPlace;
 };
 
 const TIME_KEYS = { "1": 5, "2": 10, "3": 20, "4": 30 } as const;
@@ -92,7 +99,15 @@ export function Desk({
 
   const fromLink = (): Chosen | null =>
     link ? { ...link, key: ++keyCounter.current } : null;
-  const [chosen, setChosen] = useState<Chosen | null>(fromLink);
+  const [chosen, setChosen] = useState<Chosen | null>(() => {
+    const linked = fromLink();
+    const resume = recallDeskPlace();
+    if (!resume) return linked;
+    if (!linked)
+      return { minutes: resume.minutes, key: ++keyCounter.current, resume };
+    return linked.minutes === resume.minutes ? { ...linked, resume } : linked;
+  });
+  useEffect(forgetDeskPlace, []);
   // A new deep link (such as the wordmark back to `/`) replaces what was chosen
   const [seenUrl, setSeenUrl] = useState(params.toString());
   if (seenUrl !== params.toString()) {
@@ -218,6 +233,7 @@ export function Desk({
             key={chosen.key}
             minutes={chosen.minutes}
             sessionId={chosen.sessionId}
+            resume={chosen.resume}
             onClose={() => setChosen(null)}
             showKeys={showKeys}
           />
