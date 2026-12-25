@@ -111,3 +111,23 @@ it("starts the saved cards at the first one when the connection drops mid-browse
   await render();
   expect(deck.index).toBe(2);
 });
+
+it("carries on from the card the reader left, without reshuffling", async () => {
+  await render();
+  await act(async () => deck.advance(0));
+  const left = { minutes: 10, ...deck.place };
+  await act(async () => root.unmount());
+  mocks.head = [{ _id: "c", estimatedReadMinutes: 3 }];
+  mocks.queries = [];
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  function Resumed() {
+    deck = useSuggestionDeck(10, left);
+    return null;
+  }
+  await act(async () => root.render(<Resumed />));
+  expect(deck.card?._id).toBe("b");
+  expect(deck.index).toBe(1);
+  expect(
+    mocks.queries.filter((q) => q.ref === "head").map((q) => q.args),
+  ).not.toContainEqual({ requestedMinutes: 10 });
+});

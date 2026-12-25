@@ -1,3 +1,6 @@
+import type { Id } from "@lyrid/backend/convex/_generated/dataModel";
+import { deskLinkHref } from "./desk-link";
+
 /**
  * Where the reader's Back goes, and where each room was scrolled to.
  *
@@ -40,6 +43,7 @@ export function originRoom(): string | null {
 export function backTarget(
   originPath: string | null,
   sessionId: string | null,
+  minutes?: number,
 ): BackTarget {
   if (originPath?.split("?")[0] === "/library")
     return { label: "Library", href: originPath };
@@ -48,6 +52,12 @@ export function backTarget(
   if (originPath?.startsWith("/session/")) {
     return { label: "Desk", href: originPath };
   }
+  // Straight to the desk: the session page would show blank while it redirects
+  if (sessionId && minutes !== undefined)
+    return {
+      label: "Desk",
+      href: deskLinkHref({ minutes, sessionId: sessionId as Id<"sessions"> }),
+    };
   if (sessionId) return { label: "Desk", href: `/session/${sessionId}` };
   return DESK;
 }

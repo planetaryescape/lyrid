@@ -3,6 +3,7 @@ import { api } from "@lyrid/backend/convex/_generated/api";
 import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { DeskPlace } from "@/lib/desk-memory";
 import { useOffline } from "@/lib/offline/context";
 import {
   offlineShortestUnread,
@@ -35,6 +36,8 @@ export type SuggestionDeck = {
   advance: (fromIndex: number) => void;
   /** Steps back to the card before `fromIndex`; the deck keeps what was shown. */
   back: (fromIndex: number) => void;
+  /** What a later visit needs to carry on from this card. */
+  place: Pick<DeskPlace, "head" | "deck" | "index">;
 };
 
 /**
@@ -43,24 +46,27 @@ export type SuggestionDeck = {
  * reader has already been shown. The caller keys it by window, so nothing from
  * a previous browse leaks into the next.
  */
-export function useSuggestionDeck(requestedMinutes: number): SuggestionDeck {
+export function useSuggestionDeck(
+  requestedMinutes: number,
+  resume?: DeskPlace,
+): SuggestionDeck {
   const { status: offlineStatus, articles, outbox } = useOffline();
   const isOffline = offlineStatus.isOfflineMode;
-  const [captured, setCaptured] = useState(false);
+  const [captured, setCaptured] = useState(Boolean(resume?.head));
   const live = useQuery(
     api.suggestions.forWindow,
     isOffline || captured ? "skip" : { requestedMinutes },
   );
   // Keep the first answer: a live update mustn't reshuffle cards mid-browse.
   // Seeded from the query's current value so a prefetched answer renders at once.
-  const [head, setHead] = useState(live);
+  const [head, setHead] = useState(resume?.head ?? live);
   useEffect(() => {
     if (live && !head) setHead(live);
     if (live !== undefined) setCaptured(true);
   }, [live, head]);
 
-  const [index, setIndex] = useState(0);
-  const [offlineIndex, setOfflineIndex] = useState(0);
+  const [index, setIndex] = useState(resume?.index ?? 0);
+  const [offlineIndex, setOfflineIndex] = useState(resume?.index ?? 0);
   // Keep the warm head fast path; continuation starts only as its end nears.
   const continueDeck =
     !isOffline &&
@@ -73,8 +79,8 @@ export function useSuggestionDeck(requestedMinutes: number): SuggestionDeck {
     continueDeck ? { requestedMinutes } : "skip",
     { initialNumItems: PAGE_SIZE },
   );
-  const [deck, setDeck] = useState<Card[]>(() =>
-    appendFitting([], live ?? [], requestedMinutes),
+  const [deck, setDeck] = useState<Card[]>(
+    () => resume?.deck ?? appendFitting([], live ?? [], requestedMinutes),
   );
   const canLoadMore = status === "CanLoadMore";
   const exhausted = status === "Exhausted";
@@ -149,6 +155,7 @@ export function useSuggestionDeck(requestedMinutes: number): SuggestionDeck {
     index: shownIndex,
     size: effectiveDeck.length,
     exhausted: effectiveExhausted,
+    place: { head, deck, index: shownIndex },
     shortest: isOffline ? offlineShortest : shortest,
     advance: (fromIndex) =>
       setShownIndex((current) =>

@@ -105,6 +105,8 @@ import {
   usePassageHighlight,
 } from "@/lib/companion";
 import { isSummarySelection } from "@/lib/companion-context";
+import { parseWindowMinutes } from "@/lib/desk-link";
+import { dropFromDeskPlace } from "@/lib/desk-memory";
 import { sweepHighlight } from "@/lib/highlight-sweep";
 import {
   findMark,
@@ -339,7 +341,11 @@ export default function ReadPage() {
     },
     [],
   );
-  const back = backTarget(origin, sessionId);
+  const back = backTarget(
+    origin,
+    sessionId,
+    parseWindowMinutes(searchParams.get("minutes")),
+  );
   const [cursor, setCursor] = useState<number | null>(null);
   // What `o` last cycled through: a paragraph, or a verse by its key in a Bible reading.
   const passageCycle = useRef<{
@@ -1571,6 +1577,7 @@ export default function ReadPage() {
         await finish();
       }
       markFinished();
+      dropFromDeskPlace(articleId);
       const destination = doneDestination(back);
       if (destination.finishing)
         router.push(destination.href, { transitionTypes: [FINISH_ARTICLE] });
@@ -1620,6 +1627,7 @@ export default function ReadPage() {
   const handleDeleted = () => {
     invalidateTopicSearchCache();
     void offline.forgetArticle(articleId);
+    dropFromDeskPlace(articleId);
     toast.success(`Deleted “${article?.title ?? "Untitled"}”`);
     router.push(back.href, { scroll: false });
   };
