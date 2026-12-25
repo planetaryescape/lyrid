@@ -167,7 +167,10 @@ export function UpNextShelf({ filter = "all" }: { filter?: LibraryFilter }) {
     ],
   );
 
-  if (results.length === 0) {
+  if (
+    results.length === 0 &&
+    (status === "Exhausted" || status === "LoadingFirstPage")
+  ) {
     if (status === "Exhausted" && filter !== "all") {
       return (
         <p className="py-10 text-center text-[13px] text-[var(--reader-muted)]">
