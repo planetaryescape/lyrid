@@ -1,13 +1,22 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { SWEEP_MS, sweepHighlight } from "./highlight-sweep";
+import { SWEEP_MS, settleSweeps, sweepHighlight } from "./highlight-sweep";
 
 const rect = (left: number, top: number, width: number) =>
   ({ left, top, width, height: 20 }) as DOMRect;
 
-function rangeOf(rects: DOMRect[]) {
-  return { getClientRects: () => rects } as unknown as Range;
+function rangeOf(rects: DOMRect[], text = "Management is dead.") {
+  const paragraph = document.createElement("p");
+  paragraph.textContent = text;
+  document.body.prepend(paragraph);
+  const range = document.createRange();
+  range.selectNodeContents(paragraph);
+  return Object.assign(range, {
+    getClientRects: () => rects,
+    cloneRange: () => range,
+  });
 }
+const layers = () => document.body.querySelectorAll("[aria-hidden]");
 
 let animate: ReturnType<typeof vi.fn>;
 beforeEach(() => {
@@ -41,26 +50,37 @@ describe("the highlighter sweep", () => {
     });
   });
 
-  it("paints in the highlighter colour and leaves the page when done", async () => {
+  it("stays in the highlighter colour until the saved mark is painted", async () => {
     reduced(false);
-    sweepHighlight(rangeOf([rect(10, 0, 300)]));
-    const layer = document.body.lastElementChild as HTMLElement;
+    const range = rangeOf([rect(10, 0, 300)]);
+    sweepHighlight(range);
+    const layer = layers()[0];
     expect(layer.innerHTML).toContain("var(--highlighter)");
     expect(layer.innerHTML).not.toContain("var(--pen)");
-    await vi.advanceTimersByTimeAsync(200);
-    expect(document.body.contains(layer)).toBe(false);
+    await vi.advanceTimersByTimeAsync(2000);
+    settleSweeps([rangeOf([], "Another passage.")]);
+    expect(layers()).toHaveLength(1);
+    settleSweeps([range]);
+    expect(layers()).toHaveLength(0);
+  });
+
+  it("gives up on a mark that is never saved", async () => {
+    reduced(false);
+    sweepHighlight(rangeOf([rect(10, 0, 300)]));
+    await vi.advanceTimersByTimeAsync(8000);
+    expect(layers()).toHaveLength(0);
   });
 
   it("with reduced motion draws nothing: the final highlight just appears", () => {
     reduced(true);
     sweepHighlight(rangeOf([rect(10, 0, 300)]));
     expect(animate).not.toHaveBeenCalled();
-    expect(document.body.children).toHaveLength(0);
+    expect(layers()).toHaveLength(0);
   });
 
   it("ignores a selection with no width", () => {
     reduced(false);
     sweepHighlight(rangeOf([rect(10, 0, 0)]));
-    expect(document.body.children).toHaveLength(0);
+    expect(layers()).toHaveLength(0);
   });
 });

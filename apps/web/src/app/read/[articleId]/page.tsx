@@ -861,7 +861,8 @@ export default function ReadPage() {
   const saveMark = useCallback(
     async (kind: MarkKind, range: Range, color: MarkColor) => {
       // Sweeps at once; the saved mark takes over when the doc arrives
-      if (kind === "highlight") sweepHighlight(range, color);
+      const cancelSweep =
+        kind === "highlight" ? sweepHighlight(range, color) : undefined;
       const mark = {
         clientKey: crypto.randomUUID(),
         kind,
@@ -879,7 +880,12 @@ export default function ReadPage() {
         });
         return;
       }
-      await createHighlight({ articleId: articleId as any, ...mark });
+      try {
+        await createHighlight({ articleId: articleId as any, ...mark });
+      } catch (error) {
+        cancelSweep?.();
+        throw error;
+      }
     },
     [createHighlight, articleId, unit, offline],
   );
