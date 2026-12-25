@@ -180,11 +180,7 @@ export function SavedShelf({ filter = "all" }: { filter?: LibraryFilter }) {
   if (visible.length === 0 && status === "Exhausted")
     return (
       <p className={shelfEmpty}>
-        {filter === "books"
-          ? "No saved books yet."
-          : filter === "articles"
-            ? "No saved articles yet."
-            : "No saved articles yet."}
+        {filter === "books" ? "No saved books yet." : "No saved articles yet."}
       </p>
     );
   return (
