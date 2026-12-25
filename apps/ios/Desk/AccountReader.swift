@@ -94,6 +94,7 @@ import WebKit
     browser.navigationDelegate = self
     browser.uiDelegate = self
     browser.scrollView.contentInsetAdjustmentBehavior = .never
+    browser.scrollView.scrollsToTop = false
   }
 
   nonisolated static func internalPage(_ url: URL) -> Bool {
@@ -223,7 +224,10 @@ import WebKit
   }
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-    if webView === browser { lost() }
+    if webView === browser {
+      ReaderDiagnostics.shared.recordWebContentTerminated()
+      lost()
+    }
   }
 
   private func lost() {

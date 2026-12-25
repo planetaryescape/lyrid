@@ -2,11 +2,18 @@ import Foundation
 import Security
 
 enum Inbox {
-  static let query: [String: Any] = [
-    kSecClass as String: kSecClassGenericPassword,
-    kSecAttrAccessGroup as String: "WAVMJLFY95.xyz.planetaryescape.Marginalia.inbox",
-    kSecAttrService as String: "xyz.planetaryescape.Marginalia.links",
-  ]
+  static var accessGroup: String {
+    (Bundle.main.object(forInfoDictionaryKey: "InboxKeychainGroup") as? String)
+      ?? "WAVMJLFY95.xyz.planetaryescape.Marginalia.inbox"
+  }
+
+  static var query: [String: Any] {
+    [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrAccessGroup as String: accessGroup,
+      kSecAttrService as String: "xyz.planetaryescape.Marginalia.links",
+    ]
+  }
 
   static func save(_ url: URL) throws {
     var item = query

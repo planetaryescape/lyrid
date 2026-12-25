@@ -6,8 +6,8 @@ struct RichText: Equatable {
   var looks = [Int: LineLook]()
 }
 
-struct LineLook: Codable, Equatable {
-  enum Block: Codable, Equatable {
+struct LineLook: Codable, Equatable, Hashable {
+  enum Block: Codable, Equatable, Hashable {
     case body
     case heading(Int)
     case quote
@@ -17,7 +17,7 @@ struct LineLook: Codable, Equatable {
     case cell(row: Int, column: Int, header: Bool)
   }
 
-  struct Span: Codable, Equatable {
+  struct Span: Codable, Equatable, Hashable {
     var start: Int
     var length: Int
     var style: Style
@@ -35,7 +35,7 @@ struct LineLook: Codable, Equatable {
     static let plain = Style()
   }
 
-  struct Picture: Codable, Equatable, Identifiable {
+  struct Picture: Codable, Equatable, Hashable, Identifiable {
     var url: URL
     var words: String
     var id: URL { url }

@@ -13,6 +13,7 @@ import UniformTypeIdentifiers
   init() {
     PaperBar.dress()
     DeskEntrance.shared.open()
+    ReaderDiagnostics.shared.start()
   }
 
   private func scheduleRefresh() {
@@ -32,13 +33,19 @@ import UniformTypeIdentifiers
         .environment(player)
         .task { await library.receive() }
         .onChange(of: phase) { _, value in
+          let phaseName =
+            switch value {
+            case .active: "active"
+            case .inactive: "inactive"
+            case .background: "background"
+            @unknown default: "unknown"
+            }
+          ReaderDiagnostics.shared.recordScenePhase(phaseName)
           if value == .active {
             Task { await library.receive() }
-          } else {
+          } else if value == .background {
             library.save()
             Task { await DeskEntrance.shared.refresh() }
-          }
-          if value == .background {
             scheduleRefresh()
             Task { await OfflineModels.shared.releaseMemory(underPressure: false) }
           }
