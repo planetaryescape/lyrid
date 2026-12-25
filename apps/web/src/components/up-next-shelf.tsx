@@ -219,7 +219,7 @@ export function UpNextShelf({ filter = "all" }: { filter?: LibraryFilter }) {
                 }
                 transition={{ duration: 0.24, ease: [0.2, 0.8, 0.2, 1] }}
                 data-nav-row
-                className="group/row list-row-surface relative -mx-2 border-b border-[var(--reader-border)] px-2 py-3.5"
+                className="group/row list-row-surface relative -mx-2 !rounded-none border-b border-[var(--reader-border)] px-2 py-3.5"
               >
                 <LibraryRowBody
                   href={`/read/${article._id}`}

@@ -210,7 +210,7 @@ export function SavedShelf({ filter = "all" }: { filter?: LibraryFilter }) {
               key={item._id}
               data-nav-row
               data-saved-row={article._id}
-              className="group/row list-row-surface relative -mx-2 border-b border-[var(--reader-border)] px-2 py-3.5"
+              className="group/row list-row-surface relative -mx-2 !rounded-none border-b border-[var(--reader-border)] px-2 py-3.5"
             >
               <LibraryRowBody
                 href={`/read/${article._id}`}
