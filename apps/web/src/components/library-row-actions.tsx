@@ -1,17 +1,10 @@
 import * as Menu from "@radix-ui/react-dropdown-menu";
 import { Archive, Bookmark, Ellipsis } from "lucide-react";
+import { useRef } from "react";
 import { cn } from "@/lib/utils";
 
 export const rowMarginSlot =
   "[@media(hover:hover)_and_(min-width:1024px)]:absolute [@media(hover:hover)_and_(min-width:1024px)]:left-full [@media(hover:hover)_and_(min-width:1024px)]:top-2.5 [@media(hover:hover)_and_(min-width:1024px)]:pl-2 [@media(hover:hover)_and_(min-width:1024px)]:w-max";
-
-export const rowConfirmControls = {
-  trigger:
-    "flex h-8 items-center rounded-md px-2 text-[12px] text-[var(--reader-muted)] underline-offset-[3px] decoration-[var(--reader-border-strong)] hover:text-[var(--ink)] hover:underline focus-visible:text-[var(--ink)] focus-visible:underline disabled:pointer-events-none",
-  confirm:
-    "flex h-8 items-center rounded-md px-2 text-[12px] text-[var(--danger)] underline-offset-[3px] hover:underline focus-visible:underline",
-  keep: "flex h-8 items-center rounded-md px-2 text-[12px] text-[var(--reader-muted)] underline-offset-[3px] hover:text-[var(--ink)] hover:underline focus-visible:underline",
-};
 
 const iconButton =
   "flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--reader-muted)] transition-[opacity,background-color,color] duration-150 hover:bg-[var(--reader-chip)] hover:text-[var(--ink)] focus-visible:bg-[var(--reader-chip)] focus-visible:text-[var(--ink)] disabled:pointer-events-none";
@@ -52,7 +45,7 @@ export function LibraryRowActions({
           aria-pressed={saved}
           aria-label={`Save ${title} for later`}
           title="Save for later"
-          className={cn(iconButton, saved ? "text-[var(--ink)]" : reveal)}
+          className={cn(iconButton, reveal, saved && "text-[var(--ink)]")}
         >
           <Bookmark
             size={15}
@@ -71,7 +64,7 @@ export function LibraryRowActions({
           <Archive size={15} strokeWidth={1.6} />
         </button>
       </div>
-      <div className="-my-1.5 -mr-2 flex shrink-0 items-center [@media(hover:hover)_and_(min-width:1024px)]:hidden">
+      <div className="-my-1.5 -mr-2 flex shrink-0 items-center">
         {saved && (
           <Bookmark
             size={13}
@@ -79,13 +72,16 @@ export function LibraryRowActions({
             fill="currentColor"
             role="img"
             aria-label="Saved"
-            className="text-[var(--ink)]"
+            className="text-[var(--ink)] [@media(hover:hover)_and_(min-width:1024px)]:mr-2 [@media(hover:hover)_and_(min-width:1024px)]:group-hover/row:invisible [@media(hover:hover)_and_(min-width:1024px)]:group-focus-within/row:invisible"
           />
         )}
         <Menu.Root modal={false}>
           <Menu.Trigger
             aria-label={`Actions for ${title}`}
-            className={cn(iconButton, "h-9 w-9")}
+            className={cn(
+              iconButton,
+              "h-9 w-9 [@media(hover:hover)_and_(min-width:1024px)]:hidden",
+            )}
           >
             <Ellipsis size={16} strokeWidth={1.6} />
           </Menu.Trigger>
@@ -115,5 +111,59 @@ export function LibraryRowActions({
         </Menu.Root>
       </div>
     </>
+  );
+}
+
+export function SavedRowActions({
+  title,
+  onRemove,
+  onDismiss,
+}: {
+  title: string;
+  onRemove: () => void;
+  onDismiss: () => void;
+}) {
+  const removing = useRef(false);
+  return (
+    <div
+      className={cn(
+        "-my-1.5 -mr-2 shrink-0 has-[[data-state=open]]:opacity-100",
+        rowMarginSlot,
+        reveal,
+      )}
+    >
+      <Menu.Root modal={false}>
+        <Menu.Trigger
+          data-saved-trigger
+          aria-label={`Remove ${title} from saved articles`}
+          title="Saved"
+          className={cn(iconButton, "text-[var(--ink)]")}
+        >
+          <Bookmark size={15} strokeWidth={1.6} fill="currentColor" />
+        </Menu.Trigger>
+        <Menu.Portal>
+          <Menu.Content
+            align="end"
+            className="reader-menu z-50 min-w-48 p-1 font-sans"
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              if (!removing.current) onDismiss();
+              removing.current = false;
+            }}
+          >
+            <Menu.Item
+              className={menuItem}
+              onSelect={() => {
+                removing.current = true;
+                onRemove();
+              }}
+            >
+              <Bookmark size={15} strokeWidth={1.6} />
+              Remove from saved
+            </Menu.Item>
+          </Menu.Content>
+        </Menu.Portal>
+      </Menu.Root>
+    </div>
   );
 }

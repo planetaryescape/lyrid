@@ -14,12 +14,8 @@ import {
   LibraryThumbnail,
   matchesLibraryFilter,
 } from "@/components/library-row";
-import {
-  rowConfirmControls,
-  rowMarginSlot,
-} from "@/components/library-row-actions";
+import { SavedRowActions } from "@/components/library-row-actions";
 import { LibraryRowBody } from "@/components/library-row-body";
-import { ConfirmAction } from "@/components/settings-confirm";
 import { deskScroller } from "@/lib/desk-scroll";
 import { navItems, useListKeys } from "@/lib/list-nav";
 import { invalidateTopicSearchCache } from "@/lib/use-topic-search";
@@ -144,17 +140,8 @@ export function SavedShelf({ filter = "all" }: { filter?: LibraryFilter }) {
     matchesLibraryFilter(item.article.kind, filter),
   );
   const unsave = useMutation(api.savedArticles.unsave);
-  const [confirming, setConfirming] = useState<string | null>(null);
   const [failed, setFailed] = useState<{ id: Id<"articles">; title: string }>();
   const [retrying, setRetrying] = useState(false);
-
-  // Opening the question puts focus on its Remove, so the keyboard can answer it
-  useEffect(() => {
-    if (confirming)
-      rowFor(confirming)
-        ?.querySelector<HTMLElement>('[role="group"] button')
-        ?.focus();
-  }, [confirming]);
 
   const remove = async (id: Id<"articles">, title: string) => {
     // Focus moves to the neighbour first so it never falls to <body>
@@ -172,15 +159,18 @@ export function SavedShelf({ filter = "all" }: { filter?: LibraryFilter }) {
     }
   };
 
-  // `s` asks the question for the focused row; Enter on Remove answers it
+  // `s` opens the focused row's menu from the keyboard; Enter answers it
   useListKeys(
     {
       s: () => {
-        const id = (
-          document.activeElement as HTMLElement | null
-        )?.closest<HTMLElement>("[data-saved-row]")?.dataset.savedRow;
-        if (!id) return false;
-        setConfirming(id);
+        const trigger = document.activeElement
+          ?.closest("[data-saved-row]")
+          ?.querySelector<HTMLElement>("[data-saved-trigger]");
+        if (!trigger) return false;
+        trigger.focus();
+        trigger.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+        );
         return true;
       },
     },
@@ -230,31 +220,15 @@ export function SavedShelf({ filter = "all" }: { filter?: LibraryFilter }) {
                 kind={article.kind}
                 meta={shelfMeta(article)}
                 actions={
-                  <div
-                    className={cn(
-                      "-my-1.5 -mr-2 shrink-0",
-                      rowMarginSlot,
-                      confirming !== article._id &&
-                        "[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/row:opacity-100 [@media(hover:hover)]:group-focus-within/row:opacity-100",
-                    )}
-                  >
-                    <ConfirmAction
-                      controls={rowConfirmControls}
-                      label="Remove"
-                      ariaLabel={`Remove ${article.title} from saved articles`}
-                      question="Remove from saved?"
-                      confirmLabel="Remove"
-                      open={confirming === article._id}
-                      onOpenChange={(open) => {
-                        setConfirming(open ? article._id : null);
-                        if (!open)
-                          rowFor(article._id)
-                            ?.querySelector<HTMLElement>("[data-nav-item]")
-                            ?.focus();
-                      }}
-                      onConfirm={() => void remove(article._id, article.title)}
-                    />
-                  </div>
+                  <SavedRowActions
+                    title={article.title}
+                    onRemove={() => void remove(article._id, article.title)}
+                    onDismiss={() =>
+                      rowFor(article._id)
+                        ?.querySelector<HTMLElement>("[data-nav-item]")
+                        ?.focus()
+                    }
+                  />
                 }
               />
             </li>
