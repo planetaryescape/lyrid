@@ -35,5 +35,11 @@ jobs:
         run: |
           node -e 'const os = require("node:os"); console.log(JSON.stringify({ availableParallelism: os.availableParallelism(), memoryGiB: Math.round(os.totalmem() / 2 ** 30) }));'
       - run: bun install --frozen-lockfile
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: .turbo/cache
+          key: turbo-${{ runner.os }}-node24.22.1-bun1.3.4-${{ github.sha }}
+          restore-keys: turbo-${{ runner.os }}-node24.22.1-bun1.3.4-
+      - run: mkdir -p .turbo/cache && find .turbo/cache -type f -mtime +7 -delete
       - run: bun run check
       - run: bun run build
