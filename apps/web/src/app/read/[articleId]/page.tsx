@@ -114,6 +114,7 @@ import {
 } from "@/lib/highlights";
 import { nextSpeed } from "@/lib/listen-speed";
 import { defaultColor, type MarkColor, markColor } from "@/lib/mark-colours";
+import { notePassages } from "@/lib/note-passages";
 import { useOffline } from "@/lib/offline/context";
 import { isOfflineTempId, unsentWork } from "@/lib/offline/overlay";
 import { paragraphGeometry } from "@/lib/paragraph-geometry";
@@ -817,6 +818,7 @@ export default function ReadPage() {
           occurrence: doc.occurrence,
           marked: true,
         })),
+      ...notePassages(articleNotes ?? []),
     ].filter((p) => p.selection),
   );
   const passageSources = useMemo<PassageSource[]>(
@@ -832,7 +834,9 @@ export default function ReadPage() {
     isOpen: (id) =>
       companion.thread?.id === id || companion.thread?.savedId === id,
     onOpen: ({ doc }) => {
-      if (
+      if (articleNotes?.some((note) => note._id === doc._id))
+        void requestOpenNotes();
+      else if (
         companion.thread?.id === doc._id ||
         companion.thread?.savedId === doc._id
       )

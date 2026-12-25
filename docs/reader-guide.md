@@ -42,7 +42,7 @@ If **Saved** shows **Original link only**, open that entry. Choose **Open origin
 
 Open a book and choose **Contents** to search its chapter titles. If a whole chapter fits on screen, it stays open until you move on. Use **Next chapter** when you are ready. **Ask about this book** opens a question without leaving the page.
 
-Select text or press `Enter` at a paragraph. Choose **Explain**, **Simplify**, **Define** or **Ask**. Use **Highlight**, **Underline**, **Note** or **Copy** to work with the words yourself. Choose an existing mark to remove it. If a passage has several answers, tap it to cycle through them. Tap once more to close the last answer.
+Select text or press `Enter` at a paragraph. Choose **Explain**, **Simplify**, **Define** or **Ask**. Use **Highlight**, **Underline**, **Note** or **Copy** to work with the words yourself. Choose an existing mark to remove it. If a passage has several answers, tap it to cycle through them. Tap once more to close the last answer. A passage with your own note has a dotted underline; choose it to open Notes.
 
 **Define** underlines the word you picked in its sentence. With no text selected, press `D` on a paragraph. Choose a word with the arrow keys and press `Enter`. Press `Escape` to return to the paragraph. If you select the second “bass” in “He caught a bass. She played the bass.”, you’ll see the sentence about music. If a model answers, choose **Why this meaning?** to see the clues or **Another use** to compare meanings. You can edit the question before sending it.
 
