@@ -44,7 +44,7 @@ export function LibraryRowActions({
           data-nav-action="save"
           aria-pressed={saved}
           aria-label={`Save ${title} for later`}
-          title="Save for later"
+          title={saved ? "Remove from saved" : "Save for later"}
           className={cn(iconButton, reveal, saved && "text-[var(--ink)]")}
         >
           <Bookmark
