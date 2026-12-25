@@ -76,6 +76,7 @@ targets:
       path: Desk/Info.plist
       properties:
         PlanKeychainGroup: $(AppIdentifierPrefix)xyz.planetaryescape.Marginalia
+        AssociatedWebCredentialDomains: [reader.bhekani.com]
         NSFaceIDUsageDescription: Unlock your downloaded reading when you are offline.
         NSLocalNetworkUsageDescription: Connect to the Lyrid server you choose on your local network so you can read and sync your library.
         CFBundleDisplayName: Lyrid

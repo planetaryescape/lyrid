@@ -109,6 +109,30 @@ export const assertReader = internalQuery({
   handler: requireReader,
 });
 
+export async function isAuthUserAdmitted(
+  ctx: QueryCtx,
+  authId: string,
+): Promise<boolean> {
+  const owner = await ownerRow(ctx);
+  if (owner?.authId && authId === owner.authId) return true;
+  const reader = await ctx.db
+    .query("readers")
+    .withIndex("by_authId", (q) => q.eq("authId", authId))
+    .unique();
+  return Boolean(
+    reader?.status === "active" &&
+      !reader.deletingAt &&
+      reader.libraryId &&
+      reader.libraryId !== DEFAULT_USER_ID,
+  );
+}
+
+export const isAdmitted = internalQuery({
+  args: { authId: v.string() },
+  returns: v.boolean(),
+  handler: (ctx, args) => isAuthUserAdmitted(ctx, args.authId),
+});
+
 /** The article, only when it belongs to this library. */
 export async function ownedArticle(
   ctx: Pick<QueryCtx, "db">,

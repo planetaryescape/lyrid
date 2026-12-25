@@ -1,3 +1,4 @@
+import AuthenticationServices
 import WebKit
 import XCTest
 
@@ -267,6 +268,236 @@ import XCTest
     XCTAssertEqual(Data(passkey: "-_8"), Data([0xFB, 0xFF]))
     XCTAssertEqual(Data([0xFB, 0xFF]).passkeyText, "-_8")
     XCTAssertNil(Data(passkey: "not base64!"))
+  }
+
+  func testNativePasskeyMatchingFollowsCompiledAssociatedDomains() throws {
+    let custom = try XCTUnwrap(ReaderServer("https://read.example.org"))
+    let sub = try XCTUnwrap(ReaderServer("https://alice.lyrid.example.org"))
+    let port = try XCTUnwrap(ReaderServer("https://read.example.org:8443"))
+    XCTAssertTrue(ReaderServer.hosted.supportsNativePasskey(associatedDomains: ["reader.bhekani.com"]))
+    XCTAssertFalse(custom.supportsNativePasskey(associatedDomains: ["reader.bhekani.com"]))
+    XCTAssertTrue(
+      custom.supportsNativePasskey(associatedDomains: ["read.example.org?mode=developer"]))
+    XCTAssertTrue(sub.supportsNativePasskey(associatedDomains: ["*.lyrid.example.org"]))
+    XCTAssertFalse(port.supportsNativePasskey(associatedDomains: ["read.example.org"]))
+  }
+
+  func testPasskeyHandoffBuildsPkceChallengeAndValidatesCallbackStrictly() throws {
+    let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+    let handoff = PasskeyHandoff(state: "state_value_1234567890", verifier: verifier)
+    XCTAssertEqual(handoff.challenge, "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM")
+    let custom = try XCTUnwrap(ReaderServer("https://read.example.org"))
+    let url = handoff.signInURL(for: custom)
+    let components = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
+    XCTAssertEqual(components.host, "read.example.org")
+    XCTAssertEqual(components.path, "/ios/sign-in")
+    XCTAssertEqual(components.queryItems?.first(where: { $0.name == "state" })?.value, handoff.state)
+    XCTAssertEqual(
+      components.queryItems?.first(where: { $0.name == "challenge" })?.value, handoff.challenge)
+
+    let validCode = "code_value_12345678901234567890123456789012"
+    XCTAssertEqual(
+      handoff.extractCode(
+        from: try XCTUnwrap(
+          URL(string: "lyrid://auth-callback?code=\(validCode)&state=\(handoff.state)"))),
+      validCode)
+    XCTAssertNil(
+      handoff.extractCode(
+        from: try XCTUnwrap(
+          URL(string: "https://auth-callback?code=\(validCode)&state=\(handoff.state)"))))
+    XCTAssertNil(
+      handoff.extractCode(
+        from: try XCTUnwrap(
+          URL(string: "lyrid://other?code=\(validCode)&state=\(handoff.state)"))))
+    XCTAssertNil(
+      handoff.extractCode(
+        from: try XCTUnwrap(URL(string: "lyrid://auth-callback?code=\(validCode)&state=wrong"))))
+    XCTAssertNil(
+      handoff.extractCode(
+        from: try XCTUnwrap(URL(string: "lyrid://auth-callback?code=short&state=\(handoff.state)")))
+    )
+  }
+
+  func testCustomServerPasskeyUsesBrowserHandoffAndRedeemsWithPkceVerifier() async throws {
+    let custom = try XCTUnwrap(ReaderServer("https://read.example.org"))
+    let preferences = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
+    preferences.set(custom.origin, forKey: ReaderServer.preference)
+    let reader = AccountReader(preferences: preferences)
+    reader.owner = custom.localKey("default_user")
+    var replies: [(Int, String)] = [
+      (200, #"{"browserPasskeySignIn":true}"#),
+      (200, #"{"ok":true}"#),
+    ]
+    reader.door = { path, body, headers in
+      self.knocks.append(
+        Knock(path: path, fields: body as? [String: String] ?? [:], headers: headers))
+      let (status, text) = replies.removeFirst()
+      return DoorReply(status: status, body: Data(text.utf8))
+    }
+
+    let validCode = "code_value_12345678901234567890123456789012"
+    var openedURL: URL?
+    let form = SignInForm()
+    let done = await form.passkey(
+      reader,
+      associatedDomains: ["reader.bhekani.com"],
+      ask: { _ in
+        XCTFail("Unassociated server should use browser handoff instead of native passkey.")
+        throw ReaderError.unreachable
+      },
+      browserAsk: { url, scheme in
+        openedURL = url
+        XCTAssertEqual(scheme, "lyrid")
+        let parts = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
+        let state = try XCTUnwrap(parts.queryItems?.first(where: { $0.name == "state" })?.value)
+        return try XCTUnwrap(URL(string: "lyrid://auth-callback?code=\(validCode)&state=\(state)"))
+      }
+    )
+
+    XCTAssertTrue(done)
+    XCTAssertNil(form.problem)
+    XCTAssertEqual(openedURL?.host(), "read.example.org")
+    XCTAssertEqual(knocks.map(\.path), ["/ios-handoff/capabilities", "/ios-handoff/redeem"])
+    XCTAssertEqual(knocks[1].fields["code"], validCode)
+    let verifier = try XCTUnwrap(knocks[1].fields["verifier"])
+    let openedParts = try XCTUnwrap(
+      openedURL.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) })
+    let sentChallenge = openedParts.queryItems?.first(where: { $0.name == "challenge" })?.value
+    XCTAssertEqual(PasskeyHandoff.s256Challenge(for: verifier), sentChallenge)
+  }
+
+  func testOlderCustomServerExplainsUpdateNeededWithoutOpeningBrowser() async throws {
+    let custom = try XCTUnwrap(ReaderServer("https://old.example.org"))
+    let preferences = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
+    preferences.set(custom.origin, forKey: ReaderServer.preference)
+    let reader = AccountReader(preferences: preferences)
+    reader.door = { path, _, _ in
+      XCTAssertEqual(path, "/ios-handoff/capabilities")
+      return DoorReply(status: 404, body: Data("Not Found".utf8))
+    }
+
+    let form = SignInForm()
+    let done = await form.passkey(
+      reader,
+      associatedDomains: ["reader.bhekani.com"],
+      ask: { _ in throw ReaderError.unreachable },
+      browserAsk: { _, _ in
+        XCTFail("Should not open browser when server lacks handoff support.")
+        throw BrowserPasskeyError.cancelled
+      }
+    )
+
+    XCTAssertFalse(done)
+    XCTAssertEqual(
+      form.problem,
+      "This server needs an update to support passkey sign-in from the app. Use your email and password instead."
+    )
+
+    reader.door = { path, _, _ in
+      XCTAssertEqual(path, "/ios-handoff/capabilities")
+      return DoorReply(status: 200, body: Data(#"{"browserPasskeySignIn":false}"#.utf8))
+    }
+    let disabled = await form.passkey(
+      reader,
+      associatedDomains: ["reader.bhekani.com"],
+      ask: { _ in throw ReaderError.unreachable },
+      browserAsk: { _, _ in
+        XCTFail("Should not open browser when server disables handoff.")
+        throw BrowserPasskeyError.cancelled
+      }
+    )
+    XCTAssertFalse(disabled)
+    XCTAssertEqual(
+      form.problem,
+      "Browser passkey sign-in is disabled on this server. Use your email and password instead."
+    )
+  }
+
+  func testCancelledAndStaleBrowserPasskeyCallbacksNeverRedeem() async throws {
+    let custom = try XCTUnwrap(ReaderServer("https://read.example.org"))
+    let other = try XCTUnwrap(ReaderServer("https://other.example.org"))
+    let preferences = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
+    preferences.set(custom.origin, forKey: ReaderServer.preference)
+    let reader = AccountReader(preferences: preferences)
+    var redeemed = false
+    reader.door = { path, _, _ in
+      if path == "/ios-handoff/redeem" { redeemed = true }
+      return DoorReply(status: 200, body: Data(#"{"browserPasskeySignIn":true}"#.utf8))
+    }
+
+    let form = SignInForm()
+    let cancelled = await form.passkey(
+      reader,
+      associatedDomains: ["reader.bhekani.com"],
+      ask: { _ in throw ReaderError.unreachable },
+      browserAsk: { _, _ in throw BrowserPasskeyError.cancelled }
+    )
+    XCTAssertFalse(cancelled)
+    XCTAssertNil(form.problem)
+    XCTAssertFalse(redeemed)
+
+    let stale = await form.passkey(
+      reader,
+      associatedDomains: ["reader.bhekani.com"],
+      ask: { _ in throw ReaderError.unreachable },
+      browserAsk: { [weak reader] url, _ in
+        try await reader?.select(other) { _ in }
+        reader?.browser.stopLoading()
+        let parts = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
+        let state = try XCTUnwrap(parts.queryItems?.first(where: { $0.name == "state" })?.value)
+        return try XCTUnwrap(
+          URL(
+            string:
+              "lyrid://auth-callback?code=code_value_12345678901234567890123456789012&state=\(state)"
+          ))
+      }
+    )
+    XCTAssertFalse(stale)
+    XCTAssertFalse(redeemed)
+  }
+
+  func testBrowserPasskeySessionMapsPresentationErrorsAndResumesOnce() async throws {
+    let canceled = ASWebAuthenticationSessionError(.canceledLogin)
+    XCTAssertEqual(
+      BrowserPasskeySession.mapError(canceled) as? BrowserPasskeyError,
+      .cancelled)
+    let missingContext = ASWebAuthenticationSessionError(.presentationContextNotProvided)
+    XCTAssertEqual(
+      BrowserPasskeySession.mapError(missingContext) as? BrowserPasskeyError,
+      .presentationUnavailable)
+    let invalidContext = ASWebAuthenticationSessionError(.presentationContextInvalid)
+    XCTAssertEqual(
+      BrowserPasskeySession.mapError(invalidContext) as? BrowserPasskeyError,
+      .presentationUnavailable)
+    XCTAssertEqual(
+      BrowserPasskeySession.mapError(nil) as? BrowserPasskeyError,
+      .invalidCallback)
+
+    // Calling finish twice (e.g. completion handler + start() returning false) must not crash.
+    let holder = BrowserPasskeySession()
+    let expected = try XCTUnwrap(URL(string: "lyrid://auth-callback?code=abc&state=xyz"))
+    let result = try await withCheckedThrowingContinuation { continuation in
+      XCTAssertTrue(holder.attach(continuation))
+      holder.finish(.success(expected))
+      holder.finish(.failure(BrowserPasskeyError.presentationUnavailable))
+    }
+    XCTAssertEqual(result, expected)
+
+    // Calling finish before attach (e.g. task cancelled early) still resolves without hanging.
+    let cancelledHolder = BrowserPasskeySession()
+    cancelledHolder.finish(.failure(CancellationError()))
+    do {
+      _ = try await withCheckedThrowingContinuation { continuation in
+        XCTAssertFalse(cancelledHolder.attach(continuation))
+      }
+      XCTFail("Expected CancellationError")
+    } catch is CancellationError {}
+
+    // Random tokens are distinct and non-empty.
+    let first = PasskeyHandoff.randomToken()
+    let second = PasskeyHandoff.randomToken()
+    XCTAssertNotEqual(first, second)
+    XCTAssertEqual(first.count, 43)
   }
 }
 

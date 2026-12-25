@@ -17,7 +17,7 @@ Use the web address of your Lyrid installation, for example `https://read.exampl
 
 - **Web** — Open that address directly or choose **Use another server** on the sign-in screen or in **Settings → Account**. Your browser opens the server in this tab. Sign in there and bookmark the address.
 - **Chrome** — Sign in on your server, then open [Lyrid Capture](docs/capture.md). Enter the same address under **Reader address** and choose **Connect**. If you’re already connected, finish pending saves and choose **Change server**.
-- **iPhone and iPad** — Open **Sign in**, choose **Use your own server** and enter the address. Use your email and password.
+- **iPhone and iPad** — Open **Sign in**, choose **Use your own server** and enter the address. Sign in with your passkey (using the server's sign-in sheet) or your email and password.
 
 If you run the server, follow the [self-hosting guide](docs/self-hosting.md) first.
 
