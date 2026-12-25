@@ -192,11 +192,22 @@ Build 23 ([PR #173](https://github.com/planetaryescape/lyrid/pull/173), `ce0d640
 - Build 27 ([PR #180](https://github.com/planetaryescape/lyrid/pull/180), `494df3bd`) keeps the promoted multi-node map mounted while semantic neighbours load for uncached vault notes (preventing a 1-node canvas unmount and layout jump), removes the overlapping `ZStack` detail transition that blurred text and overlapped the Connections heading, and tunes the map glide to `.spring(duration: 0.44, bounce: 0.06)` with a 520 ms traversed-link hold. Apple marked build 27 (`ca2c85a5-25da-4883-9eb6-126f074255fa`) `VALID` and `IN_BETA_TESTING` in `Personal` and `Invited readers` with 61 targeted `ReaderTests` passing and zero compiler warnings in touched Swift files.
 - Build 28 (`1.1`, [PR #186](https://github.com/planetaryescape/lyrid/pull/186) `ab7fe8e3` and [PR #187](https://github.com/planetaryescape/lyrid/pull/187) `8d1ceed8`) replaces single quadratic map detour curves with orthogonal gap-channel polylines and 6 pt rounded corners in `IdeaMapCanvas` so blocked edges clear all 15 occupied card rectangles, and opens the `1.1` TestFlight train after App Store `1.0` (Build 20) went live. Apple marked build 28 (`51ad0fbc-ade4-4487-903d-a10f30b88696`) `VALID` and `IN_BETA_TESTING` in `Personal`, with `Invited readers` attached and submitted for external Beta App Review (`WAITING_FOR_REVIEW`), after 61 targeted `ReaderTests` passed with zero compiler warnings in touched Swift files.
 
-## Delete an article or a book in build 33
+## Open sign-up, safer sharing, and grouped Settings in 1.4 (build 34)
 
-Open the article and choose **Article options → Delete article…**. A book shows **Delete book…**. The sheet counts the highlights, notes, saved answers and reflections that go with it. It sends waiting reading time and looked-up words first, and says so if any of them would be lost. Words found by an answer on this device, or through your ChatGPT plan, are saved only in the device dictionary, so the sheet counts them too. If the counts change before you confirm, it asks again. You need a connection. After the deletion, the app also removes every copy on this device, including one you downloaded yourself. Bible passages do not have this control. An article saved only on this device is deleted in **Downloads**.
+Apple approved version 1.4 (build 34, `a59a3546`) on 22 December 2026. It replaced 1.3 (build 33) before review and has four updates:
 
-If the article was already deleted on the website, the same control removes the copy on this device.
+- **Open sign-up** ([PR #218](https://github.com/planetaryescape/lyrid/pull/218)): choose **Create an account** directly from **Sign in** without an invitation, or follow the link to self-host from GitHub. In **Settings → Readers**, the owner enables or disables reader accounts instead of approving access requests.
+- **Share a link** ([PR #221](https://github.com/planetaryescape/lyrid/pull/221)): open an article, book, or Bible passage and choose **Article options → Share**. Article links show only the opening unless you confirm permission to share the full text, Bible links show the full World English Bible passage with no permission toggle, and book links show notes and short quotes, never the book text. You choose which notes to include, and you read older margin notes before the link shows them. The code is in `ArticleSharing.swift`.
+- **Grouped Settings and missing-service links** ([PR #230](https://github.com/planetaryescape/lyrid/pull/230)): **Settings** opens into **Account**, **Reading**, **AI services**, **Voices**, **Sources**, **This device**, and **Help and about**. When an action needs a reading or voice service that is not connected yet, the message includes a **Connect a service** button that opens **AI services** or **Voices** directly.
+- **Delete an article or a book** ([PR #212](https://github.com/planetaryescape/lyrid/pull/212), originally staged in build 33): open the article and choose **Article options → Delete article…** (or **Delete book…** for a book). The sheet counts the highlights, notes, saved answers and reflections that go with it. It sends waiting reading time and looked-up words first, and says so if any of them would be lost. Words found by an answer on this device, or through your ChatGPT plan, are saved only in the device dictionary, so the sheet counts them too. If the counts change before you confirm, it asks again. You need a connection. After the deletion, the app also removes every copy on this device, including one you downloaded yourself. Bible passages do not have this control. Share links to the article stop working. The sheet says so from 1.4.1. An article saved only on this device is deleted in **Downloads**. If the article was already deleted on the website, the same control removes the copy on this device.
+
+## Share links in the delete sheet in 1.4.1 (build 35)
+
+Apple approved version 1.4.1 (build 35, `7ff567a6`) on 23 December 2026. When the article has an open share link, the delete sheet says that its links stop working and that adding the article again does not bring them back. The server sends this in `shared` from `articles.deletionPreview`. The field is optional in the app, so the sheet also works with an older self-hosted server.
+
+## Share links in the feed removal question in 1.4.2 (build 36)
+
+Version 1.4.2 (build 36, `7d84c3ec`) is live in the App Store since 24 December 2026. When a feed's articles have open share links, the question says how many of the articles that go have links that stop working. The server sends this in `unreadShared` and `allShared` from `feeds.removalPreview`. The fields are optional in the app, so the question also works with an older self-hosted server.
 
 ## Check an upgrade and release
 
@@ -207,14 +218,16 @@ Run `xcodegen generate` from this directory. Open the `Marginalia` scheme (the X
 To repeat the guest reading checks, use a dedicated simulator. They add local articles and notes. Replace `$SIMULATOR_ID` with its UUID. Checks that ask real questions need the Gemma download in that simulator. Leave out both model flags to skip them.
 
 ```bash
-TEST_RUNNER_MARGINALIA_READING_SESSION=1 MARGINALIA_READING_SESSION=1 TEST_RUNNER_MARGINALIA_MODEL_CHECK=1 MARGINALIA_MODEL_CHECK=1 agent-work run -- xcodebuild test -jobs 5 -scheme ReadingSession -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -parallel-testing-enabled NO
+TEST_RUNNER_MARGINALIA_READING_SESSION=1 MARGINALIA_READING_SESSION=1 TEST_RUNNER_MARGINALIA_MODEL_CHECK=1 MARGINALIA_MODEL_CHECK=1 agent-work run -- xcodebuild test -jobs 5 -xcconfig CompileCache.xcconfig -scheme ReadingSession -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -parallel-testing-enabled NO
 ```
 
 To run the app tests, use the `Marginalia` scheme. The optional live check opens the public sign-in page in a fresh WebKit session. It also checks that the page follows a silent recording and stops moving when you pause. The model check uses the installed Gemma weights. To test Apple Intelligence separately, add `TEST_RUNNER_MARGINALIA_APPLE_CHECK=1 MARGINALIA_APPLE_CHECK=1` before `agent-work` on a device with Apple Intelligence enabled. That test calls Apple’s model directly, even when Gemma is installed.
 
 ```bash
-TEST_RUNNER_MARGINALIA_LIVE_CHECK=1 MARGINALIA_LIVE_CHECK=1 TEST_RUNNER_MARGINALIA_MODEL_CHECK=1 MARGINALIA_MODEL_CHECK=1 agent-work run -- xcodebuild test -jobs 5 -scheme Marginalia -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -parallel-testing-enabled NO
+TEST_RUNNER_MARGINALIA_LIVE_CHECK=1 MARGINALIA_LIVE_CHECK=1 TEST_RUNNER_MARGINALIA_MODEL_CHECK=1 MARGINALIA_MODEL_CHECK=1 agent-work run -- xcodebuild test -jobs 5 -xcconfig CompileCache.xcconfig -scheme Marginalia -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -parallel-testing-enabled NO
 ```
+
+`CompileCache.xcconfig` shares compiled Swift packages between worktrees. The cache is in `~/Library/Caches/lyrid-compile-cache` and has a 20 GB limit. Pass the file to every test build in a derived data folder, and leave it out of archives. The app’s own targets do not use the cache, because one edit would then compile the whole app again.
 
 Use a separate simulator or test phone for the longer checks. Set each flag with and without the `TEST_RUNNER_` prefix, as above.
 
@@ -226,6 +239,6 @@ Use a separate simulator or test phone for the longer checks. Set each flag with
 
 The [offline tests](Tests/OfflineReadingTests.swift) also cover damaged files, low disk space, expired links and cancelling a retry after a memory warning. The optional model run checks both a neutral explanation and a harmful draft. Test actual interruptions, storage and memory pressure on a phone before relying on simulator results.
 
-Check the last uploaded build first. Increment the build number in the project specification, regenerate and archive for a generic iOS device. Distribute to internal TestFlight. Check [Personal](https://appstoreconnect.apple.com/apps/6846271739/testflight/ios) for the correct build, tester, VALID processing state and IN_BETA_TESTING status.
+Check the last uploaded build first. Increment the build number in the project specification, regenerate and archive for a generic iOS device. When running `xcodebuild -exportArchive` on a Mac with Homebrew `rsync` installed, set `PATH="/usr/bin:/bin:/usr/sbin:/sbin"` so Xcode uses macOS `/usr/bin/rsync` during the IPA copy step. Distribute to internal TestFlight. Check [Personal](https://appstoreconnect.apple.com/apps/6846271739/testflight/ios) for the correct build, tester, VALID processing state and IN_BETA_TESTING status.
 
 On iPhone, check sign-in, choose a time and download an article. Share a second link twice and check that it appears once. In airplane mode, reopen a download, add a note and start narration. Lock the screen, pause, resume and skip a paragraph. Reopen Notes and check the passage. With the model downloaded, ask a question offline and keep the answer. Check that your note remains separate.

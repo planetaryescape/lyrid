@@ -1,6 +1,6 @@
 # Architecture
 
-Follow a reading action through the web client, Convex data and external services. The system has five workspace packages, a native app and one shared dependency:
+Follow a reading action through the web client, Convex data and external services. The system has six workspace packages, a native app and one shared dependency:
 
 | Package | Owns | Entry points |
 | --- | --- | --- |
@@ -43,7 +43,7 @@ The action stores supported raster resources and registers each file in `bookIma
 
 `documentImports.sweepUploads` preserves storage claimed by either an import or a book image. A file stored just before an action dies remains unclaimed and is removed after the existing orphan grace period. Failed/expired imports use `books.discardBook`; article deletion and account deletion also drain image rows and blobs in bounded batches. Account deletion keeps its existing numeric purge-step positions.
 
-The desk accepts PDFs and DRM-free EPUBs. The token API takes articles only, not books. Apple Books highlights and notes come in through [a local import](docs/apple-books-import.md). Publisher layout reduction and semantic footnotes remain later work. See the [EPUB blueprint](docs/epub/blueprint/README.md) and [limits](docs/limitations.md#epub-import-and-reading).
+The desk accepts PDFs and DRM-free EPUBs. The token API accepts articles, links, highlights, notes and PDF uploads (`POST /api/v1/pdfs/upload-url`, `POST /api/v1/pdfs`, `GET /api/v1/pdfs/{importId}`), which import through the same `documentImports` pipeline. EPUB upload has no token API endpoint, though the administrative [local Apple Books import](docs/apple-books-import.md) also uploads EPUBs alongside highlights and notes. Publisher layout reduction and semantic footnotes remain later work. See the [EPUB blueprint](docs/epub/blueprint/README.md) and [limits](docs/limitations.md#epub-import-and-reading).
 
 ### One stored text for several readers
 
@@ -102,4 +102,4 @@ The vault HTTP endpoints require a bearer key, separate from reader sessions and
 
 ## Access boundary
 
-Every public Convex function runs for one signed-in reader: `convex/functions.ts` derives `ctx.readerId` from the session, never from client arguments. The owner keeps the original `default_user` library ID; other readers get their own. Document lookups check ownership through `access.ts` (`ownedArticle`, `requireArticle`). Per-reader request budgets in `limits.ts` cap AI calls, key changes and API use. Requests from other apps carry a personal API token instead of a session and reach only that token's library. Read [operations](docs/operations.md#access-control) before deploying personal data.
+Personal Convex queries, mutations and actions run for one signed-in reader: `convex/functions.ts` derives `ctx.readerId` from the session, never from client arguments. The owner keeps the original `default_user` library ID; other readers get their own. Document lookups check ownership through `access.ts` (`ownedArticle`, `requireArticle`). Public share pages are the explicit unauthenticated exception: `shares.ts` uses raw `query` and `mutation` endpoints scoped to a share token (`openShare`), strips personal links and email addresses (`publicHtml`, `publicPlainText`, `withoutLibraryLinks`), and exposes report moderation only through `ownerQuery` and `ownerMutation`. Per-reader request budgets in `limits.ts` cap AI calls, share link creation, key changes and API use. Requests from other apps carry a personal API token instead of a session and reach only that token's library. Read [operations](docs/operations.md#access-control) before deploying personal data.

@@ -7,7 +7,15 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/apps/ios/Desk/**",
         "$TURBO_ROOT$/apps/ios/Tests/Fixtures/**",
-        "$TURBO_ROOT$/apps/web/src/lib/**"
+        "$TURBO_ROOT$/apps/web/src/lib/**",
+        "$TURBO_ROOT$/packages/capture/fixtures/**"
+      ]
+    },
+    "typecheck": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/web/src/lib/**",
+        "$TURBO_ROOT$/packages/capture/fixtures/**"
       ]
     }
   }

@@ -1,14 +1,19 @@
 {
   "$schema": "https://turbo.build/schema.json",
+  "globalDependencies": ["patches/**", "LICENSE-*"],
   "tasks": {
+    "reader-assets": {
+      "cache": false
+    },
     "build": {
-      "dependsOn": ["^build"],
+      "dependsOn": ["^build", "reader-assets"],
       "inputs": ["$TURBO_DEFAULT$", ".env*"],
       "env": [
         "NEXT_PUBLIC_CONVEX_URL",
         "NEXT_PUBLIC_CONVEX_SITE_URL",
         "NEXT_PUBLIC_OPERATOR_NAME",
-        "NEXT_PUBLIC_OPERATOR_EMAIL"
+        "NEXT_PUBLIC_OPERATOR_EMAIL",
+        "SKIP_BUILD_TYPECHECK"
       ],
       "outputs": [".next/**", "!.next/cache/**", "!.next/dev/**", "dist/**"]
     },

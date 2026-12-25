@@ -6,14 +6,7 @@ import { RemoveFeedConfirm } from "./remove-feed-confirm";
 
 const mocks = vi.hoisted(() => ({
   remove: vi.fn(),
-  preview: {
-    total: 12,
-    unread: 9,
-    unreadInReader: 0,
-    all: 10,
-    allInReader: 2,
-    partial: false,
-  } as unknown,
+  preview: undefined as unknown,
 }));
 
 vi.mock("convex/react", () => ({
@@ -26,6 +19,16 @@ vi.mock("@lyrid/backend/convex/_generated/api", () => ({
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 const feed = { _id: "f1" as never, title: "Example" };
+const preview = {
+  total: 12,
+  unread: 9,
+  unreadInReader: 0,
+  unreadShared: 0,
+  all: 10,
+  allInReader: 2,
+  allShared: 0,
+  partial: false,
+};
 const onClose = vi.fn();
 let root: Root;
 
@@ -42,14 +45,7 @@ beforeEach(() => {
   document.body.innerHTML = '<div id="root"></div>';
   root = createRoot(document.getElementById("root")!);
   mocks.remove.mockReset().mockResolvedValue(null);
-  mocks.preview = {
-    total: 12,
-    unread: 9,
-    unreadInReader: 0,
-    all: 10,
-    allInReader: 2,
-    partial: false,
-  };
+  mocks.preview = preview;
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -73,6 +69,28 @@ describe("removing a feed", () => {
       articles: "keep",
     });
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it("says when share links stop, and only then", async () => {
+    await render();
+    expect(document.body.textContent).not.toContain("Share links");
+    mocks.preview = { ...preview, allShared: 3 };
+    await render();
+    expect(document.body.textContent).toContain(
+      "Share links to 3 of them stop working. Articles with",
+    );
+    expect(document.body.textContent?.match(/Share links/g)).toHaveLength(1);
+  });
+
+  it("warns about possible share links when the count stopped early", async () => {
+    mocks.preview = { ...preview, partial: true, allShared: 3 };
+    await render();
+    expect(document.body.textContent).toContain(
+      "Removes 9+ articles. Any share links to them stop working.",
+    );
+    expect(document.body.textContent).toContain(
+      "Share links to 3+ of them stop working.",
+    );
   });
 
   it("sends the chosen option", async () => {

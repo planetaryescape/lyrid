@@ -18,11 +18,13 @@ The test calls `t.finishAllScheduledFunctions(vi.runAllTimers)` with fake timers
 
 Three full backend runs on 2026-10-28, under load, failed only in large-data tests that time out at 5 s (`tagVocabulary`, `currentReportingMetadata`, `reportingTags` and others). `background.test.ts` passed in all of them.
 
-## A speech retry test timed out at 5 s, 2026-12-14
+## A speech retry test timed out at 5 s and 15 s (fixed 2026-12-24)
 
-The `check` job on `main` at `5fe7241` failed in `convex/speech.test.ts:373`, the start of the test "gives up on rate limits after two retries". The runner's only error was "Test timed out in 5000ms"; the log endpoint needs admin rights, so no more detail could be read. The same file passed on the pull request's own run at `2bf8e05`, and the whole file passes in 1.79 s locally (44 tests at `5fe7241`).
+The `check` job on `main` at `5fe7241` failed in `convex/speech.test.ts:373` ("gives up on rate limits after two retries") at 5 s. Raising the timeout of the three retry tests to 15 s did not stop the flake: the same test timed out again at 15 s on `2c96109` (2026-12-23).
 
-That test and the two before it ("spends one budget unit per call, not per retry" and "retries a rate-limited request after 1 s and then 3 s, and succeeds") now pass an explicit 15 s timeout. They use fake timers, so the 4 s of retry delays is simulated; the `settled` helper advances the clock in up to 1000 steps and returns the action's promise even if it has not settled. Whether the failure was that loop running out under load or a real stall is not proven.
+The cause was the `settled` helper in `packages/backend/convex/speech.test.ts`. It ran `vi.advanceTimersByTimeAsync(100)` in a 1,000-step loop even when no fake timer was registered. While the action waited on async setup (`ctx.runQuery` and `crypto.subtle` decryption in `decryptProviderKey`), the loop could burn all 1,000 steps (observed directly as `setupMs: 100000` on cold start) and exit before `synthesize` called `setTimeout` for its 1 s retry delay. Once the loop exited, nothing advanced the fake clock and the retry promise deadlocked until Vitest's test timeout fired.
+
+`settled` now yields real macrotasks over `MessageChannel` while `vi.getTimerCount() === 0`, and calls `vi.advanceTimersToNextTimerAsync()` only when a fake timer is scheduled. The 15 s timeout overrides on the three retry tests were removed.
 
 ## Next step
 

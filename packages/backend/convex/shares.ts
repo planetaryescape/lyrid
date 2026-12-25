@@ -18,6 +18,7 @@ import {
   canShare,
   discardReports,
   discardShare,
+  linksOf,
   openShare,
   openSharedText,
   reportReason,
@@ -26,6 +27,7 @@ import {
   shareLevel,
   sharerEmails,
   showsText,
+  takenDownBefore,
   withoutLibraryLinks,
 } from "./lib/articleShares";
 import { DEFAULT_USER_ID } from "./lib/constants";
@@ -66,12 +68,6 @@ const linkAt = (
     )
     .unique();
 
-const linksOf = (ctx: Pick<QueryCtx, "db">, articleId: Id<"articles">) =>
-  ctx.db
-    .query("articleShares")
-    .withIndex("by_articleId_and_level", (q) => q.eq("articleId", articleId))
-    .collect();
-
 const at = { articleId: v.id("articles"), level: shareLevel };
 const linkState = v.union(
   v.null(),
@@ -100,16 +96,19 @@ export const links = query({
   handler: async (ctx, { articleId }) => {
     const article = await ctx.db.get("articles", articleId);
     if (article?.userId !== ctx.readerId || !canShare(article)) return null;
+    const before = await takenDownBefore(ctx, article);
     const [everything, margin, text] = await Promise.all(
       LEVELS.map(async (level) => {
-        const link = await linkAt(ctx, articleId, level);
-        return (
-          link && {
-            token: link.token,
-            fullText: link.fullText === true,
-            takenDown: link.takenDownAt !== undefined,
-          }
-        );
+        const link =
+          (await linkAt(ctx, articleId, level)) ??
+          before.find((share) => share.level === level);
+        return link
+          ? {
+              token: link.token,
+              fullText: link.fullText === true,
+              takenDown: link.takenDownAt !== undefined,
+            }
+          : null;
       }),
     );
     return { kind: sharedKind(article), everything, margin, text };
@@ -125,7 +124,10 @@ export const create = mutation({
     if (level === "text" && sharedKind(article) === "book")
       throw new ConvexError("A book can’t be shared as text.");
     const links = await linksOf(ctx, articleId);
-    if (links.some((link) => link.takenDownAt))
+    if (
+      links.some((link) => link.takenDownAt) ||
+      (await takenDownBefore(ctx, article)).length
+    )
       throw new ConvexError(TAKEN_DOWN);
     const existing = links.find((link) => link.level === level);
     if (existing) {
@@ -564,7 +566,11 @@ export const reported = ownerQuery({
         const mine = new Set(links.map((share) => share._id));
         return {
           articleId,
-          title: article?.title ?? "Deleted article",
+          title:
+            article?.title ??
+            links.find((share) => share.deletedArticle)?.deletedArticle
+              ?.title ??
+            "Deleted article",
           email: email ?? "",
           tokens: links.map((share) => share.token),
           takenDown: links.some((share) => share.takenDownAt !== undefined),
@@ -593,9 +599,12 @@ export const decide = ownerMutation({
   },
   returns: v.null(),
   handler: async (ctx, { articleId, decision }) => {
+    const article = await ctx.db.get("articles", articleId);
     for (const share of await linksOf(ctx, articleId)) {
       await discardReports(ctx, share._id);
-      if (decision !== "keep")
+      if (!article && decision === "put_back")
+        await ctx.db.delete("articleShares", share._id);
+      else if (decision !== "keep")
         await ctx.db.patch("articleShares", share._id, {
           takenDownAt: decision === "take_down" ? Date.now() : undefined,
         });

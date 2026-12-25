@@ -18,6 +18,7 @@ import {
   findImportArticle,
   rememberImportIdentity,
 } from "./lib/articleIdentity";
+import { closeArticleShares } from "./lib/articleShares";
 import { advanceProgress, nextUnitIndex } from "./lib/bookPicks";
 import { EXTENSION_GUID_PREFIX } from "./lib/externalApi";
 import { readerProviders } from "./lib/readerAI";
@@ -624,6 +625,7 @@ export const discardBook = internalMutation({
           pageCount: undefined,
         });
       } else {
+        await closeArticleShares(ctx, article);
         await ctx.db.delete("articles", args.articleId);
         await ctx.scheduler.runAfter(0, internal.articleImportKeys.discard, {
           userId: args.userId,

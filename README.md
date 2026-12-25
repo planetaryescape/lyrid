@@ -15,7 +15,7 @@ Each reader signs in with a passkey or password and sees only their own library.
 
 Use the web address of your Lyrid installation, for example `https://read.example.org`. Each server has its own accounts, library and notes.
 
-- **Web** — Open that address directly or choose **Use another server** on the sign-in screen or in **Account**. Your browser opens the server in this tab. Sign in there and bookmark the address.
+- **Web** — Open that address directly or choose **Use another server** on the sign-in screen or in **Settings → Account**. Your browser opens the server in this tab. Sign in there and bookmark the address.
 - **Chrome** — Sign in on your server, then open [Lyrid Capture](docs/capture.md). Enter the same address under **Reader address** and choose **Connect**. If you’re already connected, finish pending saves and choose **Change server**.
 - **iPhone and iPad** — Open **Sign in**, choose **Use your own server** and enter the address. Sign in with your passkey (using the server's sign-in sheet) or your email and password.
 

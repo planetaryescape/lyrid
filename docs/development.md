@@ -84,13 +84,17 @@ Run at the repository root:
 | `bun run test` | Script tests (`scripts/deep-study`, `scripts/owner-setup`, `scripts/apple-books`), then web tests, backend pure/mutation tests and indexer tests |
 | `bun run check` | Lint → typecheck → tests |
 | `bun run build` | Production Next.js build |
+| `bun run dev:vinext` | Runs the web app with vinext, the build for Cloudflare Workers |
+| `bun run build:vinext` | Production vinext build. See [Cloudflare deployment](operations.md#cloudflare-deployment) |
+| `bun run infra:dev` | Runs the Alchemy stack in its `dev` stage, with the root `.env.local` |
+| `bun run infra:plan` | Shows what a Cloudflare deployment would change. Run it before `bun run infra:deploy` |
 
 The Chromium capture client builds as part of the workspace build. Its unpacked
 installation, privacy limits, durable outbox and disposable smoke procedure are
 documented in [capture](capture.md). Its shared API fixtures and recovery tests
 run in the ordinary workspace test/typecheck gate without deploying a backend.
 
-Pull requests also run `.github/workflows/check.yml` on an isolated GitHub runner using pinned Node 24 and Bun 1.3.4: frozen installation, the ordinary check and production build. CI uses placeholder public Convex URLs, read-only repository permissions and no deployment secrets. It does not run Convex development/deployment commands or update any backend. A workflow existing or a branch being pushed is not proof of a passing run.
+Pull requests also run `.github/workflows/check.yml` on an isolated GitHub runner using pinned Node 24 and Bun 1.3.4: frozen installation, the ordinary check and production build. CI uses placeholder public Convex URLs, read-only repository permissions and no deployment secrets. It does not run Convex development/deployment commands or update any backend. The runner keeps Turbo’s task results for seven days, so a pull request that changes only docs or one package reuses the results for the rest. The `reader-assets` step runs on every build, because its 195 MB of speech and answer files are too large to keep with each result. If a test or typecheck reads a file outside its own package and that package’s dependencies, add the file to `inputs` in the package’s `turbo.json`. Otherwise Turbo can replay an old pass. A workflow existing or a branch being pushed is not proof of a passing run.
 
 The web dev script runs through the project's exact-pinned Portless dependency at `https://lyrid.localhost`, with a dynamically assigned loopback port. `bun install --frozen-lockfile` installs it; a global Portless installation is not required. Node.js 24+ is required. First startup may request administrator approval for the local HTTPS certificate and port 443. Set that HTTPS URL as `SITE_URL` on an isolated Convex deployment to enable sign-in. Do not change the existing personal deployment's canonical origin for local setup. Next generates route types before typecheck so moved route groups do not leave stale references. Turbo build cache includes public Convex URLs and env files; changing deployments must not reuse a bundle with the previous URL.
 

@@ -67,14 +67,15 @@ These limits protect the operator. The server refuses more, with a message that 
 | Document uploads, including failed ones | 60 in 30 days | Each account made through open sign-up |
 | New articles | 500 a day | Each account made through open sign-up |
 | Feeds | 50 | Each account made through open sign-up |
+| Share links created | 20 a day | Every reader except the owner |
 
 Feed checks, Readwise sync and early annotations stop for an account made through open sign-up when it has no live session. A session lasts 30 days and renews with use. The values are in `convex/signUp.ts`, `convex/limits.ts` and `convex/lib/openSignUpLimits.ts`.
 
 New accounts cannot use the operator's keys. AI, voice and Readwise need the reader's own key, and the operator must [approve each service](reading-services.md) first. Licensed Bible translations need `YOUVERSION_OPEN_SIGN_UPS=true`.
 
-The owner can disable an account under **Readers**. Old invite links open the ordinary sign-up form. Old access requests and invites stay in the `accessRequests` and `invites` tables. Deleting an account removes only the invite that created it and the request behind that invite.
+The owner can disable an account under **Settings → Readers**. Reported share pages also appear there (`shares:reported`, `shares:decide`): taking a page down stops public access at once and prevents that reader from sharing the article again until the owner restores it. The block stays if the reader deletes the article and adds it again. The page stays in the list with its old title. If the owner puts back a page whose article is gone, the old links do not return, but the reader can share the article again. A changed text at another address, or a book file that is uploaded again, is not recognised ([limits](limitations.md)). To stop a reader who does that, disable the account, which closes all its links. A new page appears under **Reported pages** only after someone reports it. Old invite links open the ordinary sign-up form. Old access requests and invites stay in the `accessRequests` and `invites` tables. Deleting an account removes only the invite that created it and the request behind that invite.
 
-An older backend without the `openSignUp` field refuses the new reader rows. To go back after someone signs up, keep that field in the schema.
+An older backend without the `openSignUp` field refuses the new reader rows. To go back after someone signs up, keep that field in the schema. The same applies to `articleShares.deletedArticle` after a reader deletes an article that was taken down.
 
 Better Auth rate-limits every auth route at 100 requests a minute per client, with counts stored in the database; password sign-in allows 8 and sign-up 3 a minute (`convex/auth.ts`). `/get-session` and `/convex/token` are exempt because every page load calls them and they only answer for a valid session cookie. Keep that exemption if you change the limits: on those routes each check costs a database read and write. An hourly cron sweeps stale sign-in budgets.
 
@@ -110,7 +111,7 @@ A fresh deployment shows owner setup instructions, not sign-up. A visitor cannot
 
 If the setup link expires or a request fails, run the command again. It never resets a claimed owner. Once the owner account exists, setup progress is stored on that owner record and survives signing out or changing devices. A cancelled passkey prompt leaves the password fallback available. A successful passkey enrollment is not repeated if only saving the next step fails.
 
-Established owners without a setup-progress record keep their usual reading flow. They can open `/setup` or **Account → Reader setup** to start the guided steps deliberately. Completed setup is not reopened by a retry. Other readers cannot run owner setup. This flow does not replace account recovery and does not provide email password reset; save the fallback password in a password manager.
+Established owners without a setup-progress record keep their usual reading flow. They can open `/setup` or **Settings → Readers** (**Reader setup**) to start the guided steps deliberately. Completed setup is not reopened by a retry. Other readers cannot run owner setup. This flow does not replace account recovery and does not provide email password reset; save the fallback password in a password manager.
 
 ## Moving an existing installation to owner accounts
 

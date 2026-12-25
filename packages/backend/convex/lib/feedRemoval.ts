@@ -4,7 +4,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { removeFromQueueStats } from "../readingQueue";
 import { retireImportIdentity } from "./articleIdentity";
-import { discardArticleShares } from "./articleShares";
+import { closeArticleShares } from "./articleShares";
 import { bumpFeedArticleCount } from "./feedArticleCount";
 import {
   type CheckingRemoval,
@@ -308,7 +308,7 @@ export async function deleteArticle(
     articleId: article._id,
   });
   await removeFromQueueStats(ctx, article);
-  await discardArticleShares(ctx, article._id);
+  await closeArticleShares(ctx, current);
   await ctx.db.delete("articles", article._id);
   await ctx.scheduler.runAfter(0, internal.bookImages.discard, {
     userId: article.userId,

@@ -14,6 +14,12 @@ const plural = (n: number, partial: boolean) =>
 const alsoInReader = (n: number) =>
   n ? `, ${n} of them also from Readwise Reader` : "";
 
+const sharedToo = (n: number, partial: boolean) => {
+  if (n)
+    return ` Share links to ${n}${partial ? "+" : ""} of them stop working.`;
+  return partial ? " Any share links to them stop working." : "";
+};
+
 /**
  * Asks what happens to a feed's articles before unsubscribing, in place under
  * its row. Keep closes it without changing anything.
@@ -70,14 +76,14 @@ export function RemoveFeedConfirm({
       value: "unread",
       label: "Remove the ones I haven't opened",
       detail: preview
-        ? `Removes ${plural(preview.unread, partial)}${alsoInReader(preview.unreadInReader)}. Anything you've opened, saved, loved or marked stays.`
+        ? `Removes ${plural(preview.unread, partial)}${alsoInReader(preview.unreadInReader)}.${sharedToo(preview.unreadShared, partial)} Anything you've opened, saved, loved or marked stays.`
         : "Anything you've opened, saved, loved or marked stays.",
     },
     {
       value: "all",
       label: "Remove all its articles",
       detail: preview
-        ? `Removes ${plural(preview.all, partial)}${alsoInReader(preview.allInReader)}. Articles with your highlights or notes stay.`
+        ? `Removes ${plural(preview.all, partial)}${alsoInReader(preview.allInReader)}.${sharedToo(preview.allShared, partial)} Articles with your highlights or notes stay.`
         : "Articles with your highlights or notes stay.",
     },
   ];

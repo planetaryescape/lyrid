@@ -100,7 +100,9 @@ export default function PrivacyPage() {
         you turn it off or delete the article. A person who added the article to
         their own Lyrid keeps that copy. When someone reports a shared page, the
         operator sees the report, the page and your account email, and can take
-        the page down.
+        the page down. If you then delete the article, Lyrid keeps its title and
+        coded copies of its address and text, so that it can’t be shared again.
+        They go when the operator puts the page back or you delete your account.
       </p>
       <p>
         When two readers add the same text, Lyrid stores one copy of it, and
