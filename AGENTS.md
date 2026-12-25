@@ -15,7 +15,7 @@ If a backend test times out in the full run, run that file alone. If it passes a
 Hume runs one simulator job at a time, so each `xcodebuild test` holds up every other project.
 
 1. Use one `-derivedDataPath` for the whole life of a worktree. The first build in a new folder is a cold build and copies 4.6 GB of packages.
-2. After a change to Swift, a test fixture or another build input, run `xcodebuild build-for-testing` once.
+2. After a change to Swift, a test fixture or another build input, run `xcodebuild build-for-testing -xcconfig apps/ios/CompileCache.xcconfig` once. The file lets a new folder reuse compiled packages. Pass it to every test build in that folder.
 3. Run the tests with `xcodebuild test-without-building -only-testing:ReaderTests/<Class>`. Repeat only this step to rerun a test, change its environment variables or use another simulator with the same runtime.
 4. Run `JourneyTests` in one theme and one text size while you work. Run the other themes, text sizes and iPad once, on the commit that you will release.
 5. When you finish, shut down the simulators that you started and delete your derived data folder.
