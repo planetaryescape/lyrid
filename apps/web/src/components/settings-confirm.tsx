@@ -6,6 +6,12 @@ import {
   quietControl,
 } from "./settings-controls";
 
+const settingsControls = {
+  trigger: destructiveControl,
+  confirm: confirmControl,
+  keep: quietControl,
+};
+
 /**
  * A destructive action that confirms in place: "Remove", then
  * "question  Remove · Keep". Open state is controlled so the page can close
@@ -20,6 +26,7 @@ export function ConfirmAction({
   busy = false,
   onOpenChange,
   onConfirm,
+  controls = settingsControls,
   children,
 }: {
   label: string;
@@ -30,6 +37,7 @@ export function ConfirmAction({
   busy?: boolean;
   onOpenChange: (open: boolean) => void;
   onConfirm: () => void;
+  controls?: typeof settingsControls;
   children?: ReactNode;
 }) {
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -60,7 +68,7 @@ export function ConfirmAction({
         aria-label={ariaLabel}
         disabled={busy}
         onClick={() => onOpenChange(true)}
-        className={destructiveControl}
+        className={controls.trigger}
       >
         {label}
       </button>
@@ -87,7 +95,7 @@ export function ConfirmAction({
           onOpenChange(false);
           onConfirm();
         }}
-        className={confirmControl}
+        className={controls.confirm}
       >
         {confirmLabel}
       </button>
@@ -96,7 +104,7 @@ export function ConfirmAction({
         type="button"
         disabled={busy}
         onClick={cancel}
-        className={quietControl}
+        className={controls.keep}
       >
         Keep
       </button>

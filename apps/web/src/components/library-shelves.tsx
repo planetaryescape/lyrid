@@ -14,6 +14,10 @@ import {
   LibraryThumbnail,
   matchesLibraryFilter,
 } from "@/components/library-row";
+import {
+  rowConfirmControls,
+  rowMarginSlot,
+} from "@/components/library-row-actions";
 import { LibraryRowBody } from "@/components/library-row-body";
 import { ConfirmAction } from "@/components/settings-confirm";
 import { deskScroller } from "@/lib/desk-scroll";
@@ -216,7 +220,7 @@ export function SavedShelf({ filter = "all" }: { filter?: LibraryFilter }) {
               key={item._id}
               data-nav-row
               data-saved-row={article._id}
-              className="list-row-surface -mx-2 border-b border-[var(--reader-border)] px-2 py-3.5 [content-visibility:auto] [contain-intrinsic-size:auto_96px]"
+              className="group/row list-row-surface relative -mx-2 border-b border-[var(--reader-border)] px-2 py-3.5"
             >
               <LibraryRowBody
                 href={`/read/${article._id}`}
@@ -226,8 +230,16 @@ export function SavedShelf({ filter = "all" }: { filter?: LibraryFilter }) {
                 kind={article.kind}
                 meta={shelfMeta(article)}
                 actions={
-                  <div className="shrink-0">
+                  <div
+                    className={cn(
+                      "-my-1.5 -mr-2 shrink-0",
+                      rowMarginSlot,
+                      confirming !== article._id &&
+                        "[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/row:opacity-100 [@media(hover:hover)]:group-focus-within/row:opacity-100",
+                    )}
+                  >
                     <ConfirmAction
+                      controls={rowConfirmControls}
                       label="Remove"
                       ariaLabel={`Remove ${article.title} from saved articles`}
                       question="Remove from saved?"
