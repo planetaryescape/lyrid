@@ -1,5 +1,6 @@
 {
   "$schema": "https://turbo.build/schema.json",
+  "globalDependencies": ["patches/**", "LICENSE-*"],
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
