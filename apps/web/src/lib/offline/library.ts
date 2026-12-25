@@ -7,11 +7,20 @@ import type { OfflineArticleRecord, OfflineMutation } from "./types";
 
 export interface OfflineUpNextRow {
   _id: Id<"articles">;
+  kind: "book" | "pdf" | "article";
   title: string;
   author?: string;
   source?: string;
   minutes?: number;
   excerpt?: string;
+  imageUrl?: string;
+  publishedAt?: number;
+  bookUnitCount?: number;
+  bookProgress?: {
+    finishedThrough: number;
+    furthestUnit: number;
+    unitCount: number;
+  };
   fromReader: boolean;
   reading: boolean;
 }
@@ -70,6 +79,11 @@ export function offlineUpNextRows(
       : Boolean(record.resume && record.resume.percent > 0);
     return {
       _id: record.articleId as Id<"articles">,
+      kind: record.isBook
+        ? "book"
+        : record.article.uploadedFileName
+          ? "pdf"
+          : "article",
       title: record.article.title,
       author: record.article.author,
       source:
@@ -81,6 +95,16 @@ export function offlineUpNextRows(
             : undefined),
       minutes: record.isBook ? undefined : record.article.estimatedReadMinutes,
       excerpt: record.excerpt,
+      imageUrl: record.imageUrls[0],
+      bookUnitCount: record.article.bookUnitCount,
+      bookProgress:
+        record.isBook && record.bookProgress
+          ? {
+              finishedThrough: record.bookProgress.finishedThrough,
+              furthestUnit: record.bookProgress.unit,
+              unitCount: record.article.bookUnitCount ?? 0,
+            }
+          : undefined,
       fromReader: false,
       reading,
     };

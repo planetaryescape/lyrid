@@ -12,6 +12,11 @@ import { InlineError } from "@/components/in-place";
 import { Keycap } from "@/components/keycap";
 import { LibraryMatches } from "@/components/library-matches";
 import {
+  type LibraryFilter,
+  LibraryTypeFilter,
+  libraryFilterFromUrl,
+} from "@/components/library-row";
+import {
   FinishedShelf,
   LovedShelf,
   SavedShelf,
@@ -246,11 +251,20 @@ function shelfFromUrl(value: string | null): ShelfId | "up-next" {
   return SHELVES.find((shelf) => shelf === value) ?? "up-next";
 }
 
+function libraryHref(shelf: ShelfId | "up-next", filter: LibraryFilter) {
+  const query = new URLSearchParams();
+  if (shelf !== "up-next") query.set("shelf", shelf);
+  if (filter !== "all") query.set("type", filter);
+  const qs = query.toString();
+  return qs ? `/library?${qs}` : "/library";
+}
+
 function Shelves() {
   const params = useSearchParams();
   const offline = useOffline();
   const isOffline = offline.status.isOfflineMode;
   const shelf = shelfFromUrl(params.get("shelf"));
+  const typeFilter = libraryFilterFromUrl(params.get("type"));
   const matchesFor = params.get("q")?.trim() ?? "";
   const topic = params.get("topic")?.trim() ?? "";
   const shelfArgs = matchesFor || topic || isOffline ? "skip" : {};
@@ -258,9 +272,15 @@ function Shelves() {
   const counts = useQuery(api.articleMetadata.counts, shelfArgs);
   const finished = useQuery(api.impressions.recentCount, shelfArgs);
   const keptCount = useQuery(api.scriptureKeeps.count, shelfArgs);
-  const offlineUnreadCount = isOffline
-    ? offlineUnreadRecords(offline.articles, offline.outbox).length
+  const offlineUnread = isOffline
+    ? offlineUnreadRecords(offline.articles, offline.outbox)
     : null;
+  const offlineUnreadCount = offlineUnread ? offlineUnread.length : null;
+  const bookCount = isOffline
+    ? (offlineUnread?.filter((record) => record.isBook).length ?? null)
+    : shelf === "up-next"
+      ? (overview?.books ?? null)
+      : null;
   const tabs: {
     id: ShelfId | "up-next";
     label: string;
@@ -270,13 +290,13 @@ function Shelves() {
     {
       id: "up-next",
       label: "Up next",
-      href: "/library",
+      href: libraryHref("up-next", typeFilter),
       count: isOffline ? offlineUnreadCount : (overview?.waiting ?? null),
     },
     {
       id: "saved",
       label: "Saved",
-      href: "/library?shelf=saved",
+      href: libraryHref("saved", typeFilter),
       count:
         counts?.saved != null && keptCount !== undefined
           ? counts.saved + keptCount
@@ -285,13 +305,13 @@ function Shelves() {
     {
       id: "loved",
       label: "Loved",
-      href: "/library?shelf=loved",
+      href: libraryHref("loved", typeFilter),
       count: counts?.loved ?? null,
     },
     {
       id: "finished",
       label: "Finished",
-      href: "/library?shelf=finished",
+      href: libraryHref("finished", typeFilter),
       count: finished ?? null,
     },
   ];
@@ -329,24 +349,31 @@ function Shelves() {
           );
         })}
       </nav>
-      {shelf === "up-next" && <UpNextShelf />}
+      <LibraryTypeFilter
+        filter={typeFilter}
+        hrefFor={(next) => libraryHref(shelf, next)}
+        bookCount={bookCount}
+      />
+      {shelf === "up-next" && <UpNextShelf filter={typeFilter} />}
       {shelf === "saved" && (
         <>
-          <SavedShelf />
-          <QueryBoundary
-            fallback={(retry) => (
-              <InlineError
-                message="Kept Bible passages could not load."
-                onRetry={retry}
-              />
-            )}
-          >
-            <ScriptureKeepsShelf />
-          </QueryBoundary>
+          <SavedShelf filter={typeFilter} />
+          {typeFilter !== "books" && (
+            <QueryBoundary
+              fallback={(retry) => (
+                <InlineError
+                  message="Kept Bible passages could not load."
+                  onRetry={retry}
+                />
+              )}
+            >
+              <ScriptureKeepsShelf />
+            </QueryBoundary>
+          )}
         </>
       )}
-      {shelf === "loved" && <LovedShelf />}
-      {shelf === "finished" && <FinishedShelf />}
+      {shelf === "loved" && <LovedShelf filter={typeFilter} />}
+      {shelf === "finished" && <FinishedShelf filter={typeFilter} />}
     </>
   );
 }

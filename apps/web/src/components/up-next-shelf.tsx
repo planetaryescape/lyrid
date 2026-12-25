@@ -8,6 +8,12 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { InlineError } from "@/components/in-place";
+import {
+  formatLibraryMeta,
+  type LibraryFilter,
+  LibraryThumbnail,
+  matchesLibraryFilter,
+} from "@/components/library-row";
 import { deskScroller } from "@/lib/desk-scroll";
 import { useListKeys } from "@/lib/list-nav";
 import { useOffline } from "@/lib/offline/context";
@@ -21,21 +27,30 @@ const PAGE = 8;
  * Unread articles, newest first, as plain rows. Archiving lives here because
  * the desk no longer lists them; rung 4 restyles the shelves.
  */
-export function UpNextShelf() {
+export function UpNextShelf({ filter = "all" }: { filter?: LibraryFilter }) {
   const reduced = useReducedMotion();
   const offline = useOffline();
   const isOffline = offline.status.isOfflineMode;
+  const queryArgs = isOffline
+    ? "skip"
+    : filter === "all"
+      ? {}
+      : { kind: filter };
   const {
     results: liveResults,
     status: liveStatus,
     loadMore,
-  } = usePaginatedQuery(api.home.upNextPage, isOffline ? "skip" : {}, {
+  } = usePaginatedQuery(api.home.upNextPage, queryArgs, {
     initialNumItems: PAGE,
   });
   const offlineResults = useMemo(
     () =>
-      isOffline ? offlineUpNextRows(offline.articles, offline.outbox) : [],
-    [isOffline, offline.articles, offline.outbox],
+      isOffline
+        ? offlineUpNextRows(offline.articles, offline.outbox).filter((row) =>
+            matchesLibraryFilter(row.kind, filter),
+          )
+        : [],
+    [isOffline, offline.articles, offline.outbox, filter],
   );
   const results = isOffline ? offlineResults : liveResults;
   const status = isOffline ? "Exhausted" : liveStatus;
@@ -153,10 +168,21 @@ export function UpNextShelf() {
     ],
   );
 
-  if (results.length === 0) return null;
+  if (results.length === 0) {
+    if (status === "Exhausted" && filter !== "all") {
+      return (
+        <p className="py-10 text-center text-[13px] text-[var(--reader-muted)]">
+          {filter === "books"
+            ? "No books in Up next."
+            : "No articles in Up next."}
+        </p>
+      );
+    }
+    return null;
+  }
   return (
     // The shelf tab above already names it, so no heading of its own
-    <section aria-label="Up next" className="mt-6">
+    <section aria-label="Up next" className="mt-4">
       {failure && (
         <div className="mb-3">
           <InlineError
@@ -172,53 +198,77 @@ export function UpNextShelf() {
       )}
       <ul className="border-t border-[var(--reader-border)]">
         <AnimatePresence initial={false}>
-          {results.map((article) => (
-            <motion.li
-              key={article._id}
-              layout={reduced ? false : "position"}
-              exit={reduced ? { opacity: 0 } : { opacity: 0, x: 24, height: 0 }}
-              transition={{ duration: 0.24, ease: [0.2, 0.8, 0.2, 1] }}
-              data-nav-row
-              className="group/row list-row-surface -mx-2 flex items-center overflow-hidden border-b border-[var(--reader-border)] px-2"
-            >
-              <Link
-                href={`/read/${article._id}`}
-                data-nav-item
-                className="min-w-0 flex-1 py-3.5 pr-2 outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--reader-focus)]"
-              >
-                <span className="block truncate font-serif text-[17px] sm:text-[18px] leading-snug">
-                  {article.title}
-                </span>
-                <span className="mt-0.5 block truncate text-[12px] text-[var(--reader-muted)]">
-                  {[
-                    article.source,
-                    article.minutes ? `${article.minutes} min` : null,
-                    article.reading ? "Reading" : null,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </span>
-              </Link>
-              {/* Shown on hover and keyboard focus where there is a pointer, always on touch */}
-              <SaveButton
-                articleId={article._id}
-                title={article.title}
-                onToggle={(saved) =>
-                  void toggleSaved(article._id, article.title, saved)
+          {results.map((article) => {
+            const meta = formatLibraryMeta({
+              kind: article.kind,
+              author: article.author,
+              source: article.source,
+              minutes: article.minutes,
+              bookProgress:
+                "bookProgress" in article ? article.bookProgress : undefined,
+              publishedAt: article.publishedAt,
+              reading: article.reading,
+            });
+            return (
+              <motion.li
+                key={article._id}
+                layout={reduced ? false : "position"}
+                exit={
+                  reduced ? { opacity: 0 } : { opacity: 0, x: 24, height: 0 }
                 }
-              />
-              <button
-                type="button"
-                data-nav-action="archive"
-                onClick={() => void archive(article._id, article.title)}
-                aria-label={`Archive ${article.title}`}
-                title="Archive"
-                className="ml-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-[var(--reader-muted)] hover:text-[var(--ink)] focus-visible:text-[var(--ink)] [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/row:opacity-100 [@media(hover:hover)]:group-focus-within/row:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100"
+                transition={{ duration: 0.24, ease: [0.2, 0.8, 0.2, 1] }}
+                data-nav-row
+                className="group/row list-row-surface -mx-2 flex items-center gap-3 overflow-hidden border-b border-[var(--reader-border)] px-2"
               >
-                <Archive size={16} />
-              </button>
-            </motion.li>
-          ))}
+                <Link
+                  href={`/read/${article._id}`}
+                  data-nav-item
+                  className="flex min-w-0 flex-1 items-start gap-3.5 py-3.5 pr-1 outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--reader-focus)]"
+                >
+                  <div className="min-w-0 flex-1">
+                    <span className="block line-clamp-2 font-serif text-[17px] sm:text-[18px] leading-snug">
+                      {article.title}
+                    </span>
+                    {article.excerpt && (
+                      <span className="mt-1 block line-clamp-2 text-[13.5px] leading-relaxed text-[var(--reader-fg-soft)]">
+                        {article.excerpt}
+                      </span>
+                    )}
+                    {meta && (
+                      <span className="mt-1 block truncate text-[12px] text-[var(--reader-muted)]">
+                        {meta}
+                      </span>
+                    )}
+                  </div>
+                  <LibraryThumbnail
+                    imageUrl={article.imageUrl}
+                    kind={article.kind}
+                    title={article.title}
+                  />
+                </Link>
+                {/* Shown on hover and keyboard focus where there is a pointer, always on touch */}
+                <div className="flex shrink-0 items-center">
+                  <SaveButton
+                    articleId={article._id}
+                    title={article.title}
+                    onToggle={(saved) =>
+                      void toggleSaved(article._id, article.title, saved)
+                    }
+                  />
+                  <button
+                    type="button"
+                    data-nav-action="archive"
+                    onClick={() => void archive(article._id, article.title)}
+                    aria-label={`Archive ${article.title}`}
+                    title="Archive"
+                    className="ml-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-[var(--reader-muted)] hover:text-[var(--ink)] focus-visible:text-[var(--ink)] [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/row:opacity-100 [@media(hover:hover)]:group-focus-within/row:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100"
+                  >
+                    <Archive size={16} />
+                  </button>
+                </div>
+              </motion.li>
+            );
+          })}
         </AnimatePresence>
       </ul>
       {status !== "Exhausted" && (

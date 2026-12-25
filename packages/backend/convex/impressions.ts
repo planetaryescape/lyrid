@@ -2,6 +2,8 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { ownedArticleCard as ownedArticle, requireArticle } from "./access";
 import { internalMutation, internalQuery, mutation, query } from "./functions";
+import { host } from "./lib/articleCard";
+import { bookCoverUrl, itemKind } from "./lib/shelfArticle";
 
 export const RATING_LABELS = [
   "Not for me",
@@ -107,11 +109,32 @@ export const listRecent = query({
     return Promise.all(
       kept.map(async (row) => {
         const article = await ownedArticle(ctx, row.articleId, ctx.readerId);
+        const kind = article ? itemKind(article) : "article";
+        const imageUrl =
+          article && kind === "book" && !article.imageUrl
+            ? await bookCoverUrl(
+                ctx,
+                ctx.readerId,
+                article._id,
+                article.imageUrl,
+              )
+            : article?.imageUrl;
         return {
           _id: row._id,
           articleId: row.articleId,
+          kind,
           title: article?.title ?? "Removed article",
           author: article?.author,
+          source: article
+            ? kind === "book"
+              ? `Book · ${article.bookUnitCount ?? 0} parts`
+              : kind === "pdf"
+                ? "PDF"
+                : host(article.url)
+            : undefined,
+          imageUrl,
+          publishedAt: article?.publishedAt,
+          estimatedReadMinutes: article?.estimatedReadMinutes,
           rating: row.rating,
           tags: row.tags,
           note: row.note,
