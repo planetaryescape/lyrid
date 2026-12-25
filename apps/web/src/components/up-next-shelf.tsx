@@ -3,7 +3,6 @@ import { api } from "@lyrid/backend/convex/_generated/api";
 import type { Id } from "@lyrid/backend/convex/_generated/dataModel";
 import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { Archive, Bookmark } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { InlineError } from "@/components/in-place";
@@ -12,6 +11,7 @@ import {
   type LibraryFilter,
   matchesLibraryFilter,
 } from "@/components/library-row";
+import { LibraryRowActions } from "@/components/library-row-actions";
 import { LibraryRowBody } from "@/components/library-row-body";
 import { deskScroller } from "@/lib/desk-scroll";
 import { useListKeys } from "@/lib/list-nav";
@@ -213,11 +213,13 @@ export function UpNextShelf({ filter = "all" }: { filter?: LibraryFilter }) {
                 key={article._id}
                 layout={reduced ? false : "position"}
                 exit={
-                  reduced ? { opacity: 0 } : { opacity: 0, x: 24, height: 0 }
+                  reduced
+                    ? { opacity: 0 }
+                    : { opacity: 0, x: 24, height: 0, overflow: "hidden" }
                 }
                 transition={{ duration: 0.24, ease: [0.2, 0.8, 0.2, 1] }}
                 data-nav-row
-                className="group/row list-row-surface -mx-2 overflow-hidden border-b border-[var(--reader-border)] px-2 py-3.5"
+                className="group/row list-row-surface relative -mx-2 border-b border-[var(--reader-border)] px-2 py-3.5"
               >
                 <LibraryRowBody
                   href={`/read/${article._id}`}
@@ -227,30 +229,14 @@ export function UpNextShelf({ filter = "all" }: { filter?: LibraryFilter }) {
                   kind={article.kind}
                   meta={meta}
                   actions={
-                    <>
-                      {/* Shown on hover and keyboard focus where there is a pointer, always on touch */}
-                      <div className="-my-1.5 -mr-2 flex shrink-0 items-center">
-                        <SaveButton
-                          articleId={article._id}
-                          title={article.title}
-                          onToggle={(saved) =>
-                            void toggleSaved(article._id, article.title, saved)
-                          }
-                        />
-                        <button
-                          type="button"
-                          data-nav-action="archive"
-                          onClick={() =>
-                            void archive(article._id, article.title)
-                          }
-                          aria-label={`Archive ${article.title}`}
-                          title="Archive"
-                          className="flex h-9 w-9 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-full text-[var(--reader-muted)] transition-[opacity,background-color,color] duration-150 hover:bg-[var(--reader-chip)] hover:text-[var(--ink)] focus-visible:bg-[var(--reader-chip)] focus-visible:text-[var(--ink)] [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/row:opacity-100 [@media(hover:hover)]:group-focus-within/row:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100"
-                        >
-                          <Archive size={15} strokeWidth={1.6} />
-                        </button>
-                      </div>
-                    </>
+                    <UpNextActions
+                      articleId={article._id}
+                      title={article.title}
+                      onToggle={(saved) =>
+                        void toggleSaved(article._id, article.title, saved)
+                      }
+                      onArchive={() => void archive(article._id, article.title)}
+                    />
                   }
                 />
               </motion.li>
@@ -275,38 +261,24 @@ export function UpNextShelf({ filter = "all" }: { filter?: LibraryFilter }) {
   );
 }
 
-function SaveButton({
+function UpNextActions({
   articleId,
   title,
   onToggle,
+  onArchive,
 }: {
   articleId: Id<"articles">;
   title: string;
   onToggle: (saved: boolean) => void;
+  onArchive: () => void;
 }) {
   const saved = useQuery(api.savedArticles.isSaved, { articleId });
   return (
-    <button
-      type="button"
-      disabled={saved === undefined}
-      onClick={() => {
-        if (saved !== undefined) onToggle(saved);
-      }}
-      data-nav-action="save"
-      aria-pressed={saved}
-      aria-label={`Save ${title} for later`}
-      title="Save for later"
-      className={`flex h-9 w-9 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-full transition-[opacity,background-color,color] duration-150 hover:bg-[var(--reader-chip)] hover:text-[var(--ink)] focus-visible:bg-[var(--reader-chip)] focus-visible:text-[var(--ink)] disabled:pointer-events-none ${
-        saved
-          ? "text-[var(--ink)]"
-          : "text-[var(--reader-muted)] [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/row:opacity-100 [@media(hover:hover)]:group-focus-within/row:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100"
-      }`}
-    >
-      <Bookmark
-        size={15}
-        strokeWidth={1.6}
-        fill={saved ? "currentColor" : "none"}
-      />
-    </button>
+    <LibraryRowActions
+      title={title}
+      saved={saved}
+      onToggleSave={onToggle}
+      onArchive={onArchive}
+    />
   );
 }

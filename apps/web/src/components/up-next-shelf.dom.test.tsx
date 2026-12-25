@@ -319,7 +319,15 @@ describe("Up next shelf", () => {
     expect(document.body.textContent).not.toContain("More");
   });
 
-  it("is reachable by keyboard and always shown on touch", async () => {
+  it("offers a menu per row where there is no margin", async () => {
+    await render();
+    const triggers = document.querySelectorAll(
+      'button[aria-label^="Actions for "]',
+    );
+    expect(triggers).toHaveLength(2);
+  });
+
+  it("is reachable by keyboard, revealed on row hover and focus", async () => {
     await render();
     const archive = document.querySelector<HTMLButtonElement>(
       'button[aria-label="Archive First piece"]',
