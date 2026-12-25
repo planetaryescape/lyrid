@@ -89,58 +89,54 @@ const press = (key: string) =>
     );
   });
 
-describe("Saved shelf", () => {
-  it("has a text Remove, not a bare cross, and removes nothing until confirmed", async () => {
-    await render();
-    expect(document.body.textContent).not.toContain("×");
-    const remove = document.querySelector<HTMLButtonElement>(
-      'button[aria-label="Remove First saved from saved articles"]',
+const trigger = () =>
+  document.querySelector<HTMLButtonElement>(
+    'button[aria-label="Remove First saved from saved articles"]',
+  );
+const item = () => document.querySelector<HTMLElement>('[role="menuitem"]');
+const openMenu = () =>
+  act(async () => {
+    trigger()?.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
     );
-    expect(remove?.textContent).toBe("Remove");
-    await act(async () => remove?.click());
-    expect(document.body.textContent).toContain("Remove from saved?");
+  });
+const choose = () => act(async () => item()?.click());
+
+describe("Saved shelf", () => {
+  it("removes nothing until the menu item is chosen", async () => {
+    await render();
+    await openMenu();
+    expect(item()?.textContent).toBe("Remove from saved");
     expect(state.calls).toEqual([]);
-    await act(async () => button("Keep")?.click());
-    expect(document.body.textContent).not.toContain("Remove from saved?");
+    await press("Escape");
+    expect(item()).toBeNull();
     expect(state.calls).toEqual([]);
   });
 
-  it("removes the article once confirmed", async () => {
+  it("removes the article once chosen", async () => {
     await render();
-    await act(async () =>
-      document
-        .querySelector<HTMLButtonElement>(
-          'button[aria-label="Remove First saved from saved articles"]',
-        )
-        ?.click(),
-    );
-    await act(async () => button("Remove")?.click());
+    await openMenu();
+    await choose();
     expect(state.calls).toEqual([
       { name: "savedArticles:unsave", args: { articleId: "a1" } },
     ]);
   });
 
-  it("asks from the s key and answers with the focused Remove", async () => {
+  it("opens from the s key with the item focused", async () => {
     await render();
     document.querySelector<HTMLElement>("[data-nav-item]")?.focus();
     await press("s");
-    expect(document.body.textContent).toContain("Remove from saved?");
-    expect(document.activeElement?.textContent).toBe("Remove");
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(document.activeElement?.textContent).toBe("Remove from saved");
     await press("Escape");
-    expect(document.body.textContent).not.toContain("Remove from saved?");
+    expect(item()).toBeNull();
   });
 
   it("shows a failed removal on the shelf with Retry, not a toast", async () => {
     state.fail = true;
     await render();
-    await act(async () =>
-      document
-        .querySelector<HTMLButtonElement>(
-          'button[aria-label="Remove First saved from saved articles"]',
-        )
-        ?.click(),
-    );
-    await act(async () => button("Remove")?.click());
+    await openMenu();
+    await choose();
     expect(state.toastError).not.toHaveBeenCalled();
     const alert = document.querySelector('[role="alert"]');
     expect(alert?.textContent).toContain("Couldn't remove “First saved”");

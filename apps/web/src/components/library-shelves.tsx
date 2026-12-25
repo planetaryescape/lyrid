@@ -7,7 +7,15 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { RATINGS } from "@/components/impression-panel";
 import { InlineError, Skeleton, SkeletonBar } from "@/components/in-place";
-import { ConfirmAction } from "@/components/settings-confirm";
+import {
+  formatLibraryMeta,
+  formatShortDate,
+  type LibraryFilter,
+  LibraryThumbnail,
+  matchesLibraryFilter,
+} from "@/components/library-row";
+import { SavedRowActions } from "@/components/library-row-actions";
+import { LibraryRowBody } from "@/components/library-row-body";
 import { deskScroller } from "@/lib/desk-scroll";
 import { navItems, useListKeys } from "@/lib/list-nav";
 import { invalidateTopicSearchCache } from "@/lib/use-topic-search";
@@ -43,28 +51,21 @@ export function StarRating({ rating }: { rating: number }) {
 const shelfEmpty = "py-10 text-center text-[13px] text-[var(--reader-muted)]";
 const rowClass =
   "list-row-surface -mx-2 flex items-start gap-4 border-b border-[var(--reader-border)] px-2 py-3.5 [content-visibility:auto] [contain-intrinsic-size:auto_96px]";
-const titleClass = "block font-serif text-[17px] sm:text-[18px] leading-snug";
+const titleClass = "font-serif text-[17px] sm:text-[18px] leading-snug";
 
-/** Author and length, then "Reading" once opened and "annotating" while the margin notes are still being written. */
+/** Author, source, length, date, and state for shelf rows. */
 function shelfMeta(article: {
+  kind?: "book" | "pdf" | "article";
   author?: string;
+  source?: string;
   estimatedReadMinutes?: number;
+  bookUnitCount?: number;
+  publishedAt?: number;
   annotationStatus?: string;
   extractionStatus?: string;
   reading?: boolean;
 }) {
-  return [
-    article.author,
-    article.extractionStatus === "pending"
-      ? "Fetching text…"
-      : article.extractionStatus === "failed"
-        ? "Original link only"
-        : formatReadTime(article.estimatedReadMinutes),
-    article.reading ? "Reading" : null,
-    article.annotationStatus === "pending" ? "annotating" : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  return formatLibraryMeta(article);
 }
 
 function Loading() {
@@ -129,24 +130,18 @@ const rowFor = (id: string) =>
   document.querySelector<HTMLElement>(`[data-saved-row="${id}"]`);
 
 /** Saved shelf: the list that used to be `/saved`, with Remove confirmed in place. */
-export function SavedShelf() {
+export function SavedShelf({ filter = "all" }: { filter?: LibraryFilter }) {
   const {
     results: saved,
     status,
     loadMore,
   } = usePaginatedQuery(api.savedArticles.page, {}, { initialNumItems: PAGE });
+  const visible = saved.filter((item) =>
+    matchesLibraryFilter(item.article.kind, filter),
+  );
   const unsave = useMutation(api.savedArticles.unsave);
-  const [confirming, setConfirming] = useState<string | null>(null);
   const [failed, setFailed] = useState<{ id: Id<"articles">; title: string }>();
   const [retrying, setRetrying] = useState(false);
-
-  // Opening the question puts focus on its Remove, so the keyboard can answer it
-  useEffect(() => {
-    if (confirming)
-      rowFor(confirming)
-        ?.querySelector<HTMLElement>('[role="group"] button')
-        ?.focus();
-  }, [confirming]);
 
   const remove = async (id: Id<"articles">, title: string) => {
     // Focus moves to the neighbour first so it never falls to <body>
@@ -164,23 +159,30 @@ export function SavedShelf() {
     }
   };
 
-  // `s` asks the question for the focused row; Enter on Remove answers it
+  // `s` opens the focused row's menu from the keyboard; Enter answers it
   useListKeys(
     {
       s: () => {
-        const id = (
-          document.activeElement as HTMLElement | null
-        )?.closest<HTMLElement>("[data-saved-row]")?.dataset.savedRow;
-        if (!id) return false;
-        setConfirming(id);
+        const trigger = document.activeElement
+          ?.closest("[data-saved-row]")
+          ?.querySelector<HTMLElement>("[data-saved-trigger]");
+        if (!trigger) return false;
+        trigger.focus();
+        trigger.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+        );
         return true;
       },
     },
     [["s", "Remove from saved"]],
   );
   if (status === "LoadingFirstPage") return <Loading />;
-  if (saved.length === 0 && status === "Exhausted")
-    return <p className={shelfEmpty}>No saved articles yet.</p>;
+  if (visible.length === 0 && status === "Exhausted")
+    return (
+      <p className={shelfEmpty}>
+        {filter === "books" ? "No saved books yet." : "No saved articles yet."}
+      </p>
+    );
   return (
     <>
       {failed && (
@@ -196,42 +198,34 @@ export function SavedShelf() {
           />
         </div>
       )}
-      <ul className="border-t border-[var(--reader-border)]">
-        {saved.map((item) => {
+      <ul className="mt-4 border-t border-[var(--reader-border)]">
+        {visible.map((item) => {
           const { article } = item;
           return (
             <li
               key={item._id}
               data-nav-row
               data-saved-row={article._id}
-              className={rowClass}
+              className="group/row list-row-surface relative -mx-2 !rounded-none border-b border-[var(--reader-border)] px-2 py-3.5"
             >
-              <div className="min-w-0 flex-1">
-                <Link
-                  href={`/read/${article._id}`}
-                  data-nav-item
-                  className={cn(titleClass, "line-clamp-2")}
-                >
-                  {article.title}
-                </Link>
-                <span className="mt-0.5 block text-[12px] text-[var(--reader-muted)]">
-                  {shelfMeta(article)}
-                </span>
-              </div>
-              <ConfirmAction
-                label="Remove"
-                ariaLabel={`Remove ${article.title} from saved articles`}
-                question="Remove from saved?"
-                confirmLabel="Remove"
-                open={confirming === article._id}
-                onOpenChange={(open) => {
-                  setConfirming(open ? article._id : null);
-                  if (!open)
-                    rowFor(article._id)
-                      ?.querySelector<HTMLElement>("[data-nav-item]")
-                      ?.focus();
-                }}
-                onConfirm={() => void remove(article._id, article.title)}
+              <LibraryRowBody
+                href={`/read/${article._id}`}
+                title={article.title}
+                excerpt={article.excerpt}
+                imageUrl={article.imageUrl}
+                kind={article.kind}
+                meta={shelfMeta(article)}
+                actions={
+                  <SavedRowActions
+                    title={article.title}
+                    onRemove={() => void remove(article._id, article.title)}
+                    onDismiss={() =>
+                      rowFor(article._id)
+                        ?.querySelector<HTMLElement>("[data-nav-item]")
+                        ?.focus()
+                    }
+                  />
+                }
               />
             </li>
           );
@@ -243,33 +237,52 @@ export function SavedShelf() {
 }
 
 /** Loved shelf: articles you hearted, newest first as the query returns them. */
-export function LovedShelf() {
+export function LovedShelf({ filter = "all" }: { filter?: LibraryFilter }) {
   const {
     results: loved,
     status,
     loadMore,
   } = usePaginatedQuery(api.lovedArticles.page, {}, { initialNumItems: PAGE });
+  const visible = loved.filter((item) =>
+    matchesLibraryFilter(item.article.kind, filter),
+  );
   useListKeys();
   if (status === "LoadingFirstPage") return <Loading />;
-  if (loved.length === 0 && status === "Exhausted")
-    return <p className={shelfEmpty}>No loved articles yet.</p>;
+  if (visible.length === 0 && status === "Exhausted")
+    return (
+      <p className={shelfEmpty}>
+        {filter === "books" ? "No loved books yet." : "No loved articles yet."}
+      </p>
+    );
   return (
     <>
-      <ul className="border-t border-[var(--reader-border)]">
-        {loved.map((item) => (
+      <ul className="mt-4 border-t border-[var(--reader-border)]">
+        {visible.map((item) => (
           <li key={item._id} className={rowClass}>
-            <div className="min-w-0 flex-1">
-              <Link
-                href={`/read/${item.article._id}`}
-                data-nav-item
-                className={titleClass}
-              >
-                {item.article.title}
-              </Link>
-              <span className="mt-0.5 block text-[12px] text-[var(--reader-muted)]">
-                {shelfMeta(item.article)}
-              </span>
-            </div>
+            <Link
+              href={`/read/${item.article._id}`}
+              data-nav-item
+              className="flex min-w-0 flex-1 items-start gap-3.5 outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--reader-focus)]"
+            >
+              <div className="min-w-0 flex-1">
+                <span className={cn(titleClass, "line-clamp-2")}>
+                  {item.article.title}
+                </span>
+                {item.article.excerpt && (
+                  <span className="mt-1 line-clamp-2 text-[13.5px] leading-relaxed text-[var(--reader-fg-soft)]">
+                    {item.article.excerpt}
+                  </span>
+                )}
+                <span className="mt-1 block truncate text-[12px] text-[var(--reader-muted)]">
+                  {shelfMeta(item.article)}
+                </span>
+              </div>
+              <LibraryThumbnail
+                imageUrl={item.article.imageUrl}
+                kind={item.article.kind}
+                title={item.article.title}
+              />
+            </Link>
           </li>
         ))}
       </ul>
@@ -279,40 +292,69 @@ export function LovedShelf() {
 }
 
 /** Finished shelf: your impressions, each with its stars, tags and what stayed with you. */
-export function FinishedShelf() {
+export function FinishedShelf({ filter = "all" }: { filter?: LibraryFilter }) {
   const impressions = useQuery(api.impressions.listRecent, {});
   useListKeys();
   if (impressions === undefined) return <Loading />;
-  if (impressions.length === 0)
+  const visible = impressions.filter((item) =>
+    matchesLibraryFilter(item.kind, filter),
+  );
+  if (visible.length === 0)
     return (
       <p className="mt-3 max-w-xl text-[13px] leading-relaxed text-[var(--reader-muted)]">
-        Rate articles at the end of each read, or with the star at the top. Your
-        ratings and what stayed with you gather here, and the librarian uses
-        them.
+        {filter === "books"
+          ? "No finished books yet."
+          : filter === "articles"
+            ? "No finished articles yet."
+            : "Rate articles at the end of each read, or with the star at the top. Your ratings and what stayed with you gather here, and the librarian uses them."}
       </p>
     );
   return (
-    <ul className="border-t border-[var(--reader-border)]">
-      {impressions.map((item) => (
-        <li key={item._id} className={cn(rowClass, "flex-col gap-1.5")}>
-          <Link
-            href={`/read/${item.articleId}`}
-            data-nav-item
-            className={titleClass}
-          >
-            {item.title}
-          </Link>
-          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-[var(--reader-muted)]">
-            {item.rating ? <StarRating rating={item.rating} /> : null}
-            {item.tags.length > 0 && <span>{item.tags.join(", ")}</span>}
-          </p>
-          {item.note && (
-            <p className="font-sans text-[14px] leading-[1.55] text-[var(--pencil)] line-clamp-2">
-              “{item.note}”
-            </p>
-          )}
-        </li>
-      ))}
+    <ul className="mt-4 border-t border-[var(--reader-border)]">
+      {visible.map((item) => {
+        const meta = [
+          item.author,
+          item.source,
+          formatReadTime(item.estimatedReadMinutes),
+          formatShortDate(item.publishedAt),
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        return (
+          <li key={item._id} className={rowClass}>
+            <div className="flex min-w-0 flex-1 items-start gap-3.5">
+              <div className="min-w-0 flex-1 space-y-1">
+                <Link
+                  href={`/read/${item.articleId}`}
+                  data-nav-item
+                  className={cn(titleClass, "line-clamp-2")}
+                >
+                  {item.title}
+                </Link>
+                {meta && (
+                  <p className="truncate text-[12px] text-[var(--reader-muted)]">
+                    {meta}
+                  </p>
+                )}
+                <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-[var(--reader-muted)]">
+                  {item.rating ? <StarRating rating={item.rating} /> : null}
+                  {item.tags.length > 0 && <span>{item.tags.join(", ")}</span>}
+                </p>
+                {item.note && (
+                  <p className="font-sans text-[14px] leading-[1.55] text-[var(--pencil)] line-clamp-2">
+                    “{item.note}”
+                  </p>
+                )}
+              </div>
+              <LibraryThumbnail
+                imageUrl={item.imageUrl}
+                kind={item.kind}
+                title={item.title}
+              />
+            </div>
+          </li>
+        );
+      })}
     </ul>
   );
 }

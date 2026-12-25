@@ -192,4 +192,72 @@ describe("Up next, a page at a time", () => {
     expect(reading[ids.opened]).toBe(true);
     expect(reading[ids.unopened]).toBe(false);
   });
+
+  it("filters Up next by kind (articles vs books) and includes imageUrl, publishedAt, and bookProgress", async () => {
+    const f = await secondReaderTest(modules);
+    const ids = await f.t.run(async (ctx) => {
+      const articleId = await ctx.db.insert("articles", {
+        ...row("default_user", 1, "annotated"),
+        author: "Ada Lovelace",
+        imageUrl: "https://example.com/og.jpg",
+        publishedAt: Date.UTC(2025, 4, 10),
+        excerpt: "Notes on the Analytical Engine.",
+      });
+      const bookArticleId = await ctx.db.insert("articles", {
+        ...row("default_user", 2, "deferred"),
+        title: "Writing An Interpreter In Go",
+        author: "Thorsten Ball",
+        bookUnitCount: 21,
+        content: undefined,
+        extractionStatus: "extracted" as const,
+        annotationStatus: "pending" as const,
+      });
+      await ctx.db.insert("books", {
+        userId: "default_user",
+        articleId: bookArticleId,
+        unitCount: 21,
+        finishedThrough: 2,
+        furthestUnit: 4,
+        furthestScroll: 0.4,
+        finished: false,
+        createdAt: 100,
+      });
+      return { articleId, bookArticleId };
+    });
+
+    const all = await f.owner.query(api.home.upNextPage, {
+      paginationOpts: { numItems: 8, cursor: null },
+    });
+    expect(all.page.map((item) => item._id)).toEqual([
+      ids.bookArticleId,
+      ids.articleId,
+    ]);
+    expect(all.page[0]).toMatchObject({
+      kind: "book",
+      author: "Thorsten Ball",
+      bookProgress: { finishedThrough: 2, furthestUnit: 4, unitCount: 21 },
+    });
+    expect(all.page[1]).toMatchObject({
+      kind: "article",
+      author: "Ada Lovelace",
+      imageUrl: "https://example.com/og.jpg",
+      publishedAt: Date.UTC(2025, 4, 10),
+      excerpt: "Notes on the Analytical Engine.",
+    });
+
+    const onlyArticles = await f.owner.query(api.home.upNextPage, {
+      paginationOpts: { numItems: 8, cursor: null },
+      kind: "articles",
+    });
+    expect(onlyArticles.page.map((item) => item._id)).toEqual([ids.articleId]);
+
+    const onlyBooks = await f.owner.query(api.home.upNextPage, {
+      paginationOpts: { numItems: 8, cursor: null },
+      kind: "books",
+    });
+    expect(onlyBooks.page.map((item) => item._id)).toEqual([ids.bookArticleId]);
+
+    const counts = await f.owner.query(api.home.counts, {});
+    expect(counts.books).toBe(1);
+  });
 });

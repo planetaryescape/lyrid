@@ -314,12 +314,31 @@ describe("Up next shelf", () => {
     expect(state.loadMore).toHaveBeenCalledWith(8);
   });
 
+  it("keeps paging past an empty page", async () => {
+    state.overview = { upNext: [] };
+    state.status = "CanLoadMore";
+    await render();
+    const more = Array.from(document.querySelectorAll("button")).find(
+      (button) => button.textContent === "More",
+    );
+    await act(async () => more?.click());
+    expect(state.loadMore).toHaveBeenCalledWith(8);
+  });
+
   it("has no More once every article is listed", async () => {
     await render();
     expect(document.body.textContent).not.toContain("More");
   });
 
-  it("is reachable by keyboard and always shown on touch", async () => {
+  it("offers a menu per row where there is no margin", async () => {
+    await render();
+    const triggers = document.querySelectorAll(
+      'button[aria-label^="Actions for "]',
+    );
+    expect(triggers).toHaveLength(2);
+  });
+
+  it("is reachable by keyboard, revealed on row hover and focus", async () => {
     await render();
     const archive = document.querySelector<HTMLButtonElement>(
       'button[aria-label="Archive First piece"]',

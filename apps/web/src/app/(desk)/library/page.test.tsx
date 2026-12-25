@@ -6,6 +6,7 @@ import LibraryPage from "./page";
 
 const shelf = vi.hoisted(() => ({
   value: null as string | null,
+  type: null as string | null,
   topic: null as string | null,
   countsReady: true,
 }));
@@ -15,6 +16,7 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => {
     const params = new URLSearchParams();
     if (shelf.value) params.set("shelf", shelf.value);
+    if (shelf.type) params.set("type", shelf.type);
     if (shelf.topic) params.set("topic", shelf.topic);
     return params;
   },
@@ -24,7 +26,7 @@ vi.mock("convex/react", () => ({
   useQuery: (ref: unknown) => {
     switch (getFunctionName(ref as Parameters<typeof getFunctionName>[0])) {
       case "home:counts":
-        return { waiting: 130, upNext: [], countsReady: true };
+        return { waiting: 130, books: 5, upNext: [], countsReady: true };
       case "articleMetadata:counts":
         return shelf.countsReady
           ? { ready: true, saved: 1, loved: 4 }
@@ -89,6 +91,7 @@ vi.mock("convex/react", () => ({
 describe("Library shelves", () => {
   beforeEach(() => {
     shelf.value = null;
+    shelf.type = null;
     shelf.topic = null;
     shelf.countsReady = true;
   });
@@ -148,5 +151,23 @@ describe("Library shelves", () => {
     expect(html.match(/text-\[var\(--pen\)\]/g)).toHaveLength(3);
     expect(html.match(/text-\[var\(--ink-muted\)\]/g)).toHaveLength(2);
     expect(html).toContain("It stayed");
+  });
+
+  it("renders All, Articles, and Books type filters and preserves active shelf & type in links", () => {
+    const html = renderToStaticMarkup(<LibraryPage />);
+    const filterNav =
+      html.match(/aria-label="Filter by type"[\s\S]*?<\/div>/)?.[0] ?? "";
+    expect(filterNav).toContain('href="/library" aria-current="true"');
+    expect(filterNav).toContain('href="/library?type=articles"');
+    expect(filterNav).toContain('href="/library?type=books"');
+    expect(filterNav).toContain(">5<");
+
+    shelf.value = "saved";
+    shelf.type = "books";
+    const savedBooksHtml = renderToStaticMarkup(<LibraryPage />);
+    expect(savedBooksHtml).toContain(
+      'href="/library?shelf=saved&amp;type=books" aria-current="page"',
+    );
+    expect(savedBooksHtml).toContain("No saved books yet.");
   });
 });
