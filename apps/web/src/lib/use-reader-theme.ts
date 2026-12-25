@@ -1,8 +1,8 @@
 "use client";
 import {
-  useReaderTheme as applyReaderTheme,
   desiredColorScheme,
   type ReaderSettings,
+  resolveReaderTheme,
 } from "@planetaryescape/reader";
 import { useTheme } from "next-themes";
 import { useEffect } from "react";
@@ -19,7 +19,17 @@ export function useReaderTheme(settings: ReaderSettings) {
     if (theme !== desired) setTheme(desired);
   }, [settings.theme, theme, setTheme]);
 
-  applyReaderTheme(settings, resolvedTheme === "dark" ? "dark" : "light");
+  // The theme stays on <html> when a screen unmounts. The package's hook takes it
+  // off, which flashes the light default until the next screen puts one back.
+  useEffect(() => {
+    const html = document.documentElement;
+    html.dataset.readerTheme = resolveReaderTheme(
+      settings.theme,
+      resolvedTheme === "dark" ? "dark" : "light",
+    );
+    html.dataset.pen = settings.pen;
+    html.dataset.highlighter = settings.highlighter;
+  }, [settings.theme, settings.pen, settings.highlighter, resolvedTheme]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-read computed --reader-bg after theme changes
   useEffect(() => {
