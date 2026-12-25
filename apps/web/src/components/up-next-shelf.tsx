@@ -218,25 +218,20 @@ export function UpNextShelf({ filter = "all" }: { filter?: LibraryFilter }) {
                 }
                 transition={{ duration: 0.24, ease: [0.2, 0.8, 0.2, 1] }}
                 data-nav-row
-                className="group/row list-row-surface -mx-2 flex flex-col sm:flex-row sm:items-center sm:gap-3 overflow-hidden border-b border-[var(--reader-border)] px-2"
+                className="group/row list-row-surface -mx-2 overflow-hidden border-b border-[var(--reader-border)] px-2 py-3.5"
               >
                 <Link
                   href={`/read/${article._id}`}
                   data-nav-item
-                  className="flex min-w-0 flex-1 items-start gap-3.5 pt-3.5 pb-1.5 sm:py-3.5 pr-1 outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--reader-focus)]"
+                  className="flex items-start gap-4 outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--reader-focus)]"
                 >
                   <div className="min-w-0 flex-1">
-                    <span className="block line-clamp-2 font-serif text-[17px] sm:text-[18px] leading-snug">
+                    <span className="line-clamp-2 font-serif text-[17px] sm:text-[18px] leading-snug">
                       {article.title}
                     </span>
                     {article.excerpt && (
-                      <span className="mt-1 block line-clamp-2 text-[13.5px] leading-relaxed text-[var(--reader-fg-soft)]">
+                      <span className="mt-1 line-clamp-2 text-[13.5px] leading-relaxed text-[var(--reader-fg-soft)]">
                         {article.excerpt}
-                      </span>
-                    )}
-                    {meta && (
-                      <span className="mt-1 block truncate text-[12px] text-[var(--reader-muted)]">
-                        {meta}
                       </span>
                     )}
                   </div>
@@ -246,25 +241,30 @@ export function UpNextShelf({ filter = "all" }: { filter?: LibraryFilter }) {
                     title={article.title}
                   />
                 </Link>
-                {/* Shown on hover and keyboard focus where there is a pointer, always on touch */}
-                <div className="flex shrink-0 items-center justify-end pb-1.5 sm:pb-0">
-                  <SaveButton
-                    articleId={article._id}
-                    title={article.title}
-                    onToggle={(saved) =>
-                      void toggleSaved(article._id, article.title, saved)
-                    }
-                  />
-                  <button
-                    type="button"
-                    data-nav-action="archive"
-                    onClick={() => void archive(article._id, article.title)}
-                    aria-label={`Archive ${article.title}`}
-                    title="Archive"
-                    className="ml-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-[var(--reader-muted)] hover:text-[var(--ink)] focus-visible:text-[var(--ink)] [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/row:opacity-100 [@media(hover:hover)]:group-focus-within/row:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100"
-                  >
-                    <Archive size={16} />
-                  </button>
+                <div className="mt-2 flex items-center justify-between gap-3">
+                  <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--reader-muted)]">
+                    {meta}
+                  </span>
+                  {/* Shown on hover and keyboard focus where there is a pointer, always on touch */}
+                  <div className="-my-1.5 -mr-2 flex shrink-0 items-center">
+                    <SaveButton
+                      articleId={article._id}
+                      title={article.title}
+                      onToggle={(saved) =>
+                        void toggleSaved(article._id, article.title, saved)
+                      }
+                    />
+                    <button
+                      type="button"
+                      data-nav-action="archive"
+                      onClick={() => void archive(article._id, article.title)}
+                      aria-label={`Archive ${article.title}`}
+                      title="Archive"
+                      className="flex h-9 w-9 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-full text-[var(--reader-muted)] transition-[opacity,background-color,color] duration-150 hover:bg-[var(--reader-chip)] hover:text-[var(--ink)] focus-visible:bg-[var(--reader-chip)] focus-visible:text-[var(--ink)] [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/row:opacity-100 [@media(hover:hover)]:group-focus-within/row:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100"
+                    >
+                      <Archive size={15} strokeWidth={1.6} />
+                    </button>
+                  </div>
                 </div>
               </motion.li>
             );
@@ -309,9 +309,17 @@ function SaveButton({
       aria-pressed={saved}
       aria-label={`Save ${title} for later`}
       title="Save for later"
-      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-[var(--reader-muted)] hover:text-[var(--ink)] focus-visible:text-[var(--ink)] [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/row:opacity-100 [@media(hover:hover)]:group-focus-within/row:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100"
+      className={`flex h-9 w-9 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-full transition-[opacity,background-color,color] duration-150 hover:bg-[var(--reader-chip)] hover:text-[var(--ink)] focus-visible:bg-[var(--reader-chip)] focus-visible:text-[var(--ink)] disabled:pointer-events-none ${
+        saved
+          ? "text-[var(--ink)]"
+          : "text-[var(--reader-muted)] [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/row:opacity-100 [@media(hover:hover)]:group-focus-within/row:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100"
+      }`}
     >
-      <Bookmark size={16} fill={saved ? "currentColor" : "none"} />
+      <Bookmark
+        size={15}
+        strokeWidth={1.6}
+        fill={saved ? "currentColor" : "none"}
+      />
     </button>
   );
 }

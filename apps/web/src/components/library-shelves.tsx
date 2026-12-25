@@ -50,7 +50,7 @@ export function StarRating({ rating }: { rating: number }) {
 const shelfEmpty = "py-10 text-center text-[13px] text-[var(--reader-muted)]";
 const rowClass =
   "list-row-surface -mx-2 flex items-start gap-4 border-b border-[var(--reader-border)] px-2 py-3.5 [content-visibility:auto] [contain-intrinsic-size:auto_96px]";
-const titleClass = "block font-serif text-[17px] sm:text-[18px] leading-snug";
+const titleClass = "font-serif text-[17px] sm:text-[18px] leading-snug";
 
 /** Author, source, length, date, and state for shelf rows. */
 function shelfMeta(article: {
@@ -215,25 +215,22 @@ export function SavedShelf({ filter = "all" }: { filter?: LibraryFilter }) {
               key={item._id}
               data-nav-row
               data-saved-row={article._id}
-              className={rowClass}
+              className="list-row-surface -mx-2 border-b border-[var(--reader-border)] px-2 py-3.5 [content-visibility:auto] [contain-intrinsic-size:auto_96px]"
             >
               <Link
                 href={`/read/${article._id}`}
                 data-nav-item
-                className="flex min-w-0 flex-1 items-start gap-3.5 outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--reader-focus)]"
+                className="flex items-start gap-4 outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--reader-focus)]"
               >
                 <div className="min-w-0 flex-1">
                   <span className={cn(titleClass, "line-clamp-2")}>
                     {article.title}
                   </span>
                   {article.excerpt && (
-                    <span className="mt-1 block line-clamp-2 text-[13.5px] leading-relaxed text-[var(--reader-fg-soft)]">
+                    <span className="mt-1 line-clamp-2 text-[13.5px] leading-relaxed text-[var(--reader-fg-soft)]">
                       {article.excerpt}
                     </span>
                   )}
-                  <span className="mt-1 block truncate text-[12px] text-[var(--reader-muted)]">
-                    {shelfMeta(article)}
-                  </span>
                 </div>
                 <LibraryThumbnail
                   imageUrl={article.imageUrl}
@@ -241,21 +238,28 @@ export function SavedShelf({ filter = "all" }: { filter?: LibraryFilter }) {
                   title={article.title}
                 />
               </Link>
-              <ConfirmAction
-                label="Remove"
-                ariaLabel={`Remove ${article.title} from saved articles`}
-                question="Remove from saved?"
-                confirmLabel="Remove"
-                open={confirming === article._id}
-                onOpenChange={(open) => {
-                  setConfirming(open ? article._id : null);
-                  if (!open)
-                    rowFor(article._id)
-                      ?.querySelector<HTMLElement>("[data-nav-item]")
-                      ?.focus();
-                }}
-                onConfirm={() => void remove(article._id, article.title)}
-              />
+              <div className="mt-2 flex items-center justify-between gap-3">
+                <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--reader-muted)]">
+                  {shelfMeta(article)}
+                </span>
+                <div className="shrink-0">
+                  <ConfirmAction
+                    label="Remove"
+                    ariaLabel={`Remove ${article.title} from saved articles`}
+                    question="Remove from saved?"
+                    confirmLabel="Remove"
+                    open={confirming === article._id}
+                    onOpenChange={(open) => {
+                      setConfirming(open ? article._id : null);
+                      if (!open)
+                        rowFor(article._id)
+                          ?.querySelector<HTMLElement>("[data-nav-item]")
+                          ?.focus();
+                    }}
+                    onConfirm={() => void remove(article._id, article.title)}
+                  />
+                </div>
+              </div>
             </li>
           );
         })}
@@ -298,7 +302,7 @@ export function LovedShelf({ filter = "all" }: { filter?: LibraryFilter }) {
                   {item.article.title}
                 </span>
                 {item.article.excerpt && (
-                  <span className="mt-1 block line-clamp-2 text-[13.5px] leading-relaxed text-[var(--reader-fg-soft)]">
+                  <span className="mt-1 line-clamp-2 text-[13.5px] leading-relaxed text-[var(--reader-fg-soft)]">
                     {item.article.excerpt}
                   </span>
                 )}
