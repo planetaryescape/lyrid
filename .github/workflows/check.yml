@@ -43,3 +43,5 @@ jobs:
       - run: mkdir -p .turbo/cache && find .turbo/cache -type f -mmin +10080 -delete
       - run: bun run check
       - run: bun run build
+        env:
+          SKIP_BUILD_TYPECHECK: "1"

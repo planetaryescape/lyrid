@@ -2,7 +2,42 @@ diff --git a/dist/index.js b/dist/index.js
 index 4aaed44325732f08b6fa1857011e68e10134f9c9..cf50af8174c2a2c840c182eeb9b019eb07a48bb8 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -678,6 +678,8 @@ function evaluateSearchFilter(document, filter) {
+@@ -30,6 +30,7 @@
+ class DatabaseFake {
+     _componentPath;
+     _documents = {};
++    _committedIds = new Map();
+     _storage = {};
+     _nextQueryId = 1;
+     _nextDocId = 10000;
+@@ -201,11 +202,17 @@
+         for (const [id, write] of Object.entries(lastWrites)) {
+             const _id = id;
+             if (this._writes.length === 0) {
++                const table = tableNameFromId(_id);
+                 if (write === null) {
+                     delete this._documents[_id];
++                    this._committedIds.get(table)?.delete(_id);
+                 }
+                 else {
+                     this._documents[_id] = write;
++                    if (!this._committedIds.has(table)) {
++                        this._committedIds.set(table, new Set());
++                    }
++                    this._committedIds.get(table).add(_id);
+                 }
+             }
+             else {
+@@ -391,7 +398,7 @@
+     }
+     _iterateDocs(tableName, callback) {
+         const isInTable = (id) => tableNameFromId(id) === tableName;
+-        const ids = new Set(Object.keys(this._documents).filter(isInTable));
++        const ids = new Set(this._committedIds.get(tableName));
+         for (let i = 0; i < this._writes.length; i++) {
+             for (const id of Object.keys(this._writes[i]).filter(isInTable)) {
+                 ids.add(id);
+@@ -678,6 +685,8 @@ function evaluateSearchFilter(document, filter) {
                  .toLowerCase()
                  .split(/\s+/)
                  .filter((term) => term.length > 0);
