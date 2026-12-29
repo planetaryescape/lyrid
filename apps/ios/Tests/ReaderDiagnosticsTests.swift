@@ -181,6 +181,12 @@ final class ReaderDiagnosticsTests: XCTestCase {
     XCTAssertFalse(first.reused)
     XCTAssertFalse(first.view.scrollsToTop)
     XCTAssertFalse(first.view.isScrollEnabled)
+    first.view.textContainer.exclusionPaths = [
+      UIBezierPath(rect: CGRect(x: 0, y: 0, width: 20, height: 20))
+    ]
+    let initial = UILabel()
+    initial.tag = Typesetter.initialTag
+    first.view.addSubview(initial)
     pool.enqueue(first.view)
     XCTAssertEqual(pool.idleCount, 1)
     let second = pool.dequeue()
@@ -201,13 +207,42 @@ final class ReaderDiagnosticsTests: XCTestCase {
     XCTAssertFalse(first.reused)
     XCTAssertEqual(first.view.numberOfLines, 0)
     XCTAssertTrue(first.view.isUserInteractionEnabled)
+    first.view.attributedText = NSAttributedString(string: "Old paragraph")
     pool.enqueue(first.view)
     XCTAssertEqual(pool.idleCount, 1)
     let second = pool.dequeue()
     XCTAssertTrue(second.reused)
     XCTAssertTrue(second.view === first.view)
+    XCTAssertNil(second.view.attributedText)
     pool.enqueue(second.view)
     PassageTextPool.shared.drain()
     XCTAssertEqual(pool.idleCount, 0)
+  }
+
+  @MainActor func testDrainStopsPrewarmFromRefillingThePool() async {
+    let pool = PassageTextPool.shared
+    pool.drain()
+    pool.prewarm(count: 4)
+    pool.drain()
+    for _ in 0..<20 { await Task.yield() }
+    XCTAssertEqual(pool.idleCount, 0)
+    pool.prewarm(count: 2)
+    for _ in 0..<20 { await Task.yield() }
+    XCTAssertEqual(pool.idleCount, 2)
+    pool.drain()
+  }
+
+  @MainActor func testLayoutCacheEvictsOldestEntryWhenFull() {
+    let cache = PassageLayoutCache()
+    func key(_ i: Int) -> PassageLayoutCache.Key {
+      .init(
+        line: "line \(i)", look: nil, choice: TypeChoice(), size: 17, opening: false,
+        isLabel: true, width: 320)
+    }
+    for i in 0...400 { cache.store(CGSize(width: 320, height: CGFloat(i)), for: key(i)) }
+    XCTAssertEqual(cache.count, 400)
+    XCTAssertNil(cache.size(for: key(0)))
+    XCTAssertEqual(cache.size(for: key(1))?.height, 1)
+    XCTAssertEqual(cache.size(for: key(400))?.height, 400)
   }
 }

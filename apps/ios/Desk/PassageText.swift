@@ -32,7 +32,7 @@ struct SpokenLine: Equatable {
   static let shared = PassageTextPool()
   private var idle = [UITextView]()
   private let maxCapacity = 28
-  private var prewarming = false
+  private var prewarmTask: Task<Void, Never>?
 
   var idleCount: Int { idle.count }
 
@@ -56,19 +56,20 @@ struct SpokenLine: Equatable {
 
   func prewarm(count: Int = 10) {
     let target = min(count, maxCapacity)
-    guard !prewarming, idle.count < target else { return }
-    prewarming = true
-    Task { @MainActor [weak self] in
-      defer { self?.prewarming = false }
-      while let self, self.idle.count < target {
+    guard prewarmTask == nil, idle.count < target else { return }
+    prewarmTask = Task { @MainActor [weak self] in
+      defer { if !Task.isCancelled { self?.prewarmTask = nil } }
+      while let self, !Task.isCancelled, self.idle.count < target {
         await Task.yield()
-        guard self.idle.count < target else { break }
+        guard !Task.isCancelled, self.idle.count < target else { break }
         self.idle.append(Self.makeConfiguredTextView())
       }
     }
   }
 
   func drain() {
+    prewarmTask?.cancel()
+    prewarmTask = nil
     idle.removeAll()
     PassageLabelPool.shared.drain()
     PassageLayoutCache.shared.clear()
@@ -105,16 +106,27 @@ struct SpokenLine: Equatable {
   }
 
   private var entries = [Key: CGSize]()
+  private var order = [Key]()
   private let maxEntries = 400
+
+  var count: Int { entries.count }
 
   func size(for key: Key) -> CGSize? { entries[key] }
 
   func store(_ size: CGSize, for key: Key) {
-    if entries.count >= maxEntries { entries.removeAll(keepingCapacity: true) }
+    if entries[key] == nil {
+      if entries.count >= maxEntries, !order.isEmpty {
+        entries.removeValue(forKey: order.removeFirst())
+      }
+      order.append(key)
+    }
     entries[key] = size
   }
 
-  func clear() { entries.removeAll() }
+  func clear() {
+    entries.removeAll()
+    order.removeAll()
+  }
 }
 
 /// Recycles lightweight UILabel instances for non-selecting paragraphs during 120 Hz scrolling,
@@ -140,6 +152,7 @@ struct SpokenLine: Equatable {
   }
 
   func enqueue(_ label: UILabel) {
+    label.attributedText = nil
     if idle.count < maxCapacity {
       idle.append(label)
     }
@@ -326,9 +339,15 @@ struct PassageDisplayLabel: UIViewRepresentable {
       container.lineBreakMode = label.lineBreakMode
       layout.addTextContainer(container)
       storage.addLayoutManager(layout)
-      var fraction: CGFloat = 0
-      let index = layout.characterIndex(
-        for: point, in: container, fractionOfDistanceBetweenInsertionPoints: &fraction)
+      let used = layout.usedRect(for: container)
+      let inset = max(0, (label.bounds.height - used.height) / 2)
+      let adjusted = CGPoint(x: point.x, y: point.y - inset)
+      let glyph = layout.glyphIndex(
+        for: adjusted, in: container, fractionOfDistanceThroughGlyph: nil)
+      let glyphRect = layout.boundingRect(
+        forGlyphRange: NSRange(location: glyph, length: 1), in: container)
+      guard glyphRect.insetBy(dx: -8, dy: -8).contains(adjusted) else { return nil }
+      let index = layout.characterIndexForGlyph(at: glyph)
       guard index < attributed.length else { return nil }
       for span in spans where span.style.link != nil {
         if index >= span.start && index < span.start + span.length,
@@ -447,7 +466,13 @@ struct PassageText: UIViewRepresentable {
   func updateUIView(_ view: UITextView, context: Context) {
     let previous = context.coordinator.item
     context.coordinator.item = self
-    defer { context.coordinator.track(speaking, progress: progress, in: view) }
+    defer {
+      context.coordinator.track(speaking, progress: progress, in: view)
+      if let point = initialSelectionPoint, !context.coordinator.appliedInitialSelection {
+        context.coordinator.appliedInitialSelection = true
+        context.coordinator.applyInitialSelection(at: point, in: view)
+      }
+    }
     guard !context.coordinator.configured || !previous.same(as: self) else {
       ReaderDiagnostics.shared.recordPassageUpdate(rebuilt: false)
       return
@@ -468,10 +493,6 @@ struct PassageText: UIViewRepresentable {
     place(initial: view)
     context.coordinator.contentRevision += 1
     context.coordinator.cachedSize = nil
-    if let point = initialSelectionPoint, !context.coordinator.appliedInitialSelection {
-      context.coordinator.appliedInitialSelection = true
-      context.coordinator.applyInitialSelection(at: point, in: view)
-    }
   }
 
   private func same(as other: Self) -> Bool {
@@ -585,7 +606,18 @@ struct PassageText: UIViewRepresentable {
         let end = view.position(from: start, offset: range.length),
         let textRange = view.textRange(from: start, to: end)
       else { return nil }
-      return view.firstRect(for: textRange)
+      let rect = view.firstRect(for: textRange)
+      guard !rect.isNull, !rect.isInfinite else { return nil }
+      return rect
+    }
+
+    func editMenuInteraction(
+      _ interaction: UIEditMenuInteraction, targetRectFor configuration: UIEditMenuConfiguration
+    ) -> CGRect {
+      guard let view = interaction.view as? UITextView, view.selectedRange.length > 0,
+        let rect = selectionRect(for: view.selectedRange, in: view)
+      else { return .null }
+      return rect
     }
 
     func editMenuInteraction(

@@ -56,7 +56,7 @@ struct Passage: Identifiable {
     idleSaveTask?.cancel()
     idleSaveTask = Task { @MainActor [weak self] in
       do { try await Task.sleep(for: delay) } catch { return }
-      guard let self, !self.scrolling else { return }
+      guard !Task.isCancelled, let self, !self.scrolling, !self.animating else { return }
       self.idleSaveTask = nil
       action()
     }
@@ -1281,6 +1281,7 @@ private struct ReaderScrollPositionModifier: ViewModifier {
 
   private func applyCommand() {
     guard let command = scroll.pendingCommand else { return }
+    scroll.pendingCommand = nil
     switch command {
     case .id(let target):
       position.scrollTo(id: target, anchor: .top)
