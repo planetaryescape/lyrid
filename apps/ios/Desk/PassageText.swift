@@ -581,8 +581,9 @@ struct PassageText: UIViewRepresentable {
           self.selectionRect(for: range, in: view).map { CGPoint(x: $0.midX, y: $0.minY) } ?? point
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self, weak view] in
           guard let self, let view, view.window != nil, view.selectedRange.length > 0 else { return }
-          self.editMenuInteraction?.presentEditMenu(
-            with: UIEditMenuConfiguration(identifier: nil, sourcePoint: sourcePoint))
+          let configuration = UIEditMenuConfiguration(identifier: nil, sourcePoint: sourcePoint)
+          configuration.preferredArrowDirection = .down
+          self.editMenuInteraction?.presentEditMenu(with: configuration)
         }
       }
     }
@@ -606,9 +607,19 @@ struct PassageText: UIViewRepresentable {
         let end = view.position(from: start, offset: range.length),
         let textRange = view.textRange(from: start, to: end)
       else { return nil }
-      let rect = view.firstRect(for: textRange)
-      guard !rect.isNull, !rect.isInfinite else { return nil }
-      return rect
+      let rect = view.selectionRects(for: textRange).map(\.rect)
+        .filter { !$0.isNull && !$0.isInfinite && !$0.isEmpty }
+        .reduce(CGRect.null) { $0.union($1) }
+      return rect.isNull ? nil : rect
+    }
+
+    func editMenuInteraction(
+      _ interaction: UIEditMenuInteraction, targetRectFor configuration: UIEditMenuConfiguration
+    ) -> CGRect {
+      guard let view = interaction.view as? UITextView, view.selectedRange.length > 0 else {
+        return .null
+      }
+      return selectionRect(for: view.selectedRange, in: view) ?? .null
     }
 
     func editMenuInteraction(
