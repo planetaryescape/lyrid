@@ -595,10 +595,19 @@ final class ReaderDiagnostics: NSObject, @unchecked Sendable {
   }
 
   func clear() {
+    let mem = Self.currentMemoryMB()
     lock.withLock {
       metrics = ReaderMetrics()
       memoryWarningsThisLaunch = 0
       webContentKillsThisLaunch = 0
+      persisted.hadMemoryWarning = false
+      persisted.webContentKills = 0
+      persisted.lastBackgroundAt = nil
+      persisted.lastMemoryMB = mem
+      if !persisted.readerOpen {
+        persisted.currentParagraphIndex = nil
+        persisted.currentParagraphCount = nil
+      }
       persisted.previousRun = nil
       persisted.breadcrumbs = []
       persisted.metricKit = MetricKitSummary()
@@ -779,6 +788,8 @@ extension ReaderDiagnostics: MXMetricManagerSubscriber {
   private var hitchedFrames = 0
   private var hitchMs = 0.0
   private var worstFrameMs = 0.0
+
+  var isRunning: Bool { link != nil }
 
   func start() {
     guard link == nil else { return }

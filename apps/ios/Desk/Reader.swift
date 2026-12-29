@@ -33,7 +33,10 @@ struct Passage: Identifiable {
   var titleGone = false
   var onScreen = Set<Int>()
   var scrolling = false {
-    didSet { isScrolling = scrolling }
+    didSet {
+      isScrolling = scrolling
+      if !scrolling { applyPendingCells() }
+    }
   }
   @ObservationIgnored var isScrolling = false
   @ObservationIgnored var animating = false
@@ -43,9 +46,44 @@ struct Passage: Identifiable {
   var commandNonce = 0
   @ObservationIgnored var pendingCommand: Command?
   @ObservationIgnored var visibleCells = [Int: Range<Int>]()
+  @ObservationIgnored private var pendingCells = [Int: Range<Int>?]()
   @ObservationIgnored var lastActivity = Date()
   @ObservationIgnored var sampler = ScrollFrameSampler()
   @ObservationIgnored private var idleSaveTask: Task<Void, Never>?
+
+  func setVisibleCells(_ cells: Range<Int>, at index: Int) {
+    let next = cells.isEmpty ? nil : cells
+    if isScrolling {
+      pendingCells.updateValue(next, forKey: index)
+    } else if visibleCells[index] != next {
+      ReaderDiagnostics.shared.recordVisibleCellsUpdate()
+      visibleCells[index] = next
+    }
+  }
+
+  func forgetVisibleCells(at index: Int) {
+    pendingCells.removeValue(forKey: index)
+    visibleCells[index] = nil
+  }
+
+  private func applyPendingCells() {
+    guard !pendingCells.isEmpty else { return }
+    for (index, cells) in pendingCells where visibleCells[index] != cells {
+      ReaderDiagnostics.shared.recordVisibleCellsUpdate()
+      visibleCells[index] = cells
+    }
+    pendingCells.removeAll()
+  }
+
+  @discardableResult func endScrolling() -> Bool {
+    guard scrolling else { return false }
+    scrolling = false
+    let sampled = sampler.stop()
+    ReaderDiagnostics.shared.endScrollSession(
+      frames: sampled.frames, hitchedFrames: sampled.hitchedFrames,
+      hitchMs: sampled.hitchMs, worstFrameMs: sampled.worstFrameMs)
+    return true
+  }
 
   func cancelIdleSave() {
     idleSaveTask?.cancel()
@@ -407,12 +445,7 @@ struct Reader: View {
         }
         if phase == .idle {
           library.scrolling = false
-          if scroll.scrolling {
-            scroll.scrolling = false
-            let sampled = scroll.sampler.stop()
-            ReaderDiagnostics.shared.endScrollSession(
-              frames: sampled.frames, hitchedFrames: sampled.hitchedFrames,
-              hitchMs: sampled.hitchMs, worstFrameMs: sampled.worstFrameMs)
+          if scroll.endScrolling() {
             if scroll.trail.contains(scroll.place) {
               scroll.trail.removeAll { $0 == scroll.place }
             }
@@ -490,13 +523,7 @@ struct Reader: View {
       .onDisappear {
         scroll.cancelIdleSave()
         library.scrolling = false
-        if scroll.scrolling {
-          scroll.scrolling = false
-          let sampled = scroll.sampler.stop()
-          ReaderDiagnostics.shared.endScrollSession(
-            frames: sampled.frames, hitchedFrames: sampled.hitchedFrames,
-            hitchMs: sampled.hitchMs, worstFrameMs: sampled.worstFrameMs)
-        }
+        scroll.endScrolling()
         conversations.stopAll()
         story.tidyThreads()
         remember(sync: true)
@@ -1067,7 +1094,7 @@ struct Reader: View {
       .modifier(VisibleCellsTracker(count: count, index: i, scroll: scroll))
       .modifier(OnScreenTracker(enabled: spread.map, index: i, scroll: scroll))
       .onDisappear {
-        scroll.visibleCells[i] = nil
+        scroll.forgetVisibleCells(at: i)
         if spread.map { scroll.onScreen.remove(i) }
       }
       if let verse = edition.beside[i] {
@@ -1112,7 +1139,7 @@ struct Reader: View {
   }
 
   func move(to index: Int) {
-    scroll.scrolling = false
+    scroll.endScrolling()
     scroll.scrollTo(id: story.lead(index))
     scroll.place = index
     scroll.settledPlace = index
@@ -1197,7 +1224,7 @@ struct Reader: View {
   func finish() {
     remember(sync: true)
     scroll.moved = false
-    scroll.scrolling = false
+    scroll.endScrolling()
     follow = false
     story.finished.toggle()
     if !story.finished { story.position = 0 }
@@ -1507,17 +1534,11 @@ private struct VisibleCellsTracker: ViewModifier {
   func body(content: Content) -> some View {
     if count > 0 {
       content.onGeometryChange(for: Range<Int>.self) { proxy in
-        guard !scroll.isScrolling else { return 0..<0 }
-        return PageClock.visible(
+        PageClock.visible(
           words: count, rect: proxy.frame(in: .scrollView),
           height: proxy.bounds(of: .scrollView)?.height ?? 0)
       } action: { cells in
-        guard !scroll.isScrolling else { return }
-        let next = cells.isEmpty ? nil : cells
-        if scroll.visibleCells[index] != next {
-          ReaderDiagnostics.shared.recordVisibleCellsUpdate()
-          scroll.visibleCells[index] = next
-        }
+        scroll.setVisibleCells(cells, at: index)
       }
     } else {
       content

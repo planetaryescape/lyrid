@@ -42,6 +42,86 @@ final class ReaderDiagnosticsTests: XCTestCase {
     XCTAssertTrue(report.breadcrumbs.contains { $0.event == "web_content_terminated" })
   }
 
+  func testClearForgetsLifecycleEvidenceButKeepsAnOpenReader() throws {
+    let dir = try tempDirectory()
+    let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+
+    let closed = ReaderDiagnostics(directory: dir, launchID: "closed-1")
+    closed.start()
+    closed.recordReaderOpened(paragraphIndex: 7, paragraphCount: 30, savedPosition: 7, now: t0)
+    closed.recordMemoryWarning(now: t0.addingTimeInterval(5))
+    closed.recordWebContentTerminated(now: t0.addingTimeInterval(6))
+    closed.recordReaderClosed(paragraphIndex: 9, paragraphCount: 30, now: t0.addingTimeInterval(7))
+    closed.recordScenePhase("background", now: t0.addingTimeInterval(8))
+    closed.clear()
+
+    let afterClosed = ReaderDiagnostics(directory: dir, launchID: "closed-2")
+    afterClosed.start()
+    let previous = try XCTUnwrap(afterClosed.snapshot().previousRun)
+    XCTAssertFalse(previous.endedWithReaderOpen)
+    XCTAssertFalse(previous.hadMemoryWarning)
+    XCTAssertEqual(previous.webContentKills, 0)
+    XCTAssertNil(previous.lastParagraphIndex)
+    XCTAssertNil(previous.lastParagraphCount)
+    XCTAssertNil(previous.backgroundedAt)
+    let launch = try XCTUnwrap(
+      afterClosed.snapshot().breadcrumbs.first { $0.event == "app_launch" })
+    XCTAssertTrue(launch.detail.contains("prevMemWarn=false"))
+    XCTAssertTrue(launch.detail.contains("prevWebKills=0"))
+
+    afterClosed.recordReaderOpened(
+      paragraphIndex: 12, paragraphCount: 30, savedPosition: 12, now: t0)
+    afterClosed.recordMemoryWarning(now: t0.addingTimeInterval(5))
+    afterClosed.clear()
+
+    let afterOpen = ReaderDiagnostics(directory: dir, launchID: "closed-3")
+    afterOpen.start()
+    let killed = try XCTUnwrap(afterOpen.snapshot().previousRun)
+    XCTAssertTrue(killed.endedWithReaderOpen)
+    XCTAssertEqual(killed.lastParagraphIndex, 12)
+    XCTAssertFalse(killed.hadMemoryWarning)
+  }
+
+  @MainActor func testEndingAScrollStopsTheSamplerAndSessionOnce() {
+    let diagnostics = ReaderDiagnostics.shared
+    diagnostics.clear()
+    let state = ReaderScrollState()
+    XCTAssertFalse(state.endScrolling())
+
+    state.scrolling = true
+    state.sampler.start()
+    diagnostics.beginScrollSession(paragraphCount: 3)
+    XCTAssertTrue(state.endScrolling())
+    XCTAssertFalse(state.scrolling)
+    XCTAssertFalse(state.sampler.isRunning)
+    XCTAssertFalse(state.endScrolling())
+
+    diagnostics.recordReaderBodyEvaluation()
+    XCTAssertEqual(diagnostics.snapshot().metrics.bodyEvaluationsDuringScroll, 0)
+    diagnostics.clear()
+  }
+
+  @MainActor func testVisibleCellsChangedDuringAScrollApplyWhenItEnds() {
+    let state = ReaderScrollState()
+    state.setVisibleCells(0..<4, at: 1)
+    state.setVisibleCells(0..<2, at: 5)
+    XCTAssertEqual(state.visibleCells, [1: 0..<4, 5: 0..<2])
+
+    state.scrolling = true
+    state.setVisibleCells(2..<6, at: 1)
+    state.setVisibleCells(0..<3, at: 2)
+    state.setVisibleCells(0..<0, at: 5)
+    state.setVisibleCells(1..<2, at: 9)
+    state.forgetVisibleCells(at: 9)
+    XCTAssertEqual(state.visibleCells, [1: 0..<4, 5: 0..<2])
+
+    state.scrolling = false
+    XCTAssertEqual(state.visibleCells, [1: 2..<6, 2: 0..<3])
+
+    state.setVisibleCells(3..<6, at: 1)
+    XCTAssertEqual(state.visibleCells[1], 3..<6)
+  }
+
   func testTracksScrollPerformanceMetricsAndSessionDeltas() throws {
     let dir = try tempDirectory()
     let diagnostics = ReaderDiagnostics(directory: dir, launchID: "scroll-run")
@@ -220,8 +300,7 @@ final class ReaderDiagnosticsTests: XCTestCase {
   }
 
   @MainActor func testDrainStopsPrewarmFromRefillingThePool() async {
-    let pool = PassageTextPool.shared
-    pool.drain()
+    let pool = PassageTextPool()
     pool.prewarm(count: 4)
     pool.drain()
     for _ in 0..<20 { await Task.yield() }
