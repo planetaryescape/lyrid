@@ -612,15 +612,6 @@ struct PassageText: UIViewRepresentable {
     }
 
     func editMenuInteraction(
-      _ interaction: UIEditMenuInteraction, targetRectFor configuration: UIEditMenuConfiguration
-    ) -> CGRect {
-      guard let view = interaction.view as? UITextView, view.selectedRange.length > 0,
-        let rect = selectionRect(for: view.selectedRange, in: view)
-      else { return .null }
-      return rect
-    }
-
-    func editMenuInteraction(
       _ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration,
       suggestedActions: [UIMenuElement]
     ) -> UIMenu? {
