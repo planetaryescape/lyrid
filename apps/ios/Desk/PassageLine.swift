@@ -10,6 +10,7 @@ struct PassageLine: View {
   let followVoice: ((CGFloat) -> Void)?
   @Environment(Narrator.self) private var player
   @State private var spokenLine: CGFloat?
+  @State private var selectionPoint: CGPoint?
   var remarks = [Annotation]()
   let openMargin: () -> Void
   let mark: (NSRange, String, String) -> Void
@@ -18,8 +19,8 @@ struct PassageLine: View {
   let visit: (URL) -> Void
   var held: PassageInk?
   var extend: (NSRange) -> Void = { _ in }
-  @State private var type = ReadingType.shared
-  @State private var look = DeskLook.shared
+  let choice: TypeChoice
+  let theme: DeskTheme
 
   private var layout: LineLook { story.looks?[index] ?? LineLook() }
 
@@ -48,7 +49,7 @@ struct PassageLine: View {
     switch layout.block {
     case .item(let marker, let depth):
       HStack(alignment: .firstTextBaseline, spacing: 10) {
-        Text(marker).font(Font(type.choice.face.font(size))).monospacedDigit()
+        Text(marker).font(Font(choice.face.font(size))).monospacedDigit()
           .foregroundStyle(DeskColor.muted).frame(minWidth: size, alignment: .trailing)
           .accessibilityHidden(marker == "•")
         text
@@ -68,40 +69,56 @@ struct PassageLine: View {
     }
   }
 
-  private var text: some View {
-    PassageText(
-      line: story.paragraphs[index], look: layout, choice: type.choice, size: size,
-      opening: opening, theme: look.theme, marks: story.strokes(index) + drawn, remarks: remarks,
-      wash: wash,
-      openMargin: openMargin, mark: mark, define: define, ask: ask, extending: held != nil,
-      extend: extend, visit: visit,
-      speaking: speaking ? player.spokenRange : nil,
-      progress: speaking && player.natural ? player.clipProgress : 0,
-      reportLine: followVoice != nil ? { spokenLine = $0 } : nil
-    )
-    .fixedSize(horizontal: false, vertical: true)
-    .onGeometryChange(for: CGFloat?.self) { proxy in
-      guard followVoice != nil, let spokenLine, let height = proxy.bounds(of: .scrollView)?.height
-      else { return nil }
-      return SpokenLine(center: spokenLine).target(
-        top: proxy.frame(in: .scrollView).minY,
-        origin: proxy.frame(in: .named("paper")).minY, height: height)
-    } action: { destination in
-      if let destination { followVoice?(destination) }
+  private var needsTextView: Bool {
+    if selectionPoint != nil || held != nil || speaking { return true }
+    if opening && choice.dropCap != .off && layout.block == .body
+      && story.paragraphs[index].utf16.count > 40
+      && story.paragraphs[index].first?.isLetter == true
+    {
+      return true
     }
-    .onChange(of: followVoice != nil) { if followVoice == nil { spokenLine = nil } }
+    return false
+  }
+
+  @ViewBuilder private var text: some View {
+    if needsTextView {
+      PassageText(
+        line: story.paragraphs[index], look: layout, choice: choice, size: size,
+        opening: opening, theme: theme, marks: story.strokes(index) + drawn, remarks: remarks,
+        wash: wash,
+        openMargin: openMargin, mark: mark, define: define, ask: ask, extending: held != nil,
+        extend: extend, visit: visit,
+        speaking: speaking ? player.spokenRange : nil,
+        progress: speaking && player.natural ? player.clipProgress : 0,
+        reportLine: followVoice != nil ? { spokenLine = $0 } : nil,
+        initialSelectionPoint: selectionPoint,
+        onSelectionCleared: { selectionPoint = nil }
+      )
+      .fixedSize(horizontal: false, vertical: true)
+      .modifier(FollowVoiceTracker(spokenLine: spokenLine, followVoice: followVoice))
+      .onChange(of: followVoice != nil) { if followVoice == nil { spokenLine = nil } }
+    } else {
+      PassageDisplayLabel(
+        line: story.paragraphs[index], look: layout, choice: choice, size: size,
+        theme: theme, marks: story.strokes(index) + drawn, remarks: remarks,
+        wash: wash,
+        openMargin: openMargin, visit: visit,
+        beginSelection: { point in selectionPoint = point }
+      )
+      .fixedSize(horizontal: false, vertical: true)
+    }
   }
 
   private func edition(_ verse: EditionVerse) -> some View {
     VStack(alignment: .leading, spacing: 8) {
       if let heading = verse.heading {
-        Text(heading).font(Font(type.choice.face.font(size * 1.1, bold: true)))
+        Text(heading).font(Font(choice.face.font(size * 1.1, bold: true)))
           .foregroundStyle(DeskColor.ink).padding(.top, 10).accessibilityAddTraits(.isHeader)
       }
       HStack(alignment: .firstTextBaseline, spacing: 10) {
         Text(verse.label).font(.caption.monospacedDigit()).foregroundStyle(DeskColor.muted)
-        Text(verse.text).font(Font(type.choice.face.font(size)))
-          .lineSpacing(size * type.choice.spacing).foregroundStyle(DeskColor.ink)
+        Text(verse.text).font(Font(choice.face.font(size)))
+          .lineSpacing(size * choice.spacing).foregroundStyle(DeskColor.ink)
           .background(wash.map { Color(uiColor: $0) } ?? .clear)
           .textSelection(.enabled)
       }
@@ -125,6 +142,26 @@ struct EditionFootnotes: View {
     if !verse.notes.isEmpty {
       Text(verse.notes.joined(separator: "\n\n"))
         .font(.caption).foregroundStyle(DeskColor.muted)
+    }
+  }
+}
+
+private struct FollowVoiceTracker: ViewModifier {
+  let spokenLine: CGFloat?
+  let followVoice: ((CGFloat) -> Void)?
+
+  func body(content: Content) -> some View {
+    if let followVoice {
+      content.onGeometryChange(for: CGFloat?.self) { proxy in
+        guard let spokenLine, let height = proxy.bounds(of: .scrollView)?.height else { return nil }
+        return SpokenLine(center: spokenLine).target(
+          top: proxy.frame(in: .scrollView).minY,
+          origin: proxy.frame(in: .named("paper")).minY, height: height)
+      } action: { destination in
+        if let destination { followVoice(destination) }
+      }
+    } else {
+      content
     }
   }
 }

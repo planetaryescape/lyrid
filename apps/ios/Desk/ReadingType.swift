@@ -48,7 +48,7 @@ enum DropCap: String, CaseIterable, Identifiable {
   }
 }
 
-struct TypeChoice: Codable, Equatable {
+struct TypeChoice: Codable, Equatable, Hashable {
   var face = Typeface.serif
   var scale = 1.0
   var spacing = 0.32

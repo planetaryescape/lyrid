@@ -205,6 +205,13 @@ enum ReaderError: String, LocalizedError {
   @ObservationIgnored var reading = Set<UUID>() {
     didSet { if !twins.isEmpty, reading != oldValue { onSave?() } }
   }
+  @ObservationIgnored var scrolling = false
+
+  func waitUntilNotScrolling() async {
+    while scrolling && !Task.isCancelled {
+      try? await Task.sleep(for: .milliseconds(120))
+    }
+  }
   private(set) var activeAccount: String?
   @ObservationIgnored var onSave: (() -> Void)?
   @ObservationIgnored var onDelete: ((Story) -> Void)?
@@ -362,6 +369,16 @@ enum ReaderError: String, LocalizedError {
       try persist()
       onSave?()
     } catch { message = error.plain }
+  }
+
+  func saveAside() {
+    guard store != nil || !stories.isEmpty else { return }
+    Task {
+      do {
+        try await persistAside()
+        onSave?()
+      } catch { message = error.plain }
+    }
   }
 
   func insert(_ additions: [Story]) throws {

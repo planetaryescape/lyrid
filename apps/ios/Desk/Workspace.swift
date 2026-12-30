@@ -14,6 +14,9 @@ struct Workspace: View {
   @State private var tab = Room.desk
   @State private var adding = false
   @AppStorage("lastRead") private var lastRead = ""
+  @SceneStorage("openArticleID") private var openArticleID = ""
+  @SceneStorage("openArticleParagraph") private var openArticleParagraph = -1
+  @State private var restoredScene = false
   @State private var signingIn = false
   @State private var afterSignIn: (() -> Void)?
   @State private var opening = StoryOpening()
@@ -74,7 +77,10 @@ struct Workspace: View {
         })
     }
     .overlay { progress }
-    .onChange(of: library.stories.map(\.id)) { if arriving { answer(door.errand) } }
+    .onChange(of: library.stories.map(\.id)) {
+      if arriving { answer(door.errand) }
+      restoreOpenArticleIfNeeded()
+    }
     .onChange(of: library.failures) { if arriving { answer(door.errand) } }
   }
 
@@ -170,14 +176,30 @@ struct Workspace: View {
           account?.offline.decline(story.remoteID)
         }
         account.offline.watch()
+        restoreOpenArticleIfNeeded()
+      }
+      .onChange(of: article?.id) { _, id in
+        if let id {
+          openArticleID = id.uuidString
+          if let current = library.stories.first(where: { $0.id == id }) {
+            openArticleParagraph = current.position
+          }
+        } else if restoredScene || !openArticleID.isEmpty {
+          openArticleID = ""
+          openArticleParagraph = -1
+        }
       }
       .onChange(of: library.activeAccount) { old, key in
         if let old, old != key {
+          let dismissed = article?.accountID != nil
           if player.story?.accountID != nil { player.stop() }
-          if article?.accountID != nil { article = nil }
+          if dismissed { article = nil }
           tab = .desk
+          ReaderDiagnostics.shared.recordAccountReset(
+            dismissedReader: dismissed, signedOut: key == nil)
         }
         answer(door.errand)
+        restoreOpenArticleIfNeeded()
       }
       .onChange(of: account.owner) { previous, _ in
         guard previous != nil, account.owner != nil || account.offlineOwner == nil else { return }
@@ -192,9 +214,10 @@ struct Workspace: View {
         opens(
           NavigationStack {
             Reader(
-              story: binding(original), startAt: startAt, focusing: focusing,
+              original: original, startAt: startAt, focusing: focusing,
               changeChapter: { read($0) },
-              visit: visit, turn: turn
+              visit: visit, turn: turn,
+              onPositionSaved: { if openArticleParagraph != $0 { openArticleParagraph = $0 } }
             )
             .id("\(original.id)\(visits)")
             .toolbar {
@@ -217,6 +240,10 @@ struct Workspace: View {
               }
             }
           }
+          .edgeSwipeBack(enabled: UIDevice.current.userInterfaceIdiom == .phone) {
+            article = nil
+          }
+          .presentationBackground(.clear)
           .keys(rooms).overlay { progress }, when: true
         )
         .celebrates(celebration).notices()
@@ -675,18 +702,32 @@ struct Workspace: View {
     ]
   }
 
-  private func binding(_ original: Story) -> Binding<Story> {
-    Binding(
-      get: { library.stories.first { $0.id == original.id } ?? original },
-      set: { value in
-        if let index = library.stories.firstIndex(where: { $0.id == value.id }) {
-          library.stories[index] = value
-        }
-      })
+  private func restoreOpenArticleIfNeeded() {
+    guard !restoredScene, article == nil, door.errand == nil else { return }
+    guard !openArticleID.isEmpty, let uuid = UUID(uuidString: openArticleID) else {
+      restoredScene = true
+      return
+    }
+    if let story = library.stories.first(where: { $0.id == uuid }) {
+      restoredScene = true
+      let target = openArticleParagraph >= 0 ? openArticleParagraph : story.position
+      ReaderDiagnostics.shared.recordSceneRestored(
+        paragraphIndex: target, paragraphCount: story.paragraphs.count)
+      read(story, at: target)
+      return
+    }
+    // Wait if an account session is still reconnecting to activate its downloads.
+    if library.activeAccount == nil && account.offlineOwner != nil && !account.signedOut {
+      return
+    }
+    restoredScene = true
+    openArticleID = ""
+    openArticleParagraph = -1
   }
 
   private func read(_ story: Story, at index: Int? = nil, focusing place: Notebook.Place? = nil) {
     door.errand = nil
+    restoredScene = true
     if place == nil && article?.id == story.id && player.story?.id == story.id {
       player.followRequest += 1
       return
@@ -694,6 +735,8 @@ struct Workspace: View {
     if article?.id == story.id { visits += 1 }
     focusing = place
     lastRead = story.id.uuidString
+    openArticleID = story.id.uuidString
+    openArticleParagraph = index ?? story.position
     startAt = index
     article = library.stories.first { $0.id == story.id } ?? story
     if let recent = account.lastRefresh, recent.id == story.id,

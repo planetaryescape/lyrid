@@ -40,6 +40,14 @@ final class StoryStore: @unchecked Sendable {
   deinit { close() }
 
   func commit(_ additions: [Story], turn: Int? = nil) throws {
+    let start = ProcessInfo.processInfo.systemUptime
+    let signpost = ReaderDiagnostics.signposter.beginInterval("story_store_commit")
+    let onMain = Thread.isMainThread
+    defer {
+      ReaderDiagnostics.signposter.endInterval("story_store_commit", signpost)
+      ReaderDiagnostics.shared.recordStoreCommit(
+        durationMs: (ProcessInfo.processInfo.systemUptime - start) * 1000.0, onMainThread: onMain)
+    }
     let stories = additions.map { $0.holdingOnlyItsOwnWords() }
     lock.lock()
     defer { lock.unlock() }

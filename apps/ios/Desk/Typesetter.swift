@@ -12,6 +12,12 @@ struct Typesetter {
   var initial: Character?
 
   func written() -> NSAttributedString {
+    let start = CACurrentMediaTime()
+    let signpost = ReaderDiagnostics.signposter.beginInterval("typeset")
+    defer {
+      ReaderDiagnostics.signposter.endInterval("typeset", signpost)
+      ReaderDiagnostics.shared.recordTypeset(durationMs: (CACurrentMediaTime() - start) * 1000.0)
+    }
     let whole = NSRange(location: 0, length: line.utf16.count)
     let body = NSMutableAttributedString(
       string: line,

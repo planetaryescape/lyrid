@@ -2,6 +2,8 @@ import UIKit
 
 final class DeskDelegate: NSObject, UIApplicationDelegate {
   func applicationDidReceiveMemoryWarning(_ application: UIApplication) {
+    ReaderDiagnostics.shared.recordMemoryWarning()
+    PassageTextPool.shared.drain()
     Task { await OfflineModels.shared.releaseMemory(underPressure: true) }
   }
 

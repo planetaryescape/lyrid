@@ -504,6 +504,7 @@ struct AboutSettings: View {
           NavigationLink(page.rawValue) { LegalText(page: page) }
         }
         NavigationLink("Open source licenses") { ReadingLicenses() }
+        NavigationLink("Diagnostics") { DiagnosticsView() }
         LabeledContent(
           "Build", value: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "—")
       }

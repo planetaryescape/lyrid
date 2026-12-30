@@ -5,10 +5,15 @@ struct DeskVault: Sendable {
   let key: String
   var service = "xyz.planetaryescape.Marginalia.glance"
 
+  private static var accessGroup: String {
+    (Bundle.main.object(forInfoDictionaryKey: "InboxKeychainGroup") as? String)
+      ?? "WAVMJLFY95.xyz.planetaryescape.Marginalia.inbox"
+  }
+
   private var query: [String: Any] {
     [
       kSecClass as String: kSecClassGenericPassword,
-      kSecAttrAccessGroup as String: "WAVMJLFY95.xyz.planetaryescape.Marginalia.inbox",
+      kSecAttrAccessGroup as String: Self.accessGroup,
       kSecAttrService as String: service,
       kSecAttrAccount as String: key,
     ]

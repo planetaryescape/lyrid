@@ -101,21 +101,26 @@ extension AccountReader {
     let argument: Found<Argument>? = try? await query("summaries:getByArticle", article)
     let topics: [Topic]? = try? await query("tags:forArticle", article)
     let prompts: Found<ReflectionPrompts>? = try? await query("reflections:getByArticle", article)
-    guard self.owner == owner, !Task.isCancelled, let library,
+    guard self.owner == owner, !Task.isCancelled, let library else { return }
+    await library.waitUntilNotScrolling()
+    guard self.owner == owner, !Task.isCancelled,
       let index = library.stories.firstIndex(where: { $0.id == id })
     else { return }
-    if let argument { library.stories[index].argument = argument.value }
-    if let topics { library.stories[index].topics = topics.map(\.name) }
+    let before = library.stories[index]
+    var updated = before
+    if let argument { updated.argument = argument.value }
+    if let topics { updated.topics = topics.map(\.name) }
     if let prompts {
-      let story = library.stories[index]
-      library.stories[index].prompts = prompts.value
-      if let written = prompts.value?.userResponse, story.response == story.sync?.response {
-        library.stories[index].response = written
-        library.stories[index].sync?.response = written
+      updated.prompts = prompts.value
+      if let written = prompts.value?.userResponse, before.response == before.sync?.response {
+        updated.response = written
+        updated.sync?.response = written
       } else if prompts.value != nil, prompts.value?.userResponse == nil {
-        library.stories[index].sync?.response = nil
+        updated.sync?.response = nil
       }
     }
+    guard updated != before else { return }
+    library.stories[index] = updated
     do {
       try await library.persistAside()
       library.onSave?()

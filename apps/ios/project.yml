@@ -76,6 +76,7 @@ targets:
       path: Desk/Info.plist
       properties:
         PlanKeychainGroup: $(AppIdentifierPrefix)xyz.planetaryescape.Marginalia
+        InboxKeychainGroup: $(AppIdentifierPrefix)xyz.planetaryescape.Marginalia.inbox
         AssociatedWebCredentialDomains: [reader.bhekani.com]
         NSFaceIDUsageDescription: Unlock your downloaded reading when you are offline.
         NSLocalNetworkUsageDescription: Connect to the Lyrid server you choose on your local network so you can read and sync your library.
@@ -133,6 +134,7 @@ targets:
         CFBundleDisplayName: Lyrid
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        InboxKeychainGroup: $(AppIdentifierPrefix)xyz.planetaryescape.Marginalia.inbox
         NSExtension:
           NSExtensionPointIdentifier: com.apple.share-services
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareController
@@ -166,6 +168,7 @@ targets:
         CFBundleDisplayName: Lyrid
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        InboxKeychainGroup: $(AppIdentifierPrefix)xyz.planetaryescape.Marginalia.inbox
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
   ReaderTests:
