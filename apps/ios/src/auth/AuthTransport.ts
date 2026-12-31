@@ -45,12 +45,11 @@ export const AUTH_PATHS = {
  * Private per-server authentication transport and container boundary.
  *
  * Next native adapter contract for iOS:
- * - `send`: execute requests with an isolated per-`SessionHandle` cookie/session
- *   container (`URLSession` + Keychain-backed store, `redirect: "manual"`, no
- *   shared cookie jar across servers or with `WKWebView`).
+ * - `send`: per-`SessionHandle` isolated `URLSession` + Keychain cookie store,
+ *   `redirect: "manual"`, never sharing cookies across servers or with `WKWebView`.
  * - `clearCredentials`: wipe all cookies and session tokens for `SessionHandle`.
  * - `resolveReader`: query Convex `auth:currentReader` + `readerBootstrap:readerKey`
- *   using the `Redacted` Convex JWT through the non-React Convex client.
+ *   using the redacted JWT through the non-React Convex client.
  * - `readOfflineReader` / `writeOfflineReader` / `clearOfflineReader`: store and
  *   clear only the non-secret `OfflineReaderSnapshot` scoped to `SessionHandle`.
  */
@@ -81,25 +80,21 @@ export interface PrivateAuthTransportInterface {
   ) => Effect.Effect<void>;
 }
 
-/** Effect service tag for the injected private authentication transport. */
 export class PrivateAuthTransport extends Context.Service<
   PrivateAuthTransport,
   PrivateAuthTransportInterface
 >()("@lyrid/ios/PrivateAuthTransport") {}
 
-/** Parsed non-secret Better Auth session identity from `GET /get-session`. */
 export interface VerifiedBetterAuthSession {
   readonly sessionId: SessionId;
   readonly authUserId: AuthUserId;
   readonly expiresAtMs: number;
 }
 
-/** Parsed response from `POST /sign-in/email`. */
 export type PasswordSignInResult =
   | { readonly _tag: "TwoFactorRequired" }
   | { readonly _tag: "SignedIn" };
 
-/** Parsed result of `POST /two-factor/verify-totp` or `/two-factor/verify-backup-code`. */
 export type TwoFactorVerifyResult =
   | { readonly _tag: "Verified" }
   | {
@@ -108,13 +103,11 @@ export type TwoFactorVerifyResult =
       readonly disposition: "retryable_code" | "challenge_lost";
     };
 
-/** Parsed response from `GET /convex/token`. */
 export interface IssuedConvexToken {
   readonly token: Redacted.Redacted<string>;
   readonly expiresAtMs: number;
 }
 
-/** Options controlling request timeouts and idempotent read retries. */
 export interface AuthProtocolOptions {
   readonly requestTimeout: Duration.Input;
   readonly maxReadRetries: number;
@@ -126,51 +119,36 @@ const textEncoder = new TextEncoder();
 const BetterAuthErrorWire = Schema.Struct({
   code: Schema.optionalKey(Schema.String),
 });
-
 const BetterAuthUserWire = Schema.Struct({
   id: AuthUserId,
   email: Schema.String,
   name: Schema.String,
 });
-
 const BetterAuthSessionRecordWire = Schema.Struct({
   id: SessionId,
   userId: AuthUserId,
   expiresAt: Schema.Union([Schema.Finite, Schema.NonEmptyString]),
 });
-
 const GetSessionWire = Schema.NullOr(
   Schema.Struct({
     session: BetterAuthSessionRecordWire,
     user: BetterAuthUserWire,
   }),
 );
-
 const SignInEmailWire = Schema.Union([
   Schema.Struct({ twoFactorRedirect: Schema.Literal(true) }),
   Schema.Struct({ token: Schema.NonEmptyString, user: BetterAuthUserWire }),
 ]);
-
 const VerifyTotpWire = Schema.Struct({
   token: Schema.NonEmptyString,
   user: BetterAuthUserWire,
 });
-
-const VerifyBackupCodeWire = Schema.Struct({
-  user: BetterAuthUserWire,
-});
-
-const RedeemHandoffWire = Schema.Struct({
-  ok: Schema.Literal(true),
-});
-
+const VerifyBackupCodeWire = Schema.Struct({ user: BetterAuthUserWire });
+const RedeemHandoffWire = Schema.Struct({ ok: Schema.Literal(true) });
 const ConvexTokenWire = Schema.Struct({
-  token: Schema.NonEmptyString,
+  token: Schema.RedactedFromValue(Schema.NonEmptyString),
 });
-
-const SignOutWire = Schema.Struct({
-  success: Schema.Boolean,
-});
+const SignOutWire = Schema.Struct({ success: Schema.Literal(true) });
 
 const decodeErrorCode = Schema.decodeUnknownOption(BetterAuthErrorWire);
 const decodeGetSession = Schema.decodeUnknownEffect(GetSessionWire);
@@ -180,6 +158,11 @@ const decodeVerifyBackupCode = Schema.decodeUnknownEffect(VerifyBackupCodeWire);
 const decodeRedeemHandoff = Schema.decodeUnknownEffect(RedeemHandoffWire);
 const decodeConvexToken = Schema.decodeUnknownEffect(ConvexTokenWire);
 const decodeSignOut = Schema.decodeUnknownEffect(SignOutWire);
+
+const httpStatusError = (res: HttpClientResponse.HttpClientResponse) =>
+  Effect.fail(
+    new AuthProtocolError({ reason: "http_status", status: res.status }),
+  );
 
 function mapHttpClientError(
   error: HttpClientError.HttpClientError,
@@ -326,7 +309,7 @@ function retryIdempotentRead<A>(
   });
 }
 
-/** `POST <authBaseUrl>/sign-in/email`. Never retried to avoid burning attempt budgets. */
+/** `POST <authBaseUrl>/sign-in/email`. Never retried to protect attempt budgets. */
 export const postEmailPasswordSignIn = Effect.fn("AuthTransport.signInEmail")(
   function* (
     transport: PrivateAuthTransportInterface,
@@ -370,55 +353,40 @@ export const postEmailPasswordSignIn = Effect.fn("AuthTransport.signInEmail")(
         Effect.fail(
           new AuthCredentialsRejected({ reason: "invalid_credentials" }),
         ),
-      403: (res) =>
-        readOptionalErrorCode(res).pipe(
-          Effect.flatMap(
-            (
-              code,
-            ): Effect.Effect<never, AuthCredentialsRejected | SessionRevoked> =>
-              Option.isSome(code) && code.value === "READER_REFUSED"
-                ? Effect.fail(new SessionRevoked({ reason: "reader_refused" }))
-                : Effect.fail(
-                    new AuthCredentialsRejected({
-                      reason: "invalid_credentials",
-                    }),
-                  ),
-          ),
-        ),
       429: () =>
         Effect.fail(new AuthCredentialsRejected({ reason: "rate_limited" })),
-      orElse: (res) =>
-        Effect.fail(
-          new AuthProtocolError({ reason: "http_status", status: res.status }),
-        ),
+      orElse: httpStatusError,
     });
   },
 );
 
 const classifyTwoFactorFailure = Effect.fnUntraced(function* (
   response: HttpClientResponse.HttpClientResponse,
-): Effect.fn.Return<TwoFactorVerifyResult> {
-  const code = yield* readOptionalErrorCode(response);
-  if (Option.isSome(code)) {
-    if (
-      code.value === "TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE" ||
-      code.value === "TOO_MANY_REQUESTS"
-    ) {
-      return {
-        _tag: "Rejected",
-        error: new AuthCredentialsRejected({ reason: "rate_limited" }),
-        disposition: "challenge_lost",
-      };
-    }
-    if (code.value === "INVALID_TWO_FACTOR_COOKIE") {
-      return {
-        _tag: "Rejected",
-        error: new AuthCredentialsRejected({
-          reason: "invalid_two_factor_code",
-        }),
-        disposition: "challenge_lost",
-      };
-    }
+): Effect.fn.Return<TwoFactorVerifyResult, AuthProtocolError> {
+  const code = Option.getOrUndefined(yield* readOptionalErrorCode(response));
+  if (
+    code === "TOTP_NOT_ENABLED" ||
+    code === "BACKUP_CODES_NOT_ENABLED" ||
+    code === "TWO_FACTOR_NOT_ENABLED"
+  ) {
+    return yield* new AuthProtocolError({
+      reason: "http_status",
+      status: response.status,
+    });
+  }
+  if (code === "TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE") {
+    return {
+      _tag: "Rejected",
+      error: new AuthCredentialsRejected({ reason: "rate_limited" }),
+      disposition: "challenge_lost",
+    };
+  }
+  if (code === "INVALID_TWO_FACTOR_COOKIE") {
+    return {
+      _tag: "Rejected",
+      error: new AuthCredentialsRejected({ reason: "invalid_two_factor_code" }),
+      disposition: "challenge_lost",
+    };
   }
   return {
     _tag: "Rejected",
@@ -462,16 +430,26 @@ export const postTwoFactorVerify = Effect.fn("AuthTransport.verifyTwoFactor")(
         ).pipe(Effect.as<TwoFactorVerifyResult>({ _tag: "Verified" })),
       400: classifyTwoFactorFailure,
       401: classifyTwoFactorFailure,
-      429: () =>
+      409: () =>
         Effect.succeed<TwoFactorVerifyResult>({
           _tag: "Rejected",
-          error: new AuthCredentialsRejected({ reason: "rate_limited" }),
-          disposition: "challenge_lost",
+          error: new AuthCredentialsRejected({
+            reason: "invalid_two_factor_code",
+          }),
+          disposition: "retryable_code",
         }),
-      orElse: (res) =>
-        Effect.fail(
-          new AuthProtocolError({ reason: "http_status", status: res.status }),
+      429: (res) =>
+        readOptionalErrorCode(res).pipe(
+          Effect.map((errorCode): TwoFactorVerifyResult => ({
+            _tag: "Rejected",
+            error: new AuthCredentialsRejected({ reason: "rate_limited" }),
+            disposition:
+              Option.getOrUndefined(errorCode) === "ACCOUNT_TEMPORARILY_LOCKED"
+                ? "challenge_lost"
+                : "retryable_code",
+          })),
         ),
+      orElse: httpStatusError,
     });
   },
 );
@@ -515,44 +493,34 @@ export const postRedeemIosHandoff = Effect.fn("AuthTransport.redeemIosHandoff")(
               errorCode,
             ): Effect.Effect<
               never,
-              AuthCredentialsRejected | SessionRevoked
+              AuthCredentialsRejected | SessionRevoked | AuthProtocolError
             > => {
-              if (
-                Option.isSome(errorCode) &&
-                errorCode.value === "READER_REFUSED"
-              ) {
+              const codeValue = Option.getOrUndefined(errorCode);
+              if (codeValue === "READER_REFUSED") {
                 return Effect.fail(
                   new SessionRevoked({ reason: "reader_refused" }),
                 );
               }
-              if (
-                Option.isSome(errorCode) &&
-                errorCode.value === "HANDOFF_DISABLED"
-              ) {
+              if (codeValue === "HANDOFF_DISABLED") {
                 return Effect.fail(
                   new AuthCredentialsRejected({ reason: "handoff_disabled" }),
                 );
               }
-              return Effect.fail(
-                new AuthCredentialsRejected({ reason: "invalid_handoff" }),
-              );
+              return httpStatusError(res);
             },
           ),
         ),
       429: () =>
         Effect.fail(new AuthCredentialsRejected({ reason: "rate_limited" })),
-      orElse: (res) =>
-        Effect.fail(
-          new AuthProtocolError({ reason: "http_status", status: res.status }),
-        ),
+      orElse: httpStatusError,
     });
   },
 );
 
 /**
  * `GET <authBaseUrl>/get-session`.
- * Read-only and idempotent: retries transient transport/5xx failures within
- * bounds, never retrying `401`/`403` or `null` revocation responses.
+ * Retries transient transport/5xx failures within bounds; only `401` and `200 null`
+ * indicate revocation so transient proxy `403`s never wipe local credentials.
  */
 export const fetchBetterAuthSession = Effect.fn("AuthTransport.getSession")(
   function* (
@@ -604,14 +572,7 @@ export const fetchBetterAuthSession = Effect.fn("AuthTransport.getSession")(
               });
             }),
           401: () => Effect.fail(new SessionRevoked({ reason: "revoked" })),
-          403: () => Effect.fail(new SessionRevoked({ reason: "revoked" })),
-          orElse: (res) =>
-            Effect.fail(
-              new AuthProtocolError({
-                reason: "http_status",
-                status: res.status,
-              }),
-            ),
+          orElse: httpStatusError,
         });
       }),
     );
@@ -620,8 +581,8 @@ export const fetchBetterAuthSession = Effect.fn("AuthTransport.getSession")(
 
 /**
  * `GET <authBaseUrl>/convex/token`.
- * Read-only and idempotent: retries transient transport/5xx failures within
- * bounds, never retrying `401`/`403` revocations or malformed/mismatched JWTs.
+ * Retries transient transport/5xx failures within bounds; only `401` revokes so
+ * proxy/WAF `403`s never wipe local credentials.
  */
 export const fetchConvexToken = Effect.fn("AuthTransport.getConvexToken")(
   function* (
@@ -652,35 +613,27 @@ export const fetchConvexToken = Effect.fn("AuthTransport.getConvexToken")(
           200: (res) =>
             Effect.gen(function* () {
               const parsed = yield* readDecodedJson(res, decodeConvexToken);
-              const redacted = Redacted.make(parsed.token);
               const currentNow = yield* nowMs();
-              const claims = yield* parseConvexJwtClaims(redacted, {
+              const claims = yield* parseConvexJwtClaims(parsed.token, {
                 issuer: server.convexSiteUrl,
                 subject: expected.authUserId,
                 sessionId: expected.sessionId,
                 nowMs: currentNow,
               });
               return {
-                token: redacted,
+                token: parsed.token,
                 expiresAtMs: claims.expiresAtMs,
               } satisfies IssuedConvexToken;
             }),
           401: () => Effect.fail(new SessionRevoked({ reason: "revoked" })),
-          403: () => Effect.fail(new SessionRevoked({ reason: "revoked" })),
-          orElse: (res) =>
-            Effect.fail(
-              new AuthProtocolError({
-                reason: "http_status",
-                status: res.status,
-              }),
-            ),
+          orElse: httpStatusError,
         });
       }),
     );
   },
 );
 
-/** `POST <authBaseUrl>/sign-out`. Never retried; local fencing already completed. */
+/** `POST <authBaseUrl>/sign-out`. Requires `{ success: true }` for confirmed revocation. */
 export const postSignOut = Effect.fn("AuthTransport.signOut")(function* (
   transport: PrivateAuthTransportInterface,
   server: DiscoveredServer,
@@ -702,9 +655,6 @@ export const postSignOut = Effect.fn("AuthTransport.signOut")(function* (
   return yield* HttpClientResponse.matchStatus(response, {
     200: (res) => readDecodedJson(res, decodeSignOut).pipe(Effect.asVoid),
     401: () => Effect.void,
-    orElse: (res) =>
-      Effect.fail(
-        new AuthProtocolError({ reason: "http_status", status: res.status }),
-      ),
+    orElse: httpStatusError,
   });
 });
