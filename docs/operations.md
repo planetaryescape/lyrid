@@ -182,10 +182,10 @@ vercel pull --yes --environment=production --scope your-team
 grep -E '^NEXT_PUBLIC_[A-Z_]+=.*\[SENSITIVE\]' .vercel/.env.production.local
 ```
 
-Vercel hides sensitive variables from `vercel pull` and writes `[SENSITIVE]` in their place. A build accepts that text as the value of a public variable without an error. A server-only secret can stay hidden, because the build does not read it, so the `grep` looks only at `NEXT_PUBLIC_` variables. It must find nothing. If the `grep` finds a variable, save it again in Vercel as a readable one (`vercel env add <name> production --no-sensitive --force`) and pull again. A variable that is already set in the shell replaces the pulled value, so the build command removes both Convex URLs from its environment. Build, then check the output:
+Vercel hides sensitive variables from `vercel pull` and writes `[SENSITIVE]` in their place. A build accepts that text as the value of a public variable without an error. A server-only secret can stay hidden, because the build does not read it, so the `grep` looks only at `NEXT_PUBLIC_` variables. It must find nothing. If the `grep` finds a variable, save it again in Vercel as a readable one (`vercel env add <name> production --no-sensitive --force`) and pull again. A variable that is already set in the shell replaces the pulled value, so the build command removes the site URL and both Convex URLs from its environment. Build, then check the output:
 
 ```bash
-env -u NEXT_PUBLIC_CONVEX_URL -u NEXT_PUBLIC_CONVEX_SITE_URL vercel build --yes --prod
+env -u NEXT_PUBLIC_SITE_URL -u NEXT_PUBLIC_CONVEX_URL -u NEXT_PUBLIC_CONVEX_SITE_URL vercel build --yes --prod
 grep -rlF '[SENSITIVE]' .vercel/output
 grep -rhoE 'https://[a-z0-9.-]+\.convex\.(cloud|site)' .vercel/output | sort -u
 ```

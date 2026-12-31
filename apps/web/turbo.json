@@ -3,7 +3,11 @@
   "extends": ["//"],
   "tasks": {
     "test": {
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/ios/src/discovery/**"]
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/ios/src/discovery/**",
+        "$TURBO_ROOT$/apps/ios/test/fixtures/mobile-config-contract.ts"
+      ]
     }
   }
 }

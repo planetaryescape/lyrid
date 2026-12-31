@@ -1,5 +1,6 @@
 const NO_STORE_HEADERS = { "Cache-Control": "no-store" } as const;
 const ORIGIN_SYNTAX = /^https?:\/\/[^\s\\/?#@%]+\/?$/i;
+const IPV4_MAPPED_LOOPBACK = /^\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\]$/u;
 const MAX_URL_LENGTH = 2048;
 const CONVEX_CLOUD_SUFFIX = ".convex.cloud";
 const CONVEX_SITE_SUFFIX = ".convex.site";
@@ -10,7 +11,7 @@ function isStrictLoopbackHost(hostname: string): boolean {
   );
 }
 
-function isLoopbackHost(hostname: string): boolean {
+function isLoopbackSiteHost(hostname: string): boolean {
   return isStrictLoopbackHost(hostname) || hostname.endsWith(".localhost");
 }
 
@@ -32,6 +33,9 @@ function parseOriginUrl(raw: string, allowConvexHosts: boolean): URL | null {
   if (
     url.port === "0" ||
     url.hostname.includes("*") ||
+    url.hostname.startsWith(".") ||
+    url.hostname.endsWith(".") ||
+    url.hostname.includes("..") ||
     (url.protocol === "http:" && !isStrictLoopbackHost(url.hostname))
   ) {
     return null;
@@ -50,8 +54,11 @@ function parseBackendOrigin(siteHost: string, raw: string): URL | null {
   const url = parseOriginUrl(raw, true);
   if (url === null) return null;
   if (
-    !isLoopbackHost(siteHost) &&
-    (url.protocol !== "https:" || isLoopbackHost(url.hostname))
+    !isLoopbackSiteHost(siteHost) &&
+    (url.protocol !== "https:" ||
+      isLoopbackSiteHost(url.hostname) ||
+      url.hostname.startsWith("127.") ||
+      IPV4_MAPPED_LOOPBACK.test(url.hostname))
   ) {
     return null;
   }
@@ -77,13 +84,10 @@ function resolveMobileConfig() {
       parseBackendOrigin(siteUrl.hostname, rawConvexSiteUrl)?.origin ?? null;
   } else if (
     convexUrl.protocol === "https:" &&
-    convexUrl.hostname.endsWith(CONVEX_CLOUD_SUFFIX) &&
-    convexUrl.hostname.length > CONVEX_CLOUD_SUFFIX.length
+    convexUrl.hostname.endsWith(CONVEX_CLOUD_SUFFIX)
   ) {
-    convexSiteOrigin = convexUrl.origin.replace(
-      CONVEX_CLOUD_SUFFIX,
-      CONVEX_SITE_SUFFIX,
-    );
+    const port = convexUrl.port ? `:${convexUrl.port}` : "";
+    convexSiteOrigin = `https://${convexUrl.hostname.slice(0, -CONVEX_CLOUD_SUFFIX.length)}${CONVEX_SITE_SUFFIX}${port}`;
   }
   if (convexSiteOrigin === null) return null;
 
@@ -96,7 +100,9 @@ function resolveMobileConfig() {
       password: true,
       passkey: true,
       twoFactor: true,
-      browserPasskeySignIn: true,
+      // Convex owns IOS_BROWSER_PASSKEY_HANDOFF at runtime; clients probe
+      // GET <authBaseUrl>/ios-handoff/capabilities as the authoritative check.
+      browserPasskeySignIn: false,
       convexJwt: true,
       mobileProtocolVersions: [1] as const,
     },

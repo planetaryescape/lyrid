@@ -60,7 +60,7 @@ Hosted native buttons expose their visible accessibility labels. The native jour
 
 `apps/web/src/app/api/mobile/config/route.ts` serves read-only `GET /api/mobile/config` version 1 from public app configuration only (`NEXT_PUBLIC_SITE_URL`, `NEXT_PUBLIC_CONVEX_URL` and `NEXT_PUBLIC_CONVEX_SITE_URL`, deriving `.convex.site` from `.convex.cloud` when `NEXT_PUBLIC_CONVEX_SITE_URL` is omitted). It ignores request `Host`, forwarded, cookie and authorization headers, sets `Cache-Control: no-store`, and returns `503` without leaking environment values when configuration is missing or violates the HTTPS/loopback origin policy.
 
-The payload advertises the authentication methods mounted by this web app (`password`, `passkey`, `twoFactor`, `browserPasskeySignIn`, `convexJwt`) and `mobileProtocolVersions: [1]`. `GET <authBaseUrl>/ios-handoff/capabilities` remains authoritative for whether the Convex backend currently enables browser passkey handoff (`IOS_BROWSER_PASSKEY_HANDOFF`).
+The payload advertises the authentication methods unconditionally mounted by this app (`password`, `passkey`, `twoFactor`, `convexJwt`) and `mobileProtocolVersions: [1]`. It reports `browserPasskeySignIn: false` because `IOS_BROWSER_PASSKEY_HANDOFF` is a Convex runtime setting; clients probe `GET <authBaseUrl>/ios-handoff/capabilities` as the authoritative check.
 
 ## Local telemetry
 

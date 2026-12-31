@@ -3,7 +3,13 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import type { RouteKind } from "next/dist/server/route-kind";
+import {
+  AppRouteRouteModule,
+  type AppRouteRouteHandlerContext,
+} from "next/dist/server/route-modules/app-route/module.compiled.js";
 import { unstable_getResponseFromNextConfig } from "next/experimental/testing/server";
+import { NextRequest } from "next/server";
 import {
   afterAll,
   afterEach,
@@ -20,61 +26,58 @@ const execFileAsync = promisify(execFile);
 const REPO_ROOT = fileURLToPath(
   new URL("../../../../../../..", import.meta.url),
 );
+const IOS_CONTRACT_FIXTURE = fileURLToPath(
+  new URL(
+    "../../../../../../ios/test/fixtures/mobile-config-contract.ts",
+    import.meta.url,
+  ),
+);
 const MOBILE_CONFIG_PATH = "/api/mobile/config";
 
-const IOS_CONTRACT_SCRIPT = `
-  import { Effect, Layer, Logger } from "effect";
-  import { FetchHttpClient } from "effect/http";
-  import { parseMobileServerConfig } from "./apps/ios/src/discovery/MobileServerConfig.ts";
-  import { makeServerDiscoveryLayer, ServerDiscovery } from "./apps/ios/src/discovery/ServerDiscovery.ts";
-  import { parseServerOrigin } from "./apps/ios/src/discovery/ServerOrigin.ts";
+const appRouteModule = new AppRouteRouteModule({
+  definition: {
+    // SAFETY: Next.js declares RouteKind as an ambient const enum with
+    // RouteKind.APP_ROUTE = "APP_ROUTE"; isolatedModules disallows runtime enum access.
+    kind: "APP_ROUTE" as RouteKind.APP_ROUTE,
+    page: "/api/mobile/config/route",
+    pathname: MOBILE_CONFIG_PATH,
+    filename: "route",
+    bundlePath: "app/api/mobile/config/route",
+  },
+  distDir: ".next",
+  relativeProjectDir: "",
+  resolvedPagePath: "apps/web/src/app/api/mobile/config/route.ts",
+  nextConfigOutput: undefined,
+  userland: () => ({ ...route, generateStaticParams: undefined }),
+});
 
-  const inputs = JSON.parse(process.env.IOS_CONTRACT_INPUT ?? "[]");
-  const discoveryLayer = Layer.mergeAll(
-    makeServerDiscoveryLayer({ maxRetries: 0 }).pipe(
-      Layer.provide(
-        FetchHttpClient.layer.pipe(
-          Layer.provide(
-            Layer.succeed(FetchHttpClient.RequestInit, {
-              redirect: "manual",
-              credentials: "omit",
-              cache: "no-store",
-            }),
-          ),
-        ),
-      ),
-    ),
-    Logger.layer([]),
-  );
-
-  const runOne = (input) =>
-    Effect.gen(function* () {
-      const serverOrigin = yield* parseServerOrigin(input.serverOrigin);
-      const effect =
-        input.mode === "parse"
-          ? parseMobileServerConfig(serverOrigin, input.payload)
-          : Effect.gen(function* () {
-              const discovery = yield* ServerDiscovery;
-              return yield* discovery.discover(serverOrigin);
-            }).pipe(Effect.provide(discoveryLayer));
-      return yield* effect.pipe(
-        Effect.match({
-          onSuccess: (value) => ({ ok: true, value }),
-          onFailure: (error) => ({
-            ok: false,
-            error: {
-              _tag: error._tag,
-              status: "status" in error ? error.status : undefined,
-              reason: "reason" in error ? error.reason : undefined,
-            },
-          }),
-        }),
-      );
-    });
-
-  const results = await Effect.runPromise(Effect.forEach(inputs, runOne));
-  console.log(JSON.stringify(results));
-`;
+const routeContext: AppRouteRouteHandlerContext = {
+  params: {},
+  renderOpts: {
+    cacheLifeProfiles: { default: { stale: 0, revalidate: 0, expire: 0 } },
+    staticPageGenerationTimeout: 60,
+    cacheComponents: false,
+    validationLevel: "warning",
+    experimental: {
+      isRoutePPREnabled: false,
+      authInterrupts: false,
+      useCacheTimeout: 0,
+      durableUseCacheEntries: false,
+    },
+    waitUntil: undefined,
+    onClose: () => {},
+    onAfterTaskError: undefined,
+  },
+  previewProps: {
+    previewModeId: "",
+    previewModeSigningKey: "",
+    previewModeEncryptionKey: "",
+  },
+  sharedContext: {
+    buildId: "test",
+    deploymentId: "",
+  },
+};
 
 let server: http.Server;
 let origin: string;
@@ -126,13 +129,16 @@ function sendRawHttp(
 }
 
 async function runIosContractChecks(
-  requests: ReadonlyArray<{
-    readonly mode: "discover" | "parse";
-    readonly serverOrigin: string;
-    readonly payload?: unknown;
-  }>,
+  requests: ReadonlyArray<
+    | { readonly mode: "discover"; readonly serverOrigin: string }
+    | {
+        readonly mode: "parse";
+        readonly serverOrigin: string;
+        readonly payload: unknown;
+      }
+  >,
 ): Promise<ReadonlyArray<unknown>> {
-  const { stdout } = await execFileAsync("bun", ["-e", IOS_CONTRACT_SCRIPT], {
+  const { stdout } = await execFileAsync("bun", ["run", IOS_CONTRACT_FIXTURE], {
     cwd: REPO_ROOT,
     env: {
       ...process.env,
@@ -146,31 +152,44 @@ async function runIosContractChecks(
   return parsed;
 }
 
+async function handleNextHttpRequest(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+): Promise<void> {
+  const url = new URL(req.url ?? "/", origin);
+  if (url.pathname !== MOBILE_CONFIG_PATH) {
+    res.writeHead(404, { "cache-control": "no-store" }).end();
+    return;
+  }
+
+  const headers = new Headers();
+  for (const [key, value] of Object.entries(req.headers)) {
+    if (Array.isArray(value)) {
+      for (const item of value) headers.append(key, item);
+    } else if (value !== undefined) {
+      headers.set(key, value);
+    }
+  }
+
+  const method = req.method ?? "GET";
+  const nextRequest = new NextRequest(url, { method, headers });
+  const response = await appRouteModule.handle(nextRequest, routeContext);
+  const responseHeaders: Record<string, string> = {};
+  response.headers.forEach((value, key) => {
+    responseHeaders[key] = value;
+  });
+  const body = method === "HEAD" ? undefined : await response.text();
+  res.writeHead(response.status, responseHeaders);
+  res.end(body);
+}
+
 beforeAll(async () => {
   server = http.createServer((req, res) => {
-    const pathname = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
-    if (pathname !== MOBILE_CONFIG_PATH) {
-      res.writeHead(404, { "cache-control": "no-store" }).end();
-      return;
-    }
-    const method = req.method ?? "GET";
-    if (method !== "GET" && method !== "HEAD") {
-      res
-        .writeHead(405, {
-          allow: "GET, HEAD",
-          "cache-control": "no-store",
-        })
-        .end();
-      return;
-    }
-    const response = route.GET();
-    const headers: Record<string, string> = {};
-    response.headers.forEach((value, key) => {
-      headers[key] = value;
-    });
-    void response.text().then((text) => {
-      res.writeHead(response.status, headers);
-      res.end(method === "HEAD" ? undefined : text);
+    void handleNextHttpRequest(req, res).catch(() => {
+      if (!res.headersSent) {
+        res.writeHead(500, { "cache-control": "no-store" });
+      }
+      res.end();
     });
   });
   await new Promise<void>((resolve) => {
@@ -191,7 +210,7 @@ afterAll(async () => {
 });
 
 describe("GET /api/mobile/config HTTP contract", () => {
-  it("enforces read-only methods and Next.js security headers without redirects", async () => {
+  it("enforces Next.js App Router read-only methods and security headers without redirects", async () => {
     setMobileEnv({
       siteUrl: "https://reader.bhekani.com",
       convexUrl: "https://fixture-reader.convex.cloud",
@@ -206,10 +225,13 @@ describe("GET /api/mobile/config HTTP contract", () => {
     expect(head.headers["cache-control"]).toBe("no-store");
     expect(head.body).toBe("");
 
+    const options = await sendRawHttp("OPTIONS");
+    expect(options.status).toBe(204);
+    expect(options.headers.allow).toBe("GET, HEAD, OPTIONS");
+
     for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
       const response = await sendRawHttp(method);
       expect(response.status).toBe(405);
-      expect(response.headers.allow).toBe("GET, HEAD");
     }
 
     for (const url of [
@@ -266,7 +288,7 @@ describe("GET /api/mobile/config HTTP contract", () => {
         password: true,
         passkey: true,
         twoFactor: true,
-        browserPasskeySignIn: true,
+        browserPasskeySignIn: false,
         convexJwt: true,
         mobileProtocolVersions: [1],
       },
@@ -284,6 +306,16 @@ describe("GET /api/mobile/config HTTP contract", () => {
         isDefaultServer: true,
         expectedConvexUrl: "https://hosted-reader.convex.cloud",
         expectedConvexSiteUrl: "https://hosted-reader.convex.site",
+      },
+      {
+        env: {
+          siteUrl: "https://read.example.org",
+          convexUrl: "https://a.convex.cloud.convex.cloud",
+        },
+        expectedOrigin: "https://read.example.org",
+        isDefaultServer: false,
+        expectedConvexUrl: "https://a.convex.cloud.convex.cloud",
+        expectedConvexSiteUrl: "https://a.convex.cloud.convex.site",
       },
       {
         env: {
@@ -343,7 +375,7 @@ describe("GET /api/mobile/config HTTP contract", () => {
       password: true,
       passkey: true,
       twoFactor: true,
-      browserPasskeySignIn: true,
+      browserPasskeySignIn: false,
       convexJwt: true,
       mobileProtocolVersions: [1],
     };
@@ -421,6 +453,21 @@ describe("GET /api/mobile/config HTTP contract", () => {
         convexSiteUrl: "https://localhost:3211",
       },
       {
+        siteUrl: "https://read.example.org",
+        convexUrl: "https://localhost.:3210",
+        convexSiteUrl: "https://localhost.:3211",
+      },
+      {
+        siteUrl: "https://read.example.org",
+        convexUrl: "https://127.0.0.2:3210",
+        convexSiteUrl: "https://127.0.0.2:3211",
+      },
+      {
+        siteUrl: "https://read.example.org",
+        convexUrl: "https://[::ffff:127.0.0.1]:3210",
+        convexSiteUrl: "https://[::ffff:127.0.0.1]:3211",
+      },
+      {
         siteUrl: `https://user:${secretCanary}@read.example.org`,
         convexUrl: "https://fixture.convex.cloud",
         convexSiteUrl: "https://fixture.convex.site",
@@ -439,6 +486,21 @@ describe("GET /api/mobile/config HTTP contract", () => {
         siteUrl: "http://lyrid.localhost",
         convexUrl: "http://127.0.0.1:3210",
         convexSiteUrl: "http://127.0.0.1:3211",
+      },
+      {
+        siteUrl: "https://.localhost",
+        convexUrl: "http://127.0.0.1:3210",
+        convexSiteUrl: "http://127.0.0.1:3211",
+      },
+      {
+        siteUrl: "https://read.example.org.",
+        convexUrl: "https://fixture.convex.cloud",
+        convexSiteUrl: "https://fixture.convex.site",
+      },
+      {
+        siteUrl: "https://a..b.example.org",
+        convexUrl: "https://fixture.convex.cloud",
+        convexSiteUrl: "https://fixture.convex.site",
       },
     ];
 
