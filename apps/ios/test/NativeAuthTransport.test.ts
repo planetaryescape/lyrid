@@ -1,0 +1,304 @@
+import { Native } from "@effect/ui-native";
+import { describe, expect, it } from "@effect/vitest";
+import { Deferred, Effect, Fiber, Result, Stream } from "effect";
+import { HttpClientRequest } from "effect/http";
+import {
+  MAX_AUTH_RESPONSE_BYTES,
+  SessionHandle,
+  sessionHandleFor,
+} from "../src/auth/AuthModels";
+import {
+  makeNativeAuthTransport,
+  NATIVE_AUTH_MODULE_NAME,
+} from "../src/auth/NativeAuthTransport";
+import { parseMobileServerConfig } from "../src/discovery/MobileServerConfig";
+import { parseServerOrigin } from "../src/discovery/ServerOrigin";
+
+const server = Effect.gen(function* () {
+  const origin = yield* parseServerOrigin("https://synthetic.example.test");
+  return yield* parseMobileServerConfig(origin, {
+    version: 1,
+    authBaseUrl: `${origin}/api/auth`,
+    convexUrl: "https://synthetic.convex.cloud",
+    convexSiteUrl: "https://synthetic.convex.site",
+    capabilities: {
+      password: true,
+      passkey: true,
+      twoFactor: true,
+      browserPasskeySignIn: false,
+      convexJwt: true,
+      mobileProtocolVersions: [1],
+    },
+  });
+});
+
+function device(module: unknown, os = "ios"): Native.Device {
+  return {
+    os,
+    module: (name) => (name === NATIVE_AUTH_MODULE_NAME ? module : undefined),
+    on: () => () => {},
+    blur() {},
+    color: (value) => value,
+  };
+}
+
+function bridge(
+  send: (id: string, url: string) => Promise<unknown> = async (_id, url) => ({
+    version: 1,
+    status: 200,
+    url,
+    headers: {
+      "content-type": "application/json",
+      "set-cookie": "synthetic-native-only",
+    },
+    bodyBase64: Buffer.from('{"ok":true}').toString("base64"),
+  }),
+) {
+  const sent: Array<{
+    id: string;
+    origin: string;
+    handle: string;
+    base: string;
+    url: string;
+    method: string;
+    body: string | null;
+  }> = [];
+  const cancelled: Array<string> = [];
+  const cleared: Array<string> = [];
+  return {
+    sent,
+    cancelled,
+    cleared,
+    native: {
+      sendRequest(
+        id: string,
+        origin: string,
+        handle: string,
+        base: string,
+        url: string,
+        method: string,
+        body: string | null,
+      ) {
+        sent.push({ id, origin, handle, base, url, method, body });
+        return send(id, url);
+      },
+      async cancelRequest(id: string) {
+        cancelled.push(id);
+      },
+      async clearCredentials(_origin: string, handle: string) {
+        cleared.push(handle);
+      },
+    },
+  };
+}
+
+describe("private native auth capabilities", () => {
+  it.effect(
+    "sends a bounded private body and never exposes native cookies",
+    () =>
+      Effect.gen(function* () {
+        const config = yield* server;
+        const fixture = bridge();
+        const transport = yield* makeNativeAuthTransport(config).pipe(
+          Effect.provideService(Native.Device, device(fixture.native)),
+        );
+        const handle = sessionHandleFor(config);
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const response = yield* transport.send(
+              handle,
+              HttpClientRequest.post(
+                config.authBaseUrl + "/sign-in/email",
+              ).pipe(
+                HttpClientRequest.bodyJsonUnsafe({
+                  email: "synthetic@example.test",
+                  password: "synthetic-password",
+                }),
+                HttpClientRequest.setHeader(
+                  "authorization",
+                  "synthetic-never-forward",
+                ),
+              ),
+            );
+            expect(
+              yield* Stream.mkString(Stream.decodeText(response.stream)),
+            ).toBe('{"ok":true}');
+            expect(response.headers["set-cookie"]).toBeUndefined();
+            expect(JSON.stringify(response)).not.toContain(
+              "synthetic-password",
+            );
+            expect(JSON.stringify(response.request)).not.toContain(
+              "synthetic-password",
+            );
+          }),
+        );
+        expect(fixture.sent).toHaveLength(1);
+        expect(fixture.sent[0]).toMatchObject({
+          origin: config.serverOrigin,
+          handle,
+          base: config.authBaseUrl,
+          method: "POST",
+          body: '{"email":"synthetic@example.test","password":"synthetic-password"}',
+        });
+        expect(fixture.cancelled).toEqual([fixture.sent[0]?.id]);
+        yield* transport.clearCredentials(handle);
+        expect(fixture.cleared).toEqual([handle]);
+      }),
+  );
+
+  it.effect(
+    "rejects wrong containers paths methods and unsupported bodies",
+    () =>
+      Effect.gen(function* () {
+        const config = yield* server;
+        const fixture = bridge();
+        const transport = yield* makeNativeAuthTransport(config).pipe(
+          Effect.provideService(Native.Device, device(fixture.native)),
+        );
+        for (const request of [
+          HttpClientRequest.get(config.authBaseUrl + "/sign-in/email"),
+          HttpClientRequest.post(config.authBaseUrl + "/get-session"),
+          HttpClientRequest.get(
+            config.authBaseUrl + "/get-session?secret=synthetic",
+          ),
+          HttpClientRequest.get(
+            "https://other.example.test/api/auth/get-session",
+          ),
+          HttpClientRequest.get(config.authBaseUrl + "/get-session").pipe(
+            HttpClientRequest.setUrlParam("secret", "synthetic"),
+          ),
+          HttpClientRequest.post(config.authBaseUrl + "/sign-in/email").pipe(
+            HttpClientRequest.bodyText("x".repeat(MAX_AUTH_RESPONSE_BYTES + 1)),
+          ),
+        ]) {
+          const outcome = yield* Effect.scoped(
+            Effect.result(transport.send(sessionHandleFor(config), request)),
+          );
+          expect(Result.isFailure(outcome)).toBe(true);
+          expect(JSON.stringify(outcome)).not.toContain("secret=synthetic");
+        }
+        expect(
+          Result.isFailure(
+            yield* Effect.scoped(
+              Effect.result(
+                transport.send(
+                  SessionHandle.make("synthetic-other-container"),
+                  HttpClientRequest.get(config.authBaseUrl + "/get-session"),
+                ),
+              ),
+            ),
+          ),
+        ).toBe(true);
+        expect(fixture.sent).toHaveLength(0);
+      }),
+  );
+
+  it.effect("rejects malformed oversized or redirected native responses", () =>
+    Effect.gen(function* () {
+      const config = yield* server;
+      for (const wire of [
+        { version: 2 },
+        {
+          version: 1,
+          status: 200,
+          url: "https://other.example.test/api/auth/get-session",
+          headers: {},
+          bodyBase64: "",
+        },
+        {
+          version: 1,
+          status: 200,
+          url: config.authBaseUrl + "/get-session",
+          headers: {},
+          bodyBase64: "not base64!",
+        },
+        {
+          version: 1,
+          status: 200,
+          url: config.authBaseUrl + "/get-session",
+          headers: {},
+          bodyBase64: Buffer.alloc(MAX_AUTH_RESPONSE_BYTES + 1).toString(
+            "base64",
+          ),
+        },
+      ]) {
+        const fixture = bridge(async () => wire);
+        const transport = yield* makeNativeAuthTransport(config).pipe(
+          Effect.provideService(Native.Device, device(fixture.native)),
+        );
+        const result = yield* Effect.scoped(
+          Effect.result(
+            transport.send(
+              sessionHandleFor(config),
+              HttpClientRequest.get(config.authBaseUrl + "/get-session"),
+            ),
+          ),
+        );
+        expect(Result.isFailure(result)).toBe(true);
+        if (
+          Result.isFailure(result) &&
+          "url" in wire &&
+          wire.url === config.authBaseUrl + "/get-session"
+        ) {
+          expect(result.failure.reason._tag).toBe("DecodeError");
+        }
+        expect(fixture.cancelled).toHaveLength(1);
+      }
+    }),
+  );
+
+  it.effect(
+    "awaits native cancellation when the request scope is interrupted",
+    () =>
+      Effect.gen(function* () {
+        const config = yield* server;
+        const started = yield* Deferred.make<void>();
+        const fixture = bridge(() => {
+          Deferred.doneUnsafe(started, Effect.void);
+          return new Promise<never>(() => {});
+        });
+        const transport = yield* makeNativeAuthTransport(config).pipe(
+          Effect.provideService(Native.Device, device(fixture.native)),
+        );
+        const fiber = yield* Effect.scoped(
+          transport.send(
+            sessionHandleFor(config),
+            HttpClientRequest.get(config.authBaseUrl + "/get-session"),
+          ),
+        ).pipe(Effect.forkChild);
+        yield* Deferred.await(started);
+        yield* Fiber.interrupt(fiber);
+        expect(fixture.cancelled).toEqual([fixture.sent[0]?.id]);
+      }),
+  );
+
+  it.effect(
+    "fails unavailable runtimes without offering a fake live layer",
+    () =>
+      Effect.gen(function* () {
+        const config = yield* server;
+        for (const runtime of [
+          device(undefined),
+          device(bridge().native, "android"),
+        ]) {
+          const result = yield* makeNativeAuthTransport(config).pipe(
+            Effect.provideService(Native.Device, runtime),
+            Effect.result,
+          );
+          expect(Result.isFailure(result)).toBe(true);
+        }
+        const fixture = bridge();
+        const transport = yield* makeNativeAuthTransport(config).pipe(
+          Effect.provideService(Native.Device, device(fixture.native)),
+        );
+        expect(
+          Result.isFailure(
+            yield* transport
+              .clearCredentials(SessionHandle.make("synthetic-other"))
+              .pipe(Effect.result),
+          ),
+        ).toBe(true);
+        expect(fixture.cleared).toHaveLength(0);
+      }),
+  );
+});
