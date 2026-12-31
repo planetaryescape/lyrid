@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import LyridEffect
+import LyridEffect
 
 final class PrivateSessionCookieStoreTests: XCTestCase {
   private let server = URL(string: "https://reader-a.example.test")!
@@ -33,6 +33,67 @@ final class PrivateSessionCookieStoreTests: XCTestCase {
     if httpOnly { properties[HTTPCookiePropertyKey("HttpOnly")] = "TRUE" }
     if let expires { properties[.expires] = expires }
     return try XCTUnwrap(HTTPCookie(properties: properties))
+  }
+
+  private func responseCookies(_ headers: [String]) -> [HTTPCookie] {
+    headers.flatMap { header in
+      let cookies = HTTPCookie.cookies(
+        withResponseHeaderFields: ["Set-Cookie": header], for: request)
+      XCTAssertEqual(cookies.count, 1)
+      return cookies
+    }
+  }
+
+  func testBetterAuthSecureSessionAndTwoFactorWireCookies() async throws {
+    let jar = try store(UUID().uuidString)
+    do {
+      let session = responseCookies([
+        "__Secure-better-auth.session_token=synthetic-session; Max-Age=2592000; Path=/; HttpOnly; Secure; SameSite=Lax"
+      ])
+      try await jar.receive(session, from: request, now: Date())
+      let signedIn = try await jar.cookies(for: request, now: Date())
+      XCTAssertEqual(signedIn.map(\.name), ["__Secure-better-auth.session_token"])
+
+      let challenge = responseCookies([
+        "__Secure-better-auth.session_token=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax",
+        "__Secure-better-auth.session_data=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax",
+        "__Secure-better-auth.two_factor=synthetic-challenge; Max-Age=600; Path=/; HttpOnly; Secure; SameSite=Lax",
+      ])
+      try await jar.receive(challenge, from: request, now: Date())
+      let awaitingCode = try await jar.cookies(for: request, now: Date())
+      XCTAssertEqual(awaitingCode.map(\.name), ["__Secure-better-auth.two_factor"])
+      XCTAssertTrue(awaitingCode.first?.isSecure == true)
+      XCTAssertTrue(awaitingCode.first?.isHTTPOnly == true)
+
+      let exhausted = responseCookies([
+        "__Secure-better-auth.two_factor=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax"
+      ])
+      try await jar.receive(exhausted, from: request, now: Date())
+      let cleared = try await jar.cookies(for: request, now: Date())
+      XCTAssertTrue(cleared.isEmpty)
+    } catch {
+      try? await jar.clear()
+      throw error
+    }
+    try await jar.clear()
+  }
+
+  func testBetterAuthNonSecureWireConfigurationIsNotAdmitted() async throws {
+    let jar = try store(UUID().uuidString)
+    do {
+      let unsupported = responseCookies([
+        "better-auth.session_token=synthetic-session; Max-Age=2592000; Path=/; HttpOnly; SameSite=Lax",
+        "better-auth.two_factor=synthetic-challenge; Max-Age=600; Path=/; HttpOnly; SameSite=Lax",
+      ])
+      XCTAssertTrue(unsupported.allSatisfy { !$0.isSecure && $0.isHTTPOnly })
+      try await jar.receive(unsupported, from: request, now: Date())
+      let selected = try await jar.cookies(for: request, now: Date())
+      XCTAssertTrue(selected.isEmpty)
+    } catch {
+      try? await jar.clear()
+      throw error
+    }
+    try await jar.clear()
   }
 
   func testPersistenceAndExactSignOutIsolation() async throws {

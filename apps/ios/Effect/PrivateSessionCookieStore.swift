@@ -1,8 +1,8 @@
 import Foundation
 import Security
 
-actor PrivateSessionCookieStore {
-  enum StorageError: Error {
+public actor PrivateSessionCookieStore {
+  public enum StorageError: Error {
     case invalidScope
     case originRefused
     case unavailable(OSStatus)
@@ -48,7 +48,7 @@ actor PrivateSessionCookieStore {
   private let account: String
   private let service = "xyz.planetaryescape.lyrid.effectui.private-session-cookies.v1"
 
-  init(serverOrigin: URL, sessionHandle: String, authOrigin: URL) throws(StorageError) {
+  public init(serverOrigin: URL, sessionHandle: String, authOrigin: URL) throws(StorageError) {
     guard Self.isOrigin(serverOrigin), Self.isOrigin(authOrigin),
       !sessionHandle.isEmpty
     else { throw StorageError.invalidScope }
@@ -61,7 +61,7 @@ actor PrivateSessionCookieStore {
     account = encoded.base64EncodedString()
   }
 
-  func receive(_ cookies: [HTTPCookie], from responseURL: URL, now: Date) throws(StorageError) {
+  public func receive(_ cookies: [HTTPCookie], from responseURL: URL, now: Date) throws(StorageError) {
     guard matchesOrigin(responseURL) else { throw StorageError.originRefused }
     var records = try read().filter { $0.expires.map { $0 > now } ?? true }
     for cookie in cookies where admits(cookie) {
@@ -76,7 +76,7 @@ actor PrivateSessionCookieStore {
     try write(records)
   }
 
-  func cookies(for requestURL: URL, now: Date) throws(StorageError) -> [HTTPCookie] {
+  public func cookies(for requestURL: URL, now: Date) throws(StorageError) -> [HTTPCookie] {
     guard matchesOrigin(requestURL) else { throw StorageError.originRefused }
     let records = try read()
     let active = records.filter { $0.expires.map { $0 > now } ?? true }
@@ -90,7 +90,7 @@ actor PrivateSessionCookieStore {
     }.sorted { $0.path.count > $1.path.count }
   }
 
-  func clear() throws(StorageError) {
+  public func clear() throws(StorageError) {
     let status = SecItemDelete(query as CFDictionary)
     guard status == errSecSuccess || status == errSecItemNotFound else {
       throw StorageError.unavailable(status)
