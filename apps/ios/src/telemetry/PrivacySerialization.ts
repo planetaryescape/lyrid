@@ -11,6 +11,7 @@ const SpanName = Schema.Literals([
   "App.start",
   "App.checkRuntime",
   "App.signIn",
+  "App.cancelTwoFactor",
   "App.lifecycle",
   "Telemetry.flush",
   "AuthSession.restore",
