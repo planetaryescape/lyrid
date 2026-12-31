@@ -5,8 +5,6 @@
   "ignorePatterns": [
     "**/convex/_generated/**",
     "**/convex/betterAuth/_generated/**",
-    "**/components/ui/**",
-    "apps/ios/EffectHost/**",
     "apps/ios/Tests/Fixtures/**/*.json",
     "**/*.md",
     "**/*.mdx",
