@@ -39,6 +39,7 @@ targets:
         UILaunchScreen: {}
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+        NSFaceIDUsageDescription: Unlock your downloaded reading when you are offline.
         CFBundleURLTypes:
           - CFBundleURLName: xyz.planetaryescape.lyrid.effectui
             CFBundleURLSchemes: [lyrid-effect]
