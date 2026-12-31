@@ -23,7 +23,13 @@ import {
   streamAsk,
 } from "./api";
 import { passageDraftPlace } from "./drafts";
-import { answerModeLabel, kindLabel, kindOf, plainNote } from "./kinds";
+import {
+  answerModeLabel,
+  kindLabel,
+  kindOf,
+  plainNote,
+  senseOf,
+} from "./kinds";
 import { MarginNoteCard } from "./MarginNoteCard";
 import { type LayoutNote, layoutMargin, type Placement } from "./margin-layout";
 import { type LiveNewNote, ReaderNoteCard } from "./ReaderNoteCard";
@@ -286,11 +292,16 @@ export function MarginView({
           ),
         );
         ctrl.announce("Answer ready");
-        if (target.mode === "define" && target.passage && accumulated.trim()) {
+        if (
+          target.mode === "define" &&
+          target.passage &&
+          history.length === 0 &&
+          accumulated.trim()
+        ) {
           void recordLookup(session, {
             passage: target.passage,
             sentence: target.sentence,
-            sense: accumulated.trim(),
+            sense: senseOf(accumulated),
           });
         }
         if (accumulated.trim()) storeIfKept();

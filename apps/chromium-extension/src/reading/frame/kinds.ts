@@ -74,6 +74,17 @@ export const plainNote = (text: string) =>
     .replace(/\s+/g, " ")
     .trim();
 
+export function senseOf(answer: string) {
+  const [paragraph = ""] = answer.trim().split(/\n{2,}/);
+  const plain = plainNote(
+    paragraph.replace(/\s*\[?¶\s?\d+(?:\s*[–-]\s*\d+)?\]?/g, ""),
+  );
+  const [first] = new Intl.Segmenter("en", { granularity: "sentence" }).segment(
+    plain,
+  );
+  return first?.segment.trim() ?? plain;
+}
+
 const MODE_LABELS: Record<AnswerMode, string> = {
   explain: "Explain",
   simplify: "Simplify",
