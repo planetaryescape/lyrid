@@ -13,7 +13,7 @@
     "build:vinext": "bun run reader-assets && vite build",
     "start:vinext": "vinext start",
     "start": "next start",
-    "lint": "biome check .",
+    "lint": "effect-tsgo oxlint -c ../../.oxlintrc.json --report-unused-disable-directives .",
     "typecheck": "next typegen && effect-tsgo tsrs --noEmit --fast",
     "test": "LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 vitest run",
     "test:watch": "LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 vitest"

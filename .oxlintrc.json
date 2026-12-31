@@ -1,0 +1,159 @@
+{
+  "$schema": "./node_modules/@effect/tsgo/oxlint-schema.json",
+  "extends": ["./node_modules/@effect/tsgo/oxlint-presets/recommended.json"],
+  "plugins": [
+    "typescript",
+    "react",
+    "jsx-a11y",
+    "import",
+    "nextjs",
+    "oxc",
+    "effecttsgo"
+  ],
+  "categories": {
+    "correctness": "error"
+  },
+  "options": {
+    "typeAware": true
+  },
+  "ignorePatterns": [
+    "**/convex/_generated/**",
+    "**/convex/betterAuth/_generated/**",
+    "**/components/ui/**",
+    "apps/ios/EffectHost/**"
+  ],
+  "rules": {
+    "no-unused-vars": "off",
+    "import/no-cycle": "error",
+    "react/exhaustive-deps": "warn",
+    "react/globals": "off",
+    "react/immutability": "off",
+    "react/preserve-manual-memoization": "off",
+    "react/purity": "off",
+    "react/refs": "off",
+    "react/set-state-in-effect": "off",
+    "jsx-a11y/click-events-have-key-events": "off",
+    "jsx-a11y/no-static-element-interactions": "off",
+    "jsx-a11y/interactive-supports-focus": "off",
+    "jsx-a11y/prefer-tag-over-role": "off",
+    "nextjs/no-img-element": "off",
+    "typescript/no-misused-promises": "error",
+    "typescript/only-throw-error": "error",
+    "typescript/switch-exhaustiveness-check": "error"
+  },
+  "overrides": [
+    {
+      "files": ["apps/web/**"],
+      "rules": {
+        "no-unused-expressions": "warn",
+        "jsx-a11y/anchor-has-content": "warn",
+        "jsx-a11y/control-has-associated-label": "warn",
+        "jsx-a11y/label-has-associated-control": "warn",
+        "jsx-a11y/no-noninteractive-element-interactions": "warn",
+        "nextjs/no-assign-module-variable": "warn",
+        "nextjs/no-html-link-for-pages": "warn",
+        "typescript/await-thenable": "warn",
+        "typescript/no-base-to-string": "warn",
+        "typescript/no-floating-promises": "warn",
+        "typescript/no-meaningless-void-operator": "warn",
+        "typescript/no-misused-promises": "warn",
+        "typescript/no-misused-spread": "warn",
+        "typescript/no-redundant-type-constituents": "warn",
+        "typescript/no-this-alias": "warn",
+        "typescript/only-throw-error": "warn",
+        "typescript/switch-exhaustiveness-check": "warn",
+        "typescript/unbound-method": "warn"
+      }
+    },
+    {
+      "files": ["packages/backend/**"],
+      "rules": {
+        "require-yield": "warn",
+        "typescript/await-thenable": "warn",
+        "typescript/no-base-to-string": "warn",
+        "typescript/no-floating-promises": "warn",
+        "typescript/no-meaningless-void-operator": "warn",
+        "typescript/no-misused-spread": "warn",
+        "typescript/require-array-sort-compare": "warn",
+        "typescript/switch-exhaustiveness-check": "warn",
+        "typescript/unbound-method": "warn"
+      }
+    },
+    {
+      "files": ["apps/chromium-extension/**"],
+      "rules": {
+        "typescript/no-base-to-string": "warn",
+        "typescript/no-floating-promises": "warn",
+        "typescript/no-misused-promises": "warn",
+        "typescript/unbound-method": "warn"
+      }
+    },
+    {
+      "files": ["apps/site/**"],
+      "rules": {
+        "typescript/no-floating-promises": "warn"
+      }
+    },
+    {
+      "files": ["packages/vault-indexer/**"],
+      "rules": {
+        "typescript/no-base-to-string": "warn"
+      }
+    },
+    {
+      "files": ["scripts/deep-study/**/*.test.ts"],
+      "rules": {
+        "typescript/no-floating-promises": "warn"
+      }
+    },
+    {
+      "files": ["**/*.test.ts", "**/*.test.tsx"],
+      "excludeFiles": ["apps/ios/**"],
+      "rules": {
+        "typescript/unbound-method": "off"
+      }
+    },
+    {
+      "files": ["apps/ios/**/*.ts"],
+      "rules": {
+        "no-nested-ternary": "error",
+        "no-unused-vars": "error",
+        "typescript/no-explicit-any": "error",
+        "typescript/no-non-null-assertion": "error",
+        "typescript/no-unsafe-argument": "error",
+        "typescript/no-unsafe-assignment": "error",
+        "typescript/no-unsafe-call": "error",
+        "typescript/no-unsafe-member-access": "error",
+        "typescript/no-unsafe-return": "error",
+        "typescript/no-unnecessary-type-assertion": "error",
+        "typescript/prefer-nullish-coalescing": "error",
+        "effecttsgo/any-unknown-in-error-context": "error",
+        "effecttsgo/catch-unfailable-effect": "error",
+        "effecttsgo/duplicate-package": "error",
+        "effecttsgo/effect-in-failure": "error",
+        "effecttsgo/effect-in-void-success": "error",
+        "effecttsgo/effect-try-without-catch": "error",
+        "effecttsgo/experimental-api-usage": "error",
+        "effecttsgo/generic-effect-services": "error",
+        "effecttsgo/global-error-in-effect-catch": "error",
+        "effecttsgo/global-error-in-effect-failure": "error",
+        "effecttsgo/layer-merge-all-with-dependencies": "error",
+        "effecttsgo/lazy-effect": "error",
+        "effecttsgo/lazy-promise-in-effect-sync": "error",
+        "effecttsgo/leaking-requirements": "error",
+        "effecttsgo/multiple-effect-provide": "error",
+        "effecttsgo/outdated-api": "error",
+        "effecttsgo/promise-in-effect-success": "error",
+        "effecttsgo/return-effect-in-gen": "error",
+        "effecttsgo/run-effect-inside-effect": "error",
+        "effecttsgo/schema-class-missing-brand": "error",
+        "effecttsgo/schema-sync-in-effect": "error",
+        "effecttsgo/scope-in-layer-effect": "error",
+        "effecttsgo/try-catch-in-effect-gen": "error",
+        "effecttsgo/unknown-in-effect-catch": "error",
+        "effecttsgo/unsafe-effect-type-assertion": "error",
+        "effecttsgo/unstable-api-usage": "error"
+      }
+    }
+  ]
+}

@@ -7,7 +7,14 @@
     "noUncheckedIndexedAccess": true,
     "noEmit": true,
     "skipLibCheck": true,
-    "types": ["chrome", "bun"]
+    "types": ["chrome", "bun"],
+    "plugins": [
+      {
+        "name": "@effect/language-service",
+        "diagnostics": false,
+        "allowedUnstableApis": ["effect/http", "effect/testing"]
+      }
+    ]
   },
   "include": ["src/**/*.ts", "scripts/**/*.ts", "build.ts"]
 }
