@@ -384,6 +384,16 @@ const cleanupStaleSignInCookie = Effect.fnUntraced(function* (
   yield* clearHandle(rt, sessionHandleFor(server));
 });
 
+const abandonSignIn = Effect.fnUntraced(function* (
+  rt: SessionRuntime,
+  epoch: SessionEpoch,
+  server: DiscoveredServer,
+) {
+  const cleared = yield* Effect.exit(clearHandle(rt, sessionHandleFor(server)));
+  yield* setAuthIfEpoch(rt, epoch, signedOut(server, epoch, "initial"));
+  yield* cleared;
+});
+
 const establishSession = Effect.fn("AuthSession.establishSession")(function* (
   rt: SessionRuntime,
   attemptEpoch: SessionEpoch,
@@ -629,16 +639,10 @@ const finishSignIn = Effect.fnUntraced(function* (
   attemptEpoch: SessionEpoch,
   server: DiscoveredServer,
 ) {
-  const handle = sessionHandleFor(server);
   yield* failIfStale(rt, attemptEpoch, server).pipe(
     Effect.tapError(() => cleanupStaleSignInCookie(rt, server)),
   );
-  const resetSignedOut = setAuthIfEpoch(
-    rt,
-    attemptEpoch,
-    signedOut(server, attemptEpoch, "initial"),
-    handle,
-  );
+  const resetSignedOut = abandonSignIn(rt, attemptEpoch, server);
   const scope = yield* establishSession(rt, attemptEpoch, server).pipe(
     Effect.onInterrupt(() => resetSignedOut.pipe(Effect.ignore)),
     Effect.tapError((err) =>
@@ -719,8 +723,10 @@ const runTwoFactorSignIn = (
           rt.protocolOptions,
         ),
       ).pipe(
-        Effect.onInterrupt(() => restoreAwaiting.pipe(Effect.ignore)),
-        Effect.tapError(() => restoreAwaiting),
+        Effect.onInterrupt(() =>
+          abandonSignIn(rt, started.epoch, started.server).pipe(Effect.ignore),
+        ),
+        Effect.tapError(() => abandonSignIn(rt, started.epoch, started.server)),
       );
       yield* failIfStale(rt, started.epoch, started.server).pipe(
         Effect.tapError(() => cleanupStaleSignInCookie(rt, started.server)),
@@ -803,15 +809,7 @@ const runSignIn = (rt: SessionRuntime, input: SignInInput) =>
       );
       yield* cancelRenewal(rt, start.cancelRenewalId);
 
-      const rollback = Effect.gen(function* () {
-        const cleared = yield* Effect.exit(clearHandle(rt, start.handle));
-        yield* setAuthIfEpoch(
-          rt,
-          start.epoch,
-          signedOut(start.server, start.epoch, "initial"),
-        );
-        yield* cleared;
-      });
+      const rollback = abandonSignIn(rt, start.epoch, start.server);
       if (start.hadPrior) {
         yield* atomic(rt, clearHandle(rt, start.handle)).pipe(
           Effect.tapError(() =>

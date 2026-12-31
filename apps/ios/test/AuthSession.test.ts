@@ -734,17 +734,23 @@ describe("AuthSession", () => {
           yield* Fiber.interrupt(rFiber);
           expect((yield* auth.currentState)._tag).toBe("SignedOut");
 
+          for (const [path, kind] of [
+            [AUTH_PATHS.verifyTotp, "TwoFactorTotp"],
+            [AUTH_PATHS.verifyBackupCode, "TwoFactorBackupCode"],
+          ] as const) {
+            yield* auth.signIn(emailSignIn());
+            const started = yield* fixture.hangNext(path, (h) =>
+              fixture.setCookie(h, "partially-established-session"),
+            );
+            const verifying = yield* Effect.forkScoped(
+              auth.signIn({ _tag: kind, code: Redacted.make(TOTP) }),
+            );
+            yield* Deferred.await(started);
+            yield* Fiber.interrupt(verifying);
+            expect((yield* auth.currentState)._tag).toBe("SignedOut");
+            expect(fixture.cookie(handle)).toBeUndefined();
+          }
           yield* auth.signIn(emailSignIn());
-          const tStart = yield* fixture.hangNext(AUTH_PATHS.verifyTotp);
-          const tFiber = yield* Effect.forkScoped(
-            auth.signIn({ _tag: "TwoFactorTotp", code: Redacted.make(TOTP) }),
-          );
-          yield* Deferred.await(tStart);
-          yield* Fiber.interrupt(tFiber);
-          expect(yield* auth.currentState).toMatchObject({
-            _tag: "Authenticating",
-            stage: "awaiting_two_factor",
-          });
           expect(
             (yield* auth.signIn({
               _tag: "TwoFactorTotp",
@@ -761,6 +767,21 @@ describe("AuthSession", () => {
           yield* Fiber.interrupt(pFiber);
           expect((yield* auth.currentState)._tag).toBe("SignedOut");
           expect(fixture.cookie(handle)).toBeUndefined();
+
+          yield* auth.signIn(emailSignIn());
+          const finishStarted = yield* fixture.hangNext(AUTH_PATHS.convexToken);
+          const finishing = yield* Effect.forkScoped(
+            auth.signIn({
+              _tag: "TwoFactorTotp",
+              code: Redacted.make(TOTP),
+            }),
+          );
+          yield* Deferred.await(finishStarted);
+          const otherServer = yield* makeServer("https://other.example.org");
+          yield* auth.switchServer(otherServer);
+          yield* Fiber.interrupt(finishing);
+          expect(fixture.cookie(handle)).toBeUndefined();
+          expect((yield* auth.currentState).server).toEqual(otherServer);
         }).pipe(Effect.provide(makeAuthLayer(server, fixture)));
       }).pipe(Effect.scoped),
   );
