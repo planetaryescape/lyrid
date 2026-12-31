@@ -146,9 +146,15 @@ export const NativeOfflineReaderStoreLive: Layer.Layer<OfflineReaderStore> =
           : undefined;
       if (!isNativeOfflineReaderModule(native)) {
         return OfflineReaderStore.of({
-          readOfflineReader: () => Effect.fail(unavailable()),
-          writeOfflineReader: () => Effect.fail(unavailable()),
-          clearOfflineReader: () => Effect.fail(unavailable()),
+          readOfflineReader: Effect.fn("OfflineReaderStore.read")(() =>
+            Effect.fail(unavailable()),
+          ),
+          writeOfflineReader: Effect.fn("OfflineReaderStore.write")(() =>
+            Effect.fail(unavailable()),
+          ),
+          clearOfflineReader: Effect.fn("OfflineReaderStore.clear")(() =>
+            Effect.fail(unavailable()),
+          ),
         });
       }
 

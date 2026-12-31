@@ -149,9 +149,11 @@ describe("NativeOfflineReaderStore", () => {
         const store = yield* OfflineReaderStore;
         const serverA = yield* makeServer("https://read.example.org");
         const serverAPort = yield* makeServer("https://read.example.org:8443");
-        const serverLoopback = yield* makeServer("http://127.0.0.1:3210");
+        const serverIpv6 = yield* makeServer("https://[::1]:9443");
+        const serverLoopback = yield* makeServer("http://[::1]:3210");
         const handleA = sessionHandleFor(serverA);
         const handleAPort = sessionHandleFor(serverAPort);
+        const handleIpv6 = sessionHandleFor(serverIpv6);
         const handleLoopback = sessionHandleFor(serverLoopback);
 
         expect(yield* store.readOfflineReader(handleA)).toEqual(Option.none());
@@ -169,6 +171,9 @@ describe("NativeOfflineReaderStore", () => {
         const snapPort = makeSnapshot(serverAPort.serverOrigin, handleAPort, {
           readerId: ReaderId.make("reader_port"),
         });
+        const snapIpv6 = makeSnapshot(serverIpv6.serverOrigin, handleIpv6, {
+          readerId: ReaderId.make("reader_ipv6"),
+        });
         const snapLoopback = makeSnapshot(
           serverLoopback.serverOrigin,
           handleLoopback,
@@ -182,6 +187,7 @@ describe("NativeOfflineReaderStore", () => {
 
         yield* store.writeOfflineReader(handleA, updatedA);
         yield* store.writeOfflineReader(handleAPort, snapPort);
+        yield* store.writeOfflineReader(handleIpv6, snapIpv6);
         yield* store.writeOfflineReader(handleLoopback, snapLoopback);
 
         expect(yield* store.readOfflineReader(handleA)).toEqual(
@@ -189,6 +195,9 @@ describe("NativeOfflineReaderStore", () => {
         );
         expect(yield* store.readOfflineReader(handleAPort)).toEqual(
           Option.some(snapPort),
+        );
+        expect(yield* store.readOfflineReader(handleIpv6)).toEqual(
+          Option.some(snapIpv6),
         );
         expect(yield* store.readOfflineReader(handleLoopback)).toEqual(
           Option.some(snapLoopback),
@@ -200,6 +209,9 @@ describe("NativeOfflineReaderStore", () => {
         expect(yield* store.readOfflineReader(handleA)).toEqual(Option.none());
         expect(yield* store.readOfflineReader(handleAPort)).toEqual(
           Option.some(snapPort),
+        );
+        expect(yield* store.readOfflineReader(handleIpv6)).toEqual(
+          Option.some(snapIpv6),
         );
         expect(yield* store.readOfflineReader(handleLoopback)).toEqual(
           Option.some(snapLoopback),
@@ -397,6 +409,37 @@ describe("NativeOfflineReaderStore", () => {
         for (const err of rejectedErr) {
           expect(err).toEqual(new AuthStorageError({ reason: "unavailable" }));
           expect(JSON.stringify(err)).not.toContain("/var/mobile");
+        }
+
+        for (const code of ["unavailable", "corrupt"] as const) {
+          const ackErrors = yield* Effect.gen(function* () {
+            const store = yield* OfflineReaderStore;
+            const w = yield* Effect.flip(
+              store.writeOfflineReader(handleA, validA),
+            );
+            const c = yield* Effect.flip(store.clearOfflineReader(handleA));
+            return [w, c] as const;
+          }).pipe(
+            Effect.provide(
+              storeLayer({
+                readOfflineReader: async () => ({ version: 1, kind: "none" }),
+                writeOfflineReader: async () => ({
+                  version: 1,
+                  kind: "error",
+                  code,
+                }),
+                clearOfflineReader: async () => ({
+                  version: 1,
+                  kind: "error",
+                  code,
+                }),
+              }),
+            ),
+          );
+          expect(ackErrors).toEqual([
+            new AuthStorageError({ reason: code }),
+            new AuthStorageError({ reason: code }),
+          ]);
         }
 
         const badAckErr = yield* Effect.gen(function* () {
