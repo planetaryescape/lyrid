@@ -35,6 +35,9 @@ describe("ServerOrigin", () => {
       expect(yield* parseServerOrigin("https://lyrid.localhost")).toBe(
         "https://lyrid.localhost",
       );
+      expect(yield* parseServerOrigin("https://192.168.1.25:8443")).toBe(
+        "https://192.168.1.25:8443",
+      );
     }),
   );
 
@@ -56,6 +59,12 @@ describe("ServerOrigin", () => {
           "https://*.example.org",
           "https://read.convex.site",
           "https://read.convex.cloud",
+          "https://read.convex.cloud.",
+          "https://.localhost",
+          "https://a..example.org",
+          "https://localhost.",
+          "http://127.0.0.2:3210",
+          "http://[::ffff:127.0.0.1]:3210",
           "https://read.example.org/..",
           "https://read.example.org/path",
           "https://user@read.example.org",
@@ -74,6 +83,8 @@ describe("ServerOrigin", () => {
           "not a website",
           "broken",
           "reader.convex.cloud",
+          ".localhost",
+          "localhost.",
           "//example.org",
           "user@reader.example.org",
         ]) {
@@ -114,15 +125,44 @@ describe("ServerOrigin", () => {
           ),
         ).toEqual(Option.none());
 
-        expect(
-          parseSafeBackendOrigin(remote, "https://demo.convex.cloud/"),
-        ).toEqual(Option.some("https://demo.convex.cloud"));
-        expect(parseSafeBackendOrigin(remote, "http://127.0.0.1:3210")).toEqual(
-          Option.none(),
-        );
-        expect(
-          parseSafeBackendOrigin(remote, "https://localhost:3210"),
-        ).toEqual(Option.none());
+        for (const [candidate, expected] of [
+          ["https://demo.convex.cloud/", "https://demo.convex.cloud"],
+          ["https://192.168.1.25:8443", "https://192.168.1.25:8443"],
+          ["https://[fd00::1]:8443", "https://[fd00::1]:8443"],
+          [
+            "https://[::ffff:192.168.1.1]:8443",
+            "https://[::ffff:c0a8:101]:8443",
+          ],
+          ["https://localhost.example.org", "https://localhost.example.org"],
+          ["https://127.0.0.1.nip.io", "https://127.0.0.1.nip.io"],
+        ] as const) {
+          expect(parseSafeBackendOrigin(remote, candidate)).toEqual(
+            Option.some(expected),
+          );
+        }
+
+        for (const candidate of [
+          "http://127.0.0.1:3210",
+          "https://localhost:3210",
+          "https://lyrid.localhost:3210",
+          "https://localhost.:3210",
+          "https://lyrid.localhost.:3210",
+          "https://.localhost:3210",
+          "https://a..localhost:3210",
+          "https://127.0.0.2:3210",
+          "https://127.255.255.254:3210",
+          "https://127.1:3210",
+          "https://[::1]:3210",
+          "https://[0:0:0:0:0:0:0:1]:3210",
+          "https://[::ffff:127.0.0.1]:3210",
+          "https://[::ffff:127.255.255.254]:3210",
+          "https://[0:0:0:0:0:ffff:127.0.0.2]:3210",
+        ]) {
+          expect(parseSafeBackendOrigin(remote, candidate)).toEqual(
+            Option.none(),
+          );
+        }
+
         expect(
           parseSafeBackendOrigin(portless, "http://127.0.0.1:3210"),
         ).toEqual(Option.some("http://127.0.0.1:3210"));
