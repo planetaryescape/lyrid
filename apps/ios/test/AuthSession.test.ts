@@ -1,0 +1,1663 @@
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import { describe, expect, it } from "@effect/vitest";
+import {
+  Clock,
+  Context,
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  Metric,
+  Option,
+  Queue,
+  Redacted,
+  Schema,
+  Scope,
+  Stream,
+} from "effect";
+import {
+  FetchHttpClient,
+  HttpClient,
+  HttpClientError,
+  HttpClientRequest,
+  HttpClientResponse,
+} from "effect/http";
+import { OtlpExporter } from "effect/observability";
+import { TestClock } from "effect/testing";
+import {
+  AdmittedReader,
+  AuthCredentialsRejected,
+  AuthOffline,
+  AuthProtocolError,
+  AuthScopeChanged,
+  AuthStorageError,
+  type OfflineReaderSnapshot,
+  ReaderId,
+  type SessionEvent,
+  type SessionHandle,
+  SessionRequired,
+  SessionRevoked,
+  sessionHandleFor,
+} from "../src/auth/AuthModels";
+import {
+  AuthSession,
+  type AuthSessionOptions,
+  makeAuthSessionLayer,
+} from "../src/auth/AuthSession";
+import {
+  AUTH_PATHS,
+  PrivateAuthTransport,
+  type PrivateAuthTransportInterface,
+} from "../src/auth/AuthTransport";
+import {
+  type DiscoveredServer,
+  parseMobileServerConfig,
+} from "../src/discovery/MobileServerConfig";
+import { parseServerOrigin } from "../src/discovery/ServerOrigin";
+import { localTelemetry } from "../src/telemetry/Telemetry";
+
+const PW = "fixture-only-password-1234";
+const TOTP = "654321";
+const BACKUP = "ABCDE-12345";
+const HANDOFF_CODE = "fixture-handoff-code-0123456789abcdef";
+const HANDOFF_VERIFIER =
+  "fixture-pkce-verifier-0123456789abcdefghijklmnopqrstuvwxyz";
+
+const emailSignIn = (email = "reader@example.org", password = PW) => ({
+  _tag: "EmailPassword" as const,
+  email,
+  password: Redacted.make(password),
+});
+
+const b64url = (value: string) =>
+  Buffer.from(value, "utf8").toString("base64url");
+
+const makeJwt = (c: {
+  readonly iss: string;
+  readonly sub: string;
+  readonly sessionId: string;
+  readonly expSeconds: number;
+  readonly kid?: string;
+}) =>
+  `${b64url(JSON.stringify({ alg: "EdDSA", typ: "JWT", ...(c.kid ? { kid: c.kid } : {}) }))}.${b64url(
+    JSON.stringify({
+      iss: c.iss,
+      aud: "convex",
+      sub: c.sub,
+      sessionId: c.sessionId,
+      exp: c.expSeconds,
+      iat: c.expSeconds - 900,
+    }),
+  )}.fixture-sig`;
+
+const jsonResp = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8" },
+  });
+
+const makeServer = (
+  originInput: string,
+  overrides: {
+    readonly convexUrl?: string;
+    readonly convexSiteUrl?: string;
+  } = {},
+): Effect.Effect<DiscoveredServer> =>
+  Effect.gen(function* () {
+    const origin = yield* parseServerOrigin(originInput);
+    return yield* parseMobileServerConfig(origin, {
+      version: 1,
+      authBaseUrl: `${origin}/api/auth`,
+      convexUrl: overrides.convexUrl ?? "https://fixture-reader.convex.cloud",
+      convexSiteUrl:
+        overrides.convexSiteUrl ?? "https://fixture-reader.convex.site",
+      capabilities: {
+        password: true,
+        passkey: true,
+        twoFactor: true,
+        browserPasskeySignIn: true,
+        convexJwt: true,
+        mobileProtocolVersions: [1],
+      },
+    });
+  }).pipe(Effect.orDie);
+
+type HttpOverride = (
+  handle: SessionHandle,
+  request: HttpClientRequest.HttpClientRequest,
+) => Effect.Effect<
+  HttpClientResponse.HttpClientResponse,
+  HttpClientError.HttpClientError
+>;
+
+interface FixtureUser {
+  readonly email: string;
+  readonly userId: string;
+  readonly readerId: string;
+  readonly isOwner: boolean;
+  readonly requireTwoFactor?: boolean;
+}
+
+const DEFAULT_USER: FixtureUser = {
+  email: "reader@example.org",
+  userId: "user_1",
+  readerId: "default_user",
+  isOwner: true,
+};
+
+const networkFail: HttpOverride = (_h, req) =>
+  Effect.fail(
+    new HttpClientError.HttpClientError({
+      reason: new HttpClientError.TransportError({
+        request: req,
+        cause: new Error("offline"),
+      }),
+    }),
+  );
+
+/** Per-`SessionHandle` isolated Better Auth 1.6.33 fixture (no shared cookies). */
+function makeFixture(
+  servers: ReadonlyArray<DiscoveredServer>,
+  opts: {
+    readonly users?: ReadonlyArray<FixtureUser>;
+    readonly tokenTtlSeconds?: number;
+  } = {},
+) {
+  const users = opts.users ?? [DEFAULT_USER];
+  const tokenTtl = opts.tokenTtlSeconds ?? 900;
+  const serversByOrigin = new Map<string, DiscoveredServer>(
+    servers.map((s) => [s.serverOrigin, s]),
+  );
+  const usersByEmail = new Map(users.map((u) => [u.email.toLowerCase(), u]));
+  const usersById = new Map(users.map((u) => [u.userId, u]));
+  const cookies = new Map<string, string>();
+  const pending2fa = new Map<string, string>();
+  const offline = new Map<string, OfflineReaderSnapshot>();
+  const sessions = new Map<
+    string,
+    {
+      readonly sessionId: string;
+      readonly userId: string;
+      readonly origin: string;
+      readonly expMs: number;
+    }
+  >();
+  const counts = new Map<string, number>();
+  const overrides = new Map<string, Array<HttpOverride>>();
+  let writeOfflineHook:
+    | ((
+        h: SessionHandle,
+        r: OfflineReaderSnapshot,
+      ) => Effect.Effect<void, AuthStorageError>)
+    | undefined;
+  let clearCredsError: AuthStorageError | undefined;
+  let readOfflineError: AuthStorageError | undefined;
+  let readerOverride:
+    | PrivateAuthTransportInterface["resolveReader"]
+    | undefined;
+  let clearCredentialsHook:
+    | ((h: SessionHandle) => Effect.Effect<void>)
+    | undefined;
+  let seq = 0;
+  let tokenSeq = 0;
+  let usedBackup = false;
+  let usedHandoff = false;
+
+  const decodeBody = Schema.decodeUnknownSync(
+    Schema.Struct({
+      email: Schema.optionalKey(Schema.String),
+      password: Schema.optionalKey(Schema.String),
+      code: Schema.optionalKey(Schema.String),
+      verifier: Schema.optionalKey(Schema.String),
+    }),
+  );
+  const decodeSubject = Schema.decodeUnknownSync(
+    Schema.Struct({ sub: Schema.String }),
+  );
+  const readBody = (req: HttpClientRequest.HttpClientRequest) =>
+    decodeBody(
+      req.body._tag === "Uint8Array"
+        ? JSON.parse(new TextDecoder().decode(req.body.body))
+        : {},
+    );
+
+  const issue = (
+    handle: SessionHandle,
+    origin: string,
+    user: FixtureUser,
+    nowMs: number,
+  ) => {
+    seq += 1;
+    const sessionId = `sess_${seq}`;
+    const cookie = `better-auth.session_token=secret-session-cookie-${seq}`;
+    sessions.set(cookie, {
+      sessionId,
+      userId: user.userId,
+      origin,
+      expMs: nowMs + 86_400_000,
+    });
+    cookies.set(handle, cookie);
+    pending2fa.delete(handle);
+    return sessionId;
+  };
+
+  const active = (handle: SessionHandle, origin: string, nowMs: number) => {
+    const c = cookies.get(handle);
+    const s = c !== undefined ? sessions.get(c) : undefined;
+    return s !== undefined && s.origin === origin && s.expMs > nowMs
+      ? s
+      : undefined;
+  };
+
+  const pushOverride = (path: string, ov: HttpOverride) => {
+    const list = overrides.get(path) ?? [];
+    list.push(ov);
+    overrides.set(path, list);
+  };
+
+  const transport: PrivateAuthTransportInterface = {
+    send: (handle, req) =>
+      Effect.gen(function* () {
+        const url = new URL(req.url);
+        const path = url.pathname.replace(/^\/api\/auth/, "");
+        counts.set(path, (counts.get(path) ?? 0) + 1);
+        const ov = overrides.get(path)?.shift();
+        if (ov !== undefined) return yield* ov(handle, req);
+
+        const respond = (body: unknown, status = 200) =>
+          HttpClientResponse.fromWeb(req, jsonResp(body, status));
+        const server = serversByOrigin.get(url.origin);
+        if (server === undefined) return respond({}, 404);
+        const nowMs = yield* Clock.currentTimeMillis;
+
+        if (path === AUTH_PATHS.signInEmail) {
+          const body = readBody(req);
+          const user =
+            typeof body.email === "string"
+              ? usersByEmail.get(body.email.toLowerCase())
+              : undefined;
+          if (user === undefined || body.password !== PW)
+            return respond({ code: "INVALID_EMAIL_OR_PASSWORD" }, 401);
+          if (user.requireTwoFactor) {
+            pending2fa.set(handle, user.userId);
+            cookies.set(handle, "better-auth.two_factor=pending-2fa");
+            return respond({ twoFactorRedirect: true });
+          }
+          const sid = issue(handle, url.origin, user, nowMs);
+          return respond({
+            redirect: false,
+            token: `tok-${sid}`,
+            user: { id: user.userId, email: user.email, name: "Reader" },
+          });
+        }
+
+        if (
+          path === AUTH_PATHS.verifyTotp ||
+          path === AUTH_PATHS.verifyBackupCode
+        ) {
+          const uid = pending2fa.get(handle);
+          const user = uid !== undefined ? usersById.get(uid) : undefined;
+          if (user === undefined)
+            return respond({ code: "INVALID_TWO_FACTOR_COOKIE" }, 401);
+          const body = readBody(req);
+          if (path === AUTH_PATHS.verifyTotp) {
+            if (body.code !== TOTP)
+              return respond({ code: "INVALID_CODE" }, 401);
+            const sid = issue(handle, url.origin, user, nowMs);
+            return respond({
+              token: `tok-${sid}`,
+              user: { id: user.userId, email: user.email, name: "Reader" },
+            });
+          }
+          if (usedBackup || body.code !== BACKUP)
+            return respond({ code: "INVALID_BACKUP_CODE" }, 401);
+          usedBackup = true;
+          issue(handle, url.origin, user, nowMs);
+          return respond({
+            user: { id: user.userId, email: user.email, name: "Reader" },
+          });
+        }
+
+        if (path === AUTH_PATHS.redeemIosHandoff) {
+          const body = readBody(req);
+          const first = users[0];
+          if (
+            usedHandoff ||
+            body.code !== HANDOFF_CODE ||
+            body.verifier !== HANDOFF_VERIFIER ||
+            first === undefined
+          ) {
+            return respond({ code: "INVALID_HANDOFF" }, 400);
+          }
+          usedHandoff = true;
+          issue(handle, url.origin, first, nowMs);
+          return respond({ ok: true });
+        }
+
+        if (path === AUTH_PATHS.getSession) {
+          const s = active(handle, url.origin, nowMs);
+          const user = s !== undefined ? usersById.get(s.userId) : undefined;
+          if (s === undefined || user === undefined) return respond(null);
+          return respond({
+            session: {
+              id: s.sessionId,
+              userId: s.userId,
+              expiresAt: new Date(s.expMs).toISOString(),
+            },
+            user: { id: user.userId, email: user.email, name: "Reader" },
+          });
+        }
+
+        if (path === AUTH_PATHS.convexToken) {
+          const s = active(handle, url.origin, nowMs);
+          if (s === undefined) return respond({ code: "UNAUTHORIZED" }, 401);
+          tokenSeq += 1;
+          return respond({
+            token: makeJwt({
+              iss: server.convexSiteUrl,
+              sub: s.userId,
+              sessionId: s.sessionId,
+              expSeconds: Math.floor(nowMs / 1000) + tokenTtl,
+              kid: `k${tokenSeq}`,
+            }),
+          });
+        }
+
+        if (path === AUTH_PATHS.signOut) {
+          const c = cookies.get(handle);
+          if (c !== undefined) sessions.delete(c);
+          return respond({ success: true });
+        }
+
+        return respond({}, 404);
+      }),
+
+    clearCredentials: (h) =>
+      (clearCredentialsHook?.(h) ?? Effect.void).pipe(
+        Effect.andThen(
+          clearCredsError !== undefined
+            ? Effect.fail(clearCredsError)
+            : Effect.sync(() => {
+                cookies.delete(h);
+                pending2fa.delete(h);
+              }),
+        ),
+      ),
+
+    resolveReader: (server, token) =>
+      readerOverride !== undefined
+        ? readerOverride(server, token)
+        : Effect.sync(() => {
+            const payload = decodeSubject(
+              JSON.parse(
+                Buffer.from(
+                  Redacted.value(token).split(".")[1] ?? "",
+                  "base64url",
+                ).toString("utf8"),
+              ),
+            );
+            const u = usersById.get(payload.sub);
+            return u !== undefined
+              ? Option.some(
+                  AdmittedReader.make({
+                    readerId: ReaderId.make(u.readerId),
+                    isOwner: u.isOwner,
+                  }),
+                )
+              : Option.none<AdmittedReader>();
+          }),
+
+    readOfflineReader: (h) =>
+      readOfflineError !== undefined
+        ? Effect.fail(readOfflineError)
+        : Effect.sync(() => Option.fromNullishOr(offline.get(h))),
+    writeOfflineReader: (h, r) =>
+      writeOfflineHook !== undefined
+        ? writeOfflineHook(h, r)
+        : Effect.sync(() => {
+            offline.set(h, r);
+          }),
+    clearOfflineReader: (h) =>
+      Effect.sync(() => {
+        offline.delete(h);
+      }),
+  };
+
+  return {
+    layer: Layer.succeed(PrivateAuthTransport, transport),
+    count: (path: string) => counts.get(path) ?? 0,
+    cookie: (h: SessionHandle) => cookies.get(h),
+    setCookie: (h: SessionHandle, c: string) => {
+      cookies.set(h, c);
+    },
+    offline: (h: SessionHandle) => offline.get(h),
+    writeOfflineDirect: (h: SessionHandle, r: OfflineReaderSnapshot) => {
+      offline.set(h, r);
+    },
+    revokeCookie: (c: string) => {
+      sessions.delete(c);
+    },
+    overrideNext: pushOverride,
+    replyNext: (path: string, body: unknown, status = 200) =>
+      pushOverride(path, (_h, req) =>
+        Effect.succeed(HttpClientResponse.fromWeb(req, jsonResp(body, status))),
+      ),
+    hangNext: (path: string, onEnter?: (h: SessionHandle) => void) =>
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>();
+        pushOverride(path, (h) => {
+          onEnter?.(h);
+          return Deferred.succeed(started, undefined).pipe(
+            Effect.andThen(Effect.never),
+          );
+        });
+        return started;
+      }),
+    gateNext: (
+      path: string,
+      body: unknown,
+      onRelease?: (h: SessionHandle) => void,
+    ) =>
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        pushOverride(path, (h, req) =>
+          Deferred.succeed(started, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.tap(() => Effect.sync(() => onRelease?.(h))),
+            Effect.as(HttpClientResponse.fromWeb(req, jsonResp(body, 200))),
+          ),
+        );
+        return { started, release };
+      }),
+    setWriteOfflineHook: (hook: typeof writeOfflineHook) => {
+      writeOfflineHook = hook;
+    },
+    setClearCredentialsError: (err: AuthStorageError | undefined) => {
+      clearCredsError = err;
+    },
+    setReadOfflineError: (err: AuthStorageError | undefined) => {
+      readOfflineError = err;
+    },
+    setReaderOverride: (override: typeof readerOverride) => {
+      readerOverride = override;
+    },
+    setClearCredentialsHook: (hook: typeof clearCredentialsHook) => {
+      clearCredentialsHook = hook;
+    },
+  };
+}
+
+const makeAuthLayer = (
+  server: DiscoveredServer,
+  fixture: ReturnType<typeof makeFixture>,
+  options: AuthSessionOptions = { maxReadRetries: 0 },
+) => makeAuthSessionLayer(server, options).pipe(Layer.provide(fixture.layer));
+
+const startLoopback = (
+  handler: (
+    req: http.IncomingMessage,
+    res: http.ServerResponse<http.IncomingMessage>,
+  ) => void,
+) =>
+  Effect.acquireRelease(
+    Effect.callback<{ readonly server: http.Server; readonly origin: string }>(
+      (resume) => {
+        const server = http.createServer(handler);
+        server.listen(0, "127.0.0.1", () => {
+          const { port } = server.address() as AddressInfo;
+          resume(
+            Effect.succeed({ server, origin: `http://127.0.0.1:${port}` }),
+          );
+        });
+      },
+    ),
+    ({ server }) =>
+      Effect.callback<void>((resume) => {
+        server.close(() => resume(Effect.void));
+      }),
+  );
+
+describe("AuthSession", () => {
+  it.effect(
+    "fences sign-out before a stalled restore ends without blocking a different server",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(1_700_000_000_000);
+        const serverA = yield* makeServer("https://a.example.org");
+        const serverB = yield* makeServer("https://b.example.org");
+        const fixture = makeFixture([serverA, serverB]);
+        yield* Effect.gen(function* () {
+          const auth = yield* AuthSession;
+          fixture.setCookie(sessionHandleFor(serverA), "stale-cookie-A");
+          const started = yield* fixture.hangNext(AUTH_PATHS.getSession);
+          const restoring = yield* Effect.forkScoped(Effect.exit(auth.restore));
+          yield* Deferred.await(started);
+          const changes = yield* Stream.toPull(auth.changes);
+          const signingOut = yield* Effect.forkScoped(auth.signOut);
+          expect(
+            (yield* changes).some(
+              (event) =>
+                event._tag === "StateChanged" &&
+                event.state._tag === "SignedOut",
+            ),
+          ).toBe(true);
+          expect(yield* Effect.flip(auth.currentScope)).toEqual(
+            new SessionRequired({ reason: "signed_out" }),
+          );
+          const cancelled = yield* Effect.forkScoped(
+            Fiber.interrupt(signingOut),
+          );
+          yield* auth.switchServer(serverB);
+          expect((yield* auth.signIn(emailSignIn()))._tag).toBe(
+            "Authenticated",
+          );
+          yield* TestClock.adjust("50 millis");
+          yield* Fiber.join(restoring);
+          yield* Fiber.join(cancelled);
+          expect((yield* auth.currentScope).serverOrigin).toBe(
+            serverB.serverOrigin,
+          );
+          expect(fixture.cookie(sessionHandleFor(serverA))).toBeUndefined();
+          expect(fixture.cookie(sessionHandleFor(serverB))).toBeDefined();
+        }).pipe(
+          Effect.provide(
+            makeAuthLayer(serverA, fixture, {
+              maxReadRetries: 0,
+              requestTimeout: "50 millis",
+            }),
+          ),
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "bounds reader resolution and refuses stale password or handoff dispatch after cleanup",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(1_700_000_000_000);
+        const serverA = yield* makeServer("https://a.example.org");
+        const serverB = yield* makeServer("https://b.example.org");
+        const fixture = makeFixture([serverA, serverB]);
+        yield* Effect.gen(function* () {
+          const auth = yield* AuthSession;
+          const resolving = yield* Deferred.make<void>();
+          let readerCancelled = false;
+          fixture.setReaderOverride(() =>
+            Deferred.succeed(resolving, undefined).pipe(
+              Effect.andThen(Effect.never),
+              Effect.onInterrupt(() =>
+                Effect.sync(() => {
+                  readerCancelled = true;
+                }),
+              ),
+            ),
+          );
+          const login = yield* Effect.forkScoped(
+            Effect.flip(auth.signIn(emailSignIn())),
+          );
+          yield* Deferred.await(resolving);
+          yield* TestClock.adjust("50 millis");
+          expect(yield* Fiber.join(login)).toEqual(
+            new AuthOffline({ reason: "timeout" }),
+          );
+          expect(readerCancelled).toBe(true);
+          expect(fixture.cookie(sessionHandleFor(serverA))).toBeUndefined();
+          fixture.setReaderOverride(undefined);
+          for (const input of [
+            emailSignIn(),
+            {
+              _tag: "BrowserPasskeyHandoff" as const,
+              code: Redacted.make(HANDOFF_CODE),
+              verifier: Redacted.make(HANDOFF_VERIFIER),
+            },
+          ]) {
+            yield* auth.switchServer(serverA);
+            yield* auth.signIn(emailSignIn());
+            const entered = yield* Deferred.make<void>();
+            const release = yield* Deferred.make<void>();
+            fixture.setClearCredentialsHook(() =>
+              Deferred.succeed(entered, undefined).pipe(
+                Effect.andThen(Deferred.await(release)),
+              ),
+            );
+            const passwordCount = fixture.count(AUTH_PATHS.signInEmail);
+            const handoffCount = fixture.count(AUTH_PATHS.redeemIosHandoff);
+            const pending = yield* Effect.forkScoped(
+              Effect.flip(auth.signIn(input)),
+            );
+            yield* Deferred.await(entered);
+            yield* auth.switchServer(serverB);
+            yield* Deferred.succeed(release, undefined);
+            expect(yield* Fiber.join(pending)).toEqual(
+              new AuthScopeChanged({ reason: "server_switched" }),
+            );
+            expect(fixture.count(AUTH_PATHS.signInEmail)).toBe(passwordCount);
+            expect(fixture.count(AUTH_PATHS.redeemIosHandoff)).toBe(
+              handoffCount,
+            );
+            fixture.setClearCredentialsHook(undefined);
+          }
+        }).pipe(
+          Effect.provide(
+            makeAuthLayer(serverA, fixture, {
+              maxReadRetries: 0,
+              requestTimeout: "50 millis",
+            }),
+          ),
+        );
+      }).pipe(Effect.scoped),
+  );
+  it.effect(
+    "does not let an abandoned sign-in overwrite a newer login on the same server",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(1_700_000_000_000);
+        const serverA = yield* makeServer("https://a.example.org");
+        const serverB = yield* makeServer("https://b.example.org");
+        const fixture = makeFixture([serverA, serverB]);
+        const handle = sessionHandleFor(serverA);
+        yield* Effect.gen(function* () {
+          const auth = yield* AuthSession;
+          const gate = yield* fixture.gateNext(
+            AUTH_PATHS.signInEmail,
+            {
+              token: "stale-token",
+              user: { id: "user_1", email: DEFAULT_USER.email, name: "Reader" },
+            },
+            (h) => fixture.setCookie(h, "abandoned-cookie"),
+          );
+          const abandoned = yield* Effect.forkScoped(
+            Effect.flip(auth.signIn(emailSignIn())),
+          );
+          yield* Deferred.await(gate.started);
+          yield* auth.switchServer(serverB);
+          yield* auth.switchServer(serverA);
+          const newerStarted = yield* Deferred.make<void>();
+          const newer = yield* Effect.forkScoped(
+            Deferred.succeed(newerStarted, undefined).pipe(
+              Effect.andThen(auth.signIn(emailSignIn())),
+            ),
+          );
+          yield* Deferred.await(newerStarted);
+          expect(fixture.count(AUTH_PATHS.signInEmail)).toBe(1);
+          yield* Deferred.succeed(gate.release, undefined);
+          expect(yield* Fiber.join(abandoned)).toEqual(
+            new AuthScopeChanged({ reason: "server_switched" }),
+          );
+          expect((yield* Fiber.join(newer))._tag).toBe("Authenticated");
+          expect(fixture.cookie(handle)).toContain(
+            "better-auth.session_token=",
+          );
+          expect((yield* auth.acquireToken()).scope.readerId).toBe(
+            "default_user",
+          );
+        }).pipe(Effect.provide(makeAuthLayer(serverA, fixture)));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "sign-out cancels a blocked renewal and settles every waiter without advancing time",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(1_700_000_000_000);
+        const server = yield* makeServer("https://read.example.org");
+        const fixture = makeFixture([server]);
+        const handle = sessionHandleFor(server);
+        yield* Effect.gen(function* () {
+          const auth = yield* AuthSession;
+          yield* auth.signIn(emailSignIn());
+          const credential = yield* auth.acquireToken();
+          yield* auth.invalidateToken(credential.scope, credential.token);
+          const started = yield* fixture.hangNext(AUTH_PATHS.convexToken);
+          const waiter = yield* Effect.forkScoped(
+            Effect.flip(auth.acquireToken()),
+          );
+          yield* Deferred.await(started);
+          yield* auth.signOut;
+          expect(yield* Fiber.join(waiter)).toEqual(
+            new AuthScopeChanged({ reason: "signed_out" }),
+          );
+          expect(fixture.cookie(handle)).toBeUndefined();
+          expect(fixture.offline(handle)).toBeUndefined();
+          expect((yield* auth.currentState)._tag).toBe("SignedOut");
+        }).pipe(Effect.provide(makeAuthLayer(server, fixture)));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "storage failures stay typed and do not strand authentication or skip offline cleanup",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(1_700_000_000_000);
+        const server = yield* makeServer("https://read.example.org");
+        const fixture = makeFixture([server]);
+        const handle = sessionHandleFor(server);
+        const unavailable = new AuthStorageError({ reason: "unavailable" });
+        yield* Effect.gen(function* () {
+          const auth = yield* AuthSession;
+          yield* auth.signIn(emailSignIn());
+          fixture.setClearCredentialsError(unavailable);
+          expect(yield* Effect.flip(auth.signIn(emailSignIn()))).toEqual(
+            unavailable,
+          );
+          expect((yield* auth.currentState)._tag).toBe("SignedOut");
+          expect(fixture.offline(handle)).toBeUndefined();
+          fixture.setClearCredentialsError(undefined);
+          yield* auth.signIn(emailSignIn());
+          fixture.setClearCredentialsError(unavailable);
+          expect(yield* Effect.flip(auth.signOut)).toEqual(unavailable);
+          expect(fixture.offline(handle)).toBeUndefined();
+          fixture.setClearCredentialsError(undefined);
+          fixture.setReadOfflineError(unavailable);
+          fixture.overrideNext(AUTH_PATHS.getSession, networkFail);
+          expect(yield* Effect.flip(auth.restore)).toEqual(unavailable);
+          expect((yield* auth.currentState)._tag).toBe("SignedOut");
+        }).pipe(Effect.provide(makeAuthLayer(server, fixture)));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "validates empty inputs locally, clears prior creds on re-sign-in, and completes 2FA throttle/lockout/backup and handoff flows",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(1_700_000_000_000);
+        const server = yield* makeServer("https://read.example.org");
+        const handle = sessionHandleFor(server);
+        const fixture = makeFixture([server], {
+          users: [{ ...DEFAULT_USER, requireTwoFactor: true }],
+        });
+
+        yield* Effect.gen(function* () {
+          const auth = yield* AuthSession;
+
+          expect(
+            yield* Effect.flip(auth.signIn(emailSignIn("   ", PW))),
+          ).toEqual(
+            new AuthCredentialsRejected({ reason: "invalid_credentials" }),
+          );
+          expect(fixture.count(AUTH_PATHS.signInEmail)).toBe(0);
+
+          expect(
+            (yield* auth.signIn(emailSignIn(" reader@example.org ")))._tag,
+          ).toBe("TwoFactorRequired");
+          expect(yield* Effect.flip(auth.currentScope)).toEqual(
+            new SessionRequired({ reason: "two_factor_required" }),
+          );
+
+          // Short 429 throttle preserves live 2FA challenge.
+          fixture.replyNext(
+            AUTH_PATHS.verifyTotp,
+            { code: "TOO_MANY_REQUESTS" },
+            429,
+          );
+          expect(
+            yield* Effect.flip(
+              auth.signIn({
+                _tag: "TwoFactorTotp",
+                code: Redacted.make("111111"),
+              }),
+            ),
+          ).toEqual(new AuthCredentialsRejected({ reason: "rate_limited" }));
+          expect(yield* auth.currentState).toMatchObject({
+            _tag: "Authenticating",
+            stage: "awaiting_two_factor",
+          });
+          expect(
+            (yield* auth.signIn({
+              _tag: "TwoFactorTotp",
+              code: Redacted.make(TOTP),
+            }))._tag,
+          ).toBe("Authenticated");
+
+          // Starting a fresh signIn while Authenticated clears prior credentials/offline snapshot even if it fails.
+          expect(
+            yield* Effect.flip(
+              auth.signIn(emailSignIn("reader@example.org", "wrong")),
+            ),
+          ).toEqual(
+            new AuthCredentialsRejected({ reason: "invalid_credentials" }),
+          );
+          expect(fixture.cookie(handle)).toBeUndefined();
+          expect(fixture.offline(handle)).toBeUndefined();
+
+          // ACCOUNT_TEMPORARILY_LOCKED clears the stale two_factor cookie.
+          yield* auth.signIn(emailSignIn());
+          fixture.replyNext(
+            AUTH_PATHS.verifyTotp,
+            { code: "ACCOUNT_TEMPORARILY_LOCKED" },
+            429,
+          );
+          expect(
+            yield* Effect.flip(
+              auth.signIn({
+                _tag: "TwoFactorTotp",
+                code: Redacted.make("999999"),
+              }),
+            ),
+          ).toEqual(new AuthCredentialsRejected({ reason: "rate_limited" }));
+          expect((yield* auth.currentState)._tag).toBe("SignedOut");
+          expect(fixture.cookie(handle)).toBeUndefined();
+
+          // Backup code and PKCE handoff flows complete cleanly.
+          yield* auth.signIn(emailSignIn());
+          expect(
+            (yield* auth.signIn({
+              _tag: "TwoFactorBackupCode",
+              code: Redacted.make(BACKUP),
+            }))._tag,
+          ).toBe("Authenticated");
+          yield* auth.signOut;
+          expect(
+            (yield* auth.signIn({
+              _tag: "BrowserPasskeyHandoff",
+              code: Redacted.make(HANDOFF_CODE),
+              verifier: Redacted.make(HANDOFF_VERIFIER),
+            }))._tag,
+          ).toBe("Authenticated");
+        }).pipe(Effect.provide(makeAuthLayer(server, fixture)));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "recovers cleanly from caller interruption during restore, 2FA verification, and password sign-in",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(1_700_000_000_000);
+        const server = yield* makeServer("https://read.example.org");
+        const handle = sessionHandleFor(server);
+        const fixture = makeFixture([server], {
+          users: [{ ...DEFAULT_USER, requireTwoFactor: true }],
+        });
+
+        yield* Effect.gen(function* () {
+          const auth = yield* AuthSession;
+
+          const rStart = yield* fixture.hangNext(AUTH_PATHS.getSession);
+          const rFiber = yield* Effect.forkScoped(auth.restore);
+          yield* Deferred.await(rStart);
+          yield* Fiber.interrupt(rFiber);
+          expect((yield* auth.currentState)._tag).toBe("SignedOut");
+
+          for (const [path, kind] of [
+            [AUTH_PATHS.verifyTotp, "TwoFactorTotp"],
+            [AUTH_PATHS.verifyBackupCode, "TwoFactorBackupCode"],
+          ] as const) {
+            yield* auth.signIn(emailSignIn());
+            const started = yield* fixture.hangNext(path, (h) =>
+              fixture.setCookie(h, "partially-established-session"),
+            );
+            const verifying = yield* Effect.forkScoped(
+              auth.signIn({ _tag: kind, code: Redacted.make(TOTP) }),
+            );
+            yield* Deferred.await(started);
+            yield* Fiber.interrupt(verifying);
+            expect((yield* auth.currentState)._tag).toBe("SignedOut");
+            expect(fixture.cookie(handle)).toBeUndefined();
+          }
+          yield* auth.signIn(emailSignIn());
+          expect(
+            (yield* auth.signIn({
+              _tag: "TwoFactorTotp",
+              code: Redacted.make(TOTP),
+            }))._tag,
+          ).toBe("Authenticated");
+
+          yield* auth.signOut;
+          const pStart = yield* fixture.hangNext(AUTH_PATHS.signInEmail, (h) =>
+            fixture.setCookie(h, "partial-cookie"),
+          );
+          const pFiber = yield* Effect.forkScoped(auth.signIn(emailSignIn()));
+          yield* Deferred.await(pStart);
+          yield* Fiber.interrupt(pFiber);
+          expect((yield* auth.currentState)._tag).toBe("SignedOut");
+          expect(fixture.cookie(handle)).toBeUndefined();
+
+          yield* auth.signIn(emailSignIn());
+          const finishStarted = yield* fixture.hangNext(AUTH_PATHS.convexToken);
+          const finishing = yield* Effect.forkScoped(
+            auth.signIn({
+              _tag: "TwoFactorTotp",
+              code: Redacted.make(TOTP),
+            }),
+          );
+          yield* Deferred.await(finishStarted);
+          const otherServer = yield* makeServer("https://other.example.org");
+          yield* auth.switchServer(otherServer);
+          yield* Fiber.interrupt(finishing);
+          expect(fixture.cookie(handle)).toBeUndefined();
+          expect((yield* auth.currentState).server).toEqual(otherServer);
+        }).pipe(Effect.provide(makeAuthLayer(server, fixture)));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "serializes signOut before signIn, rejects waiting signIn if server switches, clears on interrupt, and surfaces storage errors",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(1_700_000_000_000);
+        const serverA = yield* makeServer("https://a.example.org");
+        const serverB = yield* makeServer("https://b.example.org");
+        const handleA = sessionHandleFor(serverA);
+        const fixture = makeFixture([serverA, serverB]);
+
+        yield* Effect.gen(function* () {
+          const auth = yield* AuthSession;
+          yield* auth.signIn(emailSignIn());
+          const cookie1 = fixture.cookie(handleA);
+          expect(cookie1).toBeDefined();
+
+          // Race 1: slow signOut serializes before subsequent signIn on the same server.
+          const g1 = yield* fixture.gateNext(AUTH_PATHS.signOut, {
+            success: true,
+          });
+          const soFiber = yield* Effect.forkScoped(auth.signOut);
+          yield* Deferred.await(g1.started);
+          const changes = yield* Stream.toPull(auth.changes);
+          const overlapping = yield* Effect.forkScoped(auth.signOut);
+          yield* changes;
+          const cancelled = yield* Effect.forkScoped(
+            Fiber.interrupt(overlapping),
+          );
+          const si2Fiber = yield* Effect.forkScoped(auth.signIn(emailSignIn()));
+          yield* Effect.yieldNow;
+          expect(fixture.count(AUTH_PATHS.signInEmail)).toBe(1);
+          yield* Deferred.succeed(g1.release, undefined);
+          yield* Fiber.join(soFiber);
+          yield* Fiber.join(cancelled);
+          expect((yield* Fiber.join(si2Fiber))._tag).toBe("Authenticated");
+          expect(fixture.cookie(handleA)).not.toBe(cookie1);
+          expect(fixture.offline(handleA)?.readerId).toBe("default_user");
+
+          // Race 2: switchServer while signIn waits on pendingSignOut fails with server_switched without posting to serverB.
+          const g2 = yield* fixture.gateNext(AUTH_PATHS.signOut, {
+            success: true,
+          });
+          const so2Fiber = yield* Effect.forkScoped(auth.signOut);
+          yield* Deferred.await(g2.started);
+          const beforeCount = fixture.count(AUTH_PATHS.signInEmail);
+          const waitingSi = yield* Effect.forkScoped(
+            Effect.flip(auth.signIn(emailSignIn())),
+          );
+          yield* Effect.yieldNow;
+          yield* auth.switchServer(serverB);
+          yield* Deferred.succeed(g2.release, undefined);
+          yield* Fiber.join(so2Fiber);
+          expect(yield* Fiber.join(waitingSi)).toEqual(
+            new AuthScopeChanged({ reason: "server_switched" }),
+          );
+          expect(fixture.count(AUTH_PATHS.signInEmail)).toBe(beforeCount);
+
+          // Race 3: interrupted signOut still clears credentials + offline snapshot; storage errors surface.
+          yield* auth.switchServer(serverA);
+          yield* auth.signIn(emailSignIn());
+          const intStart = yield* fixture.hangNext(AUTH_PATHS.signOut);
+          const intOut = yield* Effect.forkScoped(auth.signOut);
+          yield* Deferred.await(intStart);
+          yield* Fiber.interrupt(intOut);
+          expect(fixture.cookie(handleA)).toBeUndefined();
+          expect(fixture.offline(handleA)).toBeUndefined();
+
+          yield* auth.signIn(emailSignIn());
+          fixture.setClearCredentialsError(
+            new AuthStorageError({ reason: "unavailable" }),
+          );
+          expect(yield* Effect.flip(auth.signOut)).toEqual(
+            new AuthStorageError({ reason: "unavailable" }),
+          );
+          fixture.setClearCredentialsError(undefined);
+        }).pipe(Effect.provide(makeAuthLayer(serverA, fixture)));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "prevents snapshot resurrection, out-of-order events, and cookie leaks across signOut, switchServer, and failed finishSignIn",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(1_700_000_000_000);
+        const serverA = yield* makeServer("https://a.example.org");
+        const serverB = yield* makeServer("https://b.example.org");
+        const handleA = sessionHandleFor(serverA);
+        const fixture = makeFixture([serverA, serverB]);
+
+        yield* Effect.gen(function* () {
+          const auth = yield* AuthSession;
+          const eventQueue = yield* Queue.unbounded<SessionEvent>();
+          yield* auth.changes.pipe(
+            Stream.runForEach((e) => Queue.offer(eventQueue, e)),
+            Effect.forkScoped,
+          );
+          yield* Effect.yieldNow;
+
+          // Race 1: signOut while establishSession is paused in writeOfflineReader.
+          const writeEntered = yield* Deferred.make<void>();
+          const releaseWrite = yield* Deferred.make<void>();
+          fixture.setWriteOfflineHook((h, snap) =>
+            Deferred.succeed(writeEntered, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseWrite)),
+              Effect.tap(() =>
+                Effect.sync(() => fixture.writeOfflineDirect(h, snap)),
+              ),
+            ),
+          );
+          const siFiber = yield* Effect.forkScoped(auth.signIn(emailSignIn()));
+          yield* Deferred.await(writeEntered);
+          const soFiber = yield* Effect.forkScoped(auth.signOut);
+          yield* Deferred.succeed(releaseWrite, undefined);
+          yield* Fiber.join(siFiber);
+          yield* Fiber.join(soFiber);
+          fixture.setWriteOfflineHook(undefined);
+
+          expect((yield* auth.currentState)._tag).toBe("SignedOut");
+          expect(fixture.offline(handleA)).toBeUndefined();
+          const stateEvents = (yield* Queue.takeAll(eventQueue)).filter(
+            (
+              e,
+            ): e is Extract<SessionEvent, { readonly _tag: "StateChanged" }> =>
+              e._tag === "StateChanged",
+          );
+          expect(stateEvents[stateEvents.length - 1]?.state._tag).toBe(
+            "SignedOut",
+          );
+
+          // Race 2: switchServer(serverB) while signIn(serverA) is in flight wipes stale serverA cookie.
+          const g = yield* fixture.gateNext(
+            AUTH_PATHS.signInEmail,
+            {
+              redirect: false,
+              token: "t",
+              user: {
+                id: "user_1",
+                email: "reader@example.org",
+                name: "Reader",
+              },
+            },
+            (h) => fixture.setCookie(h, "stale-cookie-A"),
+          );
+          const staleSi = yield* Effect.forkScoped(
+            Effect.flip(auth.signIn(emailSignIn())),
+          );
+          yield* Deferred.await(g.started);
+          yield* auth.switchServer(serverB);
+          yield* Deferred.succeed(g.release, undefined);
+          expect(yield* Fiber.join(staleSi)).toEqual(
+            new AuthScopeChanged({ reason: "server_switched" }),
+          );
+          expect(fixture.cookie(handleA)).toBeUndefined();
+
+          // Race 3: finishSignIn protocol error clears newly written session cookie.
+          fixture.replyNext(AUTH_PATHS.convexToken, { token: "bad-jwt" });
+          expect(yield* Effect.flip(auth.signIn(emailSignIn()))).toEqual(
+            new AuthProtocolError({ reason: "invalid_token" }),
+          );
+          expect(fixture.cookie(sessionHandleFor(serverB))).toBeUndefined();
+        }).pipe(Effect.provide(makeAuthLayer(serverA, fixture)));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "deduplicates renewal safely, survives waiter interrupt, ignores delayed stale-token 401s, and settles waiters on scope close",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(1_700_000_000_000);
+        const server = yield* makeServer("https://read.example.org");
+        const fixture = makeFixture([server], { tokenTtlSeconds: 300 });
+
+        yield* Effect.gen(function* () {
+          const auth = yield* AuthSession;
+          const signedIn = yield* auth.signIn(emailSignIn());
+          expect(signedIn._tag).toBe("Authenticated");
+          if (signedIn._tag !== "Authenticated") return;
+          const scope = signedIn.scope;
+          const cred1 = yield* auth.acquireToken(scope);
+          expect(fixture.count(AUTH_PATHS.convexToken)).toBe(1);
+
+          // Single-flight renewal survives waiter 1 interrupting.
+          yield* TestClock.adjust("250 seconds");
+          const jwt2 = makeJwt({
+            iss: server.convexSiteUrl,
+            sub: scope.authUserId,
+            sessionId: scope.sessionId,
+            expSeconds:
+              Math.floor((yield* Clock.currentTimeMillis) / 1000) + 600,
+            kid: "k-fresh-2",
+          });
+          const g = yield* fixture.gateNext(AUTH_PATHS.convexToken, {
+            token: jwt2,
+          });
+          const w1 = yield* Effect.forkScoped(auth.acquireToken(scope));
+          yield* Deferred.await(g.started);
+          const w2 = yield* Effect.forkScoped(auth.acquireToken(scope));
+          yield* Effect.yieldNow;
+          yield* Fiber.interrupt(w1);
+          yield* Deferred.succeed(g.release, undefined);
+          const cred2 = yield* Fiber.join(w2);
+          expect(Redacted.value(cred2.token)).toBe(jwt2);
+          expect(fixture.count(AUTH_PATHS.convexToken)).toBe(2);
+
+          // Delayed 401 for old cred1 does not clobber fresh cred2; rejecting cred2 renews in same epoch.
+          yield* auth.invalidateToken(scope, cred1.token);
+          expect(Redacted.value((yield* auth.acquireToken(scope)).token)).toBe(
+            jwt2,
+          );
+          expect(fixture.count(AUTH_PATHS.convexToken)).toBe(2);
+
+          yield* auth.invalidateToken(scope, cred2.token);
+          expect(yield* auth.currentState).toEqual({
+            _tag: "RenewalNeeded",
+            server,
+            scope,
+            reason: "token_rejected",
+          });
+          const cred3 = yield* auth.acquireToken(scope);
+          expect(cred3.scope.epoch).toBe(scope.epoch);
+          expect(fixture.count(AUTH_PATHS.convexToken)).toBe(3);
+        }).pipe(Effect.provide(makeAuthLayer(server, fixture)));
+
+        // Closing the layer scope settles pending renewal waiters cleanly without hanging.
+        const innerScope = yield* Scope.make();
+        const services = yield* Layer.buildWithScope(
+          makeAuthLayer(server, fixture),
+          innerScope,
+        );
+        const scopedAuth = Context.get(services, AuthSession);
+        const si = yield* scopedAuth.signIn(emailSignIn());
+        if (si._tag === "Authenticated") {
+          yield* TestClock.adjust("250 seconds");
+          const hung = yield* fixture.hangNext(AUTH_PATHS.convexToken);
+          const waiter = yield* Effect.forkScoped(
+            Effect.flip(scopedAuth.acquireToken(si.scope)),
+          );
+          yield* Deferred.await(hung);
+          yield* Scope.close(innerScope, Exit.void);
+          expect(yield* Fiber.join(waiter)).toEqual(
+            new AuthScopeChanged({ reason: "epoch_stale" }),
+          );
+        }
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "keeps restore idempotent when Authenticated, distinguishes 401 revocation from 403/offline, and never replays mutations",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(1_700_000_000_000);
+        const server = yield* makeServer("https://read.example.org");
+        const handle = sessionHandleFor(server);
+        const fixture = makeFixture([server], {
+          tokenTtlSeconds: 120,
+          users: [
+            {
+              email: "reader@example.org",
+              userId: "user_1",
+              readerId: "lib_reader_1",
+              isOwner: false,
+            },
+          ],
+        });
+
+        yield* Effect.gen(function* () {
+          const auth = yield* AuthSession;
+          const signedIn = yield* auth.signIn(emailSignIn());
+          expect(signedIn._tag).toBe("Authenticated");
+          if (signedIn._tag !== "Authenticated") return;
+          const scope = signedIn.scope;
+
+          // Restore while Authenticated is an idempotent no-op.
+          const getBefore = fixture.count(AUTH_PATHS.getSession);
+          expect(yield* auth.restore).toEqual({ _tag: "Authenticated", scope });
+          expect(fixture.count(AUTH_PATHS.getSession)).toBe(getBefore);
+
+          // Proxy 403 on /convex/token returns AuthProtocolError and keeps local credentials.
+          yield* TestClock.adjust("70 seconds");
+          fixture.replyNext(AUTH_PATHS.convexToken, { error: "waf" }, 403);
+          expect(yield* Effect.flip(auth.acquireToken(scope))).toEqual(
+            new AuthProtocolError({ reason: "http_status", status: 403 }),
+          );
+          expect(fixture.cookie(handle)).toBeDefined();
+          expect(fixture.offline(handle)?.readerId).toBe("lib_reader_1");
+
+          // Offline network exhaustion moves to RenewalNeeded; coalesced offline restore unlocks downloads only.
+          fixture.overrideNext(AUTH_PATHS.convexToken, networkFail);
+          fixture.overrideNext(AUTH_PATHS.convexToken, networkFail);
+          const offRen = yield* Effect.forkScoped(
+            Effect.flip(auth.acquireToken(scope)),
+          );
+          yield* TestClock.adjust("200 millis");
+          expect(yield* Fiber.join(offRen)).toEqual(
+            new AuthOffline({ reason: "network" }),
+          );
+          expect(yield* auth.currentState).toEqual({
+            _tag: "RenewalNeeded",
+            server,
+            scope,
+            reason: "network_unreachable",
+          });
+
+          fixture.overrideNext(AUTH_PATHS.getSession, networkFail);
+          fixture.overrideNext(AUTH_PATHS.getSession, networkFail);
+          const r1 = yield* Effect.forkScoped(auth.restore);
+          const r2 = yield* Effect.forkScoped(auth.restore);
+          yield* TestClock.adjust("200 millis");
+          const [res1, res2] = [yield* Fiber.join(r1), yield* Fiber.join(r2)];
+          expect(res1._tag).toBe("LocallyUnlockedOffline");
+          expect(res2).toEqual(res1);
+          expect(yield* Effect.flip(auth.currentScope)).toEqual(
+            new SessionRequired({ reason: "offline_unlock_only" }),
+          );
+
+          // Online restore recovers; 401 revokes without retry and wipes container.
+          const online = yield* auth.restore;
+          expect(online._tag).toBe("Authenticated");
+          if (online._tag !== "Authenticated") return;
+          const cookie = fixture.cookie(handle);
+          if (cookie !== undefined) fixture.revokeCookie(cookie);
+          const before401 = fixture.count(AUTH_PATHS.convexToken);
+          yield* TestClock.adjust("70 seconds");
+          expect(yield* Effect.flip(auth.acquireToken(online.scope))).toEqual(
+            new SessionRevoked({ reason: "revoked" }),
+          );
+          expect(fixture.count(AUTH_PATHS.convexToken)).toBe(before401 + 1);
+          expect(fixture.cookie(handle)).toBeUndefined();
+          expect(fixture.offline(handle)).toBeUndefined();
+
+          // Mutating POST /sign-in/email never replays on network error.
+          const beforeSi = fixture.count(AUTH_PATHS.signInEmail);
+          fixture.overrideNext(AUTH_PATHS.signInEmail, networkFail);
+          expect(yield* Effect.flip(auth.signIn(emailSignIn()))).toEqual(
+            new AuthOffline({ reason: "network" }),
+          );
+          expect(fixture.count(AUTH_PATHS.signInEmail)).toBe(beforeSi + 1);
+        }).pipe(
+          Effect.provide(
+            makeAuthLayer(server, fixture, {
+              maxReadRetries: 1,
+              retryBaseDelay: "200 millis",
+            }),
+          ),
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  it.live(
+    "exports privacy-filtered auth OTLP traces, logs, and metrics without leaking secrets",
+    () =>
+      Effect.gen(function* () {
+        const secretHost = "secret-auth-host-91a2b3.example.org";
+        const secretPassword = "synthetic-password-secret-xyz";
+        const secretCause = "synthetic-nested-transport-secret-99";
+        const server = yield* makeServer(`https://${secretHost}`);
+        const fixture = makeFixture([server], {
+          users: [
+            {
+              email: "private-reader@example.org",
+              userId: "user_p",
+              readerId: "lib_p",
+              isOwner: true,
+            },
+          ],
+        });
+
+        const deliveries: Array<{
+          readonly url: string;
+          readonly body: string;
+        }> = [];
+        const registry: Metric.MetricRegistry = new Map();
+        const telemetryHttp = HttpClient.make((request) =>
+          Effect.sync(() => {
+            if (request.body._tag === "Uint8Array") {
+              deliveries.push({
+                url: request.url,
+                body: new TextDecoder().decode(request.body.body),
+              });
+            }
+            return HttpClientResponse.fromWeb(request, new Response("{}"));
+          }),
+        );
+
+        fixture.overrideNext(AUTH_PATHS.signInEmail, (_h, req) =>
+          Effect.fail(
+            new HttpClientError.HttpClientError({
+              reason: new HttpClientError.TransportError({
+                request: req,
+                cause: new Error(secretCause),
+              }),
+            }),
+          ),
+        );
+
+        const result = yield* Effect.gen(function* () {
+          const auth = yield* AuthSession;
+          const failure = yield* Effect.flip(
+            auth.signIn(
+              emailSignIn("private-reader@example.org", secretPassword),
+            ),
+          );
+          yield* auth.signIn(emailSignIn("private-reader@example.org", PW));
+          const initial = yield* auth.acquireToken();
+          yield* auth.invalidateToken(initial.scope, initial.token);
+          const cred = yield* auth.acquireToken();
+          const state = yield* auth.currentState;
+          yield* (yield* OtlpExporter.Flusher).flush;
+          return { failure, jwt: Redacted.value(cred.token), state };
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              makeAuthLayer(server, fixture),
+              localTelemetry.pipe(
+                Layer.provide(
+                  Layer.succeed(HttpClient.HttpClient, telemetryHttp),
+                ),
+              ),
+            ),
+          ),
+          Effect.provideService(Metric.MetricRegistry, registry),
+        );
+
+        expect(result.failure).toEqual(new AuthOffline({ reason: "network" }));
+        const byPath = (s: string) =>
+          deliveries
+            .filter((d) => d.url.endsWith(s))
+            .map((d) => d.body)
+            .join("\n");
+        const [traces, logs, metrics] = [
+          byPath("/v1/traces"),
+          byPath("/v1/logs"),
+          byPath("/v1/metrics"),
+        ];
+
+        expect(traces).toContain('"name":"AuthSession.signIn"');
+        expect(traces).toContain('"key":"operation"');
+        expect(logs).toContain('"stringValue":"auth.operation.completed"');
+        expect(metrics).toContain('"name":"lyrid.auth.operations"');
+        expect(metrics).toContain('"name":"lyrid.auth.duration"');
+        expect(metrics).toContain('"name":"lyrid.auth.token_renewals"');
+        expect(traces).toContain('"name":"AuthSession.renewToken"');
+        expect(logs).toContain('"stringValue":"failure"');
+        expect(logs).toContain('"stringValue":"success"');
+        expect(metrics).toContain('"unit":"ms"');
+
+        const combined = [
+          JSON.stringify(result.failure),
+          traces,
+          logs,
+          metrics,
+        ].join("\n");
+        for (const forbidden of [
+          secretHost,
+          secretPassword,
+          PW,
+          secretCause,
+          result.jwt,
+          "private-reader@example.org",
+          "user_p",
+          "lib_p",
+          "secret-session-cookie-",
+        ]) {
+          expect(combined).not.toContain(forbidden);
+        }
+        expect(JSON.stringify(result.state)).not.toContain(result.jwt);
+      }).pipe(Effect.scoped),
+  );
+
+  it.live(
+    "verifies multi-Set-Cookie jar isolation, Max-Age=0 deletion, headers, sign-out success=false, and 302 refusal over loopback HTTP",
+    () =>
+      Effect.gen(function* () {
+        const observedHeaders: Array<http.IncomingHttpHeaders> = [];
+        const activeSessions = new Set<string>();
+        const signOutCookieNames: Array<ReadonlyArray<string>> = [];
+        let signOutReturnsFalse = false;
+        let redirectedCookie: string | undefined;
+        const writeJson = (
+          res: http.ServerResponse,
+          body: unknown,
+          status = 200,
+          setCookie?: string | ReadonlyArray<string>,
+        ) => {
+          const headers: http.OutgoingHttpHeaders = {
+            "content-type": "application/json",
+          };
+          if (setCookie !== undefined)
+            headers["set-cookie"] = [
+              ...(typeof setCookie === "string" ? [setCookie] : setCookie),
+            ];
+          res.writeHead(status, headers).end(JSON.stringify(body));
+        };
+
+        const { origin } = yield* startLoopback((req, res) => {
+          observedHeaders.push(req.headers);
+          const sessionCookie = (req.headers.cookie ?? "")
+            .split(";")
+            .map((p) => p.trim())
+            .find((p) => p.startsWith("better-auth.session_token="));
+          const hasSession =
+            sessionCookie !== undefined && activeSessions.has(sessionCookie);
+
+          if (req.url === "/api/auth/sign-in/email" && req.method === "POST") {
+            activeSessions.add("better-auth.session_token=loop-session");
+            writeJson(
+              res,
+              {
+                redirect: false,
+                token: "loop-session",
+                user: {
+                  id: "user_loop",
+                  email: "loop@example.org",
+                  name: "Loop",
+                },
+              },
+              200,
+              [
+                "better-auth.session_token=loop-session; HttpOnly; Path=/",
+                "better-auth.convex_jwt=initial-jwt; Path=/",
+              ],
+            );
+          } else if (
+            req.url === "/api/auth/get-session" &&
+            req.method === "GET"
+          ) {
+            writeJson(
+              res,
+              hasSession
+                ? {
+                    session: {
+                      id: "sess_loop",
+                      userId: "user_loop",
+                      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+                    },
+                    user: {
+                      id: "user_loop",
+                      email: "loop@example.org",
+                      name: "Loop",
+                    },
+                  }
+                : null,
+            );
+          } else if (
+            req.url === "/api/auth/convex/token" &&
+            req.method === "GET"
+          ) {
+            if (!hasSession) {
+              writeJson(res, { code: "UNAUTHORIZED" }, 401);
+              return;
+            }
+            const token = makeJwt({
+              iss: "http://127.0.0.1:3211",
+              sub: "user_loop",
+              sessionId: "sess_loop",
+              expSeconds: Math.floor(Date.now() / 1000) + 900,
+            });
+            writeJson(
+              res,
+              { token },
+              200,
+              `better-auth.convex_jwt=${token}; Path=/`,
+            );
+          } else if (
+            req.url === "/api/auth/sign-out" &&
+            req.method === "POST"
+          ) {
+            if (signOutReturnsFalse) {
+              writeJson(res, { success: false });
+              return;
+            }
+            if (sessionCookie !== undefined)
+              activeSessions.delete(sessionCookie);
+            writeJson(res, { success: true }, 200, [
+              "better-auth.session_token=; Max-Age=0; Path=/",
+              "better-auth.convex_jwt=; Max-Age=0; Path=/",
+            ]);
+          } else {
+            res.writeHead(404).end();
+          }
+        });
+
+        const { origin: redirectOrigin } = yield* startLoopback((req, res) => {
+          redirectedCookie = req.headers.cookie;
+          res
+            .writeHead(302, { location: `${origin}/api/auth/sign-in/email` })
+            .end();
+        });
+
+        const localUrls = {
+          convexUrl: "http://127.0.0.1:3210",
+          convexSiteUrl: "http://127.0.0.1:3211",
+        };
+        const server = yield* makeServer(origin, localUrls);
+        const redirectServer = yield* makeServer(redirectOrigin, localUrls);
+        const jars = new Map<string, Map<string, string>>();
+        const offline = new Map<string, OfflineReaderSnapshot>();
+
+        const loopbackTransport = Layer.effect(
+          PrivateAuthTransport,
+          Effect.gen(function* () {
+            const client = HttpClient.withScope(yield* HttpClient.HttpClient);
+            return PrivateAuthTransport.of({
+              send: (handle, request) =>
+                Effect.gen(function* () {
+                  const jar = jars.get(handle);
+                  const withCookie =
+                    jar !== undefined && jar.size > 0
+                      ? HttpClientRequest.setHeader(
+                          request,
+                          "cookie",
+                          [...jar.entries()]
+                            .map(([k, v]) => `${k}=${v}`)
+                            .join("; "),
+                        )
+                      : request;
+                  const response = yield* client.execute(withCookie);
+                  if (response.cookies.cookies.length > 0) {
+                    const target =
+                      jars.get(handle) ?? new Map<string, string>();
+                    jars.set(handle, target);
+                    for (const c of response.cookies.cookies) {
+                      const expired =
+                        c.options?.maxAge !== undefined &&
+                        Number(c.options.maxAge) <= 0;
+                      if (expired || c.value.length === 0)
+                        target.delete(c.name);
+                      else target.set(c.name, c.value);
+                    }
+                  }
+                  if (request.url.endsWith(AUTH_PATHS.signOut)) {
+                    signOutCookieNames.push(
+                      [...(jars.get(handle)?.keys() ?? [])].sort(),
+                    );
+                  }
+                  return response;
+                }),
+              clearCredentials: (h) =>
+                Effect.sync(() => {
+                  jars.delete(h);
+                }),
+              resolveReader: () =>
+                Effect.succeedSome(
+                  AdmittedReader.make({
+                    readerId: ReaderId.make("default_user"),
+                    isOwner: true,
+                  }),
+                ),
+              readOfflineReader: (h) =>
+                Effect.sync(() => Option.fromNullishOr(offline.get(h))),
+              writeOfflineReader: (h, r) =>
+                Effect.sync(() => {
+                  offline.set(h, r);
+                }),
+              clearOfflineReader: (h) =>
+                Effect.sync(() => {
+                  offline.delete(h);
+                }),
+            });
+          }),
+        ).pipe(
+          Layer.provide(
+            FetchHttpClient.layer.pipe(
+              Layer.provide(
+                Layer.succeed(FetchHttpClient.RequestInit, {
+                  redirect: "manual",
+                  credentials: "omit",
+                  cache: "no-store",
+                }),
+              ),
+            ),
+          ),
+        );
+
+        yield* Effect.gen(function* () {
+          const auth = yield* AuthSession;
+          expect(
+            (yield* auth.signIn(emailSignIn("loop@example.org")))._tag,
+          ).toBe("Authenticated");
+          const jar = jars.get(sessionHandleFor(server));
+          expect(jar?.get("better-auth.session_token")).toBe("loop-session");
+          expect(jar?.has("better-auth.convex_jwt")).toBe(true);
+
+          expect((yield* auth.signOut).remoteRevocation).toBe("confirmed");
+          expect(activeSessions.size).toBe(0);
+          expect(signOutCookieNames[0]).toEqual([]);
+
+          yield* auth.signIn(emailSignIn("loop@example.org"));
+          signOutReturnsFalse = true;
+          expect((yield* auth.signOut).remoteRevocation).toBe(
+            "failed_local_cleared",
+          );
+          expect(signOutCookieNames[1]).toEqual([
+            "better-auth.convex_jwt",
+            "better-auth.session_token",
+          ]);
+
+          yield* auth.signIn(emailSignIn("loop@example.org"));
+          yield* auth.switchServer(redirectServer);
+          expect(
+            yield* Effect.flip(auth.signIn(emailSignIn("loop@example.org"))),
+          ).toEqual(
+            new AuthProtocolError({ reason: "redirect_refused", status: 302 }),
+          );
+          expect(redirectedCookie).toBeUndefined();
+          expect(
+            jars
+              .get(sessionHandleFor(server))
+              ?.has("better-auth.session_token"),
+          ).toBe(true);
+        }).pipe(
+          Effect.provide(
+            makeAuthSessionLayer(server, { maxReadRetries: 0 }).pipe(
+              Layer.provide(loopbackTransport),
+            ),
+          ),
+        );
+
+        for (const h of observedHeaders) {
+          expect(h.accept).toBe("application/json");
+          expect(h.origin).toBe(origin);
+          expect(h["cache-control"]).toBe("no-store");
+          expect(h.traceparent).toBeUndefined();
+          expect(h.b3).toBeUndefined();
+        }
+      }).pipe(Effect.scoped),
+  );
+});

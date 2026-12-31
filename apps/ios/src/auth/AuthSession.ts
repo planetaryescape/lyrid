@@ -1,0 +1,1162 @@
+import {
+  Cause,
+  Clock,
+  Context,
+  Deferred,
+  type Duration,
+  Effect,
+  Exit,
+  FiberMap,
+  Layer,
+  Match,
+  Metric,
+  Option,
+  PubSub,
+  Redacted,
+  Ref,
+  Semaphore,
+  Stream,
+} from "effect";
+import type { DiscoveredServer } from "../discovery/MobileServerConfig";
+import {
+  AccountScope,
+  type AcquireTokenError,
+  AuthCredentialsRejected,
+  AuthOffline,
+  AuthScopeChanged,
+  type AuthState,
+  type AuthorizedCredential,
+  INITIAL_SESSION_EPOCH,
+  nextSessionEpoch,
+  OfflineReaderSnapshot,
+  type RestoreError,
+  type RestoreOutcome,
+  sameAccountScope,
+  type SessionEpoch,
+  type SessionEvent,
+  type SessionHandle,
+  SessionRequired,
+  SessionRevoked,
+  sessionHandleFor,
+  type SignedOutReason,
+  type SignInError,
+  type SignInInput,
+  type SignInOutcome,
+  type SignOutError,
+  type SignOutOutcome,
+} from "./AuthModels";
+import {
+  type AuthProtocolOptions,
+  fetchBetterAuthSession,
+  fetchConvexToken,
+  postEmailPasswordSignIn,
+  postRedeemIosHandoff,
+  postSignOut,
+  postTwoFactorVerify,
+  PrivateAuthTransport,
+  type PrivateAuthTransportInterface,
+} from "./AuthTransport";
+import {
+  type AuthInternalState,
+  makeTokenRenewer,
+  type ScopeChangeReason,
+} from "./TokenRenewer";
+
+/** Optional configuration when constructing an `AuthSession` Layer. */
+export interface AuthSessionOptions {
+  readonly requestTimeout?: Duration.Input;
+  readonly maxReadRetries?: number;
+  readonly retryBaseDelay?: Duration.Input;
+}
+
+/** Contract for the direct iOS `AuthSession` Effect lifecycle service. */
+export interface AuthSessionInterface {
+  /** Current lifecycle state; never contains credentials or bearer tokens. */
+  readonly currentState: Effect.Effect<AuthState>;
+  /** Current server-qualified authenticated scope, or `SessionRequired`. */
+  readonly currentScope: Effect.Effect<AccountScope, SessionRequired>;
+  /** Bounded stream of lifecycle transitions and token renewals. */
+  readonly changes: Stream.Stream<SessionEvent>;
+  /** Restores an active session or falls back to local offline unlock when unreachable. */
+  readonly restore: Effect.Effect<RestoreOutcome, RestoreError>;
+  /** Signs in against the active server using an existing Better Auth flow. */
+  readonly signIn: (
+    input: SignInInput,
+  ) => Effect.Effect<SignInOutcome, SignInError>;
+  /**
+   * Returns a usable redacted Convex JWT for the active session, deduplicating
+   * concurrent renewals in a single flight. Passing `expectedScope` enforces
+   * per-server reader and epoch fencing.
+   */
+  readonly acquireToken: (
+    expectedScope?: AccountScope,
+  ) => Effect.Effect<AuthorizedCredential, AcquireTokenError>;
+  /** Drops cached JWT only when it still matches `rejectedToken` for `scope`. */
+  readonly invalidateToken: (
+    scope: AccountScope,
+    rejectedToken: Redacted.Redacted<string>,
+  ) => Effect.Effect<void>;
+  /** Fences active work, revokes remotely when reachable, and clears local credentials. */
+  readonly signOut: Effect.Effect<SignOutOutcome, SignOutError>;
+  /** Fences the current epoch, drops in-memory tokens, and switches to another discovered server. */
+  readonly switchServer: (server: DiscoveredServer) => Effect.Effect<AuthState>;
+}
+
+/** Effect service tag for direct iOS authentication and session lifecycle. */
+export class AuthSession extends Context.Service<
+  AuthSession,
+  AuthSessionInterface
+>()("@lyrid/ios/AuthSession") {}
+
+const EVENT_BUFFER_CAPACITY = 64;
+const operationsMetric = Metric.counter("lyrid.auth.operations");
+const renewalsMetric = Metric.counter("lyrid.auth.token_renewals");
+const durationMetric = Metric.timer("lyrid.auth.duration", {
+  boundaries: [1, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000],
+});
+
+type AuthOperationName =
+  | "restore"
+  | "signIn"
+  | "acquireToken"
+  | "signOut"
+  | "switchServer";
+
+type ObservedAuthError =
+  | SignInError
+  | RestoreError
+  | AcquireTokenError
+  | SignOutError;
+
+interface SessionRuntime {
+  readonly transport: PrivateAuthTransportInterface;
+  readonly protocolOptions: AuthProtocolOptions;
+  readonly events: PubSub.PubSub<SessionEvent>;
+  readonly commitLock: Semaphore.Semaphore;
+  readonly containers: Map<SessionHandle, Semaphore.Semaphore>;
+  readonly pendingSignOuts: Map<SessionHandle, Deferred.Deferred<void>>;
+  readonly stateRef: Ref.Ref<AuthInternalState>;
+  readonly workers: FiberMap.FiberMap<number, void>;
+  invalidateRestore: Effect.Effect<void>;
+}
+
+const cancelRenewal = (rt: SessionRuntime, id: Option.Option<number>) =>
+  Option.isSome(id) ? FiberMap.remove(rt.workers, id.value) : Effect.void;
+
+const signedOut = (
+  server: DiscoveredServer,
+  epoch: SessionEpoch,
+  reason: SignedOutReason,
+): AuthState => ({ _tag: "SignedOut", server, epoch, reason });
+
+const atomic = <A, E>(rt: SessionRuntime, eff: Effect.Effect<A, E>) =>
+  Effect.uninterruptible(rt.commitLock.withPermits(1)(eff));
+
+const clearHandle = Effect.fnUntraced(function* (
+  rt: SessionRuntime,
+  handle: SessionHandle,
+) {
+  const credentials = yield* Effect.exit(rt.transport.clearCredentials(handle));
+  const offline = yield* Effect.exit(rt.transport.clearOfflineReader(handle));
+  yield* credentials;
+  yield* offline;
+});
+
+function classifyOutcome<A>(
+  exit: Exit.Exit<A, ObservedAuthError>,
+): "success" | "refused" | "cancelled" | "failure" | "defect" {
+  return Exit.match(exit, {
+    onSuccess: () => "success",
+    onFailure: (cause) => {
+      if (Cause.hasInterruptsOnly(cause)) return "cancelled";
+      const err = Cause.findErrorOption(cause);
+      if (Option.isNone(err)) return "defect";
+      return Match.value(err.value).pipe(
+        Match.tagsExhaustive({
+          "Auth.SessionRequired": () => "refused" as const,
+          "Auth.SessionRevoked": () => "refused" as const,
+          "Auth.CredentialsRejected": () => "refused" as const,
+          "Auth.ScopeChanged": () => "refused" as const,
+          "Auth.Offline": () => "failure" as const,
+          "Auth.ProtocolError": () => "failure" as const,
+          "Auth.StorageError": () => "failure" as const,
+        }),
+      );
+    },
+  });
+}
+
+function observe<A, E extends ObservedAuthError>(
+  operation: AuthOperationName,
+  effect: Effect.Effect<A, E>,
+): Effect.Effect<A, E> {
+  return Effect.uninterruptibleMask((restore) =>
+    Effect.gen(function* () {
+      const [elapsed, exit] = yield* Effect.timed(Effect.exit(restore(effect)));
+      const outcome = classifyOutcome(exit);
+      yield* Metric.update(
+        Metric.withAttributes(operationsMetric, { operation, outcome }),
+        1,
+      );
+      yield* Metric.update(
+        Metric.withAttributes(durationMetric, { operation, outcome }),
+        elapsed,
+      );
+      yield* Effect.annotateCurrentSpan("operation", operation);
+      yield* Effect.annotateCurrentSpan("outcome", outcome);
+      yield* Effect.logInfo("auth.operation.completed").pipe(
+        Effect.annotateLogs({ operation, outcome }),
+      );
+      return yield* exit;
+    }),
+  ).pipe(Effect.withSpan(`AuthSession.${operation}`));
+}
+
+function scopeChangeReasonFrom(
+  current: AuthState,
+  expectedOrigin: string,
+): ScopeChangeReason {
+  if (current.server.serverOrigin !== expectedOrigin) return "server_switched";
+  if (current._tag === "SignedOut") {
+    if (current.reason === "server_switched") return "server_switched";
+    if (current.reason === "signed_out") return "signed_out";
+  }
+  return "epoch_stale";
+}
+
+function sessionRequiredFrom(state: AuthState): SessionRequired {
+  return Match.value(state).pipe(
+    Match.tagsExhaustive({
+      SignedOut: () => new SessionRequired({ reason: "signed_out" }),
+      Authenticating: ({ stage }) =>
+        new SessionRequired({
+          reason:
+            stage === "awaiting_two_factor"
+              ? "two_factor_required"
+              : "authenticating",
+        }),
+      LocallyUnlockedOffline: () =>
+        new SessionRequired({ reason: "offline_unlock_only" }),
+      Authenticated: () => new SessionRequired({ reason: "signed_out" }),
+      RenewalNeeded: () => new SessionRequired({ reason: "signed_out" }),
+    }),
+  );
+}
+
+const commitStateUnderLock = Effect.fnUntraced(function* (
+  rt: SessionRuntime,
+  next: AuthInternalState,
+) {
+  yield* Ref.set(rt.stateRef, next);
+  yield* PubSub.publish(rt.events, { _tag: "StateChanged", state: next.auth });
+});
+
+/**
+ * Advances epoch under commitLock, fails active renewal Deferreds,
+ * publishes StateChanged, leaving container cleanup to the owning operation.
+ * Caller must pass returned `cancelRenewalId` to `cancelRenewal` outside commitLock.
+ */
+const advanceEpochUnderLock = Effect.fnUntraced(function* (
+  rt: SessionRuntime,
+  makeAuth: (cur: AuthInternalState, nextEpoch: SessionEpoch) => AuthState,
+  cancelReason: ScopeChangeReason,
+  skipRenewalId?: number,
+) {
+  const cur = yield* Ref.get(rt.stateRef);
+  const nextEpoch = nextSessionEpoch(cur.epoch);
+  let cancelRenewalId = Option.none<number>();
+
+  if (
+    Option.isSome(cur.inflightRenewal) &&
+    cur.inflightRenewal.value.id !== skipRenewalId
+  ) {
+    yield* Deferred.fail(
+      cur.inflightRenewal.value.deferred,
+      new AuthScopeChanged({ reason: cancelReason }),
+    );
+    cancelRenewalId = Option.some(cur.inflightRenewal.value.id);
+  }
+  const nextAuth = makeAuth(cur, nextEpoch);
+  if (nextAuth._tag !== "Authenticating" || nextAuth.stage !== "restoring") {
+    yield* rt.invalidateRestore;
+  }
+  yield* commitStateUnderLock(rt, {
+    auth: nextAuth,
+    epoch: nextEpoch,
+    cachedJwt: Option.none(),
+    inflightRenewal: Option.none(),
+  });
+  return { nextEpoch, nextAuth, cancelRenewalId };
+});
+
+const containerFor = (rt: SessionRuntime, server: DiscoveredServer) => {
+  const handle = sessionHandleFor(server);
+  const existing = rt.containers.get(handle);
+  if (existing !== undefined) return existing;
+  const lock = Semaphore.makeUnsafe(1);
+  rt.containers.set(handle, lock);
+  return lock;
+};
+
+const withContainer = <A, E>(
+  rt: SessionRuntime,
+  epoch: SessionEpoch,
+  server: DiscoveredServer,
+  effect: Effect.Effect<A, E>,
+) =>
+  Effect.gen(function* () {
+    const handle = sessionHandleFor(server);
+    while (true) {
+      const pending = rt.pendingSignOuts.get(handle);
+      if (pending !== undefined) {
+        yield* Deferred.await(pending);
+        continue;
+      }
+      const result = yield* containerFor(rt, server).withPermits(1)(
+        Effect.gen(function* () {
+          if (rt.pendingSignOuts.has(handle)) return Option.none<A>();
+          yield* failIfStale(rt, epoch, server);
+          return Option.some(yield* effect);
+        }),
+      );
+      if (Option.isSome(result)) return result.value;
+    }
+  });
+
+const revokeEpochUnderLock = Effect.fnUntraced(function* (
+  rt: SessionRuntime,
+  expectedEpoch: SessionEpoch,
+  server: DiscoveredServer,
+  reason: "expired" | "revoked" | "reader_refused",
+  skipRenewalId?: number,
+) {
+  const cur = yield* Ref.get(rt.stateRef);
+  if (cur.epoch !== expectedEpoch) {
+    return yield* new AuthScopeChanged({
+      reason: scopeChangeReasonFrom(cur.auth, server.serverOrigin),
+    });
+  }
+  const { cancelRenewalId } = yield* advanceEpochUnderLock(
+    rt,
+    (_c, ep) =>
+      signedOut(
+        server,
+        ep,
+        reason === "reader_refused" ? "reader_refused" : "revoked",
+      ),
+    "epoch_stale",
+    skipRenewalId,
+  );
+  yield* clearHandle(rt, sessionHandleFor(server));
+  return cancelRenewalId;
+});
+
+const revokeEpoch = (
+  rt: SessionRuntime,
+  expectedEpoch: SessionEpoch,
+  server: DiscoveredServer,
+  reason: "expired" | "revoked" | "reader_refused",
+) =>
+  atomic(rt, revokeEpochUnderLock(rt, expectedEpoch, server, reason)).pipe(
+    Effect.flatMap((id) => cancelRenewal(rt, id)),
+    Effect.catchTag("Auth.ScopeChanged", () => Effect.void),
+  );
+
+const failIfStale = Effect.fnUntraced(function* (
+  rt: SessionRuntime,
+  expectedEpoch: SessionEpoch,
+  server: DiscoveredServer,
+) {
+  const cur = yield* Ref.get(rt.stateRef);
+  if (cur.epoch !== expectedEpoch) {
+    return yield* new AuthScopeChanged({
+      reason: scopeChangeReasonFrom(cur.auth, server.serverOrigin),
+    });
+  }
+});
+
+const setAuthIfEpoch = Effect.fnUntraced(function* (
+  rt: SessionRuntime,
+  expectedEpoch: SessionEpoch,
+  nextAuth: AuthState,
+  clearCookieHandle?: SessionHandle,
+) {
+  yield* atomic(
+    rt,
+    Effect.gen(function* () {
+      const cur = yield* Ref.get(rt.stateRef);
+      if (cur.epoch !== expectedEpoch) return;
+      yield* commitStateUnderLock(rt, {
+        ...cur,
+        auth: nextAuth,
+        cachedJwt: Option.none(),
+        inflightRenewal: Option.none(),
+      });
+      if (clearCookieHandle !== undefined) {
+        yield* clearHandle(rt, clearCookieHandle);
+      }
+    }),
+  );
+});
+
+const cleanupStaleSignInCookie = Effect.fnUntraced(function* (
+  rt: SessionRuntime,
+  server: DiscoveredServer,
+) {
+  yield* clearHandle(rt, sessionHandleFor(server));
+});
+
+const abandonSignIn = Effect.fnUntraced(function* (
+  rt: SessionRuntime,
+  epoch: SessionEpoch,
+  server: DiscoveredServer,
+) {
+  const cleared = yield* Effect.exit(clearHandle(rt, sessionHandleFor(server)));
+  yield* setAuthIfEpoch(rt, epoch, signedOut(server, epoch, "initial"));
+  yield* cleared;
+});
+
+const establishSession = Effect.fn("AuthSession.establishSession")(function* (
+  rt: SessionRuntime,
+  attemptEpoch: SessionEpoch,
+  server: DiscoveredServer,
+) {
+  const handle = sessionHandleFor(server);
+  const nowMs = () => Clock.currentTimeMillis;
+
+  const sessionOpt = yield* fetchBetterAuthSession(
+    rt.transport,
+    server,
+    handle,
+    nowMs,
+    rt.protocolOptions,
+  );
+  yield* failIfStale(rt, attemptEpoch, server);
+  if (Option.isNone(sessionOpt)) {
+    return yield* new SessionRevoked({ reason: "expired" });
+  }
+  const session = sessionOpt.value;
+
+  const issued = yield* fetchConvexToken(
+    rt.transport,
+    server,
+    handle,
+    { authUserId: session.authUserId, sessionId: session.sessionId },
+    nowMs,
+    rt.protocolOptions,
+  );
+  yield* failIfStale(rt, attemptEpoch, server);
+
+  const resolved = yield* rt.transport
+    .resolveReader(server, issued.token)
+    .pipe(Effect.timeoutOption(rt.protocolOptions.requestTimeout));
+  if (Option.isNone(resolved)) {
+    return yield* new AuthOffline({ reason: "timeout" });
+  }
+  const admitted = resolved.value;
+  yield* failIfStale(rt, attemptEpoch, server);
+  if (Option.isNone(admitted)) {
+    return yield* new SessionRevoked({ reason: "reader_refused" });
+  }
+
+  const verifiedAtMs = yield* nowMs();
+  const scope = AccountScope.make(
+    {
+      serverOrigin: server.serverOrigin,
+      sessionHandle: handle,
+      authUserId: session.authUserId,
+      readerId: admitted.value.readerId,
+      sessionId: session.sessionId,
+      isOwner: admitted.value.isOwner,
+      epoch: attemptEpoch,
+    },
+    { disableChecks: true },
+  );
+  const snapshot = OfflineReaderSnapshot.make(
+    {
+      serverOrigin: server.serverOrigin,
+      sessionHandle: handle,
+      readerId: admitted.value.readerId,
+      isOwner: admitted.value.isOwner,
+      lastVerifiedAtMs: verifiedAtMs,
+    },
+    { disableChecks: true },
+  );
+
+  return yield* atomic(
+    rt,
+    Effect.gen(function* () {
+      const cur = yield* Ref.get(rt.stateRef);
+      if (cur.epoch !== attemptEpoch) {
+        return yield* new AuthScopeChanged({
+          reason: scopeChangeReasonFrom(cur.auth, server.serverOrigin),
+        });
+      }
+      yield* rt.transport.writeOfflineReader(handle, snapshot);
+      yield* commitStateUnderLock(rt, {
+        auth: { _tag: "Authenticated", server, scope },
+        epoch: attemptEpoch,
+        cachedJwt: Option.some(issued),
+        inflightRenewal: Option.none(),
+      });
+      return scope;
+    }),
+  );
+});
+
+const restoreFromRevokedUnderLock = Effect.fnUntraced(function* (
+  rt: SessionRuntime,
+  epoch: SessionEpoch,
+  server: DiscoveredServer,
+  err: SessionRevoked,
+) {
+  const cur = yield* Ref.get(rt.stateRef);
+  if (cur.epoch !== epoch) {
+    return yield* new AuthScopeChanged({
+      reason: scopeChangeReasonFrom(cur.auth, server.serverOrigin),
+    });
+  }
+  const handle = sessionHandleFor(server);
+  const hadOffline = Option.isSome(
+    yield* rt.transport
+      .readOfflineReader(handle)
+      .pipe(Effect.orElseSucceed(() => Option.none())),
+  );
+  let reason: "initial" | "revoked" | "reader_refused" = "initial";
+  if (err.reason === "reader_refused") reason = "reader_refused";
+  else if (hadOffline) reason = "revoked";
+  const nextEpoch = nextSessionEpoch(cur.epoch);
+  yield* commitStateUnderLock(rt, {
+    auth: signedOut(server, nextEpoch, reason),
+    epoch: nextEpoch,
+    cachedJwt: Option.none(),
+    inflightRenewal: Option.none(),
+  });
+  yield* clearHandle(rt, handle);
+  return {
+    _tag: "SignedOut",
+    reason,
+    epoch: nextEpoch,
+  } satisfies RestoreOutcome;
+});
+
+const restoreFromOfflineUnderLock = Effect.fnUntraced(function* (
+  rt: SessionRuntime,
+  epoch: SessionEpoch,
+  server: DiscoveredServer,
+  err: AuthOffline,
+) {
+  const cur = yield* Ref.get(rt.stateRef);
+  if (cur.epoch !== epoch) {
+    return yield* new AuthScopeChanged({
+      reason: scopeChangeReasonFrom(cur.auth, server.serverOrigin),
+    });
+  }
+  const handle = sessionHandleFor(server);
+  const cached = yield* rt.transport.readOfflineReader(handle);
+  if (
+    Option.isSome(cached) &&
+    cached.value.serverOrigin === server.serverOrigin &&
+    cached.value.sessionHandle === handle
+  ) {
+    yield* commitStateUnderLock(rt, {
+      auth: {
+        _tag: "LocallyUnlockedOffline",
+        server,
+        reader: cached.value,
+        epoch,
+      },
+      epoch,
+      cachedJwt: Option.none(),
+      inflightRenewal: Option.none(),
+    });
+    return {
+      _tag: "LocallyUnlockedOffline",
+      reader: cached.value,
+      epoch,
+    } satisfies RestoreOutcome;
+  }
+  yield* commitStateUnderLock(rt, {
+    auth: signedOut(server, epoch, "initial"),
+    epoch,
+    cachedJwt: Option.none(),
+    inflightRenewal: Option.none(),
+  });
+  return yield* err;
+});
+
+const runRestore = Effect.fnUntraced(function* (rt: SessionRuntime) {
+  return yield* Effect.uninterruptibleMask((restoreMask) =>
+    Effect.gen(function* () {
+      const start = yield* atomic(
+        rt,
+        Effect.gen(function* () {
+          const current = yield* Ref.get(rt.stateRef);
+          if (current.auth._tag === "Authenticated") return current.auth;
+          const { nextEpoch, cancelRenewalId } = yield* advanceEpochUnderLock(
+            rt,
+            (cur, epoch) => ({
+              _tag: "Authenticating",
+              server: cur.auth.server,
+              epoch,
+              stage: "restoring",
+            }),
+            "epoch_stale",
+          );
+          return {
+            _tag: "Restore" as const,
+            server: current.auth.server,
+            epoch: nextEpoch,
+            cancelRenewalId,
+          };
+        }),
+      );
+      if (start._tag === "Authenticated") {
+        return {
+          _tag: "Authenticated",
+          scope: start.scope,
+        } satisfies RestoreOutcome;
+      }
+      yield* cancelRenewal(rt, start.cancelRenewalId);
+      const { epoch, server } = start;
+      return yield* restoreMask(
+        withContainer(
+          rt,
+          epoch,
+          server,
+          establishSession(rt, epoch, server),
+        ).pipe(
+          Effect.map((scope): RestoreOutcome => ({
+            _tag: "Authenticated",
+            scope,
+          })),
+          Effect.catch((failure) =>
+            Match.value(failure).pipe(
+              Match.tagsExhaustive({
+                "Auth.ScopeChanged": (err) => Effect.fail(err),
+                "Auth.StorageError": (err) => Effect.fail(err),
+                "Auth.ProtocolError": (err) => Effect.fail(err),
+                "Auth.SessionRevoked": (err) =>
+                  atomic(
+                    rt,
+                    restoreFromRevokedUnderLock(rt, epoch, server, err),
+                  ),
+                "Auth.Offline": (err) =>
+                  atomic(
+                    rt,
+                    restoreFromOfflineUnderLock(rt, epoch, server, err),
+                  ),
+              }),
+            ),
+          ),
+        ),
+      ).pipe(
+        Effect.onError(() =>
+          setAuthIfEpoch(rt, epoch, signedOut(server, epoch, "initial")).pipe(
+            Effect.ignore,
+          ),
+        ),
+      );
+    }),
+  );
+});
+
+const finishSignIn = Effect.fnUntraced(function* (
+  rt: SessionRuntime,
+  attemptEpoch: SessionEpoch,
+  server: DiscoveredServer,
+) {
+  yield* failIfStale(rt, attemptEpoch, server).pipe(
+    Effect.tapError(() => cleanupStaleSignInCookie(rt, server)),
+  );
+  const resetSignedOut = abandonSignIn(rt, attemptEpoch, server);
+  const scope = yield* establishSession(rt, attemptEpoch, server).pipe(
+    Effect.onInterrupt(() => resetSignedOut.pipe(Effect.ignore)),
+    Effect.tapError((err) =>
+      Match.value(err).pipe(
+        Match.tagsExhaustive({
+          "Auth.SessionRevoked": (revoked) =>
+            revokeEpoch(rt, attemptEpoch, server, revoked.reason),
+          "Auth.ScopeChanged": () => cleanupStaleSignInCookie(rt, server),
+          "Auth.Offline": () => resetSignedOut,
+          "Auth.ProtocolError": () => resetSignedOut,
+          "Auth.StorageError": () => resetSignedOut,
+        }),
+      ),
+    ),
+  );
+  return { _tag: "Authenticated", scope } satisfies SignInOutcome;
+});
+
+const runTwoFactorSignIn = (
+  rt: SessionRuntime,
+  mode: "totp" | "backup_code",
+  code: Redacted.Redacted<string>,
+  expectedEpoch: SessionEpoch,
+  expectedServer: DiscoveredServer,
+) =>
+  Effect.uninterruptibleMask((restore) =>
+    Effect.gen(function* () {
+      const trimmedCode = Redacted.value(code).trim();
+      if (trimmedCode.length === 0) {
+        return yield* new AuthCredentialsRejected({
+          reason: "invalid_two_factor_code",
+        });
+      }
+
+      const started = yield* atomic(
+        rt,
+        Effect.gen(function* () {
+          yield* failIfStale(rt, expectedEpoch, expectedServer);
+          const cur = yield* Ref.get(rt.stateRef);
+          if (
+            cur.auth._tag !== "Authenticating" ||
+            cur.auth.stage !== "awaiting_two_factor"
+          ) {
+            return yield* sessionRequiredFrom(cur.auth);
+          }
+          yield* commitStateUnderLock(rt, {
+            ...cur,
+            auth: {
+              _tag: "Authenticating",
+              server: cur.auth.server,
+              epoch: cur.epoch,
+              stage: "verifying_two_factor",
+            },
+          });
+          return { epoch: cur.epoch, server: cur.auth.server };
+        }),
+      );
+
+      const restoreAwaiting = failIfStale(
+        rt,
+        started.epoch,
+        started.server,
+      ).pipe(
+        Effect.tapError(() => cleanupStaleSignInCookie(rt, started.server)),
+        Effect.andThen(
+          setAuthIfEpoch(rt, started.epoch, {
+            _tag: "Authenticating",
+            server: started.server,
+            epoch: started.epoch,
+            stage: "awaiting_two_factor",
+          }),
+        ),
+      );
+      const verifyResult = yield* restore(
+        postTwoFactorVerify(
+          rt.transport,
+          started.server,
+          sessionHandleFor(started.server),
+          mode,
+          Redacted.make(trimmedCode),
+          rt.protocolOptions,
+        ),
+      ).pipe(
+        Effect.onInterrupt(() =>
+          abandonSignIn(rt, started.epoch, started.server).pipe(Effect.ignore),
+        ),
+        Effect.tapError(() => abandonSignIn(rt, started.epoch, started.server)),
+      );
+      yield* failIfStale(rt, started.epoch, started.server).pipe(
+        Effect.tapError(() => cleanupStaleSignInCookie(rt, started.server)),
+      );
+
+      if (verifyResult._tag === "Rejected") {
+        yield* verifyResult.disposition === "retryable_code"
+          ? restoreAwaiting
+          : setAuthIfEpoch(
+              rt,
+              started.epoch,
+              signedOut(started.server, started.epoch, "initial"),
+              sessionHandleFor(started.server),
+            );
+        return yield* verifyResult.error;
+      }
+
+      return yield* restore(finishSignIn(rt, started.epoch, started.server));
+    }),
+  );
+
+const runSignIn = (
+  rt: SessionRuntime,
+  input: SignInInput,
+  expectedEpoch: SessionEpoch,
+  expectedServer: DiscoveredServer,
+) =>
+  Effect.uninterruptibleMask((restore) =>
+    Effect.gen(function* () {
+      if (input._tag === "TwoFactorTotp") {
+        return yield* restore(
+          runTwoFactorSignIn(
+            rt,
+            "totp",
+            input.code,
+            expectedEpoch,
+            expectedServer,
+          ),
+        );
+      }
+      if (input._tag === "TwoFactorBackupCode") {
+        return yield* restore(
+          runTwoFactorSignIn(
+            rt,
+            "backup_code",
+            input.code,
+            expectedEpoch,
+            expectedServer,
+          ),
+        );
+      }
+
+      if (input._tag === "EmailPassword") {
+        if (
+          input.email.trim().length === 0 ||
+          Redacted.value(input.password).length === 0
+        ) {
+          return yield* new AuthCredentialsRejected({
+            reason: "invalid_credentials",
+          });
+        }
+      } else if (
+        Redacted.value(input.code).trim().length === 0 ||
+        Redacted.value(input.verifier).trim().length === 0
+      ) {
+        return yield* new AuthCredentialsRejected({
+          reason: "invalid_handoff",
+        });
+      }
+
+      const start = yield* atomic(
+        rt,
+        Effect.gen(function* () {
+          yield* failIfStale(rt, expectedEpoch, expectedServer);
+          const cur = yield* Ref.get(rt.stateRef);
+          const server = cur.auth.server;
+          const handle = sessionHandleFor(server);
+          const hadPrior =
+            cur.auth._tag === "Authenticated" ||
+            cur.auth._tag === "RenewalNeeded" ||
+            cur.auth._tag === "LocallyUnlockedOffline";
+          const { nextEpoch, cancelRenewalId } = yield* advanceEpochUnderLock(
+            rt,
+            (_c, ep) => ({
+              _tag: "Authenticating",
+              server,
+              epoch: ep,
+              stage: "signing_in",
+            }),
+            "epoch_stale",
+          );
+          return {
+            epoch: nextEpoch,
+            server,
+            handle,
+            cancelRenewalId,
+            hadPrior,
+          };
+        }),
+      );
+      yield* cancelRenewal(rt, start.cancelRenewalId);
+
+      const rollback = abandonSignIn(rt, start.epoch, start.server);
+      if (start.hadPrior) {
+        yield* clearHandle(rt, start.handle).pipe(
+          Effect.tapError(() =>
+            setAuthIfEpoch(
+              rt,
+              start.epoch,
+              signedOut(start.server, start.epoch, "initial"),
+            ),
+          ),
+        );
+      }
+      yield* failIfStale(rt, start.epoch, start.server).pipe(
+        Effect.tapError(() => rollback),
+      );
+
+      if (input._tag === "EmailPassword") {
+        const result = yield* restore(
+          postEmailPasswordSignIn(
+            rt.transport,
+            start.server,
+            start.handle,
+            input.email.trim(),
+            input.password,
+            rt.protocolOptions,
+          ),
+        ).pipe(
+          Effect.onInterrupt(() => rollback.pipe(Effect.ignore)),
+          Effect.tapError(() => rollback),
+        );
+
+        if (result._tag === "TwoFactorRequired") {
+          return yield* atomic(
+            rt,
+            Effect.gen(function* () {
+              const cur = yield* Ref.get(rt.stateRef);
+              if (cur.epoch !== start.epoch) {
+                yield* clearHandle(rt, start.handle);
+                return yield* new AuthScopeChanged({
+                  reason: scopeChangeReasonFrom(
+                    cur.auth,
+                    start.server.serverOrigin,
+                  ),
+                });
+              }
+              yield* commitStateUnderLock(rt, {
+                ...cur,
+                auth: {
+                  _tag: "Authenticating",
+                  server: start.server,
+                  epoch: start.epoch,
+                  stage: "awaiting_two_factor",
+                },
+              });
+              return {
+                _tag: "TwoFactorRequired",
+                epoch: start.epoch,
+              } satisfies SignInOutcome;
+            }),
+          );
+        }
+
+        return yield* restore(finishSignIn(rt, start.epoch, start.server));
+      }
+
+      yield* restore(
+        postRedeemIosHandoff(
+          rt.transport,
+          start.server,
+          start.handle,
+          Redacted.make(Redacted.value(input.code).trim()),
+          Redacted.make(Redacted.value(input.verifier).trim()),
+          rt.protocolOptions,
+        ),
+      ).pipe(
+        Effect.onInterrupt(() => rollback.pipe(Effect.ignore)),
+        Effect.tapError((err) =>
+          err._tag === "Auth.SessionRevoked"
+            ? revokeEpoch(rt, start.epoch, start.server, err.reason)
+            : rollback,
+        ),
+      );
+
+      return yield* restore(finishSignIn(rt, start.epoch, start.server));
+    }),
+  );
+
+const runSignOut = Effect.fnUntraced(function* (rt: SessionRuntime) {
+  return yield* Effect.uninterruptibleMask((restoreMask) =>
+    Effect.gen(function* () {
+      const done = yield* Deferred.make<void>();
+      const tx = yield* rt.commitLock.withPermits(1)(
+        Effect.gen(function* () {
+          const cur = yield* Ref.get(rt.stateRef);
+          const server = cur.auth.server;
+          const handle = sessionHandleFor(server);
+          const prior = rt.pendingSignOuts.get(handle);
+          rt.pendingSignOuts.set(handle, done);
+          const { nextEpoch, cancelRenewalId } = yield* advanceEpochUnderLock(
+            rt,
+            (_c, ep) => signedOut(server, ep, "signed_out"),
+            "signed_out",
+          );
+          return { server, handle, nextEpoch, cancelRenewalId, prior };
+        }),
+      );
+      const cleanup = containerFor(rt, tx.server).withPermits(1)(
+        clearHandle(rt, tx.handle),
+      );
+      return yield* Effect.gen(function* () {
+        yield* cancelRenewal(rt, tx.cancelRenewalId);
+        if (tx.prior !== undefined) yield* Deferred.await(tx.prior);
+        const remoteRevocation = yield* Effect.exit(
+          restoreMask(
+            containerFor(rt, tx.server)
+              .withPermits(1)(
+                postSignOut(
+                  rt.transport,
+                  tx.server,
+                  tx.handle,
+                  rt.protocolOptions,
+                ),
+              )
+              .pipe(
+                Effect.as<SignOutOutcome["remoteRevocation"]>("confirmed"),
+                Effect.catch((error) =>
+                  Match.value(error).pipe(
+                    Match.tagsExhaustive({
+                      "Auth.Offline": () =>
+                        Effect.succeed<SignOutOutcome["remoteRevocation"]>(
+                          "offline_local_cleared",
+                        ),
+                      "Auth.ProtocolError": () =>
+                        Effect.succeed<SignOutOutcome["remoteRevocation"]>(
+                          "failed_local_cleared",
+                        ),
+                    }),
+                  ),
+                ),
+              ),
+          ),
+        );
+        const cleared = yield* Effect.exit(cleanup);
+        const remote = yield* remoteRevocation;
+        yield* cleared;
+        return {
+          _tag: "SignedOut",
+          remoteRevocation: remote,
+          epoch: tx.nextEpoch,
+        } satisfies SignOutOutcome;
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (rt.pendingSignOuts.get(tx.handle) === done)
+              rt.pendingSignOuts.delete(tx.handle);
+          }).pipe(Effect.andThen(Deferred.succeed(done, undefined))),
+        ),
+      );
+    }),
+  );
+});
+
+const runSwitchServer = Effect.fnUntraced(function* (
+  rt: SessionRuntime,
+  nextServer: DiscoveredServer,
+) {
+  const { nextAuth, cancelRenewalId } = yield* atomic(
+    rt,
+    advanceEpochUnderLock(
+      rt,
+      (_c, ep) => signedOut(nextServer, ep, "server_switched"),
+      "server_switched",
+    ),
+  );
+  yield* cancelRenewal(rt, cancelRenewalId);
+  return nextAuth;
+});
+
+const runInvalidateToken = Effect.fn("AuthSession.invalidateToken")(function* (
+  rt: SessionRuntime,
+  scope: AccountScope,
+  rejectedToken: Redacted.Redacted<string>,
+) {
+  yield* atomic(
+    rt,
+    Effect.gen(function* () {
+      const cur = yield* Ref.get(rt.stateRef);
+      if (
+        (cur.auth._tag !== "Authenticated" &&
+          cur.auth._tag !== "RenewalNeeded") ||
+        !sameAccountScope(cur.auth.scope, scope) ||
+        Option.isNone(cur.cachedJwt) ||
+        Redacted.value(cur.cachedJwt.value.token) !==
+          Redacted.value(rejectedToken)
+      ) {
+        return;
+      }
+      yield* commitStateUnderLock(rt, {
+        ...cur,
+        auth: {
+          _tag: "RenewalNeeded",
+          server: cur.auth.server,
+          scope: cur.auth.scope,
+          reason: "token_rejected",
+        },
+        cachedJwt: Option.none(),
+      });
+    }),
+  );
+});
+
+/** Creates an `AuthSession` Layer backed by an injected `PrivateAuthTransport`. */
+export function makeAuthSessionLayer(
+  initialServer: DiscoveredServer,
+  options: AuthSessionOptions = {},
+): Layer.Layer<AuthSession, never, PrivateAuthTransport> {
+  const protocolOptions: AuthProtocolOptions = {
+    requestTimeout: options.requestTimeout ?? "10 seconds",
+    maxReadRetries: options.maxReadRetries ?? 1,
+    retryBaseDelay: options.retryBaseDelay ?? "200 millis",
+  };
+
+  return Layer.effect(
+    AuthSession,
+    Effect.gen(function* () {
+      const transport = yield* PrivateAuthTransport;
+      const events = yield* PubSub.sliding<SessionEvent>(EVENT_BUFFER_CAPACITY);
+      yield* Effect.addFinalizer(() => PubSub.shutdown(events));
+
+      const stateRef = yield* Ref.make<AuthInternalState>({
+        auth: signedOut(initialServer, INITIAL_SESSION_EPOCH, "initial"),
+        epoch: INITIAL_SESSION_EPOCH,
+        cachedJwt: Option.none(),
+        inflightRenewal: Option.none(),
+      });
+      const commitLock = yield* Semaphore.make(1);
+      const workers = yield* FiberMap.make<number, void>();
+
+      const rt: SessionRuntime = {
+        transport,
+        protocolOptions,
+        events,
+        commitLock,
+        containers: new Map(),
+        pendingSignOuts: new Map(),
+        stateRef,
+        workers,
+        invalidateRestore: Effect.void,
+      };
+      const renewer = makeTokenRenewer({
+        stateRef,
+        commitLock,
+        events,
+        workers,
+        transport,
+        protocolOptions,
+        renewalsMetric,
+        scopeChangeReasonFrom,
+        sessionRequiredFrom,
+        revokeEpochUnderLock: (epoch, server, reason, skipId) =>
+          revokeEpochUnderLock(rt, epoch, server, reason, skipId),
+      });
+      const [restore, invalidateRestore] =
+        yield* Effect.cachedInvalidateWithTTL(runRestore(rt), 0);
+      rt.invalidateRestore = invalidateRestore;
+
+      return AuthSession.of({
+        currentState: Ref.get(stateRef).pipe(Effect.map((s) => s.auth)),
+        currentScope: Ref.get(stateRef).pipe(
+          Effect.flatMap(({ auth }) =>
+            auth._tag === "Authenticated" || auth._tag === "RenewalNeeded"
+              ? Effect.succeed(auth.scope)
+              : Effect.fail(sessionRequiredFrom(auth)),
+          ),
+        ),
+        changes: Stream.fromPubSub(events),
+        restore: observe("restore", restore),
+        signIn: (input) =>
+          observe(
+            "signIn",
+            Effect.gen(function* () {
+              const current = yield* Ref.get(stateRef);
+              return yield* withContainer(
+                rt,
+                current.epoch,
+                current.auth.server,
+                runSignIn(rt, input, current.epoch, current.auth.server),
+              );
+            }),
+          ),
+        acquireToken: (expectedScope) =>
+          observe("acquireToken", renewer.acquire(expectedScope)),
+        invalidateToken: (scope, rejectedToken) =>
+          runInvalidateToken(rt, scope, rejectedToken),
+        signOut: observe("signOut", runSignOut(rt)),
+        switchServer: (next) =>
+          observe("switchServer", runSwitchServer(rt, next)),
+      });
+    }),
+  );
+}
