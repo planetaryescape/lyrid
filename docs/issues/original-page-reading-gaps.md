@@ -13,6 +13,8 @@ Status: open, 2026-12-31. Found on public sites while testing the reading tools.
 - **A delete that did not reach Lyrid.** Lyrid tries a failed delete again after three seconds. If the reader leaves the page before that, the note is still there on the next visit.
 - **A margin note dismissed twice in a few seconds.** If the reader dismisses a note, uses Undo and dismisses it again before the first request fails, the note comes back on the next visit.
 - **A kept answer that was removed in Lyrid after a failed save.** If a change to a kept answer did not reach Lyrid and the reader then removes the answer in Lyrid, the next visit in the same browser session keeps it again.
+- **A deleted note whose text comes back.** This needs a reload during the first save of a new note, and then a delete of that note. The next new note on the same words in that browser session starts with the deleted text. The reader sees it in the field and can clear it.
+- **A new meaning for a kept definition.** If the reader opens a kept definition again and uses **Try again**, the card and the kept answer change. The dictionary keeps its first meaning, because the kept answer does not hold the sentence that identifies the entry.
 - **An answer over 12,000 characters.** Lyrid shows it but cannot keep it or use it for a follow-up. Answers stop at about 3,200 tokens, so this is rare.
 
 ## What would settle it

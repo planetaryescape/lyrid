@@ -295,6 +295,7 @@ export function MarginView({
         if (
           target.mode === "define" &&
           target.passage &&
+          target.sentence &&
           history.length === 0 &&
           accumulated.trim()
         ) {
