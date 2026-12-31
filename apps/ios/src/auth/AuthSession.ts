@@ -19,6 +19,7 @@ import {
   Stream,
 } from "effect";
 import type { DiscoveredServer } from "../discovery/MobileServerConfig";
+import type { ServerOrigin } from "../discovery/ServerOrigin";
 import {
   AccountScope,
   type AcquireTokenError,
@@ -92,6 +93,15 @@ export interface AuthSessionInterface {
     input: SignInInput,
   ) => Effect.Effect<SignInOutcome, SignInError>;
   /**
+   * Explicitly abandons an idle `awaiting_two_factor` challenge matching
+   * `expected`, clearing local challenge credentials without remote sign-out
+   * or removing saved offline snapshots.
+   */
+  readonly cancelTwoFactor: (expected: {
+    readonly serverOrigin: ServerOrigin;
+    readonly epoch: SessionEpoch;
+  }) => Effect.Effect<boolean, SignOutError>;
+  /**
    * Returns a usable redacted Convex JWT for the active session, deduplicating
    * concurrent renewals in a single flight. Passing `expectedScope` enforces
    * per-server reader and epoch fencing.
@@ -139,6 +149,7 @@ type AuthOperationName =
   | "restore"
   | "unlockOffline"
   | "signIn"
+  | "cancelTwoFactor"
   | "acquireToken"
   | "signOut"
   | "switchServer";
@@ -420,7 +431,7 @@ const setAuthIfEpoch = Effect.fnUntraced(function* (
         inflightRenewal: Option.none(),
       });
       if (clearCookieHandle !== undefined) {
-        yield* clearHandle(rt, clearCookieHandle);
+        yield* rt.transport.clearCredentials(clearCookieHandle);
       }
     }),
   );
@@ -430,7 +441,7 @@ const cleanupStaleSignInCookie = Effect.fnUntraced(function* (
   rt: SessionRuntime,
   server: DiscoveredServer,
 ) {
-  yield* clearHandle(rt, sessionHandleFor(server));
+  yield* rt.transport.clearCredentials(sessionHandleFor(server));
 });
 
 const abandonSignIn = Effect.fnUntraced(function* (
@@ -438,7 +449,9 @@ const abandonSignIn = Effect.fnUntraced(function* (
   epoch: SessionEpoch,
   server: DiscoveredServer,
 ) {
-  const cleared = yield* Effect.exit(clearHandle(rt, sessionHandleFor(server)));
+  const cleared = yield* Effect.exit(
+    rt.transport.clearCredentials(sessionHandleFor(server)),
+  );
   yield* setAuthIfEpoch(rt, epoch, signedOut(server, epoch, "initial"));
   yield* cleared;
 });
@@ -1007,7 +1020,7 @@ const runSignIn = (
             Effect.gen(function* () {
               const cur = yield* Ref.get(rt.stateRef);
               if (cur.epoch !== start.epoch) {
-                yield* clearHandle(rt, start.handle);
+                yield* rt.transport.clearCredentials(start.handle);
                 return yield* new AuthScopeChanged({
                   reason: scopeChangeReasonFrom(
                     cur.auth,
@@ -1056,6 +1069,62 @@ const runSignIn = (
       return yield* restore(finishSignIn(rt, start.epoch, start.server));
     }),
   );
+
+const matchesIdleTwoFactor = (
+  cur: AuthInternalState,
+  expected: {
+    readonly serverOrigin: ServerOrigin;
+    readonly epoch: SessionEpoch;
+  },
+) =>
+  cur.auth._tag === "Authenticating" &&
+  cur.auth.stage === "awaiting_two_factor" &&
+  cur.epoch === expected.epoch &&
+  cur.auth.server.serverOrigin === expected.serverOrigin;
+
+const runCancelTwoFactor = Effect.fnUntraced(function* (
+  rt: SessionRuntime,
+  expected: {
+    readonly serverOrigin: ServerOrigin;
+    readonly epoch: SessionEpoch;
+  },
+) {
+  const initial = yield* Ref.get(rt.stateRef);
+  if (!matchesIdleTwoFactor(initial, expected)) {
+    return false;
+  }
+  const server = initial.auth.server;
+  const handle = sessionHandleFor(server);
+  if (rt.pendingSignOuts.has(handle)) {
+    return false;
+  }
+
+  return yield* containerFor(rt, server).withPermits(1)(
+    Effect.uninterruptible(
+      Effect.gen(function* () {
+        const claimed = yield* rt.commitLock.withPermits(1)(
+          Effect.gen(function* () {
+            const cur = yield* Ref.get(rt.stateRef);
+            if (!matchesIdleTwoFactor(cur, expected)) {
+              return undefined;
+            }
+            return yield* advanceEpochUnderLock(
+              rt,
+              (_c, ep) => signedOut(server, ep, "initial"),
+              "epoch_stale",
+            );
+          }),
+        );
+        if (claimed === undefined) {
+          return false;
+        }
+        yield* cancelRenewal(rt, claimed.cancelRenewalId);
+        yield* rt.transport.clearCredentials(handle);
+        return true;
+      }),
+    ),
+  );
+});
 
 const runSignOut = Effect.fnUntraced(function* (rt: SessionRuntime) {
   return yield* Effect.uninterruptibleMask((restoreMask) =>
@@ -1267,6 +1336,8 @@ export function makeAuthSessionLayer(
               );
             }),
           ),
+        cancelTwoFactor: (expected) =>
+          observe("cancelTwoFactor", runCancelTwoFactor(rt, expected)),
         acquireToken: (expectedScope) =>
           observe("acquireToken", renewer.acquire(expectedScope)),
         invalidateToken: (scope, rejectedToken) =>

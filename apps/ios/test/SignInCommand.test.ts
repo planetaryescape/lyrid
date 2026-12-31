@@ -143,6 +143,7 @@ function commandTestLayer(
           restore: Effect.die("Unexpected restore"),
           unlockOffline: Effect.die("Unexpected unlockOffline"),
           signIn: onSignIn,
+          cancelTwoFactor: () => Effect.die("Unexpected cancelTwoFactor"),
           acquireToken: () => Effect.die("Unexpected acquireToken"),
           invalidateToken: () => Effect.die("Unexpected invalidateToken"),
           signOut: Effect.die("Unexpected signOut"),

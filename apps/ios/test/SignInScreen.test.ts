@@ -130,6 +130,8 @@ const makeSessionHarness = (initial: AuthState) =>
       restore: Effect.die("Unexpected restore"),
       unlockOffline: Effect.die("Unexpected unlockOffline"),
       signIn: () => Effect.die("Unexpected direct AuthSession.signIn"),
+      cancelTwoFactor: () =>
+        Effect.die("Unexpected direct AuthSession.cancelTwoFactor"),
       acquireToken: () => Effect.die("Unexpected acquireToken"),
       invalidateToken: () => Effect.die("Unexpected invalidateToken"),
       signOut: Effect.die("Unexpected signOut"),

@@ -1105,4 +1105,154 @@ describe("AccountServices server-scoped composition", () => {
         );
       }),
   );
+
+  it.effect(
+    "clears idle 2FA credentials on scope close and server switch without sign-out, wiping snapshots, or post-close/cross-server access",
+    () =>
+      Effect.gen(function* () {
+        const serverA = yield* makeServer(
+          "https://reader-a.synthetic.test",
+          "https://synthetic-a.convex",
+        );
+        const serverB = yield* makeServer(
+          "https://reader-b.synthetic.test",
+          "https://synthetic-b.convex",
+        );
+        const handleA = sessionHandleFor(serverA);
+        const handleB = sessionHandleFor(serverB);
+        const platform = makeFakeNativePlatform({
+          onAuthRequest: (record) => {
+            if (
+              record.origin === serverA.serverOrigin &&
+              record.url.endsWith("/sign-in/email")
+            ) {
+              return Promise.resolve({
+                version: 1,
+                status: 200,
+                url: record.url,
+                headers: { "content-type": "application/json" },
+                bodyBase64: Buffer.from(
+                  JSON.stringify({ twoFactorRedirect: true }),
+                ).toString("base64"),
+              });
+            }
+            return undefined;
+          },
+        });
+        platform.registerServer(serverA, "a", true);
+        platform.registerServer(serverB, "b", false);
+        platform.offlineSnapshots.set(handleA, {
+          serverOrigin: serverA.serverOrigin,
+          sessionHandle: handleA,
+          readerId: "reader-a",
+          isOwner: true,
+          lastVerifiedAtMs: 1,
+        });
+
+        // 1. Open scope A and B; enter idle 2FA on A and authenticate on B.
+        const a1 = yield* openSession(serverA, platform.deviceLayer);
+        const b = yield* openSession(serverB, platform.deviceLayer);
+        const challenge = yield* a1.session.signIn({
+          _tag: "EmailPassword",
+          email: "a@synthetic.test",
+          password: Redacted.make("pass-a"),
+        });
+        expect(challenge._tag).toBe("TwoFactorRequired");
+        if (challenge._tag !== "TwoFactorRequired") return;
+
+        const scopeB = expectAuthenticatedScope(
+          yield* b.session.signIn({
+            _tag: "EmailPassword",
+            email: "b@synthetic.test",
+            password: Redacted.make("pass-b"),
+          }),
+        );
+
+        // Cross-server cancelTwoFactor fails closed with server_switched and zero native calls.
+        const clearsBeforeCross = platform.authCleared.length;
+        expect(
+          yield* Effect.flip(
+            a1.session.cancelTwoFactor({
+              serverOrigin: serverB.serverOrigin,
+              epoch: challenge.epoch,
+            }),
+          ),
+        ).toEqual(new AuthScopeChanged({ reason: "server_switched" }));
+        expect(platform.authCleared.length).toBe(clearsBeforeCross);
+
+        // Closing scope A while idle in awaiting_two_factor clears A's challenge cookie only.
+        yield* Scope.close(a1.scope, Exit.void);
+        expect(platform.authCleared).toEqual([handleA]);
+        expect(platform.offlineClears).toHaveLength(0);
+        expect(platform.offlineSnapshots.has(handleA)).toBe(true);
+        expect(
+          platform.authRequests.some((r) => r.url.endsWith("/sign-out")),
+        ).toBe(false);
+
+        // Post-close cancelTwoFactor fails closed with epoch_stale / server_switched and zero native calls.
+        expect(
+          yield* Effect.flip(
+            a1.session.cancelTwoFactor({
+              serverOrigin: serverA.serverOrigin,
+              epoch: challenge.epoch,
+            }),
+          ),
+        ).toEqual(new AuthScopeChanged({ reason: "epoch_stale" }));
+        expect(
+          yield* Effect.flip(
+            a1.session.cancelTwoFactor({
+              serverOrigin: serverB.serverOrigin,
+              epoch: challenge.epoch,
+            }),
+          ),
+        ).toEqual(new AuthScopeChanged({ reason: "server_switched" }));
+        expect(platform.authCleared).toEqual([handleA]);
+
+        // Scope B stays authenticated, and closing it while Authenticated clears neither cookies nor snapshot.
+        expect((yield* b.session.acquireToken(scopeB)).scope).toEqual(scopeB);
+        yield* Scope.close(b.scope, Exit.void);
+        expect(platform.authCleared).toEqual([handleA]);
+        expect(platform.offlineClears).toHaveLength(0);
+        expect(platform.offlineSnapshots.has(handleB)).toBe(true);
+
+        // 2. Closing a SignedOut scope with existing snapshot clears neither cookies nor snapshot.
+        const a2 = yield* openSession(serverA, platform.deviceLayer);
+        yield* Scope.close(a2.scope, Exit.void);
+        expect(platform.authCleared).toEqual([handleA]);
+        expect(platform.offlineClears).toHaveLength(0);
+        expect(platform.offlineSnapshots.has(handleA)).toBe(true);
+
+        // 3. Switching server while idle in awaiting_two_factor clears the abandoned challenge cookie without /sign-out.
+        const a3 = yield* openSession(serverA, platform.deviceLayer);
+        const challenge3 = yield* a3.session.signIn({
+          _tag: "EmailPassword",
+          email: "a@synthetic.test",
+          password: Redacted.make("pass-a"),
+        });
+        expect(challenge3._tag).toBe("TwoFactorRequired");
+        if (challenge3._tag !== "TwoFactorRequired") return;
+        const switched = yield* a3.session.switchServer(serverB);
+        expect(switched).toMatchObject({
+          _tag: "SignedOut",
+          server: serverB,
+          reason: "server_switched",
+        });
+        expect(platform.authCleared).toEqual([handleA, handleA]);
+        expect(platform.offlineClears).toHaveLength(0);
+        expect(platform.offlineSnapshots.has(handleA)).toBe(true);
+        expect(
+          platform.authRequests.some((r) => r.url.endsWith("/sign-out")),
+        ).toBe(false);
+        expect(
+          yield* Effect.flip(
+            a3.session.cancelTwoFactor({
+              serverOrigin: serverA.serverOrigin,
+              epoch: challenge3.epoch,
+            }),
+          ),
+        ).toEqual(new AuthScopeChanged({ reason: "server_switched" }));
+        yield* Scope.close(a3.scope, Exit.void);
+        expect(platform.authCleared).toEqual([handleA, handleA]);
+      }),
+  );
 });

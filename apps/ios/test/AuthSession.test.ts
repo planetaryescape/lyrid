@@ -1839,6 +1839,353 @@ describe("AuthSession", () => {
       }).pipe(Effect.scoped),
   );
 
+  it.effect(
+    "cancels an idle 2FA challenge with epoch and server fencing without remote sign-out or wiping offline snapshots",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(1_700_000_000_000);
+        const serverA = yield* makeServer("https://a.example.org");
+        const serverB = yield* makeServer("https://b.example.org");
+        const handleA = sessionHandleFor(serverA);
+        const snapshot = offlineSnapshotFor(serverA);
+        const fixture = makeFixture([serverA, serverB], {
+          users: [
+            { ...DEFAULT_USER, requireTwoFactor: true },
+            {
+              email: "other@example.org",
+              userId: "user_2",
+              readerId: "other_reader",
+              isOwner: false,
+              requireTwoFactor: true,
+            },
+            {
+              email: "direct@example.org",
+              userId: "user_3",
+              readerId: "direct_reader",
+              isOwner: false,
+              requireTwoFactor: false,
+            },
+          ],
+        });
+        fixture.writeOfflineDirect(handleA, snapshot);
+
+        yield* Effect.gen(function* () {
+          const auth = yield* AuthSession;
+
+          const first = yield* auth.signIn(emailSignIn());
+          expect(first._tag).toBe("TwoFactorRequired");
+          if (first._tag !== "TwoFactorRequired") return;
+          expect(fixture.cookie(handleA)).toBe(
+            "better-auth.two_factor=pending-2fa",
+          );
+          expect(fixture.offline(handleA)).toEqual(snapshot);
+
+          // Wrong server origin does not cancel or clear credentials.
+          expect(
+            yield* auth.cancelTwoFactor({
+              serverOrigin: serverB.serverOrigin,
+              epoch: first.epoch,
+            }),
+          ).toBe(false);
+          expect(fixture.cookie(handleA)).toBe(
+            "better-auth.two_factor=pending-2fa",
+          );
+
+          // Matching server and epoch cancels locally without /sign-out and keeps offline snapshot.
+          expect(
+            yield* auth.cancelTwoFactor({
+              serverOrigin: serverA.serverOrigin,
+              epoch: first.epoch,
+            }),
+          ).toBe(true);
+          expect(yield* auth.currentState).toEqual({
+            _tag: "SignedOut",
+            server: serverA,
+            epoch: first.epoch + 1,
+            reason: "initial",
+          });
+          expect(fixture.cookie(handleA)).toBeUndefined();
+          expect(fixture.count(AUTH_PATHS.signOut)).toBe(0);
+          expect(fixture.offline(handleA)).toEqual(snapshot);
+
+          // Repeat cancel with the old epoch is an idempotent no-op.
+          expect(
+            yield* auth.cancelTwoFactor({
+              serverOrigin: serverA.serverOrigin,
+              epoch: first.epoch,
+            }),
+          ).toBe(false);
+          expect(yield* auth.currentState).toEqual({
+            _tag: "SignedOut",
+            server: serverA,
+            epoch: first.epoch + 1,
+            reason: "initial",
+          });
+
+          // Subsequent offline unlock still succeeds using the preserved snapshot.
+          expect((yield* auth.unlockOffline)._tag).toBe(
+            "LocallyUnlockedOffline",
+          );
+
+          // Stale epoch never cancels a newer 2FA challenge or newer authenticated session.
+          yield* auth.switchServer(serverA);
+          fixture.writeOfflineDirect(handleA, snapshot);
+          const second = yield* auth.signIn(emailSignIn());
+          if (second._tag !== "TwoFactorRequired") return;
+          const third = yield* auth.signIn(emailSignIn("other@example.org"));
+          if (third._tag !== "TwoFactorRequired") return;
+          expect(
+            yield* auth.cancelTwoFactor({
+              serverOrigin: serverA.serverOrigin,
+              epoch: second.epoch,
+            }),
+          ).toBe(false);
+          expect(yield* auth.currentState).toMatchObject({
+            _tag: "Authenticating",
+            stage: "awaiting_two_factor",
+            epoch: third.epoch,
+          });
+          expect(fixture.cookie(handleA)).toBeDefined();
+
+          const authed = yield* auth.signIn(emailSignIn("direct@example.org"));
+          expect(authed._tag).toBe("Authenticated");
+          const sessionCookie = fixture.cookie(handleA);
+          expect(
+            yield* auth.cancelTwoFactor({
+              serverOrigin: serverA.serverOrigin,
+              epoch: third.epoch,
+            }),
+          ).toBe(false);
+          expect((yield* auth.currentState)._tag).toBe("Authenticated");
+          expect(fixture.cookie(handleA)).toBe(sessionCookie);
+
+          // Stale epoch is also a no-op after signOut, restore, and switchServer.
+          yield* auth.signOut;
+          const fourth = yield* auth.signIn(emailSignIn());
+          if (fourth._tag !== "TwoFactorRequired") return;
+          yield* auth.switchServer(serverB);
+          expect(
+            yield* auth.cancelTwoFactor({
+              serverOrigin: serverA.serverOrigin,
+              epoch: fourth.epoch,
+            }),
+          ).toBe(false);
+          expect((yield* auth.currentState).server).toEqual(serverB);
+
+          yield* auth.switchServer(serverA);
+          const fifth = yield* auth.signIn(emailSignIn());
+          if (fifth._tag !== "TwoFactorRequired") return;
+          yield* auth.restore;
+          expect(
+            yield* auth.cancelTwoFactor({
+              serverOrigin: serverA.serverOrigin,
+              epoch: fifth.epoch,
+            }),
+          ).toBe(false);
+
+          // Challenge loss when hadPrior is false preserves an existing offline snapshot.
+          fixture.writeOfflineDirect(handleA, snapshot);
+          yield* auth.signIn(emailSignIn());
+          fixture.replyNext(
+            AUTH_PATHS.verifyTotp,
+            { code: "INVALID_TWO_FACTOR_COOKIE" },
+            401,
+          );
+          expect(
+            yield* Effect.flip(
+              auth.signIn({
+                _tag: "TwoFactorTotp",
+                code: Redacted.make(TOTP),
+              }),
+            ),
+          ).toEqual(
+            new AuthCredentialsRejected({ reason: "invalid_two_factor_code" }),
+          );
+          expect(fixture.cookie(handleA)).toBeUndefined();
+          expect(fixture.offline(handleA)).toEqual(snapshot);
+        }).pipe(
+          Effect.provide(
+            makeAuthLayer(serverA, fixture).pipe(
+              Layer.provide(
+                Layer.succeed(DeviceOwnerAuthentication, {
+                  evaluatePolicy: () => Effect.succeed(true),
+                }),
+              ),
+            ),
+          ),
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "serializes cancelTwoFactor against racing 2FA verification, newer sign-in, caller interrupt, and storage errors",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(1_700_000_000_000);
+        const server = yield* makeServer("https://race.example.org");
+        const handle = sessionHandleFor(server);
+        const snapshot = offlineSnapshotFor(server);
+        const fixture = makeFixture([server], {
+          users: [
+            { ...DEFAULT_USER, requireTwoFactor: true },
+            {
+              email: "direct@example.org",
+              userId: "user_2",
+              readerId: "direct_reader",
+              isOwner: false,
+              requireTwoFactor: false,
+            },
+          ],
+        });
+        fixture.writeOfflineDirect(handle, snapshot);
+
+        yield* Effect.gen(function* () {
+          const auth = yield* AuthSession;
+
+          // Race 1: verifying_two_factor already active -> cancelTwoFactor is a fast-path no-op
+          // and never clears a newly issued session cookie while establishSession finishes.
+          const first = yield* auth.signIn(emailSignIn());
+          if (first._tag !== "TwoFactorRequired") return;
+          const gate = yield* fixture.gateNext(AUTH_PATHS.getSession, {
+            session: {
+              id: "sess_verified",
+              userId: DEFAULT_USER.userId,
+              expiresAt: new Date(1_700_086_400_000).toISOString(),
+            },
+            user: {
+              id: DEFAULT_USER.userId,
+              email: DEFAULT_USER.email,
+              name: "Reader",
+            },
+          });
+          fixture.replyNext(AUTH_PATHS.convexToken, {
+            token: makeJwt({
+              iss: server.convexSiteUrl,
+              sub: DEFAULT_USER.userId,
+              sessionId: "sess_verified",
+              expSeconds: 1_700_000_900,
+            }),
+          });
+          const verifying = yield* Effect.forkScoped(
+            auth.signIn({
+              _tag: "TwoFactorTotp",
+              code: Redacted.make(TOTP),
+            }),
+          );
+          yield* Deferred.await(gate.started);
+          const issuedCookie = fixture.cookie(handle);
+          expect(issuedCookie).toContain("better-auth.session_token=");
+          expect(
+            yield* auth.cancelTwoFactor({
+              serverOrigin: server.serverOrigin,
+              epoch: first.epoch,
+            }),
+          ).toBe(false);
+          expect(fixture.cookie(handle)).toBe(issuedCookie);
+          yield* Deferred.succeed(gate.release, undefined);
+          expect((yield* Fiber.join(verifying))._tag).toBe("Authenticated");
+          expect(fixture.cookie(handle)).toBe(issuedCookie);
+
+          // Race 2: cancelTwoFactor holds containerFor during clearCredentials;
+          // a newer EmailPassword waits and keeps its cookie, while a racing TOTP fails epoch_stale.
+          yield* auth.signOut;
+          fixture.writeOfflineDirect(handle, snapshot);
+          const second = yield* auth.signIn(emailSignIn());
+          if (second._tag !== "TwoFactorRequired") return;
+          const clearEntered = yield* Deferred.make<void>();
+          const releaseClear = yield* Deferred.make<void>();
+          fixture.setClearCredentialsHook(() =>
+            Deferred.succeed(clearEntered, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseClear)),
+            ),
+          );
+          const cancelling = yield* Effect.forkScoped(
+            auth.cancelTwoFactor({
+              serverOrigin: server.serverOrigin,
+              epoch: second.epoch,
+            }),
+          );
+          yield* Deferred.await(clearEntered);
+          const verifyCountBefore = fixture.count(AUTH_PATHS.verifyTotp);
+          const staleVerify = yield* Effect.forkScoped(
+            Effect.flip(
+              auth.signIn({
+                _tag: "TwoFactorTotp",
+                code: Redacted.make(TOTP),
+              }),
+            ),
+          );
+          const newerLogin = yield* Effect.forkScoped(
+            auth.signIn(emailSignIn("direct@example.org")),
+          );
+          yield* Effect.yieldNow;
+          yield* Deferred.succeed(releaseClear, undefined);
+          expect(yield* Fiber.join(cancelling)).toBe(true);
+          expect(yield* Fiber.join(staleVerify)).toEqual(
+            new SessionRequired({ reason: "signed_out" }),
+          );
+          expect(fixture.count(AUTH_PATHS.verifyTotp)).toBe(verifyCountBefore);
+          expect((yield* Fiber.join(newerLogin))._tag).toBe("Authenticated");
+          expect(fixture.cookie(handle)).toContain(
+            "better-auth.session_token=",
+          );
+          fixture.setClearCredentialsHook(undefined);
+
+          // Race 3: caller interruption during clearCredentials still clears cookies.
+          yield* auth.signOut;
+          fixture.writeOfflineDirect(handle, snapshot);
+          const third = yield* auth.signIn(emailSignIn());
+          if (third._tag !== "TwoFactorRequired") return;
+          const intEntered = yield* Deferred.make<void>();
+          const releaseInt = yield* Deferred.make<void>();
+          fixture.setClearCredentialsHook(() =>
+            Deferred.succeed(intEntered, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseInt)),
+            ),
+          );
+          const intCancel = yield* Effect.forkScoped(
+            auth.cancelTwoFactor({
+              serverOrigin: server.serverOrigin,
+              epoch: third.epoch,
+            }),
+          );
+          yield* Deferred.await(intEntered);
+          const interrupting = yield* Effect.forkScoped(
+            Fiber.interrupt(intCancel),
+          );
+          yield* Effect.yieldNow;
+          yield* Deferred.succeed(releaseInt, undefined);
+          yield* Fiber.join(interrupting);
+          fixture.setClearCredentialsHook(undefined);
+          expect((yield* auth.currentState)._tag).toBe("SignedOut");
+          expect(fixture.cookie(handle)).toBeUndefined();
+          expect(fixture.offline(handle)).toEqual(snapshot);
+
+          // Race 4: AuthStorageError from clearCredentials still leaves SignedOut and preserves snapshot.
+          const fourth = yield* auth.signIn(emailSignIn());
+          if (fourth._tag !== "TwoFactorRequired") return;
+          const unavailable = new AuthStorageError({ reason: "unavailable" });
+          fixture.setClearCredentialsError(unavailable);
+          expect(
+            yield* Effect.flip(
+              auth.cancelTwoFactor({
+                serverOrigin: server.serverOrigin,
+                epoch: fourth.epoch,
+              }),
+            ),
+          ).toEqual(unavailable);
+          fixture.setClearCredentialsError(undefined);
+          expect(yield* auth.currentState).toEqual({
+            _tag: "SignedOut",
+            server,
+            epoch: fourth.epoch + 1,
+            reason: "initial",
+          });
+          expect(fixture.offline(handle)).toEqual(snapshot);
+        }).pipe(Effect.provide(makeAuthLayer(server, fixture)));
+      }).pipe(Effect.scoped),
+  );
+
   it.live(
     "exports privacy-filtered auth OTLP traces, logs, and metrics without leaking secrets",
     () =>

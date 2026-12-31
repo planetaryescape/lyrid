@@ -17,6 +17,7 @@ const SpanName = Schema.Literals([
   "AuthSession.unlockOffline",
   "DeviceOwnerAuthentication.evaluatePolicy",
   "AuthSession.signIn",
+  "AuthSession.cancelTwoFactor",
   "AuthSession.acquireToken",
   "AuthSession.invalidateToken",
   "AuthSession.signOut",
@@ -73,6 +74,7 @@ const Attribute = Schema.Union([
       stringValue: Schema.Literals([
         "restore",
         "signIn",
+        "cancelTwoFactor",
         "acquireToken",
         "signOut",
         "switchServer",

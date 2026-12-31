@@ -174,10 +174,30 @@ export function makeAccountServicesLayer(
           AuthSession,
           Effect.gen(function* () {
             const session = yield* AuthSession;
+            const cancelIdleTwoFactor = Effect.gen(function* () {
+              const state = yield* session.currentState;
+              if (
+                state._tag === "Authenticating" &&
+                state.stage === "awaiting_two_factor" &&
+                sameDiscoveredServer(state.server, server)
+              ) {
+                yield* session
+                  .cancelTwoFactor({
+                    serverOrigin: state.server.serverOrigin,
+                    epoch: state.epoch,
+                  })
+                  .pipe(Effect.ignore);
+              }
+            });
+
             yield* Effect.addFinalizer((exit) =>
-              Effect.sync(() => {
+              Effect.gen(function* () {
                 closed = true;
-              }).pipe(Effect.andThen(Scope.close(capabilityScope, exit))),
+                if (switchedTo === undefined) {
+                  yield* cancelIdleTwoFactor;
+                }
+                yield* Scope.close(capabilityScope, exit);
+              }),
             );
 
             const fencedState = Effect.map(
@@ -211,6 +231,18 @@ export function makeAccountServicesLayer(
               restore: guardOpen(session.restore),
               unlockOffline: guardOpen(session.unlockOffline),
               signIn: (input) => guardOpen(session.signIn(input)),
+              cancelTwoFactor: (expected) => {
+                const crossServer =
+                  expected.serverOrigin !== server.serverOrigin;
+                return guardOpen(
+                  crossServer
+                    ? Effect.fail(
+                        new AuthScopeChanged({ reason: "server_switched" }),
+                      )
+                    : session.cancelTwoFactor(expected),
+                  crossServer ? "server_switched" : "epoch_stale",
+                );
+              },
               acquireToken: (expectedScope) =>
                 guardOpen(
                   session.acquireToken(expectedScope),
@@ -232,7 +264,11 @@ export function makeAccountServicesLayer(
                 }
                 if (!sameDiscoveredServer(next, server)) {
                   switchedTo = next;
-                  yield* Scope.close(capabilityScope, Exit.void);
+                  yield* Effect.uninterruptible(
+                    cancelIdleTwoFactor.pipe(
+                      Effect.andThen(Scope.close(capabilityScope, Exit.void)),
+                    ),
+                  );
                   if (closed) {
                     return yield* fencedState;
                   }
