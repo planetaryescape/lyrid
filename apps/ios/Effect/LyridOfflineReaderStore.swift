@@ -48,7 +48,7 @@ public final class LyridOfflineReaderStore: NSObject, RCTBridgeModule {
           resolve(["version": Self.protocolVersion, "kind": "none"])
         }
       } catch {
-        resolve(Self.errorReply(error == .unavailable ? "unavailable" : "corrupt"))
+        resolve(Self.errorReply(error))
       }
     }
   }
@@ -71,7 +71,7 @@ public final class LyridOfflineReaderStore: NSObject, RCTBridgeModule {
         expectedSessionHandle: sessionHandle
       )
     } catch {
-      resolve(Self.errorReply(error == .unavailable ? "unavailable" : "corrupt"))
+      resolve(Self.errorReply(error))
       return
     }
     Task {
@@ -79,7 +79,7 @@ public final class LyridOfflineReaderStore: NSObject, RCTBridgeModule {
         try await store.write(sessionHandle: sessionHandle, snapshot: parsed)
         resolve(["version": Self.protocolVersion, "kind": "ok"])
       } catch {
-        resolve(Self.errorReply(error == .unavailable ? "unavailable" : "corrupt"))
+        resolve(Self.errorReply(error))
       }
     }
   }
@@ -99,8 +99,17 @@ public final class LyridOfflineReaderStore: NSObject, RCTBridgeModule {
         try await store.clear(sessionHandle: sessionHandle)
         resolve(["version": Self.protocolVersion, "kind": "ok"])
       } catch {
-        resolve(Self.errorReply(error == .unavailable ? "unavailable" : "corrupt"))
+        resolve(Self.errorReply(error))
       }
+    }
+  }
+
+  private static func errorReply(_ error: Error) -> [String: Any] {
+    switch error as? OfflineReaderSnapshotStore.StorageError {
+    case .corrupt, .invalidOwnership:
+      return errorReply("corrupt")
+    case .unavailable, .none:
+      return errorReply("unavailable")
     }
   }
 
