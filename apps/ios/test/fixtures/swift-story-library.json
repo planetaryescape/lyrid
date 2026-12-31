@@ -1,0 +1,386 @@
+[
+  {
+    "id": "0A1B2C3D-4E5F-4678-9ABC-DEF012345678",
+    "title": "Minimal Guest",
+    "paragraphs": [],
+    "looks": {},
+    "position": 0,
+    "audioPosition": 0,
+    "finished": false,
+    "favorite": false,
+    "marks": [],
+    "notes": {},
+    "summary": ""
+  },
+  {
+    "id": "9B1DEB4D-3B7D-4BAD-9BDD-2B0D7B3DCB6D",
+    "title": "The Ferry at Dawn",
+    "url": {
+      "relative": "essays/ferry",
+      "base": {
+        "relative": "archive/",
+        "base": "https://example.com/"
+      }
+    },
+    "paragraphs": [
+      "Boil the clear 👋 water and wait.",
+      "𝄞 Tea tea tea",
+      "a  b a\nb",
+      "caf\u0065\u0301 日本 isn\u2019t",
+      "if x {\n  y\n}",
+      "Pot",
+      "Black"
+    ],
+    "author": "Synthetic Fixture Author",
+    "looks": {
+      "0": {
+        "block": { "heading": { "_0": 2 } },
+        "spans": [
+          {
+            "start": 9,
+            "length": 14,
+            "style": {
+              "bold": true,
+              "italic": false,
+              "code": false,
+              "struck": false,
+              "raised": false,
+              "lowered": false
+            }
+          },
+          {
+            "start": 28,
+            "length": 4,
+            "style": {
+              "bold": false,
+              "italic": true,
+              "code": true,
+              "struck": true,
+              "raised": true,
+              "lowered": true,
+              "link": "https://example.com/wait"
+            }
+          }
+        ],
+        "before": [],
+        "after": []
+      },
+      "1": {
+        "block": { "item": { "marker": "3.", "depth": 1 } },
+        "spans": [],
+        "before": [],
+        "after": []
+      },
+      "2": {
+        "block": { "quote": {} },
+        "spans": [],
+        "before": [],
+        "after": []
+      },
+      "3": {
+        "block": { "body": {} },
+        "spans": [],
+        "before": [],
+        "after": []
+      },
+      "4": {
+        "block": { "code": {} },
+        "spans": [],
+        "before": [],
+        "after": []
+      },
+      "5": {
+        "block": { "caption": {} },
+        "spans": [],
+        "before": [
+          {
+            "url": { "relative": "p.png", "base": "https://example.com/a/" },
+            "words": "A pot"
+          }
+        ],
+        "after": [{ "url": "https://example.com/last.png", "words": "" }]
+      },
+      "6": {
+        "block": { "cell": { "row": 0, "column": 0, "header": true } },
+        "spans": [],
+        "before": [],
+        "after": []
+      }
+    },
+    "position": 1,
+    "audioPosition": 1,
+    "finished": false,
+    "favorite": true,
+    "marks": [0, 1],
+    "ink": [
+      "11111111-1111-4111-8111-111111111111",
+      {
+        "id": "11111111-1111-4111-8111-111111111111",
+        "paragraph": 1,
+        "text": "tea",
+        "offset": 11,
+        "kind": "underline",
+        "color": "graphite",
+        "imported": false
+      },
+      "22222222-2222-4222-8222-222222222222",
+      {
+        "id": "22222222-2222-4222-8222-222222222222",
+        "remote": "0000000000000000010366highlights",
+        "paragraph": 0,
+        "text": "clear 👋 water\n𝄞 Tea",
+        "offset": 9,
+        "kind": "highlight",
+        "color": "green",
+        "imported": true,
+        "sentParagraph": 0,
+        "sentOccurrence": 0,
+        "pieces": [
+          { "paragraph": 0, "offset": 9, "length": 14 },
+          { "paragraph": 1, "offset": 0, "length": 6 }
+        ]
+      },
+      "33333333-3333-4333-8333-333333333333",
+      {
+        "id": "33333333-3333-4333-8333-333333333333",
+        "paragraph": 2,
+        "text": "a\nb",
+        "offset": 5,
+        "kind": "highlight",
+        "color": "yellow",
+        "imported": false
+      }
+    ],
+    "dictionaryLookups": [
+      {
+        "id": "44444444-4444-4444-8444-444444444444",
+        "word": "clear",
+        "sentence": "Boil the clear 👋 water and wait.",
+        "occurrence": 0,
+        "paragraph": 0,
+        "nativeParagraph": 0,
+        "sense": "Transparent and free from cloudiness.",
+        "date": 799123456.123456,
+        "localOnly": true
+      }
+    ],
+    "pdfPages": [1, 1, 2, 2, 3, 3, 3],
+    "pdfDigest": "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=",
+    "notes": { "1": "Second lowercase tea after astral clef" },
+    "summary": "Quiet crossing.",
+    "saved": true,
+    "keptAnswers": { "0": "An on-device answer." },
+    "reflection": "Watch the water.",
+    "rating": 4,
+    "pencil": { "0": "Margin sketch" },
+    "threads": [
+      {
+        "id": "55555555-5555-4555-8555-555555555555",
+        "mode": "define",
+        "selection": "tea",
+        "question": "Which tea?",
+        "asked": "Follow up?",
+        "paragraph": 1,
+        "paragraphEnd": 1,
+        "inSummary": false,
+        "turns": [
+          { "role": "user", "content": "Define tea" },
+          { "role": "assistant", "content": "An infusion of leaves." }
+        ],
+        "model": "device:ios",
+        "modelName": "On-device",
+        "onDevice": true,
+        "localOnly": true,
+        "definitionOffset": 11,
+        "kept": true,
+        "dirty": false,
+        "refused": false
+      }
+    ],
+    "drafts": {
+      "a1b2c3d4e5f60708": {
+        "words": "Unfinished guest note",
+        "quote": "clear 👋 water",
+        "attempt": {
+          "id": "66666666-6666-4666-8666-666666666666",
+          "seen": ["n0"],
+          "sent": [{ "words": "Earlier", "content": "<p>Earlier</p>" }]
+        },
+        "date": 799123999.875
+      }
+    }
+  },
+  {
+    "id": "B1234567-89AB-4CDE-8F01-23456789ABCD",
+    "title": "Hidden Account Twin Candidate",
+    "url": "https://example.org/notes/hidden-copy",
+    "paragraphs": ["First verse.", "Second verse."],
+    "remoteID": "000000000000000000010024articles?unit=0",
+    "accountID": "synthetic_reader",
+    "bookPart": "Part One",
+    "pageSource": {
+      "sourceId": "source-1",
+      "paragraphWords": [2, 2],
+      "nativeIndices": [-1, 1],
+      "nativeWords": [0, 2],
+      "coverage": "",
+      "timeZone": "UTC",
+      "goalWords": 300,
+      "pendingGoalDay": "2026-05-06",
+      "pendingGoalWords": 300
+    },
+    "scripture": {
+      "reference": "Psalm 1",
+      "translation": "web",
+      "copyright": "Public domain",
+      "displayVersionId": 3034
+    },
+    "readingTimes": [
+      "C1111111-1111-4111-8111-111111111111",
+      {
+        "id": "C1111111-1111-4111-8111-111111111111",
+        "start": 799125000.125,
+        "end": 799125030.625,
+        "timeZone": "UTC",
+        "pageCredit": {
+          "sourceId": "source-1",
+          "coverage": "6",
+          "visualTimeMs": 3000,
+          "timeZone": "UTC",
+          "goalWords": 300
+        },
+        "active": 25000,
+        "visible": 30500
+      }
+    ],
+    "position": 1,
+    "audioPosition": 0,
+    "finished": false,
+    "favorite": false,
+    "marks": [1],
+    "notes": { "1": "Unsent account note" },
+    "summary": "",
+    "remarks": [
+      {
+        "id": "r1",
+        "type": "fallacy",
+        "fallacyName": "False dilemma",
+        "articleRefId": "ref-1",
+        "anchorText": "Second verse.",
+        "content": "Note text.",
+        "notePath": "Notebook/Counting.md",
+        "noteExcerpt": "A gauge is a promise.",
+        "paragraph": 1
+      }
+    ],
+    "argument": {
+      "_id": "arg-1",
+      "gist": "Measurement needs a witness.",
+      "thesis": "A gauge answers one question.",
+      "ideas": [
+        {
+          "id": "i1",
+          "label": "Sill",
+          "detail": "Clearance matters.",
+          "role": "crux",
+          "paragraphs": [0, 1]
+        }
+      ],
+      "links": [{ "from": "i1", "to": "i2", "relation": "supports" }],
+      "flow": "Opening -> Gauge",
+      "claims": [{ "text": "The table missed the lock.", "paragraphs": [0] }],
+      "modelName": "GPT-6 Luna"
+    },
+    "topics": ["harbours"],
+    "feed": { "_id": "f1", "title": "Tide Words", "isActive": true },
+    "margin": { "status": "deferred", "reason": "short" },
+    "prompts": {
+      "_id": "p1",
+      "strongestPoint": "Shared notebooks catch blind spots.",
+      "weakestAssumption": "Keepers always agree.",
+      "credibleCounterview": "Printed tables standardize training.",
+      "questionForYou": "What gauge do you double-check?",
+      "userResponse": "Check the sill."
+    },
+    "response": "Check the sill.",
+    "impressions": ["calm"],
+    "parted": true,
+    "stamp": { "version": "rev-1", "synced": 799124900.0, "automatic": true },
+    "sync": {
+      "article": "000000000000000000010024articles",
+      "unit": 0,
+      "unitKey": "unit-0-rev-1",
+      "notes": {},
+      "sendingNotes": { "1": "Unsent account note" },
+      "noteKeys": { "1": "E1111111-1111-4111-8111-111111111111" },
+      "noteTries": { "1": ["Unsent account note"] },
+      "markKeys": { "1": "F1111111-1111-4111-8111-111111111111" },
+      "ignoreOldPlace": true,
+      "resetFromFinishedAt": 1778324622000,
+      "writer": "99999999-9999-4999-8999-999999999999",
+      "noteIDs": {},
+      "marks": {},
+      "ink": [
+        "11111111-1111-4111-8111-111111111111",
+        {
+          "id": "11111111-1111-4111-8111-111111111111",
+          "paragraph": 1,
+          "text": "Second",
+          "offset": 0,
+          "kind": "underline",
+          "color": "cobalt",
+          "imported": false
+        }
+      ],
+      "sendingStroke": {
+        "id": "11111111-1111-4111-8111-111111111111",
+        "paragraph": 1,
+        "text": "Second",
+        "offset": 0,
+        "kind": "underline",
+        "color": "cobalt",
+        "imported": false,
+        "sentParagraph": 1,
+        "sentOccurrence": 0
+      },
+      "answers": {},
+      "answerIDs": {},
+      "noteRows": [
+        {
+          "_id": "n1",
+          "selectedText": "Second verse.",
+          "contentPlain": "Saved note.",
+          "content": "<p>Saved note.</p>",
+          "annotationId": "r1",
+          "createdAt": 1778430000000,
+          "clientKey": "ck-1",
+          "paragraphIndex": 1,
+          "occurrence": 0,
+          "highlightId": "h1"
+        }
+      ],
+      "hiddenRemarks": ["r2"],
+      "queuedReplies": [
+        {
+          "id": "12345678-1234-4123-8123-1234567890AB",
+          "annotationId": "r1",
+          "anchorText": "Second verse.",
+          "words": "Queued reply",
+          "createdAt": 1778430500000
+        }
+      ],
+      "otherMarks": [0],
+      "droppedThreads": ["t0"],
+      "impressions": ["calm"],
+      "response": "Check the sill.",
+      "favorite": false,
+      "saved": false,
+      "finished": false,
+      "reflection": "Watch.",
+      "rating": 4,
+      "position": 1,
+      "visit": "11223344-5566-4777-8888-99AABBCCDDEE",
+      "started": 799125000.0
+    }
+  }
+]
