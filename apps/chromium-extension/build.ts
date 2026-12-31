@@ -9,7 +9,6 @@ const result = await Bun.build({
     "src/card.ts",
     "src/extract.ts",
     "src/options.ts",
-    "src/note.ts",
   ],
   outdir: "dist",
   target: "browser",
@@ -17,13 +16,23 @@ const result = await Bun.build({
   minify: true,
 });
 if (!result.success) throw new Error("Extension bundle failed");
-for (const name of [
-  "manifest.json",
-  "options.html",
-  "options.css",
-  "note.html",
-  "note.css",
-]) {
+const stub = process.argv.includes("--stub");
+const reading = await Bun.build({
+  entrypoints: [stub ? "fixtures/stub.ts" : "src/reading/frame/main.tsx"],
+  naming: "reading.[ext]",
+  define: { "process.env.NODE_ENV": '"production"' },
+  outdir: "dist",
+  target: "browser",
+  format: stub ? "iife" : "esm",
+  minify: true,
+});
+if (!reading.success) throw new Error("Reading bundle failed");
+for (const ext of ["html", "css"])
+  await copyFile(
+    stub ? `fixtures/stub.${ext}` : `reading.${ext}`,
+    `dist/reading.${ext}`,
+  );
+for (const name of ["manifest.json", "options.html", "options.css"]) {
   await copyFile(
     `${import.meta.dir}/${name}`,
     `${import.meta.dir}/dist/${name}`,

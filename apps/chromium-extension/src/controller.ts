@@ -128,10 +128,26 @@ export class Controller extends Context.Service<
                 message: "Allow access to this reader origin first.",
               });
             }
+            if (
+              command.replace &&
+              (state.config?.binding !== command.replace ||
+                origin !== state.config.origin)
+            ) {
+              return yield* new CommandRefused({
+                message: "The connection changed. Click Lyrid again.",
+              });
+            }
             const binding = yield* identity.binding(origin, command.token);
             state = {
               ...state,
               config: { origin, token: command.token, binding },
+              items: command.replace
+                ? state.items.map((item) =>
+                    item.binding === command.replace
+                      ? { ...item, binding }
+                      : item,
+                  )
+                : state.items,
               authBlocked: false,
               blockedUntil: 0,
             };
@@ -216,6 +232,8 @@ export class Controller extends Context.Service<
             }
             break;
           }
+          case "removeMark":
+          case "recolor":
           case "marks":
           case "highlight": {
             const config = state.config;
@@ -237,6 +255,21 @@ export class Controller extends Context.Service<
               return yield* new CommandRefused({
                 message: "Allow access to this reader first.",
               });
+            }
+            if (command.type !== "marks" && command.type !== "highlight") {
+              const result = yield* delivery.changeMark(
+                config,
+                command.articleId,
+                command.highlightId,
+                command.type === "recolor" ? command.color : undefined,
+              );
+              ok = result === "changed";
+              if (!ok)
+                message =
+                  result === "auth"
+                    ? "Reconnect Lyrid to change this mark."
+                    : "Could not change this mark. Try again.";
+              break;
             }
             if (command.type === "marks") {
               const result = yield* delivery.marks(config, command.articleId);
@@ -275,7 +308,7 @@ export class Controller extends Context.Service<
             const keyId = key ?? (yield* identity.next());
             const result = yield* delivery.highlight(config, articleId, {
               ...passage,
-              kind: "highlight",
+              kind: command.kind ?? "highlight",
               clientKey: `marginalia:chromium:${keyId}`,
             });
             if (result.kind === "auth") {

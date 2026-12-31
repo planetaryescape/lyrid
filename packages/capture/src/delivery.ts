@@ -29,6 +29,7 @@ import {
   strict,
 } from "./contract";
 import type { Delivery, Pending } from "./outbox";
+import { type MarkColor, readingMarkSchema } from "./reading";
 
 const DELIVERY_TIMEOUT = 20_000;
 const LINK_TIMEOUT = 35_000;
@@ -128,6 +129,12 @@ export class CaptureDelivery extends Context.Service<
       articleId: string,
       input: HighlightInput,
     ) => Effect.Effect<HighlightResult>;
+    readonly changeMark: (
+      config: ReaderConfig,
+      articleId: string,
+      markId: string,
+      color?: MarkColor,
+    ) => Effect.Effect<"changed" | "failed" | "auth">;
     readonly undoHighlight: (
       config: ReaderConfig,
       articleId: string,
@@ -357,6 +364,47 @@ export class CaptureDelivery extends Context.Service<
                 message: "The reader timed out.",
               }),
           }),
+        );
+      });
+
+      const changeMark = Effect.fn("CaptureDelivery.changeMark")(function* (
+        config: ReaderConfig,
+        articleId: string,
+        markId: string,
+        color?: MarkColor,
+      ) {
+        const exchange = Effect.gen(function* () {
+          let request = HttpClientRequest.make(color ? "PATCH" : "DELETE")(
+            `${config.origin}/api/v1/articles/${encodeURIComponent(articleId)}/reading-marks/${encodeURIComponent(markId)}`,
+          ).pipe(HttpClientRequest.bearerToken(config.token));
+          if (color)
+            request = request.pipe(
+              HttpClientRequest.bodyText(
+                JSON.stringify({ color }),
+                "application/json",
+              ),
+            );
+          const response = yield* client.execute(request);
+          if (response.status === 401 || response.status === 403)
+            return "auth" as const;
+          if (response.status !== 200) return "failed" as const;
+          if (color) {
+            const mark =
+              yield* HttpClientResponse.schemaBodyJson(readingMarkSchema)(
+                response,
+              );
+            if (mark.id !== markId || mark.color !== color)
+              return "failed" as const;
+          } else
+            yield* HttpClientResponse.schemaBodyJson(
+              Schema.Struct({ deleted: Schema.Literal(true) }),
+            )(response);
+          return "changed" as const;
+        });
+        return yield* exchange.pipe(
+          Effect.scoped,
+          Effect.timeout(READER_TIMEOUT),
+          Effect.catch(() => Effect.succeed("failed" as const)),
         );
       });
 
@@ -756,6 +804,7 @@ export class CaptureDelivery extends Context.Service<
         undo,
         marks,
         highlight,
+        changeMark,
         undoHighlight,
         saveLink,
         pdfUploadUrl,

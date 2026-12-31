@@ -64,7 +64,20 @@ export const savedLookupSchema = Schema.Union([
   savedPageSchema,
 ]);
 
+export const captureColorSchema = Schema.Literals([
+  "yellow",
+  "green",
+  "blue",
+  "pink",
+  "purple",
+  "vermilion",
+  "cobalt",
+  "forest",
+  "graphite",
+]);
+
 export const highlightInputSchema = Schema.Struct({
+  color: Schema.optionalKey(captureColorSchema),
   note: Schema.optionalKey(
     Schema.Trim.check(Schema.isBetweenLength(1, MAX_NOTE_LENGTH)),
   ),
@@ -81,6 +94,7 @@ export const highlightInputSchema = Schema.Struct({
 export type HighlightInput = typeof highlightInputSchema.Type;
 
 export const highlightReceiptSchema = Schema.Struct({
+  color: Schema.optionalKey(captureColorSchema),
   noteId: Schema.optionalKey(receiptSchema.fields.articleId),
   id: receiptSchema.fields.articleId,
   articleId: receiptSchema.fields.articleId,
@@ -98,6 +112,7 @@ export const highlightReceiptSchema = Schema.Struct({
 export type HighlightReceipt = typeof highlightReceiptSchema.Type;
 
 export const pageMarkSchema = Schema.Struct({
+  color: Schema.optionalKey(captureColorSchema),
   id: highlightReceiptSchema.fields.id,
   kind: highlightReceiptSchema.fields.kind,
   text: highlightInputSchema.fields.text,

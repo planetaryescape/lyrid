@@ -1,3 +1,7 @@
+import { address } from "./address";
+
+export { address } from "./address";
+
 import { httpUrlSchema, safeReadUrl } from "@lyrid/capture/contract";
 import { Schema } from "effect";
 import {
@@ -11,17 +15,9 @@ import {
 const sessionPrefix = "marginalia-page-";
 const slot = (id: number) => sessionPrefix + id;
 
-export function address(value: string): string {
-  try {
-    const url = new URL(value);
-    url.hash = "";
-    return url.href;
-  } catch {
-    return value;
-  }
-}
-
-async function session(tabId: number): Promise<SavedDocument | undefined> {
+export async function session(
+  tabId: number,
+): Promise<SavedDocument | undefined> {
   const value = (await chrome.storage.session.get(slot(tabId)))[slot(tabId)];
   if (Schema.is(savedDocumentSchema)(value)) return value;
 }
@@ -38,13 +34,19 @@ export async function sendToPage(tabId: number, message: PageMessage) {
   }
 }
 
-export function forgetPage(tabId: number) {
-  return chrome.storage.session.remove(slot(tabId));
+export async function forgetPage(tabId: number) {
+  await chrome.storage.session.remove(slot(tabId));
+  const keys = Object.keys(await chrome.storage.session.get(null)).filter(
+    (key) => key.startsWith(`reading-access-${tabId}-`),
+  );
+  if (keys.length) await chrome.storage.session.remove(keys);
 }
 
 export async function forgetAllPages() {
   const data = await chrome.storage.session.get(null);
-  const keys = Object.keys(data).filter((key) => key.startsWith(sessionPrefix));
+  const keys = Object.keys(data).filter(
+    (key) => key.startsWith(sessionPrefix) || key.startsWith("reading-access-"),
+  );
   if (keys.length) await chrome.storage.session.remove(keys);
 }
 
@@ -54,6 +56,7 @@ export async function activatePage(
   readUrl: string,
   binding: string,
   restore = true,
+  title = "",
 ) {
   const articleId = new URL(readUrl).pathname.split("/").pop();
   if (
@@ -66,6 +69,7 @@ export async function activatePage(
   )
     return;
   const page: SavedDocument = {
+    title,
     articleId,
     url: address(url),
     readUrl,
@@ -113,4 +117,64 @@ export async function pageCommand(
   const result = await run(command);
   const { ok, message, reason, highlight, marks, undo } = result;
   return { ok, message, reason, highlight, marks, undo };
+}
+
+export async function rebindPages(previous: string, binding: string) {
+  const data = await chrome.storage.session.get(null);
+  const updates: Record<string, SavedDocument> = {};
+  for (const [key, page] of Object.entries(data)) {
+    if (
+      key.startsWith(sessionPrefix) &&
+      Schema.is(savedDocumentSchema)(page) &&
+      page.binding === previous
+    ) {
+      updates[key] = { ...page, binding };
+    }
+  }
+  await chrome.storage.session.set(updates);
+  await Promise.all(
+    Object.entries(updates).map(([key, page]) =>
+      chrome.tabs
+        .sendMessage(
+          Number(key.slice(sessionPrefix.length)),
+          { type: "rebind", page } satisfies PageMessage,
+          { frameId: 0 },
+        )
+        .catch(() => {}),
+    ),
+  );
+}
+
+const removals = new Map<string, () => void>();
+export async function handleMark(
+  tabId: number,
+  command: PageCommand,
+  run: (input: PageCommand) => Promise<Reply>,
+): Promise<Reply> {
+  if (command.type !== "removeMark" && command.type !== "cancelRemoval")
+    return run(command);
+  const key = [
+    tabId,
+    command.articleId,
+    command.highlightId,
+    command.binding,
+    command.key,
+  ].join("/");
+  if (command.type === "cancelRemoval") {
+    const cancel = removals.get(key);
+    cancel?.();
+    return { ok: !!cancel, message: "" };
+  }
+  if (removals.has(key))
+    return { ok: false, message: "This mark is already waiting for removal." };
+  const cancelled = await new Promise<boolean>((resolve) => {
+    const timer = setTimeout(() => resolve(false), 6000);
+    removals.set(key, () => {
+      clearTimeout(timer);
+      resolve(true);
+    });
+  });
+  removals.delete(key);
+  if (cancelled) return { ok: true, reason: "cancelled", message: "" };
+  return run(command);
 }

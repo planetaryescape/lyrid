@@ -1,4 +1,18 @@
 export const paths = {
+  caret: "m6 9 6 6 6-6",
+  back: "m15 18-6-6 6-6",
+  more: "M12 12h.01 M19 12h.01 M5 12h.01",
+  define:
+    "M12 7v14 M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z",
+  explain:
+    "M9 18h6 M10 22h4 M15 14c.2-1 .7-1.7 1.5-2.5a6 6 0 1 0-9 0C8.3 12.3 8.8 13 9 14",
+  ask: "M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7A8.38 8.38 0 0 1 4 11.5a8.5 8.5 0 0 1 17 0Z",
+  simplify: "M3 6h18 M3 12h12 M3 18h8",
+  underline: "M6 4v6a6 6 0 0 0 12 0V4 M4 20h16",
+  link: "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71 M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71",
+  remove:
+    "M3 6h18 M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6 M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2 M10 11v6 M14 11v6",
+
   close: "M18 6 6 18 M6 6l12 12",
   open: "M7 7h10v10 M7 17 17 7",
   undo: "M9 14 4 9l5-5 M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11",
@@ -39,8 +53,7 @@ export const css = `
   letter-spacing: normal;
   animation: rise 165ms ease-out;
 }
-@media (prefers-color-scheme: dark) {
-  .card {
+.card.dark {
     color-scheme: dark;
     --paper: #201e1c;
     --ink: #f8f4ed;
@@ -51,7 +64,6 @@ export const css = `
     --mark: #60481e;
     box-shadow: 0 16px 48px #0008;
   }
-}
 .head, .label, .actions, button { display: flex; align-items: center; }
 .head { justify-content: space-between; border-bottom: 1px solid var(--rule); padding-bottom: 9px; gap: 6px; }
 .brand { margin-right: auto; font: 400 18px/1 "Lyrid Serif", Georgia, serif; letter-spacing: -.4px; padding-top: 3px; }

@@ -1,4 +1,5 @@
 import {
+  captureColorSchema,
   extractedSchema,
   highlightInputSchema,
   highlightReceiptSchema,
@@ -24,6 +25,7 @@ export const commandSchema = Schema.Union([
   Schema.Struct({ type: Schema.Literal("status") }),
   Schema.Struct({
     type: Schema.Literal("configure"),
+    replace: Schema.optionalKey(Schema.NonEmptyString),
     origin: Schema.String,
     token: Schema.RedactedFromValue(Schema.Trim),
   }),
@@ -56,6 +58,8 @@ export const commandSchema = Schema.Union([
     type: Schema.Literal("highlight"),
     articleId: receiptSchema.fields.articleId,
     ...selectionSchema.fields,
+    color: highlightInputSchema.fields.color,
+    kind: highlightInputSchema.fields.kind,
     key: Schema.optionalKey(
       Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{1,96}$/)),
     ),
@@ -63,6 +67,22 @@ export const commandSchema = Schema.Union([
     highlightId: highlightInputSchema.fields.highlightId,
     binding: Schema.optionalKey(Schema.String),
   }),
+  Schema.Struct({
+    type: Schema.Literal("recolor"),
+    articleId: receiptSchema.fields.articleId,
+    highlightId: receiptSchema.fields.articleId,
+    binding: Schema.NonEmptyString,
+    color: captureColorSchema,
+  }),
+  ...(["removeMark", "cancelRemoval"] as const).map((type) =>
+    Schema.Struct({
+      type: Schema.Literal(type),
+      articleId: receiptSchema.fields.articleId,
+      highlightId: receiptSchema.fields.articleId,
+      binding: Schema.NonEmptyString,
+      key: Schema.String.check(Schema.isPattern(/^[a-f0-9]{32}$/)),
+    }),
+  ),
   Schema.Struct({
     type: Schema.Literal("undoHighlight"),
     articleId: Schema.String,
@@ -161,6 +181,7 @@ export const extractionMessage = Schema.Union([
 export type ExtractionMessage = typeof extractionMessage.Type;
 
 export const savedDocumentSchema = Schema.Struct({
+  title: Schema.optionalKey(Schema.String),
   articleId: receiptSchema.fields.articleId,
   url: httpUrlSchema,
   readUrl: httpUrlSchema,
@@ -169,15 +190,25 @@ export const savedDocumentSchema = Schema.Struct({
 export type SavedDocument = typeof savedDocumentSchema.Type;
 export type PageCommand = Extract<
   Command,
-  { type: "marks" | "highlight" | "undoHighlight" }
+  {
+    type:
+      | "marks"
+      | "highlight"
+      | "undoHighlight"
+      | "recolor"
+      | "removeMark"
+      | "cancelRemoval";
+  }
 >;
 export type OpenReader = { type: "open"; url: string };
 export type PageMessage =
+  | { type: "rebind"; page: SavedDocument }
   | { type: "reset" | "deactivate" | "navigation" }
   | { type: "annotate"; page: SavedDocument; restore: boolean }
   | { type: "card"; state: CardState; url?: string };
 
 export type CardState =
+  | { kind: "blocked"; readUrl: string }
   | {
       kind: "saving";
       title: string;

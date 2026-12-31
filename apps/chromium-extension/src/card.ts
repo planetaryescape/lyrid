@@ -1,5 +1,5 @@
+import { address as pageAddress } from "./address";
 import {
-  forgetHighlight,
   pageChanged,
   rememberSelection,
   showHighlight,
@@ -12,6 +12,8 @@ import type {
   PageMessage,
   Reply,
 } from "./protocol";
+import { type Column, column } from "./reading/layout";
+import { pageTheme } from "./reading/page-theme";
 
 type CardAction =
   | Extract<
@@ -39,6 +41,8 @@ let dismiss: number | undefined;
 let generation = 0;
 const tools = new ReadingTools(
   close,
+  (readUrl) => render({ kind: "blocked", readUrl }),
+  positionReceipt,
   (event) => host !== null && event.composedPath().includes(host),
 );
 
@@ -63,14 +67,14 @@ function button(
     try {
       if (command.type === "highlightSelection") {
         const state = await command.run();
-        if (at === generation) render(state);
+        if (at === generation) render(state, command);
         return;
       }
       const reply: CardState | Reply | undefined =
         await chrome.runtime.sendMessage(command);
       if (marked && reply && "message" in reply && reply.message) {
         const removed = "undo" in reply && reply.undo === "removed";
-        if (removed) forgetHighlight(marked.highlightId);
+        if (removed) tools.removed(marked.highlightId);
         if (at === generation)
           render(
             removed
@@ -106,6 +110,40 @@ function button(
   return node;
 }
 
+function positionReceipt(value: Column) {
+  if (!host) return;
+  host.style.setProperty(
+    "width",
+    `${value.gutter ? value.width : 372}px`,
+    "important",
+  );
+  host.style.setProperty(
+    "right",
+    value.gutter
+      ? `${Math.max(
+          0,
+          document.documentElement.clientWidth - value.right - 24 - value.width,
+        )}px`
+      : "16px",
+    "important",
+  );
+  body
+    ?.querySelector(".card")
+    ?.classList.toggle("dark", value.theme === "dark");
+}
+
+function collapse() {
+  if (!host) return;
+  if (
+    host.matches(":hover,:focus-within") ||
+    host.shadowRoot?.querySelector("[aria-busy]")
+  ) {
+    dismiss = window.setTimeout(collapse, 1000);
+    return;
+  }
+  close();
+}
+
 function close() {
   generation++;
   if (dismiss !== undefined) clearTimeout(dismiss);
@@ -122,7 +160,7 @@ function ensure() {
   host = document.createElement("div");
   host.id = HOST_ID;
   host.style.cssText =
-    "all: initial !important; position: fixed !important; z-index: 2147483647 !important; right: 16px !important; bottom: 16px !important; width: 372px !important; max-width: calc(100vw - 32px) !important; display: block !important;";
+    "all: initial !important; position: fixed !important; z-index: 2147483647 !important; right: 16px !important; top:calc(100% - 16px)!important; transform:translateY(-100%)!important;visibility:hidden!important; width: 372px !important; max-width: calc(100vw - 32px) !important; display: block !important;";
   const shadow = host.attachShadow({ mode: "open" });
   const style = element("style", "");
   style.textContent = css;
@@ -178,7 +216,10 @@ function meta(notes: number, marks: number) {
   return labels.join(" · ");
 }
 
-function render(state: CardState) {
+function render(
+  state: CardState,
+  retry?: Extract<CardAction, { type: "highlightSelection" }>,
+) {
   generation++;
   const target = ensure();
   if (dismiss !== undefined) clearTimeout(dismiss);
@@ -220,6 +261,10 @@ function render(state: CardState) {
     status.append(line);
   }
   switch (state.kind) {
+    case "blocked":
+      heading("This site could not open the reading tools.");
+      actions.append(open(state.readUrl, "Open in Lyrid"));
+      break;
     case "saving":
       heading("Saving", state.title || "Reading this page…", "wait");
       detail(state.detail);
@@ -338,7 +383,8 @@ function render(state: CardState) {
     case "error":
       heading("Couldn’t finish");
       detail(state.message);
-      if (state.settings) actions.append(settings());
+      if (retry) actions.append(button("Try again", "open", retry));
+      else if (state.settings) actions.append(settings());
       else if (state.readerUrl)
         actions.append(open(state.readerUrl, "Open Lyrid"));
       else actions.append(button("Try again", "open", { type: "save" }));
@@ -353,6 +399,16 @@ function render(state: CardState) {
   )
     document.addEventListener("pointerdown", onOutside, true);
   target.replaceChildren(card);
+  const value = tools.column ?? (document.body ? column() : undefined);
+  if (value) positionReceipt(value);
+  else card.classList.toggle("dark", pageTheme() === "dark");
+  if (
+    tools.column &&
+    ["already", "saved", "highlighted"].includes(state.kind) &&
+    !value?.gutter
+  )
+    dismiss = window.setTimeout(collapse, 4000);
+  host?.style.setProperty("visibility", "visible", "important");
   if (focused) closeButton.focus({ preventScroll: true });
 }
 
@@ -371,12 +427,16 @@ chrome.runtime.onMessage.addListener(
       tools.stop();
       respond({ ok: true });
     }
+    if (message.type === "rebind") {
+      tools.rebind(message.page);
+      respond({ ok: true });
+    }
     if (message.type === "annotate") {
       tools.start(message.page, message.restore);
       respond({ ok: true });
     }
     if (message.type === "card") {
-      if (message.url && message.url !== document.URL.split("#")[0]) {
+      if (message.url && message.url !== pageAddress(document.URL)) {
         respond({ ok: false });
         return false;
       }

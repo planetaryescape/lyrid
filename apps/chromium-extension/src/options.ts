@@ -1,15 +1,11 @@
 import { readerAddress } from "@lyrid/capture/origin";
+import { token } from "./connection";
 import type { Reply, View } from "./protocol";
 import { readerPermission } from "./reader-permission";
 
 const DEFAULT_READER = "https://reader.bhekani.com";
 
 type Item = View["items"][number];
-
-type TokenResult =
-  | { kind: "token"; token: string }
-  | { kind: "signed-out" }
-  | { kind: "failed"; message: string };
 
 function required<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -123,53 +119,6 @@ function stopPoll(keep?: string | null) {
   connecting = null;
   if (polling !== undefined) clearTimeout(polling);
   polling = undefined;
-}
-
-async function token(origin: string): Promise<TokenResult> {
-  try {
-    const response = await fetch(`${origin}/api/reader/extension-token`, {
-      method: "POST",
-      signal: AbortSignal.timeout(20_000),
-      redirect: "error",
-      headers: { "x-marginalia-extension": "connect" },
-      credentials: "include",
-    });
-    if (response.status === 401) return { kind: "signed-out" };
-    if (response.status === 404 || response.status === 405) {
-      return {
-        kind: "failed",
-        message: `Check the address. If ${origin} is your Lyrid reader, update its web app to support extension sign-in.`,
-      };
-    }
-    if (!response.ok) {
-      const failed: unknown = await response.json().catch(() => null);
-      return {
-        kind: "failed",
-        message:
-          typeof failed === "object" &&
-          failed !== null &&
-          "error" in failed &&
-          typeof failed.error === "string"
-            ? failed.error
-            : "Couldn't reach your reader. Check the address and try again.",
-      };
-    }
-    const body: unknown = await response.json();
-    if (
-      typeof body === "object" &&
-      body !== null &&
-      "token" in body &&
-      typeof body.token === "string" &&
-      /^mrg_[A-Za-z0-9_-]+$/.test(body.token)
-    )
-      return { kind: "token", token: body.token };
-    return { kind: "failed", message: "The reader sent an unexpected reply." };
-  } catch {
-    return {
-      kind: "failed",
-      message: "Couldn't reach your reader. Check the address and try again.",
-    };
-  }
 }
 
 async function confirmChange(title: string, effect: string, label: string) {
@@ -460,7 +409,7 @@ disconnect.addEventListener("click", async () => {
   if (
     !(await confirmChange(
       "Disconnect this browser?",
-      "This removes the access token. Pending saves stay in this browser and can’t be sent with a different token.",
+      "This removes the token and asks your reader to revoke it. Send pending saves first. They stay in this browser and can’t be sent after you disconnect.",
       "Disconnect",
     ))
   )

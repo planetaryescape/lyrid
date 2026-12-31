@@ -7,7 +7,14 @@
     "noUncheckedIndexedAccess": true,
     "noEmit": true,
     "skipLibCheck": true,
+    "jsx": "react-jsx",
     "types": ["chrome", "bun"]
   },
-  "include": ["src/**/*.ts", "scripts/**/*.ts", "build.ts"]
+  "include": [
+    "src/**/*.ts",
+    "src/**/*.tsx",
+    "scripts/**/*.ts",
+    "fixtures/**/*.ts",
+    "build.ts"
+  ]
 }

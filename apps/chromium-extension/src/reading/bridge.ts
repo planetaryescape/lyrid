@@ -10,6 +10,7 @@ export type PanelTab = "summary" | "ask" | "notes";
 export type PassageAction = "explain" | "simplify" | "define" | "ask" | "note";
 
 export type ReadingSession = {
+  tabId?: number;
   articleId: string;
   origin: string;
   readUrl: string;
