@@ -48,6 +48,7 @@ import {
 } from "../src/auth/AuthSession";
 import {
   AUTH_PATHS,
+  makePrivateAuthTransportLayer,
   PrivateAuthTransport,
   type PrivateAuthTransportInterface,
 } from "../src/auth/AuthTransport";
@@ -56,6 +57,11 @@ import {
   parseMobileServerConfig,
 } from "../src/discovery/MobileServerConfig";
 import { parseServerOrigin } from "../src/discovery/ServerOrigin";
+import {
+  MAX_IDENTITY_RESPONSE_BYTES,
+  PrivateIdentityTransport,
+  ReaderIdentityLayer,
+} from "../src/identity/ReaderIdentity";
 import { localTelemetry } from "../src/telemetry/Telemetry";
 
 const PW = "fixture-only-password-1234";
@@ -426,6 +432,7 @@ function makeFixture(
   };
 
   return {
+    transport,
     layer: Layer.succeed(PrivateAuthTransport, transport),
     count: (path: string) => counts.get(path) ?? 0,
     cookie: (h: SessionHandle) => cookies.get(h),
@@ -521,6 +528,161 @@ const startLoopback = (
   );
 
 describe("AuthSession", () => {
+  for (const scenario of [
+    "admitted",
+    "refused",
+    "missing_reader",
+    "proxy_403",
+    "unavailable",
+    "dropped",
+    "malformed",
+    "oversize",
+  ] as const) {
+    it.effect(
+      `restores through ReaderIdentity and ConvexHttpClient: ${scenario}`,
+      () =>
+        Effect.gen(function* () {
+          yield* TestClock.setTime(1_700_000_000_000);
+          const server = yield* makeServer("https://identity.example.org");
+          const fixture = makeFixture([server]);
+          const handle = sessionHandleFor(server);
+          let restoring = false;
+          const paths: Array<string> = [];
+          const capabilities = {
+            manualRedirects: true,
+            omitAmbientCookies: true,
+            disableCache: true,
+            abortable: true,
+            responseBody: { _tag: "Streaming" as const },
+          };
+          const privateTransport = makePrivateAuthTransportLayer(
+            fixture.transport,
+          ).pipe(
+            Layer.provide(ReaderIdentityLayer),
+            Layer.provide(
+              Layer.succeed(PrivateIdentityTransport, {
+                capabilities,
+                fetch: async (_selected, _url, init) => {
+                  const { path } = Schema.decodeUnknownSync(
+                    Schema.fromJsonString(
+                      Schema.Struct({ path: Schema.String }),
+                    ),
+                  )(init.body);
+                  paths.push(path);
+                  if (restoring) {
+                    if (scenario === "refused")
+                      return new Response(null, { status: 401 });
+                    if (scenario === "proxy_403")
+                      return new Response(null, { status: 403 });
+                    if (scenario === "dropped")
+                      return new Response(
+                        new ReadableStream({
+                          start(controller) {
+                            controller.enqueue(
+                              new TextEncoder().encode('{"status":'),
+                            );
+                            controller.error(
+                              new Error("synthetic connection loss"),
+                            );
+                          },
+                        }),
+                      );
+                    if (scenario === "malformed")
+                      return Response.json({ status: "success", value: {} });
+                    if (scenario === "oversize")
+                      return new Response(
+                        "x".repeat(MAX_IDENTITY_RESPONSE_BYTES + 1),
+                      );
+                  }
+                  const value =
+                    path === "readerBootstrap:readerKey"
+                      ? "default_user"
+                      : {
+                          isOwner: true,
+                          email: DEFAULT_USER.email,
+                          name: "Reader",
+                        };
+                  return Response.json({
+                    status: "success",
+                    value:
+                      restoring && scenario === "missing_reader" ? null : value,
+                  });
+                },
+              }),
+            ),
+          );
+          const authLayer = makeAuthSessionLayer(server, {
+            maxReadRetries: 0,
+          }).pipe(Layer.provide(privateTransport));
+          const signedIn = yield* Effect.gen(function* () {
+            const auth = yield* AuthSession;
+            return yield* auth.signIn(emailSignIn());
+          }).pipe(Effect.provide(authLayer), Effect.scoped);
+          expect(signedIn._tag).toBe("Authenticated");
+          expect(paths).toEqual([
+            "auth:currentReader",
+            "readerBootstrap:readerKey",
+          ]);
+          const cookie = fixture.cookie(handle);
+          const offline = fixture.offline(handle);
+          expect(cookie).toBeDefined();
+          expect(offline).toBeDefined();
+          restoring = true;
+          capabilities.abortable = scenario !== "unavailable";
+          paths.length = 0;
+          yield* Effect.gen(function* () {
+            const auth = yield* AuthSession;
+            if (scenario === "admitted") {
+              const restored = yield* auth.restore;
+              expect(restored._tag).toBe("Authenticated");
+              expect((yield* auth.acquireToken()).scope.readerId).toBe(
+                "default_user",
+              );
+              expect(paths).toEqual([
+                "auth:currentReader",
+                "readerBootstrap:readerKey",
+              ]);
+              yield* auth.signOut;
+              expect(fixture.cookie(handle)).toBeUndefined();
+              expect(fixture.offline(handle)).toBeUndefined();
+              return;
+            }
+            if (scenario === "refused" || scenario === "missing_reader") {
+              expect(yield* auth.restore).toMatchObject({
+                _tag: "SignedOut",
+                reason: "reader_refused",
+              });
+              expect(fixture.cookie(handle)).toBeUndefined();
+              expect(fixture.offline(handle)).toBeUndefined();
+              return;
+            }
+            if (scenario === "dropped") {
+              expect((yield* auth.restore)._tag).toBe("LocallyUnlockedOffline");
+            } else {
+              const error = yield* Effect.flip(auth.restore);
+              const reason = {
+                proxy_403: "http_status",
+                unavailable: "transport_unavailable",
+                malformed: "malformed",
+                oversize: "too_large",
+              } as const;
+              expect(error).toEqual(
+                new AuthProtocolError({
+                  reason: reason[scenario],
+                  ...(scenario === "proxy_403" ? { status: 403 } : {}),
+                }),
+              );
+            }
+            expect(fixture.cookie(handle)).toBe(cookie);
+            expect(fixture.offline(handle)).toEqual(offline);
+            expect(paths).toEqual(
+              scenario === "unavailable" ? [] : ["auth:currentReader"],
+            );
+          }).pipe(Effect.provide(authLayer), Effect.scoped);
+        }),
+    );
+  }
+
   it.effect(
     "fences sign-out before a stalled restore ends without blocking a different server",
     () =>

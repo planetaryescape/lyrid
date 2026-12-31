@@ -2,6 +2,7 @@ import {
   Context,
   type Duration,
   Effect,
+  Layer,
   Match,
   Option,
   Redacted,
@@ -17,6 +18,7 @@ import {
   HttpClientResponse,
 } from "effect/http";
 import type { DiscoveredServer } from "../discovery/MobileServerConfig";
+import { ReaderIdentity } from "../identity/ReaderIdentity";
 import {
   type AdmittedReader,
   AuthCredentialsRejected,
@@ -91,6 +93,45 @@ export class PrivateAuthTransport extends Context.Service<
   PrivateAuthTransport,
   PrivateAuthTransportInterface
 >()("@lyrid/ios/PrivateAuthTransport") {}
+
+export const makePrivateAuthTransportLayer = (
+  transport: Omit<PrivateAuthTransportInterface, "resolveReader">,
+) =>
+  Layer.effect(
+    PrivateAuthTransport,
+    Effect.gen(function* () {
+      const identity = yield* ReaderIdentity;
+      return PrivateAuthTransport.of({
+        ...transport,
+        resolveReader: Effect.fn("AuthTransport.resolveReader")(
+          (server, convexJwt) =>
+            identity.resolveReader(server, convexJwt).pipe(
+              Effect.mapError((error): ReaderResolutionError =>
+                Match.value(error).pipe(
+                  Match.tagsExhaustive({
+                    "Identity.Refused": () =>
+                      new SessionRevoked({ reason: "reader_refused" }),
+                    "Identity.TransportUnavailable": () =>
+                      new AuthProtocolError({
+                        reason: "transport_unavailable",
+                      }),
+                    "Identity.TransportError": () =>
+                      new AuthOffline({ reason: "network" }),
+                    "Identity.HttpError": ({ status }) =>
+                      new AuthProtocolError({ reason: "http_status", status }),
+                    "Identity.ProtocolError": ({ reason }) =>
+                      new AuthProtocolError({
+                        reason:
+                          reason === "too_large" ? "too_large" : "malformed",
+                      }),
+                  }),
+                ),
+              ),
+            ),
+        ),
+      });
+    }),
+  );
 
 export interface VerifiedBetterAuthSession {
   readonly sessionId: SessionId;
