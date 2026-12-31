@@ -2,6 +2,7 @@ import {
   Context,
   type Duration,
   Effect,
+  Layer,
   Match,
   Option,
   Redacted,
@@ -17,6 +18,7 @@ import {
   HttpClientResponse,
 } from "effect/http";
 import type { DiscoveredServer } from "../discovery/MobileServerConfig";
+import { ReaderIdentity } from "../identity/ReaderIdentity";
 import {
   type AdmittedReader,
   AuthCredentialsRejected,
@@ -65,7 +67,7 @@ export interface PrivateAuthTransportInterface {
     request: HttpClientRequest.HttpClientRequest,
   ) => Effect.Effect<
     HttpClientResponse.HttpClientResponse,
-    HttpClientError.HttpClientError,
+    HttpClientError.HttpClientError | AuthProtocolError | AuthStorageError,
     Scope.Scope
   >;
   readonly clearCredentials: (
@@ -91,6 +93,45 @@ export class PrivateAuthTransport extends Context.Service<
   PrivateAuthTransport,
   PrivateAuthTransportInterface
 >()("@lyrid/ios/PrivateAuthTransport") {}
+
+export const makePrivateAuthTransportLayer = (
+  transport: Omit<PrivateAuthTransportInterface, "resolveReader">,
+) =>
+  Layer.effect(
+    PrivateAuthTransport,
+    Effect.gen(function* () {
+      const identity = yield* ReaderIdentity;
+      return PrivateAuthTransport.of({
+        ...transport,
+        resolveReader: Effect.fn("AuthTransport.resolveReader")(
+          (server, convexJwt) =>
+            identity.resolveReader(server, convexJwt).pipe(
+              Effect.mapError((error): ReaderResolutionError =>
+                Match.value(error).pipe(
+                  Match.tagsExhaustive({
+                    "Identity.Refused": () =>
+                      new SessionRevoked({ reason: "reader_refused" }),
+                    "Identity.TransportUnavailable": () =>
+                      new AuthProtocolError({
+                        reason: "transport_unavailable",
+                      }),
+                    "Identity.TransportError": () =>
+                      new AuthOffline({ reason: "network" }),
+                    "Identity.HttpError": ({ status }) =>
+                      new AuthProtocolError({ reason: "http_status", status }),
+                    "Identity.ProtocolError": ({ reason }) =>
+                      new AuthProtocolError({
+                        reason:
+                          reason === "too_large" ? "too_large" : "malformed",
+                      }),
+                  }),
+                ),
+              ),
+            ),
+        ),
+      });
+    }),
+  );
 
 export interface VerifiedBetterAuthSession {
   readonly sessionId: SessionId;
@@ -288,12 +329,18 @@ const sendAuthRequest = Effect.fnUntraced(function* <A, E>(
     Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         const response = yield* restore(
-          transport
-            .send(sessionHandle, prepared)
-            .pipe(
-              Effect.provideService(HttpClient.TracerPropagationEnabled, false),
-              Effect.mapError(mapHttpClientError),
+          transport.send(sessionHandle, prepared).pipe(
+            Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+            Effect.mapError((error) =>
+              Match.value(error).pipe(
+                Match.tagsExhaustive({
+                  HttpClientError: mapHttpClientError,
+                  "Auth.ProtocolError": (error) => error,
+                  "Auth.StorageError": (error) => error,
+                }),
+              ),
             ),
+          ),
         );
         const pull = yield* Stream.toPull(response.stream);
         if (
@@ -329,7 +376,10 @@ function readAuthGet<A>(
   onOk: (
     body: Effect.Effect<unknown, AuthOffline | AuthProtocolError>,
   ) => Effect.Effect<A, AuthOffline | AuthProtocolError | SessionRevoked>,
-): Effect.Effect<A, AuthOffline | AuthProtocolError | SessionRevoked> {
+): Effect.Effect<
+  A,
+  AuthOffline | AuthProtocolError | AuthStorageError | SessionRevoked
+> {
   const attempt = sendAuthRequest(
     transport,
     server,
@@ -360,6 +410,7 @@ function readAuthGet<A>(
               status === 503 ||
               status === 504),
           "Auth.SessionRevoked": () => false,
+          "Auth.StorageError": () => false,
         }),
       ),
   });

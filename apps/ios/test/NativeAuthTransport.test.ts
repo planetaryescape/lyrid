@@ -1,12 +1,15 @@
 import { Native } from "@effect/ui-native";
 import { describe, expect, it } from "@effect/vitest";
-import { Deferred, Effect, Fiber, Result, Stream } from "effect";
+import { Cause, Deferred, Effect, Exit, Fiber, Result, Stream } from "effect";
 import { HttpClientRequest } from "effect/http";
 import {
   MAX_AUTH_RESPONSE_BYTES,
+  ReaderId,
   SessionHandle,
   sessionHandleFor,
 } from "../src/auth/AuthModels";
+import { AuthSession, makeAuthSessionLayer } from "../src/auth/AuthSession";
+import { PrivateAuthTransport } from "../src/auth/AuthTransport";
 import {
   makeNativeAuthTransport,
   NATIVE_AUTH_MODULE_NAME,
@@ -93,6 +96,122 @@ function bridge(
 }
 
 describe("private native auth capabilities", () => {
+  it.effect("only connectivity retries and enters offline restoration", () =>
+    Effect.gen(function* () {
+      const config = yield* server;
+      for (const [code, tag, reason] of [
+        ["response_too_large", "Auth.ProtocolError", "too_large"],
+        ["invalid_request", "Auth.ProtocolError", "malformed"],
+        ["storage", "Auth.StorageError", "unavailable"],
+        ["unknown_native_failure", "Auth.ProtocolError", "malformed"],
+        ["network", "offline", "network"],
+        ["malformed_head", "Auth.ProtocolError", "malformed"],
+        ["malformed_envelope", "Auth.ProtocolError", "malformed"],
+      ] as const) {
+        const secret = "synthetic-private-native-cause";
+        const fixture = bridge(async () => {
+          if (code === "malformed_head") return { version: 1, status: "bad" };
+          if (code === "malformed_envelope") return null;
+          throw Object.assign(new Error(secret), {
+            code,
+            cause: new Error(secret),
+          });
+        });
+        const native = yield* makeNativeAuthTransport(config).pipe(
+          Effect.provideService(Native.Device, device(fixture.native)),
+        );
+        let offlineReads = 0;
+        const transport = {
+          ...native,
+          resolveReader: () => Effect.succeedNone,
+          readOfflineReader: () => {
+            offlineReads += 1;
+            return Effect.succeedSome({
+              serverOrigin: config.serverOrigin,
+              sessionHandle: sessionHandleFor(config),
+              readerId: ReaderId.make("synthetic-reader"),
+              isOwner: false,
+              lastVerifiedAtMs: 1,
+            });
+          },
+          writeOfflineReader: () => Effect.void,
+          clearOfflineReader: () => Effect.void,
+        };
+        const result = yield* Effect.gen(function* () {
+          const session = yield* AuthSession;
+          return yield* Effect.result(session.restore);
+        }).pipe(
+          Effect.provide(
+            makeAuthSessionLayer(config, {
+              maxReadRetries: 2,
+              retryBaseDelay: 0,
+            }),
+          ),
+          Effect.provideService(PrivateAuthTransport, transport),
+        );
+        expect(fixture.sent).toHaveLength(code === "network" ? 3 : 1);
+        expect(offlineReads).toBe(code === "network" ? 1 : 0);
+        if (tag === "offline") {
+          expect(Result.isSuccess(result)).toBe(true);
+          if (Result.isSuccess(result)) {
+            expect(result.success._tag).toBe("LocallyUnlockedOffline");
+          }
+        } else {
+          expect(Result.isFailure(result)).toBe(true);
+          if (Result.isFailure(result)) {
+            expect(result.failure).toMatchObject({ _tag: tag, reason });
+          }
+        }
+        expect(JSON.stringify(result)).not.toContain(secret);
+      }
+    }),
+  );
+
+  it.effect(
+    "native cancellation remains interruption without retries or offline reads",
+    () =>
+      Effect.gen(function* () {
+        const config = yield* server;
+        const fixture = bridge(async () => {
+          throw Object.assign(new Error("synthetic-private-cancellation"), {
+            code: "cancelled",
+          });
+        });
+        const native = yield* makeNativeAuthTransport(config).pipe(
+          Effect.provideService(Native.Device, device(fixture.native)),
+        );
+        let offlineReads = 0;
+        const fiber = yield* Effect.gen(function* () {
+          const session = yield* AuthSession;
+          return yield* session.restore;
+        }).pipe(
+          Effect.provide(
+            makeAuthSessionLayer(config, {
+              maxReadRetries: 2,
+              retryBaseDelay: 0,
+            }),
+          ),
+          Effect.provideService(PrivateAuthTransport, {
+            ...native,
+            resolveReader: () => Effect.succeedNone,
+            readOfflineReader: () => {
+              offlineReads += 1;
+              return Effect.succeedNone;
+            },
+            writeOfflineReader: () => Effect.void,
+            clearOfflineReader: () => Effect.void,
+          }),
+          Effect.forkChild,
+        );
+        const exit = yield* Fiber.await(fiber);
+        expect(
+          Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause),
+        ).toBe(true);
+        expect(fixture.sent).toHaveLength(1);
+        expect(offlineReads).toBe(0);
+      }),
+  );
+
   it.effect(
     "sends a bounded private body and never exposes native cookies",
     () =>
@@ -240,7 +359,7 @@ describe("private native auth capabilities", () => {
           "url" in wire &&
           wire.url === config.authBaseUrl + "/get-session"
         ) {
-          expect(result.failure.reason._tag).toBe("DecodeError");
+          expect(result.failure._tag).toBe("Auth.ProtocolError");
         }
         expect(fixture.cancelled).toHaveLength(1);
       }

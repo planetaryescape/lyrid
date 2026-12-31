@@ -2,6 +2,7 @@ import { Native } from "@effect/ui-native";
 import {
   Effect,
   Inspectable,
+  Match,
   Option,
   Pipeable,
   Result,
@@ -21,6 +22,7 @@ import {
 import type { DiscoveredServer } from "../discovery/MobileServerConfig";
 import {
   AuthStorageError,
+  AuthProtocolError,
   MAX_AUTH_RESPONSE_BYTES,
   type SessionHandle,
 } from "./AuthModels";
@@ -67,7 +69,7 @@ function isNativeAuthModule(value: unknown): value is NativeAuthModule {
   );
 }
 
-const decodeResponseHead = Schema.decodeUnknownOption(
+const decodeResponse = Schema.decodeUnknownOption(
   Schema.Struct({
     version: Schema.Literal(1),
     status: Schema.Int.check(
@@ -79,15 +81,19 @@ const decodeResponseHead = Schema.decodeUnknownOption(
       "content-type": Schema.optionalKey(Schema.String),
       "content-length": Schema.optionalKey(Schema.String),
     }),
+    bodyBase64: Schema.String,
   }),
 );
 
-const decodeResponseBody = Schema.decodeUnknownOption(
-  Schema.Struct({
-    bodyBase64: Schema.String.check(
-      Schema.isMaxLength(4 * Math.ceil(MAX_AUTH_RESPONSE_BYTES / 3)),
-    ),
-  }),
+const NativeFailureCode = Schema.Literals([
+  "network",
+  "cancelled",
+  "storage",
+  "invalid_request",
+  "response_too_large",
+]);
+const decodeNativeFailure = Schema.decodeUnknownOption(
+  Schema.Struct({ code: NativeFailureCode }),
 );
 
 let nextRequestId = 0;
@@ -188,7 +194,7 @@ export const makeNativeAuthTransport = Effect.fn("NativeAuthTransport.make")(
         request: HttpClientRequest.HttpClientRequest,
       ) {
         const safeRequest = HttpClientRequest.get(server.authBaseUrl);
-        const failure = () =>
+        const networkFailure = () =>
           new HttpClientError.HttpClientError({
             reason: new HttpClientError.TransportError({
               request: safeRequest,
@@ -212,21 +218,21 @@ export const makeNativeAuthTransport = Effect.fn("NativeAuthTransport.make")(
             request.body._tag !== "Uint8Array") ||
           (request.method === "GET" && request.body._tag !== "Empty")
         ) {
-          return yield* failure();
+          return yield* new AuthProtocolError({ reason: "malformed" });
         }
         let body: string | null = null;
         if (request.body._tag === "Uint8Array") {
           const bytes = request.body.body;
           if (bytes.byteLength > MAX_AUTH_RESPONSE_BYTES) {
-            return yield* failure();
+            return yield* new AuthProtocolError({ reason: "too_large" });
           }
           body = yield* Effect.try({
             try: () => new TextDecoder("utf-8", { fatal: true }).decode(bytes),
-            catch: failure,
+            catch: () => new AuthProtocolError({ reason: "malformed" }),
           });
         }
         if (request.method === "POST" && body === null) {
-          return yield* failure();
+          return yield* new AuthProtocolError({ reason: "malformed" });
         }
         nextRequestId += 1;
         const id = `auth-${nextRequestId}`;
@@ -244,29 +250,47 @@ export const makeNativeAuthTransport = Effect.fn("NativeAuthTransport.make")(
               request.method,
               body,
             ),
-          catch: failure,
-        });
-        const decoded = decodeResponseHead(raw);
+          catch: (raw): typeof NativeFailureCode.Type => {
+            const decoded = decodeNativeFailure(raw);
+            return Option.isSome(decoded)
+              ? decoded.value.code
+              : "invalid_request";
+          },
+        }).pipe(
+          Effect.catch((code) =>
+            Match.value(code).pipe(
+              Match.when("network", () => Effect.fail(networkFailure())),
+              Match.when("cancelled", () => Effect.interrupt),
+              Match.when("storage", () =>
+                Effect.fail(new AuthStorageError({ reason: "unavailable" })),
+              ),
+              Match.when("response_too_large", () =>
+                Effect.fail(new AuthProtocolError({ reason: "too_large" })),
+              ),
+              Match.when("invalid_request", () =>
+                Effect.fail(new AuthProtocolError({ reason: "malformed" })),
+              ),
+              Match.exhaustive,
+            ),
+          ),
+        );
+        const decoded = decodeResponse(raw);
         if (Option.isNone(decoded) || decoded.value.url !== request.url) {
-          return yield* failure();
+          return yield* new AuthProtocolError({ reason: "malformed" });
         }
         const wire = decoded.value;
-        const decodeFailure = () =>
-          new BufferedAuthResponse(
-            safeRequest,
-            wire.status,
-            wire.url,
-            Headers.fromInput(wire.headers),
-            new Uint8Array(),
-          ).decodeError();
-        const bodyWire = decodeResponseBody(raw);
-        if (Option.isNone(bodyWire)) return yield* decodeFailure();
-        const bytes = Base64.decode(bodyWire.value.bodyBase64);
         if (
-          Result.isFailure(bytes) ||
-          bytes.success.byteLength > MAX_AUTH_RESPONSE_BYTES
+          wire.bodyBase64.length >
+          4 * Math.ceil(MAX_AUTH_RESPONSE_BYTES / 3)
         ) {
-          return yield* decodeFailure();
+          return yield* new AuthProtocolError({ reason: "too_large" });
+        }
+        const bytes = Base64.decode(wire.bodyBase64);
+        if (Result.isFailure(bytes)) {
+          return yield* new AuthProtocolError({ reason: "malformed" });
+        }
+        if (bytes.success.byteLength > MAX_AUTH_RESPONSE_BYTES) {
+          return yield* new AuthProtocolError({ reason: "too_large" });
         }
         return new BufferedAuthResponse(
           safeRequest,

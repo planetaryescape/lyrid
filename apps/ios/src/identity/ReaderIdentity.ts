@@ -11,8 +11,8 @@ import {
   Schema,
 } from "effect";
 import type { DiscoveredServer } from "../discovery/MobileServerConfig";
+import { type AdmittedReader, ReaderId } from "./ReaderModels";
 
-const ReaderId = Schema.NonEmptyString.pipe(Schema.brand("ReaderId"));
 export const MAX_IDENTITY_RESPONSE_BYTES = 65_536;
 const CurrentReader = Schema.NullOr(
   Schema.Struct({
@@ -22,13 +22,7 @@ const CurrentReader = Schema.NullOr(
   }),
 );
 
-export const AdmittedReader = Schema.Struct({
-  readerId: ReaderId,
-  isOwner: Schema.Boolean,
-});
-export interface AdmittedReader extends Schema.Schema.Type<
-  typeof AdmittedReader
-> {}
+export { AdmittedReader } from "./ReaderModels";
 
 export class IdentityTransportUnavailable extends Schema.TaggedError<
   IdentityTransportUnavailable,

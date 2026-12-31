@@ -1,6 +1,9 @@
 import { Effect, Redacted, Schema } from "effect";
 import { DiscoveredServer } from "../discovery/MobileServerConfig";
 import { BackendOrigin, ServerOrigin } from "../discovery/ServerOrigin";
+import { ReaderId } from "../identity/ReaderModels";
+
+export { AdmittedReader, ReaderId } from "../identity/ReaderModels";
 
 /** Refresh Convex JWTs this long before expiry, matching `apps/web/src/lib/convex-token.ts`. */
 export const CONVEX_TOKEN_REFRESH_MARGIN_MS = 60_000;
@@ -15,9 +18,6 @@ export const AuthUserId = Schema.NonEmptyString.pipe(
   Schema.brand("AuthUserId"),
 );
 export type AuthUserId = typeof AuthUserId.Type;
-
-export const ReaderId = Schema.NonEmptyString.pipe(Schema.brand("ReaderId"));
-export type ReaderId = typeof ReaderId.Type;
 
 export const SessionEpoch = Schema.Int.check(
   Schema.isGreaterThanOrEqualTo(1),
@@ -69,15 +69,6 @@ export function sameAccountScope(
     left.epoch === right.epoch
   );
 }
-
-/** Admitted Lyrid reader identity resolved from `auth:currentReader` and `readerBootstrap:readerKey`. */
-export const AdmittedReader = Schema.Struct({
-  readerId: ReaderId,
-  isOwner: Schema.Boolean,
-});
-export interface AdmittedReader extends Schema.Schema.Type<
-  typeof AdmittedReader
-> {}
 
 /** Persisted non-secret hint for offline download unlock only; never a network principal. */
 export const OfflineReaderSnapshot = Schema.Struct({
@@ -154,6 +145,7 @@ export class AuthProtocolError extends Schema.TaggedError<
     "invalid_token",
     "token_mismatch",
     "http_status",
+    "transport_unavailable",
   ]),
   status: Schema.optionalKey(Schema.Int),
 }) {}

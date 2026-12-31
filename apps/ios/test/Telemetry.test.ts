@@ -1,4 +1,8 @@
 import { expect, it } from "@effect/vitest";
+import { Native } from "@effect/ui-native";
+import { makeNativeAuthTransport } from "../src/auth/NativeAuthTransport";
+import { sessionHandleFor } from "../src/auth/AuthModels";
+import { parseMobileServerConfig } from "../src/discovery/MobileServerConfig";
 import {
   Duration,
   Effect,
@@ -8,7 +12,12 @@ import {
   Redacted,
   Schema,
 } from "effect";
-import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
+import {
+  HttpClient,
+  HttpClientError,
+  HttpClientRequest,
+  HttpClientResponse,
+} from "effect/http";
 import { OtlpExporter } from "effect/observability";
 import { localTelemetry } from "../src/telemetry/Telemetry";
 import {
@@ -18,8 +27,11 @@ import {
 import { parseServerOrigin } from "../src/discovery/ServerOrigin";
 import { DiscoveryTransport } from "../src/discovery/DiscoveryTransport";
 import {
+  makePrivateAuthTransportLayer,
+  PrivateAuthTransport,
+} from "../src/auth/AuthTransport";
+import {
   PrivateIdentityTransport,
-  ReaderIdentity,
   ReaderIdentityLayer,
 } from "../src/identity/ReaderIdentity";
 
@@ -55,6 +67,72 @@ function captureOtlp<A, E>(effect: Effect.Effect<A, E>) {
     return deliveries;
   });
 }
+
+it.live("exports fixed native auth spans without native failure details", () =>
+  Effect.gen(function* () {
+    const secret = "synthetic-native-auth-private-cause";
+    const origin = yield* parseServerOrigin(
+      "https://synthetic-native-private.example.test",
+    );
+    const config = yield* parseMobileServerConfig(origin, {
+      version: 1,
+      authBaseUrl: origin + "/api/auth",
+      convexUrl: "https://synthetic.convex.cloud",
+      convexSiteUrl: "https://synthetic.convex.site",
+      capabilities: {
+        password: true,
+        passkey: true,
+        twoFactor: true,
+        browserPasskeySignIn: false,
+        convexJwt: true,
+        mobileProtocolVersions: [1],
+      },
+    });
+    const device: Native.Device = {
+      os: "ios",
+      module: () => ({
+        async sendRequest() {
+          throw Object.assign(new Error(secret), {
+            code: "storage",
+            cause: new Error(secret),
+          });
+        },
+        async cancelRequest() {},
+        async clearCredentials() {},
+      }),
+      on: () => () => {},
+      blur() {},
+      color: (value) => value,
+    };
+    const deliveries = yield* captureOtlp(
+      Effect.gen(function* () {
+        const transport = yield* makeNativeAuthTransport(config);
+        yield* Effect.scoped(
+          Effect.result(
+            transport.send(
+              sessionHandleFor(config),
+              HttpClientRequest.get(config.authBaseUrl + "/get-session"),
+            ),
+          ),
+        );
+        yield* transport.clearCredentials(sessionHandleFor(config));
+      }).pipe(
+        Effect.annotateSpans({ "native.failure": secret }),
+        Effect.provideService(Native.Device, device),
+      ),
+    );
+    const serialized = JSON.stringify(deliveries);
+    for (const name of [
+      "NativeAuthTransport.make",
+      "NativeAuthTransport.send",
+      "NativeAuthTransport.clearCredentials",
+    ]) {
+      expect(serialized).toContain(name);
+    }
+    expect(serialized).not.toContain(secret);
+    expect(serialized).not.toContain("synthetic-native-private.example.test");
+  }),
+);
 
 it.live(
   "exports discovery and identity operations without endpoints, credentials or reader details",
@@ -112,9 +190,9 @@ it.live(
           const discovery = yield* ServerDiscovery;
           const server = yield* discovery.discover(origin);
           yield* discovery.checkBrowserPasskeyHandoff(server);
-          const identity = yield* ReaderIdentity;
+          const authTransport = yield* PrivateAuthTransport;
           expect(
-            yield* identity.resolveReader(server, Redacted.make(jwt)),
+            yield* authTransport.resolveReader(server, Redacted.make(jwt)),
           ).toEqual(Option.some({ readerId, isOwner: reader.isOwner }));
           offline = true;
           yield* Effect.exit(discovery.discover(origin));
@@ -135,23 +213,33 @@ it.live(
                   }),
                 ),
               ),
-              ReaderIdentityLayer.pipe(
+              makePrivateAuthTransportLayer({
+                send: () => Effect.die("unused"),
+                clearCredentials: () => Effect.void,
+                readOfflineReader: () => Effect.succeedNone,
+                writeOfflineReader: () => Effect.void,
+                clearOfflineReader: () => Effect.void,
+              }).pipe(
                 Layer.provide(
-                  Layer.succeed(PrivateIdentityTransport, {
-                    capabilities: {
-                      manualRedirects: true,
-                      omitAmbientCookies: true,
-                      disableCache: true,
-                      abortable: true,
-                      responseBody: { _tag: "Streaming" },
-                    },
-                    fetch: async () =>
-                      Response.json({
-                        status: "success",
-                        value: replies.shift(),
-                        logLines: [jwt],
+                  ReaderIdentityLayer.pipe(
+                    Layer.provide(
+                      Layer.succeed(PrivateIdentityTransport, {
+                        capabilities: {
+                          manualRedirects: true,
+                          omitAmbientCookies: true,
+                          disableCache: true,
+                          abortable: true,
+                          responseBody: { _tag: "Streaming" },
+                        },
+                        fetch: async () =>
+                          Response.json({
+                            status: "success",
+                            value: replies.shift(),
+                            logLines: [jwt],
+                          }),
                       }),
-                  }),
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -169,6 +257,7 @@ it.live(
       for (const name of [
         "ServerDiscovery.discover",
         "ServerDiscovery.checkBrowserPasskeyHandoff",
+        "AuthTransport.resolveReader",
         "ReaderIdentity.resolveReader",
         "ReaderIdentity.query",
       ]) {

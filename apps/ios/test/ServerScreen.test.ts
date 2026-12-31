@@ -1,0 +1,279 @@
+import { NativeRouter } from "@effect/ui-native";
+import { TestDevice } from "@effect/ui-native/testing";
+import { expect, it } from "@effect/vitest";
+import { Deferred, Effect, Layer, Ref } from "effect";
+import { Locator, Play, TestHost } from "effect/ui/testing";
+import { AppRoute } from "../src/app/Routes";
+import { CheckServer } from "../src/app/ServerSelection";
+import { ServerScreen } from "../src/app/ServerScreen";
+import {
+  InvalidDiscoveryPayload,
+  parseMobileServerConfig,
+  UnsupportedServer,
+} from "../src/discovery/MobileServerConfig";
+import {
+  DiscoveryHttpStatusError,
+  DiscoveryRedirectRefused,
+  DiscoveryTransportError,
+  ServerDiscovery,
+  type ServerDiscoveryInterface,
+} from "../src/discovery/ServerDiscovery";
+import {
+  DEFAULT_SERVER_ORIGIN,
+  parseServerOrigin,
+  type ServerOrigin,
+} from "../src/discovery/ServerOrigin";
+
+const server = (origin: ServerOrigin = DEFAULT_SERVER_ORIGIN) =>
+  parseMobileServerConfig(origin, {
+    version: 1,
+    authBaseUrl: `${origin}/api/auth`,
+    convexUrl: "https://example.convex.cloud",
+    convexSiteUrl: "https://example.convex.site",
+    capabilities: {
+      password: true,
+      passkey: false,
+      twoFactor: true,
+      browserPasskeySignIn: false,
+      convexJwt: true,
+      mobileProtocolVersions: [1],
+    },
+  }).pipe(Effect.orDie);
+
+function testLayer(discover: ServerDiscoveryInterface["discover"]) {
+  return Layer.mergeAll(
+    TestHost.layer(),
+    TestDevice.layer("ios"),
+    NativeRouter.layer({ routes: AppRoute, prefixes: ["lyrid-effect://"] }),
+    CheckServer.layer.pipe(
+      Layer.provide(
+        Layer.succeed(ServerDiscovery, {
+          discover,
+          discoverDefault: Effect.die("Unexpected default discovery"),
+          checkBrowserPasskeyHandoff: () => Effect.die("Unexpected handoff"),
+        }),
+      ),
+    ),
+  );
+}
+
+it.effect(
+  "opens offline and rejects unsafe input without discovery or address logs",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* Play.make(ServerScreen, {});
+      yield* play.fire(Locator.testId("use-hosted-server"), "activate", {});
+      yield* play
+        .expect(Locator.testId("server-status"))
+        .toHaveText(/Ready to check/);
+      yield* play.fire(Locator.testId("server-address"), "input", {
+        value:
+          "https://reader:synthetic-secret@example.com/private?key=synthetic-token",
+      });
+      yield* play.fire(Locator.testId("check-server"), "activate", {});
+      yield* play
+        .expect(Locator.testId("server-status"))
+        .toHaveText(/without a path, password or query/);
+      const log = JSON.stringify(play.root.log());
+      expect(log).not.toContain("synthetic-secret");
+      expect(log).not.toContain("synthetic-token");
+      expect(log).not.toContain("example.com");
+    }).pipe(
+      Effect.provide(testLayer(() => Effect.die("Must not make a request"))),
+      Effect.scoped,
+    ),
+);
+
+it.effect(
+  "checks a canonical entered origin and redacts the discovered configuration",
+  () =>
+    Effect.gen(function* () {
+      const origins = yield* Ref.make<ReadonlyArray<string>>([]);
+      const origin = yield* parseServerOrigin(
+        "https://reader.example.com:8443",
+      );
+      const discovered = yield* server(origin);
+      yield* Effect.gen(function* () {
+        const play = yield* Play.make(ServerScreen, {});
+        yield* play.fire(Locator.testId("server-address"), "input", {
+          value: "  HTTPS://READER.EXAMPLE.COM:8443/  ",
+        });
+        expect(yield* Ref.get(origins)).toEqual([]);
+        yield* play.fire(Locator.testId("check-server"), "activate", {});
+        expect(yield* Ref.get(origins)).toEqual([origin]);
+        yield* play
+          .expect(Locator.testId("server-status"))
+          .toHaveText(
+            `Server ready: ${origin}. Sign-in is not available in this development slice.`,
+          );
+        expect(JSON.stringify(play.root.log())).not.toContain(
+          "reader.example.com",
+        );
+        expect(JSON.stringify(play.root.log())).not.toContain("example.convex");
+      }).pipe(
+        Effect.provide(
+          testLayer((origin) =>
+            Ref.update(origins, (values) => [...values, origin]).pipe(
+              Effect.as(discovered),
+            ),
+          ),
+        ),
+      );
+    }).pipe(Effect.scoped),
+);
+
+const failures = [
+  {
+    error: new UnsupportedServer({ reason: "missing_config" }),
+    text: /Ask its owner to update/,
+  },
+  {
+    error: new DiscoveryTransportError({ reason: "unsupported_transport" }),
+    text: /Install an updated/,
+  },
+  {
+    error: new DiscoveryTransportError({ reason: "network" }),
+    text: /Check your connection or address/,
+  },
+  {
+    error: new DiscoveryTransportError({ reason: "timeout" }),
+    text: /took too long/,
+  },
+  {
+    error: new DiscoveryRedirectRefused({ status: 302 }),
+    text: /final server address/,
+  },
+  {
+    error: new InvalidDiscoveryPayload({ reason: "unsafe_endpoint" }),
+    text: /invalid or unsafe/,
+  },
+  {
+    error: new DiscoveryHttpStatusError({ status: 503 }),
+    text: /Try again later/,
+  },
+];
+
+for (const { error, text } of failures) {
+  it.effect(
+    `offers a working retry after ${error._tag} ${"reason" in error ? error.reason : ""}`,
+    () =>
+      Effect.gen(function* () {
+        const attempts = yield* Ref.make(0);
+        const discovered = yield* server();
+        yield* Effect.gen(function* () {
+          const play = yield* Play.make(ServerScreen, {});
+          yield* play.fire(Locator.testId("check-server"), "activate", {});
+          yield* play.expect(Locator.testId("server-status")).toHaveText(text);
+          expect(
+            play.root.get(Locator.testId("check-server")).props?.label,
+          ).toBe("Retry");
+          expect(yield* Ref.get(attempts)).toBe(1);
+          yield* play.fire(Locator.testId("check-server"), "activate", {});
+          yield* play
+            .expect(Locator.testId("server-status"))
+            .toHaveText(/Server ready/);
+          expect(yield* Ref.get(attempts)).toBe(2);
+        }).pipe(
+          Effect.provide(
+            testLayer(() =>
+              Ref.getAndUpdate(attempts, (n) => n + 1).pipe(
+                Effect.flatMap((n) =>
+                  n === 0 ? Effect.fail(error) : Effect.succeed(discovered),
+                ),
+              ),
+            ),
+          ),
+        );
+      }).pipe(Effect.scoped),
+  );
+}
+
+it.effect(
+  "interrupts a check on edit and ignores its late completion before checking the replacement",
+  () =>
+    Effect.gen(function* () {
+      const completed = yield* Deferred.make<void>();
+      const cancelled = yield* Deferred.make<void>();
+      const discovered = yield* server();
+      const attempts = yield* Ref.make(0);
+      yield* Effect.gen(function* () {
+        const play = yield* Play.make(ServerScreen, {});
+        yield* play.fire(Locator.testId("check-server"), "activate", {});
+        yield* play
+          .expect(Locator.testId("server-status"))
+          .toHaveText("Checking server…");
+        yield* play.fire(Locator.testId("server-address"), "input", {
+          value: "replacement.example.com",
+        });
+        yield* play
+          .expect(Locator.testId("server-status"))
+          .toHaveText(/Ready to check/);
+        yield* Deferred.succeed(completed, undefined);
+        yield* Deferred.await(cancelled);
+        yield* TestHost.settle;
+        yield* play
+          .expect(Locator.testId("server-status"))
+          .toHaveText(/Ready to check/);
+        yield* play.fire(Locator.testId("check-server"), "activate", {});
+        yield* play
+          .expect(Locator.testId("server-status"))
+          .toHaveText(/Server ready/);
+        expect(yield* Ref.get(attempts)).toBe(2);
+      }).pipe(
+        Effect.provide(
+          testLayer(() =>
+            Ref.getAndUpdate(attempts, (n) => n + 1).pipe(
+              Effect.flatMap((n) =>
+                n === 0
+                  ? Effect.uninterruptible(Deferred.await(completed)).pipe(
+                      Effect.as(discovered),
+                      Effect.onInterrupt(() =>
+                        Deferred.succeed(cancelled, undefined),
+                      ),
+                    )
+                  : Effect.succeed(discovered),
+              ),
+            ),
+          ),
+        ),
+      );
+    }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "cancels pending discovery explicitly and on background without retrying on foreground",
+  () =>
+    Effect.gen(function* () {
+      const cancellations = yield* Ref.make(0);
+      const attempts = yield* Ref.make(0);
+      yield* Effect.gen(function* () {
+        const play = yield* Play.make(ServerScreen, {});
+        const device = yield* TestDevice.TestDevice;
+        yield* play.fire(Locator.testId("check-server"), "activate", {});
+        yield* play.fire(Locator.testId("cancel-server-check"), "activate", {});
+        yield* play
+          .expect(Locator.testId("server-status"))
+          .toHaveText(/Check cancelled/);
+        expect(yield* Ref.get(cancellations)).toBe(1);
+        yield* play.fire(Locator.testId("check-server"), "activate", {});
+        device.setAppState("background");
+        yield* TestHost.settle;
+        yield* play
+          .expect(Locator.testId("server-status"))
+          .toHaveText(/Check cancelled/);
+        device.setAppState("active");
+        yield* TestHost.settle;
+        expect(yield* Ref.get(cancellations)).toBe(2);
+        expect(yield* Ref.get(attempts)).toBe(2);
+      }).pipe(
+        Effect.provide(
+          testLayer(() =>
+            Ref.update(attempts, (n) => n + 1).pipe(
+              Effect.andThen(Effect.never),
+              Effect.onInterrupt(() => Ref.update(cancellations, (n) => n + 1)),
+            ),
+          ),
+        ),
+      );
+    }).pipe(Effect.scoped),
+);
