@@ -1,7 +1,16 @@
 import { Native } from "@effect/ui-native";
 import { TestDevice } from "@effect/ui-native/testing";
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Layer, Option, Redacted, Ref, Schema, Stream } from "effect";
+import {
+  Effect,
+  Equal,
+  Layer,
+  Option,
+  Redacted,
+  Ref,
+  Schema,
+  Stream,
+} from "effect";
 import { UiSchema } from "effect/ui";
 import { Locator, Play, TestHost } from "effect/ui/testing";
 import {
@@ -34,6 +43,7 @@ import {
   type ServerOrigin,
 } from "../src/discovery/ServerOrigin";
 import {
+  serverBindingFor,
   type SignInFailureReason,
   signInFailureText,
   SignInResult,
@@ -48,7 +58,10 @@ const SYNTHETIC_TOTP = "654321";
 const SYNTHETIC_RECOVERY = "SYNTH-RECOV-1234";
 
 const RunnerMessage = UiSchema.TaggedEnum({
-  Run: { submission: SignInSubmission },
+  Run: {
+    expectedServerBinding: Schema.Redacted(Schema.String),
+    submission: SignInSubmission,
+  },
   ...signInResultFields,
 });
 
@@ -56,12 +69,14 @@ const CommandRunner = Native.component({
   name: "SignInCommandRunner",
   model: Schema.NullOr(SignInResult),
   message: RunnerMessage,
+  restore: false,
 }).make({
   init: () => null,
   update: {
-    Run: ($, { submission }) => $.run(SubmitSignIn.make({ submission })),
-    SignedIn: ($, { serverOrigin }) =>
-      $.set(SignInResult.SignedIn({ serverOrigin })),
+    Run: ($, { expectedServerBinding, submission }) =>
+      $.run(SubmitSignIn.make({ expectedServerBinding, submission })),
+    SignedIn: ($, { serverBinding }) =>
+      $.set(SignInResult.SignedIn({ serverBinding })),
     TwoFactorRequired: ($) => $.set(SignInResult.TwoFactorRequired()),
     Refused: ($) => $.set(SignInResult.Refused()),
     Failed: ($, { reason, challengeActive }) =>
@@ -72,14 +87,20 @@ const CommandRunner = Native.component({
 
 const makeServer = (
   originInput: string = DEFAULT_SERVER_ORIGIN,
+  overrides: {
+    readonly authBaseUrl?: string;
+    readonly convexUrl?: string;
+    readonly convexSiteUrl?: string;
+  } = {},
 ): Effect.Effect<DiscoveredServer> =>
   parseServerOrigin(originInput).pipe(
     Effect.flatMap((origin) =>
       parseMobileServerConfig(origin, {
         version: 1,
-        authBaseUrl: `${origin}/api/auth`,
-        convexUrl: "https://fixture-reader.convex.cloud",
-        convexSiteUrl: "https://fixture-reader.convex.site",
+        authBaseUrl: overrides.authBaseUrl ?? `${origin}/api/auth`,
+        convexUrl: overrides.convexUrl ?? "https://fixture-reader.convex.cloud",
+        convexSiteUrl:
+          overrides.convexSiteUrl ?? "https://fixture-reader.convex.site",
         capabilities: {
           password: true,
           passkey: false,
@@ -141,6 +162,7 @@ describe("SubmitSignIn", () => {
           "https://read.example.test:8443",
         );
         const server = yield* makeServer(origin);
+        const expectedServerBinding = serverBindingFor(server);
         const stateRef = yield* Ref.make<AuthState>({
           _tag: "SignedOut",
           server,
@@ -155,6 +177,7 @@ describe("SubmitSignIn", () => {
 
           play.root.send(
             RunnerMessage.Run({
+              expectedServerBinding,
               submission: SignInSubmission.EmailPassword({
                 email: Redacted.make(SYNTHETIC_EMAIL),
                 password: Redacted.make(SYNTHETIC_PASSWORD),
@@ -166,6 +189,7 @@ describe("SubmitSignIn", () => {
 
           play.root.send(
             RunnerMessage.Run({
+              expectedServerBinding,
               submission: SignInSubmission.TwoFactorTotp({
                 code: Redacted.make(SYNTHETIC_TOTP),
               }),
@@ -175,11 +199,14 @@ describe("SubmitSignIn", () => {
           const totpResult = play.root.model();
           expect(totpResult?._tag).toBe("SignedIn");
           if (totpResult?._tag === "SignedIn") {
-            expect(Redacted.value(totpResult.serverOrigin)).toBe(origin);
+            expect(
+              Equal.equals(totpResult.serverBinding, expectedServerBinding),
+            ).toBe(true);
           }
 
           play.root.send(
             RunnerMessage.Run({
+              expectedServerBinding,
               submission: SignInSubmission.TwoFactorBackupCode({
                 code: Redacted.make(SYNTHETIC_RECOVERY),
               }),
@@ -194,6 +221,7 @@ describe("SubmitSignIn", () => {
           expect(log).not.toContain(SYNTHETIC_TOTP);
           expect(log).not.toContain(SYNTHETIC_RECOVERY);
           expect(log).not.toContain("read.example.test");
+          expect(log).not.toContain("fixture-reader.convex");
         }).pipe(
           Effect.provide(
             commandTestLayer(stateRef, (input) =>
@@ -233,10 +261,60 @@ describe("SubmitSignIn", () => {
   );
 
   it.effect(
+    "refuses submission before calling AuthSession.signIn when same-origin backend binding changed",
+    () =>
+      Effect.gen(function* () {
+        const origin = "https://read.example.test";
+        const serverA = yield* makeServer(origin, {
+          convexUrl: "https://a.convex.cloud",
+          convexSiteUrl: "https://a.convex.site",
+        });
+        const serverB = yield* makeServer(origin, {
+          convexUrl: "https://b.convex.cloud",
+          convexSiteUrl: "https://b.convex.site",
+        });
+        const stateRef = yield* Ref.make<AuthState>({
+          _tag: "SignedOut",
+          server: serverB,
+          epoch: INITIAL_SESSION_EPOCH,
+          reason: "server_switched",
+        });
+
+        yield* Effect.gen(function* () {
+          const play = yield* Play.make(CommandRunner, {});
+          play.root.send(
+            RunnerMessage.Run({
+              expectedServerBinding: serverBindingFor(serverA),
+              submission: SignInSubmission.EmailPassword({
+                email: Redacted.make(SYNTHETIC_EMAIL),
+                password: Redacted.make(SYNTHETIC_PASSWORD),
+              }),
+            }),
+          );
+          yield* TestHost.settle;
+          expect(play.root.model()).toEqual({
+            _tag: "Failed",
+            reason: "server_changed",
+            challengeActive: false,
+          });
+        }).pipe(
+          Effect.provide(
+            commandTestLayer(stateRef, () =>
+              Effect.die(
+                "Must not call AuthSession.signIn on mismatched binding",
+              ),
+            ),
+          ),
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
     "maps reader_refused to Refused and distinguishes retryable 2FA errors from lost challenges",
     () =>
       Effect.gen(function* () {
         const server = yield* makeServer();
+        const expectedServerBinding = serverBindingFor(server);
         const stateRef = yield* Ref.make<AuthState>({
           _tag: "Authenticating",
           server,
@@ -256,6 +334,7 @@ describe("SubmitSignIn", () => {
           );
           play.root.send(
             RunnerMessage.Run({
+              expectedServerBinding,
               submission: SignInSubmission.EmailPassword({
                 email: Redacted.make(SYNTHETIC_EMAIL),
                 password: Redacted.make(SYNTHETIC_PASSWORD),
@@ -265,7 +344,7 @@ describe("SubmitSignIn", () => {
           yield* TestHost.settle;
           expect(play.root.model()?._tag).toBe("Refused");
 
-          // Retryable 2FA failure keeps challengeActive: true while AuthSession awaits 2FA.
+          // Retryable 2FA failures keep challengeActive: true while AuthSession awaits 2FA.
           yield* Ref.set(
             nextError,
             Option.some(
@@ -276,6 +355,7 @@ describe("SubmitSignIn", () => {
           );
           play.root.send(
             RunnerMessage.Run({
+              expectedServerBinding,
               submission: SignInSubmission.TwoFactorTotp({
                 code: Redacted.make(SYNTHETIC_TOTP),
               }),
@@ -288,6 +368,27 @@ describe("SubmitSignIn", () => {
             challengeActive: true,
           });
 
+          yield* Ref.set(
+            nextError,
+            Option.some(
+              new AuthCredentialsRejected({ reason: "rate_limited" }),
+            ),
+          );
+          play.root.send(
+            RunnerMessage.Run({
+              expectedServerBinding,
+              submission: SignInSubmission.TwoFactorTotp({
+                code: Redacted.make(SYNTHETIC_TOTP),
+              }),
+            }),
+          );
+          yield* TestHost.settle;
+          expect(play.root.model()).toEqual({
+            _tag: "Failed",
+            reason: "rate_limited",
+            challengeActive: true,
+          });
+
           // Challenge lost: AuthSession returned to SignedOut.
           yield* Ref.set(stateRef, {
             _tag: "SignedOut",
@@ -295,8 +396,17 @@ describe("SubmitSignIn", () => {
             epoch: INITIAL_SESSION_EPOCH,
             reason: "initial",
           });
+          yield* Ref.set(
+            nextError,
+            Option.some(
+              new AuthCredentialsRejected({
+                reason: "invalid_two_factor_code",
+              }),
+            ),
+          );
           play.root.send(
             RunnerMessage.Run({
+              expectedServerBinding,
               submission: SignInSubmission.TwoFactorTotp({
                 code: Redacted.make(SYNTHETIC_TOTP),
               }),
@@ -311,12 +421,11 @@ describe("SubmitSignIn", () => {
 
           yield* Ref.set(
             nextError,
-            Option.some(
-              new AuthCredentialsRejected({ reason: "rate_limited" }),
-            ),
+            Option.some(new AuthOffline({ reason: "network" })),
           );
           play.root.send(
             RunnerMessage.Run({
+              expectedServerBinding,
               submission: SignInSubmission.TwoFactorBackupCode({
                 code: Redacted.make(SYNTHETIC_RECOVERY),
               }),
@@ -325,7 +434,28 @@ describe("SubmitSignIn", () => {
           yield* TestHost.settle;
           expect(play.root.model()).toEqual({
             _tag: "Failed",
-            reason: "rate_limited",
+            reason: "network",
+            challengeActive: false,
+          });
+
+          yield* Ref.set(
+            nextError,
+            Option.some(
+              new AuthProtocolError({ reason: "http_status", status: 500 }),
+            ),
+          );
+          play.root.send(
+            RunnerMessage.Run({
+              expectedServerBinding,
+              submission: SignInSubmission.TwoFactorBackupCode({
+                code: Redacted.make(SYNTHETIC_RECOVERY),
+              }),
+            }),
+          );
+          yield* TestHost.settle;
+          expect(play.root.model()).toEqual({
+            _tag: "Failed",
+            reason: "service",
             challengeActive: false,
           });
         }).pipe(
@@ -426,6 +556,7 @@ describe("SubmitSignIn", () => {
           const play = yield* Play.make(CommandRunner, {});
           play.root.send(
             RunnerMessage.Run({
+              expectedServerBinding: serverBindingFor(server),
               submission: SignInSubmission.EmailPassword({
                 email: Redacted.make(SYNTHETIC_EMAIL),
                 password: Redacted.make(SYNTHETIC_PASSWORD),

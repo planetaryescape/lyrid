@@ -7,8 +7,15 @@ import {
   Keyboard,
   SafeArea,
 } from "@effect/ui-native/kit";
-import { Effect, Match, Redacted, Schema, Stream } from "effect";
-import { Command, Router, Subscription, UiSchema } from "effect/ui";
+import { Effect, Equal, Match, Option, Redacted, Schema, Stream } from "effect";
+import {
+  Command,
+  Component,
+  Renderer,
+  Router,
+  Subscription,
+  UiSchema,
+} from "effect/ui";
 import { AuthSession } from "../auth/AuthSession";
 import {
   SignInFailureReason,
@@ -21,6 +28,32 @@ import {
 } from "./SignInCommand";
 
 const EMPTY_SECRET = Redacted.make("");
+
+const CLEARED_CREDENTIALS = {
+  email: EMPTY_SECRET,
+  password: EMPTY_SECRET,
+  code: EMPTY_SECRET,
+} as const;
+
+const CANCELLED_TEXT = "Sign-in cancelled. You can try again when ready.";
+const REFUSED_DETAIL =
+  "This account can't open the reader. It may be turned off. Ask the person who runs this server, or sign in with a different account.";
+
+const passwordInputRef = Native.ref("sign-in-password");
+
+const FocusPassword = Command.make("SignIn.focusPassword", {}, () =>
+  Effect.flatMap(
+    Renderer.Refs.use((refs) => refs.lookup(passwordInputRef)),
+    (node) =>
+      Native.Host.useSync((host) => {
+        if (Option.isSome(node)) host.focus(node.value);
+        return Component.noop;
+      }),
+  ),
+);
+
+const announce = (announcement: string) =>
+  AccessibilityInfo.Announce.make({ announcement }).pipe(Command.asNoop);
 
 const Step = Schema.Literals(["Password", "Totp", "Recovery", "Refused"]);
 type Step = typeof Step.Type;
@@ -38,11 +71,13 @@ const Message = UiSchema.TaggedEnum({
   EmailChanged: { email: Schema.Redacted(Schema.String) },
   PasswordChanged: { password: Schema.Redacted(Schema.String) },
   CodeChanged: { code: Schema.Redacted(Schema.String) },
+  FocusPassword: {},
   Submit: {},
   UseRecoveryCode: {},
   UseAuthenticatorCode: {},
   ReturnToPassword: {},
   Cancel: {},
+  Inactive: {},
   Backgrounded: {},
   Active: {},
   Leave: {},
@@ -58,9 +93,6 @@ const Model = Schema.Struct({
   status: Status,
 });
 type SignInModel = typeof Model.Type;
-
-const REFUSED_DETAIL =
-  "This account can't open the reader. It may be turned off. Ask the person who runs this server, or sign in with a different account.";
 
 const INPUT_STYLE = {
   padding: 14,
@@ -89,20 +121,23 @@ const watchAuthSession = Subscription.make(
   ).pipe(Stream.map((snapshot) => Message.SessionObserved({ snapshot }))),
 );
 
-function pendingSubmission(
-  model: SignInModel,
-): typeof SignInSubmission.Type | undefined {
+function pendingSubmission(model: SignInModel):
+  | {
+      readonly expectedServerBinding: Redacted.Redacted<string>;
+      readonly submission: typeof SignInSubmission.Type;
+    }
+  | undefined {
+  const server = model.server;
   if (
-    model.server === null ||
+    server === null ||
     model.status._tag === "Submitting" ||
     model.status._tag === "SignedIn"
   ) {
     return undefined;
   }
-  return Match.value(model.step).pipe(
+  const submission = Match.value(model.step).pipe(
     Match.when("Password", () =>
-      model.server !== null &&
-      model.server.supportsPassword &&
+      server.supportsPassword &&
       Redacted.value(model.email).trim().length > 0 &&
       Redacted.value(model.password).length > 0
         ? SignInSubmission.EmailPassword({
@@ -124,6 +159,8 @@ function pendingSubmission(
     Match.when("Refused", () => undefined),
     Match.exhaustive,
   );
+  if (submission === undefined) return undefined;
+  return { expectedServerBinding: server.serverBinding, submission };
 }
 
 function cancelledFields(step: Step) {
@@ -201,7 +238,7 @@ function statusText(model: SignInModel): string {
     },
     Submitting: () =>
       model.step === "Password" ? "Signing in…" : "Verifying code…",
-    Cancelled: () => "Sign-in cancelled. You can try again when ready.",
+    Cancelled: () => CANCELLED_TEXT,
     Failed: ({ reason }) => signInFailureText[reason],
     SignedIn: () => "Signed in.",
   });
@@ -211,13 +248,12 @@ export const SignInScreen = Native.component({
   name: "SignInScreen",
   model: Model,
   message: Message,
+  restore: false,
 }).make({
   init: () => ({
     server: null,
     step: "Password",
-    email: EMPTY_SECRET,
-    password: EMPTY_SECRET,
-    code: EMPTY_SECRET,
+    ...CLEARED_CREDENTIALS,
     status: Status.Idle(),
   }),
   update: {
@@ -225,22 +261,28 @@ export const SignInScreen = Native.component({
       const prev = $.model.server;
       const serverChanged =
         prev !== null &&
-        Redacted.value(prev.serverOrigin) !==
-          Redacted.value(snapshot.serverOrigin);
+        (!Equal.equals(prev.serverBinding, snapshot.serverBinding) ||
+          snapshot.serverSwitched);
       if (prev === null || serverChanged) {
+        const keepServerChangedError =
+          serverChanged &&
+          $.model.status._tag === "Failed" &&
+          $.model.status.reason === "server_changed";
+        const observedStatus =
+          snapshot.sessionState === "authenticated"
+            ? Status.SignedIn()
+            : Status.Idle();
+        const nextStatus = keepServerChangedError
+          ? $.model.status
+          : observedStatus;
         const next = $.evolve({
           server: snapshot,
           step:
             snapshot.sessionState === "awaiting_two_factor"
               ? "Totp"
               : "Password",
-          email: EMPTY_SECRET,
-          password: EMPTY_SECRET,
-          code: EMPTY_SECRET,
-          status:
-            snapshot.sessionState === "authenticated"
-              ? Status.SignedIn()
-              : Status.Idle(),
+          ...CLEARED_CREDENTIALS,
+          status: nextStatus,
         });
         return serverChanged ? next.run(Command.interrupt(SubmitSignIn)) : next;
       }
@@ -254,9 +296,7 @@ export const SignInScreen = Native.component({
             : $.evolve({
                 server: snapshot,
                 step: "Password",
-                email: EMPTY_SECRET,
-                password: EMPTY_SECRET,
-                code: EMPTY_SECRET,
+                ...CLEARED_CREDENTIALS,
                 status: Status.SignedIn(),
               }),
         ),
@@ -265,21 +305,18 @@ export const SignInScreen = Native.component({
             return $.evolve({
               server: snapshot,
               step: "Password",
-              email: EMPTY_SECRET,
-              password: EMPTY_SECRET,
-              code: EMPTY_SECRET,
+              ...CLEARED_CREDENTIALS,
               status: Status.Idle(),
             });
           }
-          if (
-            ($.model.step === "Totp" || $.model.step === "Recovery") &&
-            $.model.status._tag === "Idle"
-          ) {
+          if ($.model.step === "Totp" || $.model.step === "Recovery") {
             return $.evolve({
               server: snapshot,
               step: "Password",
+              password: EMPTY_SECRET,
               code: EMPTY_SECRET,
-            });
+              status: Status.Failed({ reason: "challenge_expired" }),
+            }).run(announce(signInFailureText.challenge_expired));
           }
           return $.evolve({ server: snapshot });
         }),
@@ -300,12 +337,22 @@ export const SignInScreen = Native.component({
       if ($.model.status._tag === "Submitting") return $;
       return $.evolve({ code, status: Status.Idle() });
     },
+    FocusPassword: ($) => {
+      if (
+        $.model.status._tag === "Submitting" ||
+        $.model.step !== "Password" ||
+        $.model.server?.supportsPassword !== true
+      ) {
+        return $;
+      }
+      return $.run(FocusPassword.make());
+    },
     Submit: ($) => {
-      const submission = pendingSubmission($.model);
-      if (submission === undefined) return $;
+      const pending = pendingSubmission($.model);
+      if (pending === undefined) return $;
       return $.evolve({ status: Status.Submitting() })
         .run(Keyboard.Dismiss.make().pipe(Command.asNoop))
-        .run(SubmitSignIn.make({ submission }));
+        .run(SubmitSignIn.make(pending));
     },
     UseRecoveryCode: ($) => {
       if ($.model.status._tag === "Submitting" || $.model.step !== "Totp") {
@@ -338,6 +385,12 @@ export const SignInScreen = Native.component({
     },
     Cancel: ($) => {
       if ($.model.status._tag !== "Submitting") return $;
+      return $.evolve(cancelledFields($.model.step))
+        .run(Command.interrupt(SubmitSignIn))
+        .run(announce(CANCELLED_TEXT));
+    },
+    Inactive: ($) => {
+      if ($.model.status._tag !== "Submitting") return $;
       return $.evolve(cancelledFields($.model.step)).run(
         Command.interrupt(SubmitSignIn),
       );
@@ -354,9 +407,7 @@ export const SignInScreen = Native.component({
     Leave: ($) =>
       $.evolve({
         step: "Password",
-        email: EMPTY_SECRET,
-        password: EMPTY_SECRET,
-        code: EMPTY_SECRET,
+        ...CLEARED_CREDENTIALS,
         status:
           $.model.status._tag === "Submitting"
             ? Status.Cancelled()
@@ -365,26 +416,19 @@ export const SignInScreen = Native.component({
         .run(Command.interrupt(SubmitSignIn))
         .run(Keyboard.Dismiss.make().pipe(Command.asNoop))
         .run(Router.Back.make().pipe(Command.asNoop)),
-    SignedIn: ($, { serverOrigin }) => {
+    SignedIn: ($, { serverBinding }) => {
       if ($.model.status._tag !== "Submitting") return $;
       if (
         $.model.server !== null &&
-        Redacted.value($.model.server.serverOrigin) !==
-          Redacted.value(serverOrigin)
+        !Equal.equals($.model.server.serverBinding, serverBinding)
       ) {
         return $;
       }
       return $.evolve({
         step: "Password",
-        email: EMPTY_SECRET,
-        password: EMPTY_SECRET,
-        code: EMPTY_SECRET,
+        ...CLEARED_CREDENTIALS,
         status: Status.SignedIn(),
-      }).run(
-        AccessibilityInfo.Announce.make({ announcement: "Signed in." }).pipe(
-          Command.asNoop,
-        ),
-      );
+      }).run(announce("Signed in."));
     },
     TwoFactorRequired: ($) => {
       if ($.model.status._tag !== "Submitting") return $;
@@ -394,27 +438,26 @@ export const SignInScreen = Native.component({
         code: EMPTY_SECRET,
         status: Status.Idle(),
       }).run(
-        AccessibilityInfo.Announce.make({
-          announcement:
-            "One more check. Enter the code from your authenticator app.",
-        }).pipe(Command.asNoop),
+        announce("One more check. Enter the code from your authenticator app."),
       );
     },
     Refused: ($) => {
       if ($.model.status._tag !== "Submitting") return $;
       return $.evolve({
         step: "Refused",
-        password: EMPTY_SECRET,
-        code: EMPTY_SECRET,
+        ...CLEARED_CREDENTIALS,
         status: Status.Idle(),
-      }).run(
-        AccessibilityInfo.Announce.make({
-          announcement: REFUSED_DETAIL,
-        }).pipe(Command.asNoop),
-      );
+      }).run(announce(REFUSED_DETAIL));
     },
     Failed: ($, { reason, challengeActive }) => {
       if ($.model.status._tag !== "Submitting") return $;
+      if (reason === "server_changed") {
+        return $.evolve({
+          step: "Password",
+          ...CLEARED_CREDENTIALS,
+          status: Status.Failed({ reason }),
+        }).run(announce(signInFailureText[reason]));
+      }
       const inTwoFactor =
         $.model.step === "Totp" || $.model.step === "Recovery";
       const nextStep: Step =
@@ -424,11 +467,7 @@ export const SignInScreen = Native.component({
         password: nextStep === "Password" ? $.model.password : EMPTY_SECRET,
         code: EMPTY_SECRET,
         status: Status.Failed({ reason }),
-      }).run(
-        AccessibilityInfo.Announce.make({
-          announcement: signInFailureText[reason],
-        }).pipe(Command.asNoop),
-      );
+      }).run(announce(signInFailureText[reason]));
     },
   },
   subscriptions: () => [
@@ -437,8 +476,8 @@ export const SignInScreen = Native.component({
       Match.value(state).pipe(
         Match.when("active", () => Message.Active()),
         Match.when("background", () => Message.Backgrounded()),
-        Match.when("inactive", () => Message.Cancel()),
-        Match.when("unknown", () => Message.Cancel()),
+        Match.when("inactive", () => Message.Inactive()),
+        Match.when("unknown", () => Message.Inactive()),
         Match.exhaustive,
       ),
     ),
@@ -501,11 +540,13 @@ export const SignInScreen = Native.component({
                     .style(INPUT_STYLE)
                     .on("input", ({ value }) =>
                       Message.EmailChanged({ email: Redacted.make(value) }),
-                    ),
+                    )
+                    .on("submit", () => Message.FocusPassword()),
                   h.text
                     .style({ color: "#252b22", fontSize: 14 })
                     .children("Password"),
                   h.input
+                    .ref(passwordInputRef)
                     .prop("testID", "sign-in-password")
                     .prop("accessibilityLabel", "Password")
                     .prop("accessibilityHint", "Enter your account password")

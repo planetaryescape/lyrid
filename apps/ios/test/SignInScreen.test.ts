@@ -6,23 +6,29 @@ import {
   Deferred,
   Effect,
   Layer,
+  Option,
   PubSub,
   Redacted,
   Ref,
   Schema,
   Stream,
 } from "effect";
+import { type HttpClientRequest, HttpClientResponse } from "effect/http";
+import { TestClock } from "effect/testing";
 import { Command, Route, Router, RouterStack, UiSchema } from "effect/ui";
 import { Locator, Play, TestHost } from "effect/ui/testing";
 import {
-  AuthCredentialsRejected,
+  AdmittedReader,
   type AuthState,
   INITIAL_SESSION_EPOCH,
   nextSessionEpoch,
+  type OfflineReaderSnapshot,
+  ReaderId,
   type SessionEvent,
   SessionRequired,
 } from "../src/auth/AuthModels";
-import { AuthSession } from "../src/auth/AuthSession";
+import { AuthSession, makeAuthSessionLayer } from "../src/auth/AuthSession";
+import { AUTH_PATHS, PrivateAuthTransport } from "../src/auth/AuthTransport";
 import {
   type DiscoveredServer,
   parseMobileServerConfig,
@@ -46,17 +52,51 @@ const SYNTHETIC_RECOVERY = "SYNTH-RECOV-9876";
 const secret = (value: Redacted.Redacted<string> | undefined) =>
   value === undefined ? undefined : Redacted.value(value);
 
+const b64url = (value: string) =>
+  Buffer.from(value, "utf8").toString("base64url");
+
+const makeSyntheticJwt = (server: DiscoveredServer, expSeconds: number) =>
+  `${b64url(JSON.stringify({ alg: "EdDSA", typ: "JWT" }))}.${b64url(
+    JSON.stringify({
+      iss: server.convexSiteUrl,
+      aud: "convex",
+      sub: "synthetic_user_1",
+      sessionId: "synthetic_session_1",
+      exp: expSeconds,
+      iat: expSeconds - 900,
+    }),
+  )}.synthetic-sig`;
+
+const jsonResponse = (
+  request: HttpClientRequest.HttpClientRequest,
+  body: unknown,
+  status = 200,
+) =>
+  HttpClientResponse.fromWeb(
+    request,
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { "content-type": "application/json; charset=utf-8" },
+    }),
+  );
+
 const makeServer = (
   originInput: string = DEFAULT_SERVER_ORIGIN,
-  options: { readonly password?: boolean } = {},
+  options: {
+    readonly password?: boolean;
+    readonly authBaseUrl?: string;
+    readonly convexUrl?: string;
+    readonly convexSiteUrl?: string;
+  } = {},
 ): Effect.Effect<DiscoveredServer> =>
   parseServerOrigin(originInput).pipe(
     Effect.flatMap((origin) =>
       parseMobileServerConfig(origin, {
         version: 1,
-        authBaseUrl: `${origin}/api/auth`,
-        convexUrl: "https://fixture-reader.convex.cloud",
-        convexSiteUrl: "https://fixture-reader.convex.site",
+        authBaseUrl: options.authBaseUrl ?? `${origin}/api/auth`,
+        convexUrl: options.convexUrl ?? "https://fixture-reader.convex.cloud",
+        convexSiteUrl:
+          options.convexSiteUrl ?? "https://fixture-reader.convex.site",
         capabilities: {
           password: options.password ?? true,
           passkey: false,
@@ -107,6 +147,7 @@ const TestRoute = Route.union({
 function screenLayer(
   sessionLayer: Layer.Layer<AuthSession>,
   submit: (args: {
+    readonly expectedServerBinding: Redacted.Redacted<string>;
     readonly submission: typeof SignInSubmission.Type;
   }) => Effect.Effect<typeof SignInResult.Type>,
 ) {
@@ -121,7 +162,7 @@ function screenLayer(
 
 describe("SignInScreen", () => {
   it.effect(
-    "shows the selected server, enforces secure and accessible inputs, and redacts credentials from logs",
+    "shows the selected server, supports Next keyboard focus, enforces secure/accessible inputs, and redacts logs",
     () =>
       Effect.gen(function* () {
         const customServer = yield* makeServer(
@@ -150,6 +191,7 @@ describe("SignInScreen", () => {
           expect(emailInput.props?.keyboardType).toBe("email-address");
           expect(emailInput.props?.autoCapitalize).toBe("none");
           expect(emailInput.props?.autoCorrect).toBe(false);
+          expect(emailInput.props?.returnKeyType).toBe("next");
           expect(emailInput.props?.textContentType).toBe("username");
 
           const passwordInput = play.root.get(
@@ -168,6 +210,21 @@ describe("SignInScreen", () => {
           yield* play.fire(Locator.testId("sign-in-email"), "input", {
             value: SYNTHETIC_EMAIL,
           });
+          // Pressing Next on Email focuses the Password field.
+          yield* play.fire(Locator.testId("sign-in-email"), "submit", {
+            value: SYNTHETIC_EMAIL,
+          });
+          expect(
+            device
+              .log()
+              .some(
+                (entry) =>
+                  entry._tag === "Command" &&
+                  entry.name === "focus" &&
+                  entry.node === passwordInput,
+              ),
+          ).toBe(true);
+
           expect(
             play.root.get(Locator.testId("sign-in-submit")).props?.disabled,
           ).toBe(true);
@@ -191,7 +248,13 @@ describe("SignInScreen", () => {
 
           const serialized = JSON.stringify({
             log: play.root.log(),
-            device: device.log(),
+            device: device
+              .log()
+              .map((entry) =>
+                entry._tag === "Command" || entry._tag === "AccessibilityEvent"
+                  ? { ...entry, node: undefined }
+                  : entry,
+              ),
           });
           expect(serialized).not.toContain(SYNTHETIC_EMAIL);
           expect(serialized).not.toContain(SYNTHETIC_PASSWORD);
@@ -199,11 +262,9 @@ describe("SignInScreen", () => {
           expect(serialized).not.toContain("fixture-reader.convex");
         }).pipe(
           Effect.provide(
-            screenLayer(harness.layer, () =>
+            screenLayer(harness.layer, ({ expectedServerBinding }) =>
               Effect.succeed(
-                SignInResult.SignedIn({
-                  serverOrigin: Redacted.make(customServer.serverOrigin),
-                }),
+                SignInResult.SignedIn({ serverBinding: expectedServerBinding }),
               ),
             ),
           ),
@@ -243,7 +304,6 @@ describe("SignInScreen", () => {
           yield* play
             .expect(Locator.testId("sign-in-heading"))
             .toHaveText("One more check");
-          // Password is cleared immediately upon entering second factor.
           expect(secret(play.root.model()?.password)).toBe("");
 
           const totpInput = play.root.get(Locator.testId("sign-in-code"));
@@ -288,7 +348,13 @@ describe("SignInScreen", () => {
           ]);
           const serialized = JSON.stringify({
             log: play.root.log(),
-            device: device.log(),
+            device: device
+              .log()
+              .map((entry) =>
+                entry._tag === "Command" || entry._tag === "AccessibilityEvent"
+                  ? { ...entry, node: undefined }
+                  : entry,
+              ),
           });
           expect(serialized).not.toContain(SYNTHETIC_PASSWORD);
           expect(serialized).not.toContain(SYNTHETIC_TOTP);
@@ -296,23 +362,25 @@ describe("SignInScreen", () => {
           expect(serialized).not.toContain(SYNTHETIC_EMAIL);
         }).pipe(
           Effect.provide(
-            screenLayer(harness.layer, ({ submission }) =>
-              Ref.update(tags, (prev) => [...prev, submission._tag]).pipe(
-                Effect.as(
-                  SignInSubmission.match(submission, {
-                    EmailPassword: () => SignInResult.TwoFactorRequired(),
-                    TwoFactorTotp: () =>
-                      SignInResult.Failed({
-                        reason: "two_factor_code",
-                        challengeActive: true,
-                      }),
-                    TwoFactorBackupCode: () =>
-                      SignInResult.SignedIn({
-                        serverOrigin: Redacted.make(hosted.serverOrigin),
-                      }),
-                  }),
+            screenLayer(
+              harness.layer,
+              ({ expectedServerBinding, submission }) =>
+                Ref.update(tags, (prev) => [...prev, submission._tag]).pipe(
+                  Effect.as(
+                    SignInSubmission.match(submission, {
+                      EmailPassword: () => SignInResult.TwoFactorRequired(),
+                      TwoFactorTotp: () =>
+                        SignInResult.Failed({
+                          reason: "two_factor_code",
+                          challengeActive: true,
+                        }),
+                      TwoFactorBackupCode: () =>
+                        SignInResult.SignedIn({
+                          serverBinding: expectedServerBinding,
+                        }),
+                    }),
+                  ),
                 ),
-              ),
             ),
           ),
         );
@@ -320,7 +388,7 @@ describe("SignInScreen", () => {
   );
 
   it.effect(
-    "returns to password step when a 2FA challenge expires and handles refused accounts",
+    "handles external challenge loss after a retryable 2FA error and clears email on refused accounts",
     () =>
       Effect.gen(function* () {
         const hosted = yield* makeServer();
@@ -335,17 +403,27 @@ describe("SignInScreen", () => {
           const device = yield* TestDevice.TestDevice;
           const play = yield* Play.make(SignInScreen, {});
 
-          // Starts on 2FA when AuthSession is already awaiting two-factor.
           yield* play
             .expect(Locator.testId("sign-in-heading"))
             .toHaveText("One more check");
 
+          // Retryable wrong code leaves step on Totp with status: Failed("two_factor_code").
           yield* play.fire(Locator.testId("sign-in-code"), "input", {
             value: SYNTHETIC_TOTP,
           });
           yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+          yield* play
+            .expect(Locator.testId("sign-in-status"))
+            .toHaveText(/Try a fresh code or a recovery code/);
 
-          // Lost challenge returns to Password step with clear guidance.
+          // External SignedOut while on Totp after retryable error resets to Password.
+          yield* harness.emitState({
+            _tag: "SignedOut",
+            server: hosted,
+            epoch: nextSessionEpoch(INITIAL_SESSION_EPOCH),
+            reason: "signed_out",
+          });
+          yield* TestHost.settle;
           yield* play
             .expect(Locator.testId("sign-in-heading"))
             .toHaveText("Your reading desk");
@@ -353,7 +431,7 @@ describe("SignInScreen", () => {
             .expect(Locator.testId("sign-in-status"))
             .toHaveText(/sign-in check expired/);
 
-          // Reader refusal moves to Refused step and announces it.
+          // Reader refusal clears email, password, and code and announces refusal.
           yield* play.fire(Locator.testId("sign-in-email"), "input", {
             value: SYNTHETIC_EMAIL,
           });
@@ -364,7 +442,9 @@ describe("SignInScreen", () => {
           yield* play
             .expect(Locator.testId("sign-in-heading"))
             .toHaveText("No access right now");
+          expect(secret(play.root.model()?.email)).toBe("");
           expect(secret(play.root.model()?.password)).toBe("");
+          expect(secret(play.root.model()?.code)).toBe("");
           expect(
             device
               .log()
@@ -383,14 +463,15 @@ describe("SignInScreen", () => {
           yield* play
             .expect(Locator.testId("sign-in-heading"))
             .toHaveText("Your reading desk");
+          expect(secret(play.root.model()?.email)).toBe("");
         }).pipe(
           Effect.provide(
             screenLayer(harness.layer, ({ submission }) =>
               Effect.succeed(
                 submission._tag === "TwoFactorTotp"
                   ? SignInResult.Failed({
-                      reason: "challenge_expired",
-                      challengeActive: false,
+                      reason: "two_factor_code",
+                      challengeActive: true,
                     })
                   : SignInResult.Refused(),
               ),
@@ -401,7 +482,7 @@ describe("SignInScreen", () => {
   );
 
   it.effect(
-    "prevents duplicate submissions and ignores stale replies on cancel and background",
+    "prevents duplicate submissions, announces explicit cancel, and handles inactive/background safely",
     () =>
       Effect.gen(function* () {
         const hosted = yield* makeServer();
@@ -427,6 +508,13 @@ describe("SignInScreen", () => {
             value: SYNTHETIC_PASSWORD,
           });
 
+          // Idle inactive (e.g. iOS AutoFill / Face ID sheet) keeps typed password intact.
+          device.setAppState("inactive");
+          yield* TestHost.settle;
+          device.setAppState("active");
+          yield* TestHost.settle;
+          expect(secret(play.root.model()?.password)).toBe(SYNTHETIC_PASSWORD);
+
           // First submit starts work; a second keyboard submit while busy does not start another run.
           yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
           yield* play
@@ -437,7 +525,7 @@ describe("SignInScreen", () => {
           });
           expect(yield* Ref.get(attempts)).toBe(1);
 
-          // Explicit cancel interrupts and ignores late completion.
+          // Explicit cancel interrupts, ignores late completion, and announces to VoiceOver.
           yield* play.fire(Locator.testId("sign-in-cancel"), "activate", {});
           yield* Deferred.succeed(releaseFirst, undefined);
           yield* Deferred.await(firstInterrupted);
@@ -446,32 +534,43 @@ describe("SignInScreen", () => {
             .expect(Locator.testId("sign-in-status"))
             .toHaveText(/Sign-in cancelled/);
           expect(secret(play.root.model()?.password)).toBe("");
+          expect(
+            device
+              .log()
+              .some(
+                (entry) =>
+                  entry._tag === "Announce" &&
+                  entry.announcement.includes("Sign-in cancelled"),
+              ),
+          ).toBe(true);
 
-          // Background while submitting cancels without retrying on foreground.
+          // Inactive while submitting cancels without retrying on foreground.
           yield* play.fire(Locator.testId("sign-in-password"), "input", {
             value: SYNTHETIC_PASSWORD,
           });
           yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
           expect(yield* Ref.get(attempts)).toBe(2);
-          device.setAppState("background");
+          device.setAppState("inactive");
           yield* TestHost.settle;
           yield* play
             .expect(Locator.testId("sign-in-status"))
             .toHaveText(/Sign-in cancelled/);
+          device.setAppState("background");
+          yield* TestHost.settle;
           device.setAppState("active");
           yield* TestHost.settle;
           expect(yield* Ref.get(attempts)).toBe(2);
           expect(yield* Ref.get(cancellations)).toBe(2);
         }).pipe(
           Effect.provide(
-            screenLayer(harness.layer, () =>
+            screenLayer(harness.layer, ({ expectedServerBinding }) =>
               Ref.getAndUpdate(attempts, (n) => n + 1).pipe(
                 Effect.flatMap((n) =>
                   n === 0
                     ? Effect.uninterruptible(Deferred.await(releaseFirst)).pipe(
                         Effect.as(
                           SignInResult.SignedIn({
-                            serverOrigin: Redacted.make(hosted.serverOrigin),
+                            serverBinding: expectedServerBinding,
                           }),
                         ),
                         Effect.onInterrupt(() =>
@@ -537,11 +636,19 @@ describe("SignInScreen", () => {
   );
 
   it.effect(
-    "cancels and clears credentials on server switch and disables sign-in when password is unsupported",
+    "resets and clears credentials on same-origin backend switch, server_changed failure, and disabled password capability",
     () =>
       Effect.gen(function* () {
-        const serverA = yield* makeServer("https://a.example.test");
-        const serverB = yield* makeServer("https://b.example.test", {
+        const sameOrigin = "https://same-origin.example.test";
+        const serverA = yield* makeServer(sameOrigin, {
+          convexUrl: "https://backend-a.convex.cloud",
+          convexSiteUrl: "https://backend-a.convex.site",
+        });
+        const serverB = yield* makeServer(sameOrigin, {
+          convexUrl: "https://backend-b.convex.cloud",
+          convexSiteUrl: "https://backend-b.convex.site",
+        });
+        const serverC = yield* makeServer("https://c.example.test", {
           password: false,
         });
         const harness = yield* makeSessionHarness({
@@ -551,6 +658,7 @@ describe("SignInScreen", () => {
           reason: "initial",
         });
         const cancellations = yield* Ref.make(0);
+        const mode = yield* Ref.make<"hang" | "server_changed">("hang");
 
         yield* Effect.gen(function* () {
           const play = yield* Play.make(SignInScreen, {});
@@ -566,6 +674,7 @@ describe("SignInScreen", () => {
             .expect(Locator.testId("sign-in-status"))
             .toHaveText("Signing in…");
 
+          // Same-origin switch with a different Convex backend must cancel and clear credentials.
           yield* harness.emitState({
             _tag: "SignedOut",
             server: serverB,
@@ -573,25 +682,56 @@ describe("SignInScreen", () => {
             reason: "server_switched",
           });
           yield* TestHost.settle;
-
           expect(yield* Ref.get(cancellations)).toBe(1);
-          yield* play
-            .expect(Locator.testId("sign-in-server"))
-            .toHaveText("Selected server: https://b.example.test");
-          yield* play
-            .expect(Locator.testId("sign-in-status"))
-            .toHaveText(/Password sign-in is disabled/);
           expect(secret(play.root.model()?.email)).toBe("");
           expect(secret(play.root.model()?.password)).toBe("");
+
+          // Same-origin switch returning Failed("server_changed") also clears email and password.
+          yield* Ref.set(mode, "server_changed");
+          yield* play.fire(Locator.testId("sign-in-email"), "input", {
+            value: SYNTHETIC_EMAIL,
+          });
+          yield* play.fire(Locator.testId("sign-in-password"), "input", {
+            value: SYNTHETIC_PASSWORD,
+          });
+          yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+          yield* play
+            .expect(Locator.testId("sign-in-status"))
+            .toHaveText(/selected server changed/);
+          expect(secret(play.root.model()?.email)).toBe("");
+          expect(secret(play.root.model()?.password)).toBe("");
+
+          // Switching to a server with password disabled disables the submit action.
+          yield* harness.emitState({
+            _tag: "SignedOut",
+            server: serverC,
+            epoch: nextSessionEpoch(nextSessionEpoch(INITIAL_SESSION_EPOCH)),
+            reason: "server_switched",
+          });
+          yield* TestHost.settle;
+          yield* play
+            .expect(Locator.testId("sign-in-server"))
+            .toHaveText("Selected server: https://c.example.test");
           expect(
             play.root.get(Locator.testId("sign-in-submit")).props?.disabled,
           ).toBe(true);
         }).pipe(
           Effect.provide(
             screenLayer(harness.layer, () =>
-              Effect.never.pipe(
-                Effect.onInterrupt(() =>
-                  Ref.update(cancellations, (c) => c + 1),
+              Ref.get(mode).pipe(
+                Effect.flatMap((current) =>
+                  current === "hang"
+                    ? Effect.never.pipe(
+                        Effect.onInterrupt(() =>
+                          Ref.update(cancellations, (c) => c + 1),
+                        ),
+                      )
+                    : Effect.succeed(
+                        SignInResult.Failed({
+                          reason: "server_changed",
+                          challengeActive: false,
+                        }),
+                      ),
                 ),
               ),
             ),
@@ -711,53 +851,109 @@ describe("SignInScreen", () => {
   );
 
   it.effect(
-    "wires SubmitSignIn.layer with AuthSession and preserves error feedback on credential rejection",
+    "integrates SignInScreen + SubmitSignIn.layer + real makeAuthSessionLayer over synthetic transport",
     () =>
       Effect.gen(function* () {
-        const hosted = yield* makeServer();
-        const stateRef = yield* Ref.make<AuthState>({
-          _tag: "SignedOut",
-          server: hosted,
-          epoch: INITIAL_SESSION_EPOCH,
-          reason: "initial",
-        });
-        const events = yield* PubSub.sliding<SessionEvent>(64);
-        yield* Effect.addFinalizer(() => PubSub.shutdown(events));
+        yield* TestClock.setTime(1_700_000_000_000);
+        const server = yield* makeServer("https://seam.example.test");
+        const clears = yield* Ref.make(0);
+        const offlineRef = yield* Ref.make<
+          Option.Option<OfflineReaderSnapshot>
+        >(Option.none());
+        const totpBehavior = yield* Ref.make<
+          "retryable" | "challenge_lost" | "hang"
+        >("retryable");
+        const hangStarted = yield* Deferred.make<void>();
 
-        const sessionLayer = Layer.succeed(AuthSession, {
-          currentState: Ref.get(stateRef),
-          currentScope: Effect.fail(
-            new SessionRequired({ reason: "signed_out" }),
-          ),
-          changes: Stream.fromPubSub(events),
-          restore: Effect.die("Unexpected restore"),
-          unlockOffline: Effect.die("Unexpected unlockOffline"),
-          signIn: () =>
-            PubSub.publish(events, {
-              _tag: "StateChanged",
-              state: {
-                _tag: "SignedOut",
-                server: hosted,
-                epoch: INITIAL_SESSION_EPOCH,
-                reason: "initial",
-              },
-            }).pipe(
-              Effect.andThen(
-                Effect.fail(
-                  new AuthCredentialsRejected({
-                    reason: "invalid_credentials",
-                  }),
-                ),
-              ),
+        const syntheticTransport = Layer.succeed(PrivateAuthTransport, {
+          send: (_handle, request) =>
+            Effect.gen(function* () {
+              const path = request.url.slice(server.authBaseUrl.length);
+              if (path === AUTH_PATHS.signInEmail) {
+                return jsonResponse(request, { twoFactorRedirect: true });
+              }
+              if (path === AUTH_PATHS.verifyTotp) {
+                const mode = yield* Ref.get(totpBehavior);
+                if (mode === "retryable") {
+                  return jsonResponse(
+                    request,
+                    { code: "INVALID_TWO_FACTOR_CODE" },
+                    400,
+                  );
+                }
+                if (mode === "challenge_lost") {
+                  return jsonResponse(
+                    request,
+                    { code: "INVALID_TWO_FACTOR_COOKIE" },
+                    401,
+                  );
+                }
+                yield* Deferred.succeed(hangStarted, undefined);
+                return yield* Effect.never;
+              }
+              if (path === AUTH_PATHS.verifyBackupCode) {
+                return jsonResponse(request, {
+                  user: {
+                    id: "synthetic_user_1",
+                    email: SYNTHETIC_EMAIL,
+                    name: "Synthetic Reader",
+                  },
+                });
+              }
+              if (path === AUTH_PATHS.getSession) {
+                return jsonResponse(request, {
+                  session: {
+                    id: "synthetic_session_1",
+                    userId: "synthetic_user_1",
+                    expiresAt: 1_700_003_600_000,
+                  },
+                  user: {
+                    id: "synthetic_user_1",
+                    email: SYNTHETIC_EMAIL,
+                    name: "Synthetic Reader",
+                  },
+                });
+              }
+              if (path === AUTH_PATHS.convexToken) {
+                return jsonResponse(request, {
+                  token: makeSyntheticJwt(server, 1_700_000_900),
+                });
+              }
+              return jsonResponse(request, { error: "unexpected" }, 500);
+            }),
+          clearCredentials: () => Ref.update(clears, (n) => n + 1),
+          resolveReader: () =>
+            Effect.succeedSome(
+              AdmittedReader.make({
+                readerId: ReaderId.make("synthetic_reader_1"),
+                isOwner: true,
+              }),
             ),
-          acquireToken: () => Effect.die("Unexpected acquireToken"),
-          invalidateToken: () => Effect.die("Unexpected invalidateToken"),
-          signOut: Effect.die("Unexpected signOut"),
-          switchServer: () => Effect.die("Unexpected switchServer"),
+          readOfflineReader: () => Ref.get(offlineRef),
+          writeOfflineReader: (_handle, snapshot) =>
+            Ref.set(offlineRef, Option.some(snapshot)),
+          clearOfflineReader: () => Ref.set(offlineRef, Option.none()),
         });
+
+        const sessionLayer = makeAuthSessionLayer(server).pipe(
+          Layer.provide(syntheticTransport),
+        );
+        const fullLayer = Layer.mergeAll(
+          TestHost.layer(),
+          TestDevice.layer("ios"),
+          NativeRouter.layer({
+            routes: TestRoute,
+            prefixes: ["lyrid-effect://"],
+          }),
+          sessionLayer,
+          SubmitSignIn.layer.pipe(Layer.provide(sessionLayer)),
+        );
 
         yield* Effect.gen(function* () {
+          const auth = yield* AuthSession;
           const play = yield* Play.make(SignInScreen, {});
+
+          // 1) Password -> 2FA required -> retryable wrong TOTP keeps Totp active.
           yield* play.fire(Locator.testId("sign-in-email"), "input", {
             value: SYNTHETIC_EMAIL,
           });
@@ -766,25 +962,82 @@ describe("SignInScreen", () => {
           });
           yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
           yield* play
+            .expect(Locator.testId("sign-in-heading"))
+            .toHaveText("One more check");
+
+          yield* play.fire(Locator.testId("sign-in-code"), "input", {
+            value: SYNTHETIC_TOTP,
+          });
+          yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+          yield* play
             .expect(Locator.testId("sign-in-status"))
-            .toHaveText("Couldn't sign in. Check your email and password.");
-          expect(
-            play.root.get(Locator.testId("sign-in-status")).props?.role,
-          ).toBe("alert");
-        }).pipe(
-          Effect.provide(
-            Layer.mergeAll(
-              TestHost.layer(),
-              TestDevice.layer("ios"),
-              NativeRouter.layer({
-                routes: TestRoute,
-                prefixes: ["lyrid-effect://"],
-              }),
-              sessionLayer,
-              SubmitSignIn.layer.pipe(Layer.provide(sessionLayer)),
-            ),
-          ),
-        );
+            .toHaveText(/Try a fresh code or a recovery code/);
+          yield* play
+            .expect(Locator.testId("sign-in-heading"))
+            .toHaveText("One more check");
+
+          // 2) Lost 2FA cookie clears credentials in AuthSession and returns to Password.
+          yield* Ref.set(totpBehavior, "challenge_lost");
+          yield* play.fire(Locator.testId("sign-in-code"), "input", {
+            value: SYNTHETIC_TOTP,
+          });
+          yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+          yield* play
+            .expect(Locator.testId("sign-in-heading"))
+            .toHaveText("Your reading desk");
+          yield* play
+            .expect(Locator.testId("sign-in-status"))
+            .toHaveText(/sign-in check expired/);
+          expect((yield* auth.currentState)._tag).toBe("SignedOut");
+          expect(yield* Ref.get(clears)).toBeGreaterThanOrEqual(1);
+
+          // 3) In-flight Cancel during verifying_two_factor triggers AuthSession abandonSignIn.
+          const clearsBeforeCancel = yield* Ref.get(clears);
+          yield* Ref.set(totpBehavior, "hang");
+          yield* play.fire(Locator.testId("sign-in-password"), "input", {
+            value: SYNTHETIC_PASSWORD,
+          });
+          yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+          yield* play
+            .expect(Locator.testId("sign-in-heading"))
+            .toHaveText("One more check");
+          yield* play.fire(Locator.testId("sign-in-code"), "input", {
+            value: SYNTHETIC_TOTP,
+          });
+          yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+          yield* Deferred.await(hangStarted);
+          yield* play.fire(Locator.testId("sign-in-cancel"), "activate", {});
+          yield* play
+            .expect(Locator.testId("sign-in-heading"))
+            .toHaveText("Your reading desk");
+          yield* play
+            .expect(Locator.testId("sign-in-status"))
+            .toHaveText(/Sign-in cancelled/);
+          expect((yield* auth.currentState)._tag).toBe("SignedOut");
+          expect(yield* Ref.get(clears)).toBeGreaterThan(clearsBeforeCancel);
+
+          // 4) Password -> recovery code completes Authenticated through real AuthSession.
+          yield* play.fire(Locator.testId("sign-in-password"), "input", {
+            value: SYNTHETIC_PASSWORD,
+          });
+          yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+          yield* play
+            .expect(Locator.testId("sign-in-heading"))
+            .toHaveText("One more check");
+          yield* play.fire(
+            Locator.testId("sign-in-use-recovery"),
+            "activate",
+            {},
+          );
+          yield* play.fire(Locator.testId("sign-in-code"), "input", {
+            value: SYNTHETIC_RECOVERY,
+          });
+          yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+          yield* play
+            .expect(Locator.testId("sign-in-status"))
+            .toHaveText("Signed in.");
+          expect((yield* auth.currentState)._tag).toBe("Authenticated");
+        }).pipe(Effect.provide(fullLayer));
       }).pipe(Effect.scoped),
   );
 });

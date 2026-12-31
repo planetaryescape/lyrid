@@ -1,4 +1,4 @@
-import { Effect, Match, Redacted, Schema } from "effect";
+import { Effect, Equal, Match, Redacted, Schema } from "effect";
 import { Command, UiSchema } from "effect/ui";
 import type {
   AuthProtocolError,
@@ -7,12 +7,29 @@ import type {
   SignInInput,
 } from "../auth/AuthModels";
 import { AuthSession } from "../auth/AuthSession";
+import type { DiscoveredServer } from "../discovery/MobileServerConfig";
 import { ServerOrigin } from "../discovery/ServerOrigin";
+
+export function serverBindingFor(
+  server: DiscoveredServer,
+): Redacted.Redacted<string> {
+  return Redacted.make(
+    JSON.stringify([
+      server.serverOrigin,
+      server.sessionContainerKey,
+      server.authBaseUrl,
+      server.convexUrl,
+      server.convexSiteUrl,
+    ]),
+  );
+}
 
 export const SignInServerSnapshot = Schema.Struct({
   serverOrigin: Schema.Redacted(ServerOrigin),
+  serverBinding: Schema.Redacted(Schema.String),
   isDefaultServer: Schema.Boolean,
   supportsPassword: Schema.Boolean,
+  serverSwitched: Schema.Boolean,
   sessionState: Schema.Literals([
     "signed_out",
     "awaiting_two_factor",
@@ -41,8 +58,11 @@ export function signInServerSnapshotFrom(
   );
   return SignInServerSnapshot.make({
     serverOrigin: Redacted.make(state.server.serverOrigin),
+    serverBinding: serverBindingFor(state.server),
     isDefaultServer: state.server.isDefaultServer,
     supportsPassword: state.server.capabilities.password,
+    serverSwitched:
+      state._tag === "SignedOut" && state.reason === "server_switched",
     sessionState,
   });
 }
@@ -78,7 +98,7 @@ export const SignInFailureReason = Schema.Literals([
 export type SignInFailureReason = typeof SignInFailureReason.Type;
 
 export const signInResultFields = {
-  SignedIn: { serverOrigin: Schema.Redacted(ServerOrigin) },
+  SignedIn: { serverBinding: Schema.Redacted(Schema.String) },
   TwoFactorRequired: {},
   Refused: {},
   Failed: {
@@ -106,6 +126,7 @@ function classifySignInError(
   error: SignInError,
   challengeActive: boolean,
 ): typeof SignInResult.Type {
+  const keepChallenge = isTwoFactor && challengeActive;
   return Match.value(error).pipe(
     Match.tagsExhaustive({
       "Auth.SessionRevoked": ({ reason }) =>
@@ -135,14 +156,14 @@ function classifySignInError(
           ),
           Match.when("invalid_two_factor_code", () =>
             SignInResult.Failed({
-              reason: challengeActive ? "two_factor_code" : "challenge_expired",
-              challengeActive,
+              reason: keepChallenge ? "two_factor_code" : "challenge_expired",
+              challengeActive: keepChallenge,
             }),
           ),
           Match.when("rate_limited", () =>
             SignInResult.Failed({
               reason: "rate_limited",
-              challengeActive: isTwoFactor && challengeActive,
+              challengeActive: keepChallenge,
             }),
           ),
           Match.when("invalid_handoff", () =>
@@ -161,12 +182,12 @@ function classifySignInError(
       "Auth.Offline": ({ reason }) =>
         SignInResult.Failed({
           reason,
-          challengeActive: isTwoFactor && challengeActive,
+          challengeActive: keepChallenge,
         }),
       "Auth.ProtocolError": ({ reason }) =>
         SignInResult.Failed({
           reason: protocolFailureReason[reason],
-          challengeActive: isTwoFactor && challengeActive,
+          challengeActive: keepChallenge,
         }),
       "Auth.ScopeChanged": ({ reason }) =>
         SignInResult.Failed({
@@ -190,7 +211,10 @@ function classifySignInError(
 export class SubmitSignIn extends Command.Service<SubmitSignIn>()(
   "App.signIn",
   {
-    args: { submission: SignInSubmission },
+    args: {
+      expectedServerBinding: Schema.Redacted(Schema.String),
+      submission: SignInSubmission,
+    },
     success: SignInResult,
     mode: "switch",
   },
@@ -199,10 +223,21 @@ export class SubmitSignIn extends Command.Service<SubmitSignIn>()(
     Effect.gen(function* () {
       const session = yield* AuthSession;
       return Effect.fnUntraced(function* ({
+        expectedServerBinding,
         submission,
       }: {
+        readonly expectedServerBinding: Redacted.Redacted<string>;
         readonly submission: typeof SignInSubmission.Type;
       }) {
+        const before = yield* session.currentState;
+        if (
+          !Equal.equals(serverBindingFor(before.server), expectedServerBinding)
+        ) {
+          return SignInResult.Failed({
+            reason: "server_changed",
+            challengeActive: false,
+          });
+        }
         const input = SignInSubmission.match(submission, {
           EmailPassword: ({ email, password }): SignInInput => ({
             _tag: "EmailPassword",
@@ -221,16 +256,26 @@ export class SubmitSignIn extends Command.Service<SubmitSignIn>()(
         return yield* session.signIn(input).pipe(
           Effect.matchEffect({
             onSuccess: (outcome) =>
-              Effect.succeed(
-                Match.value(outcome).pipe(
-                  Match.tagsExhaustive({
-                    Authenticated: ({ scope }) =>
-                      SignInResult.SignedIn({
-                        serverOrigin: Redacted.make(scope.serverOrigin),
+              Match.value(outcome).pipe(
+                Match.tagsExhaustive({
+                  Authenticated: () =>
+                    session.currentState.pipe(
+                      Effect.map((after) => {
+                        const serverBinding = serverBindingFor(after.server);
+                        return Equal.equals(
+                          serverBinding,
+                          expectedServerBinding,
+                        )
+                          ? SignInResult.SignedIn({ serverBinding })
+                          : SignInResult.Failed({
+                              reason: "server_changed",
+                              challengeActive: false,
+                            });
                       }),
-                    TwoFactorRequired: () => SignInResult.TwoFactorRequired(),
-                  }),
-                ),
+                    ),
+                  TwoFactorRequired: () =>
+                    Effect.succeed(SignInResult.TwoFactorRequired()),
+                }),
               ),
             onFailure: (error) =>
               session.currentState.pipe(
