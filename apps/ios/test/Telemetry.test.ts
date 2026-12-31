@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest";
-import { Native } from "@effect/ui-native";
+import { Native, NativeRouter } from "@effect/ui-native";
+import { TestDevice } from "@effect/ui-native/testing";
 import { makeNativeAuthTransport } from "../src/auth/NativeAuthTransport";
 import {
   NATIVE_DEVICE_OWNER_AUTH_MODULE_NAME,
@@ -13,11 +14,13 @@ import {
   OfflineReaderStore,
 } from "../src/auth/NativeOfflineReaderStore";
 import {
+  AdmittedReader,
   OfflineReaderSnapshot,
   ReaderId,
   SessionHandle,
   sessionHandleFor,
 } from "../src/auth/AuthModels";
+import { makeAuthSessionLayer } from "../src/auth/AuthSession";
 import { parseMobileServerConfig } from "../src/discovery/MobileServerConfig";
 import {
   Duration,
@@ -35,6 +38,10 @@ import {
   HttpClientResponse,
 } from "effect/http";
 import { OtlpExporter } from "effect/observability";
+import { Route } from "effect/ui";
+import { Locator, Play, TestHost } from "effect/ui/testing";
+import { SubmitSignIn } from "../src/app/SignInCommand";
+import { SignInScreen } from "../src/app/SignInScreen";
 import { localTelemetry } from "../src/telemetry/Telemetry";
 import {
   makeServerDiscoveryLayer,
@@ -46,6 +53,7 @@ import {
 } from "../src/discovery/ServerOrigin";
 import { DiscoveryTransport } from "../src/discovery/DiscoveryTransport";
 import {
+  AUTH_PATHS,
   makePrivateAuthTransportLayer,
   PrivateAuthTransport,
 } from "../src/auth/AuthTransport";
@@ -545,5 +553,178 @@ it.live(
       expect(all).not.toContain(secret);
       expect(all).not.toContain("user.email");
       expect(all).not.toContain('"key":"token"');
+    }).pipe(Effect.scoped),
+);
+
+it.live(
+  "exports App.signIn and auth spans from SignInScreen without credentials, codes, or server endpoints",
+  () =>
+    Effect.gen(function* () {
+      const host = "synthetic-sign-in-otlp.example.test";
+      const email = "synthetic-otlp-reader@example.test";
+      const password = "synthetic-otlp-password-secret-9876";
+      const recovery = "SYNTH-OTLP-RECOV-4321";
+      const readerId = ReaderId.make("synthetic-otlp-reader-id");
+      const origin = yield* parseServerOrigin(`https://${host}`);
+      const server = yield* parseMobileServerConfig(origin, {
+        version: 1,
+        authBaseUrl: `${origin}/api/auth`,
+        convexUrl: "https://synthetic-otlp.convex.cloud",
+        convexSiteUrl: "https://synthetic-otlp.convex.site",
+        capabilities: {
+          password: true,
+          passkey: false,
+          twoFactor: true,
+          browserPasskeySignIn: false,
+          convexJwt: true,
+          mobileProtocolVersions: [1],
+        },
+      });
+      const nowSec = Math.floor(Date.now() / 1000);
+      const b64 = (value: string) =>
+        Buffer.from(value, "utf8").toString("base64url");
+      const jwt = `${b64(JSON.stringify({ alg: "EdDSA", typ: "JWT" }))}.${b64(
+        JSON.stringify({
+          iss: server.convexSiteUrl,
+          aud: "convex",
+          sub: "synthetic_otlp_user",
+          sessionId: "synthetic_otlp_session",
+          exp: nowSec + 900,
+          iat: nowSec,
+        }),
+      )}.synthetic-otlp-sig`;
+
+      const json = (
+        request: HttpClientRequest.HttpClientRequest,
+        body: unknown,
+      ) =>
+        HttpClientResponse.fromWeb(
+          request,
+          new Response(JSON.stringify(body), {
+            status: 200,
+            headers: { "content-type": "application/json; charset=utf-8" },
+          }),
+        );
+
+      const transportLayer = Layer.succeed(PrivateAuthTransport, {
+        send: (_handle, request) => {
+          const path = request.url.slice(server.authBaseUrl.length);
+          if (path === AUTH_PATHS.signInEmail) {
+            return Effect.succeed(json(request, { twoFactorRedirect: true }));
+          }
+          if (path === AUTH_PATHS.verifyBackupCode) {
+            return Effect.succeed(
+              json(request, {
+                user: { id: "synthetic_otlp_user", email, name: "Synthetic" },
+              }),
+            );
+          }
+          if (path === AUTH_PATHS.getSession) {
+            return Effect.succeed(
+              json(request, {
+                session: {
+                  id: "synthetic_otlp_session",
+                  userId: "synthetic_otlp_user",
+                  expiresAt: (nowSec + 3600) * 1000,
+                },
+                user: { id: "synthetic_otlp_user", email, name: "Synthetic" },
+              }),
+            );
+          }
+          if (path === AUTH_PATHS.convexToken) {
+            return Effect.succeed(json(request, { token: jwt }));
+          }
+          return Effect.die(`Unexpected auth path: ${path}`);
+        },
+        clearCredentials: () => Effect.void,
+        resolveReader: () =>
+          Effect.succeedSome(AdmittedReader.make({ readerId, isOwner: false })),
+        readOfflineReader: () => Effect.succeedNone,
+        writeOfflineReader: () => Effect.void,
+        clearOfflineReader: () => Effect.void,
+      });
+
+      const sessionLayer = makeAuthSessionLayer(server).pipe(
+        Layer.provide(transportLayer),
+      );
+      const OtlpRoute = Route.union({ SignIn: Route.make("/") });
+      const uiLayer = Layer.mergeAll(
+        TestHost.layer(),
+        TestDevice.layer("ios"),
+        NativeRouter.layer({
+          routes: OtlpRoute,
+          prefixes: ["lyrid-effect://"],
+        }),
+        sessionLayer,
+        SubmitSignIn.layer.pipe(Layer.provide(sessionLayer)),
+      );
+
+      const deliveries = yield* captureOtlp(
+        Effect.gen(function* () {
+          const play = yield* Play.make(SignInScreen, {});
+          yield* play.fire(Locator.testId("sign-in-email"), "input", {
+            value: email,
+          });
+          yield* play.fire(Locator.testId("sign-in-password"), "input", {
+            value: password,
+          });
+          yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+          yield* play
+            .expect(Locator.testId("sign-in-heading"))
+            .toHaveText("One more check");
+          yield* play.fire(
+            Locator.testId("sign-in-use-recovery"),
+            "activate",
+            {},
+          );
+          yield* play.fire(Locator.testId("sign-in-code"), "input", {
+            value: recovery,
+          });
+          yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+          yield* play
+            .expect(Locator.testId("sign-in-status"))
+            .toHaveText("Signed in.");
+        }).pipe(Effect.provide(uiLayer), Effect.scoped),
+      );
+
+      const byPath = (suffix: string) =>
+        deliveries
+          .filter((entry) => entry.url.endsWith(suffix))
+          .map((entry) => entry.body)
+          .join("\n");
+      const traces = byPath("/v1/traces");
+      const logs = byPath("/v1/logs");
+      const metrics = byPath("/v1/metrics");
+      for (const name of [
+        "App.signIn",
+        "AuthSession.signIn",
+        "AuthTransport.signInEmail",
+        "AuthTransport.verifyTwoFactor",
+      ]) {
+        expect(traces).toContain(`"name":"${name}"`);
+      }
+      expect(traces).toContain('"traceId"');
+      expect(logs).toContain('"stringValue":"auth.operation.completed"');
+      expect(logs).toContain('"traceId"');
+      expect(metrics).toContain('"name":"lyrid.auth.operations"');
+      expect(metrics).toContain('"name":"lyrid.auth.duration"');
+      expect(metrics).toContain('"unit":"ms"');
+
+      const all = [traces, logs, metrics].join("\n");
+      for (const forbidden of [
+        host,
+        origin,
+        "synthetic-otlp.convex",
+        email,
+        password,
+        recovery,
+        jwt,
+        "synthetic-otlp-sig",
+        readerId,
+        "synthetic_otlp_user",
+        "synthetic_otlp_session",
+      ]) {
+        expect(all).not.toContain(forbidden);
+      }
     }).pipe(Effect.scoped),
 );
