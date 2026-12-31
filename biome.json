@@ -67,6 +67,19 @@
   },
   "overrides": [
     {
+      "includes": ["apps/ios/**/*.ts"],
+      "linter": {
+        "rules": {
+          "correctness": {
+            "noUnusedVariables": "error",
+            "noUnusedImports": "error"
+          },
+          "suspicious": { "noExplicitAny": "error" },
+          "style": { "noNonNullAssertion": "error" }
+        }
+      }
+    },
+    {
       "includes": ["apps/ios/Tests/Fixtures/**/*.json"],
       "formatter": { "enabled": false }
     }

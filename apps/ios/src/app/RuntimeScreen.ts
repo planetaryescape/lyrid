@@ -1,0 +1,74 @@
+import { Native } from "@effect/ui-native";
+import { AppState, Button, SafeArea } from "@effect/ui-native/kit";
+import { Effect, Schema } from "effect";
+import { Command, Router, UiSchema } from "effect/ui";
+import { AppRoute } from "./Routes";
+
+const State = Schema.Literals(["active", "inactive", "background", "unknown"]);
+const Message = UiSchema.TaggedEnum({
+  Check: {},
+  Checked: { state: State },
+  StateChanged: { state: State },
+  OpenBuild: {},
+});
+
+const check = Effect.fnUntraced(function* () {
+  const state = yield* AppState.get;
+  return Message.Checked({ state });
+});
+const CheckRuntime = Command.make("App.checkRuntime", {}, check);
+
+export const RuntimeScreen = Native.component({
+  name: "RuntimeScreen",
+  model: Schema.Struct({ checks: Schema.Int, state: State }),
+  message: Message,
+}).make({
+  init: () => ({ checks: 0, state: "unknown" }),
+  update: {
+    Check: ($) => $.run(CheckRuntime.make()),
+    Checked: ($, { state }) =>
+      $.evolve({ checks: (count) => count + 1, state }),
+    StateChanged: ($, { state }) => $.evolve({ state }),
+    OpenBuild: ($) =>
+      $.run(Router.push(AppRoute, AppRoute.Build()).pipe(Command.asNoop)),
+  },
+  subscriptions: () => [
+    AppState.onChange((state) => Message.StateChanged({ state })),
+  ],
+  view: (h, model) =>
+    SafeArea(h)
+      .style({ flex: 1, backgroundColor: "#f6f3ec" })
+      .children(
+        h.scroll.style({ flex: 1 }).children(
+          h.view
+            .style({ padding: 28, gap: 24, alignItems: "flex-start" })
+            .children(
+              h.text
+                .style({ color: "#5e6659", fontSize: 14 })
+                .children("LYRID EFFECT · DEVELOPMENT"),
+              h.text
+                .prop("accessibilityRole", "header")
+                .style({ color: "#252b22", fontSize: 36 })
+                .children("A new reading desk."),
+              h.text
+                .style({ color: "#5e6659", fontSize: 18, lineHeight: 27 })
+                .children(
+                  "An independent Effect UI build. Your Swift app and its library remain untouched.",
+                ),
+              h.text
+                .style({ color: "#252b22", fontSize: 20 })
+                .children("Runtime checkpoint"),
+              h.text.children(`Checks: ${model.checks}`),
+              h.text.children(`App state: ${model.state}`),
+              Button(h, {
+                props: { label: "Check runtime", symbol: "checkmark.circle" },
+                onActivate: Message.Check(),
+              }).prop("testID", "check-runtime"),
+              Button(h, {
+                props: { label: "Build information", bezel: "plain" },
+                onActivate: Message.OpenBuild(),
+              }).prop("testID", "open-build"),
+            ),
+        ),
+      ),
+});

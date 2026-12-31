@@ -1,2 +1,6 @@
 .build/
 *.xcodeproj/
+*.xcworkspace/
+Pods/
+.xcode.env.local
+build/

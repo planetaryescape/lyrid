@@ -3,6 +3,13 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "main": "src/main.ts",
+  "scripts": {
+    "dev": "react-native start",
+    "typecheck": "effect-tsgo tsrs --noEmit --fast",
+    "test": "vitest run",
+    "bundle": "react-native bundle --platform ios --dev false --entry-file src/main.ts --bundle-output .build/effect/main.jsbundle --assets-dest .build/effect/assets"
+  },
   "dependencies": {
     "@babel/runtime": "^7.25.0",
     "@effect/ui-native": "4.2.3",
