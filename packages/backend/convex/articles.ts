@@ -36,6 +36,7 @@ import { importLibraryActive } from "./lib/importJobs";
 import {
   annotationGeneration,
   annotationPublicationAllowed,
+  manualInputUsed,
 } from "./lib/manualAnnotations";
 import { STATUS_CHANGED } from "./lib/refusals";
 import { hasReadyArticleCommentary } from "./lib/sharedCommentary";
@@ -674,8 +675,8 @@ export const annotateAhead = mutation({
       const article = await ownedArticle(ctx, id, ctx.readerId);
       if (
         article?.extractionStatus === "extracted" &&
-        needsAnnotationStart(article) &&
-        !isReannotateClaimed(article)
+        !isReannotateClaimed(article) &&
+        (await startsOnOpen(ctx, article))
       )
         deferred.push(article);
     }
@@ -686,6 +687,12 @@ export const annotateAhead = mutation({
     return deferred.length;
   },
 });
+
+export async function startsOnOpen(ctx: MutationCtx, article: Doc<"articles">) {
+  return (
+    needsAnnotationStart(article) && !(await manualInputUsed(ctx, article))
+  );
+}
 
 export async function startAnnotation(
   ctx: MutationCtx,

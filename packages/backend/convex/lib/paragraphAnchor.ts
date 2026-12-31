@@ -249,7 +249,12 @@ export function anchorQuoteInHtml(
 export function anchorQuoteInParagraphs(
   paragraphs: readonly string[],
   quote: string,
-  options: { prefix?: string; suffix?: string; requireUnique?: boolean } = {},
+  options: {
+    prefix?: string;
+    suffix?: string;
+    requireUnique?: boolean;
+    minContext?: number;
+  } = {},
 ): AnchoredQuote | null {
   const target = normalizeQuoteText(quote);
   if (!target) return null;
@@ -260,7 +265,8 @@ export function anchorQuoteInParagraphs(
   const hasHints = Boolean(prefix || suffix);
 
   let best: AnchoredQuote | null = null;
-  let bestScore = -1;
+  let bestScore =
+    Math.min(options.minContext ?? 0, prefix.length + suffix.length) - 1;
   let tied = false;
 
   for (let i = 0; i < paragraphs.length; i++) {

@@ -216,3 +216,8 @@ export async function purgeManualAnnotations(ctx: MutationCtx, userId: string) {
   for (const row of rows) await ctx.db.delete(row._id);
   return rows.length;
 }
+
+export async function manualInputUsed(ctx: Db, article: Doc<"articles">) {
+  const state = await manualState(ctx, article._id);
+  return !!state && state.input === (await annotationInput(ctx, article));
+}

@@ -995,6 +995,99 @@ describe("reading on the original page", () => {
       margin: { status: "none" },
     });
     expect((await call("POST", "margin")).status).toBe(202);
+    await t.run(async (ctx) => {
+      const row = await ctx.db.query("manualAnnotationState").unique();
+      if (row) await ctx.db.patch(row._id, { status: "failed" });
+      await ctx.db.patch(articleId, { annotationStatus: "failed" });
+    });
+    expect(
+      await reader.mutation(api.articles.annotateAhead, {
+        articleIds: [articleId],
+      }),
+    ).toBe(0);
+    expect(await (await call("POST", "margin", ifDeferred)).json()).toEqual({
+      status: "failed",
+    });
+    expect((await call("POST", "margin")).status).toBe(202);
+    expect(
+      await t.run((ctx) => ctx.db.query("manualAnnotationState").unique()),
+    ).toMatchObject({ status: "queued", attempts: 3 });
+    await t.run(async (ctx) => {
+      const row = await ctx.db.query("manualAnnotationState").unique();
+      if (row) await ctx.db.patch(row._id, { status: "failed" });
+    });
+    const spent = () =>
+      t.run(async (ctx) =>
+        (await ctx.db.query("readerLimits").collect()).find(
+          (row) => row.bucket === "ai",
+        ),
+      );
+    const before = await spent();
+    expect((await call("POST", "margin")).status).toBe(409);
+    expect((await spent())?.count).toBe(before?.count);
+  });
+
+  it.each([
+    {
+      name: "a line break inside the passage",
+      html: "<p>First bell<br>rings here.</p><p>Second bell rings there.</p>",
+      content: "First bell rings here. Second bell rings there.",
+      text: "bell rings",
+      index: null,
+    },
+    {
+      name: "a passage outside the paragraphs",
+      html: "<div>Intro: the bell rings early.</div><p>Later, the bell rings late.</p>",
+      content: "Intro: the bell rings early. Later, the bell rings late.",
+      text: "the bell rings",
+      index: null,
+    },
+    {
+      name: "plain text that shows an entity",
+      html: undefined,
+      content: "Write &lt; in HTML.\n\nCheck 1 < 2.",
+      text: "&lt;",
+      index: 0,
+    },
+  ])("does not move a margin note to other words: $name", async (sample) => {
+    const { t, reader, readerLibraryId } = await secondReaderTest(modules);
+    const { token } = await reader.action(api.apiTokens.create, {
+      name: "Page",
+      reading: true,
+    });
+    const start = sample.content.indexOf(sample.text);
+    const articleId = await t.run(async (ctx) => {
+      const id = await ctx.db.insert("articles", {
+        userId: readerLibraryId,
+        title: "Bells",
+        guid: "bells",
+        url: ARTICLE.url,
+        content: sample.content,
+        contentHtml: sample.html,
+        extractionStatus: "extracted",
+        annotationStatus: "annotated",
+        createdAt: Date.now(),
+      });
+      await ctx.db.insert("annotations", {
+        articleId: id,
+        userId: readerLibraryId,
+        type: "cross_reference",
+        anchorText: sample.text,
+        anchorStartOffset: start,
+        anchorEndOffset: start + sample.text.length,
+        content: "An echo.",
+        relevanceScore: 1,
+        wasViewed: false,
+        wasDismissed: false,
+        createdAt: Date.now(),
+      });
+      return id;
+    });
+    const response = await pageRequest(t, token, articleId)("GET", "reading");
+    expect((await response.json()).margin.notes[0].anchor).toMatchObject({
+      text: sample.text,
+      paragraphIndex: sample.index,
+    });
   });
 
   it("places repeated text from stored offsets, hides dismissed notes and keeps retries on one row", async () => {

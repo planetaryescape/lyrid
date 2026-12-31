@@ -8,6 +8,7 @@ import {
   archiveForReader,
   restoreForReader,
   startAnnotation,
+  startsOnOpen,
 } from "./articles";
 import * as threads from "./companionThreads";
 import { articleHtml, paragraphHashes } from "./externalApi";
@@ -18,11 +19,11 @@ import {
   type QueryCtx,
 } from "./functions";
 import * as highlights from "./highlights";
-import { needsAnnotationStart } from "./lib/annotationPolicy";
 import { plainNoteHtml } from "./lib/appleBooksImport";
 import { SUMMARY_LEASE_MS, summaryState } from "./lib/fullSummaries";
 import {
   MANUAL_ANNOTATION_LEASE_MS,
+  manualInputUsed,
   manualLeaseActive,
   manualState,
 } from "./lib/manualAnnotations";
@@ -37,7 +38,7 @@ import { readerProviders } from "./lib/readerAI";
 import { changeSchema } from "./lib/readingApi";
 import { withText } from "./lib/sharedText";
 import { siteUrl } from "./lib/tokens";
-import { READER_LIMITS, spendReaderLimit } from "./limits";
+import { READER_LIMITS, refundReaderLimit, spendReaderLimit } from "./limits";
 import { recordForReader, wordKeyOf } from "./lookups";
 import { requestForReader } from "./manualAnnotations";
 import { isReannotateClaimed } from "./reannotateBackfill";
@@ -143,7 +144,10 @@ function presentation(article: Article) {
   const hash = paragraphHashes(paragraphs);
   const content = article.content ?? "";
   const joined = paragraphs.join(" ");
-  const plain = normalizeQuoteText(decodeHTML(content));
+  const encoded =
+    article.contentHtml !== undefined && normalizeQuoteText(content) !== joined;
+  const decode = (text: string) => (encoded ? decodeHTML(text) : text);
+  const plain = normalizeQuoteText(decode(content));
   const starts: number[] = [];
   let start = 0;
   for (const p of paragraphs) {
@@ -152,14 +156,14 @@ function presentation(article: Article) {
   }
 
   function place(text: string, offset?: number) {
-    const quote = normalizeQuoteText(decodeHTML(text));
+    const quote = normalizeQuoteText(decode(text));
     if (offset === undefined)
       return anchorQuoteInParagraphs(paragraphs, quote, {
         requireUnique: true,
       });
     if (plain === joined && quote) {
       const at =
-        normalizeQuoteText(decodeHTML(content.slice(0, offset + text.length)))
+        normalizeQuoteText(decode(content.slice(0, offset + text.length)))
           .length - quote.length;
       const paragraphIndex = starts.findLastIndex((pos) => pos <= at);
       if (paragraphIndex >= 0 && joined.startsWith(quote, at)) {
@@ -180,11 +184,12 @@ function presentation(article: Article) {
       }
     }
     return anchorQuoteInParagraphs(paragraphs, quote, {
-      prefix: decodeHTML(content.slice(Math.max(0, offset - 400), offset)),
-      suffix: decodeHTML(
+      prefix: decode(content.slice(Math.max(0, offset - 400), offset)),
+      suffix: decode(
         content.slice(offset + text.length, offset + text.length + 400),
       ),
       requireUnique: true,
+      minContext: 12,
     });
   }
   async function anchor(
@@ -331,7 +336,8 @@ async function marginFor(ctx: Db, article: Article) {
   const status = writingStatus(
     manualLeaseActive(state) ||
       isReannotateClaimed(article) ||
-      article.annotationStatus === "pending",
+      (article.annotationStatus === "pending" &&
+        !(await manualInputUsed(ctx, article))),
     failed,
     available,
   );
@@ -472,21 +478,22 @@ async function generate(ctx: MutationCtx, article: Article, summary: boolean) {
   if (current.status === "writing") return writing;
   if (current.status === "ready") return ready;
   if (!(await readerProviders(ctx, userId)).providers.length) return noService;
+  const paragraphs = summary ? extractParagraphs(articleHtml(article)) : [];
+  if (summary && (!paragraphs.length || paragraphs.length > 4000))
+    return unsupported;
   if (!(await spendReaderLimit(ctx, userId, "ai")))
     return {
       status: 429,
       body: { code: "rate_limited", error: READER_LIMITS.ai.message },
     };
   if (!summary) {
-    if (needsAnnotationStart(article)) {
+    if (await startsOnOpen(ctx, article)) {
       await startAnnotation(ctx, article);
       return writing;
     }
     const result = await requestForReader(ctx, { userId, articleId });
     return result === "unchanged" ? ready : writing;
   }
-  const paragraphs = extractParagraphs(articleHtml(article));
-  if (!paragraphs.length || paragraphs.length > 4000) return unsupported;
   const claim = await claimFullForReader(ctx, {
     userId,
     articleId,
@@ -542,7 +549,7 @@ export const change = internalMutation({
         if (
           input.operation === "POST margin" &&
           input.body?.ifDeferred &&
-          !needsAnnotationStart(article)
+          !(await startsOnOpen(ctx, article))
         ) {
           const { status } = await marginFor(ctx, article);
           return { status: 200, body: { status } };
@@ -558,7 +565,8 @@ export const change = internalMutation({
             error instanceof ConvexError ||
             (error instanceof Error &&
               error.message === "Summary attempt limit reached for this input")
-          )
+          ) {
+            await refundReaderLimit(ctx, userId, "ai", Date.now());
             return {
               status: 409,
               body: {
@@ -567,6 +575,7 @@ export const change = internalMutation({
                   "Lyrid could not start this request. Open the article in Lyrid to check your settings.",
               },
             };
+          }
           throw error;
         }
       }
