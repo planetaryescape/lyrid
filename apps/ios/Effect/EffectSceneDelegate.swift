@@ -21,7 +21,9 @@ final class EffectSceneDelegate: RCTDefaultReactNativeFactoryDelegate, UIWindowS
     factory.startReactNative(
       withModuleName: "LyridEffect",
       in: window,
-      initialProperties: [:],
+      initialProperties: [
+        "telemetry": ProcessInfo.processInfo.environment["LYRID_EFFECT_TELEMETRY"] == "1"
+      ],
       connectionOptions: connectionOptions
     )
   }

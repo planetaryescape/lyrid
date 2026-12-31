@@ -1,6 +1,6 @@
 # iOS Effect UI rewrite: technical specification
 
-Status: proposed, awaiting Plannotator approval.
+Status: approved in Plannotator round two, with full telemetry required. The owner selected the local stack for development.
 
 Inspected: 31 December 2026. Implementation worktree: `~/source/oss/worktrees/lyrid/effect-ui`, branch `feat/ios-effect-ui`, created from freshly fetched `origin/main` at `66b4ce393f85bec3b171c28dffdc2d65d7dea9b6`. Earlier source exploration used `45b18d29` on `feat/ios-reader-diagnostics`; verify its findings against the new baseline before each implementation slice. Effect source: `979c8d24160dbdd64ec33bcb7a384866bbb92bbb`. This is not a review of the latest PR #263 head.
 
@@ -21,7 +21,7 @@ Owner-confirmed choices: full Effect UI application, thin native capabilities, T
 
 The owner also requested atomic implementation commits and approval of this specification in Plannotator before implementation.
 
-This document supersedes the earlier exploratory HTML's hybrid-app recommendation. Everything below is proposed unless identified as current behavior or an owner-confirmed objective. Spec approval permits local implementation and its tests, not production database changes, backend deployment, TestFlight distribution or an App Store release.
+This document supersedes the earlier exploratory HTML's hybrid-app recommendation. The architecture and implementation sequence are approved; unverified compatibility and feature acceptance remain evidence gates. Spec approval permits local implementation and its tests, not production database changes, backend deployment, TestFlight distribution or an App Store release.
 
 ### Definition of a full rewrite
 
@@ -225,7 +225,7 @@ Observed versions:
 
 Proposed first build checkpoint: verify and pin a mutually compatible Effect/UI/native/toolchain set, using upstream's inspected versions as the starting candidate. Align Effect-dependent workspace packages only after checking their actual peer ranges. Do not force an incompatible override, mix nominal Effect service types across two runtimes, or silently upgrade Alchemy/backend dependencies to make the mobile app compile. A peer conflict is a checkpoint failure to resolve explicitly.
 
-Retain the XcodeGen-managed project and the unmodified Swift reference target/scheme. Add a separate Effect app target/scheme, provisionally `LyridEffect`, with display name `Lyrid Effect`. Integrate the Fabric/Hermes host, native UI pod and Metro/Vite release bundle into that target. Do not regenerate the project with Expo prebuild as the default.
+Retain the XcodeGen-managed project and the unmodified Swift reference target/scheme. Add a separate XcodeGen-managed Effect project and app target/scheme, `LyridEffect`, with display name `Lyrid Effect`. Separate projects keep CocoaPods' React Native metadata and privacy aggregation hooks away from the Swift reference targets. Integrate the Fabric/Hermes host, native UI pod and Metro/Vite release bundle into the Effect target. Do not regenerate the project with Expo prebuild as the default.
 
 The two apps must install side by side on one simulator/device:
 
@@ -643,7 +643,9 @@ Use existing numeric-only local diagnostics/signposts/MetricKit. No invented ben
 - Allowlist operation names, finite outcome/error tags, timing/size/count measurements and lifecycle events only, following the current local diagnostics policy.
 - Do not export titles, URLs, selected passages, notes, credentials, licensed text or arbitrary error causes. Diagnostic message/replay logs are disabled or explicitly sanitized for sensitive features.
 - Keep final-failure reporting at the workflow boundary; do not log every retry as a separate incident.
-- Preserve existing local-only collection. No external exporter/analytics SDK or destination change is authorized by this spec.
+- Approval requires full structured tracing, logs and metrics through Effect-native instrumentation. For development, export to the selected local stack only: Tempo traces, Loki logs and Prometheus metrics. Export is explicitly enabled by the host, with allowlisted serialized payloads, bounded queues and a bounded lifecycle flush. This does not authorize hosted reporting, analytics, replay, profiling or production activation.
+- Retrieve a known operation from each enabled backend. Captured request bytes and healthy collectors alone are not delivery proof. Verify correlation, failure/privacy behavior and exporter unavailability through real Effect seams.
+- Measure release artifact contributions separately: native executable/frameworks, Hermes bytecode, bundled resources and optional downloaded models. A development Metro bundle is not release-size evidence.
 
 ## 10. Implementation milestones and atomic commits
 
@@ -673,7 +675,7 @@ If the pinned runtime cannot satisfy release packaging or the native paragraph/d
 
 ## 11. Remaining decisions and evidence limits
 
-- Full Effect-first ownership, native capability boundary, TextKit paragraph rendering, direct authenticated transport, clean origin-default worktree, atomic commits, separate binaries and Mac simulator use are owner-confirmed. The revised overall specification is still awaiting Plannotator approval.
+- Full Effect-first ownership, native capability boundary, TextKit paragraph rendering, direct authenticated transport, clean origin-default worktree, atomic commits, separate binaries and Mac simulator use are owner-confirmed. Plannotator round two approved the revised specification with full telemetry; the owner subsequently selected the local development stack.
 - The worktree baseline is freshly fetched `origin/main` at the commit recorded above. Earlier source findings must be checked against it. Reconcile later product changes into the parity ledger rather than silently missing them or importing unrelated branch history.
 - Direct session/renewal/discovery and all self-hosted/passkey cases are unproven until the authenticated feasibility checkpoint. If minimal server support is needed, present the exact change; no hidden-browser fallback, new auth system, schema migration or production deployment is implied.
 - Separate binary identities do not automatically inherit associated-domain/passkey authorization or signing registration. Stop for the owner if an authorized test setup cannot provide them; do not bypass the platform's checks.

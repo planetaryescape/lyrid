@@ -4,6 +4,7 @@ final class RuntimeJourneys: XCTestCase {
   @MainActor
   func testNativeControlNavigationAndForegroundRestore() {
     let app = XCUIApplication()
+    app.launchEnvironment["LYRID_EFFECT_TELEMETRY"] = "1"
     app.launch()
     XCTAssertTrue(app.buttons["Check runtime"].waitForExistence(timeout: 30))
     app.buttons["Check runtime"].tap()

@@ -1,6 +1,6 @@
 import { Native } from "@effect/ui-native";
 import { AppState, Button, SafeArea } from "@effect/ui-native/kit";
-import { Effect, Schema } from "effect";
+import { Effect, Metric, Schema } from "effect";
 import { Command, Router, UiSchema } from "effect/ui";
 import { AppRoute } from "./Routes";
 
@@ -12,8 +12,18 @@ const Message = UiSchema.TaggedEnum({
   OpenBuild: {},
 });
 
+const checks = Metric.counter("lyrid.runtime.checks");
+const duration = Metric.timer("lyrid.runtime.duration", {
+  boundaries: [0.1, 0.5, 1, 5, 10, 50, 100, 500],
+});
 const check = Effect.fnUntraced(function* () {
-  const state = yield* AppState.get;
+  const [elapsed, state] = yield* Effect.timed(AppState.get);
+  yield* Metric.update(checks, 1);
+  yield* Metric.update(duration, elapsed);
+  yield* Effect.annotateCurrentSpan("outcome", "success");
+  yield* Effect.logInfo("runtime.checked").pipe(
+    Effect.annotateLogs({ outcome: "success" }),
+  );
   return Message.Checked({ state });
 });
 const CheckRuntime = Command.make("App.checkRuntime", {}, check);

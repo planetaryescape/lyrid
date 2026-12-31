@@ -14,7 +14,7 @@ While editing:
 
 ```sh
 bun run --cwd apps/ios typecheck
-bun run --cwd apps/ios test test/RuntimeScreen.test.ts test/AppRoot.test.ts
+bun run --cwd apps/ios test test/RuntimeScreen.test.ts test/AppRoot.test.ts test/Telemetry.test.ts
 ```
 
 The native Vitest adapter requires `flow-remove-types` and `sucrase` to load React Native's Flow-annotated JavaScript. These are development dependencies, not app runtime code.
@@ -53,3 +53,31 @@ xcodebuild test-without-building \
 ```
 
 Hosted native buttons expose their visible accessibility labels. The native journey selects those labels; Play tests use the wrapper test IDs.
+
+## Local telemetry
+
+The native host enables export only when `LYRID_EFFECT_TELEMETRY=1`. The journey sets this explicitly. The selected local destinations are:
+
+| Signal | Endpoint |
+| --- | --- |
+| Traces | `http://127.0.0.1:14318/v1/traces` |
+| Logs | `http://127.0.0.1:14320/v1/logs` |
+| Metrics | `http://127.0.0.1:9090/api/v1/otlp/v1/metrics` |
+
+Loopback addresses apply to the Mac simulator, not a physical phone or container. No shared secret, hosted exporter, Sentry SDK, replay or profiling is installed.
+
+Development uses parent-aware 100% tracing for this low-volume checkpoint. Each signal has a 256-item pending queue, batches of 64 and one in-flight export. The exporter interval is two seconds; background/lifecycle flush and scoped shutdown have a 500 ms budget. Suspension or process termination can still lose telemetry.
+
+The runtime check records a logical check count, native state-read duration and a success event. The UI Command owns its operation span; its internal handler does not create a duplicate span. Privacy serialization projects reviewed names and finite attributes, strips exception events and arbitrary causes, and preserves trace/log correlation. The captured-request test injects synthetic private text and nested provider failures to verify they do not leave the process.
+
+On 31 December 2026, the packaged Release journey passed navigation and background/foreground restoration. Its `runtime.checked` log and single `App.checkRuntime` span were retrieved from Loki and Tempo with matching trace ID `bb3c8d050cdfd295d4bc8ce6c9fdfcf0` and span ID `b38d5128d4b2aa58`; Prometheus returned `lyrid_runtime_checks=1` and one duration observation. This verifies the local native transport path, not every future feature's telemetry.
+
+## Size evidence
+
+Report native executable/framework bytes, Hermes bytecode, other bundled resources and downloaded models separately. Simulator artifacts include simulator architectures and are not App Store download-size estimates. This scaffold bundles no dictionaries, voices or models; that is not feature parity or a final app-size result. A physical-device Release archive and the feature-complete resource budget remain gates.
+
+## Tooling references
+
+- [Effect language service supported versions and non-patching execution](https://github.com/Effect-TS/tsgo).
+- [Mattia Manzati's explanation of invoking patched `tsrs` without modifying package stores](https://github.com/Effect-TS/tsgo/issues/883).
+- [TSRS usage and conformance](https://github.com/oxc-project/tsrs).
