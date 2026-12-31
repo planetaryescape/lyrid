@@ -5,7 +5,7 @@ public protocol DeviceOwnerAuthContext: AnyObject {
   func evaluatePolicy(
     _ policy: LAPolicy,
     localizedReason: String,
-    reply: @escaping (Bool, Error?) -> Void
+    reply: @escaping @Sendable (Bool, Error?) -> Void
   )
   func invalidate()
 }

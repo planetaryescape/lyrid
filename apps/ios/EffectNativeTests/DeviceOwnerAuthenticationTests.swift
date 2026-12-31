@@ -203,7 +203,7 @@ final class DeviceOwnerAuthenticationTests: XCTestCase {
         let dict = value as? [String: Any]
         XCTAssertEqual(dict?["kind"] as? String, "rejected")
         XCTAssertEqual(dict?["reason"] as? String, "unavailable")
-        XCTAssertEqual(Set(dict?.keys ?? []), Set(["kind", "reason"]))
+        XCTAssertEqual(Set((dict ?? [:]).keys), Set(["kind", "reason"]))
         completed.fulfill()
       },
       reject: { _, _, _ in
@@ -236,20 +236,20 @@ final class DeviceOwnerAuthenticationTests: XCTestCase {
 }
 
 private final class FakeAuthContext: DeviceOwnerAuthContext {
-  private let handler: ((LAPolicy, String, @escaping (Bool, Error?) -> Void) -> Void)?
-  private var pendingReply: ((Bool, Error?) -> Void)?
+  private let handler: ((LAPolicy, String, @escaping @Sendable (Bool, Error?) -> Void) -> Void)?
+  private var pendingReply: (@Sendable (Bool, Error?) -> Void)?
   private(set) var evaluatedPolicy: LAPolicy?
   private(set) var evaluatedReason: String?
   private(set) var invalidateCount = 0
 
-  init(handler: ((LAPolicy, String, @escaping (Bool, Error?) -> Void) -> Void)? = nil) {
+  init(handler: ((LAPolicy, String, @escaping @Sendable (Bool, Error?) -> Void) -> Void)? = nil) {
     self.handler = handler
   }
 
   func evaluatePolicy(
     _ policy: LAPolicy,
     localizedReason: String,
-    reply: @escaping (Bool, Error?) -> Void
+    reply: @escaping @Sendable (Bool, Error?) -> Void
   ) {
     evaluatedPolicy = policy
     evaluatedReason = localizedReason
