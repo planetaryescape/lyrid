@@ -164,6 +164,26 @@ export class AuthStorageError extends Schema.TaggedError<
   reason: Schema.Literals(["unavailable", "corrupt"]),
 }) {}
 
+export class OfflineUnlockRejected extends Schema.TaggedError<
+  OfflineUnlockRejected,
+  { readonly brand: unique symbol }
+>()("Auth.OfflineUnlockRejected", {
+  reason: Schema.Literals([
+    "unavailable",
+    "cancelled",
+    "failed",
+    "in_progress",
+    "no_snapshot",
+    "snapshot_changed",
+  ]),
+}) {}
+
+export type OfflineUnlockError =
+  | OfflineUnlockRejected
+  | SessionRequired
+  | AuthScopeChanged
+  | AuthStorageError;
+
 export type ReaderResolutionError =
   | SessionRevoked
   | AuthOffline
@@ -267,15 +287,15 @@ export type SignInOutcome =
 export type RestoreOutcome =
   | { readonly _tag: "Authenticated"; readonly scope: AccountScope }
   | {
-      readonly _tag: "LocallyUnlockedOffline";
-      readonly reader: OfflineReaderSnapshot;
-      readonly epoch: SessionEpoch;
-    }
-  | {
       readonly _tag: "SignedOut";
       readonly reason: "initial" | "revoked" | "reader_refused";
       readonly epoch: SessionEpoch;
     };
+
+export type OfflineUnlockOutcome = Extract<
+  AuthState,
+  { readonly _tag: "LocallyUnlockedOffline" }
+>;
 
 export type SignOutOutcome = {
   readonly _tag: "SignedOut";

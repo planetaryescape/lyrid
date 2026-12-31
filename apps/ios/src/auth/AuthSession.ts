@@ -14,6 +14,7 @@ import {
   PubSub,
   Redacted,
   Ref,
+  Schema,
   Semaphore,
   Stream,
 } from "effect";
@@ -29,6 +30,9 @@ import {
   INITIAL_SESSION_EPOCH,
   nextSessionEpoch,
   OfflineReaderSnapshot,
+  type OfflineUnlockError,
+  type OfflineUnlockOutcome,
+  OfflineUnlockRejected,
   type RestoreError,
   type RestoreOutcome,
   sameAccountScope,
@@ -77,8 +81,12 @@ export interface AuthSessionInterface {
   readonly currentScope: Effect.Effect<AccountScope, SessionRequired>;
   /** Bounded stream of lifecycle transitions and token renewals. */
   readonly changes: Stream.Stream<SessionEvent>;
-  /** Restores an active session or falls back to local offline unlock when unreachable. */
+  /** Restores an active session, leaving offline downloads locked when unreachable. */
   readonly restore: Effect.Effect<RestoreOutcome, RestoreError>;
+  readonly unlockOffline: Effect.Effect<
+    OfflineUnlockOutcome,
+    OfflineUnlockError
+  >;
   /** Signs in against the active server using an existing Better Auth flow. */
   readonly signIn: (
     input: SignInInput,
@@ -108,6 +116,18 @@ export class AuthSession extends Context.Service<
   AuthSessionInterface
 >()("@lyrid/ios/AuthSession") {}
 
+export class DeviceOwnerAuthentication extends Context.Service<
+  DeviceOwnerAuthentication,
+  {
+    readonly evaluatePolicy: (request: {
+      readonly policy: "deviceOwnerAuthentication";
+      readonly localizedReason: string;
+    }) => Effect.Effect<boolean, OfflineUnlockRejected>;
+  }
+>()("@lyrid/ios/DeviceOwnerAuthentication") {}
+
+const sameOfflineReader = Schema.toEquivalence(OfflineReaderSnapshot);
+
 const EVENT_BUFFER_CAPACITY = 64;
 const operationsMetric = Metric.counter("lyrid.auth.operations");
 const renewalsMetric = Metric.counter("lyrid.auth.token_renewals");
@@ -117,6 +137,7 @@ const durationMetric = Metric.timer("lyrid.auth.duration", {
 
 type AuthOperationName =
   | "restore"
+  | "unlockOffline"
   | "signIn"
   | "acquireToken"
   | "signOut"
@@ -126,10 +147,14 @@ type ObservedAuthError =
   | SignInError
   | RestoreError
   | AcquireTokenError
+  | OfflineUnlockError
   | SignOutError;
 
 interface SessionRuntime {
   readonly transport: PrivateAuthTransportInterface;
+  readonly deviceOwnerAuthentication: Option.Option<
+    DeviceOwnerAuthentication["Service"]
+  >;
   readonly protocolOptions: AuthProtocolOptions;
   readonly events: PubSub.PubSub<SessionEvent>;
   readonly commitLock: Semaphore.Semaphore;
@@ -138,6 +163,7 @@ interface SessionRuntime {
   readonly stateRef: Ref.Ref<AuthInternalState>;
   readonly workers: FiberMap.FiberMap<number, void>;
   invalidateRestore: Effect.Effect<void>;
+  unlockingOffline: boolean;
 }
 
 const cancelRenewal = (rt: SessionRuntime, id: Option.Option<number>) =>
@@ -180,6 +206,7 @@ function classifyOutcome<A>(
           "Auth.Offline": () => "failure" as const,
           "Auth.ProtocolError": () => "failure" as const,
           "Auth.StorageError": () => "failure" as const,
+          "Auth.OfflineUnlockRejected": () => "refused" as const,
         }),
       );
     },
@@ -554,35 +581,119 @@ const restoreFromOfflineUnderLock = Effect.fnUntraced(function* (
   }
   const handle = sessionHandleFor(server);
   const cached = yield* rt.transport.readOfflineReader(handle);
-  if (
-    Option.isSome(cached) &&
-    cached.value.serverOrigin === server.serverOrigin &&
-    cached.value.sessionHandle === handle
-  ) {
-    yield* commitStateUnderLock(rt, {
-      auth: {
-        _tag: "LocallyUnlockedOffline",
-        server,
-        reader: cached.value,
-        epoch,
-      },
-      epoch,
-      cachedJwt: Option.none(),
-      inflightRenewal: Option.none(),
-    });
-    return {
-      _tag: "LocallyUnlockedOffline",
-      reader: cached.value,
-      epoch,
-    } satisfies RestoreOutcome;
-  }
   yield* commitStateUnderLock(rt, {
     auth: signedOut(server, epoch, "initial"),
     epoch,
     cachedJwt: Option.none(),
     inflightRenewal: Option.none(),
   });
+  if (
+    Option.isSome(cached) &&
+    cached.value.serverOrigin === server.serverOrigin &&
+    cached.value.sessionHandle === handle
+  ) {
+    return {
+      _tag: "SignedOut",
+      reason: "initial",
+      epoch,
+    } satisfies RestoreOutcome;
+  }
   return yield* err;
+});
+
+const runUnlockOffline = Effect.fnUntraced(function* (rt: SessionRuntime) {
+  return yield* Effect.uninterruptibleMask((restore) =>
+    Effect.gen(function* () {
+      const authenticator = rt.deviceOwnerAuthentication;
+      if (Option.isNone(authenticator)) {
+        return yield* new OfflineUnlockRejected({ reason: "unavailable" });
+      }
+      const attempt = yield* atomic(
+        rt,
+        Effect.gen(function* () {
+          const cur = yield* Ref.get(rt.stateRef);
+          if (cur.auth._tag !== "SignedOut" || cur.auth.reason !== "initial") {
+            return yield* sessionRequiredFrom(cur.auth);
+          }
+          if (rt.unlockingOffline) {
+            return yield* new OfflineUnlockRejected({ reason: "in_progress" });
+          }
+          const server = cur.auth.server;
+          const handle = sessionHandleFor(server);
+          const reader = yield* rt.transport.readOfflineReader(handle);
+          if (
+            Option.isNone(reader) ||
+            reader.value.serverOrigin !== server.serverOrigin ||
+            reader.value.sessionHandle !== handle
+          ) {
+            return yield* new OfflineUnlockRejected({ reason: "no_snapshot" });
+          }
+          rt.unlockingOffline = true;
+          return { epoch: cur.epoch, server, handle, reader: reader.value };
+        }),
+      );
+      return yield* Effect.gen(function* () {
+        const approved = yield* restore(
+          authenticator.value.evaluatePolicy({
+            policy: "deviceOwnerAuthentication",
+            localizedReason: "Read your account downloads offline",
+          }),
+        );
+        if (!approved) {
+          return yield* new OfflineUnlockRejected({ reason: "failed" });
+        }
+        return yield* atomic(
+          rt,
+          Effect.gen(function* () {
+            const cur = yield* Ref.get(rt.stateRef);
+            if (
+              cur.epoch !== attempt.epoch ||
+              cur.auth.server.serverOrigin !== attempt.server.serverOrigin ||
+              sessionHandleFor(cur.auth.server) !== attempt.handle
+            ) {
+              return yield* new AuthScopeChanged({
+                reason: scopeChangeReasonFrom(
+                  cur.auth,
+                  attempt.server.serverOrigin,
+                ),
+              });
+            }
+            const reader = yield* rt.transport.readOfflineReader(
+              attempt.handle,
+            );
+            if (
+              Option.isNone(reader) ||
+              !sameOfflineReader(reader.value, attempt.reader)
+            ) {
+              return yield* new OfflineUnlockRejected({
+                reason: "snapshot_changed",
+              });
+            }
+            yield* restore(Effect.void);
+            const auth: OfflineUnlockOutcome = {
+              _tag: "LocallyUnlockedOffline",
+              server: attempt.server,
+              reader: reader.value,
+              epoch: attempt.epoch,
+            };
+            yield* commitStateUnderLock(rt, {
+              ...cur,
+              auth,
+              cachedJwt: Option.none(),
+              inflightRenewal: Option.none(),
+            });
+            return auth;
+          }),
+        );
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            rt.unlockingOffline = false;
+          }),
+        ),
+      );
+    }),
+  );
 });
 
 const runRestore = Effect.fnUntraced(function* (rt: SessionRuntime) {
@@ -1085,6 +1196,9 @@ export function makeAuthSessionLayer(
     AuthSession,
     Effect.gen(function* () {
       const transport = yield* PrivateAuthTransport;
+      const deviceOwnerAuthentication = yield* Effect.serviceOption(
+        DeviceOwnerAuthentication,
+      );
       const events = yield* PubSub.sliding<SessionEvent>(EVENT_BUFFER_CAPACITY);
       yield* Effect.addFinalizer(() => PubSub.shutdown(events));
 
@@ -1099,6 +1213,7 @@ export function makeAuthSessionLayer(
 
       const rt: SessionRuntime = {
         transport,
+        deviceOwnerAuthentication,
         protocolOptions,
         events,
         commitLock,
@@ -1107,6 +1222,7 @@ export function makeAuthSessionLayer(
         stateRef,
         workers,
         invalidateRestore: Effect.void,
+        unlockingOffline: false,
       };
       const renewer = makeTokenRenewer({
         stateRef,
@@ -1136,6 +1252,7 @@ export function makeAuthSessionLayer(
         ),
         changes: Stream.fromPubSub(events),
         restore: observe("restore", restore),
+        unlockOffline: observe("unlockOffline", runUnlockOffline(rt)),
         signIn: (input) =>
           observe(
             "signIn",

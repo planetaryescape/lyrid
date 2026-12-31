@@ -9,6 +9,7 @@ import {
   Exit,
   Fiber,
   Layer,
+  Match,
   Metric,
   Option,
   Queue,
@@ -16,6 +17,7 @@ import {
   Schema,
   Scope,
   Stream,
+  Struct,
 } from "effect";
 import {
   FetchHttpClient,
@@ -34,6 +36,7 @@ import {
   AuthScopeChanged,
   AuthStorageError,
   type OfflineReaderSnapshot,
+  OfflineUnlockRejected,
   ReaderId,
   type SessionEvent,
   type SessionHandle,
@@ -43,6 +46,7 @@ import {
 } from "../src/auth/AuthModels";
 import {
   AuthSession,
+  DeviceOwnerAuthentication,
   type AuthSessionOptions,
   makeAuthSessionLayer,
 } from "../src/auth/AuthSession";
@@ -200,6 +204,9 @@ function makeFixture(
     | undefined;
   let clearCredsError: AuthStorageError | undefined;
   let readOfflineError: AuthStorageError | undefined;
+  let readOfflineHook:
+    | PrivateAuthTransportInterface["readOfflineReader"]
+    | undefined;
   let readerOverride:
     | PrivateAuthTransportInterface["resolveReader"]
     | undefined;
@@ -415,10 +422,12 @@ function makeFixture(
               : Option.none<AdmittedReader>();
           }),
 
-    readOfflineReader: (h) =>
-      readOfflineError !== undefined
+    readOfflineReader: (h) => {
+      if (readOfflineHook !== undefined) return readOfflineHook(h);
+      return readOfflineError !== undefined
         ? Effect.fail(readOfflineError)
-        : Effect.sync(() => Option.fromNullishOr(offline.get(h))),
+        : Effect.sync(() => Option.fromNullishOr(offline.get(h)));
+    },
     writeOfflineReader: (h, r) =>
       writeOfflineHook !== undefined
         ? writeOfflineHook(h, r)
@@ -488,6 +497,9 @@ function makeFixture(
     setReadOfflineError: (err: AuthStorageError | undefined) => {
       readOfflineError = err;
     },
+    setReadOfflineHook: (hook: typeof readOfflineHook) => {
+      readOfflineHook = hook;
+    },
     setReaderOverride: (override: typeof readerOverride) => {
       readerOverride = override;
     },
@@ -502,6 +514,16 @@ const makeAuthLayer = (
   fixture: ReturnType<typeof makeFixture>,
   options: AuthSessionOptions = { maxReadRetries: 0 },
 ) => makeAuthSessionLayer(server, options).pipe(Layer.provide(fixture.layer));
+
+const offlineSnapshotFor = (
+  server: DiscoveredServer,
+): OfflineReaderSnapshot => ({
+  serverOrigin: server.serverOrigin,
+  sessionHandle: sessionHandleFor(server),
+  readerId: ReaderId.make("default_user"),
+  isOwner: true,
+  lastVerifiedAtMs: 1_700_000_000_000,
+});
 
 const startLoopback = (
   handler: (
@@ -528,6 +550,380 @@ const startLoopback = (
   );
 
 describe("AuthSession", () => {
+  it.effect(
+    "restores offline locked without prompting and unlocks only local downloads",
+    () =>
+      Effect.gen(function* () {
+        const server = yield* makeServer("https://read.example.org");
+        const handle = sessionHandleFor(server);
+        const fixture = makeFixture([server]);
+        const snapshot = offlineSnapshotFor(server);
+        fixture.writeOfflineDirect(handle, snapshot);
+        let prompts = 0;
+        const deviceOwner = Layer.succeed(DeviceOwnerAuthentication, {
+          evaluatePolicy: (request) =>
+            Effect.sync(() => {
+              expect(request).toEqual({
+                policy: "deviceOwnerAuthentication",
+                localizedReason: "Read your account downloads offline",
+              });
+              prompts += 1;
+              return true;
+            }),
+        });
+        yield* Effect.gen(function* () {
+          const auth = yield* AuthSession;
+          fixture.overrideNext(AUTH_PATHS.getSession, networkFail);
+          expect(yield* auth.restore).toMatchObject({
+            _tag: "SignedOut",
+            reason: "initial",
+          });
+          expect(yield* auth.currentState).not.toHaveProperty("reader");
+          expect(prompts).toBe(0);
+          expect(yield* Effect.flip(auth.currentScope)).toEqual(
+            new SessionRequired({ reason: "signed_out" }),
+          );
+          const requests = fixture.count(AUTH_PATHS.getSession);
+          const unlocked = yield* auth.unlockOffline;
+          expect(unlocked).toMatchObject({
+            _tag: "LocallyUnlockedOffline",
+            reader: snapshot,
+          });
+          expect(yield* auth.currentState).toEqual(unlocked);
+          expect(prompts).toBe(1);
+          expect(yield* Effect.flip(auth.currentScope)).toEqual(
+            new SessionRequired({ reason: "offline_unlock_only" }),
+          );
+          expect(yield* Effect.flip(auth.acquireToken())).toEqual(
+            new SessionRequired({ reason: "offline_unlock_only" }),
+          );
+          expect(fixture.count(AUTH_PATHS.getSession)).toBe(requests);
+          expect(fixture.count(AUTH_PATHS.convexToken)).toBe(0);
+          expect(fixture.cookie(handle)).toBeUndefined();
+          yield* auth.signIn(emailSignIn());
+          expect((yield* auth.currentState)._tag).toBe("Authenticated");
+          expect(yield* Effect.flip(auth.unlockOffline)).toBeInstanceOf(
+            SessionRequired,
+          );
+          expect(prompts).toBe(1);
+        }).pipe(
+          Effect.provide(
+            makeAuthLayer(server, fixture).pipe(Layer.provide(deviceOwner)),
+          ),
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  for (const snapshotState of [
+    "missing",
+    "origin",
+    "handle",
+    "storage",
+  ] as const) {
+    it.effect(
+      `does not prompt without a readable matching offline snapshot: ${snapshotState}`,
+      () =>
+        Effect.gen(function* () {
+          const server = yield* makeServer("https://read.example.org");
+          const other = yield* makeServer("https://other.example.org");
+          const fixture = makeFixture([server, other]);
+          const snapshot = offlineSnapshotFor(server);
+          const handle = sessionHandleFor(server);
+          const unavailable = new AuthStorageError({ reason: "unavailable" });
+          if (snapshotState !== "missing") {
+            fixture.writeOfflineDirect(
+              handle,
+              Struct.assign(snapshot, {
+                serverOrigin:
+                  snapshotState === "origin"
+                    ? other.serverOrigin
+                    : server.serverOrigin,
+                sessionHandle:
+                  snapshotState === "handle" ? sessionHandleFor(other) : handle,
+              }),
+            );
+          }
+          if (snapshotState === "storage")
+            fixture.setReadOfflineError(unavailable);
+          let prompts = 0;
+          const deviceOwner = Layer.succeed(DeviceOwnerAuthentication, {
+            evaluatePolicy: () =>
+              Effect.sync(() => {
+                prompts += 1;
+                return true;
+              }),
+          });
+          yield* Effect.gen(function* () {
+            const auth = yield* AuthSession;
+            expect(yield* Effect.flip(auth.unlockOffline)).toEqual(
+              snapshotState === "storage"
+                ? unavailable
+                : new OfflineUnlockRejected({ reason: "no_snapshot" }),
+            );
+            expect(prompts).toBe(0);
+            expect((yield* auth.currentState)._tag).toBe("SignedOut");
+            expect(fixture.count(AUTH_PATHS.getSession)).toBe(0);
+          }).pipe(
+            Effect.provide(
+              makeAuthLayer(server, fixture).pipe(Layer.provide(deviceOwner)),
+            ),
+          );
+        }).pipe(Effect.scoped),
+    );
+  }
+
+  it.effect(
+    "honors interruption after proof while rechecking the saved snapshot",
+    () =>
+      Effect.gen(function* () {
+        const server = yield* makeServer("https://read.example.org");
+        const handle = sessionHandleFor(server);
+        const fixture = makeFixture([server]);
+        const snapshot = offlineSnapshotFor(server);
+        fixture.writeOfflineDirect(handle, snapshot);
+        const rechecking = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        let reads = 0;
+        fixture.setReadOfflineHook(() =>
+          Effect.gen(function* () {
+            reads += 1;
+            if (reads === 2) {
+              yield* Deferred.succeed(rechecking, undefined);
+              yield* Deferred.await(release);
+            }
+            return Option.some(snapshot);
+          }),
+        );
+        yield* Effect.gen(function* () {
+          const auth = yield* AuthSession;
+          const pending = yield* Effect.forkScoped(auth.unlockOffline);
+          yield* Deferred.await(rechecking);
+          const cancelling = yield* Effect.forkScoped(
+            Fiber.interrupt(pending),
+            { startImmediately: true },
+          );
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.join(cancelling);
+          expect((yield* auth.currentState)._tag).toBe("SignedOut");
+          expect(fixture.offline(handle)).toEqual(snapshot);
+          expect((yield* auth.unlockOffline)._tag).toBe(
+            "LocallyUnlockedOffline",
+          );
+        }).pipe(
+          Effect.provide(
+            makeAuthLayer(server, fixture).pipe(
+              Layer.provide(
+                Layer.succeed(DeviceOwnerAuthentication, {
+                  evaluatePolicy: () => Effect.succeed(true),
+                }),
+              ),
+            ),
+          ),
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  for (const failure of [
+    "absent",
+    "cancelled",
+    "unavailable",
+    "failed",
+    "false",
+    "interrupted",
+  ] as const) {
+    it.effect(
+      `keeps offline downloads locked and preserves the retry hint: ${failure}`,
+      () =>
+        Effect.gen(function* () {
+          const server = yield* makeServer("https://read.example.org");
+          const handle = sessionHandleFor(server);
+          const fixture = makeFixture([server]);
+          const snapshot = offlineSnapshotFor(server);
+          fixture.writeOfflineDirect(handle, snapshot);
+          const started = yield* Deferred.make<void>();
+          let retry = false;
+          const deviceOwner = Layer.succeed(DeviceOwnerAuthentication, {
+            evaluatePolicy: () =>
+              Effect.gen(function* () {
+                if (retry) return true;
+                yield* Deferred.succeed(started, undefined);
+                if (failure === "interrupted") return yield* Effect.never;
+                if (failure === "false") return false;
+                return yield* new OfflineUnlockRejected({
+                  reason: failure === "absent" ? "unavailable" : failure,
+                });
+              }),
+          });
+          const authLayer = makeAuthLayer(server, fixture);
+          yield* Effect.gen(function* () {
+            const auth = yield* AuthSession;
+            fixture.overrideNext(AUTH_PATHS.getSession, networkFail);
+            yield* auth.restore;
+            if (failure === "interrupted") {
+              const pending = yield* Effect.forkScoped(auth.unlockOffline);
+              yield* Deferred.await(started);
+              yield* Fiber.interrupt(pending);
+            } else {
+              const reason = failure === "false" ? "failed" : failure;
+              expect(yield* Effect.flip(auth.unlockOffline)).toEqual(
+                new OfflineUnlockRejected({
+                  reason: reason === "absent" ? "unavailable" : reason,
+                }),
+              );
+            }
+            expect(yield* auth.currentState).toMatchObject({
+              _tag: "SignedOut",
+              reason: "initial",
+            });
+            expect(yield* auth.currentState).not.toHaveProperty("reader");
+            expect(fixture.offline(handle)).toEqual(snapshot);
+            retry = true;
+            if (failure !== "absent") {
+              expect((yield* auth.unlockOffline)._tag).toBe(
+                "LocallyUnlockedOffline",
+              );
+            }
+            yield* auth.signOut;
+            expect(fixture.offline(handle)).toBeUndefined();
+            expect((yield* auth.currentState)._tag).toBe("SignedOut");
+          }).pipe(
+            Effect.provide(
+              failure === "absent"
+                ? authLayer
+                : authLayer.pipe(Layer.provide(deviceOwner)),
+            ),
+          );
+        }).pipe(Effect.scoped),
+    );
+  }
+
+  for (const race of [
+    "signout",
+    "switch",
+    "switch_back",
+    "sign_in",
+    "restore",
+    "reader",
+    "verified_at",
+    "owner",
+    "origin",
+    "handle",
+    "removed",
+  ] as const) {
+    it.effect(`rejects stale device-owner proof after ${race}`, () =>
+      Effect.gen(function* () {
+        const server = yield* makeServer("https://read.example.org");
+        const other = yield* makeServer("https://other.example.org");
+        const handle = sessionHandleFor(server);
+        const fixture = makeFixture([server, other], {
+          users: [
+            DEFAULT_USER,
+            {
+              ...DEFAULT_USER,
+              email: "other@example.org",
+              userId: "user_2",
+              readerId: "other_reader",
+            },
+          ],
+        });
+        const snapshot = offlineSnapshotFor(server);
+        fixture.writeOfflineDirect(handle, snapshot);
+        const started = yield* Deferred.make<void>();
+        const approved = yield* Deferred.make<boolean>();
+        let prompts = 0;
+        const deviceOwner = Layer.succeed(DeviceOwnerAuthentication, {
+          evaluatePolicy: () =>
+            Effect.gen(function* () {
+              prompts += 1;
+              yield* Deferred.succeed(started, undefined);
+              return yield* Deferred.await(approved);
+            }),
+        });
+        yield* Effect.gen(function* () {
+          const auth = yield* AuthSession;
+          const pending = yield* Effect.forkScoped(
+            Effect.exit(auth.unlockOffline),
+          );
+          yield* Deferred.await(started);
+          expect(yield* Effect.flip(auth.unlockOffline)).toEqual(
+            new OfflineUnlockRejected({ reason: "in_progress" }),
+          );
+          expect(prompts).toBe(1);
+          yield* Match.value(race).pipe(
+            Match.when("signout", () => auth.signOut),
+            Match.when("switch", () => auth.switchServer(other)),
+            Match.when("switch_back", () =>
+              auth
+                .switchServer(other)
+                .pipe(Effect.andThen(auth.switchServer(server))),
+            ),
+            Match.when("sign_in", () =>
+              auth.signIn(emailSignIn("other@example.org")),
+            ),
+            Match.when("restore", () =>
+              Effect.gen(function* () {
+                fixture.overrideNext(AUTH_PATHS.getSession, networkFail);
+                yield* auth.restore;
+              }),
+            ),
+            Match.when("removed", () =>
+              fixture.transport.clearOfflineReader(handle),
+            ),
+            Match.orElse((changed) =>
+              Effect.sync(() => {
+                const replacement = Match.value(changed).pipe(
+                  Match.when("reader", () =>
+                    Struct.assign(snapshot, {
+                      readerId: ReaderId.make("other_reader"),
+                    }),
+                  ),
+                  Match.when("verified_at", () =>
+                    Struct.assign(snapshot, {
+                      lastVerifiedAtMs: snapshot.lastVerifiedAtMs + 1,
+                    }),
+                  ),
+                  Match.when("owner", () =>
+                    Struct.assign(snapshot, { isOwner: false }),
+                  ),
+                  Match.when("origin", () =>
+                    Struct.assign(snapshot, {
+                      serverOrigin: other.serverOrigin,
+                    }),
+                  ),
+                  Match.when("handle", () =>
+                    Struct.assign(snapshot, {
+                      sessionHandle: sessionHandleFor(other),
+                    }),
+                  ),
+                  Match.exhaustive,
+                );
+                fixture.writeOfflineDirect(handle, replacement);
+              }),
+            ),
+          );
+          const afterRace = yield* auth.currentState;
+          yield* Deferred.succeed(approved, true);
+          const result = yield* Fiber.join(pending);
+          expect(Exit.isFailure(result)).toBe(true);
+          expect(yield* auth.currentState).toEqual(afterRace);
+          expect((yield* auth.currentState)._tag).not.toBe(
+            "LocallyUnlockedOffline",
+          );
+          if (race === "sign_in") {
+            expect(yield* auth.currentScope).toMatchObject({
+              readerId: "other_reader",
+            });
+            expect(fixture.offline(handle)?.readerId).toBe("other_reader");
+          }
+        }).pipe(
+          Effect.provide(
+            makeAuthLayer(server, fixture).pipe(Layer.provide(deviceOwner)),
+          ),
+        );
+      }).pipe(Effect.scoped),
+    );
+  }
+
   for (const scenario of [
     "admitted",
     "refused",
@@ -657,7 +1053,7 @@ describe("AuthSession", () => {
               return;
             }
             if (scenario === "dropped") {
-              expect((yield* auth.restore)._tag).toBe("LocallyUnlockedOffline");
+              expect((yield* auth.restore)._tag).toBe("SignedOut");
             } else {
               const error = yield* Effect.flip(auth.restore);
               const reason = {
@@ -1404,10 +1800,10 @@ describe("AuthSession", () => {
           const r2 = yield* Effect.forkScoped(auth.restore);
           yield* TestClock.adjust("200 millis");
           const [res1, res2] = [yield* Fiber.join(r1), yield* Fiber.join(r2)];
-          expect(res1._tag).toBe("LocallyUnlockedOffline");
+          expect(res1._tag).toBe("SignedOut");
           expect(res2).toEqual(res1);
           expect(yield* Effect.flip(auth.currentScope)).toEqual(
-            new SessionRequired({ reason: "offline_unlock_only" }),
+            new SessionRequired({ reason: "signed_out" }),
           );
 
           // Online restore recovers; 401 revokes without retry and wipes container.
