@@ -1,7 +1,13 @@
 import { ArrowUp, Check, Copy, X } from "lucide-react";
 import type { ComponentType, ReactNode, RefObject } from "react";
 import { useEffect, useRef, useState } from "react";
-import { clearDraft, readDraft, writeDraft } from "./drafts";
+import {
+  clearDraft,
+  readDraft,
+  readOrCreateClientKey,
+  resetClientKey,
+  writeDraft,
+} from "./drafts";
 
 export function safeHref(url: string | null | undefined): string | null {
   if (!url) return null;
@@ -20,7 +26,11 @@ export function Ic({
   size = 14,
   stroke = 1.75,
 }: {
-  as: ComponentType<{ size?: number; strokeWidth?: number; "aria-hidden"?: "true" }>;
+  as: ComponentType<{
+    size?: number;
+    strokeWidth?: number;
+    "aria-hidden"?: "true";
+  }>;
   size?: number;
   stroke?: number;
 }) {
@@ -92,7 +102,7 @@ export function KeepBtn({
   return (
     <button
       type="button"
-      className="text-btn"
+      className="text-btn text-btn-flush"
       onClick={onClick}
       disabled={disabled}
       aria-pressed={kept}
@@ -199,7 +209,7 @@ export function PencilWave({
 
 export function Skeleton({ label = "Writing answer" }: { label?: string }) {
   return (
-    <div className="answer-skeleton" aria-label={label}>
+    <div className="answer-skeleton" role="status" aria-label={label}>
       <span className="skeleton-line w-92" />
       <span className="skeleton-line w-76" />
       <span className="skeleton-line w-58" />
@@ -210,23 +220,42 @@ export function Skeleton({ label = "Writing answer" }: { label?: string }) {
 export function UndoBar({
   undo,
   className = "undo-banner",
+  style,
   hitRect = false,
 }: {
-  undo: { label: string; onUndo: () => void } | null;
+  undo: {
+    label: string;
+    onUndo?: () => void;
+    onDismiss?: () => void;
+    isError?: boolean;
+  } | null;
   className?: string;
+  style?: React.CSSProperties;
   hitRect?: boolean;
 }) {
   if (!undo) return null;
   return (
     <div
-      className={className}
-      role="status"
+      className={undo.isError ? `${className} undo-banner-error` : className}
+      style={style}
+      role={undo.isError ? "alert" : "status"}
       data-hit-rect={hitRect ? "true" : undefined}
     >
-      <span>{undo.label}</span>
-      <button type="button" className="undo-btn" onClick={undo.onUndo}>
-        Undo
-      </button>
+      <span className="undo-text">
+        {undo.isError && (
+          <span className="inline-error-dot" aria-hidden="true" />
+        )}
+        {undo.label}
+      </span>
+      {undo.onUndo ? (
+        <button type="button" className="undo-btn" onClick={undo.onUndo}>
+          Undo
+        </button>
+      ) : undo.onDismiss ? (
+        <button type="button" className="undo-btn" onClick={undo.onDismiss}>
+          Dismiss
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -330,6 +359,32 @@ export function useDraft(articleId: string, place: string) {
     void clearDraft(articleId, place);
   };
   return [value, update, clear, setValue] as const;
+}
+
+export function useDraftClientKey(articleId: string, place: string) {
+  const keyRef = useRef<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    keyRef.current = null;
+    void readOrCreateClientKey(articleId, place).then((k) => {
+      if (active) keyRef.current = k;
+    });
+    return () => {
+      active = false;
+    };
+  }, [articleId, place]);
+  const getKey = async () => {
+    if (keyRef.current) return keyRef.current;
+    const k = await readOrCreateClientKey(articleId, place);
+    keyRef.current = k;
+    return k;
+  };
+  const rotateKey = async () => {
+    const k = await resetClientKey(articleId, place);
+    keyRef.current = k;
+    return k;
+  };
+  return { getKey, rotateKey };
 }
 
 export function autoSize(el: HTMLTextAreaElement, max: number) {

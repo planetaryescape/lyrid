@@ -1,4 +1,4 @@
-import type { Turn } from "@lyrid/capture/reading";
+import type { PassageInput, Turn } from "@lyrid/capture/reading";
 
 export interface SessionStorageArea {
   get(keys: string): Promise<Record<string, unknown>>;
@@ -13,9 +13,7 @@ const memoryStorage: SessionStorageArea = {
     return memoryFallback.has(key) ? { [key]: memoryFallback.get(key) } : {};
   },
   async set(items) {
-    for (const [k, v] of Object.entries(items)) {
-      memoryFallback.set(k, v);
-    }
+    for (const [k, v] of Object.entries(items)) memoryFallback.set(k, v);
   },
   async remove(key) {
     memoryFallback.delete(key);
@@ -35,8 +33,24 @@ export function draftKey(articleId: string, place: string): string {
   return `lyrid:draft:${articleId}:${place}`;
 }
 
+export function clientKeyStorageKey(articleId: string, place: string): string {
+  return `lyrid:client-key:${articleId}:${place}`;
+}
+
 export function articleAskKey(articleId: string): string {
   return `lyrid:article-ask:${articleId}`;
+}
+
+export function passageDraftPlace(passage: PassageInput): string {
+  const raw = `${passage.prefix ?? ""}\u0000${passage.text}`;
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 0x01000193);
+    h2 = Math.imul(h2 ^ (ch + i), 0x85ebca6b);
+  }
+  return `note:new:${(h1 >>> 0).toString(36)}-${(h2 >>> 0).toString(36)}`;
 }
 
 export interface StoredArticleConversation {
@@ -56,7 +70,8 @@ export async function readDraft(
     const value = result[key];
     return typeof value === "string" ? value : "";
   } catch {
-    return "";
+    const fallback = memoryFallback.get(key);
+    return typeof fallback === "string" ? fallback : "";
   }
 }
 
@@ -70,11 +85,13 @@ export async function writeDraft(
   try {
     if (!value) {
       await storage.remove(key);
+      memoryFallback.delete(key);
       return;
     }
     await storage.set({ [key]: value });
   } catch {
-    memoryFallback.set(key, value);
+    if (!value) memoryFallback.delete(key);
+    else memoryFallback.set(key, value);
   }
 }
 
@@ -84,11 +101,50 @@ export async function clearDraft(
   storage: SessionStorageArea = defaultStorage(),
 ): Promise<void> {
   const key = draftKey(articleId, place);
+  memoryFallback.delete(key);
   try {
     await storage.remove(key);
   } catch {
     memoryFallback.delete(key);
   }
+}
+
+export async function readOrCreateClientKey(
+  articleId: string,
+  place: string,
+  storage: SessionStorageArea = defaultStorage(),
+): Promise<string> {
+  const key = clientKeyStorageKey(articleId, place);
+  try {
+    const result = await storage.get(key);
+    const existing = result[key];
+    if (typeof existing === "string" && existing.length > 0) return existing;
+    const fresh = `lyrid:ext:${crypto.randomUUID()}`;
+    await storage.set({ [key]: fresh });
+    return fresh;
+  } catch {
+    const existing = memoryFallback.get(key);
+    if (typeof existing === "string" && existing.length > 0) return existing;
+    const fresh = `lyrid:ext:${crypto.randomUUID()}`;
+    memoryFallback.set(key, fresh);
+    return fresh;
+  }
+}
+
+export async function resetClientKey(
+  articleId: string,
+  place: string,
+  storage: SessionStorageArea = defaultStorage(),
+): Promise<string> {
+  const key = clientKeyStorageKey(articleId, place);
+  const fresh = `lyrid:ext:${crypto.randomUUID()}`;
+  memoryFallback.set(key, fresh);
+  try {
+    await storage.set({ [key]: fresh });
+  } catch {
+    memoryFallback.set(key, fresh);
+  }
+  return fresh;
 }
 
 export async function readArticleConversation(
@@ -141,6 +197,7 @@ export async function writeArticleConversation(
   try {
     if (!conversation || conversation.turns.length === 0) {
       await storage.remove(key);
+      memoryFallback.delete(key);
       return;
     }
     await storage.set({ [key]: conversation });

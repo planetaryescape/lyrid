@@ -1,9 +1,11 @@
 import type { MarginNote, ReadingNote } from "@lyrid/capture/reading";
 import { ArrowUpRight, EyeOff, Trash2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { clearDraft, readDraft, writeDraft } from "./drafts";
 import { capitalize, formatWhen, kindLabel, kindOf } from "./kinds";
 import { MarkdownText } from "./markdown";
 import {
+  autoSize,
   CloseBtn,
   Composer,
   CopyBtn,
@@ -12,15 +14,235 @@ import {
   InlineError,
   KeepBtn,
   useDraft,
+  useDraftClientKey,
 } from "./ui";
+
+function EditableReply({
+  articleId,
+  readUrl,
+  reply,
+  onUpdate,
+  onDelete,
+  onDirtyChange,
+}: {
+  articleId: string;
+  readUrl: string;
+  reply: ReadingNote;
+  onUpdate: (noteId: string, text: string) => Promise<void>;
+  onDelete: (reply: ReadingNote) => void;
+  onDirtyChange: (dirty: boolean) => void;
+}) {
+  const place = `note:edit:${reply.id}`;
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(reply.body);
+  const [savedBody, setSavedBody] = useState(reply.body);
+  const [saveState, setSaveState] = useState<
+    "idle" | "saving" | "saved" | "error"
+  >("idle");
+  const [error, setError] = useState<string | null>(null);
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  const savedRef = useRef(savedBody);
+  savedRef.current = savedBody;
+  const timerRef = useRef<number | null>(null);
+  const chainRef = useRef<Promise<void>>(Promise.resolve());
+  const mountedRef = useRef(true);
+  const areaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const lastPropBodyRef = useRef(reply.body);
+  useEffect(() => {
+    if (reply.body !== lastPropBodyRef.current) {
+      lastPropBodyRef.current = reply.body;
+      if (!editing) {
+        setValue(reply.body);
+        setSavedBody(reply.body);
+      }
+    }
+  }, [editing, reply.body]);
+
+  useEffect(() => {
+    if (!editing) return;
+    let active = true;
+    void readDraft(articleId, place).then((draft) => {
+      if (active && draft && draft !== reply.body) setValue(draft);
+    });
+    const frame = requestAnimationFrame(() => {
+      const el = areaRef.current;
+      if (el) {
+        el.focus({ preventScroll: true });
+        el.setSelectionRange(el.value.length, el.value.length);
+        autoSize(el, 160);
+      }
+    });
+    return () => {
+      active = false;
+      cancelAnimationFrame(frame);
+    };
+  }, [articleId, editing, place, reply.body]);
+
+  useEffect(() => {
+    onDirtyChange(editing && value.trim() !== savedBody.trim());
+  }, [editing, onDirtyChange, savedBody, value]);
+
+  const flush = useCallback(() => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    const pending = valueRef.current.trim();
+    if (!pending || pending === savedRef.current.trim()) return;
+    if (mountedRef.current) {
+      setSaveState("saving");
+      setError(null);
+    }
+    chainRef.current = chainRef.current.then(async () => {
+      const current = valueRef.current.trim();
+      const latest =
+        current && current !== savedRef.current.trim() ? current : pending;
+      if (!latest || latest === savedRef.current.trim()) return;
+      try {
+        await onUpdate(reply.id, latest);
+        savedRef.current = latest;
+        void clearDraft(articleId, place);
+        if (mountedRef.current) {
+          setSavedBody(latest);
+          setSaveState("saved");
+          setError(null);
+        }
+      } catch (err) {
+        if (mountedRef.current) {
+          setSaveState("error");
+          setError(
+            err instanceof Error ? err.message : "Could not save reply.",
+          );
+        }
+      }
+    });
+  }, [articleId, onUpdate, place, reply.id]);
+
+  const flushRef = useRef(flush);
+  flushRef.current = flush;
+
+  useEffect(
+    () => () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      flushRef.current();
+    },
+    [],
+  );
+
+  return (
+    <div className="reply-item">
+      {editing ? (
+        reply.formatted ? (
+          <div className="formatted-note">
+            <p className="reply-body">{reply.body}</p>
+            <ExtLink
+              href={`${readUrl}?note=${encodeURIComponent(reply.id)}`}
+              className="quiet-link edit-in-lyrid"
+            >
+              <span>Edit in Lyrid</span>
+              <Ic as={ArrowUpRight} size={12} />
+            </ExtLink>
+          </div>
+        ) : (
+          <textarea
+            ref={areaRef}
+            rows={2}
+            value={value}
+            onChange={(e) => {
+              const next = e.target.value;
+              valueRef.current = next;
+              setValue(next);
+              setError(null);
+              if (saveState === "saved" || saveState === "error")
+                setSaveState("idle");
+              void writeDraft(articleId, place, next);
+              autoSize(e.target, 160);
+              if (timerRef.current !== null)
+                window.clearTimeout(timerRef.current);
+              timerRef.current = window.setTimeout(() => {
+                timerRef.current = null;
+                flush();
+              }, 700);
+            }}
+            onBlur={() => {
+              flush();
+              if (valueRef.current.trim() === savedRef.current.trim()) {
+                setEditing(false);
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                e.preventDefault();
+                flush();
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                e.nativeEvent.stopImmediatePropagation();
+                flush();
+                setEditing(false);
+              }
+            }}
+            aria-label="Edit your reply"
+            className="note-editor-area note-editor-inline"
+          />
+        )
+      ) : (
+        <button
+          type="button"
+          className="reply-body-btn"
+          onClick={() => setEditing(true)}
+          title={reply.formatted ? "View reply" : "Click to edit reply"}
+        >
+          {reply.body}
+        </button>
+      )}
+      {error && (
+        <InlineError message={error} action="Try again" onAction={flush} />
+      )}
+      <div className="reply-meta">
+        <span>
+          {saveState === "saving"
+            ? "Saving…"
+            : saveState === "saved"
+              ? "Saved"
+              : formatWhen(reply.createdAt)}
+        </span>
+        <button
+          type="button"
+          className="icon-btn icon-btn-sm"
+          onClick={() => onDelete(reply)}
+          aria-label="Delete reply"
+          title="Delete"
+        >
+          <Ic as={Trash2} size={12} />
+        </button>
+      </div>
+    </div>
+  );
+}
 
 export function MarginNoteCard({
   articleId,
+  readUrl,
   note,
   replies,
   kept,
   keeping,
   onReply,
+  onUpdateReply,
   onDeleteReply,
   onToggleKeep,
   onDismiss,
@@ -29,13 +251,15 @@ export function MarginNoteCard({
   onDraftDirty,
 }: {
   articleId: string;
+  readUrl: string;
   note: MarginNote;
   replies: ReadingNote[];
   kept: boolean;
   keeping: boolean;
-  onReply: (text: string) => Promise<void>;
+  onReply: (text: string, clientKey: string) => Promise<void>;
+  onUpdateReply: (noteId: string, text: string) => Promise<void>;
   onDeleteReply: (reply: ReadingNote) => void;
-  onToggleKeep: () => void;
+  onToggleKeep: () => Promise<void>;
   onDismiss: () => void;
   onClose: () => void;
   onJumpParagraph: (paragraphIndex: number) => void;
@@ -48,21 +272,23 @@ export function MarginNoteCard({
   });
   const heading = capitalize(label.name);
   const prompt = kind?.prompt ?? "Add your thoughts…";
+  const replyPlace = `margin-reply:${note.id}`;
 
-  const [draft, updateDraft, clear] = useDraft(
-    articleId,
-    `margin-reply:${note.id}`,
-  );
+  const [draft, updateDraft, clear] = useDraft(articleId, replyPlace);
+  const { getKey, rotateKey } = useDraftClientKey(articleId, replyPlace);
   const [saving, setSaving] = useState(false);
   const [replyError, setReplyError] = useState<string | null>(null);
+  const [keepError, setKeepError] = useState<string | null>(null);
   const [copyError, setCopyError] = useState(false);
+  const [replyEditDirty, setReplyEditDirty] = useState(false);
   const cardRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    onDraftDirty?.(draft.trim().length > 0);
-  }, [draft, onDraftDirty]);
+    onDraftDirty?.(draft.trim().length > 0 || replyEditDirty);
+  }, [draft, onDraftDirty, replyEditDirty]);
 
   useEffect(() => {
+    if (!note.id) return;
     const frame = requestAnimationFrame(() => {
       cardRef.current?.focus({ preventScroll: true });
     });
@@ -75,14 +301,29 @@ export function MarginNoteCard({
     setSaving(true);
     setReplyError(null);
     try {
-      await onReply(trimmed);
+      const clientKey = await getKey();
+      await onReply(trimmed, clientKey);
       clear();
+      await rotateKey();
     } catch (error) {
       setReplyError(
         error instanceof Error ? error.message : "Could not save your reply.",
       );
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleToggleKeep = async () => {
+    setKeepError(null);
+    try {
+      await onToggleKeep();
+    } catch (error) {
+      setKeepError(
+        error instanceof Error
+          ? error.message
+          : "Could not update kept status.",
+      );
     }
   };
 
@@ -93,6 +334,8 @@ export function MarginNoteCard({
     .filter(Boolean)
     .join("\n\n");
 
+  const accent = kind?.color ?? "var(--pencil)";
+
   return (
     <div
       ref={cardRef}
@@ -101,7 +344,10 @@ export function MarginNoteCard({
       role="region"
       aria-label={`${heading} margin note`}
       style={
-        { "--card-accent": kind?.color ?? "var(--pencil)" } as React.CSSProperties
+        {
+          "--card-accent": accent,
+          "--kind-color": accent,
+        } as React.CSSProperties
       }
       data-hit-rect="true"
     >
@@ -134,7 +380,10 @@ export function MarginNoteCard({
             )}
             <figcaption className="note-source-caption">
               {note.source.readUrl ? (
-                <ExtLink href={note.source.readUrl} className="note-source-link">
+                <ExtLink
+                  href={note.source.readUrl}
+                  className="note-source-link"
+                >
                   <span>{note.source.title}</span>
                   <Ic as={ArrowUpRight} size={12} />
                 </ExtLink>
@@ -151,25 +400,26 @@ export function MarginNoteCard({
               {note.kind === "question" ? "Your reflection" : "Your reply"}
             </p>
             {replies.map((reply) => (
-              <div key={reply.id} className="reply-item">
-                <p className="reply-body">{reply.body}</p>
-                <div className="reply-meta">
-                  <span>{formatWhen(reply.createdAt)}</span>
-                  <button
-                    type="button"
-                    className="icon-btn icon-btn-sm"
-                    onClick={() => onDeleteReply(reply)}
-                    aria-label="Delete reply"
-                    title="Delete"
-                  >
-                    <Ic as={Trash2} size={12} />
-                  </button>
-                </div>
-              </div>
+              <EditableReply
+                key={reply.id}
+                articleId={articleId}
+                readUrl={readUrl}
+                reply={reply}
+                onUpdate={onUpdateReply}
+                onDelete={onDeleteReply}
+                onDirtyChange={setReplyEditDirty}
+              />
             ))}
           </div>
         )}
 
+        {keepError && (
+          <InlineError
+            message={keepError}
+            action="Try again"
+            onAction={() => void handleToggleKeep()}
+          />
+        )}
         {copyError && <InlineError message="Could not copy note." />}
         {replyError && (
           <InlineError
@@ -184,7 +434,7 @@ export function MarginNoteCard({
         <KeepBtn
           kept={kept}
           disabled={keeping}
-          onClick={onToggleKeep}
+          onClick={() => void handleToggleKeep()}
           thing="margin note"
         />
         <div className="card-actions-end">

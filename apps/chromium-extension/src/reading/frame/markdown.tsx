@@ -155,6 +155,8 @@ function renderTokens(
             {token.label}
           </a>
         );
+      default:
+        return null;
     }
   });
 }

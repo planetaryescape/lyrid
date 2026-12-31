@@ -15,7 +15,10 @@ const PROMPTS = [
   "Write your reflection…",
 ] as const;
 
-const RAW_KINDS: Record<string, readonly [string, KindFamily, string, 0 | 1 | 2]> = {
+const RAW_KINDS: Record<
+  string,
+  readonly [string, KindFamily, string, 0 | 1 | 2]
+> = {
   tension: ["tension", "pushback", "tension", 0],
   fallacy: ["fallacy", "pushback", "fallacy", 0],
   assumption: ["assumption", "pushback", "assumption", 0],
@@ -81,14 +84,16 @@ const MODE_LABELS: Record<AnswerMode, string> = {
 
 export const answerModeLabel = (mode: AnswerMode) => MODE_LABELS[mode];
 
-export const IDEA_ROLES: Record<ReadingSummary["ideas"][number]["role"], string> =
-  {
-    premise: "Premise",
-    evidence: "Evidence",
-    claim: "Claim",
-    counterpoint: "Counterpoint",
-    conclusion: "Conclusion",
-  };
+export const IDEA_ROLES: Record<
+  ReadingSummary["ideas"][number]["role"],
+  string
+> = {
+  premise: "Premise",
+  evidence: "Evidence",
+  claim: "Claim",
+  counterpoint: "Counterpoint",
+  conclusion: "Conclusion",
+};
 
 export const LINK_RELATIONS: Record<
   ReadingSummary["links"][number]["relation"],

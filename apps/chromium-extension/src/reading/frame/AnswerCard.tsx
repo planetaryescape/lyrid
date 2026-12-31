@@ -24,7 +24,7 @@ import {
 
 export interface LiveAnswerState {
   id: string;
-  answerId: string;
+  answerId: string | null;
   mode: AnswerMode;
   passage: PassageInput | null;
   sentence: string;
@@ -33,6 +33,7 @@ export interface LiveAnswerState {
   turns: Turn[];
   error: string | null;
   errorCode: string | null;
+  keepError: string | null;
   keptId: string | null;
   keeping: boolean;
 }
@@ -53,6 +54,7 @@ export function AnswerCard({
   onStop,
   onRetry,
   onToggleKeep,
+  onRetrySyncKeep,
   onClose,
   onJumpParagraph,
   onDraftDirty,
@@ -64,6 +66,7 @@ export function AnswerCard({
   onStop: () => void;
   onRetry: () => void;
   onToggleKeep: () => void;
+  onRetrySyncKeep: () => void;
   onClose: () => void;
   onJumpParagraph: (paragraphIndex: number) => void;
   onDraftDirty?: (dirty: boolean) => void;
@@ -71,32 +74,38 @@ export function AnswerCard({
   const Icon = MODE_ICON[answer.mode];
   const [draft, updateDraft, clear] = useDraft(
     articleId,
-    `answer:${answer.answerId}`,
+    `answer:${answer.answerId ?? answer.id}`,
   );
   const [copyError, setCopyError] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
+  const initialPhaseRef = useRef(answer.phase);
+  initialPhaseRef.current = answer.phase;
 
   useEffect(() => {
     onDraftDirty?.(draft.trim().length > 0);
   }, [draft, onDraftDirty]);
 
   useEffect(() => {
+    if (!answer.id) return;
     const frame = requestAnimationFrame(() => {
-      if (answer.phase === "asking" && inputRef.current) {
+      if (initialPhaseRef.current === "asking" && inputRef.current) {
         inputRef.current.focus({ preventScroll: true });
       } else {
         cardRef.current?.focus({ preventScroll: true });
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [answer.id, answer.phase]);
+  }, [answer.id]);
 
   const submitDraft = () => {
     const trimmed = draft.trim();
     if (!trimmed || answer.phase === "streaming") return;
     clear();
     onSendQuestion(trimmed);
+    requestAnimationFrame(() =>
+      cardRef.current?.focus({ preventScroll: true }),
+    );
   };
 
   const transcript = answer.turns
@@ -110,7 +119,9 @@ export function AnswerCard({
   const canKeep =
     !streaming &&
     !answer.keeping &&
-    answer.turns.some((t) => t.role === "assistant" && t.content.trim().length > 0);
+    answer.turns.some(
+      (t) => t.role === "assistant" && t.content.trim().length > 0,
+    );
   const titleText = answerModeLabel(answer.mode);
 
   return (
@@ -185,13 +196,25 @@ export function AnswerCard({
           />
         )}
 
+        {answer.keepError && (
+          <InlineError
+            message={answer.keepError}
+            action="Try again"
+            onAction={answer.keptId ? onRetrySyncKeep : onToggleKeep}
+          />
+        )}
+
         {copyError && <InlineError message="Could not copy answer." />}
       </div>
 
       {answer.phase !== "asking" && (
         <div className="card-actions">
           {streaming ? (
-            <button type="button" className="text-btn" onClick={onStop}>
+            <button
+              type="button"
+              className="text-btn text-btn-flush"
+              onClick={onStop}
+            >
               <Ic as={Square} size={12} />
               Stop
             </button>

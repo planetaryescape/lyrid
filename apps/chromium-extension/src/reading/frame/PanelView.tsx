@@ -1,5 +1,18 @@
-import type { KeptAnswer, Reading, ReadingNote, Turn } from "@lyrid/capture/reading";
-import { ArrowUpRight, PenLine, Plus, RotateCcw, Square, Trash2 } from "lucide-react";
+import type {
+  KeptAnswer,
+  MarginNote,
+  Reading,
+  ReadingNote,
+  Turn,
+} from "@lyrid/capture/reading";
+import {
+  ArrowUpRight,
+  PenLine,
+  Plus,
+  RotateCcw,
+  Square,
+  Trash2,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PanelTab, ReadingSession } from "../bridge";
 import {
@@ -9,7 +22,13 @@ import {
   removeKept,
   streamAsk,
 } from "./api";
-import { readArticleConversation, writeArticleConversation } from "./drafts";
+import {
+  clearDraft,
+  readArticleConversation,
+  readDraft,
+  writeArticleConversation,
+  writeDraft,
+} from "./drafts";
 import {
   answerModeLabel,
   capitalize,
@@ -23,6 +42,7 @@ import {
 } from "./kinds";
 import { MarkdownText } from "./markdown";
 import {
+  autoSize,
   CloseBtn,
   Composer,
   CopyBtn,
@@ -34,6 +54,7 @@ import {
   Skeleton,
   UndoBar,
   useDraft,
+  useDraftClientKey,
 } from "./ui";
 import type { ReadingController } from "./use-reading-session";
 
@@ -55,6 +76,7 @@ interface UnifiedNoteItem {
   isPen: boolean;
   isKeptBadge?: boolean;
   rawNote?: ReadingNote;
+  rawMargin?: MarginNote;
   rawKept?: KeptAnswer;
 }
 
@@ -64,6 +86,207 @@ const TABS: { id: PanelTab; label: string }[] = [
   { id: "ask", label: "Ask" },
   { id: "notes", label: "Notes" },
 ];
+
+function InlineNoteEditor({
+  articleId,
+  readUrl,
+  note,
+  onSave,
+  onClose,
+  onDirtyChange,
+}: {
+  articleId: string;
+  readUrl: string;
+  note: ReadingNote;
+  onSave: (noteId: string, text: string) => Promise<void>;
+  onClose: () => void;
+  onDirtyChange: (dirty: boolean) => void;
+}) {
+  const place = `note:edit:${note.id}`;
+  const [value, setValue] = useState(note.body);
+  const [savedBody, setSavedBody] = useState(note.body);
+  const [saveState, setSaveState] = useState<
+    "idle" | "saving" | "saved" | "error"
+  >("idle");
+  const [error, setError] = useState<string | null>(null);
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  const savedRef = useRef(savedBody);
+  savedRef.current = savedBody;
+  const timerRef = useRef<number | null>(null);
+  const chainRef = useRef<Promise<void>>(Promise.resolve());
+  const mountedRef = useRef(true);
+  const areaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void readDraft(articleId, place).then((draft) => {
+      if (active && draft && draft !== note.body) {
+        setValue(draft);
+        requestAnimationFrame(() => {
+          if (areaRef.current) autoSize(areaRef.current, 220);
+        });
+      }
+    });
+    const frame = requestAnimationFrame(() => {
+      const el = areaRef.current;
+      if (el) {
+        el.focus({ preventScroll: true });
+        el.setSelectionRange(el.value.length, el.value.length);
+        autoSize(el, 220);
+      }
+    });
+    return () => {
+      active = false;
+      cancelAnimationFrame(frame);
+    };
+  }, [articleId, note.body, place]);
+
+  useEffect(() => {
+    onDirtyChange(value.trim() !== savedBody.trim());
+  }, [onDirtyChange, savedBody, value]);
+
+  const flush = useCallback(() => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    const pending = valueRef.current.trim();
+    if (!pending || pending === savedRef.current.trim()) return;
+    if (mountedRef.current) {
+      setSaveState("saving");
+      setError(null);
+    }
+    chainRef.current = chainRef.current.then(async () => {
+      const current = valueRef.current.trim();
+      const latest =
+        current && current !== savedRef.current.trim() ? current : pending;
+      if (!latest || latest === savedRef.current.trim()) return;
+      try {
+        await onSave(note.id, latest);
+        savedRef.current = latest;
+        void clearDraft(articleId, place);
+        if (mountedRef.current) {
+          setSavedBody(latest);
+          setSaveState("saved");
+          setError(null);
+        }
+      } catch (err) {
+        void writeDraft(articleId, place, latest);
+        if (mountedRef.current) {
+          setSaveState("error");
+          setError(
+            err instanceof Error ? err.message : "Could not save your note.",
+          );
+        }
+      }
+    });
+  }, [articleId, note.id, onSave, place]);
+
+  const flushRef = useRef(flush);
+  flushRef.current = flush;
+
+  useEffect(
+    () => () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      flushRef.current();
+    },
+    [],
+  );
+
+  if (note.formatted) {
+    return (
+      <div className="panel-inline-card">
+        <p className="reader-hand-text">{note.body}</p>
+        <div className="panel-inline-footer">
+          <ExtLink
+            href={`${readUrl}?note=${encodeURIComponent(note.id)}`}
+            className="quiet-link"
+          >
+            <span>Edit in Lyrid</span>
+            <Ic as={ArrowUpRight} size={12} />
+          </ExtLink>
+          <button type="button" className="text-btn" onClick={onClose}>
+            Done
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="panel-inline-card">
+      <textarea
+        ref={areaRef}
+        rows={3}
+        value={value}
+        onChange={(e) => {
+          const next = e.target.value;
+          valueRef.current = next;
+          setValue(next);
+          setError(null);
+          if (saveState === "saved" || saveState === "error")
+            setSaveState("idle");
+          void writeDraft(articleId, place, next);
+          autoSize(e.target, 220);
+          if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+          timerRef.current = window.setTimeout(() => {
+            timerRef.current = null;
+            flush();
+          }, 700);
+        }}
+        onBlur={flush}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+            e.preventDefault();
+            flush();
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            e.nativeEvent.stopImmediatePropagation();
+            flush();
+            onClose();
+          }
+        }}
+        aria-label="Edit note"
+        className="note-editor-area"
+      />
+      {error && (
+        <InlineError message={error} action="Try again" onAction={flush} />
+      )}
+      <div className="panel-inline-footer">
+        <span className="save-status" aria-live="polite">
+          {saveState === "saving"
+            ? "Saving…"
+            : saveState === "saved"
+              ? "Saved"
+              : ""}
+        </span>
+        <button
+          type="button"
+          className="text-btn"
+          onClick={() => {
+            flush();
+            onClose();
+          }}
+        >
+          Done
+        </button>
+      </div>
+    </div>
+  );
+}
 
 export function PanelView({
   session,
@@ -87,8 +310,11 @@ export function PanelView({
   );
   const [askTurns, setAskTurns] = useState<Turn[]>([]);
   const [askKeptId, setAskKeptId] = useState<string | null>(null);
+  const [askLoaded, setAskLoaded] = useState(false);
   const [askStreaming, setAskStreaming] = useState(false);
   const [askKeeping, setAskKeeping] = useState(false);
+  const [askKeepError, setAskKeepError] = useState<string | null>(null);
+  const [askCopyError, setAskCopyError] = useState(false);
   const [askError, setAskError] = useState<{
     message: string;
     code: string;
@@ -101,6 +327,10 @@ export function PanelView({
   const askEpochRef = useRef(0);
   const askTurnsRef = useRef(askTurns);
   askTurnsRef.current = askTurns;
+  const askKeptIdRef = useRef(askKeptId);
+  askKeptIdRef.current = askKeptId;
+  const askAnswerIdRef = useRef(askAnswerId);
+  askAnswerIdRef.current = askAnswerId;
   const askScrollRef = useRef<HTMLDivElement>(null);
 
   const [noteFilter, setNoteFilter] = useState<NoteFilter>("all");
@@ -110,18 +340,34 @@ export function PanelView({
     session.articleId,
     "panel:new-note",
   );
+  const newNoteKey = useDraftClientKey(session.articleId, "panel:new-note");
   const [savingNewNote, setSavingNewNote] = useState(false);
   const [newNoteError, setNewNoteError] = useState<string | null>(null);
   const newNoteRef = useRef<HTMLTextAreaElement>(null);
 
+  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const [inlineEditDirty, setInlineEditDirty] = useState(false);
+  const [openKeptId, setOpenKeptId] = useState<string | null>(null);
+  const [removingKeptId, setRemovingKeptId] = useState<string | null>(null);
+  const [keptRowError, setKeptRowError] = useState<{
+    id: string;
+    message: string;
+  } | null>(null);
+  const [openOffPageId, setOpenOffPageId] = useState<string | null>(null);
+
   useEffect(() => {
     let active = true;
-    void readArticleConversation(session.articleId).then((saved) => {
-      if (!active || !saved) return;
-      setAskAnswerId(saved.answerId);
-      setAskTurns(saved.turns);
-      setAskKeptId(saved.keptId);
-    });
+    setAskLoaded(false);
+    void readArticleConversation(session.articleId)
+      .then((saved) => {
+        if (!active || !saved) return;
+        setAskAnswerId(saved.answerId);
+        setAskTurns(saved.turns);
+        setAskKeptId(saved.keptId);
+      })
+      .finally(() => {
+        if (active) setAskLoaded(true);
+      });
     return () => {
       active = false;
       askAbortRef.current?.abort();
@@ -129,30 +375,52 @@ export function PanelView({
   }, [session.articleId]);
 
   useEffect(() => {
-    if (askStreaming) return;
+    if (!askLoaded || askStreaming) return;
     void writeArticleConversation(
       session.articleId,
       askTurns.length > 0
         ? { answerId: askAnswerId, turns: askTurns, keptId: askKeptId }
         : null,
     );
-  }, [askAnswerId, askKeptId, askStreaming, askTurns, session.articleId]);
+  }, [
+    askAnswerId,
+    askKeptId,
+    askLoaded,
+    askStreaming,
+    askTurns,
+    session.articleId,
+  ]);
 
   useEffect(() => {
     postToPage({
       type: "writing",
       unsaved:
         askDraft.trim().length > 0 ||
-        (addingNote && newNoteDraft.trim().length > 0),
+        (addingNote && newNoteDraft.trim().length > 0) ||
+        inlineEditDirty,
     });
-  }, [addingNote, askDraft, newNoteDraft, postToPage]);
+  }, [addingNote, askDraft, inlineEditDirty, newNoteDraft, postToPage]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || e.keyCode === 229 || e.key !== "Escape") return;
+      if (
+        e.defaultPrevented ||
+        e.isComposing ||
+        e.keyCode === 229 ||
+        e.key !== "Escape"
+      )
+        return;
       e.preventDefault();
       if (addingNote) {
         setAddingNote(false);
+        return;
+      }
+      if (editingNoteId) {
+        setEditingNoteId(null);
+        return;
+      }
+      if (openKeptId) {
+        setOpenKeptId(null);
         return;
       }
       postToPage({ type: "close" });
@@ -160,7 +428,7 @@ export function PanelView({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [addingNote, postToPage]);
+  }, [addingNote, editingNoteId, openKeptId, postToPage]);
 
   useEffect(() => {
     if (addingNote) {
@@ -189,6 +457,36 @@ export function PanelView({
     tabRefs.current[target.id]?.focus();
   };
 
+  const syncArticleAskKeep = useCallback(
+    async (turns: Turn[]) => {
+      if (!askKeptIdRef.current) return;
+      setAskKeeping(true);
+      setAskKeepError(null);
+      try {
+        const firstQuestion = turns.find((t) => t.role === "user")?.content;
+        const saved = await keepItem(session, {
+          answerId: askAnswerIdRef.current,
+          mode: "article",
+          ...(firstQuestion ? { question: firstQuestion } : {}),
+          turns,
+        });
+        ctrl.addKeptToState(saved);
+        setAskKeptId(saved.id);
+      } catch (error) {
+        if (!ctrl.handleApiError(error, session.readUrl)) {
+          setAskKeepError(
+            error instanceof Error
+              ? error.message
+              : "Could not update the kept answer.",
+          );
+        }
+      } finally {
+        setAskKeeping(false);
+      }
+    },
+    [ctrl, session],
+  );
+
   const runArticleAsk = useCallback(
     async (questionText?: string, retry = false) => {
       askAbortRef.current?.abort();
@@ -205,6 +503,7 @@ export function PanelView({
       setAskTurns(nextTurns);
       setAskStreaming(true);
       setAskError(null);
+      setAskKeepError(null);
       requestAnimationFrame(() => {
         const el = askScrollRef.current;
         if (el) el.scrollTop = el.scrollHeight;
@@ -238,30 +537,42 @@ export function PanelView({
           },
         );
         if (askEpochRef.current !== epoch) return;
+        const completed = nextTurns.map((t, i) =>
+          i === nextTurns.length - 1
+            ? { role: "assistant" as const, content: accumulated }
+            : t,
+        );
+        setAskTurns(completed);
         setAskStreaming(false);
         ctrl.announce("Answer ready");
+        if (askKeptIdRef.current) {
+          void syncArticleAskKeep(completed);
+        }
       } catch (error) {
         if (askEpochRef.current !== epoch) return;
         setAskStreaming(false);
-        if (error instanceof DOMException && error.name === "AbortError") return;
+        if (error instanceof DOMException && error.name === "AbortError")
+          return;
         if (ctrl.handleApiError(error, session.readUrl)) return;
         setAskError({
           message:
             error instanceof Error
               ? error.message
               : "Could not finish that answer.",
-          code: error instanceof ReadingApiError ? error.code : "request_failed",
+          code:
+            error instanceof ReadingApiError ? error.code : "request_failed",
         });
       } finally {
         if (askAbortRef.current === controller) askAbortRef.current = null;
       }
     },
-    [ctrl, session],
+    [ctrl, session, syncArticleAskKeep],
   );
 
   const toggleKeepArticleAsk = async () => {
     if (askStreaming || askKeeping || askTurns.length === 0) return;
     setAskKeeping(true);
+    setAskKeepError(null);
     try {
       if (askKeptId) {
         await removeKept(session, askKeptId);
@@ -279,9 +590,40 @@ export function PanelView({
         setAskKeptId(saved.id);
       }
     } catch (error) {
-      ctrl.handleApiError(error, session.readUrl);
+      if (!ctrl.handleApiError(error, session.readUrl)) {
+        setAskKeepError(
+          error instanceof Error
+            ? error.message
+            : "Could not update kept status.",
+        );
+      }
     } finally {
       setAskKeeping(false);
+    }
+  };
+
+  const handleRemoveKept = async (kept: KeptAnswer) => {
+    if (removingKeptId === kept.id) return;
+    setRemovingKeptId(kept.id);
+    setKeptRowError(null);
+    ctrl.removeKeptFromState(kept.id);
+    try {
+      await removeKept(session, kept.id);
+      if (openKeptId === kept.id) setOpenKeptId(null);
+      if (askKeptId === kept.id) setAskKeptId(null);
+    } catch (error) {
+      ctrl.addKeptToState(kept);
+      if (!ctrl.handleApiError(error, session.readUrl)) {
+        setKeptRowError({
+          id: kept.id,
+          message:
+            error instanceof Error
+              ? error.message
+              : "Could not remove that kept answer.",
+        });
+      }
+    } finally {
+      setRemovingKeptId(null);
     }
   };
 
@@ -291,8 +633,10 @@ export function PanelView({
     setSavingNewNote(true);
     setNewNoteError(null);
     try {
-      await ctrl.addReadingNote(trimmed);
+      const clientKey = await newNoteKey.getKey();
+      await ctrl.addReadingNote(trimmed, clientKey);
       clearNewNoteDraft();
+      await newNoteKey.rotateKey();
       setAddingNote(false);
     } catch (error) {
       setNewNoteError(
@@ -345,6 +689,7 @@ export function PanelView({
         body: plainNote(mn.content),
         isPen: false,
         isKeptBadge: keptMarginIds.has(mn.id),
+        rawMargin: mn,
       });
     }
     for (const note of reading.notes) {
@@ -439,11 +784,15 @@ export function PanelView({
 
   const triggerWork = (kind: "summary" | "margin") => {
     setWorkError(null);
-    void ctrl.startWork(kind).catch((err) =>
-      setWorkError(
-        err instanceof Error ? err.message : "Could not start that right now.",
-      ),
-    );
+    void ctrl
+      .startWork(kind)
+      .catch((err) =>
+        setWorkError(
+          err instanceof Error
+            ? err.message
+            : "Could not start that right now.",
+        ),
+      );
   };
 
   const renderNoteMeta = (item: UnifiedNoteItem, showPara: boolean) => (
@@ -477,6 +826,29 @@ export function PanelView({
       </ExtLink>
     </>
   );
+
+  const handleRowActivate = (item: UnifiedNoteItem) => {
+    if (item.rawNote && !item.rawNote.anchor) {
+      setEditingNoteId((cur) =>
+        cur === item.rawNote?.id ? null : item.rawNote!.id,
+      );
+      return;
+    }
+    if (item.rawKept && !item.rawKept.anchor) {
+      setOpenKeptId((cur) =>
+        cur === item.rawKept?.id ? null : item.rawKept!.id,
+      );
+      return;
+    }
+    if (item.prefixedId && !item.unplaced) {
+      postToPage({ type: "reveal", id: item.prefixedId });
+      ctrl.broadcast({ type: "open", id: item.prefixedId });
+      return;
+    }
+    if (item.paragraphIndex !== null) {
+      ctrl.jumpParagraph(item.paragraphIndex);
+    }
+  };
 
   return (
     <aside className="panel-shell" aria-label="Lyrid reading panel">
@@ -592,7 +964,9 @@ export function PanelView({
                               <button
                                 type="button"
                                 className="idea-title-btn"
-                                onClick={() => ctrl.jumpParagraph(firstPara - 1)}
+                                onClick={() =>
+                                  ctrl.jumpParagraph(firstPara - 1)
+                                }
                               >
                                 {idea.label}
                               </button>
@@ -765,11 +1139,27 @@ export function PanelView({
                   />
                 )}
 
+                {askKeepError && (
+                  <InlineError
+                    message={askKeepError}
+                    action="Try again"
+                    onAction={() =>
+                      void (askKeptId
+                        ? syncArticleAskKeep(askTurns)
+                        : toggleKeepArticleAsk())
+                    }
+                  />
+                )}
+
+                {askCopyError && (
+                  <InlineError message="Could not copy answer." />
+                )}
+
                 <div className="ask-actions">
                   {askStreaming ? (
                     <button
                       type="button"
-                      className="text-btn"
+                      className="text-btn text-btn-flush"
                       onClick={() => askAbortRef.current?.abort()}
                     >
                       <Ic as={Square} size={12} />
@@ -792,7 +1182,11 @@ export function PanelView({
                       >
                         <Ic as={RotateCcw} size={14} />
                       </button>
-                      <CopyBtn text={askTranscript} label="Copy answer" />
+                      <CopyBtn
+                        text={askTranscript}
+                        label="Copy answer"
+                        onError={() => setAskCopyError(true)}
+                      />
                       <button
                         type="button"
                         className="text-btn text-btn-muted"
@@ -800,10 +1194,11 @@ export function PanelView({
                           setAskTurns([]);
                           setAskKeptId(null);
                           setAskError(null);
+                          setAskKeepError(null);
                           setAskAnswerId(crypto.randomUUID());
                         }}
                       >
-                        New
+                        New question
                       </button>
                     </>
                   )}
@@ -824,7 +1219,9 @@ export function PanelView({
             }}
             disabled={!reading.answers.available || askStreaming}
             placeholder={
-              askTurns.length > 0 ? "Ask a follow-up…" : "Ask about this article…"
+              askTurns.length > 0
+                ? "Ask a follow-up…"
+                : "Ask about this article…"
             }
             label="Ask about this article"
             sendLabel="Send question"
@@ -856,7 +1253,8 @@ export function PanelView({
                       setNewNoteError(null);
                     }}
                     onKeyDown={(e) => {
-                      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                      if (e.nativeEvent.isComposing || e.keyCode === 229)
+                        return;
                       if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                         e.preventDefault();
                         void submitNewArticleNote();
@@ -895,7 +1293,11 @@ export function PanelView({
                 </button>
               )}
 
-              <div className="filter-bar" role="group" aria-label="Filter notes">
+              <div
+                className="filter-bar"
+                role="group"
+                aria-label="Filter notes"
+              >
                 {(
                   [
                     ["all", "All", counts.all],
@@ -985,55 +1387,150 @@ export function PanelView({
             ) : (
               <>
                 <ul className="notes-list">
-                  {shownItems.map((item) => (
-                    <li
-                      key={item.id}
-                      className={item.isPen ? "note-row note-row-pen" : "note-row"}
-                    >
-                      <button
-                        type="button"
-                        className="note-row-btn"
-                        onClick={() => {
-                          if (item.prefixedId && !item.unplaced) {
-                            postToPage({ type: "reveal", id: item.prefixedId });
-                            ctrl.broadcast({ type: "open", id: item.prefixedId });
-                          } else if (item.paragraphIndex !== null) {
-                            ctrl.jumpParagraph(item.paragraphIndex);
-                          }
-                        }}
+                  {shownItems.map((item) => {
+                    const isEditingNote =
+                      Boolean(item.rawNote) &&
+                      editingNoteId === item.rawNote?.id;
+                    const isExpandedKept =
+                      Boolean(item.rawKept) && openKeptId === item.rawKept?.id;
+                    const keptTranscript = item.rawKept
+                      ? item.rawKept.turns
+                          .filter((t) => t.role === "assistant")
+                          .map((t) => t.content.trim())
+                          .filter(Boolean)
+                          .join("\n\n")
+                      : "";
+
+                    return (
+                      <li
+                        key={item.id}
+                        className={
+                          item.isPen ? "note-row note-row-pen" : "note-row"
+                        }
                       >
-                        {renderNoteMeta(item, true)}
-                        {item.quote && (
-                          <span className="note-row-quote">{item.quote}</span>
+                        {isEditingNote && item.rawNote ? (
+                          <div className="note-row-expanded">
+                            {renderNoteMeta(item, true)}
+                            <InlineNoteEditor
+                              articleId={session.articleId}
+                              readUrl={readUrl}
+                              note={item.rawNote}
+                              onSave={ctrl.saveEditedNote}
+                              onClose={() => setEditingNoteId(null)}
+                              onDirtyChange={setInlineEditDirty}
+                            />
+                          </div>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              className="note-row-btn"
+                              aria-expanded={
+                                item.rawKept && !item.rawKept.anchor
+                                  ? isExpandedKept
+                                  : undefined
+                              }
+                              onClick={() => handleRowActivate(item)}
+                            >
+                              {renderNoteMeta(item, true)}
+                              {item.quote && !isExpandedKept && (
+                                <span className="note-row-quote">
+                                  {item.quote}
+                                </span>
+                              )}
+                              {!isExpandedKept && (
+                                <span
+                                  className={
+                                    item.isPen
+                                      ? "note-row-body note-row-body-pen"
+                                      : "note-row-body"
+                                  }
+                                >
+                                  {item.body}
+                                </span>
+                              )}
+                            </button>
+
+                            {isExpandedKept && item.rawKept && (
+                              <div className="panel-kept-expanded">
+                                {item.rawKept.question &&
+                                  item.rawKept.turns[0]?.role !== "user" && (
+                                    <p className="ask-user-turn">
+                                      {item.rawKept.question}
+                                    </p>
+                                  )}
+                                <div className="answer-turns">
+                                  {item.rawKept.turns.map((turn, idx) =>
+                                    turn.role === "user" ? (
+                                      <p key={idx} className="answer-question">
+                                        {turn.content}
+                                      </p>
+                                    ) : (
+                                      <MarkdownText
+                                        key={idx}
+                                        text={turn.content}
+                                        lead={idx === 0}
+                                        onJump={ctrl.jumpParagraph}
+                                      />
+                                    ),
+                                  )}
+                                </div>
+                                {keptRowError?.id === item.rawKept.id && (
+                                  <InlineError message={keptRowError.message} />
+                                )}
+                                <div className="panel-kept-actions">
+                                  <button
+                                    type="button"
+                                    className="text-btn text-btn-flush"
+                                    disabled={
+                                      removingKeptId === item.rawKept.id
+                                    }
+                                    onClick={() =>
+                                      void handleRemoveKept(item.rawKept!)
+                                    }
+                                  >
+                                    Remove
+                                  </button>
+                                  <CopyBtn
+                                    text={keptTranscript}
+                                    label="Copy kept answer"
+                                    onError={() =>
+                                      setKeptRowError({
+                                        id: item.rawKept!.id,
+                                        message: "Could not copy answer.",
+                                      })
+                                    }
+                                  />
+                                </div>
+                              </div>
+                            )}
+                          </>
                         )}
-                        <span
-                          className={
-                            item.isPen
-                              ? "note-row-body note-row-body-pen"
-                              : "note-row-body"
-                          }
-                        >
-                          {item.body}
-                        </span>
-                      </button>
-                      {item.rawNote && (
-                        <div className="note-row-footer">
-                          <span>{formatWhen(item.rawNote.createdAt)}</span>
-                          <button
-                            type="button"
-                            className="icon-btn icon-btn-sm"
-                            aria-label="Delete note"
-                            title="Delete note"
-                            onClick={() => {
-                              if (item.rawNote) ctrl.deleteNoteWithUndo(item.rawNote);
-                            }}
-                          >
-                            <Ic as={Trash2} size={12} />
-                          </button>
-                        </div>
-                      )}
-                    </li>
-                  ))}
+
+                        {item.rawNote && (
+                          <div className="note-row-footer">
+                            <span>{formatWhen(item.rawNote.createdAt)}</span>
+                            <button
+                              type="button"
+                              className="icon-btn icon-btn-sm"
+                              aria-label="Delete note"
+                              title="Delete note"
+                              onClick={() => {
+                                if (editingNoteId === item.rawNote?.id) {
+                                  setEditingNoteId(null);
+                                }
+                                if (item.rawNote) {
+                                  ctrl.deleteNoteWithUndo(item.rawNote);
+                                }
+                              }}
+                            >
+                              <Ic as={Trash2} size={12} />
+                            </button>
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
                 </ul>
 
                 {onPageItems.length > shownItems.length && (
@@ -1058,24 +1555,109 @@ export function PanelView({
                       These lines could not be matched on the current page.
                     </p>
                     <ul className="notes-list">
-                      {offPageItems.map((item) => (
-                        <li key={item.id} className="note-row note-row-offpage">
-                          <div className="note-row-static">
-                            {renderNoteMeta(item, false)}
-                            {item.quote && (
-                              <span className="note-row-quote">{item.quote}</span>
+                      {offPageItems.map((item) => {
+                        const expanded = openOffPageId === item.id;
+                        const editingOffNote =
+                          Boolean(item.rawNote) &&
+                          editingNoteId === item.rawNote?.id;
+                        return (
+                          <li
+                            key={item.id}
+                            className="note-row note-row-offpage"
+                          >
+                            {editingOffNote && item.rawNote ? (
+                              <div className="note-row-expanded">
+                                {renderNoteMeta(item, false)}
+                                {item.quote && (
+                                  <blockquote className="card-quote">
+                                    {item.quote}
+                                  </blockquote>
+                                )}
+                                <InlineNoteEditor
+                                  articleId={session.articleId}
+                                  readUrl={readUrl}
+                                  note={item.rawNote}
+                                  onSave={ctrl.saveEditedNote}
+                                  onClose={() => setEditingNoteId(null)}
+                                  onDirtyChange={setInlineEditDirty}
+                                />
+                              </div>
+                            ) : (
+                              <div className="note-row-static">
+                                <button
+                                  type="button"
+                                  className="note-row-btn"
+                                  aria-expanded={expanded}
+                                  onClick={() => {
+                                    if (item.rawNote) {
+                                      setEditingNoteId(item.rawNote.id);
+                                      return;
+                                    }
+                                    setOpenOffPageId((cur) =>
+                                      cur === item.id ? null : item.id,
+                                    );
+                                  }}
+                                >
+                                  {renderNoteMeta(item, false)}
+                                  {item.quote && (
+                                    <span
+                                      className={
+                                        expanded
+                                          ? "note-row-quote note-row-quote-full"
+                                          : "note-row-quote"
+                                      }
+                                    >
+                                      {item.quote}
+                                    </span>
+                                  )}
+                                  {!expanded && (
+                                    <span className="note-row-body">
+                                      {item.body}
+                                    </span>
+                                  )}
+                                </button>
+                                {expanded && (
+                                  <div className="panel-kept-expanded">
+                                    {item.rawMargin && (
+                                      <MarkdownText
+                                        text={item.rawMargin.content}
+                                        onJump={ctrl.jumpParagraph}
+                                      />
+                                    )}
+                                    {item.rawKept && (
+                                      <div className="answer-turns">
+                                        {item.rawKept.turns.map((turn, idx) =>
+                                          turn.role === "user" ? (
+                                            <p
+                                              key={idx}
+                                              className="answer-question"
+                                            >
+                                              {turn.content}
+                                            </p>
+                                          ) : (
+                                            <MarkdownText
+                                              key={idx}
+                                              text={turn.content}
+                                              onJump={ctrl.jumpParagraph}
+                                            />
+                                          ),
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+                                <ExtLink
+                                  href={readUrl}
+                                  className="quiet-link off-page-link"
+                                >
+                                  <span>Read in Lyrid</span>
+                                  <Ic as={ArrowUpRight} size={12} />
+                                </ExtLink>
+                              </div>
                             )}
-                            <span className="note-row-body">{item.body}</span>
-                            <ExtLink
-                              href={readUrl}
-                              className="quiet-link off-page-link"
-                            >
-                              <span>Read in Lyrid</span>
-                              <Ic as={ArrowUpRight} size={12} />
-                            </ExtLink>
-                          </div>
-                        </li>
-                      ))}
+                          </li>
+                        );
+                      })}
                     </ul>
                   </section>
                 )}

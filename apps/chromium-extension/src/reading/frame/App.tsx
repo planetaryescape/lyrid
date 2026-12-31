@@ -19,13 +19,16 @@ export function App() {
   }, [ctrl.surface.layout, ctrl.surface.theme, view]);
 
   useLayoutEffect(() => {
-    if (view !== "margin" || (ctrl.gate.kind === "ready" && ctrl.reading)) return;
+    if (view !== "margin" || (ctrl.gate.kind === "ready" && ctrl.reading))
+      return;
     const el = statusCardRef.current;
     if (!el) {
       ctrl.postToPage({ type: "cards", rects: [], openTop: null });
       return;
     }
     const r = el.getBoundingClientRect();
+    const openTop =
+      ctrl.surface.layout === "gutter" ? Math.max(0, ctrl.statusTop) : 0;
     ctrl.postToPage({
       type: "cards",
       rects:
@@ -39,9 +42,16 @@ export function App() {
               },
             ]
           : [],
-      openTop: 0,
+      openTop,
     });
-  }, [ctrl.gate, ctrl.postToPage, ctrl.reading, view]);
+  }, [
+    ctrl.gate,
+    ctrl.postToPage,
+    ctrl.reading,
+    ctrl.statusTop,
+    ctrl.surface.layout,
+    view,
+  ]);
 
   const closePanel = () => {
     ctrl.postToPage({ type: "close" });
@@ -70,19 +80,50 @@ export function App() {
       >
         <div className="card-header">
           <span className="panel-wordmark">Lyrid</span>
-          {view === "panel" && <CloseBtn onClick={closePanel} label="Close panel" />}
+          {view === "panel" && (
+            <CloseBtn onClick={closePanel} label="Close panel" />
+          )}
         </div>
         <div className="card-body">{body}</div>
       </div>
     );
+    if (view === "panel") {
+      return (
+        <>
+          {liveRegion}
+          <aside className="panel-shell panel-shell-status">{card}</aside>
+        </>
+      );
+    }
+    const isGutter = ctrl.surface.layout === "gutter";
     return (
       <>
         {liveRegion}
-        {view === "panel" ? (
-          <aside className="panel-shell panel-shell-status">{card}</aside>
-        ) : (
-          <div className="status-wrap">{card}</div>
-        )}
+        <div
+          className={isGutter ? "margin-root" : "status-wrap"}
+          style={
+            isGutter
+              ? {
+                  minHeight: `${Math.max(
+                    ctrl.surface.contentBottom,
+                    ctrl.surface.viewportHeight,
+                    ctrl.statusTop + 220,
+                  )}px`,
+                }
+              : undefined
+          }
+        >
+          {isGutter ? (
+            <div
+              className="status-wrap-gutter"
+              style={{ top: `${Math.max(8, ctrl.statusTop)}px` }}
+            >
+              {card}
+            </div>
+          ) : (
+            card
+          )}
+        </div>
       </>
     );
   };

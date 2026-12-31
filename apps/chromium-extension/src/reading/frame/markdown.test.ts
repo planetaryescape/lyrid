@@ -4,7 +4,7 @@ import { parseInline, parseMarkdown } from "./markdown";
 describe("reading frame markdown subset", () => {
   test("treats raw HTML and non-https links as plain text rather than executable markup", () => {
     const tokens = parseInline(
-      'Click <script>alert(1)</script> or <img src=x onerror=alert(1)> and [bad](javascript:alert(1)) and [http](http://example.com) and [good](https://example.com/a)',
+      "Click <script>alert(1)</script> or <img src=x onerror=alert(1)> and [bad](javascript:alert(1)) and [http](http://example.com) and [good](https://example.com/a)",
     );
     expect(
       tokens.some((t) => t.type === "link" && t.href.startsWith("javascript:")),
@@ -12,9 +12,7 @@ describe("reading frame markdown subset", () => {
     expect(
       tokens.some((t) => t.type === "link" && t.href.startsWith("http://")),
     ).toBe(false);
-    expect(
-      tokens.find((t) => t.type === "link"),
-    ).toEqual({
+    expect(tokens.find((t) => t.type === "link")).toEqual({
       type: "link",
       label: "good",
       href: "https://example.com/a",

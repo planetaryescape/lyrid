@@ -1,4 +1,9 @@
-import type { KeptAnswer, MarginNote, Reading, ReadingNote } from "@lyrid/capture/reading";
+import type {
+  KeptAnswer,
+  MarginNote,
+  Reading,
+  ReadingNote,
+} from "@lyrid/capture/reading";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   LivePassage,
@@ -31,14 +36,22 @@ export type FrameGate =
   | { kind: "waiting" }
   | { kind: "loading" }
   | { kind: "ready"; session: ReadingSession }
-  | { kind: "needs_access"; message: string; accountUrl?: string; restoring: boolean }
+  | {
+      kind: "needs_access";
+      message: string;
+      accountUrl?: string;
+      restoring: boolean;
+    }
   | { kind: "inactive"; message: string }
   | { kind: "error"; message: string; readUrl?: string };
 
 export interface UndoItem {
   id: string;
   label: string;
-  onUndo: () => void;
+  top?: number;
+  isError?: boolean;
+  onUndo?: () => void;
+  onDismiss?: () => void;
 }
 
 const DEFAULT_SURFACE: Surface = {
@@ -57,9 +70,14 @@ export function useReadingSession(view: View, hashKey: string) {
   const [activeTab, setActiveTab] = useState<PanelTab>("summary");
   const [visible, setVisible] = useState(true);
   const [pollTimedOut, setPollTimedOut] = useState(false);
+  const [pollTick, setPollTick] = useState(0);
+  const [statusTop, setStatusTop] = useState(0);
   const [announcement, setAnnouncement] = useState("");
   const [undo, setUndo] = useState<UndoItem | null>(null);
-  const [openRequest, setOpenRequest] = useState<{ seq: number; id: string } | null>(null);
+  const [openRequest, setOpenRequest] = useState<{
+    seq: number;
+    id: string;
+  } | null>(null);
   const [startRequest, setStartRequest] = useState<{
     seq: number;
     action: PassageAction;
@@ -71,10 +89,22 @@ export function useReadingSession(view: View, hashKey: string) {
   readingRef.current = reading;
   const sessionRef = useRef<ReadingSession | null>(null);
   sessionRef.current = gate.kind === "ready" ? gate.session : null;
+  const topsRef = useRef(tops);
+  topsRef.current = tops;
   const undoTimer = useRef<number | null>(null);
-  const pendingDelete = useRef<{ session: ReadingSession; noteId: string; timer: number } | null>(
-    null,
-  );
+  const pendingDelete = useRef<{
+    session: ReadingSession;
+    note: ReadingNote;
+    top?: number;
+    timer: number;
+  } | null>(null);
+  const pendingDeleteIds = useRef(new Set<string>());
+  const pendingRequestRef = useRef<
+    | { kind: "open"; id: string }
+    | { kind: "start"; action: PassageAction; live: LivePassage }
+    | null
+  >(null);
+  const deferredMarginSentRef = useRef<string | null>(null);
   const lastAnchors = useRef("");
   const pollStart = useRef<number | null>(null);
   const seq = useRef(0);
@@ -85,19 +115,31 @@ export function useReadingSession(view: View, hashKey: string) {
     requestAnimationFrame(() => setAnnouncement(text));
   }, []);
   const broadcast = useCallback((m: FrameSyncMessage) => {
+    const ch = channelRef.current;
+    if (!ch) return;
     try {
-      channelRef.current?.postMessage(m);
+      ch.postMessage(m);
     } catch {
+      channelRef.current = null;
     }
+  }, []);
+
+  const stripPendingDeletes = useCallback((next: Reading): Reading => {
+    if (pendingDeleteIds.current.size === 0) return next;
+    return {
+      ...next,
+      notes: next.notes.filter((n) => !pendingDeleteIds.current.has(n.id)),
+    };
   }, []);
 
   const commit = useCallback(
     (next: Reading, send = true) => {
-      readingRef.current = next;
-      setReading(next);
-      if (send) broadcast({ type: "reading", reading: next });
+      const cleaned = stripPendingDeletes(next);
+      readingRef.current = cleaned;
+      setReading(cleaned);
+      if (send) broadcast({ type: "reading", reading: cleaned });
     },
-    [broadcast],
+    [broadcast, stripPendingDeletes],
   );
 
   const updateReading = useCallback(
@@ -107,14 +149,6 @@ export function useReadingSession(view: View, hashKey: string) {
     [commit],
   );
 
-  const flushDelete = useCallback((keepalive = false) => {
-    const p = pendingDelete.current;
-    if (!p) return;
-    pendingDelete.current = null;
-    window.clearTimeout(p.timer);
-    void deleteReadingNote(p.session, p.noteId, keepalive).catch(() => {});
-  }, []);
-
   const clearUndo = useCallback(() => {
     if (undoTimer.current !== null) {
       window.clearTimeout(undoTimer.current);
@@ -123,28 +157,77 @@ export function useReadingSession(view: View, hashKey: string) {
     setUndo(null);
   }, []);
 
-  const showUndo = useCallback((label: string, onUndo: () => void) => {
+  const showUndo = useCallback(
+    (label: string, onUndo: () => void, top?: number) => {
+      if (undoTimer.current !== null) window.clearTimeout(undoTimer.current);
+      const id = `${Date.now()}-${Math.random()}`;
+      setUndo({ id, label, top, onUndo });
+      undoTimer.current = window.setTimeout(() => {
+        undoTimer.current = null;
+        setUndo((c) => (c?.id === id ? null : c));
+      }, 6_000);
+    },
+    [],
+  );
+
+  const showNotice = useCallback((label: string, top?: number) => {
     if (undoTimer.current !== null) window.clearTimeout(undoTimer.current);
     const id = `${Date.now()}-${Math.random()}`;
-    setUndo({ id, label, onUndo });
+    setUndo({
+      id,
+      label,
+      top,
+      isError: true,
+      onDismiss: () => setUndo((c) => (c?.id === id ? null : c)),
+    });
     undoTimer.current = window.setTimeout(() => {
       undoTimer.current = null;
       setUndo((c) => (c?.id === id ? null : c));
-    }, 6_000);
+    }, 8_000);
   }, []);
 
+  const executePendingDelete = useCallback(
+    (keepalive: boolean) => {
+      const p = pendingDelete.current;
+      if (!p) return;
+      pendingDelete.current = null;
+      window.clearTimeout(p.timer);
+      void deleteReadingNote(p.session, p.note.id, keepalive)
+        .then(() => {
+          pendingDeleteIds.current.delete(p.note.id);
+        })
+        .catch((err) => {
+          pendingDeleteIds.current.delete(p.note.id);
+          if (keepalive) return;
+          updateReading((r) =>
+            r.notes.some((n) => n.id === p.note.id)
+              ? r
+              : { ...r, notes: [p.note, ...r.notes] },
+          );
+          showNotice(
+            err instanceof Error ? err.message : "Could not delete that note.",
+            p.top,
+          );
+        });
+    },
+    [showNotice, updateReading],
+  );
+
   useEffect(() => {
-    const onUnload = () => flushDelete(true);
+    const onUnload = () => executePendingDelete(true);
     window.addEventListener("pagehide", onUnload);
     return () => {
       window.removeEventListener("pagehide", onUnload);
-      flushDelete(true);
+      executePendingDelete(true);
       if (undoTimer.current !== null) window.clearTimeout(undoTimer.current);
     };
-  }, [flushDelete]);
+  }, [executePendingDelete]);
 
   const handleApiError = useCallback((error: unknown, readUrl?: string) => {
-    if (error instanceof ReadingApiError && error.code === "reading_access_needed") {
+    if (
+      error instanceof ReadingApiError &&
+      error.code === "reading_access_needed"
+    ) {
       setGate({
         kind: "needs_access",
         message: "Lyrid needs your permission to show notes and answers here.",
@@ -159,35 +242,62 @@ export function useReadingSession(view: View, hashKey: string) {
     return false;
   }, []);
 
+  const replayPending = useCallback(() => {
+    const pending = pendingRequestRef.current;
+    if (!pending) return;
+    pendingRequestRef.current = null;
+    if (pending.kind === "open") {
+      setOpenRequest({ seq: ++seq.current, id: pending.id });
+    } else {
+      setStartRequest({
+        seq: ++seq.current,
+        action: pending.action,
+        live: pending.live,
+      });
+    }
+  }, []);
+
   const loadReading = useCallback(
     async (session: ReadingSession, silent = false) => {
       try {
         const prev = readingRef.current;
         const fresh = await fetchReading(session);
         commit(fresh);
-        if (prev?.summary.status === "writing" && fresh.summary.status === "ready") {
+        if (
+          prev?.summary.status === "writing" &&
+          fresh.summary.status === "ready"
+        ) {
           announce("Summary ready");
         }
-        if (prev?.margin.status === "writing" && fresh.margin.status === "ready") {
+        if (
+          prev?.margin.status === "writing" &&
+          fresh.margin.status === "ready"
+        ) {
           announce("Margin notes ready");
         }
-        if (fresh.summary.status !== "writing" && fresh.margin.status !== "writing") {
+        if (
+          fresh.summary.status !== "writing" &&
+          fresh.margin.status !== "writing"
+        ) {
           pollStart.current = null;
           setPollTimedOut(false);
         }
+        replayPending();
       } catch (error) {
         if (handleApiError(error, session.readUrl)) return;
         if (!silent && !readingRef.current) {
           setGate({
             kind: "error",
             message:
-              error instanceof Error ? error.message : "Could not load reading tools for this page.",
+              error instanceof Error
+                ? error.message
+                : "Could not load reading tools for this page.",
             readUrl: session.readUrl,
           });
         }
       }
     },
-    [announce, commit, handleApiError],
+    [announce, commit, handleApiError, replayPending],
   );
 
   const requestSession = useCallback(async () => {
@@ -197,22 +307,29 @@ export function useReadingSession(view: View, hashKey: string) {
         type: "readingSession",
         key: hashKey,
       })) as SessionReply | undefined;
-      if (!reply || !reply.ok) {
+      if (!reply?.ok) {
         setGate(
           reply && !reply.ok && reply.reason === "needs_access"
             ? {
                 kind: "needs_access",
-                message: "Lyrid needs your permission to show notes and answers here.",
+                message:
+                  "Lyrid needs your permission to show notes and answers here.",
                 restoring: false,
               }
-            : { kind: "inactive", message: "Click Lyrid to work on this page again." },
+            : {
+                kind: "inactive",
+                message: "Click Lyrid to work on this page again.",
+              },
         );
         return;
       }
       setGate({ kind: "ready", session: reply.session });
       await loadReading(reply.session);
     } catch {
-      setGate({ kind: "inactive", message: "Click Lyrid to work on this page again." });
+      setGate({
+        kind: "inactive",
+        message: "Click Lyrid to work on this page again.",
+      });
     }
   }, [hashKey, loadReading]);
 
@@ -228,7 +345,9 @@ export function useReadingSession(view: View, hashKey: string) {
       }
       setGate({
         kind: "needs_access",
-        message: reply?.message ?? "Sign in to Lyrid to allow notes and answers on this page.",
+        message:
+          reply?.message ??
+          "Sign in to Lyrid to allow notes and answers on this page.",
         accountUrl: reply?.accountUrl,
         restoring: false,
       });
@@ -255,9 +374,30 @@ export function useReadingSession(view: View, hashKey: string) {
           else if (msg.type === "placed") {
             setTops(msg.tops);
             if (view === "margin") broadcast({ type: "tops", tops: msg.tops });
-          } else if (msg.type === "open") setOpenRequest({ seq: ++seq.current, id: msg.id });
-          else if (msg.type === "start") {
-            setStartRequest({ seq: ++seq.current, action: msg.action, live: msg.live });
+          } else if (msg.type === "open") {
+            const top = topsRef.current[msg.id];
+            if (typeof top === "number")
+              setStatusTop(Math.max(0, Math.round(top)));
+            if (!sessionRef.current || !readingRef.current) {
+              pendingRequestRef.current = { kind: "open", id: msg.id };
+            } else {
+              setOpenRequest({ seq: ++seq.current, id: msg.id });
+            }
+          } else if (msg.type === "start") {
+            setStatusTop(Math.max(0, Math.round(msg.live.top)));
+            if (!sessionRef.current || !readingRef.current) {
+              pendingRequestRef.current = {
+                kind: "start",
+                action: msg.action,
+                live: msg.live,
+              };
+            } else {
+              setStartRequest({
+                seq: ++seq.current,
+                action: msg.action,
+                live: msg.live,
+              });
+            }
           } else if (msg.type === "showTab") setActiveTab(msg.tab);
           else if (msg.type === "refresh" && sessionRef.current) {
             void loadReading(sessionRef.current, true);
@@ -274,16 +414,20 @@ export function useReadingSession(view: View, hashKey: string) {
     return () => document.removeEventListener("visibilitychange", fn);
   }, []);
 
-  const articleId = gate.kind === "ready" ? gate.session.articleId : null;
+  const readySession = gate.kind === "ready" ? gate.session : null;
+  const articleId = readySession?.articleId ?? null;
+  const tabId = (readySession as (ReadingSession & { tabId?: number }) | null)
+    ?.tabId;
+
   useEffect(() => {
     if (!articleId || typeof BroadcastChannel === "undefined") return;
-    const ch = new BroadcastChannel(channelName(articleId));
+    const ch = new BroadcastChannel(channelName(articleId, tabId));
     channelRef.current = ch;
     ch.onmessage = (e: MessageEvent<FrameSyncMessage>) => {
       const m = e.data;
       if (!m || typeof m !== "object") return;
       if (m.type === "reading") commit(m.reading, false);
-      else if (m.type === "tops") setTops(m.tops);
+      else if (m.type === "tops" && view !== "margin") setTops(m.tops);
       else if (m.type === "open" && view === "margin") {
         setOpenRequest({ seq: ++seq.current, id: m.id });
       } else if (m.type === "refetch" && sessionRef.current) {
@@ -294,7 +438,7 @@ export function useReadingSession(view: View, hashKey: string) {
       ch.close();
       if (channelRef.current === ch) channelRef.current = null;
     };
-  }, [articleId, commit, loadReading, view]);
+  }, [articleId, commit, loadReading, tabId, view]);
 
   useEffect(() => {
     if (view !== "margin" || !reading) return;
@@ -306,29 +450,72 @@ export function useReadingSession(view: View, hashKey: string) {
     }
   }, [postToPage, reading, view]);
 
-  const isWriting =
-    reading?.summary.status === "writing" || reading?.margin.status === "writing";
   useEffect(() => {
-    if (!isWriting || !visible || pollTimedOut || gate.kind !== "ready") return;
+    if (
+      view !== "margin" ||
+      !readySession ||
+      !reading ||
+      !reading.answers.available ||
+      reading.margin.status !== "none"
+    ) {
+      return;
+    }
+    if (deferredMarginSentRef.current === readySession.articleId) return;
+    deferredMarginSentRef.current = readySession.articleId;
+    void requestWork(readySession, "margin", { ifDeferred: true })
+      .then((res) => {
+        if (res.status === "writing") {
+          pollStart.current = Date.now();
+          setPollTimedOut(false);
+          updateReading((r) =>
+            r.margin.status === "none"
+              ? { ...r, margin: { ...r.margin, status: "writing" } }
+              : r,
+          );
+        } else if (res.status === "ready") {
+          void loadReading(readySession, true);
+        }
+      })
+      .catch((error) => {
+        handleApiError(error, readySession.readUrl);
+      });
+  }, [handleApiError, loadReading, reading, readySession, updateReading, view]);
+
+  const isWriting =
+    reading?.summary.status === "writing" ||
+    reading?.margin.status === "writing";
+  useEffect(() => {
+    void pollTick;
+    if (!isWriting || !visible || pollTimedOut || !readySession) return;
     if (pollStart.current === null) pollStart.current = Date.now();
     const elapsed = Date.now() - pollStart.current;
     if (elapsed >= 300_000) {
       setPollTimedOut(true);
       return;
     }
+    let cancelled = false;
     const timer = window.setTimeout(
-      () => void loadReading(gate.session, true),
+      () => {
+        void loadReading(readySession, true).finally(() => {
+          if (!cancelled) setPollTick((t) => t + 1);
+        });
+      },
       elapsed >= 30_000 ? 6_000 : 3_000,
     );
-    return () => window.clearTimeout(timer);
-  }, [gate, isWriting, loadReading, pollTimedOut, reading, visible]);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [isWriting, loadReading, pollTick, pollTimedOut, readySession, visible]);
 
   const retryPolling = useCallback(() => {
-    if (gate.kind !== "ready") return;
+    if (!readySession) return;
     pollStart.current = Date.now();
     setPollTimedOut(false);
-    void loadReading(gate.session, true);
-  }, [gate, loadReading]);
+    void loadReading(readySession, true).finally(() =>
+      setPollTick((t) => t + 1),
+    );
+  }, [loadReading, readySession]);
 
   const jumpParagraph = useCallback(
     (idx: number) => {
@@ -349,41 +536,89 @@ export function useReadingSession(view: View, hashKey: string) {
         ...r,
         margin: {
           ...r.margin,
-          notes: r.margin.notes.map((n) => (n.id === noteId ? { ...n, viewed: true } : n)),
+          notes: r.margin.notes.map((n) =>
+            n.id === noteId ? { ...n, viewed: true } : n,
+          ),
         },
       }));
-      void patchMarginNote(s, noteId, { viewed: true }).catch(() => {});
+      void patchMarginNote(s, noteId, { viewed: true }).catch(() => {
+        updateReading((r) => ({
+          ...r,
+          margin: {
+            ...r.margin,
+            notes: r.margin.notes.map((n) =>
+              n.id === noteId ? { ...n, viewed: false } : n,
+            ),
+          },
+        }));
+      });
     },
     [updateReading],
   );
 
   const dismissMarginNote = useCallback(
-    async (note: MarginNote) => {
+    async (note: MarginNote, top?: number) => {
       const s = sessionRef.current;
-      const prev = readingRef.current?.margin.notes;
-      if (!s || !prev) return;
-      updateReading((r) => ({
-        ...r,
-        margin: { ...r.margin, notes: prev.filter((n) => n.id !== note.id) },
-      }));
-      showUndo("Margin note hidden", () => {
-        clearUndo();
+      if (!s || !readingRef.current) return;
+      const restoreOne = () =>
         updateReading((r) =>
           r.margin.notes.some((n) => n.id === note.id)
             ? r
-            : { ...r, margin: { ...r.margin, notes: [...r.margin.notes, note] } },
+            : {
+                ...r,
+                margin: { ...r.margin, notes: [...r.margin.notes, note] },
+              },
         );
-        void patchMarginNote(s, note.id, { dismissed: false }).catch(() => {});
-      });
+      updateReading((r) => ({
+        ...r,
+        margin: {
+          ...r.margin,
+          notes: r.margin.notes.filter((n) => n.id !== note.id),
+        },
+      }));
+      showUndo(
+        "Margin note hidden",
+        () => {
+          clearUndo();
+          restoreOne();
+          void patchMarginNote(s, note.id, { dismissed: false }).catch(
+            (err) => {
+              updateReading((r) => ({
+                ...r,
+                margin: {
+                  ...r.margin,
+                  notes: r.margin.notes.filter((n) => n.id !== note.id),
+                },
+              }));
+              if (!handleApiError(err, s.readUrl)) {
+                showNotice(
+                  err instanceof Error
+                    ? err.message
+                    : "Could not restore margin note.",
+                  top,
+                );
+              }
+            },
+          );
+        },
+        top,
+      );
       try {
         await patchMarginNote(s, note.id, { dismissed: true });
       } catch (error) {
         clearUndo();
-        updateReading((r) => ({ ...r, margin: { ...r.margin, notes: prev } }));
-        handleApiError(error, s.readUrl);
+        restoreOne();
+        if (!handleApiError(error, s.readUrl)) {
+          showNotice(
+            error instanceof Error
+              ? error.message
+              : "Could not hide that margin note.",
+            top,
+          );
+        }
       }
     },
-    [clearUndo, handleApiError, showUndo, updateReading],
+    [clearUndo, handleApiError, showNotice, showUndo, updateReading],
   );
 
   const toggleKeepMarginNote = useCallback(
@@ -391,19 +626,22 @@ export function useReadingSession(view: View, hashKey: string) {
       const s = sessionRef.current;
       const cur = readingRef.current;
       if (!s || !cur) return;
-      const prev = cur.kept;
-      const existing = prev.find((k) => k.marginNoteId === note.id);
-      const rollback = (err: unknown) => {
-        updateReading((r) => ({ ...r, kept: prev }));
-        handleApiError(err, s.readUrl);
-        throw err;
-      };
+      const existing = cur.kept.find((k) => k.marginNoteId === note.id);
       if (existing) {
-        updateReading((r) => ({ ...r, kept: prev.filter((k) => k.id !== existing.id) }));
+        updateReading((r) => ({
+          ...r,
+          kept: r.kept.filter((k) => k.id !== existing.id),
+        }));
         try {
           await removeKept(s, existing.id);
         } catch (err) {
-          rollback(err);
+          updateReading((r) =>
+            r.kept.some((k) => k.id === existing.id)
+              ? r
+              : { ...r, kept: [existing, ...r.kept] },
+          );
+          handleApiError(err, s.readUrl);
+          throw err;
         }
         return;
       }
@@ -421,7 +659,7 @@ export function useReadingSession(view: View, hashKey: string) {
             turns: [{ role: "assistant", content: note.content }],
             keptAt: Date.now(),
           },
-          ...prev,
+          ...r.kept,
         ],
       }));
       try {
@@ -431,18 +669,23 @@ export function useReadingSession(view: View, hashKey: string) {
           kept: r.kept.map((k) => (k.id === tempId ? saved : k)),
         }));
       } catch (err) {
-        rollback(err);
+        updateReading((r) => ({
+          ...r,
+          kept: r.kept.filter((k) => k.id !== tempId),
+        }));
+        handleApiError(err, s.readUrl);
+        throw err;
       }
     },
     [handleApiError, updateReading],
   );
 
   const addReadingNote = useCallback(
-    async (note: string, marginNoteId?: string) => {
+    async (note: string, clientKey: string, marginNoteId?: string) => {
       const s = sessionRef.current;
-      if (!s) return;
+      if (!s) throw new Error("Not connected to Lyrid.");
       const saved = await createReadingNote(s, {
-        clientKey: `lyrid:ext:${crypto.randomUUID()}`,
+        clientKey,
         note,
         ...(marginNoteId ? { marginNoteId } : {}),
       });
@@ -451,6 +694,7 @@ export function useReadingSession(view: View, hashKey: string) {
         notes: [saved, ...r.notes.filter((n) => n.id !== saved.id)],
       }));
       announce("Saved");
+      return saved;
     },
     [announce, updateReading],
   );
@@ -477,11 +721,13 @@ export function useReadingSession(view: View, hashKey: string) {
   const saveEditedNote = useCallback(
     async (noteId: string, text: string) => {
       const s = sessionRef.current;
-      const prev = readingRef.current?.notes;
-      if (!s || !prev) return;
+      const prevNote = readingRef.current?.notes.find((n) => n.id === noteId);
+      if (!s || !prevNote) return;
       updateReading((r) => ({
         ...r,
-        notes: prev.map((n) => (n.id === noteId ? { ...n, body: text, updatedAt: Date.now() } : n)),
+        notes: r.notes.map((n) =>
+          n.id === noteId ? { ...n, body: text, updatedAt: Date.now() } : n,
+        ),
       }));
       try {
         const updated = await updateReadingNote(s, noteId, text);
@@ -491,7 +737,10 @@ export function useReadingSession(view: View, hashKey: string) {
         }));
         announce("Saved");
       } catch (error) {
-        updateReading((r) => ({ ...r, notes: prev }));
+        updateReading((r) => ({
+          ...r,
+          notes: r.notes.map((n) => (n.id === noteId ? prevNote : n)),
+        }));
         handleApiError(error, s.readUrl);
         throw error;
       }
@@ -500,30 +749,40 @@ export function useReadingSession(view: View, hashKey: string) {
   );
 
   const deleteNoteWithUndo = useCallback(
-    (note: ReadingNote) => {
+    (note: ReadingNote, top?: number) => {
       const s = sessionRef.current;
       if (!s || !readingRef.current) return;
-      flushDelete(false);
-      updateReading((r) => ({ ...r, notes: r.notes.filter((n) => n.id !== note.id) }));
+      executePendingDelete(false);
+      pendingDeleteIds.current.add(note.id);
+      updateReading((r) => ({
+        ...r,
+        notes: r.notes.filter((n) => n.id !== note.id),
+      }));
       const timer = window.setTimeout(() => {
-        if (pendingDelete.current?.noteId === note.id) {
-          pendingDelete.current = null;
-          void deleteReadingNote(s, note.id).catch(() => void loadReading(s, true));
+        if (pendingDelete.current?.note.id === note.id) {
+          executePendingDelete(false);
         }
       }, 6_000);
-      pendingDelete.current = { session: s, noteId: note.id, timer };
-      showUndo("Note deleted", () => {
-        if (pendingDelete.current?.noteId === note.id) {
-          window.clearTimeout(pendingDelete.current.timer);
-          pendingDelete.current = null;
-        }
-        clearUndo();
-        updateReading((r) =>
-          r.notes.some((n) => n.id === note.id) ? r : { ...r, notes: [note, ...r.notes] },
-        );
-      });
+      pendingDelete.current = { session: s, note, top, timer };
+      showUndo(
+        "Note deleted",
+        () => {
+          if (pendingDelete.current?.note.id === note.id) {
+            window.clearTimeout(pendingDelete.current.timer);
+            pendingDelete.current = null;
+          }
+          pendingDeleteIds.current.delete(note.id);
+          clearUndo();
+          updateReading((r) =>
+            r.notes.some((n) => n.id === note.id)
+              ? r
+              : { ...r, notes: [note, ...r.notes] },
+          );
+        },
+        top,
+      );
     },
-    [clearUndo, flushDelete, loadReading, showUndo, updateReading],
+    [clearUndo, executePendingDelete, showUndo, updateReading],
   );
 
   const startWork = useCallback(
@@ -531,14 +790,27 @@ export function useReadingSession(view: View, hashKey: string) {
       const s = sessionRef.current;
       const prev = readingRef.current?.[kind].status;
       if (!s || !prev) return;
-      updateReading((r) => ({ ...r, [kind]: { ...r[kind], status: "writing" } }));
+      updateReading((r) => ({
+        ...r,
+        [kind]: { ...r[kind], status: "writing" },
+      }));
       pollStart.current = Date.now();
       setPollTimedOut(false);
       try {
         const res = await requestWork(s, kind);
         if (res.status === "ready") await loadReading(s, true);
+        else if (res.status === "none") {
+          updateReading((r) => ({
+            ...r,
+            [kind]: { ...r[kind], status: "none" },
+          }));
+        }
       } catch (error) {
-        updateReading((r) => ({ ...r, [kind]: { ...r[kind], status: prev } }));
+        updateReading((r) =>
+          r[kind].status === "writing"
+            ? { ...r, [kind]: { ...r[kind], status: prev } }
+            : r,
+        );
         if (!handleApiError(error, s.readUrl)) throw error;
       }
     },
@@ -547,13 +819,19 @@ export function useReadingSession(view: View, hashKey: string) {
 
   const addKeptToState = useCallback(
     (kept: KeptAnswer) =>
-      updateReading((r) => ({ ...r, kept: [kept, ...r.kept.filter((k) => k.id !== kept.id)] })),
+      updateReading((r) => ({
+        ...r,
+        kept: [kept, ...r.kept.filter((k) => k.id !== kept.id)],
+      })),
     [updateReading],
   );
 
   const removeKeptFromState = useCallback(
     (keptId: string) =>
-      updateReading((r) => ({ ...r, kept: r.kept.filter((k) => k.id !== keptId) })),
+      updateReading((r) => ({
+        ...r,
+        kept: r.kept.filter((k) => k.id !== keptId),
+      })),
     [updateReading],
   );
 
@@ -562,6 +840,7 @@ export function useReadingSession(view: View, hashKey: string) {
     surface,
     reading,
     tops,
+    statusTop,
     activeTab,
     setActiveTab,
     pollTimedOut,
@@ -570,6 +849,7 @@ export function useReadingSession(view: View, hashKey: string) {
     announce,
     undo,
     showUndo,
+    showNotice,
     clearUndo,
     openRequest,
     startRequest,

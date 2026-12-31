@@ -8,8 +8,10 @@ export type FrameSyncMessage =
   | { type: "open"; id: string }
   | { type: "refetch" };
 
-export function channelName(articleId: string): string {
-  return `lyrid-reading:${articleId}`;
+export function channelName(articleId: string, tabId?: number): string {
+  return tabId !== undefined
+    ? `lyrid-reading:${tabId}:${articleId}`
+    : `lyrid-reading:${articleId}`;
 }
 
 export function buildAnchoredItems(reading: Reading): AnchoredItem[] {

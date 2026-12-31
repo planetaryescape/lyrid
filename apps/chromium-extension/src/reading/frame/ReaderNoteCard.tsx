@@ -2,16 +2,36 @@ import type { ReadingNote } from "@lyrid/capture/reading";
 import { ArrowUpRight, PenLine, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { LivePassage } from "../bridge";
-import { clearDraft, readDraft, writeDraft } from "./drafts";
+import {
+  clearDraft,
+  passageDraftPlace,
+  readDraft,
+  resetClientKey,
+  writeDraft,
+} from "./drafts";
 import { autoSize, CloseBtn, CopyBtn, ExtLink, Ic, InlineError } from "./ui";
+
+export interface LiveNewNote {
+  id: string;
+  place: string;
+  clientKey: string;
+  live: LivePassage;
+  savedNoteId: string | null;
+  initialDraft?: string;
+  initialError?: string | null;
+}
 
 export function ReaderNoteCard({
   articleId,
   readUrl,
   note,
   liveNew,
+  initialError,
+  initialDraft,
   onCreatePassageNote,
+  onCreatedNoteId,
   onUpdateNote,
+  onSaveFailedAfterClose,
   onDeleteNote,
   onClose,
   onDraftDirty,
@@ -19,29 +39,46 @@ export function ReaderNoteCard({
   articleId: string;
   readUrl: string;
   note: ReadingNote | null;
-  liveNew: { id: string; clientKey: string; live: LivePassage } | null;
+  liveNew: LiveNewNote | null;
+  initialError?: string | null;
+  initialDraft?: string;
   onCreatePassageNote: (
     text: string,
     clientKey: string,
     live: LivePassage,
   ) => Promise<string>;
+  onCreatedNoteId?: (noteId: string) => void;
   onUpdateNote: (noteId: string, text: string) => Promise<void>;
+  onSaveFailedAfterClose?: (info: {
+    noteId: string | null;
+    liveNew: LiveNewNote | null;
+    draft: string;
+    error: string;
+  }) => void;
   onDeleteNote: (note: ReadingNote) => void;
   onClose: () => void;
   onDraftDirty?: (dirty: boolean) => void;
 }) {
-  const [createdId, setCreatedId] = useState<string | null>(note?.id ?? null);
+  const [createdId, setCreatedId] = useState<string | null>(
+    note?.id ?? liveNew?.savedNoteId ?? null,
+  );
   const effectiveId = note?.id ?? createdId;
   const place = effectiveId
     ? `note:edit:${effectiveId}`
-    : `note:new:${liveNew?.id ?? "draft"}`;
+    : (liveNew?.place ??
+      (liveNew ? passageDraftPlace(liveNew.live.passage) : "note:new:draft"));
 
-  const [value, setValue] = useState(note?.body ?? "");
+  const [value, setValue] = useState(
+    initialDraft ?? liveNew?.initialDraft ?? note?.body ?? "",
+  );
   const [savedBody, setSavedBody] = useState(note?.body ?? "");
   const [saveState, setSaveState] = useState<
     "idle" | "saving" | "saved" | "error"
-  >("idle");
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  >(initialError || liveNew?.initialError ? "error" : "idle");
+  const [errorMessage, setErrorMessage] = useState<string | null>(
+    initialError ?? liveNew?.initialError ?? null,
+  );
+  const [copyError, setCopyError] = useState(false);
 
   const valueRef = useRef(value);
   valueRef.current = value;
@@ -49,6 +86,8 @@ export function ReaderNoteCard({
   savedRef.current = savedBody;
   const createdIdRef = useRef<string | null>(effectiveId);
   createdIdRef.current = effectiveId;
+  const mountedRef = useRef(true);
+  const deletedRef = useRef(false);
 
   const timerRef = useRef<number | null>(null);
   const chainRef = useRef<Promise<void>>(Promise.resolve());
@@ -56,20 +95,36 @@ export function ReaderNoteCard({
   const cardRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (initialDraft !== undefined || liveNew?.initialDraft !== undefined)
+      return;
     let active = true;
     void readDraft(articleId, place).then((draft) => {
-      if (active && draft && draft !== (note?.body ?? "")) setValue(draft);
+      if (active && draft && draft !== (note?.body ?? "")) {
+        setValue(draft);
+        requestAnimationFrame(() => {
+          if (textareaRef.current) autoSize(textareaRef.current, 220);
+        });
+      }
     });
     return () => {
       active = false;
     };
-  }, [articleId, place, note?.body]);
+  }, [articleId, initialDraft, liveNew?.initialDraft, note?.body, place]);
 
   useEffect(() => {
     onDraftDirty?.(value.trim() !== savedBody.trim());
   }, [value, savedBody, onDraftDirty]);
 
   useEffect(() => {
+    void note?.id;
+    void liveNew?.id;
     const frame = requestAnimationFrame(() => {
       if (note?.formatted) {
         cardRef.current?.focus({ preventScroll: true });
@@ -85,23 +140,20 @@ export function ReaderNoteCard({
     return () => cancelAnimationFrame(frame);
   }, [note?.id, note?.formatted, liveNew?.id]);
 
-  useEffect(
-    () => () => {
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-    },
-    [],
-  );
-
   const flushSave = useCallback(() => {
+    if (deletedRef.current) return;
     if (timerRef.current !== null) {
       window.clearTimeout(timerRef.current);
       timerRef.current = null;
     }
     const text = valueRef.current.trim();
     if (!text || text === savedRef.current.trim()) return;
-    setSaveState("saving");
-    setErrorMessage(null);
+    if (mountedRef.current) {
+      setSaveState("saving");
+      setErrorMessage(null);
+    }
     chainRef.current = chainRef.current.then(async () => {
+      if (deletedRef.current) return;
       const latest = valueRef.current.trim();
       if (!latest || latest === savedRef.current.trim()) return;
       try {
@@ -115,23 +167,61 @@ export function ReaderNoteCard({
             liveNew.live,
           );
           createdIdRef.current = newId;
-          setCreatedId(newId);
+          onCreatedNoteId?.(newId);
+          void resetClientKey(articleId, liveNew.place);
+          if (mountedRef.current) setCreatedId(newId);
         }
         savedRef.current = latest;
-        setSavedBody(latest);
-        setSaveState("saved");
-        setErrorMessage(null);
         void clearDraft(articleId, place);
+        if (liveNew) void clearDraft(articleId, liveNew.place);
+        if (mountedRef.current) {
+          setSavedBody(latest);
+          setSaveState("saved");
+          setErrorMessage(null);
+        }
       } catch (error) {
-        setSaveState("error");
-        setErrorMessage(
-          error instanceof Error ? error.message : "Could not save your note.",
-        );
+        const msg =
+          error instanceof Error ? error.message : "Could not save your note.";
+        void writeDraft(articleId, place, latest);
+        if (mountedRef.current) {
+          setSaveState("error");
+          setErrorMessage(msg);
+        } else {
+          onSaveFailedAfterClose?.({
+            noteId: createdIdRef.current,
+            liveNew: createdIdRef.current ? null : liveNew,
+            draft: latest,
+            error: msg,
+          });
+        }
       }
     });
-  }, [articleId, liveNew, onCreatePassageNote, onUpdateNote, place]);
+  }, [
+    articleId,
+    liveNew,
+    onCreatePassageNote,
+    onCreatedNoteId,
+    onSaveFailedAfterClose,
+    onUpdateNote,
+    place,
+  ]);
+
+  const flushSaveRef = useRef(flushSave);
+  flushSaveRef.current = flushSave;
+
+  useEffect(
+    () => () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      flushSaveRef.current();
+    },
+    [],
+  );
 
   const handleChange = (next: string) => {
+    valueRef.current = next;
     setValue(next);
     setErrorMessage(null);
     if (saveState === "saved" || saveState === "error") setSaveState("idle");
@@ -169,7 +259,9 @@ export function ReaderNoteCard({
       </div>
 
       <div className="card-body">
-        {quoteText && <blockquote className="card-quote">{quoteText}</blockquote>}
+        {quoteText && (
+          <blockquote className="card-quote">{quoteText}</blockquote>
+        )}
 
         {note?.formatted ? (
           <div className="formatted-note">
@@ -212,6 +304,7 @@ export function ReaderNoteCard({
             onAction={flushSave}
           />
         )}
+        {copyError && <InlineError message="Could not copy note." />}
       </div>
 
       <div className="card-actions">
@@ -223,12 +316,22 @@ export function ReaderNoteCard({
               : ""}
         </span>
         <div className="card-actions-end">
-          {note && <CopyBtn text={value.trim()} label="Copy note" />}
+          {note && (
+            <CopyBtn
+              text={value.trim()}
+              label="Copy note"
+              onError={() => setCopyError(true)}
+            />
+          )}
           {note && (
             <button
               type="button"
               className="icon-btn"
-              onClick={() => onDeleteNote(note)}
+              onClick={() => {
+                deletedRef.current = true;
+                void clearDraft(articleId, place);
+                onDeleteNote(note);
+              }}
               aria-label="Delete note"
               title="Delete"
             >

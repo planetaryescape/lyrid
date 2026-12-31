@@ -1,7 +1,7 @@
 import { mkdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { Reading } from "@lyrid/capture/reading";
+import type { KeptAnswer, Reading, ReadingNote } from "@lyrid/capture/reading";
 import puppeteer from "puppeteer-core";
 
 const PORT = Number(process.env.GALLERY_PORT ?? "4710");
@@ -27,8 +27,14 @@ const PARAGRAPHS = [
 
 const HASH = "a".repeat(64);
 
-function makeReading(mode: string): Reading {
-  const base: Reading = {
+function makeReading(
+  mode: string,
+  extraNotes: ReadingNote[] = [],
+  extraKept: KeptAnswer[] = [],
+): Reading {
+  const emptyish =
+    mode === "empty" || mode === "writing" || mode === "no-service";
+  return {
     articleId: "art_slow_interfaces",
     title: "The craft of slow interfaces and quiet margins",
     readUrl: "https://reader.example.test/read/art_slow_interfaces",
@@ -46,82 +52,77 @@ function makeReading(mode: string): Reading {
           : mode === "writing"
             ? "writing"
             : "ready",
-      thesis:
-        mode === "empty" || mode === "writing" || mode === "no-service"
-          ? null
-          : "Reading tools serve comprehension best when they preserve the original page and separate the author's print, Lyrid's quiet pencil notes, and the reader's own pen.",
-      gist:
-        mode === "empty" || mode === "writing" || mode === "no-service"
-          ? null
-          : "Instead of extracting articles into heavy sidebars, placing low-contrast notes beside their source lines keeps focus on the prose, exposes hidden assumptions, and adapts gracefully to narrow screens.",
-      flow:
-        mode === "empty" || mode === "writing" || mode === "no-service"
-          ? null
-          : "The essay contrasts stripped reader modes with paper marginalia, answers the distraction critique, and closes with typographic hierarchy as the foundation of durable reading.",
-      ideas:
-        mode === "empty" || mode === "writing" || mode === "no-service"
-          ? []
-          : [
-              {
-                id: "idea_1",
-                label: "Margin placement preserves reading flow",
-                detail:
-                  "Keeping notes beside their lines avoids context switches into disconnected panels.",
-                role: "premise",
-                paragraphs: [1, 2],
-              },
-              {
-                id: "idea_2",
-                label: "Latency breaks comprehension mid-sentence",
-                detail:
-                  "Even a short wait disrupts working memory while parsing a dense argument.",
-                role: "evidence",
-                paragraphs: [3],
-              },
-              {
-                id: "idea_3",
-                label: "Inline commentary risks distraction",
-                detail:
-                  "Critics worry extra voices interrupt deep attention unless kept visually subdued.",
-                role: "counterpoint",
-                paragraphs: [4],
-              },
-              {
-                id: "idea_4",
-                label: "Three distinct hands prevent voice confusion",
-                detail:
-                  "Author print, quiet pencil notes, and personal pen marks make ownership obvious.",
-                role: "claim",
-                paragraphs: [5, 9],
-              },
-              {
-                id: "idea_5",
-                label: "Retention is the real metric of a reader",
-                detail:
-                  "Success is what stays with the reader afterward, not toolbar density.",
-                role: "conclusion",
-                paragraphs: [10],
-              },
-            ],
-      links:
-        mode === "empty" || mode === "writing" || mode === "no-service"
-          ? []
-          : [
-              { from: "idea_1", to: "idea_4", relation: "supports" },
-              { from: "idea_2", to: "idea_1", relation: "illustrates" },
-              { from: "idea_3", to: "idea_1", relation: "contrasts" },
-              { from: "idea_4", to: "idea_5", relation: "leads_to" },
-            ],
+      thesis: emptyish
+        ? null
+        : "Reading tools serve comprehension best when they preserve the original page and separate the author's print, Lyrid's quiet pencil notes, and the reader's own pen.",
+      gist: emptyish
+        ? null
+        : "Instead of extracting articles into heavy sidebars, placing low-contrast notes beside their source lines keeps focus on the prose, exposes hidden assumptions, and adapts gracefully to narrow screens.",
+      flow: emptyish
+        ? null
+        : "The essay contrasts stripped reader modes with paper marginalia, answers the distraction critique, and closes with typographic hierarchy as the foundation of durable reading.",
+      ideas: emptyish
+        ? []
+        : [
+            {
+              id: "idea_1",
+              label: "Margin placement preserves reading flow",
+              detail:
+                "Keeping notes beside their lines avoids context switches into disconnected panels.",
+              role: "premise",
+              paragraphs: [1, 2],
+            },
+            {
+              id: "idea_2",
+              label: "Latency breaks comprehension mid-sentence",
+              detail:
+                "Even a short wait disrupts working memory while parsing a dense argument.",
+              role: "evidence",
+              paragraphs: [3],
+            },
+            {
+              id: "idea_3",
+              label: "Inline commentary risks distraction",
+              detail:
+                "Critics worry extra voices interrupt deep attention unless kept visually subdued.",
+              role: "counterpoint",
+              paragraphs: [4],
+            },
+            {
+              id: "idea_4",
+              label: "Three distinct hands prevent voice confusion",
+              detail:
+                "Author print, quiet pencil notes, and personal pen marks make ownership obvious.",
+              role: "claim",
+              paragraphs: [5, 9],
+            },
+            {
+              id: "idea_5",
+              label: "Retention is the real metric of a reader",
+              detail:
+                "Success is what stays with the reader afterward, not toolbar density.",
+              role: "conclusion",
+              paragraphs: [10],
+            },
+          ],
+      links: emptyish
+        ? []
+        : [
+            { from: "idea_1", to: "idea_4", relation: "supports" },
+            { from: "idea_2", to: "idea_1", relation: "illustrates" },
+            { from: "idea_3", to: "idea_1", relation: "contrasts" },
+            { from: "idea_4", to: "idea_5", relation: "leads_to" },
+          ],
     },
     margin: {
       status:
-        mode === "empty" || mode === "no-service"
+        mode === "empty" || mode === "no-service" || mode === "deferred-check"
           ? "none"
           : mode === "writing"
             ? "writing"
             : "ready",
       notes:
-        mode === "empty" || mode === "writing" || mode === "no-service"
+        emptyish || mode === "deferred-check"
           ? []
           : [
               {
@@ -179,7 +180,8 @@ function makeReading(mode: string): Reading {
                   title: "Marginalia and active memory",
                   excerpt:
                     "Glossed editions worked because readers returned to the same page across months, not on a single hurried pass.",
-                  readUrl: "https://reader.example.test/read/art_marginalia_memory",
+                  readUrl:
+                    "https://reader.example.test/read/art_marginalia_memory",
                 },
                 anchor: {
                   text: "centuries of scholarly glosses suggest the opposite",
@@ -259,7 +261,7 @@ function makeReading(mode: string): Reading {
                 kind: "context",
                 fallacyName: null,
                 content:
-                  "Earlier draft included a paragraph on print footnotes that the publisher removed before release.",
+                  "Earlier draft included a paragraph on print footnotes that the publisher removed before release. Readers comparing editions can still read this note in full ¶8.",
                 source: null,
                 anchor: {
                   text: "paragraph removed from live edition",
@@ -292,6 +294,7 @@ function makeReading(mode: string): Reading {
       mode === "empty"
         ? []
         : [
+            ...extraNotes,
             {
               id: "n_1",
               body: "This is why italic serif works so well for personal notes: it immediately feels handwritten rather than generated.",
@@ -335,6 +338,7 @@ function makeReading(mode: string): Reading {
       mode === "empty"
         ? []
         : [
+            ...extraKept,
             {
               id: "k_1",
               answerId: "ans_kept_1",
@@ -356,9 +360,28 @@ function makeReading(mode: string): Reading {
               ],
               keptAt: Date.now() - 2_400_000,
             },
+            {
+              id: "k_article",
+              answerId: "ans_article_1",
+              mode: "article",
+              question: "What is the essay's main architectural claim?",
+              anchor: null,
+              marginNoteId: null,
+              turns: [
+                {
+                  role: "user",
+                  content: "What is the essay's main architectural claim?",
+                },
+                {
+                  role: "assistant",
+                  content:
+                    "Keep the original article's typography intact and assign **distinct visual voices** to author print, Lyrid's quiet pencil notes, and the reader's personal pen ¶2, ¶5.\n\nWhen the viewport narrows, replace the gutter with line-end markers and one card at a time ¶8.",
+                },
+              ],
+              keptAt: Date.now() - 1_200_000,
+            },
           ],
   };
-  return base;
 }
 
 const MIME: Record<string, string> = {
@@ -374,11 +397,12 @@ function stubScript(): string {
   const params = new URLSearchParams(location.search);
   const scenario = params.get("scenario") || "margin-rest";
   const sessionStore = new Map();
+  let accessRestored = false;
   window.chrome = {
     runtime: {
       async sendMessage(msg) {
         if (msg?.type === "readingSession") {
-          if (scenario === "access-needed") {
+          if ((scenario === "access-needed" || scenario === "access-needed-mid") && !accessRestored) {
             return {
               ok: false,
               reason: "needs_access",
@@ -404,6 +428,10 @@ function stubScript(): string {
           };
         }
         if (msg?.type === "restoreReadingAccess") {
+          if (scenario === "access-needed-mid") {
+            accessRestored = true;
+            return { ok: true };
+          }
           return {
             ok: false,
             message: "Sign in to Lyrid in another tab, then click Allow access again.",
@@ -498,7 +526,7 @@ function hostHtml(scenario: string, theme: "light" | "dark"): string {
       top: 168px;
       left: 140px;
       width: 380px;
-      height: 460px;
+      height: 480px;
       border: 0;
       background: transparent;
     }
@@ -533,9 +561,12 @@ function hostHtml(scenario: string, theme: "light" | "dark"): string {
     const iframe = document.getElementById("frame");
     window.__galleryReady = false;
     window.__lastCards = null;
+    window.__port = null;
+    window.__tops = {};
     iframe.addEventListener("load", () => {
       const channel = new MessageChannel();
       const port = channel.port1;
+      window.__port = port;
       port.onmessage = (event) => {
         const msg = event.data;
         if (!msg) return;
@@ -553,12 +584,30 @@ function hostHtml(scenario: string, theme: "light" | "dark"): string {
             },
           });
           if (scenario === "panel-ask") port.postMessage({ type: "showTab", tab: "ask" });
-          if (scenario === "panel-notes") {
+          if (
+            scenario === "panel-notes" ||
+            scenario === "panel-note-edit" ||
+            scenario === "panel-kept-open"
+          ) {
             port.postMessage({ type: "showTab", tab: "notes" });
             port.postMessage({ type: "placed", tops: { "margin:m_offpage": null } });
           }
           if (scenario === "access-needed") {
             setTimeout(() => { window.__galleryReady = true; }, 350);
+          }
+          if (scenario === "access-needed-mid") {
+            const p5 = document.querySelector('p[data-para="5"]');
+            const top = p5 ? Math.round(p5.getBoundingClientRect().top + window.scrollY) : 640;
+            port.postMessage({
+              type: "start",
+              action: "ask",
+              live: {
+                passage: { text: "Having a quiet prompt beside an unstated premise helps you pause" },
+                sentence: "Having a quiet prompt beside an unstated premise helps you pause before accepting the conclusion.",
+                top,
+              },
+            });
+            setTimeout(() => { window.__galleryReady = true; }, 380);
           }
         } else if (msg.type === "anchors") {
           const tops = {};
@@ -572,9 +621,16 @@ function hostHtml(scenario: string, theme: "light" | "dark"): string {
             const p = paras[idx];
             tops[item.id] = p ? Math.round(p.getBoundingClientRect().top + window.scrollY) : null;
           }
+          window.__tops = tops;
           port.postMessage({ type: "placed", tops });
+          if (window.__didInitialOpen) return;
+          window.__didInitialOpen = true;
           setTimeout(() => {
-            if (scenario === "margin-note-open" || scenario === "margin-popover") {
+            if (
+              scenario === "margin-note-open" ||
+              scenario === "margin-popover" ||
+              scenario === "margin-undo"
+            ) {
               port.postMessage({ type: "open", id: "margin:m_4" });
             } else if (scenario === "margin-own-note-edit") {
               port.postMessage({ type: "open", id: "note:n_1" });
@@ -591,7 +647,8 @@ function hostHtml(scenario: string, theme: "light" | "dark"): string {
             } else if (
               scenario === "margin-answer-streaming" ||
               scenario === "margin-answer-done" ||
-              scenario === "margin-answer-failure"
+              scenario === "margin-answer-failure" ||
+              scenario === "margin-kept-closed"
             ) {
               port.postMessage({
                 type: "start",
@@ -615,7 +672,7 @@ function hostHtml(scenario: string, theme: "light" | "dark"): string {
         location.origin,
         [channel.port2],
       );
-      if (scenario.startsWith("panel-")) {
+      if (scenario.startsWith("panel-") || scenario === "deferred-check") {
         setTimeout(() => { window.__galleryReady = true; }, 550);
       }
     });
@@ -626,6 +683,44 @@ function hostHtml(scenario: string, theme: "light" | "dark"): string {
 }
 
 let activeScenario = "margin-rest";
+
+const serverLog = {
+  notesPosts: [] as Array<{ note: string; clientKey: string; text: string }>,
+  readingNotePosts: [] as Array<{
+    note: string;
+    clientKey: string;
+    marginNoteId?: string;
+  }>,
+  readingNotePatches: [] as Array<{ noteId: string; note: string }>,
+  keptPosts: [] as Array<{
+    answerId?: string;
+    marginNoteId?: string;
+    turns?: readonly unknown[];
+  }>,
+  marginPosts: [] as Array<unknown>,
+  pollCount: 0,
+  failNextNotePost: false,
+  failNextReplyPost: false,
+  failNextPollOnce: false,
+  pollReadyAfterFail: false,
+  extraNotes: [] as ReadingNote[],
+  extraKept: [] as KeptAnswer[],
+};
+
+function resetServerState() {
+  serverLog.notesPosts = [];
+  serverLog.readingNotePosts = [];
+  serverLog.readingNotePatches = [];
+  serverLog.keptPosts = [];
+  serverLog.marginPosts = [];
+  serverLog.pollCount = 0;
+  serverLog.failNextNotePost = false;
+  serverLog.failNextReplyPost = false;
+  serverLog.failNextPollOnce = false;
+  serverLog.pollReadyAfterFail = false;
+  serverLog.extraNotes = [];
+  serverLog.extraKept = [];
+}
 
 const server = Bun.serve({
   port: PORT,
@@ -669,15 +764,29 @@ const server = Bun.serve({
       const route = slash === -1 ? "" : rest.slice(slash);
 
       if (route === "/reading" && req.method === "GET") {
+        serverLog.pollCount++;
+        if (serverLog.failNextPollOnce && serverLog.pollCount === 2) {
+          serverLog.failNextPollOnce = false;
+          return Response.json(
+            { code: "temporary_error", error: "Temporary server failure" },
+            { status: 500 },
+          );
+        }
         const mode =
-          activeScenario === "panel-empty"
-            ? "empty"
-            : activeScenario === "panel-writing"
-              ? "writing"
-              : activeScenario === "panel-no-service"
-                ? "no-service"
-                : "full";
-        return Response.json(makeReading(mode));
+          serverLog.pollReadyAfterFail && serverLog.pollCount >= 3
+            ? "full"
+            : activeScenario === "panel-empty"
+              ? "empty"
+              : activeScenario === "panel-writing"
+                ? "writing"
+                : activeScenario === "panel-no-service"
+                  ? "no-service"
+                  : activeScenario === "deferred-check"
+                    ? "deferred-check"
+                    : "full";
+        return Response.json(
+          makeReading(mode, serverLog.extraNotes, serverLog.extraKept),
+        );
       }
 
       if (route === "/ask" && req.method === "POST") {
@@ -749,14 +858,72 @@ const server = Bun.serve({
       if (route.startsWith("/margin/") && req.method === "PATCH") {
         return Response.json({ ok: true });
       }
-      if (route === "/summary" || route === "/margin") {
+      if (route === "/summary" && req.method === "POST") {
         return Response.json({ status: "writing" }, { status: 202 });
       }
-      if (route === "/reading-notes" && req.method === "POST") {
-        const body = (await req.json()) as { note: string; marginNoteId?: string };
+      if (route === "/margin" && req.method === "POST") {
+        const body = await req.json().catch(() => null);
+        serverLog.marginPosts.push(body);
+        return Response.json({ status: "writing" }, { status: 202 });
+      }
+      if (route === "/notes" && req.method === "POST") {
+        const body = (await req.json()) as {
+          text: string;
+          note: string;
+          clientKey: string;
+        };
+        serverLog.notesPosts.push(body);
+        if (serverLog.failNextNotePost) {
+          serverLog.failNextNotePost = false;
+          return Response.json(
+            { code: "save_failed", error: "Temporary save failure." },
+            { status: 500 },
+          );
+        }
+        const noteId = `n_created_${serverLog.notesPosts.length}`;
+        serverLog.extraNotes.push({
+          id: noteId,
+          body: body.note,
+          formatted: false,
+          anchor: {
+            text: body.text,
+            paragraphIndex: 4,
+            occurrence: 0,
+            paragraphHash: HASH,
+          },
+          markId: `mk_created_${serverLog.notesPosts.length}`,
+          marginNoteId: null,
+          prompt: null,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        });
         return Response.json(
           {
-            id: `n_${Date.now()}`,
+            id: `mk_created_${serverLog.notesPosts.length}`,
+            noteId,
+            readUrl: "https://reader.example.test/read/art_slow_interfaces",
+            created: true,
+          },
+          { status: 201 },
+        );
+      }
+      if (route === "/reading-notes" && req.method === "POST") {
+        const body = (await req.json()) as {
+          note: string;
+          clientKey: string;
+          marginNoteId?: string;
+        };
+        serverLog.readingNotePosts.push(body);
+        if (serverLog.failNextReplyPost) {
+          serverLog.failNextReplyPost = false;
+          return Response.json(
+            { code: "save_failed", error: "Could not reach Lyrid." },
+            { status: 500 },
+          );
+        }
+        return Response.json(
+          {
+            id: `n_rn_${serverLog.readingNotePosts.length}`,
             body: body.note,
             formatted: false,
             anchor: null,
@@ -772,13 +939,14 @@ const server = Bun.serve({
       if (route.startsWith("/reading-notes/") && req.method === "PATCH") {
         const noteId = route.slice("/reading-notes/".length);
         const body = (await req.json()) as { note: string };
+        serverLog.readingNotePatches.push({ noteId, note: body.note });
         return Response.json({
           id: noteId,
           body: body.note,
           formatted: false,
           anchor: null,
           markId: null,
-          marginNoteId: null,
+          marginNoteId: noteId === "n_reply_1" ? "m_4" : null,
           prompt: null,
           createdAt: Date.now() - 1000,
           updatedAt: Date.now(),
@@ -792,24 +960,39 @@ const server = Bun.serve({
           marginNoteId?: string;
           answerId?: string;
           mode?: Reading["kept"][number]["mode"];
+          passage?: { text: string };
           question?: string;
           turns?: Reading["kept"][number]["turns"];
         };
-        return Response.json(
-          {
-            id: `k_${Date.now()}`,
-            answerId: body.answerId ?? null,
-            mode: body.mode ?? "explain",
-            question: body.question ?? null,
-            anchor: null,
-            marginNoteId: body.marginNoteId ?? null,
-            turns: body.turns ?? [{ role: "assistant", content: "Kept note" }],
-            keptAt: Date.now(),
-          },
-          { status: 201 },
-        );
+        serverLog.keptPosts.push(body);
+        const keptItem: KeptAnswer = {
+          id: `k_saved_${body.answerId ?? serverLog.keptPosts.length}`,
+          answerId: body.answerId ?? null,
+          mode: body.mode ?? "explain",
+          question: body.question ?? null,
+          anchor: body.passage
+            ? {
+                text: body.passage.text,
+                paragraphIndex: 4,
+                occurrence: 0,
+                paragraphHash: HASH,
+              }
+            : null,
+          marginNoteId: body.marginNoteId ?? null,
+          turns: body.turns ?? [{ role: "assistant", content: "Kept note" }],
+          keptAt: Date.now(),
+        };
+        serverLog.extraKept = [
+          keptItem,
+          ...serverLog.extraKept.filter((k) => k.id !== keptItem.id),
+        ];
+        return Response.json(keptItem, { status: 201 });
       }
       if (route.startsWith("/kept/") && req.method === "DELETE") {
+        const keptId = route.slice("/kept/".length);
+        serverLog.extraKept = serverLog.extraKept.filter(
+          (k) => k.id !== keptId,
+        );
         return Response.json({ deleted: true });
       }
       if (route === "/lookups" && req.method === "POST") {
@@ -826,6 +1009,7 @@ const server = Bun.serve({
           headers: { "Content-Type": MIME[ext] ?? "application/octet-stream" },
         });
       } catch {
+        return new Response("Not found", { status: 404 });
       }
     }
 
@@ -840,21 +1024,71 @@ if (SERVE_ONLY) {
 
 const SCENARIOS = [
   { name: "margin-rest", viewport: { width: 1120, height: 1150 } },
-  { name: "margin-note-open", viewport: { width: 1120, height: 960 }, scrollY: 160 },
-  { name: "margin-own-note-edit", viewport: { width: 1120, height: 960 }, scrollY: 420 },
-  { name: "margin-answer-streaming", viewport: { width: 1120, height: 900 }, scrollY: 220 },
-  { name: "margin-answer-done", viewport: { width: 1120, height: 900 }, scrollY: 320 },
-  { name: "margin-ask-box", viewport: { width: 1120, height: 900 }, scrollY: 220 },
-  { name: "margin-answer-failure", viewport: { width: 1120, height: 900 }, scrollY: 260 },
+  {
+    name: "margin-note-open",
+    viewport: { width: 1120, height: 960 },
+    scrollY: 160,
+  },
+  { name: "margin-undo", viewport: { width: 1120, height: 960 }, scrollY: 160 },
+  {
+    name: "margin-own-note-edit",
+    viewport: { width: 1120, height: 960 },
+    scrollY: 420,
+  },
+  {
+    name: "margin-answer-streaming",
+    viewport: { width: 1120, height: 900 },
+    scrollY: 220,
+  },
+  {
+    name: "margin-answer-done",
+    viewport: { width: 1120, height: 900 },
+    scrollY: 320,
+  },
+  {
+    name: "margin-kept-closed",
+    viewport: { width: 1120, height: 900 },
+    scrollY: 260,
+  },
+  {
+    name: "margin-ask-box",
+    viewport: { width: 1120, height: 900 },
+    scrollY: 220,
+  },
+  {
+    name: "margin-answer-failure",
+    viewport: { width: 1120, height: 900 },
+    scrollY: 260,
+  },
   { name: "margin-popover", viewport: { width: 720, height: 760 } },
   { name: "panel-summary", viewport: { width: 1120, height: 900 } },
   { name: "panel-ask", viewport: { width: 1120, height: 900 } },
   { name: "panel-notes", viewport: { width: 1120, height: 900 } },
+  { name: "panel-note-edit", viewport: { width: 1120, height: 900 } },
+  { name: "panel-kept-open", viewport: { width: 1120, height: 900 } },
   { name: "panel-empty", viewport: { width: 1120, height: 900 } },
   { name: "panel-writing", viewport: { width: 1120, height: 900 } },
   { name: "panel-no-service", viewport: { width: 1120, height: 900 } },
   { name: "access-needed", viewport: { width: 1120, height: 640 } },
+  {
+    name: "access-needed-mid",
+    viewport: { width: 1120, height: 900 },
+    scrollY: 380,
+  },
 ] as const;
+
+function assert(cond: unknown, msg: string) {
+  if (!cond) throw new Error(`Gallery assertion failed: ${msg}`);
+}
+
+async function waitUntil(cond: () => boolean, timeoutMs = 2_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (cond()) return true;
+    await Bun.sleep(40);
+  }
+  return cond();
+}
 
 await mkdir(OUT_DIR, { recursive: true });
 const started = Date.now();
@@ -865,7 +1099,11 @@ const browser = await puppeteer.launch({
 });
 
 const errors: string[] = [];
+const checks: string[] = [];
 let count = 0;
+let suppressNetworkErrors = false;
+
+const assertionsOnly = process.argv.includes("--assertions-only");
 
 try {
   const page = await browser.newPage();
@@ -873,38 +1111,101 @@ try {
   page.on("console", (msg) => {
     if (msg.type() !== "error") return;
     if (
-      activeScenario === "margin-answer-failure" &&
-      msg.text().includes("ERR_CONNECTION_RESET")
+      suppressNetworkErrors ||
+      (activeScenario === "margin-answer-failure" &&
+        msg.text().includes("ERR_CONNECTION_RESET"))
     ) {
       return;
     }
     errors.push(`console.error: ${msg.text()}`);
   });
 
-  for (const theme of ["light", "dark"] as const) {
-    for (const item of SCENARIOS) {
-      await page.setViewport(item.viewport);
-      const url = `http://127.0.0.1:${PORT}/host.html?scenario=${item.name}&theme=${theme}`;
-      await page.goto(url, { waitUntil: "load" });
-      await page.waitForFunction("window.__galleryReady === true", {
-        timeout: 8_000,
-      });
+  if (!assertionsOnly)
+    for (const theme of ["light", "dark"] as const) {
+      for (const item of SCENARIOS) {
+        resetServerState();
+        await page.setViewport(item.viewport);
+        const url = `http://127.0.0.1:${PORT}/host.html?scenario=${item.name}&theme=${theme}`;
+        await page.goto(url, { waitUntil: "load" });
+        await page.waitForFunction("window.__galleryReady === true", {
+          timeout: 8_000,
+        });
 
-      if (item.name === "margin-answer-done") {
         const frame = page
           .frames()
           .find((f) => f.url().includes("/reading.html"));
-        if (frame) {
+
+        if (item.name === "margin-undo" && frame) {
+          await frame.waitForSelector(
+            'button[aria-label="Dismiss margin note"]',
+            {
+              timeout: 5_000,
+            },
+          );
+          await frame.click('button[aria-label="Dismiss margin note"]');
+          await frame.waitForSelector(".undo-banner-margin", {
+            timeout: 5_000,
+          });
+          if (theme === "light") {
+            const undoTop = await frame.$eval(".undo-banner-margin", (el) =>
+              Math.round(el.getBoundingClientRect().top),
+            );
+            const m4Top = await page.evaluate(
+              () =>
+                (window as unknown as { __tops: Record<string, number> })
+                  .__tops["margin:m_4"],
+            );
+            assert(
+              typeof m4Top === "number" && Math.abs(undoTop - m4Top) < 80,
+              `Undo banner top ${undoTop} should be near dismissed card top ${m4Top}`,
+            );
+            checks.push(`B1 undo-in-margin top=${undoTop} near m4=${m4Top}`);
+          }
+        }
+
+        if (item.name === "margin-answer-done" && frame) {
           await frame.waitForSelector(".md-prose", { timeout: 5_000 });
           await frame.type(".composer-input", "Does this hold on mobile too?");
         }
-      }
 
-      if (item.name === "panel-ask") {
-        const frame = page
-          .frames()
-          .find((f) => f.url().includes("/reading.html"));
-        if (frame) {
+        if (item.name === "margin-kept-closed" && frame) {
+          await frame.waitForSelector(".md-prose", { timeout: 5_000 });
+          await frame.click('button[title="Keep this answer"]');
+          await frame.waitForSelector('button[aria-pressed="true"]', {
+            timeout: 5_000,
+          });
+          if (theme === "light") {
+            const keptWhileOpen = await frame.$$eval(
+              ".resting-kind-name",
+              (els) =>
+                els.filter((el) => el.textContent?.includes("Explain · kept"))
+                  .length,
+            );
+            assert(
+              keptWhileOpen === 1,
+              `Expected only pre-existing k_1 resting while new kept answer is open, got ${keptWhileOpen}`,
+            );
+          }
+          await frame.click('button[aria-label="Close answer"]');
+          await Bun.sleep(160);
+          if (theme === "light") {
+            const keptAfterClose = await frame.$$eval(
+              ".resting-kind-name",
+              (els) =>
+                els.filter((el) => el.textContent?.includes("Explain · kept"))
+                  .length,
+            );
+            assert(
+              keptAfterClose === 2,
+              `Expected exactly 2 kept resting entries (k_1 + newly kept), got ${keptAfterClose}`,
+            );
+            checks.push(
+              `B4 kept-answer no-duplicate (open=1 resting, closed=2 resting)`,
+            );
+          }
+        }
+
+        if (item.name === "panel-ask" && frame) {
           await frame.waitForSelector(".starter-btn", { timeout: 5_000 });
           await frame.click(".starter-btn");
           await frame.waitForSelector(".ask-assistant-turn .md-prose", {
@@ -912,18 +1213,298 @@ try {
           });
           await Bun.sleep(220);
         }
-      }
 
-      if ("scrollY" in item && item.scrollY) {
-        await page.evaluate((y) => window.scrollTo(0, y), item.scrollY);
-        await Bun.sleep(80);
-      }
+        if (item.name === "panel-note-edit" && frame) {
+          await frame.waitForSelector(".note-row-pen .note-row-btn", {
+            timeout: 5_000,
+          });
+          await frame.click(".note-row-pen .note-row-btn");
+          await frame.waitForSelector(".panel-inline-card textarea", {
+            timeout: 5_000,
+          });
+        }
 
-      const filePath = join(OUT_DIR, `${item.name}-${theme}.png`);
-      await page.screenshot({ path: filePath });
-      count++;
+        if (item.name === "panel-kept-open" && frame) {
+          await frame.waitForSelector("button.filter-pill", { timeout: 5_000 });
+          const buttons = await frame.$$("button.filter-pill");
+          if (buttons[3]) await buttons[3].click();
+          await Bun.sleep(100);
+          const rows = await frame.$$(".note-row-btn");
+          if (rows[0]) await rows[0].click();
+          await frame.waitForSelector(".panel-kept-expanded", {
+            timeout: 5_000,
+          });
+        }
+
+        if ("scrollY" in item && item.scrollY) {
+          await page.evaluate((y) => window.scrollTo(0, y), item.scrollY);
+          await Bun.sleep(80);
+        }
+
+        const filePath = join(OUT_DIR, `${item.name}-${theme}.png`);
+        await page.screenshot({ path: filePath });
+        count++;
+
+        if (item.name === "access-needed-mid" && theme === "light" && frame) {
+          const cards = await page.evaluate(
+            () =>
+              (window as unknown as { __lastCards: { openTop: number } | null })
+                .__lastCards,
+          );
+          assert(
+            cards && cards.openTop > 400,
+            `Expected access card openTop > 400, got ${cards?.openTop}`,
+          );
+          await frame.click(".primary-btn");
+          await frame.waitForSelector(".card-answer .composer-input", {
+            timeout: 5_000,
+          });
+          checks.push(
+            `B2 access-card at openTop=${cards!.openTop} and replayed pending start`,
+          );
+        }
+      }
     }
-  }
+
+  suppressNetworkErrors = true;
+
+  resetServerState();
+  await page.setViewport({ width: 1120, height: 900 });
+  await page.goto(
+    `http://127.0.0.1:${PORT}/host.html?scenario=margin-rest&theme=light`,
+    {
+      waitUntil: "load",
+    },
+  );
+  await page.waitForFunction("window.__galleryReady === true", {
+    timeout: 8_000,
+  });
+  let frame = page.frames().find((f) => f.url().includes("/reading.html"))!;
+
+  await page.evaluate(() => {
+    const port = (window as unknown as { __port: MessagePort }).__port;
+    port.postMessage({
+      type: "start",
+      action: "note",
+      live: {
+        passage: {
+          text: "Speed matters more than feature count",
+          prefix: "A ",
+        },
+        sentence:
+          "Speed matters more than feature count when you are midway through a difficult paragraph.",
+        top: 320,
+      },
+    });
+  });
+  await frame.waitForSelector(".note-editor-area", { timeout: 5_000 });
+  await frame.type(".note-editor-area", "Flush before Escape");
+  await page.keyboard.press("Escape");
+  await Bun.sleep(250);
+  assert(
+    serverLog.notesPosts.some((p) => p.note === "Flush before Escape"),
+    "Escape did not flush unsaved note",
+  );
+
+  serverLog.failNextNotePost = true;
+  await page.evaluate(() => {
+    const port = (window as unknown as { __port: MessagePort }).__port;
+    port.postMessage({
+      type: "start",
+      action: "note",
+      live: {
+        passage: {
+          text: "Good marginalia also remembers what you already know",
+          prefix: "B ",
+        },
+        sentence: "Good marginalia also remembers what you already know.",
+        top: 520,
+      },
+    });
+  });
+  await frame.waitForSelector(".note-editor-area", { timeout: 5_000 });
+  await frame.type(".note-editor-area", "Keep words after failure");
+  await page.keyboard.press("Escape");
+  await frame.waitForSelector(".card-pen .inline-error", { timeout: 5_000 });
+  const recoveredVal = await frame.$eval(
+    ".card-pen .note-editor-area",
+    (el) => (el as HTMLTextAreaElement).value,
+  );
+  assert(
+    recoveredVal === "Keep words after failure",
+    `Expected reopened card draft to survive failure, got ${JSON.stringify(recoveredVal)}`,
+  );
+  await frame.click(".card-pen .inline-error-action");
+  await Bun.sleep(300);
+  const matchingNotesWhileOpen = await frame.$$eval(
+    ".card-pen, .resting-text-pen",
+    (els) =>
+      els.filter((el) =>
+        (el.textContent ?? (el as HTMLTextAreaElement).value ?? "").includes(
+          "Keep words after failure",
+        ),
+      ).length,
+  );
+  assert(
+    matchingNotesWhileOpen === 0 || (await frame.$$(".card-pen")).length === 1,
+    "New saved passage note should not render twice while open",
+  );
+  const restingSameNewNote = await frame.$$eval(
+    ".resting-text-pen",
+    (els) =>
+      els.filter((el) => el.textContent?.includes("Keep words after failure"))
+        .length,
+  );
+  assert(
+    restingSameNewNote === 0,
+    `Expected 0 resting duplicates of open saved new note, got ${restingSameNewNote}`,
+  );
+  await frame.click('button[aria-label="Close note"]');
+  await Bun.sleep(150);
+  const restingAfterClose = await frame.$$eval(
+    ".resting-text-pen",
+    (els) =>
+      els.filter((el) => el.textContent?.includes("Keep words after failure"))
+        .length,
+  );
+  assert(
+    restingAfterClose === 1,
+    `Expected 1 resting note after closing new note card, got ${restingAfterClose}`,
+  );
+  checks.push(
+    "B3 escape-flush + reopen-on-failed-save + B4 new-note no-duplicate",
+  );
+
+  await page.evaluate(() => {
+    const port = (window as unknown as { __port: MessagePort }).__port;
+    port.postMessage({ type: "open", id: "margin:m_4" });
+  });
+  await frame.waitForSelector(".card-margin .composer-input", {
+    timeout: 5_000,
+  });
+  serverLog.failNextReplyPost = true;
+  await frame.type(".card-margin .composer-input", "Retry safe reply");
+  await frame.click('button[aria-label="Save reply"]');
+  await frame.waitForSelector(".card-margin .inline-error-action", {
+    timeout: 5_000,
+  });
+  await frame.click(".card-margin .inline-error-action");
+  await Bun.sleep(250);
+  assert(
+    serverLog.readingNotePosts.length === 2,
+    `Expected 2 reply POST attempts, got ${serverLog.readingNotePosts.length}`,
+  );
+  assert(
+    serverLog.readingNotePosts[0]!.clientKey ===
+      serverLog.readingNotePosts[1]!.clientKey,
+    "Retry used a different clientKey",
+  );
+  await frame.click(".reply-body-btn");
+  await frame.waitForSelector(".reply-item textarea", { timeout: 5_000 });
+  await frame.type(".reply-item textarea", " edited");
+  await page.keyboard.press("Escape");
+  await Bun.sleep(250);
+  assert(
+    serverLog.readingNotePatches.some(
+      (p) =>
+        (p.noteId === "n_reply_1" || p.noteId.startsWith("n_rn_")) &&
+        p.note.includes("edited"),
+    ),
+    "Editing a margin note reply did not PATCH",
+  );
+  checks.push(
+    `B5 retry-same-clientKey (${serverLog.readingNotePosts[0]!.clientKey}) + B7 reply-edit PATCH`,
+  );
+
+  resetServerState();
+  await page.goto(
+    `http://127.0.0.1:${PORT}/host.html?scenario=panel-notes&theme=light`,
+    {
+      waitUntil: "load",
+    },
+  );
+  await page.waitForFunction("window.__galleryReady === true", {
+    timeout: 8_000,
+  });
+  frame = page.frames().find((f) => f.url().includes("/reading.html"))!;
+  await frame.click(".note-row-pen .note-row-btn");
+  await frame.waitForSelector(".panel-inline-card textarea", {
+    timeout: 5_000,
+  });
+  await frame.type(".panel-inline-card textarea", " updated");
+  const typedPanelValue = await frame.$eval(
+    ".panel-inline-card textarea",
+    (el) => (el as HTMLTextAreaElement).value,
+  );
+  await frame.click(".panel-inline-footer .text-btn");
+  await waitUntil(() =>
+    serverLog.readingNotePatches.some(
+      (p) => p.noteId === "n_whole" && p.note.includes("updated"),
+    ),
+  );
+  assert(
+    serverLog.readingNotePatches.some(
+      (p) => p.noteId === "n_whole" && p.note.includes("updated"),
+    ),
+    `Whole-article note edit in panel did not PATCH (typed=${JSON.stringify(typedPanelValue)}, patches=${JSON.stringify(serverLog.readingNotePatches)})`,
+  );
+  const filterBtns = await frame.$$("button.filter-pill");
+  await filterBtns[3]!.click();
+  await Bun.sleep(100);
+  await frame.click(".note-row-btn");
+  await frame.waitForSelector(".panel-kept-expanded .md-prose", {
+    timeout: 5_000,
+  });
+  await filterBtns[0]!.click();
+  await Bun.sleep(100);
+  await frame.click(".note-row-offpage .note-row-btn");
+  await frame.waitForSelector(
+    ".note-row-offpage .panel-kept-expanded .md-prose",
+    {
+      timeout: 5_000,
+    },
+  );
+  checks.push(
+    "B7 panel whole-article note edit + kept article answer expand + off-page full read",
+  );
+
+  resetServerState();
+  serverLog.failNextPollOnce = true;
+  serverLog.pollReadyAfterFail = true;
+  await page.goto(
+    `http://127.0.0.1:${PORT}/host.html?scenario=panel-writing&theme=light`,
+    {
+      waitUntil: "load",
+    },
+  );
+  await page.waitForFunction("window.__galleryReady === true", {
+    timeout: 8_000,
+  });
+  frame = page.frames().find((f) => f.url().includes("/reading.html"))!;
+  await frame.waitForSelector(".summary-thesis", { timeout: 10_000 });
+  assert(
+    serverLog.pollCount >= 3,
+    `Expected polling to recover after failed poll (count=${serverLog.pollCount})`,
+  );
+  checks.push(`B6 polling-recovers-after-500 (polls=${serverLog.pollCount})`);
+
+  resetServerState();
+  await page.goto(
+    `http://127.0.0.1:${PORT}/host.html?scenario=deferred-check&theme=light`,
+    {
+      waitUntil: "load",
+    },
+  );
+  await page.waitForFunction("window.__galleryReady === true", {
+    timeout: 8_000,
+  });
+  assert(
+    serverLog.marginPosts.length === 1 &&
+      (serverLog.marginPosts[0] as { ifDeferred?: boolean } | null)
+        ?.ifDeferred === true,
+    `Expected single POST /margin with {ifDeferred:true}, got ${JSON.stringify(serverLog.marginPosts)}`,
+  );
+  checks.push("Item19 margin auto-trigger POST /margin {ifDeferred:true} once");
 } finally {
   await browser.close();
   server.stop(true);
@@ -931,6 +1512,7 @@ try {
 
 const elapsed = ((Date.now() - started) / 1000).toFixed(1);
 console.log(`Captured ${count} screenshots in ${elapsed}s to ${OUT_DIR}`);
+for (const c of checks) console.log(`PASS ${c}`);
 if (errors.length > 0) {
   console.error(`Console/page errors (${errors.length}):`);
   for (const e of errors) console.error(`  - ${e}`);

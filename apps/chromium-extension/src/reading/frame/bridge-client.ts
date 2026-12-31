@@ -1,7 +1,9 @@
 import { HELLO, type ToFrame, type ToPage, type View } from "../bridge";
 
 export function parseFrameHash(hash: string): { view: View; key: string } {
-  const params = new URLSearchParams(hash.startsWith("#") ? hash.slice(1) : hash);
+  const params = new URLSearchParams(
+    hash.startsWith("#") ? hash.slice(1) : hash,
+  );
   const view: View = params.get("view") === "panel" ? "panel" : "margin";
   const key = params.get("key") ?? "";
   return { view, key };
