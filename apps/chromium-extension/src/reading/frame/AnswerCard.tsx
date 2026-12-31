@@ -33,7 +33,6 @@ export interface LiveAnswerState {
   top: number;
   phase: "asking" | "streaming" | "done" | "error";
   turns: Turn[];
-  replaced: string[];
   error: string | null;
   errorCode: string | null;
 }

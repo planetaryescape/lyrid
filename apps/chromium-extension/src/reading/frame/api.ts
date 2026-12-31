@@ -311,18 +311,12 @@ export function prepareAskTurns(
 ) {
   let history = turns;
   let question = questionText;
-  let dropped = "";
   if (retry) {
     const asked = turns.findLastIndex((turn) => turn.role === "user");
     question = turns[asked]?.content;
     history = turns.slice(0, Math.max(asked, 0));
-    dropped = turns
-      .slice(asked + 1)
-      .map(({ content }) => content)
-      .join("");
   }
   return {
-    dropped: dropped ? [dropped] : [],
     history,
     question,
     nextTurns: [

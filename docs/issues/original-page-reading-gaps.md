@@ -11,6 +11,8 @@ Status: open, 2026-12-31. Found on public sites while testing the reading tools.
 - **An article with more than 200 notes.** The page shows the newest 200 notes, 200 kept answers and 200 margin notes, and at most 500 marks. The panel does not say that there are more. Lyrid still has all of them.
 - **The same words changed in two places at once.** The last save wins. This happens when two tabs edit one note, and when a reader reloads the page during a slow save and edits the same words again before that save arrives. It also happens when a reload hides that a reply was saved, the reader changes the reply, and then edits its older text before the change arrives.
 - **A delete that did not reach Lyrid.** Lyrid tries a failed delete again after three seconds. If the reader leaves the page before that, the note is still there on the next visit.
+- **A margin note dismissed twice in a few seconds.** If the reader dismisses a note, uses Undo and dismisses it again before the first request fails, the note comes back on the next visit.
+- **A kept answer that was removed in Lyrid after a failed save.** If a change to a kept answer did not reach Lyrid and the reader then removes the answer in Lyrid, the next visit in the same browser session keeps it again.
 - **An answer over 12,000 characters.** Lyrid shows it but cannot keep it or use it for a follow-up. Answers stop at about 3,200 tokens, so this is rare.
 
 ## What would settle it

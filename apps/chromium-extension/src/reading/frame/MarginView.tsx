@@ -29,7 +29,13 @@ import { type LiveNewNote, ReaderNoteCard } from "./ReaderNoteCard";
 import { standaloneNotes } from "./sync";
 import { PencilWave, UndoBar } from "./ui";
 import { editPlace, saveFailed } from "./use-autosave";
-import { type AnswerInput, answerKey, keptFor, useKeeper } from "./use-keeper";
+import {
+  type AnswerInput,
+  answerKey,
+  keptFor,
+  lastAnswer,
+  useKeeper,
+} from "./use-keeper";
 import type { ReadingController } from "./use-reading-session";
 
 type MarginEntry =
@@ -71,15 +77,14 @@ function keptToAnswerState(kept: KeptAnswer, top: number): LiveAnswerState {
     top,
     phase: "done",
     turns: [...kept.turns],
-    replaced: [],
     error: null,
     errorCode: null,
   };
 }
 
 function answerInput(answer: LiveAnswerState, turns: Turn[]): AnswerInput {
-  const { answerId, mode, passage, replaced: replaces } = answer;
-  const input = { answerId, mode, turns, replaces };
+  const { answerId, mode, passage } = answer;
+  const input = { answerId, mode, turns };
   return passage ? { ...input, passage } : input;
 }
 
@@ -184,7 +189,6 @@ export function MarginView({
           {
             ...closed,
             turns: [...(input?.turns ?? closed.turns)],
-            replaced: [...(input?.replaces ?? closed.replaced)],
           },
         ]);
         ctrl.clearUndo(answerId);
@@ -204,12 +208,11 @@ export function MarginView({
       const epoch = (streamEpochs.current.get(answerIdKey) ?? 0) + 1;
       streamEpochs.current.set(answerIdKey, epoch);
 
-      const { history, question, nextTurns, dropped } = prepareAskTurns(
+      const { history, question, nextTurns } = prepareAskTurns(
         target.turns,
         questionText,
         retry,
       );
-      const replaced = [...target.replaced, ...dropped].slice(-10);
 
       if (retry) retriedTurns.current.set(answerIdKey, target.turns);
 
@@ -220,7 +223,6 @@ export function MarginView({
                 ...item,
                 phase: "streaming",
                 turns: nextTurns,
-                replaced,
                 error: null,
                 errorCode: null,
               }
@@ -237,7 +239,7 @@ export function MarginView({
         );
       const storeIfKept = () => {
         if (accumulated.trim())
-          keeper.follow(answerInput({ ...target, replaced }, conversation()));
+          keeper.follow(answerInput(target, conversation()));
       };
       try {
         await streamAsk(
@@ -439,12 +441,12 @@ export function MarginView({
         if (!shown) {
           const stored = keptToAnswerState(kept, tops[key] ?? 0);
           const newest = keeper.newest(stored.answerId);
+          keeper.know(stored.answerId, [lastAnswer(kept.turns)]);
           setLiveAnswers((prev) => [
             ...prev,
             {
               ...stored,
               turns: [...(newest?.turns ?? stored.turns)],
-              replaced: [...(newest?.replaces ?? [])],
             },
           ]);
         }
@@ -489,7 +491,6 @@ export function MarginView({
       top: live.top,
       phase: action === "ask" ? "asking" : "streaming",
       turns: [],
-      replaced: [],
       error: null,
       errorCode: null,
     };
@@ -849,20 +850,11 @@ export function MarginView({
     const activeEntry = openKey
       ? (entries.find((e) => e.key === openKey) ?? null)
       : null;
-    const maxHeight = Math.max(
-      240,
-      Math.round(surface.viewportHeight * 0.6) - 16,
-    );
+    const maxHeight = Math.max(256, Math.round(surface.viewportHeight * 0.6));
     return (
-      <div ref={rootRef} className="popover-root">
+      <div ref={rootRef} className="popover-root" style={{ maxHeight }}>
         {activeEntry && (
-          <div
-            key={activeEntry.key}
-            className="popover-shell"
-            style={
-              { "--popover-max-h": `${maxHeight}px` } as React.CSSProperties
-            }
-          >
+          <div key={activeEntry.key} className="popover-shell">
             {renderOpenCard(activeEntry)}
           </div>
         )}

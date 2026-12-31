@@ -79,7 +79,7 @@ const storedConversationSchema = Schema.Struct({
   turns: Schema.Array(
     Schema.Struct({ role: turnSchema.fields.role, content: Schema.String }),
   ),
-  replaced: Schema.Array(Schema.String),
+  known: Schema.Array(Schema.String),
   unsaved: Schema.Boolean,
 });
 export type StoredArticleConversation = typeof storedConversationSchema.Type;

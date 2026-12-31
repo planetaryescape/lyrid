@@ -4,7 +4,10 @@ import type { ReadingSession } from "../bridge";
 import { keepItem, ReadingApiError, removeKept } from "./api";
 import type { ReadingController } from "./use-reading-session";
 
-export type AnswerInput = Extract<KeepInput, { answerId: string }>;
+export type AnswerInput = Omit<
+  Extract<KeepInput, { answerId: string }>,
+  "replaces"
+>;
 
 export interface KeepFailure {
   message: string;
@@ -16,6 +19,7 @@ export interface KeepStatus {
   busy: boolean;
   unsaved: boolean;
   failure: KeepFailure | null;
+  known: readonly string[];
 }
 
 interface Job {
@@ -25,7 +29,13 @@ interface Job {
   row: KeptAnswer | null;
 }
 
-const IDLE: KeepStatus = { busy: false, unsaved: false, failure: null };
+const IDLE: KeepStatus = {
+  busy: false,
+  unsaved: false,
+  failure: null,
+  known: [],
+};
+const MAX_REPLACES = 10;
 
 export const answerKey = (kept: KeptAnswer) => kept.answerId ?? kept.id;
 
@@ -44,11 +54,34 @@ export function answered(turns: readonly Turn[]): Turn[] {
 export const hasAnswer = (turns: readonly Turn[]) =>
   turns.some(({ role, content }) => role === "assistant" && content.trim());
 
-export function extendsTurns(local: readonly Turn[], stored: readonly Turn[]) {
-  const turns = answered(local);
-  return stored.every(
-    ({ role, content }, i) =>
-      turns[i]?.role === role && turns[i].content === content,
+function joinTurns(turns: readonly Turn[]) {
+  const joined: Turn[] = [];
+  for (const turn of turns) {
+    const last = joined.at(-1);
+    if (last?.role === "assistant" && turn.role === "assistant")
+      joined[joined.length - 1] = {
+        ...last,
+        content: last.content + turn.content,
+      };
+    else joined.push(turn);
+  }
+  return joined;
+}
+
+export const lastAnswer = (turns: readonly Turn[]) =>
+  joinTurns(turns).at(-1)?.content ?? "";
+
+export function continuesTurns(
+  local: readonly Turn[],
+  stored: readonly Turn[],
+  known: readonly string[],
+) {
+  const turns = joinTurns(answered(local));
+  return joinTurns(stored).every(
+    ({ role, content }, i, { length }) =>
+      turns[i]?.role === role &&
+      (turns[i].content === content ||
+        (i === length - 1 && known.includes(content))),
   );
 }
 
@@ -82,12 +115,18 @@ export function useKeeper(
   const [statuses, setStatuses] = useState<Record<string, KeepStatus>>({});
   const jobs = useRef(new Map<string, Job>());
   const unsaved = useRef(new Map<string, AnswerInput>());
+  const known = useRef(new Map<string, readonly string[]>());
   const latest = useRef({ session, ctrl, onFailure });
   latest.current = { session, ctrl, onFailure };
 
   const actions = useMemo(() => {
-    const report = (id: string, status: KeepStatus) =>
-      setStatuses((current) => ({ ...current, [id]: status }));
+    const report = (id: string, status: Omit<KeepStatus, "known">) => {
+      const answers = known.current.get(id) ?? [];
+      setStatuses((current) => ({
+        ...current,
+        [id]: { ...status, known: answers },
+      }));
+    };
 
     const reportBusy = (id: string, { wish }: Job) =>
       report(id, { busy: true, unsaved: wish === "keep", failure: null });
@@ -108,8 +147,17 @@ export function useKeeper(
             job.stored = null;
           } else {
             if (!input || input === job.stored) break;
-            job.row = await keepItem(session, input);
+            const answer = lastAnswer(input.turns);
+            const [first, ...others] = known.current.get(id) ?? [];
+            const replaces =
+              first === undefined
+                ? []
+                : [first, ...others.slice(1 - MAX_REPLACES)];
+            known.current.set(id, [...new Set([...replaces, answer])]);
+            reportBusy(id, job);
+            job.row = await keepItem(session, { ...input, replaces });
             job.stored = input;
+            known.current.set(id, [answer]);
             if (job.wish === "keep") ctrl.addKeptToState(job.row);
           }
         } catch (error) {
@@ -169,6 +217,11 @@ export function useKeeper(
     return {
       keep: (input: AnswerInput) => want(input.answerId, "keep", input),
       remove: (id: string) => want(id, "remove", null),
+      know: (id: string, answers: readonly string[]) => {
+        if (jobs.current.has(id) || unsaved.current.has(id)) return;
+        known.current.set(id, answers);
+        report(id, IDLE);
+      },
       newest: (id: string) =>
         jobs.current.get(id)?.latest ?? unsaved.current.get(id),
       follow: (input: AnswerInput) => {

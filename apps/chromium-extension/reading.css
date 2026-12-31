@@ -982,14 +982,21 @@ html[data-theme="dark"] .send-btn-accent {
 }
 
 .popover-root {
+  box-sizing: border-box;
   padding: 8px;
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
-.popover-shell > .card {
-  max-height: var(--popover-max-h, calc(60vh - 16px));
+.popover-root > .undo-banner {
+  flex: none;
+}
+
+.popover-shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
 
 .popover-shell .card-body {
