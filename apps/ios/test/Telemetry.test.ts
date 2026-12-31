@@ -18,8 +18,11 @@ import {
 import { parseServerOrigin } from "../src/discovery/ServerOrigin";
 import { DiscoveryTransport } from "../src/discovery/DiscoveryTransport";
 import {
+  makePrivateAuthTransportLayer,
+  PrivateAuthTransport,
+} from "../src/auth/AuthTransport";
+import {
   PrivateIdentityTransport,
-  ReaderIdentity,
   ReaderIdentityLayer,
 } from "../src/identity/ReaderIdentity";
 
@@ -112,9 +115,9 @@ it.live(
           const discovery = yield* ServerDiscovery;
           const server = yield* discovery.discover(origin);
           yield* discovery.checkBrowserPasskeyHandoff(server);
-          const identity = yield* ReaderIdentity;
+          const authTransport = yield* PrivateAuthTransport;
           expect(
-            yield* identity.resolveReader(server, Redacted.make(jwt)),
+            yield* authTransport.resolveReader(server, Redacted.make(jwt)),
           ).toEqual(Option.some({ readerId, isOwner: reader.isOwner }));
           offline = true;
           yield* Effect.exit(discovery.discover(origin));
@@ -135,23 +138,33 @@ it.live(
                   }),
                 ),
               ),
-              ReaderIdentityLayer.pipe(
+              makePrivateAuthTransportLayer({
+                send: () => Effect.die("unused"),
+                clearCredentials: () => Effect.void,
+                readOfflineReader: () => Effect.succeedNone,
+                writeOfflineReader: () => Effect.void,
+                clearOfflineReader: () => Effect.void,
+              }).pipe(
                 Layer.provide(
-                  Layer.succeed(PrivateIdentityTransport, {
-                    capabilities: {
-                      manualRedirects: true,
-                      omitAmbientCookies: true,
-                      disableCache: true,
-                      abortable: true,
-                      responseBody: { _tag: "Streaming" },
-                    },
-                    fetch: async () =>
-                      Response.json({
-                        status: "success",
-                        value: replies.shift(),
-                        logLines: [jwt],
+                  ReaderIdentityLayer.pipe(
+                    Layer.provide(
+                      Layer.succeed(PrivateIdentityTransport, {
+                        capabilities: {
+                          manualRedirects: true,
+                          omitAmbientCookies: true,
+                          disableCache: true,
+                          abortable: true,
+                          responseBody: { _tag: "Streaming" },
+                        },
+                        fetch: async () =>
+                          Response.json({
+                            status: "success",
+                            value: replies.shift(),
+                            logLines: [jwt],
+                          }),
                       }),
-                  }),
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -169,6 +182,7 @@ it.live(
       for (const name of [
         "ServerDiscovery.discover",
         "ServerDiscovery.checkBrowserPasskeyHandoff",
+        "AuthTransport.resolveReader",
         "ReaderIdentity.resolveReader",
         "ReaderIdentity.query",
       ]) {

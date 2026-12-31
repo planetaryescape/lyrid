@@ -25,6 +25,7 @@ const SpanName = Schema.Literals([
   "AuthTransport.redeemIosHandoff",
   "AuthTransport.getSession",
   "AuthTransport.getConvexToken",
+  "AuthTransport.resolveReader",
   "AuthTransport.signOut",
   "ServerDiscovery.discover",
   "ServerDiscovery.checkBrowserPasskeyHandoff",
