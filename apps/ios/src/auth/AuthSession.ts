@@ -970,37 +970,35 @@ const runSignOut = Effect.fnUntraced(function* (rt: SessionRuntime) {
       );
       return yield* Effect.gen(function* () {
         yield* cancelRenewal(rt, tx.cancelRenewalId);
+        if (tx.prior !== undefined) yield* Deferred.await(tx.prior);
         const remoteRevocation = yield* Effect.exit(
           restoreMask(
-            Effect.gen(function* () {
-              if (tx.prior !== undefined) yield* Deferred.await(tx.prior);
-              return yield* containerFor(rt, tx.server)
-                .withPermits(1)(
-                  postSignOut(
-                    rt.transport,
-                    tx.server,
-                    tx.handle,
-                    rt.protocolOptions,
+            containerFor(rt, tx.server)
+              .withPermits(1)(
+                postSignOut(
+                  rt.transport,
+                  tx.server,
+                  tx.handle,
+                  rt.protocolOptions,
+                ),
+              )
+              .pipe(
+                Effect.as<SignOutOutcome["remoteRevocation"]>("confirmed"),
+                Effect.catch((error) =>
+                  Match.value(error).pipe(
+                    Match.tagsExhaustive({
+                      "Auth.Offline": () =>
+                        Effect.succeed<SignOutOutcome["remoteRevocation"]>(
+                          "offline_local_cleared",
+                        ),
+                      "Auth.ProtocolError": () =>
+                        Effect.succeed<SignOutOutcome["remoteRevocation"]>(
+                          "failed_local_cleared",
+                        ),
+                    }),
                   ),
-                )
-                .pipe(
-                  Effect.as<SignOutOutcome["remoteRevocation"]>("confirmed"),
-                  Effect.catch((error) =>
-                    Match.value(error).pipe(
-                      Match.tagsExhaustive({
-                        "Auth.Offline": () =>
-                          Effect.succeed<SignOutOutcome["remoteRevocation"]>(
-                            "offline_local_cleared",
-                          ),
-                        "Auth.ProtocolError": () =>
-                          Effect.succeed<SignOutOutcome["remoteRevocation"]>(
-                            "failed_local_cleared",
-                          ),
-                      }),
-                    ),
-                  ),
-                );
-            }),
+                ),
+              ),
           ),
         );
         const cleared = yield* Effect.exit(cleanup);

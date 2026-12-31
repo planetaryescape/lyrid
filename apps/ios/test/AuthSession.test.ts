@@ -955,11 +955,18 @@ describe("AuthSession", () => {
           });
           const soFiber = yield* Effect.forkScoped(auth.signOut);
           yield* Deferred.await(g1.started);
+          const changes = yield* Stream.toPull(auth.changes);
+          const overlapping = yield* Effect.forkScoped(auth.signOut);
+          yield* changes;
+          const cancelled = yield* Effect.forkScoped(
+            Fiber.interrupt(overlapping),
+          );
           const si2Fiber = yield* Effect.forkScoped(auth.signIn(emailSignIn()));
           yield* Effect.yieldNow;
           expect(fixture.count(AUTH_PATHS.signInEmail)).toBe(1);
           yield* Deferred.succeed(g1.release, undefined);
           yield* Fiber.join(soFiber);
+          yield* Fiber.join(cancelled);
           expect((yield* Fiber.join(si2Fiber))._tag).toBe("Authenticated");
           expect(fixture.cookie(handleA)).not.toBe(cookie1);
           expect(fixture.offline(handleA)?.readerId).toBe("default_user");
