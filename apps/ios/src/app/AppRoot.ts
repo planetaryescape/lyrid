@@ -5,6 +5,8 @@ import { type Router, RouterStack, UiSchema } from "effect/ui";
 import { BuildScreen } from "./BuildScreen";
 import { AppRoute } from "./Routes";
 import { RuntimeScreen } from "./RuntimeScreen";
+import { CheckServer } from "./ServerSelection";
+import { ServerScreen } from "./ServerScreen";
 
 const Message = UiSchema.TaggedEnum({
   Navigated: { navigation: RouterStack.Navigation(AppRoute) },
@@ -32,10 +34,11 @@ export const AppRoot = Native.component({
       screen: (
         screen,
         { route },
-      ): Native.NoTextInput<never, Router.Push | Router.Back> =>
+      ): Native.NoTextInput<never, Router.Push | Router.Back | CheckServer> =>
         AppRoute.match(route, {
           Runtime: () => RuntimeScreen(screen, { key: "runtime" }),
           Build: () => BuildScreen(screen, { key: "build" }),
+          Server: () => ServerScreen(screen, { key: "server" }),
         }),
     }),
 });
