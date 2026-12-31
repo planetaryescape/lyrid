@@ -4,6 +4,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   Deferred,
   Effect,
+  Exit,
   Fiber,
   Layer,
   Logger,
@@ -20,6 +21,11 @@ import {
 } from "effect/http";
 import { OtlpExporter } from "effect/observability";
 import { TestClock } from "effect/testing";
+import {
+  DiscoveryTransport,
+  type DiscoveryTransportCapabilities,
+  FetchDiscoveryTransportLive,
+} from "../src/discovery/DiscoveryTransport";
 import {
   InvalidDiscoveryPayload,
   UnsupportedServer,
@@ -44,6 +50,7 @@ import { localTelemetry } from "../src/telemetry/Telemetry";
 type FixtureHandler = (
   request: HttpClientRequest.HttpClientRequest,
   url: URL,
+  signal: AbortSignal,
 ) => Effect.Effect<
   HttpClientResponse.HttpClientResponse,
   HttpClientError.HttpClientError
@@ -86,17 +93,30 @@ function rawJson(body: unknown, status = 200): Response {
   });
 }
 
+const FULL_CAPABILITIES: DiscoveryTransportCapabilities = {
+  manualRedirects: true,
+  omitAmbientCookies: true,
+  disableCache: true,
+  streamingAbort: true,
+};
+
 function discoveryLayer(
   handler: FixtureHandler,
   options?: ServerDiscoveryOptions,
+  capabilities: DiscoveryTransportCapabilities = FULL_CAPABILITIES,
 ) {
-  const client = Layer.succeed(
-    HttpClient.HttpClient,
-    HttpClient.make((request, url) => handler(request, url)),
+  const transport = Layer.succeed(
+    DiscoveryTransport,
+    DiscoveryTransport.of({
+      capabilities,
+      client: HttpClient.make((request, url, signal) =>
+        handler(request, url, signal),
+      ),
+    }),
   );
   return (
     options ? makeServerDiscoveryLayer(options) : ServerDiscoveryLive
-  ).pipe(Layer.provide(client));
+  ).pipe(Layer.provide(transport));
 }
 
 function hangingLayer(
@@ -133,6 +153,7 @@ function startLoopbackServer(
     ),
     ({ server }) =>
       Effect.callback<void>((resume) => {
+        server.closeAllConnections();
         server.close(() => resume(Effect.void));
       }),
   );
@@ -222,26 +243,49 @@ describe("ServerDiscovery", () => {
             },
             new DiscoveryRedirectRefused({ status: 200 }),
           ],
+          [
+            () => {
+              const res = rawJson(makeConfig(origin));
+              Object.defineProperty(res, "url", {
+                value: `${origin}/api/mobile/config`,
+              });
+              Object.defineProperty(res, "redirected", { value: true });
+              return res;
+            },
+            new DiscoveryRedirectRefused({ status: 200 }),
+          ],
+          [
+            () => {
+              const res = new Response(null, { status: 200 });
+              Object.defineProperty(res, "status", { value: 0 });
+              Object.defineProperty(res, "type", { value: "opaqueredirect" });
+              return res;
+            },
+            new DiscoveryRedirectRefused({ status: 0 }),
+          ],
         ];
 
         for (const [buildResponse, expected] of redirectCases) {
           const count = yield* Ref.make(0);
+          let requestSignal: AbortSignal | undefined;
           const error = yield* Effect.gen(function* () {
             const discovery = yield* ServerDiscovery;
             return yield* Effect.flip(discovery.discover(origin));
           }).pipe(
             Effect.provide(
-              discoveryLayer((request) =>
-                Ref.update(count, (n) => n + 1).pipe(
+              discoveryLayer((request, _url, signal) => {
+                requestSignal = signal;
+                return Ref.update(count, (n) => n + 1).pipe(
                   Effect.as(
                     HttpClientResponse.fromWeb(request, buildResponse()),
                   ),
-                ),
-              ),
+                );
+              }),
             ),
           );
           expect(error).toEqual(expected);
           expect(yield* Ref.get(count)).toBe(1);
+          expect(requestSignal?.aborted).toBe(true);
         }
       }),
   );
@@ -292,6 +336,17 @@ describe("ServerDiscovery", () => {
           ],
           [
             () =>
+              new Response("{}", {
+                status: 200,
+                headers: {
+                  "content-type": "application/json",
+                  "content-length": "999999",
+                },
+              }),
+            new InvalidDiscoveryPayload({ reason: "too_large" }),
+          ],
+          [
+            () =>
               rawJson(
                 makeConfig(origin, {
                   authBaseUrl: "https://attacker.example/api/auth",
@@ -306,19 +361,22 @@ describe("ServerDiscovery", () => {
         ];
 
         for (const [buildResponse, expected] of cases) {
+          let requestSignal: AbortSignal | undefined;
           const error = yield* Effect.gen(function* () {
             const discovery = yield* ServerDiscovery;
             return yield* Effect.flip(discovery.discover(origin));
           }).pipe(
             Effect.provide(
-              discoveryLayer((request) =>
-                Effect.succeed(
+              discoveryLayer((request, _url, signal) => {
+                requestSignal = signal;
+                return Effect.succeed(
                   HttpClientResponse.fromWeb(request, buildResponse()),
-                ),
-              ),
+                );
+              }),
             ),
           );
           expect(error).toEqual(expected);
+          expect(requestSignal?.aborted).toBe(true);
         }
       }),
   );
@@ -466,6 +524,257 @@ describe("ServerDiscovery", () => {
       }).pipe(Effect.scoped),
   );
 
+  it.effect(
+    "bounds body read time and streaming bytes and aborts early exits when the attempt scope closes",
+    () =>
+      Effect.gen(function* () {
+        const origin = yield* parseServerOrigin("https://read.example.org");
+
+        // Stalled body after 200 OK headers times out and aborts the transport signal.
+        const bodyStarted = yield* Deferred.make<void>();
+        const stalledSignals: Array<AbortSignal> = [];
+        let stalledCancelled = false;
+        const stalledFiber = yield* Effect.gen(function* () {
+          const discovery = yield* ServerDiscovery;
+          return yield* Effect.flip(discovery.discover(origin));
+        }).pipe(
+          Effect.provide(
+            discoveryLayer(
+              (request, _url, signal) => {
+                stalledSignals.push(signal);
+                let sentFirstChunk = false;
+                const body = new ReadableStream<Uint8Array>({
+                  pull(controller) {
+                    if (!sentFirstChunk) {
+                      sentFirstChunk = true;
+                      controller.enqueue(new TextEncoder().encode('{"ver'));
+                      Deferred.doneUnsafe(bodyStarted, Exit.void);
+                      return;
+                    }
+                    return new Promise<void>(() => {});
+                  },
+                  cancel() {
+                    stalledCancelled = true;
+                  },
+                });
+                return Effect.succeed(
+                  HttpClientResponse.fromWeb(
+                    request,
+                    new Response(body, {
+                      status: 200,
+                      headers: { "content-type": "application/json" },
+                    }),
+                  ),
+                );
+              },
+              { requestTimeout: "500 millis", maxRetries: 0 },
+            ),
+          ),
+          Effect.forkScoped,
+        );
+
+        yield* Deferred.await(bodyStarted);
+        yield* TestClock.adjust("500 millis");
+        expect(yield* Fiber.join(stalledFiber)).toEqual(
+          new DiscoveryTransportError({ reason: "timeout" }),
+        );
+        expect(stalledSignals[0]?.aborted).toBe(true);
+        expect(stalledCancelled).toBe(true);
+
+        // Unbounded chunked or under-reported bodies stop as soon as bytes exceed 16 KiB.
+        for (const headers of [
+          { "content-type": "application/json" },
+          { "content-type": "application/json", "content-length": "10" },
+        ] as const) {
+          let pulledChunks = 0;
+          let streamCancelled = false;
+          const signals: Array<AbortSignal> = [];
+          const error = yield* Effect.gen(function* () {
+            const discovery = yield* ServerDiscovery;
+            return yield* Effect.flip(discovery.discover(origin));
+          }).pipe(
+            Effect.provide(
+              discoveryLayer(
+                (request, _url, signal) => {
+                  signals.push(signal);
+                  const chunk = new Uint8Array(4_096).fill(0x78);
+                  const body = new ReadableStream<Uint8Array>({
+                    pull(controller) {
+                      pulledChunks += 1;
+                      controller.enqueue(chunk);
+                    },
+                    cancel() {
+                      streamCancelled = true;
+                    },
+                  });
+                  return Effect.succeed(
+                    HttpClientResponse.fromWeb(
+                      request,
+                      new Response(body, { status: 200, headers }),
+                    ),
+                  );
+                },
+                { maxRetries: 0 },
+              ),
+            ),
+          );
+          expect(error).toEqual(
+            new InvalidDiscoveryPayload({ reason: "too_large" }),
+          );
+          expect(pulledChunks).toBeLessThanOrEqual(6);
+          expect(streamCancelled).toBe(true);
+          expect(signals[0]?.aborted).toBe(true);
+        }
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "rejects unsupported transports before sending and enforces safe Fetch options over hostile RequestInit",
+    () =>
+      Effect.gen(function* () {
+        const origin = yield* parseServerOrigin("https://read.example.org");
+        const unsupportedProfiles: ReadonlyArray<DiscoveryTransportCapabilities> =
+          [
+            // Exact NativeHttpClient profile: follows redirects, sends cookies, no cache disable.
+            {
+              manualRedirects: false,
+              omitAmbientCookies: false,
+              disableCache: false,
+              streamingAbort: true,
+            },
+            { ...FULL_CAPABILITIES, manualRedirects: false },
+            { ...FULL_CAPABILITIES, omitAmbientCookies: false },
+            { ...FULL_CAPABILITIES, disableCache: false },
+            { ...FULL_CAPABILITIES, streamingAbort: false },
+          ];
+
+        for (const capabilities of unsupportedProfiles) {
+          const calls = yield* Ref.make(0);
+          const registry: Metric.MetricRegistry = new Map();
+          const error = yield* Effect.gen(function* () {
+            const discovery = yield* ServerDiscovery;
+            return yield* Effect.flip(discovery.discover(origin));
+          }).pipe(
+            Effect.provide(
+              discoveryLayer(
+                (request) =>
+                  Ref.update(calls, (n) => n + 1).pipe(
+                    Effect.as(
+                      HttpClientResponse.fromWeb(
+                        request,
+                        rawJson(makeConfig(origin)),
+                      ),
+                    ),
+                  ),
+                { maxRetries: 2 },
+                capabilities,
+              ),
+            ),
+            Effect.provideService(Metric.MetricRegistry, registry),
+          );
+
+          expect(error).toEqual(
+            new DiscoveryTransportError({ reason: "unsupported_transport" }),
+          );
+          expect(yield* Ref.get(calls)).toBe(0);
+          const snapshot = yield* Metric.snapshot.pipe(
+            Effect.provideService(Metric.MetricRegistry, registry),
+          );
+          expect(
+            snapshot.find((m) => m.id === "lyrid.discovery.attempts"),
+          ).toBeUndefined();
+          expect(
+            snapshot.find(
+              (m) =>
+                m.id === "lyrid.discovery.requests" &&
+                m.attributes?.outcome === "refused",
+            )?.state,
+          ).toMatchObject({ count: 1 });
+        }
+
+        // FetchDiscoveryTransportLive refuses React Native before calling fetch.
+        let rnFetchCalls = 0;
+        const rnError = yield* Effect.acquireUseRelease(
+          Effect.sync(() => {
+            const original = Object.getOwnPropertyDescriptor(
+              globalThis,
+              "navigator",
+            );
+            Object.defineProperty(globalThis, "navigator", {
+              value: { product: "ReactNative" },
+              configurable: true,
+            });
+            return original;
+          }),
+          () =>
+            Effect.gen(function* () {
+              const discovery = yield* ServerDiscovery;
+              return yield* Effect.flip(discovery.discover(origin));
+            }).pipe(
+              Effect.provide(
+                ServerDiscoveryLive.pipe(
+                  Layer.provide(FetchDiscoveryTransportLive),
+                ),
+              ),
+              Effect.provideService(FetchHttpClient.Fetch, () => {
+                rnFetchCalls += 1;
+                return Promise.resolve(rawJson(makeConfig(origin)));
+              }),
+            ),
+          (original) =>
+            Effect.sync(() => {
+              if (original !== undefined) {
+                Object.defineProperty(globalThis, "navigator", original);
+              }
+            }),
+        );
+        expect(rnError).toEqual(
+          new DiscoveryTransportError({ reason: "unsupported_transport" }),
+        );
+        expect(rnFetchCalls).toBe(0);
+
+        // FetchDiscoveryTransportLive overrides hostile outer RequestInit before calling fetch.
+        const capturedInits: Array<globalThis.RequestInit | undefined> = [];
+        const discovered = yield* Effect.gen(function* () {
+          const discovery = yield* ServerDiscovery;
+          return yield* discovery.discover(origin);
+        }).pipe(
+          Effect.provide(
+            makeServerDiscoveryLayer({ maxRetries: 0 }).pipe(
+              Layer.provide(FetchDiscoveryTransportLive),
+            ),
+          ),
+          Effect.provideService(FetchHttpClient.RequestInit, {
+            redirect: "follow",
+            credentials: "include",
+            cache: "force-cache",
+            headers: {
+              cookie: "ambient_session=secret",
+              authorization: "Bearer ambient-secret",
+            },
+          }),
+          Effect.provideService(FetchHttpClient.Fetch, (_input, init) => {
+            capturedInits.push(init);
+            return Promise.resolve(rawJson(makeConfig(origin)));
+          }),
+        );
+
+        expect(discovered.serverOrigin).toBe(origin);
+        expect(capturedInits).toHaveLength(1);
+        const [init] = capturedInits;
+        expect(init?.redirect).toBe("manual");
+        expect(init?.credentials).toBe("omit");
+        expect(init?.cache).toBe("no-store");
+        const wireHeaders = new Headers(init?.headers);
+        expect(wireHeaders.get("accept")).toBe("application/json");
+        expect(wireHeaders.get("cache-control")).toBe("no-store");
+        expect(wireHeaders.get("cookie")).toBeNull();
+        expect(wireHeaders.get("authorization")).toBeNull();
+        expect(wireHeaders.get("traceparent")).toBeNull();
+        expect(wireHeaders.get("b3")).toBeNull();
+      }).pipe(Effect.scoped),
+  );
+
   it.live(
     "keeps server hosts and nested transport causes out of errors, logs, and OTLP telemetry",
     () =>
@@ -541,14 +850,17 @@ describe("ServerDiscovery", () => {
   );
 
   it.live(
-    "verifies HTTP wire headers and manual redirect refusal over a local loopback server",
+    "verifies HTTP wire headers, cookie omission, and pre-redirect refusal over a local loopback server",
     () =>
       Effect.gen(function* () {
         const observedHeaders: Array<http.IncomingHttpHeaders> = [];
         const { origin } = yield* startLoopbackServer((req, res) => {
           observedHeaders.push(req.headers);
           if (req.url === "/api/mobile/config") {
-            res.writeHead(200, { "content-type": "application/json" });
+            res.writeHead(200, {
+              "content-type": "application/json",
+              "set-cookie": "lyrid_ambient=secret; Path=/",
+            });
             res.end(
               JSON.stringify(
                 makeConfig(origin, {
@@ -562,47 +874,82 @@ describe("ServerDiscovery", () => {
           res.writeHead(404).end();
         });
 
-        const { origin: redirectOrigin } = yield* startLoopbackServer(
+        let intermediaryHits = 0;
+        const { origin: intermediaryOrigin } = yield* startLoopbackServer(
           (_req, res) => {
+            intermediaryHits += 1;
             res
               .writeHead(302, { location: `${origin}/api/mobile/config` })
               .end();
           },
         );
 
-        const fetchDiscovery = makeServerDiscoveryLayer({ maxRetries: 0 }).pipe(
-          Layer.provide(
-            FetchHttpClient.layer.pipe(
-              Layer.provide(
-                Layer.succeed(FetchHttpClient.RequestInit, {
-                  redirect: "manual",
-                  credentials: "omit",
-                  cache: "no-store",
-                }),
-              ),
-            ),
-          ),
+        const { origin: redirectOrigin } = yield* startLoopbackServer(
+          (_req, res) => {
+            res
+              .writeHead(302, {
+                location: `${intermediaryOrigin}/api/mobile/config`,
+              })
+              .end();
+          },
         );
+
+        const { origin: stalledBodyOrigin } = yield* startLoopbackServer(
+          (_req, res) => {
+            res.writeHead(200, { "content-type": "application/json" });
+            res.write('{"version":');
+          },
+        );
+
+        const { origin: oversizedChunkedOrigin } = yield* startLoopbackServer(
+          (_req, res) => {
+            res.writeHead(200, { "content-type": "application/json" });
+            const chunk = "x".repeat(4_096);
+            for (let index = 0; index < 8; index += 1) {
+              res.write(chunk);
+            }
+          },
+        );
+
+        const fetchDiscovery = makeServerDiscoveryLayer({
+          requestTimeout: "200 millis",
+          maxRetries: 0,
+        }).pipe(Layer.provide(FetchDiscoveryTransportLive));
 
         const loopbackOrigin = yield* parseServerOrigin(origin);
         const loopbackRedirectOrigin = yield* parseServerOrigin(redirectOrigin);
+        const loopbackStalledOrigin =
+          yield* parseServerOrigin(stalledBodyOrigin);
+        const loopbackOversizedOrigin = yield* parseServerOrigin(
+          oversizedChunkedOrigin,
+        );
 
         yield* Effect.gen(function* () {
           const discovery = yield* ServerDiscovery;
           const discovered = yield* discovery.discover(loopbackOrigin);
           expect(discovered.authBaseUrl).toBe(`${origin}/api/auth`);
+          // Second call verifies Set-Cookie from the first response is not echoed back.
+          yield* discovery.discover(loopbackOrigin);
           expect(
             yield* Effect.flip(discovery.discover(loopbackRedirectOrigin)),
           ).toEqual(new DiscoveryRedirectRefused({ status: 302 }));
+          expect(
+            yield* Effect.flip(discovery.discover(loopbackStalledOrigin)),
+          ).toEqual(new DiscoveryTransportError({ reason: "timeout" }));
+          expect(
+            yield* Effect.flip(discovery.discover(loopbackOversizedOrigin)),
+          ).toEqual(new InvalidDiscoveryPayload({ reason: "too_large" }));
         }).pipe(Effect.provide(fetchDiscovery));
 
-        expect(observedHeaders.length).toBe(1);
-        const [headers] = observedHeaders;
-        expect(headers?.accept).toBe("application/json");
-        expect(headers?.authorization).toBeUndefined();
-        expect(headers?.cookie).toBeUndefined();
-        expect(headers?.traceparent).toBeUndefined();
-        expect(headers?.b3).toBeUndefined();
+        expect(intermediaryHits).toBe(0);
+        expect(observedHeaders.length).toBe(2);
+        for (const headers of observedHeaders) {
+          expect(headers.accept).toBe("application/json");
+          expect(headers.authorization).toBeUndefined();
+          expect(headers.cookie).toBeUndefined();
+          expect(headers.traceparent).toBeUndefined();
+          expect(headers.b3).toBeUndefined();
+        }
       }).pipe(Effect.scoped),
   );
 });
