@@ -1155,6 +1155,20 @@ http.route({
   }),
 });
 
+type Turn = { role: "user" | "assistant"; content: string };
+function conversation(question: string | undefined, history: Turn[]) {
+  if (!question || !history.length) return { question, history };
+  const [first, ...rest] = history;
+  const asked = first.role === "user" ? first.content : undefined;
+  return {
+    question: asked,
+    history: [
+      ...(asked === undefined ? history : rest),
+      { role: "user" as const, content: question },
+    ],
+  };
+}
+
 async function readingRequest(
   ctx: ActionCtx,
   request: Request,
@@ -1198,9 +1212,8 @@ async function readingRequest(
         return companionAnswer(ctx, request, timings, publication, userId, {
           ...context,
           mode,
-          question,
           sentence,
-          history: history ?? [],
+          ...conversation(question, history ?? []),
           depth: "quick",
           level: "balanced",
           length: "standard",

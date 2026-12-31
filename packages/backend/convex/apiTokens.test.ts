@@ -971,6 +971,15 @@ describe("reading on the original page", () => {
     expect(await (await call("POST", "margin", ifDeferred)).json()).toEqual({
       status: "none",
     });
+    await t.run((ctx) =>
+      ctx.db.insert("summaries", {
+        userId: readerLibraryId,
+        articleId,
+        gist: "A short summary with no ideas yet.",
+        model: "fixture",
+        createdAt: Date.now(),
+      }),
+    );
     for (const path of ["summary", "margin"]) {
       expect((await call("POST", path)).status).toBe(202);
       expect((await call("POST", path)).status).toBe(202);
@@ -991,7 +1000,7 @@ describe("reading on the original page", () => {
       }
     });
     expect(await read()).toMatchObject({
-      summary: { status: "none" },
+      summary: { status: "ready" },
       margin: { status: "none" },
     });
     expect((await call("POST", "margin")).status).toBe(202);
@@ -1033,13 +1042,15 @@ describe("reading on the original page", () => {
       html: "<p>First bell<br>rings here.</p><p>Second bell rings there.</p>",
       content: "First bell rings here. Second bell rings there.",
       text: "bell rings",
-      index: null,
+      placed: "bellrings",
+      index: 0,
     },
     {
       name: "a passage outside the paragraphs",
       html: "<div>Intro: the bell rings early.</div><p>Later, the bell rings late.</p>",
       content: "Intro: the bell rings early. Later, the bell rings late.",
       text: "the bell rings",
+      placed: "the bell rings",
       index: null,
     },
     {
@@ -1047,6 +1058,7 @@ describe("reading on the original page", () => {
       html: undefined,
       content: "Write &lt; in HTML.\n\nCheck 1 < 2.",
       text: "&lt;",
+      placed: "&lt;",
       index: 0,
     },
   ])("does not move a margin note to other words: $name", async (sample) => {
@@ -1085,7 +1097,7 @@ describe("reading on the original page", () => {
     });
     const response = await pageRequest(t, token, articleId)("GET", "reading");
     expect((await response.json()).margin.notes[0].anchor).toMatchObject({
-      text: sample.text,
+      text: sample.placed,
       paragraphIndex: sample.index,
     });
   });
@@ -1157,7 +1169,11 @@ describe("reading on the original page", () => {
     const keep = {
       answerId: "one",
       mode: "article",
-      turns: [{ role: "assistant", content: "About bells." }],
+      question: "What is this about?",
+      turns: [
+        { role: "user", content: "What is this about?" },
+        { role: "assistant", content: "About bells." },
+      ],
     };
     for (const body of [input, keep, { marginNoteId: marginId }]) {
       const path = "note" in body ? "reading-notes" : "kept";
@@ -1192,8 +1208,20 @@ describe("reading on the original page", () => {
     ]);
     expect(page.kept).toMatchObject([
       { marginNoteId: marginId, anchor },
-      { answerId: "one", anchor: null },
+      {
+        answerId: "one",
+        anchor: null,
+        question: keep.question,
+        turns: keep.turns,
+      },
     ]);
+    expect(
+      await t.run(async (ctx) =>
+        (await ctx.db.query("companionThreads").collect()).find(
+          (row) => row.answerId === "one",
+        ),
+      ),
+    ).toMatchObject({ question: keep.question, turns: keep.turns.slice(1) });
     expect(JSON.stringify(page)).not.toMatch(
       /Private folder|embedding|<strong>/,
     );

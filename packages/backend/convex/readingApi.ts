@@ -144,10 +144,15 @@ function presentation(article: Article) {
   const hash = paragraphHashes(paragraphs);
   const content = article.content ?? "";
   const joined = paragraphs.join(" ");
+  const letters = joined.replace(/\s+/g, "");
   const encoded =
-    article.contentHtml !== undefined && normalizeQuoteText(content) !== joined;
+    article.contentHtml !== undefined &&
+    content.replace(/\s+/g, "") !== letters;
   const decode = (text: string) => (encoded ? decodeHTML(text) : text);
-  const plain = normalizeQuoteText(decode(content));
+  const aligned = decode(content).replace(/\s+/g, "") === letters;
+  const positions = aligned
+    ? Array.from(joined.matchAll(/\S/g), ({ index }) => index)
+    : [];
   const starts: number[] = [];
   let start = 0;
   for (const p of paragraphs) {
@@ -161,25 +166,30 @@ function presentation(article: Article) {
       return anchorQuoteInParagraphs(paragraphs, quote, {
         requireUnique: true,
       });
-    if (plain === joined && quote) {
-      const at =
-        normalizeQuoteText(decode(content.slice(0, offset + text.length)))
-          .length - quote.length;
-      const paragraphIndex = starts.findLastIndex((pos) => pos <= at);
-      if (paragraphIndex >= 0 && joined.startsWith(quote, at)) {
+    if (aligned && quote) {
+      const wanted = quote.replace(/\s+/g, "");
+      const end = decode(content.slice(0, offset + text.length)).replace(
+        /\s+/g,
+        "",
+      ).length;
+      const first = end - wanted.length;
+      if (letters.startsWith(wanted, first)) {
+        const at = positions[first];
+        const words = joined.slice(at, positions[end - 1] + 1);
+        const paragraphIndex = starts.findLastIndex((pos) => pos <= at);
         const p = paragraphs[paragraphIndex];
         const local = at - starts[paragraphIndex];
         let occurrence = 0;
         for (
-          let i = p.indexOf(quote);
+          let i = p.indexOf(words);
           i >= 0 && i < local;
-          i = p.indexOf(quote, i + 1)
+          i = p.indexOf(words, i + 1)
         )
           occurrence++;
         return {
-          text: quote,
+          text: words,
           paragraphIndex,
-          occurrence: local + quote.length <= p.length ? occurrence : undefined,
+          occurrence: local + words.length <= p.length ? occurrence : undefined,
         };
       }
     }
@@ -265,7 +275,12 @@ function presentation(article: Article) {
             ? await anchor(row.selection, row)
             : null,
         marginNoteId: row.annotation?.id ?? null,
-        turns: answerTurns(row.turns),
+        turns: answerTurns([
+          ...(row.question
+            ? [{ role: "user" as const, content: row.question }]
+            : []),
+          ...row.turns,
+        ]),
         keptAt: row.keptAt ?? row.createdAt,
       };
     },
@@ -476,7 +491,11 @@ async function generate(ctx: MutationCtx, article: Article, summary: boolean) {
     ? await summaryFor(ctx, article)
     : await marginFor(ctx, article);
   if (current.status === "writing") return writing;
-  if (current.status === "ready") return ready;
+  if (
+    current.status === "ready" &&
+    (!("ideas" in current) || current.ideas.length)
+  )
+    return ready;
   if (!(await readerProviders(ctx, userId)).providers.length) return noService;
   const paragraphs = summary ? extractParagraphs(articleHtml(article)) : [];
   if (summary && (!paragraphs.length || paragraphs.length > 4000))
@@ -697,8 +716,14 @@ export const change = internalMutation({
         } else {
           const { passage, ...answer } = value;
           const placed = locate(article, passage);
+          const [first, ...rest] = answer.turns;
+          const asked =
+            rest.length > 0 &&
+            first.role === "user" &&
+            (answer.question ?? first.content) === first.content;
           threadId = await threads.keepForReader(ctx, userId, {
             ...answer,
+            ...(asked ? { question: first.content, turns: rest } : {}),
             articleId,
             selection: placed?.text ?? passage?.text ?? "",
             paragraphIndex: placed?.paragraphIndex,

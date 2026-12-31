@@ -39,7 +39,7 @@ export const READER_LIMITS = {
   },
   // Requests made with a personal API token (apiTokens.ts)
   api: {
-    max: 60,
+    max: 120,
     windowMs: 60_000,
     message: "Too many API requests in the last minute. Try again shortly.",
   },

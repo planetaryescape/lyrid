@@ -127,7 +127,7 @@ describe("companion HTTP streaming", () => {
         createdAt: Date.now(),
       }),
     );
-    const ask = (text: string) =>
+    const ask = (text: string, extra = {}) =>
       t.fetch(`/api/v1/articles/${articleId}/ask`, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}` },
@@ -135,6 +135,7 @@ describe("companion HTTP streaming", () => {
           mode: "explain",
           passage: { text, prefix: "then a", suffix: "again." },
           sentence: "First a bell, then a bell again.",
+          ...extra,
         }),
       });
     const missing = await ask("bell");
@@ -142,12 +143,10 @@ describe("companion HTTP streaming", () => {
     expect(await missing.json()).toMatchObject({ code: "no_service" });
     await saveTestCredential(t, readerLibraryId, "openrouter", "fixture-key");
     const prompts: string[] = [];
+    let sent: { role: string; content: string }[] = [];
     vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
-      prompts.push(
-        JSON.parse(String(init.body))
-          .messages.map((m: { content: string }) => m.content)
-          .join("\n"),
-      );
+      sent = JSON.parse(String(init.body)).messages;
+      prompts.push(sent.map((m) => m.content).join("\n"));
       return sse(['{"choices":[{"delta":{"content":"A sound."}}]}', "[DONE]"]);
     });
     const answer = await ask("bell");
@@ -159,6 +158,23 @@ describe("companion HTTP streaming", () => {
     );
     expect(await (await ask("not in the saved text")).text()).toBe("A sound.");
     expect(prompts[1]).toContain("<highlighted_passage>");
+    const followUp = await ask("bell", {
+      mode: "ask",
+      question: "And the second one?",
+      history: [
+        { role: "user", content: "Which bell?" },
+        { role: "assistant", content: "The first." },
+      ],
+    });
+    expect(await followUp.text()).toBe("A sound.");
+    expect(sent.map((m) => m.role)).toEqual([
+      "system",
+      "user",
+      "assistant",
+      "user",
+    ]);
+    expect(sent[1].content).toContain("Reader's question: Which bell?");
+    expect(sent[3].content).toBe("And the second one?");
     await t.run(async (ctx) => {
       const budget = await ctx.db
         .query("readerLimits")
@@ -166,13 +182,13 @@ describe("companion HTTP streaming", () => {
           q.eq("userId", readerLibraryId).eq("bucket", "ai"),
         )
         .unique();
-      expect(budget?.count).toBe(3);
+      expect(budget?.count).toBe(4);
       if (budget) await ctx.db.patch(budget._id, { count: 30 });
     });
     const limited = await ask("bell");
     expect(limited.status).toBe(429);
     expect(limited.headers.get("Retry-After")).toBe("60");
-    expect(prompts).toHaveLength(2);
+    expect(prompts).toHaveLength(3);
   });
 
   it("never sends another reader's selection to a dictionary service", async () => {

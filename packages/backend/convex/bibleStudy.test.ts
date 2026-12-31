@@ -8,6 +8,7 @@ import {
 } from "../test/owner";
 import { api, internal } from "./_generated/api";
 import * as aiModels from "./lib/aiModels";
+import { READER_LIMITS } from "./limits";
 
 const modules = import.meta.glob("./**/*.ts");
 const scripture = "Licensed provider text, not an article or an AI input";
@@ -332,7 +333,7 @@ describe("reading-only Bible study boundaries", () => {
       await ctx.db.insert("readerLimits", {
         userId: "default_user",
         bucket: "api",
-        count: 60,
+        count: READER_LIMITS.api.max,
         startedAt: Date.now(),
       });
       await ctx.db.insert("bibleReadingSessions", {

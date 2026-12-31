@@ -14,7 +14,7 @@ Copy the token when you create it. Lyrid keeps only its SHA-256 hash. Send the f
 Authorization: Bearer mrg_…
 ```
 
-Each library can have up to 10 tokens and create up to 10 per hour. All tokens in the library share a limit of 60 API requests per minute. Each question and each new summary or margin request also counts against the reader's limit of 30 service requests per minute.
+Each library can have up to 10 tokens and create up to 10 per hour. All tokens in the library share a limit of 120 API requests per minute. Each question and each new summary or margin request also counts against the reader's limit of 30 service requests per minute.
 
 To disconnect an app, call `DELETE /api/v1/token` with its token. A `200 {"deleted":true}` response confirms that Lyrid revoked only that token. This works with either permission level. Disabling or deleting the account also stops its tokens from working.
 
