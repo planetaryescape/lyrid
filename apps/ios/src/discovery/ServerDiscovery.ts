@@ -12,7 +12,6 @@ import {
   Schema,
 } from "effect";
 import {
-  FetchHttpClient,
   HttpClient,
   type HttpClientError,
   HttpClientRequest,
@@ -20,20 +19,15 @@ import {
 } from "effect/http";
 import {
   type DiscoveredServer,
-  InvalidDiscoveryPayload,
   IOS_HANDOFF_CAPABILITIES_PATH,
+  InvalidDiscoveryPayload,
   IosHandoffCapabilities,
   MAX_DISCOVERY_RESPONSE_BYTES,
   MOBILE_CONFIG_PATH,
   parseMobileServerConfig,
   UnsupportedServer,
 } from "./MobileServerConfig";
-import {
-  DEFAULT_SERVER_ORIGIN,
-  type InvalidServerOrigin,
-  parseEnteredServerOrigin,
-  type ServerOrigin,
-} from "./ServerOrigin";
+import { DEFAULT_SERVER_ORIGIN, type ServerOrigin } from "./ServerOrigin";
 
 /** Typed failure returned when a discovery endpoint redirects instead of answering directly. */
 export class DiscoveryRedirectRefused extends Schema.TaggedError<
@@ -55,7 +49,7 @@ export class DiscoveryHttpStatusError extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("Discovery.HttpStatusError", { status: Schema.Int }) {}
 
-/** Expected typed failures when discovering a parsed `ServerOrigin` or probing handoff capabilities. */
+/** Expected typed failures when discovering a server or probing handoff capabilities. */
 export type ServerDiscoveryError =
   | DiscoveryRedirectRefused
   | UnsupportedServer
@@ -63,14 +57,8 @@ export type ServerDiscoveryError =
   | DiscoveryHttpStatusError
   | InvalidDiscoveryPayload;
 
-/** Expected typed failures when parsing and discovering a user-entered server address. */
-export type EnteredServerDiscoveryError =
-  | InvalidServerOrigin
-  | ServerDiscoveryError;
-
 /** Optional overrides when constructing a `ServerDiscovery` Layer. */
 export interface ServerDiscoveryOptions {
-  readonly defaultOrigin?: ServerOrigin;
   readonly requestTimeout?: Duration.Input;
   readonly maxRetries?: number;
   readonly retryBaseDelay?: Duration.Input;
@@ -85,9 +73,6 @@ export interface ServerDiscoveryInterface {
   readonly discover: (
     origin: ServerOrigin,
   ) => Effect.Effect<DiscoveredServer, ServerDiscoveryError>;
-  readonly discoverEntered: (
-    rawAddress: string,
-  ) => Effect.Effect<DiscoveredServer, EnteredServerDiscoveryError>;
   readonly checkBrowserPasskeyHandoff: (
     server: DiscoveredServer,
   ) => Effect.Effect<IosHandoffCapabilities, ServerDiscoveryError>;
@@ -99,17 +84,6 @@ export class ServerDiscovery extends Context.Service<
   ServerDiscoveryInterface
 >()("@lyrid/ios/ServerDiscovery") {}
 
-/**
- * Fetch-backed `RequestInit` layer that disables redirect following and
- * ambient cookies for unauthenticated discovery requests.
- */
-export const discoveryFetchRequestInitLayer: Layer.Layer<FetchHttpClient.RequestInit> =
-  Layer.succeed(FetchHttpClient.RequestInit, {
-    redirect: "manual",
-    credentials: "omit",
-    cache: "no-store",
-  });
-
 const requestsMetric = Metric.counter("lyrid.discovery.requests");
 const attemptsMetric = Metric.counter("lyrid.discovery.attempts");
 const durationMetric = Metric.timer("lyrid.discovery.duration", {
@@ -119,7 +93,7 @@ const textEncoder = new TextEncoder();
 const decodeHandoff = Schema.decodeUnknownEffect(IosHandoffCapabilities);
 
 function classifyOutcome<A>(
-  exit: Exit.Exit<A, EnteredServerDiscoveryError>,
+  exit: Exit.Exit<A, ServerDiscoveryError>,
 ): "success" | "refused" | "cancelled" | "failure" | "defect" {
   return Exit.match(exit, {
     onSuccess: () => "success",
@@ -129,7 +103,6 @@ function classifyOutcome<A>(
       if (Option.isNone(error)) return "defect";
       return Match.value(error.value).pipe(
         Match.tagsExhaustive({
-          "Discovery.InvalidServerOrigin": () => "refused" as const,
           "Discovery.RedirectRefused": () => "refused" as const,
           "Discovery.UnsupportedServer": () => "refused" as const,
           "Discovery.InvalidPayload": () => "refused" as const,
@@ -175,10 +148,7 @@ function mapHttpClientError(
   );
 }
 
-const observe = Effect.fnUntraced(function* <
-  A,
-  E extends EnteredServerDiscoveryError,
->(
+const observe = Effect.fnUntraced(function* <A, E extends ServerDiscoveryError>(
   eventName: "discovery.completed" | "discovery.handoff.checked",
   effect: Effect.Effect<A, E>,
 ) {
@@ -236,7 +206,6 @@ const readJsonBody = Effect.fnUntraced(function* (
 export function makeServerDiscoveryLayer(
   options: ServerDiscoveryOptions = {},
 ): Layer.Layer<ServerDiscovery, never, HttpClient.HttpClient> {
-  const defaultOrigin = options.defaultOrigin ?? DEFAULT_SERVER_ORIGIN;
   const requestTimeout = options.requestTimeout ?? "10 seconds";
   const maxRetries = options.maxRetries ?? 1;
   const retryBaseDelay = options.retryBaseDelay ?? "200 millis";
@@ -271,10 +240,8 @@ export function makeServerDiscoveryLayer(
           }
 
           const response = responseOption.value;
-          const web = HttpClientResponse.toWeb(response);
           if (
             (response.status >= 300 && response.status < 400) ||
-            (Option.isSome(web) && web.value.redirected) ||
             (response.url !== "" && response.url !== targetUrl)
           ) {
             return yield* new DiscoveryRedirectRefused({
@@ -311,36 +278,17 @@ export function makeServerDiscoveryLayer(
         });
       });
 
-      const discoverCore = Effect.fnUntraced(function* (origin: ServerOrigin) {
-        const payload = yield* getJson(
-          `${origin}${MOBILE_CONFIG_PATH}`,
-          "missing_config",
-        );
-        return yield* parseMobileServerConfig(origin, payload);
-      });
-
       const discover = Effect.fn("ServerDiscovery.discover")(function* (
         origin: ServerOrigin,
       ) {
-        return yield* observe("discovery.completed", discoverCore(origin));
+        return yield* observe(
+          "discovery.completed",
+          Effect.flatMap(
+            getJson(`${origin}${MOBILE_CONFIG_PATH}`, "missing_config"),
+            (payload) => parseMobileServerConfig(origin, payload),
+          ),
+        );
       });
-
-      const discoverDefault: Effect.Effect<
-        DiscoveredServer,
-        ServerDiscoveryError
-      > = Effect.withSpan(
-        observe("discovery.completed", discoverCore(defaultOrigin)),
-        "ServerDiscovery.discoverDefault",
-      );
-
-      const discoverEntered = Effect.fn("ServerDiscovery.discoverEntered")(
-        function* (rawAddress: string) {
-          return yield* observe(
-            "discovery.completed",
-            Effect.flatMap(parseEnteredServerOrigin(rawAddress), discoverCore),
-          );
-        },
-      );
 
       const checkBrowserPasskeyHandoff = Effect.fn(
         "ServerDiscovery.checkBrowserPasskeyHandoff",
@@ -363,9 +311,8 @@ export function makeServerDiscoveryLayer(
       });
 
       return ServerDiscovery.of({
-        discoverDefault,
+        discoverDefault: discover(DEFAULT_SERVER_ORIGIN),
         discover,
-        discoverEntered,
         checkBrowserPasskeyHandoff,
       });
     }),

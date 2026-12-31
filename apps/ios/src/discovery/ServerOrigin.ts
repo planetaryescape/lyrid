@@ -15,7 +15,7 @@ function isLoopbackHost(hostname: string): boolean {
   return isStrictLoopbackHost(lowered) || lowered.endsWith(".localhost");
 }
 
-function parseOriginUrl(raw: string, allowConvexHosts: boolean): string | null {
+function parseOriginUrl(raw: string, allowConvexHosts: boolean): URL | null {
   const text = raw.trim();
   if (
     text.length === 0 ||
@@ -45,7 +45,7 @@ function parseOriginUrl(raw: string, allowConvexHosts: boolean): string | null {
   ) {
     return null;
   }
-  return url.origin;
+  return url;
 }
 
 function normalizeAuthBaseUrl(raw: string): string | null {
@@ -56,9 +56,13 @@ function normalizeAuthBaseUrl(raw: string): string | null {
   }
   const pathStart = text.indexOf("/", schemeEnd + 3);
   if (pathStart < 0) return null;
-  const origin = parseOriginUrl(text.slice(0, pathStart), true);
+  const originUrl = parseOriginUrl(text.slice(0, pathStart), false);
   const rawPath = text.slice(pathStart);
-  if (origin === null || !PATH_SYNTAX.test(rawPath) || rawPath.includes("//")) {
+  if (
+    originUrl === null ||
+    !PATH_SYNTAX.test(rawPath) ||
+    rawPath.includes("//")
+  ) {
     return null;
   }
   const segments = rawPath.split("/").filter((segment) => segment.length > 0);
@@ -68,7 +72,7 @@ function normalizeAuthBaseUrl(raw: string): string | null {
   ) {
     return null;
   }
-  return `${origin}/${segments.join("/")}`;
+  return `${originUrl.origin}/${segments.join("/")}`;
 }
 
 /**
@@ -82,7 +86,7 @@ export class InvalidServerOrigin extends Schema.TaggedError<
 
 /** Branded canonical Lyrid reader server origin. */
 export const ServerOrigin = Schema.String.check(
-  Schema.makeFilter((value) => parseOriginUrl(value, false) === value, {
+  Schema.makeFilter((value) => parseOriginUrl(value, false)?.origin === value, {
     identifier: "ServerOrigin",
   }),
 ).pipe(Schema.brand("ServerOrigin"));
@@ -102,7 +106,7 @@ export type AuthBaseUrl = typeof AuthBaseUrl.Type;
 
 /** Branded canonical backend deployment origin (`convexUrl` or `convexSiteUrl`). */
 export const BackendOrigin = Schema.String.check(
-  Schema.makeFilter((value) => parseOriginUrl(value, true) === value, {
+  Schema.makeFilter((value) => parseOriginUrl(value, true)?.origin === value, {
     identifier: "BackendOrigin",
   }),
 ).pipe(Schema.brand("BackendOrigin"));
@@ -115,15 +119,11 @@ export const DEFAULT_SERVER_ORIGIN: ServerOrigin = ServerOrigin.make(
   "https://reader.bhekani.com",
 );
 
-/** Default Apple webcredentials domains compiled for the hosted server. */
-export const DEFAULT_ASSOCIATED_WEB_CREDENTIAL_DOMAINS: ReadonlyArray<string> =
-  ["reader.bhekani.com"];
-
 /** Parses a strict origin with an explicit scheme into a `ServerOrigin`. */
 export const parseServerOrigin = Effect.fnUntraced(function* (input: string) {
-  const origin = parseOriginUrl(input, false);
-  if (origin === null) return yield* new InvalidServerOrigin();
-  return ServerOrigin.make(origin);
+  const url = parseOriginUrl(input, false);
+  if (url === null) return yield* new InvalidServerOrigin();
+  return ServerOrigin.make(url.origin, { disableChecks: true });
 });
 
 /**
@@ -138,13 +138,13 @@ export const parseEnteredServerOrigin = Effect.fnUntraced(function* (
     return yield* new InvalidServerOrigin();
   }
   if (text.includes("://")) return yield* parseServerOrigin(text);
-  const origin = parseOriginUrl(`https://${text}`, false);
-  if (origin === null) return yield* new InvalidServerOrigin();
-  const host = new URL(origin).hostname.toLowerCase();
+  const url = parseOriginUrl(`https://${text}`, false);
+  if (url === null) return yield* new InvalidServerOrigin();
+  const host = url.hostname.toLowerCase();
   if (!host.includes(".") && !host.includes(":") && host !== "localhost") {
     return yield* new InvalidServerOrigin();
   }
-  return ServerOrigin.make(origin);
+  return ServerOrigin.make(url.origin, { disableChecks: true });
 });
 
 /** Parses an authentication base URL and verifies it stays on `serverOrigin`. */
@@ -156,7 +156,7 @@ export function parseSameOriginAuthBaseUrl(
   if (normalized === null || !normalized.startsWith(`${serverOrigin}/`)) {
     return Option.none();
   }
-  return Option.some(AuthBaseUrl.make(normalized));
+  return Option.some(AuthBaseUrl.make(normalized, { disableChecks: true }));
 }
 
 /**
@@ -167,10 +167,9 @@ export function parseSafeBackendOrigin(
   serverOrigin: ServerOrigin,
   input: string,
 ): Option.Option<BackendOrigin> {
-  const normalized = parseOriginUrl(input, true);
-  if (normalized === null) return Option.none();
+  const backendUrl = parseOriginUrl(input, true);
+  if (backendUrl === null) return Option.none();
   if (!isLoopbackHost(new URL(serverOrigin).hostname)) {
-    const backendUrl = new URL(normalized);
     if (
       backendUrl.protocol !== "https:" ||
       isLoopbackHost(backendUrl.hostname)
@@ -178,56 +177,12 @@ export function parseSafeBackendOrigin(
       return Option.none();
     }
   }
-  return Option.some(BackendOrigin.make(normalized));
-}
-
-/** Encodes a remote reader ID into a server-scoped local key matching Swift `ReaderServer.localKey`. */
-export function localReaderKey(
-  origin: ServerOrigin,
-  remoteReaderId: string,
-): string {
-  return origin === DEFAULT_SERVER_ORIGIN
-    ? remoteReaderId
-    : `${origin}|${remoteReaderId}`;
-}
-
-/** Extracts a remote reader ID from a local key when it belongs to `origin`. */
-export function remoteReaderKey(
-  origin: ServerOrigin,
-  localKey: string,
-): Option.Option<string> {
-  if (origin === DEFAULT_SERVER_ORIGIN) {
-    return localKey.includes("|") ? Option.none() : Option.some(localKey);
-  }
-  const prefix = `${origin}|`;
-  return localKey.startsWith(prefix)
-    ? Option.some(localKey.slice(prefix.length))
-    : Option.none();
+  return Option.some(
+    BackendOrigin.make(backendUrl.origin, { disableChecks: true }),
+  );
 }
 
 /** Returns a session-container key isolated to `origin` even across shared backends. */
 export function sessionContainerKey(origin: ServerOrigin): string {
   return `server:${origin}`;
-}
-
-/**
- * Matches Swift `ReaderServer.supportsNativePasskey`: eligible only for HTTPS
- * port 443 hosts listed in the compiled associated web-credential domains.
- */
-export function supportsNativePasskey(
-  origin: ServerOrigin,
-  associatedDomains: ReadonlyArray<string> = DEFAULT_ASSOCIATED_WEB_CREDENTIAL_DOMAINS,
-): boolean {
-  const url = new URL(origin);
-  if (url.protocol !== "https:" || url.port !== "") return false;
-  const host = url.hostname.toLowerCase();
-  return associatedDomains.some((entry) => {
-    const clean = entry.trim().toLowerCase().split("?", 1)[0] ?? "";
-    if (clean.length === 0) return false;
-    if (clean.startsWith("*.")) {
-      const suffix = clean.slice(1);
-      return host.endsWith(suffix) && host.length > suffix.length;
-    }
-    return host === clean;
-  });
 }

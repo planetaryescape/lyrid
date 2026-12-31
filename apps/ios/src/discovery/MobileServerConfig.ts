@@ -2,13 +2,11 @@ import { Effect, Option, Schema } from "effect";
 import {
   AuthBaseUrl,
   BackendOrigin,
-  DEFAULT_ASSOCIATED_WEB_CREDENTIAL_DOMAINS,
   DEFAULT_SERVER_ORIGIN,
   parseSafeBackendOrigin,
   parseSameOriginAuthBaseUrl,
   ServerOrigin,
   sessionContainerKey,
-  supportsNativePasskey,
 } from "./ServerOrigin";
 
 /** Path of the read-only mobile discovery endpoint defined in the rewrite spec. */
@@ -61,8 +59,9 @@ export const MobileServerCapabilities = Schema.Struct({
 });
 
 /** Capabilities advertised by a Lyrid server for direct mobile clients. */
-export interface MobileServerCapabilities
-  extends Schema.Schema.Type<typeof MobileServerCapabilities> {}
+export interface MobileServerCapabilities extends Schema.Schema.Type<
+  typeof MobileServerCapabilities
+> {}
 
 /** Wire schema for `GET /api/mobile/config` version 1. */
 export const MobileServerConfigWire = Schema.Struct({
@@ -74,8 +73,9 @@ export const MobileServerConfigWire = Schema.Struct({
 });
 
 /** Unrefined version 1 payload returned by `GET /api/mobile/config`. */
-export interface MobileServerConfigWire
-  extends Schema.Schema.Type<typeof MobileServerConfigWire> {}
+export interface MobileServerConfigWire extends Schema.Schema.Type<
+  typeof MobileServerConfigWire
+> {}
 
 /** Authoritative response schema for `GET <authBaseUrl>/ios-handoff/capabilities`. */
 export const IosHandoffCapabilities = Schema.Struct({
@@ -83,8 +83,9 @@ export const IosHandoffCapabilities = Schema.Struct({
 });
 
 /** Response payload from `GET <authBaseUrl>/ios-handoff/capabilities`. */
-export interface IosHandoffCapabilities
-  extends Schema.Schema.Type<typeof IosHandoffCapabilities> {}
+export interface IosHandoffCapabilities extends Schema.Schema.Type<
+  typeof IosHandoffCapabilities
+> {}
 
 /** Validated discovery configuration handed to the downstream auth and transport layers. */
 export const DiscoveredServer = Schema.Struct({
@@ -100,11 +101,9 @@ export const DiscoveredServer = Schema.Struct({
 });
 
 /** Validated server configuration produced by discovery. */
-export interface DiscoveredServer
-  extends Schema.Schema.Type<typeof DiscoveredServer> {}
-
-/** Passkey sign-in strategy derived from server capabilities and associated domains. */
-export type PasskeyMode = "native" | "browser_handoff" | "unavailable";
+export interface DiscoveredServer extends Schema.Schema.Type<
+  typeof DiscoveredServer
+> {}
 
 const decodeVersion = Schema.decodeUnknownOption(
   Schema.Struct({ version: Schema.Finite }),
@@ -161,32 +160,18 @@ export const parseMobileServerConfig = Effect.fnUntraced(function* (
     return yield* new UnsupportedServer({ reason: "missing_direct_auth" });
   }
 
-  return DiscoveredServer.make({
-    serverOrigin,
-    isDefaultServer: serverOrigin === DEFAULT_SERVER_ORIGIN,
-    sessionContainerKey: sessionContainerKey(serverOrigin),
-    configVersion: SUPPORTED_MOBILE_CONFIG_VERSION,
-    protocolVersion: SUPPORTED_MOBILE_PROTOCOL_VERSION,
-    authBaseUrl: authBaseUrl.value,
-    convexUrl: convexUrl.value,
-    convexSiteUrl: convexSiteUrl.value,
-    capabilities: wire.capabilities,
-  });
+  return DiscoveredServer.make(
+    {
+      serverOrigin,
+      isDefaultServer: serverOrigin === DEFAULT_SERVER_ORIGIN,
+      sessionContainerKey: sessionContainerKey(serverOrigin),
+      configVersion: SUPPORTED_MOBILE_CONFIG_VERSION,
+      protocolVersion: SUPPORTED_MOBILE_PROTOCOL_VERSION,
+      authBaseUrl: authBaseUrl.value,
+      convexUrl: convexUrl.value,
+      convexSiteUrl: convexSiteUrl.value,
+      capabilities: wire.capabilities,
+    },
+    { disableChecks: true },
+  );
 });
-
-/**
- * Resolves whether passkey sign-in uses native `AuthenticationServices`, the
- * PKCE browser handoff flow, or is unavailable for `server`.
- */
-export function resolvePasskeyMode(
-  server: DiscoveredServer,
-  associatedDomains: ReadonlyArray<string> = DEFAULT_ASSOCIATED_WEB_CREDENTIAL_DOMAINS,
-): PasskeyMode {
-  if (!server.capabilities.passkey) return "unavailable";
-  if (supportsNativePasskey(server.serverOrigin, associatedDomains)) {
-    return "native";
-  }
-  return server.capabilities.browserPasskeySignIn
-    ? "browser_handoff"
-    : "unavailable";
-}
