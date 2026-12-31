@@ -1,14 +1,29 @@
 import { Native } from "@effect/ui-native";
 import { describe, expect, it } from "@effect/vitest";
-import { Cause, Deferred, Effect, Exit, Fiber, Result, Stream } from "effect";
+import {
+  Cause,
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  Option,
+  Result,
+  Stream,
+} from "effect";
 import { HttpClientRequest } from "effect/http";
 import {
   MAX_AUTH_RESPONSE_BYTES,
+  OfflineUnlockRejected,
   ReaderId,
   SessionHandle,
+  SessionRequired,
   sessionHandleFor,
 } from "../src/auth/AuthModels";
-import { AuthSession, makeAuthSessionLayer } from "../src/auth/AuthSession";
+import {
+  AuthSession,
+  DeviceOwnerAuthentication,
+  makeAuthSessionLayer,
+} from "../src/auth/AuthSession";
 import { PrivateAuthTransport } from "../src/auth/AuthTransport";
 import {
   makeNativeAuthTransport,
@@ -96,75 +111,135 @@ function bridge(
 }
 
 describe("private native auth capabilities", () => {
-  it.effect("only connectivity retries and enters offline restoration", () =>
-    Effect.gen(function* () {
-      const config = yield* server;
-      for (const [code, tag, reason] of [
-        ["response_too_large", "Auth.ProtocolError", "too_large"],
-        ["invalid_request", "Auth.ProtocolError", "malformed"],
-        ["storage", "Auth.StorageError", "unavailable"],
-        ["unknown_native_failure", "Auth.ProtocolError", "malformed"],
-        ["network", "offline", "network"],
-        ["malformed_head", "Auth.ProtocolError", "malformed"],
-        ["malformed_envelope", "Auth.ProtocolError", "malformed"],
-      ] as const) {
-        const secret = "synthetic-private-native-cause";
-        const fixture = bridge(async () => {
-          if (code === "malformed_head") return { version: 1, status: "bad" };
-          if (code === "malformed_envelope") return null;
-          throw Object.assign(new Error(secret), {
-            code,
-            cause: new Error(secret),
-          });
-        });
-        const native = yield* makeNativeAuthTransport(config).pipe(
-          Effect.provideService(Native.Device, device(fixture.native)),
-        );
-        let offlineReads = 0;
-        const transport = {
-          ...native,
-          resolveReader: () => Effect.succeedNone,
-          readOfflineReader: () => {
-            offlineReads += 1;
-            return Effect.succeedSome({
-              serverOrigin: config.serverOrigin,
-              sessionHandle: sessionHandleFor(config),
-              readerId: ReaderId.make("synthetic-reader"),
-              isOwner: false,
-              lastVerifiedAtMs: 1,
-            });
-          },
-          writeOfflineReader: () => Effect.void,
-          clearOfflineReader: () => Effect.void,
+  it.effect(
+    "only connectivity retries and keeps offline downloads locked until owner proof",
+    () =>
+      Effect.gen(function* () {
+        const config = yield* server;
+        const snapshot = {
+          serverOrigin: config.serverOrigin,
+          sessionHandle: sessionHandleFor(config),
+          readerId: ReaderId.make("synthetic-reader"),
+          isOwner: false,
+          lastVerifiedAtMs: 1,
         };
-        const result = yield* Effect.gen(function* () {
-          const session = yield* AuthSession;
-          return yield* Effect.result(session.restore);
-        }).pipe(
-          Effect.provide(
-            makeAuthSessionLayer(config, {
-              maxReadRetries: 2,
-              retryBaseDelay: 0,
+        for (const [code, tag, reason] of [
+          ["response_too_large", "Auth.ProtocolError", "too_large"],
+          ["invalid_request", "Auth.ProtocolError", "malformed"],
+          ["storage", "Auth.StorageError", "unavailable"],
+          ["unknown_native_failure", "Auth.ProtocolError", "malformed"],
+          ["network", "offline", "network"],
+          ["malformed_head", "Auth.ProtocolError", "malformed"],
+          ["malformed_envelope", "Auth.ProtocolError", "malformed"],
+        ] as const) {
+          const secret = "synthetic-private-native-cause";
+          const fixture = bridge(async () => {
+            if (code === "malformed_head") return { version: 1, status: "bad" };
+            if (code === "malformed_envelope") return null;
+            throw Object.assign(new Error(secret), {
+              code,
+              cause: new Error(secret),
+            });
+          });
+          const native = yield* makeNativeAuthTransport(config).pipe(
+            Effect.provideService(Native.Device, device(fixture.native)),
+          );
+          let offlineReads = 0;
+          let offlineHint = Option.some(snapshot);
+          let prompts = 0;
+          let approveOwner = false;
+          const transport = {
+            ...native,
+            resolveReader: () => Effect.succeedNone,
+            readOfflineReader: () =>
+              Effect.sync(() => {
+                offlineReads += 1;
+                return offlineHint;
+              }),
+            writeOfflineReader: () => Effect.void,
+            clearOfflineReader: () =>
+              Effect.sync(() => {
+                offlineHint = Option.none();
+              }),
+          };
+          yield* Effect.gen(function* () {
+            const session = yield* AuthSession;
+            const result = yield* Effect.result(session.restore);
+            expect(fixture.sent).toHaveLength(code === "network" ? 3 : 1);
+            expect(offlineReads).toBe(code === "network" ? 1 : 0);
+            expect(prompts).toBe(0);
+            expect(JSON.stringify(result)).not.toContain(secret);
+            if (tag === "offline") {
+              expect(Result.isSuccess(result)).toBe(true);
+              if (Result.isSuccess(result)) {
+                expect(result.success).toMatchObject({
+                  _tag: "SignedOut",
+                  reason: "initial",
+                });
+              }
+              const lockedState = yield* session.currentState;
+              expect(lockedState).toMatchObject({
+                _tag: "SignedOut",
+                reason: "initial",
+              });
+              expect(lockedState).not.toHaveProperty("reader");
+              expect(JSON.stringify([result, lockedState])).not.toContain(
+                snapshot.readerId,
+              );
+              expect(yield* Effect.flip(session.currentScope)).toEqual(
+                new SessionRequired({ reason: "signed_out" }),
+              );
+
+              expect(yield* Effect.flip(session.unlockOffline)).toEqual(
+                new OfflineUnlockRejected({ reason: "failed" }),
+              );
+              expect(prompts).toBe(1);
+              const stillLocked = yield* session.currentState;
+              expect(stillLocked).toMatchObject({
+                _tag: "SignedOut",
+                reason: "initial",
+              });
+              expect(JSON.stringify(stillLocked)).not.toContain(
+                snapshot.readerId,
+              );
+
+              approveOwner = true;
+              const unlocked = yield* session.unlockOffline;
+              expect(unlocked).toMatchObject({
+                _tag: "LocallyUnlockedOffline",
+                reader: snapshot,
+              });
+              expect(prompts).toBe(2);
+              expect(yield* session.currentState).toEqual(unlocked);
+              expect(yield* Effect.flip(session.currentScope)).toEqual(
+                new SessionRequired({ reason: "offline_unlock_only" }),
+              );
+              expect(fixture.sent).toHaveLength(3);
+            } else {
+              expect(Result.isFailure(result)).toBe(true);
+              if (Result.isFailure(result)) {
+                expect(result.failure).toMatchObject({ _tag: tag, reason });
+              }
+            }
+          }).pipe(
+            Effect.provide(
+              makeAuthSessionLayer(config, {
+                maxReadRetries: 2,
+                retryBaseDelay: 0,
+              }),
+            ),
+            Effect.provideService(PrivateAuthTransport, transport),
+            Effect.provideService(DeviceOwnerAuthentication, {
+              evaluatePolicy: (request) =>
+                Effect.sync(() => {
+                  expect(request.policy).toBe("deviceOwnerAuthentication");
+                  prompts += 1;
+                  return approveOwner;
+                }),
             }),
-          ),
-          Effect.provideService(PrivateAuthTransport, transport),
-        );
-        expect(fixture.sent).toHaveLength(code === "network" ? 3 : 1);
-        expect(offlineReads).toBe(code === "network" ? 1 : 0);
-        if (tag === "offline") {
-          expect(Result.isSuccess(result)).toBe(true);
-          if (Result.isSuccess(result)) {
-            expect(result.success._tag).toBe("LocallyUnlockedOffline");
-          }
-        } else {
-          expect(Result.isFailure(result)).toBe(true);
-          if (Result.isFailure(result)) {
-            expect(result.failure).toMatchObject({ _tag: tag, reason });
-          }
+          );
         }
-        expect(JSON.stringify(result)).not.toContain(secret);
-      }
-    }),
+      }),
   );
 
   it.effect(
