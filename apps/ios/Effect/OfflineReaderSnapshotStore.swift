@@ -68,25 +68,38 @@ public actor OfflineReaderSnapshotStore {
       let scheme = components.scheme,
       scheme == "https" || scheme == "http",
       let host = components.host,
-      !host.isEmpty,
-      host.utf8.allSatisfy({
-        ($0 >= 0x61 && $0 <= 0x7A) || ($0 >= 0x30 && $0 <= 0x39)
-          || $0 == 0x2E || $0 == 0x2D || $0 == 0x3A
-      }),
-      !host.hasPrefix("."),
-      !host.hasSuffix("."),
-      !host.contains(".."),
-      !host.hasSuffix(".convex.cloud"),
-      !host.hasSuffix(".convex.site")
+      !host.isEmpty
     else { return false }
-    if scheme == "http" && !strictLoopbackHosts.contains(host) {
+    let bareHost =
+      host.hasPrefix("[") && host.hasSuffix("]")
+      ? String(host.dropFirst().dropLast()) : host
+    let isIPv6 = bareHost.contains(":")
+    guard !bareHost.isEmpty else { return false }
+    let hostBytesValid =
+      isIPv6
+      ? bareHost.utf8.allSatisfy {
+        ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x61 && $0 <= 0x66)
+          || $0 == 0x3A || $0 == 0x2E
+      }
+      : bareHost.utf8.allSatisfy {
+        ($0 >= 0x61 && $0 <= 0x7A) || ($0 >= 0x30 && $0 <= 0x39)
+          || $0 == 0x2E || $0 == 0x2D
+      }
+    guard hostBytesValid,
+      !bareHost.hasPrefix("."),
+      !bareHost.hasSuffix("."),
+      !bareHost.contains(".."),
+      !bareHost.hasSuffix(".convex.cloud"),
+      !bareHost.hasSuffix(".convex.site")
+    else { return false }
+    if scheme == "http" && !strictLoopbackHosts.contains(bareHost) {
       return false
     }
     let defaultPort = scheme == "https" ? 443 : 80
     if let port = components.port {
       guard (1...65_535).contains(port), port != defaultPort else { return false }
     }
-    let formattedHost = host.contains(":") ? "[\(host)]" : host
+    let formattedHost = isIPv6 ? "[\(bareHost)]" : bareHost
     let reconstructed =
       components.port.map { "\(scheme)://\(formattedHost):\($0)" }
       ?? "\(scheme)://\(formattedHost)"

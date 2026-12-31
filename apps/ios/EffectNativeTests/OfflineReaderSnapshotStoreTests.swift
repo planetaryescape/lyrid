@@ -48,6 +48,7 @@ final class OfflineReaderSnapshotStoreTests: XCTestCase {
       "https://read.example.org",
       "https://read.example.org:8443",
       "https://[::1]:9443",
+      "https://[fd00::1]:8443",
       "http://127.0.0.1:3210",
       "http://localhost:3107",
       "http://[::1]:3210",
@@ -351,6 +352,46 @@ final class OfflineReaderSnapshotStoreTests: XCTestCase {
       module.readOfflineReader(handle, resolve: resolve, reject: reject)
     }
     XCTAssertEqual(afterClear["kind"] as? String, "none")
+  }
+
+  func testRestartAcrossProcesses() async throws {
+    let environment = ProcessInfo.processInfo.environment
+    guard let phase = environment["LYRID_SNAPSHOT_RESTART_PHASE"],
+      let handle = environment["LYRID_SNAPSHOT_RESTART_HANDLE"],
+      let origin = OfflineReaderSnapshotStore.canonicalOrigin(forSessionHandle: handle)
+    else { throw XCTSkip("Run with a seed phase and a restore phase in separate test processes") }
+    let store = try OfflineReaderSnapshotStore()
+    let pid = ProcessInfo.processInfo.processIdentifier
+    if phase == "seed" {
+      try await store.clear(sessionHandle: handle)
+      let seeded = snapshot(
+        origin: origin,
+        handle: handle,
+        readerId: "synthetic-process-\(pid)",
+        isOwner: true,
+        lastVerifiedAtMs: 1_700_000_000_420
+      )
+      try await store.write(sessionHandle: handle, snapshot: seeded)
+      let fileValues = try store.fileURL(for: handle).resourceValues(
+        forKeys: [.isExcludedFromBackupKey]
+      )
+      XCTAssertEqual(fileValues.isExcludedFromBackup, true)
+    } else {
+      do {
+        let restored = try XCTUnwrap(try await store.read(sessionHandle: handle))
+        XCTAssertEqual(restored.serverOrigin, origin)
+        XCTAssertEqual(restored.sessionHandle, handle)
+        XCTAssertTrue(restored.readerId.hasPrefix("synthetic-process-"))
+        XCTAssertNotEqual(restored.readerId, "synthetic-process-\(pid)")
+        XCTAssertTrue(restored.isOwner)
+        XCTAssertEqual(restored.lastVerifiedAtMs, 1_700_000_000_420)
+      } catch {
+        try? await store.clear(sessionHandle: handle)
+        throw error
+      }
+      try await store.clear(sessionHandle: handle)
+      XCTAssertNil(try await store.read(sessionHandle: handle))
+    }
   }
 
   private func callBridge(
