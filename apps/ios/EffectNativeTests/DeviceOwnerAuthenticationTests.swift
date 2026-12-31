@@ -185,12 +185,8 @@ final class DeviceOwnerAuthenticationTests: XCTestCase {
     XCTAssertEqual(firstResult?["kind"] as? String, "approved")
   }
 
-  func testLiveBridgeUsesRealLAContextWithoutRejectingPromise() throws {
-    var canEvaluateError: NSError?
-    if LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: &canEvaluateError) {
-      throw XCTSkip("Device owner authentication is enrolled; skip non-interactive live prompt test")
-    }
-
+  func testLiveBridgeUsesRealLAContextWithoutRejectingPromise() {
+    let canEvaluate = LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil)
     let module = LyridDeviceOwnerAuthentication()
     defer { module.invalidate() }
 
@@ -202,7 +198,7 @@ final class DeviceOwnerAuthenticationTests: XCTestCase {
       resolve: { value in
         let dict = value as? [String: Any]
         XCTAssertEqual(dict?["kind"] as? String, "rejected")
-        XCTAssertEqual(dict?["reason"] as? String, "unavailable")
+        XCTAssertEqual(dict?["reason"] as? String, canEvaluate ? "cancelled" : "unavailable")
         XCTAssertEqual(Set((dict ?? [:]).keys), Set(["kind", "reason"]))
         completed.fulfill()
       },
@@ -211,6 +207,9 @@ final class DeviceOwnerAuthenticationTests: XCTestCase {
         completed.fulfill()
       }
     )
+    if canEvaluate {
+      module.cancelRequest("live-1")
+    }
     wait(for: [completed], timeout: 5)
   }
 
