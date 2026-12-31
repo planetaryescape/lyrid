@@ -17,6 +17,10 @@ target 'LyridEffect' do
     :hermes_enabled => true,
   )
 
+  target 'EffectNativeTests' do
+    inherit! :search_paths
+  end
+
   post_install do |installer|
     react_native_post_install(
       installer,

@@ -8,21 +8,9 @@ import { FetchHttpClient, HttpClient, HttpClientError } from "effect/http";
  * Neither React Native's polyfilled `fetch` nor `@effect/ui-native`'s
  * `NativeHttpClient` satisfies these guarantees on iOS because both delegate
  * to `NSURLSession` with automatic redirect following and shared cookies.
- *
- * Remaining Mac/iOS work for a thin native `URLSession` adapter:
- * - Build an ephemeral `URLSessionConfiguration.ephemeral` with
- *   `httpShouldSetCookies = false`, `httpCookieStorage = nil`,
- *   `urlCache = nil`, `urlCredentialStorage = nil`, and
- *   `waitsForConnectivity = false`.
- * - Attach a `URLSessionTaskDelegate` whose
- *   `urlSession(_:task:willPerformHTTPRedirection:newRequest:completionHandler:)`
- *   calls `completionHandler(nil)` so 3xx responses return without following
- *   `Location`.
- * - Stream response bytes incrementally through `URLSessionDataDelegate` into
- *   `HttpClientResponse.stream` and call `task.cancel()` immediately when the
- *   Effect `AbortSignal` aborts.
- * - Wrap that native module in `HttpClient.make` and provide it via
- *   `DiscoveryTransport` with all four capabilities set to `true`.
+ * On iOS, provide `NativeDiscoveryTransportLive` from
+ * `NativeDiscoveryTransport.ts`, which wraps the isolated ephemeral
+ * `LyridDiscoveryTransport` `URLSession` module.
  */
 export interface DiscoveryTransportCapabilities {
   readonly manualRedirects: boolean;
