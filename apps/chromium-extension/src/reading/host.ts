@@ -2,6 +2,7 @@ import { decorate, paintTheme } from "../page-highlights";
 import { element } from "../paper";
 import { type Passage, pageText, watchText } from "../selection";
 import type {
+  AnchoredItem,
   PanelTab,
   PassageAction,
   Rect,
@@ -59,10 +60,14 @@ export class ReadingHost {
           !(target instanceof Element && target.id.startsWith("marginalia-")),
       )
     )
-      this.schedule();
+      this.settle ??= window.setTimeout(() => {
+        this.settle = undefined;
+        this.schedule();
+      }, 200);
   });
   private readonly unwatch: () => void;
   private scheduled = 0;
+  private settle?: number;
   private textChanged = false;
   private scrollFrame = 0;
   private geometry = column();
@@ -405,80 +410,88 @@ export class ReadingHost {
     HTMLElement,
     { id: string; right: number }
   >();
+  private dots = "";
   private renderPips() {
-    this.pips.shadow.querySelectorAll("button").forEach((node) => {
-      node.remove();
-    });
-    this.targets.clear();
-    if (this.geometry.gutter) return;
-    const groups: { y: number; ids: string[] }[] = [];
-    for (const item of this.placements.notes) {
-      const rect = Array.from(
-        this.placements.passages.get(item.id)?.range.getClientRects() ?? [],
-      ).at(-1);
-      if (!rect) continue;
-      const line = groups.find((group) => Math.abs(group.y - rect.bottom) < 7);
-      if (line) {
-        line.ids.push(item.id);
-        continue;
+    const groups: { y: number; ids: string[]; item: AnchoredItem }[] = [];
+    if (!this.geometry.gutter)
+      for (const item of this.placements.notes) {
+        const rect = this.lastLine(item.id);
+        if (!rect) continue;
+        const line = groups.find(
+          (group) => Math.abs(group.y - rect.bottom) < 7,
+        );
+        if (line) line.ids.push(item.id);
+        else groups.push({ y: rect.bottom, ids: [item.id], item });
       }
-      const ids = [item.id];
-      groups.push({ y: rect.bottom, ids });
-      const button = element("button", "");
-      button.type = "button";
-      const family = item.look.kind === "margin" ? item.look.family : "pen";
-      const color = pipColors[family][this.geometry.theme === "dark" ? 1 : 0];
-      const dot = element("span", "");
-      dot.style.cssText =
-        "display:block;min-width:10px;height:10px;border-radius:12px;background:" +
-        color;
-      button.style.cssText =
-        "position:absolute;pointer-events:auto;cursor:pointer;display:grid;place-items:center;background:none;border:0;padding:0;width:24px;height:24px";
-      button.setAttribute(
-        "aria-label",
-        "Margin note, line about “" +
-          item.anchor.text.split(/\s+/).slice(0, 5).join(" ") +
-          "…”",
-      );
-      let current = 0;
-      button.onclick = (event) => {
-        if (!event.isTrusted) return;
-        this.returnTo = button;
-        this.open(ids[current++ % ids.length]!);
-      };
-      button.append(dot);
-      this.pips.shadow.append(button);
-      const end = this.placements.passages.get(item.id)?.range.endContainer
-        .parentElement;
-      const paragraph =
-        end?.closest("p,li,figcaption,blockquote,pre,td") ?? end;
-      let right = rect.right;
-      if (paragraph) {
-        const line = document.createRange();
-        line.selectNodeContents(paragraph);
-        for (const part of line.getClientRects())
-          if (Math.abs(part.bottom - rect.bottom) < 7)
-            right = Math.max(right, part.right);
-      }
-      this.targets.set(button, { id: item.id, right: right - rect.right });
+    const dots = JSON.stringify([
+      this.geometry.theme,
+      groups.map(({ ids, item }) => [ids, item.look]),
+    ]);
+    if (dots !== this.dots) {
+      this.dots = dots;
+      for (const button of this.targets.keys()) button.remove();
+      this.targets.clear();
+      for (const { item, ids } of groups)
+        this.targets.set(this.dot(item, ids), { id: item.id, right: 0 });
     }
-    groups.forEach(({ ids }, i) => {
-      if (ids.length < 2) return;
-      const dot = this.pips.shadow.querySelectorAll("span")[i]!;
-      dot.textContent = String(ids.length);
-      dot.style.cssText +=
-        ";font:600 11px/17px system-ui;color:" +
-        (this.geometry.theme === "dark" ? "#201d1b" : "white") +
-        ";height:17px;min-width:17px";
-    });
+    for (const target of this.targets.values())
+      target.right = this.lineEnd(target.id);
     this.positionPips();
+  }
+  private lastLine(id: string) {
+    return Array.from(
+      this.placements.passages.get(id)?.range.getClientRects() ?? [],
+    ).at(-1);
+  }
+  private lineEnd(id: string) {
+    const rect = this.lastLine(id);
+    const end =
+      this.placements.passages.get(id)?.range.endContainer.parentElement;
+    const paragraph = end?.closest("p,li,figcaption,blockquote,pre,td") ?? end;
+    if (!rect || !paragraph) return 0;
+    const line = document.createRange();
+    line.selectNodeContents(paragraph);
+    let right = rect.right;
+    for (const part of line.getClientRects())
+      if (Math.abs(part.bottom - rect.bottom) < 7)
+        right = Math.max(right, part.right);
+    return right - rect.right;
+  }
+  private dot(item: AnchoredItem, ids: string[]) {
+    const dark = this.geometry.theme === "dark";
+    const family = item.look.kind === "margin" ? item.look.family : "pen";
+    const button = element("button", "");
+    button.type = "button";
+    button.style.cssText =
+      "position:absolute;pointer-events:auto;cursor:pointer;display:grid;place-items:center;background:none;border:0;padding:0;width:24px;height:24px";
+    button.setAttribute(
+      "aria-label",
+      "Margin note, line about “" +
+        item.anchor.text.split(/\s+/).slice(0, 5).join(" ") +
+        "…”",
+    );
+    let current = 0;
+    button.onclick = (event) => {
+      if (!event.isTrusted) return;
+      this.returnTo = button;
+      this.open(ids[current++ % ids.length]!);
+    };
+    const dot = element("span", ids.length > 1 ? String(ids.length) : "");
+    dot.style.cssText =
+      "display:block;min-width:10px;height:10px;border-radius:12px;background:" +
+      pipColors[family][dark ? 1 : 0] +
+      (ids.length > 1
+        ? ";font:600 11px/17px system-ui;height:17px;min-width:17px;color:" +
+          (dark ? "#201d1b" : "white")
+        : "");
+    button.append(dot);
+    this.pips.shadow.append(button);
+    return button;
   }
   private positionPips() {
     const origin = this.pips.host.getBoundingClientRect();
     for (const [button, { id, right }] of this.targets) {
-      const rect = Array.from(
-        this.placements.passages.get(id)?.range.getClientRects() ?? [],
-      ).at(-1);
+      const rect = this.lastLine(id);
       if (!rect) continue;
       const visible = rect.bottom > 0 && rect.top < innerHeight;
       button.style.visibility = visible ? "visible" : "hidden";
@@ -503,6 +516,7 @@ export class ReadingHost {
     this.unwatch();
     this.resize.disconnect();
     this.changes.disconnect();
+    window.clearTimeout(this.settle);
     cancelAnimationFrame(this.scheduled);
     cancelAnimationFrame(this.scrollFrame);
     this.margin.stop();

@@ -26,11 +26,6 @@ const inactive: SessionReply = {
   reason: "inactive",
   message: "Click Lyrid to work on this page again.",
 };
-const accessNeeded: SessionReply = {
-  ok: false,
-  reason: "needs_access",
-  message: "Lyrid needs your permission to show notes and answers here.",
-};
 
 export async function settings() {
   const state = await Effect.runPromise(
@@ -229,20 +224,12 @@ async function readingSession(
     status.view.authBlocked
   )
     return inactive;
-  const access = await probe(config.origin, config.token, page.articleId).catch(
-    () => "unavailable",
-  );
-  if (!(await valid(grant)) || (await settings())?.binding !== config.binding)
-    return inactive;
-  if (access !== "allowed") {
-    await chrome.storage.session.set({
-      [slot]: {
-        key,
-        grant: { ...grant, expires: Date.now() + 600000 },
-      } satisfies Challenge,
-    });
-    if (access === "needs_access") return accessNeeded;
-  }
+  await chrome.storage.session.set({
+    [slot]: {
+      key,
+      grant: { ...grant, expires: Date.now() + 600000 },
+    } satisfies Challenge,
+  });
   return {
     ok: true,
     session: {

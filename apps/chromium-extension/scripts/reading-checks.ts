@@ -277,6 +277,24 @@ export async function pageChecks(test: Test) {
       );
     }
     if (output) await page.screenshot({ path: join(output, `${name}.png`) });
+    if (name === "sidebar") {
+      const dot = await page.$(
+        'aria/Margin note, line about “Every map begins with a…”[role="button"]',
+      );
+      await dot?.focus();
+      await page.evaluate(async () => {
+        const banner = document.createElement("div");
+        document.body.append(banner);
+        for (let step = 0; step < 40; step++) {
+          banner.style.opacity = String((step % 10) / 10);
+          await new Promise(requestAnimationFrame);
+        }
+      });
+      check(
+        "a dot stays in place while the page animates",
+        !!dot && (await dot.evaluate((node) => node.isConnected)),
+      );
+    }
     if (name === "blog") {
       await page.evaluate(() => window.scrollTo(0, 320));
       const articleTop = await page.$eval(

@@ -172,7 +172,12 @@ async function receive(event: MessageEvent) {
       body: body ? JSON.stringify(body) : undefined,
     });
   const refresh = async () => {
-    data = (await (await api("reading")).json()) as Reading;
+    const response = await api("reading");
+    if (response.status === 403) {
+      document.body.textContent = "needs_access";
+      return;
+    }
+    data = (await response.json()) as Reading;
     const items: AnchoredItem[] = [];
     for (const mark of data.marks)
       items.push({
