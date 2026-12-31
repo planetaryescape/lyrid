@@ -47,7 +47,11 @@ export type SwiftDate = typeof SwiftDate.Type;
 
 export const UnixMillis = CanonicalDouble.pipe(Schema.brand("UnixMillis"));
 
-const SwiftUrlString = Schema.String.check(
+/**
+ * Matches Swift `Foundation.URL` JSON strings. Darwin `JSONEncoder` always
+ * encodes `URL` as a plain string and `JSONDecoder` rejects object-form URLs.
+ */
+export const SwiftUrl = Schema.String.check(
   Schema.makeFilter(
     (value) => {
       if (value.trim().length === 0) return false;
@@ -55,9 +59,14 @@ const SwiftUrlString = Schema.String.check(
         const code = value.charCodeAt(index);
         if (code <= 0x1f || code === 0x7f) return false;
       }
-      return true;
+      try {
+        new URL(value, "https://example.invalid/");
+        return true;
+      } catch {
+        return false;
+      }
     },
-    { expected: "non-empty URL string" },
+    { expected: "valid URL string" },
   ),
 );
 
@@ -73,34 +82,6 @@ export const swiftOptionalKey = <S extends Schema.Top>(schema: S) =>
       encode: SchemaGetter.passthrough(),
     }),
   );
-
-export interface SwiftRelativeUrl {
-  readonly relative: string;
-  readonly base?: SwiftUrl;
-}
-
-export type SwiftUrl = string | SwiftRelativeUrl;
-
-interface SwiftRelativeUrlWire {
-  readonly relative: string;
-  readonly base?: SwiftUrlWire | null;
-}
-
-type SwiftUrlWire = string | SwiftRelativeUrlWire;
-
-const SwiftRelativeUrl: Schema.Codec<SwiftRelativeUrl, SwiftRelativeUrlWire> =
-  Schema.Struct({
-    relative: SwiftUrlString,
-    base: swiftOptionalKey(
-      Schema.suspend((): Schema.Codec<SwiftUrl, SwiftUrlWire> => SwiftUrl),
-    ),
-  });
-
-/** Matches Swift `Foundation.URL` JSON encoding (plain string or `{ relative, base? }`). */
-export const SwiftUrl: Schema.Codec<SwiftUrl, SwiftUrlWire> = Schema.Union([
-  SwiftUrlString,
-  SwiftRelativeUrl,
-]);
 
 const decodeUuid = SchemaParser.decodeUnknownEffect(SwiftUuid);
 

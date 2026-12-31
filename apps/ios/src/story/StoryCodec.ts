@@ -204,7 +204,7 @@ export const encodeStoredStoryRow = Effect.fn(
   );
   const body = yield* encodeStoryBlob(story);
   return {
-    id: story.id,
+    id: StoryId.make(story.id.toUpperCase(), { disableChecks: true }),
     rank: validRank,
     body,
   } satisfies EncodedStoredStoryRow;

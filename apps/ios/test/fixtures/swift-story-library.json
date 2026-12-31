@@ -15,13 +15,7 @@
   {
     "id": "9B1DEB4D-3B7D-4BAD-9BDD-2B0D7B3DCB6D",
     "title": "The Ferry at Dawn",
-    "url": {
-      "relative": "essays/ferry",
-      "base": {
-        "relative": "archive/",
-        "base": "https://example.com/"
-      }
-    },
+    "url": "https://example.com/archive/essays/ferry",
     "paragraphs": [
       "Boil the clear 👋 water and wait.",
       "𝄞 Tea tea tea",
@@ -94,7 +88,7 @@
         "spans": [],
         "before": [
           {
-            "url": { "relative": "p.png", "base": "https://example.com/a/" },
+            "url": "https://example.com/a/p.png",
             "words": "A pot"
           }
         ],
