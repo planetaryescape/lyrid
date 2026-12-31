@@ -87,7 +87,7 @@ export class ReadingHost {
   ) {
     const { signal } = this.events;
     this.edge = new Edge(
-      () => (this.panelOpen ? this.hidePanel() : this.showPanel("summary")),
+      () => (this.panelOpen ? this.hidePanel() : this.showPanel()),
       signal,
     );
     this.margin = new FrameHost(
@@ -176,7 +176,7 @@ export class ReadingHost {
       this.resize.unobserve(previous.root);
       this.resize.observe(next.root);
     }
-    const { gutter, top, bottom, width, theme } = next;
+    const { gutter, top, bottom, width, blocked, plate, theme } = next;
     const height = Math.max(1, Math.ceil(bottom - top));
     this.margin.frame.style.colorScheme = theme;
     if (previous.theme !== theme || !this.lastSurface) paintTheme(theme);
@@ -189,6 +189,8 @@ export class ReadingHost {
       layout: gutter ? "gutter" : "popover",
       width: gutter ? width : this.popoverWidth(),
       contentBottom: gutter ? height : Math.floor(innerHeight * 0.6),
+      blocked: gutter ? blocked : [],
+      plate,
       viewportHeight: innerHeight,
     };
     const value = JSON.stringify(surface);
@@ -290,11 +292,13 @@ export class ReadingHost {
         layout: this.geometry.gutter ? "gutter" : "popover",
         width,
         contentBottom: height,
+        blocked: [],
+        plate: false,
         viewportHeight: innerHeight,
       },
     });
   }
-  private showPanel(tab: PanelTab) {
+  private showPanel(tab?: PanelTab) {
     this.closeReceipt();
     if (!this.panel) {
       this.panel = new FrameHost(
@@ -489,6 +493,19 @@ export class ReadingHost {
       this.placements.passages.get(id)?.range.getClientRects() ?? [],
     ).at(-1);
   }
+  private covered(id: string, x: number, y: number) {
+    const words = this.placements.passages.get(id)?.range.endContainer;
+    const top = document
+      .elementsFromPoint(x, y)
+      .find((node) => !node.id.startsWith("marginalia-"));
+    for (
+      let node = top;
+      node && words && !node.contains(words);
+      node = node.parentElement ?? undefined
+    )
+      if (/fixed|sticky/.test(getComputedStyle(node).position)) return true;
+    return false;
+  }
   private lineEnd(id: string) {
     const rect = this.lastLine(id);
     const end =
@@ -544,17 +561,20 @@ export class ReadingHost {
   }
   private positionPips() {
     const origin = this.pips.host.getBoundingClientRect();
+    const placed: {
+      button: HTMLElement;
+      id: string;
+      xs: number[];
+      y: number;
+    }[] = [];
     for (const [button, { id, right }] of this.targets) {
       const rect = this.lastLine(id);
       if (!rect) continue;
-      const visible = rect.bottom > 0 && rect.top < innerHeight;
-      button.style.visibility = visible ? "visible" : "hidden";
-      if (!visible) continue;
       const left = Math.min(viewportWidth() - 24, rect.right + right + 1);
-      const top = rect.top + rect.height / 2 - 12;
+      const y = rect.top + rect.height / 2;
       Object.assign(button.style, {
         left: `${(left - origin.left) / (origin.width / 100)}px`,
-        top: `${(top - origin.top) / (origin.height / 100)}px`,
+        top: `${(y - 12 - origin.top) / (origin.height / 100)}px`,
         transformOrigin: "top left",
         transform:
           "scale(" +
@@ -563,7 +583,15 @@ export class ReadingHost {
           1 / (origin.height / 100) +
           ")",
       });
+      placed.push({ button, id, xs: [rect.right - 2, left + 12], y });
     }
+    const hidden = placed.map(
+      ({ id, xs, y }) =>
+        y < 0 || y > innerHeight || xs.some((x) => this.covered(id, x, y)),
+    );
+    placed.forEach(({ button }, i) => {
+      button.style.visibility = hidden[i] ? "hidden" : "visible";
+    });
   }
   stop() {
     this.events.abort();

@@ -61,7 +61,7 @@ const paragraphs = [
   "The redblue flags mark the end of the walk.",
   "When a surveyor sets out on foot,",
   "the outline on the map begins to change.",
-  "Two words repeat here, then two words repeat here.",
+  "Words repeat here, then words repeat here, then words repeat here.",
   "Below the footbridge a smaller stream carries water in from the north.",
 ];
 const live = [...paragraphs];

@@ -102,6 +102,7 @@ export class FrameHost {
       if (action) this.unavailable();
       return;
     }
+    if (action && !this.root.host.isConnected) return this.fail();
     if (this.ready) this.channel.port1.postMessage(message);
     else {
       this.queue = this.queue.filter((item) => item.type !== message.type);

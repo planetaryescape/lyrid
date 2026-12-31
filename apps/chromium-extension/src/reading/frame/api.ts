@@ -26,26 +26,9 @@ export class ReadingApiError extends Error {
   }
 }
 
-const MAX_HISTORY_TURNS = 30;
-const MAX_KEPT_TURNS = 31;
-
-export function trimHistoryForAsk(turns: readonly Turn[]): Turn[] {
-  if (turns.length <= MAX_HISTORY_TURNS) return [...turns];
-  const sliced = turns.slice(-MAX_HISTORY_TURNS);
-  while (sliced.length > 0 && sliced[0]?.role !== "user") {
-    sliced.shift();
-  }
-  return sliced;
-}
-
-export function trimTurnsForKeep(turns: readonly Turn[]): Turn[] {
-  if (turns.length <= MAX_KEPT_TURNS) return [...turns];
-  const sliced = turns.slice(-MAX_KEPT_TURNS);
-  while (sliced.length > 1 && sliced[0]?.role !== "user") {
-    sliced.shift();
-  }
-  return sliced;
-}
+const CONVERSATION_TURNS = 31;
+export const conversationFull = (turns: readonly Turn[]) =>
+  turns.length + 2 > CONVERSATION_TURNS;
 
 const urlFor = (s: ReadingSession, path: string) =>
   `${s.origin.replace(/\/$/, "")}/api/v1/articles/${encodeURIComponent(s.articleId)}${path}`;
@@ -150,21 +133,13 @@ export async function streamAsk(
   input: AskInput,
   options: { signal: AbortSignal; onChunk: (chunk: string) => void },
 ): Promise<string> {
-  const history = input.history ? trimHistoryForAsk(input.history) : undefined;
-  const payload: AskInput = {
-    ...input,
-    ...(history && history.length > 0 ? { history } : {}),
-  };
-  if (history && history.length === 0) {
-    delete (payload as { history?: Turn[] }).history;
-  }
   const res = await call(
     s,
     "/ask",
     "POST",
     "Could not get an answer right now.",
     {
-      body: payload,
+      body: input,
       signal: options.signal,
     },
   );
@@ -298,17 +273,12 @@ export const deleteReadingNote = async (s: ReadingSession, noteId: string) => {
 export const keepItem = async (
   s: ReadingSession,
   body: KeepInput,
-): Promise<KeptAnswer> => {
-  const normalized: KeepInput =
-    "turns" in body ? { ...body, turns: trimTurnsForKeep(body.turns) } : body;
-  return decode(
-    await call(s, "/kept", "POST", "Could not keep that right now.", {
-      body: normalized,
-    }),
+): Promise<KeptAnswer> =>
+  decode(
+    await call(s, "/kept", "POST", "Could not keep that right now.", { body }),
     keptAnswerSchema,
     "Could not read the kept item.",
   );
-};
 
 export const removeKept = async (s: ReadingSession, keptId: string) => {
   await call(

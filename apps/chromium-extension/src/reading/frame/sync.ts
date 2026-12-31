@@ -15,6 +15,13 @@ export function channelName(articleId: string, tabId?: number): string {
     : `lyrid-reading:${articleId}`;
 }
 
+export function standaloneNotes(reading: Reading) {
+  const shown = new Set(reading.margin.notes.map((note) => note.id));
+  return reading.notes.filter(
+    (note) => !note.marginNoteId || !shown.has(note.marginNoteId),
+  );
+}
+
 export function buildAnchoredItems(reading: Reading): AnchoredItem[] {
   const items: AnchoredItem[] = [];
   for (const mark of reading.marks) {
@@ -34,8 +41,8 @@ export function buildAnchoredItems(reading: Reading): AnchoredItem[] {
       },
     });
   }
-  for (const note of reading.notes) {
-    if (!note.anchor || note.marginNoteId) continue;
+  for (const note of standaloneNotes(reading)) {
+    if (!note.anchor) continue;
     items.push({
       id: `note:${note.id}`,
       anchor: note.anchor,

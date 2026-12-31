@@ -60,6 +60,8 @@ const DEFAULT_SURFACE: Surface = {
   layout: "gutter",
   width: 320,
   contentBottom: 2000,
+  blocked: [],
+  plate: false,
   viewportHeight: 900,
 };
 
@@ -225,6 +227,16 @@ export function useReadingSession(view: View, hashKey: string) {
   }, [executePendingDelete]);
 
   const handleApiError = useCallback((error: unknown, readUrl?: string) => {
+    if (error instanceof ReadingApiError && error.status === 401) {
+      readingRef.current = null;
+      setReading(null);
+      setGate({
+        kind: "inactive",
+        message:
+          "This browser is no longer connected to Lyrid. Click Lyrid to connect it again.",
+      });
+      return true;
+    }
     if (
       error instanceof ReadingApiError &&
       error.code === "reading_access_needed"
@@ -278,7 +290,8 @@ export function useReadingSession(view: View, hashKey: string) {
         }
         if (
           fresh.summary.status !== "writing" &&
-          fresh.margin.status !== "writing"
+          fresh.margin.status !== "writing" &&
+          !fresh.margin.settling
         ) {
           pollStart.current = null;
           setPollTimedOut(false);
@@ -301,6 +314,7 @@ export function useReadingSession(view: View, hashKey: string) {
     [announce, commit, handleApiError, replayPending],
   );
 
+  const granted = useRef<ReadingSession | null>(null);
   const requestSession = useCallback(async () => {
     setGate({ kind: "loading" });
     try {
@@ -315,6 +329,7 @@ export function useReadingSession(view: View, hashKey: string) {
         });
         return;
       }
+      granted.current = reply.session;
       setGate({ kind: "ready", session: reply.session });
       await loadReading(reply.session);
     } catch {
@@ -390,8 +405,9 @@ export function useReadingSession(view: View, hashKey: string) {
                 live: msg.live,
               });
             }
-          } else if (msg.type === "showTab") setActiveTab(msg.tab);
-          else if (msg.type === "escape")
+          } else if (msg.type === "showTab") {
+            if (msg.tab) setActiveTab(msg.tab);
+          } else if (msg.type === "escape")
             window.dispatchEvent(
               new KeyboardEvent("keydown", { key: "Escape" }),
             );
@@ -481,7 +497,8 @@ export function useReadingSession(view: View, hashKey: string) {
 
   const isWriting =
     reading?.summary.status === "writing" ||
-    reading?.margin.status === "writing";
+    reading?.margin.status === "writing" ||
+    (view === "margin" && reading?.margin.settling === true);
   useEffect(() => {
     void pollTick;
     if (!isWriting || !visible || pollTimedOut || !readySession) return;
@@ -574,13 +591,16 @@ export function useReadingSession(view: View, hashKey: string) {
           notes: r.margin.notes.filter((n) => n.id !== note.id),
         },
       }));
+      const hiding = patchMarginNote(s, note.id, { dismissed: true });
       showUndo(
         "Margin note hidden",
         () => {
           clearUndo();
           restoreOne();
-          void patchMarginNote(s, note.id, { dismissed: false }).catch(
-            (err) => {
+          void hiding
+            .catch(() => {})
+            .then(() => patchMarginNote(s, note.id, { dismissed: false }))
+            .catch((err) => {
               updateReading((r) => ({
                 ...r,
                 margin: {
@@ -596,13 +616,12 @@ export function useReadingSession(view: View, hashKey: string) {
                   top,
                 );
               }
-            },
-          );
+            });
         },
         top,
       );
       try {
-        await patchMarginNote(s, note.id, { dismissed: true });
+        await hiding;
       } catch (error) {
         clearUndo();
         restoreOne();
@@ -720,7 +739,7 @@ export function useReadingSession(view: View, hashKey: string) {
     async (noteId: string, text: string) => {
       const s = sessionRef.current;
       const prevNote = readingRef.current?.notes.find((n) => n.id === noteId);
-      if (!s || !prevNote) return;
+      if (!s) throw new Error("Not connected to Lyrid.");
       updateReading((r) => ({
         ...r,
         notes: r.notes.map((n) =>
@@ -731,14 +750,17 @@ export function useReadingSession(view: View, hashKey: string) {
         const updated = await updateReadingNote(s, noteId, text);
         updateReading((r) => ({
           ...r,
-          notes: r.notes.map((n) => (n.id === noteId ? updated : n)),
+          notes: r.notes.some((n) => n.id === noteId)
+            ? r.notes.map((n) => (n.id === noteId ? updated : n))
+            : [updated, ...r.notes],
         }));
         announce("Saved");
       } catch (error) {
-        updateReading((r) => ({
-          ...r,
-          notes: r.notes.map((n) => (n.id === noteId ? prevNote : n)),
-        }));
+        if (prevNote)
+          updateReading((r) => ({
+            ...r,
+            notes: r.notes.map((n) => (n.id === noteId ? prevNote : n)),
+          }));
         handleApiError(error, s.readUrl);
         throw error;
       }
@@ -855,8 +877,10 @@ export function useReadingSession(view: View, hashKey: string) {
     broadcast,
     restoreAccess,
     retryLoad: () => {
-      if (gate.kind === "ready") void loadReading(gate.session);
-      else void requestSession();
+      const session = granted.current;
+      if (!session) return void requestSession();
+      setGate({ kind: "ready", session });
+      void loadReading(session);
     },
     jumpParagraph,
     markMarginViewed,

@@ -363,26 +363,26 @@ export function useDraft(articleId: string, place: string) {
   return [value, update, clear, setValue] as const;
 }
 
-export function useDraftClientKey(articleId: string, place: string) {
+export function useDraftClientKey(owner: string, place: string) {
   const keyRef = useRef<string | null>(null);
   useEffect(() => {
     let active = true;
     keyRef.current = null;
-    void readOrCreateClientKey(articleId, place).then((k) => {
+    void readOrCreateClientKey(owner, place).then((k) => {
       if (active) keyRef.current = k;
     });
     return () => {
       active = false;
     };
-  }, [articleId, place]);
+  }, [owner, place]);
   const getKey = async () => {
     if (keyRef.current) return keyRef.current;
-    const k = await readOrCreateClientKey(articleId, place);
+    const k = await readOrCreateClientKey(owner, place);
     keyRef.current = k;
     return k;
   };
   const rotateKey = async () => {
-    const k = await resetClientKey(articleId, place);
+    const k = await resetClientKey(owner, place);
     keyRef.current = k;
     return k;
   };

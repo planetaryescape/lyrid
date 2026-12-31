@@ -115,6 +115,7 @@ function makeReading(
           ],
     },
     margin: {
+      settling: false,
       status:
         mode === "empty" || mode === "no-service" || mode === "deferred-check"
           ? "none"
@@ -580,6 +581,8 @@ function hostHtml(scenario: string, theme: "light" | "dark"): string {
               layout: isPopover ? "popover" : "gutter",
               width: isPopover ? 380 : 340,
               contentBottom: bottom,
+              blocked: [],
+              plate: false,
               viewportHeight: window.innerHeight,
             },
           });

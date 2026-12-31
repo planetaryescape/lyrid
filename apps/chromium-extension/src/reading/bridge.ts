@@ -36,6 +36,8 @@ export type Surface = {
   layout: "gutter" | "popover";
   width: number;
   contentBottom: number;
+  blocked: [top: number, bottom: number][];
+  plate: boolean;
   viewportHeight: number;
 };
 
@@ -61,7 +63,7 @@ export type ToFrame =
   | { type: "placed"; tops: Record<string, number | null> }
   | { type: "open"; id: string }
   | { type: "start"; action: PassageAction; live: LivePassage }
-  | { type: "showTab"; tab: PanelTab }
+  | { type: "showTab"; tab?: PanelTab }
   | { type: "refresh" }
   | { type: "escape" }
   | { type: "shown" }

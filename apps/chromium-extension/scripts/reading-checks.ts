@@ -276,6 +276,23 @@ export async function pageChecks(test: Test) {
         elapsed.ms < 50 && elapsed.count === 300,
       );
     }
+    if (name === "blog")
+      check(
+        "a repeated phrase keeps its place when case differs",
+        await page.evaluate(() =>
+          [...CSS.highlights.values()].some((marks) =>
+            [...marks].some(
+              (range) =>
+                range instanceof Range &&
+                range.toString() === "words repeat here" &&
+                range.startOffset ===
+                  range.startContainer.textContent?.lastIndexOf(
+                    "words repeat here",
+                  ),
+            ),
+          ),
+        ),
+      );
     if (output) await page.screenshot({ path: join(output, `${name}.png`) });
     if (name === "sidebar") {
       const dot = await page.$(

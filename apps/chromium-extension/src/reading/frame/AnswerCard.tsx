@@ -9,6 +9,7 @@ import {
   Square,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { conversationFull } from "./api";
 import { answerModeLabel } from "./kinds";
 import { MarkdownText } from "./markdown";
 import {
@@ -34,6 +35,7 @@ export interface LiveAnswerState {
   error: string | null;
   errorCode: string | null;
   keepError: string | null;
+  removeFailed?: boolean;
   keptId: string | null;
   keeping: boolean;
 }
@@ -122,6 +124,7 @@ export function AnswerCard({
     answer.turns.some(
       (t) => t.role === "assistant" && t.content.trim().length > 0,
     );
+  const full = conversationFull(answer.turns);
   const titleText = answerModeLabel(answer.mode);
 
   return (
@@ -200,7 +203,11 @@ export function AnswerCard({
           <InlineError
             message={answer.keepError}
             action="Try again"
-            onAction={answer.keptId ? onRetrySyncKeep : onToggleKeep}
+            onAction={
+              answer.keptId && !answer.removeFailed
+                ? onRetrySyncKeep
+                : onToggleKeep
+            }
           />
         )}
 
@@ -253,11 +260,13 @@ export function AnswerCard({
         value={draft}
         onChange={updateDraft}
         onSubmit={submitDraft}
-        disabled={streaming}
+        disabled={streaming || full}
         placeholder={
-          answer.phase === "asking"
-            ? "Ask about this passage…"
-            : "Ask a follow-up…"
+          full
+            ? "This conversation is full. Select the text to ask again."
+            : answer.phase === "asking"
+              ? "Ask about this passage…"
+              : "Ask a follow-up…"
         }
         label={
           answer.phase === "asking"

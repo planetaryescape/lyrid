@@ -306,7 +306,24 @@ describe("two readers with the same text", () => {
       text: "OWNER MARKED THIS",
     });
     await runScheduled(f.t);
+    const pageMargin = async () => {
+      const { body } = await f.t.query(internal.readingApi.read, {
+        userId: OWNER,
+        articleId: first,
+      });
+      return "margin" in body ? body.margin : null;
+    };
+    let whilePersonal: Awaited<ReturnType<typeof pageMargin>> = null;
+    model.generate.mockImplementation(async (request) => {
+      if (isPersonal(request)) whilePersonal = await pageMargin();
+      return answer(request);
+    });
     await f.read(first);
+    expect(whilePersonal).toMatchObject({ status: "ready", settling: true });
+    expect(await pageMargin()).toMatchObject({
+      status: "ready",
+      settling: false,
+    });
     const second = await f.add(f.second);
     await f.read(second);
 

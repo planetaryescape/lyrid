@@ -18,13 +18,11 @@ export function articleRoot() {
   );
 }
 
-export function pageTheme(
-  sample: Element = articleRoot().querySelector("p") ?? articleRoot(),
-): Theme {
+function brightness(sample: Element) {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 1;
   const context = canvas.getContext("2d", { willReadFrequently: true });
-  if (!context) return "light";
+  if (!context) return 1;
   const layers: string[] = [];
   for (let node: Element | null = sample; node; node = node.parentElement) {
     layers.push(getComputedStyle(node).backgroundColor);
@@ -44,7 +42,31 @@ export function pageTheme(
   const [r = 0, g = 0, b = 0] = context.getImageData(0, 0, 1, 1).data;
   const linear = (value: number) =>
     value <= 10 ? value / 3294.6 : ((value / 255 + 0.055) / 1.055) ** 2.4;
-  return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b) < 0.18
-    ? "dark"
-    : "light";
+  return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+}
+
+export function pageTheme(
+  sample: Element = articleRoot().querySelector("p") ?? articleRoot(),
+): Theme {
+  return brightness(sample) < 0.18 ? "dark" : "light";
+}
+
+export function needsPlate(sample: Element, right: number) {
+  let paper: Element | null = sample;
+  while (
+    paper &&
+    paper !== document.documentElement &&
+    !(
+      paper.getBoundingClientRect().right >= right &&
+      (getComputedStyle(paper).backgroundColor !== "rgba(0, 0, 0, 0)" ||
+        getComputedStyle(paper).backgroundImage !== "none")
+    )
+  )
+    paper = paper.parentElement;
+  if (!paper) return false;
+  const canvas = [paper, document.body, document.documentElement];
+  if (canvas.some((node) => getComputedStyle(node).backgroundImage !== "none"))
+    return true;
+  const light = brightness(paper);
+  return pageTheme(sample) === "dark" ? light > 0.04 : light < 0.75;
 }

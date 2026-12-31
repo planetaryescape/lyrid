@@ -22,7 +22,20 @@ export async function session(
   if (Schema.is(savedDocumentSchema)(value)) return value;
 }
 
-export async function sendToPage(tabId: number, message: PageMessage) {
+const deliveries = new Map<number, Promise<void>>();
+export function sendToPage(tabId: number, message: PageMessage) {
+  const earlier = deliveries.get(tabId) ?? Promise.resolve();
+  const delivery = earlier
+    .catch(() => {})
+    .then(() => deliver(tabId, message))
+    .finally(() => {
+      if (deliveries.get(tabId) === delivery) deliveries.delete(tabId);
+    });
+  deliveries.set(tabId, delivery);
+  return delivery;
+}
+
+async function deliver(tabId: number, message: PageMessage) {
   try {
     await chrome.tabs.sendMessage(tabId, message, { frameId: 0 });
   } catch {

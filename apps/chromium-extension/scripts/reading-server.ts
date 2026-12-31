@@ -117,6 +117,7 @@ export async function readingRoute(
       },
       margin: {
         status: "ready",
+        settling: false,
         notes:
           fixture?.notes
             .filter((note) => !dismissed.has(note.id))

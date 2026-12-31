@@ -16,6 +16,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PanelTab, ReadingSession } from "../bridge";
 import {
+  conversationFull,
   keepItem,
   prepareAskTurns,
   ReadingApiError,
@@ -23,11 +24,9 @@ import {
   streamAsk,
 } from "./api";
 import {
-  clearDraft,
+  clientKeyOwner,
   readArticleConversation,
-  readDraft,
   writeArticleConversation,
-  writeDraft,
 } from "./drafts";
 import {
   answerModeLabel,
@@ -41,6 +40,7 @@ import {
   starterQuestions,
 } from "./kinds";
 import { MarkdownText } from "./markdown";
+import { standaloneNotes } from "./sync";
 import {
   autoSize,
   CloseBtn,
@@ -56,6 +56,7 @@ import {
   useDraft,
   useDraftClientKey,
 } from "./ui";
+import { saveLabel, useAutosave } from "./use-autosave";
 import type { ReadingController } from "./use-reading-session";
 
 type NoteFilter = "all" | "mine" | "margin" | "kept";
@@ -102,105 +103,27 @@ function InlineNoteEditor({
   onClose: () => void;
   onDirtyChange: (dirty: boolean) => void;
 }) {
-  const place = `note:edit:${note.id}`;
-  const [value, setValue] = useState(note.body);
-  const [savedBody, setSavedBody] = useState(note.body);
-  const [saveState, setSaveState] = useState<
-    "idle" | "saving" | "saved" | "error"
-  >("idle");
-  const [error, setError] = useState<string | null>(null);
-  const valueRef = useRef(value);
-  valueRef.current = value;
-  const savedRef = useRef(savedBody);
-  savedRef.current = savedBody;
-  const timerRef = useRef<number | null>(null);
-  const chainRef = useRef<Promise<void>>(Promise.resolve());
-  const mountedRef = useRef(true);
   const areaRef = useRef<HTMLTextAreaElement>(null);
+  const { value, state, error, change, flush } = useAutosave({
+    articleId,
+    place: `note:edit:${note.id}`,
+    body: note.body,
+    save: (text) => onSave(note.id, text),
+    onDirty: onDirtyChange,
+  });
 
   useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
+    void value;
+    if (areaRef.current) autoSize(areaRef.current, 220);
+  }, [value]);
 
   useEffect(() => {
-    let active = true;
-    void readDraft(articleId, place).then((draft) => {
-      if (active && draft && draft !== note.body) {
-        setValue(draft);
-        requestAnimationFrame(() => {
-          if (areaRef.current) autoSize(areaRef.current, 220);
-        });
-      }
-    });
     const frame = requestAnimationFrame(() => {
       const el = areaRef.current;
-      if (el) {
-        el.focus({ preventScroll: true });
-        el.setSelectionRange(el.value.length, el.value.length);
-        autoSize(el, 220);
-      }
+      el?.focus({ preventScroll: true });
+      el?.setSelectionRange(el.value.length, el.value.length);
     });
-    return () => {
-      active = false;
-      cancelAnimationFrame(frame);
-    };
-  }, [articleId, note.body, place]);
-
-  useEffect(() => {
-    onDirtyChange(value.trim() !== savedBody.trim());
-  }, [onDirtyChange, savedBody, value]);
-
-  const flush = useCallback(() => {
-    if (timerRef.current !== null) {
-      window.clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-    const pending = valueRef.current.trim();
-    if (!pending || pending === savedRef.current.trim()) return;
-    if (mountedRef.current) {
-      setSaveState("saving");
-      setError(null);
-    }
-    chainRef.current = chainRef.current.then(async () => {
-      const current = valueRef.current.trim();
-      const latest =
-        current && current !== savedRef.current.trim() ? current : pending;
-      if (!latest || latest === savedRef.current.trim()) return;
-      try {
-        await onSave(note.id, latest);
-        savedRef.current = latest;
-        const settled = valueRef.current.trim() === latest;
-        if (settled) void clearDraft(articleId, place);
-        if (mountedRef.current) {
-          setSavedBody(latest);
-          setSaveState(settled ? "saved" : "saving");
-          setError(null);
-        }
-      } catch (err) {
-        void writeDraft(articleId, place, latest);
-        if (mountedRef.current) {
-          setSaveState("error");
-          setError(
-            err instanceof Error ? err.message : "Could not save your note.",
-          );
-        }
-      }
-    });
-  }, [articleId, note.id, onSave, place]);
-
-  const flushRef = useRef(flush);
-  flushRef.current = flush;
-
-  useEffect(() => {
-    const leave = () => flushRef.current();
-    window.addEventListener("pagehide", leave);
-    return () => {
-      window.removeEventListener("pagehide", leave);
-      leave();
-    };
+    return () => cancelAnimationFrame(frame);
   }, []);
 
   if (note.formatted) {
@@ -229,21 +152,7 @@ function InlineNoteEditor({
         ref={areaRef}
         rows={3}
         value={value}
-        onChange={(e) => {
-          const next = e.target.value;
-          valueRef.current = next;
-          setValue(next);
-          setError(null);
-          if (saveState === "saved" || saveState === "error")
-            setSaveState("idle");
-          void writeDraft(articleId, place, next);
-          autoSize(e.target, 220);
-          if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-          timerRef.current = window.setTimeout(() => {
-            timerRef.current = null;
-            flush();
-          }, 700);
-        }}
+        onChange={(e) => change(e.target.value)}
         onBlur={flush}
         onKeyDown={(e) => {
           if (e.nativeEvent.isComposing || e.keyCode === 229) return;
@@ -266,11 +175,7 @@ function InlineNoteEditor({
       )}
       <div className="panel-inline-footer">
         <span className="save-status" aria-live="polite">
-          {saveState === "saving"
-            ? "Saving…"
-            : saveState === "saved"
-              ? "Saved"
-              : ""}
+          {saveLabel(state)}
         </span>
         <button
           type="button"
@@ -312,7 +217,10 @@ export function PanelView({
   const [askLoaded, setAskLoaded] = useState(false);
   const [askStreaming, setAskStreaming] = useState(false);
   const [askKeeping, setAskKeeping] = useState(false);
-  const [askKeepError, setAskKeepError] = useState<string | null>(null);
+  const [askKeepError, setAskKeepError] = useState<{
+    message: string;
+    removing: boolean;
+  } | null>(null);
   const [askCopyError, setAskCopyError] = useState(false);
   const [askError, setAskError] = useState<{
     message: string;
@@ -324,6 +232,8 @@ export function PanelView({
   );
   const askAbortRef = useRef<AbortController | null>(null);
   const askEpochRef = useRef(0);
+  const askStreamingRef = useRef(askStreaming);
+  askStreamingRef.current = askStreaming;
   const askTurnsRef = useRef(askTurns);
   askTurnsRef.current = askTurns;
   const askKeptIdRef = useRef(askKeptId);
@@ -339,7 +249,10 @@ export function PanelView({
     session.articleId,
     "panel:new-note",
   );
-  const newNoteKey = useDraftClientKey(session.articleId, "panel:new-note");
+  const newNoteKey = useDraftClientKey(
+    clientKeyOwner(session),
+    "panel:new-note",
+  );
   const [savingNewNote, setSavingNewNote] = useState(false);
   const [newNoteError, setNewNoteError] = useState<string | null>(null);
   const newNoteRef = useRef<HTMLTextAreaElement>(null);
@@ -456,35 +369,40 @@ export function PanelView({
     tabRefs.current[target.id]?.focus();
   };
 
-  const syncArticleAskKeep = useCallback(
-    async (turns: Turn[]) => {
-      if (!askKeptIdRef.current) return;
-      setAskKeeping(true);
-      setAskKeepError(null);
-      try {
-        const firstQuestion = turns.find((t) => t.role === "user")?.content;
+  const storeArticleAsk = useCallback(async () => {
+    const answerId = askAnswerIdRef.current;
+    const current = () => askAnswerIdRef.current === answerId;
+    setAskKeeping(true);
+    setAskKeepError(null);
+    try {
+      let turns: Turn[];
+      do {
+        turns = askTurnsRef.current;
+        const question = turns.find((t) => t.role === "user")?.content;
         const saved = await keepItem(session, {
-          answerId: askAnswerIdRef.current,
+          answerId,
           mode: "article",
-          ...(firstQuestion ? { question: firstQuestion } : {}),
+          ...(question ? { question } : {}),
           turns,
         });
         ctrl.addKeptToState(saved);
+        if (!current()) return;
+        askKeptIdRef.current = saved.id;
         setAskKeptId(saved.id);
-      } catch (error) {
-        if (!ctrl.handleApiError(error, session.readUrl)) {
-          setAskKeepError(
+      } while (!askStreamingRef.current && askTurnsRef.current !== turns);
+    } catch (error) {
+      if (!ctrl.handleApiError(error, session.readUrl) && current())
+        setAskKeepError({
+          removing: false,
+          message:
             error instanceof Error
               ? error.message
-              : "Could not update the kept answer.",
-          );
-        }
-      } finally {
-        setAskKeeping(false);
-      }
-    },
-    [ctrl, session],
-  );
+              : "Could not keep that answer.",
+        });
+    } finally {
+      if (current()) setAskKeeping(false);
+    }
+  }, [ctrl, session]);
 
   const runArticleAsk = useCallback(
     async (questionText?: string, retry = false) => {
@@ -541,17 +459,20 @@ export function PanelView({
             ? { role: "assistant" as const, content: accumulated }
             : t,
         );
+        askTurnsRef.current = completed;
+        askStreamingRef.current = false;
         setAskTurns(completed);
         setAskStreaming(false);
         ctrl.announce("Answer ready");
-        if (askKeptIdRef.current) {
-          void syncArticleAskKeep(completed);
-        }
+        if (askKeptIdRef.current) void storeArticleAsk();
       } catch (error) {
         if (askEpochRef.current !== epoch) return;
         setAskStreaming(false);
-        if (error instanceof DOMException && error.name === "AbortError")
+        if (error instanceof DOMException && error.name === "AbortError") {
+          askStreamingRef.current = false;
+          if (askKeptIdRef.current && accumulated) void storeArticleAsk();
           return;
+        }
         if (ctrl.handleApiError(error, session.readUrl)) return;
         setAskError({
           message:
@@ -565,39 +486,30 @@ export function PanelView({
         if (askAbortRef.current === controller) askAbortRef.current = null;
       }
     },
-    [ctrl, session, syncArticleAskKeep],
+    [ctrl, session, storeArticleAsk],
   );
 
   const toggleKeepArticleAsk = async () => {
     if (askStreaming || askKeeping || askTurns.length === 0) return;
+    if (!askKeptId) return storeArticleAsk();
+    const current = () => askAnswerIdRef.current === askAnswerId;
     setAskKeeping(true);
     setAskKeepError(null);
     try {
-      if (askKeptId) {
-        await removeKept(session, askKeptId);
-        ctrl.removeKeptFromState(askKeptId);
-        setAskKeptId(null);
-      } else {
-        const firstQuestion = askTurns.find((t) => t.role === "user")?.content;
-        const saved = await keepItem(session, {
-          answerId: askAnswerId,
-          mode: "article",
-          ...(firstQuestion ? { question: firstQuestion } : {}),
-          turns: askTurns,
-        });
-        ctrl.addKeptToState(saved);
-        setAskKeptId(saved.id);
-      }
+      await removeKept(session, askKeptId);
+      ctrl.removeKeptFromState(askKeptId);
+      if (current()) setAskKeptId(null);
     } catch (error) {
-      if (!ctrl.handleApiError(error, session.readUrl)) {
-        setAskKeepError(
-          error instanceof Error
-            ? error.message
-            : "Could not update kept status.",
-        );
-      }
+      if (!ctrl.handleApiError(error, session.readUrl) && current())
+        setAskKeepError({
+          removing: true,
+          message:
+            error instanceof Error
+              ? error.message
+              : "Could not remove that answer.",
+        });
     } finally {
-      setAskKeeping(false);
+      if (current()) setAskKeeping(false);
     }
   };
 
@@ -691,8 +603,7 @@ export function PanelView({
         rawMargin: mn,
       });
     }
-    for (const note of reading.notes) {
-      if (note.marginNoteId) continue;
+    for (const note of standaloneNotes(reading)) {
       const prefixedId = note.anchor ? `note:${note.id}` : null;
       items.push({
         id: `note:${note.id}`,
@@ -706,7 +617,11 @@ export function PanelView({
         unplaced: prefixedId ? tops[prefixedId] === null : false,
         paragraphIndex: note.anchor?.paragraphIndex ?? null,
         quote: note.anchor?.text ?? null,
-        label: note.anchor ? "Your note" : "Note on this article",
+        label: note.marginNoteId
+          ? "Your reply"
+          : note.anchor
+            ? "Your note"
+            : "Note on this article",
         body: note.body,
         isPen: true,
         rawNote: note,
@@ -743,7 +658,7 @@ export function PanelView({
         b.sortTime - a.sortTime,
     );
     return items;
-  }, [keptMarginIds, reading.kept, reading.margin.notes, reading.notes, tops]);
+  }, [keptMarginIds, reading, tops]);
 
   const counts = useMemo(
     () => ({
@@ -1159,12 +1074,12 @@ export function PanelView({
 
                 {askKeepError && (
                   <InlineError
-                    message={askKeepError}
+                    message={askKeepError.message}
                     action="Try again"
                     onAction={() =>
-                      void (askKeptId
-                        ? syncArticleAskKeep(askTurns)
-                        : toggleKeepArticleAsk())
+                      void (askKeepError.removing
+                        ? toggleKeepArticleAsk()
+                        : storeArticleAsk())
                     }
                   />
                 )}
@@ -1211,6 +1126,7 @@ export function PanelView({
                         onClick={() => {
                           setAskTurns([]);
                           setAskKeptId(null);
+                          setAskKeeping(false);
                           setAskError(null);
                           setAskKeepError(null);
                           setAskAnswerId(crypto.randomUUID());
@@ -1235,11 +1151,17 @@ export function PanelView({
               clearAskDraft();
               void runArticleAsk(trimmed, false);
             }}
-            disabled={!reading.answers.available || askStreaming}
+            disabled={
+              !reading.answers.available ||
+              askStreaming ||
+              conversationFull(askTurns)
+            }
             placeholder={
-              askTurns.length > 0
-                ? "Ask a follow-up…"
-                : "Ask about this article…"
+              conversationFull(askTurns)
+                ? "This conversation is full. Start a new question."
+                : askTurns.length > 0
+                  ? "Ask a follow-up…"
+                  : "Ask about this article…"
             }
             label="Ask about this article"
             sendLabel="Send question"
@@ -1266,6 +1188,7 @@ export function PanelView({
                     ref={newNoteRef}
                     rows={3}
                     value={newNoteDraft}
+                    readOnly={savingNewNote}
                     onChange={(e) => {
                       updateNewNoteDraft(e.target.value);
                       setNewNoteError(null);

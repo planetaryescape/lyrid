@@ -16,7 +16,8 @@ export function App() {
     document.documentElement.dataset.theme = ctrl.surface.theme;
     document.documentElement.dataset.view = view;
     document.documentElement.dataset.layout = ctrl.surface.layout;
-  }, [ctrl.surface.layout, ctrl.surface.theme, view]);
+    document.documentElement.toggleAttribute("data-plate", ctrl.surface.plate);
+  }, [ctrl.surface.layout, ctrl.surface.plate, ctrl.surface.theme, view]);
 
   useLayoutEffect(() => {
     if (view !== "margin" || (ctrl.gate.kind === "ready" && ctrl.reading))

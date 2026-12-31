@@ -33,8 +33,15 @@ export function draftKey(articleId: string, place: string): string {
   return `lyrid:draft:${articleId}:${place}`;
 }
 
-export function clientKeyStorageKey(articleId: string, place: string): string {
-  return `lyrid:client-key:${articleId}:${place}`;
+export function clientKeyStorageKey(owner: string, place: string): string {
+  return `lyrid:client-key:${owner}:${place}`;
+}
+
+export function clientKeyOwner(session: {
+  articleId: string;
+  tabId?: number;
+}): string {
+  return `${session.tabId ?? "page"}:${session.articleId}`;
 }
 
 export function articleAskKey(articleId: string): string {
@@ -110,11 +117,11 @@ export async function clearDraft(
 }
 
 export async function readOrCreateClientKey(
-  articleId: string,
+  owner: string,
   place: string,
   storage: SessionStorageArea = defaultStorage(),
 ): Promise<string> {
-  const key = clientKeyStorageKey(articleId, place);
+  const key = clientKeyStorageKey(owner, place);
   try {
     const result = await storage.get(key);
     const existing = result[key];
@@ -132,11 +139,11 @@ export async function readOrCreateClientKey(
 }
 
 export async function resetClientKey(
-  articleId: string,
+  owner: string,
   place: string,
   storage: SessionStorageArea = defaultStorage(),
 ): Promise<string> {
-  const key = clientKeyStorageKey(articleId, place);
+  const key = clientKeyStorageKey(owner, place);
   const fresh = `lyrid:ext:${crypto.randomUUID()}`;
   memoryFallback.set(key, fresh);
   try {

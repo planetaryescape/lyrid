@@ -278,12 +278,19 @@ export class PageText {
       anchors.map(async (anchor, index) => {
         const quote = quotes[index] ?? "";
         const starts = hits.get(quote) ?? [];
+        const exact = starts.filter(
+          (start) =>
+            this.text.slice(
+              this.offsets[start],
+              this.offsets[start + quote.length - 1]! + 1,
+            ) === anchor.text,
+        );
         const positions = indices.get(quote);
         if (positions && starts.length < positions.size) return [];
         const choices: { start: number; paragraph: number }[] = [];
         let previous = -1;
         let occurrence = 0;
-        for (const start of starts) {
+        for (const start of exact.length ? exact : starts) {
           const raw = this.offsets[start]!;
           const paragraph =
             this.pieces[lowerBound(this.pieces, (p) => p.end <= raw)]

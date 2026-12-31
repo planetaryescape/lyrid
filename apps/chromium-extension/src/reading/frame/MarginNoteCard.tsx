@@ -1,7 +1,6 @@
 import type { MarginNote, ReadingNote } from "@lyrid/capture/reading";
 import { ArrowUpRight, EyeOff, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { clearDraft, readDraft, writeDraft } from "./drafts";
+import { useEffect, useRef, useState } from "react";
 import { capitalize, formatWhen, kindLabel, kindOf } from "./kinds";
 import { MarkdownText } from "./markdown";
 import {
@@ -16,6 +15,84 @@ import {
   useDraft,
   useDraftClientKey,
 } from "./ui";
+import { saveLabel, useAutosave } from "./use-autosave";
+
+function ReplyEditor({
+  articleId,
+  reply,
+  onUpdate,
+  onDirtyChange,
+  onDone,
+}: {
+  articleId: string;
+  reply: ReadingNote;
+  onUpdate: (noteId: string, text: string) => Promise<void>;
+  onDirtyChange: (dirty: boolean) => void;
+  onDone: () => void;
+}) {
+  const areaRef = useRef<HTMLTextAreaElement>(null);
+  const { value, state, error, change, flush } = useAutosave({
+    articleId,
+    place: `note:edit:${reply.id}`,
+    body: reply.body,
+    save: (text) => onUpdate(reply.id, text),
+    onDirty: onDirtyChange,
+  });
+
+  useEffect(() => {
+    void value;
+    if (areaRef.current) autoSize(areaRef.current, 160);
+  }, [value]);
+
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const el = areaRef.current;
+      el?.focus({ preventScroll: true });
+      el?.setSelectionRange(el.value.length, el.value.length);
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      onDirtyChange(false);
+    };
+  }, [onDirtyChange]);
+
+  return (
+    <>
+      <textarea
+        ref={areaRef}
+        rows={2}
+        value={value}
+        onChange={(e) => change(e.target.value)}
+        onBlur={() => {
+          flush();
+          if (state !== "saving" && value.trim() === reply.body.trim())
+            onDone();
+        }}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+            e.preventDefault();
+            flush();
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            e.nativeEvent.stopImmediatePropagation();
+            flush();
+            onDone();
+          }
+        }}
+        aria-label="Edit your reply"
+        className="note-editor-area note-editor-inline"
+      />
+      {error && (
+        <InlineError message={error} action="Try again" onAction={flush} />
+      )}
+      <span className="save-status" aria-live="polite">
+        {saveLabel(state)}
+      </span>
+    </>
+  );
+}
 
 function EditableReply({
   articleId,
@@ -32,172 +109,28 @@ function EditableReply({
   onDelete: (reply: ReadingNote) => void;
   onDirtyChange: (dirty: boolean) => void;
 }) {
-  const place = `note:edit:${reply.id}`;
   const [editing, setEditing] = useState(false);
-  const [value, setValue] = useState(reply.body);
-  const [savedBody, setSavedBody] = useState(reply.body);
-  const [saveState, setSaveState] = useState<
-    "idle" | "saving" | "saved" | "error"
-  >("idle");
-  const [error, setError] = useState<string | null>(null);
-  const valueRef = useRef(value);
-  valueRef.current = value;
-  const savedRef = useRef(savedBody);
-  savedRef.current = savedBody;
-  const timerRef = useRef<number | null>(null);
-  const chainRef = useRef<Promise<void>>(Promise.resolve());
-  const mountedRef = useRef(true);
-  const areaRef = useRef<HTMLTextAreaElement>(null);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
-  const lastPropBodyRef = useRef(reply.body);
-  useEffect(() => {
-    if (reply.body !== lastPropBodyRef.current) {
-      lastPropBodyRef.current = reply.body;
-      if (!editing) {
-        setValue(reply.body);
-        setSavedBody(reply.body);
-      }
-    }
-  }, [editing, reply.body]);
-
-  useEffect(() => {
-    if (!editing) return;
-    let active = true;
-    void readDraft(articleId, place).then((draft) => {
-      if (active && draft && draft !== reply.body) setValue(draft);
-    });
-    const frame = requestAnimationFrame(() => {
-      const el = areaRef.current;
-      if (el) {
-        el.focus({ preventScroll: true });
-        el.setSelectionRange(el.value.length, el.value.length);
-        autoSize(el, 160);
-      }
-    });
-    return () => {
-      active = false;
-      cancelAnimationFrame(frame);
-    };
-  }, [articleId, editing, place, reply.body]);
-
-  useEffect(() => {
-    onDirtyChange(editing && value.trim() !== savedBody.trim());
-  }, [editing, onDirtyChange, savedBody, value]);
-
-  const flush = useCallback(() => {
-    if (timerRef.current !== null) {
-      window.clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-    const pending = valueRef.current.trim();
-    if (!pending || pending === savedRef.current.trim()) return;
-    if (mountedRef.current) {
-      setSaveState("saving");
-      setError(null);
-    }
-    chainRef.current = chainRef.current.then(async () => {
-      const current = valueRef.current.trim();
-      const latest =
-        current && current !== savedRef.current.trim() ? current : pending;
-      if (!latest || latest === savedRef.current.trim()) return;
-      try {
-        await onUpdate(reply.id, latest);
-        savedRef.current = latest;
-        const settled = valueRef.current.trim() === latest;
-        if (settled) void clearDraft(articleId, place);
-        if (mountedRef.current) {
-          setSavedBody(latest);
-          setSaveState(settled ? "saved" : "saving");
-          setError(null);
-        }
-      } catch (err) {
-        if (mountedRef.current) {
-          setSaveState("error");
-          setError(
-            err instanceof Error ? err.message : "Could not save reply.",
-          );
-        }
-      }
-    });
-  }, [articleId, onUpdate, place, reply.id]);
-
-  const flushRef = useRef(flush);
-  flushRef.current = flush;
-
-  useEffect(() => {
-    const leave = () => flushRef.current();
-    window.addEventListener("pagehide", leave);
-    return () => {
-      window.removeEventListener("pagehide", leave);
-      leave();
-    };
-  }, []);
-
   return (
     <div className="reply-item">
-      {editing ? (
-        reply.formatted ? (
-          <div className="formatted-note">
-            <p className="reply-body">{reply.body}</p>
-            <ExtLink
-              href={`${readUrl}?note=${encodeURIComponent(reply.id)}`}
-              className="quiet-link edit-in-lyrid"
-            >
-              <span>Edit in Lyrid</span>
-              <Ic as={ArrowUpRight} size={12} />
-            </ExtLink>
-          </div>
-        ) : (
-          <textarea
-            ref={areaRef}
-            rows={2}
-            value={value}
-            onChange={(e) => {
-              const next = e.target.value;
-              valueRef.current = next;
-              setValue(next);
-              setError(null);
-              if (saveState === "saved" || saveState === "error")
-                setSaveState("idle");
-              void writeDraft(articleId, place, next);
-              autoSize(e.target, 160);
-              if (timerRef.current !== null)
-                window.clearTimeout(timerRef.current);
-              timerRef.current = window.setTimeout(() => {
-                timerRef.current = null;
-                flush();
-              }, 700);
-            }}
-            onBlur={() => {
-              flush();
-              if (valueRef.current.trim() === savedRef.current.trim()) {
-                setEditing(false);
-              }
-            }}
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                e.preventDefault();
-                flush();
-              } else if (e.key === "Escape") {
-                e.preventDefault();
-                e.stopPropagation();
-                e.nativeEvent.stopImmediatePropagation();
-                flush();
-                setEditing(false);
-              }
-            }}
-            aria-label="Edit your reply"
-            className="note-editor-area note-editor-inline"
-          />
-        )
+      {editing && reply.formatted ? (
+        <div className="formatted-note">
+          <p className="reply-body">{reply.body}</p>
+          <ExtLink
+            href={`${readUrl}?note=${encodeURIComponent(reply.id)}`}
+            className="quiet-link edit-in-lyrid"
+          >
+            <span>Edit in Lyrid</span>
+            <Ic as={ArrowUpRight} size={12} />
+          </ExtLink>
+        </div>
+      ) : editing ? (
+        <ReplyEditor
+          articleId={articleId}
+          reply={reply}
+          onUpdate={onUpdate}
+          onDirtyChange={onDirtyChange}
+          onDone={() => setEditing(false)}
+        />
       ) : (
         <button
           type="button"
@@ -208,17 +141,8 @@ function EditableReply({
           {reply.body}
         </button>
       )}
-      {error && (
-        <InlineError message={error} action="Try again" onAction={flush} />
-      )}
       <div className="reply-meta">
-        <span>
-          {saveState === "saving"
-            ? "Saving…"
-            : saveState === "saved"
-              ? "Saved"
-              : formatWhen(reply.createdAt)}
-        </span>
+        <span>{formatWhen(reply.createdAt)}</span>
         <button
           type="button"
           className="icon-btn icon-btn-sm"
@@ -235,6 +159,7 @@ function EditableReply({
 
 export function MarginNoteCard({
   articleId,
+  keyOwner,
   readUrl,
   note,
   replies,
@@ -250,6 +175,7 @@ export function MarginNoteCard({
   onDraftDirty,
 }: {
   articleId: string;
+  keyOwner: string;
   readUrl: string;
   note: MarginNote;
   replies: ReadingNote[];
@@ -274,7 +200,7 @@ export function MarginNoteCard({
   const replyPlace = `margin-reply:${note.id}`;
 
   const [draft, updateDraft, clear] = useDraft(articleId, replyPlace);
-  const { getKey, rotateKey } = useDraftClientKey(articleId, replyPlace);
+  const { getKey, rotateKey } = useDraftClientKey(keyOwner, replyPlace);
   const [saving, setSaving] = useState(false);
   const [replyError, setReplyError] = useState<string | null>(null);
   const [keepError, setKeepError] = useState<string | null>(null);

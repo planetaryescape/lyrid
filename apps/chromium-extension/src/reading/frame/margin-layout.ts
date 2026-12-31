@@ -65,6 +65,25 @@ interface PlacedGroup {
   height: number;
 }
 
+type Span = readonly [top: number, bottom: number];
+
+function besideFree(
+  top: number,
+  height: number,
+  floor: number,
+  blocked: readonly Span[],
+): number {
+  let place = top;
+  for (const [from, to] of blocked) {
+    if (to <= place || from >= place + height) continue;
+    const above = from - NOTE_GAP - height;
+    if (place === top && above >= floor && top - above <= to - top)
+      return above;
+    place = to + NOTE_GAP;
+  }
+  return place;
+}
+
 function isOpen(group: Group, openId: string | undefined): boolean {
   return group.members.some((m) => m.id === openId);
 }
@@ -73,14 +92,17 @@ function place(
   groups: Group[],
   forced: ReadonlySet<Group>,
   openId: string | undefined,
+  blocked: readonly Span[],
 ): PlacedGroup[] {
   let previousBottom = Number.NEGATIVE_INFINITY;
   return groups.map((group) => {
-    const top = Math.max(group.anchor, previousBottom + NOTE_GAP);
+    const floor = previousBottom + NOTE_GAP;
+    const line = Math.max(group.anchor, floor);
+    const open = isOpen(group, openId);
     const collapsed =
-      !isOpen(group, openId) &&
-      (forced.has(group) || top - group.anchor > COLLAPSE_AFTER);
+      !open && (forced.has(group) || line - group.anchor > COLLAPSE_AFTER);
     const height = groupHeight(group, collapsed);
+    const top = open ? line : besideFree(line, height, floor, blocked);
     previousBottom = top + height;
     return { group, top, collapsed, height };
   });
@@ -88,14 +110,18 @@ function place(
 
 export function layoutMargin(
   notes: LayoutNote[],
-  options: { contentEnd?: number; openId?: string } = {},
+  options: {
+    contentEnd?: number;
+    openId?: string;
+    blocked?: readonly Span[];
+  } = {},
 ): Placement[] {
-  const { openId } = options;
+  const { openId, blocked = [] } = options;
   const order = ({ id, anchor }: LayoutNote) =>
     id === openId ? anchor - SAME_LINE : anchor;
   const sorted = [...notes].sort((a, b) => order(a) - order(b));
   const groups = groupNotes(sorted);
-  let placed = place(groups, new Set(), openId);
+  let placed = place(groups, new Set(), openId, blocked);
 
   const last = placed.at(-1);
   if (last && options.contentEnd !== undefined) {
@@ -106,7 +132,7 @@ export function layoutMargin(
           .filter((p) => p.top - p.group.anchor > 1 && !isOpen(p.group, openId))
           .map((p) => p.group),
       );
-      placed = place(groups, displaced, openId);
+      placed = place(groups, displaced, openId, blocked);
     }
   }
 

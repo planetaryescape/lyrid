@@ -324,6 +324,8 @@ async function summaryFor(ctx: Db, article: Article) {
   };
 }
 
+const PERSONAL_NOTES_MS = 3 * 60_000;
+
 async function marginFor(ctx: Db, article: Article) {
   const [state, rows] = await Promise.all([
     manualState(ctx, article._id),
@@ -356,7 +358,14 @@ async function marginFor(ctx: Db, article: Article) {
     failed,
     available,
   );
-  return { status, rows: own };
+  const settling =
+    status === "ready" &&
+    article.marginaliaFingerprint === undefined &&
+    own.some(
+      (row) =>
+        row.commentaryId && row.createdAt > Date.now() - PERSONAL_NOTES_MS,
+    );
+  return { status, settling, rows: own };
 }
 
 export const read = internalQuery({
@@ -410,6 +419,7 @@ export const read = internalQuery({
         summary,
         margin: {
           status: margin.status,
+          settling: services.providers.length > 0 && margin.settling,
           notes: await Promise.all(
             margin.rows.map(async (row) => ({
               id: row._id,

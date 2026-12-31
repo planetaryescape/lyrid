@@ -179,6 +179,7 @@ export const readingSchema = Schema.Struct({
   summary: summarySchema,
   margin: Schema.Struct({
     status: writingStatusSchema,
+    settling: Schema.Boolean,
     notes: Schema.Array(marginNoteSchema),
   }),
   marks: Schema.Array(readingMarkSchema),

@@ -309,7 +309,7 @@ Use `/api/v1/articles/{articleId}` before each path below. Send JSON bodies with
 
 `GET /reading` returns up to 500 marks, 200 notes, 200 kept answers and 200 margin notes. It omits dismissed margin notes. Each paragraph opening contains up to 160 characters. For example, `¶2` refers to `paragraphs[1]`. Anchors use zero-based paragraph and occurrence numbers. An uncertain position can be `null`.
 
-Check `summary.status` and `margin.status`. A status of `none` means there is no result yet. While either status is `writing`, poll `GET /reading` every three seconds. Stop when both finish. After `failed`, retry only at the reader's request. A `ready` result needs no further request.
+Check `summary.status` and `margin.status`. A status of `none` means there is no result yet. While either status is `writing`, poll `GET /reading` every three seconds. Stop when both finish. Notes for every reader of the text can arrive before notes that come from your own library. While `margin.settling` is `true`, more notes can still arrive, so continue to poll. It becomes `false` when the last notes arrive, or three minutes after the first notes. After `failed`, retry only at the reader's request. A `ready` result that is not settling needs no further request.
 
 Use a new `clientKey` for each note and a new `answerId` for each answer. Both keys allow up to 128 characters. Reuse the same key on a retry. Send notes as plain text up to 12,000 characters. If `formatted` is true, edit the note in Lyrid to keep its formatting.
 

@@ -218,8 +218,18 @@ html[data-view="margin"] {
   transition: background-color var(--motion-press), color var(--motion-press);
 }
 
+html[data-plate] {
+  --resting-paper: var(--reader-surface);
+}
+
+html[data-plate] .resting-hit {
+  padding: 8px 10px;
+  margin: -8px -10px;
+  background: var(--resting-paper);
+}
+
 .resting-hit:hover {
-  background: var(--reader-chip);
+  background: linear-gradient(var(--reader-chip) 0 0) var(--resting-paper, transparent);
   color: var(--reader-fg-soft);
 }
 
