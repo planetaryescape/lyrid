@@ -13,6 +13,8 @@ import {
 import { parseMobileServerConfig } from "../src/discovery/MobileServerConfig";
 import { parseEnteredServerOrigin } from "../src/discovery/ServerOrigin";
 import {
+  IdentityProtocolError,
+  MAX_IDENTITY_RESPONSE_BYTES,
   PrivateIdentityTransport,
   ReaderIdentity,
   ReaderIdentityLayer,
@@ -43,11 +45,12 @@ const admitted = {
   name: "Private",
 };
 const token = Redacted.make("synthetic-jwt-never-log");
-const capabilities = {
+const capabilities: PrivateIdentityTransport["Service"]["capabilities"] = {
   manualRedirects: true,
   omitAmbientCookies: true,
   disableCache: true,
   abortable: true,
+  responseBody: { _tag: "Streaming" },
 };
 const wire = (value: unknown) =>
   Response.json({
@@ -58,11 +61,12 @@ const wire = (value: unknown) =>
 const layer = (
   fetch: PrivateIdentityTransport["Service"]["fetch"],
   supported = true,
+  responseBody = capabilities.responseBody,
 ) =>
   ReaderIdentityLayer.pipe(
     Layer.provide(
       Layer.succeed(PrivateIdentityTransport, {
-        capabilities: { ...capabilities, abortable: supported },
+        capabilities: { ...capabilities, abortable: supported, responseBody },
         fetch,
       }),
     ),
@@ -160,6 +164,11 @@ describe("ReaderIdentity over the pinned Convex SDK", () => {
     },
     { response: () => new Response("not-json"), tag: "Identity.ProtocolError" },
     {
+      response: () => wire({ ...admitted, name: "x".repeat(262_144) }),
+      tag: "Identity.ProtocolError",
+      reason: "too_large",
+    },
+    {
       response: () => Response.json({ status: "unknown", value: "secret" }),
       tag: "Identity.ProtocolError",
     },
@@ -214,6 +223,12 @@ describe("ReaderIdentity over the pinned Convex SDK", () => {
         if (error._tag === "Identity.HttpError") {
           expect(error.status).toBe(fixture.status);
         }
+        if (
+          error._tag === "Identity.ProtocolError" &&
+          fixture.reason !== undefined
+        ) {
+          expect(error.reason).toBe(fixture.reason);
+        }
         expect(JSON.stringify(error)).not.toContain("synthetic-jwt-never-log");
         expect(JSON.stringify(error)).not.toContain("secret");
         expect(calls).toBe(1);
@@ -226,6 +241,215 @@ describe("ReaderIdentity over the pinned Convex SDK", () => {
         ),
       );
     });
+  }
+
+  it.effect("rejects oversized declared bodies before reading", () => {
+    let reads = 0;
+    let signal: AbortSignal | undefined;
+    return Effect.gen(function* () {
+      const identity = yield* ReaderIdentity;
+      const error = yield* identity
+        .resolveReader(yield* server(), token)
+        .pipe(Effect.flip);
+      expect(error).toMatchObject({
+        _tag: "Identity.ProtocolError",
+        reason: "too_large",
+      });
+      expect(reads).toBe(0);
+      expect(signal?.aborted).toBe(true);
+    }).pipe(
+      Effect.provide(
+        layer(async (_server, _url, init) => {
+          signal = init.signal;
+          return new Response(
+            new ReadableStream(
+              {
+                pull(controller) {
+                  reads += 1;
+                  controller.close();
+                },
+              },
+              { highWaterMark: 0 },
+            ),
+            {
+              headers: {
+                "content-length": String(MAX_IDENTITY_RESPONSE_BYTES + 1),
+              },
+            },
+          );
+        }),
+      ),
+    );
+  });
+
+  for (const headers of [{}, { "content-length": "1" }]) {
+    it.effect(
+      "cancels chunked byte overflow despite missing or misleading length",
+      () => {
+        let reads = 0;
+        let cancelled = false;
+        let signal: AbortSignal | undefined;
+        const chunk = new TextEncoder().encode("é".repeat(16_384));
+        const chunks = [chunk, chunk, new Uint8Array(1)];
+        return Effect.gen(function* () {
+          const identity = yield* ReaderIdentity;
+          const error = yield* identity
+            .resolveReader(yield* server(), token)
+            .pipe(Effect.flip);
+          expect(error).toMatchObject({
+            _tag: "Identity.ProtocolError",
+            reason: "too_large",
+          });
+          expect(reads).toBe(3);
+          expect(cancelled).toBe(true);
+          expect(signal?.aborted).toBe(true);
+        }).pipe(
+          Effect.provide(
+            layer(async (_server, _url, init) => {
+              signal = init.signal;
+              return new Response(
+                new ReadableStream<Uint8Array>(
+                  {
+                    pull(controller) {
+                      const next = chunks[reads++];
+                      if (next === undefined) controller.close();
+                      else controller.enqueue(next);
+                    },
+                    cancel() {
+                      cancelled = true;
+                    },
+                  },
+                  { highWaterMark: 0 },
+                ),
+                { headers },
+              );
+            }),
+          ),
+        );
+      },
+    );
+  }
+
+  it.effect(
+    "accepts a complete reply at the byte limit with split UTF-8",
+    () => {
+      const base = JSON.stringify({
+        status: "success",
+        value: { ...admitted, name: "" },
+      });
+      const paddingBytes =
+        MAX_IDENTITY_RESPONSE_BYTES - new TextEncoder().encode(base).byteLength;
+      const name =
+        "é".repeat(Math.floor(paddingBytes / 2)) + "x".repeat(paddingBytes % 2);
+      const bytes = new TextEncoder().encode(
+        JSON.stringify({ status: "success", value: { ...admitted, name } }),
+      );
+      expect(bytes.byteLength).toBe(MAX_IDENTITY_RESPONSE_BYTES);
+      return Effect.gen(function* () {
+        const identity = yield* ReaderIdentity;
+        expect(yield* identity.resolveReader(yield* server(), token)).toEqual(
+          Option.some({ readerId: "reader-1", isOwner: false }),
+        );
+      }).pipe(
+        Effect.provide(
+          layer(async (_server, _url, init) => {
+            if (
+              decodeRequestBody(init.body).path === "readerBootstrap:readerKey"
+            )
+              return wire("reader-1");
+            return new Response(
+              new ReadableStream<Uint8Array>({
+                start(controller) {
+                  for (let offset = 0; offset < bytes.length; offset += 101) {
+                    controller.enqueue(bytes.slice(offset, offset + 101));
+                  }
+                  controller.close();
+                },
+              }),
+            );
+          }),
+        ),
+      );
+    },
+  );
+
+  it.effect(
+    "refuses nonstreaming responses without a supported native limit",
+    () =>
+      Effect.gen(function* () {
+        const identity = yield* ReaderIdentity;
+        const error = yield* identity
+          .resolveReader(yield* server(), token)
+          .pipe(Effect.flip);
+        expect(error._tag).toBe("Identity.TransportUnavailable");
+      }).pipe(
+        Effect.provide(
+          layer(async () => {
+            const response = wire(null);
+            Object.defineProperty(response, "body", { value: undefined });
+            return response;
+          }),
+        ),
+      ),
+  );
+
+  for (const responseBody of [
+    { _tag: "Unsupported" },
+    { _tag: "NativeBounded", maxBytes: MAX_IDENTITY_RESPONSE_BYTES + 1 },
+  ] satisfies Array<
+    PrivateIdentityTransport["Service"]["capabilities"]["responseBody"]
+  >) {
+    it.effect("refuses unsupported body limits before sending", () =>
+      Effect.gen(function* () {
+        const identity = yield* ReaderIdentity;
+        const error = yield* identity
+          .resolveReader(yield* server(), token)
+          .pipe(Effect.flip);
+        expect(error._tag).toBe("Identity.TransportUnavailable");
+      }).pipe(
+        Effect.provide(
+          layer(
+            async () => {
+              throw new Error("must not send");
+            },
+            true,
+            responseBody,
+          ),
+        ),
+      ),
+    );
+  }
+
+  for (const oversized of [false, true]) {
+    it.effect("uses a native pre-buffer limit for nonstreaming replies", () =>
+      Effect.gen(function* () {
+        const identity = yield* ReaderIdentity;
+        const resolve = identity.resolveReader(yield* server(), token);
+        if (oversized) {
+          expect(yield* resolve.pipe(Effect.flip)).toMatchObject({
+            _tag: "Identity.ProtocolError",
+            reason: "too_large",
+          });
+        } else {
+          expect(yield* resolve).toEqual(Option.none());
+        }
+      }).pipe(
+        Effect.provide(
+          layer(
+            async (_server, _url, init) => {
+              expect(init.maxResponseBytes).toBe(MAX_IDENTITY_RESPONSE_BYTES);
+              if (oversized)
+                throw new IdentityProtocolError({ reason: "too_large" });
+              const response = wire(null);
+              Object.defineProperty(response, "body", { value: undefined });
+              return response;
+            },
+            true,
+            { _tag: "NativeBounded", maxBytes: MAX_IDENTITY_RESPONSE_BYTES },
+          ),
+        ),
+      ),
+    );
   }
 
   it.effect("fails closed when private cancellation is unavailable", () =>
@@ -348,38 +572,65 @@ describe("ReaderIdentity over the pinned Convex SDK", () => {
     );
   });
 
-  it.effect(
-    "interrupts the in-flight request and does not return late admission",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const started = yield* Deferred.make<AbortSignal>();
-          const context = yield* Effect.context<never>();
-          const identityLayer = layer(async (_selected, _url, init) => {
-            Effect.runSyncWith(context)(Deferred.succeed(started, init.signal));
-            return await new Promise<Response>((resolve) => {
-              init.signal.addEventListener(
-                "abort",
-                () => resolve(wire(admitted)),
-                { once: true },
+  for (const stage of ["headers", "body"]) {
+    it.effect(
+      `interrupts pending ${stage} and does not return late admission`,
+      () =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const started = yield* Deferred.make<AbortSignal>();
+            const context = yield* Effect.context<never>();
+            const identityLayer = layer(async (_selected, _url, init) => {
+              if (stage === "body") {
+                return new Response(
+                  new ReadableStream<Uint8Array>(
+                    {
+                      pull(controller) {
+                        Effect.runSyncWith(context)(
+                          Deferred.succeed(started, init.signal),
+                        );
+                        init.signal.addEventListener(
+                          "abort",
+                          () => {
+                            controller.error(
+                              new Error("synthetic-jwt-never-log"),
+                            );
+                          },
+                          { once: true },
+                        );
+                      },
+                    },
+                    { highWaterMark: 0 },
+                  ),
+                );
+              }
+              Effect.runSyncWith(context)(
+                Deferred.succeed(started, init.signal),
               );
+              return await new Promise<Response>((resolve) => {
+                init.signal.addEventListener(
+                  "abort",
+                  () => resolve(wire(admitted)),
+                  { once: true },
+                );
+              });
             });
-          });
-          const selected = yield* server();
-          const fiber = yield* Effect.gen(function* () {
-            return yield* (yield* ReaderIdentity).resolveReader(
-              selected,
-              token,
-            );
-          }).pipe(Effect.provide(identityLayer), Effect.forkScoped);
-          const signal = yield* Deferred.await(started);
-          yield* Fiber.interrupt(fiber);
-          const exit = yield* Fiber.await(fiber);
-          expect(signal.aborted).toBe(true);
-          expect(Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause)).toBe(
-            true,
-          );
-        }),
-      ),
-  );
+            const selected = yield* server();
+            const fiber = yield* Effect.gen(function* () {
+              return yield* (yield* ReaderIdentity).resolveReader(
+                selected,
+                token,
+              );
+            }).pipe(Effect.provide(identityLayer), Effect.forkScoped);
+            const signal = yield* Deferred.await(started);
+            yield* Fiber.interrupt(fiber);
+            const exit = yield* Fiber.await(fiber);
+            expect(signal.aborted).toBe(true);
+            expect(
+              Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause),
+            ).toBe(true);
+          }),
+        ),
+    );
+  }
 });

@@ -1,10 +1,19 @@
 import { ConvexHttpClient } from "convex/browser";
 import { makeFunctionReference } from "convex/server";
 import { ConvexError } from "convex/values";
-import { Context, Effect, Layer, Option, Redacted, Schema } from "effect";
+import {
+  Context,
+  Effect,
+  Layer,
+  Match,
+  Option,
+  Redacted,
+  Schema,
+} from "effect";
 import type { DiscoveredServer } from "../discovery/MobileServerConfig";
 
 const ReaderId = Schema.NonEmptyString.pipe(Schema.brand("ReaderId"));
+export const MAX_IDENTITY_RESPONSE_BYTES = 65_536;
 const CurrentReader = Schema.NullOr(
   Schema.Struct({
     isOwner: Schema.Boolean,
@@ -45,7 +54,7 @@ export class IdentityProtocolError extends Schema.TaggedError<
   IdentityProtocolError,
   { readonly brand: unique symbol }
 >()("Identity.ProtocolError", {
-  reason: Schema.Literals(["sdk_response", "reader_payload"]),
+  reason: Schema.Literals(["sdk_response", "reader_payload", "too_large"]),
 }) {}
 
 export type IdentityError =
@@ -63,11 +72,18 @@ export class PrivateIdentityTransport extends Context.Service<
       readonly omitAmbientCookies: boolean;
       readonly disableCache: boolean;
       readonly abortable: boolean;
+      readonly responseBody:
+        | { readonly _tag: "Streaming" }
+        | { readonly _tag: "NativeBounded"; readonly maxBytes: number }
+        | { readonly _tag: "Unsupported" };
     };
     readonly fetch: (
       server: DiscoveredServer,
       url: RequestInfo | URL,
-      init: RequestInit & { readonly signal: AbortSignal },
+      init: RequestInit & {
+        readonly signal: AbortSignal;
+        readonly maxResponseBytes: number;
+      },
     ) => Promise<Response>;
   }
 >()("@lyrid/ios/PrivateIdentityTransport") {}
@@ -101,7 +117,15 @@ export const ReaderIdentityLayer = Layer.effect(
             !capabilities.manualRedirects ||
             !capabilities.omitAmbientCookies ||
             !capabilities.disableCache ||
-            !capabilities.abortable
+            !capabilities.abortable ||
+            !Match.value(capabilities.responseBody).pipe(
+              Match.tagsExhaustive({
+                Streaming: () => typeof TextDecoder === "function",
+                NativeBounded: ({ maxBytes }) =>
+                  maxBytes > 0 && maxBytes <= MAX_IDENTITY_RESPONSE_BYTES,
+                Unsupported: () => false,
+              }),
+            )
           ) {
             return yield* new IdentityTransportUnavailable();
           }
@@ -120,11 +144,13 @@ export const ReaderIdentityLayer = Layer.effect(
                     response = await transport.fetch(server, url, {
                       ...init,
                       signal: controller.signal,
+                      maxResponseBytes: MAX_IDENTITY_RESPONSE_BYTES,
                       redirect: "manual",
                       credentials: "omit",
                       cache: "no-store",
                     });
-                  } catch {
+                  } catch (error) {
+                    if (error instanceof IdentityProtocolError) throw error;
                     throw new IdentityTransportError();
                   }
                   if (response.status === 401) {
@@ -133,11 +159,49 @@ export const ReaderIdentityLayer = Layer.effect(
                   if (!response.ok && response.status !== 560) {
                     throw new IdentityHttpError({ status: response.status });
                   }
-                  let body: string;
-                  try {
-                    body = await response.text();
-                  } catch {
-                    throw new IdentityTransportError();
+                  if (
+                    Number(response.headers.get("content-length")) >
+                    MAX_IDENTITY_RESPONSE_BYTES
+                  ) {
+                    controller.abort();
+                    throw new IdentityProtocolError({ reason: "too_large" });
+                  }
+                  let body = "";
+                  if (capabilities.responseBody._tag === "NativeBounded") {
+                    try {
+                      body = await response.text();
+                    } catch {
+                      throw new IdentityTransportError();
+                    }
+                  } else {
+                    if (typeof response.body?.getReader !== "function") {
+                      throw new IdentityTransportUnavailable();
+                    }
+                    const reader = response.body.getReader();
+                    const decoder = new TextDecoder();
+                    let bytes = 0;
+                    try {
+                      while (true) {
+                        const chunk = await reader.read().catch(() => {
+                          throw new IdentityTransportError();
+                        });
+                        if (chunk.done) break;
+                        bytes += chunk.value.byteLength;
+                        if (bytes > MAX_IDENTITY_RESPONSE_BYTES) {
+                          controller.abort();
+                          try {
+                            await reader.cancel();
+                          } catch {}
+                          throw new IdentityProtocolError({
+                            reason: "too_large",
+                          });
+                        }
+                        body += decoder.decode(chunk.value, { stream: true });
+                      }
+                      body += decoder.decode();
+                    } finally {
+                      reader.releaseLock();
+                    }
                   }
                   return new Response(body, {
                     status: response.status,
@@ -156,6 +220,8 @@ export const ReaderIdentityLayer = Layer.effect(
                       catch: (error): IdentityError => {
                         if (
                           error instanceof IdentityTransportError ||
+                          error instanceof IdentityTransportUnavailable ||
+                          error instanceof IdentityProtocolError ||
                           error instanceof IdentityRefused ||
                           error instanceof IdentityHttpError
                         ) {

@@ -7,6 +7,24 @@ caching and cancel native work when the request signal aborts. Fetch options and
 capability flags alone do not establish those guarantees on iOS.
 The transport must not retry requests or log their credentials or bodies.
 
+Replies are limited to 65,536 decoded body bytes. `Streaming` requires a genuine
+incremental `Response.body`, not an already buffered body disguised as a stream.
+It also requires a runtime `TextDecoder`; otherwise it refuses before sending.
+Oversized declared lengths are refused before reading. Streamed bytes are counted
+before accumulation, regardless of missing or misleading `Content-Length`.
+Overflow aborts the operation and cancels the stream with a `too_large` protocol error.
+
+For nonstreaming replies, `NativeBounded` must advertise a concrete `maxBytes`
+greater than zero and no larger than 65,536. Its native implementation must enforce
+the smaller of that bound and each request's `maxResponseBytes` while receiving
+decoded bytes, before buffering or bridging an oversized payload into JavaScript.
+It must reject overflow as `IdentityProtocolError({ reason: "too_large" })`.
+The client then relies on that native bound without recounting the buffered text.
+Unsupported bounds refuse before sending; a missing stream without an accepted
+native bound never falls back to `response.text()`. React Native's plain
+whatwg-fetch does not supply this native guarantee and must remain unsupported.
+No native implementation is provided here.
+
 `resolveReader(discoveredServer, redactedJwt)` uses Convex 1.46.0 to query
 `auth:currentReader`, then `readerBootstrap:readerKey` only after admission.
 It returns `Option<AdmittedReader>` containing the branded `readerId` and
