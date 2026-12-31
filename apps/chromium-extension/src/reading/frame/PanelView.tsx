@@ -17,7 +17,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PanelTab, ReadingSession } from "../bridge";
 import {
   conversationFull,
-  cutOffTurns,
   prepareAskTurns,
   ReadingApiError,
   streamAsk,
@@ -55,6 +54,7 @@ import { useDraft } from "./use-draft";
 import {
   type AnswerInput,
   answerKey,
+  cutOffTurns,
   extendsTurns,
   hasAnswer,
   keptFor,

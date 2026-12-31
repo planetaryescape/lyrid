@@ -50,8 +50,10 @@ export const keptFor = (kept: readonly KeptAnswer[], answerId: string) =>
 export function answered(turns: readonly Turn[]): Turn[] {
   const kept: Turn[] = [];
   for (const turn of turns) {
-    if (turn.role === "user" || turn.content.trim()) kept.push(turn);
-    else if (kept.at(-1)?.role === "user") kept.pop();
+    const last = kept.at(-1)?.role;
+    if (turn.role === "user" || turn.content.trim() || last === "assistant")
+      kept.push(turn);
+    else if (last === "user") kept.pop();
   }
   return kept;
 }
@@ -76,6 +78,12 @@ function joinTurns(turns: readonly Turn[]) {
 export function lastAnswer(turns: readonly Turn[]): StoredAnswer {
   const answers = joinTurns(turns).filter(({ role }) => role === "assistant");
   return { answer: answers.length, content: answers.at(-1)?.content ?? "" };
+}
+
+export function cutOffTurns(before: Turn[], shown: Turn[], retry: boolean) {
+  const last = shown.at(-1)?.content.trim();
+  const answer = joinTurns(before).at(-1)?.content.trim();
+  return retry && (!last || answer) ? before : shown;
 }
 
 export function extendsTurns(local: readonly Turn[], stored: readonly Turn[]) {

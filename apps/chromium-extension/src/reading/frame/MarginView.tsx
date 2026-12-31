@@ -16,7 +16,6 @@ import {
 import type { ReadingSession, Rect } from "../bridge";
 import { AnswerCard, type LiveAnswerState } from "./AnswerCard";
 import {
-  cutOffTurns,
   prepareAskTurns,
   ReadingApiError,
   recordLookup,
@@ -39,6 +38,7 @@ import { editPlace, saveFailed } from "./use-autosave";
 import {
   type AnswerInput,
   answerKey,
+  cutOffTurns,
   keptFor,
   lastAnswer,
   useKeeper,

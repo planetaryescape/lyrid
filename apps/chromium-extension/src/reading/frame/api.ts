@@ -326,8 +326,3 @@ export function prepareAskTurns(
     ],
   };
 }
-
-export function cutOffTurns(before: Turn[], shown: Turn[], retry: boolean) {
-  const last = shown.at(-1)?.content.trim();
-  return retry && (!last || before.at(-1)?.content.trim()) ? before : shown;
-}
