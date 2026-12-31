@@ -260,6 +260,8 @@ export function UndoBar({
   );
 }
 
+const saveKeys = navigator.userAgent.includes("Mac") ? "⌘↵" : "Ctrl+Enter";
+
 export function Composer({
   value,
   onChange,
@@ -331,7 +333,7 @@ export function Composer({
         className={btnClass}
         disabled={disabled || !value.trim()}
         aria-label={sendLabel}
-        title={mode === "note" ? `${sendLabel} (⌘↵)` : `${sendLabel} (Enter)`}
+        title={`${sendLabel} (${mode === "note" ? saveKeys : "Enter"})`}
       >
         <Ic as={ArrowUp} size={14} stroke={2.25} />
       </button>

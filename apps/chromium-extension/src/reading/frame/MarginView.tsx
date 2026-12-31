@@ -47,6 +47,16 @@ type MarginEntry =
 const COLLAPSED_HEIGHT = 22;
 const DEFAULT_RESTING_HEIGHT = 76;
 const HIT_PADDING = 8;
+const UNDO_KEY = "undo";
+const UNDO_HEIGHT = 38;
+
+function anchorOf(entry: MarginEntry, tops: Record<string, number | null>) {
+  if (entry.kind === "waiting") return 16;
+  if (entry.kind === "liveNote") return entry.liveNote.live.top;
+  return (
+    tops[entry.key] ?? (entry.kind === "liveAnswer" ? entry.answer.top : 16)
+  );
+}
 
 function keptToAnswerState(kept: KeptAnswer, top: number): LiveAnswerState {
   return {
@@ -75,9 +85,25 @@ export function MarginView({
   reading: Reading;
   ctrl: ReadingController;
 }) {
-  const { surface, tops, undo, openRequest, startRequest, postToPage } = ctrl;
+  const {
+    surface,
+    tops,
+    undo,
+    clearUndo,
+    openRequest,
+    startRequest,
+    postToPage,
+  } = ctrl;
   const [openKey, setOpenKey] = useState<string | null>(null);
-  const [liveAnswers, setLiveAnswers] = useState<LiveAnswerState[]>([]);
+  const [liveAnswers, renderLiveAnswers] = useState<LiveAnswerState[]>([]);
+  const liveAnswersRef = useRef(liveAnswers);
+  const setLiveAnswers = useCallback(
+    (change: (current: LiveAnswerState[]) => LiveAnswerState[]) => {
+      liveAnswersRef.current = change(liveAnswersRef.current);
+      renderLiveAnswers(liveAnswersRef.current);
+    },
+    [],
+  );
   const [liveNewNote, setLiveNewNote] = useState<LiveNewNote | null>(null);
   const [reopenedNoteState, setReopenedNoteState] = useState<{
     noteId: string;
@@ -94,8 +120,7 @@ export function MarginView({
   const lastCardsJson = useRef("");
   const lastOpenSeq = useRef(0);
   const lastStartSeq = useRef(0);
-  const liveAnswersRef = useRef(liveAnswers);
-  liveAnswersRef.current = liveAnswers;
+  const openedByKeyboard = useRef<string | null>(null);
   const placementsRef = useRef(placements);
   placementsRef.current = placements;
 
@@ -114,12 +139,12 @@ export function MarginView({
         ),
       );
       try {
-        const firstUser = target.turns.find((t) => t.role === "user");
+        const asked = target.turns[0]?.role === "user" && target.turns[0];
         const saved = await keepItem(session, {
           answerId: target.answerId,
           mode: target.mode,
           ...(target.passage ? { passage: target.passage } : {}),
-          ...(firstUser ? { question: firstUser.content } : {}),
+          ...(asked ? { question: asked.content } : {}),
           turns: target.turns,
         });
         ctrl.addKeptToState(saved);
@@ -148,7 +173,7 @@ export function MarginView({
         );
       }
     },
-    [ctrl, session],
+    [ctrl, session, setLiveAnswers],
   );
 
   const runAnswerStream = useCallback(
@@ -220,15 +245,13 @@ export function MarginView({
             ? { role: "assistant" as const, content: accumulated }
             : t,
         );
-        setLiveAnswers((prev) => {
-          const next = prev.map((item) =>
+        setLiveAnswers((prev) =>
+          prev.map((item) =>
             item.id === answerIdKey
-              ? { ...item, phase: "done" as const, turns: completedTurns }
+              ? { ...item, phase: "done", turns: completedTurns }
               : item,
-          );
-          liveAnswersRef.current = next;
-          return next;
-        });
+          ),
+        );
         ctrl.announce("Answer ready");
         if (target.mode === "define" && target.passage && accumulated.trim()) {
           void recordLookup(session, {
@@ -278,7 +301,7 @@ export function MarginView({
         }
       }
     },
-    [ctrl, session, syncKeptAnswer],
+    [ctrl, session, syncKeptAnswer, setLiveAnswers],
   );
 
   useEffect(() => {
@@ -311,12 +334,12 @@ export function MarginView({
           );
         } else {
           const effectiveAnswerId = target.answerId ?? crypto.randomUUID();
-          const firstUser = target.turns.find((t) => t.role === "user");
+          const asked = target.turns[0]?.role === "user" && target.turns[0];
           const saved = await keepItem(session, {
             answerId: effectiveAnswerId,
             mode: target.mode,
             ...(target.passage ? { passage: target.passage } : {}),
-            ...(firstUser ? { question: firstUser.content } : {}),
+            ...(asked ? { question: asked.content } : {}),
             turns: target.turns,
           });
           ctrl.addKeptToState(saved);
@@ -352,7 +375,7 @@ export function MarginView({
         ctrl.handleApiError(error, session.readUrl);
       }
     },
-    [ctrl, session],
+    [ctrl, session, setLiveAnswers],
   );
 
   const cardTopFor = useCallback(
@@ -374,7 +397,15 @@ export function MarginView({
       setReopenedNoteState(null);
       setDirty(false);
       postToPage({ type: "emphasise", id: null });
-      if (returnFocus) postToPage({ type: "returnFocus" });
+      if (returnFocus && openedByKeyboard.current === closingKey)
+        window.setTimeout(() =>
+          itemNodes.current
+            .get(closingKey)
+            ?.querySelector<HTMLElement>(".resting-hit")
+            ?.focus({ preventScroll: true }),
+        );
+      else if (returnFocus) postToPage({ type: "returnFocus" });
+      openedByKeyboard.current = null;
 
       if (closingKey.startsWith("live-note:")) {
         setLiveNewNote(null);
@@ -410,7 +441,7 @@ export function MarginView({
         }
       }
     },
-    [cardTopFor, ctrl, openKey, postToPage, setDirty],
+    [cardTopFor, ctrl, openKey, postToPage, setDirty, setLiveAnswers],
   );
 
   const openItemByKey = useCallback(
@@ -441,7 +472,7 @@ export function MarginView({
       }
       setOpenKey(key);
     },
-    [ctrl, postToPage, reading.kept, tops],
+    [ctrl, postToPage, reading.kept, tops, setLiveAnswers],
   );
 
   useEffect(() => {
@@ -454,6 +485,7 @@ export function MarginView({
     if (!startRequest || startRequest.seq === lastStartSeq.current) return;
     lastStartSeq.current = startRequest.seq;
     const { action, live } = startRequest;
+    clearUndo();
 
     if (action === "note") {
       const place = passageDraftPlace(live.passage);
@@ -476,7 +508,7 @@ export function MarginView({
       sentence: live.sentence,
       top: live.top,
       phase: action === "ask" ? "asking" : "streaming",
-      turns: action === "ask" ? [] : [{ role: "assistant", content: "" }],
+      turns: [],
       error: null,
       errorCode: null,
       keepError: null,
@@ -485,14 +517,19 @@ export function MarginView({
     };
 
     setLiveNewNote(null);
-    setLiveAnswers((prev) => {
-      const next = [...prev.filter((a) => a.phase !== "asking"), created];
-      liveAnswersRef.current = next;
-      return next;
-    });
+    setLiveAnswers((prev) => [
+      ...prev.filter((a) => a.phase !== "asking"),
+      created,
+    ]);
     setOpenKey(id);
     if (action !== "ask") void runAnswerStream(id);
-  }, [runAnswerStream, session.articleId, startRequest]);
+  }, [
+    clearUndo,
+    runAnswerStream,
+    session.articleId,
+    startRequest,
+    setLiveAnswers,
+  ]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -579,7 +616,7 @@ export function MarginView({
         liveNote: liveNewNote,
       });
     }
-    return list;
+    return list.sort((a, b) => anchorOf(a, tops) - anchorOf(b, tops));
   }, [
     keptByMargin,
     liveAnswers,
@@ -592,23 +629,11 @@ export function MarginView({
     tops,
   ]);
 
-  const computeAndReport = useCallback(() => {
+  const arrange = useCallback(() => {
     if (surface.layout === "gutter") {
       const layoutNotes: LayoutNote[] = [];
       for (const entry of entries) {
-        const anchor =
-          entry.kind === "waiting"
-            ? 16
-            : entry.kind === "liveAnswer"
-              ? typeof tops[entry.key] === "number"
-                ? (tops[entry.key] as number)
-                : entry.answer.top
-              : entry.kind === "liveNote"
-                ? entry.liveNote.live.top
-                : typeof tops[entry.key] === "number"
-                  ? (tops[entry.key] as number)
-                  : null;
-        if (anchor === null) continue;
+        const anchor = anchorOf(entry, tops);
         const el = itemNodes.current.get(entry.key);
         const isOpen = entry.key === openKey;
         const height = el
@@ -634,10 +659,22 @@ export function MarginView({
           mergeable: entry.kind !== "waiting" && !isOpen,
         });
       }
+      if (undo) {
+        const height =
+          rootRef.current?.querySelector<HTMLElement>(".undo-banner-margin")
+            ?.offsetHeight ?? UNDO_HEIGHT;
+        layoutNotes.push({
+          id: UNDO_KEY,
+          anchor: Math.max(8, undo.top ?? 16),
+          height,
+          collapsedHeight: height,
+          mergeable: false,
+        });
+      }
       const nextMap: Record<string, Placement> = {};
       for (const p of layoutMargin(layoutNotes, {
         contentEnd: surface.contentBottom,
-        openId: openKey ?? undefined,
+        openId: openKey ?? (undo ? UNDO_KEY : undefined),
       })) {
         nextMap[p.id] = p;
       }
@@ -645,34 +682,39 @@ export function MarginView({
         JSON.stringify(prev) === JSON.stringify(nextMap) ? prev : nextMap,
       );
     }
+  }, [entries, openKey, surface.contentBottom, surface.layout, tops, undo]);
 
-    requestAnimationFrame(() => {
+  const report = useCallback(() => {
+    window.setTimeout(() => {
       const container = rootRef.current;
       if (!container) return;
       const rects: Rect[] = [];
       for (const node of container.querySelectorAll<HTMLElement>(
-        '[data-hit-rect="true"]',
+        "[data-hit-rect]",
       )) {
         const r = node.getBoundingClientRect();
-        if (r.width <= 0 || r.height <= 0) continue;
+        const line = node.dataset.hitRect === "line";
+        if (r.width <= 0 || (r.height <= 0 && !line)) continue;
+        const item = node.closest<HTMLElement>(".margin-item");
+        const settled = item ? Number.parseFloat(item.style.top) : Number.NaN;
+        const top = Number.isNaN(settled)
+          ? r.top
+          : r.top - (item?.getBoundingClientRect().top ?? 0) + settled;
+        const pad = line ? 1 : HIT_PADDING;
         rects.push({
-          left: Math.max(0, Math.floor(r.left - HIT_PADDING)),
-          top: Math.max(0, Math.floor(r.top - HIT_PADDING)),
-          width: Math.ceil(r.width + HIT_PADDING * 2),
-          height: Math.ceil(r.height + HIT_PADDING * 2),
+          left: Math.max(0, Math.floor(r.left - pad)),
+          top: Math.max(0, Math.floor(top - pad)),
+          width: Math.ceil(r.width + pad * 2),
+          height: Math.ceil(r.height + pad * 2),
         });
       }
+      const openNode = openKey && itemNodes.current.get(openKey);
       const openTop = !openKey
         ? null
         : surface.layout === "popover"
           ? 0
-          : itemNodes.current.get(openKey)
-            ? Math.max(
-                0,
-                Math.floor(
-                  itemNodes.current.get(openKey)!.getBoundingClientRect().top,
-                ),
-              )
+          : openNode
+            ? Number.parseFloat(openNode.style.top)
             : null;
       const json = JSON.stringify({ rects, openTop });
       if (json !== lastCardsJson.current) {
@@ -680,40 +722,38 @@ export function MarginView({
         postToPage({ type: "cards", rects, openTop });
       }
     });
-  }, [
-    entries,
-    openKey,
-    postToPage,
-    surface.contentBottom,
-    surface.layout,
-    tops,
-  ]);
+  }, [openKey, postToPage, surface.layout]);
+
+  useLayoutEffect(arrange, [arrange]);
 
   useLayoutEffect(() => {
+    void entries;
+    void placements;
     void undo;
-    computeAndReport();
-  }, [computeAndReport, undo]);
+    report();
+  }, [entries, placements, report, undo]);
 
   useEffect(() => {
     void entries;
     void openKey;
     const container = rootRef.current;
     if (!container || typeof ResizeObserver === "undefined") return;
-    let raf = 0;
+    let timer = 0;
     const observer = new ResizeObserver(() => {
-      if (raf) return;
-      raf = requestAnimationFrame(() => {
-        raf = 0;
-        computeAndReport();
+      if (timer) return;
+      timer = window.setTimeout(() => {
+        timer = 0;
+        arrange();
+        report();
       });
     });
     observer.observe(container);
     for (const node of itemNodes.current.values()) observer.observe(node);
     return () => {
-      if (raf) cancelAnimationFrame(raf);
+      window.clearTimeout(timer);
       observer.disconnect();
     };
-  }, [computeAndReport, entries, openKey]);
+  }, [arrange, entries, openKey, report]);
 
   const registerNode = (key: string) => (el: HTMLElement | null) => {
     if (el) itemNodes.current.set(key, el);
@@ -871,9 +911,7 @@ export function MarginView({
     <div
       ref={rootRef}
       className="margin-root"
-      style={{
-        minHeight: `${Math.max(surface.contentBottom, surface.viewportHeight)}px`,
-      }}
+      style={{ minHeight: `${surface.contentBottom}px` }}
     >
       {entries.map((entry) => {
         const placement = placements[entry.key];
@@ -935,6 +973,7 @@ export function MarginView({
               <span
                 className="margin-connector margin-connector-open"
                 data-bent={elbow > 1 ? "true" : "false"}
+                data-hit-rect="line"
                 aria-hidden="true"
               />
               {renderOpenCard(entry)}
@@ -996,13 +1035,17 @@ export function MarginView({
               <span
                 className="margin-connector"
                 data-bent={elbow > 1 ? "true" : "false"}
+                data-hit-rect="line"
                 aria-hidden="true"
               />
             )}
             <button
               type="button"
               className="resting-hit"
-              onClick={() => openItemByKey(entry.key)}
+              onClick={(event) => {
+                openedByKeyboard.current = event.detail ? null : entry.key;
+                openItemByKey(entry.key);
+              }}
               aria-label={`${heading}: ${preview.slice(0, 120)}`}
             >
               <span className="resting-body">
@@ -1033,7 +1076,13 @@ export function MarginView({
       <UndoBar
         undo={undo}
         className="undo-banner undo-banner-margin"
-        style={undo ? { top: `${Math.max(8, undo.top ?? 16)}px` } : undefined}
+        style={
+          undo
+            ? {
+                top: `${placements[UNDO_KEY]?.top ?? Math.max(8, undo.top ?? 16)}px`,
+              }
+            : undefined
+        }
         hitRect
       />
     </div>

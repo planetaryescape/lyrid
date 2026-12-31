@@ -154,7 +154,7 @@ async function receive(event: MessageEvent) {
     key,
   });
   if (!session.ok) {
-    document.body.textContent = session.reason;
+    document.body.textContent = session.message;
     send({ type: "ready" });
     return;
   }

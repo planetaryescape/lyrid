@@ -972,6 +972,9 @@ try {
             3000,
           );
         } else {
+          await draft.waitForFunction(() =>
+            document.activeElement?.matches(".note-editor-area"),
+          );
           await page.keyboard.press("Escape");
           await draft.waitForSelector(".note-editor-area", { hidden: true });
         }
@@ -1246,6 +1249,40 @@ try {
           "reloading restores the marks without another toolbar click",
           (await onPageMarks(page, extension)).includes(forNote),
         );
+        await page.setViewport({ width: 1280, height: 800 });
+        await page.evaluate(() => {
+          document.body.style.maxWidth = "600px";
+        });
+        const margin = await page.waitForFrame((frame) =>
+          frame.url().startsWith(`chrome-extension://${extension.id}/reading`),
+        );
+        await margin.waitForSelector(".resting-hit", { timeout: 7500 });
+        const card = async () => {
+          const box = await (await margin.$(".resting-hit"))?.boundingBox();
+          return box
+            ? { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+            : null;
+        };
+        await waitFor("the saved note to show beside its line", async () => {
+          const at = await card();
+          return (
+            !!at &&
+            (await page.evaluate(
+              ({ x, y }) => document.elementFromPoint(x, y)?.id,
+              at,
+            )) === "marginalia-reading-margin"
+          );
+        });
+        await margin.locator(".resting-hit").click();
+        const reopened = await editorIn(page, extension);
+        check(
+          "a saved note returns beside its line and opens there",
+          (await reopened.$eval(".note-editor-area", (node) =>
+            node instanceof HTMLTextAreaElement ? node.value : "",
+          )) === thought,
+        );
+        await page.keyboard.press("Escape");
+        await page.setViewport({ width: 800, height: 600 });
         const point = await page.evaluate((id) => {
           const range = Array.from(
             CSS.highlights.get(`marginalia-${id}`) ?? [],

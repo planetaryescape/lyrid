@@ -180,7 +180,7 @@ export class ReadingTools {
         if (
           !event.isTrusted ||
           event.isComposing ||
-          !this.menu ||
+          (!this.menu && event.key !== "Escape") ||
           document.designMode === "on" ||
           event.defaultPrevented ||
           event.repeat ||
@@ -193,7 +193,8 @@ export class ReadingTools {
             ))
         )
           return;
-        if (!event.shiftKey && this.menu.shortcut(event.key)) {
+        if (!this.menu) this.host?.escape();
+        else if (!event.shiftKey && this.menu.shortcut(event.key)) {
           event.preventDefault();
           event.stopPropagation();
         } else if (event.key === "Escape") {

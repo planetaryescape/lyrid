@@ -1,7 +1,8 @@
-export const NOTE_GAP = 8;
+export const NOTE_GAP = 14;
 export const MERGE_WITHIN = 40;
 export const COLLAPSE_AFTER = 240;
-export const STACK_GAP = 6;
+export const STACK_GAP = 12;
+const SAME_LINE = 4;
 
 export interface LayoutNote {
   id: string;
@@ -89,9 +90,11 @@ export function layoutMargin(
   notes: LayoutNote[],
   options: { contentEnd?: number; openId?: string } = {},
 ): Placement[] {
-  const sorted = [...notes].sort((a, b) => a.anchor - b.anchor);
-  const groups = groupNotes(sorted);
   const { openId } = options;
+  const order = ({ id, anchor }: LayoutNote) =>
+    id === openId ? anchor - SAME_LINE : anchor;
+  const sorted = [...notes].sort((a, b) => order(a) - order(b));
+  const groups = groupNotes(sorted);
   let placed = place(groups, new Set(), openId);
 
   const last = placed.at(-1);

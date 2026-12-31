@@ -73,7 +73,9 @@ export class ReadingHost {
   private geometry = column();
   private anchor?: Range;
   private activeId?: string;
+  private passageRect?: DOMRect;
   private cards: Rect[] = [];
+  private opening = false;
   private lastSurface = "";
   private lastTops = "";
   private returnTo?: HTMLElement;
@@ -174,13 +176,13 @@ export class ReadingHost {
       this.resize.unobserve(previous.root);
       this.resize.observe(next.root);
     }
-    const { gutter, right, top, bottom, width, theme } = next;
+    const { gutter, top, bottom, width, theme } = next;
     const height = Math.max(1, Math.ceil(bottom - top));
     this.margin.frame.style.colorScheme = theme;
     if (previous.theme !== theme || !this.lastSurface) paintTheme(theme);
     this.edge.place(theme);
     this.layoutChanged(next);
-    if (gutter) this.margin.position(right + 24, top, width, height, false);
+    if (gutter) this.positionGutter();
     else this.positionPopover();
     const surface: Surface = {
       theme,
@@ -210,6 +212,31 @@ export class ReadingHost {
     if (this.panel) this.positionPanel();
     this.renderPips();
   }
+  private positionGutter() {
+    const { right, top, bottom, width } = this.geometry;
+    const height = Math.max(
+      1,
+      Math.ceil(bottom - top),
+      ...this.cards.map((card) => card.top + card.height),
+    );
+    this.margin.position(right + 24, top, width, height, false);
+  }
+  private showOpened(cardTop: number) {
+    this.opening = false;
+    const card = this.margin.frame.getBoundingClientRect().top + cardTop;
+    const line = this.activePassage()?.getBoundingClientRect().top ?? card;
+    const hidden = Math.min(card + 360 - innerHeight, line - 80);
+    if (hidden <= 0) return;
+    const still = matchMedia("(prefers-reduced-motion:reduce)").matches;
+    window.scrollBy({ top: hidden, behavior: still ? "instant" : "smooth" });
+  }
+  private activePassage() {
+    return (
+      (this.activeId
+        ? this.placements.passages.get(this.activeId)?.range
+        : undefined) ?? this.anchor
+    );
+  }
   private popoverWidth() {
     const width = viewportWidth();
     return width < 560 ? width : Math.min(width - 24, 380);
@@ -217,11 +244,9 @@ export class ReadingHost {
   private positionPopover() {
     const width = this.popoverWidth();
     const height = Math.floor(innerHeight * 0.6);
-    const rect = (
-      (this.activeId
-        ? this.placements.passages.get(this.activeId)?.range
-        : undefined) ?? this.anchor
-    )?.getBoundingClientRect();
+    const rect =
+      this.activePassage()?.getBoundingClientRect() ?? this.passageRect;
+    this.passageRect = rect;
     const occupied = Math.min(
       height,
       Math.max(1, ...this.cards.map((card) => card.top + card.height)),
@@ -293,6 +318,7 @@ export class ReadingHost {
     this.panelOpen = true;
     this.edge.button.setAttribute("aria-expanded", "true");
     this.panel.frame.style.visibility = "visible";
+    this.panel.frame.focus({ preventScroll: true });
     this.panel.send({ type: "shown" });
     this.panel.send({ type: "showTab", tab });
   }
@@ -320,6 +346,7 @@ export class ReadingHost {
         ? document.activeElement
         : undefined;
     decorate("live", [passage.range]);
+    this.opening = true;
     if (!this.geometry.gutter) this.positionPopover();
     const top = this.geometry.gutter
       ? Math.round(
@@ -338,6 +365,9 @@ export class ReadingHost {
       },
     });
   }
+  escape() {
+    (this.panelOpen ? this.panel : this.margin)?.send({ type: "escape" });
+  }
   refresh() {
     this.margin.send({ type: "refresh" });
   }
@@ -354,12 +384,14 @@ export class ReadingHost {
     this.hidePanel();
     const node = range.startContainer.parentElement;
     node?.scrollIntoView({ block: "center", behavior: "instant" });
-    decorate("emphasis", [range]);
+    this.placements.glance(range);
   }
   private receive(view: View, message: ToPage) {
     switch (message.type) {
       case "ready":
         if (view === "margin") this.margin.send({ type: "shown" });
+        else if (this.panelOpen)
+          this.panel?.frame.focus({ preventScroll: true });
         break;
       case "anchors":
         if (view === "margin") {
@@ -374,12 +406,19 @@ export class ReadingHost {
           ? "visible"
           : "hidden";
         this.margin.frame.style.clipPath = clip(this.cards);
-        if (!this.geometry.gutter) this.positionPopover();
+        if (this.geometry.gutter) {
+          this.schedule();
+          if (this.opening && message.openTop !== null)
+            this.showOpened(message.openTop);
+        } else this.positionPopover();
         if (message.openTop === null && this.anchor) this.clearLive();
         break;
       case "emphasise":
         this.placements.emphasise(message.id);
-        if (message.id) this.activeId = message.id;
+        if (message.id) {
+          this.activeId = message.id;
+          this.opening = true;
+        }
         break;
       case "reveal":
         this.reveal(this.placements.passages.get(message.id)?.range);
@@ -398,12 +437,19 @@ export class ReadingHost {
         if (view === "panel") this.hidePanel();
         else this.clearLive();
         break;
-      case "returnFocus":
-        (view === "panel"
-          ? this.edge.button
-          : (this.returnTo ?? this.edge.button)
-        ).focus({ preventScroll: true });
+      case "returnFocus": {
+        const { button } = this.edge;
+        if (view === "panel") {
+          button.focus({ preventScroll: true });
+          break;
+        }
+        if (document.activeElement !== this.margin.root.host) break;
+        button.focus({ preventScroll: true });
+        button.blur();
+        if (this.returnTo?.isConnected)
+          this.returnTo.focus({ preventScroll: true });
         break;
+      }
     }
   }
   private readonly targets = new Map<
@@ -466,7 +512,15 @@ export class ReadingHost {
       "position:absolute;pointer-events:auto;cursor:pointer;display:grid;place-items:center;background:none;border:0;padding:0;width:24px;height:24px";
     button.setAttribute(
       "aria-label",
-      "Margin note, line about “" +
+      (ids.length > 1
+        ? `${ids.length} notes`
+        : {
+            mark: "Your mark",
+            margin: "Margin note",
+            answer: "Kept answer",
+            note: "Your note",
+          }[item.look.kind]) +
+        ", line about “" +
         item.anchor.text.split(/\s+/).slice(0, 5).join(" ") +
         "…”",
     );
@@ -476,7 +530,7 @@ export class ReadingHost {
       this.returnTo = button;
       this.open(ids[current++ % ids.length]!);
     };
-    const dot = element("span", ids.length > 1 ? String(ids.length) : "");
+    const dot = element("span", "", ids.length > 1 ? String(ids.length) : "");
     dot.style.cssText =
       "display:block;min-width:10px;height:10px;border-radius:12px;background:" +
       pipColors[family][dark ? 1 : 0] +

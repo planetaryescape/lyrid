@@ -1117,7 +1117,6 @@ chrome.runtime.onMessage.addListener((input, sender, sendResponse) => {
     access(sender, input, run).then(sendResponse, () =>
       sendResponse({
         ok: false,
-        reason: "inactive",
         message: "Click Lyrid again.",
       }),
     );

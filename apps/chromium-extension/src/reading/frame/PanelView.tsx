@@ -172,10 +172,11 @@ function InlineNoteEditor({
       try {
         await onSave(note.id, latest);
         savedRef.current = latest;
-        void clearDraft(articleId, place);
+        const settled = valueRef.current.trim() === latest;
+        if (settled) void clearDraft(articleId, place);
         if (mountedRef.current) {
           setSavedBody(latest);
-          setSaveState("saved");
+          setSaveState(settled ? "saved" : "saving");
           setError(null);
         }
       } catch (err) {
@@ -193,16 +194,14 @@ function InlineNoteEditor({
   const flushRef = useRef(flush);
   flushRef.current = flush;
 
-  useEffect(
-    () => () => {
-      if (timerRef.current !== null) {
-        window.clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
-      flushRef.current();
-    },
-    [],
-  );
+  useEffect(() => {
+    const leave = () => flushRef.current();
+    window.addEventListener("pagehide", leave);
+    return () => {
+      window.removeEventListener("pagehide", leave);
+      leave();
+    };
+  }, []);
 
   if (note.formatted) {
     return (
@@ -993,6 +992,25 @@ export function PanelView({
                         );
                       })}
                     </ol>
+                  </section>
+                )}
+                {reading.summary.ideas.length === 0 && (
+                  <section className="summary-block summary-more">
+                    <p className="empty-desc">
+                      Get the ideas in order, each linked to its paragraphs.
+                    </p>
+                    {reading.answers.available ? (
+                      <button
+                        type="button"
+                        className="primary-btn"
+                        onClick={() => triggerWork("summary")}
+                      >
+                        List the ideas
+                      </button>
+                    ) : (
+                      noServiceBlock("Connect a service in Lyrid to list them.")
+                    )}
+                    {workError && <InlineError message={workError} />}
                   </section>
                 )}
                 {reading.summary.flow && (

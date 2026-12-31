@@ -31,6 +31,7 @@ import {
 } from "./api";
 import { sendToPage, subscribeBridge } from "./bridge-client";
 import { buildAnchoredItems, channelName, type FrameSyncMessage } from "./sync";
+import { onWriting, writingElsewhere } from "./writes";
 
 export type FrameGate =
   | { kind: "waiting" }
@@ -192,7 +193,7 @@ export function useReadingSession(view: View, hashKey: string) {
       if (!p) return;
       pendingDelete.current = null;
       window.clearTimeout(p.timer);
-      void deleteReadingNote(p.session, p.note.id, keepalive)
+      void deleteReadingNote(p.session, p.note.id)
         .then(() => {
           pendingDeleteIds.current.delete(p.note.id);
         })
@@ -308,19 +309,10 @@ export function useReadingSession(view: View, hashKey: string) {
         key: hashKey,
       })) as SessionReply | undefined;
       if (!reply?.ok) {
-        setGate(
-          reply && !reply.ok && reply.reason === "needs_access"
-            ? {
-                kind: "needs_access",
-                message:
-                  "Lyrid needs your permission to show notes and answers here.",
-                restoring: false,
-              }
-            : {
-                kind: "inactive",
-                message: "Click Lyrid to work on this page again.",
-              },
-        );
+        setGate({
+          kind: "inactive",
+          message: "Click Lyrid to work on this page again.",
+        });
         return;
       }
       setGate({ kind: "ready", session: reply.session });
@@ -399,6 +391,10 @@ export function useReadingSession(view: View, hashKey: string) {
               });
             }
           } else if (msg.type === "showTab") setActiveTab(msg.tab);
+          else if (msg.type === "escape")
+            window.dispatchEvent(
+              new KeyboardEvent("keydown", { key: "Escape" }),
+            );
           else if (msg.type === "refresh" && sessionRef.current) {
             void loadReading(sessionRef.current, true);
           } else if (msg.type === "shown") setVisible(true);
@@ -423,10 +419,12 @@ export function useReadingSession(view: View, hashKey: string) {
     if (!articleId || typeof BroadcastChannel === "undefined") return;
     const ch = new BroadcastChannel(channelName(articleId, tabId));
     channelRef.current = ch;
+    onWriting((busy) => broadcast({ type: "writing", busy }));
     ch.onmessage = (e: MessageEvent<FrameSyncMessage>) => {
       const m = e.data;
       if (!m || typeof m !== "object") return;
       if (m.type === "reading") commit(m.reading, false);
+      else if (m.type === "writing") writingElsewhere(m.busy);
       else if (m.type === "tops" && view !== "margin") setTops(m.tops);
       else if (m.type === "open" && view === "margin") {
         setOpenRequest({ seq: ++seq.current, id: m.id });
@@ -438,7 +436,7 @@ export function useReadingSession(view: View, hashKey: string) {
       ch.close();
       if (channelRef.current === ch) channelRef.current = null;
     };
-  }, [articleId, commit, loadReading, tabId, view]);
+  }, [articleId, broadcast, commit, loadReading, tabId, view]);
 
   useEffect(() => {
     if (view !== "margin" || !reading) return;

@@ -64,6 +64,8 @@ for (const dependency of [
     license: "LICENSE.md",
   },
   { name: "Effect", package: "effect", license: "LICENSE" },
+  { name: "React", package: "react", license: "LICENSE" },
+  { name: "Lucide", package: "lucide-react", license: "LICENSE" },
 ]) {
   const directory = dirname(
     Bun.resolveSync(`${dependency.package}/package.json`, import.meta.dir),

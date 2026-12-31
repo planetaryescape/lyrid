@@ -23,7 +23,6 @@ type Grant = {
 const grants = new Map<string, Grant>();
 const inactive: SessionReply = {
   ok: false,
-  reason: "inactive",
   message: "Click Lyrid to work on this page again.",
 };
 

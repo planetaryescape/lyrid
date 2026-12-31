@@ -147,6 +147,15 @@ button:disabled {
   border: 0;
 }
 
+html[data-view="margin"] {
+  overflow: clip;
+}
+
+.summary-more .primary-btn {
+  align-self: flex-start;
+  margin-top: 10px;
+}
+
 .margin-root {
   position: relative;
   width: 100%;

@@ -21,7 +21,7 @@ export type ReadingSession = {
 export type SessionRequest = { type: "readingSession"; key: string };
 export type SessionReply =
   | { ok: true; session: ReadingSession }
-  | { ok: false; reason: "inactive" | "needs_access"; message: string };
+  | { ok: false; message: string };
 
 export type FrameKeyRequest = { type: "readingFrame"; view: View };
 export type FrameKeyReply = { ok: true; key: string } | { ok: false };
@@ -63,6 +63,7 @@ export type ToFrame =
   | { type: "start"; action: PassageAction; live: LivePassage }
   | { type: "showTab"; tab: PanelTab }
   | { type: "refresh" }
+  | { type: "escape" }
   | { type: "shown" }
   | { type: "hidden" };
 

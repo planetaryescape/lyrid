@@ -172,11 +172,12 @@ export function ReaderNoteCard({
           if (mountedRef.current) setCreatedId(newId);
         }
         savedRef.current = latest;
-        void clearDraft(articleId, place);
-        if (liveNew) void clearDraft(articleId, liveNew.place);
+        const settled = valueRef.current.trim() === latest;
+        if (settled) void clearDraft(articleId, place);
+        if (settled && liveNew) void clearDraft(articleId, liveNew.place);
         if (mountedRef.current) {
           setSavedBody(latest);
-          setSaveState("saved");
+          setSaveState(settled ? "saved" : "saving");
           setErrorMessage(null);
         }
       } catch (error) {
@@ -209,16 +210,14 @@ export function ReaderNoteCard({
   const flushSaveRef = useRef(flushSave);
   flushSaveRef.current = flushSave;
 
-  useEffect(
-    () => () => {
-      if (timerRef.current !== null) {
-        window.clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
-      flushSaveRef.current();
-    },
-    [],
-  );
+  useEffect(() => {
+    const leave = () => flushSaveRef.current();
+    window.addEventListener("pagehide", leave);
+    return () => {
+      window.removeEventListener("pagehide", leave);
+      leave();
+    };
+  }, []);
 
   const handleChange = (next: string) => {
     valueRef.current = next;

@@ -6,7 +6,8 @@ export type FrameSyncMessage =
   | { type: "reading"; reading: Reading }
   | { type: "tops"; tops: Record<string, number | null> }
   | { type: "open"; id: string }
-  | { type: "refetch" };
+  | { type: "refetch" }
+  | { type: "writing"; busy: boolean };
 
 export function channelName(articleId: string, tabId?: number): string {
   return tabId !== undefined

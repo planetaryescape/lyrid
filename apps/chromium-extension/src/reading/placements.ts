@@ -52,6 +52,10 @@ export class Placements {
     const passage = id && this.passages.get(id);
     decorate("emphasis", passage ? [passage.range] : []);
   }
+  glance(range: Range) {
+    decorate("emphasis", [range]);
+    setTimeout(() => this.emphasise(this.emphasis), 2500);
+  }
   async locate() {
     const version = ++this.version;
     const current = new Map(this.marks);

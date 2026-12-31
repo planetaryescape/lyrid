@@ -110,10 +110,11 @@ function EditableReply({
       try {
         await onUpdate(reply.id, latest);
         savedRef.current = latest;
-        void clearDraft(articleId, place);
+        const settled = valueRef.current.trim() === latest;
+        if (settled) void clearDraft(articleId, place);
         if (mountedRef.current) {
           setSavedBody(latest);
-          setSaveState("saved");
+          setSaveState(settled ? "saved" : "saving");
           setError(null);
         }
       } catch (err) {
@@ -130,16 +131,14 @@ function EditableReply({
   const flushRef = useRef(flush);
   flushRef.current = flush;
 
-  useEffect(
-    () => () => {
-      if (timerRef.current !== null) {
-        window.clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
-      flushRef.current();
-    },
-    [],
-  );
+  useEffect(() => {
+    const leave = () => flushRef.current();
+    window.addEventListener("pagehide", leave);
+    return () => {
+      window.removeEventListener("pagehide", leave);
+      leave();
+    };
+  }, []);
 
   return (
     <div className="reply-item">

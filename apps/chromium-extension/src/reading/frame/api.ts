@@ -14,6 +14,7 @@ import {
 } from "@lyrid/capture/reading";
 import { Result, Schema } from "effect";
 import type { ReadingSession } from "../bridge";
+import { readAfterWrites, write } from "./writes";
 
 export class ReadingApiError extends Error {
   readonly status: number;
@@ -29,10 +30,8 @@ const MAX_HISTORY_TURNS = 30;
 const MAX_KEPT_TURNS = 31;
 
 export function trimHistoryForAsk(turns: readonly Turn[]): Turn[] {
-  const sliced =
-    turns.length > MAX_HISTORY_TURNS
-      ? turns.slice(-MAX_HISTORY_TURNS)
-      : [...turns];
+  if (turns.length <= MAX_HISTORY_TURNS) return [...turns];
+  const sliced = turns.slice(-MAX_HISTORY_TURNS);
   while (sliced.length > 0 && sliced[0]?.role !== "user") {
     sliced.shift();
   }
@@ -56,7 +55,7 @@ async function call(
   path: string,
   method: string,
   fallback: string,
-  opts?: { body?: unknown; signal?: AbortSignal; keepalive?: boolean },
+  opts?: { body?: unknown; signal?: AbortSignal },
 ): Promise<Response> {
   const headers: Record<string, string> = {
     Authorization: `Bearer ${s.token}`,
@@ -66,18 +65,22 @@ async function call(
     headers["Content-Type"] = "application/json";
     body = JSON.stringify(opts.body);
   }
-  let res: Response;
-  try {
-    res = await fetch(urlFor(s, path), {
+  const changesReading =
+    method !== "GET" && path !== "/ask" && path !== "/lookups";
+  const request = () =>
+    fetch(urlFor(s, path), {
       method,
       headers,
       body,
       signal: opts?.signal,
-      keepalive: opts?.keepalive,
+      keepalive: changesReading && (body?.length ?? 0) < 16_000,
       credentials: "omit",
       redirect: "error",
       referrerPolicy: "no-referrer",
     });
+  let res: Response;
+  try {
+    res = await (changesReading ? write(request) : request());
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") throw err;
     throw new ReadingApiError(0, "network_error", fallback);
@@ -128,20 +131,18 @@ async function decode<A>(
   return parsed.success;
 }
 
-export const fetchReading = async (
-  s: ReadingSession,
-  signal?: AbortSignal,
-): Promise<Reading> =>
-  decode(
-    await call(
-      s,
-      "/reading",
-      "GET",
-      "Could not load reading tools for this page.",
-      { signal },
+export const fetchReading = (s: ReadingSession): Promise<Reading> =>
+  readAfterWrites(async () =>
+    decode(
+      await call(
+        s,
+        "/reading",
+        "GET",
+        "Could not load reading tools for this page.",
+      ),
+      readingSchema,
+      "Lyrid returned unexpected reading data.",
     ),
-    readingSchema,
-    "Lyrid returned unexpected reading data.",
   );
 
 export async function streamAsk(
@@ -285,17 +286,12 @@ export const updateReadingNote = async (
     "Could not read the updated note.",
   );
 
-export const deleteReadingNote = async (
-  s: ReadingSession,
-  noteId: string,
-  keepalive = false,
-) => {
+export const deleteReadingNote = async (s: ReadingSession, noteId: string) => {
   await call(
     s,
     `/reading-notes/${encodeURIComponent(noteId)}`,
     "DELETE",
     "Could not delete that note.",
-    { keepalive },
   );
 };
 
