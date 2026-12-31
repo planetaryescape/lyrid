@@ -46,7 +46,15 @@ const keepInputSchema = z.union([
       passage: passage.optional(),
       question: z.string().optional(),
       turns: z.array(turn).min(1).max(31),
-      replaces: z.array(z.string()).max(10).optional(),
+      replaces: z
+        .array(
+          z.object({
+            answer: z.number().int().min(1).max(31),
+            content: z.string(),
+          }),
+        )
+        .max(10)
+        .optional(),
       model: z.string().max(200).optional(),
     })
     .refine(

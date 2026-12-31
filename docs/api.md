@@ -332,7 +332,7 @@ For a follow-up, include up to 30 earlier turns in `history`. Each turn has a `r
 
 To keep an answer, send `answerId`, `mode` and 1 to 31 `turns` to `POST /kept`. Include the original `passage` and `question` when available. You can send the response header value as `model` (up to 200 characters). Storage limits in UTF-8 bytes are 32,000 for the selection, 16,000 for the question, 512 for the model and 256,000 for the JSON turns.
 
-To add a follow-up to a kept answer, send the same `answerId` with the whole conversation. To replace the last answer, for example after the reader asks for it again, also send `replaces`: up to 10 complete answers that Lyrid may hold in that place now. These are the answer that your app last read or saved, and any later answer whose save got no reply. Lyrid replaces the stored answer only when it is one of them.
+To add a follow-up to a kept answer, send the same `answerId` with the whole conversation. To replace the last answer, for example after the reader asks for it again, also send `replaces`: up to 10 answers that may be the last one in Lyrid now. These are the last answer that your app read or saved, and each later one whose save got no reply. Give each as `{ "answer": 2, "content": "…" }`, where `answer` is its place among the answers, from 1, and `content` is its complete text. Lyrid replaces the stored answer only when both match.
 
 Lyrid returns `409 answer_changed` when your turns would replace a follow-up or an answer that you did not send, or when they start with a different question. Read the kept answer again, then add your turns to it.
 

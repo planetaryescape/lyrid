@@ -1,4 +1,8 @@
-import { type PassageInput, turnSchema } from "@lyrid/capture/reading";
+import {
+  type PassageInput,
+  storedAnswerSchema,
+  turnSchema,
+} from "@lyrid/capture/reading";
 import { Option, Schema } from "effect";
 
 export interface SessionStorageArea {
@@ -79,7 +83,7 @@ const storedConversationSchema = Schema.Struct({
   turns: Schema.Array(
     Schema.Struct({ role: turnSchema.fields.role, content: Schema.String }),
   ),
-  known: Schema.Array(Schema.String),
+  known: Schema.Array(storedAnswerSchema),
   unsaved: Schema.Boolean,
 });
 export type StoredArticleConversation = typeof storedConversationSchema.Type;

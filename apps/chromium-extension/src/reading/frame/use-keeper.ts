@@ -1,4 +1,9 @@
-import type { KeepInput, KeptAnswer, Turn } from "@lyrid/capture/reading";
+import type {
+  KeepInput,
+  KeptAnswer,
+  StoredAnswer,
+  Turn,
+} from "@lyrid/capture/reading";
 import { useMemo, useRef, useState } from "react";
 import type { ReadingSession } from "../bridge";
 import { keepItem, ReadingApiError, removeKept } from "./api";
@@ -19,7 +24,7 @@ export interface KeepStatus {
   busy: boolean;
   unsaved: boolean;
   failure: KeepFailure | null;
-  known: readonly string[];
+  known: readonly StoredAnswer[];
 }
 
 interface Job {
@@ -68,20 +73,16 @@ function joinTurns(turns: readonly Turn[]) {
   return joined;
 }
 
-export const lastAnswer = (turns: readonly Turn[]) =>
-  joinTurns(turns).at(-1)?.content ?? "";
+export function lastAnswer(turns: readonly Turn[]): StoredAnswer {
+  const answers = joinTurns(turns).filter(({ role }) => role === "assistant");
+  return { answer: answers.length, content: answers.at(-1)?.content ?? "" };
+}
 
-export function continuesTurns(
-  local: readonly Turn[],
-  stored: readonly Turn[],
-  known: readonly string[],
-) {
+export function extendsTurns(local: readonly Turn[], stored: readonly Turn[]) {
   const turns = joinTurns(answered(local));
   return joinTurns(stored).every(
-    ({ role, content }, i, { length }) =>
-      turns[i]?.role === role &&
-      (turns[i].content === content ||
-        (i === length - 1 && known.includes(content))),
+    ({ role, content }, i) =>
+      turns[i]?.role === role && turns[i].content === content,
   );
 }
 
@@ -115,7 +116,7 @@ export function useKeeper(
   const [statuses, setStatuses] = useState<Record<string, KeepStatus>>({});
   const jobs = useRef(new Map<string, Job>());
   const unsaved = useRef(new Map<string, AnswerInput>());
-  const known = useRef(new Map<string, readonly string[]>());
+  const known = useRef(new Map<string, readonly StoredAnswer[]>());
   const latest = useRef({ session, ctrl, onFailure });
   latest.current = { session, ctrl, onFailure };
 
@@ -149,11 +150,17 @@ export function useKeeper(
             if (!input || input === job.stored) break;
             const answer = lastAnswer(input.turns);
             const [first, ...others] = known.current.get(id) ?? [];
-            const replaces =
-              first === undefined
-                ? []
-                : [first, ...others.slice(1 - MAX_REPLACES)];
-            known.current.set(id, [...new Set([...replaces, answer])]);
+            const replaces = first
+              ? [first, ...others.slice(1 - MAX_REPLACES)]
+              : [];
+            known.current.set(id, [
+              ...replaces.filter(
+                (entry) =>
+                  entry.answer !== answer.answer ||
+                  entry.content !== answer.content,
+              ),
+              answer,
+            ]);
             reportBusy(id, job);
             job.row = await keepItem(session, { ...input, replaces });
             job.stored = input;
@@ -217,7 +224,7 @@ export function useKeeper(
     return {
       keep: (input: AnswerInput) => want(input.answerId, "keep", input),
       remove: (id: string) => want(id, "remove", null),
-      know: (id: string, answers: readonly string[]) => {
+      know: (id: string, answers: readonly StoredAnswer[]) => {
         if (jobs.current.has(id) || unsaved.current.has(id)) return;
         known.current.set(id, answers);
         report(id, IDLE);

@@ -17,6 +17,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PanelTab, ReadingSession } from "../bridge";
 import {
   conversationFull,
+  cutOffTurns,
   prepareAskTurns,
   ReadingApiError,
   streamAsk,
@@ -54,7 +55,7 @@ import { useDraft } from "./use-draft";
 import {
   type AnswerInput,
   answerKey,
-  continuesTurns,
+  extendsTurns,
   hasAnswer,
   keptFor,
   lastAnswer,
@@ -269,9 +270,7 @@ export function PanelView({
         if (!active || !saved) return;
         const kept = keptRow(saved.answerId);
         const current =
-          !kept ||
-          saved.unsaved ||
-          continuesTurns(saved.turns, kept.turns, saved.known);
+          !kept || saved.unsaved || extendsTurns(saved.turns, kept.turns);
         setAskAnswerId(saved.answerId);
         setAskTurns([...(current ? saved.turns : kept.turns)]);
         knowAnswer(
@@ -416,10 +415,8 @@ export function PanelView({
             ? { role: "assistant" as const, content: accumulated }
             : turn,
         );
-      const storeIfKept = () => {
-        if (accumulated.trim())
-          keeper.follow(articleInput(answerId, conversation()));
-      };
+      const storeIfKept = () =>
+        keeper.follow(articleInput(answerId, conversation()));
       try {
         await streamAsk(
           session,
@@ -450,13 +447,14 @@ export function PanelView({
         setAskTurns(conversation());
         setAskStreaming(false);
         ctrl.announce("Answer ready");
-        storeIfKept();
+        if (accumulated.trim()) storeIfKept();
       } catch (error) {
         if (askEpochRef.current !== epoch) return;
         setAskStreaming(false);
-        if (retry && !accumulated.trim()) setAskTurns(before);
+        const turns = cutOffTurns(before, conversation(), retry);
+        setAskTurns(turns);
         if (error instanceof DOMException && error.name === "AbortError") {
-          storeIfKept();
+          if (accumulated.trim() && turns !== before) storeIfKept();
           return;
         }
         if (ctrl.handleApiError(error, session.readUrl)) return;

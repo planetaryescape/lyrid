@@ -86,7 +86,7 @@ describe("reading frame draft survival", () => {
     const newer = {
       answerId: "ans_1",
       turns: [{ role: "user" as const, content: "And the weakest?" }],
-      known: ["That teams grow ¶2."],
+      known: [{ answer: 1, content: "That teams grow ¶2." }],
       unsaved: true,
     };
     await writeArticleConversation("art_1", newer, {

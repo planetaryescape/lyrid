@@ -208,6 +208,12 @@ export const noteInputSchema = Schema.Struct({
 });
 export type NoteInput = typeof noteInputSchema.Type;
 
+export const storedAnswerSchema = Schema.Struct({
+  answer: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 31 })),
+  content: Schema.String,
+});
+export type StoredAnswer = typeof storedAnswerSchema.Type;
+
 export const keepInputSchema = Schema.Union([
   Schema.Struct({ marginNoteId: id }),
   Schema.Struct({
@@ -217,7 +223,7 @@ export const keepInputSchema = Schema.Union([
     question: Schema.optionalKey(Schema.String),
     turns: Schema.Array(turnSchema).check(Schema.isBetweenLength(1, 31)),
     replaces: Schema.optionalKey(
-      Schema.Array(Schema.String).check(Schema.isMaxLength(10)),
+      Schema.Array(storedAnswerSchema).check(Schema.isMaxLength(10)),
     ),
     model: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(200))),
   }),

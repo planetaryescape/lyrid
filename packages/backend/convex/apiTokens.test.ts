@@ -1244,7 +1244,10 @@ describe("reading on the original page", () => {
       });
     const long = "a".repeat(12_500);
     const parts = [long.slice(0, 12_000), long.slice(12_000)];
-    const explain = async (answers: string[], replaces?: string[]) =>
+    const explain = async (
+      answers: string[],
+      replaces?: { answer: number; content: string }[],
+    ) =>
       (
         await call("POST", "kept", {
           answerId: "long",
@@ -1257,11 +1260,16 @@ describe("reading on the original page", () => {
       turns: answers.map((answer) => said("assistant", answer)),
     });
     expect(await explain(parts)).toMatchObject(stored(parts));
-    for (const seen of [undefined, ["Older."]])
+    const replaced = { answer: 1, content: long };
+    for (const seen of [
+      undefined,
+      [{ ...replaced, content: "Older." }],
+      [{ ...replaced, answer: 2 }],
+    ])
       expect(await explain(["Shorter."], seen)).toMatchObject({
         code: "answer_changed",
       });
-    expect(await explain(["Shorter."], ["Older.", long])).toMatchObject(
+    expect(await explain(["Shorter."], [replaced])).toMatchObject(
       stored(["Shorter."]),
     );
     expect((await follow("first tab?")).status).toBe(201);

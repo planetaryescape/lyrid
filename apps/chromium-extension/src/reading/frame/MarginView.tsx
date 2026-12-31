@@ -16,6 +16,7 @@ import {
 import type { ReadingSession, Rect } from "../bridge";
 import { AnswerCard, type LiveAnswerState } from "./AnswerCard";
 import {
+  cutOffTurns,
   prepareAskTurns,
   ReadingApiError,
   recordLookup,
@@ -237,10 +238,8 @@ export function MarginView({
             ? { role: "assistant" as const, content: accumulated }
             : turn,
         );
-      const storeIfKept = () => {
-        if (accumulated.trim())
-          keeper.follow(answerInput(target, conversation()));
-      };
+      const storeIfKept = () =>
+        keeper.follow(answerInput(target, conversation()));
       try {
         await streamAsk(
           session,
@@ -256,7 +255,11 @@ export function MarginView({
             onChunk: (chunk) => {
               if (streamEpochs.current.get(answerIdKey) !== epoch) return;
               accumulated += chunk;
-              if (accumulated.trim()) retriedTurns.current.delete(answerIdKey);
+              if (
+                cutOffTurns(target.turns, conversation(), retry) !==
+                target.turns
+              )
+                retriedTurns.current.delete(answerIdKey);
               setLiveAnswers((prev) =>
                 prev.map((item) => {
                   if (item.id !== answerIdKey) return item;
@@ -290,14 +293,14 @@ export function MarginView({
             sense: accumulated.trim(),
           });
         }
-        storeIfKept();
+        if (accumulated.trim()) storeIfKept();
       } catch (error) {
         if (streamEpochs.current.get(answerIdKey) !== epoch) return;
-        if (retry && !accumulated.trim())
-          changeAnswer(answerIdKey, { turns: target.turns });
+        const turns = cutOffTurns(target.turns, conversation(), retry);
+        changeAnswer(answerIdKey, { turns });
         if (error instanceof DOMException && error.name === "AbortError") {
           changeAnswer(answerIdKey, { phase: "done" });
-          storeIfKept();
+          if (accumulated.trim() && turns !== target.turns) storeIfKept();
           return;
         }
         if (ctrl.handleApiError(error, session.readUrl)) return;
@@ -850,7 +853,7 @@ export function MarginView({
     const activeEntry = openKey
       ? (entries.find((e) => e.key === openKey) ?? null)
       : null;
-    const maxHeight = Math.max(256, Math.round(surface.viewportHeight * 0.6));
+    const maxHeight = Math.floor(surface.viewportHeight * 0.6);
     return (
       <div ref={rootRef} className="popover-root" style={{ maxHeight }}>
         {activeEntry && (
