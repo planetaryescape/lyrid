@@ -28,7 +28,7 @@ No native implementation is provided here.
 `resolveReader(discoveredServer, redactedJwt)` uses Convex 1.46.0 to query
 `auth:currentReader`, then `readerBootstrap:readerKey` only after admission.
 It returns `Option<AdmittedReader>` containing the branded `readerId` and
-`isOwner`, matching the shape expected by #272's `PrivateAuthTransport.resolveReader`.
+`isOwner`, using the shared definitions in `identity/ReaderModels.ts`.
 Email and name are decoded but not returned.
 
 `None` means the backend reported no admitted reader. `IdentityRefused` means
@@ -42,9 +42,26 @@ SDK logging is disabled.
 Each resolution owns a new SDK client and abort controller. Interruption aborts
 the supplied transport and discards completion; finalization clears the client's
 credential. There is no retry or token renewal. AuthSession remains responsible
-for renewal, revocation handling and server/account/epoch fencing. A future
-composition adapter must map these identity failures to #272's auth failures.
+for renewal, revocation handling and server/account/epoch fencing.
 
-Synthetic tests establish SDK request compatibility, cancellation signaling and
-per-operation isolation. They do not establish native URLSession isolation,
+`makePrivateAuthTransportLayer` in `auth/AuthTransport.ts` supplies reader
+resolution alongside the caller's private auth HTTP and storage operations.
+Provide `ReaderIdentityLayer` and its `PrivateIdentityTransport` to that layer,
+then provide it to `makeAuthSessionLayer`. This does not wire the application or
+supply native HTTP, cookies or storage.
+
+The adapter maps explicit refusal to `SessionRevoked(reader_refused)`, a dropped
+connection to `AuthOffline(network)`, and HTTP errors to
+`AuthProtocolError(http_status)` with the status retained. Unavailable transport
+is `AuthProtocolError(transport_unavailable)`, not offline access or revocation.
+Malformed SDK envelopes and reader payloads become `AuthProtocolError(malformed)`;
+oversize replies retain `too_large`. An absent reader remains `None`, which
+AuthSession treats as reader refusal. Only refusal clears credentials and the
+offline unlock hint. Other resolution failures preserve them.
+
+Synthetic tests establish SDK request compatibility, cancellation signaling,
+per-operation isolation and AuthSession sign-in, fresh-session restoration,
+token acquisition and sign-out through the real ReaderIdentity/Convex client.
+The auth lifecycle cases inject transport responses without global fetch or
+network access. They do not establish native URLSession isolation,
 redirect handling, cookie storage, Keychain behavior or on-device execution.
