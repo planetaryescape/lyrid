@@ -1,7 +1,18 @@
 import { expect, it } from "@effect/vitest";
 import { Native } from "@effect/ui-native";
 import { makeNativeAuthTransport } from "../src/auth/NativeAuthTransport";
-import { sessionHandleFor } from "../src/auth/AuthModels";
+import {
+  NATIVE_OFFLINE_READER_MODULE_NAME,
+  NATIVE_OFFLINE_READER_PROTOCOL_VERSION,
+  NativeOfflineReaderStoreLive,
+  OfflineReaderStore,
+} from "../src/auth/NativeOfflineReaderStore";
+import {
+  OfflineReaderSnapshot,
+  ReaderId,
+  SessionHandle,
+  sessionHandleFor,
+} from "../src/auth/AuthModels";
 import { parseMobileServerConfig } from "../src/discovery/MobileServerConfig";
 import {
   Duration,
@@ -24,7 +35,10 @@ import {
   makeServerDiscoveryLayer,
   ServerDiscovery,
 } from "../src/discovery/ServerDiscovery";
-import { parseServerOrigin } from "../src/discovery/ServerOrigin";
+import {
+  parseServerOrigin,
+  sessionContainerKey,
+} from "../src/discovery/ServerOrigin";
 import { DiscoveryTransport } from "../src/discovery/DiscoveryTransport";
 import {
   makePrivateAuthTransportLayer,
@@ -132,6 +146,88 @@ it.live("exports fixed native auth spans without native failure details", () =>
     expect(serialized).not.toContain(secret);
     expect(serialized).not.toContain("synthetic-native-private.example.test");
   }),
+);
+
+it.live(
+  "exports fixed offline reader snapshot spans without handles, origins, reader ids, or native failure details",
+  () =>
+    Effect.gen(function* () {
+      const host = "synthetic-offline-private.example.test";
+      const secret = "synthetic-offline-store-private-path";
+      const readerId = ReaderId.make("synthetic-private-offline-reader");
+      const origin = yield* parseServerOrigin(`https://${host}`);
+      const handle = SessionHandle.make(sessionContainerKey(origin));
+      const snapshot = OfflineReaderSnapshot.make({
+        serverOrigin: origin,
+        sessionHandle: handle,
+        readerId,
+        isOwner: true,
+        lastVerifiedAtMs: 1_700_000_000_000,
+      });
+      const device: Native.Device = {
+        os: "ios",
+        module: (name) =>
+          name === NATIVE_OFFLINE_READER_MODULE_NAME
+            ? {
+                readOfflineReader: async () => {
+                  throw new Error(secret);
+                },
+                writeOfflineReader: async () => ({
+                  version: NATIVE_OFFLINE_READER_PROTOCOL_VERSION,
+                  kind: "ok",
+                }),
+                clearOfflineReader: async () => ({
+                  version: NATIVE_OFFLINE_READER_PROTOCOL_VERSION,
+                  kind: "ok",
+                }),
+              }
+            : undefined,
+        on: () => () => {},
+        blur() {},
+        color: (value) => value,
+      };
+      const deliveries = yield* captureOtlp(
+        Effect.gen(function* () {
+          const store = yield* OfflineReaderStore;
+          yield* store.writeOfflineReader(handle, snapshot);
+          yield* Effect.exit(store.readOfflineReader(handle));
+          yield* store.clearOfflineReader(handle);
+        }).pipe(
+          Effect.annotateSpans({
+            "offline.handle": handle,
+            "offline.reader": readerId,
+          }),
+          Effect.provide(
+            NativeOfflineReaderStoreLive.pipe(
+              Layer.provide(Layer.succeed(Native.Device, device)),
+            ),
+          ),
+        ),
+      );
+      const traces = deliveries
+        .filter((entry) => entry.url.endsWith("/v1/traces"))
+        .map((entry) => entry.body)
+        .join("\n");
+      for (const name of [
+        "OfflineReaderStore.write",
+        "OfflineReaderStore.read",
+        "OfflineReaderStore.clear",
+      ]) {
+        expect(traces).toContain(`"name":"${name}"`);
+      }
+      const serialized = JSON.stringify(deliveries);
+      for (const forbidden of [
+        host,
+        origin,
+        handle,
+        readerId,
+        secret,
+        "offline.handle",
+        "offline.reader",
+      ]) {
+        expect(serialized).not.toContain(forbidden);
+      }
+    }).pipe(Effect.scoped),
 );
 
 it.live(
