@@ -29,6 +29,7 @@ export async function POST(request: Request) {
   try {
     const created = await client.action(api.apiTokens.create, {
       name: TOKEN_NAME,
+      reading: true,
     });
     return Response.json({ token: created.token }, { headers: NO_STORE });
   } catch (error) {

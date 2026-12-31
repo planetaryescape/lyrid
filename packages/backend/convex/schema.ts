@@ -667,6 +667,7 @@ export default defineSchema({
     createdAt: v.number(),
   })
     .index("by_article", ["articleId"])
+    .index("by_articleId_and_wasDismissed", ["articleId", "wasDismissed"])
     .index("by_article_and_unitIndex", ["articleId", "unitIndex"])
     .index("by_user", ["userId"])
     // Which annotations point at a vault note, by its file so reindexing keeps them (idea graph)
@@ -1558,6 +1559,11 @@ export default defineSchema({
     .index("by_article_and_unitIndex", ["articleId", "unitIndex"])
     .index("by_user", ["userId"])
     .index("by_user_kept", ["userId", "keptAt"])
+    .index("by_userId_and_articleId_and_keptAt", [
+      "userId",
+      "articleId",
+      "keptAt",
+    ])
     // The latest edit, for the reading-alongside fingerprint
     .index("by_user_updatedAt", ["userId", "updatedAt"])
     .searchIndex("search_selection", {
@@ -1963,6 +1969,7 @@ export default defineSchema({
   // Personal API tokens other apps use to send articles in and read highlights
   // back. Only the SHA-256 of a token is stored; the reader sees it once.
   apiTokens: defineTable({
+    scopes: v.optional(v.array(v.string())),
     userId: v.string(),
     name: v.string(),
     hash: v.string(),

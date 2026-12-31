@@ -1,9 +1,9 @@
 "use node";
-import { ConvexError, v } from "convex/values";
+import { ConvexError, type ObjectType, v } from "convex/values";
 import { z } from "zod";
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
-import { type ActionCtx, action } from "../functions";
+import { type ActionCtx, action, internalAction } from "../functions";
 import { NO_PROVIDER_MESSAGE } from "../lib/providers";
 import { readTogether } from "../lib/readingPanel";
 import { loadReaderAI } from "../lib/router";
@@ -311,39 +311,71 @@ export const generate = action({
       );
     }
 
-    try {
-      const written = study
-        ? await writeSummary(
-            ctx,
-            ctx.readerId,
-            args.paragraphs,
-            `${study.title} — World English Bible study source`,
-          )
-        : await sharedSummary(ctx, {
-            userId: ctx.readerId,
-            articleId: args.articleId,
-            paragraphs: args.paragraphs,
-            redo: claim.redo,
-          });
-      const saved = await ctx.runMutation(internal.summaries.save, {
+    await generateClaimed(
+      ctx,
+      {
         userId: ctx.readerId,
         articleId: args.articleId,
-        ...written.summary,
-        model: written.model,
-        commentaryId: written.commentaryId,
-        generation: { run: claim.run },
-      });
-      if (!saved)
-        throw new ConvexError(
-          "Article changed while summarising. Reload and try again.",
-        );
-    } catch (error) {
-      await ctx.runMutation(internal.summaries.failFull, {
-        userId: ctx.readerId,
-        articleId: args.articleId,
+        paragraphs: args.paragraphs,
         run: claim.run,
-      });
-      throw error;
-    }
+        redo: claim.redo,
+      },
+      study?.title,
+    );
   },
 });
+
+const claimedArgs = {
+  userId: v.string(),
+  articleId: v.id("articles"),
+  paragraphs: v.array(v.string()),
+  run: v.number(),
+  redo: v.boolean(),
+};
+
+export const generateForPage = internalAction({
+  args: claimedArgs,
+  handler: (ctx, args) => generateClaimed(ctx, args),
+});
+
+async function generateClaimed(
+  ctx: ActionCtx,
+  args: ObjectType<typeof claimedArgs>,
+  studyTitle?: string,
+): Promise<void> {
+  try {
+    const written =
+      studyTitle !== undefined
+        ? await writeSummary(
+            ctx,
+            args.userId,
+            args.paragraphs,
+            `${studyTitle} — World English Bible study source`,
+          )
+        : await sharedSummary(ctx, {
+            userId: args.userId,
+            articleId: args.articleId,
+            paragraphs: args.paragraphs,
+            redo: args.redo,
+          });
+    const saved = await ctx.runMutation(internal.summaries.save, {
+      userId: args.userId,
+      articleId: args.articleId,
+      ...written.summary,
+      model: written.model,
+      commentaryId: written.commentaryId,
+      generation: { run: args.run },
+    });
+    if (!saved)
+      throw new ConvexError(
+        "Article changed while summarising. Reload and try again.",
+      );
+  } catch (error) {
+    await ctx.runMutation(internal.summaries.failFull, {
+      userId: args.userId,
+      articleId: args.articleId,
+      run: args.run,
+    });
+    throw error;
+  }
+}

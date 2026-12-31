@@ -28,6 +28,7 @@ export function ApiTokens() {
   const tokens = useQuery(api.apiTokens.list, {});
   const create = useAction(api.apiTokens.create);
   const revoke = useMutation(api.apiTokens.revoke);
+  const [reading, setReading] = useState(false);
   const [name, setName] = useState("");
   const [created, setCreated] = useState<{ name: string; token: string }>();
   const [copied, setCopied] = useState(false);
@@ -38,7 +39,7 @@ export function ApiTokens() {
   return (
     <SettingsSection
       title="Sending from other apps"
-      description="A token lets another app save articles, highlight passages and add notes. It can read your highlights and check save status. Your note text stays private."
+      description="A token lets another app save articles, highlight passages and add notes. It can read your highlights and check save status."
     >
       {created && (
         <div className="rounded-md bg-[var(--reader-chip)] p-4">
@@ -83,10 +84,11 @@ export function ApiTokens() {
           setBusy(true);
           setError("");
           try {
-            const { token } = await create({ name });
+            const { token } = await create({ name, reading });
             setCreated({ name: name.trim(), token });
             setCopied(false);
             setName("");
+            setReading(false);
           } catch (err) {
             setError(
               err instanceof ConvexError && typeof err.data === "string"
@@ -122,6 +124,18 @@ export function ApiTokens() {
             {busy ? "Creating…" : "Create token"}
           </button>
         </div>
+        <label className="mt-3 flex items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            className="mt-1"
+            checked={reading}
+            disabled={busy}
+            onChange={(event) => setReading(event.target.checked)}
+          />
+          Allow this app to read, edit and delete notes, marks and saved answers
+          on your articles. It can ask questions and request summaries and
+          margin notes through your connected service.
+        </label>
       </form>
       {error && (
         <p id={errorId} role="alert" className="text-sm text-[var(--danger)]">
@@ -134,7 +148,8 @@ export function ApiTokens() {
             <div className="min-w-0 text-sm">
               <span className="font-medium">{token.name}</span>
               <p className="text-[13px] text-[var(--reader-muted)]">
-                ending {token.last4} · created {when(token.createdAt)}
+                {token.reading && "Reading access · "}ending {token.last4} ·
+                created {when(token.createdAt)}
                 {token.lastUsedAt
                   ? ` · last used ${when(token.lastUsedAt)}`
                   : " · not used yet"}

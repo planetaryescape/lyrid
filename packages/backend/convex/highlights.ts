@@ -1,5 +1,5 @@
 import { paginationOptsValidator } from "convex/server";
-import { v } from "convex/values";
+import { type ObjectType, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
@@ -218,16 +218,24 @@ export const create = mutation({
   },
 });
 
+const setColorArgs = { highlightId: v.id("highlights"), color: markColor };
+
 export const setColor = mutation({
-  args: { highlightId: v.id("highlights"), color: markColor },
-  handler: async (ctx, args) => {
-    const row = await ctx.db.get("highlights", args.highlightId);
-    if (row?.userId !== ctx.readerId) throw missing(HIGHLIGHT_NOT_FOUND);
-    if (!colorFitsKind(row.kind, args.color))
-      throw new Error("That colour is not for this kind of mark");
-    await ctx.db.patch("highlights", args.highlightId, { color: args.color });
-  },
+  args: setColorArgs,
+  handler: (ctx, args) => setColorForReader(ctx, ctx.readerId, args),
 });
+
+export async function setColorForReader(
+  ctx: MutationCtx,
+  readerId: string,
+  args: ObjectType<typeof setColorArgs>,
+) {
+  const row = await ctx.db.get("highlights", args.highlightId);
+  if (row?.userId !== readerId) throw missing(HIGHLIGHT_NOT_FOUND);
+  if (!colorFitsKind(row.kind, args.color))
+    throw new Error("That colour is not for this kind of mark");
+  await ctx.db.patch("highlights", args.highlightId, { color: args.color });
+}
 
 // Legacy rows carry vectors and may predate text limits. Bound both dimensions.
 const STAMP_BATCH = 32;
@@ -250,7 +258,7 @@ function legacyDefaultFor(
 /** Cached clients do not have the new fallback hook. Expose the canonical
  * colour as soon as chosen, without pretending all physical rows are stamped.
  * Once every loaded row is explicit, steady-state reads need no metadata. */
-async function presentLegacyColors(
+export async function presentLegacyColors(
   ctx: Pick<QueryCtx, "db">,
   userId: string,
   rows: Doc<"highlights">[],
@@ -473,26 +481,34 @@ export const clearStoredColour = internalMutation({
   },
 });
 
+const removeArgs = { highlightId: v.id("highlights") };
+
 export const remove = mutation({
-  args: { highlightId: v.id("highlights") },
-  handler: async (ctx, args) => {
-    const row = await ctx.db.get("highlights", args.highlightId);
-    if (row?.userId !== ctx.readerId) throw missing(HIGHLIGHT_NOT_FOUND);
-    await ctx.db.delete("highlights", args.highlightId);
-    // Only marks that started in Lyrid are removed from Reader; deleting an
-    // imported Reader highlight here never deletes it there
-    if (row.readerHighlightId && row.source !== "reader") {
-      await ctx.scheduler.runAfter(
-        0,
-        internal.actions.readwiseSync.deleteHighlight,
-        {
-          userId: row.userId,
-          readerHighlightId: row.readerHighlightId,
-        },
-      );
-    }
-  },
+  args: removeArgs,
+  handler: (ctx, args) => removeForReader(ctx, ctx.readerId, args),
 });
+
+export async function removeForReader(
+  ctx: MutationCtx,
+  readerId: string,
+  args: ObjectType<typeof removeArgs>,
+) {
+  const row = await ctx.db.get("highlights", args.highlightId);
+  if (row?.userId !== readerId) throw missing(HIGHLIGHT_NOT_FOUND);
+  await ctx.db.delete("highlights", args.highlightId);
+  // Only marks that started in Lyrid are removed from Reader; deleting an
+  // imported Reader highlight here never deletes it there
+  if (row.readerHighlightId && row.source !== "reader") {
+    await ctx.scheduler.runAfter(
+      0,
+      internal.actions.readwiseSync.deleteHighlight,
+      {
+        userId: row.userId,
+        readerHighlightId: row.readerHighlightId,
+      },
+    );
+  }
+}
 
 export const getByIdInternal = internalQuery({
   args: { highlightId: v.id("highlights") },

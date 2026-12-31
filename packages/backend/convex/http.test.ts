@@ -108,6 +108,73 @@ function sse(lines: string[]) {
 }
 
 describe("companion HTTP streaming", () => {
+  it("places a page selection against saved text and charges the shared answer budget", async () => {
+    const { t, reader, readerLibraryId } = await secondReaderTest(modules);
+    const { token } = await reader.action(api.apiTokens.create, {
+      name: "Page",
+      reading: true,
+    });
+    const articleId = await t.run((ctx) =>
+      ctx.db.insert("articles", {
+        userId: readerLibraryId,
+        guid: "stream",
+        title: "A story",
+        url: "https://example.org/story",
+        content: "A bell. First a bell, then a bell again.",
+        contentHtml: "<p>A bell.</p><p>First a bell, then a bell again.</p>",
+        annotationStatus: "annotated",
+        extractionStatus: "extracted",
+        createdAt: Date.now(),
+      }),
+    );
+    const ask = (text: string) =>
+      t.fetch(`/api/v1/articles/${articleId}/ask`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          mode: "explain",
+          passage: { text, prefix: "then a", suffix: "again." },
+          sentence: "First a bell, then a bell again.",
+        }),
+      });
+    const missing = await ask("bell");
+    expect(missing.status).toBe(409);
+    expect(await missing.json()).toMatchObject({ code: "no_service" });
+    await saveTestCredential(t, readerLibraryId, "openrouter", "fixture-key");
+    const prompts: string[] = [];
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      prompts.push(
+        JSON.parse(String(init.body))
+          .messages.map((m: { content: string }) => m.content)
+          .join("\n"),
+      );
+      return sse(['{"choices":[{"delta":{"content":"A sound."}}]}', "[DONE]"]);
+    });
+    const answer = await ask("bell");
+    expect(await answer.text()).toBe("A sound.");
+    expect(answer.headers.get("X-Companion-Model")).toBeTruthy();
+    expect(prompts[0]).toContain('<highlighted_passage paragraph="¶2">');
+    expect(prompts[0]).toContain(
+      'First a bell, then a bell again." (occurrence 2',
+    );
+    expect(await (await ask("not in the saved text")).text()).toBe("A sound.");
+    expect(prompts[1]).toContain("<highlighted_passage>");
+    await t.run(async (ctx) => {
+      const budget = await ctx.db
+        .query("readerLimits")
+        .withIndex("by_userId_and_bucket", (q) =>
+          q.eq("userId", readerLibraryId).eq("bucket", "ai"),
+        )
+        .unique();
+      expect(budget?.count).toBe(3);
+      if (budget) await ctx.db.patch(budget._id, { count: 30 });
+    });
+    const limited = await ask("bell");
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get("Retry-After")).toBe("60");
+    expect(prompts).toHaveLength(2);
+  });
+
   it("never sends another reader's selection to a dictionary service", async () => {
     const { t, owner, reader, readerLibraryId } =
       await secondReaderTest(modules);

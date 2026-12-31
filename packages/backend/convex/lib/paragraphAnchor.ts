@@ -243,9 +243,16 @@ export function anchorQuoteInHtml(
   quote: string,
   options: { prefix?: string; suffix?: string; requireUnique?: boolean } = {},
 ): AnchoredQuote | null {
+  return anchorQuoteInParagraphs(extractParagraphs(html), quote, options);
+}
+
+export function anchorQuoteInParagraphs(
+  paragraphs: readonly string[],
+  quote: string,
+  options: { prefix?: string; suffix?: string; requireUnique?: boolean } = {},
+): AnchoredQuote | null {
   const target = normalizeQuoteText(quote);
   if (!target) return null;
-  const paragraphs = extractParagraphs(html);
   if (paragraphs.length === 0) return null;
 
   const prefix = normalizeQuoteText(options.prefix ?? "");

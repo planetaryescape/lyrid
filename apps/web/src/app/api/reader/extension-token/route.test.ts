@@ -51,6 +51,7 @@ describe("the extension's connect route", () => {
     expect(convex.setAuth).toHaveBeenCalledWith("session-jwt");
     expect(convex.action).toHaveBeenCalledWith(expect.anything(), {
       name: "Chrome extension",
+      reading: true,
     });
     expect(response.headers.get("Cache-Control")).toBe("no-store");
   });
