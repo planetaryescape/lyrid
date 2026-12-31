@@ -1,4 +1,4 @@
-import { Effect, Schema } from "effect";
+import { Effect, Match, Schema } from "effect";
 import {
   Annotation,
   AnswerThread,
@@ -31,6 +31,14 @@ export class StoryCodecError extends Schema.TaggedError<
   StoryCodecError,
   { readonly brand: unique symbol }
 >()("StoryCodecError", {
+  message: Schema.String,
+}) {}
+
+export class UnsupportedLibraryRevision extends Schema.TaggedError<
+  UnsupportedLibraryRevision,
+  { readonly brand: unique symbol }
+>()("UnsupportedLibraryRevision", {
+  revision: Schema.Unknown,
   message: Schema.String,
 }) {}
 
@@ -83,6 +91,37 @@ export const Story = Schema.Struct({
 export interface Story extends Schema.Schema.Type<typeof Story> {}
 
 const StoryJson = Schema.fromJsonString(Story);
+const LegacyLibraryJson = Schema.fromJsonString(Schema.Array(Story));
+
+export interface StoredStoryRowInput {
+  readonly id: unknown;
+  readonly rank: unknown;
+  readonly body: Uint8Array | string;
+}
+
+export interface StoredStoryRow {
+  readonly id: StoryId;
+  readonly rank: number;
+  readonly story: Story;
+}
+
+export interface EncodedStoredStoryRow {
+  readonly id: StoryId;
+  readonly rank: number;
+  readonly body: Uint8Array;
+}
+
+export type LibrarySnapshotInput =
+  | {
+      readonly _tag: "sqlite";
+      readonly userVersion: unknown;
+      readonly rows: ReadonlyArray<StoredStoryRowInput>;
+    }
+  | {
+      readonly _tag: "legacyJson";
+      readonly userVersion: unknown;
+      readonly payload: Uint8Array | string;
+    };
 
 const STRICT = { onExcessProperty: "error" } as const;
 const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
@@ -90,6 +129,14 @@ const utf8Encoder = new TextEncoder();
 
 const decodeStoryJsonSchema = Schema.decodeUnknownEffect(StoryJson, STRICT);
 const encodeStoryJsonSchema = Schema.encodeEffect(StoryJson);
+const decodeLegacyJsonSchema = Schema.decodeUnknownEffect(
+  LegacyLibraryJson,
+  STRICT,
+);
+const encodeLegacyJsonSchema = Schema.encodeEffect(LegacyLibraryJson);
+const decodeRowMeta = Schema.decodeUnknownEffect(
+  Schema.Struct({ id: StoryId, rank: SwiftInt }),
+);
 
 const toCodecError = (error: Schema.SchemaError): StoryCodecError =>
   new StoryCodecError({ message: error.message });
@@ -123,3 +170,98 @@ export const encodeStoryBlob = Effect.fn("StoryCodec.encodeStoryBlob")(
     return utf8Encoder.encode(json);
   },
 );
+
+export const decodeLegacyLibrary = Effect.fn("StoryCodec.decodeLegacyLibrary")(
+  function* (input: Uint8Array | string) {
+    const json = yield* decodeUtf8(input);
+    return yield* decodeLegacyJsonSchema(json).pipe(
+      Effect.mapError(toCodecError),
+    );
+  },
+);
+
+export const encodeLegacyLibrary = Effect.fn("StoryCodec.encodeLegacyLibrary")(
+  function* (stories: ReadonlyArray<Story>) {
+    return yield* encodeLegacyJsonSchema(stories).pipe(
+      Effect.mapError(toCodecError),
+    );
+  },
+);
+
+export const decodeStoredStoryRow = Effect.fn(
+  "StoryCodec.decodeStoredStoryRow",
+)(function* (row: StoredStoryRowInput) {
+  const { id, rank } = yield* decodeRowMeta({
+    id: row.id,
+    rank: row.rank,
+  }).pipe(Effect.mapError(toCodecError));
+  const story = yield* decodeStory(row.body);
+  if (id.toLowerCase() !== story.id.toLowerCase()) {
+    return yield* new StoryCodecError({
+      message: "SQLite row id does not match story.id",
+    });
+  }
+  return { id, rank, story };
+});
+
+export const encodeStoredStoryRow = Effect.fn(
+  "StoryCodec.encodeStoredStoryRow",
+)(function* (story: Story, rank: number) {
+  const validRank = yield* Schema.decodeEffect(SwiftInt)(rank).pipe(
+    Effect.mapError(toCodecError),
+  );
+  const body = yield* encodeStoryBlob(story);
+  return {
+    id: story.id,
+    rank: validRank,
+    body,
+  } satisfies EncodedStoredStoryRow;
+});
+
+export const decodeLibrarySnapshot = Effect.fn(
+  "StoryCodec.decodeLibrarySnapshot",
+)(function* (snapshot: LibrarySnapshotInput) {
+  return yield* Match.value(snapshot).pipe(
+    Match.tagsExhaustive({
+      legacyJson: ({ userVersion, payload }) =>
+        Effect.gen(function* () {
+          if (userVersion !== 0) {
+            return yield* new UnsupportedLibraryRevision({
+              revision: userVersion,
+              message: "Legacy Library.json requires format revision 0",
+            });
+          }
+          return yield* decodeLegacyLibrary(payload);
+        }),
+      sqlite: ({ userVersion, rows }) =>
+        Effect.gen(function* () {
+          if (userVersion !== 0 && userVersion !== 1) {
+            return yield* new UnsupportedLibraryRevision({
+              revision: userVersion,
+              message: "Unsupported SQLite library format revision",
+            });
+          }
+          if (userVersion === 0 && rows.length > 0) {
+            return yield* new StoryCodecError({
+              message: "Unmigrated revision 0 library cannot contain rows",
+            });
+          }
+          const decoded: Array<StoredStoryRow> = [];
+          const seen = new Set<string>();
+          for (const row of rows) {
+            const parsed = yield* decodeStoredStoryRow(row);
+            const key = parsed.id.toLowerCase();
+            if (seen.has(key)) {
+              return yield* new StoryCodecError({
+                message: "Duplicate story id in SQLite rows",
+              });
+            }
+            seen.add(key);
+            decoded.push(parsed);
+          }
+          decoded.sort((left, right) => right.rank - left.rank);
+          return decoded.map((entry) => entry.story);
+        }),
+    }),
+  );
+});

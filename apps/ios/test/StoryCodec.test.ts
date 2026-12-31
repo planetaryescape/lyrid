@@ -3,7 +3,11 @@ import { resolve } from "node:path";
 import { expect, it } from "@effect/vitest";
 import { Effect, Schema } from "effect";
 import {
+  decodeLibrarySnapshot,
+  decodeStoredStoryRow,
   decodeStory,
+  encodeLegacyLibrary,
+  encodeStoredStoryRow,
   encodeStoryBlob,
   encodeStoryJson,
   Story,
@@ -209,6 +213,81 @@ it.effect(
         expect(failure._tag).toBe("StoryCodecError");
         expect(failure.message).not.toContain(secret);
       }
+    }),
+);
+
+it.effect(
+  "decodes legacy Library.json revision 0 and SQLite revision 1 rows in rank DESC order",
+  () =>
+    Effect.gen(function* () {
+      const fixtureBytes = new Uint8Array(readFileSync(SWIFT_FIXTURE_PATH));
+      const stories = yield* decodeLibrarySnapshot({
+        _tag: "legacyJson",
+        userVersion: 0,
+        payload: fixtureBytes,
+      });
+      expect(stories).toHaveLength(3);
+      expect(JSON.parse(yield* encodeLegacyLibrary(stories))).toEqual(
+        fixtureEntries(),
+      );
+
+      const rows = yield* Effect.forEach(stories, (story, index) =>
+        encodeStoredStoryRow(story, stories.length - index),
+      );
+      const fromSqlite = yield* decodeLibrarySnapshot({
+        _tag: "sqlite",
+        userVersion: 1,
+        rows: [...rows].reverse(),
+      });
+      expect(fromSqlite).toEqual(stories);
+
+      const emptyZero = yield* decodeLibrarySnapshot({
+        _tag: "sqlite",
+        userVersion: 0,
+        rows: [],
+      });
+      expect(emptyZero).toEqual([]);
+    }),
+);
+
+it.effect(
+  "rejects unsupported library revisions, row id mismatches, and duplicate SQLite rows",
+  () =>
+    Effect.gen(function* () {
+      const first = yield* decodeStory(JSON.stringify(fixtureEntries()[0]));
+      const row = yield* encodeStoredStoryRow(first, 1);
+
+      for (const snapshot of [
+        { _tag: "sqlite" as const, userVersion: 2, rows: [row] },
+        { _tag: "sqlite" as const, userVersion: -1, rows: [] },
+        { _tag: "legacyJson" as const, userVersion: 1, payload: "[]" },
+      ]) {
+        const failure = yield* Effect.flip(decodeLibrarySnapshot(snapshot));
+        expect(failure._tag).toBe("UnsupportedLibraryRevision");
+      }
+
+      const zeroWithRows = yield* Effect.flip(
+        decodeLibrarySnapshot({ _tag: "sqlite", userVersion: 0, rows: [row] }),
+      );
+      expect(zeroWithRows._tag).toBe("StoryCodecError");
+
+      const duplicate = yield* Effect.flip(
+        decodeLibrarySnapshot({
+          _tag: "sqlite",
+          userVersion: 1,
+          rows: [row, row],
+        }),
+      );
+      expect(duplicate._tag).toBe("StoryCodecError");
+
+      const mismatchedDecode = yield* Effect.flip(
+        decodeStoredStoryRow({
+          id: "00000000-0000-4000-8000-000000000000",
+          rank: 1,
+          body: row.body,
+        }),
+      );
+      expect(mismatchedDecode._tag).toBe("StoryCodecError");
     }),
 );
 
