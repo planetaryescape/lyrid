@@ -12,33 +12,65 @@ const SpanName = Schema.Literals([
   "App.checkRuntime",
   "App.lifecycle",
   "Telemetry.flush",
+  "AuthSession.restore",
+  "AuthSession.signIn",
+  "AuthSession.acquireToken",
+  "AuthSession.invalidateToken",
+  "AuthSession.signOut",
+  "AuthSession.switchServer",
+  "AuthSession.establishSession",
+  "AuthSession.renewToken",
+  "AuthTransport.signInEmail",
+  "AuthTransport.verifyTwoFactor",
+  "AuthTransport.redeemIosHandoff",
+  "AuthTransport.getSession",
+  "AuthTransport.getConvexToken",
+  "AuthTransport.signOut",
 ]);
 const EventName = Schema.Literals([
   "app.started",
   "app.lifecycle",
   "runtime.checked",
+  "auth.operation.completed",
 ]);
-const Attribute = Schema.Struct({
-  key: Schema.Literals(["outcome", "app.state", "time_unit"]),
-  value: Schema.Struct({
-    stringValue: Schema.Literals([
-      "success",
-      "refused",
-      "cancelled",
-      "failure",
-      "defect",
-      "active",
-      "inactive",
-      "background",
-      "unknown",
-      "milliseconds",
-    ]),
+const Attribute = Schema.Union([
+  Schema.Struct({
+    key: Schema.Literals(["outcome", "app.state", "time_unit"]),
+    value: Schema.Struct({
+      stringValue: Schema.Literals([
+        "success",
+        "refused",
+        "cancelled",
+        "failure",
+        "defect",
+        "active",
+        "inactive",
+        "background",
+        "unknown",
+        "milliseconds",
+      ]),
+    }),
   }),
-});
+  Schema.Struct({
+    key: Schema.Literal("operation"),
+    value: Schema.Struct({
+      stringValue: Schema.Literals([
+        "restore",
+        "signIn",
+        "acquireToken",
+        "signOut",
+        "switchServer",
+      ]),
+    }),
+  }),
+]);
 const MetricName = Schema.Literals([
   "lyrid.app.launches",
   "lyrid.runtime.checks",
   "lyrid.runtime.duration",
+  "lyrid.auth.operations",
+  "lyrid.auth.token_renewals",
+  "lyrid.auth.duration",
 ]);
 const parseAttribute = Schema.decodeUnknownOption(Attribute);
 const attributes = (values: ReadonlyArray<OtlpResource.KeyValue>) =>
@@ -138,7 +170,11 @@ const histogramPoint = (point: HistogramPoint): HistogramPoint => {
 const metric = (value: OtlpMetrics.OtlpMetric): OtlpMetrics.OtlpMetric => {
   const result: OtlpMetrics.OtlpMetric = {
     name: value.name,
-    unit: value.name === "lyrid.runtime.duration" ? "ms" : "",
+    unit:
+      value.name === "lyrid.runtime.duration" ||
+      value.name === "lyrid.auth.duration"
+        ? "ms"
+        : "",
   };
   if (value.sum !== undefined) {
     result.sum = {
