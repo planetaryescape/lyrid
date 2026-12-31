@@ -1,3 +1,5 @@
+import "@effect/ui-native/networking";
+import "./app/NativeBootstrap";
 import { NativeApp, NativeRouter } from "@effect/ui-native";
 import { AppState } from "@effect/ui-native/kit";
 import { Layer } from "effect";

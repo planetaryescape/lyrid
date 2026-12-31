@@ -17,6 +17,7 @@
   "dependencies": {
     "@babel/runtime": "^7.25.0",
     "@effect/ui-native": "4.2.3",
+    "core-js": "3.52.0",
     "effect": "4.2.3",
     "react": "19.3.1",
     "react-native": "0.88.1"
