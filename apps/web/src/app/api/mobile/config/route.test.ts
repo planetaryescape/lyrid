@@ -339,6 +339,17 @@ describe("GET /api/mobile/config HTTP contract", () => {
         expectedConvexUrl: "http://127.0.0.1:3210",
         expectedConvexSiteUrl: "http://127.0.0.1:3211",
       },
+      {
+        env: {
+          siteUrl: "https://read.example.org",
+          convexUrl: "https://127.0.0.1.nip.io",
+          convexSiteUrl: "https://127.0.0.1.nip.io:8443",
+        },
+        expectedOrigin: "https://read.example.org",
+        isDefaultServer: false,
+        expectedConvexUrl: "https://127.0.0.1.nip.io",
+        expectedConvexSiteUrl: "https://127.0.0.1.nip.io:8443",
+      },
     ] as const;
 
     const parseChecks: Array<{

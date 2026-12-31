@@ -1,6 +1,7 @@
 const NO_STORE_HEADERS = { "Cache-Control": "no-store" } as const;
 const ORIGIN_SYNTAX = /^https?:\/\/[^\s\\/?#@%]+\/?$/i;
-const IPV4_MAPPED_LOOPBACK = /^\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\]$/u;
+const IPV4_LOOPBACK = /^127(?:\.\d{1,3}){3}$/;
+const MAPPED_IPV6_LOOPBACK = /^\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\]$/;
 const MAX_URL_LENGTH = 2048;
 const CONVEX_CLOUD_SUFFIX = ".convex.cloud";
 const CONVEX_SITE_SUFFIX = ".convex.site";
@@ -11,8 +12,13 @@ function isStrictLoopbackHost(hostname: string): boolean {
   );
 }
 
-function isLoopbackSiteHost(hostname: string): boolean {
-  return isStrictLoopbackHost(hostname) || hostname.endsWith(".localhost");
+function isLoopbackHost(hostname: string): boolean {
+  return (
+    isStrictLoopbackHost(hostname) ||
+    hostname.endsWith(".localhost") ||
+    IPV4_LOOPBACK.test(hostname) ||
+    MAPPED_IPV6_LOOPBACK.test(hostname)
+  );
 }
 
 function parseOriginUrl(raw: string, allowConvexHosts: boolean): URL | null {
@@ -30,20 +36,20 @@ function parseOriginUrl(raw: string, allowConvexHosts: boolean): URL | null {
   } catch {
     return null;
   }
+  const host = url.hostname;
   if (
     url.port === "0" ||
-    url.hostname.includes("*") ||
-    url.hostname.startsWith(".") ||
-    url.hostname.endsWith(".") ||
-    url.hostname.includes("..") ||
-    (url.protocol === "http:" && !isStrictLoopbackHost(url.hostname))
+    host.includes("*") ||
+    host.startsWith(".") ||
+    host.endsWith(".") ||
+    host.includes("..") ||
+    (url.protocol === "http:" && !isStrictLoopbackHost(host))
   ) {
     return null;
   }
   if (
     !allowConvexHosts &&
-    (url.hostname.endsWith(CONVEX_CLOUD_SUFFIX) ||
-      url.hostname.endsWith(CONVEX_SITE_SUFFIX))
+    (host.endsWith(CONVEX_CLOUD_SUFFIX) || host.endsWith(CONVEX_SITE_SUFFIX))
   ) {
     return null;
   }
@@ -53,13 +59,7 @@ function parseOriginUrl(raw: string, allowConvexHosts: boolean): URL | null {
 function parseBackendOrigin(siteHost: string, raw: string): URL | null {
   const url = parseOriginUrl(raw, true);
   if (url === null) return null;
-  if (
-    !isLoopbackSiteHost(siteHost) &&
-    (url.protocol !== "https:" ||
-      isLoopbackSiteHost(url.hostname) ||
-      url.hostname.startsWith("127.") ||
-      IPV4_MAPPED_LOOPBACK.test(url.hostname))
-  ) {
+  if (!isLoopbackHost(siteHost) && isLoopbackHost(url.hostname)) {
     return null;
   }
   return url;
