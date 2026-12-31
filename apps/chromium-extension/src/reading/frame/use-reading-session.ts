@@ -206,7 +206,14 @@ export function useReadingSession(view: View, hashKey: string) {
       if (!p) return;
       pendingDelete.current = null;
       window.clearTimeout(p.timer);
-      void deleteReadingNote(p.session, p.note.id).catch((err) => {
+      const remove = () =>
+        deleteReadingNote(p.session, p.note.id).catch((err) => {
+          if (!(err instanceof ReadingApiError && err.status === 404))
+            throw err;
+        });
+      const removeAgain = () =>
+        new Promise((next) => window.setTimeout(next, 3_000)).then(remove);
+      void (keepalive ? remove() : remove().catch(removeAgain)).catch((err) => {
         markDeleting(p.note.id, false);
         if (keepalive) return;
         updateReading((r) =>

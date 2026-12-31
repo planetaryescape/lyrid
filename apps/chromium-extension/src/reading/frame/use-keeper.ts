@@ -39,6 +39,9 @@ export function answered(turns: readonly Turn[]): Turn[] {
   return kept;
 }
 
+export const hasAnswer = (turns: readonly Turn[]) =>
+  turns.some(({ role, content }) => role === "assistant" && content.trim());
+
 export function extendsTurns(local: readonly Turn[], stored: readonly Turn[]) {
   const turns = answered(local);
   return stored

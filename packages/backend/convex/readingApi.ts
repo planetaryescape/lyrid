@@ -717,12 +717,14 @@ export const change = internalMutation({
             first.role === "user" &&
             (answer.question ?? first.content) === first.content;
           const turns = asked ? rest : answer.turns;
+          const question = asked ? first.content : answer.question;
           if (
             !(await threads.continuesKept(
               ctx,
               userId,
               articleId,
               answer.answerId,
+              question,
               turns,
             ))
           )
@@ -737,7 +739,7 @@ export const change = internalMutation({
           threadId = await threads.keepForReader(ctx, userId, {
             ...answer,
             turns,
-            ...(asked ? { question: first.content } : {}),
+            question,
             articleId,
             selection: placed?.text ?? passage?.text ?? "",
             paragraphIndex: placed?.paragraphIndex,

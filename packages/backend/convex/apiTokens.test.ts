@@ -1227,6 +1227,11 @@ describe("reading on the original page", () => {
     expect(JSON.stringify(page)).not.toMatch(
       /Private folder|embedding|<strong>/,
     );
+    const other = "Who wrote it?";
+    const turns = [{ role: "user", content: other }, keep.turns[1]];
+    expect(
+      (await call("POST", "kept", { ...keep, question: other, turns })).status,
+    ).toBe(409);
     const said = (role: string, content: string) => ({ role, content });
     const follow = (question: string) =>
       call("POST", "kept", {

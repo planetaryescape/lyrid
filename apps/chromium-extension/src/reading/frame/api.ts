@@ -312,11 +312,9 @@ export function prepareAskTurns(
   let history = turns;
   let question = questionText;
   if (retry) {
-    if (history.at(-1)?.role === "assistant") history = history.slice(0, -1);
-    if (history.at(-1)?.role === "user") {
-      question = history.at(-1)?.content;
-      history = history.slice(0, -1);
-    }
+    const asked = turns.findLastIndex((turn) => turn.role === "user");
+    question = turns[asked]?.content;
+    history = turns.slice(0, Math.max(asked, 0));
   }
   return {
     history,

@@ -55,6 +55,7 @@ import {
   type AnswerInput,
   answerKey,
   extendsTurns,
+  hasAnswer,
   keptFor,
   useKeeper,
 } from "./use-keeper";
@@ -216,6 +217,8 @@ export function PanelView({
     notes: null,
   });
 
+  const keeper = useKeeper(session, ctrl);
+  const { follow } = keeper;
   const [workError, setWorkError] = useState<string | null>(null);
   const [askAnswerId, setAskAnswerId] = useState<string>(() =>
     crypto.randomUUID(),
@@ -260,12 +263,16 @@ export function PanelView({
       .then((saved) => {
         if (!active || !saved) return;
         const kept = keptRow(saved.answerId);
+        const current = !kept || extendsTurns(saved.turns, kept.turns);
         setAskAnswerId(saved.answerId);
-        setAskTurns(
-          kept && !extendsTurns(saved.turns, kept.turns)
-            ? [...kept.turns]
-            : saved.turns,
-        );
+        setAskTurns(current ? saved.turns : [...kept.turns]);
+        if (
+          kept &&
+          current &&
+          saved.turns.length > kept.turns.length &&
+          hasAnswer(saved.turns.slice(-1))
+        )
+          follow(articleInput(saved.answerId, saved.turns));
       })
       .finally(() => {
         if (active) setAskLoaded(true);
@@ -274,7 +281,7 @@ export function PanelView({
       active = false;
       askAbortRef.current?.abort();
     };
-  }, [keptRow, session.articleId]);
+  }, [follow, keptRow, session.articleId]);
 
   useEffect(() => {
     if (!askLoaded || askStreaming) return;
@@ -353,7 +360,6 @@ export function PanelView({
     tabRefs.current[target.id]?.focus();
   };
 
-  const keeper = useKeeper(session, ctrl);
   const askKept = Boolean(keptFor(reading.kept, askAnswerId));
   const askKeeping = keeper.status(askAnswerId);
 
@@ -374,6 +380,10 @@ export function PanelView({
       setAskTurns(nextTurns);
       setAskStreaming(true);
       setAskError(null);
+      if (!hasAnswer(before)) {
+        askAnswerIdRef.current = crypto.randomUUID();
+        setAskAnswerId(askAnswerIdRef.current);
+      }
       const answerId = askAnswerIdRef.current;
       requestAnimationFrame(() => {
         const el = askScrollRef.current;

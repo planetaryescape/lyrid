@@ -122,6 +122,7 @@ export function MarginView({
   const openedByKeyboard = useRef<string | null>(null);
   const openKeyRef = useRef(openKey);
   openKeyRef.current = openKey;
+  const retriedTurns = useRef(new Map<string, Turn[]>());
   const closedAnswers = useRef(new Map<string, LiveAnswerState>());
   const failedSaves = useRef<(() => string | null)[]>([]);
   const noteIds = useRef(new Set<string>());
@@ -198,6 +199,8 @@ export function MarginView({
         retry,
       );
 
+      if (retry) retriedTurns.current.set(answerIdKey, target.turns);
+
       setLiveAnswers((prev) =>
         prev.map((item) =>
           item.id === answerIdKey
@@ -238,6 +241,7 @@ export function MarginView({
             onChunk: (chunk) => {
               if (streamEpochs.current.get(answerIdKey) !== epoch) return;
               accumulated += chunk;
+              if (accumulated.trim()) retriedTurns.current.delete(answerIdKey);
               setLiveAnswers((prev) =>
                 prev.map((item) => {
                   if (item.id !== answerIdKey) return item;
@@ -303,6 +307,7 @@ export function MarginView({
       } finally {
         if (abortControllers.current.get(answerIdKey) === controller) {
           abortControllers.current.delete(answerIdKey);
+          retriedTurns.current.delete(answerIdKey);
         }
       }
     },
@@ -358,6 +363,7 @@ export function MarginView({
         const top = cardTopFor(closingLive.id, closingLive.top);
         const snapshot = {
           ...closingLive,
+          turns: retriedTurns.current.get(closingLive.id) ?? closingLive.turns,
           phase:
             closingLive.phase === "streaming"
               ? ("done" as const)
@@ -385,6 +391,13 @@ export function MarginView({
     },
     [cardTopFor, ctrl, openKey, postToPage, setDirty, setLiveAnswers],
   );
+
+  const newNoteDeleted = ctrl.isDeleted(liveNewNote?.savedNoteId ?? null);
+  useEffect(() => {
+    if (!newNoteDeleted) return;
+    if (openKeyRef.current?.startsWith("live-note:")) closeOpenCard(false);
+    else setLiveNewNote(null);
+  }, [closeOpenCard, newNoteDeleted]);
 
   const openItemByKey = useCallback(
     (key: string) => {
@@ -541,7 +554,7 @@ export function MarginView({
     for (const answer of liveAnswers) {
       list.push({ key: answer.id, kind: "liveAnswer", answer });
     }
-    if (liveNewNote && !ctrl.isDeleted(liveNewNote.savedNoteId)) {
+    if (liveNewNote) {
       list.push({
         key: liveNewNote.id,
         kind: "liveNote",
@@ -549,15 +562,7 @@ export function MarginView({
       });
     }
     return list.sort((a, b) => anchorOf(a, tops) - anchorOf(b, tops));
-  }, [
-    ctrl.isDeleted,
-    keptByMargin,
-    liveAnswers,
-    liveNewNote,
-    reading,
-    repliesByMargin,
-    tops,
-  ]);
+  }, [keptByMargin, liveAnswers, liveNewNote, reading, repliesByMargin, tops]);
 
   const arrange = useCallback(() => {
     if (surface.layout === "gutter") {

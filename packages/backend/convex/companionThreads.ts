@@ -217,6 +217,7 @@ export async function continuesKept(
   userId: string,
   articleId: Id<"articles">,
   answerId: string,
+  question: string | undefined,
   turns: Doc<"companionThreads">["turns"],
 ) {
   const kept = await keptByAnswerId(
@@ -227,6 +228,7 @@ export async function continuesKept(
     answerId,
   );
   if (kept?.keptAt === undefined) return true;
+  if (question && kept.question && question !== kept.question) return false;
   return answerTurns(kept.turns.slice(0, -1)).every(
     (turn, index) =>
       !turns[index] ||
