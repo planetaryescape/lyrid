@@ -19,9 +19,13 @@ const CanonicalDouble = Schema.Finite.pipe(
   }),
 );
 
-export const SwiftUuid = Schema.String.check(Schema.isUUID()).pipe(
-  Schema.brand("SwiftUuid"),
-);
+/** Matches Swift `Foundation.UUID(uuidString:)` (any 8-4-4-4-12 hex UUID). */
+export const SwiftUuid = Schema.String.check(
+  Schema.isPattern(
+    /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/,
+    { expected: "Swift UUID string" },
+  ),
+).pipe(Schema.brand("SwiftUuid"));
 export type SwiftUuid = typeof SwiftUuid.Type;
 
 export const StoryId = SwiftUuid.pipe(Schema.brand("StoryId"));
@@ -43,7 +47,10 @@ export type SwiftDate = typeof SwiftDate.Type;
 
 export const UnixMillis = CanonicalDouble.pipe(Schema.brand("UnixMillis"));
 
-/** Swift `URL` values in `Story` and `LineLook.Picture` have no `baseURL` and encode as plain strings. */
+/**
+ * Matches Swift `Foundation.URL` JSON strings. Darwin `JSONEncoder` always
+ * encodes `URL` as a plain string and `JSONDecoder` rejects object-form URLs.
+ */
 export const SwiftUrl = Schema.String.check(
   Schema.makeFilter(
     (value) => {
@@ -52,9 +59,14 @@ export const SwiftUrl = Schema.String.check(
         const code = value.charCodeAt(index);
         if (code <= 0x1f || code === 0x7f) return false;
       }
-      return true;
+      try {
+        new URL(value, "https://example.invalid/");
+        return true;
+      } catch {
+        return false;
+      }
     },
-    { expected: "non-empty URL string" },
+    { expected: "valid URL string" },
   ),
 );
 

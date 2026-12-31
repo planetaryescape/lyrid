@@ -4,6 +4,10 @@
   "private": true,
   "type": "module",
   "main": "src/main.ts",
+  "exports": {
+    ".": "./src/main.ts",
+    "./mobile-config-contract": "./test/fixtures/mobile-config-contract.ts"
+  },
   "scripts": {
     "dev": "react-native start",
     "typecheck": "effect-tsgo tsrs --noEmit --fast",
@@ -13,6 +17,7 @@
   "dependencies": {
     "@babel/runtime": "^7.25.0",
     "@effect/ui-native": "4.2.3",
+    "convex": "1.46.0",
     "effect": "4.2.3",
     "react": "19.3.1",
     "react-native": "0.88.1"

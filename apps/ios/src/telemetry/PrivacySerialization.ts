@@ -28,6 +28,8 @@ const SpanName = Schema.Literals([
   "AuthTransport.signOut",
   "ServerDiscovery.discover",
   "ServerDiscovery.checkBrowserPasskeyHandoff",
+  "ReaderIdentity.resolveReader",
+  "ReaderIdentity.query",
 ]);
 const EventName = Schema.Literals([
   "app.started",

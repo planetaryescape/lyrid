@@ -3,6 +3,8 @@ import { Effect, Option, Schema } from "effect";
 const ORIGIN_SYNTAX = /^https?:\/\/[^\s\\/?#@%]+\/?$/i;
 const PATH_SYNTAX = /^\/[^\s\\?#@%*]+$/;
 const MAX_URL_LENGTH = 2048;
+const IPV4_LOOPBACK = /^127(?:\.\d{1,3}){3}$/;
+const MAPPED_IPV6_LOOPBACK = /^\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\]$/;
 
 function isStrictLoopbackHost(hostname: string): boolean {
   return (
@@ -11,8 +13,12 @@ function isStrictLoopbackHost(hostname: string): boolean {
 }
 
 function isLoopbackHost(hostname: string): boolean {
-  const lowered = hostname.toLowerCase();
-  return isStrictLoopbackHost(lowered) || lowered.endsWith(".localhost");
+  return (
+    isStrictLoopbackHost(hostname) ||
+    hostname.endsWith(".localhost") ||
+    IPV4_LOOPBACK.test(hostname) ||
+    MAPPED_IPV6_LOOPBACK.test(hostname)
+  );
 }
 
 function parseOriginUrl(raw: string, allowConvexHosts: boolean): URL | null {
@@ -31,10 +37,13 @@ function parseOriginUrl(raw: string, allowConvexHosts: boolean): URL | null {
   } catch {
     return null;
   }
-  const host = url.hostname.toLowerCase();
+  const host = url.hostname;
   if (
     url.port === "0" ||
     host.includes("*") ||
+    host.startsWith(".") ||
+    host.endsWith(".") ||
+    host.includes("..") ||
     (url.protocol === "http:" && !isStrictLoopbackHost(host))
   ) {
     return null;
@@ -140,7 +149,7 @@ export const parseEnteredServerOrigin = Effect.fnUntraced(function* (
   if (text.includes("://")) return yield* parseServerOrigin(text);
   const url = parseOriginUrl(`https://${text}`, false);
   if (url === null) return yield* new InvalidServerOrigin();
-  const host = url.hostname.toLowerCase();
+  const host = url.hostname;
   if (!host.includes(".") && !host.includes(":") && host !== "localhost") {
     return yield* new InvalidServerOrigin();
   }
@@ -169,13 +178,11 @@ export function parseSafeBackendOrigin(
 ): Option.Option<BackendOrigin> {
   const backendUrl = parseOriginUrl(input, true);
   if (backendUrl === null) return Option.none();
-  if (!isLoopbackHost(new URL(serverOrigin).hostname)) {
-    if (
-      backendUrl.protocol !== "https:" ||
-      isLoopbackHost(backendUrl.hostname)
-    ) {
-      return Option.none();
-    }
+  if (
+    !isLoopbackHost(new URL(serverOrigin).hostname) &&
+    isLoopbackHost(backendUrl.hostname)
+  ) {
+    return Option.none();
   }
   return Option.some(
     BackendOrigin.make(backendUrl.origin, { disableChecks: true }),

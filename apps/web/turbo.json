@@ -1,0 +1,13 @@
+{
+  "$schema": "https://turbo.build/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "test": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/ios/src/discovery/**",
+        "$TURBO_ROOT$/apps/ios/test/fixtures/mobile-config-contract.ts"
+      ]
+    }
+  }
+}

@@ -1,5 +1,13 @@
 import { expect, it } from "@effect/vitest";
-import { Duration, Effect, Layer, Metric, Schema } from "effect";
+import {
+  Duration,
+  Effect,
+  Layer,
+  Metric,
+  Option,
+  Redacted,
+  Schema,
+} from "effect";
 import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 import { OtlpExporter } from "effect/observability";
 import { localTelemetry } from "../src/telemetry/Telemetry";
@@ -8,6 +16,12 @@ import {
   ServerDiscovery,
 } from "../src/discovery/ServerDiscovery";
 import { parseServerOrigin } from "../src/discovery/ServerOrigin";
+import { DiscoveryTransport } from "../src/discovery/DiscoveryTransport";
+import {
+  PrivateIdentityTransport,
+  ReaderIdentity,
+  ReaderIdentityLayer,
+} from "../src/identity/ReaderIdentity";
 
 class ProviderFailure extends Schema.TaggedError<
   ProviderFailure,
@@ -43,12 +57,20 @@ function captureOtlp<A, E>(effect: Effect.Effect<A, E>) {
 }
 
 it.live(
-  "exports actual discovery operations while redacting endpoints and nested transport causes",
+  "exports discovery and identity operations without endpoints, credentials or reader details",
   () =>
     Effect.gen(function* () {
       const host = "synthetic-private-discovery.example.org";
       const secret = "synthetic-discovery-provider-cause";
       const origin = yield* parseServerOrigin(`https://${host}`);
+      const jwt = "synthetic-private-identity-jwt";
+      const readerId = "synthetic-private-reader-key";
+      const reader = {
+        isOwner: false,
+        email: "synthetic-private-identity@example.org",
+        name: "Synthetic private reader",
+      };
+      const replies: Array<unknown> = [reader, readerId];
       let offline = false;
       const client = HttpClient.make((request) => {
         if (offline)
@@ -90,12 +112,48 @@ it.live(
           const discovery = yield* ServerDiscovery;
           const server = yield* discovery.discover(origin);
           yield* discovery.checkBrowserPasskeyHandoff(server);
+          const identity = yield* ReaderIdentity;
+          expect(
+            yield* identity.resolveReader(server, Redacted.make(jwt)),
+          ).toEqual(Option.some({ readerId, isOwner: reader.isOwner }));
           offline = true;
           yield* Effect.exit(discovery.discover(origin));
         }).pipe(
+          Effect.annotateSpans({ "identity.jwt": jwt }),
           Effect.provide(
-            makeServerDiscoveryLayer({ maxRetries: 0 }).pipe(
-              Layer.provide(Layer.succeed(HttpClient.HttpClient, client)),
+            Layer.mergeAll(
+              makeServerDiscoveryLayer({ maxRetries: 0 }).pipe(
+                Layer.provide(
+                  Layer.succeed(DiscoveryTransport, {
+                    client,
+                    capabilities: {
+                      manualRedirects: true,
+                      omitAmbientCookies: true,
+                      disableCache: true,
+                      streamingAbort: true,
+                    },
+                  }),
+                ),
+              ),
+              ReaderIdentityLayer.pipe(
+                Layer.provide(
+                  Layer.succeed(PrivateIdentityTransport, {
+                    capabilities: {
+                      manualRedirects: true,
+                      omitAmbientCookies: true,
+                      disableCache: true,
+                      abortable: true,
+                      responseBody: { _tag: "Streaming" },
+                    },
+                    fetch: async () =>
+                      Response.json({
+                        status: "success",
+                        value: replies.shift(),
+                        logLines: [jwt],
+                      }),
+                  }),
+                ),
+              ),
             ),
           ),
         ),
@@ -111,6 +169,8 @@ it.live(
       for (const name of [
         "ServerDiscovery.discover",
         "ServerDiscovery.checkBrowserPasskeyHandoff",
+        "ReaderIdentity.resolveReader",
+        "ReaderIdentity.query",
       ]) {
         expect(traces).toContain(`"name":"${name}"`);
       }
@@ -132,6 +192,11 @@ it.live(
         origin,
         "synthetic-private.convex",
         secret,
+        jwt,
+        readerId,
+        reader.email,
+        reader.name,
+        "identity.jwt",
       ]) {
         expect(payload).not.toContain(forbidden);
       }

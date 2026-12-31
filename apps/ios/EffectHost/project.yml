@@ -48,6 +48,15 @@ targets:
             UIWindowSceneSessionRoleApplication:
               - UISceneConfigurationName: Default Configuration
                 UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).EffectSceneDelegate
+  EffectNativeTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [../EffectNativeTests]
+    dependencies:
+      - target: LyridEffect
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: xyz.planetaryescape.lyrid.effectui.Tests
+      GENERATE_INFOPLIST_FILE: YES
   EffectJourneyTests:
     type: bundle.ui-testing
     platform: iOS
@@ -63,6 +72,7 @@ schemes:
     build:
       targets:
         LyridEffect: all
+        EffectNativeTests: [test]
         EffectJourneyTests: [test]
     test:
-      targets: [EffectJourneyTests]
+      targets: [EffectNativeTests, EffectJourneyTests]

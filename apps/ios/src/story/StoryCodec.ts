@@ -136,8 +136,7 @@ const encodeLegacyJsonSchema = Schema.encodeEffect(LegacyLibraryJson);
 const decodeUnknownRank = Schema.decodeUnknownEffect(SwiftInt);
 const decodeRank = Schema.decodeEffect(SwiftInt);
 
-const toCodecError = (error: Schema.SchemaError): StoryCodecError =>
-  new StoryCodecError({ message: error.message });
+const codecError = (message: string) => () => new StoryCodecError({ message });
 
 const decodeUtf8 = Effect.fnUntraced(function* (input: Uint8Array | string) {
   if (typeof input === "string") return input;
@@ -151,13 +150,15 @@ export const decodeStory = Effect.fn("StoryCodec.decodeStory")(function* (
   input: Uint8Array | string,
 ) {
   const json = yield* decodeUtf8(input);
-  return yield* decodeStoryJsonSchema(json).pipe(Effect.mapError(toCodecError));
+  return yield* decodeStoryJsonSchema(json).pipe(
+    Effect.mapError(codecError("Invalid story JSON")),
+  );
 });
 
 export const encodeStoryJson = Effect.fn("StoryCodec.encodeStoryJson")(
   function* (story: Story) {
     return yield* encodeStoryJsonSchema(story).pipe(
-      Effect.mapError(toCodecError),
+      Effect.mapError(codecError("Could not encode story JSON")),
     );
   },
 );
@@ -172,7 +173,7 @@ export const encodeStoryBlob = Effect.fn("StoryCodec.encodeStoryBlob")(
 export const encodeLegacyLibrary = Effect.fn("StoryCodec.encodeLegacyLibrary")(
   function* (stories: ReadonlyArray<Story>) {
     return yield* encodeLegacyJsonSchema(stories).pipe(
-      Effect.mapError(toCodecError),
+      Effect.mapError(codecError("Could not encode legacy library JSON")),
     );
   },
 );
@@ -181,7 +182,7 @@ export const decodeStoredStoryRow = Effect.fn(
   "StoryCodec.decodeStoredStoryRow",
 )(function* (row: StoredStoryRowInput) {
   const rank = yield* decodeUnknownRank(row.rank).pipe(
-    Effect.mapError(toCodecError),
+    Effect.mapError(codecError("Invalid SQLite row rank")),
   );
   const story = yield* decodeStory(row.body);
   if (
@@ -198,10 +199,12 @@ export const decodeStoredStoryRow = Effect.fn(
 export const encodeStoredStoryRow = Effect.fn(
   "StoryCodec.encodeStoredStoryRow",
 )(function* (story: Story, rank: number) {
-  const validRank = yield* decodeRank(rank).pipe(Effect.mapError(toCodecError));
+  const validRank = yield* decodeRank(rank).pipe(
+    Effect.mapError(codecError("Invalid SQLite row rank")),
+  );
   const body = yield* encodeStoryBlob(story);
   return {
-    id: story.id,
+    id: StoryId.make(story.id.toUpperCase(), { disableChecks: true }),
     rank: validRank,
     body,
   } satisfies EncodedStoredStoryRow;
@@ -222,7 +225,7 @@ export const decodeLibrarySnapshot = Effect.fn(
           }
           const json = yield* decodeUtf8(payload);
           return yield* decodeLegacyJsonSchema(json).pipe(
-            Effect.mapError(toCodecError),
+            Effect.mapError(codecError("Invalid legacy library JSON")),
           );
         }),
       sqlite: ({ userVersion, rows }) =>

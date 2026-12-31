@@ -43,6 +43,7 @@
       "dependencies": {
         "@babel/runtime": "^7.25.0",
         "@effect/ui-native": "4.2.3",
+        "convex": "1.46.0",
         "effect": "4.2.3",
         "react": "19.3.1",
         "react-native": "0.88.1",
@@ -119,6 +120,7 @@
         "zod": "^4",
       },
       "devDependencies": {
+        "@lyrid/ios": "workspace:*",
         "@tailwindcss/typography": "^0.5.19",
         "@types/node": "^25.0.9",
         "@types/react": "^19",

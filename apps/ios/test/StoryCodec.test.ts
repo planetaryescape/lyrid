@@ -12,16 +12,33 @@ import {
   encodeStoryJson,
   Story,
 } from "../src/story/StoryCodec";
+import { PageSource, StoryFeed } from "../src/story/StoryParts";
 import { SwiftUuid } from "../src/story/SwiftPrimitives";
 
 const SWIFT_FIXTURE_PATH = resolve(
   process.cwd(),
   "test/fixtures/swift-story-library.json",
 );
+const ACCOUNT_FIXTURE_PATH = resolve(
+  process.cwd(),
+  "Tests/Fixtures/account.json",
+);
 const FIXTURE_BYTES = new Uint8Array(readFileSync(SWIFT_FIXTURE_PATH));
 const FIXTURE_ENTRIES = Schema.decodeUnknownSync(
   Schema.Array(Schema.Record(Schema.String, Schema.Unknown)),
 )(JSON.parse(new TextDecoder().decode(FIXTURE_BYTES)));
+const SafeAccountSlice = Schema.Struct({
+  "mutation readingPages:prepareSource": PageSource,
+  "query annotations:listByArticle": Schema.Array(
+    Schema.Struct({
+      _id: Schema.String,
+      type: Schema.String,
+      anchorText: Schema.String,
+      content: Schema.String,
+    }),
+  ),
+  "query feeds:list": Schema.Array(StoryFeed),
+});
 
 it.effect(
   "losslessly round-trips minimal, rich UTF-16 guest, and full account-hidden Swift story fixtures",
@@ -85,18 +102,61 @@ it.effect(
 );
 
 it.effect(
-  "decodes Swift escaped-slash JSON, null decodeIfPresent fields, and -0.0 SwiftDate timestamps",
+  "decodes Swift escaped-slash JSON, relative string URLs, Foundation UUIDs, null decodeIfPresent fields, -0.0 dates, and account fixture fragments",
   () =>
     Effect.gen(function* () {
       const swiftEscaped =
-        '{"id":"550E8400-E29B-41D4-A716-446655440000","title":"Escaped","url":"https:\\/\\/example.com\\/a\\/b","paragraphs":["One"],"author":null,"keptAnswers":null,"position":0,"audioPosition":0,"finished":false,"favorite":false,"marks":[],"notes":{"0":"<p>Keep<\\/p>"},"summary":"","stamp":{"synced":-0.0,"automatic":false}}';
+        '{"id":"11111111-1111-1111-1111-111111111111","title":"Escaped","url":"https:\\/\\/example.com\\/a\\/b","paragraphs":["One"],"author":null,"keptAnswers":null,"position":0,"audioPosition":0,"finished":false,"favorite":false,"marks":[],"ink":["DEADBEEF-DEAD-BEEF-DEAD-BEEFDEADBEEF",{"id":"DEADBEEF-DEAD-BEEF-DEAD-BEEFDEADBEEF","paragraph":0,"text":"One","offset":0,"kind":"highlight","color":"yellow","imported":false}],"notes":{"0":"<p>Keep<\\/p>"},"summary":"","stamp":{"synced":-0.0,"automatic":false}}';
       const decoded = yield* decodeStory(swiftEscaped);
+      expect(decoded.id).toBe("11111111-1111-1111-1111-111111111111");
       expect(decoded.url).toBe("https://example.com/a/b");
+      expect(
+        decoded.ink?.has(
+          SwiftUuid.make("DEADBEEF-DEAD-BEEF-DEAD-BEEFDEADBEEF"),
+        ),
+      ).toBe(true);
       expect(decoded.notes["0"]).toBe("<p>Keep</p>");
       expect("author" in decoded).toBe(false);
       expect("keptAnswers" in decoded).toBe(false);
       expect(Object.is(decoded.stamp?.synced, 0)).toBe(true);
       expect(yield* encodeStoryJson(decoded)).not.toContain("null");
+
+      for (const url of [
+        "essays/ferry",
+        "/archive/essays/ferry",
+        "#top",
+        "file:///tmp/doc.pdf",
+      ]) {
+        const relativeStory = { ...FIXTURE_ENTRIES[0], url };
+        const roundTripped = yield* encodeStoryJson(
+          yield* decodeStory(JSON.stringify(relativeStory)),
+        );
+        expect(JSON.parse(roundTripped)).toEqual(relativeStory);
+      }
+
+      const accountFixture = yield* Schema.decodeUnknownEffect(
+        SafeAccountSlice,
+      )(JSON.parse(readFileSync(ACCOUNT_FIXTURE_PATH, "utf8")));
+      const firstFeed = accountFixture["query feeds:list"][0];
+      const firstRemark = accountFixture["query annotations:listByArticle"][0];
+      const combined = {
+        ...FIXTURE_ENTRIES[0],
+        pageSource: accountFixture["mutation readingPages:prepareSource"],
+        feed: firstFeed,
+        remarks: firstRemark
+          ? [
+              {
+                id: firstRemark._id,
+                type: firstRemark.type,
+                anchorText: firstRemark.anchorText,
+                content: firstRemark.content,
+                paragraph: 0,
+              },
+            ]
+          : [],
+      };
+      const parsed = yield* decodeStory(JSON.stringify(combined));
+      expect(JSON.parse(yield* encodeStoryJson(parsed))).toEqual(combined);
     }),
 );
 
@@ -121,7 +181,21 @@ it.effect(
         new Uint8Array([0xff, 0xfe, 0x07, 0x07]),
         "not json",
         JSON.stringify({ id: base?.id, title: secret, paragraphs: [secret] }),
-        JSON.stringify({ ...base, title: secret, keptAnswer: { "0": secret } }),
+        JSON.stringify({ ...base, title: secret, [secret]: { "0": secret } }),
+        JSON.stringify({ ...base, id: "11111111-1111-1111-1111-11111111111g" }),
+        JSON.stringify({ ...base, notes: { [secret]: "bad-note-key" } }),
+        JSON.stringify({
+          ...base,
+          drafts: {
+            [secret]: {
+              words: "a",
+              quote: "b",
+              attempt: { id: inkId, seen: [], sent: [] },
+              date: 0,
+              [secret]: 1,
+            },
+          },
+        }),
         JSON.stringify({
           ...base,
           looks: {
@@ -140,6 +214,15 @@ it.effect(
           ink: [inkId, { ...inkItem, offset: -1 }],
         }),
         JSON.stringify({ ...base, url: "" }),
+        JSON.stringify({ ...base, url: "http://[::1" }),
+        JSON.stringify({ ...base, url: "https://example.com/\n" }),
+        JSON.stringify({
+          ...base,
+          url: {
+            relative: "essays/ferry",
+            base: "https://example.com/archive/",
+          },
+        }),
       ];
 
       for (const bad of cases) {
@@ -173,6 +256,26 @@ it.effect(
         rows: [...rows].reverse(),
       });
       expect(fromSqlite).toEqual(stories);
+
+      const emptyZero = yield* decodeLibrarySnapshot({
+        _tag: "sqlite",
+        userVersion: 0,
+        rows: [],
+      });
+      expect(emptyZero).toEqual([]);
+
+      const lowercaseId = "0a1b2c3d-4e5f-4678-9abc-def012345678";
+      const lowercaseWire = { ...FIXTURE_ENTRIES[0], id: lowercaseId };
+      const lowercaseStory = yield* decodeStory(JSON.stringify(lowercaseWire));
+      const encodedRow = yield* encodeStoredStoryRow(lowercaseStory, 1);
+      expect(encodedRow.id).toBe(lowercaseId.toUpperCase());
+      expect(JSON.parse(new TextDecoder().decode(encodedRow.body))).toEqual(
+        lowercaseWire,
+      );
+      expect(yield* decodeStoredStoryRow(encodedRow)).toEqual({
+        rank: 1,
+        story: lowercaseStory,
+      });
     }),
 );
 
