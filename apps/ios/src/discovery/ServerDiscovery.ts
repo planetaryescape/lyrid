@@ -18,6 +18,7 @@ import {
   HttpClientRequest,
   HttpClientResponse,
 } from "effect/http";
+import { DiscoveryTransport } from "./DiscoveryTransport";
 import {
   type DiscoveredServer,
   IOS_HANDOFF_CAPABILITIES_PATH,
@@ -36,12 +37,12 @@ export class DiscoveryRedirectRefused extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("Discovery.RedirectRefused", { status: Schema.Int }) {}
 
-/** Typed failure returned when a discovery request fails at the network or timeout layer. */
+/** Typed failure returned when a discovery request fails at the network, timeout, or transport-capability layer. */
 export class DiscoveryTransportError extends Schema.TaggedError<
   DiscoveryTransportError,
   { readonly brand: unique symbol }
 >()("Discovery.TransportError", {
-  reason: Schema.Literals(["network", "timeout"]),
+  reason: Schema.Literals(["network", "timeout", "unsupported_transport"]),
 }) {}
 
 /** Typed failure returned for non-200 HTTP statuses other than redirects and unsupported 404/405. */
@@ -106,7 +107,10 @@ function classifyOutcome<A>(
           "Discovery.RedirectRefused": () => "refused" as const,
           "Discovery.UnsupportedServer": () => "refused" as const,
           "Discovery.InvalidPayload": () => "refused" as const,
-          "Discovery.TransportError": () => "failure" as const,
+          "Discovery.TransportError": ({ reason }) =>
+            reason === "unsupported_transport"
+              ? ("refused" as const)
+              : ("failure" as const),
           "Discovery.HttpStatusError": () => "failure" as const,
         }),
       );
@@ -117,7 +121,8 @@ function classifyOutcome<A>(
 function isRetryable(error: ServerDiscoveryError): boolean {
   return Match.value(error).pipe(
     Match.tagsExhaustive({
-      "Discovery.TransportError": () => true,
+      "Discovery.TransportError": ({ reason }) =>
+        reason !== "unsupported_transport",
       "Discovery.HttpStatusError": ({ status }) =>
         status === 408 ||
         status === 500 ||
@@ -220,10 +225,10 @@ const readJsonBody = Effect.fnUntraced(function* (
   });
 });
 
-/** Creates a `ServerDiscovery` Layer backed by the provided `HttpClient`. */
+/** Creates a `ServerDiscovery` Layer backed by the provided `DiscoveryTransport`. */
 export function makeServerDiscoveryLayer(
   options: ServerDiscoveryOptions = {},
-): Layer.Layer<ServerDiscovery, never, HttpClient.HttpClient> {
+): Layer.Layer<ServerDiscovery, never, DiscoveryTransport> {
   const requestTimeout = options.requestTimeout ?? "10 seconds";
   const maxRetries = options.maxRetries ?? 1;
   const retryBaseDelay = options.retryBaseDelay ?? "200 millis";
@@ -231,12 +236,24 @@ export function makeServerDiscoveryLayer(
   return Layer.effect(
     ServerDiscovery,
     Effect.gen(function* () {
-      const scopedClient = HttpClient.withScope(yield* HttpClient.HttpClient);
+      const transport = yield* DiscoveryTransport;
+      const transportSupported =
+        transport.capabilities.manualRedirects &&
+        transport.capabilities.omitAmbientCookies &&
+        transport.capabilities.disableCache &&
+        transport.capabilities.streamingAbort;
+      const scopedClient = HttpClient.withScope(transport.client);
 
       const getJson = Effect.fnUntraced(function* (
         targetUrl: string,
         missingReason: "missing_config" | "handoff_unavailable",
       ) {
+        if (!transportSupported) {
+          return yield* new DiscoveryTransportError({
+            reason: "unsupported_transport",
+          });
+        }
+
         const request = HttpClientRequest.get(targetUrl).pipe(
           HttpClientRequest.acceptJson,
           HttpClientRequest.setHeader("cache-control", "no-store"),
@@ -259,8 +276,13 @@ export function makeServerDiscoveryLayer(
                 );
 
               if (
+                response.status === 0 ||
                 (response.status >= 300 && response.status < 400) ||
-                (response.url !== "" && response.url !== targetUrl)
+                (response.url !== "" && response.url !== targetUrl) ||
+                Option.exists(
+                  HttpClientResponse.toWeb(response),
+                  (web) => web.redirected || web.type === "opaqueredirect",
+                )
               ) {
                 return yield* new DiscoveryRedirectRefused({
                   status: response.status,
@@ -351,5 +373,5 @@ export function makeServerDiscoveryLayer(
 export const ServerDiscoveryLive: Layer.Layer<
   ServerDiscovery,
   never,
-  HttpClient.HttpClient
+  DiscoveryTransport
 > = makeServerDiscoveryLayer();
