@@ -52,6 +52,7 @@ export interface UndoItem {
   id: string;
   label: string;
   top?: number;
+  subject?: string;
   isError?: boolean;
   onUndo?: () => void;
   onDismiss?: () => void;
@@ -79,6 +80,7 @@ export function useReadingSession(view: View, hashKey: string) {
   const [statusTop, setStatusTop] = useState(0);
   const [announcement, setAnnouncement] = useState("");
   const [undo, setUndo] = useState<UndoItem | null>(null);
+  const [notice, setNotice] = useState<UndoItem | null>(null);
   const [openRequest, setOpenRequest] = useState<{
     seq: number;
     id: string;
@@ -96,7 +98,8 @@ export function useReadingSession(view: View, hashKey: string) {
   sessionRef.current = gate.kind === "ready" ? gate.session : null;
   const topsRef = useRef(tops);
   topsRef.current = tops;
-  const undoTimer = useRef<number | null>(null);
+  const undoTimer = useRef<number | undefined>(undefined);
+  const noticeTimer = useRef<number | undefined>(undefined);
   const pendingDelete = useRef<{
     session: ReadingSession;
     note: ReadingNote;
@@ -163,48 +166,31 @@ export function useReadingSession(view: View, hashKey: string) {
     [commit],
   );
 
-  const clearUndo = useCallback(() => {
-    if (undoTimer.current !== null) {
-      window.clearTimeout(undoTimer.current);
-      undoTimer.current = null;
-    }
-    setUndo(null);
-  }, []);
+  const clearUndo = useCallback(
+    (subject?: string) =>
+      setUndo((c) => (subject && c?.subject !== subject ? c : null)),
+    [],
+  );
 
   const showUndo = useCallback(
-    (label: string, onUndo: () => void, top?: number) => {
-      if (undoTimer.current !== null) window.clearTimeout(undoTimer.current);
-      const id = `${Date.now()}-${Math.random()}`;
-      setUndo({ id, label, top, onUndo });
-      undoTimer.current = window.setTimeout(() => {
-        undoTimer.current = null;
-        setUndo((c) => (c?.id === id ? null : c));
-      }, 6_000);
+    (label: string, onUndo: () => void, top?: number, subject?: string) => {
+      window.clearTimeout(undoTimer.current);
+      setUndo({ id: crypto.randomUUID(), label, top, subject, onUndo });
+      undoTimer.current = window.setTimeout(() => setUndo(null), 6_000);
     },
     [],
   );
 
   const showNotice = useCallback((label: string, top?: number) => {
-    const show = () => {
-      if (pendingDelete.current) {
-        window.setTimeout(show, 1_000);
-        return;
-      }
-      if (undoTimer.current !== null) window.clearTimeout(undoTimer.current);
-      const id = `${Date.now()}-${Math.random()}`;
-      setUndo({
-        id,
-        label,
-        top,
-        isError: true,
-        onDismiss: () => setUndo((c) => (c?.id === id ? null : c)),
-      });
-      undoTimer.current = window.setTimeout(() => {
-        undoTimer.current = null;
-        setUndo((c) => (c?.id === id ? null : c));
-      }, 8_000);
-    };
-    show();
+    window.clearTimeout(noticeTimer.current);
+    setNotice({
+      id: crypto.randomUUID(),
+      label,
+      top,
+      isError: true,
+      onDismiss: () => setNotice(null),
+    });
+    noticeTimer.current = window.setTimeout(() => setNotice(null), 8_000);
   }, []);
 
   const executePendingDelete = useCallback(
@@ -243,7 +229,8 @@ export function useReadingSession(view: View, hashKey: string) {
     return () => {
       window.removeEventListener("pagehide", onUnload);
       executePendingDelete(true);
-      if (undoTimer.current !== null) window.clearTimeout(undoTimer.current);
+      window.clearTimeout(undoTimer.current);
+      window.clearTimeout(noticeTimer.current);
     };
   }, [executePendingDelete]);
 
@@ -470,7 +457,7 @@ export function useReadingSession(view: View, hashKey: string) {
         if (pendingDelete.current?.note.id === m.noteId) {
           window.clearTimeout(pendingDelete.current.timer);
           pendingDelete.current = null;
-          clearUndo();
+          clearUndo(m.noteId);
         }
         if (m.on && readingRef.current) commit(readingRef.current, false);
       } else if (m.type === "joined") {
@@ -656,11 +643,12 @@ export function useReadingSession(view: View, hashKey: string) {
             });
         },
         top,
+        note.id,
       );
       try {
         await hiding;
       } catch (error) {
-        clearUndo();
+        clearUndo(note.id);
         restoreOne();
         if (!handleApiError(error, s.readUrl)) {
           showNotice(
@@ -863,6 +851,7 @@ export function useReadingSession(view: View, hashKey: string) {
           );
         },
         top,
+        note.id,
       );
     },
     [clearUndo, executePendingDelete, markDeleting, showUndo, updateReading],
@@ -948,6 +937,7 @@ export function useReadingSession(view: View, hashKey: string) {
     announcement,
     announce,
     undo,
+    notice,
     showUndo,
     showNotice,
     clearUndo,

@@ -1,4 +1,5 @@
-import type { PassageInput, Turn } from "@lyrid/capture/reading";
+import { type PassageInput, turnSchema } from "@lyrid/capture/reading";
+import { Option, Schema } from "effect";
 
 export interface SessionStorageArea {
   get(keys: string): Promise<Record<string, unknown>>;
@@ -73,11 +74,15 @@ export function passageDraftPlace(passage: PassageInput): string {
   return `note:new:${(h1 >>> 0).toString(36)}-${(h2 >>> 0).toString(36)}`;
 }
 
-export interface StoredArticleConversation {
-  answerId: string;
-  turns: Turn[];
-  unsaved?: boolean;
-}
+const storedConversationSchema = Schema.Struct({
+  answerId: Schema.String,
+  turns: Schema.Array(
+    Schema.Struct({ role: turnSchema.fields.role, content: Schema.String }),
+  ),
+  replaced: Schema.Array(Schema.String),
+  unsaved: Schema.Boolean,
+});
+export type StoredArticleConversation = typeof storedConversationSchema.Type;
 
 function parseDraft(value: unknown): Draft | null {
   if (!value || typeof value !== "object") return null;
@@ -173,34 +178,9 @@ export async function readArticleConversation(
   const key = articleAskKey(articleId);
   try {
     const raw = memoryFallback.get(key) ?? (await storage.get(key))[key];
-    if (!raw || typeof raw !== "object") return null;
-    const candidate = raw as Record<string, unknown>;
-    if (
-      typeof candidate.answerId !== "string" ||
-      !Array.isArray(candidate.turns)
-    ) {
-      return null;
-    }
-    const turns: Turn[] = [];
-    for (const entry of candidate.turns) {
-      if (
-        entry &&
-        typeof entry === "object" &&
-        ((entry as Record<string, unknown>).role === "user" ||
-          (entry as Record<string, unknown>).role === "assistant") &&
-        typeof (entry as Record<string, unknown>).content === "string"
-      ) {
-        turns.push({
-          role: (entry as { role: "user" | "assistant" }).role,
-          content: (entry as { content: string }).content,
-        });
-      }
-    }
-    return {
-      answerId: candidate.answerId,
-      turns,
-      unsaved: candidate.unsaved === true,
-    };
+    return Option.getOrNull(
+      Schema.decodeUnknownOption(storedConversationSchema)(raw),
+    );
   } catch {
     return null;
   }

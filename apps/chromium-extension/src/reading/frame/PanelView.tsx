@@ -90,8 +90,12 @@ const TABS: { id: PanelTab; label: string }[] = [
   { id: "notes", label: "Notes" },
 ];
 
-function articleInput(answerId: string, turns: Turn[]): AnswerInput {
-  return { answerId, mode: "article", turns };
+function articleInput(
+  answerId: string,
+  turns: readonly Turn[],
+  replaces: readonly string[],
+): AnswerInput {
+  return { answerId, mode: "article", turns, replaces };
 }
 
 function InlineNoteEditor({
@@ -218,7 +222,7 @@ export function PanelView({
   });
 
   const keeper = useKeeper(session, ctrl);
-  const { follow } = keeper;
+  const { keep: keepAnswer } = keeper;
   const [workError, setWorkError] = useState<string | null>(null);
   const [askAnswerId, setAskAnswerId] = useState<string>(() =>
     crypto.randomUUID(),
@@ -242,8 +246,8 @@ export function PanelView({
   askTurnsRef.current = askTurns;
   const askKept = Boolean(keptFor(reading.kept, askAnswerId));
   const askKeeping = keeper.status(askAnswerId);
-  const askUnsaved =
-    askKept && (askKeeping.busy || askKeeping.failure?.removing === false);
+  const askUnsaved = askKeeping.unsaved;
+  const askReplaced = useRef<readonly string[]>([]);
   const askAnswerIdRef = useRef(askAnswerId);
   askAnswerIdRef.current = askAnswerId;
   const askScrollRef = useRef<HTMLDivElement>(null);
@@ -267,11 +271,13 @@ export function PanelView({
       .then((saved) => {
         if (!active || !saved) return;
         const kept = keptRow(saved.answerId);
-        const current = !kept || extendsTurns(saved.turns, kept.turns);
+        const current =
+          !kept || saved.unsaved || extendsTurns(saved.turns, kept.turns);
         setAskAnswerId(saved.answerId);
-        setAskTurns(current ? saved.turns : [...kept.turns]);
-        if (current && saved.unsaved)
-          follow(articleInput(saved.answerId, saved.turns));
+        setAskTurns([...(current ? saved.turns : kept.turns)]);
+        askReplaced.current = saved.replaced;
+        if (saved.unsaved)
+          keepAnswer(articleInput(saved.answerId, saved.turns, saved.replaced));
       })
       .finally(() => {
         if (active) setAskLoaded(true);
@@ -280,14 +286,19 @@ export function PanelView({
       active = false;
       askAbortRef.current?.abort();
     };
-  }, [follow, keptRow, session.articleId]);
+  }, [keepAnswer, keptRow, session.articleId]);
 
   useEffect(() => {
     if (!askLoaded || askStreaming) return;
     void writeArticleConversation(
       session.articleId,
       askTurns.length > 0
-        ? { answerId: askAnswerId, turns: askTurns, unsaved: askUnsaved }
+        ? {
+            answerId: askAnswerId,
+            turns: askTurns,
+            replaced: askReplaced.current,
+            unsaved: askUnsaved,
+          }
         : null,
     );
   }, [
@@ -376,7 +387,7 @@ export function PanelView({
       const epoch = ++askEpochRef.current;
 
       const before = askTurnsRef.current;
-      const { history, question, nextTurns } = prepareAskTurns(
+      const { history, question, nextTurns, dropped } = prepareAskTurns(
         before,
         questionText,
         retry,
@@ -388,8 +399,11 @@ export function PanelView({
       if (!hasAnswer(before)) {
         askAnswerIdRef.current = crypto.randomUUID();
         setAskAnswerId(askAnswerIdRef.current);
+        askReplaced.current = [];
       }
       const answerId = askAnswerIdRef.current;
+      const replaced = [...askReplaced.current, ...dropped].slice(-10);
+      askReplaced.current = replaced;
       requestAnimationFrame(() => {
         const el = askScrollRef.current;
         if (el) el.scrollTop = el.scrollHeight;
@@ -404,7 +418,7 @@ export function PanelView({
         );
       const storeIfKept = () => {
         if (accumulated.trim())
-          keeper.follow(articleInput(answerId, conversation()));
+          keeper.follow(articleInput(answerId, conversation(), replaced));
       };
       try {
         await streamAsk(
@@ -462,7 +476,8 @@ export function PanelView({
   );
 
   const keepArticleAsk = (keep: boolean) => {
-    if (keep) keeper.keep(articleInput(askAnswerId, askTurns));
+    if (keep)
+      keepAnswer(articleInput(askAnswerId, askTurns, askReplaced.current));
     else keeper.remove(askAnswerId);
   };
 
@@ -985,10 +1000,12 @@ export function PanelView({
                   />
                 )}
 
-                {askKeeping.failure && (
+                {!askStreaming && askKeeping.failure && (
                   <InlineError
                     message={askKeeping.failure.message}
-                    action="Try again"
+                    action={
+                      askKeeping.failure.changed ? undefined : "Try again"
+                    }
                     onAction={() =>
                       keepArticleAsk(!askKeeping.failure?.removing)
                     }
@@ -1518,6 +1535,7 @@ export function PanelView({
         </div>
       </div>
 
+      <UndoBar undo={ctrl.notice} className="undo-banner undo-banner-panel" />
       <UndoBar undo={ctrl.undo} className="undo-banner undo-banner-panel" />
     </aside>
   );

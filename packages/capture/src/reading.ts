@@ -216,6 +216,9 @@ export const keepInputSchema = Schema.Union([
     passage: Schema.optionalKey(passageSchema),
     question: Schema.optionalKey(Schema.String),
     turns: Schema.Array(turnSchema).check(Schema.isBetweenLength(1, 31)),
+    replaces: Schema.optionalKey(
+      Schema.Array(Schema.String).check(Schema.isMaxLength(10)),
+    ),
     model: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(200))),
   }),
 ]);

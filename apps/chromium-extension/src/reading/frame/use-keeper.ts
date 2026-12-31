@@ -9,10 +9,12 @@ export type AnswerInput = Extract<KeepInput, { answerId: string }>;
 export interface KeepFailure {
   message: string;
   removing: boolean;
+  changed: boolean;
 }
 
 export interface KeepStatus {
   busy: boolean;
+  unsaved: boolean;
   failure: KeepFailure | null;
 }
 
@@ -23,7 +25,7 @@ interface Job {
   row: KeptAnswer | null;
 }
 
-const IDLE: KeepStatus = { busy: false, failure: null };
+const IDLE: KeepStatus = { busy: false, unsaved: false, failure: null };
 
 export const answerKey = (kept: KeptAnswer) => kept.answerId ?? kept.id;
 
@@ -44,12 +46,10 @@ export const hasAnswer = (turns: readonly Turn[]) =>
 
 export function extendsTurns(local: readonly Turn[], stored: readonly Turn[]) {
   const turns = answered(local);
-  return stored
-    .slice(0, -1)
-    .every(
-      ({ role, content }, i) =>
-        turns[i]?.role === role && turns[i].content === content,
-    );
+  return stored.every(
+    ({ role, content }, i) =>
+      turns[i]?.role === role && turns[i].content === content,
+  );
 }
 
 function askedInput({ question: _, ...asked }: AnswerInput): AnswerInput {
@@ -89,9 +89,12 @@ export function useKeeper(
     const report = (id: string, status: KeepStatus) =>
       setStatuses((current) => ({ ...current, [id]: status }));
 
+    const reportBusy = (id: string, { wish }: Job) =>
+      report(id, { busy: true, unsaved: wish === "keep", failure: null });
+
     const run = async (id: string, job: Job) => {
       jobs.current.set(id, job);
-      report(id, { busy: true, failure: null });
+      reportBusy(id, job);
       let failure: KeepFailure | null = null;
       for (;;) {
         const { session, ctrl } = latest.current;
@@ -114,6 +117,9 @@ export function useKeeper(
           if (job.wish !== wish) continue;
           failure = {
             removing: wish === "remove",
+            changed:
+              error instanceof ReadingApiError &&
+              error.code === "answer_changed",
             message:
               error instanceof Error
                 ? error.message
@@ -129,7 +135,11 @@ export function useKeeper(
       jobs.current.delete(id);
       if (failure && job.latest) unsaved.current.set(id, job.latest);
       else unsaved.current.delete(id);
-      report(id, { busy: false, failure });
+      report(id, {
+        busy: false,
+        unsaved: failure !== null && !failure.removing && !failure.changed,
+        failure,
+      });
       if (failure)
         latest.current.onFailure?.(
           id,
@@ -145,6 +155,7 @@ export function useKeeper(
       if (job) {
         job.wish = wish;
         job.latest = input ?? job.latest;
+        reportBusy(id, job);
         return;
       }
       void run(id, {
@@ -158,8 +169,8 @@ export function useKeeper(
     return {
       keep: (input: AnswerInput) => want(input.answerId, "keep", input),
       remove: (id: string) => want(id, "remove", null),
-      newestTurns: (id: string) =>
-        (jobs.current.get(id)?.latest ?? unsaved.current.get(id))?.turns,
+      newest: (id: string) =>
+        jobs.current.get(id)?.latest ?? unsaved.current.get(id),
       follow: (input: AnswerInput) => {
         const wish = jobs.current.get(input.answerId)?.wish;
         if (wish || latest.current.ctrl.keptRow(input.answerId))

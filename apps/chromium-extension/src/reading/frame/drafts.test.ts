@@ -74,6 +74,8 @@ describe("reading frame draft survival", () => {
           { role: "user", content: "What is the strongest assumption?" },
           { role: "assistant", content: "That teams stay small ¶4." },
         ],
+        replaced: [],
+        unsaved: false,
       },
       storage,
     );
@@ -84,6 +86,7 @@ describe("reading frame draft survival", () => {
     const newer = {
       answerId: "ans_1",
       turns: [{ role: "user" as const, content: "And the weakest?" }],
+      replaced: ["That teams grow ¶2."],
       unsaved: true,
     };
     await writeArticleConversation("art_1", newer, {

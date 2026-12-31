@@ -46,6 +46,7 @@ const keepInputSchema = z.union([
       passage: passage.optional(),
       question: z.string().optional(),
       turns: z.array(turn).min(1).max(31),
+      replaces: z.array(z.string()).max(10).optional(),
       model: z.string().max(200).optional(),
     })
     .refine(
@@ -53,7 +54,8 @@ const keepInputSchema = z.union([
         bytes(input.passage?.text ?? "") <= 32_000 &&
         bytes(input.question ?? "") <= 16_000 &&
         bytes(input.model ?? "") <= 512 &&
-        bytes(JSON.stringify(input.turns)) <= TRANSCRIPT_BYTES,
+        bytes(JSON.stringify(input.turns)) <= TRANSCRIPT_BYTES &&
+        bytes(JSON.stringify(input.replaces ?? [])) <= TRANSCRIPT_BYTES,
     ),
 ]);
 

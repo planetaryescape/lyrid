@@ -50,6 +50,7 @@ const COLLAPSED_HEIGHT = 22;
 const DEFAULT_RESTING_HEIGHT = 76;
 const HIT_PADDING = 8;
 const UNDO_KEY = "undo";
+const NOTICE_KEY = "notice";
 const UNDO_HEIGHT = 38;
 
 function anchorOf(entry: MarginEntry, tops: Record<string, number | null>) {
@@ -70,14 +71,16 @@ function keptToAnswerState(kept: KeptAnswer, top: number): LiveAnswerState {
     top,
     phase: "done",
     turns: [...kept.turns],
+    replaced: [],
     error: null,
     errorCode: null,
   };
 }
 
 function answerInput(answer: LiveAnswerState, turns: Turn[]): AnswerInput {
-  const { answerId, mode, passage } = answer;
-  return { answerId, mode, ...(passage ? { passage } : {}), turns };
+  const { answerId, mode, passage, replaced: replaces } = answer;
+  const input = { answerId, mode, turns, replaces };
+  return passage ? { ...input, passage } : input;
 }
 
 export function MarginView({
@@ -93,6 +96,7 @@ export function MarginView({
     surface,
     tops,
     undo,
+    notice,
     clearUndo,
     openRequest,
     startRequest,
@@ -114,6 +118,8 @@ export function MarginView({
 
   const rootRef = useRef<HTMLDivElement>(null);
   const itemNodes = useRef(new Map<string, HTMLElement>());
+  const undoNode = useRef<HTMLDivElement>(null);
+  const noticeNode = useRef<HTMLDivElement>(null);
   const abortControllers = useRef(new Map<string, AbortController>());
   const streamEpochs = useRef(new Map<string, number>());
   const lastCardsJson = useRef("");
@@ -155,7 +161,7 @@ export function MarginView({
     (message: string, reopen: () => string | null) => {
       failedSaves.current.push(reopen);
       if (openKeyRef.current) ctrl.showNotice(message);
-      else if (openFailedSave()) ctrl.clearUndo();
+      else openFailedSave();
     },
     [ctrl, openFailedSave],
   );
@@ -175,8 +181,13 @@ export function MarginView({
         if (!closed) return;
         setLiveAnswers((prev) => [
           ...prev,
-          { ...closed, turns: [...(input?.turns ?? closed.turns)] },
+          {
+            ...closed,
+            turns: [...(input?.turns ?? closed.turns)],
+            replaced: [...(input?.replaces ?? closed.replaced)],
+          },
         ]);
+        ctrl.clearUndo(answerId);
       }
       if (live() !== openKeyRef.current)
         showFailedSave(message, () => (failing() ? live() : null));
@@ -193,11 +204,12 @@ export function MarginView({
       const epoch = (streamEpochs.current.get(answerIdKey) ?? 0) + 1;
       streamEpochs.current.set(answerIdKey, epoch);
 
-      const { history, question, nextTurns } = prepareAskTurns(
+      const { history, question, nextTurns, dropped } = prepareAskTurns(
         target.turns,
         questionText,
         retry,
       );
+      const replaced = [...target.replaced, ...dropped].slice(-10);
 
       if (retry) retriedTurns.current.set(answerIdKey, target.turns);
 
@@ -208,6 +220,7 @@ export function MarginView({
                 ...item,
                 phase: "streaming",
                 turns: nextTurns,
+                replaced,
                 error: null,
                 errorCode: null,
               }
@@ -224,7 +237,7 @@ export function MarginView({
         );
       const storeIfKept = () => {
         if (accumulated.trim())
-          keeper.follow(answerInput(target, conversation()));
+          keeper.follow(answerInput({ ...target, replaced }, conversation()));
       };
       try {
         await streamAsk(
@@ -385,6 +398,7 @@ export function MarginView({
               setOpenKey(snapshot.id);
             },
             top,
+            closingLive.answerId,
           );
         }
       }
@@ -424,8 +438,15 @@ export function MarginView({
         );
         if (!shown) {
           const stored = keptToAnswerState(kept, tops[key] ?? 0);
-          const turns = keeper.newestTurns(stored.answerId) ?? stored.turns;
-          setLiveAnswers((prev) => [...prev, { ...stored, turns: [...turns] }]);
+          const newest = keeper.newest(stored.answerId);
+          setLiveAnswers((prev) => [
+            ...prev,
+            {
+              ...stored,
+              turns: [...(newest?.turns ?? stored.turns)],
+              replaced: [...(newest?.replaces ?? [])],
+            },
+          ]);
         }
         postToPage({ type: "emphasise", id: key });
         setOpenKey(shown?.id ?? key);
@@ -468,6 +489,7 @@ export function MarginView({
       top: live.top,
       phase: action === "ask" ? "asking" : "streaming",
       turns: [],
+      replaced: [],
       error: null,
       errorCode: null,
     };
@@ -594,13 +616,15 @@ export function MarginView({
           mergeable: entry.kind !== "waiting" && !isOpen,
         });
       }
-      if (undo) {
-        const height =
-          rootRef.current?.querySelector<HTMLElement>(".undo-banner-margin")
-            ?.offsetHeight ?? UNDO_HEIGHT;
+      for (const [id, bar, node] of [
+        [UNDO_KEY, undo, undoNode],
+        [NOTICE_KEY, notice, noticeNode],
+      ] as const) {
+        if (!bar) continue;
+        const height = node.current?.offsetHeight ?? UNDO_HEIGHT;
         layoutNotes.push({
-          id: UNDO_KEY,
-          anchor: Math.max(8, undo.top ?? 16),
+          id,
+          anchor: Math.max(8, bar.top ?? 16),
           height,
           collapsedHeight: height,
           mergeable: false,
@@ -610,7 +634,7 @@ export function MarginView({
       for (const p of layoutMargin(layoutNotes, {
         contentEnd: surface.contentBottom,
         blocked: surface.blocked,
-        openId: openKey ?? (undo ? UNDO_KEY : undefined),
+        openId: openKey ?? (undo ? UNDO_KEY : notice ? NOTICE_KEY : undefined),
       })) {
         nextMap[p.id] = p;
       }
@@ -625,6 +649,7 @@ export function MarginView({
     surface.contentBottom,
     surface.layout,
     tops,
+    notice,
     undo,
   ]);
 
@@ -673,9 +698,10 @@ export function MarginView({
   useLayoutEffect(() => {
     void entries;
     void placements;
+    void notice;
     void undo;
     report();
-  }, [entries, placements, report, undo]);
+  }, [entries, notice, placements, report, undo]);
 
   useEffect(() => {
     void entries;
@@ -840,6 +866,7 @@ export function MarginView({
             {renderOpenCard(activeEntry)}
           </div>
         )}
+        <UndoBar undo={notice} hitRect />
         <UndoBar undo={undo} hitRect />
       </div>
     );
@@ -1012,15 +1039,21 @@ export function MarginView({
       })}
 
       <UndoBar
+        ref={undoNode}
         undo={undo}
         className="undo-banner undo-banner-margin"
-        style={
-          undo
-            ? {
-                top: `${placements[UNDO_KEY]?.top ?? Math.max(8, undo.top ?? 16)}px`,
-              }
-            : undefined
-        }
+        style={{
+          top: `${placements[UNDO_KEY]?.top ?? Math.max(8, undo?.top ?? 16)}px`,
+        }}
+        hitRect
+      />
+      <UndoBar
+        ref={noticeNode}
+        undo={notice}
+        className="undo-banner undo-banner-margin"
+        style={{
+          top: `${placements[NOTICE_KEY]?.top ?? Math.max(8, notice?.top ?? 16)}px`,
+        }}
         hitRect
       />
     </div>

@@ -215,6 +215,7 @@ export function UndoBar({
   className = "undo-banner",
   style,
   hitRect = false,
+  ref,
 }: {
   undo: {
     label: string;
@@ -225,10 +226,12 @@ export function UndoBar({
   className?: string;
   style?: React.CSSProperties;
   hitRect?: boolean;
+  ref?: React.Ref<HTMLDivElement>;
 }) {
   if (!undo) return null;
   return (
     <div
+      ref={ref}
       className={undo.isError ? `${className} undo-banner-error` : className}
       style={style}
       role={undo.isError ? "alert" : "status"}

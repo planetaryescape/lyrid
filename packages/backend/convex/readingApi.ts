@@ -734,7 +734,7 @@ export const change = internalMutation({
             anchor.occurrence ?? undefined,
           );
         } else {
-          const { passage, ...answer } = value;
+          const { passage, replaces, ...answer } = value;
           const placed = locate(article, passage);
           const all = joinTurns(answer.turns);
           const [first, ...rest] = all;
@@ -752,6 +752,7 @@ export const change = internalMutation({
               answer.answerId,
               question,
               turns,
+              replaces,
             ))
           )
             return {

@@ -332,7 +332,9 @@ For a follow-up, include up to 30 earlier turns in `history`. Each turn has a `r
 
 To keep an answer, send `answerId`, `mode` and 1 to 31 `turns` to `POST /kept`. Include the original `passage` and `question` when available. You can send the response header value as `model` (up to 200 characters). Storage limits in UTF-8 bytes are 32,000 for the selection, 16,000 for the question, 512 for the model and 256,000 for the JSON turns.
 
-To add a follow-up to a kept answer, send the same `answerId` with the whole conversation. Lyrid returns `409 answer_changed` when your turns would replace a follow-up that you did not send, or when they start with a different question. Read the kept answer again, then add your turns to it.
+To add a follow-up to a kept answer, send the same `answerId` with the whole conversation. To replace the last answer, for example after the reader asks for it again, also send `replaces`: up to 10 complete answers that your app showed in that place before. Lyrid replaces the stored answer only when it is one of them.
+
+Lyrid returns `409 answer_changed` when your turns would replace a follow-up or an answer that you did not send, or when they start with a different question. Read the kept answer again, then add your turns to it.
 
 `GET /reading` returns an answer longer than 12,000 characters as several `assistant` turns in a row. Send them back in the same order. Lyrid joins them into one answer when it saves.
 
@@ -348,7 +350,7 @@ Errors before the stream starts contain `code` and a message in `error`.
 | `404 not_found` | Check that the article belongs to this library and the item belongs to the article. |
 | `409 no_service` | Connect a service at `answers.settingsUrl` from `GET /reading`. |
 | `409 formatted_note` or `409 conflict` | Edit formatted notes in Lyrid. Use a fresh key for a different note. |
-| `409 answer_changed` | The kept answer has follow-ups that your request does not include, or a different first question. Read it again before you save. |
+| `409 answer_changed` | The kept answer has follow-ups or a last answer that your request does not include, or a different first question. Read it again before you save. |
 | `413 too_large` | Keep the request body within 2,000,000 bytes. |
 | `422 not_supported` | Choose an extracted article. Books, Bible passages and links without text do not support these tools. |
 | `429 rate_limited` | Wait the number of seconds in `Retry-After`. |

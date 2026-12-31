@@ -33,6 +33,7 @@ export interface LiveAnswerState {
   top: number;
   phase: "asking" | "streaming" | "done" | "error";
   turns: Turn[];
+  replaced: string[];
   error: string | null;
   errorCode: string | null;
 }
@@ -198,10 +199,10 @@ export function AnswerCard({
           />
         )}
 
-        {keeping.failure && (
+        {!streaming && keeping.failure && (
           <InlineError
             message={keeping.failure.message}
-            action="Try again"
+            action={keeping.failure.changed ? undefined : "Try again"}
             onAction={() => onToggleKeep(!keeping.failure?.removing)}
           />
         )}
