@@ -28,6 +28,7 @@ import { type LayoutNote, layoutMargin, type Placement } from "./margin-layout";
 import { type LiveNewNote, ReaderNoteCard } from "./ReaderNoteCard";
 import { standaloneNotes } from "./sync";
 import { PencilWave, UndoBar } from "./ui";
+import { editPlace, saveFailed } from "./use-autosave";
 import { type AnswerInput, answerKey, keptFor, useKeeper } from "./use-keeper";
 import type { ReadingController } from "./use-reading-session";
 
@@ -76,14 +77,7 @@ function keptToAnswerState(kept: KeptAnswer, top: number): LiveAnswerState {
 
 function answerInput(answer: LiveAnswerState, turns: Turn[]): AnswerInput {
   const { answerId, mode, passage } = answer;
-  const asked = turns[0]?.role === "user" && turns[0];
-  return {
-    answerId,
-    mode,
-    ...(passage ? { passage } : {}),
-    ...(asked ? { question: asked.content } : {}),
-    turns,
-  };
+  return { answerId, mode, ...(passage ? { passage } : {}), turns };
 }
 
 export function MarginView({
@@ -129,6 +123,9 @@ export function MarginView({
   const openKeyRef = useRef(openKey);
   openKeyRef.current = openKey;
   const closedAnswers = useRef(new Map<string, LiveAnswerState>());
+  const failedSaves = useRef<(() => string | null)[]>([]);
+  const noteIds = useRef(new Set<string>());
+  noteIds.current = new Set(reading.notes.map((n) => n.id));
   const placementsRef = useRef(placements);
   placementsRef.current = placements;
 
@@ -145,6 +142,27 @@ export function MarginView({
     [setLiveAnswers],
   );
 
+  const openFailedSave = useCallback(() => {
+    let key: string | null = null;
+    while (!key && failedSaves.current.length)
+      key = failedSaves.current.shift()?.() ?? null;
+    if (key) setOpenKey(key);
+    return key;
+  }, []);
+
+  const showFailedSave = useCallback(
+    (message: string, reopen: () => string | null) => {
+      failedSaves.current.push(reopen);
+      if (openKeyRef.current) ctrl.showNotice(message);
+      else if (openFailedSave()) ctrl.clearUndo();
+    },
+    [ctrl, openFailedSave],
+  );
+
+  useEffect(() => {
+    if (!openKey) openFailedSave();
+  }, [openFailedSave, openKey]);
+
   const keeper = useKeeper(session, ctrl, (answerId, message, input) => {
     const closed = closedAnswers.current.get(answerId);
     if (!closed || liveAnswersRef.current.some((a) => a.answerId === answerId))
@@ -153,12 +171,11 @@ export function MarginView({
       ...prev,
       { ...closed, turns: [...(input?.turns ?? closed.turns)] },
     ]);
-    if (openKeyRef.current) {
-      ctrl.showNotice(message);
-      return;
-    }
-    ctrl.clearUndo();
-    setOpenKey(closed.id);
+    showFailedSave(
+      message,
+      () =>
+        liveAnswersRef.current.find((a) => a.answerId === answerId)?.id ?? null,
+    );
   });
 
   const runAnswerStream = useCallback(
@@ -386,18 +403,18 @@ export function MarginView({
         const shown = liveAnswersRef.current.find(
           (a) => a.answerId === answerKey(kept),
         );
-        if (!shown)
-          setLiveAnswers((prev) => [
-            ...prev,
-            keptToAnswerState(kept, tops[key] ?? 0),
-          ]);
+        if (!shown) {
+          const stored = keptToAnswerState(kept, tops[key] ?? 0);
+          const turns = keeper.newestTurns(stored.answerId) ?? stored.turns;
+          setLiveAnswers((prev) => [...prev, { ...stored, turns: [...turns] }]);
+        }
         postToPage({ type: "emphasise", id: key });
         setOpenKey(shown?.id ?? key);
         return;
       }
       setOpenKey(key);
     },
-    [ctrl, liveNewNote, postToPage, reading.kept, setLiveAnswers, tops],
+    [ctrl, keeper, liveNewNote, postToPage, reading.kept, setLiveAnswers, tops],
   );
 
   useEffect(() => {
@@ -674,20 +691,20 @@ export function MarginView({
       liveNew: LiveNewNote | undefined,
       message: string,
     ) => {
-      if (openKeyRef.current) {
-        ctrl.showNotice(message);
-        return;
-      }
-      if (noteId) {
-        const key = `note:${noteId}`;
-        postToPage({ type: "emphasise", id: key });
-        setOpenKey(key);
-      } else if (liveNew) {
-        setLiveNewNote(liveNew);
-        setOpenKey(liveNew.id);
-      }
+      if (noteId && !noteIds.current.has(noteId)) return;
+      const place = noteId ? editPlace(noteId) : liveNew?.place;
+      showFailedSave(message, () => {
+        if (!place || !saveFailed(session.articleId, place)) return null;
+        if (noteId) {
+          const key = `note:${noteId}`;
+          postToPage({ type: "emphasise", id: key });
+          return noteIds.current.has(noteId) ? key : null;
+        }
+        if (liveNew) setLiveNewNote(liveNew);
+        return liveNew?.id ?? null;
+      });
     },
-    [ctrl, postToPage],
+    [postToPage, session.articleId, showFailedSave],
   );
 
   const renderOpenCard = (entry: MarginEntry) => {
@@ -705,6 +722,7 @@ export function MarginView({
             ctrl.addReadingNote(text, clientKey, retried, entry.note.id)
           }
           onUpdateReply={ctrl.saveEditedNote}
+          onReplyFailedAfterClose={ctrl.reportUnsavedNote}
           onDeleteReply={(reply) => ctrl.deleteNoteWithUndo(reply, top)}
           onToggleKeep={async () => {
             setKeepingMarginId(entry.note.id);

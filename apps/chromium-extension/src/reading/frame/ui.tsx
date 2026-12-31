@@ -375,13 +375,9 @@ export function useDraft(articleId: string, place: string) {
   };
   const send = async (store: SendNote) => {
     const { text, key, sent = false } = draft.current;
-    try {
-      await store(text.trim(), key, sent);
-    } catch (error) {
-      draft.current = { ...draft.current, sent: true };
-      void writeDraft(articleId, place, draft.current);
-      throw error;
-    }
+    draft.current = { text, key, sent: true };
+    void writeDraft(articleId, place, draft.current);
+    await store(text.trim(), key, sent);
     clear();
   };
   return [value, update, clear, send] as const;

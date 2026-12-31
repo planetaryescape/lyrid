@@ -49,7 +49,7 @@ export function ReaderNoteCard({
   const [copyError, setCopyError] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
-  const { value, state, error, change, flush, drop } = useAutosave({
+  const { value, state, error, change, flush } = useAutosave({
     articleId,
     noteId: note?.id ?? null,
     place: liveNew?.place,
@@ -171,10 +171,9 @@ export function ReaderNoteCard({
             <button
               type="button"
               className="icon-btn"
-              onClick={() => {
-                drop();
-                onDeleteNote(note);
-              }}
+              onClick={() =>
+                onDeleteNote({ ...note, body: value.trim() || note.body })
+              }
               aria-label="Delete note"
               title="Delete"
             >

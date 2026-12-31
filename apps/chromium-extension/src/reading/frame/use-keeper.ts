@@ -39,6 +39,14 @@ export function answered(turns: readonly Turn[]): Turn[] {
   return kept;
 }
 
+function askedInput({ question: _, ...asked }: AnswerInput): AnswerInput {
+  const turns = answered(asked.turns);
+  const first = turns.find((turn) => turn.role === "user");
+  return first && (asked.mode === "article" || first === turns[0])
+    ? { ...asked, question: first.content, turns }
+    : { ...asked, turns };
+}
+
 async function removeStored(session: ReadingSession, keptId: string) {
   try {
     await removeKept(session, keptId);
@@ -59,6 +67,7 @@ export function useKeeper(
 ) {
   const [statuses, setStatuses] = useState<Record<string, KeepStatus>>({});
   const jobs = useRef(new Map<string, Job>());
+  const unsaved = useRef(new Map<string, AnswerInput>());
   const latest = useRef({ session, ctrl, onFailure });
   latest.current = { session, ctrl, onFailure };
 
@@ -104,12 +113,14 @@ export function useKeeper(
         }
       }
       jobs.current.delete(id);
+      if (failure && job.latest) unsaved.current.set(id, job.latest);
+      else unsaved.current.delete(id);
       report(id, { busy: false, failure });
       if (failure) latest.current.onFailure?.(id, failure.message, job.latest);
     };
 
     const want = (id: string, wish: Job["wish"], asked: AnswerInput | null) => {
-      const input = asked && { ...asked, turns: answered(asked.turns) };
+      const input = asked && askedInput(asked);
       const job = jobs.current.get(id);
       if (job) {
         job.wish = wish;
@@ -127,6 +138,8 @@ export function useKeeper(
     return {
       keep: (input: AnswerInput) => want(input.answerId, "keep", input),
       remove: (id: string) => want(id, "remove", null),
+      newestTurns: (id: string) =>
+        (jobs.current.get(id)?.latest ?? unsaved.current.get(id))?.turns,
       follow: (input: AnswerInput) => {
         const wish = jobs.current.get(input.answerId)?.wish;
         if (wish || latest.current.ctrl.keptRow(input.answerId))

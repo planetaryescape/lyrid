@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { readDraft } from "./drafts";
 import { saverFor } from "./use-autosave";
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
@@ -38,6 +39,10 @@ test("the last words win when saves are slow, lost or outlive their editor", asy
   first.flush();
   first.change("One two");
   close();
+  expect(await readDraft("a1", "note:new:line")).toMatchObject({
+    text: "One two",
+    sent: true,
+  });
 
   const reopened = passage();
   const closeAgain = reopened.attach(editor());

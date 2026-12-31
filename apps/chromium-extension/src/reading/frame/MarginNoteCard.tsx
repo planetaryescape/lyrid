@@ -21,12 +21,14 @@ function ReplyEditor({
   articleId,
   reply,
   onUpdate,
+  onFailedAfterClose,
   onDirtyChange,
   onDone,
 }: {
   articleId: string;
   reply: ReadingNote;
   onUpdate: (noteId: string, text: string) => Promise<void>;
+  onFailedAfterClose: (noteId: string | null, message: string) => void;
   onDirtyChange: (dirty: boolean) => void;
   onDone: () => void;
 }) {
@@ -36,6 +38,7 @@ function ReplyEditor({
     noteId: reply.id,
     body: reply.body,
     update: onUpdate,
+    onFailedAfterClose,
     onDirty: onDirtyChange,
   });
 
@@ -99,6 +102,7 @@ function EditableReply({
   readUrl,
   reply,
   onUpdate,
+  onFailedAfterClose,
   onDelete,
   onDirtyChange,
 }: {
@@ -106,6 +110,7 @@ function EditableReply({
   readUrl: string;
   reply: ReadingNote;
   onUpdate: (noteId: string, text: string) => Promise<void>;
+  onFailedAfterClose: (noteId: string | null, message: string) => void;
   onDelete: (reply: ReadingNote) => void;
   onDirtyChange: (dirty: boolean) => void;
 }) {
@@ -128,6 +133,7 @@ function EditableReply({
           articleId={articleId}
           reply={reply}
           onUpdate={onUpdate}
+          onFailedAfterClose={onFailedAfterClose}
           onDirtyChange={onDirtyChange}
           onDone={() => setEditing(false)}
         />
@@ -166,6 +172,7 @@ export function MarginNoteCard({
   keeping,
   onReply,
   onUpdateReply,
+  onReplyFailedAfterClose,
   onDeleteReply,
   onToggleKeep,
   onDismiss,
@@ -181,6 +188,7 @@ export function MarginNoteCard({
   keeping: boolean;
   onReply: SendNote;
   onUpdateReply: (noteId: string, text: string) => Promise<void>;
+  onReplyFailedAfterClose: (noteId: string | null, message: string) => void;
   onDeleteReply: (reply: ReadingNote) => void;
   onToggleKeep: () => Promise<void>;
   onDismiss: () => void;
@@ -325,6 +333,7 @@ export function MarginNoteCard({
                 readUrl={readUrl}
                 reply={reply}
                 onUpdate={onUpdateReply}
+                onFailedAfterClose={onReplyFailedAfterClose}
                 onDelete={onDeleteReply}
                 onDirtyChange={setReplyEditDirty}
               />

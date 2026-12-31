@@ -83,13 +83,7 @@ const TABS: { id: PanelTab; label: string }[] = [
 ];
 
 function articleInput(answerId: string, turns: Turn[]): AnswerInput {
-  const question = turns.find((turn) => turn.role === "user")?.content;
-  return {
-    answerId,
-    mode: "article",
-    ...(question ? { question } : {}),
-    turns,
-  };
+  return { answerId, mode: "article", turns };
 }
 
 function InlineNoteEditor({
@@ -97,6 +91,7 @@ function InlineNoteEditor({
   readUrl,
   note,
   onSave,
+  onFailedAfterClose,
   onClose,
   onDirtyChange,
 }: {
@@ -104,6 +99,7 @@ function InlineNoteEditor({
   readUrl: string;
   note: ReadingNote;
   onSave: (noteId: string, text: string) => Promise<void>;
+  onFailedAfterClose: (noteId: string | null, message: string) => void;
   onClose: () => void;
   onDirtyChange: (dirty: boolean) => void;
 }) {
@@ -113,6 +109,7 @@ function InlineNoteEditor({
     noteId: note.id,
     body: note.body,
     update: onSave,
+    onFailedAfterClose,
     onDirty: onDirtyChange,
   });
 
@@ -1255,6 +1252,7 @@ export function PanelView({
                               readUrl={readUrl}
                               note={item.rawNote}
                               onSave={ctrl.saveEditedNote}
+                              onFailedAfterClose={ctrl.reportUnsavedNote}
                               onClose={() => setEditingNoteId(null)}
                               onDirtyChange={setInlineEditDirty}
                             />
@@ -1417,6 +1415,7 @@ export function PanelView({
                                   readUrl={readUrl}
                                   note={item.rawNote}
                                   onSave={ctrl.saveEditedNote}
+                                  onFailedAfterClose={ctrl.reportUnsavedNote}
                                   onClose={() => setEditingNoteId(null)}
                                   onDirtyChange={setInlineEditDirty}
                                 />

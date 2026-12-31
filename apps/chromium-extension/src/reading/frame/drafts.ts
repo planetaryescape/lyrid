@@ -70,12 +70,15 @@ function parseDraft(value: unknown): Draft | null {
     : null;
 }
 
-export async function readDraft(
-  articleId: string,
-  place: string,
-  storage: SessionStorageArea = defaultStorage(),
-): Promise<Draft | null> {
-  const key = draftKey(articleId, place);
+let lastChange: Promise<unknown> = Promise.resolve();
+
+function inOrder<T>(change: () => Promise<T>): Promise<T> {
+  const next = lastChange.then(change);
+  lastChange = next.catch(() => {});
+  return next;
+}
+
+async function storedDraft(key: string, storage: SessionStorageArea) {
   try {
     return parseDraft((await storage.get(key))[key]);
   } catch {
@@ -83,32 +86,14 @@ export async function readDraft(
   }
 }
 
-export async function writeDraft(
+export const readDraft = (
   articleId: string,
   place: string,
-  draft: Draft,
   storage: SessionStorageArea = defaultStorage(),
-): Promise<void> {
-  const key = draftKey(articleId, place);
-  try {
-    if (!draft.text) {
-      memoryFallback.delete(key);
-      await storage.remove(key);
-      return;
-    }
-    await storage.set({ [key]: draft });
-  } catch {
-    if (!draft.text) memoryFallback.delete(key);
-    else memoryFallback.set(key, draft);
-  }
-}
+): Promise<Draft | null> =>
+  inOrder(() => storedDraft(draftKey(articleId, place), storage));
 
-export async function clearDraft(
-  articleId: string,
-  place: string,
-  storage: SessionStorageArea = defaultStorage(),
-): Promise<void> {
-  const key = draftKey(articleId, place);
+async function removeDraft(key: string, storage: SessionStorageArea) {
   memoryFallback.delete(key);
   try {
     await storage.remove(key);
@@ -117,16 +102,44 @@ export async function clearDraft(
   }
 }
 
-export async function clearSavedDraft(
+export const writeDraft = (
   articleId: string,
   place: string,
-  saved: Draft,
+  draft: Draft,
   storage: SessionStorageArea = defaultStorage(),
-): Promise<void> {
-  const stored = await readDraft(articleId, place, storage);
-  if (stored?.key === saved.key && stored.text.trim() === saved.text.trim())
-    await clearDraft(articleId, place, storage);
-}
+): Promise<void> =>
+  inOrder(async () => {
+    const key = draftKey(articleId, place);
+    if (!draft.text) return removeDraft(key, storage);
+    try {
+      await storage.set({ [key]: draft });
+    } catch {
+      memoryFallback.set(key, draft);
+    }
+  });
+
+export const clearDraft = (
+  articleId: string,
+  place: string,
+  storage: SessionStorageArea = defaultStorage(),
+): Promise<void> =>
+  inOrder(() => removeDraft(draftKey(articleId, place), storage));
+
+export const clearSavedDraft = (
+  articleId: string,
+  place: string,
+  saved: { key: string; text?: string },
+  storage: SessionStorageArea = defaultStorage(),
+): Promise<void> =>
+  inOrder(async () => {
+    const key = draftKey(articleId, place);
+    const stored = await storedDraft(key, storage);
+    if (
+      stored?.key === saved.key &&
+      (saved.text === undefined || stored.text.trim() === saved.text.trim())
+    )
+      await removeDraft(key, storage);
+  });
 
 export async function readArticleConversation(
   articleId: string,

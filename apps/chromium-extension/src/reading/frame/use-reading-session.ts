@@ -197,23 +197,19 @@ export function useReadingSession(view: View, hashKey: string) {
       if (!p) return;
       pendingDelete.current = null;
       window.clearTimeout(p.timer);
-      void deleteReadingNote(p.session, p.note.id)
-        .then(() => {
-          pendingDeleteIds.current.delete(p.note.id);
-        })
-        .catch((err) => {
-          pendingDeleteIds.current.delete(p.note.id);
-          if (keepalive) return;
-          updateReading((r) =>
-            r.notes.some((n) => n.id === p.note.id)
-              ? r
-              : { ...r, notes: [p.note, ...r.notes] },
-          );
-          showNotice(
-            err instanceof Error ? err.message : "Could not delete that note.",
-            p.top,
-          );
-        });
+      void deleteReadingNote(p.session, p.note.id).catch((err) => {
+        pendingDeleteIds.current.delete(p.note.id);
+        if (keepalive) return;
+        updateReading((r) =>
+          r.notes.some((n) => n.id === p.note.id)
+            ? r
+            : { ...r, notes: [p.note, ...r.notes] },
+        );
+        showNotice(
+          err instanceof Error ? err.message : "Could not delete that note.",
+          p.top,
+        );
+      });
     },
     [showNotice, updateReading],
   );
@@ -841,6 +837,13 @@ export function useReadingSession(view: View, hashKey: string) {
     [clearUndo, executePendingDelete, showUndo, updateReading],
   );
 
+  const reportUnsavedNote = useCallback(
+    (noteId: string | null, message: string) => {
+      if (!noteId || !pendingDeleteIds.current.has(noteId)) showNotice(message);
+    },
+    [showNotice],
+  );
+
   const startWork = useCallback(
     async (kind: "summary" | "margin") => {
       const s = sessionRef.current;
@@ -931,6 +934,7 @@ export function useReadingSession(view: View, hashKey: string) {
     saveNewPassageNote,
     saveEditedNote,
     deleteNoteWithUndo,
+    reportUnsavedNote,
     startWork,
     keptRow,
     addKeptToState,

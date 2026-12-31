@@ -25,7 +25,7 @@ interface NoteEditor {
   onFailedAfterClose?: (noteId: string | null, message: string) => void;
 }
 
-const editPlace = (noteId: string) => `note:edit:${noteId}`;
+export const editPlace = (noteId: string) => `note:edit:${noteId}`;
 
 const savers = new Map<string, NoteSaver>();
 
@@ -41,6 +41,9 @@ export function saverFor(
   return saver;
 }
 
+export const saveFailed = (articleId: string, place: string) =>
+  savers.get(`${articleId}:${place}`)?.read().state === "error";
+
 class NoteSaver {
   private text: string;
   private saved: string | null;
@@ -55,7 +58,6 @@ class NoteSaver {
   private key = newNoteKey();
   private typed = false;
   private sent = false;
-  private dropped = false;
   private running = false;
   private again = false;
   private timer?: ReturnType<typeof setTimeout>;
@@ -137,7 +139,7 @@ class NoteSaver {
       return;
     }
     const next = this.text.trim();
-    if (this.dropped || !next) return;
+    if (!next) return;
     if (next === this.saved) {
       if (this.typed) void clearDraft(this.articleId, this.place);
       return;
@@ -150,7 +152,7 @@ class NoteSaver {
     do {
       this.again = false;
       const next = this.text.trim();
-      if (this.dropped || !next || next === this.saved) break;
+      if (!next || next === this.saved) break;
       this.publish("saving", null);
       if (!this.typed) {
         const draft = await readDraft(this.articleId, this.place);
@@ -167,7 +169,6 @@ class NoteSaver {
           });
       } catch (reason) {
         this.saved = null;
-        this.sent = true;
         if (this.again) continue;
         this.fail(
           reason instanceof Error
@@ -190,7 +191,10 @@ class NoteSaver {
     if (!editor) return;
     if (this.noteId) return editor.update(this.noteId, text);
     if (!editor.create) return;
-    const noteId = await editor.create(text, this.key, this.sent);
+    const retried = this.sent;
+    this.sent = true;
+    this.keepDraft();
+    const noteId = await editor.create(text, this.key, retried);
     const { articleId, place, key } = this;
     if (savers.get(`${articleId}:${place}`) === this)
       savers.delete(`${articleId}:${place}`);
@@ -198,9 +202,7 @@ class NoteSaver {
     this.place = editPlace(noteId);
     savers.set(`${articleId}:${this.place}`, this);
     if (this.text.trim() !== text) this.keepDraft();
-    void readDraft(articleId, place).then((draft) => {
-      if (draft?.key === key) void clearDraft(articleId, place);
-    });
+    void clearSavedDraft(articleId, place, { key });
     for (const open of this.editors) open.current.onCreated?.(noteId);
   }
 
@@ -215,13 +217,6 @@ class NoteSaver {
     if (!this.editors.size)
       this.editor?.current.onFailedAfterClose?.(this.noteId, message);
   }
-
-  readonly drop = () => {
-    this.dropped = true;
-    clearTimeout(this.timer);
-    savers.delete(`${this.articleId}:${this.place}`);
-    void clearDraft(this.articleId, this.place);
-  };
 }
 
 export function useAutosave({
@@ -260,5 +255,5 @@ export function useAutosave({
   }, [saver]);
 
   const change = useCallback((text: string) => saver.change(text), [saver]);
-  return { value, state, error, change, flush: saver.flush, drop: saver.drop };
+  return { value, state, error, change, flush: saver.flush };
 }
