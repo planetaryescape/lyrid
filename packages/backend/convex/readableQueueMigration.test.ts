@@ -142,59 +142,59 @@ describe("readable queue receipts and the legacy baseline", () => {
     ).toMatchObject({ ...zero, ready: true, cursor: "old-completed-cursor" });
   });
 
-  it.each([
-    false,
-    true,
-  ])("archive, restore, finish, status and length writes racing the scan (scan first=%s)", async (scanFirst) => {
-    const f = await legacyFixture();
-    if (scanFirst)
-      await f.t.mutation(internal.readingQueue.initialize, {
-        userId: f.readerLibraryId,
+  it.each([false, true])(
+    "archive, restore, finish, status and length writes racing the scan (scan first=%s)",
+    async (scanFirst) => {
+      const f = await legacyFixture();
+      if (scanFirst)
+        await f.t.mutation(internal.readingQueue.initialize, {
+          userId: f.readerLibraryId,
+        });
+      // Choose both a row in the first page and a row not scanned yet.
+      for (const articleId of [f.ids[0], f.ids[12]]) {
+        await f.reader.mutation(api.articles.archive, { articleId });
+        await f.reader.mutation(api.articles.restore, { articleId });
+        await f.t.mutation(internal.articles.updateAnnotationStatus, {
+          articleId,
+          status: "pending",
+        });
+        await f.t.mutation(internal.articles.updateAnnotationStatus, {
+          articleId,
+          status: "annotated",
+        });
+        await f.t.mutation(internal.articles.updateExtracted, {
+          articleId,
+          content: "Changed synthetic text",
+          contentHtml: "<p>Changed synthetic text</p>",
+          excerpt: "Changed",
+          wordCount: 1500,
+          estimatedReadMinutes: 9,
+        });
+      }
+      await f.reader.mutation(api.sessions.recordInteraction, {
+        articleId: f.ids[1],
+        action: "finished",
       });
-    // Choose both a row in the first page and a row not scanned yet.
-    for (const articleId of [f.ids[0], f.ids[12]]) {
-      await f.reader.mutation(api.articles.archive, { articleId });
-      await f.reader.mutation(api.articles.restore, { articleId });
-      await f.t.mutation(internal.articles.updateAnnotationStatus, {
-        articleId,
-        status: "pending",
+      await f.reader.mutation(api.sessions.recordInteraction, {
+        articleId: f.ids[1],
+        action: "finished",
       });
-      await f.t.mutation(internal.articles.updateAnnotationStatus, {
-        articleId,
-        status: "annotated",
+      // Delete on each side of the cursor through the real registered trigger.
+      await f.t.run(async (ctx) => {
+        const db = metadataContext(ctx).db;
+        await db.delete(f.ids[2]);
+        await db.delete(f.ids[11]);
       });
-      await f.t.mutation(internal.articles.updateExtracted, {
-        articleId,
-        content: "Changed synthetic text",
-        contentHtml: "<p>Changed synthetic text</p>",
-        excerpt: "Changed",
-        wordCount: 1500,
-        estimatedReadMinutes: 9,
-      });
-    }
-    await f.reader.mutation(api.sessions.recordInteraction, {
-      articleId: f.ids[1],
-      action: "finished",
-    });
-    await f.reader.mutation(api.sessions.recordInteraction, {
-      articleId: f.ids[1],
-      action: "finished",
-    });
-    // Delete on each side of the cursor through the real registered trigger.
-    await f.t.run(async (ctx) => {
-      const db = metadataContext(ctx).db;
-      await db.delete(f.ids[2]);
-      await db.delete(f.ids[11]);
-    });
-    await finish(f);
-    await assertCounts(f);
-    for (const articleId of [f.ids[0], f.ids[12]])
-      await f.reader.mutation(api.articles.archive, { articleId });
-    await assertCounts(f);
-    for (const articleId of [f.ids[0], f.ids[12]])
-      await f.reader.mutation(api.articles.restore, { articleId });
-    await assertCounts(f);
-  });
+      await finish(f);
+      await assertCounts(f);
+      for (const articleId of [f.ids[0], f.ids[12]])
+        await f.reader.mutation(api.articles.archive, { articleId });
+      await assertCounts(f);
+      for (const articleId of [f.ids[0], f.ids[12]])
+        await f.reader.mutation(api.articles.restore, { articleId });
+      await assertCounts(f);
+    },
+  );
 
   it("counts a late commit behind the cursor exactly once and rolls back counter/receipt writes together", async () => {
     vi.useFakeTimers();

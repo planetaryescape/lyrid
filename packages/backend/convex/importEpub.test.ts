@@ -463,24 +463,25 @@ it("discards an owned image row when its storage object is already absent", asyn
   );
 });
 
-it.each(
-  tinyRasters,
-)("stores a complete generated $mediaType raster", async (image) => {
-  const f = await secondReaderTest(modules);
-  const input = await start(
-    f,
-    makeEpub({ image: image.bytes, imageMediaType: image.mediaType }),
-  );
-  await f.t.action(internal.actions.importEpub.run, {
-    importId: input.importId,
-  });
-  expect((await f.t.run((ctx) => ctx.db.get(input.importId)))?.status).toBe(
-    "ready",
-  );
-  expect(
-    await f.t.run((ctx) => ctx.db.query("bookImages").take(2)),
-  ).toHaveLength(1);
-});
+it.each(tinyRasters)(
+  "stores a complete generated $mediaType raster",
+  async (image) => {
+    const f = await secondReaderTest(modules);
+    const input = await start(
+      f,
+      makeEpub({ image: image.bytes, imageMediaType: image.mediaType }),
+    );
+    await f.t.action(internal.actions.importEpub.run, {
+      importId: input.importId,
+    });
+    expect((await f.t.run((ctx) => ctx.db.get(input.importId)))?.status).toBe(
+      "ready",
+    );
+    expect(
+      await f.t.run((ctx) => ctx.db.query("bookImages").take(2)),
+    ).toHaveLength(1);
+  },
+);
 
 const headerOnlyRasters = tinyRasters.map((image) => ({
   mediaType: image.mediaType,
@@ -516,25 +517,28 @@ it.each([
     bytes: image.bytes.subarray(0, image.bytes.length - 2),
     kind: "truncated",
   })),
-])("keeps $kind $mediaType as escaped fallback without storing an image", async (image) => {
-  const f = await secondReaderTest(modules);
-  const input = await start(
-    f,
-    makeEpub({ image: image.bytes, imageMediaType: image.mediaType }),
-  );
-  await f.t.action(internal.actions.importEpub.run, {
-    importId: input.importId,
-  });
-  expect((await f.t.run((ctx) => ctx.db.get(input.importId)))?.status).toBe(
-    "ready",
-  );
-  expect(await f.t.run((ctx) => ctx.db.query("bookImages").take(1))).toEqual(
-    [],
-  );
-  const unit = await f.t.run((ctx) => ctx.db.query("bookUnits").first());
-  expect(unit?.contentHtml).toContain("A &amp; B");
-  expect(unit?.contentHtml).not.toMatch(/<img|data-epub-image/);
-});
+])(
+  "keeps $kind $mediaType as escaped fallback without storing an image",
+  async (image) => {
+    const f = await secondReaderTest(modules);
+    const input = await start(
+      f,
+      makeEpub({ image: image.bytes, imageMediaType: image.mediaType }),
+    );
+    await f.t.action(internal.actions.importEpub.run, {
+      importId: input.importId,
+    });
+    expect((await f.t.run((ctx) => ctx.db.get(input.importId)))?.status).toBe(
+      "ready",
+    );
+    expect(await f.t.run((ctx) => ctx.db.query("bookImages").take(1))).toEqual(
+      [],
+    );
+    const unit = await f.t.run((ctx) => ctx.db.query("bookUnits").first());
+    expect(unit?.contentHtml).toContain("A &amp; B");
+    expect(unit?.contentHtml).not.toMatch(/<img|data-epub-image/);
+  },
+);
 
 const publicationWrites: (
   | "metadata"
@@ -543,119 +547,122 @@ const publicationWrites: (
   | "finishBook"
 )[] = ["metadata", "register", "addUnits", "finishBook"];
 
-it.each(
-  publicationWrites,
-)("fences %s when deletion starts during a live pending import", async (firstWrite) => {
-  const f = await secondReaderTest(modules);
-  const input = await start(f, makeEpub(), f.reader);
-  const articleId = await f.t.mutation(internal.books.createBookArticle, {
-    importId: input.importId,
-    userId: f.readerLibraryId,
-    guid: `upload:${input.importId}`,
-    title: "Pending fixture",
-    excerpt: "Pending fixture",
-    fileName: "fixture.epub",
-    wordCount: 2,
-    estimatedReadMinutes: 1,
-    outline: [{ title: "Part", minutes: 1 }],
-  });
-  if (!articleId) throw new Error("Missing pending article");
-  const image = tinyRasters[0];
-  if (!image) throw new Error("Missing generated raster");
-  const storageId = await f.t.run((ctx) =>
-    ctx.storage.store(
-      new Blob([Uint8Array.from(image.bytes)], { type: image.mediaType }),
-    ),
-  );
-  expect(
-    await f.t.mutation(internal.bookImages.register, {
+it.each(publicationWrites)(
+  "fences %s when deletion starts during a live pending import",
+  async (firstWrite) => {
+    const f = await secondReaderTest(modules);
+    const input = await start(f, makeEpub(), f.reader);
+    const articleId = await f.t.mutation(internal.books.createBookArticle, {
       importId: input.importId,
-      articleId,
-      storageId,
-      href: "before.png",
-    }),
-  ).not.toBeNull();
-  expect((await f.t.run((ctx) => ctx.db.get(input.importId)))?.status).toBe(
-    "reading",
-  );
-  expect(
-    (await f.t.run((ctx) => ctx.db.get(articleId)))?.extractionStatus,
-  ).toBe("pending");
-  await f.t.run(async (ctx) => {
-    for (const job of await ctx.db.system
-      .query("_scheduled_functions")
-      .take(100))
-      await ctx.scheduler.cancel(job._id);
-  });
-  await f.reader.mutation(api.account.deleteMine, { confirmation: "DELETE" });
-  expect((await f.t.run((ctx) => ctx.db.get(input.importId)))?.status).toBe(
-    "reading",
-  );
-  const late = await f.t.run((ctx) =>
-    ctx.storage.store(
-      new Blob([Uint8Array.from(image.bytes)], { type: image.mediaType }),
-    ),
-  );
-  const attempts = {
-    metadata: async () =>
-      expect(
-        await f.t.mutation(internal.documentImports.setProgress, {
-          importId: input.importId,
-          step: "text",
-          title: "Late title",
-          author: "Late author",
-        }),
-      ).toBe(false),
-    register: async () =>
-      expect(
-        await f.t.mutation(internal.bookImages.register, {
-          importId: input.importId,
-          articleId,
-          storageId: late,
-          href: "after.png",
-        }),
-      ).toBeNull(),
-    addUnits: async () =>
-      expect(
-        await f.t.mutation(internal.books.addUnits, {
-          importId: input.importId,
-          userId: f.readerLibraryId,
-          articleId,
-          units: [
-            {
-              index: 0,
-              title: "Part",
-              content: "Late text",
-              contentHtml: "<p>Late text</p>",
-              wordCount: 2,
-              estimatedReadMinutes: 1,
-            },
-          ],
-        }),
-      ).toBe(false),
-    finishBook: async () =>
-      expect(
-        await f.t.mutation(internal.books.finishBook, {
-          importId: input.importId,
-          userId: f.readerLibraryId,
-          articleId,
-          title: "Pending fixture",
-          units: 1,
-          firstUnitTitle: "Part",
-          firstUnitMinutes: 1,
-        }),
-      ).toBe(false),
-  };
-  await attempts[firstWrite]();
-  for (const write of publicationWrites) await attempts[write]();
-  expect(await f.t.run((ctx) => ctx.db.query("bookUnits").take(1))).toEqual([]);
-  expect(await f.t.run((ctx) => ctx.db.query("books").take(1))).toEqual([]);
-  await runScheduled(f.t, { maxSteps: 300 });
-  expect(await f.t.run((ctx) => ctx.db.query("bookImages").take(1))).toEqual(
-    [],
-  );
-  expect(await f.t.run((ctx) => ctx.db.system.get(storageId))).toBeNull();
-});
+      userId: f.readerLibraryId,
+      guid: `upload:${input.importId}`,
+      title: "Pending fixture",
+      excerpt: "Pending fixture",
+      fileName: "fixture.epub",
+      wordCount: 2,
+      estimatedReadMinutes: 1,
+      outline: [{ title: "Part", minutes: 1 }],
+    });
+    if (!articleId) throw new Error("Missing pending article");
+    const image = tinyRasters[0];
+    if (!image) throw new Error("Missing generated raster");
+    const storageId = await f.t.run((ctx) =>
+      ctx.storage.store(
+        new Blob([Uint8Array.from(image.bytes)], { type: image.mediaType }),
+      ),
+    );
+    expect(
+      await f.t.mutation(internal.bookImages.register, {
+        importId: input.importId,
+        articleId,
+        storageId,
+        href: "before.png",
+      }),
+    ).not.toBeNull();
+    expect((await f.t.run((ctx) => ctx.db.get(input.importId)))?.status).toBe(
+      "reading",
+    );
+    expect(
+      (await f.t.run((ctx) => ctx.db.get(articleId)))?.extractionStatus,
+    ).toBe("pending");
+    await f.t.run(async (ctx) => {
+      for (const job of await ctx.db.system
+        .query("_scheduled_functions")
+        .take(100))
+        await ctx.scheduler.cancel(job._id);
+    });
+    await f.reader.mutation(api.account.deleteMine, { confirmation: "DELETE" });
+    expect((await f.t.run((ctx) => ctx.db.get(input.importId)))?.status).toBe(
+      "reading",
+    );
+    const late = await f.t.run((ctx) =>
+      ctx.storage.store(
+        new Blob([Uint8Array.from(image.bytes)], { type: image.mediaType }),
+      ),
+    );
+    const attempts = {
+      metadata: async () =>
+        expect(
+          await f.t.mutation(internal.documentImports.setProgress, {
+            importId: input.importId,
+            step: "text",
+            title: "Late title",
+            author: "Late author",
+          }),
+        ).toBe(false),
+      register: async () =>
+        expect(
+          await f.t.mutation(internal.bookImages.register, {
+            importId: input.importId,
+            articleId,
+            storageId: late,
+            href: "after.png",
+          }),
+        ).toBeNull(),
+      addUnits: async () =>
+        expect(
+          await f.t.mutation(internal.books.addUnits, {
+            importId: input.importId,
+            userId: f.readerLibraryId,
+            articleId,
+            units: [
+              {
+                index: 0,
+                title: "Part",
+                content: "Late text",
+                contentHtml: "<p>Late text</p>",
+                wordCount: 2,
+                estimatedReadMinutes: 1,
+              },
+            ],
+          }),
+        ).toBe(false),
+      finishBook: async () =>
+        expect(
+          await f.t.mutation(internal.books.finishBook, {
+            importId: input.importId,
+            userId: f.readerLibraryId,
+            articleId,
+            title: "Pending fixture",
+            units: 1,
+            firstUnitTitle: "Part",
+            firstUnitMinutes: 1,
+          }),
+        ).toBe(false),
+    };
+    await attempts[firstWrite]();
+    for (const write of publicationWrites) await attempts[write]();
+    expect(await f.t.run((ctx) => ctx.db.query("bookUnits").take(1))).toEqual(
+      [],
+    );
+    expect(await f.t.run((ctx) => ctx.db.query("books").take(1))).toEqual([]);
+    await runScheduled(f.t, { maxSteps: 300 });
+    expect(await f.t.run((ctx) => ctx.db.query("bookImages").take(1))).toEqual(
+      [],
+    );
+    expect(await f.t.run((ctx) => ctx.db.system.get(storageId))).toBeNull();
+  },
+);
 
 it("does not write late metadata after an import has expired", async () => {
   const f = await secondReaderTest(modules);
@@ -677,72 +684,72 @@ it("does not write late metadata after an import has expired", async () => {
   expect(row?.author).toBeUndefined();
 });
 
-it.each([
-  "failure",
-  "expiry",
-])("drains partial assets after %s and rejects late registration", async (mode) => {
-  const f = await secondReaderTest(modules);
-  const input = await start(f);
-  const articleId = await pending(f, input.importId);
-  const ids: Id<"_storage">[] = [];
-  for (let index = 0; index < 51; index++) {
-    const storageId = await f.t.run((ctx) =>
-      ctx.storage.store(new Blob([`image${index}`], { type: "image/png" })),
+it.each(["failure", "expiry"])(
+  "drains partial assets after %s and rejects late registration",
+  async (mode) => {
+    const f = await secondReaderTest(modules);
+    const input = await start(f);
+    const articleId = await pending(f, input.importId);
+    const ids: Id<"_storage">[] = [];
+    for (let index = 0; index < 51; index++) {
+      const storageId = await f.t.run((ctx) =>
+        ctx.storage.store(new Blob([`image${index}`], { type: "image/png" })),
+      );
+      ids.push(storageId);
+      expect(
+        await f.t.mutation(internal.bookImages.register, {
+          importId: input.importId,
+          articleId,
+          storageId,
+          href: `${index}.png`,
+        }),
+      ).not.toBeNull();
+    }
+    if (mode === "failure")
+      await f.t.mutation(internal.documentImports.fail, {
+        importId: input.importId,
+        failure: "unreadable",
+      });
+    else
+      await f.t.mutation(internal.documentImports.expire, {
+        importId: input.importId,
+      });
+    const orphan = await f.t.run((ctx) =>
+      ctx.storage.store(new Blob(["orphan"])),
     );
-    ids.push(storageId);
     expect(
       await f.t.mutation(internal.bookImages.register, {
         importId: input.importId,
         articleId,
-        storageId,
-        href: `${index}.png`,
+        storageId: orphan,
+        href: "late.png",
       }),
-    ).not.toBeNull();
-  }
-  if (mode === "failure")
-    await f.t.mutation(internal.documentImports.fail, {
-      importId: input.importId,
-      failure: "unreadable",
-    });
-  else
-    await f.t.mutation(internal.documentImports.expire, {
-      importId: input.importId,
-    });
-  const orphan = await f.t.run((ctx) =>
-    ctx.storage.store(new Blob(["orphan"])),
-  );
-  expect(
-    await f.t.mutation(internal.bookImages.register, {
+    ).toBeNull();
+    await f.t.mutation(internal.books.discardBook, {
       importId: input.importId,
       articleId,
-      storageId: orphan,
-      href: "late.png",
-    }),
-  ).toBeNull();
-  await f.t.mutation(internal.books.discardBook, {
-    importId: input.importId,
-    articleId,
-    userId: "default_user",
-  });
-  expect(
-    (await f.t.run((ctx) => ctx.db.get(input.importId)))?.partialArticleId,
-  ).toBe(articleId);
-  await f.t.mutation(internal.books.discardBook, {
-    importId: input.importId,
-    articleId,
-    userId: "default_user",
-  });
-  expect(
-    (await f.t.run((ctx) => ctx.db.get(input.importId)))?.partialArticleId,
-  ).toBeUndefined();
-  for (const id of ids)
-    expect(await f.t.run((ctx) => ctx.storage.get(id))).toBeNull();
-  await f.t.mutation(internal.documentImports.sweepUploads, {});
-  expect(await f.t.run((ctx) => ctx.db.system.get(orphan))).not.toBeNull();
-  vi.setSystemTime(Date.now() + 3 * 60 * 60_000);
-  await f.t.mutation(internal.documentImports.sweepUploads, {});
-  expect(await f.t.run((ctx) => ctx.storage.get(orphan))).toBeNull();
-});
+      userId: "default_user",
+    });
+    expect(
+      (await f.t.run((ctx) => ctx.db.get(input.importId)))?.partialArticleId,
+    ).toBe(articleId);
+    await f.t.mutation(internal.books.discardBook, {
+      importId: input.importId,
+      articleId,
+      userId: "default_user",
+    });
+    expect(
+      (await f.t.run((ctx) => ctx.db.get(input.importId)))?.partialArticleId,
+    ).toBeUndefined();
+    for (const id of ids)
+      expect(await f.t.run((ctx) => ctx.storage.get(id))).toBeNull();
+    await f.t.mutation(internal.documentImports.sweepUploads, {});
+    expect(await f.t.run((ctx) => ctx.db.system.get(orphan))).not.toBeNull();
+    vi.setSystemTime(Date.now() + 3 * 60 * 60_000);
+    await f.t.mutation(internal.documentImports.sweepUploads, {});
+    expect(await f.t.run((ctx) => ctx.storage.get(orphan))).toBeNull();
+  },
+);
 
 it("publishes generated near-budget units within argument and transaction limits", async () => {
   const f = await secondReaderTest(modules, { transactionLimits: true });

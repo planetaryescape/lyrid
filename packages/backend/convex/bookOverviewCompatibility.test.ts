@@ -165,87 +165,86 @@ describe("book overview mixed-version writes", () => {
     expect(await f.summary()).toMatchObject(f.overview);
   });
 
-  it.each([
-    "before-upgrade",
-    "after-upgrade",
-    "upgrade-after-save",
-  ])("retains the old bare-query/save/completion sequence: %s", async (timing) => {
-    const f = await fixture();
-    expect(
-      await f.t.query(internal.bookIndex.summariesForPoint, {
-        articleId: f.articleId,
-      }),
-    ).toMatchObject({
-      lines: [{ summary: "Paid summary 1." }, { summary: "Paid summary 2." }],
-    });
-    if (timing === "after-upgrade") {
-      await f.step();
-      expect((await f.state())?.legacyPoint).toEqual({
-        runId: 7,
-        claim: f.args.claim,
+  it.each(["before-upgrade", "after-upgrade", "upgrade-after-save"])(
+    "retains the old bare-query/save/completion sequence: %s",
+    async (timing) => {
+      const f = await fixture();
+      expect(
+        await f.t.query(internal.bookIndex.summariesForPoint, {
+          articleId: f.articleId,
+        }),
+      ).toMatchObject({
+        lines: [{ summary: "Paid summary 1." }, { summary: "Paid summary 2." }],
       });
-    }
-    expect(
-      await f.t.mutation(internal.summaries.saveBookOverview, f.oldWrite),
-    ).toBe(f.summaryId);
-    expect(await f.state()).toMatchObject({
-      overviewDone: true,
-      pointAttempts: 1,
-    });
-    expect((await f.state())?.legacyPoint).toBeUndefined();
-    // The allowance is one-shot even before the old action releases its claim.
-    expect(
-      await f.t.mutation(internal.summaries.saveBookOverview, {
-        ...f.oldWrite,
-        thesis: "Duplicate before completion.",
-      }),
-    ).toBeNull();
-    if (timing === "upgrade-after-save") {
-      await f.step();
-      expect((await f.state())?.overviewDone).toBe(true);
-    }
-    await f.t.mutation(internal.bookIndex.pointWritten, f.args);
-    expect(
-      await f.t.mutation(internal.summaries.saveBookOverview, {
-        ...f.oldWrite,
-        thesis: "Duplicate after completion.",
-      }),
-    ).toBeNull();
-    expect(await f.summary()).toMatchObject(f.overview);
-    expect((await f.state())?.pointClaimedAt).toBeUndefined();
-  });
+      if (timing === "after-upgrade") {
+        await f.step();
+        expect((await f.state())?.legacyPoint).toEqual({
+          runId: 7,
+          claim: f.args.claim,
+        });
+      }
+      expect(
+        await f.t.mutation(internal.summaries.saveBookOverview, f.oldWrite),
+      ).toBe(f.summaryId);
+      expect(await f.state()).toMatchObject({
+        overviewDone: true,
+        pointAttempts: 1,
+      });
+      expect((await f.state())?.legacyPoint).toBeUndefined();
+      // The allowance is one-shot even before the old action releases its claim.
+      expect(
+        await f.t.mutation(internal.summaries.saveBookOverview, {
+          ...f.oldWrite,
+          thesis: "Duplicate before completion.",
+        }),
+      ).toBeNull();
+      if (timing === "upgrade-after-save") {
+        await f.step();
+        expect((await f.state())?.overviewDone).toBe(true);
+      }
+      await f.t.mutation(internal.bookIndex.pointWritten, f.args);
+      expect(
+        await f.t.mutation(internal.summaries.saveBookOverview, {
+          ...f.oldWrite,
+          thesis: "Duplicate after completion.",
+        }),
+      ).toBeNull();
+      expect(await f.summary()).toMatchObject(f.overview);
+      expect((await f.state())?.pointClaimedAt).toBeUndefined();
+    },
+  );
 
-  it.each([
-    false,
-    true,
-  ])("does not repeat a paid legacy overview when its final completion is lost (adopted: %s)", async (adopted) => {
-    const f = await fixture();
-    if (adopted) await f.step();
-    await f.t.mutation(internal.summaries.saveBookOverview, f.oldWrite);
-    vi.setSystemTime(Date.now() + CLAIM_TTL_MS + 1000);
-    await f.t.mutation(internal.bookIndex.pointWatchdog, f.args);
-    await f.step();
-    vi.setSystemTime(Date.now() + BATCH_DELAY_MS);
-    await f.step();
-    expect(await f.state()).toMatchObject({
-      phase: "done",
-      overviewDone: true,
-      running: false,
-      pointAttempts: 1,
-      queued: 4,
-    });
-    expect(await f.summary()).toMatchObject(f.overview);
-    const jobs = await f.t.run((ctx) =>
-      ctx.db.system.query("_scheduled_functions").take(30),
-    );
-    expect(
-      jobs.filter((job) => job.name.includes("indexBook:writeOverview")),
-    ).toEqual([]);
-    expect(
-      await f.t.run((ctx) => ctx.db.query("readerLimits").take(10)),
-    ).toEqual([]);
-    expect(globalThis.fetch).not.toHaveBeenCalled();
-  });
+  it.each([false, true])(
+    "does not repeat a paid legacy overview when its final completion is lost (adopted: %s)",
+    async (adopted) => {
+      const f = await fixture();
+      if (adopted) await f.step();
+      await f.t.mutation(internal.summaries.saveBookOverview, f.oldWrite);
+      vi.setSystemTime(Date.now() + CLAIM_TTL_MS + 1000);
+      await f.t.mutation(internal.bookIndex.pointWatchdog, f.args);
+      await f.step();
+      vi.setSystemTime(Date.now() + BATCH_DELAY_MS);
+      await f.step();
+      expect(await f.state()).toMatchObject({
+        phase: "done",
+        overviewDone: true,
+        running: false,
+        pointAttempts: 1,
+        queued: 4,
+      });
+      expect(await f.summary()).toMatchObject(f.overview);
+      const jobs = await f.t.run((ctx) =>
+        ctx.db.system.query("_scheduled_functions").take(30),
+      );
+      expect(
+        jobs.filter((job) => job.name.includes("indexBook:writeOverview")),
+      ).toEqual([]);
+      expect(
+        await f.t.run((ctx) => ctx.db.query("readerLimits").take(10)),
+      ).toEqual([]);
+      expect(globalThis.fetch).not.toHaveBeenCalled();
+    },
+  );
 
   it("fences a valid new overview through pointWritten and consumes any retained legacy allowance", async () => {
     const f = await fixture();
@@ -299,39 +298,39 @@ describe("book overview mixed-version writes", () => {
     ).toBeNull();
   });
 
-  it.each([
-    false,
-    true,
-  ])("invalidates old permission on a true restart, not just while no point claim exists (adopted: %s)", async (adopted) => {
-    const f = await fixture();
-    await f.t.query(internal.bookIndex.summariesForPoint, {
-      articleId: f.articleId,
-    });
-    if (adopted) await f.step();
-    await f.t.run((ctx) =>
-      ctx.db.patch("bookIndexState", f.stateId, { running: false }),
-    );
-    await f.t.mutation(internal.bookIndex.start, {
-      userId: f.args.userId,
-      articleId: f.articleId,
-    });
-    expect(await f.state()).toMatchObject({ protocol: 2, runId: 8 });
-    expect((await f.state())?.legacyPoint).toBeUndefined();
-    expect(
-      await f.t.mutation(internal.summaries.saveBookOverview, f.oldWrite),
-    ).toBeNull();
-    vi.setSystemTime(Date.now() + BATCH_DELAY_MS);
-    await f.step(8);
-    const current = await f.state();
-    expect(current).toMatchObject({ phase: "point", pointAttempts: 2 });
-    expect(current?.pointClaimedAt).not.toBe(f.args.claim);
-    expect(
-      await f.t.mutation(internal.summaries.saveBookOverview, f.oldWrite),
-    ).toBeNull();
-    await f.t.mutation(internal.bookIndex.pointWritten, f.args);
-    expect((await f.summary())?.thesis).toBe("From the first part.");
-    expect((await f.state())?.pointClaimedAt).toBe(current?.pointClaimedAt);
-  });
+  it.each([false, true])(
+    "invalidates old permission on a true restart, not just while no point claim exists (adopted: %s)",
+    async (adopted) => {
+      const f = await fixture();
+      await f.t.query(internal.bookIndex.summariesForPoint, {
+        articleId: f.articleId,
+      });
+      if (adopted) await f.step();
+      await f.t.run((ctx) =>
+        ctx.db.patch("bookIndexState", f.stateId, { running: false }),
+      );
+      await f.t.mutation(internal.bookIndex.start, {
+        userId: f.args.userId,
+        articleId: f.articleId,
+      });
+      expect(await f.state()).toMatchObject({ protocol: 2, runId: 8 });
+      expect((await f.state())?.legacyPoint).toBeUndefined();
+      expect(
+        await f.t.mutation(internal.summaries.saveBookOverview, f.oldWrite),
+      ).toBeNull();
+      vi.setSystemTime(Date.now() + BATCH_DELAY_MS);
+      await f.step(8);
+      const current = await f.state();
+      expect(current).toMatchObject({ phase: "point", pointAttempts: 2 });
+      expect(current?.pointClaimedAt).not.toBe(f.args.claim);
+      expect(
+        await f.t.mutation(internal.summaries.saveBookOverview, f.oldWrite),
+      ).toBeNull();
+      await f.t.mutation(internal.bookIndex.pointWritten, f.args);
+      expect((await f.summary())?.thesis).toBe("From the first part.");
+      expect((await f.state())?.pointClaimedAt).toBe(current?.pointClaimedAt);
+    },
+  );
 
   it("invalidates the legacy allowance when an expired claim is replaced within the same run", async () => {
     const f = await fixture();
@@ -365,88 +364,85 @@ describe("book overview mixed-version writes", () => {
     expect(await f.summary()).toMatchObject(f.overview);
   });
 
-  it.each([
-    "failure",
-    "watchdog",
-    "pause",
-  ])("invalidates the retained permission on point %s", async (transition) => {
-    const f = await fixture();
-    await f.step();
-    if (transition === "failure")
-      await f.t.mutation(internal.bookIndex.pointFailed, f.args);
-    else if (transition === "watchdog") {
-      vi.setSystemTime(Date.now() + CLAIM_TTL_MS + 1);
-      await f.t.mutation(internal.bookIndex.pointWatchdog, f.args);
-    } else
-      await f.t.mutation(internal.bookIndex.pauseIndex, {
-        ...f.args,
-        stage: "point",
-        reason: "unusable_key",
-      });
-    expect((await f.state())?.legacyPoint).toBeUndefined();
-    expect((await f.state())?.pointClaimedAt).toBeUndefined();
-    expect(
-      await f.t.mutation(internal.summaries.saveBookOverview, f.oldWrite),
-    ).toBeNull();
-  });
-
-  it.each([
-    "summaries",
-    "passages",
-    "done",
-  ] as const)("does not infer legacy permission from a book in phase %s", async (phase) => {
-    const f = await fixture();
-    await f.t.run((ctx) =>
-      ctx.db.patch("bookIndexState", f.stateId, { phase }),
-    );
-    expect(
-      await f.t.mutation(internal.summaries.saveBookOverview, f.oldWrite),
-    ).toBeNull();
-    expect((await f.summary())?.thesis).toBe("From the first part.");
-  });
-
-  it.each([
-    false,
-    true,
-  ])("rejects a claimless legacy result at the expiry boundary (adopted: %s)", async (adopted) => {
-    const f = await fixture();
-    if (adopted) await f.step();
-    vi.setSystemTime(Date.now() + CLAIM_TTL_MS);
-    expect(
-      await f.t.mutation(internal.summaries.saveBookOverview, f.oldWrite),
-    ).toBeNull();
-    expect((await f.summary())?.thesis).toBe("From the first part.");
-  });
-
-  it.each([
-    "book",
-    "article",
-    "state",
-  ])("cannot recreate an overview after deleting its %s", async (target) => {
-    const f = await fixture();
-    await f.step();
-    await f.t.run(async (ctx) => {
-      await ctx.db.delete("summaries", f.summaryId);
-      if (target === "book") await ctx.db.delete("books", f.bookId);
-      else if (target === "article")
-        await ctx.db.delete("articles", f.articleId);
-      else await ctx.db.delete("bookIndexState", f.stateId);
-    });
-    for (const identity of [{}, f.args])
+  it.each(["failure", "watchdog", "pause"])(
+    "invalidates the retained permission on point %s",
+    async (transition) => {
+      const f = await fixture();
+      await f.step();
+      if (transition === "failure")
+        await f.t.mutation(internal.bookIndex.pointFailed, f.args);
+      else if (transition === "watchdog") {
+        vi.setSystemTime(Date.now() + CLAIM_TTL_MS + 1);
+        await f.t.mutation(internal.bookIndex.pointWatchdog, f.args);
+      } else
+        await f.t.mutation(internal.bookIndex.pauseIndex, {
+          ...f.args,
+          stage: "point",
+          reason: "unusable_key",
+        });
+      expect((await f.state())?.legacyPoint).toBeUndefined();
+      expect((await f.state())?.pointClaimedAt).toBeUndefined();
       expect(
-        await f.t.mutation(internal.summaries.saveBookOverview, {
-          ...f.oldWrite,
-          ...identity,
-        }),
+        await f.t.mutation(internal.summaries.saveBookOverview, f.oldWrite),
       ).toBeNull();
-    await f.t.mutation(internal.bookIndex.pointWritten, {
-      ...f.args,
-      overview: f.overview,
-    });
-    expect(await f.t.run((ctx) => ctx.db.query("summaries").take(10))).toEqual(
-      [],
-    );
-  });
+    },
+  );
+
+  it.each(["summaries", "passages", "done"] as const)(
+    "does not infer legacy permission from a book in phase %s",
+    async (phase) => {
+      const f = await fixture();
+      await f.t.run((ctx) =>
+        ctx.db.patch("bookIndexState", f.stateId, { phase }),
+      );
+      expect(
+        await f.t.mutation(internal.summaries.saveBookOverview, f.oldWrite),
+      ).toBeNull();
+      expect((await f.summary())?.thesis).toBe("From the first part.");
+    },
+  );
+
+  it.each([false, true])(
+    "rejects a claimless legacy result at the expiry boundary (adopted: %s)",
+    async (adopted) => {
+      const f = await fixture();
+      if (adopted) await f.step();
+      vi.setSystemTime(Date.now() + CLAIM_TTL_MS);
+      expect(
+        await f.t.mutation(internal.summaries.saveBookOverview, f.oldWrite),
+      ).toBeNull();
+      expect((await f.summary())?.thesis).toBe("From the first part.");
+    },
+  );
+
+  it.each(["book", "article", "state"])(
+    "cannot recreate an overview after deleting its %s",
+    async (target) => {
+      const f = await fixture();
+      await f.step();
+      await f.t.run(async (ctx) => {
+        await ctx.db.delete("summaries", f.summaryId);
+        if (target === "book") await ctx.db.delete("books", f.bookId);
+        else if (target === "article")
+          await ctx.db.delete("articles", f.articleId);
+        else await ctx.db.delete("bookIndexState", f.stateId);
+      });
+      for (const identity of [{}, f.args])
+        expect(
+          await f.t.mutation(internal.summaries.saveBookOverview, {
+            ...f.oldWrite,
+            ...identity,
+          }),
+        ).toBeNull();
+      await f.t.mutation(internal.bookIndex.pointWritten, {
+        ...f.args,
+        overview: f.overview,
+      });
+      expect(
+        await f.t.run((ctx) => ctx.db.query("summaries").take(10)),
+      ).toEqual([]);
+    },
+  );
 
   it("does not write while the library is disabled or while/after the account is deleted", async () => {
     const f = await fixture({ reader: true });

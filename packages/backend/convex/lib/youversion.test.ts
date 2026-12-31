@@ -98,19 +98,20 @@ describe("authorized Bible catalogue and display-only comparison", () => {
     expect(JSON.stringify(result)).not.toContain("test-only-app-credential");
     await expect(fetchBiblePassage(ref, "niv")).rejects.toThrow("reading-only");
   });
-  it.each([
-    100, 2692, 1588, 89, 103,
-  ])("links the Lockman notice for edition %i even when it only contains a copyright line", async (id) => {
-    vi.stubGlobal("fetch", provider());
-    const { panes } = await fetchYouVersionComparison(ref, [3034, id]);
-    expect(panes[0].publisherUrl).not.toContain("lockman.org");
-    expect(panes[1].publisherUrl).toBe("https://www.lockman.org/");
-    expect(panes[1].copyright).toContain("Current publisher copyright");
-    expect(panes[1].copyright).toContain("Scripture quotations from");
-    expect(panes[1].copyright).toContain("Used by permission");
-    if (id === 89 || id === 103)
-      expect(panes[1].copyright).toContain("www.NuevaBiblia.com (Español)");
-  });
+  it.each([100, 2692, 1588, 89, 103])(
+    "links the Lockman notice for edition %i even when it only contains a copyright line",
+    async (id) => {
+      vi.stubGlobal("fetch", provider());
+      const { panes } = await fetchYouVersionComparison(ref, [3034, id]);
+      expect(panes[0].publisherUrl).not.toContain("lockman.org");
+      expect(panes[1].publisherUrl).toBe("https://www.lockman.org/");
+      expect(panes[1].copyright).toContain("Current publisher copyright");
+      expect(panes[1].copyright).toContain("Scripture quotations from");
+      expect(panes[1].copyright).toContain("Used by permission");
+      if (id === 89 || id === 103)
+        expect(panes[1].copyright).toContain("www.NuevaBiblia.com (Español)");
+    },
+  );
 
   it("uses the whole-book credit when a single chapter is the entire book", async () => {
     vi.stubGlobal("fetch", provider());

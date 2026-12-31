@@ -98,20 +98,22 @@ describe("Scripture Study scope from the actual selected endpoints", () => {
     expect(range.compareBoundaryPoints(Range.END_TO_END, before)).toBe(0);
   });
 
-  it.each([
-    "before",
-    "after",
-  ])("rejects actual non-passage text %s the primary body", (side) => {
-    const body = fixture('<p id="PSA.23.4">Four</p>');
-    const outside = document.createElement("p");
-    outside.textContent =
-      "Summary or comparison wording is not the primary passage";
-    if (side === "before") body.before(outside);
-    else body.after(outside);
-    const range = document.createRange();
-    range.selectNodeContents(body.parentElement!);
-    expect(resolveStudySelection("Psalms 23", SOURCE, body, range)).toBeNull();
-  });
+  it.each(["before", "after"])(
+    "rejects actual non-passage text %s the primary body",
+    (side) => {
+      const body = fixture('<p id="PSA.23.4">Four</p>');
+      const outside = document.createElement("p");
+      outside.textContent =
+        "Summary or comparison wording is not the primary passage";
+      if (side === "before") body.before(outside);
+      else body.after(outside);
+      const range = document.createRange();
+      range.selectNodeContents(body.parentElement!);
+      expect(
+        resolveStudySelection("Psalms 23", SOURCE, body, range),
+      ).toBeNull();
+    },
+  );
 
   it("uses real WEB paragraph identities without requiring a licensed display", () => {
     const body = fixture(

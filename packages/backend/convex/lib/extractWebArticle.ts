@@ -6,9 +6,8 @@ export async function extractWebArticle(url: string, html?: string) {
   const attempt = requestAttempt(undefined, EXTRACTION_TIMEOUT_MS);
   const deadline = Date.now() + EXTRACTION_TIMEOUT_MS;
   try {
-    const { extract, extractFromHtml } = await import(
-      "@extractus/article-extractor"
-    );
+    const { extract, extractFromHtml } =
+      await import("@extractus/article-extractor");
     const result = await interruptible(
       html
         ? extractFromHtml(html, url)

@@ -276,117 +276,117 @@ describe("B11 account and article lifecycle integration", () => {
     });
   });
 
-  it.each([
-    "ready",
-    "partial",
-  ] as const)("invalidates %s readiness on owner transfer without adopting another reader's marks", async (initial) => {
-    const { t, readerLibraryId } = await secondReaderTest(modules);
-    const articleId = await parent(t);
-    const oldIds = await t.run(async (ctx) => {
-      const ids: Id<"highlights">[] = [];
-      for (let i = 0; i < 40; i++)
-        ids.push(
-          await ctx.db.insert("highlights", {
+  it.each(["ready", "partial"] as const)(
+    "invalidates %s readiness on owner transfer without adopting another reader's marks",
+    async (initial) => {
+      const { t, readerLibraryId } = await secondReaderTest(modules);
+      const articleId = await parent(t);
+      const oldIds = await t.run(async (ctx) => {
+        const ids: Id<"highlights">[] = [];
+        for (let i = 0; i < 40; i++)
+          ids.push(
+            await ctx.db.insert("highlights", {
+              userId,
+              articleId,
+              kind: "underline",
+              color: "cobalt",
+              text:
+                i === 0
+                  ? "Private A passage"
+                  : i === 1
+                    ? "x".repeat(990_000)
+                    : `A legacy ${i}`,
+              createdAt: i,
+            }),
+          );
+        return ids;
+      });
+      if (initial === "ready") await prepare(t, articleId);
+      else
+        expect(
+          await t.mutation(internal.readwise.prepareHighlightIdentities, {
             userId,
             articleId,
-            kind: "underline",
-            color: "cobalt",
-            text:
-              i === 0
-                ? "Private A passage"
-                : i === 1
-                  ? "x".repeat(990_000)
-                  : `A legacy ${i}`,
-            createdAt: i,
           }),
-        );
-      return ids;
-    });
-    if (initial === "ready") await prepare(t, articleId);
-    else
+        ).toMatchObject({ ready: false });
+      const before = await t.run((ctx) =>
+        ctx.db.query("highlightIdentityState").first(),
+      );
+      expect(before?.ready).toBe(initial === "ready");
+      await t.run((raw) =>
+        metadataContext(raw).db.patch(articleId, { userId: readerLibraryId }),
+      );
+      expect(
+        await t.run((ctx) => ctx.db.query("highlightIdentityState").first()),
+      ).toBeNull();
+      // Also recover safely from stale derived state that predates invalidation;
+      // the new owner must restart, never adopt this foreign cursor or readiness.
+      if (!before) throw new Error("Missing prior identity state");
+      await t.run((ctx) =>
+        ctx.db.insert("highlightIdentityState", {
+          userId,
+          articleId,
+          ready: before.ready,
+          cursor: before.cursor,
+        }),
+      );
       expect(
         await t.mutation(internal.readwise.prepareHighlightIdentities, {
           userId,
           articleId,
         }),
-      ).toMatchObject({ ready: false });
-    const before = await t.run((ctx) =>
-      ctx.db.query("highlightIdentityState").first(),
-    );
-    expect(before?.ready).toBe(initial === "ready");
-    await t.run((raw) =>
-      metadataContext(raw).db.patch(articleId, { userId: readerLibraryId }),
-    );
-    expect(
-      await t.run((ctx) => ctx.db.query("highlightIdentityState").first()),
-    ).toBeNull();
-    // Also recover safely from stale derived state that predates invalidation;
-    // the new owner must restart, never adopt this foreign cursor or readiness.
-    if (!before) throw new Error("Missing prior identity state");
-    await t.run((ctx) =>
-      ctx.db.insert("highlightIdentityState", {
+      ).toEqual({ ready: false, unavailable: true });
+      await expect(
+        t.mutation(
+          internal.readwise.importHighlight,
+          passage(articleId, "Stale old-owner publication", "old-owner-replay"),
+        ),
+      ).rejects.toThrow("Article not found");
+      const b = await t.run(async (ctx) => {
+        const result = await ctx.runMutation(
+          internal.readwise.prepareHighlightIdentities,
+          { userId: readerLibraryId, articleId },
+          { transactionLimits: { bytesRead: 128 * 1024 } },
+        );
+        return { result, metrics: await ctx.meta.getTransactionMetrics() };
+      });
+      expect(b.result).toEqual({ ready: true, unavailable: false });
+      expect(b.metrics.bytesRead.used).toBeLessThan(128 * 1024);
+      console.info("B11 owner-transfer preparation physical bytes:", {
+        initial,
+        bytesRead: b.metrics.bytesRead.used,
+      });
+      expect(
+        await t.mutation(internal.readwise.importHighlight, {
+          ...passage(articleId, "Private A passage", "new-owner"),
+          userId: readerLibraryId,
+        }),
+      ).toBe(true);
+      expect(await t.run((ctx) => ctx.db.get(oldIds[0]))).toMatchObject({
         userId,
-        articleId,
-        ready: before.ready,
-        cursor: before.cursor,
-      }),
-    );
-    expect(
-      await t.mutation(internal.readwise.prepareHighlightIdentities, {
-        userId,
-        articleId,
-      }),
-    ).toEqual({ ready: false, unavailable: true });
-    await expect(
-      t.mutation(
-        internal.readwise.importHighlight,
-        passage(articleId, "Stale old-owner publication", "old-owner-replay"),
-      ),
-    ).rejects.toThrow("Article not found");
-    const b = await t.run(async (ctx) => {
-      const result = await ctx.runMutation(
-        internal.readwise.prepareHighlightIdentities,
-        { userId: readerLibraryId, articleId },
-        { transactionLimits: { bytesRead: 128 * 1024 } },
+        text: "Private A passage",
+        color: "cobalt",
+      });
+      const bIdentities = await t.run((ctx) =>
+        ctx.db
+          .query("highlightIdentities")
+          .withIndex("by_userId", (q) => q.eq("userId", readerLibraryId))
+          .take(2),
       );
-      return { result, metrics: await ctx.meta.getTransactionMetrics() };
-    });
-    expect(b.result).toEqual({ ready: true, unavailable: false });
-    expect(b.metrics.bytesRead.used).toBeLessThan(128 * 1024);
-    console.info("B11 owner-transfer preparation physical bytes:", {
-      initial,
-      bytesRead: b.metrics.bytesRead.used,
-    });
-    expect(
-      await t.mutation(internal.readwise.importHighlight, {
-        ...passage(articleId, "Private A passage", "new-owner"),
-        userId: readerLibraryId,
-      }),
-    ).toBe(true);
-    expect(await t.run((ctx) => ctx.db.get(oldIds[0]))).toMatchObject({
-      userId,
-      text: "Private A passage",
-      color: "cobalt",
-    });
-    const bIdentities = await t.run((ctx) =>
-      ctx.db
-        .query("highlightIdentities")
-        .withIndex("by_userId", (q) => q.eq("userId", readerLibraryId))
-        .take(2),
-    );
-    expect(bIdentities).toHaveLength(1);
-    expect(oldIds).not.toContain(bIdentities[0].highlightId);
-    await t.run((raw) => metadataContext(raw).db.delete(articleId));
-    expect(
-      await t.run((ctx) => ctx.db.query("highlightIdentityState").first()),
-    ).toBeNull();
-    expect(
-      await t.mutation(internal.readwise.prepareHighlightIdentities, {
-        userId: readerLibraryId,
-        articleId,
-      }),
-    ).toEqual({ ready: false, unavailable: true });
-  });
+      expect(bIdentities).toHaveLength(1);
+      expect(oldIds).not.toContain(bIdentities[0].highlightId);
+      await t.run((raw) => metadataContext(raw).db.delete(articleId));
+      expect(
+        await t.run((ctx) => ctx.db.query("highlightIdentityState").first()),
+      ).toBeNull();
+      expect(
+        await t.mutation(internal.readwise.prepareHighlightIdentities, {
+          userId: readerLibraryId,
+          articleId,
+        }),
+      ).toEqual({ ready: false, unavailable: true });
+    },
+  );
 
   it("removes partial readiness on actual article deletion and late replay cannot recreate it", async () => {
     const t = await ownerTest(modules);
@@ -586,25 +586,28 @@ describe("exact private Reader highlight identities", () => {
   it.each([
     ["p".repeat(512), "tail"],
     ["p".repeat(511), "😀tail"],
-  ])("rejects a stale parent ID matching the truncated current card boundary", async (prefix, tail) => {
-    const t = await ownerTest(modules);
-    const articleId = await parent(t, userId, prefix);
-    await prepare(t, articleId);
-    await t.run((raw) =>
-      metadataContext(raw).db.patch(articleId, {
-        readerDocumentId: prefix + tail,
-      }),
-    );
-    await expect(
-      t.mutation(internal.readwise.importHighlight, {
-        ...passage(articleId, "Stale truncated parent", "truncated-parent"),
-        readerDocumentId: prefix,
-      }),
-    ).rejects.toThrow("parent changed");
-    expect(await t.run((ctx) => ctx.db.query("highlights").take(1))).toEqual(
-      [],
-    );
-  });
+  ])(
+    "rejects a stale parent ID matching the truncated current card boundary",
+    async (prefix, tail) => {
+      const t = await ownerTest(modules);
+      const articleId = await parent(t, userId, prefix);
+      await prepare(t, articleId);
+      await t.run((raw) =>
+        metadataContext(raw).db.patch(articleId, {
+          readerDocumentId: prefix + tail,
+        }),
+      );
+      await expect(
+        t.mutation(internal.readwise.importHighlight, {
+          ...passage(articleId, "Stale truncated parent", "truncated-parent"),
+          readerDocumentId: prefix,
+        }),
+      ).rejects.toThrow("parent changed");
+      expect(await t.run((ctx) => ctx.db.query("highlights").take(1))).toEqual(
+        [],
+      );
+    },
+  );
 
   it("verifies readiness and exact identity hashes without trusting a stale baseline", async () => {
     const t = await ownerTest(modules);

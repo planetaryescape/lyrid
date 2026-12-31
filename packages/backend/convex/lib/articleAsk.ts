@@ -92,7 +92,7 @@ export function chunkParagraphs(paragraphs: readonly string[]): PassageSpan[] {
   for (const [i, paragraph] of paragraphs.entries()) {
     if (paragraph.length > LONG_PARAGRAPH_CHARS) {
       flush(i - 1);
-      for (let from = 0; from < paragraph.length; ) {
+      for (let from = 0; from < paragraph.length;) {
         const to = cutPoint(paragraph, from, piece);
         spans.push({ start: i, end: i, from, to });
         from = to;

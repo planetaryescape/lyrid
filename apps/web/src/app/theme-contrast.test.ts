@@ -88,19 +88,20 @@ describe("margin kind colours", () => {
     ),
   );
 
-  it.each(
-    cases,
-  )("%s: the %s label reaches 4.5:1 on the page and on a raised card", (theme, _kind, color) => {
-    const vars = themeVars(theme);
-    const value = vars[tokenOf(color)];
-    expect(value, `${theme} defines ${tokenOf(color)}`).toMatch(
-      /^#[0-9a-f]{6}$/i,
-    );
-    expect(contrast(value, vars["--reader-bg"])).toBeGreaterThanOrEqual(4.5);
-    expect(contrast(value, vars["--reader-surface"])).toBeGreaterThanOrEqual(
-      4.5,
-    );
-  });
+  it.each(cases)(
+    "%s: the %s label reaches 4.5:1 on the page and on a raised card",
+    (theme, _kind, color) => {
+      const vars = themeVars(theme);
+      const value = vars[tokenOf(color)];
+      expect(value, `${theme} defines ${tokenOf(color)}`).toMatch(
+        /^#[0-9a-f]{6}$/i,
+      );
+      expect(contrast(value, vars["--reader-bg"])).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(value, vars["--reader-surface"])).toBeGreaterThanOrEqual(
+        4.5,
+      );
+    },
+  );
 
   it.each(THEMES)("%s: the muted family words reach 4.5:1 too", (theme) => {
     const vars = themeVars(theme);
@@ -136,30 +137,31 @@ describe("margin kind colours", () => {
 });
 
 describe("--danger contrast", () => {
-  it.each(
-    THEMES,
-  )("%s: reaches 4.5:1 on page, raised surface, and chip", (theme) => {
-    const vars = themeVars(theme);
-    expect(vars["--danger"], `${theme} defines --danger`).toMatch(
-      /^#[0-9a-f]{6}$/i,
-    );
-    expect(
-      contrast(vars["--danger"], vars["--reader-bg"]),
-    ).toBeGreaterThanOrEqual(4.5);
-    expect(
-      contrast(vars["--danger"], vars["--reader-surface"]),
-    ).toBeGreaterThanOrEqual(4.5);
-    expect(
-      contrast(
-        vars["--danger"],
-        blendRgbaOver(vars["--reader-chip"], vars["--reader-bg"]),
-      ),
-    ).toBeGreaterThanOrEqual(4.5);
-    expect(
-      contrast(
-        vars["--danger"],
-        blendRgbaOver(vars["--reader-chip"], vars["--reader-surface"]),
-      ),
-    ).toBeGreaterThanOrEqual(4.5);
-  });
+  it.each(THEMES)(
+    "%s: reaches 4.5:1 on page, raised surface, and chip",
+    (theme) => {
+      const vars = themeVars(theme);
+      expect(vars["--danger"], `${theme} defines --danger`).toMatch(
+        /^#[0-9a-f]{6}$/i,
+      );
+      expect(
+        contrast(vars["--danger"], vars["--reader-bg"]),
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrast(vars["--danger"], vars["--reader-surface"]),
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrast(
+          vars["--danger"],
+          blendRgbaOver(vars["--reader-chip"], vars["--reader-bg"]),
+        ),
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrast(
+          vars["--danger"],
+          blendRgbaOver(vars["--reader-chip"], vars["--reader-surface"]),
+        ),
+      ).toBeGreaterThanOrEqual(4.5);
+    },
+  );
 });

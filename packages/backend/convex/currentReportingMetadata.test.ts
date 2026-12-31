@@ -165,34 +165,34 @@ async function fixture(now = "2026-11-02T12:00:00Z") {
   };
 }
 
-it.each([
-  "visits",
-  "dwell",
-] as const)("requires separate %s canonical proof, including genuinely empty libraries", async (kind) => {
-  const f = await fixture();
-  expect(await f.activate(kind)).toBe(false);
-  expect(await f.migrate(kind)).toEqual({
-    done: true,
-    migrated: 0,
-    retained: true,
-  });
-  expect(await f.state(kind)).toMatchObject({
-    backfilled: true,
-    ready: false,
-    cursor: null,
-  });
-  expect(await f.activate(kind)).toBe(true);
-  const metrics = await f.t.run(async (ctx) => {
-    expect(
-      await ctx.runMutation(internal.currentReportingMetadata.migrate, {
-        userId: f.userId,
-        kind,
-      }),
-    ).toEqual({ done: true, migrated: 0, retained: true });
-    return ctx.meta.getTransactionMetrics();
-  });
-  expect(metrics.documentsWritten.used).toBe(0);
-});
+it.each(["visits", "dwell"] as const)(
+  "requires separate %s canonical proof, including genuinely empty libraries",
+  async (kind) => {
+    const f = await fixture();
+    expect(await f.activate(kind)).toBe(false);
+    expect(await f.migrate(kind)).toEqual({
+      done: true,
+      migrated: 0,
+      retained: true,
+    });
+    expect(await f.state(kind)).toMatchObject({
+      backfilled: true,
+      ready: false,
+      cursor: null,
+    });
+    expect(await f.activate(kind)).toBe(true);
+    const metrics = await f.t.run(async (ctx) => {
+      expect(
+        await ctx.runMutation(internal.currentReportingMetadata.migrate, {
+          userId: f.userId,
+          kind,
+        }),
+      ).toEqual({ done: true, migrated: 0, retained: true });
+      return ctx.meta.getTransactionMetrics();
+    });
+    expect(metrics.documentsWritten.used).toBe(0);
+  },
+);
 
 it("purges singleton current metadata across all three tables in one finite account round", async () => {
   const f = await fixture();
@@ -282,61 +282,58 @@ it("migrates both kinds one source row at a time while generic changes move behi
   expect(await f.state("dwell")).toMatchObject({ ready: true });
 });
 
-it.each([
-  "missing",
-  "extra",
-  "duplicate",
-  "stale",
-  "order",
-] as const)("production activation refuses %s metadata for both kinds", async (damage) => {
-  const f = await fixture();
-  await f.t.run(async (ctx) => {
-    const { db } = metadataTriggers.wrapDB(ctx);
-    await db.insert("readingActivity", f.visit());
-    await db.insert("paragraphDwell", f.dwell());
-    await db.insert("readingActivity", f.visit());
-    await db.insert("paragraphDwell", f.dwell());
-  });
-  await f.ready();
-  await f.t.run(async (ctx) => {
-    const v = await ctx.db.query("visitReportingMetadata").first();
-    const d = await ctx.db.query("dwellReportingMetadata").first();
-    if (!v || !d) throw new Error("Missing fixture metadata");
-    if (damage === "missing") {
-      await ctx.db.delete(v._id);
-      await ctx.db.delete(d._id);
-    } else if (damage === "stale") {
-      await ctx.db.patch(v._id, { activeTimeMs: -100 });
-      await ctx.db.patch(d._id, { values: [100] });
-    } else if (damage === "order") {
-      await ctx.db.patch(v._id, {
-        sourceCreationTime: v.sourceCreationTime + 100,
-      });
-      await ctx.db.patch(d._id, { values: [...d.values].reverse() });
-    } else {
-      const { _id: _v, _creationTime: _vc, ...vf } = v;
-      const { _id: _d, _creationTime: _dc, ...df } = d;
-      const activityId =
-        damage === "extra"
-          ? await ctx.db.insert("readingActivity", f.visit())
-          : v.activityId;
-      const dwellId =
-        damage === "extra"
-          ? await ctx.db.insert("paragraphDwell", f.dwell())
-          : d.dwellId;
-      if (damage === "extra") {
-        await ctx.db.delete(activityId);
-        await ctx.db.delete(dwellId);
+it.each(["missing", "extra", "duplicate", "stale", "order"] as const)(
+  "production activation refuses %s metadata for both kinds",
+  async (damage) => {
+    const f = await fixture();
+    await f.t.run(async (ctx) => {
+      const { db } = metadataTriggers.wrapDB(ctx);
+      await db.insert("readingActivity", f.visit());
+      await db.insert("paragraphDwell", f.dwell());
+      await db.insert("readingActivity", f.visit());
+      await db.insert("paragraphDwell", f.dwell());
+    });
+    await f.ready();
+    await f.t.run(async (ctx) => {
+      const v = await ctx.db.query("visitReportingMetadata").first();
+      const d = await ctx.db.query("dwellReportingMetadata").first();
+      if (!v || !d) throw new Error("Missing fixture metadata");
+      if (damage === "missing") {
+        await ctx.db.delete(v._id);
+        await ctx.db.delete(d._id);
+      } else if (damage === "stale") {
+        await ctx.db.patch(v._id, { activeTimeMs: -100 });
+        await ctx.db.patch(d._id, { values: [100] });
+      } else if (damage === "order") {
+        await ctx.db.patch(v._id, {
+          sourceCreationTime: v.sourceCreationTime + 100,
+        });
+        await ctx.db.patch(d._id, { values: [...d.values].reverse() });
+      } else {
+        const { _id: _v, _creationTime: _vc, ...vf } = v;
+        const { _id: _d, _creationTime: _dc, ...df } = d;
+        const activityId =
+          damage === "extra"
+            ? await ctx.db.insert("readingActivity", f.visit())
+            : v.activityId;
+        const dwellId =
+          damage === "extra"
+            ? await ctx.db.insert("paragraphDwell", f.dwell())
+            : d.dwellId;
+        if (damage === "extra") {
+          await ctx.db.delete(activityId);
+          await ctx.db.delete(dwellId);
+        }
+        await ctx.db.insert("visitReportingMetadata", { ...vf, activityId });
+        await ctx.db.insert("dwellReportingMetadata", { ...df, dwellId });
       }
-      await ctx.db.insert("visitReportingMetadata", { ...vf, activityId });
-      await ctx.db.insert("dwellReportingMetadata", { ...df, dwellId });
+    });
+    for (const kind of ["visits", "dwell"] as const) {
+      expect(await f.activate(kind)).toBe(false);
+      expect(await f.state(kind)).toMatchObject({ ready: false });
     }
-  });
-  for (const kind of ["visits", "dwell"] as const) {
-    expect(await f.activate(kind)).toBe(false);
-    expect(await f.state(kind)).toMatchObject({ ready: false });
-  }
-});
+  },
+);
 
 it("generic insert/patch/replace/delete maintain projections without touching source size or irrelevant fields", async () => {
   const f = await fixture();
@@ -472,68 +469,67 @@ it("retains disabled libraries, removes foreign-owner moves, and never recreates
   ).rejects.toThrow();
 });
 
-it.each([
-  "month",
-  "30days",
-  "90days",
-] as const)("actual public %s reports preserve canonical payloads across London/NY DST with zero writes", async (period) => {
-  const f = await fixture();
-  await f.tag();
-  await f.t.run(async (ctx) => {
-    const times = [
-      "2026-11-01T05:30:00Z",
-      "2026-11-01T06:30:00Z",
-      "2026-10-25T00:30:00Z",
-      "2026-10-25T01:30:00Z",
-      "2026-10-03T04:00:00Z",
-      "2026-08-05T00:00:00Z",
-    ];
-    for (const [i, time] of times.entries()) {
-      const at = Date.parse(time);
+it.each(["month", "30days", "90days"] as const)(
+  "actual public %s reports preserve canonical payloads across London/NY DST with zero writes",
+  async (period) => {
+    const f = await fixture();
+    await f.tag();
+    await f.t.run(async (ctx) => {
+      const times = [
+        "2026-11-01T05:30:00Z",
+        "2026-11-01T06:30:00Z",
+        "2026-10-25T00:30:00Z",
+        "2026-10-25T01:30:00Z",
+        "2026-10-03T04:00:00Z",
+        "2026-08-05T00:00:00Z",
+      ];
+      for (const [i, time] of times.entries()) {
+        const at = Date.parse(time);
+        await ctx.db.insert(
+          "readingActivity",
+          f.visit({
+            startedAt: at,
+            activeTimeMs: i === 2 ? -1000 : 60_000,
+            estimatedReadMinutes: i === 1 ? undefined : 5,
+          }),
+        );
+        await ctx.db.insert("paragraphDwell", f.dwell({ updatedAt: at }));
+      }
       await ctx.db.insert(
         "readingActivity",
-        f.visit({
-          startedAt: at,
-          activeTimeMs: i === 2 ? -1000 : 60_000,
-          estimatedReadMinutes: i === 1 ? undefined : 5,
-        }),
+        f.visit({ userId: "foreign", activeTimeMs: 123456789 }),
       );
-      await ctx.db.insert("paragraphDwell", f.dwell({ updatedAt: at }));
-    }
-    await ctx.db.insert(
-      "readingActivity",
-      f.visit({ userId: "foreign", activeTimeMs: 123456789 }),
-    );
-    await ctx.db.insert(
-      "paragraphDwell",
-      f.dwell({ userId: "foreign", dwell: { a: 1e30 } }),
-    );
-  });
-  const endpoints = [
-    api.stats.readingRoom,
-    api.stats.readingTopics,
-    api.readingHabits.readingLinger,
-  ];
-  for (const timeZone of ["Europe/London", "America/New_York"]) {
-    const args = { timeZone, period };
-    await f.t.run(async (ctx) => {
-      for (const row of await ctx.db.query("currentReportingState").collect())
-        await ctx.db.patch(row._id, { ready: false });
+      await ctx.db.insert(
+        "paragraphDwell",
+        f.dwell({ userId: "foreign", dwell: { a: 1e30 } }),
+      );
     });
-    const before = await Promise.all(
-      endpoints.map((endpoint) => f.client.query(endpoint, args)),
-    );
-    await f.ready();
-    for (const [index, endpoint] of endpoints.entries()) {
-      const result = await f.client.run(async (ctx) => {
-        const value = await ctx.runQuery(endpoint, args);
-        return { value, metrics: await ctx.meta.getTransactionMetrics() };
+    const endpoints = [
+      api.stats.readingRoom,
+      api.stats.readingTopics,
+      api.readingHabits.readingLinger,
+    ];
+    for (const timeZone of ["Europe/London", "America/New_York"]) {
+      const args = { timeZone, period };
+      await f.t.run(async (ctx) => {
+        for (const row of await ctx.db.query("currentReportingState").collect())
+          await ctx.db.patch(row._id, { ready: false });
       });
-      expect(result.metrics.documentsWritten.used).toBe(0);
-      expect(result.value).toEqual(before[index]);
+      const before = await Promise.all(
+        endpoints.map((endpoint) => f.client.query(endpoint, args)),
+      );
+      await f.ready();
+      for (const [index, endpoint] of endpoints.entries()) {
+        const result = await f.client.run(async (ctx) => {
+          const value = await ctx.runQuery(endpoint, args);
+          return { value, metrics: await ctx.meta.getTransactionMetrics() };
+        });
+        expect(result.metrics.documentsWritten.used).toBe(0);
+        expect(result.value).toEqual(before[index]);
+      }
     }
-  }
-});
+  },
+);
 
 it("uses no cursor journal across a moving clock and canonical-to-compact readiness switch", async () => {
   const f = await fixture();
@@ -739,42 +735,45 @@ it("physically reads all 1501 sentinel visits with 128 IDs, large visitIds and l
   });
 });
 
-it.each([
-  "visits",
-  "dwell",
-] as const)("refuses %s production proof beyond the physical row envelope", async (kind) => {
-  const f = await fixture();
-  await f.ready();
-  for (let start = 0; start < 4097; start += 100)
+it.each(["visits", "dwell"] as const)(
+  "refuses %s production proof beyond the physical row envelope",
+  async (kind) => {
+    const f = await fixture();
+    await f.ready();
+    for (let start = 0; start < 4097; start += 100)
+      await f.t.run(async (ctx) => {
+        for (let i = start; i < Math.min(start + 100, 4097); i++) {
+          if (kind === "visits") await seedVisit(ctx, f.visit());
+          else await seedDwell(ctx, f.dwell());
+        }
+      });
+    const result = await f.t.run(async (ctx) => ({
+      value: await ctx.runMutation(
+        internal.currentReportingMetadata.verifyAndActivate,
+        { userId: f.userId, kind },
+      ),
+      metrics: await ctx.meta.getTransactionMetrics(),
+    }));
+    expect(result.value).toBe(false);
+    expect(await f.state(kind)).toMatchObject({ ready: false });
+    expect(result.metrics.bytesRead.used).toBeLessThan(13 * 1024 * 1024);
+    evidence(
+      `current-report-row-proof-refusal:${kind}`,
+      JSON.stringify(result),
+    );
     await f.t.run(async (ctx) => {
-      for (let i = start; i < Math.min(start + 100, 4097); i++) {
-        if (kind === "visits") await seedVisit(ctx, f.visit());
-        else await seedDwell(ctx, f.dwell());
-      }
+      const { db } = metadataTriggers.wrapDB(ctx);
+      const row =
+        kind === "visits"
+          ? await ctx.db.query("readingActivity").first()
+          : await ctx.db.query("paragraphDwell").first();
+      if (!row) throw new Error("Missing boundary source");
+      await db.delete(row._id);
     });
-  const result = await f.t.run(async (ctx) => ({
-    value: await ctx.runMutation(
-      internal.currentReportingMetadata.verifyAndActivate,
-      { userId: f.userId, kind },
-    ),
-    metrics: await ctx.meta.getTransactionMetrics(),
-  }));
-  expect(result.value).toBe(false);
-  expect(await f.state(kind)).toMatchObject({ ready: false });
-  expect(result.metrics.bytesRead.used).toBeLessThan(13 * 1024 * 1024);
-  evidence(`current-report-row-proof-refusal:${kind}`, JSON.stringify(result));
-  await f.t.run(async (ctx) => {
-    const { db } = metadataTriggers.wrapDB(ctx);
-    const row =
-      kind === "visits"
-        ? await ctx.db.query("readingActivity").first()
-        : await ctx.db.query("paragraphDwell").first();
-    if (!row) throw new Error("Missing boundary source");
-    await db.delete(row._id);
-  });
-  // The exact boundary is supported, not an off-by-one blanket refusal.
-  expect(await f.activate(kind)).toBe(true);
-});
+    // The exact boundary is supported, not an off-by-one blanket refusal.
+    expect(await f.activate(kind)).toBe(true);
+  },
+);
 
 it("supports maximum-source projections without source growth, 1024 ordered dwell values and bounded byte-proof refusal", async () => {
   const f = await fixture();

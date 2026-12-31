@@ -63,8 +63,8 @@ export const manualLeaseActive = (
 ) =>
   Boolean(
     row &&
-      (row.status === "queued" || row.status === "running") &&
-      row.leaseUntil > now,
+    (row.status === "queued" || row.status === "running") &&
+    row.leaseUntil > now,
   );
 
 function annotationSource(article: Doc<"articles">) {

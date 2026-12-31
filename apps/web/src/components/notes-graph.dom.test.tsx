@@ -187,30 +187,30 @@ async function saveConnectedNote() {
 }
 
 describe("Notes as a map", () => {
-  it.each([
-    null,
-    "reader-b",
-  ])("never shows the prior private graph during session %s -> undefined query gap", async (session) => {
-    let finish: (hints: { key: string }[]) => void = () => {};
-    mocks.similar.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finish = resolve;
-        }),
-    );
-    await render();
-    expect(host.textContent).toContain(note.label);
-    mocks.session = session;
-    mocks.graph = undefined;
-    mocks.node = undefined;
-    mocks.revision = undefined;
-    await render();
-    expect(host.textContent).not.toContain(note.label);
-    expect(host.textContent).not.toContain(detail.text);
-    await act(async () => finish([{ key: "reader-a-private" }]));
-    expect(host.textContent).not.toContain(note.label);
-    if (session) expect(mocks.graphArgs.at(-1)).toBe("skip");
-  });
+  it.each([null, "reader-b"])(
+    "never shows the prior private graph during session %s -> undefined query gap",
+    async (session) => {
+      let finish: (hints: { key: string }[]) => void = () => {};
+      mocks.similar.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      );
+      await render();
+      expect(host.textContent).toContain(note.label);
+      mocks.session = session;
+      mocks.graph = undefined;
+      mocks.node = undefined;
+      mocks.revision = undefined;
+      await render();
+      expect(host.textContent).not.toContain(note.label);
+      expect(host.textContent).not.toContain(detail.text);
+      await act(async () => finish([{ key: "reader-a-private" }]));
+      expect(host.textContent).not.toContain(note.label);
+      if (session) expect(mocks.graphArgs.at(-1)).toBe("skip");
+    },
+  );
 
   it("does not lose the first revision or cache a graph arriving after invalidation", async () => {
     mocks.revision = undefined;
@@ -377,25 +377,25 @@ describe("Notes as a map", () => {
     expect(mocks.similar).toHaveBeenCalledTimes(3);
   });
 
-  it.each([
-    null,
-    "other-reader",
-  ])("rejects delayed hints after logout/session change to %s", async (session) => {
-    let finish: (hints: { key: string }[]) => void = () => {};
-    mocks.similar.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finish = resolve;
-        }),
-    );
-    await render();
-    mocks.session = session;
-    await render();
-    await act(async () => finish([{ key: "old-reader-hint" }]));
-    expect(mocks.graphArgs.at(-1)).not.toMatchObject({
-      similar: [{ key: "old-reader-hint" }],
-    });
-  });
+  it.each([null, "other-reader"])(
+    "rejects delayed hints after logout/session change to %s",
+    async (session) => {
+      let finish: (hints: { key: string }[]) => void = () => {};
+      mocks.similar.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      );
+      await render();
+      mocks.session = session;
+      await render();
+      await act(async () => finish([{ key: "old-reader-hint" }]));
+      expect(mocks.graphArgs.at(-1)).not.toMatchObject({
+        similar: [{ key: "old-reader-hint" }],
+      });
+    },
+  );
   it("never activates results for the previous debounced term", async () => {
     vi.useFakeTimers();
     try {
@@ -993,8 +993,9 @@ describe("Notes as a map", () => {
       createdAt: 2,
       via: "c2",
     };
-    let resolveSimilarB: (hints: { key: string; via?: string }[]) => void =
-      () => {};
+    let resolveSimilarB: (
+      hints: { key: string; via?: string }[],
+    ) => void = () => {};
     mocks.similar.mockResolvedValueOnce([]).mockImplementationOnce(
       () =>
         new Promise((resolve) => {

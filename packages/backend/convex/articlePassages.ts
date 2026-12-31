@@ -11,8 +11,8 @@ export const authorized = internalQuery({
     const id = ctx.db.normalizeId("articles", args.articleId);
     return Boolean(
       id &&
-        (await ownedArticleCard(ctx, id, args.userId)) &&
-        (await libraryIsActive(ctx, args.userId)),
+      (await ownedArticleCard(ctx, id, args.userId)) &&
+      (await libraryIsActive(ctx, args.userId)),
     );
   },
 });

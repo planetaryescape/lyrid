@@ -49,11 +49,14 @@ it.each([
     "units",
     "The book needs at least 12,001 reading parts; the supported limit is 12,000.",
   ],
-] as const)("does not present bounded %s observations as a complete count", (code, stage, copy) => {
-  expect(
-    importDiagnosticCopy({ code, stage, observed: 12001, limit: 12000 }),
-  ).toBe(copy);
-});
+] as const)(
+  "does not present bounded %s observations as a complete count",
+  (code, stage, copy) => {
+    expect(
+      importDiagnosticCopy({ code, stage, observed: 12001, limit: 12000 }),
+    ).toBe(copy);
+  },
+);
 
 it("retains observed-only measurements without inventing a limit", () => {
   expect(

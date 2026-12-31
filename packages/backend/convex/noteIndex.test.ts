@@ -243,41 +243,43 @@ describe("coalesced optional note indexing", () => {
     });
   });
 
-  it.each([
-    "prompt",
-    "selectedText",
-  ] as const)("detects changed %s with identical plain text before dispatch and publication", async (field) => {
-    const mock = providers();
-    const f = await fixture();
-    const first = await claim(f);
-    await f.t.run((ctx) => ctx.db.patch(f.noteId, { [field]: "New context" }));
-    await f.t.action(internal.actions.embedUserNote.runClaimed, first);
-    expect(mock.inputs).toHaveLength(0);
-    expect((await f.note())?.noteIndex).toMatchObject({
-      revision: 2,
-      status: "pending",
-    });
-    const next = await claim(f);
-    await f.t.mutation(internal.userNotes.checkIndexClaim, {
-      ...next,
-      dispatch: true,
-    });
-    await f.t.run((ctx) =>
-      ctx.db.patch(f.noteId, { [field]: "Final context" }),
-    );
-    await f.t.mutation(internal.userNotes.setEmbedding, {
-      ...next,
-      contentPlain: "First",
-      embedding: [9],
-    });
-    expect((await f.note())?.embedding).toBeUndefined();
-    await runScheduled(f.t);
-    const expected =
-      field === "prompt"
-        ? "A passage\n\nFinal context\n\nFirst"
-        : "Final context\n\nWhy?\n\nFirst";
-    expect(mock.inputs).toEqual([[expected]]);
-  });
+  it.each(["prompt", "selectedText"] as const)(
+    "detects changed %s with identical plain text before dispatch and publication",
+    async (field) => {
+      const mock = providers();
+      const f = await fixture();
+      const first = await claim(f);
+      await f.t.run((ctx) =>
+        ctx.db.patch(f.noteId, { [field]: "New context" }),
+      );
+      await f.t.action(internal.actions.embedUserNote.runClaimed, first);
+      expect(mock.inputs).toHaveLength(0);
+      expect((await f.note())?.noteIndex).toMatchObject({
+        revision: 2,
+        status: "pending",
+      });
+      const next = await claim(f);
+      await f.t.mutation(internal.userNotes.checkIndexClaim, {
+        ...next,
+        dispatch: true,
+      });
+      await f.t.run((ctx) =>
+        ctx.db.patch(f.noteId, { [field]: "Final context" }),
+      );
+      await f.t.mutation(internal.userNotes.setEmbedding, {
+        ...next,
+        contentPlain: "First",
+        embedding: [9],
+      });
+      expect((await f.note())?.embedding).toBeUndefined();
+      await runScheduled(f.t);
+      const expected =
+        field === "prompt"
+          ? "A passage\n\nFinal context\n\nFirst"
+          : "Final context\n\nWhy?\n\nFirst";
+      expect(mock.inputs).toEqual([[expected]]);
+    },
+  );
 
   it("checks again after credential preparation so a save before dispatch spends nothing on the old claim", async () => {
     const mock = providers();
@@ -484,128 +486,127 @@ describe("note indexing failure, lease and privacy fences", () => {
     expect((await f.note())?.embedding).toEqual(vector);
   });
 
-  it.each([
-    "note",
-    "article",
-    "article-owner",
-    "note-owner",
-  ] as const)("does no work after %s removal/ownership change before dispatch or publication", async (kind) => {
-    const mock = providers();
-    const f = await fixture();
-    const first = await claim(f);
-    const publicationId = await f.t.mutation(api.userNotes.create, {
-      articleId: f.articleId,
-      selectedText: "Publication passage",
-      content: "<p>Already dispatched</p>",
-      contentPlain: "Already dispatched",
-    });
-    vi.setSystemTime(Date.now() + NOTE_INDEX_DELAY_MS);
-    await f.t.mutation(internal.userNotes.startIndex, {
-      noteId: publicationId,
-      revision: 1,
-    });
-    const publication = fence(
-      await f.t.run((ctx) => ctx.db.get(publicationId)),
-    );
-    await f.t.mutation(internal.userNotes.checkIndexClaim, {
-      ...publication,
-      dispatch: true,
-    });
-    const remove = () =>
-      f.t.run(async (ctx) => {
-        if (kind === "note") {
-          await ctx.db.delete(f.noteId);
-          await ctx.db.delete(publicationId);
-        } else if (kind === "note-owner") {
-          await ctx.db.patch(f.noteId, { userId: "someone-else" });
-          await ctx.db.patch(publicationId, { userId: "someone-else" });
-        } else if (kind === "article") await ctx.db.delete(f.articleId);
-        else await ctx.db.patch(f.articleId, { userId: "someone-else" });
+  it.each(["note", "article", "article-owner", "note-owner"] as const)(
+    "does no work after %s removal/ownership change before dispatch or publication",
+    async (kind) => {
+      const mock = providers();
+      const f = await fixture();
+      const first = await claim(f);
+      const publicationId = await f.t.mutation(api.userNotes.create, {
+        articleId: f.articleId,
+        selectedText: "Publication passage",
+        content: "<p>Already dispatched</p>",
+        contentPlain: "Already dispatched",
       });
-    await remove();
-    await f.t.action(internal.actions.embedUserNote.runClaimed, first);
-    await f.t.mutation(internal.userNotes.setEmbedding, {
-      ...publication,
-      contentPlain: "Already dispatched",
-      embedding: [9],
-    });
-    await runScheduled(f.t);
-    expect(mock.inputs).toHaveLength(0);
-    expect((await f.note())?.embedding).toBeUndefined();
-    expect(
-      (await f.t.run((ctx) => ctx.db.get(publicationId)))?.embedding,
-    ).toBeUndefined();
-  });
+      vi.setSystemTime(Date.now() + NOTE_INDEX_DELAY_MS);
+      await f.t.mutation(internal.userNotes.startIndex, {
+        noteId: publicationId,
+        revision: 1,
+      });
+      const publication = fence(
+        await f.t.run((ctx) => ctx.db.get(publicationId)),
+      );
+      await f.t.mutation(internal.userNotes.checkIndexClaim, {
+        ...publication,
+        dispatch: true,
+      });
+      const remove = () =>
+        f.t.run(async (ctx) => {
+          if (kind === "note") {
+            await ctx.db.delete(f.noteId);
+            await ctx.db.delete(publicationId);
+          } else if (kind === "note-owner") {
+            await ctx.db.patch(f.noteId, { userId: "someone-else" });
+            await ctx.db.patch(publicationId, { userId: "someone-else" });
+          } else if (kind === "article") await ctx.db.delete(f.articleId);
+          else await ctx.db.patch(f.articleId, { userId: "someone-else" });
+        });
+      await remove();
+      await f.t.action(internal.actions.embedUserNote.runClaimed, first);
+      await f.t.mutation(internal.userNotes.setEmbedding, {
+        ...publication,
+        contentPlain: "Already dispatched",
+        embedding: [9],
+      });
+      await runScheduled(f.t);
+      expect(mock.inputs).toHaveLength(0);
+      expect((await f.note())?.embedding).toBeUndefined();
+      expect(
+        (await f.t.run((ctx) => ctx.db.get(publicationId)))?.embedding,
+      ).toBeUndefined();
+    },
+  );
 
-  it.each([
-    "disabled",
-    "deleting",
-    "deleted",
-  ] as const)("checks %s libraries before both provider dispatch and publication", async (state) => {
-    const mock = providers();
-    const { t, reader, readerLibraryId } = await secondReaderTest(modules);
-    await saveTestCredential(
-      t,
-      readerLibraryId,
-      "openrouter",
-      "synthetic-reader-key",
-    );
-    const articleId = await t.run((ctx) => article(ctx, readerLibraryId));
-    const noteId = await reader.mutation(api.userNotes.create, {
-      articleId,
-      selectedText: "Passage",
-      content: "<p>Private fixture</p>",
-      contentPlain: "Private fixture",
-    });
-    vi.setSystemTime(Date.now() + NOTE_INDEX_DELAY_MS);
-    await t.mutation(internal.userNotes.startIndex, { noteId, revision: 1 });
-    const first = fence(await t.run((ctx) => ctx.db.get(noteId)));
-    const publicationId = await reader.mutation(api.userNotes.create, {
-      articleId,
-      selectedText: "Publication passage",
-      content: "<p>Already dispatched</p>",
-      contentPlain: "Already dispatched",
-    });
-    vi.setSystemTime(Date.now() + NOTE_INDEX_DELAY_MS);
-    await t.mutation(internal.userNotes.startIndex, {
-      noteId: publicationId,
-      revision: 1,
-    });
-    const publication = fence(await t.run((ctx) => ctx.db.get(publicationId)));
-    await t.mutation(internal.userNotes.checkIndexClaim, {
-      ...publication,
-      dispatch: true,
-    });
-    await t.run(async (ctx) => {
-      const row = await ctx.db
-        .query("readers")
-        .withIndex("by_libraryId", (q) => q.eq("libraryId", readerLibraryId))
-        .unique();
-      if (!row) throw new Error("Missing fixture reader");
-      if (state === "deleted") await ctx.db.delete(row._id);
-      else
-        await ctx.db.patch(
-          row._id,
-          state === "disabled"
-            ? { status: "disabled" }
-            : { deletingAt: Date.now() },
-        );
-    });
-    await t.action(internal.actions.embedUserNote.runClaimed, first);
-    await t.mutation(internal.userNotes.setEmbedding, {
-      ...publication,
-      contentPlain: "Already dispatched",
-      embedding: [9],
-    });
-    await runScheduled(t);
-    expect(mock.inputs).toHaveLength(0);
-    expect(
-      (await t.run((ctx) => ctx.db.get(noteId)))?.embedding,
-    ).toBeUndefined();
-    expect(
-      (await t.run((ctx) => ctx.db.get(publicationId)))?.embedding,
-    ).toBeUndefined();
-  });
+  it.each(["disabled", "deleting", "deleted"] as const)(
+    "checks %s libraries before both provider dispatch and publication",
+    async (state) => {
+      const mock = providers();
+      const { t, reader, readerLibraryId } = await secondReaderTest(modules);
+      await saveTestCredential(
+        t,
+        readerLibraryId,
+        "openrouter",
+        "synthetic-reader-key",
+      );
+      const articleId = await t.run((ctx) => article(ctx, readerLibraryId));
+      const noteId = await reader.mutation(api.userNotes.create, {
+        articleId,
+        selectedText: "Passage",
+        content: "<p>Private fixture</p>",
+        contentPlain: "Private fixture",
+      });
+      vi.setSystemTime(Date.now() + NOTE_INDEX_DELAY_MS);
+      await t.mutation(internal.userNotes.startIndex, { noteId, revision: 1 });
+      const first = fence(await t.run((ctx) => ctx.db.get(noteId)));
+      const publicationId = await reader.mutation(api.userNotes.create, {
+        articleId,
+        selectedText: "Publication passage",
+        content: "<p>Already dispatched</p>",
+        contentPlain: "Already dispatched",
+      });
+      vi.setSystemTime(Date.now() + NOTE_INDEX_DELAY_MS);
+      await t.mutation(internal.userNotes.startIndex, {
+        noteId: publicationId,
+        revision: 1,
+      });
+      const publication = fence(
+        await t.run((ctx) => ctx.db.get(publicationId)),
+      );
+      await t.mutation(internal.userNotes.checkIndexClaim, {
+        ...publication,
+        dispatch: true,
+      });
+      await t.run(async (ctx) => {
+        const row = await ctx.db
+          .query("readers")
+          .withIndex("by_libraryId", (q) => q.eq("libraryId", readerLibraryId))
+          .unique();
+        if (!row) throw new Error("Missing fixture reader");
+        if (state === "deleted") await ctx.db.delete(row._id);
+        else
+          await ctx.db.patch(
+            row._id,
+            state === "disabled"
+              ? { status: "disabled" }
+              : { deletingAt: Date.now() },
+          );
+      });
+      await t.action(internal.actions.embedUserNote.runClaimed, first);
+      await t.mutation(internal.userNotes.setEmbedding, {
+        ...publication,
+        contentPlain: "Already dispatched",
+        embedding: [9],
+      });
+      await runScheduled(t);
+      expect(mock.inputs).toHaveLength(0);
+      expect(
+        (await t.run((ctx) => ctx.db.get(noteId)))?.embedding,
+      ).toBeUndefined();
+      expect(
+        (await t.run((ctx) => ctx.db.get(publicationId)))?.embedding,
+      ).toBeUndefined();
+    },
+  );
 
   it("restores a wake consumed while disabled without resetting revision or attempt budget", async () => {
     const mock = providers();

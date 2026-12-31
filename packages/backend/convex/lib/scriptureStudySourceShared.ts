@@ -154,19 +154,18 @@ export function validPassageAssociation(
   const end = parseUsfmReference(association.end_ref_usfm);
   return Boolean(
     start &&
-      end &&
-      start.book === bookId &&
-      end.book === bookId &&
-      start.chapter >= 1 &&
-      end.chapter <= BIBLE_BOOKS[bookIndex][2] &&
-      start.chapter === end.chapter &&
-      start.verse >= 1 &&
-      end.verse <= 176 &&
-      start.verse <= end.verse &&
-      association.start_ref ===
-        numericReference(bookIndex, start.chapter, start.verse) &&
-      association.end_ref ===
-        numericReference(bookIndex, end.chapter, end.verse),
+    end &&
+    start.book === bookId &&
+    end.book === bookId &&
+    start.chapter >= 1 &&
+    end.chapter <= BIBLE_BOOKS[bookIndex][2] &&
+    start.chapter === end.chapter &&
+    start.verse >= 1 &&
+    end.verse <= 176 &&
+    start.verse <= end.verse &&
+    association.start_ref ===
+      numericReference(bookIndex, start.chapter, start.verse) &&
+    association.end_ref === numericReference(bookIndex, end.chapter, end.verse),
   );
 }
 

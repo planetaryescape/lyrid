@@ -6,26 +6,26 @@ import { discoveryTabs } from "./test/discovery-tabs";
 afterEach(() => vi.unstubAllGlobals());
 
 describe("discovery invalidation transport", () => {
-  it.each([
-    "blocked",
-    "unsupported",
-  ] as const)("delivers between two storage-only tabs with %s channels", async (mode) => {
-    const tabs = discoveryTabs(mode);
-    const local = createDiscoveryInvalidation();
-    const a = vi.fn();
-    const b = vi.fn();
-    const offA = local.subscribe(a);
-    const offB = tabs.remote.subscribe(b);
-    local.publish();
-    await Promise.resolve();
-    expect(a).toHaveBeenCalledTimes(1);
-    expect(b).toHaveBeenCalledTimes(1);
-    expect(tabs.sent).toHaveLength(0);
-    expect(window.localStorage.length).toBe(0);
-    offA();
-    offB();
-    tabs.close();
-  });
+  it.each(["blocked", "unsupported"] as const)(
+    "delivers between two storage-only tabs with %s channels",
+    async (mode) => {
+      const tabs = discoveryTabs(mode);
+      const local = createDiscoveryInvalidation();
+      const a = vi.fn();
+      const b = vi.fn();
+      const offA = local.subscribe(a);
+      const offB = tabs.remote.subscribe(b);
+      local.publish();
+      await Promise.resolve();
+      expect(a).toHaveBeenCalledTimes(1);
+      expect(b).toHaveBeenCalledTimes(1);
+      expect(tabs.sent).toHaveLength(0);
+      expect(window.localStorage.length).toBe(0);
+      offA();
+      offB();
+      tabs.close();
+    },
+  );
   it("delivers locally once and to another tab without echoes or private data", async () => {
     const tabs = discoveryTabs();
     const local = createDiscoveryInvalidation();

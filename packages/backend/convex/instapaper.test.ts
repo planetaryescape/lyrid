@@ -79,16 +79,19 @@ describe("Instapaper v2", () => {
   it.each([
     [401, /Reconnect/],
     [403, /CSV/],
-  ] as const)("explains access denied with HTTP %i", async (status, message) => {
-    const { owner } = await secondReaderTest(modules);
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response(null, { status })),
-    );
-    await expect(
-      owner.action(api.instapaper.connectPersonal, { token: "refused" }),
-    ).rejects.toThrow(message);
-  });
+  ] as const)(
+    "explains access denied with HTTP %i",
+    async (status, message) => {
+      const { owner } = await secondReaderTest(modules);
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response(null, { status })),
+      );
+      await expect(
+        owner.action(api.instapaper.connectPersonal, { token: "refused" }),
+      ).rejects.toThrow(message);
+    },
+  );
 
   it("only lists folders on request and uses folder IDs without changing reading state", async () => {
     const { owner, reader } = await secondReaderTest(modules);

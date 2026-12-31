@@ -480,25 +480,26 @@ describe("vault metadata migration and compatibility", () => {
       transactions: 2,
     });
   });
-  it.each([
-    0, 1001, 1.5,
-  ])("rejects invalid continuation budgets (%s) before scheduling or writing", async (remainingRuns) => {
-    const t = convexTest({ schema, modules });
-    await expect(
-      t.action(internal.vaultFiles.runBackfill, {
-        userId: "default_user",
-        remainingRuns,
-      }),
-    ).rejects.toThrow("1–1000");
-    expect(
-      await t.run((ctx) => ctx.db.query("vaultManifestBackfills").collect()),
-    ).toEqual([]);
-    expect(
-      await t.run((ctx) =>
-        ctx.db.system.query("_scheduled_functions").collect(),
-      ),
-    ).toEqual([]);
-  });
+  it.each([0, 1001, 1.5])(
+    "rejects invalid continuation budgets (%s) before scheduling or writing",
+    async (remainingRuns) => {
+      const t = convexTest({ schema, modules });
+      await expect(
+        t.action(internal.vaultFiles.runBackfill, {
+          userId: "default_user",
+          remainingRuns,
+        }),
+      ).rejects.toThrow("1–1000");
+      expect(
+        await t.run((ctx) => ctx.db.query("vaultManifestBackfills").collect()),
+      ).toEqual([]);
+      expect(
+        await t.run((ctx) =>
+          ctx.db.system.query("_scheduled_functions").collect(),
+        ),
+      ).toEqual([]);
+    },
+  );
   it("does not recreate metadata for deleted or deleting non-owner libraries", async () => {
     const t = convexTest({ schema, modules });
     await t.run(async (ctx) => {

@@ -785,37 +785,38 @@ describe("a unit whose margin did not arrive", () => {
 });
 
 describe("unit metadata backfill lifecycle fencing", () => {
-  it.each([
-    "disabled",
-    "deleting",
-    "deleted",
-  ])("does not recreate purged metadata for a %s reader", async (state) => {
-    const f = await secondReaderTest(modules);
-    const articleId = await seedBook(f, f.readerLibraryId, [4]);
-    const input = { userId: f.readerLibraryId, articleId, fromIndex: 0 };
-    expect(
-      await f.t.mutation(internal.books.backfillUnitMetadata, input),
-    ).toMatchObject({ done: true });
-    await f.t.run(async (ctx) => {
-      const reader = await ctx.db
-        .query("readers")
-        .withIndex("by_libraryId", (q) => q.eq("libraryId", f.readerLibraryId))
-        .unique();
-      if (!reader) throw new Error("Missing fixture reader");
-      for (const metadata of await ctx.db.query("bookUnitStatus").take(8))
-        await ctx.db.delete("bookUnitStatus", metadata._id);
-      if (state === "deleted") await ctx.db.delete("readers", reader._id);
-      else if (state === "deleting")
-        await ctx.db.patch("readers", reader._id, { deletingAt: 0 });
-      else await ctx.db.patch("readers", reader._id, { status: "disabled" });
-    });
-    expect(
-      await f.t.mutation(internal.books.backfillUnitMetadata, input),
-    ).toBeNull();
-    expect(
-      await f.t.run((ctx) => ctx.db.query("bookUnitStatus").take(8)),
-    ).toEqual([]);
-  });
+  it.each(["disabled", "deleting", "deleted"])(
+    "does not recreate purged metadata for a %s reader",
+    async (state) => {
+      const f = await secondReaderTest(modules);
+      const articleId = await seedBook(f, f.readerLibraryId, [4]);
+      const input = { userId: f.readerLibraryId, articleId, fromIndex: 0 };
+      expect(
+        await f.t.mutation(internal.books.backfillUnitMetadata, input),
+      ).toMatchObject({ done: true });
+      await f.t.run(async (ctx) => {
+        const reader = await ctx.db
+          .query("readers")
+          .withIndex("by_libraryId", (q) =>
+            q.eq("libraryId", f.readerLibraryId),
+          )
+          .unique();
+        if (!reader) throw new Error("Missing fixture reader");
+        for (const metadata of await ctx.db.query("bookUnitStatus").take(8))
+          await ctx.db.delete("bookUnitStatus", metadata._id);
+        if (state === "deleted") await ctx.db.delete("readers", reader._id);
+        else if (state === "deleting")
+          await ctx.db.patch("readers", reader._id, { deletingAt: 0 });
+        else await ctx.db.patch("readers", reader._id, { status: "disabled" });
+      });
+      expect(
+        await f.t.mutation(internal.books.backfillUnitMetadata, input),
+      ).toBeNull();
+      expect(
+        await f.t.run((ctx) => ctx.db.query("bookUnitStatus").take(8)),
+      ).toEqual([]);
+    },
+  );
 });
 
 describe("a margin written for a reader who is leaving", () => {

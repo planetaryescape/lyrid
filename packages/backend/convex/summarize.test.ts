@@ -14,90 +14,90 @@ afterEach(() => {
 });
 
 describe("article summaries", () => {
-  it.each([
-    "legacy",
-    "current",
-  ] as const)("summarizes the authoritative WEB source for a %s client even if it sends displayed paragraphs", async (client) => {
-    const t = await ownerWithKey(modules);
-    await t.mutation(api.bible.setPreferences, { enabled: true });
-    const articleId = await t.run((ctx) =>
-      ctx.db.insert("articles", {
-        userId: "default_user",
-        guid: "bible-summary-boundary",
-        url: "https://bible-api.com",
-        title: "John 3:16",
-        content: "3:16 Public-domain study text",
-        contentHtml: "<p>3:16 Public-domain study text</p>",
-        bible: {
-          reference: "John 3:16",
-          translation: "web",
-          copyright: "Public domain",
-          displayVersionId: 111,
-        },
-        extractionStatus: "extracted",
-        annotationStatus: "annotated",
-        createdAt: Date.now(),
-      }),
-    );
-    const generate = vi
-      .spyOn(aiModels, "generateObjectWithFallback")
-      .mockResolvedValue({
-        modelId: "fixture",
-        object: {
-          gist: "A passage study",
-          thesis: "A passage study",
-          ideas: [],
-          links: [],
-          flow: "A passage study",
-        },
-      });
-    await t.action(api.actions.summarize.generate, {
-      articleId,
-      title: client === "current" ? "John 3:16" : "Displayed edition",
-      paragraphs: ["Licensed-dom-canary"],
-      ...(client === "current"
-        ? {
-            sourceHash: await sourceHash(
-              "3:16 Public-domain study text",
-              "<p>3:16 Public-domain study text</p>",
-            ),
-          }
-        : {}),
-    });
-    expect(JSON.stringify(generate.mock.calls)).toContain(
-      "Public-domain study text",
-    );
-    expect(JSON.stringify(generate.mock.calls)).not.toContain(
-      "Licensed-dom-canary",
-    );
-    expect(
-      await t.query(api.summaries.getByArticle, { articleId }),
-    ).toMatchObject({ thesis: "A passage study" });
-    expect(generate.mock.calls[0][0].prompt).toContain(
-      "John 3:16 — World English Bible study source",
-    );
-    if (client === "current") {
+  it.each(["legacy", "current"] as const)(
+    "summarizes the authoritative WEB source for a %s client even if it sends displayed paragraphs",
+    async (client) => {
+      const t = await ownerWithKey(modules);
+      await t.mutation(api.bible.setPreferences, { enabled: true });
+      const articleId = await t.run((ctx) =>
+        ctx.db.insert("articles", {
+          userId: "default_user",
+          guid: "bible-summary-boundary",
+          url: "https://bible-api.com",
+          title: "John 3:16",
+          content: "3:16 Public-domain study text",
+          contentHtml: "<p>3:16 Public-domain study text</p>",
+          bible: {
+            reference: "John 3:16",
+            translation: "web",
+            copyright: "Public domain",
+            displayVersionId: 111,
+          },
+          extractionStatus: "extracted",
+          annotationStatus: "annotated",
+          createdAt: Date.now(),
+        }),
+      );
+      const generate = vi
+        .spyOn(aiModels, "generateObjectWithFallback")
+        .mockResolvedValue({
+          modelId: "fixture",
+          object: {
+            gist: "A passage study",
+            thesis: "A passage study",
+            ideas: [],
+            links: [],
+            flow: "A passage study",
+          },
+        });
       await t.action(api.actions.summarize.generate, {
         articleId,
-        title: "John 3:16",
+        title: client === "current" ? "John 3:16" : "Displayed edition",
         paragraphs: ["Licensed-dom-canary"],
-        sourceHash: await sourceHash(
-          "3:16 Public-domain study text",
-          "<p>3:16 Public-domain study text</p>",
-        ),
+        ...(client === "current"
+          ? {
+              sourceHash: await sourceHash(
+                "3:16 Public-domain study text",
+                "<p>3:16 Public-domain study text</p>",
+              ),
+            }
+          : {}),
       });
-      expect(generate).toHaveBeenCalledOnce();
-      await expect(
-        t.action(api.actions.summarize.generate, {
+      expect(JSON.stringify(generate.mock.calls)).toContain(
+        "Public-domain study text",
+      );
+      expect(JSON.stringify(generate.mock.calls)).not.toContain(
+        "Licensed-dom-canary",
+      );
+      expect(
+        await t.query(api.summaries.getByArticle, { articleId }),
+      ).toMatchObject({ thesis: "A passage study" });
+      expect(generate.mock.calls[0][0].prompt).toContain(
+        "John 3:16 — World English Bible study source",
+      );
+      if (client === "current") {
+        await t.action(api.actions.summarize.generate, {
           articleId,
           title: "John 3:16",
           paragraphs: ["Licensed-dom-canary"],
-          sourceHash: await sourceHash("Outdated source"),
-        }),
-      ).rejects.toThrow("Reload the article");
-      expect(generate).toHaveBeenCalledOnce();
-    }
-  });
+          sourceHash: await sourceHash(
+            "3:16 Public-domain study text",
+            "<p>3:16 Public-domain study text</p>",
+          ),
+        });
+        expect(generate).toHaveBeenCalledOnce();
+        await expect(
+          t.action(api.actions.summarize.generate, {
+            articleId,
+            title: "John 3:16",
+            paragraphs: ["Licensed-dom-canary"],
+            sourceHash: await sourceHash("Outdated source"),
+          }),
+        ).rejects.toThrow("Reload the article");
+        expect(generate).toHaveBeenCalledOnce();
+      }
+    },
+  );
   it("lets the signed-in owner generate and retrieve an article summary", async () => {
     vi.stubEnv("OPENROUTER_API_KEY", "test-only");
     const provider = vi.fn(

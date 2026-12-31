@@ -21,7 +21,7 @@ let operations: Operations;
 let ready: NonNullable<FunctionReturnType<typeof api.documentImports.latest>>;
 let grant: ReturnType<typeof Promise.withResolvers<string>>;
 let started: ReturnType<typeof Promise.withResolvers<void>>;
-let Desk: typeof import("./desk")["Desk"];
+let Desk: (typeof import("./desk"))["Desk"];
 let active: ReturnType<typeof useDocumentImportState> | undefined;
 const navigations: string[] = [];
 const files: string[] = [];
@@ -223,22 +223,22 @@ it("preserves the chosen time and does not arm auto-open for a locally invalid f
   expect(navigations).toEqual([]);
 });
 
-it.each([
-  undefined,
-  "bible",
-] as const)("blocks document drop and pickers while preferences are %s", (scope) => {
-  preferences(scope);
-  act(() =>
-    document.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "/", bubbles: true }),
-    ),
-  );
-  drop("blocked.pdf");
-  expect(active?.upload).toBeNull();
-  expect(document.querySelector('input[type="file"]')).toBeNull();
-  expect(document.body.textContent).not.toContain("choose a PDF or EPUB");
-  expect(files).toEqual([]);
-});
+it.each([undefined, "bible"] as const)(
+  "blocks document drop and pickers while preferences are %s",
+  (scope) => {
+    preferences(scope);
+    act(() =>
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "/", bubbles: true }),
+      ),
+    );
+    drop("blocked.pdf");
+    expect(active?.upload).toBeNull();
+    expect(document.querySelector('input[type="file"]')).toBeNull();
+    expect(document.body.textContent).not.toContain("choose a PDF or EPUB");
+    expect(files).toEqual([]);
+  },
+);
 
 it("enables the typed-search document picker once article preferences resolve", async () => {
   preferences(undefined);

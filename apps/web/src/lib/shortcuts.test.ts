@@ -68,21 +68,21 @@ describe("keyboard shortcuts", () => {
     vi.unstubAllGlobals();
   });
 
-  it.each([
-    true,
-    false,
-  ])("navigation wins over page actions regardless of registration order (%s)", (pageFirst) => {
-    const highlight = vi.fn();
-    const home = vi.fn();
-    const page = { h: highlight };
-    const global = { "g h": home };
-    register(pageFirst ? page : global);
-    register(pageFirst ? global : page);
-    expect(press("g").defaultPrevented).toBe(true);
-    press("h");
-    expect(home).toHaveBeenCalledTimes(1);
-    expect(highlight).not.toHaveBeenCalled();
-  });
+  it.each([true, false])(
+    "navigation wins over page actions regardless of registration order (%s)",
+    (pageFirst) => {
+      const highlight = vi.fn();
+      const home = vi.fn();
+      const page = { h: highlight };
+      const global = { "g h": home };
+      register(pageFirst ? page : global);
+      register(pageFirst ? global : page);
+      expect(press("g").defaultPrevented).toBe(true);
+      press("h");
+      expect(home).toHaveBeenCalledTimes(1);
+      expect(highlight).not.toHaveBeenCalled();
+    },
+  );
 
   it("lets ordinary keys and native activation through", () => {
     register({ j: vi.fn() });

@@ -32,20 +32,23 @@ describe("streamChat output cap", () => {
     ["openrouter", "max_tokens", 10 + REASONING_HEADROOM_TOKENS],
     ["openai", "max_completion_tokens", 10 + REASONING_HEADROOM_TOKENS],
     ["anthropic", "max_tokens", 10],
-  ] as const)("gives %s reasoning room on top of the answer's budget", async (provider, field, expected) => {
-    let sent: Record<string, unknown> = {};
-    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
-      sent = JSON.parse(String(init.body));
-      return sse(["[DONE]"]);
-    });
-    for await (const _ of streamChat({
-      target: { provider, model: "m", apiKey: "k" },
-      messages: [{ role: "user", content: "hi" }],
-      web: false,
-      maxTokens: 10,
-    }));
-    expect(sent[field]).toBe(expected);
-  });
+  ] as const)(
+    "gives %s reasoning room on top of the answer's budget",
+    async (provider, field, expected) => {
+      let sent: Record<string, unknown> = {};
+      vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+        sent = JSON.parse(String(init.body));
+        return sse(["[DONE]"]);
+      });
+      for await (const _ of streamChat({
+        target: { provider, model: "m", apiKey: "k" },
+        messages: [{ role: "user", content: "hi" }],
+        web: false,
+        maxTokens: 10,
+      }));
+      expect(sent[field]).toBe(expected);
+    },
+  );
 
   it.each([
     ["anthropic", { stop_reason: "refusal", content: [] }],
@@ -65,17 +68,20 @@ describe("streamChat output cap", () => {
         ],
       },
     ],
-  ] as const)("propagates %s refusals from library searches", async (provider, body) => {
-    vi.stubGlobal("fetch", async () => Response.json(body));
-    await expect(
-      completeJson({
-        target: { provider, model: "m", apiKey: "k" },
-        messages: [{ role: "user", content: "find a passage" }],
-        jsonSchema: {},
-        maxTokens: 10,
-      }),
-    ).rejects.toThrow("safety");
-  });
+  ] as const)(
+    "propagates %s refusals from library searches",
+    async (provider, body) => {
+      vi.stubGlobal("fetch", async () => Response.json(body));
+      await expect(
+        completeJson({
+          target: { provider, model: "m", apiKey: "k" },
+          messages: [{ role: "user", content: "find a passage" }],
+          jsonSchema: {},
+          maxTokens: 10,
+        }),
+      ).rejects.toThrow("safety");
+    },
+  );
 
   it("reports a chat-completions stream that stopped at the length limit", async () => {
     vi.stubGlobal("fetch", async () =>

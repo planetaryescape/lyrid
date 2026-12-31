@@ -100,55 +100,57 @@ it("uses the downloaded reader before a built-in model and preserves the clue on
 it.each([
   ["caught", "played", "A bass is a fish.", 0],
   ["played", "caught", "A bass is a musical instrument.", 1],
-] as const)("finds the clue “%s” beside the selected use", async (clue, other, meaning, which) => {
-  const input = context();
-  input.thread.usageOffset = which
-    ? input.sentence.lastIndexOf("bass")
-    : input.sentence.indexOf("bass");
-  const reply = `The word “${clue}” is the clue.`;
-  const local = vi.mocked(answerWithDownload).mockResolvedValueOnce(reply);
-  expect(
-    await answerOnDevice({
-      ...input,
-      history: [
-        { role: "assistant", content: meaning },
-        { role: "user", content: definitionClueQuestion },
-      ],
-    }),
-  ).toBe(reply);
-  const prompt = local.mock.calls[0][0].input;
-  expect(prompt).toContain(meaning);
-  expect(prompt).toContain(`“${clue}”`);
-  expect(prompt).not.toContain(other);
-  expect(prompt).not.toContain("“bass”");
-});
+] as const)(
+  "finds the clue “%s” beside the selected use",
+  async (clue, other, meaning, which) => {
+    const input = context();
+    input.thread.usageOffset = which
+      ? input.sentence.lastIndexOf("bass")
+      : input.sentence.indexOf("bass");
+    const reply = `The word “${clue}” is the clue.`;
+    const local = vi.mocked(answerWithDownload).mockResolvedValueOnce(reply);
+    expect(
+      await answerOnDevice({
+        ...input,
+        history: [
+          { role: "assistant", content: meaning },
+          { role: "user", content: definitionClueQuestion },
+        ],
+      }),
+    ).toBe(reply);
+    const prompt = local.mock.calls[0][0].input;
+    expect(prompt).toContain(meaning);
+    expect(prompt).toContain(`“${clue}”`);
+    expect(prompt).not.toContain(other);
+    expect(prompt).not.toContain("“bass”");
+  },
+);
 
-it.each([
-  '"light"',
-  "“weight”",
-  "“bag was enough”",
-])("rejects %s as evidence when it isn't a nearby word", async (quote) => {
-  const input = context();
-  const sentence = "The bag was light enough to lift.";
-  vi.mocked(answerWithDownload).mockResolvedValueOnce(
-    `The word ${quote} explains it.`,
-  );
-  expect(
-    await answerOnDevice({
-      ...input,
-      sentence,
-      thread: {
-        ...input.thread,
-        selection: "light",
-        usageOffset: sentence.indexOf("light"),
-      },
-      history: [
-        { role: "assistant", content: "Light means easy to carry." },
-        { role: "user", content: definitionClueQuestion },
-      ],
-    }),
-  ).toBe("I couldn’t find a clear clue in this sentence.");
-});
+it.each(['"light"', "“weight”", "“bag was enough”"])(
+  "rejects %s as evidence when it isn't a nearby word",
+  async (quote) => {
+    const input = context();
+    const sentence = "The bag was light enough to lift.";
+    vi.mocked(answerWithDownload).mockResolvedValueOnce(
+      `The word ${quote} explains it.`,
+    );
+    expect(
+      await answerOnDevice({
+        ...input,
+        sentence,
+        thread: {
+          ...input.thread,
+          selection: "light",
+          usageOffset: sentence.indexOf("light"),
+        },
+        history: [
+          { role: "assistant", content: "Light means easy to carry." },
+          { role: "user", content: definitionClueQuestion },
+        ],
+      }),
+    ).toBe("I couldn’t find a clear clue in this sentence.");
+  },
+);
 
 it("asks from the open article and keeps the reader’s chosen length and level", async () => {
   const local = vi.mocked(answerWithDownload).mockResolvedValueOnce("Noon. ¶2");

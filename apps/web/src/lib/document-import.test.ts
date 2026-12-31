@@ -183,25 +183,23 @@ describe("uploadWithProgress", () => {
     }
   });
 
-  it.each([
-    "{}",
-    '{"storageId":null}',
-    '{"storageId":""}',
-    "not-json",
-  ])("rejects a malformed storage response: %s", async (responseText) => {
-    vi.stubGlobal("XMLHttpRequest", FakeRequest);
-    try {
-      const upload = uploadWithProgress(
-        "https://upload",
-        new File(["book"], "book.epub"),
-        () => {},
-        "epub",
-      );
-      FakeRequest.last.responseText = responseText;
-      FakeRequest.last.onload?.();
-      await expect(upload).rejects.toThrow("The upload didn't finish.");
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
+  it.each(["{}", '{"storageId":null}', '{"storageId":""}', "not-json"])(
+    "rejects a malformed storage response: %s",
+    async (responseText) => {
+      vi.stubGlobal("XMLHttpRequest", FakeRequest);
+      try {
+        const upload = uploadWithProgress(
+          "https://upload",
+          new File(["book"], "book.epub"),
+          () => {},
+          "epub",
+        );
+        FakeRequest.last.responseText = responseText;
+        FakeRequest.last.onload?.();
+        await expect(upload).rejects.toThrow("The upload didn't finish.");
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
 });

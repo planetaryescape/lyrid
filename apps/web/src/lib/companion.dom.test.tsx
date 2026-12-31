@@ -431,34 +431,35 @@ it("invalidates preparation on prose changes and refuses an ambiguous generation
   expect(await sourceHash("original")).not.toBe(await sourceHash("new prose"));
 });
 
-it.each([
-  "stop",
-  "unmount",
-])("%s while an exact representation is uploading never starts generation", async (action) => {
-  let uploadSignal: AbortSignal | undefined;
-  const fetcher = vi.fn(async (_path: string, init: RequestInit) => {
-    uploadSignal = init.signal ?? undefined;
-    return new Promise<Response>((_resolve, reject) =>
-      uploadSignal?.addEventListener(
-        "abort",
-        () => reject(new DOMException("Aborted", "AbortError")),
-        { once: true },
-      ),
+it.each(["stop", "unmount"])(
+  "%s while an exact representation is uploading never starts generation",
+  async (action) => {
+    let uploadSignal: AbortSignal | undefined;
+    const fetcher = vi.fn(async (_path: string, init: RequestInit) => {
+      uploadSignal = init.signal ?? undefined;
+      return new Promise<Response>((_resolve, reject) =>
+        uploadSignal?.addEventListener(
+          "abort",
+          () => reject(new DOMException("Aborted", "AbortError")),
+          { once: true },
+        ),
+      );
+    });
+    vi.stubGlobal("fetch", fetcher);
+    await act(async () =>
+      root.render(<Harness source={{ content: "original" }} />),
     );
-  });
-  vi.stubGlobal("fetch", fetcher);
-  await act(async () =>
-    root.render(<Harness source={{ content: "original" }} />),
-  );
-  await act(async () => latest.startArticle("Question?"));
-  await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
-  if (action === "stop") await act(async () => latest.stop(latest.thread!.id));
-  else await unmount();
-  await settle();
-  expect(uploadSignal?.aborted).toBe(true);
-  if (action === "stop") expect(latest.thread?.error).toBe("Stopped.");
-  expect(fetcher).toHaveBeenCalledTimes(1);
-});
+    await act(async () => latest.startArticle("Question?"));
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+    if (action === "stop")
+      await act(async () => latest.stop(latest.thread!.id));
+    else await unmount();
+    await settle();
+    expect(uploadSignal?.aborted).toBe(true);
+    if (action === "stop") expect(latest.thread?.error).toBe("Stopped.");
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  },
+);
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -643,40 +644,45 @@ describe("on-device answers", () => {
   it.each([
     ["models_unavailable", 502],
     ["rate_limited", 429],
-  ] as const)("uses an installed browser model after %s and keeps follow-ups local", async (code, status) => {
-    const network = vi.fn(async () =>
-      Response.json({ code, error: "Models unavailable" }, { status }),
-    );
-    const prompt = vi.fn(async (_text: string) => "A tarn is a mountain lake.");
-    const destroy = vi.fn();
-    const create = vi.fn(async () => ({ prompt, destroy }));
-    vi.stubGlobal("fetch", network);
-    vi.stubGlobal("LanguageModel", {
-      availability: async () => "available",
-      create,
-    });
-    await mount();
-    await ask("define");
-    expect(latest.thread).toMatchObject({
-      model: "device:browser",
-      status: "done",
-    });
-    expect(JSON.parse(prompt.mock.calls[0][0])).toMatchObject({
-      sentence: "The path climbed to a still tarn.",
-      selection: "tarn",
-    });
-    await act(async () => latest.followUp("Is it deep?"));
-    await settle();
-    expect(network).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(prompt.mock.calls[1][0])).toMatchObject({
-      question: "Is it deep?",
-      conversation: [
-        { role: "assistant", content: "A tarn is a mountain lake." },
-      ],
-    });
-    expect(destroy).toHaveBeenCalledTimes(2);
-    expect(mocks.recordLookup).toHaveBeenCalledOnce();
-  });
+  ] as const)(
+    "uses an installed browser model after %s and keeps follow-ups local",
+    async (code, status) => {
+      const network = vi.fn(async () =>
+        Response.json({ code, error: "Models unavailable" }, { status }),
+      );
+      const prompt = vi.fn(
+        async (_text: string) => "A tarn is a mountain lake.",
+      );
+      const destroy = vi.fn();
+      const create = vi.fn(async () => ({ prompt, destroy }));
+      vi.stubGlobal("fetch", network);
+      vi.stubGlobal("LanguageModel", {
+        availability: async () => "available",
+        create,
+      });
+      await mount();
+      await ask("define");
+      expect(latest.thread).toMatchObject({
+        model: "device:browser",
+        status: "done",
+      });
+      expect(JSON.parse(prompt.mock.calls[0][0])).toMatchObject({
+        sentence: "The path climbed to a still tarn.",
+        selection: "tarn",
+      });
+      await act(async () => latest.followUp("Is it deep?"));
+      await settle();
+      expect(network).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(prompt.mock.calls[1][0])).toMatchObject({
+        question: "Is it deep?",
+        conversation: [
+          { role: "assistant", content: "A tarn is a mountain lake." },
+        ],
+      });
+      expect(destroy).toHaveBeenCalledTimes(2);
+      expect(mocks.recordLookup).toHaveBeenCalledOnce();
+    },
+  );
   it("never triggers a download or switches providers partway through an answer", async () => {
     const create = vi.fn();
     const availability = vi.fn(async () => "downloadable");

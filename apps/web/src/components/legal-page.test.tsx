@@ -65,26 +65,29 @@ describe("public legal notices", () => {
     [PrivacyPage, privacyMetadata, "Privacy Policy"],
     [TermsPage, termsMetadata, "Terms of Service"],
     [SupportPage, supportMetadata, "Support"],
-  ] as const)("renders a readable notice with navigation", (Page, metadata, title) => {
-    const html = renderToStaticMarkup(<Page />);
-    const document = new DOMParser().parseFromString(html, "text/html");
-    expect(document.querySelector("main h1")?.textContent).toBe(title);
-    expect(metadata.title).toBe(`${title} · Lyrid`);
-    expect(document.querySelector('header a[href="/"]')?.textContent).toBe(
-      "Lyrid",
-    );
-    expect(
-      document.querySelector('footer a[href="/privacy"]')?.textContent,
-    ).toBe("Privacy Policy");
-    expect(
-      document.querySelector('footer a[href="/support"]')?.textContent,
-    ).toBe("Support");
-    expect(
-      document.querySelector('main a[href="mailto:help@example.com"]')
-        ?.textContent,
-    ).toBe("help@example.com");
-    expect(document.querySelector('footer a[href="/terms"]')?.textContent).toBe(
-      "Terms of Service",
-    );
-  });
+  ] as const)(
+    "renders a readable notice with navigation",
+    (Page, metadata, title) => {
+      const html = renderToStaticMarkup(<Page />);
+      const document = new DOMParser().parseFromString(html, "text/html");
+      expect(document.querySelector("main h1")?.textContent).toBe(title);
+      expect(metadata.title).toBe(`${title} · Lyrid`);
+      expect(document.querySelector('header a[href="/"]')?.textContent).toBe(
+        "Lyrid",
+      );
+      expect(
+        document.querySelector('footer a[href="/privacy"]')?.textContent,
+      ).toBe("Privacy Policy");
+      expect(
+        document.querySelector('footer a[href="/support"]')?.textContent,
+      ).toBe("Support");
+      expect(
+        document.querySelector('main a[href="mailto:help@example.com"]')
+          ?.textContent,
+      ).toBe("help@example.com");
+      expect(
+        document.querySelector('footer a[href="/terms"]')?.textContent,
+      ).toBe("Terms of Service");
+    },
+  );
 });

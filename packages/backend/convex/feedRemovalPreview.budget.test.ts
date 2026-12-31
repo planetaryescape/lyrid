@@ -271,22 +271,22 @@ describe("byte-bounded unsubscribe preview", () => {
     });
   });
 
-  it.each([
-    false,
-    true,
-  ])("denies disabled/deleting libraries (deleting=%s)", async (deleting) => {
-    const f = await fixture();
-    await f.t.run(async (ctx) => {
-      const reader = await ctx.db
-        .query("readers")
-        .withIndex("by_libraryId", (q) => q.eq("libraryId", f.libraryId))
-        .unique();
-      if (!reader) throw new Error("Missing fixture reader");
-      await ctx.db.patch(reader._id, {
-        status: "disabled",
-        deletingAt: deleting ? 1 : undefined,
+  it.each([false, true])(
+    "denies disabled/deleting libraries (deleting=%s)",
+    async (deleting) => {
+      const f = await fixture();
+      await f.t.run(async (ctx) => {
+        const reader = await ctx.db
+          .query("readers")
+          .withIndex("by_libraryId", (q) => q.eq("libraryId", f.libraryId))
+          .unique();
+        if (!reader) throw new Error("Missing fixture reader");
+        await ctx.db.patch(reader._id, {
+          status: "disabled",
+          deletingAt: deleting ? 1 : undefined,
+        });
       });
-    });
-    await expect(f.preview()).rejects.toThrow("Sign in");
-  });
+      await expect(f.preview()).rejects.toThrow("Sign in");
+    },
+  );
 });

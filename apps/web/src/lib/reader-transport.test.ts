@@ -40,28 +40,29 @@ it("uses direct authenticated streaming without changing the text/header contrac
   ]);
 });
 
-it.each([
-  401, 404, 405,
-])("uses the old proxy only on explicit pre-work rejection %s", async (status) => {
-  const t = fixture();
-  t.fetch.mockResolvedValueOnce(
-    new Response(null, {
-      status,
-      headers: { "X-Reader-Prework-Rejection": "auth" },
-    }),
-  );
-  const response = await postReaderRequest(
-    "library",
-    {},
-    new AbortController().signal,
-    t,
-  );
-  expect(await response.text()).toBe("answer");
-  expect(t.fetch.mock.calls.map(([url]) => url)).toEqual([
-    `${site}/api/library`,
-    "/api/reader/library",
-  ]);
-});
+it.each([401, 404, 405])(
+  "uses the old proxy only on explicit pre-work rejection %s",
+  async (status) => {
+    const t = fixture();
+    t.fetch.mockResolvedValueOnce(
+      new Response(null, {
+        status,
+        headers: { "X-Reader-Prework-Rejection": "auth" },
+      }),
+    );
+    const response = await postReaderRequest(
+      "library",
+      {},
+      new AbortController().signal,
+      t,
+    );
+    expect(await response.text()).toBe("answer");
+    expect(t.fetch.mock.calls.map(([url]) => url)).toEqual([
+      `${site}/api/library`,
+      "/api/reader/library",
+    ]);
+  },
+);
 
 it("does not replay a terminal ChatGPT reconnect 401 through a paid-key path", async () => {
   const t = fixture();

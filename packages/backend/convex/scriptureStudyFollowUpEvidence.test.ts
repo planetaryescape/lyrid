@@ -173,58 +173,57 @@ it("reuses already supplied verses without a fetch and closes expansion after on
     final.schema.safeParse({ requestedReferences: ["Romans 8:1"] }).success,
   ).toBe(false);
 });
-it.each([
-  "unavailable",
-  "invalid",
-  "limit",
-] as const)("records %s evidence honestly and still permits a qualified final answer", async (kind) => {
-  const fixture = await setup();
-  const id = await askFollowUp(fixture);
-  fixture.fetch.mockImplementation(async () =>
-    kind === "limit"
-      ? Response.json({
-          translation: { identifier: "web" },
-          verses: Array.from({ length: 41 }, (_, i) => ({
-            book_id: "GAL",
-            chapter: 5,
-            verse: i + 1,
-            text: "Synthetic WEB verse",
-          })),
-        })
-      : new Response("", { status: 503 }),
-  );
-  fixture.model.mockImplementation(async (options) => ({
-    object:
-      fixture.model.mock.calls.length === 1
-        ? {
-            requestedReferences: [
-              kind === "invalid"
-                ? "https://example.com/source"
-                : kind === "limit"
-                  ? "Galatians 5"
-                  : "Galatians 5:13-14",
-            ],
-          }
-        : {
-            answer:
-              "The comparison lacks verified text; the supplied opening still connects its own verses.",
-            evidenceCoverage: "partial",
-            evidenceIds: ["web-1"],
-          },
-    modelId: options.targets[0].id,
-  }));
-  await fixture.t.action(internal.actions.scriptureStudyFollowUps.generate, {
-    id,
-  });
-  expect(await fixture.t.run((ctx) => ctx.db.get(id))).toMatchObject({
-    status: "complete",
-    sourceOutcomes: [{ status: kind }],
-    additionalEvidence: [],
-    answer: { evidenceCoverage: "partial" },
-  });
-  expect(fixture.model).toHaveBeenCalledTimes(2);
-  if (kind === "invalid") expect(fixture.fetch).not.toHaveBeenCalled();
-});
+it.each(["unavailable", "invalid", "limit"] as const)(
+  "records %s evidence honestly and still permits a qualified final answer",
+  async (kind) => {
+    const fixture = await setup();
+    const id = await askFollowUp(fixture);
+    fixture.fetch.mockImplementation(async () =>
+      kind === "limit"
+        ? Response.json({
+            translation: { identifier: "web" },
+            verses: Array.from({ length: 41 }, (_, i) => ({
+              book_id: "GAL",
+              chapter: 5,
+              verse: i + 1,
+              text: "Synthetic WEB verse",
+            })),
+          })
+        : new Response("", { status: 503 }),
+    );
+    fixture.model.mockImplementation(async (options) => ({
+      object:
+        fixture.model.mock.calls.length === 1
+          ? {
+              requestedReferences: [
+                kind === "invalid"
+                  ? "https://example.com/source"
+                  : kind === "limit"
+                    ? "Galatians 5"
+                    : "Galatians 5:13-14",
+              ],
+            }
+          : {
+              answer:
+                "The comparison lacks verified text; the supplied opening still connects its own verses.",
+              evidenceCoverage: "partial",
+              evidenceIds: ["web-1"],
+            },
+      modelId: options.targets[0].id,
+    }));
+    await fixture.t.action(internal.actions.scriptureStudyFollowUps.generate, {
+      id,
+    });
+    expect(await fixture.t.run((ctx) => ctx.db.get(id))).toMatchObject({
+      status: "complete",
+      sourceOutcomes: [{ status: kind }],
+      additionalEvidence: [],
+      answer: { evidenceCoverage: "partial" },
+    });
+    expect(fixture.model).toHaveBeenCalledTimes(2);
+    if (kind === "invalid") expect(fixture.fetch).not.toHaveBeenCalled();
+  },
+);
 it("rejects a second expansion and invented final citations without a third model call", async () => {
   const fixture = await setup();
   const id = await askFollowUp(fixture);
@@ -244,42 +243,41 @@ it("rejects a second expansion and invented final citations without a third mode
     }),
   ).toEqual([]);
 });
-it.each([
-  "cancel",
-  "policy",
-  "refresh",
-] as const)("fences %s changes during retrieval before dispatching the final answer", async (kind) => {
-  const fixture = await setup();
-  const id = await askFollowUp(fixture);
-  fixture.model.mockImplementation(async (options) => ({
-    object: { requestedReferences: ["Galatians 5:13-14"] },
-    modelId: options.targets[0].id,
-  }));
-  fixture.fetch.mockImplementation(async () => {
-    if (kind === "cancel")
-      await fixture.t.mutation(api.scriptureStudyFollowUps.cancel, { id });
-    if (kind === "policy")
-      await fixture.t.run((ctx) =>
-        ctx.db.patch(id, { followUpPolicyHash: "stale-policy" }),
-      );
-    if (kind === "refresh") {
-      const next = await fixture.t.mutation(api.scriptureStudy.refresh, {
-        studyId: fixture.run.studyId,
-        requestKey: "refresh-race",
-      });
-      // Publication eligibility is lost as soon as replacement research starts.
-      expect(next.runId).not.toBe(fixture.run.runId);
-    }
-    return galatiansResponse();
-  });
-  await fixture.t.action(internal.actions.scriptureStudyFollowUps.generate, {
-    id,
-  });
-  expect(fixture.model).toHaveBeenCalledTimes(1);
-  expect(
-    (await fixture.t.run((ctx) => ctx.db.get(id)))?.answer,
-  ).toBeUndefined();
-});
+it.each(["cancel", "policy", "refresh"] as const)(
+  "fences %s changes during retrieval before dispatching the final answer",
+  async (kind) => {
+    const fixture = await setup();
+    const id = await askFollowUp(fixture);
+    fixture.model.mockImplementation(async (options) => ({
+      object: { requestedReferences: ["Galatians 5:13-14"] },
+      modelId: options.targets[0].id,
+    }));
+    fixture.fetch.mockImplementation(async () => {
+      if (kind === "cancel")
+        await fixture.t.mutation(api.scriptureStudyFollowUps.cancel, { id });
+      if (kind === "policy")
+        await fixture.t.run((ctx) =>
+          ctx.db.patch(id, { followUpPolicyHash: "stale-policy" }),
+        );
+      if (kind === "refresh") {
+        const next = await fixture.t.mutation(api.scriptureStudy.refresh, {
+          studyId: fixture.run.studyId,
+          requestKey: "refresh-race",
+        });
+        // Publication eligibility is lost as soon as replacement research starts.
+        expect(next.runId).not.toBe(fixture.run.runId);
+      }
+      return galatiansResponse();
+    });
+    await fixture.t.action(internal.actions.scriptureStudyFollowUps.generate, {
+      id,
+    });
+    expect(fixture.model).toHaveBeenCalledTimes(1);
+    expect(
+      (await fixture.t.run((ctx) => ctx.db.get(id)))?.answer,
+    ).toBeUndefined();
+  },
+);
 it("keeps old completed answers readable while fencing pre-policy queued work", async () => {
   const fixture = await setup();
   const id = await askFollowUp(fixture);

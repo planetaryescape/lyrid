@@ -294,9 +294,9 @@ function SessionNotesGraph({
   );
   const similarSettled = Boolean(
     similar &&
-      similar.sessionId === sessionId &&
-      similar.navigation === navigation &&
-      similar.for === (live?.centre ?? centre),
+    similar.sessionId === sessionId &&
+    similar.navigation === navigation &&
+    similar.for === (live?.centre ?? centre),
   );
   const graph = useMemo(() => {
     if (snapshot) return snapshot;

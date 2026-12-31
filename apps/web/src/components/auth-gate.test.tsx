@@ -54,17 +54,16 @@ afterEach(() => {
 });
 
 describe("reader gate", () => {
-  it.each([
-    "/privacy",
-    "/terms",
-    "/help/deep-study",
-  ])("shows %s without signing in or waiting for authentication", (pathname) => {
-    state.pathname = pathname;
-    state.loading = true;
-    expect(renderToStaticMarkup(<AuthGate>public notice</AuthGate>)).toBe(
-      "public notice",
-    );
-  });
+  it.each(["/privacy", "/terms", "/help/deep-study"])(
+    "shows %s without signing in or waiting for authentication",
+    (pathname) => {
+      state.pathname = pathname;
+      state.loading = true;
+      expect(renderToStaticMarkup(<AuthGate>public notice</AuthGate>)).toBe(
+        "public notice",
+      );
+    },
+  );
 
   it.each([
     "/",

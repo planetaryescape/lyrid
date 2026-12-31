@@ -389,30 +389,28 @@ describe("spoken progress within a source block", () => {
     expect(el.getBoundingClientRect().top + 1920).toBe(440);
   });
 
-  it.each([
-    "wheel",
-    "touchmove",
-    "keydown",
-    "pointerdown",
-  ])("honors deliberate %s movement during smooth scrolling and layout grace", (type) => {
-    scrollTo.mockImplementation(() => undefined);
-    const { el } = block(2000, 2400);
-    follower.reveal(el, 0);
-    window.dispatchEvent(new Event("resize"));
-    const target = type === "pointerdown" ? document.documentElement : window;
-    target.dispatchEvent(
-      type === "keydown"
-        ? new KeyboardEvent(type, { key: "PageDown" })
-        : new Event(type, { bubbles: true }),
-    );
-    expect(follower.following).toBe(true);
-    move(200);
-    expect(follower.following).toBe(false);
-    expect(changed).toHaveBeenCalledTimes(1);
-    follower.reveal(el, 0.9);
-    follower.reveal(block(8000, 80).el, 0.5);
-    expect(scrollTo).toHaveBeenCalledTimes(1);
-  });
+  it.each(["wheel", "touchmove", "keydown", "pointerdown"])(
+    "honors deliberate %s movement during smooth scrolling and layout grace",
+    (type) => {
+      scrollTo.mockImplementation(() => undefined);
+      const { el } = block(2000, 2400);
+      follower.reveal(el, 0);
+      window.dispatchEvent(new Event("resize"));
+      const target = type === "pointerdown" ? document.documentElement : window;
+      target.dispatchEvent(
+        type === "keydown"
+          ? new KeyboardEvent(type, { key: "PageDown" })
+          : new Event(type, { bubbles: true }),
+      );
+      expect(follower.following).toBe(true);
+      move(200);
+      expect(follower.following).toBe(false);
+      expect(changed).toHaveBeenCalledTimes(1);
+      follower.reveal(el, 0.9);
+      follower.reveal(block(8000, 80).el, 0.5);
+      expect(scrollTo).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it("retains progress while browsing and resumes only with explicit Follow", () => {
     const { el } = block(2000, 2400);

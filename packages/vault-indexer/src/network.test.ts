@@ -16,18 +16,19 @@ const vectors = (count: number) => ({
 });
 
 describe("bounded network requests", () => {
-  it.each([
-    400, 401, 403, 422,
-  ])("never retries permanent HTTP %i or logs its body", async (status) => {
-    const fetcher = vi.fn(
-      async () => new Response("SECRET_KEY private body", { status }),
-    );
-    vi.stubGlobal("fetch", fetcher);
-    await expect(
-      requestJson("https://fixture.invalid", {}, { retryDelayMs: 0 }),
-    ).rejects.toThrow(`HTTP ${status}`);
-    expect(fetcher).toHaveBeenCalledTimes(1);
-  });
+  it.each([400, 401, 403, 422])(
+    "never retries permanent HTTP %i or logs its body",
+    async (status) => {
+      const fetcher = vi.fn(
+        async () => new Response("SECRET_KEY private body", { status }),
+      );
+      vi.stubGlobal("fetch", fetcher);
+      await expect(
+        requestJson("https://fixture.invalid", {}, { retryDelayMs: 0 }),
+      ).rejects.toThrow(`HTTP ${status}`);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    },
+  );
   it.each([429, 500, 503])("retries transient HTTP %i", async (status) => {
     const fetcher = vi
       .fn()

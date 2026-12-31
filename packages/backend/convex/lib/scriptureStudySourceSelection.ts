@@ -195,9 +195,9 @@ export function selectStudySourceRecords(
   })[0];
   const includeComparison = Boolean(
     comparison &&
-      options.maxRecords > Number(Boolean(firstComment)) &&
-      comparison.excerpt.length + (firstComment?.excerpt.length ?? 0) <=
-        options.maxChars,
+    options.maxRecords > Number(Boolean(firstComment)) &&
+    comparison.excerpt.length + (firstComment?.excerpt.length ?? 0) <=
+      options.maxChars,
   );
   const comments = selectCommentaryCandidates(commentCandidates, {
     reference: options.reference,

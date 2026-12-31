@@ -186,26 +186,31 @@ it.each([
     "synthetic private title and path",
     "Couldn't dismiss this import. Check your connection and try again.",
   ],
-])("surfaces safe dismiss recovery guidance for %s", async (error, sentence) => {
-  operations.dismiss = async () => {
-    throw error;
-  };
-  act(() => root.render(<Probe />));
-  if (!importId.ok) throw new Error("Expected fixture ID");
-  const id = importId.importId;
-  await act(async () => {
-    await state().dismiss(id);
-  });
-  expect(state().problem).toBe(sentence);
-  expect(state().problemOrigin).toBe("dismiss");
-  expect(state().problemFormat).toBeNull();
-  expect(document.querySelector('[role="alert"]')?.textContent).toBe(sentence);
-  expect(document.body.textContent).not.toContain("synthetic private");
-  act(() => state().clearProblem());
-  expect(state().problem).toBeNull();
-  operations.dismiss = async () => null;
-  await act(async () => {
-    await state().dismiss(id);
-  });
-  expect(state().problem).toBeNull();
-});
+])(
+  "surfaces safe dismiss recovery guidance for %s",
+  async (error, sentence) => {
+    operations.dismiss = async () => {
+      throw error;
+    };
+    act(() => root.render(<Probe />));
+    if (!importId.ok) throw new Error("Expected fixture ID");
+    const id = importId.importId;
+    await act(async () => {
+      await state().dismiss(id);
+    });
+    expect(state().problem).toBe(sentence);
+    expect(state().problemOrigin).toBe("dismiss");
+    expect(state().problemFormat).toBeNull();
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+      sentence,
+    );
+    expect(document.body.textContent).not.toContain("synthetic private");
+    act(() => state().clearProblem());
+    expect(state().problem).toBeNull();
+    operations.dismiss = async () => null;
+    await act(async () => {
+      await state().dismiss(id);
+    });
+    expect(state().problem).toBeNull();
+  },
+);

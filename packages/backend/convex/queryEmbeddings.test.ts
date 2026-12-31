@@ -123,8 +123,9 @@ describe("cachedQueryEmbedding", () => {
     const calls = embeddingCalls();
     const ctx = actionCtx(t);
 
-    await (await cachedQueryEmbedding(ctx, "reader-a", "rust async", embedder))
-      .publication;
+    await (
+      await cachedQueryEmbedding(ctx, "reader-a", "rust async", embedder)
+    ).publication;
     const other = await cachedQueryEmbedding(
       ctx,
       "reader-b",

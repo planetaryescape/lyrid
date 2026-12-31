@@ -232,16 +232,16 @@ describe("speech.clip", () => {
     expect(calls).toHaveLength(1);
   });
 
-  it.each([
-    "",
-    "   \n\t",
-  ])("refuses empty text (%j) without calling OpenRouter", async (text) => {
-    const { clip } = await setup();
-    const calls = stubFetch(audio);
+  it.each(["", "   \n\t"])(
+    "refuses empty text (%j) without calling OpenRouter",
+    async (text) => {
+      const { clip } = await setup();
+      const calls = stubFetch(audio);
 
-    await expect(clip({ text })).rejects.toThrow(COPY.unreadable);
-    expect(calls).toHaveLength(0);
-  });
+      await expect(clip({ text })).rejects.toThrow(COPY.unreadable);
+      expect(calls).toHaveLength(0);
+    },
+  );
 
   it("uses the default voice when none is named", async () => {
     const { clip } = await setup();
@@ -422,13 +422,16 @@ describe("speech.clip", () => {
     ["404 (not a listed status)", status(404), COPY.unreadable, 1],
     ["413", status(413), COPY.unreadable, 1],
     ["422", status(422), COPY.unreadable, 1],
-  ])("shows the right sentence for %s and does not retry", async (_, step, sentence, calls) => {
-    const { clip } = await setup();
-    const seen = stubFetch(step, audio);
+  ])(
+    "shows the right sentence for %s and does not retry",
+    async (_, step, sentence, calls) => {
+      const { clip } = await setup();
+      const seen = stubFetch(step, audio);
 
-    await expect(clip()).rejects.toThrow(sentence);
-    expect(seen).toHaveLength(calls);
-  });
+      await expect(clip()).rejects.toThrow(sentence);
+      expect(seen).toHaveLength(calls);
+    },
+  );
 
   it("does not retry a refused key", async () => {
     const { clip } = await setup();
@@ -493,14 +496,17 @@ describe("speech.clip", () => {
         }),
     ],
     ["a non-audio body", () => Response.json({ error: "bad" })],
-  ])("retries %s once at once, then says OpenRouter didn't answer", async (_, failing) => {
-    const { clip } = await setup();
-    const calls = stubFetch(failing, failing);
+  ])(
+    "retries %s once at once, then says OpenRouter didn't answer",
+    async (_, failing) => {
+      const { clip } = await setup();
+      const calls = stubFetch(failing, failing);
 
-    await expect(clip()).rejects.toThrow(COPY.unanswered);
-    expect(calls).toHaveLength(2);
-    expect(calls[1].at).toBe(calls[0].at);
-  });
+      await expect(clip()).rejects.toThrow(COPY.unanswered);
+      expect(calls).toHaveLength(2);
+      expect(calls[1].at).toBe(calls[0].at);
+    },
+  );
 
   it("succeeds when the one immediate retry works", async () => {
     const { clip } = await setup();
@@ -577,56 +583,60 @@ describe("linked speech services", () => {
         response_format: "mp3",
       },
     ],
-  ] as const)("uses only the reader's service for %s %s", async (provider, speaker, endpoint, auth, body) => {
-    const { t, owner, reader, clip } = await setup();
-    const calls = stubFetch();
-    vi.stubEnv("SPEECH_COMPATIBLE_BASE_URLS", `${baseUrl}/`);
-    vi.stubEnv("SPEECH_APPROVED_PROVIDERS", `xai,deepgram,${baseUrl}`);
-    await settled(
-      reader.action(api.speechConnections.connect, {
-        allowProcessing: true,
-        provider,
-        key,
-        config: provider === "compatible" ? config : undefined,
-      }),
-    );
-    expect(calls[0].body).not.toEqual(body);
-    const record = await reader.query(api.speechConnections.list, {});
-    expect(record.saved[0]).toMatchObject({ last4: "9001", provider });
-    expect(JSON.stringify(record)).not.toContain(key);
-    expect((await owner.query(api.speechConnections.list, {})).saved).toEqual(
-      [],
-    );
-    const rows = await t.run((ctx) =>
-      ctx.db.query("speechCredentials").collect(),
-    );
-    expect(JSON.stringify(rows)).not.toContain(key);
-    expect(
-      (await reader.query(api.providerCredentials.capabilities, {})).providers,
-    ).toEqual(["openrouter"]);
-    const catalogue = await reader.query(api.userSettings.getSpeechVoice, {});
-    const voice = catalogue.voices.find(
-      (item) =>
-        item.id.startsWith(`${provider}:`) && item.id.endsWith(`#${speaker}`),
-    )?.id;
-    if (!voice) throw new Error("Missing linked voice");
-    await reader.mutation(api.userSettings.setSpeechVoice, { voice });
-    await clip({ voice });
-    expect(calls[1].url).toBe(endpoint);
-    expect(calls[1].headers.get("authorization")).toBe(`${auth} ${key}`);
-    expect(calls[1].body).toEqual(body);
-    await reader.mutation(api.speechConnections.remove, { provider });
-    const disconnected = await reader.query(
-      api.userSettings.getSpeechVoice,
-      {},
-    );
-    expect(disconnected.selected).toBe(voice);
-    expect(
-      disconnected.voices.some((item) => item.id === voice && item.available),
-    ).toBe(false);
-    await expect(clip({ voice })).rejects.toThrow();
-    expect(calls).toHaveLength(2);
-  });
+  ] as const)(
+    "uses only the reader's service for %s %s",
+    async (provider, speaker, endpoint, auth, body) => {
+      const { t, owner, reader, clip } = await setup();
+      const calls = stubFetch();
+      vi.stubEnv("SPEECH_COMPATIBLE_BASE_URLS", `${baseUrl}/`);
+      vi.stubEnv("SPEECH_APPROVED_PROVIDERS", `xai,deepgram,${baseUrl}`);
+      await settled(
+        reader.action(api.speechConnections.connect, {
+          allowProcessing: true,
+          provider,
+          key,
+          config: provider === "compatible" ? config : undefined,
+        }),
+      );
+      expect(calls[0].body).not.toEqual(body);
+      const record = await reader.query(api.speechConnections.list, {});
+      expect(record.saved[0]).toMatchObject({ last4: "9001", provider });
+      expect(JSON.stringify(record)).not.toContain(key);
+      expect((await owner.query(api.speechConnections.list, {})).saved).toEqual(
+        [],
+      );
+      const rows = await t.run((ctx) =>
+        ctx.db.query("speechCredentials").collect(),
+      );
+      expect(JSON.stringify(rows)).not.toContain(key);
+      expect(
+        (await reader.query(api.providerCredentials.capabilities, {}))
+          .providers,
+      ).toEqual(["openrouter"]);
+      const catalogue = await reader.query(api.userSettings.getSpeechVoice, {});
+      const voice = catalogue.voices.find(
+        (item) =>
+          item.id.startsWith(`${provider}:`) && item.id.endsWith(`#${speaker}`),
+      )?.id;
+      if (!voice) throw new Error("Missing linked voice");
+      await reader.mutation(api.userSettings.setSpeechVoice, { voice });
+      await clip({ voice });
+      expect(calls[1].url).toBe(endpoint);
+      expect(calls[1].headers.get("authorization")).toBe(`${auth} ${key}`);
+      expect(calls[1].body).toEqual(body);
+      await reader.mutation(api.speechConnections.remove, { provider });
+      const disconnected = await reader.query(
+        api.userSettings.getSpeechVoice,
+        {},
+      );
+      expect(disconnected.selected).toBe(voice);
+      expect(
+        disconnected.voices.some((item) => item.id === voice && item.available),
+      ).toBe(false);
+      await expect(clip({ voice })).rejects.toThrow();
+      expect(calls).toHaveLength(2);
+    },
+  );
 
   it("follows an explicit edit to the selected compatible voice only", async () => {
     const { reader } = await setup();

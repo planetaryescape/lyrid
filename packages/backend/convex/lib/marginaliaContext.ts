@@ -287,7 +287,7 @@ export async function buildMarginaliaContext(
     }
     const perNote = new Map<string, number>();
     let count = 0;
-    for (let offset = 0; offset < ranked.length && count < family.cap; ) {
+    for (let offset = 0; offset < ranked.length && count < family.cap;) {
       const batch = ranked.slice(
         offset,
         offset + Math.min(RECALL_BATCH_ROWS, family.cap - count),

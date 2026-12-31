@@ -203,7 +203,7 @@ export const pollClaimedFeed = internalAction({
         Date.now(),
       );
       let batches = 0;
-      for (let offset = 0; offset < entries.length; ) {
+      for (let offset = 0; offset < entries.length;) {
         if (Date.now() >= deadline)
           throw new Error("Feed check exceeded its commit deadline");
         const items: typeof entries = [];

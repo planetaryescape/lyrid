@@ -202,13 +202,11 @@ function createFakeAdapter(
   overrides: Partial<OfflineSyncAdapter> = {},
 ): OfflineSyncAdapter {
   return {
-    fetchManifestPage: vi.fn(
-      async (): Promise<ManifestPage> => ({
-        page: [],
-        isDone: true,
-        continueCursor: "",
-      }),
-    ),
+    fetchManifestPage: vi.fn(async (): Promise<ManifestPage> => ({
+      page: [],
+      isDone: true,
+      continueCursor: "",
+    })),
     fetchArticleBundle: vi.fn(async () => null),
     fetchBookUnitBundle: vi.fn(async () => null),
     fetchMarginaliaPage: vi.fn(async () => ({
@@ -889,28 +887,28 @@ describe("offline outbox", () => {
     expect(result).toMatchObject({ error: null, remaining: [] });
   });
 
-  it.each([
-    PART_MISSING,
-    PART_CHANGED,
-  ])("drops a book place the server refuses with: %s", async (sentence) => {
-    const store = createMemoryStore();
-    await enqueue(store, {
-      type: "book.recordProgress",
-      articleId: "a1",
-      unitIndex: 2,
-      unitKey: "u2",
-      scrollPercent: 40,
-    });
-    const adapter = createFakeAdapter({
-      recordBookProgress: vi.fn(async () => {
-        throw new ConvexError(sentence);
-      }),
-    });
+  it.each([PART_MISSING, PART_CHANGED])(
+    "drops a book place the server refuses with: %s",
+    async (sentence) => {
+      const store = createMemoryStore();
+      await enqueue(store, {
+        type: "book.recordProgress",
+        articleId: "a1",
+        unitIndex: 2,
+        unitKey: "u2",
+        scrollPercent: 40,
+      });
+      const adapter = createFakeAdapter({
+        recordBookProgress: vi.fn(async () => {
+          throw new ConvexError(sentence);
+        }),
+      });
 
-    const result = await flushOfflineOutbox(store, adapter, "default_user");
+      const result = await flushOfflineOutbox(store, adapter, "default_user");
 
-    expect(result).toMatchObject({ error: null, remaining: [] });
-  });
+      expect(result).toMatchObject({ error: null, remaining: [] });
+    },
+  );
 
   it("retries a failure that only reads like a refusal", async () => {
     const store = createMemoryStore();

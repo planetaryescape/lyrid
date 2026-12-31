@@ -111,40 +111,46 @@ describe("one-time tokens in the URL", () => {
   it.each([
     ["setup", "Create my owner account"],
     ["invite", "Create my account"],
-  ])("retains %s registration during development effect replay", async (kind, label) => {
-    history.replaceState(null, "", `/#${kind}=test-registration-token`);
-    await act(async () =>
-      root.render(
-        <StrictMode>
-          <AuthGate>Private content</AuthGate>
-        </StrictMode>,
-      ),
-    );
-    expect(location.hash).toBe("");
-    expect(document.body.textContent).toContain(label);
-    expect(document.body.textContent).not.toContain("Private content");
-  });
+  ])(
+    "retains %s registration during development effect replay",
+    async (kind, label) => {
+      history.replaceState(null, "", `/#${kind}=test-registration-token`);
+      await act(async () =>
+        root.render(
+          <StrictMode>
+            <AuthGate>Private content</AuthGate>
+          </StrictMode>,
+        ),
+      );
+      expect(location.hash).toBe("");
+      expect(document.body.textContent).toContain(label);
+      expect(document.body.textContent).not.toContain("Private content");
+    },
+  );
   it.each([
     "/privacy",
     "/terms",
     "/support",
     "/help/deep-study",
     "/shared/link-token",
-  ])("keeps %s public for authenticated disabled or unknown accounts without page queries", async (pathname) => {
-    state.authenticated = true;
-    state.reader = null;
-    history.replaceState(null, "", pathname);
-    await act(async () =>
-      root.render(<AuthGate>Public legal or help content</AuthGate>),
-    );
-    expect(document.body.textContent).toBe("Public legal or help content");
-    expect(
-      state.queries.mock.calls.filter(([name]) =>
-        name.startsWith("readingPages:"),
-      ),
-    ).toEqual([]);
-    expect(state.mutate).not.toHaveBeenCalled();
-  });
+  ])(
+    "keeps %s public for authenticated disabled or unknown accounts without page queries",
+    async (pathname) => {
+      state.authenticated = true;
+      state.reader = null;
+      history.replaceState(null, "", pathname);
+      await act(async () =>
+        root.render(<AuthGate>Public legal or help content</AuthGate>),
+      );
+      expect(document.body.textContent).toBe("Public legal or help content");
+      expect(
+        state.queries.mock.calls.filter(([name]) =>
+          name.startsWith("readingPages:"),
+        ),
+      ).toEqual([]);
+      expect(state.mutate).not.toHaveBeenCalled();
+    },
+  );
   it("asks a visitor to sign in before they add a shared article", async () => {
     history.replaceState(null, "", "/shared/link-token/add");
     await act(async () => root.render(<AuthGate>Add this article</AuthGate>));
@@ -227,33 +233,34 @@ describe("one-time tokens in the URL", () => {
 });
 
 describe("sign-in focus transitions", () => {
-  it.each([
-    "setup",
-    "invite",
-    null,
-  ])("names the right service after a %s network failure", async (kind) => {
-    if (kind) history.replaceState(null, "", `/#${kind}=fixture-token`);
-    await act(async () => root.render(<AuthGate>desk</AuthGate>));
-    if (!kind) await activate("Use email and password");
-    const password = document.querySelector<HTMLInputElement>(
-      'input[name="password"]',
-    );
-    const form = document.querySelector("form");
-    if (!password || !form) throw new Error("Authentication form missing");
-    password.value = "a longer fixture password";
-    (kind ? signUp : signIn).mockRejectedValueOnce(
-      new Error("private transport detail"),
-    );
-    await act(async () =>
-      form.dispatchEvent(
-        new Event("submit", { bubbles: true, cancelable: true }),
-      ),
-    );
-    expect(document.querySelector('[role="alert"]')?.textContent).toBe(
-      `Couldn't reach the ${kind ? "registration" : "sign-in"} service. Check your connection and try again.`,
-    );
-    expect(document.body.textContent).not.toContain("private transport detail");
-  });
+  it.each(["setup", "invite", null])(
+    "names the right service after a %s network failure",
+    async (kind) => {
+      if (kind) history.replaceState(null, "", `/#${kind}=fixture-token`);
+      await act(async () => root.render(<AuthGate>desk</AuthGate>));
+      if (!kind) await activate("Use email and password");
+      const password = document.querySelector<HTMLInputElement>(
+        'input[name="password"]',
+      );
+      const form = document.querySelector("form");
+      if (!password || !form) throw new Error("Authentication form missing");
+      password.value = "a longer fixture password";
+      (kind ? signUp : signIn).mockRejectedValueOnce(
+        new Error("private transport detail"),
+      );
+      await act(async () =>
+        form.dispatchEvent(
+          new Event("submit", { bubbles: true, cancelable: true }),
+        ),
+      );
+      expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+        `Couldn't reach the ${kind ? "registration" : "sign-in"} service. Check your connection and try again.`,
+      );
+      expect(document.body.textContent).not.toContain(
+        "private transport detail",
+      );
+    },
+  );
 
   it("explains the password minimum and toggles visibility without losing the password", async () => {
     history.replaceState(null, "", "/#setup=fixture-token");
@@ -412,20 +419,20 @@ describe("sign-in focus transitions", () => {
     expect(signIn).not.toHaveBeenCalled();
   });
 
-  it.each([
-    false,
-    true,
-  ])("focuses the sign-up form and returns to passkey sign-in (password: %s)", async (password) => {
-    await act(async () => root.render(<AuthGate>desk</AuthGate>));
-    if (password) await activate("Use email and password");
-    await activate("Create an account");
-    expect(document.activeElement).toBe(
-      document.querySelector('input[name="name"]'),
-    );
-    await activate("Back to sign in");
-    expect(document.activeElement).toBe(button("Continue with a passkey"));
-    expect(state.mutate).not.toHaveBeenCalled();
-  });
+  it.each([false, true])(
+    "focuses the sign-up form and returns to passkey sign-in (password: %s)",
+    async (password) => {
+      await act(async () => root.render(<AuthGate>desk</AuthGate>));
+      if (password) await activate("Use email and password");
+      await activate("Create an account");
+      expect(document.activeElement).toBe(
+        document.querySelector('input[name="name"]'),
+      );
+      await activate("Back to sign in");
+      expect(document.activeElement).toBe(button("Continue with a passkey"));
+      expect(state.mutate).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([
     ["invite", "name"],
@@ -486,48 +493,52 @@ describe("sign-in focus transitions", () => {
     expect(document.activeElement).toBe(password);
   });
 
-  it.each([
-    "password",
-    "passkey",
-  ])("does not switch modes during pending %s sign-in", async (mode) => {
-    let finish!: (result: { error: { message: string } }) => void;
-    const pending = new Promise<{ error: { message: string } }>((resolve) => {
-      finish = resolve;
-    });
-    const password = mode === "password";
-    (password ? signIn : passkeySignIn).mockReturnValueOnce(pending);
-    await act(async () => root.render(<AuthGate>desk</AuthGate>));
-    if (password) {
-      await activate("Use email and password");
-      await act(async () =>
-        document
-          .querySelector("form")!
-          .dispatchEvent(
-            new Event("submit", { bubbles: true, cancelable: true }),
-          ),
+  it.each(["password", "passkey"])(
+    "does not switch modes during pending %s sign-in",
+    async (mode) => {
+      let finish!: (result: { error: { message: string } }) => void;
+      const pending = new Promise<{ error: { message: string } }>((resolve) => {
+        finish = resolve;
+      });
+      const password = mode === "password";
+      (password ? signIn : passkeySignIn).mockReturnValueOnce(pending);
+      await act(async () => root.render(<AuthGate>desk</AuthGate>));
+      if (password) {
+        await activate("Use email and password");
+        await act(async () =>
+          document
+            .querySelector("form")!
+            .dispatchEvent(
+              new Event("submit", { bubbles: true, cancelable: true }),
+            ),
+        );
+      } else await activate("Continue with a passkey");
+      const toggle = button(
+        password ? "Use a passkey instead" : "Use email and password",
       );
-    } else await activate("Continue with a passkey");
-    const toggle = button(
-      password ? "Use a passkey instead" : "Use email and password",
-    );
-    expect(toggle.disabled).toBe(true);
-    const createAccount = button("Create an account");
-    expect(createAccount.disabled).toBe(true);
-    expect(button("Use another server").disabled).toBe(true);
-    await act(async () => createAccount.click());
-    expect(document.querySelector("h1")?.textContent).toBe("Your reading desk");
-    await act(async () => toggle.click());
-    expect(Boolean(document.querySelector("form"))).toBe(password);
-    await act(async () => finish({ error: { message: "Fixture rejection" } }));
-    expect(toggle.disabled).toBe(false);
-    expect(createAccount.disabled).toBe(false);
-    await activate(toggle.textContent!);
-    expect(document.activeElement).toBe(
-      password
-        ? button("Continue with a passkey")
-        : document.querySelector('input[name="email"]'),
-    );
-  });
+      expect(toggle.disabled).toBe(true);
+      const createAccount = button("Create an account");
+      expect(createAccount.disabled).toBe(true);
+      expect(button("Use another server").disabled).toBe(true);
+      await act(async () => createAccount.click());
+      expect(document.querySelector("h1")?.textContent).toBe(
+        "Your reading desk",
+      );
+      await act(async () => toggle.click());
+      expect(Boolean(document.querySelector("form"))).toBe(password);
+      await act(async () =>
+        finish({ error: { message: "Fixture rejection" } }),
+      );
+      expect(toggle.disabled).toBe(false);
+      expect(createAccount.disabled).toBe(false);
+      await activate(toggle.textContent!);
+      expect(document.activeElement).toBe(
+        password
+          ? button("Continue with a passkey")
+          : document.querySelector('input[name="email"]'),
+      );
+    },
+  );
 });
 
 describe("open sign-up", () => {

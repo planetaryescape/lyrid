@@ -232,12 +232,15 @@ describe("PWA resources", () => {
   it.each([
     ["https://reader.example/read/article-1", "navigate"],
     ["https://reader.example/_next/static/chunks/main.js", "cors"],
-  ] as const)("returns the network answer when the device can't store it: %s", async (url, mode) => {
-    const w = worker();
-    w.put.mockRejectedValue(new DOMException("Full", "QuotaExceededError"));
-    const response = await w.dispatch("fetch", url, mode);
-    expect(await response?.text()).toBe("<html>fresh page</html>");
-  });
+  ] as const)(
+    "returns the network answer when the device can't store it: %s",
+    async (url, mode) => {
+      const w = worker();
+      w.put.mockRejectedValue(new DOMException("Full", "QuotaExceededError"));
+      const response = await w.dispatch("fetch", url, mode);
+      expect(await response?.text()).toBe("<html>fresh page</html>");
+    },
+  );
 
   it("falls back to offline.html when a navigation loses connection without a cached shell", async () => {
     const w = worker();
@@ -309,11 +312,14 @@ describe("PWA resources", () => {
     ["https://reader.example/read/private-article?_rsc=123", "cors", "GET"],
     ["https://backend.example/api/library", "cors", "POST"],
     ["https://other.example/", "navigate", "GET"],
-  ] as const)("leaves API, RSC, and external non-image traffic alone: %s", async (url, mode, method) => {
-    const w = worker();
-    expect(await w.dispatch("fetch", url, mode, method)).toBeUndefined();
-    expect(w.fetch).not.toHaveBeenCalled();
-  });
+  ] as const)(
+    "leaves API, RSC, and external non-image traffic alone: %s",
+    async (url, mode, method) => {
+      const w = worker();
+      expect(await w.dispatch("fetch", url, mode, method)).toBeUndefined();
+      expect(w.fetch).not.toHaveBeenCalled();
+    },
+  );
 
   it("does not mask server errors as an offline page", async () => {
     const w = worker();
@@ -347,38 +353,38 @@ describe("PWA resources", () => {
     expect(w.store.get("marginalia-shell-v2")?.has("/library")).toBe(true);
   });
 
-  it.each([
-    "/manifest.webmanifest",
-    "/icons/icon-192.png",
-  ])("uses stale-while-revalidate for unversioned %s", async (path) => {
-    const w = worker();
-    w.fetch
-      .mockResolvedValueOnce(new Response("v1", { status: 200 }))
-      .mockResolvedValueOnce(new Response("v2", { status: 200 }));
-    const first = await w.dispatch(
-      "fetch",
-      `https://reader.example${path}`,
-      "cors",
-      "GET",
-    );
-    expect(await first?.text()).toBe("v1");
-    const second = await w.dispatch(
-      "fetch",
-      `https://reader.example${path}`,
-      "cors",
-      "GET",
-    );
-    expect(await second?.text()).toBe("v1");
-    expect(w.fetch).toHaveBeenCalledTimes(2);
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    const third = await w.dispatch(
-      "fetch",
-      `https://reader.example${path}`,
-      "cors",
-      "GET",
-    );
-    expect(await third?.text()).toBe("v2");
-  });
+  it.each(["/manifest.webmanifest", "/icons/icon-192.png"])(
+    "uses stale-while-revalidate for unversioned %s",
+    async (path) => {
+      const w = worker();
+      w.fetch
+        .mockResolvedValueOnce(new Response("v1", { status: 200 }))
+        .mockResolvedValueOnce(new Response("v2", { status: 200 }));
+      const first = await w.dispatch(
+        "fetch",
+        `https://reader.example${path}`,
+        "cors",
+        "GET",
+      );
+      expect(await first?.text()).toBe("v1");
+      const second = await w.dispatch(
+        "fetch",
+        `https://reader.example${path}`,
+        "cors",
+        "GET",
+      );
+      expect(await second?.text()).toBe("v1");
+      expect(w.fetch).toHaveBeenCalledTimes(2);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const third = await w.dispatch(
+        "fetch",
+        `https://reader.example${path}`,
+        "cors",
+        "GET",
+      );
+      expect(await third?.text()).toBe("v2");
+    },
+  );
 
   it("ships a valid favicon.ico and light-mode safe-area offline.html", () => {
     const ico = readFileSync(publicFile("favicon.ico"));

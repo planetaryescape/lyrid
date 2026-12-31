@@ -54,36 +54,36 @@ beforeEach(async () => {
 });
 
 describe("document upload", () => {
-  it.each([
-    "pdf",
-    "epub",
-  ] as const)("binds %s bytes and format across grant, upload and start", async (format) => {
-    const file = new File(["book bytes"], `book.${format}`);
-    const result = await uploadDocument(file, operations, (state) =>
-      states.push(state),
-    );
-    expect(result.ok).toBe(true);
-    expect(grants).toEqual([
-      {
-        sha256: createHash("sha256").update("book bytes").digest("hex"),
-        size: 10,
-        format,
-      },
-    ]);
-    expect(uploads[0]?.[1]).toBe(file);
-    expect(uploads[0]?.[3]).toBe(format);
-    expect(starts).toEqual([
-      { storageId: expect.any(String), fileName: file.name, format },
-    ]);
-    expect(states).toEqual([
-      ...(format === "epub"
-        ? [{ fileName: file.name, format, percent: 0, stage: "metadata" }]
-        : []),
-      { fileName: file.name, format, percent: 0, stage: "checking" },
-      { fileName: file.name, format, percent: 0, stage: "uploading" },
-      { fileName: file.name, format, percent: 75, stage: "uploading" },
-    ]);
-  });
+  it.each(["pdf", "epub"] as const)(
+    "binds %s bytes and format across grant, upload and start",
+    async (format) => {
+      const file = new File(["book bytes"], `book.${format}`);
+      const result = await uploadDocument(file, operations, (state) =>
+        states.push(state),
+      );
+      expect(result.ok).toBe(true);
+      expect(grants).toEqual([
+        {
+          sha256: createHash("sha256").update("book bytes").digest("hex"),
+          size: 10,
+          format,
+        },
+      ]);
+      expect(uploads[0]?.[1]).toBe(file);
+      expect(uploads[0]?.[3]).toBe(format);
+      expect(starts).toEqual([
+        { storageId: expect.any(String), fileName: file.name, format },
+      ]);
+      expect(states).toEqual([
+        ...(format === "epub"
+          ? [{ fileName: file.name, format, percent: 0, stage: "metadata" }]
+          : []),
+        { fileName: file.name, format, percent: 0, stage: "checking" },
+        { fileName: file.name, format, percent: 0, stage: "uploading" },
+        { fileName: file.name, format, percent: 75, stage: "uploading" },
+      ]);
+    },
+  );
 
   it("refuses unsupported and empty files before requesting storage", async () => {
     for (const [file, error] of [

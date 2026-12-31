@@ -251,21 +251,22 @@ describe("NoteUnfold kinds", () => {
     ["question", "connection"],
   ] as const;
 
-  it.each(
-    kinds,
-  )("unfolds %s in its family and colour", async (type, family) => {
-    await render(
-      <Phone annotation={{ ...note, type, content: "A short note." }} />,
-    );
-    const label = host()?.querySelector<HTMLElement>(".sidenote-kind");
-    expect(label?.getAttribute("data-family")).toBe(family);
-    expect(label?.querySelector(".sidenote-dot")).not.toBeNull();
-    expect(
-      host()
-        ?.querySelector<HTMLElement>(".note-unfold")
-        ?.style.getPropertyValue("--kind-color"),
-    ).toMatch(/^var\(--kind-/);
-  });
+  it.each(kinds)(
+    "unfolds %s in its family and colour",
+    async (type, family) => {
+      await render(
+        <Phone annotation={{ ...note, type, content: "A short note." }} />,
+      );
+      const label = host()?.querySelector<HTMLElement>(".sidenote-kind");
+      expect(label?.getAttribute("data-family")).toBe(family);
+      expect(label?.querySelector(".sidenote-dot")).not.toBeNull();
+      expect(
+        host()
+          ?.querySelector<HTMLElement>(".note-unfold")
+          ?.style.getPropertyValue("--kind-color"),
+      ).toMatch(/^var\(--kind-/);
+    },
+  );
 
   it("names the fallacy and where a connection points", async () => {
     await render(

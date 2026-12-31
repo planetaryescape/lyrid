@@ -179,24 +179,27 @@ it("prepares device speech before speaking, and follows its source with boundary
 it.each([
   [browserVoice("Cloud", "en-US", false)],
   [browserVoice("Other", "fr-FR")],
-])("never sends passages to a remote or mismatched fallback voice: %o", async (voice) => {
-  const service = Object.assign(new EventTarget(), window.speechSynthesis);
-  vi.spyOn(service, "getVoices").mockReturnValue([voice]);
-  vi.stubGlobal("speechSynthesis", service);
-  const prepare = vi.fn(async (text: string) => text);
-  await act(async () => root.render(<Device prepare={prepare} />));
-  vi.useFakeTimers();
-  try {
-    await act(async () => device.speakFrom(0));
-    expect(device.preparing).toBe(true);
-    await act(async () => vi.advanceTimersByTimeAsync(2500).then(() => {}));
-  } finally {
-    vi.useRealTimers();
-  }
-  expect(device.error).toContain("No device voice");
-  expect(speak).not.toHaveBeenCalled();
-  expect(prepare).not.toHaveBeenCalled();
-});
+])(
+  "never sends passages to a remote or mismatched fallback voice: %o",
+  async (voice) => {
+    const service = Object.assign(new EventTarget(), window.speechSynthesis);
+    vi.spyOn(service, "getVoices").mockReturnValue([voice]);
+    vi.stubGlobal("speechSynthesis", service);
+    const prepare = vi.fn(async (text: string) => text);
+    await act(async () => root.render(<Device prepare={prepare} />));
+    vi.useFakeTimers();
+    try {
+      await act(async () => device.speakFrom(0));
+      expect(device.preparing).toBe(true);
+      await act(async () => vi.advanceTimersByTimeAsync(2500).then(() => {}));
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(device.error).toContain("No device voice");
+    expect(speak).not.toHaveBeenCalled();
+    expect(prepare).not.toHaveBeenCalled();
+  },
+);
 
 it("waits for the browser list, never speaks with an unknown default and cancels a stale wait", async () => {
   const service = Object.assign(new EventTarget(), window.speechSynthesis);

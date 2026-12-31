@@ -69,31 +69,30 @@ describe("readEpubMetadata", () => {
     });
   });
 
-  it.each([
-    "",
-    "\uFEFF",
-  ])("reads XML declarations with UTF-8 BOM prefix %j", async (prefix) => {
-    const declaration = `${prefix}<?xml version="1.0" encoding="UTF-8"?>\n`;
-    const data = epub({
-      container: `${declaration}${container()}`,
-      opf: `${declaration}${opf()}`,
-    });
-    expect(await readEpubMetadata(blob(data))).toEqual({
-      title: "A Book",
-      author: "A Writer",
-    });
-  });
+  it.each(["", "\uFEFF"])(
+    "reads XML declarations with UTF-8 BOM prefix %j",
+    async (prefix) => {
+      const declaration = `${prefix}<?xml version="1.0" encoding="UTF-8"?>\n`;
+      const data = epub({
+        container: `${declaration}${container()}`,
+        opf: `${declaration}${opf()}`,
+      });
+      expect(await readEpubMetadata(blob(data))).toEqual({
+        title: "A Book",
+        author: "A Writer",
+      });
+    },
+  );
 
-  it.each([
-    "book.opf",
-    "Books/Nested/BOOK.OPF",
-    "Books/My Book.opf",
-  ])("uses the exact referenced package location %s", async (path) => {
-    expect(await readEpubMetadata(blob(epub({ path })))).toEqual({
-      title: "A Book",
-      author: "A Writer",
-    });
-  });
+  it.each(["book.opf", "Books/Nested/BOOK.OPF", "Books/My Book.opf"])(
+    "uses the exact referenced package location %s",
+    async (path) => {
+      expect(await readEpubMetadata(blob(epub({ path })))).toEqual({
+        title: "A Book",
+        author: "A Writer",
+      });
+    },
+  );
 
   it("normalizes whitespace and decodes built-in XML entities", async () => {
     const data = epub({
@@ -120,14 +119,14 @@ describe("readEpubMetadata", () => {
     ).toEqual({ title: "A Book", author: "A Writer" });
   });
 
-  it.each([
-    "Books/%2e%2e/content.opf",
-    "Books/%invalid.opf",
-  ])("rejects unsafe or invalid encoded metadata references: %s", async (path) => {
-    expect(
-      await readEpubMetadata(blob(epub({ container: container(path) }))),
-    ).toBeNull();
-  });
+  it.each(["Books/%2e%2e/content.opf", "Books/%invalid.opf"])(
+    "rejects unsafe or invalid encoded metadata references: %s",
+    async (path) => {
+      expect(
+        await readEpubMetadata(blob(epub({ container: container(path) }))),
+      ).toBeNull();
+    },
+  );
 
   it("accepts title-only metadata and skips empty fields", async () => {
     expect(
@@ -241,18 +240,18 @@ describe("readEpubMetadata", () => {
     ).toBeNull();
   });
 
-  it.each([
-    "container",
-    "package",
-  ])("rejects oversized %s XML before expansion", async (part) => {
-    const padding = " ".repeat(1024 * 1024 + 1);
-    const data = epub(
-      part === "container"
-        ? { container: `${container()}${padding}` }
-        : { opf: `${opf()}${padding}` },
-    );
-    expect(await readEpubMetadata(blob(data))).toBeNull();
-  });
+  it.each(["container", "package"])(
+    "rejects oversized %s XML before expansion",
+    async (part) => {
+      const padding = " ".repeat(1024 * 1024 + 1);
+      const data = epub(
+        part === "container"
+          ? { container: `${container()}${padding}` }
+          : { opf: `${opf()}${padding}` },
+      );
+      expect(await readEpubMetadata(blob(data))).toBeNull();
+    },
+  );
 
   it("rejects a ZIP bomb using directory sizes without inflating it", async () => {
     const data = epub({ entries: { "bomb.bin": new Uint8Array(1) } });
@@ -316,13 +315,12 @@ describe("readEpubMetadata", () => {
     expect(await readEpubMetadata(blob(data))).toBeNull();
   });
 
-  it.each([
-    new Uint8Array(),
-    strToU8("not a zip"),
-    epub().subarray(0, 80),
-  ])("returns null for invalid ZIP data", async (data) => {
-    expect(await readEpubMetadata(blob(data))).toBeNull();
-  });
+  it.each([new Uint8Array(), strToU8("not a zip"), epub().subarray(0, 80)])(
+    "returns null for invalid ZIP data",
+    async (data) => {
+      expect(await readEpubMetadata(blob(data))).toBeNull();
+    },
+  );
 
   it("accepts stored metadata entries", async () => {
     expect(await readEpubMetadata(blob(epub({ level: 0 })))).toEqual({

@@ -379,72 +379,72 @@ describe("the summary queue", () => {
 });
 
 describe("the shared two-lane protocol", () => {
-  it.each([
-    true,
-    false,
-  ])("preserves paid in-flight work on a key resume (other lane running: %s) and ignores old-key pauses", async (running) => {
-    const f = await secondReaderTest(modules);
-    await saveTestCredential(f.t, OWNER, "openrouter", OWNER_KEY);
-    const articleId = await seedBook(f, OWNER, [{}, {}]);
-    await start(f, articleId);
-    await step(f, articleId);
-    const [slow, refused] = await indexRows(f, "summary");
-    const args = {
-      userId: OWNER,
-      articleId,
-      runId: 1,
-      stage: "summary" as const,
-    };
-    await f.t.mutation(internal.bookIndex.completeJob, {
-      ...args,
-      unitIndex: refused.unitIndex,
-      claim: refused.claimedAt,
-      status: "failed",
-      refund: true,
-    });
-    await f.t.mutation(internal.bookIndex.pauseIndex, {
-      ...args,
-      unitIndex: refused.unitIndex,
-      claim: refused.claimedAt,
-      reason: "unusable_key",
-    });
-    if (!running)
-      await f.t.run(async (ctx) => {
-        const s = await ctx.db.query("bookIndexState").first();
-        if (s)
-          await ctx.db.patch("bookIndexState", s._id, {
-            running: false,
-            pausedReason: "unusable_key",
-            protocol: undefined,
-          });
-      });
-    expect(await start(f, articleId)).toBe(running ? "resumed" : "started");
-    expect((await state(f, articleId))?.runId).toBe(1);
-    // A slow success from the previous key remains useful: no second spend.
-    expect(
+  it.each([true, false])(
+    "preserves paid in-flight work on a key resume (other lane running: %s) and ignores old-key pauses",
+    async (running) => {
+      const f = await secondReaderTest(modules);
+      await saveTestCredential(f.t, OWNER, "openrouter", OWNER_KEY);
+      const articleId = await seedBook(f, OWNER, [{}, {}]);
+      await start(f, articleId);
+      await step(f, articleId);
+      const [slow, refused] = await indexRows(f, "summary");
+      const args = {
+        userId: OWNER,
+        articleId,
+        runId: 1,
+        stage: "summary" as const,
+      };
       await f.t.mutation(internal.bookIndex.completeJob, {
         ...args,
-        unitIndex: slow.unitIndex,
-        claim: slow.claimedAt,
+        unitIndex: refused.unitIndex,
+        claim: refused.claimedAt,
+        status: "failed",
+        refund: true,
+      });
+      await f.t.mutation(internal.bookIndex.pauseIndex, {
+        ...args,
+        unitIndex: refused.unitIndex,
+        claim: refused.claimedAt,
+        reason: "unusable_key",
+      });
+      if (!running)
+        await f.t.run(async (ctx) => {
+          const s = await ctx.db.query("bookIndexState").first();
+          if (s)
+            await ctx.db.patch("bookIndexState", s._id, {
+              running: false,
+              pausedReason: "unusable_key",
+              protocol: undefined,
+            });
+        });
+      expect(await start(f, articleId)).toBe(running ? "resumed" : "started");
+      expect((await state(f, articleId))?.runId).toBe(1);
+      // A slow success from the previous key remains useful: no second spend.
+      expect(
+        await f.t.mutation(internal.bookIndex.completeJob, {
+          ...args,
+          unitIndex: slow.unitIndex,
+          claim: slow.claimedAt,
+          status: "done",
+          summary: "Paid before the key changed.",
+        }),
+      ).toBe(true);
+      await f.t.mutation(internal.bookIndex.pauseIndex, {
+        ...args,
+        unitIndex: refused.unitIndex,
+        claim: refused.claimedAt,
+        reason: "unusable_key",
+      });
+      expect((await state(f, articleId))?.summaryBlocked).toBeUndefined();
+      expect((await state(f, articleId))?.failures).toBe(1);
+      vi.setSystemTime(Date.now() + BATCH_DELAY_MS);
+      await step(f, articleId);
+      expect((await indexRows(f, "summary"))[0]).toMatchObject({
         status: "done",
-        summary: "Paid before the key changed.",
-      }),
-    ).toBe(true);
-    await f.t.mutation(internal.bookIndex.pauseIndex, {
-      ...args,
-      unitIndex: refused.unitIndex,
-      claim: refused.claimedAt,
-      reason: "unusable_key",
-    });
-    expect((await state(f, articleId))?.summaryBlocked).toBeUndefined();
-    expect((await state(f, articleId))?.failures).toBe(1);
-    vi.setSystemTime(Date.now() + BATCH_DELAY_MS);
-    await step(f, articleId);
-    expect((await indexRows(f, "summary"))[0]).toMatchObject({
-      status: "done",
-      attempts: 1,
-    });
-  });
+        attempts: 1,
+      });
+    },
+  );
 
   it("does not let duplicate completions or passage batches refund, duplicate, or pause successful work", async () => {
     const f = await secondReaderTest(modules);
@@ -723,80 +723,80 @@ describe("the shared two-lane protocol", () => {
     expect(await state(f, articleId)).toMatchObject({ phase: "done" });
   });
 
-  it.each([
-    "summaries",
-    "point",
-    "passages",
-  ] as const)("lazily upgrades legacy %s without replacing live claims or successful work", async (phase) => {
-    const f = await secondReaderTest(modules);
-    await saveTestCredential(f.t, OWNER, "openrouter", OWNER_KEY);
-    const articleId = await seedBook(f, OWNER, [{}, {}]);
-    const claim = Date.now();
-    await f.t.run(async (ctx) => {
-      await ctx.db.insert("bookIndexState", {
-        userId: OWNER,
-        articleId,
-        runId: 7,
-        running: true,
-        phase,
-        cursor: 1,
-        pointAttempts: phase === "point" ? 1 : 0,
-        pointClaimedAt: phase === "point" ? claim : undefined,
-        queued: 5,
-        startedAt: claim - 1000,
-        updatedAt: claim,
-      });
-      for (const unitIndex of [0, 1])
-        await ctx.db.insert("bookIndexUnits", {
+  it.each(["summaries", "point", "passages"] as const)(
+    "lazily upgrades legacy %s without replacing live claims or successful work",
+    async (phase) => {
+      const f = await secondReaderTest(modules);
+      await saveTestCredential(f.t, OWNER, "openrouter", OWNER_KEY);
+      const articleId = await seedBook(f, OWNER, [{}, {}]);
+      const claim = Date.now();
+      await f.t.run(async (ctx) => {
+        await ctx.db.insert("bookIndexState", {
           userId: OWNER,
           articleId,
-          unitIndex,
-          stage: "summary",
-          status: phase === "summaries" && unitIndex === 1 ? "pending" : "done",
-          claimedAt: claim,
-          attempts: 1,
-          summary: "Paid summary.",
+          runId: 7,
+          running: true,
+          phase,
+          cursor: 1,
+          pointAttempts: phase === "point" ? 1 : 0,
+          pointClaimedAt: phase === "point" ? claim : undefined,
+          queued: 5,
+          startedAt: claim - 1000,
+          updatedAt: claim,
         });
-    });
-    await step(f, articleId, 7);
-    expect(await state(f, articleId)).toMatchObject({
-      protocol: 2,
-      runId: 7,
-      phase,
-      pointAttempts: phase === "point" ? 1 : 0,
-    });
-    expect(await scheduled(f, "embedPassages")).toHaveLength(0);
-    vi.setSystemTime(claim + BATCH_DELAY_MS);
-    await step(f, articleId, 7);
-    expect((await indexRows(f, "summary")).map((row) => row.attempts)).toEqual([
-      1, 1,
-    ]);
-    expect(await scheduled(f, "embedPassages")).toHaveLength(2);
-    expect(await scheduled(f, "writeOverview")).toHaveLength(0);
-    if (phase === "summaries") {
-      // A queued pre-upgrade action without runId still holds its original claim.
+        for (const unitIndex of [0, 1])
+          await ctx.db.insert("bookIndexUnits", {
+            userId: OWNER,
+            articleId,
+            unitIndex,
+            stage: "summary",
+            status:
+              phase === "summaries" && unitIndex === 1 ? "pending" : "done",
+            claimedAt: claim,
+            attempts: 1,
+            summary: "Paid summary.",
+          });
+      });
+      await step(f, articleId, 7);
+      expect(await state(f, articleId)).toMatchObject({
+        protocol: 2,
+        runId: 7,
+        phase,
+        pointAttempts: phase === "point" ? 1 : 0,
+      });
+      expect(await scheduled(f, "embedPassages")).toHaveLength(0);
+      vi.setSystemTime(claim + BATCH_DELAY_MS);
+      await step(f, articleId, 7);
       expect(
-        await f.t.mutation(internal.bookIndex.completeJob, {
+        (await indexRows(f, "summary")).map((row) => row.attempts),
+      ).toEqual([1, 1]);
+      expect(await scheduled(f, "embedPassages")).toHaveLength(2);
+      expect(await scheduled(f, "writeOverview")).toHaveLength(0);
+      if (phase === "summaries") {
+        // A queued pre-upgrade action without runId still holds its original claim.
+        expect(
+          await f.t.mutation(internal.bookIndex.completeJob, {
+            userId: OWNER,
+            articleId,
+            stage: "summary",
+            unitIndex: 1,
+            claim,
+            status: "done",
+            summary: "Late valid summary.",
+          }),
+        ).toBe(true);
+      }
+      if (phase === "point") {
+        await f.t.mutation(internal.bookIndex.pointWritten, {
           userId: OWNER,
           articleId,
-          stage: "summary",
-          unitIndex: 1,
+          runId: 7,
           claim,
-          status: "done",
-          summary: "Late valid summary.",
-        }),
-      ).toBe(true);
-    }
-    if (phase === "point") {
-      await f.t.mutation(internal.bookIndex.pointWritten, {
-        userId: OWNER,
-        articleId,
-        runId: 7,
-        claim,
-      });
-      expect((await state(f, articleId))?.overviewDone).toBe(true);
-    }
-  });
+        });
+        expect((await state(f, articleId))?.overviewDone).toBe(true);
+      }
+    },
+  );
 
   it("fences old and new jobs on a same-clock restart, including stale pauses, writes, and overview completion", async () => {
     const f = await secondReaderTest(modules);
@@ -865,58 +865,57 @@ describe("the shared two-lane protocol", () => {
     expect((await indexRows(f, "passages"))[0]?.attempts).toBe(2);
   });
 
-  it.each([
-    "unit",
-    "book",
-    "article",
-  ])("cannot publish or call providers after deleting the %s", async (target) => {
-    const f = await secondReaderTest(modules);
-    await saveTestCredential(f.t, OWNER, "openrouter", OWNER_KEY);
-    const mock = mockProviders();
-    const articleId = await seedBook(f, OWNER, [{}]);
-    await start(f, articleId);
-    await step(f, articleId);
-    const [row] = await indexRows(f, "passages");
-    await f.t.run(async (ctx) => {
-      if (target === "article") await ctx.db.delete("articles", articleId);
-      else if (target === "book") {
-        const book = await ctx.db.query("books").first();
-        if (book) await ctx.db.delete("books", book._id);
-      } else {
-        const unit = await ctx.db.query("bookUnits").first();
-        if (unit) await ctx.db.delete("bookUnits", unit._id);
-      }
-    });
-    const args = {
-      userId: OWNER,
-      articleId,
-      runId: 1,
-      unitIndex: 0,
-      claim: row.claimedAt,
-    };
-    await f.t.action(internal.actions.indexBook.embedPassages, args);
-    expect(mock.embedBatches).toEqual([]);
-    expect(
-      await f.t.mutation(internal.bookIndex.completeJob, {
-        ...args,
-        stage: "passages",
-        status: "done",
-      }),
-    ).toBe(false);
-    expect(
-      await f.t.mutation(internal.bookIndex.addPassages, {
-        ...args,
-        passages: [
-          {
-            passageIndex: 0,
-            heading: "H",
-            text: "T",
-            embedding: vectorFor(""),
-          },
-        ],
-      }),
-    ).toBe(false);
-  });
+  it.each(["unit", "book", "article"])(
+    "cannot publish or call providers after deleting the %s",
+    async (target) => {
+      const f = await secondReaderTest(modules);
+      await saveTestCredential(f.t, OWNER, "openrouter", OWNER_KEY);
+      const mock = mockProviders();
+      const articleId = await seedBook(f, OWNER, [{}]);
+      await start(f, articleId);
+      await step(f, articleId);
+      const [row] = await indexRows(f, "passages");
+      await f.t.run(async (ctx) => {
+        if (target === "article") await ctx.db.delete("articles", articleId);
+        else if (target === "book") {
+          const book = await ctx.db.query("books").first();
+          if (book) await ctx.db.delete("books", book._id);
+        } else {
+          const unit = await ctx.db.query("bookUnits").first();
+          if (unit) await ctx.db.delete("bookUnits", unit._id);
+        }
+      });
+      const args = {
+        userId: OWNER,
+        articleId,
+        runId: 1,
+        unitIndex: 0,
+        claim: row.claimedAt,
+      };
+      await f.t.action(internal.actions.indexBook.embedPassages, args);
+      expect(mock.embedBatches).toEqual([]);
+      expect(
+        await f.t.mutation(internal.bookIndex.completeJob, {
+          ...args,
+          stage: "passages",
+          status: "done",
+        }),
+      ).toBe(false);
+      expect(
+        await f.t.mutation(internal.bookIndex.addPassages, {
+          ...args,
+          passages: [
+            {
+              passageIndex: 0,
+              heading: "H",
+              text: "T",
+              embedding: vectorFor(""),
+            },
+          ],
+        }),
+      ).toBe(false);
+    },
+  );
 });
 
 describe("indexing a whole book", () => {

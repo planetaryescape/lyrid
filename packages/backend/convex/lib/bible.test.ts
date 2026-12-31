@@ -16,9 +16,12 @@ describe("Bible references", () => {
     ["col2:3-5", "Colossians 2:3-5"],
     ["Mathew 5", "Matthew 5"],
     ["1Corinthians13", "1 Corinthians 13"],
-  ])("recognizes direct search %s deterministically as %s", (input, reference) => {
-    expect(parseBibleSearchReference(input)?.reference).toBe(reference);
-  });
+  ])(
+    "recognizes direct search %s deterministically as %s",
+    (input, reference) => {
+      expect(parseBibleSearchReference(input)?.reference).toBe(reference);
+    },
+  );
   it.each([
     "Peter 2",
     "John 22",
@@ -44,9 +47,15 @@ describe("Bible references", () => {
     ["Matthew 5-7", "Matthew 5-7", "MAT.5-MAT.7"],
     ["Jude 1", "Jude 1", "JUD.1"],
     ["Song of Songs 2", "Song of Solomon 2", "SNG.2"],
-  ])("normalizes %s without changing the passage", (input, reference, passageId) => {
-    expect(parseBibleReference(input)).toMatchObject({ reference, passageId });
-  });
+  ])(
+    "normalizes %s without changing the passage",
+    (input, reference, passageId) => {
+      expect(parseBibleReference(input)).toMatchObject({
+        reference,
+        passageId,
+      });
+    },
+  );
   it.each([
     "John 0",
     "John 22",

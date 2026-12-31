@@ -44,17 +44,14 @@ const equivalenceCases = [
   ),
 );
 
-it.each(
-  equivalenceCases,
-)("preserves legacy raw offsets for $text / $needle occurrence $occurrence", ({
-  text,
-  needle,
-  occurrence,
-}) => {
-  expect(occurrenceAt(text, needle, occurrence)).toBe(
-    referenceOccurrenceAt(text, needle, occurrence),
-  );
-});
+it.each(equivalenceCases)(
+  "preserves legacy raw offsets for $text / $needle occurrence $occurrence",
+  ({ text, needle, occurrence }) => {
+    expect(occurrenceAt(text, needle, occurrence)).toBe(
+      referenceOccurrenceAt(text, needle, occurrence),
+    );
+  },
+);
 
 it.each([
   {
@@ -67,17 +64,16 @@ it.each([
     ending: "This \t bank lends money.",
     endingOffset: 7,
   },
-])("retains the exact final raw range and sentence after 12,000 occurrences of $repeated", ({
-  repeated,
-  ending,
-  endingOffset,
-}) => {
-  const text = repeated.repeat(12_000) + ending;
-  const at = occurrenceAt(text, "bank", 12_000);
-  const expectedStart = repeated.length * 12_000 + endingOffset;
-  expect([at, at + 4]).toEqual([expectedStart, expectedStart + 4]);
-  expect(text.slice(at, at + 4)).toBe("bank");
-  expect(localUsageSentence(text, "bank", 12_000)).toBe(
-    "This bank lends money.",
-  );
-});
+])(
+  "retains the exact final raw range and sentence after 12,000 occurrences of $repeated",
+  ({ repeated, ending, endingOffset }) => {
+    const text = repeated.repeat(12_000) + ending;
+    const at = occurrenceAt(text, "bank", 12_000);
+    const expectedStart = repeated.length * 12_000 + endingOffset;
+    expect([at, at + 4]).toEqual([expectedStart, expectedStart + 4]);
+    expect(text.slice(at, at + 4)).toBe("bank");
+    expect(localUsageSentence(text, "bank", 12_000)).toBe(
+      "This bank lends money.",
+    );
+  },
+);

@@ -121,9 +121,9 @@ export async function isAuthUserAdmitted(
     .unique();
   return Boolean(
     reader?.status === "active" &&
-      !reader.deletingAt &&
-      reader.libraryId &&
-      reader.libraryId !== DEFAULT_USER_ID,
+    !reader.deletingAt &&
+    reader.libraryId &&
+    reader.libraryId !== DEFAULT_USER_ID,
   );
 }
 

@@ -163,22 +163,26 @@ async function show(props: Parameters<typeof ArticleFinder>[0] = {}) {
   });
 }
 
-it.each([
-  true,
-  false,
-])("opens Search requested before mount: %s, without replaying it on a later mount", async (beforeMount) => {
-  if (beforeMount) requestFinder();
-  await act(async () => root.render(<ArticleFinder />));
-  if (!beforeMount) await act(async () => requestFinder());
-  expect(
-    host.querySelector("button[aria-haspopup]")?.getAttribute("aria-expanded"),
-  ).toBe("true");
-  await act(async () => root.render(null));
-  await act(async () => root.render(<ArticleFinder />));
-  expect(
-    host.querySelector("button[aria-haspopup]")?.getAttribute("aria-expanded"),
-  ).toBe("false");
-});
+it.each([true, false])(
+  "opens Search requested before mount: %s, without replaying it on a later mount",
+  async (beforeMount) => {
+    if (beforeMount) requestFinder();
+    await act(async () => root.render(<ArticleFinder />));
+    if (!beforeMount) await act(async () => requestFinder());
+    expect(
+      host
+        .querySelector("button[aria-haspopup]")
+        ?.getAttribute("aria-expanded"),
+    ).toBe("true");
+    await act(async () => root.render(null));
+    await act(async () => root.render(<ArticleFinder />));
+    expect(
+      host
+        .querySelector("button[aria-haspopup]")
+        ?.getAttribute("aria-expanded"),
+    ).toBe("false");
+  },
+);
 
 async function type(text: string) {
   const input = host.querySelector("input") as HTMLInputElement;
@@ -231,24 +235,24 @@ const key = async (name: string) => {
 };
 
 describe("topic picker", () => {
-  it.each([
-    "bible",
-    "mixed",
-  ] as const)("shows collosians 2 immediately in %s even when remote search never answers", async (scope) => {
-    suggestBible.mockImplementation(() => new Promise(() => {}));
-    await show({ scope, windowMinutes: 1 });
-    await type("collosians 2");
-    const immediateTitle = title();
-    await settle(250);
-    expect(immediateTitle).toBe("Colossians 2");
-    expect(suggestBible).not.toHaveBeenCalled();
-    expect(requests).toHaveLength(0);
-    await settle(8000);
-    expect(title()).toBe("Colossians 2");
-    expect(suggestBible).not.toHaveBeenCalled();
-    await key("Enter");
-    expect(openBible).toHaveBeenCalledWith({ reference: "Colossians 2" });
-  });
+  it.each(["bible", "mixed"] as const)(
+    "shows collosians 2 immediately in %s even when remote search never answers",
+    async (scope) => {
+      suggestBible.mockImplementation(() => new Promise(() => {}));
+      await show({ scope, windowMinutes: 1 });
+      await type("collosians 2");
+      const immediateTitle = title();
+      await settle(250);
+      expect(immediateTitle).toBe("Colossians 2");
+      expect(suggestBible).not.toHaveBeenCalled();
+      expect(requests).toHaveLength(0);
+      await settle(8000);
+      expect(title()).toBe("Colossians 2");
+      expect(suggestBible).not.toHaveBeenCalled();
+      await key("Enter");
+      expect(openBible).toHaveBeenCalledWith({ reference: "Colossians 2" });
+    },
+  );
   it("shows the direct reference without waiting for an older in-flight topic search", async () => {
     suggestBible.mockImplementation(() => new Promise(() => {}));
     await show({ scope: "bible" });
@@ -261,22 +265,22 @@ describe("topic picker", () => {
     expect(suggestBible).toHaveBeenCalledTimes(1);
     expect(title()).toBe("Colossians 2");
   });
-  it.each([
-    "bible",
-    "mixed",
-  ] as const)("shows a direct typo-corrected reference immediately in %s without a server or model search", async (scope) => {
-    await show({ scope, windowMinutes: 1 });
-    await type("colosians 2");
-    expect(title()).toBe("Colossians 2");
-    expect(suggestBible).not.toHaveBeenCalled();
-    expect(requests).toHaveLength(0);
-    await settle(1000);
-    expect(suggestBible).not.toHaveBeenCalled();
-    expect(requests).toHaveLength(0);
-    await key("Enter");
-    expect(openBible).toHaveBeenCalledWith({ reference: "Colossians 2" });
-    expect(push).toHaveBeenCalledWith("/read/passageid");
-  });
+  it.each(["bible", "mixed"] as const)(
+    "shows a direct typo-corrected reference immediately in %s without a server or model search",
+    async (scope) => {
+      await show({ scope, windowMinutes: 1 });
+      await type("colosians 2");
+      expect(title()).toBe("Colossians 2");
+      expect(suggestBible).not.toHaveBeenCalled();
+      expect(requests).toHaveLength(0);
+      await settle(1000);
+      expect(suggestBible).not.toHaveBeenCalled();
+      expect(requests).toHaveLength(0);
+      await key("Enter");
+      expect(openBible).toHaveBeenCalledWith({ reference: "Colossians 2" });
+      expect(push).toHaveBeenCalledWith("/read/passageid");
+    },
+  );
   it("shows a direct-passage open failure and retries only when explicitly asked", async () => {
     openBible
       .mockRejectedValueOnce(new Error("Unavailable"))

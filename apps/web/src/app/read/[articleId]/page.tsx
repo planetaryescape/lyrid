@@ -752,7 +752,7 @@ export default function ReadPage() {
   const openThread = companion.thread;
   const answerPaneOpen = Boolean(
     openThread &&
-      (wideAnswerId === openThread.id || companionNeedsPane(openThread)),
+    (wideAnswerId === openThread.id || companionNeedsPane(openThread)),
   );
   // biome-ignore lint/correctness/useExhaustiveDependencies: `paragraphs.version` signals the article HTML changed
   useEffect(() => {
@@ -1515,14 +1515,14 @@ export default function ReadPage() {
   // Esc goes back to the origin room, unless the reader has something open of its own.
   const readerPanelOpen = Boolean(
     wordStudyOpen ||
-      activeAnnotation ||
-      companion.thread ||
-      savedAnswer.pendingId ||
-      notesPanelOpen ||
-      studyPane ||
-      studyHistoryOpen ||
-      articleAskOpen ||
-      phoneSheet,
+    activeAnnotation ||
+    companion.thread ||
+    savedAnswer.pendingId ||
+    notesPanelOpen ||
+    studyPane ||
+    studyHistoryOpen ||
+    articleAskOpen ||
+    phoneSheet,
   );
   useEffect(() => {
     const onEscape = (e: KeyboardEvent) => {
@@ -1686,7 +1686,7 @@ export default function ReadPage() {
     : undefined;
   const openAnnotationKept = Boolean(
     openAnnotation &&
-      savedThreads?.some((t) => t.annotation?.id === openAnnotation._id),
+    savedThreads?.some((t) => t.annotation?.id === openAnnotation._id),
   );
   const [keepingAnnotation, setKeepingAnnotation] = useState(false);
   const handleKeepAnnotation = () => {
@@ -2714,13 +2714,13 @@ export default function ReadPage() {
         onOpenChange={setArticleAskOpen}
         hidden={Boolean(
           wordStudyOpen ||
-            companion.thread ||
-            studyPane ||
-            studyHistoryOpen ||
-            activeAnnotation ||
-            notesPanelOpen ||
-            listen.active ||
-            saveError,
+          companion.thread ||
+          studyPane ||
+          studyHistoryOpen ||
+          activeAnnotation ||
+          notesPanelOpen ||
+          listen.active ||
+          saveError,
         )}
         hideTrigger={backMatterInView || Boolean(!isBook && frontMatterInView)}
         onAsk={async (question) => {

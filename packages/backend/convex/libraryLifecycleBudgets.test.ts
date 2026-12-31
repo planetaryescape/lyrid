@@ -284,84 +284,84 @@ describe("mixed-version library availability", () => {
     ).toBe(guids[0]);
   });
 
-  it.each([
-    "savedArticles",
-    "lovedArticles",
-  ] as const)("preserves %s contribution when generic replacement omits its derived marker", async (shelf) => {
-    const t = await ownerTest(modules);
-    const id = await t.run((raw) =>
-      metadataContext(raw).db.insert(
-        "articles",
-        article(OWNER, "Replace membership"),
-      ),
-    );
-    await migrate(t, OWNER);
-    if (shelf === "savedArticles")
-      await t.mutation(api.savedArticles.save, { articleId: id });
-    else await t.mutation(api.lovedArticles.love, { articleId: id });
-    await t.run(async (raw) => {
-      const row = await raw.db.query(shelf).first();
-      if (!row) throw new Error("missing membership");
-      const { _id, _creationTime, shelfCounted, ...fields } = row;
-      await metadataContext(raw).db.replace(_id, fields);
-    });
-    expect(
-      (await t.run((ctx) => ctx.db.query(shelf).first()))?.shelfCounted,
-    ).toBe(true);
-    if (shelf === "savedArticles")
-      await t.mutation(api.savedArticles.unsave, { articleId: id });
-    else await t.mutation(api.lovedArticles.unlove, { articleId: id });
-    expect(await t.query(api.articleMetadata.counts, {})).toEqual({
-      ready: true,
-      saved: 0,
-      loved: 0,
-    });
-  });
-
-  it.each([
-    "savedArticles",
-    "lovedArticles",
-  ] as const)("moves %s contribution exactly once on generic ownership replacement", async (shelf) => {
-    const f = await secondReaderTest(modules);
-    const id = await f.t.run((raw) =>
-      metadataContext(raw).db.insert(
-        "articles",
-        article(OWNER, "Transfer membership"),
-      ),
-    );
-    await migrate(f.t, OWNER);
-    if (shelf === "savedArticles")
-      await f.owner.mutation(api.savedArticles.save, { articleId: id });
-    else await f.owner.mutation(api.lovedArticles.love, { articleId: id });
-    await f.t.run(async (raw) => {
-      const row = await raw.db.query(shelf).first();
-      if (!row) throw new Error("missing membership");
-      const { _id, _creationTime, shelfCounted, ...fields } = row;
-      await metadataContext(raw).db.replace(_id, {
-        ...fields,
-        userId: f.readerLibraryId,
+  it.each(["savedArticles", "lovedArticles"] as const)(
+    "preserves %s contribution when generic replacement omits its derived marker",
+    async (shelf) => {
+      const t = await ownerTest(modules);
+      const id = await t.run((raw) =>
+        metadataContext(raw).db.insert(
+          "articles",
+          article(OWNER, "Replace membership"),
+        ),
+      );
+      await migrate(t, OWNER);
+      if (shelf === "savedArticles")
+        await t.mutation(api.savedArticles.save, { articleId: id });
+      else await t.mutation(api.lovedArticles.love, { articleId: id });
+      await t.run(async (raw) => {
+        const row = await raw.db.query(shelf).first();
+        if (!row) throw new Error("missing membership");
+        const { _id, _creationTime, shelfCounted, ...fields } = row;
+        await metadataContext(raw).db.replace(_id, fields);
       });
-    });
-    await migrate(f.t, f.readerLibraryId);
-    expect(await f.owner.query(api.articleMetadata.counts, {})).toEqual({
-      ready: true,
-      saved: 0,
-      loved: 0,
-    });
-    expect(await f.reader.query(api.articleMetadata.counts, {})).toEqual({
-      ready: true,
-      saved: shelf === "savedArticles" ? 1 : 0,
-      loved: shelf === "lovedArticles" ? 1 : 0,
-    });
-    if (shelf === "savedArticles")
-      await f.reader.mutation(api.savedArticles.unsave, { articleId: id });
-    else await f.reader.mutation(api.lovedArticles.unlove, { articleId: id });
-    expect(await f.reader.query(api.articleMetadata.counts, {})).toEqual({
-      ready: true,
-      saved: 0,
-      loved: 0,
-    });
-  });
+      expect(
+        (await t.run((ctx) => ctx.db.query(shelf).first()))?.shelfCounted,
+      ).toBe(true);
+      if (shelf === "savedArticles")
+        await t.mutation(api.savedArticles.unsave, { articleId: id });
+      else await t.mutation(api.lovedArticles.unlove, { articleId: id });
+      expect(await t.query(api.articleMetadata.counts, {})).toEqual({
+        ready: true,
+        saved: 0,
+        loved: 0,
+      });
+    },
+  );
+
+  it.each(["savedArticles", "lovedArticles"] as const)(
+    "moves %s contribution exactly once on generic ownership replacement",
+    async (shelf) => {
+      const f = await secondReaderTest(modules);
+      const id = await f.t.run((raw) =>
+        metadataContext(raw).db.insert(
+          "articles",
+          article(OWNER, "Transfer membership"),
+        ),
+      );
+      await migrate(f.t, OWNER);
+      if (shelf === "savedArticles")
+        await f.owner.mutation(api.savedArticles.save, { articleId: id });
+      else await f.owner.mutation(api.lovedArticles.love, { articleId: id });
+      await f.t.run(async (raw) => {
+        const row = await raw.db.query(shelf).first();
+        if (!row) throw new Error("missing membership");
+        const { _id, _creationTime, shelfCounted, ...fields } = row;
+        await metadataContext(raw).db.replace(_id, {
+          ...fields,
+          userId: f.readerLibraryId,
+        });
+      });
+      await migrate(f.t, f.readerLibraryId);
+      expect(await f.owner.query(api.articleMetadata.counts, {})).toEqual({
+        ready: true,
+        saved: 0,
+        loved: 0,
+      });
+      expect(await f.reader.query(api.articleMetadata.counts, {})).toEqual({
+        ready: true,
+        saved: shelf === "savedArticles" ? 1 : 0,
+        loved: shelf === "lovedArticles" ? 1 : 0,
+      });
+      if (shelf === "savedArticles")
+        await f.reader.mutation(api.savedArticles.unsave, { articleId: id });
+      else await f.reader.mutation(api.lovedArticles.unlove, { articleId: id });
+      expect(await f.reader.query(api.articleMetadata.counts, {})).toEqual({
+        ready: true,
+        saved: 0,
+        loved: 0,
+      });
+    },
+  );
 });
 
 describe("scheduled body-writer budgets", () => {
@@ -532,99 +532,104 @@ describe("scheduled body-writer budgets", () => {
       );
   });
 
-  it.each([
-    false,
-    true,
-  ])("claims near-limit reannotation rows in bounded transactions with unchanged provider windows (metadata=%s)", async (ready) => {
-    const times: { articleId: Id<"articles">; at: number }[] = [];
-    const scheduledModules = {
-      ...modules,
-      "./actions/generateAnnotations.ts": async () => ({
-        generateForArticle: internalAction({
-          args: { articleId: v.id("articles"), claim: v.optional(v.number()) },
-          handler: async (_ctx, args) => {
-            times.push({ articleId: args.articleId, at: Date.now() });
-          },
+  it.each([false, true])(
+    "claims near-limit reannotation rows in bounded transactions with unchanged provider windows (metadata=%s)",
+    async (ready) => {
+      const times: { articleId: Id<"articles">; at: number }[] = [];
+      const scheduledModules = {
+        ...modules,
+        "./actions/generateAnnotations.ts": async () => ({
+          generateForArticle: internalAction({
+            args: {
+              articleId: v.id("articles"),
+              claim: v.optional(v.number()),
+            },
+            handler: async (_ctx, args) => {
+              times.push({ articleId: args.articleId, at: Date.now() });
+            },
+          }),
         }),
-      }),
-    };
-    const t = limitedTest(scheduledModules);
-    const { libraryId } = await addReader(t, {
-      email: "reannotate-bytes@example.com",
-    });
-    await saveTestCredential(
-      t,
-      libraryId,
-      "openrouter",
-      "fixture-openrouter-key",
-    );
-    const ids: Id<"articles">[] = [];
-    for (let i = 0; i < PAGE + 3; i++)
-      ids.push(
-        await t.run((ctx) =>
-          ctx.db.insert(
-            "articles",
-            article(libraryId, `Reannotate ${i}`, "x".repeat(990_000)),
+      };
+      const t = limitedTest(scheduledModules);
+      const { libraryId } = await addReader(t, {
+        email: "reannotate-bytes@example.com",
+      });
+      await saveTestCredential(
+        t,
+        libraryId,
+        "openrouter",
+        "fixture-openrouter-key",
+      );
+      const ids: Id<"articles">[] = [];
+      for (let i = 0; i < PAGE + 3; i++)
+        ids.push(
+          await t.run((ctx) =>
+            ctx.db.insert(
+              "articles",
+              article(libraryId, `Reannotate ${i}`, "x".repeat(990_000)),
+            ),
           ),
+        );
+      const protectedId = await t.run((ctx) =>
+        ctx.db.insert(
+          "articles",
+          article(libraryId, "Protected response", "x".repeat(990_000)),
         ),
       );
-    const protectedId = await t.run((ctx) =>
-      ctx.db.insert(
-        "articles",
-        article(libraryId, "Protected response", "x".repeat(990_000)),
-      ),
-    );
-    const annotationId = await t.run((ctx) =>
-      ctx.db.insert("annotations", {
-        userId: libraryId,
-        articleId: protectedId,
-        type: "question",
-        anchorText: "x",
-        anchorStartOffset: 0,
-        anchorEndOffset: 1,
-        content: "question",
-        relevanceScore: 1,
-        wasViewed: false,
-        wasDismissed: false,
-        createdAt: 1,
-      }),
-    );
-    for (let i = 0; i < 20; i++)
-      await t.run((ctx) =>
-        ctx.db.insert("userNotes", {
+      const annotationId = await t.run((ctx) =>
+        ctx.db.insert("annotations", {
           userId: libraryId,
           articleId: protectedId,
-          annotationId: i === 19 ? annotationId : undefined,
-          selectedText: "x",
-          content: "n".repeat(900_000),
-          contentPlain: "mine",
-          createdAt: i,
-          updatedAt: i,
+          type: "question",
+          anchorText: "x",
+          anchorStartOffset: 0,
+          anchorEndOffset: 1,
+          content: "question",
+          relevanceScore: 1,
+          wasViewed: false,
+          wasDismissed: false,
+          createdAt: 1,
         }),
       );
-    if (ready) await migrate(t, libraryId);
-    expect(
-      await t.mutation(internal.reannotateBackfill.start, {
-        userId: libraryId,
-      }),
-    ).toBe("started");
-    await runScheduled(t);
-    expect(times.map((row) => row.articleId).sort()).toEqual(ids.sort());
-    expect(new Set(times.map((row) => row.articleId)).size).toBe(PAGE + 3);
-    const jobs = await t.run((ctx) =>
-      ctx.db.system.query("_scheduled_functions").take(1000),
-    );
-    expect(jobs.every((job) => job.state.kind === "success")).toBe(true);
-    const due = jobs
-      .filter((job) => job.name.includes("generateForArticle"))
-      .map((job) => job.scheduledTime)
-      .sort((a, b) => a - b);
-    expect(due).toHaveLength(PAGE + 3);
-    for (let i = 1; i < due.length; i++)
-      expect(due[i] - due[i - 1]).toBeGreaterThanOrEqual(JOB_STAGGER_MS);
-    expect(due[PAGE] - due[0]).toBeGreaterThanOrEqual(BATCH_DELAY_MS);
-    expect(
-      await t.query(internal.reannotateBackfill.status, { userId: libraryId }),
-    ).toMatchObject({ running: false, queued: PAGE + 3 });
-  });
+      for (let i = 0; i < 20; i++)
+        await t.run((ctx) =>
+          ctx.db.insert("userNotes", {
+            userId: libraryId,
+            articleId: protectedId,
+            annotationId: i === 19 ? annotationId : undefined,
+            selectedText: "x",
+            content: "n".repeat(900_000),
+            contentPlain: "mine",
+            createdAt: i,
+            updatedAt: i,
+          }),
+        );
+      if (ready) await migrate(t, libraryId);
+      expect(
+        await t.mutation(internal.reannotateBackfill.start, {
+          userId: libraryId,
+        }),
+      ).toBe("started");
+      await runScheduled(t);
+      expect(times.map((row) => row.articleId).sort()).toEqual(ids.sort());
+      expect(new Set(times.map((row) => row.articleId)).size).toBe(PAGE + 3);
+      const jobs = await t.run((ctx) =>
+        ctx.db.system.query("_scheduled_functions").take(1000),
+      );
+      expect(jobs.every((job) => job.state.kind === "success")).toBe(true);
+      const due = jobs
+        .filter((job) => job.name.includes("generateForArticle"))
+        .map((job) => job.scheduledTime)
+        .sort((a, b) => a - b);
+      expect(due).toHaveLength(PAGE + 3);
+      for (let i = 1; i < due.length; i++)
+        expect(due[i] - due[i - 1]).toBeGreaterThanOrEqual(JOB_STAGGER_MS);
+      expect(due[PAGE] - due[0]).toBeGreaterThanOrEqual(BATCH_DELAY_MS);
+      expect(
+        await t.query(internal.reannotateBackfill.status, {
+          userId: libraryId,
+        }),
+      ).toMatchObject({ running: false, queued: PAGE + 3 });
+    },
+  );
 });

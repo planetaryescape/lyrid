@@ -34,12 +34,10 @@ it("never lands on an id outside the reading body", () => {
   expect(epubFragmentTarget(body, "#epub-1-note")).toBeNull();
 });
 
-it.each([
-  "",
-  "#",
-  "#%not-encoded",
-  "#missing",
-])("ignores fragment %s", (hash) => {
-  expect(epubFragmentTarget(document.body, hash)).toBeNull();
-  expect(epubFragmentTarget(null, hash)).toBeNull();
-});
+it.each(["", "#", "#%not-encoded", "#missing"])(
+  "ignores fragment %s",
+  (hash) => {
+    expect(epubFragmentTarget(document.body, hash)).toBeNull();
+    expect(epubFragmentTarget(null, hash)).toBeNull();
+  },
+);

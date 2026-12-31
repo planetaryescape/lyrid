@@ -70,76 +70,74 @@ describe("PR105 parser review regressions", () => {
     }
   });
 
-  it.each([
-    false,
-    true,
-  ])("counts multibyte list bytes and whitespace precisely, preformatted=%s", (preformatted) => {
-    const content = preformatted
-      ? `<pre>  ${"é".repeat(1000)}\n </pre>`
-      : "é".repeat(1000);
-    const item = spine(`<ul>${`<li>${content}</li>\n`.repeat(150)}</ul>`);
-    expect(item.blocks).toHaveLength(2);
-    const first = item.blocks[0];
-    const second = item.blocks[1];
-    if (!first || !second) throw new Error("Missing list chunks");
-    expect(first.html.match(/<li>/gu)).toHaveLength(99);
-    expect(second.html.match(/<li>/gu)).toHaveLength(51);
-    for (const block of item.blocks) {
-      expect(item.text.slice(block.start, block.end)).toBe(block.text);
-      expect(
-        new TextEncoder().encode(block.html + block.text).length,
-      ).toBeLessThanOrEqual(EPUB_LIMITS.unitBytes);
-    }
-  });
+  it.each([false, true])(
+    "counts multibyte list bytes and whitespace precisely, preformatted=%s",
+    (preformatted) => {
+      const content = preformatted
+        ? `<pre>  ${"é".repeat(1000)}\n </pre>`
+        : "é".repeat(1000);
+      const item = spine(`<ul>${`<li>${content}</li>\n`.repeat(150)}</ul>`);
+      expect(item.blocks).toHaveLength(2);
+      const first = item.blocks[0];
+      const second = item.blocks[1];
+      if (!first || !second) throw new Error("Missing list chunks");
+      expect(first.html.match(/<li>/gu)).toHaveLength(99);
+      expect(second.html.match(/<li>/gu)).toHaveLength(51);
+      for (const block of item.blocks) {
+        expect(item.text.slice(block.start, block.end)).toBe(block.text);
+        expect(
+          new TextEncoder().encode(block.html + block.text).length,
+        ).toBeLessThanOrEqual(EPUB_LIMITS.unitBytes);
+      }
+    },
+  );
 
-  it.each([
-    "entry",
-    "expanded",
-    "count-first",
-    "entry-at-count",
-  ])("uses identical ZIP and Map limit precedence for %s", (scenario) => {
-    const entries = files();
-    const full = new Uint8Array(EPUB_LIMITS.entryBytes);
-    const oversized = new Uint8Array(EPUB_LIMITS.entryBytes + 1);
-    if (scenario === "entry") entries.set("large", oversized);
-    if (scenario === "expanded")
-      for (let index = 0; index < 9; index++)
-        entries.set(`large-${index}`, full);
-    while (entries.size < EPUB_LIMITS.files + 1)
-      entries.set(`entry-${entries.size}`, new Uint8Array());
-    if (scenario === "entry-at-count")
-      entries.set(`entry-${EPUB_LIMITS.files}`, oversized);
-    if (scenario === "count-first") entries.set("large", oversized);
-    const expected = {
-      code:
-        scenario === "entry" || scenario === "entry-at-count"
-          ? "entry_bytes"
-          : scenario === "expanded"
-            ? "expanded_bytes"
-            : "archive_entries",
-      stage: "archive",
-      observed:
-        scenario === "entry" || scenario === "entry-at-count"
-          ? EPUB_LIMITS.entryBytes + 1
-          : scenario === "expanded"
-            ? EPUB_LIMITS.entryBytes * 8 + 32
-            : EPUB_LIMITS.files + 1,
-      limit:
-        scenario === "entry" || scenario === "entry-at-count"
-          ? EPUB_LIMITS.entryBytes
-          : scenario === "expanded"
-            ? EPUB_LIMITS.expandedBytes
-            : EPUB_LIMITS.files,
-    };
-    expect(openEpubArchive(entries)).toEqual({
-      ok: false,
-      reason: "too_long",
-      diagnostic: expected,
-    });
-    expect(openEpubArchive(archive(entries))).toEqual({
-      ok: false,
-      reason: "too_long",
-      diagnostic: expected,
-    });
-  });
+  it.each(["entry", "expanded", "count-first", "entry-at-count"])(
+    "uses identical ZIP and Map limit precedence for %s",
+    (scenario) => {
+      const entries = files();
+      const full = new Uint8Array(EPUB_LIMITS.entryBytes);
+      const oversized = new Uint8Array(EPUB_LIMITS.entryBytes + 1);
+      if (scenario === "entry") entries.set("large", oversized);
+      if (scenario === "expanded")
+        for (let index = 0; index < 9; index++)
+          entries.set(`large-${index}`, full);
+      while (entries.size < EPUB_LIMITS.files + 1)
+        entries.set(`entry-${entries.size}`, new Uint8Array());
+      if (scenario === "entry-at-count")
+        entries.set(`entry-${EPUB_LIMITS.files}`, oversized);
+      if (scenario === "count-first") entries.set("large", oversized);
+      const expected = {
+        code:
+          scenario === "entry" || scenario === "entry-at-count"
+            ? "entry_bytes"
+            : scenario === "expanded"
+              ? "expanded_bytes"
+              : "archive_entries",
+        stage: "archive",
+        observed:
+          scenario === "entry" || scenario === "entry-at-count"
+            ? EPUB_LIMITS.entryBytes + 1
+            : scenario === "expanded"
+              ? EPUB_LIMITS.entryBytes * 8 + 32
+              : EPUB_LIMITS.files + 1,
+        limit:
+          scenario === "entry" || scenario === "entry-at-count"
+            ? EPUB_LIMITS.entryBytes
+            : scenario === "expanded"
+              ? EPUB_LIMITS.expandedBytes
+              : EPUB_LIMITS.files,
+      };
+      expect(openEpubArchive(entries)).toEqual({
+        ok: false,
+        reason: "too_long",
+        diagnostic: expected,
+      });
+      expect(openEpubArchive(archive(entries))).toEqual({
+        ok: false,
+        reason: "too_long",
+        diagnostic: expected,
+      });
+    },
+  );
 });

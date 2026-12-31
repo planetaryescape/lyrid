@@ -62,25 +62,24 @@ describe("reader source", () => {
     expect(mocks.remove).not.toHaveBeenCalled();
   });
 
-  it.each([
-    "keep",
-    "unread",
-    "all",
-  ])("uses the Sources confirmation for the %s choice", async (choice) => {
-    await render();
-    await act(async () => button("Unsubscribe").click());
-    const radio = document.querySelector<HTMLInputElement>(
-      `input[value="${choice}"]`,
-    )!;
-    await act(async () => radio.click());
-    await act(async () => button("Remove").click());
-    expect(mocks.remove).toHaveBeenCalledExactlyOnceWith({
-      feedId: feed._id,
-      articles: choice,
-    });
-    expect(button("Unsubscribe").getAttribute("aria-expanded")).toBe("false");
-    expect(document.activeElement).toBe(button("Unsubscribe"));
-  });
+  it.each(["keep", "unread", "all"])(
+    "uses the Sources confirmation for the %s choice",
+    async (choice) => {
+      await render();
+      await act(async () => button("Unsubscribe").click());
+      const radio = document.querySelector<HTMLInputElement>(
+        `input[value="${choice}"]`,
+      )!;
+      await act(async () => radio.click());
+      await act(async () => button("Remove").click());
+      expect(mocks.remove).toHaveBeenCalledExactlyOnceWith({
+        feedId: feed._id,
+        articles: choice,
+      });
+      expect(button("Unsubscribe").getAttribute("aria-expanded")).toBe("false");
+      expect(document.activeElement).toBe(button("Unsubscribe"));
+    },
+  );
 
   it("cancels without changing the source and returns focus", async () => {
     await render();

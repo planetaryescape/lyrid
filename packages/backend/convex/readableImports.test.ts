@@ -464,55 +464,57 @@ describe("readable publication and durable optional indexing", () => {
     ).rejects.toThrow("too long to keep in your account");
   });
 
-  it.each([
-    "empty",
-    "blocked",
-    "browser",
-  ])("keeps one recoverable link after %s extraction", async (kind) => {
-    const f = await secondReaderTest(modules);
-    if (kind === "blocked")
-      vi.mocked(extract).mockRejectedValue(new Error("HTTP 429"));
-    else
-      vi.mocked(extract).mockResolvedValue(
-        kind === "empty"
-          ? null
-          : {
-              title: "Vercel Security Checkpoint",
-              content: "<p>Checking your browser.</p>",
-            },
-      );
-    const first = await f.owner.action(api.actions.addArticleByUrl.add, {
-      url: input.url,
-    });
-    expect(first).toMatchObject({ alreadyExists: false, needsText: true });
-    expect(
-      await f.owner.action(api.actions.addArticleByUrl.add, {
-        url: `${input.url}/#part`,
-      }),
-    ).toEqual({ ...first, alreadyExists: true });
-    expect(extract).toHaveBeenCalledTimes(1);
-    const saved = await row(f, first.articleId);
-    expect(saved).toMatchObject({ extractionStatus: "failed", url: input.url });
-    expect(saved?.content).toBeUndefined();
-    expect(saved?.extractionRetryAt).toBeUndefined();
-    await f.owner.mutation(api.articleExtraction.saveText, {
-      articleId: first.articleId,
-      title: input.title,
-      text: input.content,
-    });
-    expect(await row(f, first.articleId)).toMatchObject({
-      title: input.title,
-      content: input.content,
-      extractionStatus: "extracted",
-    });
-    expect(
-      (
+  it.each(["empty", "blocked", "browser"])(
+    "keeps one recoverable link after %s extraction",
+    async (kind) => {
+      const f = await secondReaderTest(modules);
+      if (kind === "blocked")
+        vi.mocked(extract).mockRejectedValue(new Error("HTTP 429"));
+      else
+        vi.mocked(extract).mockResolvedValue(
+          kind === "empty"
+            ? null
+            : {
+                title: "Vercel Security Checkpoint",
+                content: "<p>Checking your browser.</p>",
+              },
+        );
+      const first = await f.owner.action(api.actions.addArticleByUrl.add, {
+        url: input.url,
+      });
+      expect(first).toMatchObject({ alreadyExists: false, needsText: true });
+      expect(
         await f.owner.action(api.actions.addArticleByUrl.add, {
-          url: input.url,
-        })
-      ).needsText,
-    ).toBeUndefined();
-  });
+          url: `${input.url}/#part`,
+        }),
+      ).toEqual({ ...first, alreadyExists: true });
+      expect(extract).toHaveBeenCalledTimes(1);
+      const saved = await row(f, first.articleId);
+      expect(saved).toMatchObject({
+        extractionStatus: "failed",
+        url: input.url,
+      });
+      expect(saved?.content).toBeUndefined();
+      expect(saved?.extractionRetryAt).toBeUndefined();
+      await f.owner.mutation(api.articleExtraction.saveText, {
+        articleId: first.articleId,
+        title: input.title,
+        text: input.content,
+      });
+      expect(await row(f, first.articleId)).toMatchObject({
+        title: input.title,
+        content: input.content,
+        extractionStatus: "extracted",
+      });
+      expect(
+        (
+          await f.owner.action(api.actions.addArticleByUrl.add, {
+            url: input.url,
+          })
+        ).needsText,
+      ).toBeUndefined();
+    },
+  );
 
   it("refuses a non-web address before attempting a single-link download", async () => {
     const f = await secondReaderTest(modules);
@@ -731,52 +733,53 @@ describe("readable publication and durable optional indexing", () => {
     });
   });
 
-  it.each([
-    "disabled",
-    "deleting",
-    "removed",
-  ])("fences %s readers/articles before provider and commit", async (state) => {
-    const f = await secondReaderTest(modules);
-    const articleId = await f.t.mutation(internal.articles.insertExtracted, {
-      ...input,
-      userId: f.readerLibraryId,
-    });
-    const claim = await f.t.mutation(internal.libraryIndex.claim, {
-      articleId,
-    });
-    if (!claim) throw new Error("No index claim");
-    await f.t.run(async (ctx) => {
-      if (state === "removed") {
-        await ctx.db.delete(articleId);
-        return;
-      }
-      const reader = await ctx.db
-        .query("readers")
-        .withIndex("by_libraryId", (q) => q.eq("libraryId", f.readerLibraryId))
-        .unique();
-      if (!reader) throw new Error("No reader fixture");
-      await ctx.db.patch(
-        reader._id,
-        state === "disabled"
-          ? { status: "disabled" }
-          : { deletingAt: Date.now() },
-      );
-    });
-    expect(
-      await f.t.mutation(
-        internal.libraryIndex.validate,
-        fence(articleId, claim),
-      ),
-    ).toBe(false);
-    expect(
-      await f.t.mutation(internal.libraryIndex.complete, {
-        ...fence(articleId, claim),
-        embedding: vector,
-      }),
-    ).toBe(false);
-    await f.t.action(internal.actions.indexLibraryArticle.run, { articleId });
-    expect(embedTexts).not.toHaveBeenCalled();
-  });
+  it.each(["disabled", "deleting", "removed"])(
+    "fences %s readers/articles before provider and commit",
+    async (state) => {
+      const f = await secondReaderTest(modules);
+      const articleId = await f.t.mutation(internal.articles.insertExtracted, {
+        ...input,
+        userId: f.readerLibraryId,
+      });
+      const claim = await f.t.mutation(internal.libraryIndex.claim, {
+        articleId,
+      });
+      if (!claim) throw new Error("No index claim");
+      await f.t.run(async (ctx) => {
+        if (state === "removed") {
+          await ctx.db.delete(articleId);
+          return;
+        }
+        const reader = await ctx.db
+          .query("readers")
+          .withIndex("by_libraryId", (q) =>
+            q.eq("libraryId", f.readerLibraryId),
+          )
+          .unique();
+        if (!reader) throw new Error("No reader fixture");
+        await ctx.db.patch(
+          reader._id,
+          state === "disabled"
+            ? { status: "disabled" }
+            : { deletingAt: Date.now() },
+        );
+      });
+      expect(
+        await f.t.mutation(
+          internal.libraryIndex.validate,
+          fence(articleId, claim),
+        ),
+      ).toBe(false);
+      expect(
+        await f.t.mutation(internal.libraryIndex.complete, {
+          ...fence(articleId, claim),
+          embedding: vector,
+        }),
+      ).toBe(false);
+      await f.t.action(internal.actions.indexLibraryArticle.run, { articleId });
+      expect(embedTexts).not.toHaveBeenCalled();
+    },
+  );
 
   it("rejects changed content, expired runs and newer vectors rather than attaching an old result", async () => {
     const f = await secondReaderTest(modules);
@@ -1404,18 +1407,23 @@ describe("claimed, deadlined RSS extraction", () => {
     "",
     `<p>${"界".repeat(200_000)}</p>`,
     `<p>${"x".repeat(500_000)}</p>`,
-  ])("refuses invalid/UTF-8 oversized content before any optional provider", async (html) => {
-    const f = await secondReaderTest(modules);
-    const { articleId } = await placeholder(f);
-    vi.mocked(extract).mockResolvedValue({ content: html });
-    await f.t.action(internal.actions.extractArticle.extractOne, { articleId });
-    expect(await row(f, articleId)).toMatchObject({
-      extractionStatus: "failed",
-      extractionFailure: "invalid",
-    });
-    expect((await row(f, articleId))?.content).toBeUndefined();
-    expect(embedTexts).not.toHaveBeenCalled();
-  });
+  ])(
+    "refuses invalid/UTF-8 oversized content before any optional provider",
+    async (html) => {
+      const f = await secondReaderTest(modules);
+      const { articleId } = await placeholder(f);
+      vi.mocked(extract).mockResolvedValue({ content: html });
+      await f.t.action(internal.actions.extractArticle.extractOne, {
+        articleId,
+      });
+      expect(await row(f, articleId)).toMatchObject({
+        extractionStatus: "failed",
+        extractionFailure: "invalid",
+      });
+      expect((await row(f, articleId))?.content).toBeUndefined();
+      expect(embedTexts).not.toHaveBeenCalled();
+    },
+  );
 
   it("rejects metadata-over-budget rows before storing or scheduling a paid retry", async () => {
     const f = await secondReaderTest(modules);

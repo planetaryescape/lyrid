@@ -126,128 +126,128 @@ describe("feed check feedback", () => {
 });
 
 describe("durable global feed pool", () => {
-  it.each([
-    "pause",
-    "remove",
-    "url",
-    "expired-run",
-  ])("holds the global network reservation through %s until its actual action settles", async (change) => {
-    const f = await fixture(8);
-    const releases: Array<() => void> = [];
-    let initialStarted = () => {};
-    let extraStarted = () => {};
-    let laterStarted = () => {};
-    const initial = new Promise<void>((resolve) => {
-      initialStarted = resolve;
-    });
-    const extra = new Promise<void>((resolve) => {
-      extraStarted = resolve;
-    });
-    const later = new Promise<void>((resolve) => {
-      laterStarted = resolve;
-    });
-    let active = 0;
-    let maximum = 0;
-    const network = vi.fn(async (url: string) => {
-      active++;
-      maximum = Math.max(maximum, active);
-      const held = new Promise<void>((resolve) => {
-        releases.push(resolve);
+  it.each(["pause", "remove", "url", "expired-run"])(
+    "holds the global network reservation through %s until its actual action settles",
+    async (change) => {
+      const f = await fixture(8);
+      const releases: Array<() => void> = [];
+      let initialStarted = () => {};
+      let extraStarted = () => {};
+      let laterStarted = () => {};
+      const initial = new Promise<void>((resolve) => {
+        initialStarted = resolve;
       });
-      if (releases.length === 4) initialStarted();
-      if (releases.length > 4) extraStarted();
-      if (releases.length === 8) laterStarted();
-      await held;
-      active--;
-      return new Response(xml(new URL(url).hostname));
-    });
-    vi.stubGlobal("fetch", network);
-    const first = (await f.states()).map((s) => ({
-      stateId: s._id,
-      generation: s.generation,
-    }));
-    const pending = first.map((claim) =>
-      f.t.action(internal.actions.pollFeeds.pollClaimedFeed, claim),
-    );
-    try {
-      await initial;
-      // A duplicate delivery must not release the original delivery's slot.
-      await f.t.action(internal.actions.pollFeeds.pollClaimedFeed, first[0]);
-      for (const feedId of f.ids.slice(0, 4)) {
-        const before = await f.t.run((ctx) => ctx.db.get(feedId));
-        if (!before) throw new Error("Missing feed");
-        if (change === "pause")
-          await f.t.mutation(api.feeds.toggleActive, { feedId });
-        else if (change === "remove")
-          await f.t.mutation(api.feeds.remove, { feedId });
-        else if (change === "url")
-          await f.t.run(async (ctx) => {
-            if (!before) throw new Error("Missing feed");
-            const after = { ...before, url: "https://changed.example/rss" };
-            await ctx.db.patch(before._id, { url: after.url });
-            await invalidateFeedPoll(ctx, before, after);
-          });
-        else
-          await f.t.run(async (ctx) => {
-            const run = await ctx.db.query("feedPollRuns").first();
-            if (!run) throw new Error("Missing run");
-            await ctx.db.patch(run._id, { deadline: Date.now() - 1 });
-          });
-        // Public mutations explicitly invalidate today. Simulate the shared
-        // registry calling the hook again: neither call owns network settlement.
-        if (change !== "expired-run")
-          await f.t.run(async (ctx) => {
-            await invalidateFeedPoll(ctx, before, await ctx.db.get(feedId));
-          });
-        await f.dispatch();
-        const ready = (await f.states()).filter(
-          (s) => s.leaseUntil && !s.started,
-        );
-        pending.push(
-          ...ready.map((s) =>
-            f.t.action(internal.actions.pollFeeds.pollClaimedFeed, {
-              stateId: s._id,
-              generation: s.generation,
-            }),
-          ),
-        );
-        if (ready.length) await extra;
-        expect(maximum).toBe(4);
-        expect(active).toBe(4);
-        expect(network).toHaveBeenCalledTimes(4);
-      }
-    } finally {
-      for (const release of releases) release();
-      await Promise.all(pending);
-    }
-    expect(
-      await f.t.run((ctx) => ctx.db.query("articles").collect()),
-    ).toHaveLength(0);
-    if (change === "expired-run") await f.begin();
-    else await f.dispatch();
-    const ready = (await f.states()).filter((s) => s.leaseUntil && !s.started);
-    const finishing = ready.map((s) =>
-      f.t.action(internal.actions.pollFeeds.pollClaimedFeed, {
+      const extra = new Promise<void>((resolve) => {
+        extraStarted = resolve;
+      });
+      const later = new Promise<void>((resolve) => {
+        laterStarted = resolve;
+      });
+      let active = 0;
+      let maximum = 0;
+      const network = vi.fn(async (url: string) => {
+        active++;
+        maximum = Math.max(maximum, active);
+        const held = new Promise<void>((resolve) => {
+          releases.push(resolve);
+        });
+        if (releases.length === 4) initialStarted();
+        if (releases.length > 4) extraStarted();
+        if (releases.length === 8) laterStarted();
+        await held;
+        active--;
+        return new Response(xml(new URL(url).hostname));
+      });
+      vi.stubGlobal("fetch", network);
+      const first = (await f.states()).map((s) => ({
         stateId: s._id,
         generation: s.generation,
-      }),
-    );
-    try {
-      await later;
-      expect(active).toBe(4);
-      expect(maximum).toBe(4);
-    } finally {
-      for (const release of releases.slice(4)) release();
-      await Promise.all(finishing);
-    }
-    await f.dispatch();
-    expect(
-      await f.t.run((ctx) => ctx.db.query("articles").collect()),
-    ).toHaveLength(4);
-    expect(
-      (await f.t.run((ctx) => ctx.db.query("feedPollRuns").first()))?.active,
-    ).toBe(false);
-  });
+      }));
+      const pending = first.map((claim) =>
+        f.t.action(internal.actions.pollFeeds.pollClaimedFeed, claim),
+      );
+      try {
+        await initial;
+        // A duplicate delivery must not release the original delivery's slot.
+        await f.t.action(internal.actions.pollFeeds.pollClaimedFeed, first[0]);
+        for (const feedId of f.ids.slice(0, 4)) {
+          const before = await f.t.run((ctx) => ctx.db.get(feedId));
+          if (!before) throw new Error("Missing feed");
+          if (change === "pause")
+            await f.t.mutation(api.feeds.toggleActive, { feedId });
+          else if (change === "remove")
+            await f.t.mutation(api.feeds.remove, { feedId });
+          else if (change === "url")
+            await f.t.run(async (ctx) => {
+              if (!before) throw new Error("Missing feed");
+              const after = { ...before, url: "https://changed.example/rss" };
+              await ctx.db.patch(before._id, { url: after.url });
+              await invalidateFeedPoll(ctx, before, after);
+            });
+          else
+            await f.t.run(async (ctx) => {
+              const run = await ctx.db.query("feedPollRuns").first();
+              if (!run) throw new Error("Missing run");
+              await ctx.db.patch(run._id, { deadline: Date.now() - 1 });
+            });
+          // Public mutations explicitly invalidate today. Simulate the shared
+          // registry calling the hook again: neither call owns network settlement.
+          if (change !== "expired-run")
+            await f.t.run(async (ctx) => {
+              await invalidateFeedPoll(ctx, before, await ctx.db.get(feedId));
+            });
+          await f.dispatch();
+          const ready = (await f.states()).filter(
+            (s) => s.leaseUntil && !s.started,
+          );
+          pending.push(
+            ...ready.map((s) =>
+              f.t.action(internal.actions.pollFeeds.pollClaimedFeed, {
+                stateId: s._id,
+                generation: s.generation,
+              }),
+            ),
+          );
+          if (ready.length) await extra;
+          expect(maximum).toBe(4);
+          expect(active).toBe(4);
+          expect(network).toHaveBeenCalledTimes(4);
+        }
+      } finally {
+        for (const release of releases) release();
+        await Promise.all(pending);
+      }
+      expect(
+        await f.t.run((ctx) => ctx.db.query("articles").collect()),
+      ).toHaveLength(0);
+      if (change === "expired-run") await f.begin();
+      else await f.dispatch();
+      const ready = (await f.states()).filter(
+        (s) => s.leaseUntil && !s.started,
+      );
+      const finishing = ready.map((s) =>
+        f.t.action(internal.actions.pollFeeds.pollClaimedFeed, {
+          stateId: s._id,
+          generation: s.generation,
+        }),
+      );
+      try {
+        await later;
+        expect(active).toBe(4);
+        expect(maximum).toBe(4);
+      } finally {
+        for (const release of releases.slice(4)) release();
+        await Promise.all(finishing);
+      }
+      await f.dispatch();
+      expect(
+        await f.t.run((ctx) => ctx.db.query("articles").collect()),
+      ).toHaveLength(4);
+      expect(
+        (await f.t.run((ctx) => ctx.db.query("feedPollRuns").first()))?.active,
+      ).toBe(false);
+    },
+  );
 
   it("bounds late-starting network work by the reservation expiry before a lost-claim retry", async () => {
     const f = await fixture(8);
@@ -854,82 +854,81 @@ describe("durable global feed pool", () => {
     expect((await f.states())[0].etag).toBe('"committed"');
   });
 
-  it.each([
-    "pause",
-    "remove",
-    "url",
-    "foreign",
-  ])("fences item/error publication after %s", async (change) => {
-    const f = await fixture();
-    if (change === "pause")
-      await f.t.mutation(api.feeds.toggleActive, { feedId: f.ids[0] });
-    else if (change === "remove")
-      await f.t.mutation(api.feeds.remove, { feedId: f.ids[0] });
-    else
-      await f.t.run((ctx) =>
-        ctx.db.patch(
-          f.ids[0],
-          change === "url"
-            ? { url: "https://other.example/rss" }
-            : { userId: "foreign" },
-        ),
-      );
-    expect(
-      await f.t.mutation(internal.feedPolling.commitItems, {
-        ...f.claim,
-        batch: 0,
-        items: [entry()],
-      }),
-    ).toBe(false);
-    expect(
-      await f.t.mutation(internal.feedPolling.finish, {
-        ...f.claim,
-        error: "old",
-      }),
-    ).toBe(false);
-    expect(
-      await f.t.run((ctx) => ctx.db.query("articles").collect()),
-    ).toHaveLength(0);
-  });
-
-  it.each([
-    "disabled",
-    "deleting",
-    "removed",
-  ])("rejects a %s library at the private commit boundary", async (change) => {
-    const { t, readerLibraryId } = await secondReaderTest(modules);
-    await t.run((ctx) =>
-      ctx.db.insert("feeds", {
-        userId: readerLibraryId,
-        url: "https://private.example/rss",
-        title: "Private",
-        isActive: true,
-        createdAt: Date.now(),
-      }),
-    );
-    await t.mutation(internal.feedPolling.begin, { userId: readerLibraryId });
-    await t.mutation(internal.feedPolling.dispatch, {});
-    const state = await t.run((ctx) => ctx.db.query("feedPollStates").first());
-    if (!state) throw new Error("missing claim");
-    await t.run(async (ctx) => {
-      const reader = await ctx.db.query("readers").first();
-      if (!reader) throw new Error("missing reader");
-      if (change === "removed") await ctx.db.delete(reader._id);
+  it.each(["pause", "remove", "url", "foreign"])(
+    "fences item/error publication after %s",
+    async (change) => {
+      const f = await fixture();
+      if (change === "pause")
+        await f.t.mutation(api.feeds.toggleActive, { feedId: f.ids[0] });
+      else if (change === "remove")
+        await f.t.mutation(api.feeds.remove, { feedId: f.ids[0] });
       else
-        await ctx.db.patch(
-          reader._id,
-          change === "disabled" ? { status: "disabled" } : { deletingAt: 0 },
+        await f.t.run((ctx) =>
+          ctx.db.patch(
+            f.ids[0],
+            change === "url"
+              ? { url: "https://other.example/rss" }
+              : { userId: "foreign" },
+          ),
         );
-    });
-    expect(
-      await t.mutation(internal.feedPolling.commitItems, {
-        stateId: state._id,
-        generation: state.generation,
-        batch: 0,
-        items: [entry()],
-      }),
-    ).toBe(false);
-  });
+      expect(
+        await f.t.mutation(internal.feedPolling.commitItems, {
+          ...f.claim,
+          batch: 0,
+          items: [entry()],
+        }),
+      ).toBe(false);
+      expect(
+        await f.t.mutation(internal.feedPolling.finish, {
+          ...f.claim,
+          error: "old",
+        }),
+      ).toBe(false);
+      expect(
+        await f.t.run((ctx) => ctx.db.query("articles").collect()),
+      ).toHaveLength(0);
+    },
+  );
+
+  it.each(["disabled", "deleting", "removed"])(
+    "rejects a %s library at the private commit boundary",
+    async (change) => {
+      const { t, readerLibraryId } = await secondReaderTest(modules);
+      await t.run((ctx) =>
+        ctx.db.insert("feeds", {
+          userId: readerLibraryId,
+          url: "https://private.example/rss",
+          title: "Private",
+          isActive: true,
+          createdAt: Date.now(),
+        }),
+      );
+      await t.mutation(internal.feedPolling.begin, { userId: readerLibraryId });
+      await t.mutation(internal.feedPolling.dispatch, {});
+      const state = await t.run((ctx) =>
+        ctx.db.query("feedPollStates").first(),
+      );
+      if (!state) throw new Error("missing claim");
+      await t.run(async (ctx) => {
+        const reader = await ctx.db.query("readers").first();
+        if (!reader) throw new Error("missing reader");
+        if (change === "removed") await ctx.db.delete(reader._id);
+        else
+          await ctx.db.patch(
+            reader._id,
+            change === "disabled" ? { status: "disabled" } : { deletingAt: 0 },
+          );
+      });
+      expect(
+        await t.mutation(internal.feedPolling.commitItems, {
+          stateId: state._id,
+          generation: state.generation,
+          batch: 0,
+          items: [entry()],
+        }),
+      ).toBe(false);
+    },
+  );
 });
 
 describe("conditional representation commits", () => {
@@ -1057,30 +1056,29 @@ describe("conditional representation commits", () => {
     expect(feed?.lastError).toBe("Unexpected first-poll 304");
   });
 
-  it.each([
-    "malformed",
-    "oversized",
-    "declarations",
-  ])("reports %s feeds without publishing validators", async (kind) => {
-    const f = await fixture();
-    const body =
-      kind === "malformed"
-        ? "<rss><broken>"
-        : kind === "oversized"
-          ? "x".repeat(FEED_BODY_BYTES + 1)
-          : '<!DOCTYPE rss [<!ENTITY x "boom">]><rss/>';
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(
-        async () => new Response(body, { headers: { etag: "uncommitted" } }),
-      ),
-    );
-    await f.t.action(internal.actions.pollFeeds.pollClaimedFeed, f.claim);
-    expect(
-      (await f.t.run((ctx) => ctx.db.get(f.ids[0])))?.lastError,
-    ).toBeTruthy();
-    expect((await f.states())[0].etag).toBeUndefined();
-  });
+  it.each(["malformed", "oversized", "declarations"])(
+    "reports %s feeds without publishing validators",
+    async (kind) => {
+      const f = await fixture();
+      const body =
+        kind === "malformed"
+          ? "<rss><broken>"
+          : kind === "oversized"
+            ? "x".repeat(FEED_BODY_BYTES + 1)
+            : '<!DOCTYPE rss [<!ENTITY x "boom">]><rss/>';
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(
+          async () => new Response(body, { headers: { etag: "uncommitted" } }),
+        ),
+      );
+      await f.t.action(internal.actions.pollFeeds.pollClaimedFeed, f.claim);
+      expect(
+        (await f.t.run((ctx) => ctx.db.get(f.ids[0])))?.lastError,
+      ).toBeTruthy();
+      expect((await f.states())[0].etag).toBeUndefined();
+    },
+  );
 
   it("cancels a stalled streaming body at the shared network deadline", async () => {
     const controller = new AbortController();

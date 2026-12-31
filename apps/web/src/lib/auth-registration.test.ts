@@ -62,15 +62,15 @@ describe("registration feedback", () => {
   ] satisfies readonly {
     mode: "reader" | "owner";
     message: string;
-  }[])("gives $mode recovery instructions for an unknown failure", ({
-    mode,
-    message,
-  }) => {
-    expect(registrationFailure({ code: "UNKNOWN" }, mode)).toEqual({
-      field: null,
-      message,
-    });
-  });
+  }[])(
+    "gives $mode recovery instructions for an unknown failure",
+    ({ mode, message }) => {
+      expect(registrationFailure({ code: "UNKNOWN" }, mode)).toEqual({
+        field: null,
+        message,
+      });
+    },
+  );
 
   it("sends an existing account to sign-in", () => {
     expect(

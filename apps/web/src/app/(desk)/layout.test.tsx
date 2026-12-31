@@ -103,45 +103,44 @@ describe("Reading desk navigation", () => {
     applyTheme.mockClear();
   });
 
-  it.each([
-    "loading",
-    "empty",
-    "populated",
-  ])("keeps the shared navigation and reader theme when %s", async (status) => {
-    state.notes =
-      status === "loading"
-        ? undefined
-        : status === "empty"
-          ? []
-          : [
-              {
-                _id: "note1",
-                articleId: "article1",
-                selectedText: "A passage I saved",
-                content: "<p>My existing note</p>",
-                contentPlain: "My existing note",
-                createdAt: 1700000000000,
-              },
-            ];
-    const html = await renderReady(
-      <DeskLayout>
-        <NotesPage />
-      </DeskLayout>,
-    );
-    const header = html.match(/<header[\s\S]*?<\/header>/)?.[0] ?? "";
-    for (const path of ["/library", "/notes", "/reading"]) {
-      expect(header).toContain(`href="${path}"`);
-    }
-    expect(header).toContain('aria-current="page"');
-    expect(header.match(/aria-current="page"/g)).toHaveLength(1);
-    expect(applyTheme).toHaveBeenCalledWith({ theme: "ink" });
-    // Notes opens on the map; the list is one click away and keeps today's rows
-    if (status === "populated") {
-      const list = renderToStaticMarkup(<NotesList />);
-      expect(list).toContain("My existing note");
-      expect(list).toContain('href="/read/article1"');
-    }
-  });
+  it.each(["loading", "empty", "populated"])(
+    "keeps the shared navigation and reader theme when %s",
+    async (status) => {
+      state.notes =
+        status === "loading"
+          ? undefined
+          : status === "empty"
+            ? []
+            : [
+                {
+                  _id: "note1",
+                  articleId: "article1",
+                  selectedText: "A passage I saved",
+                  content: "<p>My existing note</p>",
+                  contentPlain: "My existing note",
+                  createdAt: 1700000000000,
+                },
+              ];
+      const html = await renderReady(
+        <DeskLayout>
+          <NotesPage />
+        </DeskLayout>,
+      );
+      const header = html.match(/<header[\s\S]*?<\/header>/)?.[0] ?? "";
+      for (const path of ["/library", "/notes", "/reading"]) {
+        expect(header).toContain(`href="${path}"`);
+      }
+      expect(header).toContain('aria-current="page"');
+      expect(header.match(/aria-current="page"/g)).toHaveLength(1);
+      expect(applyTheme).toHaveBeenCalledWith({ theme: "ink" });
+      // Notes opens on the map; the list is one click away and keeps today's rows
+      if (status === "populated") {
+        const list = renderToStaticMarkup(<NotesList />);
+        expect(list).toContain("My existing note");
+        expect(list).toContain('href="/read/article1"');
+      }
+    },
+  );
 
   it.each([
     ["/", HomePage],
@@ -180,24 +179,24 @@ describe("Reading desk navigation", () => {
     expect(header).not.toContain("github.com");
   });
 
-  it.each([
-    false,
-    true,
-  ])("shows four phone slots, with Readers only in the avatar menu (owner %s)", async (isOwner) => {
-    state.isOwner = isOwner;
-    const html = await renderReady(
-      <DeskLayout>
-        <NotesPage />
-      </DeskLayout>,
-    );
-    const mobile =
-      html.match(/<nav[^>]*mobile-app-nav[\s\S]*?<\/nav>/)?.[0] ?? "";
-    expect(mobile.match(/<a /g)).toHaveLength(3);
-    expect(mobile).toContain(">Search<");
-    expect(mobile).toContain("grid-cols-4");
-    expect(mobile).not.toContain('href="/readers"');
-    expect(mobile).not.toContain('href="/feeds"');
-  });
+  it.each([false, true])(
+    "shows four phone slots, with Readers only in the avatar menu (owner %s)",
+    async (isOwner) => {
+      state.isOwner = isOwner;
+      const html = await renderReady(
+        <DeskLayout>
+          <NotesPage />
+        </DeskLayout>,
+      );
+      const mobile =
+        html.match(/<nav[^>]*mobile-app-nav[\s\S]*?<\/nav>/)?.[0] ?? "";
+      expect(mobile.match(/<a /g)).toHaveLength(3);
+      expect(mobile).toContain(">Search<");
+      expect(mobile).toContain("grid-cols-4");
+      expect(mobile).not.toContain('href="/readers"');
+      expect(mobile).not.toContain('href="/feeds"');
+    },
+  );
 
   it("sends /saved to the Saved shelf", () => {
     let digest = "";

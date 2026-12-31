@@ -150,8 +150,10 @@ describe("topic search cache phases", () => {
   });
 
   it("rejects a late in-flight remote-invalidated result even while still mounted", async () => {
-    let resolve: (value: { matches: (typeof match)[]; more: boolean }) => void =
-      () => {};
+    let resolve: (value: {
+      matches: (typeof match)[];
+      more: boolean;
+    }) => void = () => {};
     mocks.post.mockImplementationOnce(
       () =>
         new Promise((done) => {
@@ -173,26 +175,28 @@ describe("topic search cache phases", () => {
     expect(mocks.post).toHaveBeenCalledTimes(2);
   });
 
-  it.each([
-    null,
-    "session-b",
-  ])("fences a delayed result across logout/switch to %s", async (session) => {
-    let resolve: (value: { matches: (typeof match)[]; more: boolean }) => void =
-      () => {};
-    mocks.post.mockImplementationOnce(
-      () =>
-        new Promise((done) => {
-          resolve = done;
-        }),
-    );
-    await render();
-    await tick();
-    mocks.session = session;
-    await render();
-    await act(async () => resolve({ matches: [match], more: false }));
-    expect(topicSearchCache.get("attention")).toBeUndefined();
-    expect(result.matches).toEqual([]);
-  });
+  it.each([null, "session-b"])(
+    "fences a delayed result across logout/switch to %s",
+    async (session) => {
+      let resolve: (value: {
+        matches: (typeof match)[];
+        more: boolean;
+      }) => void = () => {};
+      mocks.post.mockImplementationOnce(
+        () =>
+          new Promise((done) => {
+            resolve = done;
+          }),
+      );
+      await render();
+      await tick();
+      mocks.session = session;
+      await render();
+      await act(async () => resolve({ matches: [match], more: false }));
+      expect(topicSearchCache.get("attention")).toBeUndefined();
+      expect(result.matches).toEqual([]);
+    },
+  );
   it("never requests explanations for a disabled or invalidated list-only search", async () => {
     mocks.post.mockResolvedValue({ matches: [match], more: false });
     await render({ mode: "list", enabled: false });

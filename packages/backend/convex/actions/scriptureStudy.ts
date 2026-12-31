@@ -63,12 +63,12 @@ function referenceCoveredByRanges(
     const range = canonicalReference(rangeKey);
     return Boolean(
       range &&
-        range.bookId === reference.bookId &&
-        range.chapter === reference.chapter &&
-        range.endChapter === reference.endChapter &&
-        range.verse !== undefined &&
-        startVerse >= range.verse &&
-        endVerse <= (range.endVerse ?? range.verse),
+      range.bookId === reference.bookId &&
+      range.chapter === reference.chapter &&
+      range.endChapter === reference.endChapter &&
+      range.verse !== undefined &&
+      startVerse >= range.verse &&
+      endVerse <= (range.endVerse ?? range.verse),
     );
   });
 }

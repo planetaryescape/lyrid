@@ -26,14 +26,12 @@ describe("articleAddress", () => {
     );
   });
 
-  it.each([
-    "",
-    "upload:abc",
-    "text:note",
-    "not a link",
-  ])("has none for %j", (link) => {
-    expect(articleAddress(link)).toBeNull();
-  });
+  it.each(["", "upload:abc", "text:note", "not a link"])(
+    "has none for %j",
+    (link) => {
+      expect(articleAddress(link)).toBeNull();
+    },
+  );
 });
 
 describe("nearlyEqual", () => {

@@ -67,7 +67,9 @@ function ProviderRow({
       />
       <span>
         Allow {provider.name}
-        {provider.id === "openrouter" ? " and the model providers it uses" : ""}{" "}
+        {provider.id === "openrouter"
+          ? " and the model providers it uses"
+          : ""}{" "}
         to process my reading text, questions and relevant notes for answers,
         automatic annotations and narration preparation
         {provider.id !== "anthropic" && ", including indexing for search"}.{" "}

@@ -177,14 +177,15 @@ describe("AnnotationCard kinds", () => {
     ["question", "Question", "for you", "var(--kind-question)"],
   ] as const;
 
-  it.each(
-    kinds,
-  )("titles %s with its family and colour", async (type, name, family, color) => {
-    await render({ type });
-    expect(card()?.textContent).toContain(`${name} · ${family}`);
-    expect(card()?.style.getPropertyValue("--card-accent")).toBe(color);
-    expect(card()?.getAttribute("aria-label")).toBe(`${name} annotation`);
-  });
+  it.each(kinds)(
+    "titles %s with its family and colour",
+    async (type, name, family, color) => {
+      await render({ type });
+      expect(card()?.textContent).toContain(`${name} · ${family}`);
+      expect(card()?.style.getPropertyValue("--card-accent")).toBe(color);
+      expect(card()?.getAttribute("aria-label")).toBe(`${name} annotation`);
+    },
+  );
 
   it("puts the fallacy's name in the title", async () => {
     await render({ type: "fallacy", fallacyName: "false dilemma" });

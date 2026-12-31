@@ -129,32 +129,32 @@ it("prepares without provider work; two referenced Ask turns retain exact citati
   expect(JSON.stringify(ask(f.articleId, prepared)).length).toBeLessThan(500);
 });
 
-it.each([
-  undefined,
-  0,
-])("reuses exactly one stored version for article/unit %s, including concurrent tabs", async (unitIndex) => {
-  const f = await fixture(unitIndex);
-  const responses = await Promise.all([f.prepare(), f.prepare()]);
-  const [{ prepared: a }, { prepared: b }] = await Promise.all(
-    responses.map((r) => r.json()),
-  );
-  expect(a).toEqual(b);
-  expect(
-    await f.t.query(internal.preparedArticles.read, {
-      userId: "default_user",
-      articleId: f.articleId,
-      unitIndex,
-      reference: a,
-    }),
-  ).toEqual(f.paragraphs);
-  const rows = await f.t.run((ctx) =>
-    ctx.db.query("preparedArticles").collect(),
-  );
-  expect(rows).toHaveLength(1);
-  expect(rows[0].bytes).toBe(
-    new TextEncoder().encode(JSON.stringify(f.paragraphs)).byteLength,
-  );
-});
+it.each([undefined, 0])(
+  "reuses exactly one stored version for article/unit %s, including concurrent tabs",
+  async (unitIndex) => {
+    const f = await fixture(unitIndex);
+    const responses = await Promise.all([f.prepare(), f.prepare()]);
+    const [{ prepared: a }, { prepared: b }] = await Promise.all(
+      responses.map((r) => r.json()),
+    );
+    expect(a).toEqual(b);
+    expect(
+      await f.t.query(internal.preparedArticles.read, {
+        userId: "default_user",
+        articleId: f.articleId,
+        unitIndex,
+        reference: a,
+      }),
+    ).toEqual(f.paragraphs);
+    const rows = await f.t.run((ctx) =>
+      ctx.db.query("preparedArticles").collect(),
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0].bytes).toBe(
+      new TextEncoder().encode(JSON.stringify(f.paragraphs)).byteLength,
+    );
+  },
+);
 
 it("missing, superseded, source-changed and deleted refs are explicit misses with no provider work", async () => {
   const f = await fixture();

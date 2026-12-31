@@ -75,22 +75,22 @@ async function fixture(count = 70, owner = userId) {
 }
 
 describe("production paged vector proof", () => {
-  it.each([
-    "retained-one",
-    "retained-two",
-  ])("activates 81 canonical rows for disabled retained %s without rewriting them", async (owner) => {
-    const f = await fixture(81, owner);
-    const before = await f.t.run((ctx) => ctx.db.query("tags").collect());
-    expect((await f.complete())?.phase).toBe("complete");
-    expect(await f.t.run((ctx) => ctx.db.query("tags").collect())).toEqual(
-      before,
-    );
-    expect(
-      await f.t.mutation(internal.tags.verifyAndActivateVectors, {
-        userId: owner,
-      }),
-    ).toBe(true);
-  });
+  it.each(["retained-one", "retained-two"])(
+    "activates 81 canonical rows for disabled retained %s without rewriting them",
+    async (owner) => {
+      const f = await fixture(81, owner);
+      const before = await f.t.run((ctx) => ctx.db.query("tags").collect());
+      expect((await f.complete())?.phase).toBe("complete");
+      expect(await f.t.run((ctx) => ctx.db.query("tags").collect())).toEqual(
+        before,
+      );
+      expect(
+        await f.t.mutation(internal.tags.verifyAndActivateVectors, {
+          userId: owner,
+        }),
+      ).toBe(true);
+    },
+  );
 
   it("observes missing epoch as initial, including populated state; token and step retries never reset/recreate", async () => {
     const f = await fixture();
@@ -145,62 +145,65 @@ describe("production paged vector proof", () => {
     "vector ABA",
     "eligibility ABA",
     "behind cursor",
-  ])("invalidates on %s between transactions, requiring explicit restart", async (kind) => {
-    const f = await fixture();
-    const first = await f.begin();
-    if (!first) throw new Error("No proof");
-    const next = await f.step(first);
-    if (!next) throw new Error("No next proof");
-    await f.t.run(async (ctx) => {
-      const db = metadataTriggers.wrapDB(ctx).db;
-      const id = f.ids[kind === "behind cursor" ? 69 : 0];
-      switch (kind) {
-        case "insert":
-          await db.insert("tags", {
-            userId,
-            key: "aaa",
-            name: "Inserted",
-            aliases: [],
-            count: 0,
-            status: "active",
-            createdAt: 0,
-          });
-          break;
-        case "delete":
-          await db.delete(id);
-          break;
-        case "owner":
-          await db.patch(id, { userId: "missing-owner" });
-          break;
-        case "key":
-          await db.patch(id, { key: "renamed" });
-          break;
-        case "behind cursor":
-          await db.patch(id, { key: "aaa" });
-          break;
-        case "vector":
-          await db.patch(id, { embedding: [0, 1] });
-          break;
-        case "vector ABA":
-          await db.patch(id, { embedding: [0, 1] });
-          await db.patch(id, { embedding: [1, 0] });
-          break;
-        case "eligibility ABA":
-          await db.patch(id, { aliases: ["x".repeat(70_000)] });
-          await db.patch(id, { aliases: [] });
-          break;
-      }
-    });
-    expect((await f.step(next))?.phase).toBe("failed");
-    expect(
-      await f.t.query(internal.tags.vectorProofStatus, { userId }),
-    ).toMatchObject({ ready: false, changed: true });
-    expect(await f.step(next)).toBeNull();
-    expect(
-      await f.t.mutation(internal.tags.verifyAndActivateVectors, { userId }),
-    ).toBe(false);
-    expect((await f.complete(1))?.phase).toBe("complete");
-  });
+  ])(
+    "invalidates on %s between transactions, requiring explicit restart",
+    async (kind) => {
+      const f = await fixture();
+      const first = await f.begin();
+      if (!first) throw new Error("No proof");
+      const next = await f.step(first);
+      if (!next) throw new Error("No next proof");
+      await f.t.run(async (ctx) => {
+        const db = metadataTriggers.wrapDB(ctx).db;
+        const id = f.ids[kind === "behind cursor" ? 69 : 0];
+        switch (kind) {
+          case "insert":
+            await db.insert("tags", {
+              userId,
+              key: "aaa",
+              name: "Inserted",
+              aliases: [],
+              count: 0,
+              status: "active",
+              createdAt: 0,
+            });
+            break;
+          case "delete":
+            await db.delete(id);
+            break;
+          case "owner":
+            await db.patch(id, { userId: "missing-owner" });
+            break;
+          case "key":
+            await db.patch(id, { key: "renamed" });
+            break;
+          case "behind cursor":
+            await db.patch(id, { key: "aaa" });
+            break;
+          case "vector":
+            await db.patch(id, { embedding: [0, 1] });
+            break;
+          case "vector ABA":
+            await db.patch(id, { embedding: [0, 1] });
+            await db.patch(id, { embedding: [1, 0] });
+            break;
+          case "eligibility ABA":
+            await db.patch(id, { aliases: ["x".repeat(70_000)] });
+            await db.patch(id, { aliases: [] });
+            break;
+        }
+      });
+      expect((await f.step(next))?.phase).toBe("failed");
+      expect(
+        await f.t.query(internal.tags.vectorProofStatus, { userId }),
+      ).toMatchObject({ ready: false, changed: true });
+      expect(await f.step(next)).toBeNull();
+      expect(
+        await f.t.mutation(internal.tags.verifyAndActivateVectors, { userId }),
+      ).toBe(false);
+      expect((await f.complete(1))?.phase).toBe("complete");
+    },
+  );
 
   it("allows safe count/status/nearest writes with zero vector/source/state IO and safe alias changes", async () => {
     const f = await fixture();
@@ -246,23 +249,23 @@ describe("production paged vector proof", () => {
     expect(proof?.phase).toBe("complete");
   });
 
-  it.each([
-    "vectors",
-    "sources",
-  ])("keeps the epoch gate through the %s final phase", async (phase) => {
-    const f = await fixture();
-    let proof = await f.begin();
-    for (let i = 0; i < 100 && proof && proof.phase !== phase; i++)
-      proof = await f.step(proof);
-    expect(proof?.phase).toBe(phase);
-    if (!proof) throw new Error("Missing final proof");
-    await f.t.run(async (ctx) => {
-      const db = metadataTriggers.wrapDB(ctx).db;
-      await db.patch(f.ids[0], { embedding: [0, 1] });
-      await db.patch(f.ids[0], { embedding: [1, 0] });
-    });
-    expect((await f.step(proof))?.phase).toBe("failed");
-  });
+  it.each(["vectors", "sources"])(
+    "keeps the epoch gate through the %s final phase",
+    async (phase) => {
+      const f = await fixture();
+      let proof = await f.begin();
+      for (let i = 0; i < 100 && proof && proof.phase !== phase; i++)
+        proof = await f.step(proof);
+      expect(proof?.phase).toBe(phase);
+      if (!proof) throw new Error("Missing final proof");
+      await f.t.run(async (ctx) => {
+        const db = metadataTriggers.wrapDB(ctx).db;
+        await db.patch(f.ids[0], { embedding: [0, 1] });
+        await db.patch(f.ids[0], { embedding: [1, 0] });
+      });
+      expect((await f.step(proof))?.phase).toBe("failed");
+    },
+  );
 
   it("binds tokens to state identity and library even after purge/recreation", async () => {
     const f = await fixture(1);
@@ -390,61 +393,58 @@ describe("production paged vector proof", () => {
     );
   });
 
-  it.each([
-    "count",
-    "bytes",
-    "overflow",
-    "epoch",
-  ])("refuses unsupported %s before any proof", async (kind) => {
-    const f = await fixture(1);
-    await f.t.run(async (ctx) => {
-      const state = await vectorState(ctx, userId);
-      if (!state) throw new Error("Missing fixture");
-      await ctx.db.patch(
-        state._id,
-        kind === "count"
-          ? { count: 769 }
-          : kind === "bytes"
-            ? { vectorBytes: 8_000_001 }
-            : kind === "overflow"
-              ? { overflow: 1 }
-              : { epoch: Number.NaN },
-      );
-    });
-    expect(await f.begin()).toBeNull();
-  });
+  it.each(["count", "bytes", "overflow", "epoch"])(
+    "refuses unsupported %s before any proof",
+    async (kind) => {
+      const f = await fixture(1);
+      await f.t.run(async (ctx) => {
+        const state = await vectorState(ctx, userId);
+        if (!state) throw new Error("Missing fixture");
+        await ctx.db.patch(
+          state._id,
+          kind === "count"
+            ? { count: 769 }
+            : kind === "bytes"
+              ? { vectorBytes: 8_000_001 }
+              : kind === "overflow"
+                ? { overflow: 1 }
+                : { epoch: Number.NaN },
+        );
+      });
+      expect(await f.begin()).toBeNull();
+    },
+  );
 
-  it.each([
-    "vector",
-    "source",
-    "canonical",
-  ])("refuses physically large malformed %s within the proof reserve", async (kind) => {
-    const f = await fixture();
-    await f.t.run(async (ctx) => {
-      if (kind === "canonical")
-        await ctx.db.patch(f.ids[0], { description: "x".repeat(900_000) });
-      else if (kind === "vector") {
-        const row = await ctx.db.query("tagVectors").first();
-        if (row) await ctx.db.patch(row._id, { key: "x".repeat(900_000) });
-      } else {
-        const source = await ctx.db.query("tagVectorSources").first();
-        if (source)
-          await ctx.db.patch(source._id, { userId: "x".repeat(900_000) });
-      }
-    });
-    const proof = await f.begin();
-    if (!proof) throw new Error("Missing proof");
-    const measured = await f.t.run(async (ctx) => ({
-      result: await ctx.runMutation(internal.tags.stepVectorProof, {
-        userId,
-        token: proof.token,
-        expectedStep: proof.step,
-      }),
-      metrics: await ctx.meta.getTransactionMetrics(),
-    }));
-    expect(measured.result?.phase).toBe("failed");
-    expect(measured.metrics.bytesRead.used).toBeLessThan(8_000_000);
-  });
+  it.each(["vector", "source", "canonical"])(
+    "refuses physically large malformed %s within the proof reserve",
+    async (kind) => {
+      const f = await fixture();
+      await f.t.run(async (ctx) => {
+        if (kind === "canonical")
+          await ctx.db.patch(f.ids[0], { description: "x".repeat(900_000) });
+        else if (kind === "vector") {
+          const row = await ctx.db.query("tagVectors").first();
+          if (row) await ctx.db.patch(row._id, { key: "x".repeat(900_000) });
+        } else {
+          const source = await ctx.db.query("tagVectorSources").first();
+          if (source)
+            await ctx.db.patch(source._id, { userId: "x".repeat(900_000) });
+        }
+      });
+      const proof = await f.begin();
+      if (!proof) throw new Error("Missing proof");
+      const measured = await f.t.run(async (ctx) => ({
+        result: await ctx.runMutation(internal.tags.stepVectorProof, {
+          userId,
+          token: proof.token,
+          expectedStep: proof.step,
+        }),
+        metrics: await ctx.meta.getTransactionMetrics(),
+      }));
+      expect(measured.result?.phase).toBe("failed");
+      expect(measured.metrics.bytesRead.used).toBeLessThan(8_000_000);
+    },
+  );
 
   it("denies absent/deleting owners and in-flight deletion; empty proof takes three distinct one-paginate steps", async () => {
     const f = await fixture(0, "retained");

@@ -38,7 +38,7 @@ export function emptyCoverage(cells: number) {
 export function hasCell(bitmap: string, cell: number) {
   return Boolean(
     (Number.parseInt(bitmap[Math.floor(cell / 4)] ?? "0", 16) || 0) &
-      (1 << (cell % 4)),
+    (1 << (cell % 4)),
   );
 }
 export function addCell(bitmap: string, cell: number) {

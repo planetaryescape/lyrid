@@ -138,7 +138,7 @@ export const canDispatch = internalQuery({
     const article = await ctx.db.get("articles", args.articleId);
     return Boolean(
       article &&
-        (await annotationPublicationAllowed(ctx, article, args.generation)),
+      (await annotationPublicationAllowed(ctx, article, args.generation)),
     );
   },
 });

@@ -75,7 +75,7 @@ export async function downloadModel(
     }
     const hash = sha256.create();
     const buffer = new Uint8Array(Math.min(offset, 1_048_576));
-    for (let at = 0; at < offset; ) {
+    for (let at = 0; at < offset;) {
       controller.signal.throwIfAborted();
       const read = file.read(buffer.subarray(0, offset - at), { at });
       if (!read) throw new Error("storage");

@@ -27,9 +27,8 @@ export function DeleteAccount() {
     try {
       const deleted = await deleteMine({ confirmation: typed });
       notifyAccountDeleted(deleted);
-      await (readerId
-        ? deleteAccountOfflineData(readerId)
-        : signOutAndClearOffline()
+      await (
+        readerId ? deleteAccountOfflineData(readerId) : signOutAndClearOffline()
       ).catch(() => {});
     } catch (e) {
       setError(

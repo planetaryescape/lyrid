@@ -104,13 +104,13 @@ async function inspectItem(
   const existing = stored && (await withText(ctx, stored));
   let conflict = Boolean(
     (receipt && !existing) ||
-      (existing && existing.userId !== DEFAULT_USER_ID) ||
-      (byIdentity &&
-        byIdentity.guid === item.article.guid &&
-        byIdentity.readerDocumentId &&
-        byIdentity.readerDocumentId !== item.article.readerDocumentId) ||
-      (byReader && sameIdentity && byReader._id !== sameIdentity._id) ||
-      (existing && existing.content !== item.article.content),
+    (existing && existing.userId !== DEFAULT_USER_ID) ||
+    (byIdentity &&
+      byIdentity.guid === item.article.guid &&
+      byIdentity.readerDocumentId &&
+      byIdentity.readerDocumentId !== item.article.readerDocumentId) ||
+    (byReader && sameIdentity && byReader._id !== sameIdentity._id) ||
+    (existing && existing.content !== item.article.content),
   );
   const newHighlights: ArchiveItem["highlights"] = [];
   for (const highlight of item.highlights) {

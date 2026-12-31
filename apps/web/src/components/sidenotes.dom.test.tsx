@@ -1007,20 +1007,21 @@ describe("Sidenotes kinds", () => {
     ["question", "connection", "question", "for you"],
   ] as const;
 
-  it.each(
-    kinds,
-  )("draws %s with its family, label and colour", async (type, family, name, suffix) => {
-    await render(
-      <Article notes={[{ _id: "a1", type, content: "A short note." }]} />,
-    );
-    const label = q('[data-key="a:a1"] .sidenote-kind');
-    expect(label?.textContent).toBe(`${name} · ${suffix}`);
-    expect(label?.getAttribute("data-family")).toBe(family);
-    expect(label?.querySelector(".sidenote-dot")).not.toBeNull();
-    expect(
-      q('[data-key="a:a1"]')?.style.getPropertyValue("--kind-color"),
-    ).toMatch(/^var\(--kind-[a-z-]+\)$/);
-  });
+  it.each(kinds)(
+    "draws %s with its family, label and colour",
+    async (type, family, name, suffix) => {
+      await render(
+        <Article notes={[{ _id: "a1", type, content: "A short note." }]} />,
+      );
+      const label = q('[data-key="a:a1"] .sidenote-kind');
+      expect(label?.textContent).toBe(`${name} · ${suffix}`);
+      expect(label?.getAttribute("data-family")).toBe(family);
+      expect(label?.querySelector(".sidenote-dot")).not.toBeNull();
+      expect(
+        q('[data-key="a:a1"]')?.style.getPropertyValue("--kind-color"),
+      ).toMatch(/^var\(--kind-[a-z-]+\)$/);
+    },
+  );
 
   it("names a fallacy, and says a connection points into the library", async () => {
     await render(

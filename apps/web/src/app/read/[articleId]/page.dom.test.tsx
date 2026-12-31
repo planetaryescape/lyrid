@@ -45,11 +45,9 @@ vi.mock("framer-motion", async (importOriginal) => {
 });
 
 type Chapter = Pick<ReturnType<typeof useReadable>, "unitIndex">;
-const book = vi.hoisted(
-  (): Chapter => ({
-    unitIndex: null,
-  }),
-);
+const book = vi.hoisted((): Chapter => ({
+  unitIndex: null,
+}));
 const state = vi.hoisted(() => ({
   progress: 0,
   recordChapter: vi.fn(async () => {}),
@@ -858,26 +856,28 @@ it("connects Stop to the currently open answer rather than cancelling another st
   expect(state.stop).toHaveBeenCalledWith("active-answer");
 });
 
-it.each([
-  "phone",
-  "sidenotes",
-])("renders a hydrated unplaced summary definition in its readable pane on %s", async (mode) => {
-  state.marginMode = mode;
-  state.thread = {
-    id: "saved-summary",
-    mode: "define",
-    selection: "ascetic",
-    paragraphIndex: null,
-    summaryDefinition: true,
-    turns: [{ role: "assistant", content: "Practicing self-denial." }],
-    status: "done",
-  };
-  await act(async () => root.render(<ReadPage />));
-  expect(document.querySelectorAll("#fixture-stop")).toHaveLength(1);
-  expect(
-    document.querySelector("#fixture-stop")?.getAttribute("data-readable-pane"),
-  ).toBe("true");
-});
+it.each(["phone", "sidenotes"])(
+  "renders a hydrated unplaced summary definition in its readable pane on %s",
+  async (mode) => {
+    state.marginMode = mode;
+    state.thread = {
+      id: "saved-summary",
+      mode: "define",
+      selection: "ascetic",
+      paragraphIndex: null,
+      summaryDefinition: true,
+      turns: [{ role: "assistant", content: "Practicing self-denial." }],
+      status: "done",
+    };
+    await act(async () => root.render(<ReadPage />));
+    expect(document.querySelectorAll("#fixture-stop")).toHaveLength(1);
+    expect(
+      document
+        .querySelector("#fixture-stop")
+        ?.getAttribute("data-readable-pane"),
+    ).toBe("true");
+  },
+);
 
 it("suppresses floating Ask while word study owns the reader pane", async () => {
   state.bible = true;

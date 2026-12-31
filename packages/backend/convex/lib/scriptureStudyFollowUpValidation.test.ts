@@ -206,26 +206,29 @@ it.each([
     "GAL.5.13",
   ],
   ["unmarked preamble", "Unmarked text.\nGAL.5.13 Supplied text.", "GAL.5.13"],
-])("rejects %s even with matching source hashes", async (_case, excerpt, referenceKey) => {
-  const item = await evidence(excerpt, referenceKey);
-  await expect(
-    validateFollowUpAnswer({
-      answer: {
-        answer: "A cited answer.",
-        evidenceCoverage: "in_saved_sources",
-        evidenceIds: [item.evidenceId],
-      },
-      baseEvidence: [],
-      carriedEvidence: [],
-      additionalEvidence: [item],
-      sourceOutcomes: [
-        {
-          requestedReference: referenceKey,
-          referenceKey,
-          status: "retrieved",
+])(
+  "rejects %s even with matching source hashes",
+  async (_case, excerpt, referenceKey) => {
+    const item = await evidence(excerpt, referenceKey);
+    await expect(
+      validateFollowUpAnswer({
+        answer: {
+          answer: "A cited answer.",
+          evidenceCoverage: "in_saved_sources",
           evidenceIds: [item.evidenceId],
         },
-      ],
-    }),
-  ).rejects.toThrow("Invalid additional answer source.");
-});
+        baseEvidence: [],
+        carriedEvidence: [],
+        additionalEvidence: [item],
+        sourceOutcomes: [
+          {
+            requestedReference: referenceKey,
+            referenceKey,
+            status: "retrieved",
+            evidenceIds: [item.evidenceId],
+          },
+        ],
+      }),
+    ).rejects.toThrow("Invalid additional answer source.");
+  },
+);

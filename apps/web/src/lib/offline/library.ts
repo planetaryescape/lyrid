@@ -73,8 +73,8 @@ export function offlineUpNextRows(
     const reading = record.isBook
       ? Boolean(
           record.bookProgress &&
-            (record.bookProgress.unit >= 0 ||
-              record.bookProgress.finishedThrough >= 0),
+          (record.bookProgress.unit >= 0 ||
+            record.bookProgress.finishedThrough >= 0),
         )
       : Boolean(record.resume && record.resume.percent > 0);
     return {
@@ -218,8 +218,8 @@ export function offlineSuggestionsForWindow(
       if (requestedMinutes < 30 && unit.minutes > requestedMinutes) continue;
       const started = Boolean(
         record.bookProgress &&
-          (record.bookProgress.unit >= 0 ||
-            record.bookProgress.finishedThrough >= 0),
+        (record.bookProgress.unit >= 0 ||
+          record.bookProgress.finishedThrough >= 0),
       );
       offers.push({
         score: -Math.abs(unit.minutes - requestedMinutes) * 2 + 2,

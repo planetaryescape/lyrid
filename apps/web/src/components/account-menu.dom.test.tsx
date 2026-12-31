@@ -37,25 +37,23 @@ interface MenuFixture {
   subscriptions: string[];
 }
 
-const data = vi.hoisted(
-  (): MenuFixture => ({
-    reader: { isOwner: true, email: "owner@example.com", name: "Owner" },
-    readwise: {
-      connected: true,
-      syncedAt: Date.now() - 12 * 60_000,
-      error: null,
-    },
-    feeds: {
-      ready: true,
-      total: 1,
-      failed: 0,
-      failingTitle: null,
-      failingFeedId: null,
-    },
-    queryError: false,
-    subscriptions: [],
-  }),
-);
+const data = vi.hoisted((): MenuFixture => ({
+  reader: { isOwner: true, email: "owner@example.com", name: "Owner" },
+  readwise: {
+    connected: true,
+    syncedAt: Date.now() - 12 * 60_000,
+    error: null,
+  },
+  feeds: {
+    ready: true,
+    total: 1,
+    failed: 0,
+    failingTitle: null,
+    failingFeedId: null,
+  },
+  queryError: false,
+  subscriptions: [],
+}));
 
 vi.mock("convex/react", () => ({
   useQuery: (ref: Parameters<typeof getFunctionName>[0]) => {
@@ -331,40 +329,42 @@ describe("AccountMenu", () => {
     );
   });
 
-  it.each([
-    false,
-    true,
-  ])("keeps Sources reachable and an attention marker when the compact query throws (Readwise failure=%s)", async (readwiseFailed) => {
-    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
-    try {
-      data.queryError = true;
-      data.readwise.error = readwiseFailed ? "Readwise fixture failure" : null;
-      await render();
-      expect(trigger().getAttribute("aria-label")).toBe(
-        readwiseFailed
-          ? "Account, a source needs attention"
-          : "Account, source status unavailable",
-      );
-      await key(trigger(), "Enter");
-      expect(document.querySelector("[role=menu]")?.textContent).toContain(
-        readwiseFailed
-          ? "Readwise sync failed."
-          : "Source status unavailable. Open Sources to check.",
-      );
-      expect(labels()).toContain("Sources");
-      data.queryError = false;
-      data.readwise.error = null;
-      const retry = menuItems().find(
-        (item) => item.textContent === "Retry source status",
-      );
-      if (!retry) throw new Error("Missing status retry action");
-      await key(retry, "Enter");
-      expect(trigger().getAttribute("aria-label")).toBe("Account");
-      expect(container.querySelector("[data-source-status]")).toBeNull();
-    } finally {
-      errors.mockRestore();
-    }
-  });
+  it.each([false, true])(
+    "keeps Sources reachable and an attention marker when the compact query throws (Readwise failure=%s)",
+    async (readwiseFailed) => {
+      const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        data.queryError = true;
+        data.readwise.error = readwiseFailed
+          ? "Readwise fixture failure"
+          : null;
+        await render();
+        expect(trigger().getAttribute("aria-label")).toBe(
+          readwiseFailed
+            ? "Account, a source needs attention"
+            : "Account, source status unavailable",
+        );
+        await key(trigger(), "Enter");
+        expect(document.querySelector("[role=menu]")?.textContent).toContain(
+          readwiseFailed
+            ? "Readwise sync failed."
+            : "Source status unavailable. Open Sources to check.",
+        );
+        expect(labels()).toContain("Sources");
+        data.queryError = false;
+        data.readwise.error = null;
+        const retry = menuItems().find(
+          (item) => item.textContent === "Retry source status",
+        );
+        if (!retry) throw new Error("Missing status retry action");
+        await key(retry, "Enter");
+        expect(trigger().getAttribute("aria-label")).toBe("Account");
+        expect(container.querySelector("[data-source-status]")).toBeNull();
+      } finally {
+        errors.mockRestore();
+      }
+    },
+  );
 
   it("shows Readers to the owner only", async () => {
     await render();

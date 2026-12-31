@@ -37,29 +37,28 @@ it("sparse local tools preserve exactly the old prompt and original paragraph ci
   }
 });
 
-it.each([
-  "define",
-  "explain",
-  "simplify",
-] as const)("bounds %s for a near-limit paragraph while retaining its selected ending and original citation", (mode) => {
-  const text = `${"Earlier background. ".repeat(15_000).slice(0, 299_000)} selected ending`;
-  const body = {
-    mode,
-    title: "Fixture",
-    selection: "selected ending",
-    paragraphIndex: 149,
-    paragraphs: [text],
-    paragraphIndices: [149],
-  };
-  expect(JSON.stringify(body).length).toBeLessThan(300_000);
-  const parsed = companionRequestSchema.parse(body);
-  const prompt = buildCompanionPrompt(parsed).messages[0].content;
-  expect(prompt.length).toBeLessThan(LOCAL_PARAGRAPH_CHARS + 5000);
-  expect(prompt).toContain("background.");
-  expect(prompt).toContain("selected ending");
-  expect(prompt).not.toContain(text);
-  expect(prompt).toContain("¶150");
-});
+it.each(["define", "explain", "simplify"] as const)(
+  "bounds %s for a near-limit paragraph while retaining its selected ending and original citation",
+  (mode) => {
+    const text = `${"Earlier background. ".repeat(15_000).slice(0, 299_000)} selected ending`;
+    const body = {
+      mode,
+      title: "Fixture",
+      selection: "selected ending",
+      paragraphIndex: 149,
+      paragraphs: [text],
+      paragraphIndices: [149],
+    };
+    expect(JSON.stringify(body).length).toBeLessThan(300_000);
+    const parsed = companionRequestSchema.parse(body);
+    const prompt = buildCompanionPrompt(parsed).messages[0].content;
+    expect(prompt.length).toBeLessThan(LOCAL_PARAGRAPH_CHARS + 5000);
+    expect(prompt).toContain("background.");
+    expect(prompt).toContain("selected ending");
+    expect(prompt).not.toContain(text);
+    expect(prompt).toContain("¶150");
+  },
+);
 
 it("preserves ordinary 20k paragraphs verbatim", () => {
   const paragraphs = [

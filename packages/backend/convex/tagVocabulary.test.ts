@@ -263,52 +263,57 @@ describe("bounded private tag metadata", () => {
     expect(new Set(nodes.map((node) => node.tagId)).size).toBe(rows.length);
   });
 
-  it.each([
-    0, 50, 51,
-  ])("selects %i pending tags before hydration and preserves binary key batch order", async (count) => {
-    const f = await secondReaderTest(modules);
-    await f.t.run(async (ctx) => {
-      for (let i = 0; i < 70; i++)
-        await ctx.db.insert("tags", tag(`embedded-${i}`, 0));
-      for (let i = count - 1; i >= 0; i--)
-        await ctx.db.insert(
-          "tags",
-          tag(`pending-${String(i).padStart(3, "0")}`, 0, false),
+  it.each([0, 50, 51])(
+    "selects %i pending tags before hydration and preserves binary key batch order",
+    async (count) => {
+      const f = await secondReaderTest(modules);
+      await f.t.run(async (ctx) => {
+        for (let i = 0; i < 70; i++)
+          await ctx.db.insert("tags", tag(`embedded-${i}`, 0));
+        for (let i = count - 1; i >= 0; i--)
+          await ctx.db.insert(
+            "tags",
+            tag(`pending-${String(i).padStart(3, "0")}`, 0, false),
+          );
+        await ctx.db.insert("tags", {
+          ...tag("foreign", 0, false),
+          userId: f.readerLibraryId,
+        });
+      });
+      await migrate(f.t);
+      const batch = await f.t.query(internal.tags.missingEmbeddings, {
+        userId,
+      });
+      expect(batch.map((row) => row.text)).toEqual(
+        Array.from(
+          { length: Math.min(count, 50) },
+          (_, i) => `pending-${String(i).padStart(3, "0")}`,
+        ),
+      );
+      await f.t.run(async (ctx) => {
+        const db = new Proxy(ctx.db, {
+          get(target, property, receiver) {
+            if (property === "get")
+              return () => {
+                throw new Error("Missing batch must not hydrate tags");
+              };
+            if (property === "query")
+              return (...args: Parameters<typeof ctx.db.query>) => {
+                if (args[0] === "tags")
+                  throw new Error(
+                    "Missing batch must select metadata before vectors",
+                  );
+                return target.query(...args);
+              };
+            return Reflect.get(target, property, receiver);
+          },
+        });
+        expect(await missingVocabularyEmbeddings({ db }, userId)).toEqual(
+          batch,
         );
-      await ctx.db.insert("tags", {
-        ...tag("foreign", 0, false),
-        userId: f.readerLibraryId,
       });
-    });
-    await migrate(f.t);
-    const batch = await f.t.query(internal.tags.missingEmbeddings, { userId });
-    expect(batch.map((row) => row.text)).toEqual(
-      Array.from(
-        { length: Math.min(count, 50) },
-        (_, i) => `pending-${String(i).padStart(3, "0")}`,
-      ),
-    );
-    await f.t.run(async (ctx) => {
-      const db = new Proxy(ctx.db, {
-        get(target, property, receiver) {
-          if (property === "get")
-            return () => {
-              throw new Error("Missing batch must not hydrate tags");
-            };
-          if (property === "query")
-            return (...args: Parameters<typeof ctx.db.query>) => {
-              if (args[0] === "tags")
-                throw new Error(
-                  "Missing batch must select metadata before vectors",
-                );
-              return target.query(...args);
-            };
-          return Reflect.get(target, property, receiver);
-        },
-      });
-      expect(await missingVocabularyEmbeddings({ db }, userId)).toEqual(batch);
-    });
-  });
+    },
+  );
 
   it("does not lose inserts/renames behind a migration cursor or duplicate retried rows", async () => {
     const f = await secondReaderTest(modules);

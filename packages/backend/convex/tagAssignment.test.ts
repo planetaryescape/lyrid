@@ -149,37 +149,40 @@ describe("exact active direct assignment preflight", () => {
     "overflow",
     "unready",
     "oversized",
-  ])("falls back for %s without hydrating any canonical vectors", async (kind) => {
-    const f = await fixture();
-    await f.add("alpha", "active", ["alias"]);
-    await f.add("candidate", "candidate");
-    const proposals = [
-      { name: "alpha" },
-      { name: kind === "oversized" ? "x".repeat(4097) : kind },
-    ];
-    if (kind === "long") proposals.push({ name: "alpha" }, { name: "alpha" });
-    await f.t.run(async (ctx) => {
-      const state = await ctx.db
-        .query("tagVocabularyState")
-        .withIndex("by_userId", (q) => q.eq("userId", userId))
-        .unique();
-      if (!state) throw new Error("Missing state");
-      if (kind === "overflow") await ctx.db.patch(state._id, { overflow: 1 });
-      if (kind === "unready") await ctx.db.patch(state._id, { ready: false });
-      const db = new Proxy(ctx.db, {
-        get(target, property, receiver) {
-          if (property === "get")
-            return () => {
-              throw new Error("Speculative vector hydration");
-            };
-          return Reflect.get(target, property, receiver);
-        },
+  ])(
+    "falls back for %s without hydrating any canonical vectors",
+    async (kind) => {
+      const f = await fixture();
+      await f.add("alpha", "active", ["alias"]);
+      await f.add("candidate", "candidate");
+      const proposals = [
+        { name: "alpha" },
+        { name: kind === "oversized" ? "x".repeat(4097) : kind },
+      ];
+      if (kind === "long") proposals.push({ name: "alpha" }, { name: "alpha" });
+      await f.t.run(async (ctx) => {
+        const state = await ctx.db
+          .query("tagVocabularyState")
+          .withIndex("by_userId", (q) => q.eq("userId", userId))
+          .unique();
+        if (!state) throw new Error("Missing state");
+        if (kind === "overflow") await ctx.db.patch(state._id, { overflow: 1 });
+        if (kind === "unready") await ctx.db.patch(state._id, { ready: false });
+        const db = new Proxy(ctx.db, {
+          get(target, property, receiver) {
+            if (property === "get")
+              return () => {
+                throw new Error("Speculative vector hydration");
+              };
+            return Reflect.get(target, property, receiver);
+          },
+        });
+        expect(
+          await exactActiveAssignmentTags({ db }, userId, proposals),
+        ).toBeNull();
       });
-      expect(
-        await exactActiveAssignmentTags({ db }, userId, proposals),
-      ).toBeNull();
-    });
-  });
+    },
+  );
 
   it("has same-snapshot legacy outputs/counts for duplicates, MAX3 and alias fallback", async () => {
     const f = await fixture();

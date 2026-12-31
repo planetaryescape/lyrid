@@ -88,16 +88,16 @@ it("rejects the wrong range without losing good bytes", async () => {
   expect(file.close).toHaveBeenCalledOnce();
 });
 
-it.each([
-  "abcx",
-  "xyz",
-])("never publishes an invalid file (%s)", async (body) => {
-  const { run, request, text, progress } = setup();
-  request.mockResolvedValue(new Response(body));
-  await expect(run()).rejects.toThrow("verification");
-  expect(text()).toBe("");
-  expect(progress).not.toHaveBeenCalledWith(100);
-});
+it.each(["abcx", "xyz"])(
+  "never publishes an invalid file (%s)",
+  async (body) => {
+    const { run, request, text, progress } = setup();
+    request.mockResolvedValue(new Response(body));
+    await expect(run()).rejects.toThrow("verification");
+    expect(text()).toBe("");
+    expect(progress).not.toHaveBeenCalledWith(100);
+  },
+);
 it("detects a corrupted prefix before committing the last chunk", async () => {
   const { run, request, text } = setup("x");
   request.mockResolvedValue(

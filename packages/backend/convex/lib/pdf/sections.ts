@@ -74,7 +74,7 @@ export function splitText(text: string, max: number): string[] {
   for (const sentence of sentences) {
     if (sentence.length > max) {
       close();
-      for (let rest = sentence; rest.length > 0; ) {
+      for (let rest = sentence; rest.length > 0;) {
         let cut = Math.min(max, rest.length);
         if (cut < rest.length) {
           const space = rest.lastIndexOf(" ", cut);

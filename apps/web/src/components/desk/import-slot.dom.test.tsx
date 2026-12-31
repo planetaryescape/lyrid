@@ -136,29 +136,32 @@ describe("an imported PDF that becomes readable", () => {
   it.each([
     ["dismiss", "Couldn't dismiss this import"],
     ["busy", "Another upload is in progress"],
-  ] as const)("does not blame the previous book for a %s problem", (origin, heading) => {
-    const preview = {
-      title: "Previous Book",
-      author: "Previous Author",
-      fileName: "previous.epub",
-      format: "epub" as const,
-    };
-    view(ready, false, null, ready._id, preview, "Try again.", origin);
-    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
-      heading,
-    );
-    expect(document.body.textContent).not.toContain("Previous Book");
-    expect(document.body.textContent).not.toContain("Previous Author");
-    expect(document.body.textContent).not.toContain("Couldn't read this");
-    view(
-      { ...ready, status: "reading", format: "epub", title: undefined },
-      false,
-      null,
-      ready._id,
-      preview,
-    );
-    expect(document.querySelector("h2")?.textContent).toBe("Previous Book");
-  });
+  ] as const)(
+    "does not blame the previous book for a %s problem",
+    (origin, heading) => {
+      const preview = {
+        title: "Previous Book",
+        author: "Previous Author",
+        fileName: "previous.epub",
+        format: "epub" as const,
+      };
+      view(ready, false, null, ready._id, preview, "Try again.", origin);
+      expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+        heading,
+      );
+      expect(document.body.textContent).not.toContain("Previous Book");
+      expect(document.body.textContent).not.toContain("Previous Author");
+      expect(document.body.textContent).not.toContain("Couldn't read this");
+      view(
+        { ...ready, status: "reading", format: "epub", title: undefined },
+        false,
+        null,
+        ready._id,
+        preview,
+      );
+      expect(document.querySelector("h2")?.textContent).toBe("Previous Book");
+    },
+  );
   it("does not blame the book for an unexpected internal failure", () => {
     const identity = {
       title: `Book ${crypto.randomUUID()}`,
@@ -340,22 +343,22 @@ describe("an imported PDF that becomes readable", () => {
     expect(dismissals).toEqual([]);
     expect(document.body.textContent).toContain("Ready to read");
   });
-  it.each([
-    "checking",
-    "uploading",
-  ] as const)("shows the EPUB %s state before the server takes over", (stage) => {
-    view(ready, false, {
-      fileName: "book.epub",
-      format: "epub",
-      stage,
-      percent: 25,
-    });
-    expect(document.body.textContent).toContain("Reading in your EPUB");
-    expect(document.body.textContent).toContain(
-      stage === "checking" ? "Checking the file…" : "Uploading 25%",
-    );
-    expect(document.body.textContent).not.toContain("Ready to read");
-  });
+  it.each(["checking", "uploading"] as const)(
+    "shows the EPUB %s state before the server takes over",
+    (stage) => {
+      view(ready, false, {
+        fileName: "book.epub",
+        format: "epub",
+        stage,
+        percent: 25,
+      });
+      expect(document.body.textContent).toContain("Reading in your EPUB");
+      expect(document.body.textContent).toContain(
+        stage === "checking" ? "Checking the file…" : "Uploading 25%",
+      );
+      expect(document.body.textContent).not.toContain("Ready to read");
+    },
+  );
   it("opens the reader straight away when the reader is still waiting on the desk", () => {
     view(ready, true);
     expect(navigations).toEqual([`/read/${ready.articleId}`]);
@@ -387,18 +390,19 @@ describe("an imported PDF that becomes readable", () => {
   it.each([
     ["protected", "This file is protected and can't be read."],
     ["not_epub", "This file isn't a valid EPUB."],
-  ] satisfies ReadonlyArray<
-    readonly [NonNullable<Latest["failure"]>, string]
-  >)("renders the %s refusal safely for a legacy row", (failure, sentence) => {
-    view({ ...failed, failure }, true);
-    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
-      sentence,
-    );
-    expect(document.body.textContent).toContain(
-      "Nothing was added to your library.",
-    );
-    expect(navigations).toEqual([]);
-  });
+  ] satisfies ReadonlyArray<readonly [NonNullable<Latest["failure"]>, string]>)(
+    "renders the %s refusal safely for a legacy row",
+    (failure, sentence) => {
+      view({ ...failed, failure }, true);
+      expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+        sentence,
+      );
+      expect(document.body.textContent).toContain(
+        "Nothing was added to your library.",
+      );
+      expect(navigations).toEqual([]);
+    },
+  );
 
   it("keeps the unreadable fallback when no failure is present", () => {
     view({ ...failed, failure: undefined }, false);
@@ -478,29 +482,32 @@ describe("an imported PDF that becomes readable", () => {
     "unreadable",
     "too_long",
     "too_slow",
-  ] as const)("shows the EPUB %s refusal without opening the reader", (failure) => {
-    const identity = {
-      title: `Book ${crypto.randomUUID()}`,
-      author: `Author ${crypto.randomUUID()}`,
-      fileName: `${crypto.randomUUID()}.epub`,
-    };
-    view({ ...failed, ...identity, format: "epub", failure }, true);
-    expect(document.querySelector('[role="alert"] > p')?.textContent).toBe(
-      "Couldn't read this EPUB",
-    );
-    expect(document.querySelector("h2")?.textContent).toBe(identity.title);
-    expect(document.querySelector("[title]")?.textContent).toBe(
-      identity.fileName,
-    );
-    expect(
-      [...document.querySelectorAll("p")].some(
-        (node) => node.textContent === identity.author,
-      ),
-    ).toBe(true);
-    expect(document.body.textContent).toContain(
-      "Nothing was added to your library.",
-    );
-    expect(document.body.textContent).not.toContain("PDF");
-    expect(navigations).toEqual([]);
-  });
+  ] as const)(
+    "shows the EPUB %s refusal without opening the reader",
+    (failure) => {
+      const identity = {
+        title: `Book ${crypto.randomUUID()}`,
+        author: `Author ${crypto.randomUUID()}`,
+        fileName: `${crypto.randomUUID()}.epub`,
+      };
+      view({ ...failed, ...identity, format: "epub", failure }, true);
+      expect(document.querySelector('[role="alert"] > p')?.textContent).toBe(
+        "Couldn't read this EPUB",
+      );
+      expect(document.querySelector("h2")?.textContent).toBe(identity.title);
+      expect(document.querySelector("[title]")?.textContent).toBe(
+        identity.fileName,
+      );
+      expect(
+        [...document.querySelectorAll("p")].some(
+          (node) => node.textContent === identity.author,
+        ),
+      ).toBe(true);
+      expect(document.body.textContent).toContain(
+        "Nothing was added to your library.",
+      );
+      expect(document.body.textContent).not.toContain("PDF");
+      expect(navigations).toEqual([]);
+    },
+  );
 });

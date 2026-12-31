@@ -182,18 +182,21 @@ describe("narration.prepare", () => {
     "Table: Change, in percent.\nColumn headings: Region; 2025.\nRegion: North;",
     "2025: -0.5%.\nRegion: South; 2025: blank.",
     "Region: West; 2025: +3%.\nEnd of table.",
-  ])("prepares bounded table continuation chunks without demanding table wrappers: %j", async (text) => {
-    const f = await fixture();
-    await expect(
-      f.reader.action(prepare, { ...f.args, text, kind: "table" }),
-    ).resolves.toEqual({
-      text,
-      version: NARRATION_VERSION,
-    });
-    expect(JSON.parse(model.generate.mock.calls[0][0].prompt).source).toBe(
-      text,
-    );
-  });
+  ])(
+    "prepares bounded table continuation chunks without demanding table wrappers: %j",
+    async (text) => {
+      const f = await fixture();
+      await expect(
+        f.reader.action(prepare, { ...f.args, text, kind: "table" }),
+      ).resolves.toEqual({
+        text,
+        version: NARRATION_VERSION,
+      });
+      expect(JSON.parse(model.generate.mock.calls[0][0].prompt).source).toBe(
+        text,
+      );
+    },
+  );
 
   it("checks ownership before budgets, keys or generation", async () => {
     const f = await fixture();
@@ -242,21 +245,19 @@ describe("narration.prepare", () => {
     await expect(f.call()).resolves.toMatchObject({ text: TEXT });
   });
 
-  it.each([
-    "",
-    " \n",
-    "x".repeat(1001),
-    "😀".repeat(501),
-  ])("refuses invalid input before spend: %j", async (text) => {
-    const f = await fixture();
-    await expect(f.reader.action(prepare, { ...f.args, text })).rejects.toThrow(
-      RETRY,
-    );
-    expect(model.generate).not.toHaveBeenCalled();
-    expect(
-      await f.t.run((ctx) => ctx.db.query("readerLimits").collect()),
-    ).toEqual([]);
-  });
+  it.each(["", " \n", "x".repeat(1001), "😀".repeat(501)])(
+    "refuses invalid input before spend: %j",
+    async (text) => {
+      const f = await fixture();
+      await expect(
+        f.reader.action(prepare, { ...f.args, text }),
+      ).rejects.toThrow(RETRY);
+      expect(model.generate).not.toHaveBeenCalled();
+      expect(
+        await f.t.run((ctx) => ctx.db.query("readerLimits").collect()),
+      ).toEqual([]);
+    },
+  );
 
   it("accepts exactly 1000 UTF-16 source characters", async () => {
     const f = await fixture();
@@ -397,14 +398,17 @@ describe("narration.prepare", () => {
       edits: [{ original: "Dr.", replacement: "x".repeat(2001) }],
     },
     { edits: [{ original: "Mr.", replacement: "Mister" }] },
-  ])("rejects invalid output without raw fallback or repair retry: %j", async (object) => {
-    const f = await fixture();
-    model.generate.mockResolvedValueOnce({ object, modelId: "fixture" });
-    await expect(f.call()).rejects.toThrow(RETRY);
-    expect(model.generate).toHaveBeenCalledTimes(1);
-    await expect(f.call()).resolves.toMatchObject({ text: TEXT });
-    expect(model.generate).toHaveBeenCalledTimes(2);
-  });
+  ])(
+    "rejects invalid output without raw fallback or repair retry: %j",
+    async (object) => {
+      const f = await fixture();
+      model.generate.mockResolvedValueOnce({ object, modelId: "fixture" });
+      await expect(f.call()).rejects.toThrow(RETRY);
+      expect(model.generate).toHaveBeenCalledTimes(1);
+      await expect(f.call()).resolves.toMatchObject({ text: TEXT });
+      expect(model.generate).toHaveBeenCalledTimes(2);
+    },
+  );
 
   it("returns a safe Retry sentence and does not log raw errors, prose or keys", async () => {
     const f = await fixture();
@@ -422,23 +426,23 @@ describe("narration.prepare", () => {
     ).not.toMatch(/reader-only-fixture-key|Dr\. Reed|raw provider body/);
   });
 
-  it.each([
-    "delete",
-    "transfer",
-  ] as const)("rechecks ownership after generation: %s", async (change) => {
-    const f = await fixture();
-    model.generate.mockImplementationOnce(async () => {
-      await f.t.run((ctx) =>
-        change === "delete"
-          ? ctx.db.delete(f.articleId)
-          : ctx.db.patch(f.articleId, { userId: "default_user" }),
+  it.each(["delete", "transfer"] as const)(
+    "rechecks ownership after generation: %s",
+    async (change) => {
+      const f = await fixture();
+      model.generate.mockImplementationOnce(async () => {
+        await f.t.run((ctx) =>
+          change === "delete"
+            ? ctx.db.delete(f.articleId)
+            : ctx.db.patch(f.articleId, { userId: "default_user" }),
+        );
+        return { object: { edits: [] }, modelId: "fixture" };
+      });
+      await expect(f.call()).rejects.toThrow(
+        "This article isn't available for listening. Retry.",
       );
-      return { object: { edits: [] }, modelId: "fixture" };
-    });
-    await expect(f.call()).rejects.toThrow(
-      "This article isn't available for listening. Retry.",
-    );
-  });
+    },
+  );
 
   it("reuses a cached narration for a second reader without a key or model call", async () => {
     const f = await fixture();

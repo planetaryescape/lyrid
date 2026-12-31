@@ -63,11 +63,14 @@ export const backfill = internalMutation({
     if (!state) throw new Error("Missing fingerprint migration state");
     const { phase, cursor } = state;
     if (phase === "done") return { complete: true, retained: true };
-    const page = await (phase === "highlights"
-      ? ctx.db
-          .query("highlights")
-          .withIndex("by_userId", (q) => q.eq("userId", userId))
-      : ctx.db.query(phase).withIndex("by_user", (q) => q.eq("userId", userId))
+    const page = await (
+      phase === "highlights"
+        ? ctx.db
+            .query("highlights")
+            .withIndex("by_userId", (q) => q.eq("userId", userId))
+        : ctx.db
+            .query(phase)
+            .withIndex("by_user", (q) => q.eq("userId", userId))
     ).paginate({ cursor, numItems: 32, maximumBytesRead: 512 * 1024 });
     for (const row of page.page)
       await syncFingerprintSource(ctx, phase, null, row);

@@ -44,28 +44,25 @@ describe("touch feedback", () => {
     expect(vibrate).toHaveBeenCalledWith(8);
     expect(document.querySelector("input[switch]")).toBeNull();
   });
-  it.each([
-    "off",
-    "reduced motion",
-    "fine pointer",
-    "unsupported switch",
-  ])("does not toggle feedback for %s", async (mode) => {
-    const { touchFeedback } = await import("./interaction-feedback");
-    if (mode === "unsupported switch")
-      Reflect.deleteProperty(HTMLInputElement.prototype, "switch");
-    vi.stubGlobal("matchMedia", (query: string) => ({
-      matches:
-        query === "(prefers-reduced-motion: reduce)"
-          ? mode === "reduced motion"
-          : mode !== "fine pointer",
-    }));
-    touchFeedback({ haptics: mode !== "off", sound: false });
-    expect(document.querySelector("input[switch]")).toBeNull();
-  });
+  it.each(["off", "reduced motion", "fine pointer", "unsupported switch"])(
+    "does not toggle feedback for %s",
+    async (mode) => {
+      const { touchFeedback } = await import("./interaction-feedback");
+      if (mode === "unsupported switch")
+        Reflect.deleteProperty(HTMLInputElement.prototype, "switch");
+      vi.stubGlobal("matchMedia", (query: string) => ({
+        matches:
+          query === "(prefers-reduced-motion: reduce)"
+            ? mode === "reduced motion"
+            : mode !== "fine pointer",
+      }));
+      touchFeedback({ haptics: mode !== "off", sound: false });
+      expect(document.querySelector("input[switch]")).toBeNull();
+    },
+  );
   it("removes the switch on cleanup and can recreate it", async () => {
-    const { touchFeedback, disposeTouchFeedback } = await import(
-      "./interaction-feedback"
-    );
+    const { touchFeedback, disposeTouchFeedback } =
+      await import("./interaction-feedback");
     touchFeedback({ haptics: true, sound: false });
     expect(document.querySelectorAll("input[switch]")).toHaveLength(1);
     disposeTouchFeedback();

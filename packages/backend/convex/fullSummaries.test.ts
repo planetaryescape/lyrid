@@ -486,26 +486,23 @@ describe("full summary single flight", () => {
     expect(await f.state()).toMatchObject({ status: "complete" });
   });
 
-  it.each([
-    "content",
-    "contentHtml",
-    "title",
-    "author",
-    "url",
-  ] as const)("fences changed %s and same-time A→B→A with installed revision triggers", async (field) => {
-    const f = await fixture();
-    await f.save(undefined, "Old");
-    const c = await f.claim();
-    const old = await f.t.run((ctx) => ctx.db.get(f.articleId));
-    await f.t.run((ctx) =>
-      metadataContext(ctx).db.patch(f.articleId, { [field]: "Changed" }),
-    );
-    await f.t.run((ctx) =>
-      metadataContext(ctx).db.patch(f.articleId, { [field]: old?.[field] }),
-    );
-    expect(await f.save(c.run)).toBeNull();
-    expect((await f.rows())[0].gist).toBe("Old");
-  });
+  it.each(["content", "contentHtml", "title", "author", "url"] as const)(
+    "fences changed %s and same-time A→B→A with installed revision triggers",
+    async (field) => {
+      const f = await fixture();
+      await f.save(undefined, "Old");
+      const c = await f.claim();
+      const old = await f.t.run((ctx) => ctx.db.get(f.articleId));
+      await f.t.run((ctx) =>
+        metadataContext(ctx).db.patch(f.articleId, { [field]: "Changed" }),
+      );
+      await f.t.run((ctx) =>
+        metadataContext(ctx).db.patch(f.articleId, { [field]: old?.[field] }),
+      );
+      expect(await f.save(c.run)).toBeNull();
+      expect((await f.rows())[0].gist).toBe("Old");
+    },
+  );
 
   it("changed full representation tail, paragraph boundaries and title cannot join an active claim", async () => {
     const f = await fixture();
@@ -566,25 +563,25 @@ describe("full summary single flight", () => {
     expect((await f.rows())[0].gist).toBe("Current A");
   });
 
-  it.each([
-    "keep",
-    "pause",
-  ] as const)("retained article still generates after feed %s", async (operation) => {
-    const f = await fixture();
-    const feedId = await f.reader.mutation(api.feeds.add, {
-      url: "https://example.com/feed",
-      title: "Feed",
-    });
-    await f.t.run((ctx) =>
-      metadataContext(ctx).db.patch(f.articleId, { feedId }),
-    );
-    if (operation === "keep")
-      await f.reader.mutation(api.feeds.remove, { feedId, articles: "keep" });
-    else await f.reader.mutation(api.feeds.toggleActive, { feedId });
-    await f.request();
-    expect(model.generate).toHaveBeenCalledTimes(1);
-    expect((await f.rows())[0].gist).toBe("Current gist");
-  });
+  it.each(["keep", "pause"] as const)(
+    "retained article still generates after feed %s",
+    async (operation) => {
+      const f = await fixture();
+      const feedId = await f.reader.mutation(api.feeds.add, {
+        url: "https://example.com/feed",
+        title: "Feed",
+      });
+      await f.t.run((ctx) =>
+        metadataContext(ctx).db.patch(f.articleId, { feedId }),
+      );
+      if (operation === "keep")
+        await f.reader.mutation(api.feeds.remove, { feedId, articles: "keep" });
+      else await f.reader.mutation(api.feeds.toggleActive, { feedId });
+      await f.request();
+      expect(model.generate).toHaveBeenCalledTimes(1);
+      expect((await f.rows())[0].gist).toBe("Current gist");
+    },
+  );
 
   it("a waiter interrupted by deletion fails coherently without provider dispatch or late writes", async () => {
     const f = await fixture();
@@ -602,39 +599,38 @@ describe("full summary single flight", () => {
     expect(await f.rows()).toEqual([]);
   });
 
-  it.each([
-    "delete",
-    "transfer",
-    "library",
-  ] as const)("held provider cannot publish after %s", async (operation) => {
-    const f = await fixture();
-    const h = hold();
-    const running = f.request().then(
-      () => null,
-      (error) => error,
-    );
-    await h.started;
-    await f.t.run(async (ctx) => {
-      if (operation === "delete")
-        await metadataContext(ctx).db.delete(f.articleId);
-      if (operation === "transfer")
-        await metadataContext(ctx).db.patch(f.articleId, { userId: "other" });
-      if (operation === "library") {
-        const reader = await ctx.db
-          .query("readers")
-          .withIndex("by_libraryId", (q) =>
-            q.eq("libraryId", f.readerLibraryId),
-          )
-          .unique();
-        if (reader) await ctx.db.patch(reader._id, { status: "disabled" });
-      }
-    });
-    h.release();
-    expect(await running).toBeInstanceOf(Error);
-    expect(await f.rows()).toEqual([]);
-    expect(model.generate).toHaveBeenCalledTimes(1);
-    if (operation === "delete") expect(await f.state()).toBeNull();
-  });
+  it.each(["delete", "transfer", "library"] as const)(
+    "held provider cannot publish after %s",
+    async (operation) => {
+      const f = await fixture();
+      const h = hold();
+      const running = f.request().then(
+        () => null,
+        (error) => error,
+      );
+      await h.started;
+      await f.t.run(async (ctx) => {
+        if (operation === "delete")
+          await metadataContext(ctx).db.delete(f.articleId);
+        if (operation === "transfer")
+          await metadataContext(ctx).db.patch(f.articleId, { userId: "other" });
+        if (operation === "library") {
+          const reader = await ctx.db
+            .query("readers")
+            .withIndex("by_libraryId", (q) =>
+              q.eq("libraryId", f.readerLibraryId),
+            )
+            .unique();
+          if (reader) await ctx.db.patch(reader._id, { status: "disabled" });
+        }
+      });
+      h.release();
+      expect(await running).toBeInstanceOf(Error);
+      expect(await f.rows()).toEqual([]);
+      expect(model.generate).toHaveBeenCalledTimes(1);
+      if (operation === "delete") expect(await f.state()).toBeNull();
+    },
+  );
 
   it("wait timeout does not release or redispatch, and explicit requests still join", async () => {
     const f = await fixture();

@@ -706,48 +706,52 @@ describe("generated edge single flight", () => {
     "parent-delete",
     "node-delete",
     "library-delete",
-  ])("held action rejects stale %s publication and returns no fabricated reason", async (change) => {
-    const f = await fixture();
-    if (change === "tail")
-      await f.t.run((ctx) =>
-        ctx.db.patch(f.a, { contentPlain: `${"😀".repeat(650)} A` }),
-      );
-    const h = hold();
-    const first = f.explain();
-    const failure = expect(first).rejects.toThrow();
-    await h.started;
-    await f.t.run(async (ctx) => {
-      const db = metadataContext(ctx).db;
-      if (change === "text") await db.patch(f.a, { contentPlain: "Changed" });
+  ])(
+    "held action rejects stale %s publication and returns no fabricated reason",
+    async (change) => {
+      const f = await fixture();
       if (change === "tail")
-        await db.patch(f.a, { contentPlain: `${"😀".repeat(650)} B` });
-      if (change === "title") await db.patch(f.articleA, { title: "Changed" });
-      if (change === "routing")
-        await db.insert("userSettings", {
-          userId: f.readerLibraryId,
-          quickModel: "openrouter:openai/gpt-4.1-mini",
-          updatedAt: Date.now(),
-        });
-      if (change === "owner")
-        await db.patch(f.articleA, { userId: "another-reader" });
-      if (change === "parent-delete") await db.delete(f.articleA);
-      if (change === "node-delete") await db.delete(f.a);
-      if (change === "library-delete") {
-        const reader = await db
-          .query("readers")
-          .withIndex("by_libraryId", (q) =>
-            q.eq("libraryId", f.readerLibraryId),
-          )
-          .unique();
-        if (!reader) throw new Error("Missing reader");
-        await db.patch(reader._id, { deletingAt: Date.now() });
-      }
-    });
-    h.release();
-    await failure;
-    expect(await f.reasons()).toEqual([]);
-    expect(model.generate).toHaveBeenCalledTimes(1);
-  });
+        await f.t.run((ctx) =>
+          ctx.db.patch(f.a, { contentPlain: `${"😀".repeat(650)} A` }),
+        );
+      const h = hold();
+      const first = f.explain();
+      const failure = expect(first).rejects.toThrow();
+      await h.started;
+      await f.t.run(async (ctx) => {
+        const db = metadataContext(ctx).db;
+        if (change === "text") await db.patch(f.a, { contentPlain: "Changed" });
+        if (change === "tail")
+          await db.patch(f.a, { contentPlain: `${"😀".repeat(650)} B` });
+        if (change === "title")
+          await db.patch(f.articleA, { title: "Changed" });
+        if (change === "routing")
+          await db.insert("userSettings", {
+            userId: f.readerLibraryId,
+            quickModel: "openrouter:openai/gpt-4.1-mini",
+            updatedAt: Date.now(),
+          });
+        if (change === "owner")
+          await db.patch(f.articleA, { userId: "another-reader" });
+        if (change === "parent-delete") await db.delete(f.articleA);
+        if (change === "node-delete") await db.delete(f.a);
+        if (change === "library-delete") {
+          const reader = await db
+            .query("readers")
+            .withIndex("by_libraryId", (q) =>
+              q.eq("libraryId", f.readerLibraryId),
+            )
+            .unique();
+          if (!reader) throw new Error("Missing reader");
+          await db.patch(reader._id, { deletingAt: Date.now() });
+        }
+      });
+      h.release();
+      await failure;
+      expect(await f.reasons()).toEqual([]);
+      expect(model.generate).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it("selected vault passages canonicalize with their keys and incompatible passages fence held output", async () => {
     const f = await fixture();

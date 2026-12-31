@@ -35,26 +35,27 @@ it.each(formats)("expires a reading %s import only once", async (format) => {
 
 const terminalStatuses = ["ready", "failed"] as const;
 
-it.each(
-  terminalStatuses,
-)("does not expire an EPUB that is already %s", async (status) => {
-  const { t } = await secondReaderTest(modules);
-  const { importId, storageId } = await t.run(async (ctx) => {
-    const storageId = await ctx.storage.store(new Blob(["generated"]));
-    const importId = await ctx.db.insert("documentImports", {
-      userId: "default_user",
-      storageId,
-      fileName: "generated.epub",
-      format: "epub",
-      status,
-      step: "text",
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
+it.each(terminalStatuses)(
+  "does not expire an EPUB that is already %s",
+  async (status) => {
+    const { t } = await secondReaderTest(modules);
+    const { importId, storageId } = await t.run(async (ctx) => {
+      const storageId = await ctx.storage.store(new Blob(["generated"]));
+      const importId = await ctx.db.insert("documentImports", {
+        userId: "default_user",
+        storageId,
+        fileName: "generated.epub",
+        format: "epub",
+        status,
+        step: "text",
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      });
+      return { importId, storageId };
     });
-    return { importId, storageId };
-  });
-  const before = await t.run((ctx) => ctx.db.get(importId));
-  await t.mutation(internal.documentImports.expire, { importId });
-  expect(await t.run((ctx) => ctx.db.get(importId))).toEqual(before);
-  expect(await t.run((ctx) => ctx.db.system.get(storageId))).not.toBeNull();
-});
+    const before = await t.run((ctx) => ctx.db.get(importId));
+    await t.mutation(internal.documentImports.expire, { importId });
+    expect(await t.run((ctx) => ctx.db.get(importId))).toEqual(before);
+    expect(await t.run((ctx) => ctx.db.system.get(storageId))).not.toBeNull();
+  },
+);

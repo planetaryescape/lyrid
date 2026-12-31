@@ -109,24 +109,22 @@ export function groupLookups(rows: LookupRow[]): Entry[] {
       letter: letterOf(key),
       senses: group
         .sort((a, b) => a.createdAt - b.createdAt || a._id.localeCompare(b._id))
-        .map(
-          (row): Sense => ({
-            id: row._id,
-            ...splitSense(row.sense),
-            sentence: row.sentence,
-            articleTitle: row.articleTitle,
-            articleGone: row.articleGone,
-            href: row.articleGone
-              ? null
-              : readLink(
-                  row.articleId,
-                  row.sentence,
-                  row.paragraphIndex,
-                  row.unitIndex,
-                ),
-            createdAt: row.createdAt,
-          }),
-        ),
+        .map((row): Sense => ({
+          id: row._id,
+          ...splitSense(row.sense),
+          sentence: row.sentence,
+          articleTitle: row.articleTitle,
+          articleGone: row.articleGone,
+          href: row.articleGone
+            ? null
+            : readLink(
+                row.articleId,
+                row.sentence,
+                row.paragraphIndex,
+                row.unitIndex,
+              ),
+          createdAt: row.createdAt,
+        })),
     }))
     .sort((a, b) => {
       const folded = foldAccents(a.key);

@@ -207,19 +207,20 @@ describe("bounded exact sequential assignment", () => {
     );
   });
 
-  it.each([
-    0.9, 0.8, 0.799, 0.899,
-  ])("preserves exact threshold %s and near-miss linking", async (score) => {
-    const result = await equivalent(
-      [{ key: "visible", embedding: [1, 0] }],
-      [
-        { name: "new", embedding: [score, Math.sqrt(1 - score ** 2)] },
-        { name: "new" },
-      ],
-    );
-    expect(result.links).toHaveLength(score >= 0.8 && score < 0.9 ? 2 : 1);
-    expect(result.rows).toHaveLength(score >= 0.9 ? 1 : 2);
-  });
+  it.each([0.9, 0.8, 0.799, 0.899])(
+    "preserves exact threshold %s and near-miss linking",
+    async (score) => {
+      const result = await equivalent(
+        [{ key: "visible", embedding: [1, 0] }],
+        [
+          { name: "new", embedding: [score, Math.sqrt(1 - score ** 2)] },
+          { name: "new" },
+        ],
+      );
+      expect(result.links).toHaveLength(score >= 0.8 && score < 0.9 ? 2 : 1);
+      expect(result.rows).toHaveLength(score >= 0.9 ? 1 : 2);
+    },
+  );
 
   it("shares exact cosine ties, ragged/zero/missing and first NaN behavior", async () => {
     await equivalent(

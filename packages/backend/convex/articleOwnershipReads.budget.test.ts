@@ -190,26 +190,26 @@ describe("ownership-only physical article reads", () => {
     expect(result.activeTimeMs).toBe(60_000);
     expect(result.readsPartial).toBe(false);
   });
-  it.each([
-    "summary",
-    "reflection",
-  ] as const)("reads an existing small %s with a near-limit source under 64 KB", async (kind) => {
-    const f = await fixture();
-    const row = await f.client.run(async (ctx) =>
-      kind === "summary"
-        ? await ctx.runQuery(
-            api.summaries.getByArticle,
-            { articleId: f.articleId },
-            smallRead,
-          )
-        : await ctx.runQuery(
-            api.reflections.getByArticle,
-            { articleId: f.articleId },
-            smallRead,
-          ),
-    );
-    expect(row?._id).toBe(kind === "summary" ? f.summaryId : f.reflectionId);
-  });
+  it.each(["summary", "reflection"] as const)(
+    "reads an existing small %s with a near-limit source under 64 KB",
+    async (kind) => {
+      const f = await fixture();
+      const row = await f.client.run(async (ctx) =>
+        kind === "summary"
+          ? await ctx.runQuery(
+              api.summaries.getByArticle,
+              { articleId: f.articleId },
+              smallRead,
+            )
+          : await ctx.runQuery(
+              api.reflections.getByArticle,
+              { articleId: f.articleId },
+              smallRead,
+            ),
+      );
+      expect(row?._id).toBe(kind === "summary" ? f.summaryId : f.reflectionId);
+    },
+  );
   it("serves actual public summary/reflection/preview/progress/header reads under 64 KB; full source authorization cannot fit", async () => {
     const f = await fixture();
     const sizes = await f.t.run(async (ctx) => {

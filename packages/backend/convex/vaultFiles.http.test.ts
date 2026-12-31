@@ -20,25 +20,25 @@ const chunk = (userId: string, filePath: string) => ({
 });
 
 describe("vault hash HTTP authentication and compatibility", () => {
-  it.each([
-    "/api/vault/hashes",
-    "/api/vault/hashes?protocol=2",
-  ])("rejects missing/wrong/unconfigured API keys at %s", async (path) => {
-    const t = convexTest({ schema, modules });
-    vi.stubEnv("VAULT_INDEXER_API_KEY", key);
-    for (const requestHeaders of [
-      new Headers(),
-      new Headers({ Authorization: "Bearer incorrect" }),
-    ]) {
-      const response = await t.fetch(path, { headers: requestHeaders });
-      expect(response.status).toBe(401);
-      expect(await response.text()).toBe("Unauthorized");
-    }
-    vi.stubEnv("VAULT_INDEXER_API_KEY", "");
-    expect((await t.fetch(path, { headers })).status).toBe(401);
-    vi.stubEnv("VAULT_INDEXER_API_KEY", undefined);
-    expect((await t.fetch(path, { headers })).status).toBe(401);
-  });
+  it.each(["/api/vault/hashes", "/api/vault/hashes?protocol=2"])(
+    "rejects missing/wrong/unconfigured API keys at %s",
+    async (path) => {
+      const t = convexTest({ schema, modules });
+      vi.stubEnv("VAULT_INDEXER_API_KEY", key);
+      for (const requestHeaders of [
+        new Headers(),
+        new Headers({ Authorization: "Bearer incorrect" }),
+      ]) {
+        const response = await t.fetch(path, { headers: requestHeaders });
+        expect(response.status).toBe(401);
+        expect(await response.text()).toBe("Unauthorized");
+      }
+      vi.stubEnv("VAULT_INDEXER_API_KEY", "");
+      expect((await t.fetch(path, { headers })).status).toBe(401);
+      vi.stubEnv("VAULT_INDEXER_API_KEY", undefined);
+      expect((await t.fetch(path, { headers })).status).toBe(401);
+    },
+  );
 
   it("serves old and paginated contracts through the actual authenticated route before/after backfill", async () => {
     vi.stubEnv("VAULT_INDEXER_API_KEY", key);

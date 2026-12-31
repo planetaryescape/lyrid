@@ -808,75 +808,75 @@ describe("EPUB reading content", () => {
 });
 
 describe("EPUB list splitting and diagnostics", () => {
-  it.each([
-    "ol",
-    "ul",
-  ])("splits a generated 14208-word %s without losing text, items, markup, anchors or spans", (tag) => {
-    const paragraphs = Array.from(
-      { length: 96 },
-      (_, index) => `${`entry${index} `.repeat(146)}emphasized jump`,
-    );
-    const body = `<${tag} id="list"${tag === "ol" ? ' start="7" type="a"' : ""}>${paragraphs.map((_, index) => `<li id="item-${index}">${`entry${index} `.repeat(146)}<em><strong>emphasized</strong></em> <a href="#item-95">jump</a></li>`).join("\n  ")}</${tag}>`;
-    const book = parsed(fixture({ bodies: [body] }));
-    expect(book.units).toHaveLength(4);
-    expect(book.spine[0]?.text).toBe(paragraphs.join("\n"));
-    expect(book.units.reduce((sum, unit) => sum + unit.wordCount, 0)).toBe(
-      14208,
-    );
-    expect(book.units.map((unit) => unit.content).join("\n")).toBe(
-      paragraphs.join("\n"),
-    );
-    const html = book.units.map((unit) => unit.contentHtml).join("");
-    expect(
-      Array.from(html.matchAll(/<li id="epub-0-item-(\d+)"/gu), (match) =>
-        Number(match[1]),
-      ),
-    ).toEqual(Array.from({ length: 96 }, (_, index) => index));
-    expect(html.match(/id="epub-0-list"/gu)).toHaveLength(1);
-    expect(html.match(/<em><strong>emphasized<\/strong><\/em>/gu)).toHaveLength(
-      96,
-    );
-    expect(html.match(/href="\?unit=3#epub-0-item-95"/gu)).toHaveLength(96);
-    if (tag === "ol") {
+  it.each(["ol", "ul"])(
+    "splits a generated 14208-word %s without losing text, items, markup, anchors or spans",
+    (tag) => {
+      const paragraphs = Array.from(
+        { length: 96 },
+        (_, index) => `${`entry${index} `.repeat(146)}emphasized jump`,
+      );
+      const body = `<${tag} id="list"${tag === "ol" ? ' start="7" type="a"' : ""}>${paragraphs.map((_, index) => `<li id="item-${index}">${`entry${index} `.repeat(146)}<em><strong>emphasized</strong></em> <a href="#item-95">jump</a></li>`).join("\n  ")}</${tag}>`;
+      const book = parsed(fixture({ bodies: [body] }));
+      expect(book.units).toHaveLength(4);
+      expect(book.spine[0]?.text).toBe(paragraphs.join("\n"));
+      expect(book.units.reduce((sum, unit) => sum + unit.wordCount, 0)).toBe(
+        14208,
+      );
+      expect(book.units.map((unit) => unit.content).join("\n")).toBe(
+        paragraphs.join("\n"),
+      );
+      const html = book.units.map((unit) => unit.contentHtml).join("");
+      expect(
+        Array.from(html.matchAll(/<li id="epub-0-item-(\d+)"/gu), (match) =>
+          Number(match[1]),
+        ),
+      ).toEqual(Array.from({ length: 96 }, (_, index) => index));
+      expect(html.match(/id="epub-0-list"/gu)).toHaveLength(1);
+      expect(
+        html.match(/<em><strong>emphasized<\/strong><\/em>/gu),
+      ).toHaveLength(96);
+      expect(html.match(/href="\?unit=3#epub-0-item-95"/gu)).toHaveLength(96);
+      if (tag === "ol") {
+        expect(
+          Array.from(html.matchAll(/<ol[^>]* start="(\d+)"/gu), (match) =>
+            Number(match[1]),
+          ),
+        ).toEqual([7, 34, 61, 88]);
+        expect(html.match(/type="a"/gu)).toHaveLength(4);
+      }
+      for (const unit of book.units) {
+        expect(unit.wordCount).toBeLessThanOrEqual(EPUB_LIMITS.unitWords);
+        expect(
+          new TextEncoder().encode(unit.contentHtml + unit.content).length,
+        ).toBeLessThanOrEqual(EPUB_LIMITS.unitBytes);
+        expect(unit.content).toBe(
+          unit.sourceSpans
+            .map((span) =>
+              book.spine[span.spineIndex]?.text.slice(span.start, span.end),
+            )
+            .join("\n\n"),
+        );
+      }
+    },
+  );
+
+  it.each([false, true])(
+    "continues reversed numbering and explicit li resets, explicit start=%s",
+    (explicit) => {
+      const body = `<ol reversed="reversed" type="I"${explicit ? ' start="100"' : ""}>${Array.from({ length: 5 }, (_, index) => `<li${index === 2 ? ' value="50"' : ""}>${`item${index} `.repeat(1500)}</li>`).join("")}</ol>`;
+      const book = parsed(fixture({ bodies: [body] }));
+      const html = book.units.map((unit) => unit.contentHtml).join("");
+      expect(book.units).toHaveLength(3);
       expect(
         Array.from(html.matchAll(/<ol[^>]* start="(\d+)"/gu), (match) =>
           Number(match[1]),
         ),
-      ).toEqual([7, 34, 61, 88]);
-      expect(html.match(/type="a"/gu)).toHaveLength(4);
-    }
-    for (const unit of book.units) {
-      expect(unit.wordCount).toBeLessThanOrEqual(EPUB_LIMITS.unitWords);
-      expect(
-        new TextEncoder().encode(unit.contentHtml + unit.content).length,
-      ).toBeLessThanOrEqual(EPUB_LIMITS.unitBytes);
-      expect(unit.content).toBe(
-        unit.sourceSpans
-          .map((span) =>
-            book.spine[span.spineIndex]?.text.slice(span.start, span.end),
-          )
-          .join("\n\n"),
-      );
-    }
-  });
-
-  it.each([
-    false,
-    true,
-  ])("continues reversed numbering and explicit li resets, explicit start=%s", (explicit) => {
-    const body = `<ol reversed="reversed" type="I"${explicit ? ' start="100"' : ""}>${Array.from({ length: 5 }, (_, index) => `<li${index === 2 ? ' value="50"' : ""}>${`item${index} `.repeat(1500)}</li>`).join("")}</ol>`;
-    const book = parsed(fixture({ bodies: [body] }));
-    const html = book.units.map((unit) => unit.contentHtml).join("");
-    expect(book.units).toHaveLength(3);
-    expect(
-      Array.from(html.matchAll(/<ol[^>]* start="(\d+)"/gu), (match) =>
-        Number(match[1]),
-      ),
-    ).toEqual([explicit ? 100 : 5, 50, 48]);
-    expect(html.match(/reversed="reversed"/gu)).toHaveLength(3);
-    expect(html.match(/type="I"/gu)).toHaveLength(3);
-    expect(html).toContain('<li value="50">');
-  });
+      ).toEqual([explicit ? 100 : 5, 50, 48]);
+      expect(html.match(/reversed="reversed"/gu)).toHaveLength(3);
+      expect(html.match(/type="I"/gu)).toHaveLength(3);
+      expect(html).toContain('<li value="50">');
+    },
+  );
 
   it("splits at byte limits while keeping nested lists and preformatted item markup intact", () => {
     const item = `${"é".repeat(55_000)}<ul><li><pre>nested  text\nnext</pre></li></ul>`;
@@ -1010,31 +1010,31 @@ describe("EPUB list splitting and diagnostics", () => {
     ]);
   });
 
-  it.each([
-    "ol",
-    "ul",
-  ])("still refuses an oversized individual %s item", (tag) => {
-    expect(
-      parseEpub(
-        fixture({
-          bodies: [
-            `<h1>Heading</h1><${tag}><li>${"word ".repeat(4001)}</li><li>short</li></${tag}>`,
-          ],
-        }),
-      ),
-    ).toMatchObject({
-      ok: false,
-      reason: "too_long",
-      diagnostic: {
-        code: "block_words",
-        stage: "units",
-        observed: 4001,
-        limit: 4000,
-        spineIndex: 0,
-        blockIndex: 1,
-      },
-    });
-  });
+  it.each(["ol", "ul"])(
+    "still refuses an oversized individual %s item",
+    (tag) => {
+      expect(
+        parseEpub(
+          fixture({
+            bodies: [
+              `<h1>Heading</h1><${tag}><li>${"word ".repeat(4001)}</li><li>short</li></${tag}>`,
+            ],
+          }),
+        ),
+      ).toMatchObject({
+        ok: false,
+        reason: "too_long",
+        diagnostic: {
+          code: "block_words",
+          stage: "units",
+          observed: 4001,
+          limit: 4000,
+          spineIndex: 0,
+          blockIndex: 1,
+        },
+      });
+    },
+  );
 
   it("reports verified metadata before a later failure and stages without exposing content", () => {
     const stages: string[] = [];

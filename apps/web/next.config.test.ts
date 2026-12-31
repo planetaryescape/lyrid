@@ -66,18 +66,18 @@ describe("legacy Vercel alias redirect", () => {
     expect(response.headers.get("location")).toBeNull();
   });
 
-  it.each([
-    "invite=private-token",
-    "setup=private-token",
-  ])("does not put the #%s fragment in the redirect location", async (fragment) => {
-    const response = await responseFor(
-      `https://marginalia-drab.vercel.app/#${fragment}`,
-    );
-    const location = getRedirectUrl(response);
+  it.each(["invite=private-token", "setup=private-token"])(
+    "does not put the #%s fragment in the redirect location",
+    async (fragment) => {
+      const response = await responseFor(
+        `https://marginalia-drab.vercel.app/#${fragment}`,
+      );
+      const location = getRedirectUrl(response);
 
-    expect(location).toBe("https://reader.bhekani.com/");
-    expect(location).not.toContain(fragment);
-  });
+      expect(location).toBe("https://reader.bhekani.com/");
+      expect(location).not.toContain(fragment);
+    },
+  );
 });
 
 it("serves the Apple domain association as JSON on the reader domain", async () => {

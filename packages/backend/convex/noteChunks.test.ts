@@ -60,31 +60,32 @@ describe("atomic vault replacement", () => {
     { chunks: [{ ...chunk("new"), filePath: "Wrong.md" }] },
     { chunks: [chunk("new"), chunk("different", 1)] },
     { chunks: [{ ...chunk("new"), embedding: [1] }] },
-  ])("preserves existing chunks when the replacement is incomplete", async ({
-    chunks,
-  }) => {
-    const t = await ownerTest(modules);
-    await t.mutation(internal.noteChunks.insertBatch, {
-      userId: "default_user",
-      chunks: [chunk("old")],
-    });
-    await expect(
-      t.mutation(internal.noteChunks.replaceFile, {
+  ])(
+    "preserves existing chunks when the replacement is incomplete",
+    async ({ chunks }) => {
+      const t = await ownerTest(modules);
+      await t.mutation(internal.noteChunks.insertBatch, {
+        userId: "default_user",
+        chunks: [chunk("old")],
+      });
+      await expect(
+        t.mutation(internal.noteChunks.replaceFile, {
+          userId: "default_user",
+          filePath: "Note.md",
+          chunks,
+        }),
+      ).rejects.toThrow();
+      const notes = await t.query(internal.noteChunks.listByFile, {
         userId: "default_user",
         filePath: "Note.md",
-        chunks,
-      }),
-    ).rejects.toThrow();
-    const notes = await t.query(internal.noteChunks.listByFile, {
-      userId: "default_user",
-      filePath: "Note.md",
-    });
-    expect(notes).toHaveLength(1);
-    expect(notes[0].fileHash).toBe("old");
-    expect(
-      (await t.run((ctx) => ctx.db.query("vaultFiles").unique()))?.fileHash,
-    ).toBe("old");
-  });
+      });
+      expect(notes).toHaveLength(1);
+      expect(notes[0].fileHash).toBe("old");
+      expect(
+        (await t.run((ctx) => ctx.db.query("vaultFiles").unique()))?.fileHash,
+      ).toBe("old");
+    },
+  );
   it("updates manifests with replace/delete/legacy append and isolates users", async () => {
     const t = await ownerTest(modules);
     await t.mutation(internal.noteChunks.replaceFile, {

@@ -120,21 +120,18 @@ describe("PR98 round-three regressions", () => {
     }
   });
 
-  it.each([
-    "text",
-    "<![CDATA[text]]>",
-    "<!--text-->",
-    "<?note text?>",
-    "",
-  ])("counts element depth consistently for deepest content %s", (content) => {
-    for (const depth of [127, 128, 129]) {
-      const result = parseEpubXml(
-        strToU8(
-          `${"<r>".repeat(depth + 1)}${content}${"</r>".repeat(depth + 1)}`,
-        ),
-      );
-      if (depth <= 128) expect(result.ok).toBe(true);
-      else expect(result).toMatchObject({ ok: false, reason: "too_long" });
-    }
-  });
+  it.each(["text", "<![CDATA[text]]>", "<!--text-->", "<?note text?>", ""])(
+    "counts element depth consistently for deepest content %s",
+    (content) => {
+      for (const depth of [127, 128, 129]) {
+        const result = parseEpubXml(
+          strToU8(
+            `${"<r>".repeat(depth + 1)}${content}${"</r>".repeat(depth + 1)}`,
+          ),
+        );
+        if (depth <= 128) expect(result.ok).toBe(true);
+        else expect(result).toMatchObject({ ok: false, reason: "too_long" });
+      }
+    },
+  );
 });

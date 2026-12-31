@@ -1446,33 +1446,36 @@ describe("the owner's own plan on their own server", () => {
   it.each([
     ["openrouter", "openrouter:openai/gpt-6-luna"],
     ["openai", "openai:gpt-6-luna"],
-  ] as const)("never bills %s after a plan limit and waits for an explicit retry", async (provider, model) => {
-    const t = await ownerTest(modules);
-    await saveTestCredential(t, OWNER, provider, "sk-or-fixture-0001");
-    await appConnect(t);
-    await t.mutation(api.userSettings.setModel, { role: "quick", model });
-    const mock = mockOpenAI({
-      [RESPONSES_URL]: () => Response.json(LIMIT, { status: 429 }),
-      [OPENROUTER_URL]: answered,
-      "https://api.openai.com/v1/chat/completions": answered,
-    });
-    expect((await companion(t)).status).toBe(429);
-    expect(await t.query(api.chatgpt.connection, {})).toMatchObject({
-      connection: {
-        status: "paused",
-        message: expect.stringContaining("usage limit"),
-        limit: null,
-      },
-    });
-    expect((await companion(t)).status).toBe(429);
-    expect(mock.calls.map((call) => call.url)).toEqual([RESPONSES_URL]);
-    await t.mutation(api.chatgpt.resumeUsage, {});
-    const retry = mockOpenAI({
-      [RESPONSES_URL]: () => responsesStream(["From your plan."]),
-    });
-    expect(await (await companion(t)).text()).toBe("From your plan.");
-    expect(retry.calls.map((call) => call.url)).toEqual([RESPONSES_URL]);
-  });
+  ] as const)(
+    "never bills %s after a plan limit and waits for an explicit retry",
+    async (provider, model) => {
+      const t = await ownerTest(modules);
+      await saveTestCredential(t, OWNER, provider, "sk-or-fixture-0001");
+      await appConnect(t);
+      await t.mutation(api.userSettings.setModel, { role: "quick", model });
+      const mock = mockOpenAI({
+        [RESPONSES_URL]: () => Response.json(LIMIT, { status: 429 }),
+        [OPENROUTER_URL]: answered,
+        "https://api.openai.com/v1/chat/completions": answered,
+      });
+      expect((await companion(t)).status).toBe(429);
+      expect(await t.query(api.chatgpt.connection, {})).toMatchObject({
+        connection: {
+          status: "paused",
+          message: expect.stringContaining("usage limit"),
+          limit: null,
+        },
+      });
+      expect((await companion(t)).status).toBe(429);
+      expect(mock.calls.map((call) => call.url)).toEqual([RESPONSES_URL]);
+      await t.mutation(api.chatgpt.resumeUsage, {});
+      const retry = mockOpenAI({
+        [RESPONSES_URL]: () => responsesStream(["From your plan."]),
+      });
+      expect(await (await companion(t)).text()).toBe("From your plan.");
+      expect(retry.calls.map((call) => call.url)).toEqual([RESPONSES_URL]);
+    },
+  );
 
   it("leaves a web question to the model that can search", async () => {
     const t = await ownerTest(modules);

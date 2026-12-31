@@ -52,25 +52,25 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it.each([
-  true,
-  false,
-])("renders the actual generated union (cached=%s) with the selected passage", async (cached) => {
-  const result: EdgeExplanation = {
-    source: "generated",
-    reason: "Both explore the limits of memory.",
-    cached,
-  };
-  mocks.explain.mockResolvedValue(result);
-  await render();
-  expect(mount.textContent).toContain(result.reason);
-  expect(mocks.explain).toHaveBeenCalledExactlyOnceWith({
-    a: edge.a,
-    b: edge.b,
-    aVia: undefined,
-    bVia: "selected-passage",
-  });
-});
+it.each([true, false])(
+  "renders the actual generated union (cached=%s) with the selected passage",
+  async (cached) => {
+    const result: EdgeExplanation = {
+      source: "generated",
+      reason: "Both explore the limits of memory.",
+      cached,
+    };
+    mocks.explain.mockResolvedValue(result);
+    await render();
+    expect(mount.textContent).toContain(result.reason);
+    expect(mocks.explain).toHaveBeenCalledExactlyOnceWith({
+      a: edge.a,
+      b: edge.b,
+      aVia: undefined,
+      bVia: "selected-passage",
+    });
+  },
+);
 
 it("renders free structural reasons using the unchanged union", async () => {
   const result: EdgeExplanation = {

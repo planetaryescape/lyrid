@@ -9,20 +9,20 @@ import {
 } from "./scriptureStudyModelSchema";
 
 afterEach(() => vi.unstubAllGlobals());
-it.each([
-  "openai:gpt-6",
-  "openrouter:google/gemini-4-neon",
-])("serializes the refined follow-up schema for %s without losing local citation checks", (model) => {
-  const local = studyFollowUpSchema(["web-1"]);
-  expect(() => studyObjectProviderSchema(model, local)).not.toThrow();
-  expect(
-    local.safeParse({
-      answer: "An unsupported positive explanation",
-      evidenceCoverage: "in_saved_sources",
-      evidenceIds: [],
-    }).success,
-  ).toBe(false);
-});
+it.each(["openai:gpt-6", "openrouter:google/gemini-4-neon"])(
+  "serializes the refined follow-up schema for %s without losing local citation checks",
+  (model) => {
+    const local = studyFollowUpSchema(["web-1"]);
+    expect(() => studyObjectProviderSchema(model, local)).not.toThrow();
+    expect(
+      local.safeParse({
+        answer: "An unsupported positive explanation",
+        evidenceCoverage: "in_saved_sources",
+        evidenceIds: [],
+      }).success,
+    ).toBe(false);
+  },
+);
 
 function hasArrayCap(value: unknown): boolean {
   if (!value || typeof value !== "object") return false;
@@ -140,48 +140,51 @@ it.each([
       ],
     },
   ],
-])("rejects %s locally even though the provider grammar omits array caps", async (_name, object) => {
-  const fetch = vi.fn(
-    async () =>
-      new Response(
-        JSON.stringify({
-          id: "fixture",
-          object: "chat.completion",
-          created: 1,
-          model: "google/gemini-4-neon",
-          choices: [
-            {
-              index: 0,
-              message: { role: "assistant", content: JSON.stringify(object) },
-              finish_reason: "stop",
-            },
-          ],
-          usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
-        }),
-        { headers: { "content-type": "application/json" } },
-      ),
-  );
-  vi.stubGlobal("fetch", fetch);
-  await expect(
-    generateObjectWithFallback({
-      schema: resultSchema,
-      providerSchema: studyProviderSchema("openrouter:google/gemini-4-neon"),
-      targets: [
-        {
-          id: "openrouter:google/gemini-4-neon",
-          name: "Gemini 4 Neon",
-          provider: "openrouter",
-          model: "google/gemini-4-neon",
-          apiKey: "fixture-key",
-        },
-      ],
-      prompt: "Public validation fixture.",
-      maxOutputTokens: 6000,
-    }),
-  ).rejects.toThrow();
-  expect(fetch).toHaveBeenCalledTimes(2);
-  expect(resultSchema.safeParse(object).success).toBe(false);
-});
+])(
+  "rejects %s locally even though the provider grammar omits array caps",
+  async (_name, object) => {
+    const fetch = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            id: "fixture",
+            object: "chat.completion",
+            created: 1,
+            model: "google/gemini-4-neon",
+            choices: [
+              {
+                index: 0,
+                message: { role: "assistant", content: JSON.stringify(object) },
+                finish_reason: "stop",
+              },
+            ],
+            usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+          }),
+          { headers: { "content-type": "application/json" } },
+        ),
+    );
+    vi.stubGlobal("fetch", fetch);
+    await expect(
+      generateObjectWithFallback({
+        schema: resultSchema,
+        providerSchema: studyProviderSchema("openrouter:google/gemini-4-neon"),
+        targets: [
+          {
+            id: "openrouter:google/gemini-4-neon",
+            name: "Gemini 4 Neon",
+            provider: "openrouter",
+            model: "google/gemini-4-neon",
+            apiKey: "fixture-key",
+          },
+        ],
+        prompt: "Public validation fixture.",
+        maxOutputTokens: 6000,
+      }),
+    ).rejects.toThrow();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(resultSchema.safeParse(object).success).toBe(false);
+  },
+);
 
 it("uses the required-property adapter for OpenAI and leaves Anthropic on the bounded local schema", () => {
   expect(studyProviderSchema("openai:gpt-5")).toBeDefined();

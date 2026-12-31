@@ -365,52 +365,55 @@ describe("companion HTTP streaming", () => {
     "library",
     "library/find",
     "library/search",
-  ])("still checks live session revocation for direct /api/%s", async (path) => {
-    const t = await ownerWithKey(modules);
-    const identity = await t.run((ctx) => ctx.auth.getUserIdentity());
-    if (!identity) throw new Error("Fixture missing identity");
-    await t.mutation(components.betterAuth.adapter.deleteOne, {
-      input: {
-        model: "session",
-        where: [{ field: "_id", value: String(identity.sessionId) }],
-      },
-    });
-    const provider = vi.fn();
-    vi.stubGlobal("fetch", provider);
-    const response = await t.fetch(`/api/${path}`, {
-      method: "POST",
-      headers: { Origin: "https://reader.example.com" },
-      body: JSON.stringify(request),
-    });
-    expect(response.status).toBe(401);
-    expect(response.headers.get("Access-Control-Allow-Origin")).toBe(
-      "https://reader.example.com",
-    );
-    expect(response.headers.get("Timing-Allow-Origin")).toBe(
-      "https://reader.example.com",
-    );
-    expect(response.headers.get("Server-Timing")).toMatch(
-      /^auth;dur=\d+, total;dur=\d+$/,
-    );
-    expect(provider).not.toHaveBeenCalled();
-  });
-  it.each([
-    "companion",
-    "library",
-  ])("rejects untrusted origins before any paid work on /api/%s", async (path) => {
-    const t = await ownerWithKey(modules);
-    const provider = vi.fn();
-    vi.stubGlobal("fetch", provider);
-    const response = await t.fetch(`/api/${path}`, {
-      method: "POST",
-      headers: { Origin: "https://evil.example" },
-      body: JSON.stringify(request),
-    });
-    expect(response.status).toBe(403);
-    expect(response.headers.get("Access-Control-Allow-Origin")).toBeNull();
-    expect(response.headers.get("Server-Timing")).toBeNull();
-    expect(provider).not.toHaveBeenCalled();
-  });
+  ])(
+    "still checks live session revocation for direct /api/%s",
+    async (path) => {
+      const t = await ownerWithKey(modules);
+      const identity = await t.run((ctx) => ctx.auth.getUserIdentity());
+      if (!identity) throw new Error("Fixture missing identity");
+      await t.mutation(components.betterAuth.adapter.deleteOne, {
+        input: {
+          model: "session",
+          where: [{ field: "_id", value: String(identity.sessionId) }],
+        },
+      });
+      const provider = vi.fn();
+      vi.stubGlobal("fetch", provider);
+      const response = await t.fetch(`/api/${path}`, {
+        method: "POST",
+        headers: { Origin: "https://reader.example.com" },
+        body: JSON.stringify(request),
+      });
+      expect(response.status).toBe(401);
+      expect(response.headers.get("Access-Control-Allow-Origin")).toBe(
+        "https://reader.example.com",
+      );
+      expect(response.headers.get("Timing-Allow-Origin")).toBe(
+        "https://reader.example.com",
+      );
+      expect(response.headers.get("Server-Timing")).toMatch(
+        /^auth;dur=\d+, total;dur=\d+$/,
+      );
+      expect(provider).not.toHaveBeenCalled();
+    },
+  );
+  it.each(["companion", "library"])(
+    "rejects untrusted origins before any paid work on /api/%s",
+    async (path) => {
+      const t = await ownerWithKey(modules);
+      const provider = vi.fn();
+      vi.stubGlobal("fetch", provider);
+      const response = await t.fetch(`/api/${path}`, {
+        method: "POST",
+        headers: { Origin: "https://evil.example" },
+        body: JSON.stringify(request),
+      });
+      expect(response.status).toBe(403);
+      expect(response.headers.get("Access-Control-Allow-Origin")).toBeNull();
+      expect(response.headers.get("Server-Timing")).toBeNull();
+      expect(provider).not.toHaveBeenCalled();
+    },
+  );
   it("falls back after a network failure before the first token", async () => {
     vi.stubEnv("OPENROUTER_API_KEY", "test-only");
     vi.spyOn(console, "error").mockImplementation(() => {});
@@ -424,13 +427,12 @@ describe("companion HTTP streaming", () => {
         ]),
       );
     vi.stubGlobal("fetch", provider);
-    const response = await (await ownerWithKey(modules)).fetch(
-      "/api/companion",
-      {
-        method: "POST",
-        body: JSON.stringify(request),
-      },
-    );
+    const response = await (
+      await ownerWithKey(modules)
+    ).fetch("/api/companion", {
+      method: "POST",
+      body: JSON.stringify(request),
+    });
     expect(response.status).toBe(200);
     expect(await response.text()).toBe("An answer.");
     expect(provider).toHaveBeenCalledTimes(2);
@@ -453,13 +455,12 @@ describe("companion HTTP streaming", () => {
         ]),
       ),
     );
-    const response = await (await ownerWithKey(modules)).fetch(
-      "/api/companion",
-      {
-        method: "POST",
-        body: JSON.stringify(request),
-      },
-    );
+    const response = await (
+      await ownerWithKey(modules)
+    ).fetch("/api/companion", {
+      method: "POST",
+      body: JSON.stringify(request),
+    });
     await expect(response.text()).rejects.toThrow("interrupted");
   });
   it("rejects unauthenticated vault uploads before considering their data", async () => {

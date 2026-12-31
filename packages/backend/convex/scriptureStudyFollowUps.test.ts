@@ -161,33 +161,31 @@ it("rejects another reader's run and questions and refuses queued or superseded 
     "default_user",
   );
 });
-it.each([
-  "cancel",
-  "expire",
-  "disable",
-  "remove",
-] as const)("fences late answers after %s", async (kind) => {
-  const { t, run, model } = await setup();
-  const id = await t.mutation(api.scriptureStudyFollowUps.ask, {
-    runId: run.runId,
-    question: "Explain?",
-    requestKey: "q",
-  });
-  model.mockImplementation(async (options) => {
-    if (kind === "cancel")
-      await t.mutation(api.scriptureStudyFollowUps.cancel, { id });
-    if (kind === "expire")
-      await t.run((ctx) => ctx.db.patch(id, { leaseUntil: Date.now() - 1 }));
-    if (kind === "disable")
-      await t.mutation(api.bible.setPreferences, { enabled: false });
-    if (kind === "remove")
-      await t.mutation(api.scriptureStudy.remove, { studyId: run.studyId });
-    return { object: answer, modelId: options.targets[0].id };
-  });
-  await t.action(internal.actions.scriptureStudyFollowUps.generate, { id });
-  expect((await t.run((ctx) => ctx.db.get(id)))?.answer).toBeUndefined();
-  expect(model).toHaveBeenCalledTimes(1);
-});
+it.each(["cancel", "expire", "disable", "remove"] as const)(
+  "fences late answers after %s",
+  async (kind) => {
+    const { t, run, model } = await setup();
+    const id = await t.mutation(api.scriptureStudyFollowUps.ask, {
+      runId: run.runId,
+      question: "Explain?",
+      requestKey: "q",
+    });
+    model.mockImplementation(async (options) => {
+      if (kind === "cancel")
+        await t.mutation(api.scriptureStudyFollowUps.cancel, { id });
+      if (kind === "expire")
+        await t.run((ctx) => ctx.db.patch(id, { leaseUntil: Date.now() - 1 }));
+      if (kind === "disable")
+        await t.mutation(api.bible.setPreferences, { enabled: false });
+      if (kind === "remove")
+        await t.mutation(api.scriptureStudy.remove, { studyId: run.studyId });
+      return { object: answer, modelId: options.targets[0].id };
+    });
+    await t.action(internal.actions.scriptureStudyFollowUps.generate, { id });
+    expect((await t.run((ctx) => ctx.db.get(id)))?.answer).toBeUndefined();
+    expect(model).toHaveBeenCalledTimes(1);
+  },
+);
 it("rejects invented citations without retry, retaining previous answers", async () => {
   const { t, run, model } = await setup();
   const id = await t.mutation(api.scriptureStudyFollowUps.ask, {
@@ -205,28 +203,28 @@ it("rejects invented citations without retry, retaining previous answers", async
     await t.query(api.scriptureStudyFollowUps.list, { runId: run.runId }),
   ).toMatchObject([{ status: "failed", answer: null }]);
 });
-it.each([
-  "article",
-  "account",
-] as const)("removes follow-up questions during %s cleanup", async (kind) => {
-  const { t, run, args } = await setup();
-  await t.mutation(api.scriptureStudyFollowUps.ask, {
-    runId: run.runId,
-    question: "Private?",
-    requestKey: "q",
-  });
-  for (let i = 0; i < 10; i++) {
-    const remaining = await t.run(async (ctx) =>
-      kind === "article"
-        ? !!(await purgeStudyArticle(ctx, "default_user", args.articleId))
-        : !!(await purgeStudyReader(ctx, "default_user")),
-    );
-    if (!remaining) break;
-  }
-  expect(
-    await t.run((ctx) => ctx.db.query("scriptureStudyFollowUps").take(1)),
-  ).toEqual([]);
-});
+it.each(["article", "account"] as const)(
+  "removes follow-up questions during %s cleanup",
+  async (kind) => {
+    const { t, run, args } = await setup();
+    await t.mutation(api.scriptureStudyFollowUps.ask, {
+      runId: run.runId,
+      question: "Private?",
+      requestKey: "q",
+    });
+    for (let i = 0; i < 10; i++) {
+      const remaining = await t.run(async (ctx) =>
+        kind === "article"
+          ? !!(await purgeStudyArticle(ctx, "default_user", args.articleId))
+          : !!(await purgeStudyReader(ctx, "default_user")),
+      );
+      if (!remaining) break;
+    }
+    expect(
+      await t.run((ctx) => ctx.db.query("scriptureStudyFollowUps").take(1)),
+    ).toEqual([]);
+  },
+);
 it("bounds questions and enforces the shared AI rate limit", async () => {
   const { t, run } = await setup();
   await t.run((ctx) =>
@@ -283,47 +281,47 @@ it("can explain missing coverage without inventing a citation or pretending to a
   ).toBe(false);
   expect(schema.safeParse({ ...answer, evidenceIds: [] }).success).toBe(false);
 });
-it.each([
-  "completed",
-  "failed_attempts",
-] as const)("bounds %s independently without automatic generation", async (kind) => {
-  const { t, run, model } = await setup();
-  const saved = await t.run((ctx) => ctx.db.get(run.runId));
-  if (!saved) throw new Error("Missing saved run");
-  const count = kind === "completed" ? 12 : 23;
-  await t.run(async (ctx) => {
-    for (let index = 0; index < count; index++)
-      await ctx.db.insert("scriptureStudyFollowUps", {
-        userId: "default_user",
-        runId: run.runId,
-        requestKey: `seed-${index}`,
-        question: "A previous question",
-        status: kind === "completed" ? "complete" : "failed",
-        leaseUntil: Date.now() - 1,
-        modelId: saved.modelId,
-        modelPolicyHash: saved.modelPolicyHash,
-        credentialHash: saved.credentialHash,
-        answer: kind === "completed" ? answer : undefined,
-      });
-  });
-  const args = {
-    runId: run.runId,
-    requestKey: "last",
-    question: "Another question?",
-  };
-  if (kind === "completed")
-    await expect(
-      t.mutation(api.scriptureStudyFollowUps.ask, args),
-    ).rejects.toThrow("12-answer");
-  else {
-    const id = await t.mutation(api.scriptureStudyFollowUps.ask, args);
-    await t.mutation(api.scriptureStudyFollowUps.cancel, { id });
-    await expect(
-      t.mutation(api.scriptureStudyFollowUps.ask, {
-        ...args,
-        requestKey: "too-many",
-      }),
-    ).rejects.toThrow("attempt limit");
-  }
-  expect(model).not.toHaveBeenCalled();
-});
+it.each(["completed", "failed_attempts"] as const)(
+  "bounds %s independently without automatic generation",
+  async (kind) => {
+    const { t, run, model } = await setup();
+    const saved = await t.run((ctx) => ctx.db.get(run.runId));
+    if (!saved) throw new Error("Missing saved run");
+    const count = kind === "completed" ? 12 : 23;
+    await t.run(async (ctx) => {
+      for (let index = 0; index < count; index++)
+        await ctx.db.insert("scriptureStudyFollowUps", {
+          userId: "default_user",
+          runId: run.runId,
+          requestKey: `seed-${index}`,
+          question: "A previous question",
+          status: kind === "completed" ? "complete" : "failed",
+          leaseUntil: Date.now() - 1,
+          modelId: saved.modelId,
+          modelPolicyHash: saved.modelPolicyHash,
+          credentialHash: saved.credentialHash,
+          answer: kind === "completed" ? answer : undefined,
+        });
+    });
+    const args = {
+      runId: run.runId,
+      requestKey: "last",
+      question: "Another question?",
+    };
+    if (kind === "completed")
+      await expect(
+        t.mutation(api.scriptureStudyFollowUps.ask, args),
+      ).rejects.toThrow("12-answer");
+    else {
+      const id = await t.mutation(api.scriptureStudyFollowUps.ask, args);
+      await t.mutation(api.scriptureStudyFollowUps.cancel, { id });
+      await expect(
+        t.mutation(api.scriptureStudyFollowUps.ask, {
+          ...args,
+          requestKey: "too-many",
+        }),
+      ).rejects.toThrow("attempt limit");
+    }
+    expect(model).not.toHaveBeenCalled();
+  },
+);

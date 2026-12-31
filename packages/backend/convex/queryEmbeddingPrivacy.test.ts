@@ -8,43 +8,42 @@ const modules = import.meta.glob("./**/*.ts");
 const embedding = Array.from({ length: 1536 }, () => 1);
 afterEach(() => vi.unstubAllGlobals());
 
-it.each([
-  "disabled",
-  "deleting",
-  "deleted",
-] as const)("refuses new and legacy publication for a %s library", async (state) => {
-  const { t, readerLibraryId } = await secondReaderTest(modules);
-  await t.run(async (ctx) => {
-    const reader = await ctx.db
-      .query("readers")
-      .withIndex("by_libraryId", (q) => q.eq("libraryId", readerLibraryId))
-      .unique();
-    if (!reader) throw new Error("Reader fixture missing");
-    if (state === "deleted") await ctx.db.delete(reader._id);
-    else if (state === "disabled")
-      await ctx.db.patch(reader._id, { status: "disabled" });
-    else await ctx.db.patch(reader._id, { deletingAt: Date.now() });
-  });
-  const args = {
-    userId: readerLibraryId,
-    key: "private query",
-    model: "fixture",
-    embedding,
-    now: Date.now(),
-  };
-  await t.mutation(internal.queryEmbeddings.publish, args);
-  await t.mutation(internal.queryEmbeddings.store, args);
-  await t.mutation(internal.queryEmbeddings.cleanup, {
-    userId: readerLibraryId,
-    now: Date.now(),
-  });
-  expect(await t.run((ctx) => ctx.db.query("queryEmbeddings").take(1))).toEqual(
-    [],
-  );
-  expect(
-    await t.run((ctx) => ctx.db.query("queryEmbeddingCounts").take(1)),
-  ).toEqual([]);
-});
+it.each(["disabled", "deleting", "deleted"] as const)(
+  "refuses new and legacy publication for a %s library",
+  async (state) => {
+    const { t, readerLibraryId } = await secondReaderTest(modules);
+    await t.run(async (ctx) => {
+      const reader = await ctx.db
+        .query("readers")
+        .withIndex("by_libraryId", (q) => q.eq("libraryId", readerLibraryId))
+        .unique();
+      if (!reader) throw new Error("Reader fixture missing");
+      if (state === "deleted") await ctx.db.delete(reader._id);
+      else if (state === "disabled")
+        await ctx.db.patch(reader._id, { status: "disabled" });
+      else await ctx.db.patch(reader._id, { deletingAt: Date.now() });
+    });
+    const args = {
+      userId: readerLibraryId,
+      key: "private query",
+      model: "fixture",
+      embedding,
+      now: Date.now(),
+    };
+    await t.mutation(internal.queryEmbeddings.publish, args);
+    await t.mutation(internal.queryEmbeddings.store, args);
+    await t.mutation(internal.queryEmbeddings.cleanup, {
+      userId: readerLibraryId,
+      now: Date.now(),
+    });
+    expect(
+      await t.run((ctx) => ctx.db.query("queryEmbeddings").take(1)),
+    ).toEqual([]);
+    expect(
+      await t.run((ctx) => ctx.db.query("queryEmbeddingCounts").take(1)),
+    ).toEqual([]);
+  },
+);
 
 it("an embedding started while active cannot recreate query data after deleteMine and a completed cache purge", async () => {
   const { t, reader, readerLibraryId } = await secondReaderTest(modules);

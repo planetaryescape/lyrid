@@ -14,14 +14,14 @@ const edit = (original: string, replacement: string) => ({
 });
 
 describe("narration contract", () => {
-  it.each([
-    "She said [laughs] fine.",
-    "[Music] follows (sighs).",
-  ])("reads source stage cues as words, not voice instructions: %s", (text) => {
-    const source = narrationSource(text, "prose");
-    expect(validateNarration(source, { edits: [] }, "prose")).toBe(source);
-    expect(source).not.toMatch(/[[\]()]/);
-  });
+  it.each(["She said [laughs] fine.", "[Music] follows (sighs)."])(
+    "reads source stage cues as words, not voice instructions: %s",
+    (text) => {
+      const source = narrationSource(text, "prose");
+      expect(validateNarration(source, { edits: [] }, "prose")).toBe(source);
+      expect(source).not.toMatch(/[[\]()]/);
+    },
+  );
   it("keeps every untouched prose/heading/list character, including negation", () => {
     for (const kind of ["prose", "heading", "list"] as const) {
       const source = "Dr. Reed will not accept -2.50%, e.g. yesterday.";
@@ -134,11 +134,14 @@ describe("narration contract", () => {
     { edits: [], codeExplanation: "An unrelated explanation" },
     { text: "It is safe." },
     null,
-  ])("rejects malformed, unknown, deleted, overlapping or unsupported spans: %j", (answer) => {
-    expect(() => validateNarration("Is not safe.", answer, "prose")).toThrow(
-      "Invalid narration",
-    );
-  });
+  ])(
+    "rejects malformed, unknown, deleted, overlapping or unsupported spans: %j",
+    (answer) => {
+      expect(() => validateNarration("Is not safe.", answer, "prose")).toThrow(
+        "Invalid narration",
+      );
+    },
+  );
 
   it.each([
     ["-2.50%", "2.50%"],
@@ -151,15 +154,18 @@ describe("narration contract", () => {
     ["A?", "A."],
     ["2 kg", "2 grams"],
     ["no", "yes"],
-  ])("rejects changed values, signs, units or negation: %s -> %s", (source, replacement) => {
-    expect(() =>
-      validateNarration(
-        source,
-        { edits: [edit(source, replacement)] },
-        "prose",
-      ),
-    ).toThrow();
-  });
+  ])(
+    "rejects changed values, signs, units or negation: %s -> %s",
+    (source, replacement) => {
+      expect(() =>
+        validateNarration(
+          source,
+          { edits: [edit(source, replacement)] },
+          "prose",
+        ),
+      ).toThrow();
+    },
+  );
 
   it("rejects number edits hidden at span boundaries", () => {
     expect(() =>
@@ -207,10 +213,13 @@ describe("narration contract", () => {
     "Region: West; 2025: +3%.\nEnd of table.",
     "A cell continuation without wrappers or delimiters.",
     "a".repeat(1000),
-  ])("accepts canonical table prefix, middle and suffix chunks unchanged: %j", (chunk) => {
-    expect(narrationSource(chunk, "table")).toBe(chunk);
-    expect(validateNarration(chunk, { edits: [] }, "table")).toBe(chunk);
-  });
+  ])(
+    "accepts canonical table prefix, middle and suffix chunks unchanged: %j",
+    (chunk) => {
+      expect(narrationSource(chunk, "table")).toBe(chunk);
+      expect(validateNarration(chunk, { edits: [] }, "table")).toBe(chunk);
+    },
+  );
 
   it("enforces the table continuation source bound", () => {
     expect(() => narrationSource("a".repeat(1001), "table")).toThrow();
@@ -272,15 +281,18 @@ describe("narration contract", () => {
     "If x is strictly not equal to -2, return false and 99.",
     "If x is strictly not equal to -2, always return false.",
     "If x is strictly not equal to -2, return false. <break>",
-  ])("rejects absent or ungrounded code explanations, never falling back to raw code: %j", (codeExplanation) => {
-    expect(() =>
-      validateNarration(
-        "if (x !== -2) return false;",
-        { edits: [], codeExplanation },
-        "code",
-      ),
-    ).toThrow();
-  });
+  ])(
+    "rejects absent or ungrounded code explanations, never falling back to raw code: %j",
+    (codeExplanation) => {
+      expect(() =>
+        validateNarration(
+          "if (x !== -2) return false;",
+          { edits: [], codeExplanation },
+          "code",
+        ),
+      ).toThrow();
+    },
+  );
 
   it("protects comparison/logical meanings, literal strings and numeric precision", () => {
     const code = 'if (score <= -0.50 && ready) report("low");';

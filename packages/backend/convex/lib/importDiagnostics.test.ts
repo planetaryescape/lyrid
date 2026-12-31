@@ -44,17 +44,21 @@ it.each([
   },
   { error: new Error("PRIVATE_EXCEPTION_SENTINEL"), errorType: "error" },
   { error: { message: "PRIVATE_EXCEPTION_SENTINEL" }, errorType: "non_error" },
-])("classifies $errorType without retaining private exception payloads", ({
-  error,
-  errorType,
-}) => {
-  const diagnostic = unexpectedImportDiagnostic("publish", error);
-  expect(diagnostic).toEqual({
-    stage: "publish",
-    code: "unexpected_failure",
-    errorType,
-  });
-  const event = epubFailureEvent("import-reference", "unreadable", diagnostic);
-  expect(event.event).toBe("epub_import_failed");
-  expect(JSON.stringify(event)).not.toContain("PRIVATE_EXCEPTION_SENTINEL");
-});
+])(
+  "classifies $errorType without retaining private exception payloads",
+  ({ error, errorType }) => {
+    const diagnostic = unexpectedImportDiagnostic("publish", error);
+    expect(diagnostic).toEqual({
+      stage: "publish",
+      code: "unexpected_failure",
+      errorType,
+    });
+    const event = epubFailureEvent(
+      "import-reference",
+      "unreadable",
+      diagnostic,
+    );
+    expect(event.event).toBe("epub_import_failed");
+    expect(JSON.stringify(event)).not.toContain("PRIVATE_EXCEPTION_SENTINEL");
+  },
+);

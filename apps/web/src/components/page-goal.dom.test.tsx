@@ -116,23 +116,26 @@ describe("daily page goal surfaces", () => {
     { isAuthenticated: false, isLoading: false },
     { isAuthenticated: false, isLoading: true },
     { isAuthenticated: true, isLoading: true },
-  ])("keeps public initial content free of protected queries and initialization during auth state %j", async (auth) => {
-    state.auth = auth;
-    state.data = { ...state.data, history: [] };
-    await render(
-      <>
-        <p>Public legal or help content</p>
-        <PageGoalCelebration />
-      </>,
-    );
-    expect(host.textContent).toBe("Public legal or help content");
-    expect(state.queries.mock.calls.length).toBeGreaterThan(0);
-    expect(state.queries.mock.calls.every(([args]) => args === "skip")).toBe(
-      true,
-    );
-    expect(state.initialize).not.toHaveBeenCalled();
-    expect(state.claim).not.toHaveBeenCalled();
-  });
+  ])(
+    "keeps public initial content free of protected queries and initialization during auth state %j",
+    async (auth) => {
+      state.auth = auth;
+      state.data = { ...state.data, history: [] };
+      await render(
+        <>
+          <p>Public legal or help content</p>
+          <PageGoalCelebration />
+        </>,
+      );
+      expect(host.textContent).toBe("Public legal or help content");
+      expect(state.queries.mock.calls.length).toBeGreaterThan(0);
+      expect(state.queries.mock.calls.every(([args]) => args === "skip")).toBe(
+        true,
+      );
+      expect(state.initialize).not.toHaveBeenCalled();
+      expect(state.claim).not.toHaveBeenCalled();
+    },
+  );
   it("subscribes and initializes the day normally once authenticated", async () => {
     state.data = { ...state.data, history: [] };
     await render(<PageGoalCelebration />);

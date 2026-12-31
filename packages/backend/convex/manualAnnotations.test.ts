@@ -285,37 +285,40 @@ describe("manual reannotation consuming lifecycle", () => {
     ["paused", "before"],
     ["keep", "during"],
     ["paused", "during"],
-  ] as const)("retains generation access when a feed is %s %s generation", async (operation, when) => {
-    const f = await fixture();
-    const feedId = await f.reader.mutation(api.feeds.add, {
-      url: "https://example.com/feed",
-      title: "Feed",
-    });
-    await f.t.run((ctx) =>
-      metadataContext(ctx).db.patch(f.articleId, { feedId }),
-    );
-    const changeSubscription = () =>
-      operation === "keep"
-        ? f.reader.mutation(api.feeds.remove, { feedId, articles: "keep" })
-        : f.reader.mutation(api.feeds.toggleActive, { feedId });
-    if (when === "before") await changeSubscription();
-    await f.request();
-    const hold = holdModel();
-    const running = f.run();
-    await hold.started;
-    if (when === "during") await changeSubscription();
-    await f.request();
-    hold.release();
-    await running;
-    expect(model.generate).toHaveBeenCalledTimes(1);
-    expect((await f.margin()).reflections[0].strongestPoint).toBe(
-      "New strength",
-    );
-    expect(await f.state()).toMatchObject({ run: 1, status: "complete" });
-    expect(
-      await f.reader.query(api.articles.getById, { articleId: f.articleId }),
-    ).not.toBeNull();
-  });
+  ] as const)(
+    "retains generation access when a feed is %s %s generation",
+    async (operation, when) => {
+      const f = await fixture();
+      const feedId = await f.reader.mutation(api.feeds.add, {
+        url: "https://example.com/feed",
+        title: "Feed",
+      });
+      await f.t.run((ctx) =>
+        metadataContext(ctx).db.patch(f.articleId, { feedId }),
+      );
+      const changeSubscription = () =>
+        operation === "keep"
+          ? f.reader.mutation(api.feeds.remove, { feedId, articles: "keep" })
+          : f.reader.mutation(api.feeds.toggleActive, { feedId });
+      if (when === "before") await changeSubscription();
+      await f.request();
+      const hold = holdModel();
+      const running = f.run();
+      await hold.started;
+      if (when === "during") await changeSubscription();
+      await f.request();
+      hold.release();
+      await running;
+      expect(model.generate).toHaveBeenCalledTimes(1);
+      expect((await f.margin()).reflections[0].strongestPoint).toBe(
+        "New strength",
+      );
+      expect(await f.state()).toMatchObject({ run: 1, status: "complete" });
+      expect(
+        await f.reader.query(api.articles.getById, { articleId: f.articleId }),
+      ).not.toBeNull();
+    },
+  );
 
   it("does reject a held completion when removing the actual feed article", async () => {
     const f = await fixture();
@@ -431,104 +434,107 @@ describe("manual reannotation consuming lifecycle", () => {
     expect(await f.state()).toMatchObject({ run: 2, status: "complete" });
   });
 
-  it.each([
-    "source",
-    "version",
-  ])("lets a fresh queued legacy payload acquire a current token after %s changes", async (change) => {
-    const f = await fixture();
-    await f.request();
-    await f.run();
-    if (change === "source")
-      await f.t.mutation(internal.articles.updateExtracted, {
-        articleId: f.articleId,
-        content: `${content} Changed.`,
-        contentHtml: "",
-        excerpt: "",
-        wordCount: 700,
-        estimatedReadMinutes: 4,
-      });
-    let claim: number | undefined;
-    if (change === "version") {
-      model.version = 4;
-      expect(
-        await f.t.mutation(internal.reannotateBackfill.start, {
+  it.each(["source", "version"])(
+    "lets a fresh queued legacy payload acquire a current token after %s changes",
+    async (change) => {
+      const f = await fixture();
+      await f.request();
+      await f.run();
+      if (change === "source")
+        await f.t.mutation(internal.articles.updateExtracted, {
+          articleId: f.articleId,
+          content: `${content} Changed.`,
+          contentHtml: "",
+          excerpt: "",
+          wordCount: 700,
+          estimatedReadMinutes: 4,
+        });
+      let claim: number | undefined;
+      if (change === "version") {
+        model.version = 4;
+        expect(
+          await f.t.mutation(internal.reannotateBackfill.start, {
+            userId: f.readerLibraryId,
+          }),
+        ).toBe("started");
+        await f.t.mutation(internal.reannotateBackfill.step, {
           userId: f.readerLibraryId,
+          runId: 1,
+        });
+        claim = (await f.t.run((ctx) => ctx.db.get(f.articleId)))!
+          .reannotateClaimedAt;
+        expect(claim).toBe(Date.now());
+      }
+      const fresh = {
+        ...result,
+        object: {
+          ...result.object,
+          reflection: {
+            ...result.object.reflection,
+            strongestPoint: "Fresh automatic generation",
+          },
+        },
+      };
+      const hold = holdModel(fresh);
+      const payload = { articleId: f.articleId, claim };
+      const running = f.t.action(
+        internal.actions.generateAnnotations.generateForArticle,
+        payload,
+      );
+      await hold.started;
+      await f.t.action(
+        internal.actions.generateAnnotations.generateForArticle,
+        payload,
+      );
+      expect(
+        await f.t.mutation(internal.annotations.replaceForArticle, {
+          articleId: f.articleId,
+          userId: f.readerLibraryId,
+          notes: [],
+          reflection: {
+            ...result.object.reflection,
+            strongestPoint: "Stale tokenless writer",
+          },
         }),
-      ).toBe("started");
-      await f.t.mutation(internal.reannotateBackfill.step, {
-        userId: f.readerLibraryId,
-        runId: 1,
+      ).toBe(false);
+      expect(
+        await f.t.mutation(internal.annotations.replaceForArticle, {
+          articleId: f.articleId,
+          userId: f.readerLibraryId,
+          generation: { run: 1 },
+          notes: [],
+          reflection: result.object.reflection,
+        }),
+      ).toBe(false);
+      expect(await f.state()).toMatchObject({
+        run: 2,
+        status: "running",
+        published: false,
       });
-      claim = (await f.t.run((ctx) => ctx.db.get(f.articleId)))!
-        .reannotateClaimedAt;
-      expect(claim).toBe(Date.now());
-    }
-    const fresh = {
-      ...result,
-      object: {
-        ...result.object,
-        reflection: {
-          ...result.object.reflection,
-          strongestPoint: "Fresh automatic generation",
+      hold.release();
+      await running;
+      expect(model.generate).toHaveBeenCalledTimes(2);
+      expect((await f.margin()).reflections[0].strongestPoint).toBe(
+        "Fresh automatic generation",
+      );
+      expect((await f.margin()).notes).toHaveLength(1);
+      expect(await f.state()).toMatchObject({
+        run: 2,
+        status: "complete",
+        published: true,
+      });
+      expect(
+        (await f.t.run((ctx) => ctx.db.get(f.articleId)))!.reannotateClaimedAt,
+      ).toBeUndefined();
+      await f.t.action(
+        internal.actions.generateAnnotations.generateForArticle,
+        {
+          articleId: f.articleId,
         },
-      },
-    };
-    const hold = holdModel(fresh);
-    const payload = { articleId: f.articleId, claim };
-    const running = f.t.action(
-      internal.actions.generateAnnotations.generateForArticle,
-      payload,
-    );
-    await hold.started;
-    await f.t.action(
-      internal.actions.generateAnnotations.generateForArticle,
-      payload,
-    );
-    expect(
-      await f.t.mutation(internal.annotations.replaceForArticle, {
-        articleId: f.articleId,
-        userId: f.readerLibraryId,
-        notes: [],
-        reflection: {
-          ...result.object.reflection,
-          strongestPoint: "Stale tokenless writer",
-        },
-      }),
-    ).toBe(false);
-    expect(
-      await f.t.mutation(internal.annotations.replaceForArticle, {
-        articleId: f.articleId,
-        userId: f.readerLibraryId,
-        generation: { run: 1 },
-        notes: [],
-        reflection: result.object.reflection,
-      }),
-    ).toBe(false);
-    expect(await f.state()).toMatchObject({
-      run: 2,
-      status: "running",
-      published: false,
-    });
-    hold.release();
-    await running;
-    expect(model.generate).toHaveBeenCalledTimes(2);
-    expect((await f.margin()).reflections[0].strongestPoint).toBe(
-      "Fresh automatic generation",
-    );
-    expect((await f.margin()).notes).toHaveLength(1);
-    expect(await f.state()).toMatchObject({
-      run: 2,
-      status: "complete",
-      published: true,
-    });
-    expect(
-      (await f.t.run((ctx) => ctx.db.get(f.articleId)))!.reannotateClaimedAt,
-    ).toBeUndefined();
-    await f.t.action(internal.actions.generateAnnotations.generateForArticle, {
-      articleId: f.articleId,
-    });
-    expect(model.generate).toHaveBeenCalledTimes(2);
-  });
+      );
+      expect(model.generate).toHaveBeenCalledTimes(2);
+    },
+  );
 
   it("never lets a tokenless automatic job steal an active manual claim, even after source changes", async () => {
     const f = await fixture();
@@ -711,89 +717,94 @@ describe("manual reannotation consuming lifecycle", () => {
     "disabled",
     "deleting",
     "ownerChanged",
-  ])("rejects a held completion after %s changes, including extras", async (change) => {
-    const f = await fixture();
-    const models = await f.reader.query(api.userSettings.getModels, {});
-    if (change === "modelABA")
-      await f.reader.mutation(api.userSettings.setModel, {
-        role: "annotations",
-        model: models.available[0].id,
-      });
-    await f.request();
-    const hold = holdModel();
-    const running = f.run();
-    await hold.started;
-    if (change === "source")
-      await f.t.mutation(internal.articles.updateExtracted, {
-        articleId: f.articleId,
-        content: `${content} Changed.`,
-        contentHtml: "",
-        excerpt: "",
-        wordCount: 701,
-        estimatedReadMinutes: 4,
-      });
-    if (change === "sourceABA") {
-      // Public mutation wrappers run the main-owned shared trigger seam.
-      await f.t.mutation(internal.articles.updateExtracted, {
-        articleId: f.articleId,
-        content: `${content} Changed.`,
-        contentHtml: "",
-        excerpt: "",
-        wordCount: 701,
-        estimatedReadMinutes: 4,
-      });
-      await f.t.mutation(internal.articles.updateExtracted, {
-        articleId: f.articleId,
-        content,
-        contentHtml: "",
-        excerpt: "",
-        wordCount: 700,
-        estimatedReadMinutes: 4,
-      });
-    }
-    if (change === "modelABA") {
-      await f.reader.mutation(api.userSettings.setModel, {
-        role: "annotations",
-        model: models.available[1].id,
-      });
-      await f.reader.mutation(api.userSettings.setModel, {
-        role: "annotations",
-        model: models.available[0].id,
-      });
-    }
-    if (change === "context")
-      await f.t.run((ctx) =>
-        ctx.db.insert("userNotes", {
-          userId: f.readerLibraryId,
+  ])(
+    "rejects a held completion after %s changes, including extras",
+    async (change) => {
+      const f = await fixture();
+      const models = await f.reader.query(api.userSettings.getModels, {});
+      if (change === "modelABA")
+        await f.reader.mutation(api.userSettings.setModel, {
+          role: "annotations",
+          model: models.available[0].id,
+        });
+      await f.request();
+      const hold = holdModel();
+      const running = f.run();
+      await hold.started;
+      if (change === "source")
+        await f.t.mutation(internal.articles.updateExtracted, {
           articleId: f.articleId,
-          selectedText: "Claim",
-          content: "New reader context",
-          contentPlain: "New reader context",
-          createdAt: Date.now(),
-          updatedAt: Date.now() + 1,
-        }),
-      );
-    if (change === "deleted")
-      await f.t.run((ctx) => ctx.db.delete(f.articleId));
-    if (change === "disabled" || change === "deleting")
-      await f.t.run(async (ctx) => {
-        const reader = await ctx.db.query("readers").first();
-        await ctx.db.patch(
-          reader!._id,
-          change === "disabled"
-            ? { status: "disabled" }
-            : { deletingAt: Date.now() },
+          content: `${content} Changed.`,
+          contentHtml: "",
+          excerpt: "",
+          wordCount: 701,
+          estimatedReadMinutes: 4,
+        });
+      if (change === "sourceABA") {
+        // Public mutation wrappers run the main-owned shared trigger seam.
+        await f.t.mutation(internal.articles.updateExtracted, {
+          articleId: f.articleId,
+          content: `${content} Changed.`,
+          contentHtml: "",
+          excerpt: "",
+          wordCount: 701,
+          estimatedReadMinutes: 4,
+        });
+        await f.t.mutation(internal.articles.updateExtracted, {
+          articleId: f.articleId,
+          content,
+          contentHtml: "",
+          excerpt: "",
+          wordCount: 700,
+          estimatedReadMinutes: 4,
+        });
+      }
+      if (change === "modelABA") {
+        await f.reader.mutation(api.userSettings.setModel, {
+          role: "annotations",
+          model: models.available[1].id,
+        });
+        await f.reader.mutation(api.userSettings.setModel, {
+          role: "annotations",
+          model: models.available[0].id,
+        });
+      }
+      if (change === "context")
+        await f.t.run((ctx) =>
+          ctx.db.insert("userNotes", {
+            userId: f.readerLibraryId,
+            articleId: f.articleId,
+            selectedText: "Claim",
+            content: "New reader context",
+            contentPlain: "New reader context",
+            createdAt: Date.now(),
+            updatedAt: Date.now() + 1,
+          }),
         );
-      });
-    if (change === "ownerChanged")
-      await f.t.run((ctx) =>
-        metadataContext(ctx).db.patch(f.articleId, { userId: "default_user" }),
-      );
-    hold.release();
-    await running;
-    expect((await f.margin()).notes[0].content).toBe("Successful old note");
-    expect((await f.margin()).summaries).toEqual([]);
-  });
+      if (change === "deleted")
+        await f.t.run((ctx) => ctx.db.delete(f.articleId));
+      if (change === "disabled" || change === "deleting")
+        await f.t.run(async (ctx) => {
+          const reader = await ctx.db.query("readers").first();
+          await ctx.db.patch(
+            reader!._id,
+            change === "disabled"
+              ? { status: "disabled" }
+              : { deletingAt: Date.now() },
+          );
+        });
+      if (change === "ownerChanged")
+        await f.t.run((ctx) =>
+          metadataContext(ctx).db.patch(f.articleId, {
+            userId: "default_user",
+          }),
+        );
+      hold.release();
+      await running;
+      expect((await f.margin()).notes[0].content).toBe("Successful old note");
+      expect((await f.margin()).summaries).toEqual([]);
+    },
+  );
 
   it("fences an old token after a new exact input is requested and completed", async () => {
     const f = await fixture();

@@ -84,90 +84,93 @@ afterEach(() => {
 });
 
 describe("definitions beside the passage", () => {
-  it.each([
-    "She played the bass.",
-    "The bass.",
-  ])("only previews alternate pronunciations when the clues tie in %s", async (usage) => {
-    const file = [
-      '"Open English Wordnet 2026"',
-      "bass\t1\tn\tbeɪs\t\tThe lowest part of the musical range.\tplayed",
-      "bass\t2\tn\tbæs\t\tA type of fish.",
-      "bass\t3\tn\tbeɪs\t\tA low singing voice.",
-      "",
-    ].join("\n");
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response(file)),
-    );
-    await act(async () =>
-      root.render(
-        <Fixture
-          mode="define"
-          wide
-          data={{
-            selection: "bass",
-            usage,
-            status: "error",
-            error: "No model",
-            errorCode: "no_provider",
-            turns: [{ role: "assistant", content: "" }],
-          }}
-        />,
-      ),
-    );
-    expect(document.body.textContent).toContain(usage);
-    expect(
-      document
-        .querySelector("details")
-        ?.textContent?.includes("A type of fish."),
-    ).toBe(usage.includes("played"));
-    expect(document.body.textContent).toContain("beɪs");
-    expect(document.body.textContent).toContain("bæs");
-    expect(document.querySelector("details")?.textContent).toContain(
-      "A low singing voice.",
-    );
-    expect(
-      document.querySelector('a[href="/account/services#ai-providers"]'),
-    ).not.toBeNull();
-    expect(document.body.textContent).not.toContain("Retry");
-    expect(document.body.textContent).not.toContain("No model");
-    expect(
-      document.querySelector("button[title='Keep this answer in your notes']"),
-    ).toBeNull();
-    expect(callbacks.onKeep).not.toHaveBeenCalled();
-  });
+  it.each(["She played the bass.", "The bass."])(
+    "only previews alternate pronunciations when the clues tie in %s",
+    async (usage) => {
+      const file = [
+        '"Open English Wordnet 2026"',
+        "bass\t1\tn\tbeɪs\t\tThe lowest part of the musical range.\tplayed",
+        "bass\t2\tn\tbæs\t\tA type of fish.",
+        "bass\t3\tn\tbeɪs\t\tA low singing voice.",
+        "",
+      ].join("\n");
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response(file)),
+      );
+      await act(async () =>
+        root.render(
+          <Fixture
+            mode="define"
+            wide
+            data={{
+              selection: "bass",
+              usage,
+              status: "error",
+              error: "No model",
+              errorCode: "no_provider",
+              turns: [{ role: "assistant", content: "" }],
+            }}
+          />,
+        ),
+      );
+      expect(document.body.textContent).toContain(usage);
+      expect(
+        document
+          .querySelector("details")
+          ?.textContent?.includes("A type of fish."),
+      ).toBe(usage.includes("played"));
+      expect(document.body.textContent).toContain("beɪs");
+      expect(document.body.textContent).toContain("bæs");
+      expect(document.querySelector("details")?.textContent).toContain(
+        "A low singing voice.",
+      );
+      expect(
+        document.querySelector('a[href="/account/services#ai-providers"]'),
+      ).not.toBeNull();
+      expect(document.body.textContent).not.toContain("Retry");
+      expect(document.body.textContent).not.toContain("No model");
+      expect(
+        document.querySelector(
+          "button[title='Keep this answer in your notes']",
+        ),
+      ).toBeNull();
+      expect(callbacks.onKeep).not.toHaveBeenCalled();
+    },
+  );
 
-  it.each([
-    false,
-    true,
-  ])("keeps the occurrence and reader typography with wide=%s", async (wide) => {
-    const usage = "I caught the bass while you played the bass near the pier.";
-    act(() =>
-      root.render(
-        <Fixture
-          mode="define"
-          wide={wide}
-          data={{
-            selection: "bass",
-            usage,
-            usageOffset: usage.lastIndexOf("bass"),
-          }}
-        />,
-      ),
-    );
-    const quote = document.querySelector("blockquote");
-    expect(quote?.querySelector("strong")?.previousSibling?.textContent).toBe(
-      "I caught the bass while you played the ",
-    );
-    const card = quote?.parentElement;
-    expect(card?.style.getPropertyValue("--reader-font")).toBe("Georgia");
-    expect(card?.style.getPropertyValue("--reader-size")).toBe("24px");
-    expect(card?.style.getPropertyValue("--reader-leading")).toBe("1.8");
-    const answer = [...(card?.querySelectorAll("p") ?? [])].find(
-      (node) => node.textContent === "The answer appears exactly once.",
-    );
-    expect(answer?.className).toContain("var(--reader-size");
-  });
+  it.each([false, true])(
+    "keeps the occurrence and reader typography with wide=%s",
+    async (wide) => {
+      const usage =
+        "I caught the bass while you played the bass near the pier.";
+      act(() =>
+        root.render(
+          <Fixture
+            mode="define"
+            wide={wide}
+            data={{
+              selection: "bass",
+              usage,
+              usageOffset: usage.lastIndexOf("bass"),
+            }}
+          />,
+        ),
+      );
+      const quote = document.querySelector("blockquote");
+      expect(quote?.querySelector("strong")?.previousSibling?.textContent).toBe(
+        "I caught the bass while you played the ",
+      );
+      const card = quote?.parentElement;
+      expect(card?.style.getPropertyValue("--reader-font")).toBe("Georgia");
+      expect(card?.style.getPropertyValue("--reader-size")).toBe("24px");
+      expect(card?.style.getPropertyValue("--reader-leading")).toBe("1.8");
+      const answer = [...(card?.querySelectorAll("p") ?? [])].find(
+        (node) => node.textContent === "The answer appears exactly once.",
+      );
+      expect(answer?.className).toContain("var(--reader-size");
+    },
+  );
 
   it("leaves a partial answer alone if the model stops", async () => {
     const download = vi.fn();

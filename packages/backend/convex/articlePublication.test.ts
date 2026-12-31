@@ -163,87 +163,85 @@ async function fixture(
   };
 }
 
-it.each([
-  "article",
-  "ask",
-] as const)("%s delivers its first chunk before append, but completion joins a ready cache", async (mode) => {
-  const f = await fixture(mode);
-  const pending = f.ask();
-  await f.entered.promise;
-  const response = await pending;
-  expect(response.status).toBe(200);
-  expect(f.models()).toBe(1);
-  const reader = response.body!.getReader();
-  expect(new TextDecoder().decode((await reader.read()).value)).toBe(
-    "First ¶80.",
-  );
-  expect((await f.state())?.count).toBe(0);
-  let completed = false;
-  const end = reader.read().then((result) => {
-    completed = true;
-    return result;
-  });
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  expect(completed).toBe(false);
-  f.append.release();
-  expect((await end).done).toBe(true);
-  expect(await f.state()).toMatchObject({ count: 100, total: 100 });
-  const before = f.embedInputs.length;
-  expect(await (await f.ask()).text()).toBe("First ¶80.");
-  expect(f.embedInputs.slice(before)).toHaveLength(1);
-  expect(f.embedInputs.at(-1)).toHaveLength(1);
-});
-
-it.each([
-  "request",
-  "downstream",
-  "midstream",
-  "prime",
-] as const)("joins the last in-flight append on %s failure and launches no later append/replay", async (failure) => {
-  vi.spyOn(console, "error").mockImplementation(() => {});
-  const f = await fixture();
-  const caller = new AbortController();
-  if (failure === "midstream") f.fail("partial");
-  if (failure === "prime") {
-    f.fail("reject");
-    f.blockProvider();
-  }
-  let completed = false;
-  const pending = f.ask(caller.signal).then((response) => {
-    completed = true;
-    return response;
-  });
-  await f.entered.promise;
-  if (failure === "prime") {
-    await f.providerEntered.promise;
-    caller.abort();
+it.each(["article", "ask"] as const)(
+  "%s delivers its first chunk before append, but completion joins a ready cache",
+  async (mode) => {
+    const f = await fixture(mode);
+    const pending = f.ask();
+    await f.entered.promise;
+    const response = await pending;
+    expect(response.status).toBe(200);
+    expect(f.models()).toBe(1);
+    const reader = response.body!.getReader();
+    expect(new TextDecoder().decode((await reader.read()).value)).toBe(
+      "First ¶80.",
+    );
+    expect((await f.state())?.count).toBe(0);
+    let completed = false;
+    const end = reader.read().then((result) => {
+      completed = true;
+      return result;
+    });
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(completed).toBe(false);
     f.append.release();
-    expect((await pending).status).toBe(499);
-    f.providerRelease.release();
-  } else {
-    const response = await pending;
-    const reader = response.body!.getReader();
-    await reader.read();
-    let settled = false;
-    const exit = (
-      failure === "downstream"
-        ? reader.cancel()
-        : reader.read().catch(() => null)
-    ).then(() => {
-      settled = true;
+    expect((await end).done).toBe(true);
+    expect(await f.state()).toMatchObject({ count: 100, total: 100 });
+    const before = f.embedInputs.length;
+    expect(await (await f.ask()).text()).toBe("First ¶80.");
+    expect(f.embedInputs.slice(before)).toHaveLength(1);
+    expect(f.embedInputs.at(-1)).toHaveLength(1);
+  },
+);
+
+it.each(["request", "downstream", "midstream", "prime"] as const)(
+  "joins the last in-flight append on %s failure and launches no later append/replay",
+  async (failure) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const f = await fixture();
+    const caller = new AbortController();
+    if (failure === "midstream") f.fail("partial");
+    if (failure === "prime") {
+      f.fail("reject");
+      f.blockProvider();
+    }
+    let completed = false;
+    const pending = f.ask(caller.signal).then((response) => {
+      completed = true;
+      return response;
     });
-    if (failure === "request") caller.abort();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(settled).toBe(false);
-    f.append.release();
-    await exit;
-  }
-  expect(f.appends()).toBe(1);
-  expect(f.models()).toBe(1);
-  expect((await f.state())?.count).toBe(32);
-});
+    await f.entered.promise;
+    if (failure === "prime") {
+      await f.providerEntered.promise;
+      caller.abort();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(completed).toBe(false);
+      f.append.release();
+      expect((await pending).status).toBe(499);
+      f.providerRelease.release();
+    } else {
+      const response = await pending;
+      const reader = response.body!.getReader();
+      await reader.read();
+      let settled = false;
+      const exit = (
+        failure === "downstream"
+          ? reader.cancel()
+          : reader.read().catch(() => null)
+      ).then(() => {
+        settled = true;
+      });
+      if (failure === "request") caller.abort();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(settled).toBe(false);
+      f.append.release();
+      await exit;
+    }
+    expect(f.appends()).toBe(1);
+    expect(f.models()).toBe(1);
+    expect((await f.state())?.count).toBe(32);
+  },
+);
 
 it("all pre-token provider failures settle publication without replaying partial output", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});

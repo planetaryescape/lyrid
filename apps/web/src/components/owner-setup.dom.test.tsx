@@ -130,27 +130,27 @@ it.each<{ label: string; choice: FirstLibraryChoice }>([
   { label: "Import from Readwise Reader", choice: "readwise" },
   { label: "Add an article or book", choice: "article" },
   { label: "Start empty", choice: "empty" },
-])("finishes with the explicit library choice: $choice", async ({
-  label,
-  choice,
-}) => {
-  const choices: FirstLibraryChoice[] = [];
-  await act(async () => {
-    root.render(
-      <OwnerLibraryStep
-        onChoose={async (value) => {
-          choices.push(value);
-        }}
-      />,
+])(
+  "finishes with the explicit library choice: $choice",
+  async ({ label, choice }) => {
+    const choices: FirstLibraryChoice[] = [];
+    await act(async () => {
+      root.render(
+        <OwnerLibraryStep
+          onChoose={async (value) => {
+            choices.push(value);
+          }}
+        />,
+      );
+    });
+    expect(choices).toEqual([]);
+    expect(document.body.textContent).toContain(
+      "You can read without setting up AI",
     );
-  });
-  expect(choices).toEqual([]);
-  expect(document.body.textContent).toContain(
-    "You can read without setting up AI",
-  );
-  await act(async () => button(label).click());
-  expect(choices).toEqual([choice]);
-});
+    await act(async () => button(label).click());
+    expect(choices).toEqual([choice]);
+  },
+);
 
 it("keeps a failed library step retryable", async () => {
   let attempts = 0;

@@ -405,7 +405,7 @@ export const embedPassages = internalAction({
           });
       }
 
-      for (let more = true; more; )
+      for (let more = true; more;)
         more = await ctx.runMutation(internal.bookIndex.clearPassages, {
           userId,
           articleId: args.articleId,

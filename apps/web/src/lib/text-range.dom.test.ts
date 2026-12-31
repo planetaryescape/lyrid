@@ -220,16 +220,19 @@ it.each([
   ["banana", "ana", 3],
   ["𝄞 Tea tea tea", "tea", 11],
   ["a  b a\nb", "a b", 5],
-] as const)("keeps a mark on the selected match in %s", (line, quote, start) => {
-  body.innerHTML = '<p data-para="0"></p>';
-  const p = body.querySelector("p")!;
-  p.textContent = line;
-  const selected = document.createRange();
-  selected.setStart(p.firstChild!, start);
-  selected.setEnd(p.firstChild!, start + quote.length);
-  expect(markOccurrence(selected)).toBe(1);
-  const restored = findTextRange(body, quote, p)!;
-  placeOccurrence(restored, p, quote, 1);
-  expect(restored.startOffset).toBe(start);
-  expect(rangeText(restored)).toBe(quote);
-});
+] as const)(
+  "keeps a mark on the selected match in %s",
+  (line, quote, start) => {
+    body.innerHTML = '<p data-para="0"></p>';
+    const p = body.querySelector("p")!;
+    p.textContent = line;
+    const selected = document.createRange();
+    selected.setStart(p.firstChild!, start);
+    selected.setEnd(p.firstChild!, start + quote.length);
+    expect(markOccurrence(selected)).toBe(1);
+    const restored = findTextRange(body, quote, p)!;
+    placeOccurrence(restored, p, quote, 1);
+    expect(restored.startOffset).toBe(start);
+    expect(rangeText(restored)).toBe(quote);
+  },
+);

@@ -1773,21 +1773,23 @@ describe("choosing a voice", () => {
     expect(calls[0].text).toContain("Paragraph 2");
   });
 
-  it.each([
-    "offline",
-    "loading",
-  ] as const)("keeps the requested paragraph when the account is %s", async (availability) => {
-    mountArticle(plain());
-    await act(async () => root.render(<Harness availability={availability} />));
-    await start(2);
-    if (availability === "loading") await elapse(6500);
-    expect(listen.needsKey).toBe(true);
-    await act(async () => listen.local.choose("Maeve"));
-    expect(listen.status).toBe("playing");
-    expect(listen.index).toBe(2);
-    expect(generated.mock.calls[0][0]).toBe(paragraphText(2));
-    expect(calls).toHaveLength(0);
-  });
+  it.each(["offline", "loading"] as const)(
+    "keeps the requested paragraph when the account is %s",
+    async (availability) => {
+      mountArticle(plain());
+      await act(async () =>
+        root.render(<Harness availability={availability} />),
+      );
+      await start(2);
+      if (availability === "loading") await elapse(6500);
+      expect(listen.needsKey).toBe(true);
+      await act(async () => listen.local.choose("Maeve"));
+      expect(listen.status).toBe("playing");
+      expect(listen.index).toBe(2);
+      expect(generated.mock.calls[0][0]).toBe(paragraphText(2));
+      expect(calls).toHaveLength(0);
+    },
+  );
 
   it("offers the no-key choice, without a request, when no OpenRouter key is saved", async () => {
     query.value = { providers: ["openai"] };
