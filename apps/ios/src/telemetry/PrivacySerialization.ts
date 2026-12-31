@@ -10,6 +10,7 @@ import {
 const SpanName = Schema.Literals([
   "App.start",
   "App.checkRuntime",
+  "App.signIn",
   "App.lifecycle",
   "Telemetry.flush",
   "AuthSession.restore",
