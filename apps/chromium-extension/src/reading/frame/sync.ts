@@ -1,4 +1,4 @@
-import type { Reading } from "@lyrid/capture/reading";
+import type { Reading, ReadingNote } from "@lyrid/capture/reading";
 import type { AnchoredItem } from "../bridge";
 import { kindOf } from "./kinds";
 
@@ -7,6 +7,8 @@ export type FrameSyncMessage =
   | { type: "tops"; tops: Record<string, number | null> }
   | { type: "open"; id: string }
   | { type: "refetch" }
+  | { type: "deleting"; noteId: string; on: boolean }
+  | { type: "saved"; note: ReadingNote }
   | { type: "writing"; busy: boolean };
 
 export function channelName(articleId: string, tabId?: number): string {

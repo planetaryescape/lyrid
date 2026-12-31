@@ -1,13 +1,14 @@
 import { paginationOptsValidator } from "convex/server";
 import { ConvexError, type ObjectType, v } from "convex/values";
 import { internal } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import { ownedArticleCard as ownedArticle, requireArticle } from "./access";
 import {
   internalMutation,
   internalQuery,
   type MutationCtx,
   mutation,
+  type QueryCtx,
   query,
 } from "./functions";
 import { annotationType } from "./lib/annotationKinds";
@@ -178,6 +179,49 @@ export const keep = mutation({
   handler: (ctx, args) => keepForReader(ctx, ctx.readerId, args),
 });
 
+const keptByAnswerId = (
+  ctx: QueryCtx,
+  userId: string,
+  articleId: Id<"articles">,
+  unitIndex: number | undefined,
+  answerId: string,
+) =>
+  ctx.db
+    .query("companionThreads")
+    .withIndex("by_userId_and_articleId_and_unitIndex_and_answerId", (q) =>
+      q
+        .eq("userId", userId)
+        .eq("articleId", articleId)
+        .eq("unitIndex", unitIndex)
+        .eq("answerId", answerId),
+    )
+    .first();
+
+export async function continuesKept(
+  ctx: QueryCtx,
+  userId: string,
+  articleId: Id<"articles">,
+  answerId: string,
+  turns: Doc<"companionThreads">["turns"],
+) {
+  const kept = await keptByAnswerId(
+    ctx,
+    userId,
+    articleId,
+    undefined,
+    answerId,
+  );
+  if (kept?.keptAt === undefined) return true;
+  return kept.turns
+    .slice(0, -1)
+    .every(
+      (turn, index) =>
+        !turns[index] ||
+        (turn.role === turns[index].role &&
+          turn.content === turns[index].content),
+    );
+}
+
 export async function keepForReader(
   ctx: MutationCtx,
   readerId: string,
@@ -214,16 +258,13 @@ export async function keepForReader(
     }
   }
   const now = Date.now();
-  const identified = await ctx.db
-    .query("companionThreads")
-    .withIndex("by_userId_and_articleId_and_unitIndex_and_answerId", (q) =>
-      q
-        .eq("userId", readerId)
-        .eq("articleId", args.articleId)
-        .eq("unitIndex", args.unitIndex)
-        .eq("answerId", args.answerId),
-    )
-    .first();
+  const identified = await keptByAnswerId(
+    ctx,
+    readerId,
+    args.articleId,
+    args.unitIndex,
+    args.answerId,
+  );
   const byAnnotation =
     verifiedAnnotation &&
     args.answerId !== `annotation:${verifiedAnnotation.id}`

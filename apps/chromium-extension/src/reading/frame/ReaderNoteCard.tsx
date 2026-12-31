@@ -2,6 +2,7 @@ import type { ReadingNote } from "@lyrid/capture/reading";
 import { ArrowUpRight, PenLine, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { LivePassage } from "../bridge";
+import type { Draft, StoredNote } from "./drafts";
 import { autoSize, CloseBtn, CopyBtn, ExtLink, Ic, InlineError } from "./ui";
 import { saveLabel, useAutosave } from "./use-autosave";
 
@@ -30,11 +31,9 @@ export function ReaderNoteCard({
   note: ReadingNote | null;
   liveNew?: LiveNewNote;
   onCreatePassageNote: (
-    text: string,
-    clientKey: string,
-    retried: boolean,
+    draft: Draft,
     live: LivePassage,
-  ) => Promise<string>;
+  ) => Promise<StoredNote | null>;
   onCreatedNoteId?: (noteId: string) => void;
   onUpdateNote: (noteId: string, text: string) => Promise<void>;
   onSaveFailedAfterClose: (
@@ -49,15 +48,12 @@ export function ReaderNoteCard({
   const [copyError, setCopyError] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
-  const { value, state, error, change, flush } = useAutosave({
+  const { value, state, error, change, flush, settle } = useAutosave({
     articleId,
     noteId: note?.id ?? null,
     place: liveNew?.place,
     body: note?.body,
-    create:
-      liveNew &&
-      ((text, key, retried) =>
-        onCreatePassageNote(text, key, retried, liveNew.live)),
+    create: liveNew && ((draft) => onCreatePassageNote(draft, liveNew.live)),
     update: onUpdateNote,
     onCreated: onCreatedNoteId,
     onDirty: onDraftDirty,
@@ -135,7 +131,7 @@ export function ReaderNoteCard({
             rows={3}
             value={value}
             onChange={(e) => change(e.target.value)}
-            onBlur={flush}
+            onBlur={settle}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing || e.keyCode === 229) return;
               if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
@@ -171,9 +167,7 @@ export function ReaderNoteCard({
             <button
               type="button"
               className="icon-btn"
-              onClick={() =>
-                onDeleteNote({ ...note, body: value.trim() || note.body })
-              }
+              onClick={() => onDeleteNote(note)}
               aria-label="Delete note"
               title="Delete"
             >

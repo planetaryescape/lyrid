@@ -1227,6 +1227,18 @@ describe("reading on the original page", () => {
     expect(JSON.stringify(page)).not.toMatch(
       /Private folder|embedding|<strong>/,
     );
+    const said = (role: string, content: string) => ({ role, content });
+    const follow = (question: string) =>
+      call("POST", "kept", {
+        ...keep,
+        turns: [
+          ...keep.turns,
+          said("user", question),
+          said("assistant", `Yes, ${question}`),
+        ],
+      });
+    expect((await follow("first tab?")).status).toBe(201);
+    expect((await follow("second tab?")).status).toBe(409);
     expect(
       (await call("PATCH", `reading-marks/${markId}`, { color: "yellow" }))
         .status,

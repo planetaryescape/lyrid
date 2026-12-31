@@ -6,10 +6,13 @@ import {
   useSyncExternalStore,
 } from "react";
 import {
+  changeFor,
   clearDraft,
   clearSavedDraft,
-  newNoteKey,
+  type Draft,
+  newDraft,
   readDraft,
+  type StoredNote,
   writeDraft,
 } from "./drafts";
 
@@ -19,7 +22,7 @@ export const saveLabel = (state: SaveState) =>
   state === "saving" ? "Saving…" : state === "saved" ? "Saved" : "";
 
 interface NoteEditor {
-  create?: (text: string, key: string, retried: boolean) => Promise<string>;
+  create?: (draft: Draft) => Promise<StoredNote | null>;
   update: (noteId: string, text: string) => Promise<void>;
   onCreated?: (noteId: string) => void;
   onFailedAfterClose?: (noteId: string | null, message: string) => void;
@@ -55,9 +58,9 @@ class NoteSaver {
     error: string | null;
     dirty: boolean;
   };
-  private key = newNoteKey();
+  private key = newDraft().key;
   private typed = false;
-  private sent = false;
+  private sent: Draft["sent"] = [];
   private running = false;
   private again = false;
   private timer?: ReturnType<typeof setTimeout>;
@@ -77,7 +80,7 @@ class NoteSaver {
     void readDraft(articleId, place).then((draft) => {
       if (!draft || this.typed) return;
       this.key = draft.key;
-      this.sent = draft.sent === true;
+      this.sent = draft.sent;
       this.text = draft.text;
       this.publish();
     });
@@ -107,7 +110,7 @@ class NoteSaver {
     savers.set(`${this.articleId}:${this.place}`, this);
     return () => {
       this.editors.delete(editor);
-      this.flush();
+      this.settle();
       this.release();
     };
   }
@@ -147,6 +150,10 @@ class NoteSaver {
     void this.run();
   };
 
+  readonly settle = () => {
+    if (this.state !== "error") this.flush();
+  };
+
   private async run() {
     this.running = true;
     do {
@@ -159,8 +166,7 @@ class NoteSaver {
         if (draft?.key !== this.key || draft.text.trim() !== next) break;
       }
       try {
-        await this.store(next);
-        this.saved = next;
+        this.saved = await this.store(next);
         this.error = null;
         if (this.text.trim() === next)
           void clearSavedDraft(this.articleId, this.place, {
@@ -187,21 +193,56 @@ class NoteSaver {
   }
 
   private async store(text: string) {
-    const editor = this.editor?.current;
-    if (!editor) return;
-    if (this.noteId) return editor.update(this.noteId, text);
-    if (!editor.create) return;
-    const retried = this.sent;
-    this.sent = true;
-    this.keepDraft();
-    const noteId = await editor.create(text, this.key, retried);
-    const { articleId, place, key } = this;
+    if (!this.noteId) {
+      const create = this.editor?.current.create;
+      if (!create) return text;
+      const stored = await this.create(text, create);
+      if (stored !== null) return stored;
+    }
+    if (this.noteId) await this.editor?.current.update(this.noteId, text);
+    return text;
+  }
+
+  private async create(
+    text: string,
+    create: NonNullable<NoteEditor["create"]>,
+  ): Promise<string | null> {
+    for (;;) {
+      const draft = { text, key: this.key, sent: this.sent };
+      this.sent = [...draft.sent, text];
+      this.keepDraft();
+      const note = await create(draft);
+      if (note) {
+        const openElsewhere = savers.has(
+          `${this.articleId}:${editPlace(note.id)}`,
+        );
+        if (openElsewhere && note.body === text) return text;
+        const change = changeFor(draft, note.body);
+        const typedOn = this.text.trim() !== text;
+        if (
+          !openElsewhere &&
+          (change === "update" ||
+            note.body === text ||
+            (change === "none" && !typedOn))
+        ) {
+          if (change === "none" && !typedOn) this.text = note.body;
+          this.own(note);
+          return change === "update" ? null : note.body;
+        }
+      }
+      this.key = newDraft().key;
+      this.sent = [];
+    }
+  }
+
+  private own({ id: noteId, body }: StoredNote) {
+    const { articleId, place, key, text } = this;
     if (savers.get(`${articleId}:${place}`) === this)
       savers.delete(`${articleId}:${place}`);
     this.noteId = noteId;
     this.place = editPlace(noteId);
     savers.set(`${articleId}:${this.place}`, this);
-    if (this.text.trim() !== text) this.keepDraft();
+    if (text.trim() !== body) this.keepDraft();
     void clearSavedDraft(articleId, place, { key });
     for (const open of this.editors) open.current.onCreated?.(noteId);
   }
@@ -255,5 +296,6 @@ export function useAutosave({
   }, [saver]);
 
   const change = useCallback((text: string) => saver.change(text), [saver]);
-  return { value, state, error, change, flush: saver.flush };
+  const { flush, settle } = saver;
+  return { value, state, error, change, flush, settle };
 }

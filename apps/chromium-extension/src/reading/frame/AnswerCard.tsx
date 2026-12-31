@@ -20,8 +20,8 @@ import {
   InlineError,
   KeepBtn,
   Skeleton,
-  useDraft,
 } from "./ui";
+import { useDraft } from "./use-draft";
 import type { KeepStatus } from "./use-keeper";
 
 export interface LiveAnswerState {
@@ -73,10 +73,11 @@ export function AnswerCard({
   onDraftDirty?: (dirty: boolean) => void;
 }) {
   const Icon = MODE_ICON[answer.mode];
-  const [draft, updateDraft, clear] = useDraft(
-    articleId,
-    `answer:${answer.answerId}`,
-  );
+  const {
+    value: draft,
+    update: updateDraft,
+    clear,
+  } = useDraft(articleId, `answer:${answer.answerId}`);
   const [copyError, setCopyError] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);

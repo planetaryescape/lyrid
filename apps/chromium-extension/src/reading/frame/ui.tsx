@@ -1,13 +1,6 @@
 import { ArrowUp, Check, Copy, X } from "lucide-react";
 import type { ComponentType, ReactNode, RefObject } from "react";
 import { useEffect, useRef, useState } from "react";
-import {
-  clearSavedDraft,
-  type Draft,
-  newNoteKey,
-  readDraft,
-  writeDraft,
-} from "./drafts";
 
 export function safeHref(url: string | null | undefined): string | null {
   if (!url) return null;
@@ -293,6 +286,12 @@ export function Composer({
   btnClass?: string;
   inputRef?: RefObject<HTMLTextAreaElement | null>;
 }) {
+  const ownRef = useRef<HTMLTextAreaElement>(null);
+  const areaRef = inputRef ?? ownRef;
+  useEffect(() => {
+    if (areaRef.current) caretToEnd(areaRef.current);
+  }, [areaRef]);
+
   return (
     <form
       className={className}
@@ -302,7 +301,7 @@ export function Composer({
       }}
     >
       <textarea
-        ref={inputRef}
+        ref={areaRef}
         rows={rows}
         value={value}
         disabled={disabled}
@@ -341,46 +340,8 @@ export function Composer({
   );
 }
 
-export type SendNote = (
-  text: string,
-  clientKey: string,
-  retried: boolean,
-) => Promise<void>;
-
-export function useDraft(articleId: string, place: string) {
-  const [value, setValue] = useState("");
-  const draft = useRef<Draft>({ text: "", key: newNoteKey() });
-  const typed = useRef(false);
-  useEffect(() => {
-    let active = true;
-    void readDraft(articleId, place).then((saved) => {
-      if (!active || !saved || typed.current) return;
-      draft.current = saved;
-      setValue(saved.text);
-    });
-    return () => {
-      active = false;
-    };
-  }, [articleId, place]);
-  const update = (text: string) => {
-    typed.current = true;
-    draft.current = { ...draft.current, text };
-    setValue(text);
-    void writeDraft(articleId, place, draft.current);
-  };
-  const clear = () => {
-    void clearSavedDraft(articleId, place, draft.current);
-    draft.current = { text: "", key: newNoteKey() };
-    setValue("");
-  };
-  const send = async (store: SendNote) => {
-    const { text, key, sent = false } = draft.current;
-    draft.current = { text, key, sent: true };
-    void writeDraft(articleId, place, draft.current);
-    await store(text.trim(), key, sent);
-    clear();
-  };
-  return [value, update, clear, send] as const;
+export function caretToEnd(el: HTMLTextAreaElement) {
+  el.setSelectionRange(el.value.length, el.value.length);
 }
 
 export function autoSize(el: HTMLTextAreaElement, max: number) {

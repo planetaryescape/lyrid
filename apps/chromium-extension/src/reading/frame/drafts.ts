@@ -36,10 +36,26 @@ export function draftKey(articleId: string, place: string): string {
 export interface Draft {
   text: string;
   key: string;
-  sent?: boolean;
+  sent: readonly string[];
 }
 
-export const newNoteKey = () => `lyrid:ext:${crypto.randomUUID()}`;
+export interface StoredNote {
+  id: string;
+  body: string;
+}
+
+export const newDraft = (): Draft => ({
+  text: "",
+  key: `lyrid:ext:${crypto.randomUUID()}`,
+  sent: [],
+});
+
+export function changeFor({ text, sent }: Draft, stored: string) {
+  if (stored === text) return "none";
+  if (sent.includes(stored)) return "update";
+  const onlyText = sent.length > 0 && sent.every((entry) => entry === text);
+  return onlyText ? "none" : "separate";
+}
 
 export function articleAskKey(articleId: string): string {
   return `lyrid:article-ask:${articleId}`;
@@ -66,7 +82,13 @@ function parseDraft(value: unknown): Draft | null {
   if (!value || typeof value !== "object") return null;
   const { text, key, sent } = value as Record<string, unknown>;
   return typeof text === "string" && text && typeof key === "string" && key
-    ? { text, key, sent: sent === true }
+    ? {
+        text,
+        key,
+        sent: Array.isArray(sent)
+          ? sent.filter((entry) => typeof entry === "string")
+          : [],
+      }
     : null;
 }
 
@@ -79,10 +101,11 @@ function inOrder<T>(change: () => Promise<T>): Promise<T> {
 }
 
 async function storedDraft(key: string, storage: SessionStorageArea) {
+  if (memoryFallback.has(key)) return parseDraft(memoryFallback.get(key));
   try {
     return parseDraft((await storage.get(key))[key]);
   } catch {
-    return parseDraft(memoryFallback.get(key));
+    return null;
   }
 }
 
@@ -113,6 +136,7 @@ export const writeDraft = (
     if (!draft.text) return removeDraft(key, storage);
     try {
       await storage.set({ [key]: draft });
+      if (storage !== memoryStorage) memoryFallback.delete(key);
     } catch {
       memoryFallback.set(key, draft);
     }

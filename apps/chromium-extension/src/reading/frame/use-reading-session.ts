@@ -30,7 +30,7 @@ import {
   updateReadingNote,
 } from "./api";
 import { sendToPage, subscribeBridge } from "./bridge-client";
-import { newNoteKey } from "./drafts";
+import { changeFor, type Draft, type StoredNote } from "./drafts";
 import { buildAnchoredItems, channelName, type FrameSyncMessage } from "./sync";
 import { answerKey, keptFor } from "./use-keeper";
 import { onWriting, writingElsewhere } from "./writes";
@@ -137,6 +137,15 @@ export function useReadingSession(view: View, hashKey: string) {
     };
   }, []);
 
+  const markDeleting = useCallback(
+    (noteId: string, on: boolean) => {
+      if (on) pendingDeleteIds.current.add(noteId);
+      else pendingDeleteIds.current.delete(noteId);
+      broadcast({ type: "deleting", noteId, on });
+    },
+    [broadcast],
+  );
+
   const commit = useCallback(
     (next: Reading, send = true) => {
       const cleaned = stripPendingDeletes(next);
@@ -198,7 +207,7 @@ export function useReadingSession(view: View, hashKey: string) {
       pendingDelete.current = null;
       window.clearTimeout(p.timer);
       void deleteReadingNote(p.session, p.note.id).catch((err) => {
-        pendingDeleteIds.current.delete(p.note.id);
+        markDeleting(p.note.id, false);
         if (keepalive) return;
         updateReading((r) =>
           r.notes.some((n) => n.id === p.note.id)
@@ -211,7 +220,7 @@ export function useReadingSession(view: View, hashKey: string) {
         );
       });
     },
-    [showNotice, updateReading],
+    [markDeleting, showNotice, updateReading],
   );
 
   useEffect(() => {
@@ -438,7 +447,13 @@ export function useReadingSession(view: View, hashKey: string) {
       const m = e.data;
       if (!m || typeof m !== "object") return;
       if (m.type === "reading") commit(m.reading, false);
-      else if (m.type === "writing") writingElsewhere(m.busy);
+      else if (m.type === "saved") {
+        const deleted = pendingDelete.current;
+        if (deleted?.note.id === m.note.id) deleted.note = m.note;
+      } else if (m.type === "deleting") {
+        if (m.on) pendingDeleteIds.current.add(m.noteId);
+        else pendingDeleteIds.current.delete(m.noteId);
+      } else if (m.type === "writing") writingElsewhere(m.busy);
       else if (m.type === "tops" && view !== "margin") setTops(m.tops);
       else if (m.type === "open" && view === "margin") {
         setOpenRequest({ seq: ++seq.current, id: m.id });
@@ -696,31 +711,25 @@ export function useReadingSession(view: View, hashKey: string) {
   );
 
   const addReadingNote = useCallback(
-    async (
-      note: string,
-      clientKey: string,
-      retried: boolean,
-      marginNoteId?: string,
-    ) => {
+    async (draft: Draft, marginNoteId?: string): Promise<StoredNote | null> => {
       const s = sessionRef.current;
       if (!s) throw new Error("Not connected to Lyrid.");
       try {
-        const create = (key: string) =>
-          createReadingNote(s, {
-            clientKey: key,
-            note,
-            ...(marginNoteId ? { marginNoteId } : {}),
-          });
-        let saved = await create(clientKey);
-        if (saved.body !== note)
-          saved = retried
-            ? await updateReadingNote(s, saved.id, note)
-            : await create(newNoteKey());
+        let saved = await createReadingNote(s, {
+          clientKey: draft.key,
+          note: draft.text,
+          ...(marginNoteId ? { marginNoteId } : {}),
+        });
+        const change = changeFor(draft, saved.body);
+        if (change === "update")
+          saved = await updateReadingNote(s, saved.id, draft.text);
         updateReading((r) => ({
           ...r,
           notes: [saved, ...r.notes.filter((n) => n.id !== saved.id)],
         }));
+        if (change === "separate") return null;
         announce("Saved");
+        return saved;
       } catch (error) {
         handleApiError(error, s.readUrl);
         throw error;
@@ -730,74 +739,70 @@ export function useReadingSession(view: View, hashKey: string) {
   );
 
   const saveNewPassageNote = useCallback(
-    async (
-      note: string,
-      clientKey: string,
-      retried: boolean,
-      live: LivePassage,
-    ) => {
+    async (draft: Draft, live: LivePassage): Promise<StoredNote | null> => {
       const s = sessionRef.current;
       if (!s) throw new Error("Not connected to Lyrid.");
-      const create = (key: string) =>
-        createPassageNote(s, {
+      try {
+        const { noteId } = await createPassageNote(s, {
           text: live.passage.text,
           prefix: live.passage.prefix,
           suffix: live.passage.suffix,
-          note,
-          clientKey: key,
+          note: draft.text,
+          clientKey: draft.key,
           ...(live.markId ? { highlightId: live.markId } : {}),
         });
-      let noteId: string;
-      try {
-        ({ noteId } = await create(clientKey).catch(async (error: unknown) => {
-          if (!(error instanceof ReadingApiError) || !error.noteId) throw error;
-          if (!retried) return create(newNoteKey());
-          await updateReadingNote(s, error.noteId, note);
-          return { noteId: error.noteId };
-        }));
+        await loadReading(s, true);
+        announce("Saved");
+        return { id: noteId, body: draft.text };
       } catch (error) {
+        if (error instanceof ReadingApiError && error.noteId) {
+          const latest = await fetchReading(s);
+          commit(latest);
+          const saved = latest.notes.find((n) => n.id === error.noteId);
+          return saved ?? null;
+        }
         if (!(error instanceof ReadingApiError && error.status === 422))
           handleApiError(error, s.readUrl);
         throw error;
       }
-      await loadReading(s, true);
-      announce("Saved");
-      return noteId;
     },
-    [announce, handleApiError, loadReading],
+    [announce, commit, handleApiError, loadReading],
   );
 
   const saveEditedNote = useCallback(
     async (noteId: string, text: string) => {
       const s = sessionRef.current;
-      const prevNote = readingRef.current?.notes.find((n) => n.id === noteId);
       if (!s) throw new Error("Not connected to Lyrid.");
-      updateReading((r) => ({
-        ...r,
-        notes: r.notes.map((n) =>
-          n.id === noteId ? { ...n, body: text, updatedAt: Date.now() } : n,
-        ),
-      }));
-      try {
-        const updated = await updateReadingNote(s, noteId, text);
+      const put = (change: (note: ReadingNote) => ReadingNote) => {
+        const deleted = pendingDelete.current;
+        if (deleted?.note.id === noteId) deleted.note = change(deleted.note);
         updateReading((r) => ({
           ...r,
-          notes: r.notes.some((n) => n.id === noteId)
-            ? r.notes.map((n) => (n.id === noteId ? updated : n))
-            : [updated, ...r.notes],
+          notes: r.notes.map((n) => (n.id === noteId ? change(n) : n)),
         }));
+      };
+      let before: ReadingNote | undefined;
+      put((note) => {
+        before = note;
+        return { ...note, body: text, updatedAt: Date.now() };
+      });
+      try {
+        const updated = await updateReadingNote(s, noteId, text);
+        put(() => updated);
+        broadcast({ type: "saved", note: updated });
+        updateReading((r) =>
+          r.notes.some((n) => n.id === noteId)
+            ? r
+            : { ...r, notes: [updated, ...r.notes] },
+        );
         announce("Saved");
       } catch (error) {
-        if (prevNote)
-          updateReading((r) => ({
-            ...r,
-            notes: r.notes.map((n) => (n.id === noteId ? prevNote : n)),
-          }));
+        put((note) => before ?? note);
         handleApiError(error, s.readUrl);
         throw error;
       }
     },
-    [announce, handleApiError, updateReading],
+    [announce, broadcast, handleApiError, updateReading],
   );
 
   const deleteNoteWithUndo = useCallback(
@@ -805,7 +810,7 @@ export function useReadingSession(view: View, hashKey: string) {
       const s = sessionRef.current;
       if (!s || !readingRef.current) return;
       executePendingDelete(false);
-      pendingDeleteIds.current.add(note.id);
+      markDeleting(note.id, true);
       updateReading((r) => ({
         ...r,
         notes: r.notes.filter((n) => n.id !== note.id),
@@ -819,22 +824,24 @@ export function useReadingSession(view: View, hashKey: string) {
       showUndo(
         "Note deleted",
         () => {
-          if (pendingDelete.current?.note.id === note.id) {
-            window.clearTimeout(pendingDelete.current.timer);
+          const deleted = pendingDelete.current;
+          const kept = deleted?.note.id === note.id ? deleted.note : note;
+          if (deleted?.note.id === note.id) {
+            window.clearTimeout(deleted.timer);
             pendingDelete.current = null;
           }
-          pendingDeleteIds.current.delete(note.id);
+          markDeleting(note.id, false);
           clearUndo();
           updateReading((r) =>
             r.notes.some((n) => n.id === note.id)
               ? r
-              : { ...r, notes: [note, ...r.notes] },
+              : { ...r, notes: [kept, ...r.notes] },
           );
         },
         top,
       );
     },
-    [clearUndo, executePendingDelete, showUndo, updateReading],
+    [clearUndo, executePendingDelete, markDeleting, showUndo, updateReading],
   );
 
   const reportUnsavedNote = useCallback(

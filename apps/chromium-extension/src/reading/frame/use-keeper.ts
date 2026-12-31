@@ -63,6 +63,7 @@ export function useKeeper(
     answerId: string,
     message: string,
     input: AnswerInput | null,
+    failing: () => boolean,
   ) => void,
 ) {
   const [statuses, setStatuses] = useState<Record<string, KeepStatus>>({});
@@ -116,7 +117,13 @@ export function useKeeper(
       if (failure && job.latest) unsaved.current.set(id, job.latest);
       else unsaved.current.delete(id);
       report(id, { busy: false, failure });
-      if (failure) latest.current.onFailure?.(id, failure.message, job.latest);
+      if (failure)
+        latest.current.onFailure?.(
+          id,
+          failure.message,
+          job.latest,
+          () => jobs.current.has(id) || unsaved.current.has(id),
+        );
     };
 
     const want = (id: string, wish: Job["wish"], asked: AnswerInput | null) => {

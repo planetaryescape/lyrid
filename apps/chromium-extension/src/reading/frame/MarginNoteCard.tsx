@@ -12,10 +12,9 @@ import {
   Ic,
   InlineError,
   KeepBtn,
-  type SendNote,
-  useDraft,
 } from "./ui";
 import { saveLabel, useAutosave } from "./use-autosave";
+import { type SendNote, useDraft } from "./use-draft";
 
 function ReplyEditor({
   articleId,
@@ -33,7 +32,7 @@ function ReplyEditor({
   onDone: () => void;
 }) {
   const areaRef = useRef<HTMLTextAreaElement>(null);
-  const { value, state, error, change, flush } = useAutosave({
+  const { value, state, error, change, flush, settle } = useAutosave({
     articleId,
     noteId: reply.id,
     body: reply.body,
@@ -67,7 +66,7 @@ function ReplyEditor({
         value={value}
         onChange={(e) => change(e.target.value)}
         onBlur={() => {
-          flush();
+          settle();
           if (state !== "saving" && value.trim() === reply.body.trim())
             onDone();
         }}
@@ -80,7 +79,7 @@ function ReplyEditor({
             e.preventDefault();
             e.stopPropagation();
             e.nativeEvent.stopImmediatePropagation();
-            flush();
+            settle();
             onDone();
           }
         }}
@@ -205,17 +204,15 @@ export function MarginNoteCard({
   const prompt = kind?.prompt ?? "Add your thoughts…";
   const replyPlace = `margin-reply:${note.id}`;
 
-  const [draft, updateDraft, , sendDraft] = useDraft(articleId, replyPlace);
-  const [saving, setSaving] = useState(false);
-  const [replyError, setReplyError] = useState<string | null>(null);
+  const reply = useDraft(articleId, replyPlace);
   const [keepError, setKeepError] = useState<string | null>(null);
   const [copyError, setCopyError] = useState(false);
   const [replyEditDirty, setReplyEditDirty] = useState(false);
   const cardRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    onDraftDirty?.(draft.trim().length > 0 || replyEditDirty);
-  }, [draft, onDraftDirty, replyEditDirty]);
+    onDraftDirty?.(reply.value.trim().length > 0 || replyEditDirty);
+  }, [onDraftDirty, reply.value, replyEditDirty]);
 
   useEffect(() => {
     if (!note.id) return;
@@ -225,21 +222,10 @@ export function MarginNoteCard({
     return () => cancelAnimationFrame(frame);
   }, [note.id]);
 
-  const submitReply = async () => {
-    const trimmed = draft.trim();
-    if (!trimmed || saving) return;
-    setSaving(true);
-    setReplyError(null);
-    try {
-      await sendDraft(onReply);
-    } catch (error) {
-      setReplyError(
-        error instanceof Error ? error.message : "Could not save your reply.",
-      );
-    } finally {
-      setSaving(false);
-    }
-  };
+  const submitReply = () =>
+    void reply.send(onReply, (message) =>
+      onReplyFailedAfterClose(null, message),
+    );
 
   const handleToggleKeep = async () => {
     setKeepError(null);
@@ -349,11 +335,11 @@ export function MarginNoteCard({
           />
         )}
         {copyError && <InlineError message="Could not copy note." />}
-        {replyError && (
+        {reply.error && (
           <InlineError
-            message={replyError}
+            message={reply.error}
             action="Try again"
-            onAction={() => void submitReply()}
+            onAction={submitReply}
           />
         )}
       </div>
@@ -389,13 +375,10 @@ export function MarginNoteCard({
         btnClass="send-btn send-btn-accent"
         mode="note"
         maxH={140}
-        value={draft}
-        onChange={(next) => {
-          updateDraft(next);
-          setReplyError(null);
-        }}
-        onSubmit={() => void submitReply()}
-        disabled={saving}
+        value={reply.value}
+        onChange={reply.update}
+        onSubmit={submitReply}
+        disabled={reply.sending}
         placeholder={prompt}
         label={prompt.replace("…", "")}
         sendLabel="Save reply"

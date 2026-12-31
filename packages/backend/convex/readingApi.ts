@@ -731,9 +731,28 @@ export const change = internalMutation({
             rest.length > 0 &&
             first.role === "user" &&
             (answer.question ?? first.content) === first.content;
+          const turns = asked ? rest : answer.turns;
+          if (
+            !(await threads.continuesKept(
+              ctx,
+              userId,
+              articleId,
+              answer.answerId,
+              turns,
+            ))
+          )
+            return {
+              status: 409,
+              body: {
+                code: "answer_changed",
+                error:
+                  "This conversation changed in another tab. Copy what you need, then reload the page.",
+              },
+            };
           threadId = await threads.keepForReader(ctx, userId, {
             ...answer,
-            ...(asked ? { question: first.content, turns: rest } : {}),
+            turns,
+            ...(asked ? { question: first.content } : {}),
             articleId,
             selection: placed?.text ?? passage?.text ?? "",
             paragraphIndex: placed?.paragraphIndex,

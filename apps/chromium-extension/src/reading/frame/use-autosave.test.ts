@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { readDraft } from "./drafts";
+import { type Draft, readDraft, writeDraft } from "./drafts";
 import { saverFor } from "./use-autosave";
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
@@ -16,12 +16,11 @@ test("the last words win when saves are slow, lost or outlive their editor", asy
     });
     server.set(id, text);
     if (lose) throw new Error("The reply was lost.");
-    return id;
+    return { id, body: text };
   };
   const editor = () => ({
     current: {
-      create: (text: string, _key: string, retried: boolean) =>
-        send(`create ${text}${retried ? " again" : ""}`, "n1", text),
+      create: ({ text }: Draft) => send(`create ${text}`, "n1", text),
       update: async (id: string, text: string) => {
         await send(`update ${text}`, id, text);
       },
@@ -41,7 +40,7 @@ test("the last words win when saves are slow, lost or outlive their editor", asy
   close();
   expect(await readDraft("a1", "note:new:line")).toMatchObject({
     text: "One two",
-    sent: true,
+    sent: ["One"],
   });
 
   const reopened = passage();
@@ -76,4 +75,33 @@ test("the last words win when saves are slow, lost or outlive their editor", asy
     value: "Kept after a failure",
     state: "error",
   });
+});
+
+test("words typed during a retry never replace a note that was edited elsewhere", async () => {
+  const place = "note:new:line";
+  await writeDraft("a2", place, { text: "Old", key: "k", sent: ["Old"] });
+  const notes = new Map([["n2", "Edited in Lyrid"]]);
+  const update = async (id: string, text: string) => void notes.set(id, text);
+  const saver = saverFor("a2", place, null, "");
+  await settle();
+  saver.attach({
+    current: {
+      update,
+      create: async ({ key, text }: Draft) => {
+        await settle();
+        const id = key === "k" ? "n2" : "n3";
+        if (id === "n3") notes.set(id, text);
+        return { id, body: notes.get(id) ?? "" };
+      },
+    },
+  });
+  saver.change("Old");
+  saver.flush();
+  saver.change("Old and more");
+  saver.flush();
+  for (let i = 0; i < 6; i++) await settle();
+  expect([...notes]).toEqual([
+    ["n2", "Edited in Lyrid"],
+    ["n3", "Old and more"],
+  ]);
 });

@@ -163,20 +163,24 @@ export function MarginView({
     if (!openKey) openFailedSave();
   }, [openFailedSave, openKey]);
 
-  const keeper = useKeeper(session, ctrl, (answerId, message, input) => {
-    const closed = closedAnswers.current.get(answerId);
-    if (!closed || liveAnswersRef.current.some((a) => a.answerId === answerId))
-      return;
-    setLiveAnswers((prev) => [
-      ...prev,
-      { ...closed, turns: [...(input?.turns ?? closed.turns)] },
-    ]);
-    showFailedSave(
-      message,
-      () =>
-        liveAnswersRef.current.find((a) => a.answerId === answerId)?.id ?? null,
-    );
-  });
+  const keeper = useKeeper(
+    session,
+    ctrl,
+    (answerId, message, input, failing) => {
+      const live = () =>
+        liveAnswersRef.current.find((a) => a.answerId === answerId)?.id ?? null;
+      const closed = closedAnswers.current.get(answerId);
+      if (!live()) {
+        if (!closed) return;
+        setLiveAnswers((prev) => [
+          ...prev,
+          { ...closed, turns: [...(input?.turns ?? closed.turns)] },
+        ]);
+      }
+      if (live() !== openKeyRef.current)
+        showFailedSave(message, () => (failing() ? live() : null));
+    },
+  );
 
   const runAnswerStream = useCallback(
     async (answerIdKey: string, questionText?: string, retry = false) => {
@@ -718,9 +722,7 @@ export function MarginView({
           replies={repliesByMargin.get(entry.note.id) ?? []}
           kept={entry.kept}
           keeping={keepingMarginId === entry.note.id}
-          onReply={(text, clientKey, retried) =>
-            ctrl.addReadingNote(text, clientKey, retried, entry.note.id)
-          }
+          onReply={(draft) => ctrl.addReadingNote(draft, entry.note.id)}
           onUpdateReply={ctrl.saveEditedNote}
           onReplyFailedAfterClose={ctrl.reportUnsavedNote}
           onDeleteReply={(reply) => ctrl.deleteNoteWithUndo(reply, top)}

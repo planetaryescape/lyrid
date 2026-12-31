@@ -40,6 +40,7 @@ import {
   CloseBtn,
   Composer,
   CopyBtn,
+  caretToEnd,
   ExtLink,
   Ic,
   InlineError,
@@ -47,9 +48,9 @@ import {
   PencilWave,
   Skeleton,
   UndoBar,
-  useDraft,
 } from "./ui";
 import { saveLabel, useAutosave } from "./use-autosave";
+import { useDraft } from "./use-draft";
 import { type AnswerInput, answerKey, keptFor, useKeeper } from "./use-keeper";
 import type { ReadingController } from "./use-reading-session";
 
@@ -104,7 +105,7 @@ function InlineNoteEditor({
   onDirtyChange: (dirty: boolean) => void;
 }) {
   const areaRef = useRef<HTMLTextAreaElement>(null);
-  const { value, state, error, change, flush } = useAutosave({
+  const { value, state, error, change, flush, settle } = useAutosave({
     articleId,
     noteId: note.id,
     body: note.body,
@@ -154,7 +155,7 @@ function InlineNoteEditor({
         rows={3}
         value={value}
         onChange={(e) => change(e.target.value)}
-        onBlur={flush}
+        onBlur={settle}
         onKeyDown={(e) => {
           if (e.nativeEvent.isComposing || e.keyCode === 229) return;
           if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
@@ -164,7 +165,7 @@ function InlineNoteEditor({
             e.preventDefault();
             e.stopPropagation();
             e.nativeEvent.stopImmediatePropagation();
-            flush();
+            settle();
             onClose();
           }
         }}
@@ -182,7 +183,7 @@ function InlineNoteEditor({
           type="button"
           className="text-btn"
           onClick={() => {
-            flush();
+            settle();
             onClose();
           }}
         >
@@ -221,10 +222,11 @@ export function PanelView({
     message: string;
     code: string;
   } | null>(null);
-  const [askDraft, updateAskDraft, clearAskDraft] = useDraft(
-    session.articleId,
-    "panel:ask",
-  );
+  const {
+    value: askDraft,
+    update: updateAskDraft,
+    clear: clearAskDraft,
+  } = useDraft(session.articleId, "panel:ask");
   const askAbortRef = useRef<AbortController | null>(null);
   const askEpochRef = useRef(0);
   const askTurnsRef = useRef(askTurns);
@@ -236,12 +238,7 @@ export function PanelView({
   const [noteFilter, setNoteFilter] = useState<NoteFilter>("all");
   const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
   const [addingNote, setAddingNote] = useState(false);
-  const [newNoteDraft, updateNewNoteDraft, , sendNewNote] = useDraft(
-    session.articleId,
-    "panel:new-note",
-  );
-  const [savingNewNote, setSavingNewNote] = useState(false);
-  const [newNoteError, setNewNoteError] = useState<string | null>(null);
+  const newNote = useDraft(session.articleId, "panel:new-note");
   const newNoteRef = useRef<HTMLTextAreaElement>(null);
 
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
@@ -281,10 +278,10 @@ export function PanelView({
       type: "writing",
       unsaved:
         askDraft.trim().length > 0 ||
-        (addingNote && newNoteDraft.trim().length > 0) ||
+        (addingNote && newNote.value.trim().length > 0) ||
         inlineEditDirty,
     });
-  }, [addingNote, askDraft, inlineEditDirty, newNoteDraft, postToPage]);
+  }, [addingNote, askDraft, inlineEditDirty, newNote.value, postToPage]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -317,9 +314,12 @@ export function PanelView({
 
   useEffect(() => {
     if (addingNote) {
-      requestAnimationFrame(() =>
-        newNoteRef.current?.focus({ preventScroll: true }),
-      );
+      requestAnimationFrame(() => {
+        const el = newNoteRef.current;
+        if (!el) return;
+        el.focus({ preventScroll: true });
+        caretToEnd(el);
+      });
     }
   }, [addingNote]);
 
@@ -439,20 +439,8 @@ export function PanelView({
   };
 
   const submitNewArticleNote = async () => {
-    const trimmed = newNoteDraft.trim();
-    if (!trimmed || savingNewNote) return;
-    setSavingNewNote(true);
-    setNewNoteError(null);
-    try {
-      await sendNewNote(ctrl.addReadingNote);
-      setAddingNote(false);
-    } catch (error) {
-      setNewNoteError(
-        error instanceof Error ? error.message : "Could not save your note.",
-      );
-    } finally {
-      setSavingNewNote(false);
-    }
+    if (newNote.sending || !newNote.value.trim()) return;
+    setAddingNote(!(await newNote.send(ctrl.addReadingNote, ctrl.showNotice)));
   };
 
   const starters = useMemo(
@@ -1080,12 +1068,9 @@ export function PanelView({
                   <textarea
                     ref={newNoteRef}
                     rows={3}
-                    value={newNoteDraft}
-                    readOnly={savingNewNote}
-                    onChange={(e) => {
-                      updateNewNoteDraft(e.target.value);
-                      setNewNoteError(null);
-                    }}
+                    value={newNote.value}
+                    readOnly={newNote.sending}
+                    onChange={(e) => newNote.update(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.nativeEvent.isComposing || e.keyCode === 229)
                         return;
@@ -1098,7 +1083,7 @@ export function PanelView({
                     aria-label="Note about this article"
                     className="note-editor-area"
                   />
-                  {newNoteError && <InlineError message={newNoteError} />}
+                  {newNote.error && <InlineError message={newNote.error} />}
                   <div className="article-note-form-actions">
                     <button
                       type="button"
@@ -1110,9 +1095,9 @@ export function PanelView({
                     <button
                       type="submit"
                       className="primary-btn primary-btn-sm"
-                      disabled={!newNoteDraft.trim() || savingNewNote}
+                      disabled={!newNote.value.trim() || newNote.sending}
                     >
-                      {savingNewNote ? "Saving…" : "Save note"}
+                      {newNote.sending ? "Saving…" : "Save note"}
                     </button>
                   </div>
                 </form>

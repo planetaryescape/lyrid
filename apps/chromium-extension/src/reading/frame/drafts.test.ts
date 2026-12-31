@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  changeFor,
   clearSavedDraft,
   passageDraftPlace,
   readArticleConversation,
@@ -25,6 +26,15 @@ function fakeSessionStorage(): SessionStorageArea {
 }
 
 describe("reading frame draft survival", () => {
+  test("a retry never counts words as stored because an earlier try sent them", () => {
+    const change = (text: string, sent: string[], stored: string) =>
+      changeFor({ text, sent, key: "key_1" }, stored);
+    expect(change("B", ["A"], "A")).toBe("update");
+    expect(change("B", ["A", "B"], "Edited in Lyrid")).toBe("separate");
+    expect(change("B", [], "From another tab")).toBe("separate");
+    expect(change("B", ["B"], "Edited in Lyrid")).toBe("none");
+  });
+
   test("preserves unsent drafts with their save key, and article conversations, across reopen", async () => {
     const storage = fakeSessionStorage();
     const placeA = passageDraftPlace({
@@ -42,7 +52,11 @@ describe("reading frame draft survival", () => {
     expect(placeA).toBe(placeSame);
     expect(placeA).not.toBe(placeOther);
 
-    const draft = { text: "Unsent passage note", key: "key_1", sent: true };
+    const draft = {
+      text: "Unsent passage note",
+      key: "key_1",
+      sent: ["First"],
+    };
     await writeDraft("art_1", placeA, draft, storage);
     expect(await readDraft("art_1", placeSame, storage)).toEqual(draft);
 
