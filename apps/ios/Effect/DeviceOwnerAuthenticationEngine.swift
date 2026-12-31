@@ -16,6 +16,7 @@ public final class DeviceOwnerAuthenticationEngine {
   public static let supportedPolicy = "deviceOwnerAuthentication"
 
   private struct ActiveRequest {
+    let token: UUID
     let id: String
     let context: DeviceOwnerAuthContext
     let completion: ([String: Any]) -> Void
@@ -41,7 +42,7 @@ public final class DeviceOwnerAuthenticationEngine {
   }
 
   private enum StartDecision {
-    case start(DeviceOwnerAuthContext)
+    case start(UUID, DeviceOwnerAuthContext)
     case reject(String)
   }
 
@@ -64,18 +65,24 @@ public final class DeviceOwnerAuthenticationEngine {
       if activeRequest != nil {
         return .reject("in_progress")
       }
+      let token = UUID()
       let context = makeContext()
-      activeRequest = ActiveRequest(id: requestId, context: context, completion: completion)
-      return .start(context)
+      activeRequest = ActiveRequest(
+        token: token,
+        id: requestId,
+        context: context,
+        completion: completion
+      )
+      return .start(token, context)
     }
 
     switch decision {
     case .reject(let reason):
       completion(Self.rejected(reason))
-    case .start(let context):
+    case .start(let token, let context):
       context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: localizedReason) {
         [weak self] success, error in
-        self?.finish(requestId: requestId, result: Self.classifyOutcome(success: success, error: error))
+        self?.finish(token: token, result: Self.classifyOutcome(success: success, error: error))
       }
     }
   }
@@ -106,9 +113,9 @@ public final class DeviceOwnerAuthenticationEngine {
     cancelled.completion(Self.rejected("cancelled"))
   }
 
-  private func finish(requestId: String, result: [String: Any]) {
+  private func finish(token: UUID, result: [String: Any]) {
     let finished: ActiveRequest? = queue.sync {
-      guard activeRequest?.id == requestId else { return nil }
+      guard activeRequest?.token == token else { return nil }
       let current = activeRequest
       activeRequest = nil
       return current

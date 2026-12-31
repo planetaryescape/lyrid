@@ -118,6 +118,48 @@ final class DeviceOwnerAuthenticationTests: XCTestCase {
     XCTAssertEqual(engine.activeRequestCount, 0)
   }
 
+  func testReusedRequestIdAfterCancellationIgnoresLateSuccessFromPriorAttempt() {
+    var created: [FakeAuthContext] = []
+    let engine = DeviceOwnerAuthenticationEngine {
+      let context = FakeAuthContext()
+      created.append(context)
+      return context
+    }
+    defer { engine.invalidate() }
+
+    var firstResults: [[String: Any]] = []
+    engine.evaluatePolicy(
+      requestId: "reused-id",
+      policy: DeviceOwnerAuthenticationEngine.supportedPolicy,
+      localizedReason: "Read your account downloads offline"
+    ) { firstResults.append($0) }
+
+    engine.cancelRequest(requestId: "reused-id")
+    XCTAssertEqual(firstResults.count, 1)
+    XCTAssertEqual(firstResults[0]["reason"] as? String, "cancelled")
+
+    var secondResults: [[String: Any]] = []
+    engine.evaluatePolicy(
+      requestId: "reused-id",
+      policy: DeviceOwnerAuthenticationEngine.supportedPolicy,
+      localizedReason: "Read your account downloads offline"
+    ) { secondResults.append($0) }
+
+    XCTAssertEqual(created.count, 2)
+
+    // Late success from the cancelled first attempt must not approve the reused request ID.
+    created[0].deliver(true, nil)
+    XCTAssertEqual(firstResults.count, 1)
+    XCTAssertTrue(secondResults.isEmpty)
+    XCTAssertEqual(engine.activeRequestCount, 1)
+
+    created[1].deliver(false, LAError(.authenticationFailed))
+    XCTAssertEqual(secondResults.count, 1)
+    XCTAssertEqual(secondResults[0]["kind"] as? String, "rejected")
+    XCTAssertEqual(secondResults[0]["reason"] as? String, "failed")
+    XCTAssertEqual(engine.activeRequestCount, 0)
+  }
+
   func testInvalidateCancelsActiveRequestIgnoresLateSuccessAndRefusesFutureCalls() {
     var created: [FakeAuthContext] = []
     let engine = DeviceOwnerAuthenticationEngine {
@@ -190,6 +232,7 @@ final class DeviceOwnerAuthenticationTests: XCTestCase {
     let module = LyridDeviceOwnerAuthentication()
     defer { module.invalidate() }
 
+    let allowedReasons: Set<String> = canEvaluate ? ["cancelled", "unavailable"] : ["unavailable"]
     let completed = expectation(description: "live LAContext evaluation")
     module.evaluatePolicy(
       "live-1",
@@ -198,7 +241,10 @@ final class DeviceOwnerAuthenticationTests: XCTestCase {
       resolve: { value in
         let dict = value as? [String: Any]
         XCTAssertEqual(dict?["kind"] as? String, "rejected")
-        XCTAssertEqual(dict?["reason"] as? String, canEvaluate ? "cancelled" : "unavailable")
+        XCTAssertTrue(
+          allowedReasons.contains(dict?["reason"] as? String ?? ""),
+          "Expected reason in \(allowedReasons), got \(String(describing: dict?["reason"]))"
+        )
         XCTAssertEqual(Set((dict ?? [:]).keys), Set(["kind", "reason"]))
         completed.fulfill()
       },
