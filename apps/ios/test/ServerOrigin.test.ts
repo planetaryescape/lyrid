@@ -3,14 +3,11 @@ import { Effect, Option } from "effect";
 import {
   DEFAULT_SERVER_ORIGIN,
   InvalidServerOrigin,
-  localReaderKey,
   parseEnteredServerOrigin,
   parseSafeBackendOrigin,
   parseSameOriginAuthBaseUrl,
   parseServerOrigin,
-  remoteReaderKey,
   sessionContainerKey,
-  supportsNativePasskey,
 } from "../src/discovery/ServerOrigin";
 
 describe("ServerOrigin", () => {
@@ -88,56 +85,18 @@ describe("ServerOrigin", () => {
   );
 
   it.effect(
-    "isolates reader keys, ports, session containers, and associated passkey domains",
-    () =>
-      Effect.gen(function* () {
-        const standard = yield* parseServerOrigin("https://read.example.org");
-        const customPort = yield* parseServerOrigin(
-          "https://read.example.org:8443",
-        );
-        const sub = yield* parseServerOrigin("https://alice.lyrid.example.org");
-
-        expect(localReaderKey(DEFAULT_SERVER_ORIGIN, "default_user")).toBe(
-          "default_user",
-        );
-        expect(localReaderKey(standard, "default_user")).toBe(
-          "https://read.example.org|default_user",
-        );
-        expect(
-          remoteReaderKey(standard, localReaderKey(standard, "default_user")),
-        ).toEqual(Option.some("default_user"));
-        expect(
-          remoteReaderKey(
-            DEFAULT_SERVER_ORIGIN,
-            localReaderKey(standard, "default_user"),
-          ),
-        ).toEqual(Option.none());
-        expect(
-          remoteReaderKey(customPort, localReaderKey(standard, "reader")),
-        ).toEqual(Option.none());
-        expect(sessionContainerKey(standard)).not.toBe(
-          sessionContainerKey(customPort),
-        );
-
-        expect(
-          supportsNativePasskey(DEFAULT_SERVER_ORIGIN, ["reader.bhekani.com"]),
-        ).toBe(true);
-        expect(
-          supportsNativePasskey(standard, ["read.example.org?mode=developer"]),
-        ).toBe(true);
-        expect(supportsNativePasskey(sub, ["*.lyrid.example.org"])).toBe(true);
-        expect(supportsNativePasskey(customPort, ["read.example.org"])).toBe(
-          false,
-        );
-      }),
-  );
-
-  it.effect(
-    "enforces same-origin auth and TLS/loopback policy for discovered endpoints",
+    "isolates session containers by origin/port and enforces endpoint safety policy",
     () =>
       Effect.gen(function* () {
         const remote = yield* parseServerOrigin("https://read.example.org");
+        const customPort = yield* parseServerOrigin(
+          "https://read.example.org:8443",
+        );
         const portless = yield* parseServerOrigin("https://lyrid.localhost");
+
+        expect(sessionContainerKey(remote)).not.toBe(
+          sessionContainerKey(customPort),
+        );
 
         expect(
           parseSameOriginAuthBaseUrl(

@@ -8,13 +8,11 @@ import {
   Layer,
   Logger,
   Metric,
-  Option,
   Ref,
   References,
 } from "effect";
 import {
   FetchHttpClient,
-  Headers,
   HttpClient,
   HttpClientError,
   type HttpClientRequest,
@@ -24,7 +22,6 @@ import { OtlpExporter } from "effect/observability";
 import { TestClock } from "effect/testing";
 import {
   InvalidDiscoveryPayload,
-  resolvePasskeyMode,
   UnsupportedServer,
 } from "../src/discovery/MobileServerConfig";
 import {
@@ -39,7 +36,7 @@ import {
 } from "../src/discovery/ServerDiscovery";
 import {
   DEFAULT_SERVER_ORIGIN,
-  InvalidServerOrigin,
+  parseEnteredServerOrigin,
   parseServerOrigin,
 } from "../src/discovery/ServerOrigin";
 import { localTelemetry } from "../src/telemetry/Telemetry";
@@ -143,53 +140,44 @@ function startLoopbackServer(
 
 describe("ServerDiscovery", () => {
   it.effect(
-    "discovers default, self-hosted, and Portless servers with clean headers and isolated containers",
+    "discovers default and self-hosted servers, negotiates protocol v1, and isolates containers",
     () =>
       Effect.gen(function* () {
         const seen = yield* Ref.make<ReadonlyArray<string>>([]);
         const layer = discoveryLayer((request, url) =>
-          Effect.gen(function* () {
-            yield* Ref.update(seen, (urls) => [...urls, url.href]);
-            expect(request.method).toBe("GET");
-            expect(Headers.get(request.headers, "accept")).toEqual(
-              Option.some("application/json"),
-            );
-            expect(Headers.get(request.headers, "authorization")).toEqual(
-              Option.none(),
-            );
-            expect(Headers.get(request.headers, "traceparent")).toEqual(
-              Option.none(),
-            );
-            const body =
-              url.origin === "https://lyrid.localhost"
-                ? makeConfig(url.origin, {
-                    convexUrl: "http://127.0.0.1:3210",
-                    convexSiteUrl: "http://127.0.0.1:3211",
-                  })
-                : makeConfig(url.origin, {
+          Ref.update(seen, (urls) => [...urls, url.href]).pipe(
+            Effect.as(
+              HttpClientResponse.fromWeb(
+                request,
+                rawJson(
+                  makeConfig(url.origin, {
                     mobileProtocolVersions: [1, 2],
                     extraIgnoredField: "drop-me",
-                  });
-            return HttpClientResponse.fromWeb(request, rawJson(body));
-          }),
+                  }),
+                ),
+              ),
+            ),
+          ),
         );
 
-        const [hosted, customA, customB, portless] = yield* Effect.gen(
-          function* () {
-            const discovery = yield* ServerDiscovery;
-            return [
-              yield* discovery.discoverDefault,
-              yield* discovery.discoverEntered(" READ.Example.org:8443/ "),
-              yield* discovery.discoverEntered("other.example.org"),
-              yield* discovery.discoverEntered("https://lyrid.localhost"),
-            ] as const;
-          },
-        ).pipe(Effect.provide(layer));
+        const customAOrigin = yield* parseEnteredServerOrigin(
+          " READ.Example.org:8443/ ",
+        );
+        const customBOrigin =
+          yield* parseEnteredServerOrigin("other.example.org");
+
+        const [hosted, customA, customB] = yield* Effect.gen(function* () {
+          const discovery = yield* ServerDiscovery;
+          return [
+            yield* discovery.discoverDefault,
+            yield* discovery.discover(customAOrigin),
+            yield* discovery.discover(customBOrigin),
+          ] as const;
+        }).pipe(Effect.provide(layer));
 
         expect(hosted.serverOrigin).toBe(DEFAULT_SERVER_ORIGIN);
         expect(hosted.isDefaultServer).toBe(true);
         expect("extraIgnoredField" in hosted).toBe(false);
-        expect(resolvePasskeyMode(hosted)).toBe("native");
 
         expect(customA.serverOrigin).toBe("https://read.example.org:8443");
         expect(customA.isDefaultServer).toBe(false);
@@ -198,51 +186,19 @@ describe("ServerDiscovery", () => {
         expect(customA.sessionContainerKey).not.toBe(
           customB.sessionContainerKey,
         );
-        expect(resolvePasskeyMode(customA)).toBe("browser_handoff");
-        expect(resolvePasskeyMode(customB, ["other.example.org"])).toBe(
-          "native",
-        );
-
-        expect(portless.convexUrl).toBe("http://127.0.0.1:3210");
-        expect(portless.convexSiteUrl).toBe("http://127.0.0.1:3211");
         expect(yield* Ref.get(seen)).toEqual([
           "https://reader.bhekani.com/api/mobile/config",
           "https://read.example.org:8443/api/mobile/config",
           "https://other.example.org/api/mobile/config",
-          "https://lyrid.localhost/api/mobile/config",
         ]);
       }),
   );
 
   it.effect(
-    "rejects invalid addresses before networking and refuses all redirect forms without retrying",
+    "refuses HTTP redirects and resolved-URL mismatches without retrying",
     () =>
       Effect.gen(function* () {
         const origin = yield* parseServerOrigin("https://read.example.org");
-        const calls = yield* Ref.make(0);
-
-        const invalidError = yield* Effect.gen(function* () {
-          const discovery = yield* ServerDiscovery;
-          return yield* Effect.flip(
-            discovery.discoverEntered("http://read.example.org"),
-          );
-        }).pipe(
-          Effect.provide(
-            discoveryLayer((request) =>
-              Ref.update(calls, (n) => n + 1).pipe(
-                Effect.as(
-                  HttpClientResponse.fromWeb(
-                    request,
-                    rawJson(makeConfig(origin)),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-        expect(invalidError).toEqual(new InvalidServerOrigin());
-        expect(yield* Ref.get(calls)).toBe(0);
-
         const redirectCases: ReadonlyArray<
           readonly [() => Response, DiscoveryRedirectRefused]
         > = [
@@ -291,7 +247,7 @@ describe("ServerDiscovery", () => {
   );
 
   it.effect(
-    "classifies unsupported servers, malformed bodies, and unsafe advertised endpoints",
+    "classifies unsupported servers, malformed or oversized bodies, and unsafe advertised endpoints",
     () =>
       Effect.gen(function* () {
         const origin = yield* parseServerOrigin("https://read.example.org");
@@ -340,13 +296,6 @@ describe("ServerDiscovery", () => {
                 makeConfig(origin, {
                   authBaseUrl: "https://attacker.example/api/auth",
                 }),
-              ),
-            new InvalidDiscoveryPayload({ reason: "unsafe_endpoint" }),
-          ],
-          [
-            () =>
-              rawJson(
-                makeConfig(origin, { convexUrl: "http://127.0.0.1:3210" }),
               ),
             new InvalidDiscoveryPayload({ reason: "unsafe_endpoint" }),
           ],
@@ -592,7 +541,7 @@ describe("ServerDiscovery", () => {
   );
 
   it.live(
-    "verifies HTTP wire protocol and manual redirect refusal over a local loopback server",
+    "verifies HTTP wire headers and manual redirect refusal over a local loopback server",
     () =>
       Effect.gen(function* () {
         const observedHeaders: Array<http.IncomingHttpHeaders> = [];
@@ -608,11 +557,6 @@ describe("ServerDiscovery", () => {
                 }),
               ),
             );
-            return;
-          }
-          if (req.url === "/api/auth/ios-handoff/capabilities") {
-            res.writeHead(200, { "content-type": "application/json" });
-            res.end(JSON.stringify({ browserPasskeySignIn: true }));
             return;
           }
           res.writeHead(404).end();
@@ -640,26 +584,25 @@ describe("ServerDiscovery", () => {
           ),
         );
 
+        const loopbackOrigin = yield* parseServerOrigin(origin);
+        const loopbackRedirectOrigin = yield* parseServerOrigin(redirectOrigin);
+
         yield* Effect.gen(function* () {
           const discovery = yield* ServerDiscovery;
-          const discovered = yield* discovery.discoverEntered(origin);
+          const discovered = yield* discovery.discover(loopbackOrigin);
           expect(discovered.authBaseUrl).toBe(`${origin}/api/auth`);
           expect(
-            yield* discovery.checkBrowserPasskeyHandoff(discovered),
-          ).toEqual({ browserPasskeySignIn: true });
-          expect(
-            yield* Effect.flip(discovery.discoverEntered(redirectOrigin)),
+            yield* Effect.flip(discovery.discover(loopbackRedirectOrigin)),
           ).toEqual(new DiscoveryRedirectRefused({ status: 302 }));
         }).pipe(Effect.provide(fetchDiscovery));
 
-        expect(observedHeaders.length).toBe(2);
-        for (const headers of observedHeaders) {
-          expect(headers.accept).toBe("application/json");
-          expect(headers.authorization).toBeUndefined();
-          expect(headers.cookie).toBeUndefined();
-          expect(headers.traceparent).toBeUndefined();
-          expect(headers.b3).toBeUndefined();
-        }
+        expect(observedHeaders.length).toBe(1);
+        const [headers] = observedHeaders;
+        expect(headers?.accept).toBe("application/json");
+        expect(headers?.authorization).toBeUndefined();
+        expect(headers?.cookie).toBeUndefined();
+        expect(headers?.traceparent).toBeUndefined();
+        expect(headers?.b3).toBeUndefined();
       }).pipe(Effect.scoped),
   );
 });
