@@ -12,6 +12,7 @@ import {
   Ic,
   InlineError,
   KeepBtn,
+  type SendNote,
   useDraft,
 } from "./ui";
 import { saveLabel, useAutosave } from "./use-autosave";
@@ -32,9 +33,9 @@ function ReplyEditor({
   const areaRef = useRef<HTMLTextAreaElement>(null);
   const { value, state, error, change, flush } = useAutosave({
     articleId,
-    place: `note:edit:${reply.id}`,
+    noteId: reply.id,
     body: reply.body,
-    save: (text) => onUpdate(reply.id, text),
+    update: onUpdate,
     onDirty: onDirtyChange,
   });
 
@@ -178,7 +179,7 @@ export function MarginNoteCard({
   replies: ReadingNote[];
   kept: boolean;
   keeping: boolean;
-  onReply: (text: string, clientKey: string) => Promise<void>;
+  onReply: SendNote;
   onUpdateReply: (noteId: string, text: string) => Promise<void>;
   onDeleteReply: (reply: ReadingNote) => void;
   onToggleKeep: () => Promise<void>;
@@ -196,7 +197,7 @@ export function MarginNoteCard({
   const prompt = kind?.prompt ?? "Add your thoughts…";
   const replyPlace = `margin-reply:${note.id}`;
 
-  const [draft, updateDraft, clear, replyKey] = useDraft(articleId, replyPlace);
+  const [draft, updateDraft, , sendDraft] = useDraft(articleId, replyPlace);
   const [saving, setSaving] = useState(false);
   const [replyError, setReplyError] = useState<string | null>(null);
   const [keepError, setKeepError] = useState<string | null>(null);
@@ -222,8 +223,7 @@ export function MarginNoteCard({
     setSaving(true);
     setReplyError(null);
     try {
-      await onReply(trimmed, replyKey());
-      clear();
+      await sendDraft(onReply);
     } catch (error) {
       setReplyError(
         error instanceof Error ? error.message : "Could not save your reply.",

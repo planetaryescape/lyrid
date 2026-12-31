@@ -3,7 +3,8 @@ export type Theme = "light" | "dark";
 export function articleRoot() {
   const articles = Array.from(document.querySelectorAll("article")).filter(
     (node) =>
-      !node.closest("aside,nav,footer,[hidden]") && node.checkVisibility(),
+      !node.closest("aside,nav,footer,[hidden]") &&
+      node.checkVisibility({ checkVisibilityCSS: true }),
   );
   if (articles.length > 0) {
     return articles.reduce((best, node) =>

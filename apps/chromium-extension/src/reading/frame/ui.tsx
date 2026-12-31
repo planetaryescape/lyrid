@@ -341,6 +341,12 @@ export function Composer({
   );
 }
 
+export type SendNote = (
+  text: string,
+  clientKey: string,
+  retried: boolean,
+) => Promise<void>;
+
 export function useDraft(articleId: string, place: string) {
   const [value, setValue] = useState("");
   const draft = useRef<Draft>({ text: "", key: newNoteKey() });
@@ -367,7 +373,18 @@ export function useDraft(articleId: string, place: string) {
     draft.current = { text: "", key: newNoteKey() };
     setValue("");
   };
-  return [value, update, clear, () => draft.current.key] as const;
+  const send = async (store: SendNote) => {
+    const { text, key, sent = false } = draft.current;
+    try {
+      await store(text.trim(), key, sent);
+    } catch (error) {
+      draft.current = { ...draft.current, sent: true };
+      void writeDraft(articleId, place, draft.current);
+      throw error;
+    }
+    clear();
+  };
+  return [value, update, clear, send] as const;
 }
 
 export function autoSize(el: HTMLTextAreaElement, max: number) {

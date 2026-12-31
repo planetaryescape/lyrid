@@ -1,8 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   clearDraft,
   clearSavedDraft,
-  type Draft,
   newNoteKey,
   readDraft,
   writeDraft,
@@ -13,148 +18,247 @@ export type SaveState = "idle" | "saving" | "saved" | "error";
 export const saveLabel = (state: SaveState) =>
   state === "saving" ? "Saving…" : state === "saved" ? "Saved" : "";
 
-export function useAutosave({
-  articleId,
-  place,
-  body,
-  noteKey,
-  reopened,
-  failure,
-  save,
-  onDirty,
-  onFailedAfterClose,
-}: {
-  articleId: string;
-  place: string;
-  body: string;
-  noteKey?: string;
-  reopened?: string;
-  failure?: string | null;
-  save: (text: string, key: string) => Promise<void>;
-  onDirty?: (dirty: boolean) => void;
-  onFailedAfterClose?: (draft: Draft, message: string) => void;
-}) {
-  const [value, setValue] = useState(reopened ?? body);
-  const [savedBody, setSavedBody] = useState(body);
-  const [state, setState] = useState<SaveState>(failure ? "error" : "idle");
-  const [error, setError] = useState<string | null>(failure ?? null);
+interface NoteEditor {
+  create?: (text: string, key: string, retried: boolean) => Promise<string>;
+  update: (noteId: string, text: string) => Promise<void>;
+  onCreated?: (noteId: string) => void;
+  onFailedAfterClose?: (noteId: string | null, message: string) => void;
+}
 
-  const text = useRef(value);
-  const saved = useRef(body);
-  const key = useRef("");
-  key.current ||= noteKey ?? newNoteKey();
-  const pending = useRef(0);
-  const typed = useRef(reopened !== undefined);
-  const dropped = useRef(false);
-  const mounted = useRef(true);
-  const timer = useRef(0);
-  const chain = useRef<Promise<void>>(Promise.resolve());
-  const firstPlace = useRef(place).current;
-  const latest = useRef({ articleId, place, save, onFailedAfterClose });
-  latest.current = { articleId, place, save, onFailedAfterClose };
+const editPlace = (noteId: string) => `note:edit:${noteId}`;
 
-  useEffect(() => {
-    let active = true;
-    void readDraft(articleId, firstPlace).then((draft) => {
-      if (!active || !draft || typed.current) return;
-      key.current = draft.key;
-      text.current = draft.text;
-      setValue(draft.text);
+const savers = new Map<string, NoteSaver>();
+
+export function saverFor(
+  articleId: string,
+  place: string,
+  noteId: string | null,
+  body: string,
+) {
+  const id = `${articleId}:${place}`;
+  const saver = savers.get(id) ?? new NoteSaver(articleId, place, noteId, body);
+  savers.set(id, saver);
+  return saver;
+}
+
+class NoteSaver {
+  private text: string;
+  private saved: string | null;
+  private state: SaveState = "idle";
+  private error: string | null = null;
+  private snapshot: {
+    value: string;
+    state: SaveState;
+    error: string | null;
+    dirty: boolean;
+  };
+  private key = newNoteKey();
+  private typed = false;
+  private sent = false;
+  private dropped = false;
+  private running = false;
+  private again = false;
+  private timer?: ReturnType<typeof setTimeout>;
+  private editor?: { current: NoteEditor };
+  private readonly editors = new Set<{ current: NoteEditor }>();
+  private readonly listeners = new Set<() => void>();
+
+  constructor(
+    private readonly articleId: string,
+    private place: string,
+    private noteId: string | null,
+    body: string,
+  ) {
+    this.text = body;
+    this.saved = body.trim();
+    this.snapshot = { value: body, state: "idle", error: null, dirty: false };
+    void readDraft(articleId, place).then((draft) => {
+      if (!draft || this.typed) return;
+      this.key = draft.key;
+      this.sent = draft.sent === true;
+      this.text = draft.text;
+      this.publish();
     });
-    return () => {
-      active = false;
+  }
+
+  readonly subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => void this.listeners.delete(listener);
+  };
+  readonly read = () => this.snapshot;
+
+  private publish(state = this.state, error = this.error) {
+    this.state = state;
+    this.error = error;
+    this.snapshot = {
+      value: this.text,
+      state,
+      error,
+      dirty: this.text.trim() !== this.saved,
     };
-  }, [articleId, firstPlace]);
+    for (const listener of this.listeners) listener();
+  }
 
-  useEffect(() => {
-    onDirty?.(value.trim() !== savedBody.trim());
-  }, [onDirty, savedBody, value]);
+  attach(editor: { current: NoteEditor }) {
+    this.editors.add(editor);
+    this.editor = editor;
+    savers.set(`${this.articleId}:${this.place}`, this);
+    return () => {
+      this.editors.delete(editor);
+      this.flush();
+      this.release();
+    };
+  }
 
-  const flush = useCallback(() => {
-    window.clearTimeout(timer.current);
-    const wanted = text.current.trim();
+  private release() {
+    const id = `${this.articleId}:${this.place}`;
     if (
-      dropped.current ||
-      !wanted ||
-      (!pending.current && wanted === saved.current.trim())
+      !this.editors.size &&
+      !this.running &&
+      this.state !== "error" &&
+      savers.get(id) === this
     )
+      savers.delete(id);
+  }
+
+  change(text: string) {
+    this.typed = true;
+    this.text = text;
+    this.publish(this.running ? "saving" : "idle", null);
+    this.keepDraft();
+    clearTimeout(this.timer);
+    this.timer = setTimeout(this.flush, 700);
+  }
+
+  readonly flush = () => {
+    clearTimeout(this.timer);
+    if (this.running) {
+      this.again = true;
       return;
-    if (mounted.current) {
-      setState("saving");
-      setError(null);
     }
-    pending.current++;
-    const store = async () => {
-      const next = text.current.trim() || wanted;
-      if (dropped.current) return;
-      const draft = { text: next, key: key.current };
-      if (!typed.current) {
-        const { articleId } = latest.current;
-        const kept = await readDraft(articleId, firstPlace);
-        if (kept?.key !== draft.key || kept.text.trim() !== next) {
-          if (mounted.current) setState("idle");
-          return;
-        }
+    const next = this.text.trim();
+    if (this.dropped || !next) return;
+    if (next === this.saved) {
+      if (this.typed) void clearDraft(this.articleId, this.place);
+      return;
+    }
+    void this.run();
+  };
+
+  private async run() {
+    this.running = true;
+    do {
+      this.again = false;
+      const next = this.text.trim();
+      if (this.dropped || !next || next === this.saved) break;
+      this.publish("saving", null);
+      if (!this.typed) {
+        const draft = await readDraft(this.articleId, this.place);
+        if (draft?.key !== this.key || draft.text.trim() !== next) break;
       }
       try {
-        if (next !== saved.current.trim())
-          await latest.current.save(next, draft.key);
-        saved.current = next;
-        const settled = text.current.trim() === next;
-        if (settled) {
-          const { articleId, place } = latest.current;
-          void clearSavedDraft(articleId, firstPlace, draft);
-          if (place !== firstPlace)
-            void clearSavedDraft(articleId, place, draft);
-        }
-        if (!mounted.current) return;
-        setSavedBody(next);
-        setState(settled ? "saved" : "saving");
-        setError(null);
+        await this.store(next);
+        this.saved = next;
+        this.error = null;
+        if (this.text.trim() === next)
+          void clearSavedDraft(this.articleId, this.place, {
+            text: next,
+            key: this.key,
+          });
       } catch (reason) {
-        const message =
+        this.saved = null;
+        this.sent = true;
+        if (this.again) continue;
+        this.fail(
           reason instanceof Error
             ? reason.message
-            : "Could not save your note.";
-        draft.text = text.current || next;
-        void writeDraft(latest.current.articleId, latest.current.place, draft);
-        if (mounted.current) {
-          setState("error");
-          setError(message);
-        } else latest.current.onFailedAfterClose?.(draft, message);
+            : "Could not save your note.",
+        );
       }
-    };
-    chain.current = chain.current.then(store).finally(() => {
-      pending.current--;
+    } while (this.again);
+    this.running = false;
+    if (this.state !== "error") {
+      const text = this.text.trim();
+      const waiting = text && text !== this.saved && this.typed;
+      this.publish(waiting ? "saving" : text && this.typed ? "saved" : "idle");
+    }
+    this.release();
+  }
+
+  private async store(text: string) {
+    const editor = this.editor?.current;
+    if (!editor) return;
+    if (this.noteId) return editor.update(this.noteId, text);
+    if (!editor.create) return;
+    const noteId = await editor.create(text, this.key, this.sent);
+    const { articleId, place, key } = this;
+    if (savers.get(`${articleId}:${place}`) === this)
+      savers.delete(`${articleId}:${place}`);
+    this.noteId = noteId;
+    this.place = editPlace(noteId);
+    savers.set(`${articleId}:${this.place}`, this);
+    if (this.text.trim() !== text) this.keepDraft();
+    void readDraft(articleId, place).then((draft) => {
+      if (draft?.key === key) void clearDraft(articleId, place);
     });
-  }, [firstPlace]);
+    for (const open of this.editors) open.current.onCreated?.(noteId);
+  }
+
+  private keepDraft() {
+    const { articleId, place, text, key, sent } = this;
+    void writeDraft(articleId, place, { text, key, sent });
+  }
+
+  private fail(message: string) {
+    this.keepDraft();
+    this.publish("error", message);
+    if (!this.editors.size)
+      this.editor?.current.onFailedAfterClose?.(this.noteId, message);
+  }
+
+  readonly drop = () => {
+    this.dropped = true;
+    clearTimeout(this.timer);
+    savers.delete(`${this.articleId}:${this.place}`);
+    void clearDraft(this.articleId, this.place);
+  };
+}
+
+export function useAutosave({
+  articleId,
+  noteId,
+  place = noteId ? editPlace(noteId) : "note:new",
+  body = "",
+  onDirty,
+  ...editor
+}: NoteEditor & {
+  articleId: string;
+  noteId: string | null;
+  place?: string;
+  body?: string;
+  onDirty?: (dirty: boolean) => void;
+}) {
+  const [saver] = useState(() => saverFor(articleId, place, noteId, body));
+  const { value, state, error, dirty } = useSyncExternalStore(
+    saver.subscribe,
+    saver.read,
+  );
+  const latest = useRef<NoteEditor>(editor);
+  latest.current = editor;
 
   useEffect(() => {
-    mounted.current = true;
-    window.addEventListener("pagehide", flush);
+    onDirty?.(dirty);
+  }, [dirty, onDirty]);
+
+  useEffect(() => {
+    const detach = saver.attach(latest);
+    window.addEventListener("pagehide", saver.flush);
     return () => {
-      mounted.current = false;
-      window.removeEventListener("pagehide", flush);
-      flush();
+      window.removeEventListener("pagehide", saver.flush);
+      detach();
     };
-  }, [flush]);
+  }, [saver]);
 
-  const change = (next: string) => {
-    typed.current = true;
-    text.current = next;
-    setValue(next);
-    setError(null);
-    setState((current) => (current === "saving" ? current : "idle"));
-    void writeDraft(articleId, place, { text: next, key: key.current });
-    window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(flush, 700);
-  };
-
-  const drop = () => {
-    dropped.current = true;
-    window.clearTimeout(timer.current);
-    void clearDraft(articleId, place);
-  };
-
-  return { value, state, error, change, flush, drop };
+  const change = useCallback((text: string) => saver.change(text), [saver]);
+  return { value, state, error, change, flush: saver.flush, drop: saver.drop };
 }

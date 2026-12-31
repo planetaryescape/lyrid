@@ -30,8 +30,9 @@ import {
   updateReadingNote,
 } from "./api";
 import { sendToPage, subscribeBridge } from "./bridge-client";
+import { newNoteKey } from "./drafts";
 import { buildAnchoredItems, channelName, type FrameSyncMessage } from "./sync";
-import { keptFor } from "./use-keeper";
+import { answerKey, keptFor } from "./use-keeper";
 import { onWriting, writingElsewhere } from "./writes";
 
 export type FrameGate =
@@ -699,17 +700,26 @@ export function useReadingSession(view: View, hashKey: string) {
   );
 
   const addReadingNote = useCallback(
-    async (note: string, clientKey: string, marginNoteId?: string) => {
+    async (
+      note: string,
+      clientKey: string,
+      retried: boolean,
+      marginNoteId?: string,
+    ) => {
       const s = sessionRef.current;
       if (!s) throw new Error("Not connected to Lyrid.");
       try {
-        let saved = await createReadingNote(s, {
-          clientKey,
-          note,
-          ...(marginNoteId ? { marginNoteId } : {}),
-        });
-        if (saved.body.trim() !== note.trim())
-          saved = await updateReadingNote(s, saved.id, note);
+        const create = (key: string) =>
+          createReadingNote(s, {
+            clientKey: key,
+            note,
+            ...(marginNoteId ? { marginNoteId } : {}),
+          });
+        let saved = await create(clientKey);
+        if (saved.body !== note)
+          saved = retried
+            ? await updateReadingNote(s, saved.id, note)
+            : await create(newNoteKey());
         updateReading((r) => ({
           ...r,
           notes: [saved, ...r.notes.filter((n) => n.id !== saved.id)],
@@ -724,20 +734,28 @@ export function useReadingSession(view: View, hashKey: string) {
   );
 
   const saveNewPassageNote = useCallback(
-    async (note: string, clientKey: string, live: LivePassage) => {
+    async (
+      note: string,
+      clientKey: string,
+      retried: boolean,
+      live: LivePassage,
+    ) => {
       const s = sessionRef.current;
       if (!s) throw new Error("Not connected to Lyrid.");
-      let noteId: string;
-      try {
-        ({ noteId } = await createPassageNote(s, {
+      const create = (key: string) =>
+        createPassageNote(s, {
           text: live.passage.text,
           prefix: live.passage.prefix,
           suffix: live.passage.suffix,
           note,
-          clientKey,
+          clientKey: key,
           ...(live.markId ? { highlightId: live.markId } : {}),
-        }).catch(async (error: unknown) => {
+        });
+      let noteId: string;
+      try {
+        ({ noteId } = await create(clientKey).catch(async (error: unknown) => {
           if (!(error instanceof ReadingApiError) || !error.noteId) throw error;
+          if (!retried) return create(newNoteKey());
           await updateReadingNote(s, error.noteId, note);
           return { noteId: error.noteId };
         }));
@@ -753,7 +771,6 @@ export function useReadingSession(view: View, hashKey: string) {
     [announce, handleApiError, loadReading],
   );
 
-  const noteEdits = useRef(new Map<string, Promise<void>>());
   const saveEditedNote = useCallback(
     async (noteId: string, text: string) => {
       const s = sessionRef.current;
@@ -765,18 +782,8 @@ export function useReadingSession(view: View, hashKey: string) {
           n.id === noteId ? { ...n, body: text, updatedAt: Date.now() } : n,
         ),
       }));
-      const sent = Promise.resolve(noteEdits.current.get(noteId)).then(() =>
-        updateReadingNote(s, noteId, text),
-      );
-      const settled = sent.then(
-        () => {},
-        () => {},
-      );
-      noteEdits.current.set(noteId, settled);
-      const newest = () => noteEdits.current.get(noteId) === settled;
       try {
-        const updated = await sent;
-        if (!newest()) return;
+        const updated = await updateReadingNote(s, noteId, text);
         updateReading((r) => ({
           ...r,
           notes: r.notes.some((n) => n.id === noteId)
@@ -785,7 +792,7 @@ export function useReadingSession(view: View, hashKey: string) {
         }));
         announce("Saved");
       } catch (error) {
-        if (prevNote && newest())
+        if (prevNote)
           updateReading((r) => ({
             ...r,
             notes: r.notes.map((n) => (n.id === noteId ? prevNote : n)),
@@ -875,7 +882,7 @@ export function useReadingSession(view: View, hashKey: string) {
     (kept: KeptAnswer) =>
       updateReading((r) => ({
         ...r,
-        kept: [kept, ...r.kept.filter((k) => k.id !== kept.id)],
+        kept: [kept, ...r.kept.filter((k) => answerKey(k) !== answerKey(kept))],
       })),
     [updateReading],
   );

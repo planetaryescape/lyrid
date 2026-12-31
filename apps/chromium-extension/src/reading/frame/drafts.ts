@@ -36,6 +36,7 @@ export function draftKey(articleId: string, place: string): string {
 export interface Draft {
   text: string;
   key: string;
+  sent?: boolean;
 }
 
 export const newNoteKey = () => `lyrid:ext:${crypto.randomUUID()}`;
@@ -63,9 +64,9 @@ export interface StoredArticleConversation {
 
 function parseDraft(value: unknown): Draft | null {
   if (!value || typeof value !== "object") return null;
-  const { text, key } = value as Record<string, unknown>;
+  const { text, key, sent } = value as Record<string, unknown>;
   return typeof text === "string" && text && typeof key === "string" && key
-    ? { text, key }
+    ? { text, key, sent: sent === true }
     : null;
 }
 

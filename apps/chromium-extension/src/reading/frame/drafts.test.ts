@@ -42,7 +42,7 @@ describe("reading frame draft survival", () => {
     expect(placeA).toBe(placeSame);
     expect(placeA).not.toBe(placeOther);
 
-    const draft = { text: "Unsent passage note", key: "key_1" };
+    const draft = { text: "Unsent passage note", key: "key_1", sent: true };
     await writeDraft("art_1", placeA, draft, storage);
     expect(await readDraft("art_1", placeSame, storage)).toEqual(draft);
 

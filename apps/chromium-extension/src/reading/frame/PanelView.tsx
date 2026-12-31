@@ -50,13 +50,7 @@ import {
   useDraft,
 } from "./ui";
 import { saveLabel, useAutosave } from "./use-autosave";
-import {
-  type AnswerInput,
-  answered,
-  answerKey,
-  keptFor,
-  useKeeper,
-} from "./use-keeper";
+import { type AnswerInput, answerKey, keptFor, useKeeper } from "./use-keeper";
 import type { ReadingController } from "./use-reading-session";
 
 type NoteFilter = "all" | "mine" | "margin" | "kept";
@@ -116,9 +110,9 @@ function InlineNoteEditor({
   const areaRef = useRef<HTMLTextAreaElement>(null);
   const { value, state, error, change, flush } = useAutosave({
     articleId,
-    place: `note:edit:${note.id}`,
+    noteId: note.id,
     body: note.body,
-    save: (text) => onSave(note.id, text),
+    update: onSave,
     onDirty: onDirtyChange,
   });
 
@@ -245,8 +239,10 @@ export function PanelView({
   const [noteFilter, setNoteFilter] = useState<NoteFilter>("all");
   const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
   const [addingNote, setAddingNote] = useState(false);
-  const [newNoteDraft, updateNewNoteDraft, clearNewNoteDraft, draftNoteKey] =
-    useDraft(session.articleId, "panel:new-note");
+  const [newNoteDraft, updateNewNoteDraft, , sendNewNote] = useDraft(
+    session.articleId,
+    "panel:new-note",
+  );
   const [savingNewNote, setSavingNewNote] = useState(false);
   const [newNoteError, setNewNoteError] = useState<string | null>(null);
   const newNoteRef = useRef<HTMLTextAreaElement>(null);
@@ -441,7 +437,7 @@ export function PanelView({
   );
 
   const keepArticleAsk = (keep: boolean) => {
-    if (keep) keeper.keep(articleInput(askAnswerId, answered(askTurns)));
+    if (keep) keeper.keep(articleInput(askAnswerId, askTurns));
     else keeper.remove(askAnswerId);
   };
 
@@ -451,8 +447,7 @@ export function PanelView({
     setSavingNewNote(true);
     setNewNoteError(null);
     try {
-      await ctrl.addReadingNote(trimmed, draftNoteKey());
-      clearNewNoteDraft();
+      await sendNewNote(ctrl.addReadingNote);
       setAddingNote(false);
     } catch (error) {
       setNewNoteError(
@@ -1026,6 +1021,7 @@ export function PanelView({
                       <button
                         type="button"
                         className="text-btn text-btn-muted"
+                        disabled={askKeeping.busy}
                         onClick={() => {
                           setAskTurns([]);
                           setAskError(null);

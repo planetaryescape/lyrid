@@ -2,18 +2,14 @@ import type { ReadingNote } from "@lyrid/capture/reading";
 import { ArrowUpRight, PenLine, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { LivePassage } from "../bridge";
-import { type Draft, passageDraftPlace } from "./drafts";
 import { autoSize, CloseBtn, CopyBtn, ExtLink, Ic, InlineError } from "./ui";
 import { saveLabel, useAutosave } from "./use-autosave";
 
 export interface LiveNewNote {
   id: string;
   place: string;
-  clientKey: string;
   live: LivePassage;
   savedNoteId: string | null;
-  initialDraft?: string;
-  initialError?: string | null;
 }
 
 export function ReaderNoteCard({
@@ -21,8 +17,6 @@ export function ReaderNoteCard({
   readUrl,
   note,
   liveNew,
-  initialError,
-  initialDraft,
   onCreatePassageNote,
   onCreatedNoteId,
   onUpdateNote,
@@ -34,64 +28,41 @@ export function ReaderNoteCard({
   articleId: string;
   readUrl: string;
   note: ReadingNote | null;
-  liveNew: LiveNewNote | null;
-  initialError?: string | null;
-  initialDraft?: string;
+  liveNew?: LiveNewNote;
   onCreatePassageNote: (
     text: string,
     clientKey: string,
+    retried: boolean,
     live: LivePassage,
   ) => Promise<string>;
   onCreatedNoteId?: (noteId: string) => void;
   onUpdateNote: (noteId: string, text: string) => Promise<void>;
-  onSaveFailedAfterClose?: (info: {
-    noteId: string | null;
-    liveNew: LiveNewNote | null;
-    draft: Draft;
-    error: string;
-  }) => void;
+  onSaveFailedAfterClose: (
+    noteId: string | null,
+    liveNew: LiveNewNote | undefined,
+    message: string,
+  ) => void;
   onDeleteNote: (note: ReadingNote) => void;
   onClose: () => void;
   onDraftDirty?: (dirty: boolean) => void;
 }) {
-  const [createdId, setCreatedId] = useState<string | null>(
-    note?.id ?? liveNew?.savedNoteId ?? null,
-  );
-  const effectiveId = note?.id ?? createdId;
-  const place = effectiveId
-    ? `note:edit:${effectiveId}`
-    : (liveNew?.place ??
-      (liveNew ? passageDraftPlace(liveNew.live.passage) : "note:new:draft"));
-
   const [copyError, setCopyError] = useState(false);
-  const createdIdRef = useRef(effectiveId);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   const { value, state, error, change, flush, drop } = useAutosave({
     articleId,
-    place,
-    body: note?.body ?? "",
-    noteKey: liveNew?.clientKey,
-    reopened: initialDraft ?? liveNew?.initialDraft,
-    failure: initialError ?? liveNew?.initialError,
-    save: async (text, key) => {
-      if (createdIdRef.current) {
-        await onUpdateNote(createdIdRef.current, text);
-      } else if (liveNew) {
-        const newId = await onCreatePassageNote(text, key, liveNew.live);
-        createdIdRef.current = newId;
-        onCreatedNoteId?.(newId);
-        setCreatedId(newId);
-      }
-    },
+    noteId: note?.id ?? null,
+    place: liveNew?.place,
+    body: note?.body,
+    create:
+      liveNew &&
+      ((text, key, retried) =>
+        onCreatePassageNote(text, key, retried, liveNew.live)),
+    update: onUpdateNote,
+    onCreated: onCreatedNoteId,
     onDirty: onDraftDirty,
-    onFailedAfterClose: (draft, message) =>
-      onSaveFailedAfterClose?.({
-        noteId: createdIdRef.current,
-        liveNew: createdIdRef.current ? null : liveNew,
-        draft,
-        error: message,
-      }),
+    onFailedAfterClose: (noteId, message) =>
+      onSaveFailedAfterClose(noteId, liveNew, message),
   });
 
   useEffect(() => {

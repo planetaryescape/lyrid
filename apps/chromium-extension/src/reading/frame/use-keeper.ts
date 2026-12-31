@@ -31,9 +31,12 @@ export const keptFor = (kept: readonly KeptAnswer[], answerId: string) =>
   kept.find((row) => answerKey(row) === answerId);
 
 export function answered(turns: readonly Turn[]): Turn[] {
-  const last = turns.at(-1);
-  if (last?.role !== "assistant" || last.content.trim()) return [...turns];
-  return turns.slice(0, turns.at(-2)?.role === "user" ? -2 : -1);
+  const kept: Turn[] = [];
+  for (const turn of turns) {
+    if (turn.role === "user" || turn.content.trim()) kept.push(turn);
+    else if (kept.at(-1)?.role === "user") kept.pop();
+  }
+  return kept;
 }
 
 async function removeStored(session: ReadingSession, keptId: string) {
@@ -48,12 +51,16 @@ async function removeStored(session: ReadingSession, keptId: string) {
 export function useKeeper(
   session: ReadingSession,
   ctrl: ReadingController,
-  onHiddenFailure?: (answerId: string, message: string) => void,
+  onFailure?: (
+    answerId: string,
+    message: string,
+    input: AnswerInput | null,
+  ) => void,
 ) {
   const [statuses, setStatuses] = useState<Record<string, KeepStatus>>({});
   const jobs = useRef(new Map<string, Job>());
-  const latest = useRef({ session, ctrl, onHiddenFailure });
-  latest.current = { session, ctrl, onHiddenFailure };
+  const latest = useRef({ session, ctrl, onFailure });
+  latest.current = { session, ctrl, onFailure };
 
   const actions = useMemo(() => {
     const report = (id: string, status: KeepStatus) =>
@@ -98,10 +105,11 @@ export function useKeeper(
       }
       jobs.current.delete(id);
       report(id, { busy: false, failure });
-      if (failure) latest.current.onHiddenFailure?.(id, failure.message);
+      if (failure) latest.current.onFailure?.(id, failure.message, job.latest);
     };
 
-    const want = (id: string, wish: Job["wish"], input: AnswerInput | null) => {
+    const want = (id: string, wish: Job["wish"], asked: AnswerInput | null) => {
+      const input = asked && { ...asked, turns: answered(asked.turns) };
       const job = jobs.current.get(id);
       if (job) {
         job.wish = wish;
@@ -120,10 +128,9 @@ export function useKeeper(
       keep: (input: AnswerInput) => want(input.answerId, "keep", input),
       remove: (id: string) => want(id, "remove", null),
       follow: (input: AnswerInput) => {
-        const job = jobs.current.get(input.answerId);
-        if (job) job.latest = input;
-        else if (latest.current.ctrl.keptRow(input.answerId))
-          want(input.answerId, "keep", input);
+        const wish = jobs.current.get(input.answerId)?.wish;
+        if (wish || latest.current.ctrl.keptRow(input.answerId))
+          want(input.answerId, wish ?? "keep", input);
       },
     };
   }, []);
