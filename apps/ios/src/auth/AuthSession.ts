@@ -1106,6 +1106,7 @@ const runSignOut = Effect.fnUntraced(function* (rt: SessionRuntime) {
                         Effect.succeed<SignOutOutcome["remoteRevocation"]>(
                           "failed_local_cleared",
                         ),
+                      "Auth.StorageError": (error) => Effect.fail(error),
                     }),
                   ),
                 ),
