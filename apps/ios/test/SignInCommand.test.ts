@@ -1,0 +1,452 @@
+import { Native } from "@effect/ui-native";
+import { TestDevice } from "@effect/ui-native/testing";
+import { describe, expect, it } from "@effect/vitest";
+import { Effect, Layer, Option, Redacted, Ref, Schema, Stream } from "effect";
+import { UiSchema } from "effect/ui";
+import { Locator, Play, TestHost } from "effect/ui/testing";
+import {
+  AccountScope,
+  AuthCredentialsRejected,
+  AuthOffline,
+  AuthProtocolError,
+  AuthScopeChanged,
+  AuthStorageError,
+  type AuthState,
+  AuthUserId,
+  INITIAL_SESSION_EPOCH,
+  ReaderId,
+  SessionId,
+  SessionRequired,
+  SessionRevoked,
+  sessionHandleFor,
+  type SignInError,
+  type SignInInput,
+  type SignInOutcome,
+} from "../src/auth/AuthModels";
+import { AuthSession } from "../src/auth/AuthSession";
+import {
+  type DiscoveredServer,
+  parseMobileServerConfig,
+} from "../src/discovery/MobileServerConfig";
+import {
+  DEFAULT_SERVER_ORIGIN,
+  parseServerOrigin,
+  type ServerOrigin,
+} from "../src/discovery/ServerOrigin";
+import {
+  type SignInFailureReason,
+  signInFailureText,
+  SignInResult,
+  signInResultFields,
+  SignInSubmission,
+  SubmitSignIn,
+} from "../src/app/SignInCommand";
+
+const SYNTHETIC_EMAIL = "reader@example.test";
+const SYNTHETIC_PASSWORD = "synthetic-password-value-1234";
+const SYNTHETIC_TOTP = "654321";
+const SYNTHETIC_RECOVERY = "SYNTH-RECOV-1234";
+
+const RunnerMessage = UiSchema.TaggedEnum({
+  Run: { submission: SignInSubmission },
+  ...signInResultFields,
+});
+
+const CommandRunner = Native.component({
+  name: "SignInCommandRunner",
+  model: Schema.NullOr(SignInResult),
+  message: RunnerMessage,
+}).make({
+  init: () => null,
+  update: {
+    Run: ($, { submission }) => $.run(SubmitSignIn.make({ submission })),
+    SignedIn: ($, { serverOrigin }) =>
+      $.set(SignInResult.SignedIn({ serverOrigin })),
+    TwoFactorRequired: ($) => $.set(SignInResult.TwoFactorRequired()),
+    Refused: ($) => $.set(SignInResult.Refused()),
+    Failed: ($, { reason, challengeActive }) =>
+      $.set(SignInResult.Failed({ reason, challengeActive })),
+  },
+  view: (h) => h.view.prop("testID", "runner"),
+});
+
+const makeServer = (
+  originInput: string = DEFAULT_SERVER_ORIGIN,
+): Effect.Effect<DiscoveredServer> =>
+  parseServerOrigin(originInput).pipe(
+    Effect.flatMap((origin) =>
+      parseMobileServerConfig(origin, {
+        version: 1,
+        authBaseUrl: `${origin}/api/auth`,
+        convexUrl: "https://fixture-reader.convex.cloud",
+        convexSiteUrl: "https://fixture-reader.convex.site",
+        capabilities: {
+          password: true,
+          passkey: false,
+          twoFactor: true,
+          browserPasskeySignIn: false,
+          convexJwt: true,
+          mobileProtocolVersions: [1],
+        },
+      }),
+    ),
+    Effect.orDie,
+  );
+
+const makeScope = (server: DiscoveredServer): AccountScope =>
+  AccountScope.make({
+    serverOrigin: server.serverOrigin,
+    sessionHandle: sessionHandleFor(server),
+    authUserId: AuthUserId.make("synthetic_user"),
+    readerId: ReaderId.make("synthetic_reader"),
+    sessionId: SessionId.make("synthetic_session"),
+    isOwner: false,
+    epoch: INITIAL_SESSION_EPOCH,
+  });
+
+function commandTestLayer(
+  stateRef: Ref.Ref<AuthState>,
+  onSignIn: (input: SignInInput) => Effect.Effect<SignInOutcome, SignInError>,
+) {
+  return Layer.mergeAll(
+    TestHost.layer(),
+    TestDevice.layer("ios"),
+    SubmitSignIn.layer.pipe(
+      Layer.provide(
+        Layer.succeed(AuthSession, {
+          currentState: Ref.get(stateRef),
+          currentScope: Effect.fail(
+            new SessionRequired({ reason: "signed_out" }),
+          ),
+          changes: Stream.never,
+          restore: Effect.die("Unexpected restore"),
+          unlockOffline: Effect.die("Unexpected unlockOffline"),
+          signIn: onSignIn,
+          acquireToken: () => Effect.die("Unexpected acquireToken"),
+          invalidateToken: () => Effect.die("Unexpected invalidateToken"),
+          signOut: Effect.die("Unexpected signOut"),
+          switchServer: () => Effect.die("Unexpected switchServer"),
+        }),
+      ),
+    ),
+  );
+}
+
+describe("SubmitSignIn", () => {
+  it.effect(
+    "forwards password, TOTP, and recovery submissions to AuthSession.signIn and redacts args and outcomes",
+    () =>
+      Effect.gen(function* () {
+        const origin: ServerOrigin = yield* parseServerOrigin(
+          "https://read.example.test:8443",
+        );
+        const server = yield* makeServer(origin);
+        const stateRef = yield* Ref.make<AuthState>({
+          _tag: "SignedOut",
+          server,
+          epoch: INITIAL_SESSION_EPOCH,
+          reason: "initial",
+        });
+        const calls = yield* Ref.make<ReadonlyArray<SignInInput>>([]);
+
+        yield* Effect.gen(function* () {
+          const play = yield* Play.make(CommandRunner, {});
+          yield* play.expect(Locator.testId("runner")).toExist();
+
+          play.root.send(
+            RunnerMessage.Run({
+              submission: SignInSubmission.EmailPassword({
+                email: Redacted.make(SYNTHETIC_EMAIL),
+                password: Redacted.make(SYNTHETIC_PASSWORD),
+              }),
+            }),
+          );
+          yield* TestHost.settle;
+          expect(play.root.model()?._tag).toBe("TwoFactorRequired");
+
+          play.root.send(
+            RunnerMessage.Run({
+              submission: SignInSubmission.TwoFactorTotp({
+                code: Redacted.make(SYNTHETIC_TOTP),
+              }),
+            }),
+          );
+          yield* TestHost.settle;
+          const totpResult = play.root.model();
+          expect(totpResult?._tag).toBe("SignedIn");
+          if (totpResult?._tag === "SignedIn") {
+            expect(Redacted.value(totpResult.serverOrigin)).toBe(origin);
+          }
+
+          play.root.send(
+            RunnerMessage.Run({
+              submission: SignInSubmission.TwoFactorBackupCode({
+                code: Redacted.make(SYNTHETIC_RECOVERY),
+              }),
+            }),
+          );
+          yield* TestHost.settle;
+          expect(play.root.model()?._tag).toBe("SignedIn");
+
+          const log = JSON.stringify(play.root.log());
+          expect(log).not.toContain(SYNTHETIC_EMAIL);
+          expect(log).not.toContain(SYNTHETIC_PASSWORD);
+          expect(log).not.toContain(SYNTHETIC_TOTP);
+          expect(log).not.toContain(SYNTHETIC_RECOVERY);
+          expect(log).not.toContain("read.example.test");
+        }).pipe(
+          Effect.provide(
+            commandTestLayer(stateRef, (input) =>
+              Ref.update(calls, (prev) => [...prev, input]).pipe(
+                Effect.as(
+                  input._tag === "EmailPassword"
+                    ? ({
+                        _tag: "TwoFactorRequired",
+                        epoch: INITIAL_SESSION_EPOCH,
+                      } satisfies SignInOutcome)
+                    : ({
+                        _tag: "Authenticated",
+                        scope: makeScope(server),
+                      } satisfies SignInOutcome),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        const seen = yield* Ref.get(calls);
+        expect(seen).toHaveLength(3);
+        expect(seen[0]?._tag).toBe("EmailPassword");
+        if (seen[0]?._tag === "EmailPassword") {
+          expect(seen[0].email).toBe(SYNTHETIC_EMAIL);
+          expect(Redacted.value(seen[0].password)).toBe(SYNTHETIC_PASSWORD);
+        }
+        expect(seen[1]?._tag).toBe("TwoFactorTotp");
+        if (seen[1]?._tag === "TwoFactorTotp") {
+          expect(Redacted.value(seen[1].code)).toBe(SYNTHETIC_TOTP);
+        }
+        expect(seen[2]?._tag).toBe("TwoFactorBackupCode");
+        if (seen[2]?._tag === "TwoFactorBackupCode") {
+          expect(Redacted.value(seen[2].code)).toBe(SYNTHETIC_RECOVERY);
+        }
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "maps reader_refused to Refused and distinguishes retryable 2FA errors from lost challenges",
+    () =>
+      Effect.gen(function* () {
+        const server = yield* makeServer();
+        const stateRef = yield* Ref.make<AuthState>({
+          _tag: "Authenticating",
+          server,
+          epoch: INITIAL_SESSION_EPOCH,
+          stage: "awaiting_two_factor",
+        });
+        const nextError = yield* Ref.make<Option.Option<SignInError>>(
+          Option.none(),
+        );
+
+        yield* Effect.gen(function* () {
+          const play = yield* Play.make(CommandRunner, {});
+
+          yield* Ref.set(
+            nextError,
+            Option.some(new SessionRevoked({ reason: "reader_refused" })),
+          );
+          play.root.send(
+            RunnerMessage.Run({
+              submission: SignInSubmission.EmailPassword({
+                email: Redacted.make(SYNTHETIC_EMAIL),
+                password: Redacted.make(SYNTHETIC_PASSWORD),
+              }),
+            }),
+          );
+          yield* TestHost.settle;
+          expect(play.root.model()?._tag).toBe("Refused");
+
+          // Retryable 2FA failure keeps challengeActive: true while AuthSession awaits 2FA.
+          yield* Ref.set(
+            nextError,
+            Option.some(
+              new AuthCredentialsRejected({
+                reason: "invalid_two_factor_code",
+              }),
+            ),
+          );
+          play.root.send(
+            RunnerMessage.Run({
+              submission: SignInSubmission.TwoFactorTotp({
+                code: Redacted.make(SYNTHETIC_TOTP),
+              }),
+            }),
+          );
+          yield* TestHost.settle;
+          expect(play.root.model()).toEqual({
+            _tag: "Failed",
+            reason: "two_factor_code",
+            challengeActive: true,
+          });
+
+          // Challenge lost: AuthSession returned to SignedOut.
+          yield* Ref.set(stateRef, {
+            _tag: "SignedOut",
+            server,
+            epoch: INITIAL_SESSION_EPOCH,
+            reason: "initial",
+          });
+          play.root.send(
+            RunnerMessage.Run({
+              submission: SignInSubmission.TwoFactorTotp({
+                code: Redacted.make(SYNTHETIC_TOTP),
+              }),
+            }),
+          );
+          yield* TestHost.settle;
+          expect(play.root.model()).toEqual({
+            _tag: "Failed",
+            reason: "challenge_expired",
+            challengeActive: false,
+          });
+
+          yield* Ref.set(
+            nextError,
+            Option.some(
+              new AuthCredentialsRejected({ reason: "rate_limited" }),
+            ),
+          );
+          play.root.send(
+            RunnerMessage.Run({
+              submission: SignInSubmission.TwoFactorBackupCode({
+                code: Redacted.make(SYNTHETIC_RECOVERY),
+              }),
+            }),
+          );
+          yield* TestHost.settle;
+          expect(play.root.model()).toEqual({
+            _tag: "Failed",
+            reason: "rate_limited",
+            challengeActive: false,
+          });
+        }).pipe(
+          Effect.provide(
+            commandTestLayer(stateRef, () =>
+              Ref.get(nextError).pipe(
+                Effect.flatMap((err) =>
+                  Option.isSome(err)
+                    ? Effect.fail(err.value)
+                    : Effect.die("Expected error"),
+                ),
+              ),
+            ),
+          ),
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  const errorCases: ReadonlyArray<{
+    readonly label: string;
+    readonly error: SignInError;
+    readonly expected: SignInFailureReason;
+  }> = [
+    {
+      label: "invalid credentials",
+      error: new AuthCredentialsRejected({ reason: "invalid_credentials" }),
+      expected: "credentials",
+    },
+    {
+      label: "rate limited",
+      error: new AuthCredentialsRejected({ reason: "rate_limited" }),
+      expected: "rate_limited",
+    },
+    {
+      label: "session expired",
+      error: new SessionRevoked({ reason: "expired" }),
+      expected: "session_expired",
+    },
+    {
+      label: "session required",
+      error: new SessionRequired({ reason: "signed_out" }),
+      expected: "challenge_expired",
+    },
+    {
+      label: "network offline",
+      error: new AuthOffline({ reason: "network" }),
+      expected: "network",
+    },
+    {
+      label: "timeout offline",
+      error: new AuthOffline({ reason: "timeout" }),
+      expected: "timeout",
+    },
+    {
+      label: "redirect refused",
+      error: new AuthProtocolError({ reason: "redirect_refused", status: 302 }),
+      expected: "redirect",
+    },
+    {
+      label: "transport unavailable",
+      error: new AuthProtocolError({ reason: "transport_unavailable" }),
+      expected: "transport",
+    },
+    {
+      label: "protocol http status",
+      error: new AuthProtocolError({ reason: "http_status", status: 503 }),
+      expected: "service",
+    },
+    {
+      label: "server switched",
+      error: new AuthScopeChanged({ reason: "server_switched" }),
+      expected: "server_changed",
+    },
+    {
+      label: "epoch stale",
+      error: new AuthScopeChanged({ reason: "epoch_stale" }),
+      expected: "interrupted",
+    },
+    {
+      label: "storage error",
+      error: new AuthStorageError({ reason: "unavailable" }),
+      expected: "storage",
+    },
+  ];
+
+  for (const { label, error, expected } of errorCases) {
+    it.effect(`classifies ${label} without leaking secrets`, () =>
+      Effect.gen(function* () {
+        const server = yield* makeServer();
+        const stateRef = yield* Ref.make<AuthState>({
+          _tag: "SignedOut",
+          server,
+          epoch: INITIAL_SESSION_EPOCH,
+          reason: "initial",
+        });
+
+        yield* Effect.gen(function* () {
+          const play = yield* Play.make(CommandRunner, {});
+          play.root.send(
+            RunnerMessage.Run({
+              submission: SignInSubmission.EmailPassword({
+                email: Redacted.make(SYNTHETIC_EMAIL),
+                password: Redacted.make(SYNTHETIC_PASSWORD),
+              }),
+            }),
+          );
+          yield* TestHost.settle;
+          expect(play.root.model()).toEqual({
+            _tag: "Failed",
+            reason: expected,
+            challengeActive: false,
+          });
+        }).pipe(
+          Effect.provide(commandTestLayer(stateRef, () => Effect.fail(error))),
+        );
+
+        const text = signInFailureText[expected];
+        expect(text.length).toBeGreaterThan(0);
+        expect(text).not.toContain(SYNTHETIC_EMAIL);
+        expect(text).not.toContain(SYNTHETIC_PASSWORD);
+      }).pipe(Effect.scoped),
+    );
+  }
+});
