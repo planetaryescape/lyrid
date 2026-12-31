@@ -6,7 +6,7 @@ This app supports Vercel/Next.js and Cloudflare/vinext frontends with a separate
 
 Give readers the HTTPS address of the web app, such as `https://read.example.org`. Keep the Convex cloud and site URLs in the deployment settings. See [how to connect](../README.md#connect-to-your-own-server).
 
-Set `SITE_URL` to the web origin, including a nonstandard port if you use one. The reader endpoints accept browser requests from that origin by default. Set `READER_ORIGINS` to a comma-separated list only if you need an explicit allowlist. The list replaces the default, so include the web origin. Each reader keeps its own sessions, passkeys and offline data.
+Set `SITE_URL` to the web origin, including a nonstandard port if you use one. Set `NEXT_PUBLIC_SITE_URL` on the web host to that same canonical origin so `GET /api/mobile/config` can advertise direct mobile discovery without trusting `Host` or forwarded headers (it returns `503` when unset or unsafe). The reader endpoints accept browser requests from that origin by default. Set `READER_ORIGINS` to a comma-separated list only if you need an explicit allowlist. The list replaces the default, so include the web origin. Each reader keeps its own sessions, passkeys and offline data.
 
 ## Cloudflare deployment
 
@@ -174,7 +174,7 @@ cd packages/backend
 bunx convex dev --once
 ```
 
-Set `NEXT_PUBLIC_CONVEX_URL` and `NEXT_PUBLIC_CONVEX_SITE_URL` in Vercel to the chosen backend URLs. Never include backend provider keys in Vercel public variables. Replace `your-project` and `your-team` in every command. From the repository root:
+Set `NEXT_PUBLIC_SITE_URL`, `NEXT_PUBLIC_CONVEX_URL` and `NEXT_PUBLIC_CONVEX_SITE_URL` in Vercel to the canonical reader origin and chosen backend URLs. Never include backend provider keys in Vercel public variables. Replace `your-project` and `your-team` in every command. From the repository root:
 
 ```bash
 vercel link --yes --project your-project --scope your-team

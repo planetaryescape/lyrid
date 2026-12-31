@@ -6,6 +6,7 @@ Get the app running with [the README](../README.md#run-locally) first. Use your 
 
 | Variable | Set where | Required for |
 | --- | --- | --- |
+| `NEXT_PUBLIC_SITE_URL` | `apps/web/.env.local`; Vercel web environment | Canonical web origin advertised by `GET /api/mobile/config` for direct mobile discovery; fails closed with `503` if unset or invalid |
 | `NEXT_PUBLIC_CONVEX_URL` | `apps/web/.env.local`; Vercel web environment | Live queries and mutations; the `.convex.cloud` URL |
 | `NEXT_PUBLIC_CONVEX_SITE_URL` | Same web environment | HTTP AI routes; `.convex.site`, derived from the cloud URL if omitted |
 | `CONVEX_DEPLOYMENT` | `packages/backend/.env.local`, created by Convex CLI | Selecting the CLI's development deployment |

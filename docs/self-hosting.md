@@ -45,9 +45,10 @@ This uses a local Convex backend, so it needs no account. Node.js, Bun, Git and 
    cd ../..
    ```
 
-4. Create `apps/web/.env.local`. The two addresses are in `packages/backend/.env.local`, where their names can start with `VITE_`. They are usually these:
+4. Create `apps/web/.env.local`. The Convex addresses are in `packages/backend/.env.local`, where their names can start with `VITE_`. They are usually these:
 
    ```dotenv
+   NEXT_PUBLIC_SITE_URL=http://localhost:3107
    NEXT_PUBLIC_CONVEX_URL=http://127.0.0.1:3210
    NEXT_PUBLIC_CONVEX_SITE_URL=http://127.0.0.1:3211
    ```
@@ -101,6 +102,7 @@ You need a Convex account and a web host. The steps below use Convex production 
 
    | Variable | Value |
    | --- | --- |
+   | `NEXT_PUBLIC_SITE_URL` | Your canonical HTTPS web address matching `SITE_URL`, used by `GET /api/mobile/config` |
    | `NEXT_PUBLIC_CONVEX_URL` | The production `.convex.cloud` address |
    | `NEXT_PUBLIC_CONVEX_SITE_URL` | The production `.convex.site` address |
    | `NEXT_PUBLIC_OPERATOR_NAME` | Your name or organisation |
@@ -135,7 +137,7 @@ For a local copy, leave out `--prod`. [Operations](operations.md#sign-up) lists 
 
 ## Connect the apps
 
-- **iPhone and iPad:** choose **Sign in → Use your own server**, enter your address and sign in with a passkey or your email and password. The address must use HTTPS. If you compile your own iOS build with your server in Associated Domains, set `IOS_BROWSER_PASSKEY_HANDOFF=false` in Convex so other apps cannot invoke the custom-scheme browser passkey handoff on a domain that already uses native passkeys.
+- **iPhone and iPad:** choose **Sign in → Use your own server**, enter your address and sign in with a passkey or your email and password. The address must use HTTPS. Direct mobile clients read `GET /api/mobile/config` for the server's public auth and Convex origins (it returns `503` if `NEXT_PUBLIC_SITE_URL` or the Convex URLs are missing or unsafe). If you compile your own iOS build with your server in Associated Domains, set `IOS_BROWSER_PASSKEY_HANDOFF=false` in Convex so other apps cannot invoke the custom-scheme browser passkey handoff on a domain that already uses native passkeys; clients verify live handoff availability at `GET /api/auth/ios-handoff/capabilities`.
 - **Chrome:** enter your address under **Reader address** in [Lyrid Capture](capture.md).
 
 ## Update
