@@ -55,13 +55,15 @@ final class OfflineReaderSnapshotStoreTests: XCTestCase {
     ]
     for origin in origins {
       let handle = "server:\(origin)"
-      XCTAssertNil(try await store.read(sessionHandle: handle))
+      let empty = try await store.read(sessionHandle: handle)
+      XCTAssertNil(empty)
 
       let initial = snapshot(origin: origin, readerId: "reader_a", isOwner: false, lastVerifiedAtMs: 0)
       try await store.write(sessionHandle: handle, snapshot: initial)
 
       let reopened = OfflineReaderSnapshotStore(directory: directory)
-      XCTAssertEqual(try await reopened.read(sessionHandle: handle), initial)
+      let restored = try await reopened.read(sessionHandle: handle)
+      XCTAssertEqual(restored, initial)
 
       let updated = snapshot(
         origin: origin,
@@ -70,7 +72,8 @@ final class OfflineReaderSnapshotStoreTests: XCTestCase {
         lastVerifiedAtMs: OfflineReaderSnapshotStore.maxSafeTimestampMs
       )
       try await reopened.write(sessionHandle: handle, snapshot: updated)
-      XCTAssertEqual(try await store.read(sessionHandle: handle), updated)
+      let afterUpdate = try await store.read(sessionHandle: handle)
+      XCTAssertEqual(afterUpdate, updated)
 
       let fileURL = store.fileURL(for: handle)
       let dirValues = try directory.resourceValues(forKeys: [.isExcludedFromBackupKey])
@@ -110,10 +113,13 @@ final class OfflineReaderSnapshotStoreTests: XCTestCase {
     try await store.clear(sessionHandle: first.sessionHandle)
     try await store.clear(sessionHandle: first.sessionHandle)
 
-    XCTAssertNil(try await store.read(sessionHandle: first.sessionHandle))
+    let clearedFirst = try await store.read(sessionHandle: first.sessionHandle)
+    XCTAssertNil(clearedFirst)
     XCTAssertFalse(FileManager.default.fileExists(atPath: store.fileURL(for: first.sessionHandle).path))
-    XCTAssertEqual(try await store.read(sessionHandle: sameHostOtherPort.sessionHandle), sameHostOtherPort)
-    XCTAssertEqual(try await store.read(sessionHandle: otherServer.sessionHandle), otherServer)
+    let keptPort = try await store.read(sessionHandle: sameHostOtherPort.sessionHandle)
+    XCTAssertEqual(keptPort, sameHostOtherPort)
+    let keptOther = try await store.read(sessionHandle: otherServer.sessionHandle)
+    XCTAssertEqual(keptOther, otherServer)
   }
 
   func testRejectsInvalidHandlesAndMismatchedOwnershipWithoutTouchingDisk() async throws {
@@ -180,7 +186,8 @@ final class OfflineReaderSnapshotStoreTests: XCTestCase {
       } catch OfflineReaderSnapshotStore.StorageError.invalidOwnership {}
     }
 
-    XCTAssertEqual(try await store.read(sessionHandle: valid.sessionHandle), valid)
+    let retained = try await store.read(sessionHandle: valid.sessionHandle)
+    XCTAssertEqual(retained, valid)
   }
 
   func testDetectsCorruptTamperedOversizedAndNonRegularFiles() async throws {
@@ -378,7 +385,8 @@ final class OfflineReaderSnapshotStoreTests: XCTestCase {
       XCTAssertEqual(fileValues.isExcludedFromBackup, true)
     } else {
       do {
-        let restored = try XCTUnwrap(try await store.read(sessionHandle: handle))
+        let loaded = try await store.read(sessionHandle: handle)
+        let restored = try XCTUnwrap(loaded)
         XCTAssertEqual(restored.serverOrigin, origin)
         XCTAssertEqual(restored.sessionHandle, handle)
         XCTAssertTrue(restored.readerId.hasPrefix("synthetic-process-"))
@@ -390,7 +398,8 @@ final class OfflineReaderSnapshotStoreTests: XCTestCase {
         throw error
       }
       try await store.clear(sessionHandle: handle)
-      XCTAssertNil(try await store.read(sessionHandle: handle))
+      let afterClear = try await store.read(sessionHandle: handle)
+      XCTAssertNil(afterClear)
     }
   }
 
