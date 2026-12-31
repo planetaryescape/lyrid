@@ -19,6 +19,7 @@ import {
 } from "./lib/externalApi";
 import { articleUse, deleteArticle } from "./lib/feedRemoval";
 import { importLibraryActive } from "./lib/importJobs";
+import { colorFitsKind, type MarkColor, markColor } from "./lib/markColours";
 import { spendDocumentAllowance } from "./lib/openSignUpLimits";
 import {
   anchorQuoteInHtml,
@@ -116,7 +117,7 @@ export const articleSummaryById = internalQuery({
   },
 });
 
-function articleHtml(article: Doc<"articles">) {
+export function articleHtml(article: Doc<"articles">) {
   return (
     article.contentHtml ??
     (article.content ?? "")
@@ -126,6 +127,16 @@ function articleHtml(article: Doc<"articles">) {
       .map(plainNoteHtml)
       .join("")
   );
+}
+
+export function paragraphHashes(paragraphs: readonly string[]) {
+  const hashes = new Map<number, Promise<string>>();
+  return function paragraphHash(index: number | undefined) {
+    if (index === undefined || !paragraphs[index]) return;
+    const hash = hashes.get(index) ?? sha256Hex(paragraphs[index]);
+    hashes.set(index, hash);
+    return hash;
+  };
 }
 
 export const highlightsForArticle = internalQuery({
@@ -153,13 +164,7 @@ export const highlightsForArticle = internalQuery({
         ? await ownedArticle(ctx, id, args.userId)
         : null;
     const paragraphs = source ? extractParagraphs(articleHtml(source)) : [];
-    const hashes = new Map<number, Promise<string>>();
-    function paragraphHash(index: number | undefined) {
-      if (index === undefined || !paragraphs[index]) return;
-      const hash = hashes.get(index) ?? sha256Hex(paragraphs[index]);
-      hashes.set(index, hash);
-      return hash;
-    }
+    const paragraphHash = paragraphHashes(paragraphs);
     return {
       articleId: id,
       title: article.title,
@@ -251,6 +256,7 @@ async function insertCaptureMark(
   kind: Doc<"highlights">["kind"],
   anchored: { text: string; paragraphIndex: number; occurrence?: number },
   clientKey?: string,
+  color?: MarkColor,
 ) {
   const legacyDefault = await ctx.db
     .query("legacyMarkDefaults")
@@ -261,7 +267,7 @@ async function insertCaptureMark(
   const highlightId = await ctx.db.insert("highlights", {
     articleId: article._id,
     kind,
-    color: legacyDefault?.color,
+    color: color ?? legacyDefault?.color,
     ...anchored,
     clientKey,
     licensedQuote: article.bible?.displayVersionId ? true : undefined,
@@ -288,6 +294,7 @@ export const createExternalHighlight = internalMutation({
     articleId: v.string(),
     text: v.string(),
     kind: v.union(v.literal("highlight"), v.literal("underline")),
+    color: v.optional(markColor),
     prefix: v.optional(v.string()),
     suffix: v.optional(v.string()),
     clientKey: v.optional(v.string()),
@@ -326,12 +333,13 @@ export const createExternalHighlight = internalMutation({
     if (
       previous &&
       (previous.articleId !== article._id ||
-        previous.contentPlain !== note?.body ||
         previous.selectedText !== text ||
         !previous.highlightId ||
         (note?.highlightId && previous.highlightId !== note.highlightId))
     )
       return conflict;
+    if (previous && previous.contentPlain !== note?.body)
+      return { ...conflict, noteId: previous._id };
 
     const requested = previous?.highlightId ?? note?.highlightId;
     let mark: Doc<"highlights"> | null = null;
@@ -361,6 +369,8 @@ export const createExternalHighlight = internalMutation({
       )
         return conflict;
     }
+    if (args.color && !colorFitsKind(mark?.kind ?? args.kind, args.color))
+      return { ok: false as const, reason: "wrong_color" as const };
     const created = !mark;
     if (!mark) {
       const anchored = anchorQuoteInHtml(articleHtml(article), text, {
@@ -375,6 +385,7 @@ export const createExternalHighlight = internalMutation({
         args.kind,
         anchored,
         clientKey,
+        args.color,
       );
     }
     let noteId = previous?._id;
@@ -398,6 +409,7 @@ export const createExternalHighlight = internalMutation({
       articleId: article._id,
       title: article.title,
       kind: mark.kind,
+      color: mark.color,
       text,
       paragraphIndex: mark.paragraphIndex ?? null,
       occurrence: mark.occurrence ?? null,

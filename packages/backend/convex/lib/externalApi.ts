@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { colorSchema } from "./readingApi";
 
 // Requests over this are refused before parsing; stored HTML is capped again
 // after slimming (lib/ingest.ts)
@@ -40,6 +41,7 @@ export const externalHighlightSchema = z.object({
         32_000,
     ),
   kind: z.enum(["highlight", "underline"]).optional(),
+  color: colorSchema.optional(),
   prefix: z.string().max(400).optional(),
   suffix: z.string().max(400).optional(),
   clientKey: z.string().trim().min(1).max(128).optional(),

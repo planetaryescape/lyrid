@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Lyrid Capture",
-  "version": "0.5.1",
-  "description": "Save articles and PDFs. Highlight passages and write notes on the original page. Find them again in Lyrid.",
+  "name": "Lyrid: Save, highlight and read",
+  "version": "0.6.0",
+  "description": "Save articles and PDFs. Highlight, write notes, read summaries and ask questions on the original page.",
   "minimum_chrome_version": "120",
   "permissions": [
     "activeTab",
@@ -45,7 +45,7 @@
   "web_accessible_resources": [
     {
       "resources": [
-        "note.html",
+        "reading.html",
         "newsreader.woff2",
         "newsreader-italic.woff2",
         "dm-sans.woff2"

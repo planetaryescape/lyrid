@@ -21,6 +21,7 @@ export const list = query({
     return rows.map((row) => ({
       id: row._id,
       name: row.name,
+      reading: row.scopes?.includes("reading") ?? false,
       last4: row.last4,
       createdAt: row.createdAt,
       lastUsedAt: row.lastUsedAt ?? null,
@@ -30,7 +31,7 @@ export const list = query({
 
 /** Creates a token and returns it once; only its hash is kept. */
 export const create = action({
-  args: { name: v.string() },
+  args: { name: v.string(), reading: v.optional(v.boolean()) },
   handler: async (
     ctx,
     args,
@@ -44,6 +45,7 @@ export const create = action({
       {
         userId: ctx.readerId,
         name,
+        scopes: args.reading ? ["reading"] : undefined,
         hash: await sha256Hex(token),
         last4: token.slice(-4),
       },
@@ -58,6 +60,7 @@ export const insert = internalMutation({
     name: v.string(),
     hash: v.string(),
     last4: v.string(),
+    scopes: v.optional(v.array(v.string())),
   },
   handler: async (ctx, args) => {
     const existing = await ctx.db
@@ -82,7 +85,7 @@ export const revoke = mutation({
 });
 
 export type ResolvedToken =
-  | { ok: true; userId: string }
+  | { ok: true; userId: string; scopes: string[] }
   | { ok: false; reason: "invalid" | "rate_limited" };
 
 /**
@@ -90,7 +93,7 @@ export type ResolvedToken =
  * A token stops working when its reader is disabled or being deleted.
  */
 export const resolve = internalMutation({
-  args: { hash: v.string() },
+  args: { hash: v.string(), revoke: v.optional(v.boolean()) },
   handler: async (ctx, args): Promise<ResolvedToken> => {
     const row = await ctx.db
       .query("apiTokens")
@@ -101,8 +104,9 @@ export const resolve = internalMutation({
     if (!(await spendReaderLimit(ctx, row.userId, "api")))
       return { ok: false, reason: "rate_limited" };
     const now = Date.now();
-    if (!row.lastUsedAt || now - row.lastUsedAt > LAST_USED_RESOLUTION_MS)
+    if (args.revoke) await ctx.db.delete("apiTokens", row._id);
+    else if (!row.lastUsedAt || now - row.lastUsedAt > LAST_USED_RESOLUTION_MS)
       await ctx.db.patch("apiTokens", row._id, { lastUsedAt: now });
-    return { ok: true, userId: row.userId };
+    return { ok: true, userId: row.userId, scopes: row.scopes ?? [] };
   },
 });

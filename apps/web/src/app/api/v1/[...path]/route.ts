@@ -1,3 +1,5 @@
+export const maxDuration = 300;
+
 const MAX_BODY_BYTES = 2_000_000;
 const NO_STORE = { "Cache-Control": "no-store" } as const;
 
@@ -57,11 +59,11 @@ async function forward(
   }
   const path = (await ctx.params).path.map(encodeURIComponent).join("/");
   let body: string | undefined;
-  if (request.method === "POST") {
+  if (request.method === "POST" || request.method === "PATCH") {
     const read = await readBodyWithinByteLimit(request, MAX_BODY_BYTES);
     if (read === null) {
       return Response.json(
-        { code: "too_large", error: "This article is too large to send." },
+        { code: "too_large", error: "This request is too large to send." },
         { status: 413, headers: NO_STORE },
       );
     }
@@ -83,11 +85,14 @@ async function forward(
     "Content-Type": result.headers.get("Content-Type") ?? "application/json",
     "Cache-Control": "no-store",
   });
-  const retryAfter = result.headers.get("Retry-After");
-  if (retryAfter) headers.set("Retry-After", retryAfter);
+  for (const name of ["Retry-After", "X-Companion-Model"]) {
+    const value = result.headers.get(name);
+    if (value) headers.set(name, value);
+  }
   return new Response(result.body, { status: result.status, headers });
 }
 
 export const GET = forward;
 export const POST = forward;
+export const PATCH = forward;
 export const DELETE = forward;

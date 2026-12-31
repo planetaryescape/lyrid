@@ -1,13 +1,14 @@
 import { paginationOptsValidator } from "convex/server";
-import { ConvexError, v } from "convex/values";
+import { ConvexError, type ObjectType, v } from "convex/values";
 import { internal } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import { ownedArticleCard as ownedArticle, requireArticle } from "./access";
 import {
   internalMutation,
   internalQuery,
   type MutationCtx,
   mutation,
+  type QueryCtx,
   query,
 } from "./functions";
 import { annotationType } from "./lib/annotationKinds";
@@ -141,6 +142,29 @@ export const create = mutation({
   },
 });
 
+const keepArgs = {
+  articleId: v.id("articles"),
+  answerId: v.string(),
+  legacyId: v.optional(v.id("companionThreads")),
+  mode: modeValidator,
+  selection: v.string(),
+  question: v.optional(v.string()),
+  paragraphIndex: v.optional(v.number()),
+  occurrence: v.optional(v.number()),
+  paragraphEnd: v.optional(v.number()),
+  summaryDefinition: v.optional(v.boolean()),
+  unitIndex: v.optional(v.number()),
+  turns: v.array(turnValidator),
+  model: v.optional(v.string()),
+  annotation: v.optional(
+    v.object({
+      id: v.id("annotations"),
+      type: annotationType,
+      fallacyName: v.optional(v.string()),
+    }),
+  ),
+};
+
 /**
  * Keeps an answer the reader chose to keep. Answers are temporary until this
  * runs, so it is the only way a new reader client creates a thread. An
@@ -151,235 +175,272 @@ export const create = mutation({
  * which row the answer was loaded from (`legacyId`).
  */
 export const keep = mutation({
-  args: {
-    articleId: v.id("articles"),
-    answerId: v.string(),
-    legacyId: v.optional(v.id("companionThreads")),
-    mode: modeValidator,
-    selection: v.string(),
-    question: v.optional(v.string()),
-    paragraphIndex: v.optional(v.number()),
-    occurrence: v.optional(v.number()),
-    paragraphEnd: v.optional(v.number()),
-    summaryDefinition: v.optional(v.boolean()),
-    unitIndex: v.optional(v.number()),
-    turns: v.array(turnValidator),
-    model: v.optional(v.string()),
-    annotation: v.optional(
-      v.object({
-        id: v.id("annotations"),
-        type: annotationType,
-        fallacyName: v.optional(v.string()),
-      }),
-    ),
-  },
-  handler: async (ctx, { legacyId, annotation, ...args }) => {
-    await requireArticle(ctx, args.articleId, ctx.readerId);
-    validateTranscript(args.turns);
-    assertBytes(args.answerId, 512, "Answer identity");
-    if (!args.answerId.trim()) throw new Error("An answer needs an identity");
-    assertBytes(args.selection, 32_000, "Selection");
-    if (args.question) assertBytes(args.question, 16_000, "Question");
-    validateIndex(args.unitIndex, "unit");
-    validateIndex(args.paragraphIndex, "paragraph");
-    validateIndex(args.occurrence, "occurrence");
-    validateIndex(args.paragraphEnd, "paragraph");
-    if (args.model) assertBytes(args.model, 512, "Model");
-    let verifiedAnnotation:
-      | {
-          id: Id<"annotations">;
-          type: typeof annotation extends undefined
-            ? never
-            : NonNullable<typeof annotation>["type"];
-          fallacyName?: string;
-        }
-      | undefined;
-    if (annotation) {
-      const row = await ctx.db.get("annotations", annotation.id);
-      if (
-        row &&
-        row.userId === ctx.readerId &&
-        row.articleId === args.articleId
-      ) {
-        verifiedAnnotation = {
-          id: row._id,
-          type: row.type,
-          ...(row.fallacyName ? { fallacyName: row.fallacyName } : {}),
-        };
-      }
-    }
-    const now = Date.now();
-    const identified = await ctx.db
-      .query("companionThreads")
-      .withIndex("by_userId_and_articleId_and_unitIndex_and_answerId", (q) =>
-        q
-          .eq("userId", ctx.readerId)
-          .eq("articleId", args.articleId)
-          .eq("unitIndex", args.unitIndex)
-          .eq("answerId", args.answerId),
-      )
-      .first();
-    const byAnnotation =
-      verifiedAnnotation &&
-      args.answerId !== `annotation:${verifiedAnnotation.id}`
-        ? await ctx.db
-            .query("companionThreads")
-            .withIndex(
-              "by_userId_and_articleId_and_unitIndex_and_answerId",
-              (q) =>
-                q
-                  .eq("userId", ctx.readerId)
-                  .eq("articleId", args.articleId)
-                  .eq("unitIndex", args.unitIndex)
-                  .eq("answerId", `annotation:${verifiedAnnotation.id}`),
-            )
-            .first()
-        : null;
-    const candidate = legacyId ? await ctx.db.get(legacyId) : null;
-    const legacy =
-      candidate?.userId === ctx.readerId &&
-      candidate.articleId === args.articleId &&
-      candidate.unitIndex === args.unitIndex &&
-      candidate.answerId === undefined
-        ? candidate
-        : null;
-    const existing = identified ?? byAnnotation ?? legacy;
-    const stale = existing && args.turns.length < existing.turns.length;
-    const source = answerSource(
-      existing?.model,
-      stale ? existing.model : args.model,
-    );
-    const threadId =
-      existing?._id ??
-      (await ctx.db.insert("companionThreads", {
-        ...args,
-        ...(verifiedAnnotation ? { annotation: verifiedAnnotation } : {}),
-        userId: ctx.readerId,
-        keptAt: now,
-        createdAt: now,
-        updatedAt: now,
-      }));
-    if (existing) {
-      // A stale tab may hold fewer turns than the record has grown to; never
-      // shrink a kept transcript.
-      const unchanged =
-        existing.turns.length === args.turns.length &&
-        existing.model === source.model &&
-        existing.turns.every(
-          (turn, index) =>
-            turn.role === args.turns[index].role &&
-            turn.content === args.turns[index].content,
-        );
-      // A retry neither creates another row nor launches another embedding,
-      // but a row kept before passages were anchored still learns where its
-      // passage is
-      if (
-        existing.answerId === args.answerId &&
-        existing.keptAt !== undefined &&
-        (stale || unchanged)
-      ) {
-        const anchors = {
-          ...(existing.occurrence === undefined && args.occurrence !== undefined
-            ? { occurrence: args.occurrence }
-            : {}),
-          ...(existing.paragraphEnd === undefined &&
-          args.paragraphEnd !== undefined
-            ? { paragraphEnd: args.paragraphEnd }
-            : {}),
-          ...(existing.annotation === undefined && verifiedAnnotation
-            ? { annotation: verifiedAnnotation }
-            : {}),
-        };
-        if (Object.keys(anchors).length)
-          await ctx.db.patch("companionThreads", existing._id, anchors);
-        return existing._id;
-      }
-      await ctx.db.patch("companionThreads", existing._id, {
-        answerId: args.answerId,
-        summaryDefinition: args.summaryDefinition ?? existing.summaryDefinition,
-        // An older row learns where its passage is when it is kept again
-        occurrence: args.occurrence ?? existing.occurrence,
-        paragraphEnd: args.paragraphEnd ?? existing.paragraphEnd,
-        ...(existing.annotation === undefined && verifiedAnnotation
-          ? { annotation: verifiedAnnotation }
-          : {}),
-        turns: stale ? existing.turns : args.turns,
-        ...source,
-        keptAt: existing.keptAt ?? now,
-        updatedAt: now,
-      });
-    }
-    await scheduleEmbedding(ctx, threadId, source.model);
-    return threadId;
-  },
+  args: keepArgs,
+  handler: (ctx, args) => keepForReader(ctx, ctx.readerId, args),
 });
 
-export const keepAnnotation = mutation({
-  args: {
-    annotationId: v.id("annotations"),
-    paragraphIndex: v.optional(v.number()),
-    copy: v.optional(
-      v.object({
-        articleId: v.id("articles"),
-        unitIndex: v.optional(v.number()),
-        type: annotationType,
-        fallacyName: v.optional(v.string()),
-        selection: v.string(),
-        content: v.string(),
-      }),
-    ),
-  },
-  handler: async (ctx, { annotationId, paragraphIndex, copy }) => {
-    validateIndex(paragraphIndex, "paragraph");
-    const stored = await ctx.db.get("annotations", annotationId);
-    if (stored && stored.userId !== ctx.readerId)
-      throw missing(ANNOTATION_NOT_FOUND);
-    const note = stored ? { ...stored, selection: stored.anchorText } : copy;
-    if (!note) throw missing(ANNOTATION_NOT_FOUND);
-    const { articleId, unitIndex, type, fallacyName, selection } = note;
-    await requireArticle(ctx, articleId, ctx.readerId);
-    const turns = [{ role: "assistant" as const, content: note.content }];
-    if (!stored) {
-      validateIndex(unitIndex, "unit");
-      validateTranscript(turns);
-      assertBytes(selection, 32_000, "Selection");
-      if (fallacyName) assertBytes(fallacyName, 512, "Fallacy name");
+const keptByAnswerId = (
+  ctx: QueryCtx,
+  userId: string,
+  articleId: Id<"articles">,
+  unitIndex: number | undefined,
+  answerId: string,
+) =>
+  ctx.db
+    .query("companionThreads")
+    .withIndex("by_userId_and_articleId_and_unitIndex_and_answerId", (q) =>
+      q
+        .eq("userId", userId)
+        .eq("articleId", articleId)
+        .eq("unitIndex", unitIndex)
+        .eq("answerId", answerId),
+    )
+    .first();
+
+export async function continuesKept(
+  ctx: QueryCtx,
+  userId: string,
+  articleId: Id<"articles">,
+  answerId: string,
+  question: string | undefined,
+  turns: Doc<"companionThreads">["turns"],
+  replaces: { answer: number; content: string }[] = [],
+) {
+  const kept = await keptByAnswerId(
+    ctx,
+    userId,
+    articleId,
+    undefined,
+    answerId,
+  );
+  if (kept?.keptAt === undefined) return true;
+  if (question && kept.question && question !== kept.question) return false;
+  const answers = kept.turns.filter(({ role }) => role === "assistant").length;
+  return kept.turns.every(
+    (turn, index) =>
+      !turns[index] ||
+      (turn.role === turns[index].role &&
+        (turn.content === turns[index].content ||
+          (index === kept.turns.length - 1 &&
+            replaces.some(
+              ({ answer, content }) =>
+                answer === answers && content === turn.content,
+            )))),
+  );
+}
+
+export async function keepForReader(
+  ctx: MutationCtx,
+  readerId: string,
+  { legacyId, annotation, ...args }: ObjectType<typeof keepArgs>,
+) {
+  await requireArticle(ctx, args.articleId, readerId);
+  validateTranscript(args.turns);
+  assertBytes(args.answerId, 512, "Answer identity");
+  if (!args.answerId.trim()) throw new Error("An answer needs an identity");
+  assertBytes(args.selection, 32_000, "Selection");
+  if (args.question) assertBytes(args.question, 16_000, "Question");
+  validateIndex(args.unitIndex, "unit");
+  validateIndex(args.paragraphIndex, "paragraph");
+  validateIndex(args.occurrence, "occurrence");
+  validateIndex(args.paragraphEnd, "paragraph");
+  if (args.model) assertBytes(args.model, 512, "Model");
+  let verifiedAnnotation:
+    | {
+        id: Id<"annotations">;
+        type: typeof annotation extends undefined
+          ? never
+          : NonNullable<typeof annotation>["type"];
+        fallacyName?: string;
+      }
+    | undefined;
+  if (annotation) {
+    const row = await ctx.db.get("annotations", annotation.id);
+    if (row && row.userId === readerId && row.articleId === args.articleId) {
+      verifiedAnnotation = {
+        id: row._id,
+        type: row.type,
+        ...(row.fallacyName ? { fallacyName: row.fallacyName } : {}),
+      };
     }
-    const answerId = `annotation:${annotationId}`;
-    const existing = await ctx.db
-      .query("companionThreads")
-      .withIndex("by_userId_and_articleId_and_unitIndex_and_answerId", (q) =>
-        q
-          .eq("userId", ctx.readerId)
-          .eq("articleId", articleId)
-          .eq("unitIndex", unitIndex)
-          .eq("answerId", answerId),
-      )
-      .first();
-    if (existing) return existing._id;
-    const now = Date.now();
-    const threadId = await ctx.db.insert("companionThreads", {
-      userId: ctx.readerId,
-      articleId,
-      unitIndex,
-      answerId,
-      mode: "explain",
-      annotation: { id: annotationId, type, fallacyName },
-      selection,
-      paragraphIndex,
-      turns,
+  }
+  const now = Date.now();
+  const identified = await keptByAnswerId(
+    ctx,
+    readerId,
+    args.articleId,
+    args.unitIndex,
+    args.answerId,
+  );
+  const byAnnotation =
+    verifiedAnnotation &&
+    args.answerId !== `annotation:${verifiedAnnotation.id}`
+      ? await ctx.db
+          .query("companionThreads")
+          .withIndex(
+            "by_userId_and_articleId_and_unitIndex_and_answerId",
+            (q) =>
+              q
+                .eq("userId", readerId)
+                .eq("articleId", args.articleId)
+                .eq("unitIndex", args.unitIndex)
+                .eq("answerId", `annotation:${verifiedAnnotation.id}`),
+          )
+          .first()
+      : null;
+  const candidate = legacyId ? await ctx.db.get(legacyId) : null;
+  const legacy =
+    candidate?.userId === readerId &&
+    candidate.articleId === args.articleId &&
+    candidate.unitIndex === args.unitIndex &&
+    candidate.answerId === undefined
+      ? candidate
+      : null;
+  const existing = identified ?? byAnnotation ?? legacy;
+  const stale = existing && args.turns.length < existing.turns.length;
+  const source = answerSource(
+    existing?.model,
+    stale ? existing.model : args.model,
+  );
+  const threadId =
+    existing?._id ??
+    (await ctx.db.insert("companionThreads", {
+      ...args,
+      ...(verifiedAnnotation ? { annotation: verifiedAnnotation } : {}),
+      userId: readerId,
       keptAt: now,
       createdAt: now,
       updatedAt: now,
+    }));
+  if (existing) {
+    // A stale tab may hold fewer turns than the record has grown to; never
+    // shrink a kept transcript.
+    const unchanged =
+      existing.turns.length === args.turns.length &&
+      existing.model === source.model &&
+      existing.turns.every(
+        (turn, index) =>
+          turn.role === args.turns[index].role &&
+          turn.content === args.turns[index].content,
+      );
+    // A retry neither creates another row nor launches another embedding,
+    // but a row kept before passages were anchored still learns where its
+    // passage is
+    if (
+      existing.answerId === args.answerId &&
+      existing.keptAt !== undefined &&
+      (stale || unchanged)
+    ) {
+      const anchors = {
+        ...(existing.occurrence === undefined && args.occurrence !== undefined
+          ? { occurrence: args.occurrence }
+          : {}),
+        ...(existing.paragraphEnd === undefined &&
+        args.paragraphEnd !== undefined
+          ? { paragraphEnd: args.paragraphEnd }
+          : {}),
+        ...(existing.annotation === undefined && verifiedAnnotation
+          ? { annotation: verifiedAnnotation }
+          : {}),
+      };
+      if (Object.keys(anchors).length)
+        await ctx.db.patch("companionThreads", existing._id, anchors);
+      return existing._id;
+    }
+    await ctx.db.patch("companionThreads", existing._id, {
+      answerId: args.answerId,
+      summaryDefinition: args.summaryDefinition ?? existing.summaryDefinition,
+      // An older row learns where its passage is when it is kept again
+      occurrence: args.occurrence ?? existing.occurrence,
+      paragraphEnd: args.paragraphEnd ?? existing.paragraphEnd,
+      ...(existing.annotation === undefined && verifiedAnnotation
+        ? { annotation: verifiedAnnotation }
+        : {}),
+      turns: stale ? existing.turns : args.turns,
+      ...source,
+      keptAt: existing.keptAt ?? now,
+      updatedAt: now,
     });
-    await ctx.scheduler.runAfter(
-      0,
-      internal.actions.embedReaderActivity.embedThread,
-      { threadId },
-    );
-    return threadId;
-  },
+  }
+  await scheduleEmbedding(ctx, threadId, source.model);
+  return threadId;
+}
+
+const keepAnnotationArgs = {
+  annotationId: v.id("annotations"),
+  paragraphIndex: v.optional(v.number()),
+  copy: v.optional(
+    v.object({
+      articleId: v.id("articles"),
+      unitIndex: v.optional(v.number()),
+      type: annotationType,
+      fallacyName: v.optional(v.string()),
+      selection: v.string(),
+      content: v.string(),
+    }),
+  ),
+};
+
+export const keepAnnotation = mutation({
+  args: keepAnnotationArgs,
+  handler: (ctx, args) => keepAnnotationForReader(ctx, ctx.readerId, args),
 });
+
+export async function keepAnnotationForReader(
+  ctx: MutationCtx,
+  readerId: string,
+  { annotationId, paragraphIndex, copy }: ObjectType<typeof keepAnnotationArgs>,
+  occurrence?: number,
+) {
+  validateIndex(paragraphIndex, "paragraph");
+  const stored = await ctx.db.get("annotations", annotationId);
+  if (stored && stored.userId !== readerId) throw missing(ANNOTATION_NOT_FOUND);
+  const note = stored ? { ...stored, selection: stored.anchorText } : copy;
+  if (!note) throw missing(ANNOTATION_NOT_FOUND);
+  const { articleId, unitIndex, type, fallacyName, selection } = note;
+  await requireArticle(ctx, articleId, readerId);
+  const turns = [{ role: "assistant" as const, content: note.content }];
+  if (!stored) {
+    validateIndex(unitIndex, "unit");
+    validateTranscript(turns);
+    assertBytes(selection, 32_000, "Selection");
+    if (fallacyName) assertBytes(fallacyName, 512, "Fallacy name");
+  }
+  const answerId = `annotation:${annotationId}`;
+  const existing = await ctx.db
+    .query("companionThreads")
+    .withIndex("by_userId_and_articleId_and_unitIndex_and_answerId", (q) =>
+      q
+        .eq("userId", readerId)
+        .eq("articleId", articleId)
+        .eq("unitIndex", unitIndex)
+        .eq("answerId", answerId),
+    )
+    .first();
+  if (existing) return existing._id;
+  const now = Date.now();
+  const threadId = await ctx.db.insert("companionThreads", {
+    userId: readerId,
+    articleId,
+    unitIndex,
+    answerId,
+    mode: "explain",
+    annotation: { id: annotationId, type, fallacyName },
+    selection,
+    paragraphIndex,
+    occurrence,
+    turns,
+    keptAt: now,
+    createdAt: now,
+    updatedAt: now,
+  });
+  await ctx.scheduler.runAfter(
+    0,
+    internal.actions.embedReaderActivity.embedThread,
+    { threadId },
+  );
+  return threadId;
+}
 
 export const updateTurns = mutation({
   args: {
@@ -417,14 +478,22 @@ export const updateTurns = mutation({
   },
 });
 
+const removeArgs = { threadId: v.id("companionThreads") };
+
 export const remove = mutation({
-  args: { threadId: v.id("companionThreads") },
-  handler: async (ctx, args) => {
-    const thread = await ctx.db.get("companionThreads", args.threadId);
-    if (thread?.userId !== ctx.readerId) throw missing(ANSWER_NOT_FOUND);
-    await ctx.db.delete("companionThreads", args.threadId);
-  },
+  args: removeArgs,
+  handler: (ctx, args) => removeForReader(ctx, ctx.readerId, args),
 });
+
+export async function removeForReader(
+  ctx: MutationCtx,
+  readerId: string,
+  args: ObjectType<typeof removeArgs>,
+) {
+  const thread = await ctx.db.get("companionThreads", args.threadId);
+  if (thread?.userId !== readerId) throw missing(ANSWER_NOT_FOUND);
+  await ctx.db.delete("companionThreads", args.threadId);
+}
 
 export const getByIdInternal = internalQuery({
   args: { threadId: v.id("companionThreads") },

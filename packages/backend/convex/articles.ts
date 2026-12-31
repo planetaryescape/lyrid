@@ -36,6 +36,7 @@ import { importLibraryActive } from "./lib/importJobs";
 import {
   annotationGeneration,
   annotationPublicationAllowed,
+  manualInputUsed,
 } from "./lib/manualAnnotations";
 import { STATUS_CHANGED } from "./lib/refusals";
 import { hasReadyArticleCommentary } from "./lib/sharedCommentary";
@@ -122,78 +123,94 @@ export const listUnread = query({
   },
 });
 
+const archiveArgs = { articleId: v.id("articles") };
+
 /** Takes an article out of the queue without counting it as read. */
 export const archive = mutation({
-  args: { articleId: v.id("articles") },
-  handler: async (ctx, args) => {
-    const before = await requireArticle(ctx, args.articleId, ctx.readerId);
-    if (before.finishedAt !== undefined)
-      return { changed: false, finishedAt: before.finishedAt };
-    const finishedAt = Date.now();
-    await ctx.db.patch(before._id, { finishedAt });
-    const after = await ctx.db.get(before._id);
-    if (after) await updateQueueStats(ctx, before, after);
-    if (before.bookUnitCount !== undefined)
-      await syncBookFinished(ctx, ctx.readerId, before._id, true);
-    await ctx.scheduler.runAfter(
-      0,
-      internal.actions.readwiseSync.archiveArticle,
-      { userId: ctx.readerId, articleId: before._id },
-    );
-    return { changed: true, finishedAt };
-  },
+  args: archiveArgs,
+  handler: (ctx, args) => archiveForReader(ctx, ctx.readerId, args),
 });
+
+export async function archiveForReader(
+  ctx: MutationCtx,
+  readerId: string,
+  args: ObjectType<typeof archiveArgs>,
+) {
+  const before = await requireArticle(ctx, args.articleId, readerId);
+  if (before.finishedAt !== undefined)
+    return { changed: false, finishedAt: before.finishedAt };
+  const finishedAt = Date.now();
+  await ctx.db.patch(before._id, { finishedAt });
+  const after = await ctx.db.get(before._id);
+  if (after) await updateQueueStats(ctx, before, after);
+  if (before.bookUnitCount !== undefined)
+    await syncBookFinished(ctx, readerId, before._id, true);
+  await ctx.scheduler.runAfter(
+    0,
+    internal.actions.readwiseSync.archiveArticle,
+    { userId: readerId, articleId: before._id },
+  );
+  return { changed: true, finishedAt };
+}
+
+const restoreArgs = {
+  articleId: v.id("articles"),
+  expectedFinishedAt: v.optional(v.number()),
+};
 
 /** Puts a finished or archived article back in the queue. Reading history stays. */
 export const restore = mutation({
-  args: {
-    articleId: v.id("articles"),
-    expectedFinishedAt: v.optional(v.number()),
-  },
-  handler: async (ctx, args) => {
-    const before = await requireArticle(ctx, args.articleId, ctx.readerId);
-    if (before.finishedAt === undefined) {
-      const progress =
-        before.bookUnitCount !== undefined &&
-        args.expectedFinishedAt !== undefined
-          ? await bookResetProgress(
-              ctx,
-              ctx.readerId,
-              before._id,
-              args.expectedFinishedAt,
-            )
-          : null;
-      return {
-        changed: false,
-        resetChapters: progress !== null,
-        ...(progress ? { progress } : {}),
-      };
-    }
-    if (
-      args.expectedFinishedAt !== undefined &&
-      args.expectedFinishedAt !== before.finishedAt
-    )
-      throw new ConvexError(STATUS_CHANGED);
-    await ctx.db.patch(before._id, { finishedAt: undefined });
-    const after = await ctx.db.get(before._id);
-    if (after) await updateQueueStats(ctx, before, after);
-    const resetChapters =
-      before.bookUnitCount !== undefined &&
-      (await syncBookFinished(
-        ctx,
-        ctx.readerId,
-        before._id,
-        false,
-        before.finishedAt,
-      )) === true;
-    await ctx.scheduler.runAfter(
-      0,
-      internal.actions.readwiseSync.unarchiveArticle,
-      { userId: ctx.readerId, articleId: before._id },
-    );
-    return { changed: true, resetChapters };
-  },
+  args: restoreArgs,
+  handler: (ctx, args) => restoreForReader(ctx, ctx.readerId, args),
 });
+
+export async function restoreForReader(
+  ctx: MutationCtx,
+  readerId: string,
+  args: ObjectType<typeof restoreArgs>,
+) {
+  const before = await requireArticle(ctx, args.articleId, readerId);
+  if (before.finishedAt === undefined) {
+    const progress =
+      before.bookUnitCount !== undefined &&
+      args.expectedFinishedAt !== undefined
+        ? await bookResetProgress(
+            ctx,
+            readerId,
+            before._id,
+            args.expectedFinishedAt,
+          )
+        : null;
+    return {
+      changed: false,
+      resetChapters: progress !== null,
+      ...(progress ? { progress } : {}),
+    };
+  }
+  if (
+    args.expectedFinishedAt !== undefined &&
+    args.expectedFinishedAt !== before.finishedAt
+  )
+    throw new ConvexError(STATUS_CHANGED);
+  await ctx.db.patch(before._id, { finishedAt: undefined });
+  const after = await ctx.db.get(before._id);
+  if (after) await updateQueueStats(ctx, before, after);
+  const resetChapters =
+    before.bookUnitCount !== undefined &&
+    (await syncBookFinished(
+      ctx,
+      readerId,
+      before._id,
+      false,
+      before.finishedAt,
+    )) === true;
+  await ctx.scheduler.runAfter(
+    0,
+    internal.actions.readwiseSync.unarchiveArticle,
+    { userId: readerId, articleId: before._id },
+  );
+  return { changed: true, resetChapters };
+}
 
 export const deletionPreview = query({
   args: { articleId: v.id("articles") },
@@ -658,29 +675,40 @@ export const annotateAhead = mutation({
       const article = await ownedArticle(ctx, id, ctx.readerId);
       if (
         article?.extractionStatus === "extracted" &&
-        needsAnnotationStart(article) &&
-        !isReannotateClaimed(article)
+        !isReannotateClaimed(article) &&
+        (await startsOnOpen(ctx, article))
       )
         deferred.push(article);
     }
     if (!deferred.length) return 0;
     if (!(await spendReaderLimit(ctx, ctx.readerId, "annotateAhead")))
       throw new ConvexError(READER_LIMITS.annotateAhead.message);
-    for (const article of deferred) {
-      if (article.annotationStatus === "failed")
-        await ctx.db.patch("articles", article._id, {
-          annotationRetries: (article.annotationRetries ?? 0) + 1,
-        });
-      await setAnnotationStatus(ctx, article._id, "pending");
-      await ctx.scheduler.runAfter(
-        0,
-        internal.actions.generateAnnotations.generateForArticle,
-        { articleId: article._id },
-      );
-    }
+    for (const article of deferred) await startAnnotation(ctx, article);
     return deferred.length;
   },
 });
+
+export async function startsOnOpen(ctx: MutationCtx, article: Doc<"articles">) {
+  return (
+    needsAnnotationStart(article) && !(await manualInputUsed(ctx, article))
+  );
+}
+
+export async function startAnnotation(
+  ctx: MutationCtx,
+  article: Doc<"articles">,
+) {
+  if (article.annotationStatus === "failed")
+    await ctx.db.patch("articles", article._id, {
+      annotationRetries: (article.annotationRetries ?? 0) + 1,
+    });
+  await setAnnotationStatus(ctx, article._id, "pending");
+  await ctx.scheduler.runAfter(
+    0,
+    internal.actions.generateAnnotations.generateForArticle,
+    { articleId: article._id },
+  );
+}
 
 export const updateAnnotationStatus = internalMutation({
   args: {

@@ -6,6 +6,7 @@
   "exports": {
     "./contract": "./src/contract.ts",
     "./limits": "./src/limits.ts",
+    "./reading": "./src/reading.ts",
     "./origin": "./src/origin.ts",
     "./outbox": "./src/outbox.ts",
     "./delivery": "./src/delivery.ts"

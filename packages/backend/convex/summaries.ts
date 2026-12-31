@@ -1,4 +1,5 @@
-import { ConvexError, v } from "convex/values";
+import { ConvexError, type ObjectType, v } from "convex/values";
+import type { MutationCtx } from "./_generated/server";
 import {
   libraryIsActive,
   ownedArticle,
@@ -38,120 +39,119 @@ export const getByArticle = query({
   },
 });
 
+const claimFullArgs = {
+  userId: v.string(),
+  articleId: v.id("articles"),
+  title: v.string(),
+  paragraphs: v.array(v.string()),
+  sourceHash: v.optional(v.string()),
+  expectedSummaryId: v.optional(v.id("summaries")),
+};
+
 /** Private atomic admission. Only an explicit application request can recover. */
 export const claimFull = internalMutation({
-  args: {
-    userId: v.string(),
-    articleId: v.id("articles"),
-    title: v.string(),
-    paragraphs: v.array(v.string()),
-    sourceHash: v.optional(v.string()),
-    expectedSummaryId: v.optional(v.id("summaries")),
-  },
-  handler: async (ctx, args) => {
-    const article = await requireArticle(ctx, args.articleId, args.userId);
-    if (!(await libraryIsActive(ctx, args.userId)))
-      throw new Error("Library unavailable");
-    if (
-      article.bookUnitCount ||
-      (args.sourceHash !== undefined &&
-        (args.sourceHash !==
-          (await sourceHash(article.content, article.contentHtml)) ||
-          args.title !== article.title))
-    )
-      throw new ConvexError(
-        "Reload the article before generating its summary.",
-      );
-    if (
-      !args.paragraphs.length ||
-      args.paragraphs.length > 4000 ||
-      new TextEncoder().encode(JSON.stringify(args.paragraphs)).byteLength >
-        950_000
-    )
-      throw new Error("Summary representation too large or empty");
-    // A legacy caller cannot prove its earlier DOM snapshot. Bind its literal
-    // title/paragraphs to this server-entry source/model snapshot instead; the
-    // publication fence must still reject any subsequent source/model change.
-    const source = await summarySource(ctx, article);
-    const input = await sha256Hex(
-      JSON.stringify([
-        source,
-        args.title,
-        await representationHash(args.paragraphs),
-      ]),
-    );
-    const old = await summaryState(ctx, args.articleId);
-    const current = await ctx.db
-      .query("summaries")
-      .withIndex("by_article", (q) => q.eq("articleId", args.articleId))
-      .first();
-    if (current && current.userId !== args.userId)
-      throw new Error("Summary ownership changed");
-    const sameInput = old?.userId === args.userId && old.input === input;
-    // Deleted old IDs are vouched for only by this private current-input claim,
-    // never by a caller's guess about which map an earlier run replaced.
-    if (
-      args.expectedSummaryId !== undefined &&
-      args.expectedSummaryId !== current?._id &&
-      !(sameInput && old.replacesSummaryId === args.expectedSummaryId)
-    )
-      throw new Error(
-        "Summary changed. Use the latest visible map to redo it.",
-      );
-    if (
-      sameInput &&
-      old.status === "complete" &&
-      current &&
-      old.resultId === current._id &&
-      // New ordinary calls reuse; a refresh of the current visible map buys
-      // one replacement. Old clients had only an explicit generate/redo call,
-      // so their completed calls retain that behavior (in-flight calls join).
-      (args.expectedSummaryId !== undefined
-        ? args.expectedSummaryId !== current._id
-        : args.sourceHash !== undefined)
-    )
-      return { kind: "complete" as const, run: old.run };
-    if (old?.status === "running" && old.leaseUntil > Date.now()) {
-      if (!sameInput)
-        throw new Error(
-          "Another summary is running. Try again after it settles",
-        );
-      return { kind: "join" as const, run: old.run };
-    }
-    if (
-      args.expectedSummaryId !== undefined &&
-      args.expectedSummaryId !== current?._id
-    )
-      throw new Error(
-        "Summary changed. Use the latest visible map to redo it.",
-      );
-    const redo = Boolean(current?.ideas?.length);
-    if (redo && !article.bible && (await redoIsPointless(ctx, args)))
-      return { kind: "best" as const, run: old?.run ?? 0 };
-    const attempts =
-      sameInput && old.status !== "complete" ? old.attempts + 1 : 1;
-    if (attempts > SUMMARY_ATTEMPTS)
-      throw new Error("Summary attempt limit reached for this input");
-    const row = {
-      userId: args.userId,
-      articleId: args.articleId,
-      input,
-      source,
-      run: (old?.run ?? 0) + 1,
-      attempts,
-      status: "running" as const,
-      leaseUntil: Date.now() + SUMMARY_LEASE_MS,
-      replacesSummaryId: current?._id,
-    };
-    if (old) await ctx.db.replace(old._id, row);
-    else await ctx.db.insert("fullSummaryState", row);
-    return {
-      kind: "claimed" as const,
-      run: row.run,
-      redo,
-    };
-  },
+  args: claimFullArgs,
+  handler: (ctx, args) => claimFullForReader(ctx, args),
 });
+
+export async function claimFullForReader(
+  ctx: MutationCtx,
+  args: ObjectType<typeof claimFullArgs>,
+) {
+  const article = await requireArticle(ctx, args.articleId, args.userId);
+  if (!(await libraryIsActive(ctx, args.userId)))
+    throw new Error("Library unavailable");
+  if (
+    article.bookUnitCount ||
+    (args.sourceHash !== undefined &&
+      (args.sourceHash !==
+        (await sourceHash(article.content, article.contentHtml)) ||
+        args.title !== article.title))
+  )
+    throw new ConvexError("Reload the article before generating its summary.");
+  if (
+    !args.paragraphs.length ||
+    args.paragraphs.length > 4000 ||
+    new TextEncoder().encode(JSON.stringify(args.paragraphs)).byteLength >
+      950_000
+  )
+    throw new Error("Summary representation too large or empty");
+  // A legacy caller cannot prove its earlier DOM snapshot. Bind its literal
+  // title/paragraphs to this server-entry source/model snapshot instead; the
+  // publication fence must still reject any subsequent source/model change.
+  const source = await summarySource(ctx, article);
+  const input = await sha256Hex(
+    JSON.stringify([
+      source,
+      args.title,
+      await representationHash(args.paragraphs),
+    ]),
+  );
+  const old = await summaryState(ctx, args.articleId);
+  const current = await ctx.db
+    .query("summaries")
+    .withIndex("by_article", (q) => q.eq("articleId", args.articleId))
+    .first();
+  if (current && current.userId !== args.userId)
+    throw new Error("Summary ownership changed");
+  const sameInput = old?.userId === args.userId && old.input === input;
+  // Deleted old IDs are vouched for only by this private current-input claim,
+  // never by a caller's guess about which map an earlier run replaced.
+  if (
+    args.expectedSummaryId !== undefined &&
+    args.expectedSummaryId !== current?._id &&
+    !(sameInput && old.replacesSummaryId === args.expectedSummaryId)
+  )
+    throw new Error("Summary changed. Use the latest visible map to redo it.");
+  if (
+    sameInput &&
+    old.status === "complete" &&
+    current &&
+    old.resultId === current._id &&
+    // New ordinary calls reuse; a refresh of the current visible map buys
+    // one replacement. Old clients had only an explicit generate/redo call,
+    // so their completed calls retain that behavior (in-flight calls join).
+    (args.expectedSummaryId !== undefined
+      ? args.expectedSummaryId !== current._id
+      : args.sourceHash !== undefined)
+  )
+    return { kind: "complete" as const, run: old.run };
+  if (old?.status === "running" && old.leaseUntil > Date.now()) {
+    if (!sameInput)
+      throw new Error("Another summary is running. Try again after it settles");
+    return { kind: "join" as const, run: old.run };
+  }
+  if (
+    args.expectedSummaryId !== undefined &&
+    args.expectedSummaryId !== current?._id
+  )
+    throw new Error("Summary changed. Use the latest visible map to redo it.");
+  const redo = Boolean(current?.ideas?.length);
+  if (redo && !article.bible && (await redoIsPointless(ctx, args)))
+    return { kind: "best" as const, run: old?.run ?? 0 };
+  const attempts =
+    sameInput && old.status !== "complete" ? old.attempts + 1 : 1;
+  if (attempts > SUMMARY_ATTEMPTS)
+    throw new Error("Summary attempt limit reached for this input");
+  const row = {
+    userId: args.userId,
+    articleId: args.articleId,
+    input,
+    source,
+    run: (old?.run ?? 0) + 1,
+    attempts,
+    status: "running" as const,
+    leaseUntil: Date.now() + SUMMARY_LEASE_MS,
+    replacesSummaryId: current?._id,
+  };
+  if (old) await ctx.db.replace(old._id, row);
+  else await ctx.db.insert("fullSummaryState", row);
+  return {
+    kind: "claimed" as const,
+    run: row.run,
+    redo,
+  };
+}
 
 export const fullStatus = internalQuery({
   args: { userId: v.string(), articleId: v.id("articles"), run: v.number() },

@@ -1,14 +1,21 @@
 import type { PageMark } from "@lyrid/capture/contract";
-import { PageText, type Passage, readSelection } from "./selection";
+import type { MarkColor } from "@lyrid/capture/reading";
+import { address as pageAddress } from "./address";
+import { highlighters, ink, pens } from "./reading/ink";
+import type { Theme } from "./reading/page-theme";
+import { type Passage, readSelection } from "./selection";
 
-type MarkedPassage = Passage & { id: string; kind: PageMark["kind"] };
+type MarkedPassage = Passage & {
+  id: string;
+  kind: PageMark["kind"];
+  color: MarkColor;
+};
 const name = `marginalia-${chrome.runtime.id}`;
 const ranges = new Map<string, MarkedPassage>();
-const layers = new Map<PageMark["kind"], Highlight>();
+const layers = new Map<string, Highlight>();
 let sheet: CSSStyleSheet | undefined;
 let selection: Passage | undefined;
 let address = document.URL;
-let revision = 0;
 
 export function rememberSelection() {
   const current = readSelection();
@@ -24,11 +31,82 @@ export function takeSelection() {
 export function showHighlight(id: string, quote: string) {
   const passage = takeSelection();
   if (passage && passage.quote.text === quote)
-    paint({ ...passage, id, kind: "highlight" });
+    markPassage(passage, id, "highlight");
 }
 
-function layerName(kind: PageMark["kind"]) {
-  return kind === "underline" ? `${name}-underline` : name;
+let theme: Theme = "light";
+function layerName(color: string) {
+  return color === "yellow" ? name : `${name}-${color}`;
+}
+
+export function paintTheme(next: Theme) {
+  theme = next;
+  if (!sheet) return;
+  const index = theme === "dark" ? 1 : 0;
+  const rule = (color: string, style: string) =>
+    `::highlight(${layerName(color)}){${style}}`;
+  sheet.replaceSync(
+    [
+      ...highlighters.map((color) =>
+        rule(
+          color,
+          "background-color:" +
+            ink[color][index] +
+            ";color:" +
+            (index ? "#fffaf3" : "#241b12"),
+        ),
+      ),
+      ...pens.map((color) =>
+        rule(color, `text-decoration:underline ${ink[color][index]} 2px`),
+      ),
+      rule(
+        "pencil",
+        "text-decoration:underline " +
+          (index ? "#bdb3aa88" : "#5e575166") +
+          " 1px",
+      ),
+      rule(
+        "emphasis",
+        `text-decoration:underline ${index ? "#ecdac4" : "#675340"} 2px`,
+      ),
+      rule("live", `background-color:${index ? "#abc1ff40" : "#365bb026"}`),
+      "@media (forced-colors: active){" +
+        highlighters
+          .map((color) =>
+            rule(color, "background-color:Highlight;color:HighlightText"),
+          )
+          .join("") +
+        pens
+          .map((color) => rule(color, "text-decoration-color:LinkText"))
+          .join("") +
+        "}",
+    ].join("\n"),
+  );
+}
+
+function layer(color: string) {
+  if (!sheet) {
+    sheet = new CSSStyleSheet();
+    paintTheme(theme);
+    document.adoptedStyleSheets.push(sheet);
+  }
+  let value = layers.get(color);
+  if (!value) {
+    value = new Highlight();
+    layers.set(color, value);
+    CSS.highlights.set(layerName(color), value);
+  }
+  return value;
+}
+
+export function decorate(
+  color: "pencil" | "emphasis" | "live",
+  ranges: Range[],
+) {
+  if (!CSS.highlights || !window.Highlight) return;
+  const value = layer(color);
+  value.clear();
+  for (const range of ranges) value.add(range);
 }
 
 function paint(mark: MarkedPassage) {
@@ -38,41 +116,18 @@ function paint(mark: MarkedPassage) {
     !window.Highlight
   )
     return;
-  if (!sheet) {
-    sheet = new CSSStyleSheet();
-    sheet.replaceSync(`
-      ::highlight(${name}) { background-color: #f9e19e; color: #2b2318; }
-      ::highlight(${name}-underline) { text-decoration: underline #4560ae 2px; }
-      @media (prefers-color-scheme: dark) {
-        ::highlight(${name}) { background-color: #654817; color: #fff4dc; }
-        ::highlight(${name}-underline) { text-decoration-color: #abc1ff; }
-      }
-      @media (forced-colors: active) {
-        ::highlight(${name}) { background-color: Highlight; color: HighlightText; }
-        ::highlight(${name}-underline) { text-decoration-color: LinkText; }
-      }
-    `);
-    document.adoptedStyleSheets.push(sheet);
-  }
-  let layer = layers.get(mark.kind);
-  if (!layer) {
-    layer = new Highlight();
-    layers.set(mark.kind, layer);
-    CSS.highlights.set(layerName(mark.kind), layer);
-  }
   const previous = ranges.get(mark.id);
-  if (previous) layers.get(previous.kind)?.delete(previous.range);
-  layer.add(mark.range);
+  if (previous) layers.get(previous.color)?.delete(previous.range);
+  layer(mark.color).add(mark.range);
   ranges.set(mark.id, mark);
-  revision++;
 }
-
 export function markPassage(
   passage: Passage,
   id: string,
   kind: PageMark["kind"],
+  color: MarkColor = kind === "highlight" ? "yellow" : "cobalt",
 ) {
-  paint({ range: passage.range, quote: passage.quote, id, kind });
+  paint({ range: passage.range, quote: passage.quote, id, kind, color });
 }
 
 export function markById(id: string) {
@@ -107,37 +162,25 @@ export function markAt(x: number, y: number) {
   }
 }
 
-export async function restoreHighlights(
+export function replaceMarks(
   marks: readonly PageMark[],
-  current: () => boolean,
+  passages: readonly (Passage | null)[],
 ) {
-  const version = revision;
-  const index =
-    marks.length && document.body ? new PageText(document.body) : null;
-  const found = new Map<string, MarkedPassage>();
-  for (const mark of marks) {
-    if (!index || version !== revision || !current()) return;
-    const passage = await index.locate(mark);
-    if (passage)
-      found.set(mark.id, { ...passage, id: mark.id, kind: mark.kind });
-  }
-  if (!current() || version !== revision) return;
-  for (const id of ranges.keys()) if (!found.has(id)) forgetHighlight(id);
-  for (const mark of found.values()) paint(mark);
-  return marks.length - found.size;
+  for (const id of ranges.keys())
+    if (!id.startsWith("pending:")) forgetHighlight(id);
+  marks.forEach((mark, i) => {
+    const passage = passages[i];
+    if (passage) markPassage(passage, mark.id, mark.kind, mark.color);
+  });
 }
-
 export function forgetHighlight(id: string) {
   const mark = ranges.get(id);
   if (!mark) return;
-  layers.get(mark.kind)?.delete(mark.range);
+  layers.get(mark.color)?.delete(mark.range);
   ranges.delete(id);
-  revision++;
-  if (!ranges.size) clearHighlights();
 }
 
 export function clearHighlights() {
-  revision++;
   selection = undefined;
   ranges.clear();
   for (const [kind, layer] of layers) {
@@ -154,7 +197,7 @@ export function clearHighlights() {
 
 export function pageChanged() {
   const current = document.URL;
-  const changed = current.split("#")[0] !== address.split("#")[0];
+  const changed = pageAddress(current) !== pageAddress(address);
   address = current;
   return changed;
 }

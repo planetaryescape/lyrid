@@ -1,5 +1,5 @@
 import { paginationOptsValidator } from "convex/server";
-import { type Infer, v } from "convex/values";
+import { type Infer, type ObjectType, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { libraryIsActive, ownedArticle, ownedArticleCard } from "./access";
 import { setAnnotationStatus } from "./articles";
@@ -61,18 +61,22 @@ async function ownedAnnotation(
   return annotation;
 }
 
+const markViewedArgs = { annotationId: v.id("annotations") };
+
 export const markViewed = mutation({
-  args: { annotationId: v.id("annotations") },
-  handler: async (ctx, args) => {
-    const annotation = await ownedAnnotation(
-      ctx,
-      args.annotationId,
-      ctx.readerId,
-    );
-    if (!annotation.wasViewed)
-      await ctx.db.patch(args.annotationId, { wasViewed: true });
-  },
+  args: markViewedArgs,
+  handler: (ctx, args) => markViewedForReader(ctx, ctx.readerId, args),
 });
+
+export async function markViewedForReader(
+  ctx: MutationCtx,
+  readerId: string,
+  args: ObjectType<typeof markViewedArgs>,
+) {
+  const annotation = await ownedAnnotation(ctx, args.annotationId, readerId);
+  if (!annotation.wasViewed)
+    await ctx.db.patch(args.annotationId, { wasViewed: true });
+}
 
 export const listPresentationByArticle = query({
   args: {
@@ -115,13 +119,22 @@ export const listPresentationByArticle = query({
   },
 });
 
+const markDismissedArgs = { annotationId: v.id("annotations") };
+
 export const markDismissed = mutation({
-  args: { annotationId: v.id("annotations") },
-  handler: async (ctx, args) => {
-    await ownedAnnotation(ctx, args.annotationId, ctx.readerId);
-    await ctx.db.patch(args.annotationId, { wasDismissed: true });
-  },
+  args: markDismissedArgs,
+  handler: (ctx, args) => markDismissedForReader(ctx, ctx.readerId, args),
 });
+
+export async function markDismissedForReader(
+  ctx: MutationCtx,
+  readerId: string,
+  args: ObjectType<typeof markDismissedArgs>,
+  dismissed = true,
+) {
+  await ownedAnnotation(ctx, args.annotationId, readerId);
+  await ctx.db.patch(args.annotationId, { wasDismissed: dismissed });
+}
 
 /**
  * The other article a connection points at, for the margin: its title, length

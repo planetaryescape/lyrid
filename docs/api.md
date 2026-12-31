@@ -1,22 +1,22 @@
 # API for other apps
 
-An app with a personal token can save articles, add highlights and notes, and read highlights in that reader’s library. These endpoints never return the body of a note.
+Use a personal token to save articles, add notes and marks, and read highlights in your library. Only tokens with the `reading` scope can read your notes and saved answers or ask questions through your connected service.
 
 ## Tokens
 
-Create a token under **Sources → Sending from other apps**. The token starts with
-`mrg_` and is shown once; Lyrid keeps only its SHA-256 hash. Each reader
-can have up to 10 tokens. Revoking a token, disabling a reader or deleting the
-account stops it working at once.
+Create a token under `Sources → Sending from other apps`. Leave the reading access box clear for an app that only saves and marks articles. Select it only if you trust the app to read, edit and delete your notes, marks and saved answers. The app can also change your reading status and request summaries and margin notes. Your connected service can charge for these requests.
 
-Send it as a bearer token:
+The Chrome extension requests reading access when you connect it. Existing tokens keep their original permissions. Reconnect the extension to give it reading access.
+
+Copy the token when you create it. Lyrid keeps only its SHA-256 hash. Send the full token in each request.
 
 ```
 Authorization: Bearer mrg_…
 ```
 
-A token can only call the endpoints below, and only on its own reader's library. Each library gets 60 API requests a minute; over that the API
-answers `429` with `Retry-After: 60`.
+Each library can have up to 10 tokens and create up to 10 per hour. All tokens in the library share a limit of 120 API requests per minute. Each question and each new summary or margin request also counts against the reader's limit of 30 service requests per minute.
+
+To disconnect an app, call `DELETE /api/v1/token` with its token. A `200 {"deleted":true}` response confirms that Lyrid revoked only that token. This works with either permission level. Disabling or deleting the account also stops its tokens from working.
 
 The base URL is the reader's site, for example `https://reader.bhekani.com`.
 The site forwards `/api/v1/*` to the Convex backend, which checks the token.
@@ -58,8 +58,7 @@ A new article answers `201`; one sent before answers `200`:
 }
 ```
 
-New articles are embedded and annotated like any other, using the reader's
-own AI keys.
+Lyrid indexes and annotates new articles with the reader's connected service.
 
 Errors use `{ "code": "…", "error": "…" }`: `400 invalid_request`,
 `401 unauthorized`, `413 too_large` and `429 rate_limited`.
@@ -129,6 +128,8 @@ Content-Type: application/json
 }
 ```
 
+Both `POST /highlights` and `POST /notes` accept an optional `color` for a new mark. Use `yellow`, `green`, `blue`, `pink` or `purple` for a highlight. Use `vermilion`, `cobalt`, `forest` or `graphite` for an underline. A colour for the wrong kind of mark returns `400 invalid_request`. Adding a note to an existing mark preserves its colour.
+
 The server resolves `paragraphIndex` and `occurrence` against the stored
 article HTML using the reader's leaf-block paragraph numbering, using `prefix`
 and `suffix` to disambiguate repeated quotes. `kind` defaults to `highlight`
@@ -182,7 +183,7 @@ Content-Type: application/json
 
 Use a fresh `clientKey` of up to 128 characters for each note. Send plain text with up to 12,000 characters. The server saves the note and its highlight together. To use an existing mark, include its `highlightId` and the same passage. This preserves an underline.
 
-A new note returns `201` with the mark’s `id`, the `noteId` and the article’s `readUrl`. The `created` flag refers to the mark. Open `{readUrl}?note={noteId}` to show the note. If the reply is lost, retry the same request with the same key. A replay returns `200`. Conflicts return `409`. A missing or ambiguous passage returns `422`. For a repeated quote, send enough nearby text to identify the intended copy.
+A new note returns `201` with the mark’s `id`, the `noteId` and the article’s `readUrl`. The `created` flag refers to the mark. Open `{readUrl}?note={noteId}` to show the note. If the reply is lost, retry the same request with the same key. A replay returns `200`. Conflicts return `409`. If only the note text differs from the note saved with that key, the `409` response includes its `noteId`. Send the new text to `PATCH /api/v1/articles/{articleId}/reading-notes/{noteId}` with a token that has reading access. A missing or ambiguous passage returns `422`. For a repeated quote, send enough nearby text to identify the intended copy.
 
 ## Save a public link without opening it
 
@@ -277,6 +278,83 @@ same as one that doesn't exist; a bad token or too many requests answer
 `401` and `429` as above.
 
 Use `GET /api/v1/articles/{articleId}/highlights?anchors=1` to restore marks on an original page. Each mark can include a zero-based `occurrence` within its paragraph and a `paragraphHash` of the normalized paragraph text. A missing position or a changed paragraph can prevent a reliable match. Leave uncertain matches unmarked.
+
+## Read and change a saved article
+
+These routes require the `reading` scope. Replace the site, article ID and token in this example with your own values.
+
+```sh
+curl --header "Authorization: Bearer ${LYRID_TOKEN}" \
+  "${LYRID_SITE}/api/v1/articles/${ARTICLE_ID}/reading"
+```
+
+Use `/api/v1/articles/{articleId}` before each path below. Send JSON bodies with `Content-Type: application/json`. The [reading contract](../packages/capture/src/reading.ts) lists all fields.
+
+| Method and path | Request | Success |
+|---|---|---|
+| `GET /reading` | No body | `200` with the article title, reading status, paragraph openings, service availability, summary, margin notes, marks, notes and kept answers |
+| `PATCH /reading` | `{"finished":true}` to finish or `{"finished":false}` to restore | `200` with the new `finished` value |
+| `POST /ask` | A question or passage as described below | `200` with a `text/plain` stream and the `X-Companion-Model` header |
+| `POST /summary` | No body | `202 {"status":"writing"}` or `200 {"status":"ready"}` |
+| `POST /margin` | No body, or `{"ifDeferred":true}` to start only the notes that Lyrid put off when it saved the article | Same as `POST /summary`. With `ifDeferred`, an article with nothing put off answers `200` with its current `status` |
+| `PATCH /margin/{noteId}` | `{"viewed":true}`, `{"dismissed":true}` to hide or `{"dismissed":false}` to restore | `200 {"ok":true}` |
+| `POST /reading-notes` | `{"clientKey":"note-1","note":"Check the date."}` with optional `marginNoteId` for a reply | `201` with the note |
+| `PATCH /reading-notes/{noteId}` | `{"note":"Check both dates."}` | `200` with the updated note |
+| `DELETE /reading-notes/{noteId}` | No body | `200 {"deleted":true}` |
+| `PATCH /reading-marks/{markId}` | `{"color":"green"}` | `200` with the updated mark |
+| `DELETE /reading-marks/{markId}` | No body | `200 {"deleted":true}` for any mark you own on this article |
+| `POST /kept` | `{"marginNoteId":"<id>"}` or an answer as described below | `201` with the kept answer |
+| `DELETE /kept/{keptId}` | No body | `200 {"deleted":true}` |
+| `POST /lookups` | `passage`, `sentence` and `sense` (the meaning in context, up to 12,000 characters) | `200 {"ok":true}` |
+
+`GET /reading` returns up to 500 marks, 200 notes, 200 kept answers and 200 margin notes. It omits dismissed margin notes. Each paragraph opening contains up to 160 characters. For example, `¶2` refers to `paragraphs[1]`. Anchors use zero-based paragraph and occurrence numbers. An uncertain position can be `null`.
+
+Check `summary.status` and `margin.status`. A status of `none` means there is no result yet. While either status is `writing`, poll `GET /reading` every three seconds. Stop when both finish. Notes for every reader of the text can arrive before notes that come from your own library. While `margin.settling` is `true`, more notes can still arrive, so continue to poll. It becomes `false` when the last notes arrive, or three minutes after the first notes. After `failed`, retry only at the reader's request. A `ready` result that is not settling needs no further request.
+
+Use a new `clientKey` for each note and a new `answerId` for each answer. Both keys allow up to 128 characters. Reuse the same key on a retry. A retry with a saved note key returns the saved note, even if you send different text. If the returned text differs from yours, update the note with `PATCH`. Send notes as plain text up to 12,000 characters. If `formatted` is true, edit the note in Lyrid to keep its formatting.
+
+### Ask about the article or a passage
+
+Send `{"mode":"article","question":"What is the main claim?"}` for the whole article. For a selection, use `explain`, `simplify`, `define` or `ask`. Both `article` and `ask` require a question.
+
+```json
+{
+  "mode": "ask",
+  "passage": {"text": "the bell", "prefix": "then", "suffix": "again."},
+  "sentence": "First the bell, then the bell again.",
+  "question": "Why does the author repeat this phrase?"
+}
+```
+
+Send up to 32,000 characters of passage text. The optional `prefix` and `suffix` take up to 400 characters each. Questions and sentences take up to 2,000 characters each. Lyrid finds the passage in the saved article. Omit paragraph text and numbers. If the passage has no clear match, the service still receives the selection.
+
+For a follow-up, include up to 30 earlier turns in `history`. Each turn has a `role` of `user` or `assistant` and `content` of up to 12,000 characters. To stop an answer, cancel the request.
+
+To keep an answer, send `answerId`, `mode` and 1 to 31 `turns` to `POST /kept`. Include the original `passage` and `question` when available. You can send the response header value as `model` (up to 200 characters). Storage limits in UTF-8 bytes are 32,000 for the selection, 16,000 for the question, 512 for the model and 256,000 for the JSON turns.
+
+To add a follow-up to a kept answer, send the same `answerId` with the whole conversation. To replace the last answer, for example after the reader asks for it again, also send `replaces`: up to 10 answers that may be the last one in Lyrid now. These are the last answer that your app read or saved, and each later one whose save got no reply. Give each as `{ "answer": 2, "content": "…" }`, where `answer` is its place among the answers, from 1, and `content` is its complete text. Lyrid replaces the stored answer only when both match.
+
+Lyrid returns `409 answer_changed` when your turns would replace a follow-up or an answer that you did not send, or when they start with a different question. Read the kept answer again, then add your turns to it.
+
+`GET /reading` returns an answer longer than 12,000 characters as several `assistant` turns in a row. Send them back in the same order. Lyrid joins them into one answer when it saves.
+
+### Handle reading errors
+
+Errors before the stream starts contain `code` and a message in `error`.
+
+| Response | What to do |
+|---|---|
+| `400 invalid_request` | Check the fields, lengths and mark colour. |
+| `401 unauthorized` | Check the token and account status. |
+| `403 reading_access_needed` | Reconnect with reading access. |
+| `404 not_found` | Check that the article belongs to this library and the item belongs to the article. |
+| `409 no_service` | Connect a service at `answers.settingsUrl` from `GET /reading`. |
+| `409 formatted_note` or `409 conflict` | Edit formatted notes in Lyrid. Use a fresh key for a different note. |
+| `409 answer_changed` | The kept answer has follow-ups or a last answer that your request does not include, or a different first question. Read it again before you save. |
+| `413 too_large` | Keep the request body within 2,000,000 bytes. |
+| `422 not_supported` | Choose an extracted article. Books, Bible passages and links without text do not support these tools. |
+| `429 rate_limited` | Wait the number of seconds in `Retry-After`. |
+| `502 models_unavailable` | The connected service could not answer. Show the message and offer a retry. |
 
 ## Bible Study and saved references
 

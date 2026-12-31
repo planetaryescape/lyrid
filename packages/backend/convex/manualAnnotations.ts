@@ -1,5 +1,6 @@
-import { ConvexError, v } from "convex/values";
+import { ConvexError, type ObjectType, v } from "convex/values";
 import { internal } from "./_generated/api";
+import type { MutationCtx } from "./_generated/server";
 import { ownedArticle } from "./access";
 import { internalMutation, internalQuery } from "./functions";
 import {
@@ -17,56 +18,63 @@ import { readerProviders } from "./lib/readerAI";
 import { articleWithText } from "./lib/sharedText";
 import { CLAIM_TTL_MS, isReannotateClaimed } from "./reannotateBackfill";
 
+const requestArgs = { articleId: v.id("articles"), userId: v.string() };
+
 export const request = internalMutation({
-  args: { articleId: v.id("articles"), userId: v.string() },
-  handler: async (ctx, args) => {
-    const article = await ownedArticle(ctx, args.articleId, args.userId);
-    if (!article) throw new Error("Article not found");
-    if (article.bookUnitCount !== undefined)
-      throw new ConvexError("A book is annotated a part at a time.");
-    if (!(await annotationSourceActive(ctx, article)))
-      throw new ConvexError("Article not available for marginalia.");
-    if (isReannotateClaimed(article))
-      throw new ConvexError(
-        "Lyrid is already re-reading this article. Its new notes arrive shortly.",
-      );
-    const input = await annotationInput(ctx, article);
-    const row = await manualState(ctx, args.articleId);
-    if (row?.input === input && manualLeaseActive(row)) return "running";
-    if (row?.input === input && row.status === "complete") return "unchanged";
-    if (row?.input === input && row.published && row.leaseUntil <= Date.now()) {
-      // A lost action after the atomic margin commit needs no second model
-      // call merely to recover its optional extras/final acknowledgement.
-      await ctx.db.patch(row._id, { status: "complete" });
-      return "unchanged";
-    }
-    if (!(await readerProviders(ctx, args.userId)).providers.length)
-      throw new ConvexError(NO_PROVIDER_MESSAGE);
-    const attempts = row?.input === input ? row.attempts + 1 : 1;
-    if (attempts > MANUAL_ANNOTATION_ATTEMPTS)
-      throw new ConvexError(
-        "Lyrid could not finish after three attempts. Change the input or AI settings before trying again.",
-      );
-    const fields = {
-      ...args,
-      run: (row?.run ?? 0) + 1,
-      input,
-      status: "queued" as const,
-      attempts,
-      leaseUntil: Date.now() + MANUAL_ANNOTATION_LEASE_MS,
-      published: false,
-    };
-    if (row) await ctx.db.patch(row._id, fields);
-    else await ctx.db.insert("manualAnnotationState", fields);
-    // Claim and schedule commit together. Existing successful output/status stays.
-    await ctx.scheduler.runAfter(
-      500,
-      internal.actions.generateAnnotations.generateForArticle,
-      { articleId: args.articleId, generation: { run: fields.run } },
-    );
-    return "scheduled";
-  },
+  args: requestArgs,
+  handler: (ctx, args) => requestForReader(ctx, args),
 });
+
+export async function requestForReader(
+  ctx: MutationCtx,
+  args: ObjectType<typeof requestArgs>,
+) {
+  const article = await ownedArticle(ctx, args.articleId, args.userId);
+  if (!article) throw new Error("Article not found");
+  if (article.bookUnitCount !== undefined)
+    throw new ConvexError("A book is annotated a part at a time.");
+  if (!(await annotationSourceActive(ctx, article)))
+    throw new ConvexError("Article not available for marginalia.");
+  if (isReannotateClaimed(article))
+    throw new ConvexError(
+      "Lyrid is already re-reading this article. Its new notes arrive shortly.",
+    );
+  const input = await annotationInput(ctx, article);
+  const row = await manualState(ctx, args.articleId);
+  if (row?.input === input && manualLeaseActive(row)) return "running";
+  if (row?.input === input && row.status === "complete") return "unchanged";
+  if (row?.input === input && row.published && row.leaseUntil <= Date.now()) {
+    // A lost action after the atomic margin commit needs no second model
+    // call merely to recover its optional extras/final acknowledgement.
+    await ctx.db.patch(row._id, { status: "complete" });
+    return "unchanged";
+  }
+  if (!(await readerProviders(ctx, args.userId)).providers.length)
+    throw new ConvexError(NO_PROVIDER_MESSAGE);
+  const attempts = row?.input === input ? row.attempts + 1 : 1;
+  if (attempts > MANUAL_ANNOTATION_ATTEMPTS)
+    throw new ConvexError(
+      "Lyrid could not finish after three attempts. Change the input or AI settings before trying again.",
+    );
+  const fields = {
+    ...args,
+    run: (row?.run ?? 0) + 1,
+    input,
+    status: "queued" as const,
+    attempts,
+    leaseUntil: Date.now() + MANUAL_ANNOTATION_LEASE_MS,
+    published: false,
+  };
+  if (row) await ctx.db.patch(row._id, fields);
+  else await ctx.db.insert("manualAnnotationState", fields);
+  // Claim and schedule commit together. Existing successful output/status stays.
+  await ctx.scheduler.runAfter(
+    500,
+    internal.actions.generateAnnotations.generateForArticle,
+    { articleId: args.articleId, generation: { run: fields.run } },
+  );
+  return "scheduled";
+}
 
 /** Old queued payloads acquire their effective token in new action code, never
  * by trusting a tokenless result at a publication mutation. */

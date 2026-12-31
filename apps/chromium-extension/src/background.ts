@@ -3,12 +3,14 @@ import { CaptureDelivery } from "@lyrid/capture/delivery";
 import { Layer, ManagedRuntime, Result, Schema } from "effect";
 import { FetchHttpClient, HttpClient } from "effect/http";
 import { identityLayer, permissionLayer, storageLayer } from "./chromium";
+import { revoke } from "./connection";
 import { Controller, execute } from "./controller";
 import {
   activatePage,
   address,
   forgetAllPages,
   forgetPage,
+  handleMark,
   pageCommand,
   resumePage,
   sendToPage,
@@ -21,6 +23,8 @@ import {
   type SelectionQuote,
 } from "./protocol";
 import { readerPermission } from "./reader-permission";
+import { access, frameKey, settings } from "./reading/access";
+import { highlighters } from "./reading/ink";
 
 const MENU_HIGHLIGHT = "marginalia-highlight";
 const MENU_SAVE_LINK = "marginalia-save-link";
@@ -389,6 +393,7 @@ async function saveTab(tabId: number, rawUrl: string) {
       lookup.saved.readUrl,
       binding,
       lookup.saved.marks > 0,
+      lookup.saved.title,
     );
     await showCard(
       tabId,
@@ -427,7 +432,14 @@ async function saveTab(tabId: number, rawUrl: string) {
     badgeCache.set(`${binding}\n${url}`, { saved: true, at: Date.now() });
     setBadge(tabId, true);
     result.byline = page.author?.trim();
-    await activatePage(tabId, url, result.readUrl, binding, !result.id);
+    await activatePage(
+      tabId,
+      url,
+      result.readUrl,
+      binding,
+      !result.id,
+      result.title,
+    );
   }
   await showCard(tabId, result, url);
 }
@@ -642,7 +654,8 @@ async function highlightTabSelection(
     url,
     marked.highlight.readUrl,
     binding,
-    Boolean(lookup.saved?.marks),
+    true,
+    marked.highlight.title,
   );
 }
 
@@ -752,7 +765,14 @@ async function retry(
   if (result.kind === "saved") {
     badgeCache.delete(`${reply.view?.binding ?? ""}\n${address(url)}`);
     setBadge(tabId, true);
-    await activatePage(tabId, url, result.readUrl, reply.view?.binding ?? "");
+    await activatePage(
+      tabId,
+      url,
+      result.readUrl,
+      reply.view?.binding ?? "",
+      true,
+      result.title,
+    );
   }
   return result;
 }
@@ -1093,11 +1113,39 @@ chrome.runtime.onMessage.addListener((input, sender, sendResponse) => {
   )(input);
   if (Result.isFailure(decoded)) return false;
   const type = decoded.success.type;
+  if (type === "readingSession" || type === "restoreReadingAccess") {
+    access(sender, input, run).then(sendResponse, () =>
+      sendResponse({
+        ok: false,
+        message: "Click Lyrid again.",
+      }),
+    );
+    return true;
+  }
+  if (type === "readingFrame") {
+    frameKey(sender, input.view).then(sendResponse, () =>
+      sendResponse({ ok: false }),
+    );
+    return true;
+  }
   if (
     sender.frameId === 0 &&
     sender.url === chrome.runtime.getURL("options.html")
   ) {
-    run(input).then(
+    const dispatch = async () => {
+      if (type === "configure" && "replace" in input)
+        return { ok: false, message: "Use Connect to change this reader." };
+      if (type !== "disconnect") return run(input);
+      const config = await settings().catch(() => undefined);
+      const result = await run(input);
+      if (result.ok && config) await revoke(config.origin, config.token);
+      return result;
+    };
+    const respond = async () =>
+      type === "configure" || type === "disconnect"
+        ? navigator.locks.request("lyrid-credentials", dispatch)
+        : dispatch();
+    respond().then(
       (reply) => {
         if (reply.ok && (type === "configure" || type === "disconnect"))
           void clearBadges();
@@ -1109,17 +1157,39 @@ chrome.runtime.onMessage.addListener((input, sender, sendResponse) => {
   }
   if (sender.tab?.id === undefined || sender.frameId !== 0) return false;
   const tabId = sender.tab.id;
-  if (type === "marks" || type === "highlight" || type === "undoHighlight") {
+  if (type === "readingPreferences") {
+    const preferences = async () => {
+      if (
+        Number.isFinite(input.position) &&
+        input.position >= 0 &&
+        input.position <= 1
+      )
+        await chrome.storage.local.set({ position: input.position });
+      if (highlighters.includes(input.color))
+        await chrome.storage.local.set({ color: input.color });
+      return chrome.storage.local.get(["color", "position"]);
+    };
+    preferences().then(sendResponse, () => sendResponse({}));
+    return true;
+  }
+  if (
+    type === "marks" ||
+    type === "highlight" ||
+    type === "undoHighlight" ||
+    type === "removeMark" ||
+    type === "cancelRemoval" ||
+    type === "recolor"
+  ) {
     const command = Schema.decodeUnknownResult(commandSchema)(input);
     if (Result.isFailure(command) || command.success.type !== type)
       return false;
-    pageCommand(tabId, sender.url ?? "", command.success, run).then(
-      sendResponse,
-      () =>
-        sendResponse({
-          ok: false,
-          message: "Lyrid couldn’t finish. Try again.",
-        }),
+    pageCommand(tabId, sender.url ?? "", command.success, (value) =>
+      handleMark(tabId, value, run),
+    ).then(sendResponse, () =>
+      sendResponse({
+        ok: false,
+        message: "Lyrid couldn’t finish. Try again.",
+      }),
     );
     return true;
   }

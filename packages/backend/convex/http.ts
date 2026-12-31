@@ -58,9 +58,11 @@ import {
   NO_PROVIDER_MESSAGE,
 } from "./lib/providers";
 import { readingCheckpointSchema } from "./lib/readingActivity";
+import { askInputSchema, readingPath } from "./lib/readingApi";
 import {
   buildCompanionPrompt,
   buildSystemPrompt,
+  type CompanionRequest,
   companionRequestSchema,
   selectContext,
 } from "./lib/readingCompanion";
@@ -274,78 +276,120 @@ async function readerJson(
   }
 }
 
-/** Timings begin at handler entry, including live auth and request budgeting. */
+type ReaderHandler = (
+  ctx: ActionCtx,
+  request: Request,
+  timings: Timings,
+  publication: PreparationOwner,
+) => Promise<Response>;
+
 function readerAIAction(
-  handler: (
-    ctx: ActionCtx,
-    request: Request,
-    timings: Timings,
-    publication: PreparationOwner,
-  ) => Promise<Response>,
+  handler: ReaderHandler,
   { joinPreparation = false }: { joinPreparation?: boolean } = {},
 ) {
-  return httpAction(async (ctx, request) => {
-    const timings = startTimings();
-    const origin = request.headers.get("Origin");
-    if (origin && !readerOrigins().includes(origin))
-      return withReaderCors(
-        request,
-        new Response("Invalid origin", { status: 403 }),
-      );
-    let response: Response;
-    const publication = ownedPreparation(ctx, request.signal);
-    try {
-      request.signal.throwIfAborted();
-      const work = handler(ctx, request, timings, publication);
-      // Library preparation owns a durable cache publication. Its finally
-      // must finish before the HTTP action exits, even though the browser has
-      // already abandoned the response on Stop.
-      response = joinPreparation
-        ? await work
-        : await interruptible(work, request.signal);
-      if (joinPreparation && request.signal.aborted) {
-        await response.body?.cancel();
-        request.signal.throwIfAborted();
-      }
-    } catch (error) {
-      response = new Response(
-        error instanceof ReaderBodyTooLargeError
-          ? "Request too large"
-          : request.signal.aborted
-            ? "Request cancelled"
-            : "Couldn't prepare your answer. Try again.",
-        {
-          status:
-            error instanceof ReaderBodyTooLargeError
-              ? 413
-              : request.signal.aborted
-                ? 499
-                : 502,
-        },
-      );
-    } finally {
-      // Only the successfully returned stream may inherit the private lifetime.
-      // On Stop the outer waiter may leave shared refresh alone, but must drain
-      // every registered private transaction/helper before its context exits.
-      if (request.signal.aborted || !publication.response) {
-        publication.abort();
-        try {
-          await publication.response?.body?.cancel();
-        } catch {
-          // An already-errored stream still owes its private transactions.
-        } finally {
-          await publication.settle();
-          publication.dispose();
-        }
-      }
-    }
-    const headers = new Headers(response.headers);
-    headers.set("Server-Timing", timings.header());
-    headers.set("Cache-Control", "no-store");
+  return httpAction((ctx, request) =>
+    runReaderAction(ctx, request, handler, { joinPreparation }),
+  );
+}
+
+/** Timings begin at handler entry, including live auth and request budgeting. */
+async function runReaderAction(
+  ctx: ActionCtx,
+  request: Request,
+  handler: ReaderHandler,
+  {
+    joinPreparation = false,
+    token = false,
+  }: { joinPreparation?: boolean; token?: boolean },
+) {
+  const timings = startTimings();
+  const origin = request.headers.get("Origin");
+  if (!token && origin && !readerOrigins().includes(origin))
     return withReaderCors(
       request,
-      new Response(response.body, { status: response.status, headers }),
+      new Response("Invalid origin", { status: 403 }),
     );
+  let response: Response;
+  const publication = ownedPreparation(ctx, request.signal);
+  try {
+    request.signal.throwIfAborted();
+    const work = handler(ctx, request, timings, publication);
+    // Library preparation owns a durable cache publication. Its finally
+    // must finish before the HTTP action exits, even though the browser has
+    // already abandoned the response on Stop.
+    response = joinPreparation
+      ? await work
+      : await interruptible(work, request.signal);
+    if (joinPreparation && request.signal.aborted) {
+      await response.body?.cancel();
+      request.signal.throwIfAborted();
+    }
+  } catch (error) {
+    response = new Response(
+      error instanceof ReaderBodyTooLargeError
+        ? "Request too large"
+        : request.signal.aborted
+          ? "Request cancelled"
+          : "Couldn't prepare your answer. Try again.",
+      {
+        status:
+          error instanceof ReaderBodyTooLargeError
+            ? 413
+            : request.signal.aborted
+              ? 499
+              : 502,
+      },
+    );
+  } finally {
+    // Only the successfully returned stream may inherit the private lifetime.
+    // On Stop the outer waiter may leave shared refresh alone, but must drain
+    // every registered private transaction/helper before its context exits.
+    if (request.signal.aborted || !publication.response) {
+      publication.abort();
+      try {
+        await publication.response?.body?.cancel();
+      } catch {
+        // An already-errored stream still owes its private transactions.
+      } finally {
+        await publication.settle();
+        publication.dispose();
+      }
+    }
+  }
+  const headers = new Headers(response.headers);
+  headers.set("Server-Timing", timings.header());
+  headers.set("Cache-Control", "no-store");
+  const result = new Response(response.body, {
+    status: response.status,
+    headers,
+  });
+  if (!token) return withReaderCors(request, result);
+  if (result.ok) return result;
+  if (result.headers.get("Content-Type")?.startsWith("application/json")) {
+    const body = await result.json();
+    if (body.code === "no_provider")
+      return apiJson(409, {
+        code: "no_service",
+        error: "Connect a service in your Lyrid account to ask questions.",
+      });
+    return apiJson(
+      result.status,
+      body,
+      result.status === 429
+        ? { "Retry-After": result.headers.get("Retry-After") ?? "60" }
+        : {},
+    );
+  }
+  return apiJson(result.status, {
+    code:
+      result.status === 404
+        ? "not_found"
+        : result.status === 413
+          ? "too_large"
+          : result.status === 499
+            ? "cancelled"
+            : "unavailable",
+    error: await result.text(),
   });
 }
 
@@ -422,206 +466,219 @@ http.route({
       });
     }
 
-    const preparation = publication.ctx;
-    if (
-      parsed.data.summaryDefinition &&
-      (!parsed.data.articleId ||
-        parsed.data.mode !== "define" ||
-        parsed.data.paragraphIndex !== null)
-    )
-      return new Response("Bad summary selection", {
-        status: 400,
-        headers: CORS_HEADERS,
-      });
-    if (parsed.data.prepared && parsed.data.articleId) {
-      const paragraphs = await preparation.runQuery(
-        internal.preparedArticles.read,
-        {
-          userId: readerId,
-          articleId: parsed.data.articleId,
-          unitIndex: parsed.data.unitIndex,
-          reference: parsed.data.prepared,
-        },
-      );
-      // This outcome is exclusively pre-provider. A client may prepare and retry once.
-      if (!paragraphs) return preparedMiss();
-      parsed.data.paragraphs = paragraphs;
-    }
-    if (
-      parsed.data.articleId &&
-      !(await preparation.runQuery(internal.articlePassages.authorized, {
-        userId: readerId,
-        articleId: parsed.data.articleId,
-      }))
-    )
-      return new Response("Article not found", { status: 404 });
-    if (parsed.data.articleId) {
-      const summaryDefinition =
-        parsed.data.summaryDefinition &&
-        parsed.data.mode === "define" &&
-        parsed.data.paragraphIndex === null
-          ? await preparation.runQuery(internal.summaries.definitionContext, {
-              userId: readerId,
-              articleId: parsed.data.articleId,
-              selection: parsed.data.selection,
-            })
-          : null;
-      if (parsed.data.summaryDefinition && !summaryDefinition) {
-        return Response.json(
-          {
-            code: "summary_selection_unavailable",
-            error:
-              "That selection no longer matches your saved summary. Select a word or phrase within the current summary and try again.",
-          },
-          { status: 409, headers: CORS_HEADERS },
-        );
-      }
-      if (summaryDefinition) {
-        parsed.data.paragraphs = [summaryDefinition.sentence];
-        parsed.data.paragraphIndex = 0;
-        parsed.data.paragraphIndices = undefined;
-        parsed.data.paragraphEnd = undefined;
-        parsed.data.sentence = summaryDefinition.sentence;
-        parsed.data.occurrence = 0;
-        parsed.data.contextOccurrence = 0;
-        parsed.data.prepared = undefined;
-        parsed.data.title = `${parsed.data.title} — generated summary`;
-      }
-      const study = await preparation.runQuery(internal.bible.studySource, {
-        userId: readerId,
-        articleId: parsed.data.articleId,
-      });
-      if (study && !summaryDefinition) {
-        // A display edition is not an AI source, including selection/Define paths.
-        const mode = parsed.data.mode;
-        parsed.data.mode = "article";
-        parsed.data.paragraphs = study.content.split(/\n\n+/).filter(Boolean);
-        parsed.data.selection = "";
-        parsed.data.paragraphIndex = null;
-        parsed.data.paragraphIndices = undefined;
-        parsed.data.paragraphEnd = undefined;
-        parsed.data.sentence = undefined;
-        parsed.data.prepared = undefined;
-        parsed.data.title = `${study.title} — World English Bible study source`;
-        parsed.data.question ??= `${mode === "article" ? "Explain" : mode} this passage using the supplied World English Bible text, not the wording of another displayed edition.`;
-      }
-    }
-    const [summary, preparationResult] = await Promise.all([
-      parsed.data.articleId
-        ? preparation.runQuery(internal.summaries.forCompanion, {
-            articleId: parsed.data.articleId,
-            userId: readerId,
-          })
-        : null,
-      publication.run(async () => {
-        // Keep the raw context captured by shared rotating-credential factories.
-        const ai = await loadReaderAI(ctx, readerId, {
-          roles: [parsed.data.depth],
-          signal: publication.signal,
-        });
-        request.signal.throwIfAborted();
-        timings.mark("ai");
-        const targets = answerTargets(ai, parsed.data.depth, parsed.data.web);
-        if (targets instanceof Response) return targets;
-        // A question about a whole book carries its outline and the passages that
-        // match it, not the book (D-DES-054)
-        const book =
-          parsed.data.mode === "article" &&
-          parsed.data.articleId &&
-          parsed.data.unitIndex !== undefined
-            ? await retrieveBookContext(preparation, {
-                userId: readerId,
-                articleId: parsed.data.articleId,
-                unitIndex: parsed.data.unitIndex,
-                question: retrievalQuery(
-                  parsed.data.question ?? "",
-                  parsed.data.history,
-                ),
-                embedder: ai.embedder(),
-              })
-            : null;
-        request.signal.throwIfAborted();
-        // So is a question about a long article (the summary is sent either way)
-        const article =
-          parsed.data.mode === "article" && !book
-            ? await retrieveArticleContext(preparation, {
-                userId: readerId,
-                articleId: parsed.data.articleId,
-                paragraphs: parsed.data.paragraphs,
-                paragraphIndex: parsed.data.paragraphIndex,
-                question: parsed.data.question ?? "",
-                history: parsed.data.history,
-                embedder: ai.embedder(),
-                publication,
-              })
-            : null;
-        request.signal.throwIfAborted();
-        // Ask about a passage can reach beyond its window into the same article.
-        // A book's parts are searched by their own path, so only an article here.
-        const nearby =
-          parsed.data.mode === "ask" && parsed.data.unitIndex === undefined
-            ? await retrievePassageContext(preparation, {
-                userId: readerId,
-                articleId: parsed.data.articleId,
-                paragraphs: parsed.data.paragraphs,
-                window: selectContext(parsed.data).indices,
-                question: parsed.data.question ?? "",
-                history: parsed.data.history,
-                embedder: ai.embedder(),
-                publication,
-              })
-            : null;
-        request.signal.throwIfAborted();
-        return { ai, targets, book, article, nearby };
-      }),
-    ]);
-    if (preparationResult instanceof Response) return preparationResult;
-    const { ai, targets, book, article, nearby } = preparationResult;
-    timings.mark("retrieve");
-    if (article)
-      console.log(
-        `ask article context: ${article.mode}, ${article.charsBefore} chars before, ${article.charsAfter} after`,
-      );
-    if (nearby)
-      console.log(
-        `ask passage context: ${nearby.searched ? "searched" : "not searched"}, ${nearby.related?.chars ?? 0} chars from elsewhere`,
-      );
-    const { system, messages } = buildCompanionPrompt(
+    return companionAnswer(
+      ctx,
+      request,
+      timings,
+      publication,
+      readerId,
       parsed.data,
-      summary,
-      book,
-      article?.selection,
-      nearby?.related,
-      parsed.data.mode === "define" && readerId === DEFAULT_USER_ID
-        ? await dictionaryEvidence(parsed.data.selection, publication.signal)
-        : [],
     );
-    const chat: ChatMessage[] = [
-      { role: "system", content: system },
-      ...messages,
-    ];
-
-    const response = await streamWithFallback(
-      chat,
-      targets,
-      parsed.data.web,
-      request.signal,
-      (error) => publication.run(() => ai.noteFailure(error)),
-      1200,
-      {
-        depth: parsed.data.depth,
-        timings,
-        publication,
-        withoutSearch: parsed.data.web
-          ? buildSystemPrompt({ ...parsed.data, web: false }, book) +
-            "\nNo search tool is available. If the question needs external verification, say so."
-          : undefined,
-      },
-    );
-    if (response.status === 200) return publication.handoff(response);
-    return response;
   }),
 });
+
+async function companionAnswer(
+  ctx: ActionCtx,
+  request: Request,
+  timings: Timings,
+  publication: PreparationOwner,
+  readerId: string,
+  data: CompanionRequest,
+): Promise<Response> {
+  const preparation = publication.ctx;
+  if (
+    data.summaryDefinition &&
+    (!data.articleId || data.mode !== "define" || data.paragraphIndex !== null)
+  )
+    return new Response("Bad summary selection", {
+      status: 400,
+      headers: CORS_HEADERS,
+    });
+  if (data.prepared && data.articleId) {
+    const paragraphs = await preparation.runQuery(
+      internal.preparedArticles.read,
+      {
+        userId: readerId,
+        articleId: data.articleId,
+        unitIndex: data.unitIndex,
+        reference: data.prepared,
+      },
+    );
+    // This outcome is exclusively pre-provider. A client may prepare and retry once.
+    if (!paragraphs) return preparedMiss();
+    data.paragraphs = paragraphs;
+  }
+  if (
+    data.articleId &&
+    !(await preparation.runQuery(internal.articlePassages.authorized, {
+      userId: readerId,
+      articleId: data.articleId,
+    }))
+  )
+    return new Response("Article not found", { status: 404 });
+  if (data.articleId) {
+    const summaryDefinition =
+      data.summaryDefinition &&
+      data.mode === "define" &&
+      data.paragraphIndex === null
+        ? await preparation.runQuery(internal.summaries.definitionContext, {
+            userId: readerId,
+            articleId: data.articleId,
+            selection: data.selection,
+          })
+        : null;
+    if (data.summaryDefinition && !summaryDefinition) {
+      return Response.json(
+        {
+          code: "summary_selection_unavailable",
+          error:
+            "That selection no longer matches your saved summary. Select a word or phrase within the current summary and try again.",
+        },
+        { status: 409, headers: CORS_HEADERS },
+      );
+    }
+    if (summaryDefinition) {
+      data.paragraphs = [summaryDefinition.sentence];
+      data.paragraphIndex = 0;
+      data.paragraphIndices = undefined;
+      data.paragraphEnd = undefined;
+      data.sentence = summaryDefinition.sentence;
+      data.occurrence = 0;
+      data.contextOccurrence = 0;
+      data.prepared = undefined;
+      data.title = `${data.title} — generated summary`;
+    }
+    const study = await preparation.runQuery(internal.bible.studySource, {
+      userId: readerId,
+      articleId: data.articleId,
+    });
+    if (study && !summaryDefinition) {
+      // A display edition is not an AI source, including selection/Define paths.
+      const mode = data.mode;
+      data.mode = "article";
+      data.paragraphs = study.content.split(/\n\n+/).filter(Boolean);
+      data.selection = "";
+      data.paragraphIndex = null;
+      data.paragraphIndices = undefined;
+      data.paragraphEnd = undefined;
+      data.sentence = undefined;
+      data.prepared = undefined;
+      data.title = `${study.title} — World English Bible study source`;
+      data.question ??= `${mode === "article" ? "Explain" : mode} this passage using the supplied World English Bible text, not the wording of another displayed edition.`;
+    }
+  }
+  const [summary, preparationResult] = await Promise.all([
+    data.articleId
+      ? preparation.runQuery(internal.summaries.forCompanion, {
+          articleId: data.articleId,
+          userId: readerId,
+        })
+      : null,
+    publication.run(async () => {
+      // Keep the raw context captured by shared rotating-credential factories.
+      const ai = await loadReaderAI(ctx, readerId, {
+        roles: [data.depth],
+        signal: publication.signal,
+      });
+      request.signal.throwIfAborted();
+      timings.mark("ai");
+      const targets = answerTargets(ai, data.depth, data.web);
+      if (targets instanceof Response) return targets;
+      // A question about a whole book carries its outline and the passages that
+      // match it, not the book (D-DES-054)
+      const book =
+        data.mode === "article" &&
+        data.articleId &&
+        data.unitIndex !== undefined
+          ? await retrieveBookContext(preparation, {
+              userId: readerId,
+              articleId: data.articleId,
+              unitIndex: data.unitIndex,
+              question: retrievalQuery(data.question ?? "", data.history),
+              embedder: ai.embedder(),
+            })
+          : null;
+      request.signal.throwIfAborted();
+      // So is a question about a long article (the summary is sent either way)
+      const article =
+        data.mode === "article" && !book
+          ? await retrieveArticleContext(preparation, {
+              userId: readerId,
+              articleId: data.articleId,
+              paragraphs: data.paragraphs,
+              paragraphIndex: data.paragraphIndex,
+              question: data.question ?? "",
+              history: data.history,
+              embedder: ai.embedder(),
+              publication,
+            })
+          : null;
+      request.signal.throwIfAborted();
+      // Ask about a passage can reach beyond its window into the same article.
+      // A book's parts are searched by their own path, so only an article here.
+      const nearby =
+        data.mode === "ask" && data.unitIndex === undefined
+          ? await retrievePassageContext(preparation, {
+              userId: readerId,
+              articleId: data.articleId,
+              paragraphs: data.paragraphs,
+              window: selectContext(data).indices,
+              question: data.question ?? "",
+              history: data.history,
+              embedder: ai.embedder(),
+              publication,
+            })
+          : null;
+      request.signal.throwIfAborted();
+      return { ai, targets, book, article, nearby };
+    }),
+  ]);
+  if (preparationResult instanceof Response) return preparationResult;
+  const { ai, targets, book, article, nearby } = preparationResult;
+  timings.mark("retrieve");
+  if (article)
+    console.log(
+      `ask article context: ${article.mode}, ${article.charsBefore} chars before, ${article.charsAfter} after`,
+    );
+  if (nearby)
+    console.log(
+      `ask passage context: ${nearby.searched ? "searched" : "not searched"}, ${nearby.related?.chars ?? 0} chars from elsewhere`,
+    );
+  const { system, messages } = buildCompanionPrompt(
+    data,
+    summary,
+    book,
+    article?.selection,
+    nearby?.related,
+    data.mode === "define" && readerId === DEFAULT_USER_ID
+      ? await dictionaryEvidence(data.selection, publication.signal)
+      : [],
+  );
+  const chat: ChatMessage[] = [
+    { role: "system", content: system },
+    ...messages,
+  ];
+
+  const response = await streamWithFallback(
+    chat,
+    targets,
+    data.web,
+    request.signal,
+    (error) => publication.run(() => ai.noteFailure(error)),
+    1200,
+    {
+      depth: data.depth,
+      timings,
+      publication,
+      withoutSearch: data.web
+        ? buildSystemPrompt({ ...data, web: false }, book) +
+          "\nNo search tool is available. If the question needs external verification, say so."
+        : undefined,
+    },
+  );
+  if (response.status === 200) return publication.handoff(response);
+  return response;
+}
 
 // Vault indexer endpoint — receives chunks from the local CLI
 http.route({
@@ -985,7 +1042,8 @@ function apiJson(status: number, body: unknown, extra: HeadersInit = {}) {
 async function apiCaller(
   ctx: ActionCtx,
   request: Request,
-): Promise<{ userId: string } | { response: Response }> {
+  revoke = false,
+): Promise<{ userId: string; scopes: string[] } | { response: Response }> {
   const token = bearerToken(request.headers.get("Authorization"));
   if (!token?.startsWith(TOKEN_PREFIX))
     return {
@@ -996,9 +1054,9 @@ async function apiCaller(
     };
   const resolved: ResolvedToken = await ctx.runMutation(
     internal.apiTokens.resolve,
-    { hash: await sha256Hex(token) },
+    { hash: await sha256Hex(token), revoke },
   );
-  if (resolved.ok) return { userId: resolved.userId };
+  if (resolved.ok) return resolved;
   if (resolved.reason === "rate_limited")
     return {
       response: apiJson(
@@ -1014,6 +1072,17 @@ async function apiCaller(
     }),
   };
 }
+
+http.route({
+  path: "/api/v1/token",
+  method: "DELETE",
+  handler: httpAction(async (ctx, request) => {
+    const caller = await apiCaller(ctx, request, true);
+    return "response" in caller
+      ? caller.response
+      : apiJson(200, { deleted: true });
+  }),
+});
 
 http.route({
   path: "/api/v1/articles",
@@ -1086,10 +1155,113 @@ http.route({
   }),
 });
 
+type Turn = { role: "user" | "assistant"; content: string };
+function conversation(question: string | undefined, history: Turn[]) {
+  if (!question || !history.length) return { question, history };
+  const [first, ...rest] = history;
+  const asked = first.role === "user" ? first.content : undefined;
+  return {
+    question: asked,
+    history: [
+      ...(asked === undefined ? history : rest),
+      { role: "user" as const, content: question },
+    ],
+  };
+}
+
+async function readingRequest(
+  ctx: ActionCtx,
+  request: Request,
+  route: NonNullable<ReturnType<typeof readingPath>>,
+): Promise<Response> {
+  const caller = await apiCaller(ctx, request);
+  if ("response" in caller) return caller.response;
+  if (!caller.scopes.includes("reading"))
+    return apiJson(403, {
+      code: "reading_access_needed",
+      error: "Reconnect Lyrid with reading access to use these tools.",
+    });
+  const { userId } = caller;
+  const { articleId, operation } = route;
+  if (operation === "POST ask") {
+    return runReaderAction(
+      ctx,
+      request,
+      async (ctx, request, timings, publication) => {
+        const parsed = askInputSchema.safeParse(
+          await readerJson(request, MAX_ARTICLE_REQUEST_BYTES),
+        );
+        timings.mark("parse");
+        if (!parsed.success)
+          return apiJson(400, {
+            code: "invalid_request",
+            error: "Send a passage for a selection and a question for Ask.",
+          });
+        const { passage, mode, question, sentence, history } = parsed.data;
+        const context = await publication.ctx.runQuery(
+          internal.readingApi.context,
+          { userId, articleId, passage },
+        );
+        if ("status" in context) return apiJson(context.status, context.body);
+        const limited = await aiBudgetExceeded(
+          publication.ctx,
+          userId,
+          timings,
+        );
+        if (limited) return limited;
+        return companionAnswer(ctx, request, timings, publication, userId, {
+          ...context,
+          mode,
+          sentence,
+          ...conversation(question, history ?? []),
+          depth: "quick",
+          level: "balanced",
+          length: "standard",
+          web: false,
+        });
+      },
+      { token: true },
+    );
+  }
+  try {
+    const result =
+      operation === "GET reading"
+        ? await ctx.runQuery(internal.readingApi.read, { userId, articleId })
+        : await ctx.runMutation(internal.readingApi.change, {
+            userId,
+            ...route,
+            body: await request.text(),
+          });
+    return apiJson(
+      result.status,
+      result.body,
+      result.status === 429 ? { "Retry-After": "60" } : {},
+    );
+  } catch {
+    return apiJson(500, {
+      code: "unavailable",
+      error: "Lyrid could not finish this request. Try again.",
+    });
+  }
+}
+
+http.route({
+  pathPrefix: "/api/v1/articles/",
+  method: "PATCH",
+  handler: httpAction(async (ctx, request) => {
+    const route = readingPath(request);
+    return route
+      ? readingRequest(ctx, request, route)
+      : apiJson(404, { code: "not_found", error: "Not found." });
+  }),
+});
+
 http.route({
   pathPrefix: "/api/v1/articles/",
   method: "DELETE",
   handler: httpAction(async (ctx, request) => {
+    const route = readingPath(request);
+    if (route) return readingRequest(ctx, request, route);
     const pathname = new URL(request.url).pathname;
     const highlightTarget = highlightItemPath(pathname);
     if (highlightTarget) {
@@ -1140,6 +1312,8 @@ http.route({
   pathPrefix: "/api/v1/articles/",
   method: "POST",
   handler: httpAction(async (ctx, request) => {
+    const route = readingPath(request);
+    if (route) return readingRequest(ctx, request, route);
     const { pathname } = new URL(request.url);
     const notes = highlightsPathArticleId(pathname, true);
     const articleId = notes ?? highlightsPathArticleId(pathname);
@@ -1164,6 +1338,7 @@ http.route({
         articleId,
         text: parsed.data.text,
         kind: parsed.data.kind ?? "highlight",
+        color: parsed.data.color,
         prefix: parsed.data.prefix,
         suffix: parsed.data.suffix,
         clientKey: parsed.data.clientKey,
@@ -1173,6 +1348,11 @@ http.route({
       },
     );
     if (!result.ok) {
+      if (result.reason === "wrong_color")
+        return apiJson(400, {
+          code: "invalid_request",
+          error: "Choose a colour that fits this kind of mark.",
+        });
       if (result.reason === "too_large")
         return apiJson(400, {
           code: "invalid_request",
@@ -1188,6 +1368,7 @@ http.route({
         return apiJson(409, {
           code: "conflict",
           error: "This request conflicts with a saved mark or note.",
+          noteId: "noteId" in result ? result.noteId : undefined,
         });
       return apiJson(404, {
         code: "not_found",
@@ -1201,6 +1382,7 @@ http.route({
       title: result.title,
       readUrl: `${siteUrl()}/read/${result.articleId}`,
       kind: result.kind,
+      color: parsed.data.color ? result.color : undefined,
       text: result.text,
       paragraphIndex: result.paragraphIndex,
       occurrence: result.occurrence,
@@ -1213,6 +1395,8 @@ http.route({
   pathPrefix: "/api/v1/articles/",
   method: "GET",
   handler: httpAction(async (ctx, request) => {
+    const route = readingPath(request);
+    if (route) return readingRequest(ctx, request, route);
     const articleId = highlightsPathArticleId(new URL(request.url).pathname);
     if (!articleId)
       return apiJson(404, { code: "not_found", error: "Not found." });

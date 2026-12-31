@@ -1,5 +1,6 @@
-import { v } from "convex/values";
+import { type ObjectType, v } from "convex/values";
 import { internal } from "./_generated/api";
+import type { MutationCtx } from "./_generated/server";
 import { internalMutation } from "./_generated/server";
 import { requireArticle } from "./access";
 import { mutation } from "./functions";
@@ -30,83 +31,90 @@ export function wordKeyOf(word: string) {
   return word.toLowerCase().replace(AROUND, "");
 }
 
+const recordArgs = {
+  articleId: v.id("articles"),
+  word: v.string(),
+  sentence: v.string(),
+  paragraphIndex: v.optional(v.number()),
+  unitIndex: v.optional(v.number()),
+  occurrence: v.optional(v.number()),
+  sense: v.string(),
+};
+
 /**
  * Records one completed Define. Retrying the same lookup (Regenerate, a
  * dropped connection) updates the sense instead of adding a second entry.
  */
 export const record = mutation({
-  args: {
-    articleId: v.id("articles"),
-    word: v.string(),
-    sentence: v.string(),
-    paragraphIndex: v.optional(v.number()),
-    unitIndex: v.optional(v.number()),
-    occurrence: v.optional(v.number()),
-    sense: v.string(),
-  },
-  handler: async (ctx, args) => {
-    if (!(await dictionaryActive(ctx, ctx.readerId)))
-      throw new Error("Library is inactive");
-    for (const text of [args.word, args.sentence, args.sense])
-      if (new TextEncoder().encode(text).length > 64 * 1024)
-        throw new Error("Lookup input exceeds 64 KiB");
-    const article = await requireArticle(ctx, args.articleId, ctx.readerId);
-    validateIndex(args.unitIndex, "unit");
-    validateIndex(args.paragraphIndex, "paragraph");
-    validateIndex(args.occurrence, "occurrence");
-    const word = clip(collapse(args.word), MAX_WORD);
-    const wordKey = wordKeyOf(word);
-    const sense = clip(collapse(args.sense), MAX_SENSE);
-    if (!wordKey || !sense)
-      throw new Error("A lookup needs a word and a sense");
-    const sentence = clip(collapse(args.sentence), MAX_SENTENCE);
+  args: recordArgs,
+  handler: (ctx, args) => recordForReader(ctx, ctx.readerId, args),
+});
 
-    // All legacy rows are indexed too (their absent unit is `undefined`).
-    // The complete equality range participates in Convex's transaction conflict
-    // detection, so concurrent retries cannot both insert an occurrence.
-    const repeat = await ctx.db
-      .query("lookups")
-      .withIndex("by_occurrence", (q) =>
-        q
-          .eq("userId", ctx.readerId)
-          .eq("articleId", args.articleId)
-          .eq("unitIndex", args.unitIndex)
-          .eq("wordKey", wordKey)
-          .eq("paragraphIndex", args.paragraphIndex)
-          .eq("occurrence", args.occurrence)
-          .eq("sentence", sentence),
-      )
-      .first();
-    if (repeat) {
-      await ctx.db.patch("lookups", repeat._id, {
-        sense,
-        articleTitle: article.title,
-      });
-      await indexDictionaryLookup(ctx, {
-        ...repeat,
-        sense,
-        articleTitle: article.title,
-      });
-      return repeat._id;
-    }
-    const id = await ctx.db.insert("lookups", {
-      userId: ctx.readerId,
-      articleId: args.articleId,
-      word,
-      wordKey,
-      sentence,
-      paragraphIndex: args.paragraphIndex,
-      unitIndex: args.unitIndex,
-      occurrence: args.occurrence,
+export async function recordForReader(
+  ctx: MutationCtx,
+  readerId: string,
+  args: ObjectType<typeof recordArgs>,
+) {
+  if (!(await dictionaryActive(ctx, readerId)))
+    throw new Error("Library is inactive");
+  for (const text of [args.word, args.sentence, args.sense])
+    if (new TextEncoder().encode(text).length > 64 * 1024)
+      throw new Error("Lookup input exceeds 64 KiB");
+  const article = await requireArticle(ctx, args.articleId, readerId);
+  validateIndex(args.unitIndex, "unit");
+  validateIndex(args.paragraphIndex, "paragraph");
+  validateIndex(args.occurrence, "occurrence");
+  const word = clip(collapse(args.word), MAX_WORD);
+  const wordKey = wordKeyOf(word);
+  const sense = clip(collapse(args.sense), MAX_SENSE);
+  if (!wordKey || !sense) throw new Error("A lookup needs a word and a sense");
+  const sentence = clip(collapse(args.sentence), MAX_SENTENCE);
+
+  // All legacy rows are indexed too (their absent unit is `undefined`).
+  // The complete equality range participates in Convex's transaction conflict
+  // detection, so concurrent retries cannot both insert an occurrence.
+  const repeat = await ctx.db
+    .query("lookups")
+    .withIndex("by_occurrence", (q) =>
+      q
+        .eq("userId", readerId)
+        .eq("articleId", args.articleId)
+        .eq("unitIndex", args.unitIndex)
+        .eq("wordKey", wordKey)
+        .eq("paragraphIndex", args.paragraphIndex)
+        .eq("occurrence", args.occurrence)
+        .eq("sentence", sentence),
+    )
+    .first();
+  if (repeat) {
+    await ctx.db.patch("lookups", repeat._id, {
       sense,
       articleTitle: article.title,
-      createdAt: Date.now(),
     });
-    const row = await ctx.db.get("lookups", id);
-    if (row) await indexDictionaryLookup(ctx, row);
-    return id;
-  },
-});
+    await indexDictionaryLookup(ctx, {
+      ...repeat,
+      sense,
+      articleTitle: article.title,
+    });
+    return repeat._id;
+  }
+  const id = await ctx.db.insert("lookups", {
+    userId: readerId,
+    articleId: args.articleId,
+    word,
+    wordKey,
+    sentence,
+    paragraphIndex: args.paragraphIndex,
+    unitIndex: args.unitIndex,
+    occurrence: args.occurrence,
+    sense,
+    articleTitle: article.title,
+    createdAt: Date.now(),
+  });
+  const row = await ctx.db.get("lookups", id);
+  if (row) await indexDictionaryLookup(ctx, row);
+  return id;
+}
 
 const GONE_BATCH = 16;
 

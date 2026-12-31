@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { secondReaderTest } from "../test/owner";
+import { saveTestCredential, secondReaderTest } from "../test/owner";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { ExternalNote } from "./lib/externalApi";
@@ -42,7 +42,7 @@ function highlights(t: Fixture["t"], token: string, articleId: string) {
 }
 
 describe("personal API tokens", () => {
-  it("shows a token once and lists only its name and last four characters", async () => {
+  it("shows a token once and omits its secret from the list", async () => {
     const { reader } = await secondReaderTest(modules);
     const { token } = await reader.action(api.apiTokens.create, {
       name: "Mail on my laptop",
@@ -52,6 +52,7 @@ describe("personal API tokens", () => {
     expect(listed).toEqual([
       expect.objectContaining({
         name: "Mail on my laptop",
+        reading: false,
         last4: token.slice(-4),
         lastUsedAt: null,
       }),
@@ -81,6 +82,18 @@ describe("personal API tokens", () => {
         .withIndex("by_libraryId", (q) => q.eq("libraryId", readerLibraryId))
         .unique();
       if (row) await ctx.db.patch(row._id, { status: "disabled" });
+    });
+    expect((await send(t, second.token)).status).toBe(401);
+    await t.run(async (ctx) => {
+      const row = await ctx.db
+        .query("readers")
+        .withIndex("by_libraryId", (q) => q.eq("libraryId", readerLibraryId))
+        .unique();
+      if (row)
+        await ctx.db.patch(row._id, {
+          status: "active",
+          deletingAt: Date.now(),
+        });
     });
     expect((await send(t, second.token)).status).toBe(401);
   });
@@ -466,7 +479,9 @@ describe("knowing and undoing an extension save", () => {
     const retry = await write(input);
     expect(retry.status).toBe(200);
     expect(await retry.json()).toEqual({ ...receipt, created: false });
-    expect((await write({ ...input, note: "Changed" })).status).toBe(409);
+    const changed = await write({ ...input, note: "Changed" });
+    expect(changed.status).toBe(409);
+    expect(await changed.json()).toMatchObject({ noteId: receipt.noteId });
     const notes = await reader.query(api.userNotes.listByArticle, {
       articleId,
     });
@@ -753,5 +768,549 @@ describe("knowing and undoing an extension save", () => {
       headers: { Authorization: `Bearer ${theirs.token}` },
     });
     expect(statusTheirs.status).toBe(404);
+  });
+});
+
+function pageRequest(t: Fixture["t"], token: string, articleId: string) {
+  return (method: string, route: string, body?: unknown) =>
+    t.fetch(`/api/v1/articles/${articleId}/${route}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+}
+
+const PAGE_ROUTES = [
+  ["GET", "reading"],
+  ["PATCH", "reading"],
+  ["POST", "ask"],
+  ["POST", "summary"],
+  ["POST", "margin"],
+  ["PATCH", "margin/item"],
+  ["POST", "reading-notes"],
+  ["PATCH", "reading-notes/item"],
+  ["DELETE", "reading-notes/item"],
+  ["PATCH", "reading-marks/item"],
+  ["DELETE", "reading-marks/item"],
+  ["POST", "kept"],
+  ["DELETE", "kept/item"],
+  ["POST", "lookups"],
+] as const;
+
+describe("reading on the original page", () => {
+  it("checks reading access before validating the body or looking up any article, and lets old tokens disconnect", async () => {
+    const { t, reader } = await secondReaderTest(modules);
+    const { token } = await reader.action(api.apiTokens.create, {
+      name: "Old extension",
+    });
+    const call = pageRequest(t, token, "unknown");
+    for (const [method, path] of PAGE_ROUTES) {
+      const response = await call(method, path);
+      expect(response.status, path).toBe(403);
+      expect(await response.json()).toMatchObject({
+        code: "reading_access_needed",
+      });
+    }
+    const revoke = await t.fetch("/api/v1/token", {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(revoke.status).toBe(200);
+    expect((await send(t, token)).status).toBe(401);
+  });
+
+  it("rejects another library's article and refuses items outside the article with the same answer", async () => {
+    vi.useFakeTimers();
+    const { t, reader, owner, readerLibraryId } =
+      await secondReaderTest(modules);
+    const mine = await reader.action(api.apiTokens.create, {
+      name: "Mine",
+      reading: true,
+    });
+    const theirs = await owner.action(api.apiTokens.create, {
+      name: "Theirs",
+      reading: true,
+    });
+    const { articleId } = await (await send(t, mine.token)).json();
+    const { articleId: second } = await (
+      await send(t, mine.token, {
+        ...ARTICLE,
+        url: "https://example.org/second",
+        externalId: "second",
+      })
+    ).json();
+    const foreign = pageRequest(t, theirs.token, articleId);
+    const { articleId: theirsId } = await (
+      await send(t, theirs.token, { ...ARTICLE, title: "Other library" })
+    ).json();
+    const other = pageRequest(t, mine.token, second);
+    const noteId = await reader.mutation(api.userNotes.create, {
+      articleId,
+      selectedText: "",
+      content: "<p>Mine</p>",
+      contentPlain: "Mine",
+    });
+    const markId = await reader.mutation(api.highlights.create, {
+      articleId,
+      kind: "highlight",
+      text: "shipped",
+      paragraphIndex: 0,
+    });
+    const answerId = await reader.mutation(api.companionThreads.keep, {
+      articleId,
+      answerId: "one",
+      selection: "",
+      mode: "article",
+      turns: [{ role: "assistant", content: "Kept" }],
+    });
+    const marginId = await t.run((ctx) =>
+      ctx.db.insert("annotations", {
+        articleId,
+        userId: readerLibraryId,
+        type: "crux",
+        anchorText: "Why",
+        anchorStartOffset: 0,
+        anchorEndOffset: 3,
+        content: "A point.",
+        relevanceScore: 1,
+        wasViewed: false,
+        wasDismissed: false,
+        createdAt: Date.now(),
+      }),
+    );
+    const ops = [
+      ["PATCH", `reading-notes/${noteId}`, { note: "Change" }],
+      ["DELETE", `reading-notes/${noteId}`],
+      ["PATCH", `reading-marks/${markId}`, { color: "pink" }],
+      ["DELETE", `reading-marks/${markId}`],
+      ["DELETE", `kept/${answerId}`],
+      ["PATCH", `margin/${marginId}`, { viewed: true }],
+      [
+        "POST",
+        "reading-notes",
+        { clientKey: "reply", marginNoteId: marginId, note: "Reply" },
+      ],
+      ["POST", "kept", { marginNoteId: marginId }],
+    ] as const;
+    const request = pageRequest(t, mine.token, articleId);
+    const source = async () =>
+      (await (await request("GET", "reading")).json()).margin.notes[0].source;
+    await t.run((ctx) => ctx.db.patch(marginId, { articleRefId: second }));
+    expect(await source()).toMatchObject({
+      title: ARTICLE.title,
+      readUrl: expect.stringContaining(second),
+    });
+    await t.run((ctx) => ctx.db.patch(marginId, { articleRefId: theirsId }));
+    expect(await source()).toBeNull();
+    const denied = await foreign("GET", "reading");
+    expect(denied.status).toBe(404);
+    const refusal = await denied.json();
+    for (const [method, path, body] of ops) {
+      for (const call of [foreign, other]) {
+        const response = await call(method, path, body);
+        expect(response.status, path).toBe(404);
+        expect(await response.json()).toEqual(refusal);
+      }
+    }
+  });
+
+  it("only serves extracted articles and lets a reader retry when a writing lease expires", async () => {
+    vi.useFakeTimers();
+    const { t, reader, readerLibraryId } = await secondReaderTest(modules);
+    const { token } = await reader.action(api.apiTokens.create, {
+      name: "Page",
+      reading: true,
+    });
+    const articleId = await t.run((ctx) =>
+      ctx.db.insert("articles", {
+        userId: readerLibraryId,
+        title: "Short story",
+        guid: "story",
+        url: ARTICLE.url,
+        content: "A story.",
+        extractionStatus: "failed",
+        annotationStatus: "deferred",
+        createdAt: Date.now(),
+      }),
+    );
+    const call = pageRequest(t, token, articleId);
+    for (const [method, path] of PAGE_ROUTES) {
+      const response = await call(
+        method,
+        path,
+        path === "ask"
+          ? { mode: "article", question: "What happened?" }
+          : undefined,
+      );
+      expect(response.status, path).toBe(422);
+      expect(await response.json()).toMatchObject({ code: "not_supported" });
+    }
+    await t.run((ctx) =>
+      ctx.db.patch(articleId, { extractionStatus: "extracted" }),
+    );
+    for (const path of ["summary", "margin"]) {
+      const response = await call("POST", path);
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ code: "no_service" });
+    }
+    await saveTestCredential(t, readerLibraryId, "openrouter", "fixture-key");
+    const read = async () => (await call("GET", "reading")).json();
+    const ifDeferred = { ifDeferred: true };
+    expect((await call("POST", "margin", ifDeferred)).status).toBe(202);
+    expect(await read()).toMatchObject({ margin: { status: "writing" } });
+    expect((await call("POST", "margin")).status).toBe(202);
+    await t.run(async (ctx) => {
+      expect(await ctx.db.query("manualAnnotationState").first()).toBeNull();
+      const jobs = await ctx.db.system.query("_scheduled_functions").take(5);
+      expect(
+        jobs.filter((job) => job.name.includes("generateForArticle")),
+      ).toHaveLength(1);
+      await ctx.db.patch(articleId, { annotationStatus: "skipped" });
+    });
+    expect(await (await call("POST", "margin", ifDeferred)).json()).toEqual({
+      status: "none",
+    });
+    await t.run((ctx) =>
+      ctx.db.insert("summaries", {
+        userId: readerLibraryId,
+        articleId,
+        gist: "A short summary with no ideas yet.",
+        model: "fixture",
+        createdAt: Date.now(),
+      }),
+    );
+    for (const path of ["summary", "margin"]) {
+      expect((await call("POST", path)).status).toBe(202);
+      expect((await call("POST", path)).status).toBe(202);
+    }
+    expect(await read()).toMatchObject({
+      summary: { status: "writing" },
+      margin: { status: "writing" },
+    });
+    await t.run(async (ctx) => {
+      const jobs = await ctx.db.system.query("_scheduled_functions").take(5);
+      expect(jobs).toHaveLength(4);
+      for (const table of [
+        "fullSummaryState",
+        "manualAnnotationState",
+      ] as const) {
+        const row = await ctx.db.query(table).unique();
+        if (row) await ctx.db.patch(row._id, { leaseUntil: Date.now() - 1 });
+      }
+    });
+    expect(await read()).toMatchObject({
+      summary: { status: "ready" },
+      margin: { status: "none" },
+    });
+    expect((await call("POST", "margin")).status).toBe(202);
+    await t.run(async (ctx) => {
+      const row = await ctx.db.query("manualAnnotationState").unique();
+      if (row) await ctx.db.patch(row._id, { status: "failed" });
+      await ctx.db.patch(articleId, { annotationStatus: "failed" });
+    });
+    expect(
+      await reader.mutation(api.articles.annotateAhead, {
+        articleIds: [articleId],
+      }),
+    ).toBe(0);
+    expect(await (await call("POST", "margin", ifDeferred)).json()).toEqual({
+      status: "failed",
+    });
+    expect((await call("POST", "margin")).status).toBe(202);
+    expect(
+      await t.run((ctx) => ctx.db.query("manualAnnotationState").unique()),
+    ).toMatchObject({ status: "queued", attempts: 3 });
+    await t.run(async (ctx) => {
+      const row = await ctx.db.query("manualAnnotationState").unique();
+      if (row) await ctx.db.patch(row._id, { status: "failed" });
+    });
+    const spent = () =>
+      t.run(async (ctx) =>
+        (await ctx.db.query("readerLimits").collect()).find(
+          (row) => row.bucket === "ai",
+        ),
+      );
+    const before = await spent();
+    expect((await call("POST", "margin")).status).toBe(409);
+    expect((await spent())?.count).toBe(before?.count);
+  });
+
+  it.each([
+    {
+      name: "a line break inside the passage",
+      html: "<p>First bell<br>rings here.</p><p>Second bell rings there.</p>",
+      content: "First bell rings here. Second bell rings there.",
+      text: "bell rings",
+      placed: "bellrings",
+      index: 0,
+    },
+    {
+      name: "a passage outside the paragraphs",
+      html: "<div>Intro: the bell rings early.</div><p>Later, the bell rings late.</p>",
+      content: "Intro: the bell rings early. Later, the bell rings late.",
+      text: "the bell rings",
+      placed: "the bell rings",
+      index: null,
+    },
+    {
+      name: "plain text that shows an entity",
+      html: undefined,
+      content: "Write &lt; in HTML.\n\nCheck 1 < 2.",
+      text: "&lt;",
+      placed: "&lt;",
+      index: 0,
+    },
+  ])("does not move a margin note to other words: $name", async (sample) => {
+    const { t, reader, readerLibraryId } = await secondReaderTest(modules);
+    const { token } = await reader.action(api.apiTokens.create, {
+      name: "Page",
+      reading: true,
+    });
+    const start = sample.content.indexOf(sample.text);
+    const articleId = await t.run(async (ctx) => {
+      const id = await ctx.db.insert("articles", {
+        userId: readerLibraryId,
+        title: "Bells",
+        guid: "bells",
+        url: ARTICLE.url,
+        content: sample.content,
+        contentHtml: sample.html,
+        extractionStatus: "extracted",
+        annotationStatus: "annotated",
+        createdAt: Date.now(),
+      });
+      await ctx.db.insert("annotations", {
+        articleId: id,
+        userId: readerLibraryId,
+        type: "cross_reference",
+        anchorText: sample.text,
+        anchorStartOffset: start,
+        anchorEndOffset: start + sample.text.length,
+        content: "An echo.",
+        relevanceScore: 1,
+        wasViewed: false,
+        wasDismissed: false,
+        createdAt: Date.now(),
+      });
+      return id;
+    });
+    const response = await pageRequest(t, token, articleId)("GET", "reading");
+    expect((await response.json()).margin.notes[0].anchor).toMatchObject({
+      text: sample.placed,
+      paragraphIndex: sample.index,
+    });
+  });
+
+  it("places repeated text from stored offsets, hides dismissed notes and keeps retries on one row", async () => {
+    vi.useFakeTimers();
+    const { t, reader, readerLibraryId } = await secondReaderTest(modules);
+    const { token } = await reader.action(api.apiTokens.create, {
+      name: "Extension",
+      reading: true,
+    });
+    const content =
+      "Birds &amp; bells. The bell rings.\n\nThe bell rings. The bell rings.";
+    const html =
+      "<p>Birds &amp; bells. The bell rings.</p><p>The bell rings. The <em>bell</em> rings.</p>";
+    const articleId = await t.run((ctx) =>
+      ctx.db.insert("articles", {
+        userId: readerLibraryId,
+        title: "Bells",
+        guid: "bells",
+        url: ARTICLE.url,
+        content,
+        contentHtml: html,
+        extractionStatus: "extracted",
+        annotationStatus: "annotated",
+        createdAt: Date.now(),
+      }),
+    );
+    const call = pageRequest(t, token, articleId);
+    const at = content.lastIndexOf("bell");
+    const marginId = await t.run((ctx) =>
+      ctx.db.insert("annotations", {
+        articleId,
+        userId: readerLibraryId,
+        type: "cross_reference",
+        anchorText: "bell",
+        anchorStartOffset: at,
+        anchorEndOffset: at + 4,
+        content: "An echo.",
+        notePath: "Private folder/Sound.md",
+        noteExcerpt: "Echoes",
+        relevanceScore: 1,
+        wasViewed: false,
+        wasDismissed: false,
+        createdAt: Date.now(),
+      }),
+    );
+    const markId = await reader.mutation(api.highlights.create, {
+      articleId,
+      text: "bell",
+      kind: "underline",
+      paragraphIndex: 1,
+      occurrence: 1,
+    });
+    const rich = await reader.mutation(api.userNotes.create, {
+      articleId,
+      selectedText: "",
+      content: "<p><strong>Rich</strong></p>",
+      contentPlain: "Rich",
+    });
+    expect(
+      (await call("PATCH", `reading-notes/${rich}`, { note: "Plain" })).status,
+    ).toBe(409);
+    const input = {
+      clientKey: "reply",
+      note: "Sounds right.",
+      marginNoteId: marginId,
+    };
+    const keep = {
+      answerId: "one",
+      mode: "article",
+      question: "What is this about?",
+      turns: [
+        { role: "user", content: "What is this about?" },
+        { role: "assistant", content: "About bells." },
+      ],
+    };
+    for (const body of [input, keep, { marginNoteId: marginId }]) {
+      const path = "note" in body ? "reading-notes" : "kept";
+      const first = await call("POST", path, body);
+      expect(first.status).toBe(201);
+      expect(await (await call("POST", path, body)).json()).toEqual(
+        await first.json(),
+      );
+    }
+    const read = async () => (await call("GET", "reading")).json();
+    const page = await read();
+    expect(page.paragraphs).toEqual([
+      "Birds & bells. The bell rings.",
+      "The bell rings. The bell rings.",
+    ]);
+    const anchor = {
+      text: "bell",
+      paragraphIndex: 1,
+      occurrence: 1,
+      paragraphHash: expect.stringMatching(/^[0-9a-f]{64}$/),
+    };
+    expect(page.margin).toMatchObject({
+      status: "ready",
+      notes: [
+        { id: marginId, anchor, source: { title: "Sound", readUrl: null } },
+      ],
+    });
+    expect(page.marks).toMatchObject([{ id: markId, color: "cobalt", anchor }]);
+    expect(page.notes).toMatchObject([
+      { body: input.note, formatted: false, prompt: "An echo.", anchor },
+      { formatted: true, anchor: null },
+    ]);
+    expect(page.kept).toMatchObject([
+      { marginNoteId: marginId, anchor },
+      {
+        answerId: "one",
+        anchor: null,
+        question: keep.question,
+        turns: keep.turns,
+      },
+    ]);
+    expect(
+      await t.run(async (ctx) =>
+        (await ctx.db.query("companionThreads").collect()).find(
+          (row) => row.answerId === "one",
+        ),
+      ),
+    ).toMatchObject({ question: keep.question, turns: keep.turns.slice(1) });
+    expect(JSON.stringify(page)).not.toMatch(
+      /Private folder|embedding|<strong>/,
+    );
+    const other = "Who wrote it?";
+    const turns = [{ role: "user", content: other }, keep.turns[1]];
+    expect(
+      (await call("POST", "kept", { ...keep, question: other, turns })).status,
+    ).toBe(409);
+    const said = (role: string, content: string) => ({ role, content });
+    const follow = (question: string) =>
+      call("POST", "kept", {
+        ...keep,
+        turns: [
+          ...keep.turns,
+          said("user", question),
+          said("assistant", `Yes, ${question}`),
+        ],
+      });
+    const long = "a".repeat(12_500);
+    const parts = [long.slice(0, 12_000), long.slice(12_000)];
+    const explain = async (
+      answers: string[],
+      replaces?: { answer: number; content: string }[],
+    ) =>
+      (
+        await call("POST", "kept", {
+          answerId: "long",
+          mode: "explain",
+          turns: answers.map((answer) => said("assistant", answer)),
+          replaces,
+        })
+      ).json();
+    const stored = (answers: string[]) => ({
+      turns: answers.map((answer) => said("assistant", answer)),
+    });
+    expect(await explain(parts)).toMatchObject(stored(parts));
+    const replaced = { answer: 1, content: long };
+    for (const seen of [
+      undefined,
+      [{ ...replaced, content: "Older." }],
+      [{ ...replaced, answer: 2 }],
+    ])
+      expect(await explain(["Shorter."], seen)).toMatchObject({
+        code: "answer_changed",
+      });
+    expect(await explain(["Shorter."], [replaced])).toMatchObject(
+      stored(["Shorter."]),
+    );
+    expect((await follow("first tab?")).status).toBe(201);
+    expect((await follow("second tab?")).status).toBe(409);
+    expect(
+      (await call("PATCH", `reading-marks/${markId}`, { color: "yellow" }))
+        .status,
+    ).toBe(400);
+    expect(
+      (
+        await call("POST", "highlights", {
+          text: "bell",
+          kind: "underline",
+          color: "pink",
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await call("POST", "notes", {
+          text: "Birds",
+          note: "Test",
+          clientKey: "test",
+          color: "forest",
+        })
+      ).status,
+    ).toBe(400);
+    const colour = await call("POST", "highlights", {
+      text: "Birds",
+      color: "purple",
+    });
+    expect(await colour.json()).toMatchObject({ color: "purple" });
+    await call("PATCH", `margin/${marginId}`, { dismissed: true });
+    expect((await read()).margin.notes).toEqual([]);
+    await call("PATCH", `margin/${marginId}`, { dismissed: false });
+    expect((await read()).margin.notes).toMatchObject([{ id: marginId }]);
+    await t.run((ctx) => ctx.db.patch(marginId, { anchorEndOffset: at + 3 }));
+    expect((await read()).margin.notes[0].anchor).toMatchObject({
+      paragraphIndex: null,
+      occurrence: null,
+      paragraphHash: null,
+    });
   });
 });

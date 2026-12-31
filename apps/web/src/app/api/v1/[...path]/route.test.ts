@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DELETE, GET, POST } from "./route";
+import { DELETE, GET, PATCH, POST } from "./route";
 
 const ctx = { params: Promise.resolve({ path: ["articles"] }) };
 
@@ -59,6 +59,55 @@ describe("public API v1 proxy", () => {
       "https://fixture.convex.site/api/v1/articles?limit=10",
       expect.objectContaining({ method: "POST" }),
     );
+  });
+
+  it("forwards note edits with the PATCH body", async () => {
+    const body = JSON.stringify({ note: "A second thought" });
+    const path = ["articles", "art1", "reading-notes", "note1"];
+    await PATCH(
+      new Request(`https://reader.example.com/api/v1/${path.join("/")}`, {
+        method: "PATCH",
+        body,
+      }),
+      { params: Promise.resolve({ path }) },
+    );
+    expect(fetch).toHaveBeenCalledWith(
+      "https://fixture.convex.site/api/v1/articles/art1/reading-notes/note1",
+      expect.objectContaining({ method: "PATCH", body }),
+    );
+  });
+
+  it("streams the first answer chunk and passes Stop to the upstream request", async () => {
+    const client = new AbortController();
+    const chunk = new TextEncoder().encode("First words");
+    const upstream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(chunk);
+      },
+    });
+    vi.mocked(fetch).mockResolvedValueOnce(
+      new Response(upstream, {
+        headers: {
+          "X-Companion-Model": "fixture",
+          "Content-Type": "text/plain",
+        },
+      }),
+    );
+    const result = await POST(
+      new Request("https://reader.example.com/api/v1/articles/art1/ask", {
+        method: "POST",
+        body: "{}",
+        signal: client.signal,
+      }),
+      { params: Promise.resolve({ path: ["articles", "art1", "ask"] }) },
+    );
+    expect(result.headers.get("X-Companion-Model")).toBe("fixture");
+    expect(result.headers.get("Content-Type")).toBe("text/plain");
+    const reader = result.body?.getReader();
+    expect(await reader?.read()).toEqual({ value: chunk, done: false });
+    client.abort();
+    expect(vi.mocked(fetch).mock.calls[0][1]?.signal?.aborted).toBe(true);
+    await reader?.cancel();
   });
 
   it("forwards nested highlight delete and PDF upload URL paths", async () => {
