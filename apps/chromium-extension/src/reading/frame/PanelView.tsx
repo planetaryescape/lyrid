@@ -1,0 +1,1091 @@
+import type { KeptAnswer, Reading, ReadingNote, Turn } from "@lyrid/capture/reading";
+import { ArrowUpRight, PenLine, Plus, RotateCcw, Square, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { PanelTab, ReadingSession } from "../bridge";
+import {
+  keepItem,
+  prepareAskTurns,
+  ReadingApiError,
+  removeKept,
+  streamAsk,
+} from "./api";
+import { readArticleConversation, writeArticleConversation } from "./drafts";
+import {
+  answerModeLabel,
+  capitalize,
+  formatWhen,
+  IDEA_ROLES,
+  kindLabel,
+  kindOf,
+  LINK_RELATIONS,
+  plainNote,
+  starterQuestions,
+} from "./kinds";
+import { MarkdownText } from "./markdown";
+import {
+  CloseBtn,
+  Composer,
+  CopyBtn,
+  ExtLink,
+  Ic,
+  InlineError,
+  KeepBtn,
+  PencilWave,
+  Skeleton,
+  UndoBar,
+  useDraft,
+} from "./ui";
+import type { ReadingController } from "./use-reading-session";
+
+type NoteFilter = "all" | "mine" | "margin" | "kept";
+
+interface UnifiedNoteItem {
+  id: string;
+  prefixedId: string | null;
+  category: "mine" | "margin" | "kept";
+  sortParagraph: number;
+  sortOccurrence: number;
+  sortTime: number;
+  unplaced: boolean;
+  paragraphIndex: number | null;
+  quote: string | null;
+  label: string;
+  labelColor?: string;
+  body: string;
+  isPen: boolean;
+  isKeptBadge?: boolean;
+  rawNote?: ReadingNote;
+  rawKept?: KeptAnswer;
+}
+
+const PAGE_SIZE = 50;
+const TABS: { id: PanelTab; label: string }[] = [
+  { id: "summary", label: "Summary" },
+  { id: "ask", label: "Ask" },
+  { id: "notes", label: "Notes" },
+];
+
+export function PanelView({
+  session,
+  reading,
+  ctrl,
+}: {
+  session: ReadingSession;
+  reading: Reading;
+  ctrl: ReadingController;
+}) {
+  const { activeTab, setActiveTab, tops, postToPage } = ctrl;
+  const tabRefs = useRef<Record<PanelTab, HTMLButtonElement | null>>({
+    summary: null,
+    ask: null,
+    notes: null,
+  });
+
+  const [workError, setWorkError] = useState<string | null>(null);
+  const [askAnswerId, setAskAnswerId] = useState<string>(() =>
+    crypto.randomUUID(),
+  );
+  const [askTurns, setAskTurns] = useState<Turn[]>([]);
+  const [askKeptId, setAskKeptId] = useState<string | null>(null);
+  const [askStreaming, setAskStreaming] = useState(false);
+  const [askKeeping, setAskKeeping] = useState(false);
+  const [askError, setAskError] = useState<{
+    message: string;
+    code: string;
+  } | null>(null);
+  const [askDraft, updateAskDraft, clearAskDraft] = useDraft(
+    session.articleId,
+    "panel:ask",
+  );
+  const askAbortRef = useRef<AbortController | null>(null);
+  const askEpochRef = useRef(0);
+  const askTurnsRef = useRef(askTurns);
+  askTurnsRef.current = askTurns;
+  const askScrollRef = useRef<HTMLDivElement>(null);
+
+  const [noteFilter, setNoteFilter] = useState<NoteFilter>("all");
+  const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
+  const [addingNote, setAddingNote] = useState(false);
+  const [newNoteDraft, updateNewNoteDraft, clearNewNoteDraft] = useDraft(
+    session.articleId,
+    "panel:new-note",
+  );
+  const [savingNewNote, setSavingNewNote] = useState(false);
+  const [newNoteError, setNewNoteError] = useState<string | null>(null);
+  const newNoteRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    void readArticleConversation(session.articleId).then((saved) => {
+      if (!active || !saved) return;
+      setAskAnswerId(saved.answerId);
+      setAskTurns(saved.turns);
+      setAskKeptId(saved.keptId);
+    });
+    return () => {
+      active = false;
+      askAbortRef.current?.abort();
+    };
+  }, [session.articleId]);
+
+  useEffect(() => {
+    if (askStreaming) return;
+    void writeArticleConversation(
+      session.articleId,
+      askTurns.length > 0
+        ? { answerId: askAnswerId, turns: askTurns, keptId: askKeptId }
+        : null,
+    );
+  }, [askAnswerId, askKeptId, askStreaming, askTurns, session.articleId]);
+
+  useEffect(() => {
+    postToPage({
+      type: "writing",
+      unsaved:
+        askDraft.trim().length > 0 ||
+        (addingNote && newNoteDraft.trim().length > 0),
+    });
+  }, [addingNote, askDraft, newNoteDraft, postToPage]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229 || e.key !== "Escape") return;
+      e.preventDefault();
+      if (addingNote) {
+        setAddingNote(false);
+        return;
+      }
+      postToPage({ type: "close" });
+      postToPage({ type: "returnFocus" });
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [addingNote, postToPage]);
+
+  useEffect(() => {
+    if (addingNote) {
+      requestAnimationFrame(() =>
+        newNoteRef.current?.focus({ preventScroll: true }),
+      );
+    }
+  }, [addingNote]);
+
+  const handleTabKeyDown = (e: React.KeyboardEvent, index: number) => {
+    const nextIndex =
+      e.key === "ArrowRight"
+        ? (index + 1) % TABS.length
+        : e.key === "ArrowLeft"
+          ? (index - 1 + TABS.length) % TABS.length
+          : e.key === "Home"
+            ? 0
+            : e.key === "End"
+              ? TABS.length - 1
+              : null;
+    if (nextIndex === null) return;
+    e.preventDefault();
+    const target = TABS[nextIndex];
+    if (!target) return;
+    setActiveTab(target.id);
+    tabRefs.current[target.id]?.focus();
+  };
+
+  const runArticleAsk = useCallback(
+    async (questionText?: string, retry = false) => {
+      askAbortRef.current?.abort();
+      const controller = new AbortController();
+      askAbortRef.current = controller;
+      const epoch = ++askEpochRef.current;
+
+      const { history, question, nextTurns } = prepareAskTurns(
+        askTurnsRef.current,
+        questionText,
+        retry,
+      );
+      if (!question) return;
+      setAskTurns(nextTurns);
+      setAskStreaming(true);
+      setAskError(null);
+      requestAnimationFrame(() => {
+        const el = askScrollRef.current;
+        if (el) el.scrollTop = el.scrollHeight;
+      });
+
+      let accumulated = "";
+      try {
+        await streamAsk(
+          session,
+          {
+            mode: "article",
+            question,
+            ...(history.length > 0 ? { history } : {}),
+          },
+          {
+            signal: controller.signal,
+            onChunk: (chunk) => {
+              if (askEpochRef.current !== epoch) return;
+              accumulated += chunk;
+              setAskTurns((prev) => {
+                const updated = [...prev];
+                if (updated.at(-1)?.role === "assistant") {
+                  updated[updated.length - 1] = {
+                    role: "assistant",
+                    content: accumulated,
+                  };
+                }
+                return updated;
+              });
+            },
+          },
+        );
+        if (askEpochRef.current !== epoch) return;
+        setAskStreaming(false);
+        ctrl.announce("Answer ready");
+      } catch (error) {
+        if (askEpochRef.current !== epoch) return;
+        setAskStreaming(false);
+        if (error instanceof DOMException && error.name === "AbortError") return;
+        if (ctrl.handleApiError(error, session.readUrl)) return;
+        setAskError({
+          message:
+            error instanceof Error
+              ? error.message
+              : "Could not finish that answer.",
+          code: error instanceof ReadingApiError ? error.code : "request_failed",
+        });
+      } finally {
+        if (askAbortRef.current === controller) askAbortRef.current = null;
+      }
+    },
+    [ctrl, session],
+  );
+
+  const toggleKeepArticleAsk = async () => {
+    if (askStreaming || askKeeping || askTurns.length === 0) return;
+    setAskKeeping(true);
+    try {
+      if (askKeptId) {
+        await removeKept(session, askKeptId);
+        ctrl.removeKeptFromState(askKeptId);
+        setAskKeptId(null);
+      } else {
+        const firstQuestion = askTurns.find((t) => t.role === "user")?.content;
+        const saved = await keepItem(session, {
+          answerId: askAnswerId,
+          mode: "article",
+          ...(firstQuestion ? { question: firstQuestion } : {}),
+          turns: askTurns,
+        });
+        ctrl.addKeptToState(saved);
+        setAskKeptId(saved.id);
+      }
+    } catch (error) {
+      ctrl.handleApiError(error, session.readUrl);
+    } finally {
+      setAskKeeping(false);
+    }
+  };
+
+  const submitNewArticleNote = async () => {
+    const trimmed = newNoteDraft.trim();
+    if (!trimmed || savingNewNote) return;
+    setSavingNewNote(true);
+    setNewNoteError(null);
+    try {
+      await ctrl.addReadingNote(trimmed);
+      clearNewNoteDraft();
+      setAddingNote(false);
+    } catch (error) {
+      setNewNoteError(
+        error instanceof Error ? error.message : "Could not save your note.",
+      );
+    } finally {
+      setSavingNewNote(false);
+    }
+  };
+
+  const starters = useMemo(
+    () => starterQuestions(reading.summary),
+    [reading.summary],
+  );
+  const ideaMap = useMemo(
+    () => new Map(reading.summary.ideas.map((i) => [i.id, i])),
+    [reading.summary.ideas],
+  );
+  const keptMarginIds = useMemo(
+    () =>
+      new Set(
+        reading.kept
+          .map((k) => k.marginNoteId)
+          .filter((id): id is string => Boolean(id)),
+      ),
+    [reading.kept],
+  );
+
+  const allItems = useMemo<UnifiedNoteItem[]>(() => {
+    const items: UnifiedNoteItem[] = [];
+    for (const mn of reading.margin.notes) {
+      const prefixedId = `margin:${mn.id}`;
+      const kind = kindOf(mn.kind);
+      const label = kindLabel(mn.kind, {
+        fallacyName: mn.fallacyName,
+        hasReadUrl: Boolean(mn.source?.readUrl),
+      });
+      items.push({
+        id: prefixedId,
+        prefixedId,
+        category: "margin",
+        sortParagraph: mn.anchor.paragraphIndex ?? Number.MAX_SAFE_INTEGER,
+        sortOccurrence: mn.anchor.occurrence ?? 0,
+        sortTime: 0,
+        unplaced: tops[prefixedId] === null,
+        paragraphIndex: mn.anchor.paragraphIndex,
+        quote: mn.anchor.text,
+        label: capitalize(label.name),
+        labelColor: kind?.color,
+        body: plainNote(mn.content),
+        isPen: false,
+        isKeptBadge: keptMarginIds.has(mn.id),
+      });
+    }
+    for (const note of reading.notes) {
+      if (note.marginNoteId) continue;
+      const prefixedId = note.anchor ? `note:${note.id}` : null;
+      items.push({
+        id: `note:${note.id}`,
+        prefixedId,
+        category: "mine",
+        sortParagraph: note.anchor
+          ? (note.anchor.paragraphIndex ?? Number.MAX_SAFE_INTEGER)
+          : -1,
+        sortOccurrence: note.anchor?.occurrence ?? 0,
+        sortTime: note.createdAt,
+        unplaced: prefixedId ? tops[prefixedId] === null : false,
+        paragraphIndex: note.anchor?.paragraphIndex ?? null,
+        quote: note.anchor?.text ?? null,
+        label: note.anchor ? "Your note" : "Note on this article",
+        body: note.body,
+        isPen: true,
+        rawNote: note,
+      });
+    }
+    for (const kept of reading.kept) {
+      const prefixedId = kept.anchor ? `kept:${kept.id}` : null;
+      items.push({
+        id: `kept:${kept.id}`,
+        prefixedId,
+        category: "kept",
+        sortParagraph: kept.anchor
+          ? (kept.anchor.paragraphIndex ?? Number.MAX_SAFE_INTEGER)
+          : -1,
+        sortOccurrence: kept.anchor?.occurrence ?? 0,
+        sortTime: kept.keptAt,
+        unplaced: prefixedId ? tops[prefixedId] === null : false,
+        paragraphIndex: kept.anchor?.paragraphIndex ?? null,
+        quote: kept.anchor?.text ?? kept.question ?? null,
+        label: `${answerModeLabel(kept.mode)} · kept`,
+        body: plainNote(
+          kept.turns.find((t) => t.role === "assistant")?.content ??
+            kept.question ??
+            "",
+        ),
+        isPen: false,
+        rawKept: kept,
+      });
+    }
+    items.sort(
+      (a, b) =>
+        a.sortParagraph - b.sortParagraph ||
+        a.sortOccurrence - b.sortOccurrence ||
+        b.sortTime - a.sortTime,
+    );
+    return items;
+  }, [keptMarginIds, reading.kept, reading.margin.notes, reading.notes, tops]);
+
+  const counts = useMemo(
+    () => ({
+      all: allItems.filter((i) => !i.rawKept?.marginNoteId).length,
+      mine: allItems.filter((i) => i.category === "mine").length,
+      margin: allItems.filter((i) => i.category === "margin").length,
+      kept: allItems.filter((i) => i.category === "kept").length,
+    }),
+    [allItems],
+  );
+
+  const filteredItems = useMemo(
+    () =>
+      allItems.filter((item) =>
+        noteFilter === "all"
+          ? !item.rawKept?.marginNoteId
+          : item.category === noteFilter,
+      ),
+    [allItems, noteFilter],
+  );
+  const onPageItems = useMemo(
+    () => filteredItems.filter((i) => !i.unplaced),
+    [filteredItems],
+  );
+  const offPageItems = useMemo(
+    () => filteredItems.filter((i) => i.unplaced),
+    [filteredItems],
+  );
+  const shownItems = onPageItems.slice(0, visibleLimit);
+  const readUrl = reading.readUrl || session.readUrl;
+  const settingsUrl = reading.answers.settingsUrl;
+  const askTranscript = askTurns
+    .filter((t) => t.role === "assistant")
+    .map((t) => t.content.trim())
+    .filter(Boolean)
+    .join("\n\n");
+
+  const triggerWork = (kind: "summary" | "margin") => {
+    setWorkError(null);
+    void ctrl.startWork(kind).catch((err) =>
+      setWorkError(
+        err instanceof Error ? err.message : "Could not start that right now.",
+      ),
+    );
+  };
+
+  const renderNoteMeta = (item: UnifiedNoteItem, showPara: boolean) => (
+    <span
+      className="note-row-meta"
+      style={
+        item.labelColor
+          ? ({ "--kind-color": item.labelColor } as React.CSSProperties)
+          : undefined
+      }
+    >
+      {item.labelColor ? (
+        <i className="kind-dot" aria-hidden="true" />
+      ) : item.isPen ? (
+        <Ic as={PenLine} size={11} />
+      ) : null}
+      <span className="note-row-label">{item.label}</span>
+      {item.isKeptBadge && <span className="note-row-sub">· kept</span>}
+      {showPara && item.paragraphIndex !== null && (
+        <span className="note-row-para">¶{item.paragraphIndex + 1}</span>
+      )}
+    </span>
+  );
+
+  const noServiceBlock = (description: string) => (
+    <>
+      <p className="empty-title">No reading service connected.</p>
+      <p className="empty-desc">{description}</p>
+      <ExtLink href={settingsUrl} className="primary-btn">
+        Open Lyrid settings
+      </ExtLink>
+    </>
+  );
+
+  return (
+    <aside className="panel-shell" aria-label="Lyrid reading panel">
+      <header className="panel-header">
+        <div className="panel-brand-row">
+          <span className="panel-wordmark">Lyrid</span>
+          <h1
+            className="panel-article-title"
+            title={reading.title || session.title}
+          >
+            {reading.title || session.title}
+          </h1>
+        </div>
+        <div className="panel-header-actions">
+          <ExtLink
+            href={readUrl}
+            className="icon-btn"
+            label="Open in Lyrid"
+            title="Open in Lyrid"
+          >
+            <Ic as={ArrowUpRight} size={15} />
+          </ExtLink>
+          <CloseBtn
+            size={16}
+            label="Close panel"
+            onClick={() => {
+              postToPage({ type: "close" });
+              postToPage({ type: "returnFocus" });
+            }}
+          />
+        </div>
+      </header>
+
+      <div className="panel-tabs" role="tablist" aria-label="Reading views">
+        {TABS.map((tab, index) => {
+          const selected = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              ref={(el) => {
+                tabRefs.current[tab.id] = el;
+              }}
+              id={`tab-${tab.id}`}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              tabIndex={selected ? 0 : -1}
+              className="panel-tab"
+              onClick={() => setActiveTab(tab.id)}
+              onKeyDown={(e) => handleTabKeyDown(e, index)}
+            >
+              {tab.label}
+              {tab.id === "notes" && counts.all > 0 && (
+                <span className="tab-count">{counts.all}</span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="panel-content">
+        <div
+          role="tabpanel"
+          aria-labelledby="tab-summary"
+          hidden={activeTab !== "summary"}
+          className="tab-panel"
+        >
+          <div className="tab-panel-inner">
+            {reading.summary.status === "ready" && (
+              <div className="summary-stack">
+                {reading.summary.thesis && (
+                  <section className="summary-block">
+                    <h2 className="section-label">The one point</h2>
+                    <p className="summary-thesis">{reading.summary.thesis}</p>
+                  </section>
+                )}
+                {reading.summary.gist && (
+                  <section className="summary-block">
+                    <h2 className="section-label">In short</h2>
+                    <p className="summary-gist">{reading.summary.gist}</p>
+                  </section>
+                )}
+                {reading.summary.ideas.length > 0 && (
+                  <section className="summary-block">
+                    <h2 className="section-label">Ideas in order</h2>
+                    <ol className="idea-list">
+                      {reading.summary.ideas.map((idea) => {
+                        const outgoing = reading.summary.links.filter(
+                          (l) => l.from === idea.id,
+                        );
+                        const firstPara = idea.paragraphs[0];
+                        return (
+                          <li key={idea.id} className="idea-item">
+                            <div className="idea-head">
+                              <span className="idea-role" data-role={idea.role}>
+                                {IDEA_ROLES[idea.role]}
+                              </span>
+                              <div className="idea-paras">
+                                {idea.paragraphs.map((p) => (
+                                  <button
+                                    key={p}
+                                    type="button"
+                                    className="para-chip"
+                                    onClick={() => ctrl.jumpParagraph(p - 1)}
+                                    title={`Jump to paragraph ${p}`}
+                                  >
+                                    ¶{p}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                            {firstPara !== undefined ? (
+                              <button
+                                type="button"
+                                className="idea-title-btn"
+                                onClick={() => ctrl.jumpParagraph(firstPara - 1)}
+                              >
+                                {idea.label}
+                              </button>
+                            ) : (
+                              <p className="idea-title">{idea.label}</p>
+                            )}
+                            <p className="idea-detail">{idea.detail}</p>
+                            {outgoing.length > 0 && (
+                              <ul className="idea-links">
+                                {outgoing.map((link, idx) => {
+                                  const target = ideaMap.get(link.to);
+                                  return target ? (
+                                    <li key={idx} className="idea-link-row">
+                                      <span className="idea-relation">
+                                        {LINK_RELATIONS[link.relation]}
+                                      </span>{" "}
+                                      <span>{target.label}</span>
+                                    </li>
+                                  ) : null;
+                                })}
+                              </ul>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ol>
+                  </section>
+                )}
+                {reading.summary.flow && (
+                  <section className="summary-block">
+                    <h2 className="section-label">How it fits together</h2>
+                    <p className="summary-flow">{reading.summary.flow}</p>
+                  </section>
+                )}
+              </div>
+            )}
+
+            {reading.summary.status === "none" && (
+              <div className="empty-state">
+                {!reading.answers.available ? (
+                  noServiceBlock(
+                    "Connect a service in Lyrid to write summaries and ask questions on articles.",
+                  )
+                ) : (
+                  <>
+                    <p className="empty-title">No summary yet.</p>
+                    <p className="empty-desc">
+                      Get the one main point, a short summary, and an ordered
+                      list of ideas that jump straight to each paragraph.
+                    </p>
+                    <button
+                      type="button"
+                      className="primary-btn"
+                      onClick={() => triggerWork("summary")}
+                    >
+                      Write the summary
+                    </button>
+                    {workError && <InlineError message={workError} />}
+                  </>
+                )}
+              </div>
+            )}
+
+            {reading.summary.status === "writing" && (
+              <div className="writing-state" role="status">
+                <PencilWave />
+                <p className="writing-title">
+                  {ctrl.pollTimedOut
+                    ? "The summary is taking longer than expected."
+                    : "Writing the summary…"}
+                </p>
+                {ctrl.pollTimedOut && (
+                  <button
+                    type="button"
+                    className="quiet-btn"
+                    onClick={ctrl.retryPolling}
+                  >
+                    Try again
+                  </button>
+                )}
+              </div>
+            )}
+
+            {reading.summary.status === "failed" && (
+              <div className="empty-state">
+                <InlineError
+                  message="Lyrid could not write a summary for this article."
+                  action="Try again"
+                  onAction={() => triggerWork("summary")}
+                />
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div
+          role="tabpanel"
+          aria-labelledby="tab-ask"
+          hidden={activeTab !== "ask"}
+          className="tab-panel tab-panel-ask"
+        >
+          <div ref={askScrollRef} className="ask-scroll">
+            {askTurns.length === 0 ? (
+              <div className="empty-state">
+                {!reading.answers.available ? (
+                  noServiceBlock(
+                    "Connect a service in Lyrid to ask questions about this article.",
+                  )
+                ) : (
+                  <>
+                    <p className="empty-title">Ask about this article.</p>
+                    <p className="empty-desc">
+                      Answers cite paragraphs you can jump to on the page.
+                    </p>
+                    {starters.length > 0 && (
+                      <div className="starter-list">
+                        <p className="section-label">Suggested questions</p>
+                        {starters.map((prompt) => (
+                          <button
+                            key={prompt}
+                            type="button"
+                            className="starter-btn"
+                            onClick={() => void runArticleAsk(prompt, false)}
+                          >
+                            {prompt}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            ) : (
+              <div className="ask-thread">
+                {askTurns.map((turn, idx) => {
+                  const isLast = idx === askTurns.length - 1;
+                  if (turn.role === "user") {
+                    return (
+                      <p key={idx} className="ask-user-turn">
+                        {turn.content}
+                      </p>
+                    );
+                  }
+                  if (!turn.content && askStreaming && isLast) {
+                    return <Skeleton key={idx} />;
+                  }
+                  return (
+                    <div key={idx} className="ask-assistant-turn">
+                      <MarkdownText
+                        text={turn.content}
+                        lead={idx === 1}
+                        streaming={askStreaming && isLast}
+                        onJump={ctrl.jumpParagraph}
+                      />
+                    </div>
+                  );
+                })}
+
+                {askError && (
+                  <InlineError
+                    message={
+                      askError.code === "no_service"
+                        ? "Connect a service in Lyrid to ask questions."
+                        : askError.message
+                    }
+                    href={askError.code === "no_service" ? settingsUrl : null}
+                    linkLabel="Open Lyrid settings"
+                    action="Try again"
+                    onAction={() => void runArticleAsk(undefined, true)}
+                  />
+                )}
+
+                <div className="ask-actions">
+                  {askStreaming ? (
+                    <button
+                      type="button"
+                      className="text-btn"
+                      onClick={() => askAbortRef.current?.abort()}
+                    >
+                      <Ic as={Square} size={12} />
+                      Stop
+                    </button>
+                  ) : (
+                    <>
+                      <KeepBtn
+                        kept={Boolean(askKeptId)}
+                        disabled={askKeeping || !askTranscript}
+                        onClick={() => void toggleKeepArticleAsk()}
+                        thing="answer"
+                      />
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        onClick={() => void runArticleAsk(undefined, true)}
+                        aria-label="Try again"
+                        title="Try again"
+                      >
+                        <Ic as={RotateCcw} size={14} />
+                      </button>
+                      <CopyBtn text={askTranscript} label="Copy answer" />
+                      <button
+                        type="button"
+                        className="text-btn text-btn-muted"
+                        onClick={() => {
+                          setAskTurns([]);
+                          setAskKeptId(null);
+                          setAskError(null);
+                          setAskAnswerId(crypto.randomUUID());
+                        }}
+                      >
+                        New
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <Composer
+            className="panel-composer"
+            value={askDraft}
+            onChange={updateAskDraft}
+            onSubmit={() => {
+              const trimmed = askDraft.trim();
+              if (!trimmed || askStreaming) return;
+              clearAskDraft();
+              void runArticleAsk(trimmed, false);
+            }}
+            disabled={!reading.answers.available || askStreaming}
+            placeholder={
+              askTurns.length > 0 ? "Ask a follow-up…" : "Ask about this article…"
+            }
+            label="Ask about this article"
+            sendLabel="Send question"
+          />
+        </div>
+
+        <div
+          role="tabpanel"
+          aria-labelledby="tab-notes"
+          hidden={activeTab !== "notes"}
+          className="tab-panel"
+        >
+          <div className="tab-panel-inner">
+            <div className="notes-top">
+              {addingNote ? (
+                <form
+                  className="article-note-form"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void submitNewArticleNote();
+                  }}
+                >
+                  <textarea
+                    ref={newNoteRef}
+                    rows={3}
+                    value={newNoteDraft}
+                    onChange={(e) => {
+                      updateNewNoteDraft(e.target.value);
+                      setNewNoteError(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                        e.preventDefault();
+                        void submitNewArticleNote();
+                      }
+                    }}
+                    placeholder="Write a note about this article…"
+                    aria-label="Note about this article"
+                    className="note-editor-area"
+                  />
+                  {newNoteError && <InlineError message={newNoteError} />}
+                  <div className="article-note-form-actions">
+                    <button
+                      type="button"
+                      className="text-btn"
+                      onClick={() => setAddingNote(false)}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="primary-btn primary-btn-sm"
+                      disabled={!newNoteDraft.trim() || savingNewNote}
+                    >
+                      {savingNewNote ? "Saving…" : "Save note"}
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <button
+                  type="button"
+                  className="add-note-btn"
+                  onClick={() => setAddingNote(true)}
+                >
+                  <Ic as={Plus} size={14} />
+                  <span>Add a note about this article</span>
+                </button>
+              )}
+
+              <div className="filter-bar" role="group" aria-label="Filter notes">
+                {(
+                  [
+                    ["all", "All", counts.all],
+                    ["mine", "Mine", counts.mine],
+                    ["margin", "Margin", counts.margin],
+                    ["kept", "Kept", counts.kept],
+                  ] as const
+                ).map(([id, label, count]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className="filter-pill"
+                    aria-pressed={noteFilter === id}
+                    onClick={() => {
+                      setNoteFilter(id);
+                      setVisibleLimit(PAGE_SIZE);
+                    }}
+                  >
+                    <span>{label}</span>
+                    <span className="filter-count">{count}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {reading.margin.notes.length === 0 &&
+              (noteFilter === "all" || noteFilter === "margin") && (
+                <div className="margin-cta-box">
+                  {reading.margin.status === "writing" ? (
+                    <div className="writing-inline" role="status">
+                      <PencilWave width={120} height={10} />
+                      <span>
+                        {ctrl.pollTimedOut
+                          ? "Margin notes are taking longer than expected."
+                          : "Writing margin notes…"}
+                      </span>
+                      {ctrl.pollTimedOut && (
+                        <button
+                          type="button"
+                          className="inline-error-action"
+                          onClick={ctrl.retryPolling}
+                        >
+                          Try again
+                        </button>
+                      )}
+                    </div>
+                  ) : reading.margin.status === "failed" ? (
+                    <InlineError
+                      message="Could not write margin notes for this article."
+                      action="Try again"
+                      onAction={() => triggerWork("margin")}
+                    />
+                  ) : !reading.answers.available ? (
+                    <p className="margin-cta-text">
+                      Connect a service in Lyrid to write margin notes.{" "}
+                      <ExtLink href={settingsUrl}>Open Lyrid settings</ExtLink>
+                    </p>
+                  ) : (
+                    <>
+                      <p className="margin-cta-text">
+                        Margin notes sit beside passages to flag tensions,
+                        assumptions, strong points, and connections.
+                      </p>
+                      <button
+                        type="button"
+                        className="quiet-btn"
+                        onClick={() => triggerWork("margin")}
+                      >
+                        Write margin notes
+                      </button>
+                      {workError && <InlineError message={workError} />}
+                    </>
+                  )}
+                </div>
+              )}
+
+            {shownItems.length === 0 && offPageItems.length === 0 ? (
+              <p className="notes-empty">
+                {noteFilter === "mine"
+                  ? "No notes from you yet. Highlight a line or add one above."
+                  : noteFilter === "kept"
+                    ? "No kept answers or margin notes yet."
+                    : noteFilter === "margin"
+                      ? "No margin notes on this article yet."
+                      : "Nothing here yet."}
+              </p>
+            ) : (
+              <>
+                <ul className="notes-list">
+                  {shownItems.map((item) => (
+                    <li
+                      key={item.id}
+                      className={item.isPen ? "note-row note-row-pen" : "note-row"}
+                    >
+                      <button
+                        type="button"
+                        className="note-row-btn"
+                        onClick={() => {
+                          if (item.prefixedId && !item.unplaced) {
+                            postToPage({ type: "reveal", id: item.prefixedId });
+                            ctrl.broadcast({ type: "open", id: item.prefixedId });
+                          } else if (item.paragraphIndex !== null) {
+                            ctrl.jumpParagraph(item.paragraphIndex);
+                          }
+                        }}
+                      >
+                        {renderNoteMeta(item, true)}
+                        {item.quote && (
+                          <span className="note-row-quote">{item.quote}</span>
+                        )}
+                        <span
+                          className={
+                            item.isPen
+                              ? "note-row-body note-row-body-pen"
+                              : "note-row-body"
+                          }
+                        >
+                          {item.body}
+                        </span>
+                      </button>
+                      {item.rawNote && (
+                        <div className="note-row-footer">
+                          <span>{formatWhen(item.rawNote.createdAt)}</span>
+                          <button
+                            type="button"
+                            className="icon-btn icon-btn-sm"
+                            aria-label="Delete note"
+                            title="Delete note"
+                            onClick={() => {
+                              if (item.rawNote) ctrl.deleteNoteWithUndo(item.rawNote);
+                            }}
+                          >
+                            <Ic as={Trash2} size={12} />
+                          </button>
+                        </div>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+
+                {onPageItems.length > shownItems.length && (
+                  <div className="load-more-row">
+                    <span className="load-more-count">
+                      Showing {shownItems.length} of {onPageItems.length}
+                    </span>
+                    <button
+                      type="button"
+                      className="quiet-btn"
+                      onClick={() => setVisibleLimit((n) => n + PAGE_SIZE)}
+                    >
+                      Show 50 more
+                    </button>
+                  </div>
+                )}
+
+                {offPageItems.length > 0 && (
+                  <section className="off-page-section">
+                    <h2 className="section-label">Not on this page</h2>
+                    <p className="off-page-desc">
+                      These lines could not be matched on the current page.
+                    </p>
+                    <ul className="notes-list">
+                      {offPageItems.map((item) => (
+                        <li key={item.id} className="note-row note-row-offpage">
+                          <div className="note-row-static">
+                            {renderNoteMeta(item, false)}
+                            {item.quote && (
+                              <span className="note-row-quote">{item.quote}</span>
+                            )}
+                            <span className="note-row-body">{item.body}</span>
+                            <ExtLink
+                              href={readUrl}
+                              className="quiet-link off-page-link"
+                            >
+                              <span>Read in Lyrid</span>
+                              <Ic as={ArrowUpRight} size={12} />
+                            </ExtLink>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <UndoBar undo={ctrl.undo} className="undo-banner undo-banner-panel" />
+    </aside>
+  );
+}
