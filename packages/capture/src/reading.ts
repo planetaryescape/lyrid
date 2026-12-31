@@ -231,4 +231,5 @@ export type LookupInput = typeof lookupInputSchema.Type;
 export const apiErrorSchema = Schema.Struct({
   code: Schema.String,
   error: Schema.String,
+  noteId: Schema.optionalKey(Schema.String),
 });

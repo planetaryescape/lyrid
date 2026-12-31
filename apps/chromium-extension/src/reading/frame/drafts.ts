@@ -33,16 +33,12 @@ export function draftKey(articleId: string, place: string): string {
   return `lyrid:draft:${articleId}:${place}`;
 }
 
-export function clientKeyStorageKey(owner: string, place: string): string {
-  return `lyrid:client-key:${owner}:${place}`;
+export interface Draft {
+  text: string;
+  key: string;
 }
 
-export function clientKeyOwner(session: {
-  articleId: string;
-  tabId?: number;
-}): string {
-  return `${session.tabId ?? "page"}:${session.articleId}`;
-}
+export const newNoteKey = () => `lyrid:ext:${crypto.randomUUID()}`;
 
 export function articleAskKey(articleId: string): string {
   return `lyrid:article-ask:${articleId}`;
@@ -63,42 +59,46 @@ export function passageDraftPlace(passage: PassageInput): string {
 export interface StoredArticleConversation {
   answerId: string;
   turns: Turn[];
-  keptId: string | null;
+}
+
+function parseDraft(value: unknown): Draft | null {
+  if (!value || typeof value !== "object") return null;
+  const { text, key } = value as Record<string, unknown>;
+  return typeof text === "string" && text && typeof key === "string" && key
+    ? { text, key }
+    : null;
 }
 
 export async function readDraft(
   articleId: string,
   place: string,
   storage: SessionStorageArea = defaultStorage(),
-): Promise<string> {
+): Promise<Draft | null> {
   const key = draftKey(articleId, place);
   try {
-    const result = await storage.get(key);
-    const value = result[key];
-    return typeof value === "string" ? value : "";
+    return parseDraft((await storage.get(key))[key]);
   } catch {
-    const fallback = memoryFallback.get(key);
-    return typeof fallback === "string" ? fallback : "";
+    return parseDraft(memoryFallback.get(key));
   }
 }
 
 export async function writeDraft(
   articleId: string,
   place: string,
-  value: string,
+  draft: Draft,
   storage: SessionStorageArea = defaultStorage(),
 ): Promise<void> {
   const key = draftKey(articleId, place);
   try {
-    if (!value) {
-      await storage.remove(key);
+    if (!draft.text) {
       memoryFallback.delete(key);
+      await storage.remove(key);
       return;
     }
-    await storage.set({ [key]: value });
+    await storage.set({ [key]: draft });
   } catch {
-    if (!value) memoryFallback.delete(key);
-    else memoryFallback.set(key, value);
+    if (!draft.text) memoryFallback.delete(key);
+    else memoryFallback.set(key, draft);
   }
 }
 
@@ -116,42 +116,15 @@ export async function clearDraft(
   }
 }
 
-export async function readOrCreateClientKey(
-  owner: string,
+export async function clearSavedDraft(
+  articleId: string,
   place: string,
+  saved: Draft,
   storage: SessionStorageArea = defaultStorage(),
-): Promise<string> {
-  const key = clientKeyStorageKey(owner, place);
-  try {
-    const result = await storage.get(key);
-    const existing = result[key];
-    if (typeof existing === "string" && existing.length > 0) return existing;
-    const fresh = `lyrid:ext:${crypto.randomUUID()}`;
-    await storage.set({ [key]: fresh });
-    return fresh;
-  } catch {
-    const existing = memoryFallback.get(key);
-    if (typeof existing === "string" && existing.length > 0) return existing;
-    const fresh = `lyrid:ext:${crypto.randomUUID()}`;
-    memoryFallback.set(key, fresh);
-    return fresh;
-  }
-}
-
-export async function resetClientKey(
-  owner: string,
-  place: string,
-  storage: SessionStorageArea = defaultStorage(),
-): Promise<string> {
-  const key = clientKeyStorageKey(owner, place);
-  const fresh = `lyrid:ext:${crypto.randomUUID()}`;
-  memoryFallback.set(key, fresh);
-  try {
-    await storage.set({ [key]: fresh });
-  } catch {
-    memoryFallback.set(key, fresh);
-  }
-  return fresh;
+): Promise<void> {
+  const stored = await readDraft(articleId, place, storage);
+  if (stored?.key === saved.key && stored.text.trim() === saved.text.trim())
+    await clearDraft(articleId, place, storage);
 }
 
 export async function readArticleConversation(
@@ -185,11 +158,7 @@ export async function readArticleConversation(
         });
       }
     }
-    return {
-      answerId: candidate.answerId,
-      turns,
-      keptId: typeof candidate.keptId === "string" ? candidate.keptId : null,
-    };
+    return { answerId: candidate.answerId, turns };
   } catch {
     return null;
   }

@@ -183,7 +183,7 @@ Content-Type: application/json
 
 Use a fresh `clientKey` of up to 128 characters for each note. Send plain text with up to 12,000 characters. The server saves the note and its highlight together. To use an existing mark, include its `highlightId` and the same passage. This preserves an underline.
 
-A new note returns `201` with the mark’s `id`, the `noteId` and the article’s `readUrl`. The `created` flag refers to the mark. Open `{readUrl}?note={noteId}` to show the note. If the reply is lost, retry the same request with the same key. A replay returns `200`. Conflicts return `409`. A missing or ambiguous passage returns `422`. For a repeated quote, send enough nearby text to identify the intended copy.
+A new note returns `201` with the mark’s `id`, the `noteId` and the article’s `readUrl`. The `created` flag refers to the mark. Open `{readUrl}?note={noteId}` to show the note. If the reply is lost, retry the same request with the same key. A replay returns `200`. Conflicts return `409`. If only the note text differs from the note saved with that key, the `409` response includes its `noteId`. Send the new text to `PATCH /reading-notes/{id}`. A missing or ambiguous passage returns `422`. For a repeated quote, send enough nearby text to identify the intended copy.
 
 ## Save a public link without opening it
 
@@ -311,7 +311,7 @@ Use `/api/v1/articles/{articleId}` before each path below. Send JSON bodies with
 
 Check `summary.status` and `margin.status`. A status of `none` means there is no result yet. While either status is `writing`, poll `GET /reading` every three seconds. Stop when both finish. Notes for every reader of the text can arrive before notes that come from your own library. While `margin.settling` is `true`, more notes can still arrive, so continue to poll. It becomes `false` when the last notes arrive, or three minutes after the first notes. After `failed`, retry only at the reader's request. A `ready` result that is not settling needs no further request.
 
-Use a new `clientKey` for each note and a new `answerId` for each answer. Both keys allow up to 128 characters. Reuse the same key on a retry. Send notes as plain text up to 12,000 characters. If `formatted` is true, edit the note in Lyrid to keep its formatting.
+Use a new `clientKey` for each note and a new `answerId` for each answer. Both keys allow up to 128 characters. Reuse the same key on a retry. A retry with a saved note key returns the saved note, even if you send different text. If the returned text differs from yours, update the note with `PATCH`. Send notes as plain text up to 12,000 characters. If `formatted` is true, edit the note in Lyrid to keep its formatting.
 
 ### Ask about the article or a passage
 

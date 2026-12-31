@@ -1,6 +1,6 @@
 import { decorate, paintTheme } from "../page-highlights";
 import { element } from "../paper";
-import { type Passage, pageText, watchText } from "../selection";
+import { type Passage, pageText, textRevealed, watchText } from "../selection";
 import type {
   AnchoredItem,
   PanelTab,
@@ -165,7 +165,7 @@ export class ReadingHost {
     });
   }
   private layout() {
-    if (this.textChanged) {
+    if (textRevealed() || this.textChanged) {
       this.textChanged = false;
       void this.placements.locate();
     }

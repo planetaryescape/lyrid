@@ -2,7 +2,7 @@ import type { ReadingNote } from "@lyrid/capture/reading";
 import { ArrowUpRight, PenLine, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { LivePassage } from "../bridge";
-import { passageDraftPlace } from "./drafts";
+import { type Draft, passageDraftPlace } from "./drafts";
 import { autoSize, CloseBtn, CopyBtn, ExtLink, Ic, InlineError } from "./ui";
 import { saveLabel, useAutosave } from "./use-autosave";
 
@@ -47,7 +47,7 @@ export function ReaderNoteCard({
   onSaveFailedAfterClose?: (info: {
     noteId: string | null;
     liveNew: LiveNewNote | null;
-    draft: string;
+    draft: Draft;
     error: string;
   }) => void;
   onDeleteNote: (note: ReadingNote) => void;
@@ -71,17 +71,14 @@ export function ReaderNoteCard({
     articleId,
     place,
     body: note?.body ?? "",
+    noteKey: liveNew?.clientKey,
     reopened: initialDraft ?? liveNew?.initialDraft,
     failure: initialError ?? liveNew?.initialError,
-    save: async (text) => {
+    save: async (text, key) => {
       if (createdIdRef.current) {
         await onUpdateNote(createdIdRef.current, text);
       } else if (liveNew) {
-        const newId = await onCreatePassageNote(
-          text,
-          liveNew.clientKey,
-          liveNew.live,
-        );
+        const newId = await onCreatePassageNote(text, key, liveNew.live);
         createdIdRef.current = newId;
         onCreatedNoteId?.(newId);
         setCreatedId(newId);

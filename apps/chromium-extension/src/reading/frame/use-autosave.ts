@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { clearDraft, readDraft, writeDraft } from "./drafts";
+import {
+  clearDraft,
+  clearSavedDraft,
+  type Draft,
+  newNoteKey,
+  readDraft,
+  writeDraft,
+} from "./drafts";
 
 export type SaveState = "idle" | "saving" | "saved" | "error";
 
@@ -10,6 +17,7 @@ export function useAutosave({
   articleId,
   place,
   body,
+  noteKey,
   reopened,
   failure,
   save,
@@ -19,11 +27,12 @@ export function useAutosave({
   articleId: string;
   place: string;
   body: string;
+  noteKey?: string;
   reopened?: string;
   failure?: string | null;
-  save: (text: string) => Promise<void>;
+  save: (text: string, key: string) => Promise<void>;
   onDirty?: (dirty: boolean) => void;
-  onFailedAfterClose?: (draft: string, message: string) => void;
+  onFailedAfterClose?: (draft: Draft, message: string) => void;
 }) {
   const [value, setValue] = useState(reopened ?? body);
   const [savedBody, setSavedBody] = useState(body);
@@ -32,6 +41,9 @@ export function useAutosave({
 
   const text = useRef(value);
   const saved = useRef(body);
+  const key = useRef("");
+  key.current ||= noteKey ?? newNoteKey();
+  const pending = useRef(0);
   const typed = useRef(reopened !== undefined);
   const dropped = useRef(false);
   const mounted = useRef(true);
@@ -45,8 +57,9 @@ export function useAutosave({
     let active = true;
     void readDraft(articleId, firstPlace).then((draft) => {
       if (!active || !draft || typed.current) return;
-      text.current = draft;
-      setValue(draft);
+      key.current = draft.key;
+      text.current = draft.text;
+      setValue(draft.text);
     });
     return () => {
       active = false;
@@ -60,21 +73,39 @@ export function useAutosave({
   const flush = useCallback(() => {
     window.clearTimeout(timer.current);
     const wanted = text.current.trim();
-    if (dropped.current || !wanted || wanted === saved.current.trim()) return;
+    if (
+      dropped.current ||
+      !wanted ||
+      (!pending.current && wanted === saved.current.trim())
+    )
+      return;
     if (mounted.current) {
       setState("saving");
       setError(null);
     }
-    chain.current = chain.current.then(async () => {
+    pending.current++;
+    const store = async () => {
       const next = text.current.trim() || wanted;
-      if (dropped.current || next === saved.current.trim()) return;
+      if (dropped.current) return;
+      const draft = { text: next, key: key.current };
+      if (!typed.current) {
+        const { articleId } = latest.current;
+        const kept = await readDraft(articleId, firstPlace);
+        if (kept?.key !== draft.key || kept.text.trim() !== next) {
+          if (mounted.current) setState("idle");
+          return;
+        }
+      }
       try {
-        await latest.current.save(next);
+        if (next !== saved.current.trim())
+          await latest.current.save(next, draft.key);
         saved.current = next;
         const settled = text.current.trim() === next;
         if (settled) {
-          void clearDraft(latest.current.articleId, firstPlace);
-          void clearDraft(latest.current.articleId, latest.current.place);
+          const { articleId, place } = latest.current;
+          void clearSavedDraft(articleId, firstPlace, draft);
+          if (place !== firstPlace)
+            void clearSavedDraft(articleId, place, draft);
         }
         if (!mounted.current) return;
         setSavedBody(next);
@@ -85,13 +116,16 @@ export function useAutosave({
           reason instanceof Error
             ? reason.message
             : "Could not save your note.";
-        const draft = text.current || next;
+        draft.text = text.current || next;
         void writeDraft(latest.current.articleId, latest.current.place, draft);
         if (mounted.current) {
           setState("error");
           setError(message);
         } else latest.current.onFailedAfterClose?.(draft, message);
       }
+    };
+    chain.current = chain.current.then(store).finally(() => {
+      pending.current--;
     });
   }, [firstPlace]);
 
@@ -111,7 +145,7 @@ export function useAutosave({
     setValue(next);
     setError(null);
     setState((current) => (current === "saving" ? current : "idle"));
-    void writeDraft(articleId, place, next);
+    void writeDraft(articleId, place, { text: next, key: key.current });
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(flush, 700);
   };

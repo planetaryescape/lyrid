@@ -19,7 +19,7 @@ type Locator = {
   paragraphHash?: string | null;
   paragraphIndex?: number | null;
 };
-function fold(value: string, offsets?: number[]) {
+function fold(value: string, offsets?: number[], keepCase = false) {
   let result = "";
   let gap = false;
   for (let i = 0; i < value.length; i++) {
@@ -44,12 +44,15 @@ function fold(value: string, offsets?: number[]) {
     if (char === "“" || char === "”") char = '"';
     if (char === "‘" || char === "’") char = "'";
     if ("‐‑‒–—−".includes(char)) char = "-";
-    const lower = char.toLowerCase();
+    const lower = keepCase ? char : char.toLowerCase();
     result += lower.length === 1 ? lower : char;
     offsets?.push(i);
   }
   return result;
 }
+
+const visible = (element: Element) =>
+  element.checkVisibility({ checkVisibilityCSS: true });
 
 type Piece = {
   node: Text;
@@ -104,8 +107,9 @@ export class PageText {
   private readonly offsets: number[] = [];
   private readonly pieces: Piece[] = [];
   private readonly paragraphs: Paragraph[] = [];
+  private readonly unseen = new Set<Element>();
 
-  constructor(root: Element) {
+  constructor(private readonly root: Element) {
     let text = "";
     let previous: Element | null = null;
     let gap = false;
@@ -129,11 +133,10 @@ export class PageText {
     );
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       if (!(node instanceof Text) || !node.parentElement) continue;
-      if (
-        node.parentElement.checkVisibility &&
-        !node.parentElement.checkVisibility({ checkVisibilityCSS: true })
-      )
+      if (!visible(node.parentElement)) {
+        this.unseen.add(node.parentElement);
         continue;
+      }
       const current = node.parentElement.closest(block) ?? root;
       let cursor = 0;
       for (const found of node.data.matchAll(/\S+/g)) {
@@ -156,6 +159,12 @@ export class PageText {
     }
     this.text = text;
     this.folded = fold(text, this.offsets);
+  }
+
+  stale() {
+    if (this.root !== articleRoot()) return true;
+    for (const element of this.unseen) if (visible(element)) return true;
+    return false;
   }
 
   private quote(start: number, end: number): SelectionQuote {
@@ -278,13 +287,17 @@ export class PageText {
       anchors.map(async (anchor, index) => {
         const quote = quotes[index] ?? "";
         const starts = hits.get(quote) ?? [];
-        const exact = starts.filter(
-          (start) =>
-            this.text.slice(
-              this.offsets[start],
-              this.offsets[start + quote.length - 1]! + 1,
-            ) === anchor.text,
-        );
+        const printed = (start: number) =>
+          this.text.slice(
+            this.offsets[start],
+            this.offsets[start + quote.length - 1]! + 1,
+          );
+        const exact = starts.filter((start) => printed(start) === anchor.text);
+        const sure =
+          starts.length === 1 &&
+          (quote.length >= 24 ||
+            fold(printed(starts[0]!), undefined, true) ===
+              fold(anchor.text, undefined, true));
         const positions = indices.get(quote);
         if (positions && starts.length < positions.size) return [];
         const choices: { start: number; paragraph: number }[] = [];
@@ -302,25 +315,24 @@ export class PageText {
             continue;
           const record = this.paragraphs[paragraph];
           if (!record) continue;
-          if (starts.length !== 1) {
+          if (!sure) {
             if (!anchor.paragraphHash || !crypto.subtle) continue;
             record.hash ??= hash(this.text.slice(record.start, record.end));
           }
           choices.push({ start, paragraph });
         }
-        const options =
-          starts.length === 1
-            ? choices
-            : (
-                await Promise.all(
-                  choices.map(async (choice) =>
-                    (await this.paragraphs[choice.paragraph]?.hash) ===
-                    anchor.paragraphHash
-                      ? choice
-                      : null,
-                  ),
-                )
-              ).filter((c) => c !== null);
+        const options = sure
+          ? choices
+          : (
+              await Promise.all(
+                choices.map(async (choice) =>
+                  (await this.paragraphs[choice.paragraph]?.hash) ===
+                  anchor.paragraphHash
+                    ? choice
+                    : null,
+                ),
+              )
+            ).filter((c) => c !== null);
         if (options.length === 1 && anchor.paragraphIndex != null) {
           const old = known.get(anchor.paragraphIndex);
           const position = options[0]!.paragraph;
@@ -403,6 +415,12 @@ export function pageText() {
   }
   cached ??= new PageText(articleRoot());
   return cached;
+}
+
+export function textRevealed() {
+  if (!cached?.stale()) return false;
+  cached = undefined;
+  return true;
 }
 
 export function readSelection(): SelectionRead {

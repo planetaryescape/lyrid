@@ -17,17 +17,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PanelTab, ReadingSession } from "../bridge";
 import {
   conversationFull,
-  keepItem,
   prepareAskTurns,
   ReadingApiError,
-  removeKept,
   streamAsk,
 } from "./api";
-import {
-  clientKeyOwner,
-  readArticleConversation,
-  writeArticleConversation,
-} from "./drafts";
+import { readArticleConversation, writeArticleConversation } from "./drafts";
 import {
   answerModeLabel,
   capitalize,
@@ -54,9 +48,15 @@ import {
   Skeleton,
   UndoBar,
   useDraft,
-  useDraftClientKey,
 } from "./ui";
 import { saveLabel, useAutosave } from "./use-autosave";
+import {
+  type AnswerInput,
+  answered,
+  answerKey,
+  keptFor,
+  useKeeper,
+} from "./use-keeper";
 import type { ReadingController } from "./use-reading-session";
 
 type NoteFilter = "all" | "mine" | "margin" | "kept";
@@ -87,6 +87,16 @@ const TABS: { id: PanelTab; label: string }[] = [
   { id: "ask", label: "Ask" },
   { id: "notes", label: "Notes" },
 ];
+
+function articleInput(answerId: string, turns: Turn[]): AnswerInput {
+  const question = turns.find((turn) => turn.role === "user")?.content;
+  return {
+    answerId,
+    mode: "article",
+    ...(question ? { question } : {}),
+    turns,
+  };
+}
 
 function InlineNoteEditor({
   articleId,
@@ -213,14 +223,8 @@ export function PanelView({
     crypto.randomUUID(),
   );
   const [askTurns, setAskTurns] = useState<Turn[]>([]);
-  const [askKeptId, setAskKeptId] = useState<string | null>(null);
   const [askLoaded, setAskLoaded] = useState(false);
   const [askStreaming, setAskStreaming] = useState(false);
-  const [askKeeping, setAskKeeping] = useState(false);
-  const [askKeepError, setAskKeepError] = useState<{
-    message: string;
-    removing: boolean;
-  } | null>(null);
   const [askCopyError, setAskCopyError] = useState(false);
   const [askError, setAskError] = useState<{
     message: string;
@@ -232,12 +236,8 @@ export function PanelView({
   );
   const askAbortRef = useRef<AbortController | null>(null);
   const askEpochRef = useRef(0);
-  const askStreamingRef = useRef(askStreaming);
-  askStreamingRef.current = askStreaming;
   const askTurnsRef = useRef(askTurns);
   askTurnsRef.current = askTurns;
-  const askKeptIdRef = useRef(askKeptId);
-  askKeptIdRef.current = askKeptId;
   const askAnswerIdRef = useRef(askAnswerId);
   askAnswerIdRef.current = askAnswerId;
   const askScrollRef = useRef<HTMLDivElement>(null);
@@ -245,14 +245,8 @@ export function PanelView({
   const [noteFilter, setNoteFilter] = useState<NoteFilter>("all");
   const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
   const [addingNote, setAddingNote] = useState(false);
-  const [newNoteDraft, updateNewNoteDraft, clearNewNoteDraft] = useDraft(
-    session.articleId,
-    "panel:new-note",
-  );
-  const newNoteKey = useDraftClientKey(
-    clientKeyOwner(session),
-    "panel:new-note",
-  );
+  const [newNoteDraft, updateNewNoteDraft, clearNewNoteDraft, draftNoteKey] =
+    useDraft(session.articleId, "panel:new-note");
   const [savingNewNote, setSavingNewNote] = useState(false);
   const [newNoteError, setNewNoteError] = useState<string | null>(null);
   const newNoteRef = useRef<HTMLTextAreaElement>(null);
@@ -260,11 +254,7 @@ export function PanelView({
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [inlineEditDirty, setInlineEditDirty] = useState(false);
   const [openKeptId, setOpenKeptId] = useState<string | null>(null);
-  const [removingKeptId, setRemovingKeptId] = useState<string | null>(null);
-  const [keptRowError, setKeptRowError] = useState<{
-    id: string;
-    message: string;
-  } | null>(null);
+  const [keptCopyErrorId, setKeptCopyErrorId] = useState<string | null>(null);
   const [openOffPageId, setOpenOffPageId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -275,7 +265,6 @@ export function PanelView({
         if (!active || !saved) return;
         setAskAnswerId(saved.answerId);
         setAskTurns(saved.turns);
-        setAskKeptId(saved.keptId);
       })
       .finally(() => {
         if (active) setAskLoaded(true);
@@ -290,18 +279,9 @@ export function PanelView({
     if (!askLoaded || askStreaming) return;
     void writeArticleConversation(
       session.articleId,
-      askTurns.length > 0
-        ? { answerId: askAnswerId, turns: askTurns, keptId: askKeptId }
-        : null,
+      askTurns.length > 0 ? { answerId: askAnswerId, turns: askTurns } : null,
     );
-  }, [
-    askAnswerId,
-    askKeptId,
-    askLoaded,
-    askStreaming,
-    askTurns,
-    session.articleId,
-  ]);
+  }, [askAnswerId, askLoaded, askStreaming, askTurns, session.articleId]);
 
   useEffect(() => {
     postToPage({
@@ -369,40 +349,9 @@ export function PanelView({
     tabRefs.current[target.id]?.focus();
   };
 
-  const storeArticleAsk = useCallback(async () => {
-    const answerId = askAnswerIdRef.current;
-    const current = () => askAnswerIdRef.current === answerId;
-    setAskKeeping(true);
-    setAskKeepError(null);
-    try {
-      let turns: Turn[];
-      do {
-        turns = askTurnsRef.current;
-        const question = turns.find((t) => t.role === "user")?.content;
-        const saved = await keepItem(session, {
-          answerId,
-          mode: "article",
-          ...(question ? { question } : {}),
-          turns,
-        });
-        ctrl.addKeptToState(saved);
-        if (!current()) return;
-        askKeptIdRef.current = saved.id;
-        setAskKeptId(saved.id);
-      } while (!askStreamingRef.current && askTurnsRef.current !== turns);
-    } catch (error) {
-      if (!ctrl.handleApiError(error, session.readUrl) && current())
-        setAskKeepError({
-          removing: false,
-          message:
-            error instanceof Error
-              ? error.message
-              : "Could not keep that answer.",
-        });
-    } finally {
-      if (current()) setAskKeeping(false);
-    }
-  }, [ctrl, session]);
+  const keeper = useKeeper(session, ctrl);
+  const askKept = Boolean(keptFor(reading.kept, askAnswerId));
+  const askKeeping = keeper.status(askAnswerId);
 
   const runArticleAsk = useCallback(
     async (questionText?: string, retry = false) => {
@@ -420,13 +369,23 @@ export function PanelView({
       setAskTurns(nextTurns);
       setAskStreaming(true);
       setAskError(null);
-      setAskKeepError(null);
+      const answerId = askAnswerIdRef.current;
       requestAnimationFrame(() => {
         const el = askScrollRef.current;
         if (el) el.scrollTop = el.scrollHeight;
       });
 
       let accumulated = "";
+      const conversation = () =>
+        nextTurns.map((turn, i) =>
+          i === nextTurns.length - 1
+            ? { role: "assistant" as const, content: accumulated }
+            : turn,
+        );
+      const storeIfKept = () => {
+        if (accumulated.trim())
+          keeper.follow(articleInput(answerId, conversation()));
+      };
       try {
         await streamAsk(
           session,
@@ -454,23 +413,15 @@ export function PanelView({
           },
         );
         if (askEpochRef.current !== epoch) return;
-        const completed = nextTurns.map((t, i) =>
-          i === nextTurns.length - 1
-            ? { role: "assistant" as const, content: accumulated }
-            : t,
-        );
-        askTurnsRef.current = completed;
-        askStreamingRef.current = false;
-        setAskTurns(completed);
+        setAskTurns(conversation());
         setAskStreaming(false);
         ctrl.announce("Answer ready");
-        if (askKeptIdRef.current) void storeArticleAsk();
+        storeIfKept();
       } catch (error) {
         if (askEpochRef.current !== epoch) return;
         setAskStreaming(false);
         if (error instanceof DOMException && error.name === "AbortError") {
-          askStreamingRef.current = false;
-          if (askKeptIdRef.current && accumulated) void storeArticleAsk();
+          storeIfKept();
           return;
         }
         if (ctrl.handleApiError(error, session.readUrl)) return;
@@ -486,56 +437,12 @@ export function PanelView({
         if (askAbortRef.current === controller) askAbortRef.current = null;
       }
     },
-    [ctrl, session, storeArticleAsk],
+    [ctrl, keeper, session],
   );
 
-  const toggleKeepArticleAsk = async () => {
-    if (askStreaming || askKeeping || askTurns.length === 0) return;
-    if (!askKeptId) return storeArticleAsk();
-    const current = () => askAnswerIdRef.current === askAnswerId;
-    setAskKeeping(true);
-    setAskKeepError(null);
-    try {
-      await removeKept(session, askKeptId);
-      ctrl.removeKeptFromState(askKeptId);
-      if (current()) setAskKeptId(null);
-    } catch (error) {
-      if (!ctrl.handleApiError(error, session.readUrl) && current())
-        setAskKeepError({
-          removing: true,
-          message:
-            error instanceof Error
-              ? error.message
-              : "Could not remove that answer.",
-        });
-    } finally {
-      if (current()) setAskKeeping(false);
-    }
-  };
-
-  const handleRemoveKept = async (kept: KeptAnswer) => {
-    if (removingKeptId === kept.id) return;
-    setRemovingKeptId(kept.id);
-    setKeptRowError(null);
-    ctrl.removeKeptFromState(kept.id);
-    try {
-      await removeKept(session, kept.id);
-      if (openKeptId === kept.id) setOpenKeptId(null);
-      if (askKeptId === kept.id) setAskKeptId(null);
-    } catch (error) {
-      ctrl.addKeptToState(kept);
-      if (!ctrl.handleApiError(error, session.readUrl)) {
-        setKeptRowError({
-          id: kept.id,
-          message:
-            error instanceof Error
-              ? error.message
-              : "Could not remove that kept answer.",
-        });
-      }
-    } finally {
-      setRemovingKeptId(null);
-    }
+  const keepArticleAsk = (keep: boolean) => {
+    if (keep) keeper.keep(articleInput(askAnswerId, answered(askTurns)));
+    else keeper.remove(askAnswerId);
   };
 
   const submitNewArticleNote = async () => {
@@ -544,10 +451,8 @@ export function PanelView({
     setSavingNewNote(true);
     setNewNoteError(null);
     try {
-      const clientKey = await newNoteKey.getKey();
-      await ctrl.addReadingNote(trimmed, clientKey);
+      await ctrl.addReadingNote(trimmed, draftNoteKey());
       clearNewNoteDraft();
-      await newNoteKey.rotateKey();
       setAddingNote(false);
     } catch (error) {
       setNewNoteError(
@@ -1072,14 +977,12 @@ export function PanelView({
                   />
                 )}
 
-                {askKeepError && (
+                {askKeeping.failure && (
                   <InlineError
-                    message={askKeepError.message}
+                    message={askKeeping.failure.message}
                     action="Try again"
                     onAction={() =>
-                      void (askKeepError.removing
-                        ? toggleKeepArticleAsk()
-                        : storeArticleAsk())
+                      keepArticleAsk(!askKeeping.failure?.removing)
                     }
                   />
                 )}
@@ -1101,9 +1004,9 @@ export function PanelView({
                   ) : (
                     <>
                       <KeepBtn
-                        kept={Boolean(askKeptId)}
-                        disabled={askKeeping || !askTranscript}
-                        onClick={() => void toggleKeepArticleAsk()}
+                        kept={askKept}
+                        disabled={askKeeping.busy || !askTranscript}
+                        onClick={() => keepArticleAsk(!askKept)}
                         thing="answer"
                       />
                       <button
@@ -1125,10 +1028,7 @@ export function PanelView({
                         className="text-btn text-btn-muted"
                         onClick={() => {
                           setAskTurns([]);
-                          setAskKeptId(null);
-                          setAskKeeping(false);
                           setAskError(null);
-                          setAskKeepError(null);
                           setAskAnswerId(crypto.randomUUID());
                         }}
                       >
@@ -1334,6 +1234,8 @@ export function PanelView({
                       editingNoteId === item.rawNote?.id;
                     const isExpandedKept =
                       Boolean(item.rawKept) && openKeptId === item.rawKept?.id;
+                    const keptStatus =
+                      item.rawKept && keeper.status(answerKey(item.rawKept));
                     const keptTranscript = item.rawKept
                       ? item.rawKept.turns
                           .filter((t) => t.role === "assistant")
@@ -1416,18 +1318,21 @@ export function PanelView({
                                     ),
                                   )}
                                 </div>
-                                {keptRowError?.id === item.rawKept.id && (
-                                  <InlineError message={keptRowError.message} />
+                                {keptStatus?.failure && (
+                                  <InlineError
+                                    message={keptStatus.failure.message}
+                                  />
+                                )}
+                                {keptCopyErrorId === item.rawKept.id && (
+                                  <InlineError message="Could not copy answer." />
                                 )}
                                 <div className="panel-kept-actions">
                                   <button
                                     type="button"
                                     className="text-btn text-btn-flush"
-                                    disabled={
-                                      removingKeptId === item.rawKept.id
-                                    }
+                                    disabled={keptStatus?.busy}
                                     onClick={() =>
-                                      void handleRemoveKept(item.rawKept!)
+                                      keeper.remove(answerKey(item.rawKept!))
                                     }
                                   >
                                     Remove
@@ -1436,10 +1341,7 @@ export function PanelView({
                                     text={keptTranscript}
                                     label="Copy kept answer"
                                     onError={() =>
-                                      setKeptRowError({
-                                        id: item.rawKept!.id,
-                                        message: "Could not copy answer.",
-                                      })
+                                      setKeptCopyErrorId(item.rawKept!.id)
                                     }
                                   />
                                 </div>

@@ -1,11 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import {
-  clearDraft,
+  clearSavedDraft,
   passageDraftPlace,
   readArticleConversation,
   readDraft,
-  readOrCreateClientKey,
-  resetClientKey,
   type SessionStorageArea,
   writeArticleConversation,
   writeDraft,
@@ -27,7 +25,7 @@ function fakeSessionStorage(): SessionStorageArea {
 }
 
 describe("reading frame draft survival", () => {
-  test("preserves unsent drafts, passage keys, retry client keys, and article conversations across reopen", async () => {
+  test("preserves unsent drafts with their save key, and article conversations, across reopen", async () => {
     const storage = fakeSessionStorage();
     const placeA = passageDraftPlace({
       text: "quiet margin",
@@ -44,33 +42,20 @@ describe("reading frame draft survival", () => {
     expect(placeA).toBe(placeSame);
     expect(placeA).not.toBe(placeOther);
 
-    await writeDraft("art_1", placeA, "Unsent passage note", storage);
-    expect(await readDraft("art_1", placeSame, storage)).toBe(
-      "Unsent passage note",
-    );
+    const draft = { text: "Unsent passage note", key: "key_1" };
+    await writeDraft("art_1", placeA, draft, storage);
+    expect(await readDraft("art_1", placeSame, storage)).toEqual(draft);
 
-    const k1 = await readOrCreateClientKey(
-      "art_1",
-      "margin-reply:m_2",
-      storage,
-    );
-    const kRetry = await readOrCreateClientKey(
-      "art_1",
-      "margin-reply:m_2",
-      storage,
-    );
-    expect(kRetry).toBe(k1);
-    const kNext = await resetClientKey("art_1", "margin-reply:m_2", storage);
-    expect(kNext).not.toBe(k1);
-
-    await clearDraft("art_1", placeA, storage);
-    expect(await readDraft("art_1", placeSame, storage)).toBe("");
+    const older = { ...draft, text: "Unsent" };
+    await clearSavedDraft("art_1", placeA, older, storage);
+    expect(await readDraft("art_1", placeSame, storage)).toEqual(draft);
+    await clearSavedDraft("art_1", placeA, draft, storage);
+    expect(await readDraft("art_1", placeSame, storage)).toBeNull();
 
     await writeArticleConversation(
       "art_1",
       {
         answerId: "ans_1",
-        keptId: null,
         turns: [
           { role: "user", content: "What is the strongest assumption?" },
           { role: "assistant", content: "That teams stay small ¶4." },

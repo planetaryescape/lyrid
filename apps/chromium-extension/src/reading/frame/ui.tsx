@@ -2,10 +2,10 @@ import { ArrowUp, Check, Copy, X } from "lucide-react";
 import type { ComponentType, ReactNode, RefObject } from "react";
 import { useEffect, useRef, useState } from "react";
 import {
-  clearDraft,
+  clearSavedDraft,
+  type Draft,
+  newNoteKey,
   readDraft,
-  readOrCreateClientKey,
-  resetClientKey,
   writeDraft,
 } from "./drafts";
 
@@ -343,50 +343,31 @@ export function Composer({
 
 export function useDraft(articleId: string, place: string) {
   const [value, setValue] = useState("");
+  const draft = useRef<Draft>({ text: "", key: newNoteKey() });
+  const typed = useRef(false);
   useEffect(() => {
     let active = true;
     void readDraft(articleId, place).then((saved) => {
-      if (active && saved) setValue(saved);
+      if (!active || !saved || typed.current) return;
+      draft.current = saved;
+      setValue(saved.text);
     });
     return () => {
       active = false;
     };
   }, [articleId, place]);
-  const update = (next: string) => {
-    setValue(next);
-    void writeDraft(articleId, place, next);
+  const update = (text: string) => {
+    typed.current = true;
+    draft.current = { ...draft.current, text };
+    setValue(text);
+    void writeDraft(articleId, place, draft.current);
   };
   const clear = () => {
+    void clearSavedDraft(articleId, place, draft.current);
+    draft.current = { text: "", key: newNoteKey() };
     setValue("");
-    void clearDraft(articleId, place);
   };
-  return [value, update, clear, setValue] as const;
-}
-
-export function useDraftClientKey(owner: string, place: string) {
-  const keyRef = useRef<string | null>(null);
-  useEffect(() => {
-    let active = true;
-    keyRef.current = null;
-    void readOrCreateClientKey(owner, place).then((k) => {
-      if (active) keyRef.current = k;
-    });
-    return () => {
-      active = false;
-    };
-  }, [owner, place]);
-  const getKey = async () => {
-    if (keyRef.current) return keyRef.current;
-    const k = await readOrCreateClientKey(owner, place);
-    keyRef.current = k;
-    return k;
-  };
-  const rotateKey = async () => {
-    const k = await resetClientKey(owner, place);
-    keyRef.current = k;
-    return k;
-  };
-  return { getKey, rotateKey };
+  return [value, update, clear, () => draft.current.key] as const;
 }
 
 export function autoSize(el: HTMLTextAreaElement, max: number) {

@@ -3,6 +3,7 @@ import type {
   MarginNote,
   Reading,
   ReadingNote,
+  Turn,
 } from "@lyrid/capture/reading";
 import {
   useCallback,
@@ -15,25 +16,25 @@ import {
 import type { ReadingSession, Rect } from "../bridge";
 import { AnswerCard, type LiveAnswerState } from "./AnswerCard";
 import {
-  keepItem,
   prepareAskTurns,
   ReadingApiError,
   recordLookup,
-  removeKept,
   streamAsk,
 } from "./api";
-import {
-  clientKeyOwner,
-  passageDraftPlace,
-  readOrCreateClientKey,
-  resetClientKey,
-} from "./drafts";
+import { type Draft, newNoteKey, passageDraftPlace } from "./drafts";
 import { answerModeLabel, kindLabel, kindOf, plainNote } from "./kinds";
 import { MarginNoteCard } from "./MarginNoteCard";
 import { type LayoutNote, layoutMargin, type Placement } from "./margin-layout";
 import { type LiveNewNote, ReaderNoteCard } from "./ReaderNoteCard";
 import { standaloneNotes } from "./sync";
 import { PencilWave, UndoBar } from "./ui";
+import {
+  type AnswerInput,
+  answered,
+  answerKey,
+  keptFor,
+  useKeeper,
+} from "./use-keeper";
 import type { ReadingController } from "./use-reading-session";
 
 type MarginEntry =
@@ -67,7 +68,7 @@ function anchorOf(entry: MarginEntry, tops: Record<string, number | null>) {
 function keptToAnswerState(kept: KeptAnswer, top: number): LiveAnswerState {
   return {
     id: `kept:${kept.id}`,
-    answerId: kept.answerId,
+    answerId: answerKey(kept),
     mode: kept.mode,
     passage: kept.anchor ? { text: kept.anchor.text } : null,
     sentence: "",
@@ -76,9 +77,18 @@ function keptToAnswerState(kept: KeptAnswer, top: number): LiveAnswerState {
     turns: [...kept.turns],
     error: null,
     errorCode: null,
-    keepError: null,
-    keptId: kept.id,
-    keeping: false,
+  };
+}
+
+function answerInput(answer: LiveAnswerState, turns: Turn[]): AnswerInput {
+  const { answerId, mode, passage } = answer;
+  const asked = turns[0]?.role === "user" && turns[0];
+  return {
+    answerId,
+    mode,
+    ...(passage ? { passage } : {}),
+    ...(asked ? { question: asked.content } : {}),
+    turns,
   };
 }
 
@@ -127,8 +137,6 @@ export function MarginView({
   const lastOpenSeq = useRef(0);
   const lastStartSeq = useRef(0);
   const openedByKeyboard = useRef<string | null>(null);
-  const keptRef = useRef(reading.kept);
-  keptRef.current = reading.kept;
   const placementsRef = useRef(placements);
   placementsRef.current = placements;
 
@@ -145,47 +153,10 @@ export function MarginView({
     [setLiveAnswers],
   );
 
-  const storeAnswer = useCallback(
-    async (id: string) => {
-      const read = () => liveAnswersRef.current.find((a) => a.id === id);
-      let target = read();
-      changeAnswer(id, { keeping: true, keepError: null });
-      try {
-        while (target) {
-          const { turns, mode, passage } = target;
-          const answerId = target.answerId ?? crypto.randomUUID();
-          const asked = turns[0]?.role === "user" && turns[0];
-          const saved = await keepItem(session, {
-            answerId,
-            mode,
-            ...(passage ? { passage } : {}),
-            ...(asked ? { question: asked.content } : {}),
-            turns,
-          });
-          ctrl.addKeptToState(saved);
-          changeAnswer(id, {
-            answerId: saved.answerId ?? answerId,
-            keptId: saved.id,
-          });
-          const now = read();
-          target =
-            now?.phase === "done" && now.turns !== turns ? now : undefined;
-        }
-        changeAnswer(id, { keeping: false });
-      } catch (error) {
-        changeAnswer(id, {
-          keeping: false,
-          removeFailed: false,
-          keepError:
-            error instanceof Error
-              ? error.message
-              : "Could not keep that answer.",
-        });
-        ctrl.handleApiError(error, session.readUrl);
-      }
-    },
-    [changeAnswer, ctrl, session],
-  );
+  const keeper = useKeeper(session, ctrl, (answerId, message) => {
+    if (!liveAnswersRef.current.some((a) => a.answerId === answerId))
+      ctrl.showNotice(message);
+  });
 
   const runAnswerStream = useCallback(
     async (answerIdKey: string, questionText?: string, retry = false) => {
@@ -212,17 +183,22 @@ export function MarginView({
                 turns: nextTurns,
                 error: null,
                 errorCode: null,
-                keepError: null,
               }
             : item,
         ),
       );
 
-      const storeIfKept = () => {
-        if (liveAnswersRef.current.find((a) => a.id === answerIdKey)?.keptId)
-          void storeAnswer(answerIdKey);
-      };
       let accumulated = "";
+      const conversation = () =>
+        nextTurns.map((turn, i) =>
+          i === nextTurns.length - 1
+            ? { role: "assistant" as const, content: accumulated }
+            : turn,
+        );
+      const storeIfKept = () => {
+        if (accumulated.trim())
+          keeper.follow(answerInput(target, conversation()));
+      };
       try {
         await streamAsk(
           session,
@@ -255,11 +231,7 @@ export function MarginView({
           },
         );
         if (streamEpochs.current.get(answerIdKey) !== epoch) return;
-        const completedTurns = nextTurns.map((t, i) =>
-          i === nextTurns.length - 1
-            ? { role: "assistant" as const, content: accumulated }
-            : t,
-        );
+        const completedTurns = conversation();
         setLiveAnswers((prev) =>
           prev.map((item) =>
             item.id === answerIdKey
@@ -280,7 +252,7 @@ export function MarginView({
         if (streamEpochs.current.get(answerIdKey) !== epoch) return;
         if (error instanceof DOMException && error.name === "AbortError") {
           changeAnswer(answerIdKey, { phase: "done" });
-          if (accumulated) storeIfKept();
+          storeIfKept();
           return;
         }
         if (ctrl.handleApiError(error, session.readUrl)) return;
@@ -308,7 +280,7 @@ export function MarginView({
         }
       }
     },
-    [changeAnswer, ctrl, session, storeAnswer, setLiveAnswers],
+    [changeAnswer, ctrl, keeper, session, setLiveAnswers],
   );
 
   useEffect(() => {
@@ -318,31 +290,6 @@ export function MarginView({
       controllers.clear();
     };
   }, []);
-
-  const toggleKeepAnswer = useCallback(
-    async (id: string) => {
-      const target = liveAnswersRef.current.find((a) => a.id === id);
-      if (!target || target.keeping) return;
-      if (!target.keptId) return storeAnswer(id);
-      changeAnswer(id, { keeping: true, keepError: null });
-      try {
-        await removeKept(session, target.keptId);
-        ctrl.removeKeptFromState(target.keptId);
-        changeAnswer(id, { keptId: null, keeping: false });
-      } catch (error) {
-        changeAnswer(id, {
-          keeping: false,
-          removeFailed: true,
-          keepError:
-            error instanceof Error
-              ? error.message
-              : "Could not remove that answer.",
-        });
-        ctrl.handleApiError(error, session.readUrl);
-      }
-    },
-    [changeAnswer, ctrl, session, storeAnswer],
-  );
 
   const cardTopFor = useCallback(
     (key: string, fallback = 16) => {
@@ -383,7 +330,10 @@ export function MarginView({
       if (closingLive) {
         abortControllers.current.get(closingLive.id)?.abort();
         setLiveAnswers((prev) => prev.filter((a) => a.id !== closingLive.id));
-        if (!closingLive.keptId && closingLive.turns.length > 0) {
+        if (
+          !ctrl.keptRow(closingLive.answerId) &&
+          closingLive.turns.length > 0
+        ) {
           const top = cardTopFor(closingLive.id, closingLive.top);
           const snapshot = {
             ...closingLive,
@@ -396,12 +346,9 @@ export function MarginView({
             "Answer closed",
             () => {
               ctrl.clearUndo();
-              const kept = keptRef.current.find(
-                (k) => k.answerId === snapshot.answerId,
-              );
               setLiveAnswers((prev) => [
                 ...prev.filter((a) => a.id !== snapshot.id),
-                { ...snapshot, keptId: kept?.id ?? null, keeping: false },
+                snapshot,
               ]);
               setOpenKey(snapshot.id);
             },
@@ -415,15 +362,15 @@ export function MarginView({
 
   const openItemByKey = useCallback(
     (key: string) => {
+      if (liveNewNote) {
+        if (key === `note:${liveNewNote.savedNoteId}`) return;
+        setLiveNewNote(null);
+      }
       setReopenedNoteState(null);
       if (key.startsWith("margin:")) {
         ctrl.markMarginViewed(key.slice(7));
         postToPage({ type: "emphasise", id: key });
         setOpenKey(key);
-        return;
-      }
-      if (liveNewNote && key === `note:${liveNewNote.savedNoteId}`) {
-        setOpenKey(liveNewNote.id);
         return;
       }
       if (key.startsWith("note:")) {
@@ -434,18 +381,21 @@ export function MarginView({
       if (key.startsWith("kept:")) {
         const kept = reading.kept.find((k) => k.id === key.slice(5));
         if (!kept) return;
-        setLiveAnswers((prev) =>
-          prev.some((a) => a.id === key || a.keptId === kept.id)
-            ? prev
-            : [...prev, keptToAnswerState(kept, tops[key] ?? 0)],
+        const shown = liveAnswersRef.current.find(
+          (a) => a.answerId === answerKey(kept),
         );
+        if (!shown)
+          setLiveAnswers((prev) => [
+            ...prev,
+            keptToAnswerState(kept, tops[key] ?? 0),
+          ]);
         postToPage({ type: "emphasise", id: key });
-        setOpenKey(key);
+        setOpenKey(shown?.id ?? key);
         return;
       }
       setOpenKey(key);
     },
-    [ctrl, liveNewNote, postToPage, reading.kept, tops, setLiveAnswers],
+    [ctrl, liveNewNote, postToPage, reading.kept, setLiveAnswers, tops],
   );
 
   useEffect(() => {
@@ -463,13 +413,10 @@ export function MarginView({
     if (action === "note") {
       const place = passageDraftPlace(live.passage);
       setLiveAnswers((prev) => prev.filter((a) => a.phase !== "asking"));
-      void readOrCreateClientKey(clientKeyOwner(session), place).then(
-        (clientKey) => {
-          const id = `live-note:${clientKey}`;
-          setLiveNewNote({ id, place, clientKey, live, savedNoteId: null });
-          setOpenKey(id);
-        },
-      );
+      const clientKey = newNoteKey();
+      const id = `live-note:${clientKey}`;
+      setLiveNewNote({ id, place, clientKey, live, savedNoteId: null });
+      setOpenKey(id);
       return;
     }
 
@@ -486,9 +433,6 @@ export function MarginView({
       turns: [],
       error: null,
       errorCode: null,
-      keepError: null,
-      keptId: null,
-      keeping: false,
     };
 
     setLiveNewNote(null);
@@ -498,7 +442,7 @@ export function MarginView({
     ]);
     setOpenKey(id);
     if (action !== "ask") void runAnswerStream(id);
-  }, [clearUndo, runAnswerStream, session, startRequest, setLiveAnswers]);
+  }, [clearUndo, runAnswerStream, startRequest, setLiveAnswers]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -557,17 +501,13 @@ export function MarginView({
       list.push({ key, kind: "note", note });
     }
     const liveEntryIds = new Set(liveAnswers.map((a) => a.id));
-    const liveKeptIds = new Set(
-      liveAnswers
-        .map((a) => a.keptId)
-        .filter((id): id is string => Boolean(id)),
-    );
+    const liveAnswerIds = new Set(liveAnswers.map((a) => a.answerId));
     for (const kept of reading.kept) {
       if (!kept.anchor || kept.marginNoteId) continue;
       const key = `kept:${kept.id}`;
       if (
         liveEntryIds.has(key) ||
-        liveKeptIds.has(kept.id) ||
+        liveAnswerIds.has(answerKey(kept)) ||
         typeof tops[key] !== "number"
       ) {
         continue;
@@ -731,13 +671,13 @@ export function MarginView({
     (info: {
       noteId: string | null;
       liveNew: LiveNewNote | null;
-      draft: string;
+      draft: Draft;
       error: string;
     }) => {
       if (info.noteId) {
         setReopenedNoteState({
           noteId: info.noteId,
-          draft: info.draft,
+          draft: info.draft.text,
           error: info.error,
         });
         const key = `note:${info.noteId}`;
@@ -746,7 +686,8 @@ export function MarginView({
       } else if (info.liveNew) {
         const reopened: LiveNewNote = {
           ...info.liveNew,
-          initialDraft: info.draft,
+          clientKey: info.draft.key,
+          initialDraft: info.draft.text,
           initialError: info.error,
         };
         setLiveNewNote(reopened);
@@ -762,7 +703,6 @@ export function MarginView({
       return (
         <MarginNoteCard
           articleId={session.articleId}
-          keyOwner={clientKeyOwner(session)}
           readUrl={session.readUrl}
           note={entry.note}
           replies={repliesByMargin.get(entry.note.id) ?? []}
@@ -813,8 +753,7 @@ export function MarginView({
           onCreatePassageNote={ctrl.saveNewPassageNote}
           onCreatedNoteId={(newId) => {
             if (entry.kind !== "liveNote") return;
-            const { id, place } = entry.liveNote;
-            void resetClientKey(clientKeyOwner(session), place);
+            const { id } = entry.liveNote;
             setLiveNewNote((cur) =>
               cur?.id === id ? { ...cur, savedNoteId: newId } : cur,
             );
@@ -836,14 +775,19 @@ export function MarginView({
         <AnswerCard
           articleId={session.articleId}
           answer={entry.answer}
+          kept={Boolean(keptFor(reading.kept, entry.answer.answerId))}
+          keeping={keeper.status(entry.answer.answerId)}
           settingsUrl={reading.answers.settingsUrl}
           onSendQuestion={(q) =>
             void runAnswerStream(entry.answer.id, q, false)
           }
           onStop={() => abortControllers.current.get(entry.answer.id)?.abort()}
           onRetry={() => void runAnswerStream(entry.answer.id, undefined, true)}
-          onToggleKeep={() => void toggleKeepAnswer(entry.answer.id)}
-          onRetrySyncKeep={() => void storeAnswer(entry.answer.id)}
+          onToggleKeep={(keep) => {
+            const { answer } = entry;
+            if (keep) keeper.keep(answerInput(answer, answered(answer.turns)));
+            else keeper.remove(answer.answerId);
+          }}
           onClose={() => closeOpenCard(true)}
           onJumpParagraph={ctrl.jumpParagraph}
           onDraftDirty={setDirty}
@@ -978,7 +922,7 @@ export function MarginView({
               "",
           );
         } else if (entry.kind === "liveAnswer") {
-          heading = entry.answer.keptId
+          heading = keptFor(reading.kept, entry.answer.answerId)
             ? `${answerModeLabel(entry.answer.mode)} · kept`
             : answerModeLabel(entry.answer.mode);
           preview = plainNote(

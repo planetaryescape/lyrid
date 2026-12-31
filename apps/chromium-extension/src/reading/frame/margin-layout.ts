@@ -94,7 +94,7 @@ function place(
   openId: string | undefined,
   blocked: readonly Span[],
 ): PlacedGroup[] {
-  let previousBottom = Number.NEGATIVE_INFINITY;
+  let previousBottom = -NOTE_GAP;
   return groups.map((group) => {
     const floor = previousBottom + NOTE_GAP;
     const line = Math.max(group.anchor, floor);

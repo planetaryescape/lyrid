@@ -13,7 +13,6 @@ import {
   InlineError,
   KeepBtn,
   useDraft,
-  useDraftClientKey,
 } from "./ui";
 import { saveLabel, useAutosave } from "./use-autosave";
 
@@ -159,7 +158,6 @@ function EditableReply({
 
 export function MarginNoteCard({
   articleId,
-  keyOwner,
   readUrl,
   note,
   replies,
@@ -175,7 +173,6 @@ export function MarginNoteCard({
   onDraftDirty,
 }: {
   articleId: string;
-  keyOwner: string;
   readUrl: string;
   note: MarginNote;
   replies: ReadingNote[];
@@ -199,8 +196,7 @@ export function MarginNoteCard({
   const prompt = kind?.prompt ?? "Add your thoughts…";
   const replyPlace = `margin-reply:${note.id}`;
 
-  const [draft, updateDraft, clear] = useDraft(articleId, replyPlace);
-  const { getKey, rotateKey } = useDraftClientKey(keyOwner, replyPlace);
+  const [draft, updateDraft, clear, replyKey] = useDraft(articleId, replyPlace);
   const [saving, setSaving] = useState(false);
   const [replyError, setReplyError] = useState<string | null>(null);
   const [keepError, setKeepError] = useState<string | null>(null);
@@ -226,10 +222,8 @@ export function MarginNoteCard({
     setSaving(true);
     setReplyError(null);
     try {
-      const clientKey = await getKey();
-      await onReply(trimmed, clientKey);
+      await onReply(trimmed, replyKey());
       clear();
-      await rotateKey();
     } catch (error) {
       setReplyError(
         error instanceof Error ? error.message : "Could not save your reply.",

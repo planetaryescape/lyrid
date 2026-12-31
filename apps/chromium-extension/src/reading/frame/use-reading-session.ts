@@ -31,6 +31,7 @@ import {
 } from "./api";
 import { sendToPage, subscribeBridge } from "./bridge-client";
 import { buildAnchoredItems, channelName, type FrameSyncMessage } from "./sync";
+import { keptFor } from "./use-keeper";
 import { onWriting, writingElsewhere } from "./writes";
 
 export type FrameGate =
@@ -701,40 +702,58 @@ export function useReadingSession(view: View, hashKey: string) {
     async (note: string, clientKey: string, marginNoteId?: string) => {
       const s = sessionRef.current;
       if (!s) throw new Error("Not connected to Lyrid.");
-      const saved = await createReadingNote(s, {
-        clientKey,
-        note,
-        ...(marginNoteId ? { marginNoteId } : {}),
-      });
-      updateReading((r) => ({
-        ...r,
-        notes: [saved, ...r.notes.filter((n) => n.id !== saved.id)],
-      }));
-      announce("Saved");
-      return saved;
+      try {
+        let saved = await createReadingNote(s, {
+          clientKey,
+          note,
+          ...(marginNoteId ? { marginNoteId } : {}),
+        });
+        if (saved.body.trim() !== note.trim())
+          saved = await updateReadingNote(s, saved.id, note);
+        updateReading((r) => ({
+          ...r,
+          notes: [saved, ...r.notes.filter((n) => n.id !== saved.id)],
+        }));
+        announce("Saved");
+      } catch (error) {
+        handleApiError(error, s.readUrl);
+        throw error;
+      }
     },
-    [announce, updateReading],
+    [announce, handleApiError, updateReading],
   );
 
   const saveNewPassageNote = useCallback(
     async (note: string, clientKey: string, live: LivePassage) => {
       const s = sessionRef.current;
       if (!s) throw new Error("Not connected to Lyrid.");
-      const res = await createPassageNote(s, {
-        text: live.passage.text,
-        prefix: live.passage.prefix,
-        suffix: live.passage.suffix,
-        note,
-        clientKey,
-        ...(live.markId ? { highlightId: live.markId } : {}),
-      });
+      let noteId: string;
+      try {
+        ({ noteId } = await createPassageNote(s, {
+          text: live.passage.text,
+          prefix: live.passage.prefix,
+          suffix: live.passage.suffix,
+          note,
+          clientKey,
+          ...(live.markId ? { highlightId: live.markId } : {}),
+        }).catch(async (error: unknown) => {
+          if (!(error instanceof ReadingApiError) || !error.noteId) throw error;
+          await updateReadingNote(s, error.noteId, note);
+          return { noteId: error.noteId };
+        }));
+      } catch (error) {
+        if (!(error instanceof ReadingApiError && error.status === 422))
+          handleApiError(error, s.readUrl);
+        throw error;
+      }
       await loadReading(s, true);
       announce("Saved");
-      return res.noteId;
+      return noteId;
     },
-    [announce, loadReading],
+    [announce, handleApiError, loadReading],
   );
 
+  const noteEdits = useRef(new Map<string, Promise<void>>());
   const saveEditedNote = useCallback(
     async (noteId: string, text: string) => {
       const s = sessionRef.current;
@@ -746,8 +765,18 @@ export function useReadingSession(view: View, hashKey: string) {
           n.id === noteId ? { ...n, body: text, updatedAt: Date.now() } : n,
         ),
       }));
+      const sent = Promise.resolve(noteEdits.current.get(noteId)).then(() =>
+        updateReadingNote(s, noteId, text),
+      );
+      const settled = sent.then(
+        () => {},
+        () => {},
+      );
+      noteEdits.current.set(noteId, settled);
+      const newest = () => noteEdits.current.get(noteId) === settled;
       try {
-        const updated = await updateReadingNote(s, noteId, text);
+        const updated = await sent;
+        if (!newest()) return;
         updateReading((r) => ({
           ...r,
           notes: r.notes.some((n) => n.id === noteId)
@@ -756,7 +785,7 @@ export function useReadingSession(view: View, hashKey: string) {
         }));
         announce("Saved");
       } catch (error) {
-        if (prevNote)
+        if (prevNote && newest())
           updateReading((r) => ({
             ...r,
             notes: r.notes.map((n) => (n.id === noteId ? prevNote : n)),
@@ -837,6 +866,11 @@ export function useReadingSession(view: View, hashKey: string) {
     [handleApiError, loadReading, updateReading],
   );
 
+  const keptRow = useCallback(
+    (answerId: string) => keptFor(readingRef.current?.kept ?? [], answerId),
+    [],
+  );
+
   const addKeptToState = useCallback(
     (kept: KeptAnswer) =>
       updateReading((r) => ({
@@ -891,6 +925,7 @@ export function useReadingSession(view: View, hashKey: string) {
     saveEditedNote,
     deleteNoteWithUndo,
     startWork,
+    keptRow,
     addKeptToState,
     removeKeptFromState,
     handleApiError,

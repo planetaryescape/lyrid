@@ -22,10 +22,11 @@ import {
   Skeleton,
   useDraft,
 } from "./ui";
+import type { KeepStatus } from "./use-keeper";
 
 export interface LiveAnswerState {
   id: string;
-  answerId: string | null;
+  answerId: string;
   mode: AnswerMode;
   passage: PassageInput | null;
   sentence: string;
@@ -34,10 +35,6 @@ export interface LiveAnswerState {
   turns: Turn[];
   error: string | null;
   errorCode: string | null;
-  keepError: string | null;
-  removeFailed?: boolean;
-  keptId: string | null;
-  keeping: boolean;
 }
 
 const MODE_ICON = {
@@ -51,24 +48,26 @@ const MODE_ICON = {
 export function AnswerCard({
   articleId,
   answer,
+  kept,
+  keeping,
   settingsUrl,
   onSendQuestion,
   onStop,
   onRetry,
   onToggleKeep,
-  onRetrySyncKeep,
   onClose,
   onJumpParagraph,
   onDraftDirty,
 }: {
   articleId: string;
   answer: LiveAnswerState;
+  kept: boolean;
+  keeping: KeepStatus;
   settingsUrl: string;
   onSendQuestion: (question: string) => void;
   onStop: () => void;
   onRetry: () => void;
-  onToggleKeep: () => void;
-  onRetrySyncKeep: () => void;
+  onToggleKeep: (keep: boolean) => void;
   onClose: () => void;
   onJumpParagraph: (paragraphIndex: number) => void;
   onDraftDirty?: (dirty: boolean) => void;
@@ -76,7 +75,7 @@ export function AnswerCard({
   const Icon = MODE_ICON[answer.mode];
   const [draft, updateDraft, clear] = useDraft(
     articleId,
-    `answer:${answer.answerId ?? answer.id}`,
+    `answer:${answer.answerId}`,
   );
   const [copyError, setCopyError] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -117,10 +116,9 @@ export function AnswerCard({
     .join("\n\n");
 
   const streaming = answer.phase === "streaming";
-  const kept = Boolean(answer.keptId);
   const canKeep =
     !streaming &&
-    !answer.keeping &&
+    !keeping.busy &&
     answer.turns.some(
       (t) => t.role === "assistant" && t.content.trim().length > 0,
     );
@@ -199,15 +197,11 @@ export function AnswerCard({
           />
         )}
 
-        {answer.keepError && (
+        {keeping.failure && (
           <InlineError
-            message={answer.keepError}
+            message={keeping.failure.message}
             action="Try again"
-            onAction={
-              answer.keptId && !answer.removeFailed
-                ? onRetrySyncKeep
-                : onToggleKeep
-            }
+            onAction={() => onToggleKeep(!keeping.failure?.removing)}
           />
         )}
 
@@ -229,7 +223,7 @@ export function AnswerCard({
             <KeepBtn
               kept={kept}
               disabled={!canKeep}
-              onClick={onToggleKeep}
+              onClick={() => onToggleKeep(!kept)}
               thing="answer"
             />
           )}

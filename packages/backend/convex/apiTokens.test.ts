@@ -479,7 +479,9 @@ describe("knowing and undoing an extension save", () => {
     const retry = await write(input);
     expect(retry.status).toBe(200);
     expect(await retry.json()).toEqual({ ...receipt, created: false });
-    expect((await write({ ...input, note: "Changed" })).status).toBe(409);
+    const changed = await write({ ...input, note: "Changed" });
+    expect(changed.status).toBe(409);
+    expect(await changed.json()).toMatchObject({ noteId: receipt.noteId });
     const notes = await reader.query(api.userNotes.listByArticle, {
       articleId,
     });

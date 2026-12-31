@@ -19,10 +19,12 @@ import { readAfterWrites, write } from "./writes";
 export class ReadingApiError extends Error {
   readonly status: number;
   readonly code: string;
-  constructor(status: number, code: string, message: string) {
+  readonly noteId?: string;
+  constructor(status: number, code: string, message: string, noteId?: string) {
     super(message);
     this.status = status;
     this.code = code;
+    this.noteId = noteId;
   }
 }
 
@@ -77,6 +79,7 @@ async function call(
         res.status,
         parsed.success.code,
         parsed.success.error,
+        parsed.success.noteId,
       );
     }
   } catch {

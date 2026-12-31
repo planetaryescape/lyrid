@@ -333,12 +333,13 @@ export const createExternalHighlight = internalMutation({
     if (
       previous &&
       (previous.articleId !== article._id ||
-        previous.contentPlain !== note?.body ||
         previous.selectedText !== text ||
         !previous.highlightId ||
         (note?.highlightId && previous.highlightId !== note.highlightId))
     )
       return conflict;
+    if (previous && previous.contentPlain !== note?.body)
+      return { ...conflict, noteId: previous._id };
 
     const requested = previous?.highlightId ?? note?.highlightId;
     let mark: Doc<"highlights"> | null = null;

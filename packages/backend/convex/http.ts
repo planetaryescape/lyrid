@@ -1368,6 +1368,7 @@ http.route({
         return apiJson(409, {
           code: "conflict",
           error: "This request conflicts with a saved mark or note.",
+          noteId: "noteId" in result ? result.noteId : undefined,
         });
       return apiJson(404, {
         code: "not_found",
