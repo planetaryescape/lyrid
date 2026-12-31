@@ -124,6 +124,31 @@ async function connection(ctx: Db, note: Doc<"annotations">) {
     : null;
 }
 
+function answerTurns(turns: Doc<"companionThreads">["turns"]) {
+  return turns.flatMap(({ role, content }) => {
+    const chunks = [];
+    let start = 0;
+    while (content.length - start > 12_000) {
+      let end = start + 12_000;
+      if (/[\uD800-\uDBFF]/.test(content[end - 1])) end--;
+      chunks.push({ role, content: content.slice(start, end) });
+      start = end;
+    }
+    chunks.push({ role, content: content.slice(start) });
+    return chunks;
+  });
+}
+
+function joinTurns(turns: Doc<"companionThreads">["turns"]) {
+  const joined: typeof turns = [];
+  for (const { role, content } of turns) {
+    const last = joined.at(-1);
+    if (role === "assistant" && last?.role === role) last.content += content;
+    else joined.push({ role, content });
+  }
+  return joined;
+}
+
 function presentation(article: Article) {
   const paragraphs = extractParagraphs(articleHtml(article));
   const hash = paragraphHashes(paragraphs);
@@ -260,7 +285,7 @@ function presentation(article: Article) {
             ? await anchor(row.selection, row)
             : null,
         marginNoteId: row.annotation?.id ?? null,
-        turns: threads.answerTurns([
+        turns: answerTurns([
           ...(row.question
             ? [{ role: "user" as const, content: row.question }]
             : []),
@@ -711,12 +736,13 @@ export const change = internalMutation({
         } else {
           const { passage, ...answer } = value;
           const placed = locate(article, passage);
-          const [first, ...rest] = answer.turns;
+          const all = joinTurns(answer.turns);
+          const [first, ...rest] = all;
           const asked =
             rest.length > 0 &&
             first.role === "user" &&
             (answer.question ?? first.content) === first.content;
-          const turns = asked ? rest : answer.turns;
+          const turns = asked ? rest : all;
           const question = asked ? first.content : answer.question;
           if (
             !(await threads.continuesKept(

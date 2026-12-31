@@ -185,19 +185,26 @@ export function useReadingSession(view: View, hashKey: string) {
   );
 
   const showNotice = useCallback((label: string, top?: number) => {
-    if (undoTimer.current !== null) window.clearTimeout(undoTimer.current);
-    const id = `${Date.now()}-${Math.random()}`;
-    setUndo({
-      id,
-      label,
-      top,
-      isError: true,
-      onDismiss: () => setUndo((c) => (c?.id === id ? null : c)),
-    });
-    undoTimer.current = window.setTimeout(() => {
-      undoTimer.current = null;
-      setUndo((c) => (c?.id === id ? null : c));
-    }, 8_000);
+    const show = () => {
+      if (pendingDelete.current) {
+        window.setTimeout(show, 1_000);
+        return;
+      }
+      if (undoTimer.current !== null) window.clearTimeout(undoTimer.current);
+      const id = `${Date.now()}-${Math.random()}`;
+      setUndo({
+        id,
+        label,
+        top,
+        isError: true,
+        onDismiss: () => setUndo((c) => (c?.id === id ? null : c)),
+      });
+      undoTimer.current = window.setTimeout(() => {
+        undoTimer.current = null;
+        setUndo((c) => (c?.id === id ? null : c));
+      }, 8_000);
+    };
+    show();
   }, []);
 
   const executePendingDelete = useCallback(
@@ -208,7 +215,7 @@ export function useReadingSession(view: View, hashKey: string) {
       window.clearTimeout(p.timer);
       const remove = () =>
         deleteReadingNote(p.session, p.note.id).catch((err) => {
-          if (!(err instanceof ReadingApiError && err.status === 404))
+          if (!(err instanceof ReadingApiError && err.code === "not_found"))
             throw err;
         });
       const removeAgain = () =>

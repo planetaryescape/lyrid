@@ -240,6 +240,10 @@ export function PanelView({
   const askEpochRef = useRef(0);
   const askTurnsRef = useRef(askTurns);
   askTurnsRef.current = askTurns;
+  const askKept = Boolean(keptFor(reading.kept, askAnswerId));
+  const askKeeping = keeper.status(askAnswerId);
+  const askUnsaved =
+    askKept && (askKeeping.busy || askKeeping.failure?.removing === false);
   const askAnswerIdRef = useRef(askAnswerId);
   askAnswerIdRef.current = askAnswerId;
   const askScrollRef = useRef<HTMLDivElement>(null);
@@ -266,12 +270,7 @@ export function PanelView({
         const current = !kept || extendsTurns(saved.turns, kept.turns);
         setAskAnswerId(saved.answerId);
         setAskTurns(current ? saved.turns : [...kept.turns]);
-        if (
-          kept &&
-          current &&
-          saved.turns.length > kept.turns.length &&
-          hasAnswer(saved.turns.slice(-1))
-        )
+        if (current && saved.unsaved)
           follow(articleInput(saved.answerId, saved.turns));
       })
       .finally(() => {
@@ -287,9 +286,18 @@ export function PanelView({
     if (!askLoaded || askStreaming) return;
     void writeArticleConversation(
       session.articleId,
-      askTurns.length > 0 ? { answerId: askAnswerId, turns: askTurns } : null,
+      askTurns.length > 0
+        ? { answerId: askAnswerId, turns: askTurns, unsaved: askUnsaved }
+        : null,
     );
-  }, [askAnswerId, askLoaded, askStreaming, askTurns, session.articleId]);
+  }, [
+    askAnswerId,
+    askLoaded,
+    askStreaming,
+    askTurns,
+    askUnsaved,
+    session.articleId,
+  ]);
 
   useEffect(() => {
     postToPage({
@@ -359,9 +367,6 @@ export function PanelView({
     setActiveTab(target.id);
     tabRefs.current[target.id]?.focus();
   };
-
-  const askKept = Boolean(keptFor(reading.kept, askAnswerId));
-  const askKeeping = keeper.status(askAnswerId);
 
   const runArticleAsk = useCallback(
     async (questionText?: string, retry = false) => {

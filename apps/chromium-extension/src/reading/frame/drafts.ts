@@ -76,6 +76,7 @@ export function passageDraftPlace(passage: PassageInput): string {
 export interface StoredArticleConversation {
   answerId: string;
   turns: Turn[];
+  unsaved?: boolean;
 }
 
 function parseDraft(value: unknown): Draft | null {
@@ -195,7 +196,11 @@ export async function readArticleConversation(
         });
       }
     }
-    return { answerId: candidate.answerId, turns };
+    return {
+      answerId: candidate.answerId,
+      turns,
+      unsaved: candidate.unsaved === true,
+    };
   } catch {
     return null;
   }

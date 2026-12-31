@@ -334,6 +334,8 @@ To keep an answer, send `answerId`, `mode` and 1 to 31 `turns` to `POST /kept`. 
 
 To add a follow-up to a kept answer, send the same `answerId` with the whole conversation. Lyrid returns `409 answer_changed` when your turns would replace a follow-up that you did not send, or when they start with a different question. Read the kept answer again, then add your turns to it.
 
+`GET /reading` returns an answer longer than 12,000 characters as several `assistant` turns in a row. Send them back in the same order. Lyrid joins them into one answer when it saves.
+
 ### Handle reading errors
 
 Errors before the stream starts contain `code` and a message in `error`.

@@ -1242,6 +1242,18 @@ describe("reading on the original page", () => {
           said("assistant", `Yes, ${question}`),
         ],
       });
+    const long = "a".repeat(12_500);
+    const parts = [long.slice(0, 12_000), long.slice(12_000)];
+    const explain = (...answers: string[]) =>
+      call("POST", "kept", {
+        answerId: "long",
+        mode: "explain",
+        turns: answers.map((answer) => said("assistant", answer)),
+      });
+    for (const answers of [parts, ["Shorter."]])
+      expect(await (await explain(...answers)).json()).toMatchObject({
+        turns: answers.map((answer) => said("assistant", answer)),
+      });
     expect((await follow("first tab?")).status).toBe(201);
     expect((await follow("second tab?")).status).toBe(409);
     expect(
