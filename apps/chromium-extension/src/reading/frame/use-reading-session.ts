@@ -453,6 +453,15 @@ export function useReadingSession(view: View, hashKey: string) {
       } else if (m.type === "deleting") {
         if (m.on) pendingDeleteIds.current.add(m.noteId);
         else pendingDeleteIds.current.delete(m.noteId);
+        if (pendingDelete.current?.note.id === m.noteId) {
+          window.clearTimeout(pendingDelete.current.timer);
+          pendingDelete.current = null;
+          clearUndo();
+        }
+        if (m.on && readingRef.current) commit(readingRef.current, false);
+      } else if (m.type === "joined") {
+        for (const noteId of pendingDeleteIds.current)
+          broadcast({ type: "deleting", noteId, on: true });
       } else if (m.type === "writing") writingElsewhere(m.busy);
       else if (m.type === "tops" && view !== "margin") setTops(m.tops);
       else if (m.type === "open" && view === "margin") {
@@ -461,11 +470,12 @@ export function useReadingSession(view: View, hashKey: string) {
         void loadReading(sessionRef.current, true);
       }
     };
+    broadcast({ type: "joined" });
     return () => {
       ch.close();
       if (channelRef.current === ch) channelRef.current = null;
     };
-  }, [articleId, broadcast, commit, loadReading, tabId, view]);
+  }, [articleId, broadcast, clearUndo, commit, loadReading, tabId, view]);
 
   useEffect(() => {
     if (view !== "margin" || !reading) return;
@@ -499,7 +509,7 @@ export function useReadingSession(view: View, hashKey: string) {
               ? { ...r, margin: { ...r.margin, status: "writing" } }
               : r,
           );
-        } else if (res.status === "ready") {
+        } else if (res.status !== "none") {
           void loadReading(readySession, true);
         }
       })
@@ -844,11 +854,17 @@ export function useReadingSession(view: View, hashKey: string) {
     [clearUndo, executePendingDelete, markDeleting, showUndo, updateReading],
   );
 
+  const isDeleted = useCallback(
+    (noteId: string | null) =>
+      noteId !== null && pendingDeleteIds.current.has(noteId),
+    [],
+  );
+
   const reportUnsavedNote = useCallback(
     (noteId: string | null, message: string) => {
-      if (!noteId || !pendingDeleteIds.current.has(noteId)) showNotice(message);
+      if (!isDeleted(noteId)) showNotice(message);
     },
-    [showNotice],
+    [isDeleted, showNotice],
   );
 
   const startWork = useCallback(
@@ -864,13 +880,12 @@ export function useReadingSession(view: View, hashKey: string) {
       setPollTimedOut(false);
       try {
         const res = await requestWork(s, kind);
-        if (res.status === "ready") await loadReading(s, true);
-        else if (res.status === "none") {
+        if (res.status === "none") {
           updateReading((r) => ({
             ...r,
             [kind]: { ...r[kind], status: "none" },
           }));
-        }
+        } else if (res.status !== "writing") await loadReading(s, true);
       } catch (error) {
         updateReading((r) =>
           r[kind].status === "writing"
@@ -941,6 +956,7 @@ export function useReadingSession(view: View, hashKey: string) {
     saveNewPassageNote,
     saveEditedNote,
     deleteNoteWithUndo,
+    isDeleted,
     reportUnsavedNote,
     startWork,
     keptRow,

@@ -360,6 +360,7 @@ export function MarginNoteCard({
           <button
             type="button"
             className="icon-btn"
+            disabled={reply.sending}
             onClick={onDismiss}
             aria-label="Dismiss margin note"
             title="Dismiss"

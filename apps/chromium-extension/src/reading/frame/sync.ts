@@ -7,6 +7,7 @@ export type FrameSyncMessage =
   | { type: "tops"; tops: Record<string, number | null> }
   | { type: "open"; id: string }
   | { type: "refetch" }
+  | { type: "joined" }
   | { type: "deleting"; noteId: string; on: boolean }
   | { type: "saved"; note: ReadingNote }
   | { type: "writing"; busy: boolean };

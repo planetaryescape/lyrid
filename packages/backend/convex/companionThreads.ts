@@ -197,6 +197,21 @@ const keptByAnswerId = (
     )
     .first();
 
+export function answerTurns(turns: Doc<"companionThreads">["turns"]) {
+  return turns.flatMap(({ role, content }) => {
+    const chunks = [];
+    let start = 0;
+    while (content.length - start > 12_000) {
+      let end = start + 12_000;
+      if (/[\uD800-\uDBFF]/.test(content[end - 1])) end--;
+      chunks.push({ role, content: content.slice(start, end) });
+      start = end;
+    }
+    chunks.push({ role, content: content.slice(start) });
+    return chunks;
+  });
+}
+
 export async function continuesKept(
   ctx: QueryCtx,
   userId: string,
@@ -212,14 +227,12 @@ export async function continuesKept(
     answerId,
   );
   if (kept?.keptAt === undefined) return true;
-  return kept.turns
-    .slice(0, -1)
-    .every(
-      (turn, index) =>
-        !turns[index] ||
-        (turn.role === turns[index].role &&
-          turn.content === turns[index].content),
-    );
+  return answerTurns(kept.turns.slice(0, -1)).every(
+    (turn, index) =>
+      !turns[index] ||
+      (turn.role === turns[index].role &&
+        turn.content === turns[index].content),
+  );
 }
 
 export async function keepForReader(

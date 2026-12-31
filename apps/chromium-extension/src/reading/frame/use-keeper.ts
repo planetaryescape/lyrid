@@ -39,6 +39,16 @@ export function answered(turns: readonly Turn[]): Turn[] {
   return kept;
 }
 
+export function extendsTurns(local: readonly Turn[], stored: readonly Turn[]) {
+  const turns = answered(local);
+  return stored
+    .slice(0, -1)
+    .every(
+      ({ role, content }, i) =>
+        turns[i]?.role === role && turns[i].content === content,
+    );
+}
+
 function askedInput({ question: _, ...asked }: AnswerInput): AnswerInput {
   const turns = answered(asked.turns);
   const first = turns.find((turn) => turn.role === "user");

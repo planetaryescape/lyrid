@@ -51,7 +51,13 @@ import {
 } from "./ui";
 import { saveLabel, useAutosave } from "./use-autosave";
 import { useDraft } from "./use-draft";
-import { type AnswerInput, answerKey, keptFor, useKeeper } from "./use-keeper";
+import {
+  type AnswerInput,
+  answerKey,
+  extendsTurns,
+  keptFor,
+  useKeeper,
+} from "./use-keeper";
 import type { ReadingController } from "./use-reading-session";
 
 type NoteFilter = "all" | "mine" | "margin" | "kept";
@@ -203,7 +209,7 @@ export function PanelView({
   reading: Reading;
   ctrl: ReadingController;
 }) {
-  const { activeTab, setActiveTab, tops, postToPage } = ctrl;
+  const { activeTab, setActiveTab, tops, postToPage, keptRow } = ctrl;
   const tabRefs = useRef<Record<PanelTab, HTMLButtonElement | null>>({
     summary: null,
     ask: null,
@@ -253,8 +259,13 @@ export function PanelView({
     void readArticleConversation(session.articleId)
       .then((saved) => {
         if (!active || !saved) return;
+        const kept = keptRow(saved.answerId);
         setAskAnswerId(saved.answerId);
-        setAskTurns(saved.turns);
+        setAskTurns(
+          kept && !extendsTurns(saved.turns, kept.turns)
+            ? [...kept.turns]
+            : saved.turns,
+        );
       })
       .finally(() => {
         if (active) setAskLoaded(true);
@@ -263,7 +274,7 @@ export function PanelView({
       active = false;
       askAbortRef.current?.abort();
     };
-  }, [session.articleId]);
+  }, [keptRow, session.articleId]);
 
   useEffect(() => {
     if (!askLoaded || askStreaming) return;
@@ -353,8 +364,9 @@ export function PanelView({
       askAbortRef.current = controller;
       const epoch = ++askEpochRef.current;
 
+      const before = askTurnsRef.current;
       const { history, question, nextTurns } = prepareAskTurns(
-        askTurnsRef.current,
+        before,
         questionText,
         retry,
       );
@@ -413,6 +425,7 @@ export function PanelView({
       } catch (error) {
         if (askEpochRef.current !== epoch) return;
         setAskStreaming(false);
+        if (retry && !accumulated.trim()) setAskTurns(before);
         if (error instanceof DOMException && error.name === "AbortError") {
           storeIfKept();
           return;

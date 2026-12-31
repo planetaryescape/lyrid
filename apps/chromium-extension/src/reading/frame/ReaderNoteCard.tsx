@@ -102,7 +102,7 @@ export function ReaderNoteCard({
         </span>
         <CloseBtn
           onClick={() => {
-            flush();
+            settle();
             onClose();
           }}
           label="Close note"

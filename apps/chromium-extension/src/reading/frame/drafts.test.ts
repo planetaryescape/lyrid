@@ -80,5 +80,15 @@ describe("reading frame draft survival", () => {
     const restored = await readArticleConversation("art_1", storage);
     expect(restored?.turns.length).toBe(2);
     expect(restored?.turns[1]?.content).toBe("That teams stay small ¶4.");
+
+    const newer = {
+      answerId: "ans_1",
+      turns: [{ role: "user" as const, content: "And the weakest?" }],
+    };
+    await writeArticleConversation("art_1", newer, {
+      ...storage,
+      set: () => Promise.reject(new Error("quota")),
+    });
+    expect(await readArticleConversation("art_1", storage)).toEqual(newer);
   });
 });

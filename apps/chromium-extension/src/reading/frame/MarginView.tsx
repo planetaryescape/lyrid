@@ -274,6 +274,8 @@ export function MarginView({
         storeIfKept();
       } catch (error) {
         if (streamEpochs.current.get(answerIdKey) !== epoch) return;
+        if (retry && !accumulated.trim())
+          changeAnswer(answerIdKey, { turns: target.turns });
         if (error instanceof DOMException && error.name === "AbortError") {
           changeAnswer(answerIdKey, { phase: "done" });
           storeIfKept();
@@ -539,7 +541,7 @@ export function MarginView({
     for (const answer of liveAnswers) {
       list.push({ key: answer.id, kind: "liveAnswer", answer });
     }
-    if (liveNewNote) {
+    if (liveNewNote && !ctrl.isDeleted(liveNewNote.savedNoteId)) {
       list.push({
         key: liveNewNote.id,
         kind: "liveNote",
@@ -547,7 +549,15 @@ export function MarginView({
       });
     }
     return list.sort((a, b) => anchorOf(a, tops) - anchorOf(b, tops));
-  }, [keptByMargin, liveAnswers, liveNewNote, reading, repliesByMargin, tops]);
+  }, [
+    ctrl.isDeleted,
+    keptByMargin,
+    liveAnswers,
+    liveNewNote,
+    reading,
+    repliesByMargin,
+    tops,
+  ]);
 
   const arrange = useCallback(() => {
     if (surface.layout === "gutter") {

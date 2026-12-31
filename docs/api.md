@@ -183,7 +183,7 @@ Content-Type: application/json
 
 Use a fresh `clientKey` of up to 128 characters for each note. Send plain text with up to 12,000 characters. The server saves the note and its highlight together. To use an existing mark, include its `highlightId` and the same passage. This preserves an underline.
 
-A new note returns `201` with the mark’s `id`, the `noteId` and the article’s `readUrl`. The `created` flag refers to the mark. Open `{readUrl}?note={noteId}` to show the note. If the reply is lost, retry the same request with the same key. A replay returns `200`. Conflicts return `409`. If only the note text differs from the note saved with that key, the `409` response includes its `noteId`. Send the new text to `PATCH /reading-notes/{id}`. A missing or ambiguous passage returns `422`. For a repeated quote, send enough nearby text to identify the intended copy.
+A new note returns `201` with the mark’s `id`, the `noteId` and the article’s `readUrl`. The `created` flag refers to the mark. Open `{readUrl}?note={noteId}` to show the note. If the reply is lost, retry the same request with the same key. A replay returns `200`. Conflicts return `409`. If only the note text differs from the note saved with that key, the `409` response includes its `noteId`. Send the new text to `PATCH /api/v1/articles/{articleId}/reading-notes/{noteId}` with a token that has reading access. A missing or ambiguous passage returns `422`. For a repeated quote, send enough nearby text to identify the intended copy.
 
 ## Save a public link without opening it
 

@@ -11,6 +11,7 @@ import {
   readingNoteSchema,
   readingSchema,
   type Turn,
+  writingStatusSchema,
 } from "@lyrid/capture/reading";
 import { Result, Schema } from "effect";
 import type { ReadingSession } from "../bridge";
@@ -27,6 +28,11 @@ export class ReadingApiError extends Error {
     this.noteId = noteId;
   }
 }
+
+const workSchema = Schema.Struct({ status: writingStatusSchema });
+const passageNoteSchema = Schema.Struct({
+  noteId: readingNoteSchema.fields.id,
+});
 
 const CONVERSATION_TURNS = 31;
 export const conversationFull = (turns: readonly Turn[]) =>
@@ -110,7 +116,9 @@ async function decode<A>(
   schema: Schema.Decoder<A, never>,
   fallback: string,
 ): Promise<A> {
-  const parsed = Schema.decodeUnknownResult(schema)(await res.json());
+  const parsed = Schema.decodeUnknownResult(schema)(
+    await res.json().catch(() => null),
+  );
   if (Result.isFailure(parsed)) {
     throw new ReadingApiError(500, "invalid_response", fallback);
   }
@@ -187,18 +195,13 @@ export const requestWork = async (
   s: ReadingSession,
   kind: "summary" | "margin",
   body?: { ifDeferred: true },
-): Promise<{ status: "writing" | "ready" | "none" }> => {
-  const res = await call(
-    s,
-    `/${kind}`,
-    "POST",
-    `Could not start ${kind === "summary" ? "the summary" : "margin notes"}.`,
-    body ? { body } : undefined,
+) => {
+  const fallback = `Could not start ${kind === "summary" ? "the summary" : "margin notes"}.`;
+  return decode(
+    await call(s, `/${kind}`, "POST", fallback, body ? { body } : undefined),
+    workSchema,
+    fallback,
   );
-  const data = (await res.json()) as { status?: string };
-  if (data.status === "ready") return { status: "ready" };
-  if (data.status === "none") return { status: "none" };
-  return { status: "writing" };
 };
 
 export const patchMarginNote = async (
@@ -226,14 +229,11 @@ export const createPassageNote = async (
     highlightId?: string;
   },
 ) =>
-  (await (
-    await call(s, "/notes", "POST", "Could not save your note.", { body })
-  ).json()) as {
-    id: string;
-    noteId: string;
-    readUrl: string;
-    created: boolean;
-  };
+  decode(
+    await call(s, "/notes", "POST", "Could not save your note.", { body }),
+    passageNoteSchema,
+    "Could not read the saved note.",
+  );
 
 export const createReadingNote = async (
   s: ReadingSession,

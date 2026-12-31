@@ -124,21 +124,6 @@ async function connection(ctx: Db, note: Doc<"annotations">) {
     : null;
 }
 
-function answerTurns(turns: Doc<"companionThreads">["turns"]) {
-  return turns.flatMap(({ role, content }) => {
-    const chunks = [];
-    let start = 0;
-    while (content.length - start > 12_000) {
-      let end = start + 12_000;
-      if (/[\uD800-\uDBFF]/.test(content[end - 1])) end--;
-      chunks.push({ role, content: content.slice(start, end) });
-      start = end;
-    }
-    chunks.push({ role, content: content.slice(start) });
-    return chunks;
-  });
-}
-
 function presentation(article: Article) {
   const paragraphs = extractParagraphs(articleHtml(article));
   const hash = paragraphHashes(paragraphs);
@@ -275,7 +260,7 @@ function presentation(article: Article) {
             ? await anchor(row.selection, row)
             : null,
         marginNoteId: row.annotation?.id ?? null,
-        turns: answerTurns([
+        turns: threads.answerTurns([
           ...(row.question
             ? [{ role: "user" as const, content: row.question }]
             : []),

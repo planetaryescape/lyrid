@@ -171,8 +171,7 @@ export async function readArticleConversation(
 ): Promise<StoredArticleConversation | null> {
   const key = articleAskKey(articleId);
   try {
-    const result = await storage.get(key);
-    const raw = result[key];
+    const raw = memoryFallback.get(key) ?? (await storage.get(key))[key];
     if (!raw || typeof raw !== "object") return null;
     const candidate = raw as Record<string, unknown>;
     if (
@@ -215,6 +214,7 @@ export async function writeArticleConversation(
       return;
     }
     await storage.set({ [key]: conversation });
+    if (storage !== memoryStorage) memoryFallback.delete(key);
   } catch {
     if (!conversation) memoryFallback.delete(key);
     else memoryFallback.set(key, conversation);

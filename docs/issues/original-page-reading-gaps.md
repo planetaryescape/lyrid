@@ -8,6 +8,8 @@ Status: open, 2026-12-31. Found on public sites while testing the reading tools.
 - **A page that changed after the save.** A mark whose words are gone from the page is not shown there. It stays in the saved copy. There is no action to refresh the saved copy or to move the mark.
 - **A mark on a later visit.** Chromium grants access when the reader clicks Lyrid, so marks do not come back by themselves on a new visit.
 - **A dot for a line inside a box that scrolls.** The dot can stay on the screen after its line scrolls out of the box. It still opens the correct note.
+- **An article with more than 200 notes.** The page shows the newest 200 notes, 200 kept answers and 200 margin notes, and at most 500 marks. The panel does not say that there are more. Lyrid still has all of them.
+- **The same words changed in two places at once.** The last save wins. This happens when two tabs edit one note, when both tabs replace the last answer of one conversation, and when a reader reloads the page during a slow save and edits the same words again before that save arrives.
 
 ## What would settle it
 
@@ -15,3 +17,5 @@ Status: open, 2026-12-31. Found on public sites while testing the reading tools.
 - Offer **Update the saved copy** when several marks of one article have no place.
 - Ask once for access to a site, and keep a local list of the addresses that have marks.
 - Hide a dot when its line is outside the visible part of a box that scrolls.
+- Tell the reader when the page shows only a part of the notes, with a link to the article in Lyrid.
+- Send the version that each edit started from, and let the server refuse a save that started from an older one.
