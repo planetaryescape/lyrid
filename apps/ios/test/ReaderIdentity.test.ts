@@ -150,13 +150,35 @@ describe("ReaderIdentity over the pinned Convex SDK", () => {
     },
     {
       response: () => new Response("secret", { status: 403 }),
-      tag: "Identity.Refused",
+      tag: "Identity.HttpError",
+      status: 403,
     },
     {
       response: () => new Response("secret", { status: 503 }),
       tag: "Identity.HttpError",
+      status: 503,
     },
     { response: () => new Response("not-json"), tag: "Identity.ProtocolError" },
+    {
+      response: () => Response.json({ status: "unknown", value: "secret" }),
+      tag: "Identity.ProtocolError",
+    },
+    {
+      response: () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(
+                new TextEncoder().encode('{"status":"success","value":'),
+              );
+            },
+            pull(controller) {
+              controller.error(new Error("synthetic-jwt-never-log"));
+            },
+          }),
+        ),
+      tag: "Identity.TransportError",
+    },
     {
       response: () => wire({ isOwner: "secret" }),
       tag: "Identity.ProtocolError",
@@ -189,6 +211,9 @@ describe("ReaderIdentity over the pinned Convex SDK", () => {
           .resolveReader(selected, token)
           .pipe(Effect.flip);
         expect(error._tag).toBe(fixture.tag);
+        if (error._tag === "Identity.HttpError") {
+          expect(error.status).toBe(fixture.status);
+        }
         expect(JSON.stringify(error)).not.toContain("synthetic-jwt-never-log");
         expect(JSON.stringify(error)).not.toContain("secret");
         expect(calls).toBe(1);

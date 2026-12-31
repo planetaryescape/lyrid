@@ -127,13 +127,22 @@ export const ReaderIdentityLayer = Layer.effect(
                   } catch {
                     throw new IdentityTransportError();
                   }
-                  if (response.status === 401 || response.status === 403) {
+                  if (response.status === 401) {
                     throw new IdentityRefused();
                   }
                   if (!response.ok && response.status !== 560) {
                     throw new IdentityHttpError({ status: response.status });
                   }
-                  return response;
+                  let body: string;
+                  try {
+                    body = await response.text();
+                  } catch {
+                    throw new IdentityTransportError();
+                  }
+                  return new Response(body, {
+                    status: response.status,
+                    headers: response.headers,
+                  });
                 },
               });
               return { controller, client };

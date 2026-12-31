@@ -14,10 +14,12 @@ It returns `Option<AdmittedReader>` containing the branded `readerId` and
 Email and name are decoded but not returned.
 
 `None` means the backend reported no admitted reader. `IdentityRefused` means
-HTTP 401/403 or the existing structured sign-in refusal, including admission
-lost between the two queries. HTTP status, transport and malformed reply failures
-remain distinct. Raw SDK errors, response bodies and credentials are not retained
-in failures. SDK logging is disabled.
+HTTP 401 or the existing structured sign-in refusal, including admission lost
+between the two queries. A generic HTTP 403 remains `IdentityHttpError`, not
+evidence of session revocation. Failed response-body reads are transport errors,
+while completed malformed JSON or envelopes are protocol errors decoded by the SDK.
+Raw SDK errors, response bodies and credentials are not retained in failures.
+SDK logging is disabled.
 
 Each resolution owns a new SDK client and abort controller. Interruption aborts
 the supplied transport and discards completion; finalization clears the client's
