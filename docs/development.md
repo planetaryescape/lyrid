@@ -78,11 +78,14 @@ Run at the repository root:
 | Command | Result |
 | --- | --- |
 | `bun run dev` | Runs both web and Convex watchers through Turbo |
-| `bun run lint` | Biome formatting, imports and lint checks |
-| `bun run lint:fix` | Applies safe lint and formatting fixes; inspect the diff |
-| `bun run typecheck` | All workspace TypeScript, including generated Next routes |
+| `bun run format` | Formats eligible workspace files with pinned Oxfmt |
+| `bun run format:check` | Checks formatting with pinned Oxfmt without writing files |
+| `bun run lint` | Runs type-aware Oxlint with `@effect/tsgo` diagnostics across the repo |
+| `bun run lint:strict` | Runs zero-warning Oxlint on `apps/ios` and clean script workspaces |
+| `bun run lint:fix` | Applies safe Oxlint fixes; inspect the diff |
+| `bun run typecheck` | All workspace TypeScript via `effect-tsgo tsrs`, including generated Next routes |
 | `bun run test` | Script tests (`scripts/deep-study`, `scripts/owner-setup`, `scripts/apple-books`), then web tests, backend pure/mutation tests and indexer tests |
-| `bun run check` | Lint → typecheck → tests |
+| `bun run check` | Format check → strict lint → repo lint → typecheck → tests |
 | `bun run build` | Production Next.js build |
 | `bun run dev:vinext` | Runs the web app with vinext, the build for Cloudflare Workers |
 | `bun run build:vinext` | Production vinext build. See [Cloudflare deployment](operations.md#cloudflare-deployment) |
