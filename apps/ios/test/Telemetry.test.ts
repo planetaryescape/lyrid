@@ -1,31 +1,212 @@
 import { expect, it } from "@effect/vitest";
-import { Duration, Effect, Layer, Metric, Schema } from "effect";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import {
+  Duration,
+  Effect,
+  Layer,
+  Metric,
+  Option,
+  Redacted,
+  Schema,
+} from "effect";
+import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 import { OtlpExporter } from "effect/observability";
 import { localTelemetry } from "../src/telemetry/Telemetry";
+import {
+  makeServerDiscoveryLayer,
+  ServerDiscovery,
+} from "../src/discovery/ServerDiscovery";
+import { parseServerOrigin } from "../src/discovery/ServerOrigin";
+import { DiscoveryTransport } from "../src/discovery/DiscoveryTransport";
+import {
+  PrivateIdentityTransport,
+  ReaderIdentity,
+  ReaderIdentityLayer,
+} from "../src/identity/ReaderIdentity";
 
 class ProviderFailure extends Schema.TaggedError<
   ProviderFailure,
   { readonly brand: unique symbol }
 >()("ProviderFailure", { cause: Schema.Defect() }) {}
 
+function captureOtlp<A, E>(effect: Effect.Effect<A, E>) {
+  return Effect.gen(function* () {
+    const deliveries: Array<{ url: string; body: string }> = [];
+    const client = HttpClient.make((request) =>
+      Effect.sync(() => {
+        if (request.body._tag !== "Uint8Array") {
+          throw new Error("Expected a serialized OTLP request");
+        }
+        deliveries.push({
+          url: request.url,
+          body: new TextDecoder().decode(request.body.body),
+        });
+        return HttpClientResponse.fromWeb(request, new Response("{}"));
+      }),
+    );
+    yield* effect.pipe(
+      Effect.andThen(Effect.flatMap(OtlpExporter.Flusher, (f) => f.flush)),
+      Effect.provide(
+        localTelemetry.pipe(
+          Layer.provide(Layer.succeed(HttpClient.HttpClient, client)),
+        ),
+      ),
+      Effect.provideService(Metric.MetricRegistry, new Map()),
+    );
+    return deliveries;
+  });
+}
+
+it.live(
+  "exports discovery and identity operations without endpoints, credentials or reader details",
+  () =>
+    Effect.gen(function* () {
+      const host = "synthetic-private-discovery.example.org";
+      const secret = "synthetic-discovery-provider-cause";
+      const origin = yield* parseServerOrigin(`https://${host}`);
+      const jwt = "synthetic-private-identity-jwt";
+      const readerId = "synthetic-private-reader-key";
+      const reader = {
+        isOwner: false,
+        email: "synthetic-private-identity@example.org",
+        name: "Synthetic private reader",
+      };
+      const replies: Array<unknown> = [reader, readerId];
+      let offline = false;
+      const client = HttpClient.make((request) => {
+        if (offline)
+          return Effect.fail(
+            new HttpClientError.HttpClientError({
+              reason: new HttpClientError.TransportError({
+                request,
+                cause: new Error(secret, { cause: new Error(secret) }),
+              }),
+            }),
+          );
+        const body = request.url.endsWith("/api/mobile/config")
+          ? {
+              version: 1,
+              authBaseUrl: `${origin}/api/auth`,
+              convexUrl: "https://synthetic-private.convex.cloud",
+              convexSiteUrl: "https://synthetic-private.convex.site",
+              capabilities: {
+                password: true,
+                passkey: true,
+                twoFactor: true,
+                browserPasskeySignIn: true,
+                convexJwt: true,
+                mobileProtocolVersions: [1],
+              },
+            }
+          : { browserPasskeySignIn: true };
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            new Response(JSON.stringify(body), {
+              headers: { "content-type": "application/json" },
+            }),
+          ),
+        );
+      });
+      const deliveries = yield* captureOtlp(
+        Effect.gen(function* () {
+          const discovery = yield* ServerDiscovery;
+          const server = yield* discovery.discover(origin);
+          yield* discovery.checkBrowserPasskeyHandoff(server);
+          const identity = yield* ReaderIdentity;
+          expect(
+            yield* identity.resolveReader(server, Redacted.make(jwt)),
+          ).toEqual(Option.some({ readerId, isOwner: reader.isOwner }));
+          offline = true;
+          yield* Effect.exit(discovery.discover(origin));
+        }).pipe(
+          Effect.annotateSpans({ "identity.jwt": jwt }),
+          Effect.provide(
+            Layer.mergeAll(
+              makeServerDiscoveryLayer({ maxRetries: 0 }).pipe(
+                Layer.provide(
+                  Layer.succeed(DiscoveryTransport, {
+                    client,
+                    capabilities: {
+                      manualRedirects: true,
+                      omitAmbientCookies: true,
+                      disableCache: true,
+                      streamingAbort: true,
+                    },
+                  }),
+                ),
+              ),
+              ReaderIdentityLayer.pipe(
+                Layer.provide(
+                  Layer.succeed(PrivateIdentityTransport, {
+                    capabilities: {
+                      manualRedirects: true,
+                      omitAmbientCookies: true,
+                      disableCache: true,
+                      abortable: true,
+                      responseBody: { _tag: "Streaming" },
+                    },
+                    fetch: async () =>
+                      Response.json({
+                        status: "success",
+                        value: replies.shift(),
+                        logLines: [jwt],
+                      }),
+                  }),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      const byPath = (path: string) =>
+        deliveries
+          .filter((entry) => entry.url.endsWith(path))
+          .map((entry) => entry.body)
+          .join("\n");
+      const traces = byPath("/v1/traces");
+      const logs = byPath("/v1/logs");
+      const metrics = byPath("/v1/metrics");
+      for (const name of [
+        "ServerDiscovery.discover",
+        "ServerDiscovery.checkBrowserPasskeyHandoff",
+        "ReaderIdentity.resolveReader",
+        "ReaderIdentity.query",
+      ]) {
+        expect(traces).toContain(`"name":"${name}"`);
+      }
+      for (const name of [
+        "discovery.completed",
+        "discovery.handoff.checked",
+        "success",
+        "failure",
+      ]) {
+        expect(logs).toContain(`"stringValue":"${name}"`);
+      }
+      for (const name of ["requests", "attempts", "duration"]) {
+        expect(metrics).toContain(`"name":"lyrid.discovery.${name}"`);
+      }
+      expect(metrics).toContain('"unit":"ms"');
+      const payload = [traces, logs, metrics].join("\n");
+      for (const forbidden of [
+        host,
+        origin,
+        "synthetic-private.convex",
+        secret,
+        jwt,
+        readerId,
+        reader.email,
+        reader.name,
+        "identity.jwt",
+      ]) {
+        expect(payload).not.toContain(forbidden);
+      }
+    }).pipe(Effect.scoped),
+);
+
 it.live(
   "exports correlated signals without private input or nested causes",
   () =>
     Effect.gen(function* () {
-      const deliveries: Array<{ url: string; body: string }> = [];
-      const client = HttpClient.make((request) =>
-        Effect.sync(() => {
-          if (request.body._tag !== "Uint8Array") {
-            throw new Error("Expected a serialized OTLP request");
-          }
-          deliveries.push({
-            url: request.url,
-            body: new TextDecoder().decode(request.body.body),
-          });
-          return HttpClientResponse.fromWeb(request, new Response("{}"));
-        }),
-      );
       const secret = "synthetic-private-reading-secret";
       const send = Effect.fn("App.checkRuntime")(function* () {
         yield* Metric.update(Metric.counter("lyrid.runtime.checks"), 1);
@@ -41,20 +222,11 @@ it.live(
           cause: new Error(secret, { cause: new Error(secret) }),
         });
       });
-      yield* Effect.gen(function* () {
-        yield* send().pipe(
+      const deliveries = yield* captureOtlp(
+        send().pipe(
           Effect.annotateSpans({ "reading.text": secret }),
           Effect.exit,
-        );
-        const flusher = yield* OtlpExporter.Flusher;
-        yield* flusher.flush;
-      }).pipe(
-        Effect.provide(
-          localTelemetry.pipe(
-            Layer.provide(Layer.succeed(HttpClient.HttpClient, client)),
-          ),
         ),
-        Effect.provideService(Metric.MetricRegistry, new Map()),
       );
       expect(deliveries.some((entry) => entry.url.endsWith("/v1/traces"))).toBe(
         true,
@@ -74,5 +246,59 @@ it.live(
       expect(payload).not.toContain(secret);
       expect(payload).not.toContain("reading.text");
       expect(payload).not.toContain("exception.message");
+    }).pipe(Effect.scoped),
+);
+
+it.live(
+  "exports allowlisted auth spans, logs, attributes, and metrics while dropping unsafe values",
+  () =>
+    Effect.gen(function* () {
+      const secret = "synthetic-auth-token-secret";
+      const run = Effect.fn("AuthSession.signIn")(function* () {
+        yield* Effect.annotateCurrentSpan("operation", "signIn");
+        yield* Effect.annotateCurrentSpan("outcome", "success");
+        yield* Effect.annotateCurrentSpan("user.email", secret);
+        yield* Metric.update(
+          Metric.withAttributes(Metric.counter("lyrid.auth.operations"), {
+            operation: "signIn",
+            outcome: "success",
+          }),
+          1,
+        );
+        yield* Metric.update(Metric.counter("lyrid.auth.token_renewals"), 1);
+        yield* Metric.update(
+          Metric.timer("lyrid.auth.duration"),
+          Duration.millis(7),
+        );
+        yield* Effect.logInfo("auth.operation.completed").pipe(
+          Effect.annotateLogs({
+            operation: "signIn",
+            outcome: "success",
+            token: secret,
+          }),
+        );
+      });
+      const deliveries = yield* captureOtlp(run());
+      const byPath = (suffix: string) =>
+        deliveries
+          .filter((entry) => entry.url.endsWith(suffix))
+          .map((entry) => entry.body)
+          .join("\n");
+      const traces = byPath("/v1/traces");
+      const logs = byPath("/v1/logs");
+      const metrics = byPath("/v1/metrics");
+      expect(traces).toContain('"name":"AuthSession.signIn"');
+      expect(traces).toContain('"key":"operation"');
+      expect(traces).toContain('"stringValue":"signIn"');
+      expect(logs).toContain('"stringValue":"auth.operation.completed"');
+      expect(logs).toContain('"key":"operation"');
+      expect(metrics).toContain('"name":"lyrid.auth.operations"');
+      expect(metrics).toContain('"name":"lyrid.auth.token_renewals"');
+      expect(metrics).toContain('"name":"lyrid.auth.duration"');
+      expect(metrics).toContain('"unit":"ms"');
+      const all = [traces, logs, metrics].join("\n");
+      expect(all).not.toContain(secret);
+      expect(all).not.toContain("user.email");
+      expect(all).not.toContain('"key":"token"');
     }).pipe(Effect.scoped),
 );
