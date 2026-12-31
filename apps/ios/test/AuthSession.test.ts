@@ -194,6 +194,12 @@ function makeFixture(
     | undefined;
   let clearCredsError: AuthStorageError | undefined;
   let readOfflineError: AuthStorageError | undefined;
+  let readerOverride:
+    | PrivateAuthTransportInterface["resolveReader"]
+    | undefined;
+  let clearCredentialsHook:
+    | ((h: SessionHandle) => Effect.Effect<void>)
+    | undefined;
   let seq = 0;
   let tokenSeq = 0;
   let usedBackup = false;
@@ -369,33 +375,39 @@ function makeFixture(
       }),
 
     clearCredentials: (h) =>
-      clearCredsError !== undefined
-        ? Effect.fail(clearCredsError)
-        : Effect.sync(() => {
-            cookies.delete(h);
-            pending2fa.delete(h);
-          }),
-
-    resolveReader: (_s, token) =>
-      Effect.sync(() => {
-        const payload = decodeSubject(
-          JSON.parse(
-            Buffer.from(
-              Redacted.value(token).split(".")[1] ?? "",
-              "base64url",
-            ).toString("utf8"),
-          ),
-        );
-        const u = usersById.get(payload.sub);
-        return u !== undefined
-          ? Option.some(
-              AdmittedReader.make({
-                readerId: ReaderId.make(u.readerId),
-                isOwner: u.isOwner,
+      (clearCredentialsHook?.(h) ?? Effect.void).pipe(
+        Effect.andThen(
+          clearCredsError !== undefined
+            ? Effect.fail(clearCredsError)
+            : Effect.sync(() => {
+                cookies.delete(h);
+                pending2fa.delete(h);
               }),
-            )
-          : Option.none<AdmittedReader>();
-      }),
+        ),
+      ),
+
+    resolveReader: (server, token) =>
+      readerOverride !== undefined
+        ? readerOverride(server, token)
+        : Effect.sync(() => {
+            const payload = decodeSubject(
+              JSON.parse(
+                Buffer.from(
+                  Redacted.value(token).split(".")[1] ?? "",
+                  "base64url",
+                ).toString("utf8"),
+              ),
+            );
+            const u = usersById.get(payload.sub);
+            return u !== undefined
+              ? Option.some(
+                  AdmittedReader.make({
+                    readerId: ReaderId.make(u.readerId),
+                    isOwner: u.isOwner,
+                  }),
+                )
+              : Option.none<AdmittedReader>();
+          }),
 
     readOfflineReader: (h) =>
       readOfflineError !== undefined
@@ -469,6 +481,12 @@ function makeFixture(
     setReadOfflineError: (err: AuthStorageError | undefined) => {
       readOfflineError = err;
     },
+    setReaderOverride: (override: typeof readerOverride) => {
+      readerOverride = override;
+    },
+    setClearCredentialsHook: (hook: typeof clearCredentialsHook) => {
+      clearCredentialsHook = hook;
+    },
   };
 }
 
@@ -503,6 +521,135 @@ const startLoopback = (
   );
 
 describe("AuthSession", () => {
+  it.effect(
+    "fences sign-out before a stalled restore ends without blocking a different server",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(1_700_000_000_000);
+        const serverA = yield* makeServer("https://a.example.org");
+        const serverB = yield* makeServer("https://b.example.org");
+        const fixture = makeFixture([serverA, serverB]);
+        yield* Effect.gen(function* () {
+          const auth = yield* AuthSession;
+          fixture.setCookie(sessionHandleFor(serverA), "stale-cookie-A");
+          const started = yield* fixture.hangNext(AUTH_PATHS.getSession);
+          const restoring = yield* Effect.forkScoped(Effect.exit(auth.restore));
+          yield* Deferred.await(started);
+          const changes = yield* Stream.toPull(auth.changes);
+          const signingOut = yield* Effect.forkScoped(auth.signOut);
+          expect(
+            (yield* changes).some(
+              (event) =>
+                event._tag === "StateChanged" &&
+                event.state._tag === "SignedOut",
+            ),
+          ).toBe(true);
+          expect(yield* Effect.flip(auth.currentScope)).toEqual(
+            new SessionRequired({ reason: "signed_out" }),
+          );
+          const cancelled = yield* Effect.forkScoped(
+            Fiber.interrupt(signingOut),
+          );
+          yield* auth.switchServer(serverB);
+          expect((yield* auth.signIn(emailSignIn()))._tag).toBe(
+            "Authenticated",
+          );
+          yield* TestClock.adjust("50 millis");
+          yield* Fiber.join(restoring);
+          yield* Fiber.join(cancelled);
+          expect((yield* auth.currentScope).serverOrigin).toBe(
+            serverB.serverOrigin,
+          );
+          expect(fixture.cookie(sessionHandleFor(serverA))).toBeUndefined();
+          expect(fixture.cookie(sessionHandleFor(serverB))).toBeDefined();
+        }).pipe(
+          Effect.provide(
+            makeAuthLayer(serverA, fixture, {
+              maxReadRetries: 0,
+              requestTimeout: "50 millis",
+            }),
+          ),
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "bounds reader resolution and refuses stale password or handoff dispatch after cleanup",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(1_700_000_000_000);
+        const serverA = yield* makeServer("https://a.example.org");
+        const serverB = yield* makeServer("https://b.example.org");
+        const fixture = makeFixture([serverA, serverB]);
+        yield* Effect.gen(function* () {
+          const auth = yield* AuthSession;
+          const resolving = yield* Deferred.make<void>();
+          let readerCancelled = false;
+          fixture.setReaderOverride(() =>
+            Deferred.succeed(resolving, undefined).pipe(
+              Effect.andThen(Effect.never),
+              Effect.onInterrupt(() =>
+                Effect.sync(() => {
+                  readerCancelled = true;
+                }),
+              ),
+            ),
+          );
+          const login = yield* Effect.forkScoped(
+            Effect.flip(auth.signIn(emailSignIn())),
+          );
+          yield* Deferred.await(resolving);
+          yield* TestClock.adjust("50 millis");
+          expect(yield* Fiber.join(login)).toEqual(
+            new AuthOffline({ reason: "timeout" }),
+          );
+          expect(readerCancelled).toBe(true);
+          expect(fixture.cookie(sessionHandleFor(serverA))).toBeUndefined();
+          fixture.setReaderOverride(undefined);
+          for (const input of [
+            emailSignIn(),
+            {
+              _tag: "BrowserPasskeyHandoff" as const,
+              code: Redacted.make(HANDOFF_CODE),
+              verifier: Redacted.make(HANDOFF_VERIFIER),
+            },
+          ]) {
+            yield* auth.switchServer(serverA);
+            yield* auth.signIn(emailSignIn());
+            const entered = yield* Deferred.make<void>();
+            const release = yield* Deferred.make<void>();
+            fixture.setClearCredentialsHook(() =>
+              Deferred.succeed(entered, undefined).pipe(
+                Effect.andThen(Deferred.await(release)),
+              ),
+            );
+            const passwordCount = fixture.count(AUTH_PATHS.signInEmail);
+            const handoffCount = fixture.count(AUTH_PATHS.redeemIosHandoff);
+            const pending = yield* Effect.forkScoped(
+              Effect.flip(auth.signIn(input)),
+            );
+            yield* Deferred.await(entered);
+            yield* auth.switchServer(serverB);
+            yield* Deferred.succeed(release, undefined);
+            expect(yield* Fiber.join(pending)).toEqual(
+              new AuthScopeChanged({ reason: "server_switched" }),
+            );
+            expect(fixture.count(AUTH_PATHS.signInEmail)).toBe(passwordCount);
+            expect(fixture.count(AUTH_PATHS.redeemIosHandoff)).toBe(
+              handoffCount,
+            );
+            fixture.setClearCredentialsHook(undefined);
+          }
+        }).pipe(
+          Effect.provide(
+            makeAuthLayer(serverA, fixture, {
+              maxReadRetries: 0,
+              requestTimeout: "50 millis",
+            }),
+          ),
+        );
+      }).pipe(Effect.scoped),
+  );
   it.effect(
     "does not let an abandoned sign-in overwrite a newer login on the same server",
     () =>
@@ -1380,7 +1527,7 @@ describe("AuthSession", () => {
         const loopbackTransport = Layer.effect(
           PrivateAuthTransport,
           Effect.gen(function* () {
-            const client = yield* HttpClient.HttpClient;
+            const client = HttpClient.withScope(yield* HttpClient.HttpClient);
             return PrivateAuthTransport.of({
               send: (handle, request) =>
                 Effect.gen(function* () {

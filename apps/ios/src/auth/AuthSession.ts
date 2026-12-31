@@ -22,7 +22,7 @@ import {
   AccountScope,
   type AcquireTokenError,
   AuthCredentialsRejected,
-  type AuthOffline,
+  AuthOffline,
   AuthScopeChanged,
   type AuthState,
   type AuthorizedCredential,
@@ -133,7 +133,8 @@ interface SessionRuntime {
   readonly protocolOptions: AuthProtocolOptions;
   readonly events: PubSub.PubSub<SessionEvent>;
   readonly commitLock: Semaphore.Semaphore;
-  readonly containerLock: Semaphore.Semaphore;
+  readonly containers: Map<SessionHandle, Semaphore.Semaphore>;
+  readonly pendingSignOuts: Map<SessionHandle, Deferred.Deferred<void>>;
   readonly stateRef: Ref.Ref<AuthInternalState>;
   readonly workers: FiberMap.FiberMap<number, void>;
   invalidateRestore: Effect.Effect<void>;
@@ -288,17 +289,38 @@ const advanceEpochUnderLock = Effect.fnUntraced(function* (
   return { nextEpoch, nextAuth, cancelRenewalId };
 });
 
-const withContainer = <A, E>(rt: SessionRuntime, effect: Effect.Effect<A, E>) =>
+const containerFor = (rt: SessionRuntime, server: DiscoveredServer) => {
+  const handle = sessionHandleFor(server);
+  const existing = rt.containers.get(handle);
+  if (existing !== undefined) return existing;
+  const lock = Semaphore.makeUnsafe(1);
+  rt.containers.set(handle, lock);
+  return lock;
+};
+
+const withContainer = <A, E>(
+  rt: SessionRuntime,
+  epoch: SessionEpoch,
+  server: DiscoveredServer,
+  effect: Effect.Effect<A, E>,
+) =>
   Effect.gen(function* () {
-    const origin = (yield* Ref.get(rt.stateRef)).auth.server.serverOrigin;
-    return yield* rt.containerLock.withPermits(1)(
-      Effect.gen(function* () {
-        if ((yield* Ref.get(rt.stateRef)).auth.server.serverOrigin !== origin) {
-          return yield* new AuthScopeChanged({ reason: "server_switched" });
-        }
-        return yield* effect;
-      }),
-    );
+    const handle = sessionHandleFor(server);
+    while (true) {
+      const pending = rt.pendingSignOuts.get(handle);
+      if (pending !== undefined) {
+        yield* Deferred.await(pending);
+        continue;
+      }
+      const result = yield* containerFor(rt, server).withPermits(1)(
+        Effect.gen(function* () {
+          if (rt.pendingSignOuts.has(handle)) return Option.none<A>();
+          yield* failIfStale(rt, epoch, server);
+          return Option.some(yield* effect);
+        }),
+      );
+      if (Option.isSome(result)) return result.value;
+    }
   });
 
 const revokeEpochUnderLock = Effect.fnUntraced(function* (
@@ -425,7 +447,13 @@ const establishSession = Effect.fn("AuthSession.establishSession")(function* (
   );
   yield* failIfStale(rt, attemptEpoch, server);
 
-  const admitted = yield* rt.transport.resolveReader(server, issued.token);
+  const resolved = yield* rt.transport
+    .resolveReader(server, issued.token)
+    .pipe(Effect.timeoutOption(rt.protocolOptions.requestTimeout));
+  if (Option.isNone(resolved)) {
+    return yield* new AuthOffline({ reason: "timeout" });
+  }
+  const admitted = resolved.value;
   yield* failIfStale(rt, attemptEpoch, server);
   if (Option.isNone(admitted)) {
     return yield* new SessionRevoked({ reason: "reader_refused" });
@@ -592,37 +620,36 @@ const runRestore = Effect.fnUntraced(function* (rt: SessionRuntime) {
       yield* cancelRenewal(rt, start.cancelRenewalId);
       const { epoch, server } = start;
       return yield* restoreMask(
-        rt.containerLock
-          .withPermits(1)(
-            failIfStale(rt, epoch, server).pipe(
-              Effect.andThen(establishSession(rt, epoch, server)),
-            ),
-          )
-          .pipe(
-            Effect.map((scope): RestoreOutcome => ({
-              _tag: "Authenticated",
-              scope,
-            })),
-            Effect.catch((failure) =>
-              Match.value(failure).pipe(
-                Match.tagsExhaustive({
-                  "Auth.ScopeChanged": (err) => Effect.fail(err),
-                  "Auth.StorageError": (err) => Effect.fail(err),
-                  "Auth.ProtocolError": (err) => Effect.fail(err),
-                  "Auth.SessionRevoked": (err) =>
-                    atomic(
-                      rt,
-                      restoreFromRevokedUnderLock(rt, epoch, server, err),
-                    ),
-                  "Auth.Offline": (err) =>
-                    atomic(
-                      rt,
-                      restoreFromOfflineUnderLock(rt, epoch, server, err),
-                    ),
-                }),
-              ),
+        withContainer(
+          rt,
+          epoch,
+          server,
+          establishSession(rt, epoch, server),
+        ).pipe(
+          Effect.map((scope): RestoreOutcome => ({
+            _tag: "Authenticated",
+            scope,
+          })),
+          Effect.catch((failure) =>
+            Match.value(failure).pipe(
+              Match.tagsExhaustive({
+                "Auth.ScopeChanged": (err) => Effect.fail(err),
+                "Auth.StorageError": (err) => Effect.fail(err),
+                "Auth.ProtocolError": (err) => Effect.fail(err),
+                "Auth.SessionRevoked": (err) =>
+                  atomic(
+                    rt,
+                    restoreFromRevokedUnderLock(rt, epoch, server, err),
+                  ),
+                "Auth.Offline": (err) =>
+                  atomic(
+                    rt,
+                    restoreFromOfflineUnderLock(rt, epoch, server, err),
+                  ),
+              }),
             ),
           ),
+        ),
       ).pipe(
         Effect.onError(() =>
           setAuthIfEpoch(rt, epoch, signedOut(server, epoch, "initial")).pipe(
@@ -665,6 +692,8 @@ const runTwoFactorSignIn = (
   rt: SessionRuntime,
   mode: "totp" | "backup_code",
   code: Redacted.Redacted<string>,
+  expectedEpoch: SessionEpoch,
+  expectedServer: DiscoveredServer,
 ) =>
   Effect.uninterruptibleMask((restore) =>
     Effect.gen(function* () {
@@ -678,6 +707,7 @@ const runTwoFactorSignIn = (
       const started = yield* atomic(
         rt,
         Effect.gen(function* () {
+          yield* failIfStale(rt, expectedEpoch, expectedServer);
           const cur = yield* Ref.get(rt.stateRef);
           if (
             cur.auth._tag !== "Authenticating" ||
@@ -748,15 +778,34 @@ const runTwoFactorSignIn = (
     }),
   );
 
-const runSignIn = (rt: SessionRuntime, input: SignInInput) =>
+const runSignIn = (
+  rt: SessionRuntime,
+  input: SignInInput,
+  expectedEpoch: SessionEpoch,
+  expectedServer: DiscoveredServer,
+) =>
   Effect.uninterruptibleMask((restore) =>
     Effect.gen(function* () {
       if (input._tag === "TwoFactorTotp") {
-        return yield* restore(runTwoFactorSignIn(rt, "totp", input.code));
+        return yield* restore(
+          runTwoFactorSignIn(
+            rt,
+            "totp",
+            input.code,
+            expectedEpoch,
+            expectedServer,
+          ),
+        );
       }
       if (input._tag === "TwoFactorBackupCode") {
         return yield* restore(
-          runTwoFactorSignIn(rt, "backup_code", input.code),
+          runTwoFactorSignIn(
+            rt,
+            "backup_code",
+            input.code,
+            expectedEpoch,
+            expectedServer,
+          ),
         );
       }
 
@@ -781,6 +830,7 @@ const runSignIn = (rt: SessionRuntime, input: SignInInput) =>
       const start = yield* atomic(
         rt,
         Effect.gen(function* () {
+          yield* failIfStale(rt, expectedEpoch, expectedServer);
           const cur = yield* Ref.get(rt.stateRef);
           const server = cur.auth.server;
           const handle = sessionHandleFor(server);
@@ -811,7 +861,7 @@ const runSignIn = (rt: SessionRuntime, input: SignInInput) =>
 
       const rollback = abandonSignIn(rt, start.epoch, start.server);
       if (start.hadPrior) {
-        yield* atomic(rt, clearHandle(rt, start.handle)).pipe(
+        yield* clearHandle(rt, start.handle).pipe(
           Effect.tapError(() =>
             setAuthIfEpoch(
               rt,
@@ -821,6 +871,9 @@ const runSignIn = (rt: SessionRuntime, input: SignInInput) =>
           ),
         );
       }
+      yield* failIfStale(rt, start.epoch, start.server).pipe(
+        Effect.tapError(() => rollback),
+      );
 
       if (input._tag === "EmailPassword") {
         const result = yield* restore(
@@ -896,54 +949,76 @@ const runSignIn = (rt: SessionRuntime, input: SignInInput) =>
 const runSignOut = Effect.fnUntraced(function* (rt: SessionRuntime) {
   return yield* Effect.uninterruptibleMask((restoreMask) =>
     Effect.gen(function* () {
+      const done = yield* Deferred.make<void>();
       const tx = yield* rt.commitLock.withPermits(1)(
         Effect.gen(function* () {
           const cur = yield* Ref.get(rt.stateRef);
           const server = cur.auth.server;
           const handle = sessionHandleFor(server);
+          const prior = rt.pendingSignOuts.get(handle);
+          rt.pendingSignOuts.set(handle, done);
           const { nextEpoch, cancelRenewalId } = yield* advanceEpochUnderLock(
             rt,
             (_c, ep) => signedOut(server, ep, "signed_out"),
             "signed_out",
           );
-          return { server, handle, nextEpoch, cancelRenewalId };
+          return { server, handle, nextEpoch, cancelRenewalId, prior };
         }),
       );
-      yield* cancelRenewal(rt, tx.cancelRenewalId);
-
-      const clearLocal = rt.commitLock.withPermits(1)(
+      const cleanup = containerFor(rt, tx.server).withPermits(1)(
         clearHandle(rt, tx.handle),
       );
-
-      const remoteRevocation = yield* Effect.exit(
-        restoreMask(
-          postSignOut(rt.transport, tx.server, tx.handle, rt.protocolOptions),
-        ).pipe(
-          Effect.as<SignOutOutcome["remoteRevocation"]>("confirmed"),
-          Effect.catch((error) =>
-            Match.value(error).pipe(
-              Match.tagsExhaustive({
-                "Auth.Offline": () =>
-                  Effect.succeed<SignOutOutcome["remoteRevocation"]>(
-                    "offline_local_cleared",
+      return yield* Effect.gen(function* () {
+        yield* cancelRenewal(rt, tx.cancelRenewalId);
+        const remoteRevocation = yield* Effect.exit(
+          restoreMask(
+            Effect.gen(function* () {
+              if (tx.prior !== undefined) yield* Deferred.await(tx.prior);
+              return yield* containerFor(rt, tx.server)
+                .withPermits(1)(
+                  postSignOut(
+                    rt.transport,
+                    tx.server,
+                    tx.handle,
+                    rt.protocolOptions,
                   ),
-                "Auth.ProtocolError": () =>
-                  Effect.succeed<SignOutOutcome["remoteRevocation"]>(
-                    "failed_local_cleared",
+                )
+                .pipe(
+                  Effect.as<SignOutOutcome["remoteRevocation"]>("confirmed"),
+                  Effect.catch((error) =>
+                    Match.value(error).pipe(
+                      Match.tagsExhaustive({
+                        "Auth.Offline": () =>
+                          Effect.succeed<SignOutOutcome["remoteRevocation"]>(
+                            "offline_local_cleared",
+                          ),
+                        "Auth.ProtocolError": () =>
+                          Effect.succeed<SignOutOutcome["remoteRevocation"]>(
+                            "failed_local_cleared",
+                          ),
+                      }),
+                    ),
                   ),
-              }),
-            ),
+                );
+            }),
           ),
+        );
+        const cleared = yield* Effect.exit(cleanup);
+        const remote = yield* remoteRevocation;
+        yield* cleared;
+        return {
+          _tag: "SignedOut",
+          remoteRevocation: remote,
+          epoch: tx.nextEpoch,
+        } satisfies SignOutOutcome;
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (rt.pendingSignOuts.get(tx.handle) === done)
+              rt.pendingSignOuts.delete(tx.handle);
+          }).pipe(Effect.andThen(Deferred.succeed(done, undefined))),
         ),
       );
-      const cleanup = yield* Effect.exit(clearLocal);
-      const remote = yield* remoteRevocation;
-      yield* cleanup;
-      return {
-        _tag: "SignedOut",
-        remoteRevocation: remote,
-        epoch: tx.nextEpoch,
-      } satisfies SignOutOutcome;
     }),
   );
 });
@@ -1022,7 +1097,6 @@ export function makeAuthSessionLayer(
         inflightRenewal: Option.none(),
       });
       const commitLock = yield* Semaphore.make(1);
-      const containerLock = yield* Semaphore.make(1);
       const workers = yield* FiberMap.make<number, void>();
 
       const rt: SessionRuntime = {
@@ -1030,7 +1104,8 @@ export function makeAuthSessionLayer(
         protocolOptions,
         events,
         commitLock,
-        containerLock,
+        containers: new Map(),
+        pendingSignOuts: new Map(),
         stateRef,
         workers,
         invalidateRestore: Effect.void,
@@ -1064,12 +1139,23 @@ export function makeAuthSessionLayer(
         changes: Stream.fromPubSub(events),
         restore: observe("restore", restore),
         signIn: (input) =>
-          observe("signIn", withContainer(rt, runSignIn(rt, input))),
+          observe(
+            "signIn",
+            Effect.gen(function* () {
+              const current = yield* Ref.get(stateRef);
+              return yield* withContainer(
+                rt,
+                current.epoch,
+                current.auth.server,
+                runSignIn(rt, input, current.epoch, current.auth.server),
+              );
+            }),
+          ),
         acquireToken: (expectedScope) =>
           observe("acquireToken", renewer.acquire(expectedScope)),
         invalidateToken: (scope, rejectedToken) =>
           runInvalidateToken(rt, scope, rejectedToken),
-        signOut: observe("signOut", withContainer(rt, runSignOut(rt))),
+        signOut: observe("signOut", runSignOut(rt)),
         switchServer: (next) =>
           observe("switchServer", runSwitchServer(rt, next)),
       });

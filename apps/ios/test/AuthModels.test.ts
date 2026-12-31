@@ -1,15 +1,17 @@
 import { describe, expect, it } from "@effect/vitest";
-import { Clock, Effect, Redacted, Schema } from "effect";
+import { Clock, Deferred, Effect, Fiber, Redacted, Schema } from "effect";
 import { HttpClientResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 import {
   AccountScope,
   AuthCredentialsRejected,
+  AuthOffline,
   AuthProtocolError,
   AuthUserId,
   CONVEX_TOKEN_REFRESH_MARGIN_MS,
   INITIAL_SESSION_EPOCH,
   isConvexTokenFresh,
+  MAX_AUTH_RESPONSE_BYTES,
   nextSessionEpoch,
   parseConvexJwtClaims,
   ReaderId,
@@ -88,6 +90,81 @@ const makeConfig = (origin: string) => ({
 });
 
 describe("AuthModels and AuthTransport contracts", () => {
+  it.effect(
+    "bounds stalled and oversized response streams and cancels every abandoned body",
+    () =>
+      Effect.gen(function* () {
+        const origin = yield* parseServerOrigin("https://read.example.org");
+        const server = yield* parseMobileServerConfig(
+          origin,
+          makeConfig(origin),
+        );
+        for (const mode of [
+          "timeout",
+          "overflow",
+          "declared",
+          "interrupt",
+        ] as const) {
+          let cancelled = false;
+          const requested = yield* Deferred.make<void>();
+          const body = new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(
+                mode === "overflow"
+                  ? new Uint8Array(MAX_AUTH_RESPONSE_BYTES)
+                  : new TextEncoder().encode("{"),
+              );
+              if (mode === "overflow") controller.enqueue(new Uint8Array(1));
+            },
+            pull() {
+              Deferred.doneUnsafe(requested, Effect.void);
+            },
+            cancel() {
+              cancelled = true;
+            },
+          });
+          const headers = new Headers({ "content-type": "application/json" });
+          if (mode === "declared")
+            headers.set("content-length", String(MAX_AUTH_RESPONSE_BYTES + 1));
+          const transport: PrivateAuthTransportInterface = {
+            ...stub(null, 200),
+            send: (_h, request) =>
+              Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  request,
+                  new Response(body, { headers }),
+                ),
+              ),
+          };
+          const request = fetchBetterAuthSession(
+            transport,
+            server,
+            sessionHandleFor(server),
+            () => Clock.currentTimeMillis,
+            { ...NO_RETRY, requestTimeout: "50 millis" },
+          );
+          const fiber = yield* Effect.forkScoped(Effect.flip(request));
+          if (mode === "timeout" || mode === "interrupt") {
+            yield* Deferred.await(requested);
+          }
+          if (mode === "interrupt") {
+            yield* Fiber.interrupt(fiber);
+          } else {
+            if (mode === "timeout") {
+              yield* TestClock.adjust("500 millis");
+              expect(fiber.pollUnsafe()).toBeDefined();
+            }
+            expect(yield* Fiber.join(fiber)).toEqual(
+              mode === "timeout"
+                ? new AuthOffline({ reason: "timeout" })
+                : new AuthProtocolError({ reason: "too_large" }),
+            );
+          }
+          expect(cancelled).toBe(true);
+          expect(body.locked).toBe(false);
+        }
+      }).pipe(Effect.scoped),
+  );
   it.effect(
     "parses valid Convex JWT claims and rejects malformed, expired, or mismatched tokens without leaking",
     () =>
@@ -283,6 +360,13 @@ describe("AuthModels and AuthTransport contracts", () => {
             ),
           ),
         ).toEqual(new AuthProtocolError({ reason: "malformed" }));
+        expect(
+          yield* Effect.flip(
+            postSignOut(stub({}, 401), server, handle, NO_RETRY),
+          ),
+        ).toEqual(
+          new AuthProtocolError({ reason: "http_status", status: 401 }),
+        );
         expect(
           yield* Effect.flip(
             fetchBetterAuthSession(
