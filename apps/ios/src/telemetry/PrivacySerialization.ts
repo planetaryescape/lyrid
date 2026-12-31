@@ -26,12 +26,16 @@ const SpanName = Schema.Literals([
   "AuthTransport.getSession",
   "AuthTransport.getConvexToken",
   "AuthTransport.signOut",
+  "ServerDiscovery.discover",
+  "ServerDiscovery.checkBrowserPasskeyHandoff",
 ]);
 const EventName = Schema.Literals([
   "app.started",
   "app.lifecycle",
   "runtime.checked",
   "auth.operation.completed",
+  "discovery.completed",
+  "discovery.handoff.checked",
 ]);
 const Attribute = Schema.Union([
   Schema.Struct({
@@ -71,6 +75,9 @@ const MetricName = Schema.Literals([
   "lyrid.auth.operations",
   "lyrid.auth.token_renewals",
   "lyrid.auth.duration",
+  "lyrid.discovery.requests",
+  "lyrid.discovery.attempts",
+  "lyrid.discovery.duration",
 ]);
 const parseAttribute = Schema.decodeUnknownOption(Attribute);
 const attributes = (values: ReadonlyArray<OtlpResource.KeyValue>) =>
@@ -172,7 +179,8 @@ const metric = (value: OtlpMetrics.OtlpMetric): OtlpMetrics.OtlpMetric => {
     name: value.name,
     unit:
       value.name === "lyrid.runtime.duration" ||
-      value.name === "lyrid.auth.duration"
+      value.name === "lyrid.auth.duration" ||
+      value.name === "lyrid.discovery.duration"
         ? "ms"
         : "",
   };

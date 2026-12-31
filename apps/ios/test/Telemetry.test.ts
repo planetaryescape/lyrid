@@ -1,8 +1,13 @@
 import { expect, it } from "@effect/vitest";
 import { Duration, Effect, Layer, Metric, Schema } from "effect";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 import { OtlpExporter } from "effect/observability";
 import { localTelemetry } from "../src/telemetry/Telemetry";
+import {
+  makeServerDiscoveryLayer,
+  ServerDiscovery,
+} from "../src/discovery/ServerDiscovery";
+import { parseServerOrigin } from "../src/discovery/ServerOrigin";
 
 class ProviderFailure extends Schema.TaggedError<
   ProviderFailure,
@@ -36,6 +41,102 @@ function captureOtlp<A, E>(effect: Effect.Effect<A, E>) {
     return deliveries;
   });
 }
+
+it.live(
+  "exports actual discovery operations while redacting endpoints and nested transport causes",
+  () =>
+    Effect.gen(function* () {
+      const host = "synthetic-private-discovery.example.org";
+      const secret = "synthetic-discovery-provider-cause";
+      const origin = yield* parseServerOrigin(`https://${host}`);
+      let offline = false;
+      const client = HttpClient.make((request) => {
+        if (offline)
+          return Effect.fail(
+            new HttpClientError.HttpClientError({
+              reason: new HttpClientError.TransportError({
+                request,
+                cause: new Error(secret, { cause: new Error(secret) }),
+              }),
+            }),
+          );
+        const body = request.url.endsWith("/api/mobile/config")
+          ? {
+              version: 1,
+              authBaseUrl: `${origin}/api/auth`,
+              convexUrl: "https://synthetic-private.convex.cloud",
+              convexSiteUrl: "https://synthetic-private.convex.site",
+              capabilities: {
+                password: true,
+                passkey: true,
+                twoFactor: true,
+                browserPasskeySignIn: true,
+                convexJwt: true,
+                mobileProtocolVersions: [1],
+              },
+            }
+          : { browserPasskeySignIn: true };
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            new Response(JSON.stringify(body), {
+              headers: { "content-type": "application/json" },
+            }),
+          ),
+        );
+      });
+      const deliveries = yield* captureOtlp(
+        Effect.gen(function* () {
+          const discovery = yield* ServerDiscovery;
+          const server = yield* discovery.discover(origin);
+          yield* discovery.checkBrowserPasskeyHandoff(server);
+          offline = true;
+          yield* Effect.exit(discovery.discover(origin));
+        }).pipe(
+          Effect.provide(
+            makeServerDiscoveryLayer({ maxRetries: 0 }).pipe(
+              Layer.provide(Layer.succeed(HttpClient.HttpClient, client)),
+            ),
+          ),
+        ),
+      );
+      const byPath = (path: string) =>
+        deliveries
+          .filter((entry) => entry.url.endsWith(path))
+          .map((entry) => entry.body)
+          .join("\n");
+      const traces = byPath("/v1/traces");
+      const logs = byPath("/v1/logs");
+      const metrics = byPath("/v1/metrics");
+      for (const name of [
+        "ServerDiscovery.discover",
+        "ServerDiscovery.checkBrowserPasskeyHandoff",
+      ]) {
+        expect(traces).toContain(`"name":"${name}"`);
+      }
+      for (const name of [
+        "discovery.completed",
+        "discovery.handoff.checked",
+        "success",
+        "failure",
+      ]) {
+        expect(logs).toContain(`"stringValue":"${name}"`);
+      }
+      for (const name of ["requests", "attempts", "duration"]) {
+        expect(metrics).toContain(`"name":"lyrid.discovery.${name}"`);
+      }
+      expect(metrics).toContain('"unit":"ms"');
+      const payload = [traces, logs, metrics].join("\n");
+      for (const forbidden of [
+        host,
+        origin,
+        "synthetic-private.convex",
+        secret,
+      ]) {
+        expect(payload).not.toContain(forbidden);
+      }
+    }).pipe(Effect.scoped),
+);
 
 it.live(
   "exports correlated signals without private input or nested causes",
