@@ -56,6 +56,12 @@ xcodebuild test-without-building \
 
 Hosted native buttons expose their visible accessibility labels. The native journey selects those labels; Play tests use the wrapper test IDs.
 
+## Mobile server discovery
+
+`apps/web/src/app/api/mobile/config/route.ts` serves read-only `GET /api/mobile/config` version 1 from public app configuration only (`NEXT_PUBLIC_SITE_URL`, `NEXT_PUBLIC_CONVEX_URL` and `NEXT_PUBLIC_CONVEX_SITE_URL`, deriving `.convex.site` from `.convex.cloud` when `NEXT_PUBLIC_CONVEX_SITE_URL` is omitted). It ignores request `Host`, forwarded, cookie and authorization headers, sets `Cache-Control: no-store`, and returns `503` without leaking environment values when configuration is missing or violates the HTTPS/loopback origin policy.
+
+The payload advertises the authentication methods unconditionally mounted by this app (`password`, `passkey`, `twoFactor`, `convexJwt`) and `mobileProtocolVersions: [1]`. It reports `browserPasskeySignIn: false` because `IOS_BROWSER_PASSKEY_HANDOFF` is a Convex runtime setting; clients probe `GET <authBaseUrl>/ios-handoff/capabilities` as the authoritative check.
+
 ## Local telemetry
 
 The native host enables export only when `LYRID_EFFECT_TELEMETRY=1`. The journey sets this explicitly. The selected local destinations are:
