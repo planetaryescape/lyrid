@@ -34,21 +34,12 @@ import {
   parseServerOrigin,
 } from "../src/discovery/ServerOrigin";
 
-function toBase64Url(value: string): string {
-  return Buffer.from(value, "utf8")
-    .toString("base64")
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/g, "");
-}
+const b64url = (v: string) => Buffer.from(v, "utf8").toString("base64url");
 
-function makeSyntheticJwt(
-  payload: Record<string, unknown>,
-): Redacted.Redacted<string> {
-  const header = toBase64Url(JSON.stringify({ alg: "EdDSA", typ: "JWT" }));
-  const body = toBase64Url(JSON.stringify(payload));
-  return Redacted.make(`${header}.${body}.synthetic-signature`);
-}
+const makeJwt = (payload: Record<string, unknown>) =>
+  Redacted.make(
+    `${b64url(JSON.stringify({ alg: "EdDSA", typ: "JWT" }))}.${b64url(JSON.stringify(payload))}.sig`,
+  );
 
 const NOW_MS = 1_700_000_000_000;
 const ISSUER = BackendOrigin.make("https://fixture-reader.convex.site");
@@ -60,26 +51,41 @@ const NO_RETRY: AuthProtocolOptions = {
   retryBaseDelay: "50 millis",
 };
 
-function stubTransport(
-  buildResponse: () => Response,
-): PrivateAuthTransportInterface {
-  return {
-    send: (_handle, request) =>
-      Effect.succeed(HttpClientResponse.fromWeb(request, buildResponse())),
-    clearCredentials: () => Effect.void,
-    resolveReader: () => Effect.succeedNone,
-    readOfflineReader: () => Effect.succeedNone,
-    writeOfflineReader: () => Effect.void,
-    clearOfflineReader: () => Effect.void,
-  };
-}
+const stub = (
+  body: unknown,
+  status: number,
+): PrivateAuthTransportInterface => ({
+  send: (_h, req) =>
+    Effect.succeed(
+      HttpClientResponse.fromWeb(
+        req,
+        new Response(JSON.stringify(body), {
+          status,
+          headers: { "content-type": "application/json" },
+        }),
+      ),
+    ),
+  clearCredentials: () => Effect.void,
+  resolveReader: () => Effect.succeedNone,
+  readOfflineReader: () => Effect.succeedNone,
+  writeOfflineReader: () => Effect.void,
+  clearOfflineReader: () => Effect.void,
+});
 
-function jsonResp(body: unknown, status: number): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "content-type": "application/json" },
-  });
-}
+const makeConfig = (origin: string) => ({
+  version: 1,
+  authBaseUrl: `${origin}/api/auth`,
+  convexUrl: "https://fixture-reader.convex.cloud",
+  convexSiteUrl: ISSUER,
+  capabilities: {
+    password: true,
+    passkey: true,
+    twoFactor: true,
+    browserPasskeySignIn: true,
+    convexJwt: true,
+    mobileProtocolVersions: [1],
+  },
+});
 
 describe("AuthModels and AuthTransport contracts", () => {
   it.effect(
@@ -88,26 +94,26 @@ describe("AuthModels and AuthTransport contracts", () => {
       Effect.gen(function* () {
         yield* TestClock.setTime(NOW_MS);
         const nowMs = yield* Clock.currentTimeMillis;
-        const expSeconds = Math.floor(nowMs / 1000) + 900;
-        const valid = makeSyntheticJwt({
+        const exp = Math.floor(nowMs / 1000) + 900;
+        const base = {
           iss: ISSUER,
           aud: "convex",
           sub: USER_ID,
           sessionId: SESSION_ID,
-          exp: expSeconds,
-        });
-
-        const claims = yield* parseConvexJwtClaims(valid, {
+          exp,
+        };
+        const expected = {
           issuer: ISSUER,
           subject: USER_ID,
           sessionId: SESSION_ID,
           nowMs,
-        });
-        expect(claims).toEqual({
+        };
+
+        expect(yield* parseConvexJwtClaims(makeJwt(base), expected)).toEqual({
           issuer: ISSUER,
           subject: USER_ID,
           sessionId: SESSION_ID,
-          expiresAtMs: expSeconds * 1000,
+          expiresAtMs: exp * 1000,
         });
         expect(
           isConvexTokenFresh(nowMs + CONVEX_TOKEN_REFRESH_MARGIN_MS, nowMs),
@@ -116,78 +122,24 @@ describe("AuthModels and AuthTransport contracts", () => {
           isConvexTokenFresh(nowMs + CONVEX_TOKEN_REFRESH_MARGIN_MS + 1, nowMs),
         ).toBe(true);
 
-        const secretMarker = "secret-jwt-marker-do-not-leak";
-        const invalidCases: ReadonlyArray<
+        const secret = "secret-jwt-marker-do-not-leak";
+        const bad = new AuthProtocolError({ reason: "invalid_token" });
+        const mismatch = new AuthProtocolError({ reason: "token_mismatch" });
+        const cases: ReadonlyArray<
           readonly [Redacted.Redacted<string>, AuthProtocolError]
         > = [
-          [
-            Redacted.make(`not-a-jwt.${secretMarker}`),
-            new AuthProtocolError({ reason: "invalid_token" }),
-          ],
-          [
-            makeSyntheticJwt({
-              iss: ISSUER,
-              aud: "other",
-              sub: USER_ID,
-              sessionId: SESSION_ID,
-              exp: expSeconds,
-            }),
-            new AuthProtocolError({ reason: "invalid_token" }),
-          ],
-          [
-            makeSyntheticJwt({
-              iss: ISSUER,
-              aud: "convex",
-              sub: USER_ID,
-              sessionId: SESSION_ID,
-              exp: Math.floor(nowMs / 1000) - 5,
-            }),
-            new AuthProtocolError({ reason: "invalid_token" }),
-          ],
-          [
-            makeSyntheticJwt({
-              iss: "https://other.convex.site",
-              aud: "convex",
-              sub: USER_ID,
-              sessionId: SESSION_ID,
-              exp: expSeconds,
-            }),
-            new AuthProtocolError({ reason: "token_mismatch" }),
-          ],
-          [
-            makeSyntheticJwt({
-              iss: ISSUER,
-              aud: "convex",
-              sub: "other_user",
-              sessionId: SESSION_ID,
-              exp: expSeconds,
-            }),
-            new AuthProtocolError({ reason: "token_mismatch" }),
-          ],
-          [
-            makeSyntheticJwt({
-              iss: ISSUER,
-              aud: "convex",
-              sub: USER_ID,
-              sessionId: "other_session",
-              exp: expSeconds,
-            }),
-            new AuthProtocolError({ reason: "token_mismatch" }),
-          ],
+          [Redacted.make(`not-a-jwt.${secret}`), bad],
+          [makeJwt({ ...base, aud: "other" }), bad],
+          [makeJwt({ ...base, exp: Math.floor(nowMs / 1000) - 5 }), bad],
+          [makeJwt({ ...base, iss: "https://other.convex.site" }), mismatch],
+          [makeJwt({ ...base, sub: "other_user" }), mismatch],
+          [makeJwt({ ...base, sessionId: "other_session" }), mismatch],
         ];
-
-        for (const [token, expected] of invalidCases) {
-          const error = yield* Effect.flip(
-            parseConvexJwtClaims(token, {
-              issuer: ISSUER,
-              subject: USER_ID,
-              sessionId: SESSION_ID,
-              nowMs,
-            }),
-          );
-          expect(error).toEqual(expected);
-          expect(JSON.stringify(error)).not.toContain(secretMarker);
-          expect(JSON.stringify(error)).not.toContain(Redacted.value(token));
+        for (const [token, expectedErr] of cases) {
+          const err = yield* Effect.flip(parseConvexJwtClaims(token, expected));
+          expect(err).toEqual(expectedErr);
+          expect(JSON.stringify(err)).not.toContain(secret);
+          expect(JSON.stringify(err)).not.toContain(Redacted.value(token));
         }
       }),
   );
@@ -208,15 +160,13 @@ describe("AuthModels and AuthTransport contracts", () => {
         const nowMs = yield* Clock.currentTimeMillis;
         const subject = AuthUserId.make(rawUser);
         const sessionId = SessionId.make(rawSession);
-        const expSeconds = Math.floor(nowMs / 1000) + ttlSeconds;
-        const token = makeSyntheticJwt({
+        const token = makeJwt({
           iss: ISSUER,
           aud: "convex",
           sub: subject,
           sessionId,
-          exp: expSeconds,
+          exp: Math.floor(nowMs / 1000) + ttlSeconds,
         });
-
         const parsed = yield* parseConvexJwtClaims(token, {
           issuer: ISSUER,
           subject,
@@ -237,29 +187,14 @@ describe("AuthModels and AuthTransport contracts", () => {
       Effect.gen(function* () {
         const originA = yield* parseServerOrigin("https://a.example.org");
         const originB = yield* parseServerOrigin("https://b.example.org");
-        const config = (origin: string) => ({
-          version: 1,
-          authBaseUrl: `${origin}/api/auth`,
-          convexUrl: "https://shared-fixture.convex.cloud",
-          convexSiteUrl: "https://shared-fixture.convex.site",
-          capabilities: {
-            password: true,
-            passkey: true,
-            twoFactor: true,
-            browserPasskeySignIn: true,
-            convexJwt: true,
-            mobileProtocolVersions: [1],
-          },
-        });
         const serverA = yield* parseMobileServerConfig(
           originA,
-          config(originA),
+          makeConfig(originA),
         );
         const serverB = yield* parseMobileServerConfig(
           originB,
-          config(originB),
+          makeConfig(originB),
         );
-
         expect(sessionHandleFor(serverA)).not.toBe(sessionHandleFor(serverB));
 
         const scopeA = AccountScope.make({
@@ -305,53 +240,64 @@ describe("AuthModels and AuthTransport contracts", () => {
     () =>
       Effect.gen(function* () {
         const origin = yield* parseServerOrigin("https://read.example.org");
-        const server = yield* parseMobileServerConfig(origin, {
-          version: 1,
-          authBaseUrl: `${origin}/api/auth`,
-          convexUrl: "https://fixture-reader.convex.cloud",
-          convexSiteUrl: ISSUER,
-          capabilities: {
-            password: true,
-            passkey: true,
-            twoFactor: true,
-            browserPasskeySignIn: true,
-            convexJwt: true,
-            mobileProtocolVersions: [1],
-          },
-        });
+        const server = yield* parseMobileServerConfig(
+          origin,
+          makeConfig(origin),
+        );
         const handle = sessionHandleFor(server);
         const now = () => Clock.currentTimeMillis;
+        const err403 = new AuthProtocolError({
+          reason: "http_status",
+          status: 403,
+        });
+        const handoff = (body: unknown, status: number) =>
+          postRedeemIosHandoff(
+            stub(body, status),
+            server,
+            handle,
+            Redacted.make("c"),
+            Redacted.make("v"),
+            NO_RETRY,
+          );
+        const tfa = (
+          body: unknown,
+          status: number,
+          mode: "totp" | "backup_code" = "totp",
+        ) =>
+          postTwoFactorVerify(
+            stub(body, status),
+            server,
+            handle,
+            mode,
+            Redacted.make("123456"),
+            NO_RETRY,
+          );
 
-        // 200 { success: false } on /sign-out is not confirmed revocation.
         expect(
           yield* Effect.flip(
             postSignOut(
-              stubTransport(() => jsonResp({ success: false }, 200)),
+              stub({ success: false }, 200),
               server,
               handle,
               NO_RETRY,
             ),
           ),
         ).toEqual(new AuthProtocolError({ reason: "malformed" }));
-
-        // 403 from a proxy/WAF on /get-session or /convex/token is AuthProtocolError, never SessionRevoked.
         expect(
           yield* Effect.flip(
             fetchBetterAuthSession(
-              stubTransport(() => jsonResp({}, 403)),
+              stub({}, 403),
               server,
               handle,
               now,
               NO_RETRY,
             ),
           ),
-        ).toEqual(
-          new AuthProtocolError({ reason: "http_status", status: 403 }),
-        );
+        ).toEqual(err403);
         expect(
           yield* Effect.flip(
             fetchConvexToken(
-              stubTransport(() => jsonResp({}, 403)),
+              stub({}, 403),
               server,
               handle,
               { authUserId: USER_ID, sessionId: SESSION_ID },
@@ -359,109 +305,44 @@ describe("AuthModels and AuthTransport contracts", () => {
               NO_RETRY,
             ),
           ),
-        ).toEqual(
-          new AuthProtocolError({ reason: "http_status", status: 403 }),
-        );
-
-        // 403 INVALID_ORIGIN on /sign-in/email and /ios-handoff/redeem is AuthProtocolError.
+        ).toEqual(err403);
         expect(
           yield* Effect.flip(
             postEmailPasswordSignIn(
-              stubTransport(() => jsonResp({ code: "INVALID_ORIGIN" }, 403)),
+              stub({ code: "INVALID_ORIGIN" }, 403),
               server,
               handle,
-              "reader@example.org",
+              "r@example.org",
               Redacted.make("pw"),
               NO_RETRY,
             ),
           ),
-        ).toEqual(
-          new AuthProtocolError({ reason: "http_status", status: 403 }),
-        );
+        ).toEqual(err403);
         expect(
-          yield* Effect.flip(
-            postRedeemIosHandoff(
-              stubTransport(() => jsonResp({ code: "INVALID_ORIGIN" }, 403)),
-              server,
-              handle,
-              Redacted.make("code"),
-              Redacted.make("verifier"),
-              NO_RETRY,
-            ),
-          ),
-        ).toEqual(
-          new AuthProtocolError({ reason: "http_status", status: 403 }),
-        );
+          yield* Effect.flip(handoff({ code: "INVALID_ORIGIN" }, 403)),
+        ).toEqual(err403);
         expect(
-          yield* Effect.flip(
-            postRedeemIosHandoff(
-              stubTransport(() => jsonResp({ code: "READER_REFUSED" }, 403)),
-              server,
-              handle,
-              Redacted.make("code"),
-              Redacted.make("verifier"),
-              NO_RETRY,
-            ),
-          ),
+          yield* Effect.flip(handoff({ code: "READER_REFUSED" }, 403)),
         ).toEqual(new SessionRevoked({ reason: "reader_refused" }));
 
-        // 2FA 429 throttle preserves live challenge; ACCOUNT_TEMPORARILY_LOCKED loses challenge.
-        expect(
-          yield* postTwoFactorVerify(
-            stubTransport(() => jsonResp({ code: "TOO_MANY_REQUESTS" }, 429)),
-            server,
-            handle,
-            "totp",
-            Redacted.make("123456"),
-            NO_RETRY,
-          ),
-        ).toEqual({
+        expect(yield* tfa({ code: "TOO_MANY_REQUESTS" }, 429)).toEqual({
           _tag: "Rejected",
           error: new AuthCredentialsRejected({ reason: "rate_limited" }),
           disposition: "retryable_code",
         });
+        expect(yield* tfa({ code: "ACCOUNT_TEMPORARILY_LOCKED" }, 429)).toEqual(
+          {
+            _tag: "Rejected",
+            error: new AuthCredentialsRejected({ reason: "rate_limited" }),
+            disposition: "challenge_lost",
+          },
+        );
         expect(
-          yield* postTwoFactorVerify(
-            stubTransport(() =>
-              jsonResp({ code: "ACCOUNT_TEMPORARILY_LOCKED" }, 429),
-            ),
-            server,
-            handle,
-            "totp",
-            Redacted.make("123456"),
-            NO_RETRY,
-          ),
-        ).toEqual({
-          _tag: "Rejected",
-          error: new AuthCredentialsRejected({ reason: "rate_limited" }),
-          disposition: "challenge_lost",
-        });
-
-        // TOTP_NOT_ENABLED is AuthProtocolError, not retryable_code; 409 backup conflict is retryable.
-        expect(
-          yield* Effect.flip(
-            postTwoFactorVerify(
-              stubTransport(() => jsonResp({ code: "TOTP_NOT_ENABLED" }, 400)),
-              server,
-              handle,
-              "totp",
-              Redacted.make("123456"),
-              NO_RETRY,
-            ),
-          ),
+          yield* Effect.flip(tfa({ code: "TOTP_NOT_ENABLED" }, 400)),
         ).toEqual(
           new AuthProtocolError({ reason: "http_status", status: 400 }),
         );
-        expect(
-          yield* postTwoFactorVerify(
-            stubTransport(() => jsonResp({}, 409)),
-            server,
-            handle,
-            "backup_code",
-            Redacted.make("ABCDE-12345"),
-            NO_RETRY,
-          ),
-        ).toEqual({
+        expect(yield* tfa({}, 409, "backup_code")).toEqual({
           _tag: "Rejected",
           error: new AuthCredentialsRejected({
             reason: "invalid_two_factor_code",

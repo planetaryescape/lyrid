@@ -91,15 +91,12 @@ export interface OfflineReaderSnapshot extends Schema.Schema.Type<
   typeof OfflineReaderSnapshot
 > {}
 
-export const ConvexJwtClaims = Schema.Struct({
-  issuer: BackendOrigin,
-  subject: AuthUserId,
-  sessionId: SessionId,
-  expiresAtMs: Schema.Int.check(Schema.isGreaterThan(0)),
-});
-export interface ConvexJwtClaims extends Schema.Schema.Type<
-  typeof ConvexJwtClaims
-> {}
+export interface ConvexJwtClaims {
+  readonly issuer: BackendOrigin;
+  readonly subject: AuthUserId;
+  readonly sessionId: SessionId;
+  readonly expiresAtMs: number;
+}
 
 export interface AuthorizedCredential {
   readonly scope: AccountScope;
@@ -168,6 +165,13 @@ export class AuthScopeChanged extends Schema.TaggedError<
   reason: Schema.Literals(["signed_out", "server_switched", "epoch_stale"]),
 }) {}
 
+export class AuthStorageError extends Schema.TaggedError<
+  AuthStorageError,
+  { readonly brand: unique symbol }
+>()("Auth.StorageError", {
+  reason: Schema.Literals(["unavailable", "corrupt"]),
+}) {}
+
 export type ReaderResolutionError =
   | SessionRevoked
   | AuthOffline
@@ -179,16 +183,24 @@ export type SignInError =
   | AuthOffline
   | AuthCredentialsRejected
   | AuthProtocolError
-  | AuthScopeChanged;
+  | AuthScopeChanged
+  | AuthStorageError;
 
-export type RestoreError = AuthOffline | AuthProtocolError | AuthScopeChanged;
+export type RestoreError =
+  | AuthOffline
+  | AuthProtocolError
+  | AuthScopeChanged
+  | AuthStorageError;
 
 export type AcquireTokenError =
   | SessionRequired
   | SessionRevoked
   | AuthOffline
   | AuthProtocolError
-  | AuthScopeChanged;
+  | AuthScopeChanged
+  | AuthStorageError;
+
+export type SignOutError = AuthStorageError | AuthScopeChanged;
 
 export type SignInInput =
   | {
@@ -293,15 +305,15 @@ export type SessionEvent =
 const BASE64URL_SEGMENT = /^[A-Za-z0-9_-]+$/;
 const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
 
-const RawConvexJwtPayload = Schema.Struct({
-  iss: Schema.NonEmptyString,
-  aud: Schema.Literal("convex"),
-  sub: AuthUserId,
-  sessionId: SessionId,
-  exp: Schema.Finite.check(Schema.isGreaterThan(0)),
-});
-
-const decodeJwtPayload = Schema.decodeUnknownEffect(RawConvexJwtPayload);
+const decodeJwtPayload = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    iss: Schema.NonEmptyString,
+    aud: Schema.Literal("convex"),
+    sub: AuthUserId,
+    sessionId: SessionId,
+    exp: Schema.Finite.check(Schema.isGreaterThan(0)),
+  }),
+);
 
 /** Parses a redacted Convex JWT and verifies expiry, issuer, subject, and session binding. */
 export const parseConvexJwtClaims = Effect.fnUntraced(function* (
@@ -329,11 +341,7 @@ export const parseConvexJwtClaims = Effect.fnUntraced(function* (
         .replace(/-/g, "+")
         .replace(/_/g, "/")
         .padEnd(Math.ceil(payloadSegment.length / 4) * 4, "=");
-      const binary = atob(padded);
-      const bytes = new Uint8Array(binary.length);
-      for (let i = 0; i < binary.length; i += 1) {
-        bytes[i] = binary.charCodeAt(i);
-      }
+      const bytes = Uint8Array.from(atob(padded), (ch) => ch.charCodeAt(0));
       return JSON.parse(utf8Decoder.decode(bytes));
     },
     catch: () => new AuthProtocolError({ reason: "invalid_token" }),
@@ -342,12 +350,10 @@ export const parseConvexJwtClaims = Effect.fnUntraced(function* (
   const payload = yield* decodeJwtPayload(rawJson).pipe(
     Effect.mapError(() => new AuthProtocolError({ reason: "invalid_token" })),
   );
-
   const expiresAtMs = Math.floor(payload.exp * 1000);
   if (!Number.isSafeInteger(expiresAtMs) || expiresAtMs <= expected.nowMs) {
     return yield* new AuthProtocolError({ reason: "invalid_token" });
   }
-
   if (
     payload.iss !== expected.issuer ||
     payload.sub !== expected.subject ||
@@ -356,15 +362,12 @@ export const parseConvexJwtClaims = Effect.fnUntraced(function* (
     return yield* new AuthProtocolError({ reason: "token_mismatch" });
   }
 
-  return ConvexJwtClaims.make(
-    {
-      issuer: expected.issuer,
-      subject: payload.sub,
-      sessionId: payload.sessionId,
-      expiresAtMs,
-    },
-    { disableChecks: true },
-  );
+  return {
+    issuer: expected.issuer,
+    subject: payload.sub,
+    sessionId: payload.sessionId,
+    expiresAtMs,
+  } satisfies ConvexJwtClaims;
 });
 
 export function isConvexTokenFresh(
