@@ -12,7 +12,6 @@ import {
   Schema,
 } from "effect";
 import {
-  FetchHttpClient,
   HttpClient,
   type HttpClientError,
   HttpClientRequest,
@@ -98,17 +97,6 @@ export class ServerDiscovery extends Context.Service<
   ServerDiscovery,
   ServerDiscoveryInterface
 >()("@lyrid/ios/ServerDiscovery") {}
-
-/**
- * Fetch-backed `RequestInit` layer that disables redirect following and
- * ambient cookies for unauthenticated discovery requests.
- */
-export const discoveryFetchRequestInitLayer: Layer.Layer<FetchHttpClient.RequestInit> =
-  Layer.succeed(FetchHttpClient.RequestInit, {
-    redirect: "manual",
-    credentials: "omit",
-    cache: "no-store",
-  });
 
 const requestsMetric = Metric.counter("lyrid.discovery.requests");
 const attemptsMetric = Metric.counter("lyrid.discovery.attempts");
@@ -271,10 +259,8 @@ export function makeServerDiscoveryLayer(
           }
 
           const response = responseOption.value;
-          const web = HttpClientResponse.toWeb(response);
           if (
             (response.status >= 300 && response.status < 400) ||
-            (Option.isSome(web) && web.value.redirected) ||
             (response.url !== "" && response.url !== targetUrl)
           ) {
             return yield* new DiscoveryRedirectRefused({

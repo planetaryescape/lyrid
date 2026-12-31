@@ -24,7 +24,6 @@ import { OtlpExporter } from "effect/observability";
 import { TestClock } from "effect/testing";
 import {
   InvalidDiscoveryPayload,
-  type MobileServerConfigWire,
   resolvePasskeyMode,
   UnsupportedServer,
 } from "../src/discovery/MobileServerConfig";
@@ -32,7 +31,6 @@ import {
   DiscoveryHttpStatusError,
   DiscoveryRedirectRefused,
   DiscoveryTransportError,
-  discoveryFetchRequestInitLayer,
   makeServerDiscoveryLayer,
   ServerDiscovery,
   type ServerDiscoveryError,
@@ -56,22 +54,31 @@ type FixtureHandler = (
 
 function makeConfig(
   origin: string,
-  overrides: Partial<MobileServerConfigWire> = {},
-): MobileServerConfigWire {
+  overrides: {
+    readonly version?: number;
+    readonly authBaseUrl?: string;
+    readonly convexUrl?: string;
+    readonly convexSiteUrl?: string;
+    readonly mobileProtocolVersions?: ReadonlyArray<number>;
+    readonly convexJwt?: boolean;
+    readonly extraIgnoredField?: string;
+  } = {},
+): Record<string, unknown> {
   return {
-    version: 1,
-    authBaseUrl: `${origin}/api/auth`,
-    convexUrl: "https://fixture-reader.convex.cloud",
-    convexSiteUrl: "https://fixture-reader.convex.site",
+    version: overrides.version ?? 1,
+    authBaseUrl: overrides.authBaseUrl ?? `${origin}/api/auth`,
+    convexUrl: overrides.convexUrl ?? "https://fixture-reader.convex.cloud",
+    convexSiteUrl:
+      overrides.convexSiteUrl ?? "https://fixture-reader.convex.site",
     capabilities: {
       password: true,
       passkey: true,
       twoFactor: true,
       browserPasskeySignIn: true,
-      convexJwt: true,
-      mobileProtocolVersions: [1],
+      convexJwt: overrides.convexJwt ?? true,
+      mobileProtocolVersions: overrides.mobileProtocolVersions ?? [1],
     },
-    ...overrides,
+    extraIgnoredField: overrides.extraIgnoredField,
   };
 }
 
@@ -159,15 +166,10 @@ describe("ServerDiscovery", () => {
                     convexUrl: "http://127.0.0.1:3210",
                     convexSiteUrl: "http://127.0.0.1:3211",
                   })
-                : {
-                    ...makeConfig(url.origin, {
-                      capabilities: {
-                        ...makeConfig(url.origin).capabilities,
-                        mobileProtocolVersions: [1, 2],
-                      },
-                    }),
+                : makeConfig(url.origin, {
+                    mobileProtocolVersions: [1, 2],
                     extraIgnoredField: "drop-me",
-                  };
+                  });
             return HttpClientResponse.fromWeb(request, rawJson(body));
           }),
         );
@@ -264,14 +266,6 @@ describe("ServerDiscovery", () => {
             },
             new DiscoveryRedirectRefused({ status: 200 }),
           ],
-          [
-            () => {
-              const res = rawJson(makeConfig(origin));
-              Object.defineProperty(res, "redirected", { value: true });
-              return res;
-            },
-            new DiscoveryRedirectRefused({ status: 200 }),
-          ],
         ];
 
         for (const [buildResponse, expected] of redirectCases) {
@@ -301,7 +295,6 @@ describe("ServerDiscovery", () => {
     () =>
       Effect.gen(function* () {
         const origin = yield* parseServerOrigin("https://read.example.org");
-        const base = makeConfig(origin);
         const cases: ReadonlyArray<
           readonly [() => Response, ServerDiscoveryError]
         > = [
@@ -310,28 +303,15 @@ describe("ServerDiscovery", () => {
             new UnsupportedServer({ reason: "missing_config", status: 404 }),
           ],
           [
-            () => rawJson({ ...base, version: 2 }),
+            () => rawJson(makeConfig(origin, { version: 2 })),
             new UnsupportedServer({ reason: "incompatible_version" }),
           ],
           [
-            () =>
-              rawJson(
-                makeConfig(origin, {
-                  capabilities: {
-                    ...base.capabilities,
-                    mobileProtocolVersions: [2],
-                  },
-                }),
-              ),
+            () => rawJson(makeConfig(origin, { mobileProtocolVersions: [2] })),
             new UnsupportedServer({ reason: "incompatible_version" }),
           ],
           [
-            () =>
-              rawJson(
-                makeConfig(origin, {
-                  capabilities: { ...base.capabilities, convexJwt: false },
-                }),
-              ),
+            () => rawJson(makeConfig(origin, { convexJwt: false })),
             new UnsupportedServer({ reason: "missing_direct_auth" }),
           ],
           [
@@ -649,7 +629,13 @@ describe("ServerDiscovery", () => {
         const fetchDiscovery = makeServerDiscoveryLayer({ maxRetries: 0 }).pipe(
           Layer.provide(
             FetchHttpClient.layer.pipe(
-              Layer.provide(discoveryFetchRequestInitLayer),
+              Layer.provide(
+                Layer.succeed(FetchHttpClient.RequestInit, {
+                  redirect: "manual",
+                  credentials: "omit",
+                  cache: "no-store",
+                }),
+              ),
             ),
           ),
         );
