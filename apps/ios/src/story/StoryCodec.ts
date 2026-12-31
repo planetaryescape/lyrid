@@ -100,7 +100,6 @@ export interface StoredStoryRowInput {
 }
 
 export interface StoredStoryRow {
-  readonly id: StoryId;
   readonly rank: number;
   readonly story: Story;
 }
@@ -134,9 +133,8 @@ const decodeLegacyJsonSchema = Schema.decodeUnknownEffect(
   STRICT,
 );
 const encodeLegacyJsonSchema = Schema.encodeEffect(LegacyLibraryJson);
-const decodeRowMeta = Schema.decodeUnknownEffect(
-  Schema.Struct({ id: StoryId, rank: SwiftInt }),
-);
+const decodeUnknownRank = Schema.decodeUnknownEffect(SwiftInt);
+const decodeRank = Schema.decodeEffect(SwiftInt);
 
 const toCodecError = (error: Schema.SchemaError): StoryCodecError =>
   new StoryCodecError({ message: error.message });
@@ -171,15 +169,6 @@ export const encodeStoryBlob = Effect.fn("StoryCodec.encodeStoryBlob")(
   },
 );
 
-export const decodeLegacyLibrary = Effect.fn("StoryCodec.decodeLegacyLibrary")(
-  function* (input: Uint8Array | string) {
-    const json = yield* decodeUtf8(input);
-    return yield* decodeLegacyJsonSchema(json).pipe(
-      Effect.mapError(toCodecError),
-    );
-  },
-);
-
 export const encodeLegacyLibrary = Effect.fn("StoryCodec.encodeLegacyLibrary")(
   function* (stories: ReadonlyArray<Story>) {
     return yield* encodeLegacyJsonSchema(stories).pipe(
@@ -191,25 +180,25 @@ export const encodeLegacyLibrary = Effect.fn("StoryCodec.encodeLegacyLibrary")(
 export const decodeStoredStoryRow = Effect.fn(
   "StoryCodec.decodeStoredStoryRow",
 )(function* (row: StoredStoryRowInput) {
-  const { id, rank } = yield* decodeRowMeta({
-    id: row.id,
-    rank: row.rank,
-  }).pipe(Effect.mapError(toCodecError));
+  const rank = yield* decodeUnknownRank(row.rank).pipe(
+    Effect.mapError(toCodecError),
+  );
   const story = yield* decodeStory(row.body);
-  if (id.toLowerCase() !== story.id.toLowerCase()) {
+  if (
+    typeof row.id !== "string" ||
+    row.id.toLowerCase() !== story.id.toLowerCase()
+  ) {
     return yield* new StoryCodecError({
       message: "SQLite row id does not match story.id",
     });
   }
-  return { id, rank, story };
+  return { rank, story } satisfies StoredStoryRow;
 });
 
 export const encodeStoredStoryRow = Effect.fn(
   "StoryCodec.encodeStoredStoryRow",
 )(function* (story: Story, rank: number) {
-  const validRank = yield* Schema.decodeEffect(SwiftInt)(rank).pipe(
-    Effect.mapError(toCodecError),
-  );
+  const validRank = yield* decodeRank(rank).pipe(Effect.mapError(toCodecError));
   const body = yield* encodeStoryBlob(story);
   return {
     id: story.id,
@@ -231,7 +220,10 @@ export const decodeLibrarySnapshot = Effect.fn(
               message: "Legacy Library.json requires format revision 0",
             });
           }
-          return yield* decodeLegacyLibrary(payload);
+          const json = yield* decodeUtf8(payload);
+          return yield* decodeLegacyJsonSchema(json).pipe(
+            Effect.mapError(toCodecError),
+          );
         }),
       sqlite: ({ userVersion, rows }) =>
         Effect.gen(function* () {
@@ -250,7 +242,7 @@ export const decodeLibrarySnapshot = Effect.fn(
           const seen = new Set<string>();
           for (const row of rows) {
             const parsed = yield* decodeStoredStoryRow(row);
-            const key = parsed.id.toLowerCase();
+            const key = parsed.story.id.toLowerCase();
             if (seen.has(key)) {
               return yield* new StoryCodecError({
                 message: "Duplicate story id in SQLite rows",
