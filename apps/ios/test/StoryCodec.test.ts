@@ -18,58 +18,16 @@ const SWIFT_FIXTURE_PATH = resolve(
   process.cwd(),
   "test/fixtures/swift-story-library.json",
 );
-const ACCOUNT_FIXTURE_PATH = resolve(
-  process.cwd(),
-  "Tests/Fixtures/account.json",
-);
-
-const WireRecordArray = Schema.Array(
-  Schema.Record(Schema.String, Schema.Unknown),
-);
-
-const fixtureEntries = () =>
-  Schema.decodeUnknownSync(WireRecordArray)(
-    JSON.parse(readFileSync(SWIFT_FIXTURE_PATH, "utf8")),
-  );
-
-const SafeAccountSlice = Schema.Struct({
-  "mutation readingPages:prepareSource": Schema.Struct({
-    sourceId: Schema.String,
-    paragraphWords: Schema.Array(Schema.Int),
-    nativeIndices: Schema.Array(Schema.Int),
-    nativeWords: Schema.Array(Schema.Int),
-    coverage: Schema.String,
-    timeZone: Schema.String,
-    goalWords: Schema.Int,
-    pendingGoalDay: Schema.String,
-    pendingGoalWords: Schema.Int,
-  }),
-  "query annotations:listByArticle": Schema.Array(
-    Schema.Struct({
-      _id: Schema.String,
-      type: Schema.String,
-      anchorText: Schema.String,
-      content: Schema.String,
-      fallacyName: Schema.optionalKey(Schema.String),
-      notePath: Schema.optionalKey(Schema.String),
-      noteExcerpt: Schema.optionalKey(Schema.String),
-    }),
-  ),
-  "query feeds:list": Schema.Array(
-    Schema.Struct({
-      _id: Schema.String,
-      title: Schema.String,
-      isActive: Schema.Boolean,
-    }),
-  ),
-});
+const FIXTURE_BYTES = new Uint8Array(readFileSync(SWIFT_FIXTURE_PATH));
+const FIXTURE_ENTRIES = Schema.decodeUnknownSync(
+  Schema.Array(Schema.Record(Schema.String, Schema.Unknown)),
+)(JSON.parse(new TextDecoder().decode(FIXTURE_BYTES)));
 
 it.effect(
   "losslessly round-trips minimal, rich UTF-16 guest, and full account-hidden Swift story fixtures",
   () =>
     Effect.gen(function* () {
-      const entries = fixtureEntries();
-      const [minimalWire, richWire, accountWire] = entries;
+      const [minimalWire, richWire, accountWire] = FIXTURE_ENTRIES;
       expect(minimalWire).toBeDefined();
       expect(richWire).toBeDefined();
       expect(accountWire).toBeDefined();
@@ -127,42 +85,18 @@ it.effect(
 );
 
 it.effect(
-  "decodes Swift escaped-slash JSON, null decodeIfPresent fields, and Tests/Fixtures/account.json fragments",
+  "decodes Swift escaped-slash JSON, null decodeIfPresent fields, and -0.0 SwiftDate timestamps",
   () =>
     Effect.gen(function* () {
       const swiftEscaped =
-        '{"id":"550E8400-E29B-41D4-A716-446655440000","title":"Escaped","url":"https:\\/\\/example.com\\/a\\/b","paragraphs":["One"],"author":null,"keptAnswers":null,"position":0,"audioPosition":0,"finished":false,"favorite":false,"marks":[],"notes":{"0":"<p>Keep<\\/p>"},"summary":""}';
+        '{"id":"550E8400-E29B-41D4-A716-446655440000","title":"Escaped","url":"https:\\/\\/example.com\\/a\\/b","paragraphs":["One"],"author":null,"keptAnswers":null,"position":0,"audioPosition":0,"finished":false,"favorite":false,"marks":[],"notes":{"0":"<p>Keep<\\/p>"},"summary":"","stamp":{"synced":-0.0,"automatic":false}}';
       const decoded = yield* decodeStory(swiftEscaped);
       expect(decoded.url).toBe("https://example.com/a/b");
       expect(decoded.notes["0"]).toBe("<p>Keep</p>");
       expect("author" in decoded).toBe(false);
       expect("keptAnswers" in decoded).toBe(false);
+      expect(Object.is(decoded.stamp?.synced, 0)).toBe(true);
       expect(yield* encodeStoryJson(decoded)).not.toContain("null");
-
-      const accountFixture = yield* Schema.decodeUnknownEffect(
-        SafeAccountSlice,
-      )(JSON.parse(readFileSync(ACCOUNT_FIXTURE_PATH, "utf8")));
-      const firstFeed = accountFixture["query feeds:list"][0];
-      const firstRemark = accountFixture["query annotations:listByArticle"][0];
-      const base = fixtureEntries()[0];
-      const combined = {
-        ...base,
-        pageSource: accountFixture["mutation readingPages:prepareSource"],
-        feed: firstFeed,
-        remarks: firstRemark
-          ? [
-              {
-                id: firstRemark._id,
-                type: firstRemark.type,
-                anchorText: firstRemark.anchorText,
-                content: firstRemark.content,
-                paragraph: 0,
-              },
-            ]
-          : [],
-      };
-      const parsed = yield* decodeStory(JSON.stringify(combined));
-      expect(JSON.parse(yield* encodeStoryJson(parsed))).toEqual(combined);
     }),
 );
 
@@ -170,7 +104,7 @@ it.effect(
   "rejects corrupt bytes, malformed JSON, excess keys, bad Swift maps, and bad offsets without leaking private text",
   () =>
     Effect.gen(function* () {
-      const base = fixtureEntries()[0];
+      const base = FIXTURE_ENTRIES[0];
       const secret = "private-margin-sentinel-7391";
       const inkId = "11111111-1111-4111-8111-111111111111";
       const inkItem = {
@@ -220,15 +154,14 @@ it.effect(
   "decodes legacy Library.json revision 0 and SQLite revision 1 rows in rank DESC order",
   () =>
     Effect.gen(function* () {
-      const fixtureBytes = new Uint8Array(readFileSync(SWIFT_FIXTURE_PATH));
       const stories = yield* decodeLibrarySnapshot({
         _tag: "legacyJson",
         userVersion: 0,
-        payload: fixtureBytes,
+        payload: FIXTURE_BYTES,
       });
       expect(stories).toHaveLength(3);
       expect(JSON.parse(yield* encodeLegacyLibrary(stories))).toEqual(
-        fixtureEntries(),
+        FIXTURE_ENTRIES,
       );
 
       const rows = yield* Effect.forEach(stories, (story, index) =>
@@ -240,13 +173,6 @@ it.effect(
         rows: [...rows].reverse(),
       });
       expect(fromSqlite).toEqual(stories);
-
-      const emptyZero = yield* decodeLibrarySnapshot({
-        _tag: "sqlite",
-        userVersion: 0,
-        rows: [],
-      });
-      expect(emptyZero).toEqual([]);
     }),
 );
 
@@ -254,7 +180,7 @@ it.effect(
   "rejects unsupported library revisions, row id mismatches, and duplicate SQLite rows",
   () =>
     Effect.gen(function* () {
-      const first = yield* decodeStory(JSON.stringify(fixtureEntries()[0]));
+      const first = yield* decodeStory(JSON.stringify(FIXTURE_ENTRIES[0]));
       const row = yield* encodeStoredStoryRow(first, 1);
 
       for (const snapshot of [

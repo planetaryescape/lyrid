@@ -26,7 +26,7 @@ const LineLookBlockValue = Schema.TaggedUnion({
   },
 });
 
-export type LineLookBlock = typeof LineLookBlockValue.Type;
+type LineLookBlock = typeof LineLookBlockValue.Type;
 
 const SwiftLineLookBlockWire = Schema.Union([
   Schema.Struct({ body: Schema.Struct({}) }),
@@ -49,7 +49,7 @@ const SwiftLineLookBlockWire = Schema.Union([
 type SwiftLineLookBlockWire = typeof SwiftLineLookBlockWire.Type;
 
 /** Bidirectional codec for Swift SE-0295 `LineLook.Block` enum encoding. */
-export const LineLookBlock = SwiftLineLookBlockWire.pipe(
+const LineLookBlock = SwiftLineLookBlockWire.pipe(
   Schema.decodeTo(LineLookBlockValue, {
     decode: SchemaGetter.transform((wire: SwiftLineLookBlockWire) =>
       Match.value(wire).pipe(
@@ -96,7 +96,7 @@ export const LineLookBlock = SwiftLineLookBlockWire.pipe(
   }),
 );
 
-export const LineLookStyle = Schema.Struct({
+const LineLookStyle = Schema.Struct({
   bold: Schema.Boolean,
   italic: Schema.Boolean,
   code: Schema.Boolean,
@@ -105,22 +105,17 @@ export const LineLookStyle = Schema.Struct({
   lowered: Schema.Boolean,
   link: swiftOptionalKey(Schema.String),
 });
-export interface LineLookStyle
-  extends Schema.Schema.Type<typeof LineLookStyle> {}
 
-export const LineLookSpan = Schema.Struct({
+const LineLookSpan = Schema.Struct({
   start: NonNegativeInt,
   length: NonNegativeInt,
   style: LineLookStyle,
 });
-export interface LineLookSpan extends Schema.Schema.Type<typeof LineLookSpan> {}
 
-export const LineLookPicture = Schema.Struct({
+const LineLookPicture = Schema.Struct({
   url: SwiftUrl,
   words: Schema.String,
 });
-export interface LineLookPicture
-  extends Schema.Schema.Type<typeof LineLookPicture> {}
 
 export const LineLook = Schema.Struct({
   block: LineLookBlock,
@@ -130,13 +125,11 @@ export const LineLook = Schema.Struct({
 });
 export interface LineLook extends Schema.Schema.Type<typeof LineLook> {}
 
-export const PassageInkPiece = Schema.Struct({
+const PassageInkPiece = Schema.Struct({
   paragraph: NonNegativeInt,
   offset: NonNegativeInt,
   length: NonNegativeInt,
 });
-export interface PassageInkPiece
-  extends Schema.Schema.Type<typeof PassageInkPiece> {}
 
 export const PassageInk = Schema.Struct({
   id: SwiftUuid,
@@ -174,14 +167,13 @@ export const PageSource = Schema.Struct({
 });
 export interface PageSource extends Schema.Schema.Type<typeof PageSource> {}
 
-export const PageCredit = Schema.Struct({
+const PageCredit = Schema.Struct({
   sourceId: Schema.String,
   coverage: Schema.String,
   visualTimeMs: NonNegativeInt,
   timeZone: Schema.String,
   goalWords: swiftOptionalKey(SwiftInt),
 });
-export interface PageCredit extends Schema.Schema.Type<typeof PageCredit> {}
 
 export const ReadingTime = Schema.Struct({
   id: SwiftUuid,
@@ -205,15 +197,15 @@ export const DefinitionRecord = Schema.Struct({
   date: SwiftDate,
   localOnly: swiftOptionalKey(Schema.Boolean),
 });
-export interface DefinitionRecord
-  extends Schema.Schema.Type<typeof DefinitionRecord> {}
+export interface DefinitionRecord extends Schema.Schema.Type<
+  typeof DefinitionRecord
+> {}
 
-export const MarginKind = Schema.Struct({
+const MarginKind = Schema.Struct({
   id: Schema.String,
   type: Schema.String,
   fallacyName: swiftOptionalKey(Schema.String),
 });
-export interface MarginKind extends Schema.Schema.Type<typeof MarginKind> {}
 
 export const Annotation = Schema.Struct({
   id: Schema.String,
@@ -228,21 +220,18 @@ export const Annotation = Schema.Struct({
 });
 export interface Annotation extends Schema.Schema.Type<typeof Annotation> {}
 
-export const AnswerThreadMode = Schema.Literals([
+const AnswerThreadMode = Schema.Literals([
   "explain",
   "simplify",
   "define",
   "ask",
   "article",
 ]);
-export type AnswerThreadMode = typeof AnswerThreadMode.Type;
 
-export const AnswerThreadTurn = Schema.Struct({
+const AnswerThreadTurn = Schema.Struct({
   role: Schema.String,
   content: Schema.String,
 });
-export interface AnswerThreadTurn
-  extends Schema.Schema.Type<typeof AnswerThreadTurn> {}
 
 export const AnswerThread = Schema.Struct({
   id: Schema.NonEmptyString,
@@ -289,31 +278,28 @@ export const ReflectionPrompts = Schema.Struct({
   questionForYou: Schema.String,
   userResponse: swiftOptionalKey(Schema.String),
 });
-export interface ReflectionPrompts
-  extends Schema.Schema.Type<typeof ReflectionPrompts> {}
+export interface ReflectionPrompts extends Schema.Schema.Type<
+  typeof ReflectionPrompts
+> {}
 
-export const ArgumentIdea = Schema.Struct({
+const ArgumentIdea = Schema.Struct({
   id: Schema.String,
   label: Schema.String,
   detail: Schema.String,
   role: Schema.String,
   paragraphs: Schema.Array(NonNegativeInt),
 });
-export interface ArgumentIdea extends Schema.Schema.Type<typeof ArgumentIdea> {}
 
-export const ArgumentLink = Schema.Struct({
+const ArgumentLink = Schema.Struct({
   from: Schema.String,
   to: Schema.String,
   relation: Schema.String,
 });
-export interface ArgumentLink extends Schema.Schema.Type<typeof ArgumentLink> {}
 
-export const ArgumentClaim = Schema.Struct({
+const ArgumentClaim = Schema.Struct({
   text: Schema.String,
   paragraphs: Schema.Array(NonNegativeInt),
 });
-export interface ArgumentClaim
-  extends Schema.Schema.Type<typeof ArgumentClaim> {}
 
 export const StoryArgument = Schema.Struct({
   _id: Schema.String,
@@ -325,10 +311,11 @@ export const StoryArgument = Schema.Struct({
   claims: swiftOptionalKey(Schema.Array(ArgumentClaim)),
   modelName: swiftOptionalKey(Schema.String),
 });
-export interface StoryArgument
-  extends Schema.Schema.Type<typeof StoryArgument> {}
+export interface StoryArgument extends Schema.Schema.Type<
+  typeof StoryArgument
+> {}
 
-export const AccountNote = Schema.Struct({
+const AccountNote = Schema.Struct({
   _id: Schema.String,
   selectedText: Schema.String,
   contentPlain: Schema.String,
@@ -340,22 +327,17 @@ export const AccountNote = Schema.Struct({
   occurrence: swiftOptionalKey(NonNegativeInt),
   highlightId: swiftOptionalKey(Schema.String),
 });
-export interface AccountNote extends Schema.Schema.Type<typeof AccountNote> {}
 
-export const NoteAttemptSent = Schema.Struct({
+const NoteAttemptSent = Schema.Struct({
   words: Schema.String,
   content: Schema.String,
 });
-export interface NoteAttemptSent
-  extends Schema.Schema.Type<typeof NoteAttemptSent> {}
 
-export const NoteAttemptRecord = Schema.Struct({
+const NoteAttemptRecord = Schema.Struct({
   id: SwiftUuid,
   seen: swiftSet(Schema.String),
   sent: Schema.Array(NoteAttemptSent),
 });
-export interface NoteAttemptRecord
-  extends Schema.Schema.Type<typeof NoteAttemptRecord> {}
 
 export const KeptDraft = Schema.Struct({
   words: Schema.String,
@@ -374,14 +356,13 @@ export const OfflineStamp = Schema.Struct({
 });
 export interface OfflineStamp extends Schema.Schema.Type<typeof OfflineStamp> {}
 
-export const QueuedReply = Schema.Struct({
+const QueuedReply = Schema.Struct({
   id: SwiftUuid,
   annotationId: Schema.String,
   anchorText: Schema.String,
   words: Schema.String,
   createdAt: UnixMillis,
 });
-export interface QueuedReply extends Schema.Schema.Type<typeof QueuedReply> {}
 
 export const ReaderSync = Schema.Struct({
   article: Schema.String,

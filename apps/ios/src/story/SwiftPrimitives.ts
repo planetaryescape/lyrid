@@ -12,6 +12,13 @@ const noNegativeZero = Schema.makeFilter(
   { expected: "canonical number" },
 );
 
+const CanonicalDouble = Schema.Finite.pipe(
+  Schema.decodeTo(Schema.Finite.check(noNegativeZero), {
+    decode: SchemaGetter.transform((value) => (value === 0 ? 0 : value)),
+    encode: SchemaGetter.passthrough(),
+  }),
+);
+
 export const SwiftUuid = Schema.String.check(Schema.isUUID()).pipe(
   Schema.brand("SwiftUuid"),
 );
@@ -31,44 +38,25 @@ export const ParagraphIndexKey = Schema.String.check(
 );
 
 /** Swift `Date` default `JSONEncoder` value: seconds since 2001-01-01T00:00:00Z. */
-export const SwiftDate = Schema.Finite.check(noNegativeZero).pipe(
-  Schema.brand("SwiftDate"),
-);
+export const SwiftDate = CanonicalDouble.pipe(Schema.brand("SwiftDate"));
 export type SwiftDate = typeof SwiftDate.Type;
 
-export const UnixMillis = Schema.Finite.check(noNegativeZero).pipe(
-  Schema.brand("UnixMillis"),
-);
+export const UnixMillis = CanonicalDouble.pipe(Schema.brand("UnixMillis"));
 
-const SwiftUrlString = Schema.String.check(
+/** Swift `URL` values in `Story` and `LineLook.Picture` have no `baseURL` and encode as plain strings. */
+export const SwiftUrl = Schema.String.check(
   Schema.makeFilter(
-    (value) =>
-      value.trim().length > 0 &&
-      !Array.from(value, (char) => char.charCodeAt(0)).some(
-        (code) => code <= 0x1f || code === 0x7f,
-      ),
+    (value) => {
+      if (value.trim().length === 0) return false;
+      for (let index = 0; index < value.length; index += 1) {
+        const code = value.charCodeAt(index);
+        if (code <= 0x1f || code === 0x7f) return false;
+      }
+      return true;
+    },
     { expected: "non-empty URL string" },
   ),
 );
-
-export interface SwiftRelativeUrl {
-  readonly relative: string;
-  readonly base?: SwiftUrl;
-}
-
-export type SwiftUrl = string | SwiftRelativeUrl;
-
-const SwiftRelativeUrl: Schema.Codec<SwiftRelativeUrl> = Schema.Struct({
-  relative: SwiftUrlString,
-  base: Schema.optionalKey(
-    Schema.suspend((): Schema.Codec<SwiftUrl> => SwiftUrl),
-  ),
-});
-
-export const SwiftUrl: Schema.Codec<SwiftUrl> = Schema.Union([
-  SwiftUrlString,
-  SwiftRelativeUrl,
-]);
 
 /** Matches Swift `decodeIfPresent` (absent or `null`) and `encodeIfPresent` (omitted when absent). */
 export const swiftOptionalKey = <S extends Schema.Top>(schema: S) =>
