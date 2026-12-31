@@ -539,6 +539,14 @@ export const change = internalMutation({
       }
       case "POST summary":
       case "POST margin": {
+        if (
+          input.operation === "POST margin" &&
+          input.body?.ifDeferred &&
+          !needsAnnotationStart(article)
+        ) {
+          const { status } = await marginFor(ctx, article);
+          return { status: 200, body: { status } };
+        }
         try {
           return await generate(
             ctx,

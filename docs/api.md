@@ -296,7 +296,7 @@ Use `/api/v1/articles/{articleId}` before each path below. Send JSON bodies with
 | `PATCH /reading` | `{"finished":true}` to finish or `{"finished":false}` to restore | `200` with the new `finished` value |
 | `POST /ask` | A question or passage as described below | `200` with a `text/plain` stream and the `X-Companion-Model` header |
 | `POST /summary` | No body | `202 {"status":"writing"}` or `200 {"status":"ready"}` |
-| `POST /margin` | No body | Same as `POST /summary` |
+| `POST /margin` | No body, or `{"ifDeferred":true}` to start only the notes that Lyrid put off when it saved the article | Same as `POST /summary`. With `ifDeferred`, an article with nothing put off answers `200` with its current `status` |
 | `PATCH /margin/{noteId}` | `{"viewed":true}`, `{"dismissed":true}` to hide or `{"dismissed":false}` to restore | `200 {"ok":true}` |
 | `POST /reading-notes` | `{"clientKey":"note-1","note":"Check the date."}` with optional `marginNoteId` for a reply | `201` with the note |
 | `PATCH /reading-notes/{noteId}` | `{"note":"Check both dates."}` | `200` with the updated note |

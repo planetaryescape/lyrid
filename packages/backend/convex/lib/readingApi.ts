@@ -72,7 +72,10 @@ export const changeSchema = z.discriminatedUnion("operation", [
     body: z.object({ finished: z.boolean() }),
   }),
   z.object({ operation: z.literal("POST summary") }),
-  z.object({ operation: z.literal("POST margin") }),
+  z.object({
+    operation: z.literal("POST margin"),
+    body: z.strictObject({ ifDeferred: z.literal(true) }).optional(),
+  }),
   z.object({
     operation: z.literal("PATCH margin"),
     itemId: id,

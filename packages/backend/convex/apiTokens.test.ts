@@ -956,14 +956,20 @@ describe("reading on the original page", () => {
     }
     await saveTestCredential(t, readerLibraryId, "openrouter", "fixture-key");
     const read = async () => (await call("GET", "reading")).json();
-    await t.run((ctx) =>
-      ctx.db.patch(articleId, { annotationStatus: "pending" }),
-    );
+    const ifDeferred = { ifDeferred: true };
+    expect((await call("POST", "margin", ifDeferred)).status).toBe(202);
     expect(await read()).toMatchObject({ margin: { status: "writing" } });
     expect((await call("POST", "margin")).status).toBe(202);
     await t.run(async (ctx) => {
       expect(await ctx.db.query("manualAnnotationState").first()).toBeNull();
+      const jobs = await ctx.db.system.query("_scheduled_functions").take(5);
+      expect(
+        jobs.filter((job) => job.name.includes("generateForArticle")),
+      ).toHaveLength(1);
       await ctx.db.patch(articleId, { annotationStatus: "skipped" });
+    });
+    expect(await (await call("POST", "margin", ifDeferred)).json()).toEqual({
+      status: "none",
     });
     for (const path of ["summary", "margin"]) {
       expect((await call("POST", path)).status).toBe(202);
@@ -975,7 +981,7 @@ describe("reading on the original page", () => {
     });
     await t.run(async (ctx) => {
       const jobs = await ctx.db.system.query("_scheduled_functions").take(5);
-      expect(jobs).toHaveLength(2);
+      expect(jobs).toHaveLength(4);
       for (const table of [
         "fullSummaryState",
         "manualAnnotationState",
