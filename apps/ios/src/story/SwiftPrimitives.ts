@@ -19,9 +19,13 @@ const CanonicalDouble = Schema.Finite.pipe(
   }),
 );
 
-export const SwiftUuid = Schema.String.check(Schema.isUUID()).pipe(
-  Schema.brand("SwiftUuid"),
-);
+/** Matches Swift `Foundation.UUID(uuidString:)` (any 8-4-4-4-12 hex UUID). */
+export const SwiftUuid = Schema.String.check(
+  Schema.isPattern(
+    /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/,
+    { expected: "Swift UUID string" },
+  ),
+).pipe(Schema.brand("SwiftUuid"));
 export type SwiftUuid = typeof SwiftUuid.Type;
 
 export const StoryId = SwiftUuid.pipe(Schema.brand("StoryId"));
@@ -43,8 +47,7 @@ export type SwiftDate = typeof SwiftDate.Type;
 
 export const UnixMillis = CanonicalDouble.pipe(Schema.brand("UnixMillis"));
 
-/** Swift `URL` values in `Story` and `LineLook.Picture` have no `baseURL` and encode as plain strings. */
-export const SwiftUrl = Schema.String.check(
+const SwiftUrlString = Schema.String.check(
   Schema.makeFilter(
     (value) => {
       if (value.trim().length === 0) return false;
@@ -70,6 +73,34 @@ export const swiftOptionalKey = <S extends Schema.Top>(schema: S) =>
       encode: SchemaGetter.passthrough(),
     }),
   );
+
+export interface SwiftRelativeUrl {
+  readonly relative: string;
+  readonly base?: SwiftUrl;
+}
+
+export type SwiftUrl = string | SwiftRelativeUrl;
+
+interface SwiftRelativeUrlWire {
+  readonly relative: string;
+  readonly base?: SwiftUrlWire | null;
+}
+
+type SwiftUrlWire = string | SwiftRelativeUrlWire;
+
+const SwiftRelativeUrl: Schema.Codec<SwiftRelativeUrl, SwiftRelativeUrlWire> =
+  Schema.Struct({
+    relative: SwiftUrlString,
+    base: swiftOptionalKey(
+      Schema.suspend((): Schema.Codec<SwiftUrl, SwiftUrlWire> => SwiftUrl),
+    ),
+  });
+
+/** Matches Swift `Foundation.URL` JSON encoding (plain string or `{ relative, base? }`). */
+export const SwiftUrl: Schema.Codec<SwiftUrl, SwiftUrlWire> = Schema.Union([
+  SwiftUrlString,
+  SwiftRelativeUrl,
+]);
 
 const decodeUuid = SchemaParser.decodeUnknownEffect(SwiftUuid);
 
