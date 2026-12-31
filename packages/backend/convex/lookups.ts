@@ -31,10 +31,6 @@ export function wordKeyOf(word: string) {
   return word.toLowerCase().replace(AROUND, "");
 }
 
-/**
- * Records one completed Define. Retrying the same lookup (Regenerate, a
- * dropped connection) updates the sense instead of adding a second entry.
- */
 const recordArgs = {
   articleId: v.id("articles"),
   word: v.string(),
@@ -45,6 +41,10 @@ const recordArgs = {
   sense: v.string(),
 };
 
+/**
+ * Records one completed Define. Retrying the same lookup (Regenerate, a
+ * dropped connection) updates the sense instead of adding a second entry.
+ */
 export const record = mutation({
   args: recordArgs,
   handler: (ctx, args) => recordForReader(ctx, ctx.readerId, args),

@@ -955,11 +955,20 @@ describe("reading on the original page", () => {
       expect(await response.json()).toMatchObject({ code: "no_service" });
     }
     await saveTestCredential(t, readerLibraryId, "openrouter", "fixture-key");
+    const read = async () => (await call("GET", "reading")).json();
+    await t.run((ctx) =>
+      ctx.db.patch(articleId, { annotationStatus: "pending" }),
+    );
+    expect(await read()).toMatchObject({ margin: { status: "writing" } });
+    expect((await call("POST", "margin")).status).toBe(202);
+    await t.run(async (ctx) => {
+      expect(await ctx.db.query("manualAnnotationState").first()).toBeNull();
+      await ctx.db.patch(articleId, { annotationStatus: "skipped" });
+    });
     for (const path of ["summary", "margin"]) {
       expect((await call("POST", path)).status).toBe(202);
       expect((await call("POST", path)).status).toBe(202);
     }
-    const read = async () => (await call("GET", "reading")).json();
     expect(await read()).toMatchObject({
       summary: { status: "writing" },
       margin: { status: "writing" },

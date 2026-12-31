@@ -122,9 +122,9 @@ export const listUnread = query({
   },
 });
 
-/** Takes an article out of the queue without counting it as read. */
 const archiveArgs = { articleId: v.id("articles") };
 
+/** Takes an article out of the queue without counting it as read. */
 export const archive = mutation({
   args: archiveArgs,
   handler: (ctx, args) => archiveForReader(ctx, ctx.readerId, args),
@@ -152,12 +152,12 @@ export async function archiveForReader(
   return { changed: true, finishedAt };
 }
 
-/** Puts a finished or archived article back in the queue. Reading history stays. */
 const restoreArgs = {
   articleId: v.id("articles"),
   expectedFinishedAt: v.optional(v.number()),
 };
 
+/** Puts a finished or archived article back in the queue. Reading history stays. */
 export const restore = mutation({
   args: restoreArgs,
   handler: (ctx, args) => restoreForReader(ctx, ctx.readerId, args),
@@ -682,21 +682,26 @@ export const annotateAhead = mutation({
     if (!deferred.length) return 0;
     if (!(await spendReaderLimit(ctx, ctx.readerId, "annotateAhead")))
       throw new ConvexError(READER_LIMITS.annotateAhead.message);
-    for (const article of deferred) {
-      if (article.annotationStatus === "failed")
-        await ctx.db.patch("articles", article._id, {
-          annotationRetries: (article.annotationRetries ?? 0) + 1,
-        });
-      await setAnnotationStatus(ctx, article._id, "pending");
-      await ctx.scheduler.runAfter(
-        0,
-        internal.actions.generateAnnotations.generateForArticle,
-        { articleId: article._id },
-      );
-    }
+    for (const article of deferred) await startAnnotation(ctx, article);
     return deferred.length;
   },
 });
+
+export async function startAnnotation(
+  ctx: MutationCtx,
+  article: Doc<"articles">,
+) {
+  if (article.annotationStatus === "failed")
+    await ctx.db.patch("articles", article._id, {
+      annotationRetries: (article.annotationRetries ?? 0) + 1,
+    });
+  await setAnnotationStatus(ctx, article._id, "pending");
+  await ctx.scheduler.runAfter(
+    0,
+    internal.actions.generateAnnotations.generateForArticle,
+    { articleId: article._id },
+  );
+}
 
 export const updateAnnotationStatus = internalMutation({
   args: {

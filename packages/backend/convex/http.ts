@@ -276,7 +276,6 @@ async function readerJson(
   }
 }
 
-/** Timings begin at handler entry, including live auth and request budgeting. */
 type ReaderHandler = (
   ctx: ActionCtx,
   request: Request,
@@ -293,6 +292,7 @@ function readerAIAction(
   );
 }
 
+/** Timings begin at handler entry, including live auth and request budgeting. */
 async function runReaderAction(
   ctx: ActionCtx,
   request: Request,

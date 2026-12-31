@@ -39,7 +39,6 @@ export const getByArticle = query({
   },
 });
 
-/** Private atomic admission. Only an explicit application request can recover. */
 const claimFullArgs = {
   userId: v.string(),
   articleId: v.id("articles"),
@@ -49,6 +48,7 @@ const claimFullArgs = {
   expectedSummaryId: v.optional(v.id("summaries")),
 };
 
+/** Private atomic admission. Only an explicit application request can recover. */
 export const claimFull = internalMutation({
   args: claimFullArgs,
   handler: (ctx, args) => claimFullForReader(ctx, args),

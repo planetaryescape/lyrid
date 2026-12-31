@@ -141,15 +141,6 @@ export const create = mutation({
   },
 });
 
-/**
- * Keeps an answer the reader chose to keep. Answers are temporary until this
- * runs, so it is the only way a new reader client creates a thread. An
- * answer's identity is the id the client gave it, so a retry (a double click,
- * a second tab) updates its one row while a different answer to the same
- * passage and question is a row of its own. An older automatically saved
- * thread, which has no such id, is upgraded in place when the client says
- * which row the answer was loaded from (`legacyId`).
- */
 const keepArgs = {
   articleId: v.id("articles"),
   answerId: v.string(),
@@ -173,6 +164,15 @@ const keepArgs = {
   ),
 };
 
+/**
+ * Keeps an answer the reader chose to keep. Answers are temporary until this
+ * runs, so it is the only way a new reader client creates a thread. An
+ * answer's identity is the id the client gave it, so a retry (a double click,
+ * a second tab) updates its one row while a different answer to the same
+ * passage and question is a row of its own. An older automatically saved
+ * thread, which has no such id, is upgraded in place when the client says
+ * which row the answer was loaded from (`legacyId`).
+ */
 export const keep = mutation({
   args: keepArgs,
   handler: (ctx, args) => keepForReader(ctx, ctx.readerId, args),

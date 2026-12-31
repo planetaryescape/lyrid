@@ -4,7 +4,11 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { ownedArticleCard } from "./access";
 import { markDismissedForReader, markViewedForReader } from "./annotations";
-import { archiveForReader, restoreForReader } from "./articles";
+import {
+  archiveForReader,
+  restoreForReader,
+  startAnnotation,
+} from "./articles";
 import * as threads from "./companionThreads";
 import { articleHtml, paragraphHashes } from "./externalApi";
 import {
@@ -14,6 +18,7 @@ import {
   type QueryCtx,
 } from "./functions";
 import * as highlights from "./highlights";
+import { needsAnnotationStart } from "./lib/annotationPolicy";
 import { plainNoteHtml } from "./lib/appleBooksImport";
 import { SUMMARY_LEASE_MS, summaryState } from "./lib/fullSummaries";
 import {
@@ -324,7 +329,9 @@ async function marginFor(ctx: Db, article: Article) {
         )
       : !available && article.annotationStatus === "failed";
   const status = writingStatus(
-    manualLeaseActive(state) || isReannotateClaimed(article),
+    manualLeaseActive(state) ||
+      isReannotateClaimed(article) ||
+      article.annotationStatus === "pending",
     failed,
     available,
   );
@@ -471,6 +478,10 @@ async function generate(ctx: MutationCtx, article: Article, summary: boolean) {
       body: { code: "rate_limited", error: READER_LIMITS.ai.message },
     };
   if (!summary) {
+    if (needsAnnotationStart(article)) {
+      await startAnnotation(ctx, article);
+      return writing;
+    }
     const result = await requestForReader(ctx, { userId, articleId });
     return result === "unchanged" ? ready : writing;
   }
