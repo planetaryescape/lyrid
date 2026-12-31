@@ -1,6 +1,11 @@
 import { expect, it } from "@effect/vitest";
 import { Native } from "@effect/ui-native";
 import { makeNativeAuthTransport } from "../src/auth/NativeAuthTransport";
+import {
+  NATIVE_DEVICE_OWNER_AUTH_MODULE_NAME,
+  NativeDeviceOwnerAuthenticationLive,
+} from "../src/auth/NativeDeviceOwnerAuthentication";
+import { DeviceOwnerAuthentication } from "../src/auth/AuthSession";
 import { sessionHandleFor } from "../src/auth/AuthModels";
 import { parseMobileServerConfig } from "../src/discovery/MobileServerConfig";
 import {
@@ -132,6 +137,61 @@ it.live("exports fixed native auth spans without native failure details", () =>
     expect(serialized).not.toContain(secret);
     expect(serialized).not.toContain("synthetic-native-private.example.test");
   }),
+);
+
+it.live(
+  "exports device-owner evaluation spans without native failure details or prompt text",
+  () =>
+    Effect.gen(function* () {
+      const secret = "synthetic-device-owner-private-cause";
+      const reason = "synthetic-private-localized-reason";
+      const device: Native.Device = {
+        os: "ios",
+        module: (name) =>
+          name === NATIVE_DEVICE_OWNER_AUTH_MODULE_NAME
+            ? {
+                evaluatePolicy: () =>
+                  Promise.reject(
+                    new Error(secret, { cause: new Error(secret) }),
+                  ),
+                cancelRequest() {},
+              }
+            : undefined,
+        on: () => () => {},
+        blur() {},
+        color: (value) => value,
+      };
+      const deliveries = yield* captureOtlp(
+        Effect.gen(function* () {
+          const auth = yield* DeviceOwnerAuthentication;
+          yield* Effect.result(
+            auth.evaluatePolicy({
+              policy: "deviceOwnerAuthentication",
+              localizedReason: reason,
+            }),
+          );
+        }).pipe(
+          Effect.annotateSpans({ "native.failure": secret }),
+          Effect.provide(
+            NativeDeviceOwnerAuthenticationLive.pipe(
+              Layer.provide(Layer.succeed(Native.Device, device)),
+            ),
+          ),
+        ),
+      );
+      const traces = deliveries
+        .filter((entry) => entry.url.endsWith("/v1/traces"))
+        .map((entry) => entry.body)
+        .join("\n");
+      expect(traces).toContain(
+        '"name":"DeviceOwnerAuthentication.evaluatePolicy"',
+      );
+      expect(traces).not.toContain('"name":"Effect.operation"');
+      const serialized = JSON.stringify(deliveries);
+      expect(serialized).not.toContain(secret);
+      expect(serialized).not.toContain(reason);
+      expect(serialized).not.toContain("native.failure");
+    }).pipe(Effect.scoped),
 );
 
 it.live(

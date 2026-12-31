@@ -14,6 +14,7 @@ const SpanName = Schema.Literals([
   "Telemetry.flush",
   "AuthSession.restore",
   "AuthSession.unlockOffline",
+  "DeviceOwnerAuthentication.evaluatePolicy",
   "AuthSession.signIn",
   "AuthSession.acquireToken",
   "AuthSession.invalidateToken",
