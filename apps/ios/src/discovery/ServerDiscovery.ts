@@ -10,6 +10,7 @@ import {
   Option,
   Schedule,
   Schema,
+  Stream,
 } from "effect";
 import {
   HttpClient,
@@ -89,7 +90,6 @@ const attemptsMetric = Metric.counter("lyrid.discovery.attempts");
 const durationMetric = Metric.timer("lyrid.discovery.duration", {
   boundaries: [1, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000],
 });
-const textEncoder = new TextEncoder();
 const decodeHandoff = Schema.decodeUnknownEffect(IosHandoffCapabilities);
 
 function classifyOutcome<A>(
@@ -191,13 +191,31 @@ const readJsonBody = Effect.fnUntraced(function* (
     return yield* new InvalidDiscoveryPayload({ reason: "too_large" });
   }
 
-  const text = yield* response.text.pipe(Effect.mapError(mapHttpClientError));
-  if (textEncoder.encode(text).byteLength > MAX_DISCOVERY_RESPONSE_BYTES) {
-    return yield* new InvalidDiscoveryPayload({ reason: "too_large" });
-  }
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let text = "";
+  let totalBytes = 0;
+
+  yield* Stream.runForEach(response.stream, (chunk) => {
+    totalBytes += chunk.byteLength;
+    if (totalBytes > MAX_DISCOVERY_RESPONSE_BYTES) {
+      return Effect.fail(new InvalidDiscoveryPayload({ reason: "too_large" }));
+    }
+    return Effect.try({
+      try: () => {
+        text += decoder.decode(chunk, { stream: true });
+      },
+      catch: () => new InvalidDiscoveryPayload({ reason: "malformed" }),
+    });
+  }).pipe(
+    Effect.mapError((error) =>
+      error._tag === "Discovery.InvalidPayload"
+        ? error
+        : mapHttpClientError(error),
+    ),
+  );
 
   return yield* Effect.try({
-    try: (): unknown => JSON.parse(text),
+    try: (): unknown => JSON.parse(text + decoder.decode()),
     catch: () => new InvalidDiscoveryPayload({ reason: "malformed" }),
   });
 });
@@ -213,7 +231,7 @@ export function makeServerDiscoveryLayer(
   return Layer.effect(
     ServerDiscovery,
     Effect.gen(function* () {
-      const httpClient = yield* HttpClient.HttpClient;
+      const scopedClient = HttpClient.withScope(yield* HttpClient.HttpClient);
 
       const getJson = Effect.fnUntraced(function* (
         targetUrl: string,
@@ -227,47 +245,57 @@ export function makeServerDiscoveryLayer(
         const attempt = Effect.gen(function* () {
           yield* Metric.update(attemptsMetric, 1);
 
-          // Leave traceparent/b3 off unverified discovery targets.
-          const responseOption = yield* httpClient
-            .execute(request)
-            .pipe(
-              Effect.provideService(HttpClient.TracerPropagationEnabled, false),
-              Effect.mapError(mapHttpClientError),
-              Effect.timeoutOption(requestTimeout),
-            );
-          if (Option.isNone(responseOption)) {
+          const outcome = yield* Effect.scoped(
+            Effect.gen(function* () {
+              // Leave traceparent/b3 off unverified discovery targets.
+              const response = yield* scopedClient
+                .execute(request)
+                .pipe(
+                  Effect.provideService(
+                    HttpClient.TracerPropagationEnabled,
+                    false,
+                  ),
+                  Effect.mapError(mapHttpClientError),
+                );
+
+              if (
+                (response.status >= 300 && response.status < 400) ||
+                (response.url !== "" && response.url !== targetUrl)
+              ) {
+                return yield* new DiscoveryRedirectRefused({
+                  status: response.status,
+                });
+              }
+
+              return yield* HttpClientResponse.matchStatus(response, {
+                200: readJsonBody,
+                404: (res) =>
+                  Effect.fail(
+                    new UnsupportedServer({
+                      reason: missingReason,
+                      status: res.status,
+                    }),
+                  ),
+                405: (res) =>
+                  Effect.fail(
+                    new UnsupportedServer({
+                      reason: missingReason,
+                      status: res.status,
+                    }),
+                  ),
+                orElse: (res) =>
+                  Effect.fail(
+                    new DiscoveryHttpStatusError({ status: res.status }),
+                  ),
+              });
+            }),
+          ).pipe(Effect.timeoutOption(requestTimeout));
+
+          if (Option.isNone(outcome)) {
             return yield* new DiscoveryTransportError({ reason: "timeout" });
           }
 
-          const response = responseOption.value;
-          if (
-            (response.status >= 300 && response.status < 400) ||
-            (response.url !== "" && response.url !== targetUrl)
-          ) {
-            return yield* new DiscoveryRedirectRefused({
-              status: response.status,
-            });
-          }
-
-          return yield* HttpClientResponse.matchStatus(response, {
-            200: readJsonBody,
-            404: (res) =>
-              Effect.fail(
-                new UnsupportedServer({
-                  reason: missingReason,
-                  status: res.status,
-                }),
-              ),
-            405: (res) =>
-              Effect.fail(
-                new UnsupportedServer({
-                  reason: missingReason,
-                  status: res.status,
-                }),
-              ),
-            orElse: (res) =>
-              Effect.fail(new DiscoveryHttpStatusError({ status: res.status })),
-          });
+          return outcome.value;
         });
 
         if (maxRetries <= 0) return yield* attempt;

@@ -4,6 +4,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   Deferred,
   Effect,
+  Exit,
   Fiber,
   Layer,
   Logger,
@@ -44,6 +45,7 @@ import { localTelemetry } from "../src/telemetry/Telemetry";
 type FixtureHandler = (
   request: HttpClientRequest.HttpClientRequest,
   url: URL,
+  signal: AbortSignal,
 ) => Effect.Effect<
   HttpClientResponse.HttpClientResponse,
   HttpClientError.HttpClientError
@@ -92,7 +94,7 @@ function discoveryLayer(
 ) {
   const client = Layer.succeed(
     HttpClient.HttpClient,
-    HttpClient.make((request, url) => handler(request, url)),
+    HttpClient.make((request, url, signal) => handler(request, url, signal)),
   );
   return (
     options ? makeServerDiscoveryLayer(options) : ServerDiscoveryLive
@@ -133,6 +135,7 @@ function startLoopbackServer(
     ),
     ({ server }) =>
       Effect.callback<void>((resume) => {
+        server.closeAllConnections();
         server.close(() => resume(Effect.void));
       }),
   );
@@ -226,22 +229,25 @@ describe("ServerDiscovery", () => {
 
         for (const [buildResponse, expected] of redirectCases) {
           const count = yield* Ref.make(0);
+          let requestSignal: AbortSignal | undefined;
           const error = yield* Effect.gen(function* () {
             const discovery = yield* ServerDiscovery;
             return yield* Effect.flip(discovery.discover(origin));
           }).pipe(
             Effect.provide(
-              discoveryLayer((request) =>
-                Ref.update(count, (n) => n + 1).pipe(
+              discoveryLayer((request, _url, signal) => {
+                requestSignal = signal;
+                return Ref.update(count, (n) => n + 1).pipe(
                   Effect.as(
                     HttpClientResponse.fromWeb(request, buildResponse()),
                   ),
-                ),
-              ),
+                );
+              }),
             ),
           );
           expect(error).toEqual(expected);
           expect(yield* Ref.get(count)).toBe(1);
+          expect(requestSignal?.aborted).toBe(true);
         }
       }),
   );
@@ -292,6 +298,17 @@ describe("ServerDiscovery", () => {
           ],
           [
             () =>
+              new Response("{}", {
+                status: 200,
+                headers: {
+                  "content-type": "application/json",
+                  "content-length": "999999",
+                },
+              }),
+            new InvalidDiscoveryPayload({ reason: "too_large" }),
+          ],
+          [
+            () =>
               rawJson(
                 makeConfig(origin, {
                   authBaseUrl: "https://attacker.example/api/auth",
@@ -306,19 +323,22 @@ describe("ServerDiscovery", () => {
         ];
 
         for (const [buildResponse, expected] of cases) {
+          let requestSignal: AbortSignal | undefined;
           const error = yield* Effect.gen(function* () {
             const discovery = yield* ServerDiscovery;
             return yield* Effect.flip(discovery.discover(origin));
           }).pipe(
             Effect.provide(
-              discoveryLayer((request) =>
-                Effect.succeed(
+              discoveryLayer((request, _url, signal) => {
+                requestSignal = signal;
+                return Effect.succeed(
                   HttpClientResponse.fromWeb(request, buildResponse()),
-                ),
-              ),
+                );
+              }),
             ),
           );
           expect(error).toEqual(expected);
+          expect(requestSignal?.aborted).toBe(true);
         }
       }),
   );
@@ -466,6 +486,110 @@ describe("ServerDiscovery", () => {
       }).pipe(Effect.scoped),
   );
 
+  it.effect(
+    "bounds body read time and streaming bytes and aborts early exits when the attempt scope closes",
+    () =>
+      Effect.gen(function* () {
+        const origin = yield* parseServerOrigin("https://read.example.org");
+
+        // Stalled body after 200 OK headers times out and aborts the transport signal.
+        const bodyStarted = yield* Deferred.make<void>();
+        const stalledSignals: Array<AbortSignal> = [];
+        let stalledCancelled = false;
+        const stalledFiber = yield* Effect.gen(function* () {
+          const discovery = yield* ServerDiscovery;
+          return yield* Effect.flip(discovery.discover(origin));
+        }).pipe(
+          Effect.provide(
+            discoveryLayer(
+              (request, _url, signal) => {
+                stalledSignals.push(signal);
+                let sentFirstChunk = false;
+                const body = new ReadableStream<Uint8Array>({
+                  pull(controller) {
+                    if (!sentFirstChunk) {
+                      sentFirstChunk = true;
+                      controller.enqueue(new TextEncoder().encode('{"ver'));
+                      Deferred.doneUnsafe(bodyStarted, Exit.void);
+                      return;
+                    }
+                    return new Promise<void>(() => {});
+                  },
+                  cancel() {
+                    stalledCancelled = true;
+                  },
+                });
+                return Effect.succeed(
+                  HttpClientResponse.fromWeb(
+                    request,
+                    new Response(body, {
+                      status: 200,
+                      headers: { "content-type": "application/json" },
+                    }),
+                  ),
+                );
+              },
+              { requestTimeout: "500 millis", maxRetries: 0 },
+            ),
+          ),
+          Effect.forkScoped,
+        );
+
+        yield* Deferred.await(bodyStarted);
+        yield* TestClock.adjust("500 millis");
+        expect(yield* Fiber.join(stalledFiber)).toEqual(
+          new DiscoveryTransportError({ reason: "timeout" }),
+        );
+        expect(stalledSignals[0]?.aborted).toBe(true);
+        expect(stalledCancelled).toBe(true);
+
+        // Unbounded chunked or under-reported bodies stop as soon as bytes exceed 16 KiB.
+        for (const headers of [
+          { "content-type": "application/json" },
+          { "content-type": "application/json", "content-length": "10" },
+        ] as const) {
+          let pulledChunks = 0;
+          let streamCancelled = false;
+          const signals: Array<AbortSignal> = [];
+          const error = yield* Effect.gen(function* () {
+            const discovery = yield* ServerDiscovery;
+            return yield* Effect.flip(discovery.discover(origin));
+          }).pipe(
+            Effect.provide(
+              discoveryLayer(
+                (request, _url, signal) => {
+                  signals.push(signal);
+                  const chunk = new Uint8Array(4_096).fill(0x78);
+                  const body = new ReadableStream<Uint8Array>({
+                    pull(controller) {
+                      pulledChunks += 1;
+                      controller.enqueue(chunk);
+                    },
+                    cancel() {
+                      streamCancelled = true;
+                    },
+                  });
+                  return Effect.succeed(
+                    HttpClientResponse.fromWeb(
+                      request,
+                      new Response(body, { status: 200, headers }),
+                    ),
+                  );
+                },
+                { maxRetries: 0 },
+              ),
+            ),
+          );
+          expect(error).toEqual(
+            new InvalidDiscoveryPayload({ reason: "too_large" }),
+          );
+          expect(pulledChunks).toBeLessThanOrEqual(6);
+          expect(streamCancelled).toBe(true);
+          expect(signals[0]?.aborted).toBe(true);
+        }
+      }).pipe(Effect.scoped),
+  );
+
   it.live(
     "keeps server hosts and nested transport causes out of errors, logs, and OTLP telemetry",
     () =>
@@ -570,7 +694,27 @@ describe("ServerDiscovery", () => {
           },
         );
 
-        const fetchDiscovery = makeServerDiscoveryLayer({ maxRetries: 0 }).pipe(
+        const { origin: stalledBodyOrigin } = yield* startLoopbackServer(
+          (_req, res) => {
+            res.writeHead(200, { "content-type": "application/json" });
+            res.write('{"version":');
+          },
+        );
+
+        const { origin: oversizedChunkedOrigin } = yield* startLoopbackServer(
+          (_req, res) => {
+            res.writeHead(200, { "content-type": "application/json" });
+            const chunk = "x".repeat(4_096);
+            for (let index = 0; index < 8; index += 1) {
+              res.write(chunk);
+            }
+          },
+        );
+
+        const fetchDiscovery = makeServerDiscoveryLayer({
+          requestTimeout: "200 millis",
+          maxRetries: 0,
+        }).pipe(
           Layer.provide(
             FetchHttpClient.layer.pipe(
               Layer.provide(
@@ -586,6 +730,11 @@ describe("ServerDiscovery", () => {
 
         const loopbackOrigin = yield* parseServerOrigin(origin);
         const loopbackRedirectOrigin = yield* parseServerOrigin(redirectOrigin);
+        const loopbackStalledOrigin =
+          yield* parseServerOrigin(stalledBodyOrigin);
+        const loopbackOversizedOrigin = yield* parseServerOrigin(
+          oversizedChunkedOrigin,
+        );
 
         yield* Effect.gen(function* () {
           const discovery = yield* ServerDiscovery;
@@ -594,6 +743,12 @@ describe("ServerDiscovery", () => {
           expect(
             yield* Effect.flip(discovery.discover(loopbackRedirectOrigin)),
           ).toEqual(new DiscoveryRedirectRefused({ status: 302 }));
+          expect(
+            yield* Effect.flip(discovery.discover(loopbackStalledOrigin)),
+          ).toEqual(new DiscoveryTransportError({ reason: "timeout" }));
+          expect(
+            yield* Effect.flip(discovery.discover(loopbackOversizedOrigin)),
+          ).toEqual(new InvalidDiscoveryPayload({ reason: "too_large" }));
         }).pipe(Effect.provide(fetchDiscovery));
 
         expect(observedHeaders.length).toBe(1);
