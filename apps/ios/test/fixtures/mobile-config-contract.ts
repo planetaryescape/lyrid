@@ -1,4 +1,4 @@
-import { Config, Effect, Layer, Logger, Match, Schema } from "effect";
+import { Effect, Layer, Logger, Match } from "effect";
 import { FetchDiscoveryTransportLive } from "../../src/discovery/DiscoveryTransport";
 import { parseMobileServerConfig } from "../../src/discovery/MobileServerConfig";
 import {
@@ -7,24 +7,16 @@ import {
 } from "../../src/discovery/ServerDiscovery";
 import { parseServerOrigin } from "../../src/discovery/ServerOrigin";
 
-const ContractInput = Schema.fromJsonString(
-  Schema.Array(
-    Schema.Union([
-      Schema.Struct({
-        mode: Schema.Literal("discover"),
-        serverOrigin: Schema.NonEmptyString,
-      }),
-      Schema.Struct({
-        mode: Schema.Literal("parse"),
-        serverOrigin: Schema.NonEmptyString,
-        payload: Schema.Unknown,
-      }),
-    ]),
-  ),
-);
+export type MobileConfigContractCheck =
+  | { readonly mode: "discover"; readonly serverOrigin: string }
+  | {
+      readonly mode: "parse";
+      readonly serverOrigin: string;
+      readonly payload: unknown;
+    };
 
 const runCheck = Effect.fnUntraced(function* (
-  input: (typeof ContractInput.Type)[number],
+  input: MobileConfigContractCheck,
 ) {
   const serverOrigin = yield* parseServerOrigin(input.serverOrigin);
   const discovery = yield* ServerDiscovery;
@@ -67,11 +59,6 @@ const runCheck = Effect.fnUntraced(function* (
   );
 });
 
-const main = Effect.gen(function* () {
-  const inputs = yield* Config.schema(ContractInput, "IOS_CONTRACT_INPUT");
-  return yield* Effect.forEach(inputs, runCheck);
-});
-
 const liveLayer = Layer.mergeAll(
   makeServerDiscoveryLayer({ maxRetries: 0 }).pipe(
     Layer.provide(FetchDiscoveryTransportLive),
@@ -79,5 +66,10 @@ const liveLayer = Layer.mergeAll(
   Logger.layer([]),
 );
 
-const results = await Effect.runPromise(main.pipe(Effect.provide(liveLayer)));
-process.stdout.write(`${JSON.stringify(results)}\n`);
+export function runMobileConfigContractChecks(
+  inputs: ReadonlyArray<MobileConfigContractCheck>,
+) {
+  return Effect.runPromise(
+    Effect.forEach(inputs, runCheck).pipe(Effect.provide(liveLayer)),
+  );
+}

@@ -1,8 +1,5 @@
-import { execFile } from "node:child_process";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import type { RouteKind } from "next/dist/server/route-kind";
 import {
   AppRouteRouteModule,
@@ -19,19 +16,13 @@ import {
   it,
   vi,
 } from "vitest";
+import {
+  runMobileConfigContractChecks,
+  type MobileConfigContractCheck,
+} from "@lyrid/ios/mobile-config-contract";
 import nextConfig from "../../../../../next.config";
 import * as route from "./route";
 
-const execFileAsync = promisify(execFile);
-const REPO_ROOT = fileURLToPath(
-  new URL("../../../../../../..", import.meta.url),
-);
-const IOS_CONTRACT_FIXTURE = fileURLToPath(
-  new URL(
-    "../../../../../../ios/test/fixtures/mobile-config-contract.ts",
-    import.meta.url,
-  ),
-);
 const MOBILE_CONFIG_PATH = "/api/mobile/config";
 
 const appRouteModule = new AppRouteRouteModule({
@@ -126,30 +117,6 @@ function sendRawHttp(
     req.on("error", reject);
     req.end();
   });
-}
-
-async function runIosContractChecks(
-  requests: ReadonlyArray<
-    | { readonly mode: "discover"; readonly serverOrigin: string }
-    | {
-        readonly mode: "parse";
-        readonly serverOrigin: string;
-        readonly payload: unknown;
-      }
-  >,
-): Promise<ReadonlyArray<unknown>> {
-  const { stdout } = await execFileAsync("bun", ["run", IOS_CONTRACT_FIXTURE], {
-    cwd: REPO_ROOT,
-    env: {
-      ...process.env,
-      IOS_CONTRACT_INPUT: JSON.stringify(requests),
-    },
-  });
-  const parsed: unknown = JSON.parse(stdout.trim());
-  if (!Array.isArray(parsed)) {
-    throw new Error("Expected array result from iOS contract check");
-  }
-  return parsed;
 }
 
 async function handleNextHttpRequest(
@@ -352,11 +319,7 @@ describe("GET /api/mobile/config HTTP contract", () => {
       },
     ] as const;
 
-    const parseChecks: Array<{
-      readonly mode: "parse";
-      readonly serverOrigin: string;
-      readonly payload: unknown;
-    }> = [];
+    const parseChecks: Array<MobileConfigContractCheck> = [];
 
     for (const scenario of cases) {
       setMobileEnv(scenario.env);
@@ -377,7 +340,7 @@ describe("GET /api/mobile/config HTTP contract", () => {
       convexSiteUrl: "http://127.0.0.1:3211",
     });
 
-    const [liveResult, ...parsedResults] = await runIosContractChecks([
+    const [liveResult, ...parsedResults] = await runMobileConfigContractChecks([
       { mode: "discover", serverOrigin: origin },
       ...parseChecks,
     ]);
@@ -531,7 +494,7 @@ describe("GET /api/mobile/config HTTP contract", () => {
 
     // Prove the real iOS ServerDiscovery client classifies safe 503 failure over HTTP.
     setMobileEnv({});
-    const [failure] = await runIosContractChecks([
+    const [failure] = await runMobileConfigContractChecks([
       { mode: "discover", serverOrigin: origin },
     ]);
     expect(failure).toEqual({

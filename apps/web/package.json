@@ -62,6 +62,7 @@
     "zod": "^4"
   },
   "devDependencies": {
+    "@lyrid/ios": "workspace:*",
     "@vitejs/plugin-react": "6.3.0",
     "@vitejs/plugin-rsc": "0.5.39",
     "@tailwindcss/typography": "^0.5.19",
