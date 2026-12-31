@@ -535,6 +535,12 @@ export async function readingChecks(
         (node) => getComputedStyle(node).visibility === "hidden",
       )) ?? false,
   );
+  await page.evaluate(
+    () =>
+      new Promise((done) =>
+        requestAnimationFrame(() => requestAnimationFrame(done)),
+      ),
+  );
   await page.mouse.click(4, 4);
   await page.mouse.move(1010, 384);
   await page.mouse.down();
