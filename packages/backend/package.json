@@ -32,7 +32,7 @@
   "scripts": {
     "dev": "convex dev",
     "deploy": "convex deploy",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "effect-tsgo tsrs --noEmit --fast",
     "test": "vitest run",
     "test:watch": "vitest"
   },

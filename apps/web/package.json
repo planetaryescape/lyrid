@@ -14,7 +14,7 @@
     "start:vinext": "vinext start",
     "start": "next start",
     "lint": "biome check .",
-    "typecheck": "next typegen && tsc --noEmit",
+    "typecheck": "next typegen && effect-tsgo tsrs --noEmit --fast",
     "test": "LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 vitest run",
     "test:watch": "LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 vitest"
   },

@@ -5,13 +5,13 @@
   "type": "module",
   "scripts": {
     "build": "bun run build.ts",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "effect-tsgo tsrs --noEmit --fast",
     "test": "bun test src"
   },
   "dependencies": {
     "@lyrid/capture": "workspace:*",
     "@mozilla/readability": "0.6.0",
-    "effect": "4.1.5"
+    "effect": "4.2.3"
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",

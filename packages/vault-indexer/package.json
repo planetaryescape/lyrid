@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "index": "bun run src/index.ts",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "effect-tsgo tsrs --noEmit --fast",
     "test": "vitest run",
     "test:watch": "vitest"
   },

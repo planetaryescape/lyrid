@@ -1,0 +1,29 @@
+{
+  "name": "@lyrid/ios",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@babel/runtime": "^7.25.0",
+    "@effect/ui-native": "4.2.3",
+    "effect": "4.2.3",
+    "react": "19.3.1",
+    "react-native": "0.88.1"
+  },
+  "devDependencies": {
+    "@babel/core": "7.25.2",
+    "@babel/plugin-transform-export-namespace-from": "7.27.1",
+    "@effect/vitest": "4.2.3",
+    "@react-native-community/cli": "20.2.0",
+    "@react-native-community/cli-platform-ios": "20.2.0",
+    "@react-native/babel-preset": "0.88.1",
+    "@react-native/metro-config": "0.88.1",
+    "@types/node": "^24.0.0",
+    "@types/react": "19.3.0",
+    "flow-remove-types": "2.343.0",
+    "sucrase": "3.35.1",
+    "typescript": "^5.9.3",
+    "vite": "8.4.0",
+    "vitest": "5.0.1"
+  }
+}

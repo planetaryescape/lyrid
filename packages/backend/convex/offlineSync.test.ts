@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import type { FunctionReturnType } from "convex/server";
+import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { metadataContext } from "../test/metadata";
 import { secondReaderTest } from "../test/owner";
@@ -762,12 +762,13 @@ describe("offlineSync", () => {
     const found: string[] = [];
     let cursor: string | null = null;
     while (true) {
+      const args: FunctionArgs<typeof api.offlineSync.marginaliaPage> = {
+        articleId,
+        kind: "notes",
+        paginationOpts: { numItems: 12, cursor },
+      };
       const page: FunctionReturnType<typeof api.offlineSync.marginaliaPage> =
-        await owner.query(api.offlineSync.marginaliaPage, {
-          articleId,
-          kind: "notes",
-          paginationOpts: { numItems: 12, cursor },
-        });
+        await owner.query(api.offlineSync.marginaliaPage, args);
       for (const note of page.page)
         if ("selectedText" in note) found.push(note.selectedText);
       if (page.isDone) break;
