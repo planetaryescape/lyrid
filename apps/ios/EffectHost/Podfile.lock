@@ -2119,12 +2119,12 @@ SPEC CHECKSUMS:
   React-viewtransitionnativemodule: 31dae72887e60de89cf6e1c8def004fdfe554119
   React-webperformancenativemodule: c376d2e7367b3c0d65df3b60ff162554791e7f92
   ReactAppDependencyProvider: 2dbb2d65f3a487b8a69449f5b1b12b44656d2204
-  ReactCodegen: de83f4165826adef301ce692834df3b93ebc892b
+  ReactCodegen: 1fb9c62a86daa533cfa9769e3397665591659652
   ReactCommon: b63ce798b898ed77c6cfdeb80b18080161f52ed5
   ReactNativeDependencies: a5164c3ebbe90d992022b5d9cbabbf770a6d7d05
   SocketRocket: 37aec555668fb852ec12e3c0de59a86ca58f0871
   Yoga: d1c536142c5ff8ec8cd856ab2a7c227a1d875c8e
 
-PODFILE CHECKSUM: 92aa15c76d94b9c867b4643b649472f5d025ba84
+PODFILE CHECKSUM: a72f1d781f996607e30c59ccfae7d6a47157fe07
 
 COCOAPODS: 1.17.0
