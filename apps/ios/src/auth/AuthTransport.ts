@@ -67,7 +67,7 @@ export interface PrivateAuthTransportInterface {
     request: HttpClientRequest.HttpClientRequest,
   ) => Effect.Effect<
     HttpClientResponse.HttpClientResponse,
-    HttpClientError.HttpClientError,
+    HttpClientError.HttpClientError | AuthProtocolError | AuthStorageError,
     Scope.Scope
   >;
   readonly clearCredentials: (
@@ -329,12 +329,18 @@ const sendAuthRequest = Effect.fnUntraced(function* <A, E>(
     Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         const response = yield* restore(
-          transport
-            .send(sessionHandle, prepared)
-            .pipe(
-              Effect.provideService(HttpClient.TracerPropagationEnabled, false),
-              Effect.mapError(mapHttpClientError),
+          transport.send(sessionHandle, prepared).pipe(
+            Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+            Effect.mapError((error) =>
+              Match.value(error).pipe(
+                Match.tagsExhaustive({
+                  HttpClientError: mapHttpClientError,
+                  "Auth.ProtocolError": (error) => error,
+                  "Auth.StorageError": (error) => error,
+                }),
+              ),
             ),
+          ),
         );
         const pull = yield* Stream.toPull(response.stream);
         if (
@@ -370,7 +376,10 @@ function readAuthGet<A>(
   onOk: (
     body: Effect.Effect<unknown, AuthOffline | AuthProtocolError>,
   ) => Effect.Effect<A, AuthOffline | AuthProtocolError | SessionRevoked>,
-): Effect.Effect<A, AuthOffline | AuthProtocolError | SessionRevoked> {
+): Effect.Effect<
+  A,
+  AuthOffline | AuthProtocolError | AuthStorageError | SessionRevoked
+> {
   const attempt = sendAuthRequest(
     transport,
     server,
@@ -401,6 +410,7 @@ function readAuthGet<A>(
               status === 503 ||
               status === 504),
           "Auth.SessionRevoked": () => false,
+          "Auth.StorageError": () => false,
         }),
       ),
   });
