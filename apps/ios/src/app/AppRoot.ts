@@ -2,11 +2,13 @@ import { Native } from "@effect/ui-native";
 import { Stack } from "@effect/ui-native/kit";
 import { Schema } from "effect";
 import { type Router, RouterStack, UiSchema } from "effect/ui";
+import type { AccountSessionHost } from "./AccountSessionHost";
 import { BuildScreen } from "./BuildScreen";
 import { AppRoute } from "./Routes";
 import { RuntimeScreen } from "./RuntimeScreen";
-import { CheckServer } from "./ServerSelection";
 import { ServerScreen } from "./ServerScreen";
+import type { CheckServer, SelectServer } from "./ServerSelection";
+import { SignInRoute } from "./SignInRoute";
 
 const Message = UiSchema.TaggedEnum({
   Navigated: { navigation: RouterStack.Navigation(AppRoute) },
@@ -34,11 +36,20 @@ export const AppRoot = Native.component({
       screen: (
         screen,
         { route },
-      ): Native.NoTextInput<never, Router.Push | Router.Back | CheckServer> =>
+      ): Native.NoTextInput<
+        never,
+        | Router.Push
+        | Router.Replace
+        | Router.Back
+        | CheckServer
+        | SelectServer
+        | AccountSessionHost
+      > =>
         AppRoute.match(route, {
           Runtime: () => RuntimeScreen(screen, { key: "runtime" }),
           Build: () => BuildScreen(screen, { key: "build" }),
           Server: () => ServerScreen(screen, { key: "server" }),
+          SignIn: () => SignInRoute(screen, { key: "sign-in" }),
         }),
     }),
 });

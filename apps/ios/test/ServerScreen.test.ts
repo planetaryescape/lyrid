@@ -1,11 +1,18 @@
-import { NativeRouter } from "@effect/ui-native";
+import { Native, NativeRouter } from "@effect/ui-native";
 import { TestDevice } from "@effect/ui-native/testing";
 import { expect, it } from "@effect/vitest";
-import { Deferred, Effect, Layer, Ref } from "effect";
+import { Deferred, Effect, Layer, Option, Redacted, Ref } from "effect";
+import { Router } from "effect/ui";
 import { Locator, Play, TestHost } from "effect/ui/testing";
+import {
+  AccountSessionHost,
+  AccountSessionHostLive,
+} from "../src/app/AccountSessionHost";
 import { AppRoute } from "../src/app/Routes";
-import { CheckServer } from "../src/app/ServerSelection";
 import { ServerScreen } from "../src/app/ServerScreen";
+import { CheckServer, SelectServer } from "../src/app/ServerSelection";
+import { NATIVE_AUTH_MODULE_NAME } from "../src/auth/NativeAuthTransport";
+import { NativeDeviceOwnerAuthenticationLive } from "../src/auth/NativeDeviceOwnerAuthentication";
 import {
   InvalidDiscoveryPayload,
   parseMobileServerConfig,
@@ -40,10 +47,44 @@ const server = (origin: ServerOrigin = DEFAULT_SERVER_ORIGIN) =>
     },
   }).pipe(Effect.orDie);
 
-function testLayer(discover: ServerDiscoveryInterface["discover"]) {
+function testLayer(
+  discover: ServerDiscoveryInterface["discover"],
+  options?: { readonly withNativeAuth?: boolean },
+) {
+  const deviceLayer =
+    options?.withNativeAuth === true
+      ? Layer.effect(
+          Native.Device,
+          Effect.map(Native.Device, (base): Native.Device => ({
+            os: base.os,
+            on: base.on,
+            blur: base.blur,
+            color: base.color,
+            module: (name): unknown => {
+              if (name === NATIVE_AUTH_MODULE_NAME) {
+                return {
+                  sendRequest: () =>
+                    Promise.reject(new Error("Unexpected auth request")),
+                  cancelRequest: async () => {},
+                  clearCredentials: async () => {},
+                };
+              }
+              const fallback: unknown = base.module(name);
+              return fallback;
+            },
+          })),
+        ).pipe(Layer.provideMerge(TestDevice.layer("ios")))
+      : TestDevice.layer("ios");
+
+  const accountLayer = SelectServer.layer.pipe(
+    Layer.provideMerge(AccountSessionHostLive),
+    Layer.provide(NativeDeviceOwnerAuthenticationLive),
+    Layer.provideMerge(deviceLayer),
+  );
+
   return Layer.mergeAll(
     TestHost.layer(),
-    TestDevice.layer("ios"),
+    accountLayer,
     NativeRouter.layer({ routes: AppRoute, prefixes: ["lyrid-effect://"] }),
     CheckServer.layer.pipe(
       Layer.provide(
@@ -85,7 +126,7 @@ it.effect(
 );
 
 it.effect(
-  "checks a canonical entered origin and redacts the discovered configuration",
+  "checks a canonical entered origin, waits for explicit continuation, and activates without logging endpoints",
   () =>
     Effect.gen(function* () {
       const origins = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -94,6 +135,8 @@ it.effect(
       );
       const discovered = yield* server(origin);
       yield* Effect.gen(function* () {
+        const host = yield* AccountSessionHost;
+        const router = yield* Router.Router;
         const play = yield* Play.make(ServerScreen, {});
         yield* play.fire(Locator.testId("server-address"), "input", {
           value: "  HTTPS://READER.EXAMPLE.COM:8443/  ",
@@ -103,20 +146,59 @@ it.effect(
         expect(yield* Ref.get(origins)).toEqual([origin]);
         yield* play
           .expect(Locator.testId("server-status"))
-          .toHaveText(
-            `Server ready: ${origin}. Sign-in is not available in this development slice.`,
-          );
+          .toHaveText(`Server ready: ${origin}.`);
+        expect(yield* host.currentBinding).toEqual(Option.none());
+        expect(router.location().url).toBe("/");
+
+        yield* play.fire(Locator.testId("continue-to-sign-in"), "activate", {});
+        const binding = yield* host.currentBinding;
+        expect(Option.isSome(binding)).toBe(true);
+        if (Option.isSome(binding)) {
+          expect(Redacted.value(binding.value.serverOrigin)).toBe(origin);
+        }
+        expect(router.location().url).toBe("/sign-in");
         expect(JSON.stringify(play.root.log())).not.toContain(
           "reader.example.com",
         );
         expect(JSON.stringify(play.root.log())).not.toContain("example.convex");
       }).pipe(
         Effect.provide(
-          testLayer((origin) =>
-            Ref.update(origins, (values) => [...values, origin]).pipe(
-              Effect.as(discovered),
-            ),
+          testLayer(
+            (checkedOrigin) =>
+              Ref.update(origins, (values) => [...values, checkedOrigin]).pipe(
+                Effect.as(discovered),
+              ),
+            { withNativeAuth: true },
           ),
+        ),
+      );
+    }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "reports an actionable error without navigating when a verified server cannot open native auth storage",
+  () =>
+    Effect.gen(function* () {
+      const localOrigin = yield* parseServerOrigin("http://localhost:3000");
+      const discovered = yield* server(localOrigin);
+      yield* Effect.gen(function* () {
+        const router = yield* Router.Router;
+        const play = yield* Play.make(ServerScreen, {});
+        yield* play.fire(Locator.testId("server-address"), "input", {
+          value: localOrigin,
+        });
+        yield* play.fire(Locator.testId("check-server"), "activate", {});
+        yield* play
+          .expect(Locator.testId("server-status"))
+          .toHaveText(`Server ready: ${localOrigin}.`);
+        yield* play.fire(Locator.testId("continue-to-sign-in"), "activate", {});
+        yield* play
+          .expect(Locator.testId("server-status"))
+          .toHaveText(/requires an HTTPS server/);
+        expect(router.location().url).toBe("/");
+      }).pipe(
+        Effect.provide(
+          testLayer(() => Effect.succeed(discovered), { withNativeAuth: true }),
         ),
       );
     }).pipe(Effect.scoped),

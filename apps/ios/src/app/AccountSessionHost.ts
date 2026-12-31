@@ -13,6 +13,7 @@ import {
   Semaphore,
   Stream,
 } from "effect";
+import { Subscription } from "effect/ui";
 import { makeAccountServicesLayer } from "../auth/AccountServices";
 import { AuthStorageError } from "../auth/AuthModels";
 import {
@@ -65,6 +66,30 @@ interface ActiveAccountEntry {
 }
 
 const sameDiscoveredServer = Schema.toEquivalence(DiscoveredServer);
+
+/**
+ * Subscribes a UI component to the current and future active account binding
+ * without missing transitions between reading initial state and pulling events.
+ */
+export function watchActiveAccount<Msg>(
+  key: string,
+  map: (account: ActiveAccountSummary | null) => Msg,
+): Subscription.Subscription<Msg, AccountSessionHost> {
+  return Subscription.make(
+    key,
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const host = yield* AccountSessionHost;
+        const pull = yield* Stream.toPull(host.changes);
+        const initial = yield* host.currentBinding;
+        return Stream.concat(
+          Stream.make(initial),
+          Stream.fromPull(Effect.succeed(pull)),
+        );
+      }),
+    ).pipe(Stream.map((account) => map(Option.getOrNull(account)))),
+  );
+}
 
 /**
  * Live `AccountSessionHost` owning one fresh scoped `makeAccountServicesLayer`
