@@ -1,12 +1,14 @@
 import { TestDevice } from "@effect/ui-native/testing";
 import { expect, it } from "@effect/vitest";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Schema } from "effect";
 import { Locator, Play, Scene, Story, TestHost } from "effect/ui/testing";
 import {
   DEFAULT_READING_APPEARANCE,
+  ReadingAppearance,
   ReadingSpacing,
 } from "../../src/reader/appearance/ReadingAppearance";
 import {
+  ReadingAppearanceEvents,
   ReadingAppearanceMessage,
   ReadingAppearancePanel,
 } from "../../src/reader/appearance/ReadingAppearancePanel";
@@ -17,6 +19,8 @@ import {
 
 const control = (name: string) => Locator.testId(`reading-appearance-${name}`);
 const preview = control("preview-paragraph");
+const changed = (appearance: ReadingAppearance) =>
+  ReadingAppearanceEvents.Changed({ appearance });
 const press = {
   locationX: 0,
   locationY: 0,
@@ -25,11 +29,36 @@ const press = {
   timestamp: 0,
 };
 
+function choose(
+  scene: Pick<
+    Effect.Success<ReturnType<typeof makeScene>>,
+    "fire" | "get" | "emitted"
+  >,
+  name: string,
+) {
+  scene.fire(control(name), "press", press);
+  const shown = scene.get(preview).props ?? {};
+  scene.emitted(
+    changed(
+      Schema.decodeUnknownSync(ReadingAppearance)({
+        theme: shown.theme,
+        typeface: shown.typeface,
+        sizeStep: shown.fontSize,
+        spacing: shown.lineSpacing,
+        justified: shown.justified,
+        indented: shown.indented,
+      }),
+    ),
+  );
+}
+
+const makeScene = () => Scene.make(ReadingAppearancePanel, {});
+
 it.effect(
   "shows only supported controls and sends their values to the real paragraph preview",
   () =>
     Effect.gen(function* () {
-      const scene = yield* Scene.make(ReadingAppearancePanel, {});
+      const scene = yield* makeScene();
       const initialPreview = scene.get(preview);
       expect(initialPreview.tag).toBe("hosted:LyridParagraphView");
       expect(initialPreview.props).toMatchObject({
@@ -45,7 +74,7 @@ it.effect(
       });
       expect(initialPreview.props?.text).toContain("not a saved article");
       for (const theme of ParagraphTheme.literals) {
-        scene.fire(control(theme), "press", press);
+        choose(scene, theme);
         expect(scene.get(preview).props?.theme).toBe(theme);
         for (const option of ParagraphTheme.literals) {
           expect(scene.get(control(option)).props?.accessibilityState).toEqual({
@@ -57,7 +86,7 @@ it.effect(
         "Follows",
       );
       for (const typeface of ParagraphTypeface.literals) {
-        scene.fire(control(typeface), "press", press);
+        choose(scene, typeface);
         expect(scene.get(preview).props?.typeface).toBe(typeface);
         expect(scene.get(control(typeface)).props?.accessibilityState).toEqual({
           selected: true,
@@ -68,27 +97,27 @@ it.effect(
         ["even", 0.32],
         ["airy", 0.5],
       ] as const) {
-        scene.fire(control(label), "press", press);
+        choose(scene, label);
         expect(scene.get(preview).props?.lineSpacing).toBe(spacing);
         expect(scene.get(control(label)).props?.accessibilityState).toEqual({
           selected: true,
         });
       }
-      scene.fire(control("indented"), "press", press);
+      choose(scene, "indented");
       expect(scene.get(preview).props?.indented).toBe(true);
       expect(scene.get(control("indented")).props?.accessibilityState).toEqual({
         selected: true,
       });
-      scene.fire(control("spaced"), "press", press);
+      choose(scene, "spaced");
       expect(scene.get(preview).props?.indented).toBe(false);
-      scene.fire(control("justify"), "press", press);
+      choose(scene, "justify");
       expect(scene.get(control("justify")).props).toMatchObject({
         role: "switch",
         accessibilityLabel: "Justify text",
         accessibilityState: { checked: true },
       });
       expect(scene.get(preview).props?.justified).toBe(true);
-      scene.fire(control("justify"), "press", press);
+      choose(scene, "justify");
       expect(scene.get(preview).props?.justified).toBe(false);
       for (const unsupported of ["Book", "Legible", "Width", "Drop cap"]) {
         scene.expect(Locator.text(unsupported)).toBeAbsent();
@@ -101,15 +130,15 @@ it.effect(
   "exposes size bounds and a theme-preserving reset without changing preview identity",
   () =>
     Effect.gen(function* () {
-      const scene = yield* Scene.make(ReadingAppearancePanel, {});
+      const scene = yield* makeScene();
       const original = scene.get(preview);
-      scene.fire(control("night"), "press", press);
-      scene.fire(control("sans"), "press", press);
-      scene.fire(control("airy"), "press", press);
-      scene.fire(control("indented"), "press", press);
-      scene.fire(control("justify"), "press", press);
+      choose(scene, "night");
+      choose(scene, "sans");
+      choose(scene, "airy");
+      choose(scene, "indented");
+      choose(scene, "justify");
       for (let count = 0; count < 4; count += 1) {
-        scene.fire(control("size--1"), "press", press);
+        choose(scene, "size--1");
       }
       expect(scene.get(preview).props?.fontSize).toBe(16);
       expect(scene.get(control("size--1")).props?.accessibilityState).toEqual({
@@ -122,13 +151,13 @@ it.effect(
         text: "80 percent",
       });
       for (let count = 0; count < 16; count += 1) {
-        scene.fire(control("size-1"), "press", press);
+        choose(scene, "size-1");
       }
       expect(scene.get(preview).props?.fontSize).toBe(32);
       expect(scene.get(control("size-1")).props?.accessibilityState).toEqual({
         disabled: true,
       });
-      scene.fire(control("reset text settings"), "press", press);
+      choose(scene, "reset text settings");
       expect(scene.get(preview).props).toMatchObject({
         theme: "night",
         typeface: "serif",
@@ -152,45 +181,39 @@ it.effect(
 );
 
 it.effect(
-  "owns independent ephemeral state and issues no commands for any appearance message",
+  "owns independent ephemeral state and reports each change to its host",
   () =>
     Effect.gen(function* () {
       const first = yield* Story.make(ReadingAppearancePanel, {});
       const second = yield* Story.make(ReadingAppearancePanel, {});
-      for (const theme of ParagraphTheme.literals) {
-        first
-          .send(ReadingAppearanceMessage.ThemeSelected({ theme }))
-          .expectExact();
-      }
-      for (const typeface of ParagraphTypeface.literals) {
-        first
-          .send(ReadingAppearanceMessage.TypefaceSelected({ typeface }))
-          .expectExact();
-      }
-      for (const spacing of ReadingSpacing.literals) {
-        first
-          .send(ReadingAppearanceMessage.SpacingSelected({ spacing }))
-          .expectExact();
-      }
-      for (const direction of [-1, 1] as const) {
-        first
-          .send(ReadingAppearanceMessage.SizeStepped({ direction }))
-          .expectExact();
+      for (const message of [
+        ...ParagraphTheme.literals.map((theme) =>
+          ReadingAppearanceMessage.ThemeSelected({ theme }),
+        ),
+        ...ParagraphTypeface.literals.map((typeface) =>
+          ReadingAppearanceMessage.TypefaceSelected({ typeface }),
+        ),
+        ...ReadingSpacing.literals.map((spacing) =>
+          ReadingAppearanceMessage.SpacingSelected({ spacing }),
+        ),
+        ...([-1, 1] as const).map((direction) =>
+          ReadingAppearanceMessage.SizeStepped({ direction }),
+        ),
+        ReadingAppearanceMessage.ParagraphStyleSelected({ indented: true }),
+        ReadingAppearanceMessage.JustificationToggled(),
+      ]) {
+        first.send(message);
+        first.emitted(changed(first.model.appearance)).expectExact();
       }
       first
-        .send(
-          ReadingAppearanceMessage.ParagraphStyleSelected({ indented: true }),
-        )
-        .expectExact()
-        .send(ReadingAppearanceMessage.JustificationToggled())
-        .expectExact()
         .send(
           ReadingAppearanceMessage.SystemAppearanceChanged({ scheme: "dark" }),
         )
         .expectExact();
       expect(second.model.appearance).toEqual(DEFAULT_READING_APPEARANCE);
       expect(second.model.systemScheme).toBe("light");
-      first.send(ReadingAppearanceMessage.TextReset()).expectExact();
+      first.send(ReadingAppearanceMessage.TextReset());
+      first.emitted(changed(first.model.appearance)).expectExact();
       expect(first.model.appearance.theme).toBe("ink");
       const reopened = yield* Story.make(ReadingAppearancePanel, {});
       expect(reopened.model.appearance).toEqual(DEFAULT_READING_APPEARANCE);

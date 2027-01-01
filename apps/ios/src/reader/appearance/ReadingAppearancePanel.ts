@@ -1,7 +1,7 @@
 import { Native } from "@effect/ui-native";
 import { Appearance, Pressable } from "@effect/ui-native/kit";
 import { Schema } from "effect";
-import { UiSchema } from "effect/ui";
+import { type Component, UiSchema } from "effect/ui";
 import { ParagraphTheme, ParagraphTypeface } from "../ParagraphView";
 import {
   DEFAULT_READING_APPEARANCE,
@@ -24,6 +24,28 @@ export const ReadingAppearanceMessage = UiSchema.TaggedEnum({
   SystemAppearanceChanged: { scheme: Schema.Literals(["light", "dark"]) },
 });
 type ReadingAppearanceMessage = typeof ReadingAppearanceMessage.Type;
+
+export const ReadingAppearanceEvents = UiSchema.TaggedEnum({
+  Changed: { appearance: ReadingAppearance },
+});
+type ReadingAppearanceEvents = typeof ReadingAppearanceEvents.Type;
+
+function changed(
+  $: Component.Update<
+    {
+      readonly appearance: ReadingAppearance;
+      readonly systemScheme: "light" | "dark";
+    },
+    ReadingAppearanceMessage,
+    ReadingAppearanceEvents,
+    { readonly appearance?: ReadingAppearance }
+  >,
+  appearance: ReadingAppearance,
+) {
+  return $.evolve({ appearance }).emit(
+    ReadingAppearanceEvents.Changed({ appearance }),
+  );
+}
 
 const spacingLabels = { 0.16: "Snug", 0.32: "Even", 0.5: "Airy" };
 
@@ -58,34 +80,34 @@ export const ReadingAppearancePanel = Native.component({
     systemScheme: Schema.Literals(["light", "dark"]),
   }),
   message: ReadingAppearanceMessage,
+  props: Schema.Struct({
+    appearance: Schema.optionalKey(ReadingAppearance),
+  }),
+  events: ReadingAppearanceEvents,
   restore: false,
 }).make({
-  init: () => ({
-    appearance: DEFAULT_READING_APPEARANCE,
-    systemScheme: "light",
-  }),
+  init: ($) =>
+    $.set({
+      appearance: $.props.appearance ?? DEFAULT_READING_APPEARANCE,
+      systemScheme: "light",
+    }),
   update: {
     ThemeSelected: ($, { theme }) =>
-      $.evolve({ appearance: { ...$.model.appearance, theme } }),
+      changed($, { ...$.model.appearance, theme }),
     TypefaceSelected: ($, { typeface }) =>
-      $.evolve({ appearance: { ...$.model.appearance, typeface } }),
+      changed($, { ...$.model.appearance, typeface }),
     SizeStepped: ($, { direction }) =>
-      $.evolve({
-        appearance: stepReadingSize($.model.appearance, direction),
-      }),
+      changed($, stepReadingSize($.model.appearance, direction)),
     SpacingSelected: ($, { spacing }) =>
-      $.evolve({ appearance: { ...$.model.appearance, spacing } }),
+      changed($, { ...$.model.appearance, spacing }),
     JustificationToggled: ($) =>
-      $.evolve({
-        appearance: {
-          ...$.model.appearance,
-          justified: !$.model.appearance.justified,
-        },
+      changed($, {
+        ...$.model.appearance,
+        justified: !$.model.appearance.justified,
       }),
     ParagraphStyleSelected: ($, { indented }) =>
-      $.evolve({ appearance: { ...$.model.appearance, indented } }),
-    TextReset: ($) =>
-      $.evolve({ appearance: resetReadingAppearance($.model.appearance) }),
+      changed($, { ...$.model.appearance, indented }),
+    TextReset: ($) => changed($, resetReadingAppearance($.model.appearance)),
     SystemAppearanceChanged: ($, { scheme }) =>
       $.evolve({ systemScheme: scheme }),
   },
@@ -107,11 +129,6 @@ export const ReadingAppearancePanel = Native.component({
       .children(
         h.view.style({ padding: 16, gap: 12 }).children(
           heading("Reading appearance"),
-          h.text
-            .style({ color: ink })
-            .children(
-              "Sample only. Changes stay here until this panel closes.",
-            ),
           heading("Theme"),
           ...ParagraphTheme.literals.map((theme) =>
             choice(
