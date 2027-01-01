@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { Native } from "@effect/ui-native";
-import { AccessibilityInfo } from "@effect/ui-native/kit";
+import { AccessibilityInfo, Keyboard } from "@effect/ui-native/kit";
 import { TestDevice } from "@effect/ui-native/testing";
 import { describe, expect, it } from "@effect/vitest";
 import { Deferred, Effect, Layer, Metric, Redacted, Schema } from "effect";
@@ -35,7 +35,7 @@ import {
   decodeLibrarySnapshot,
   encodeStoredStoryRow,
 } from "../src/story/StoryCodec";
-import { StoryId } from "../src/story/SwiftPrimitives";
+import { NonNegativeInt, StoryId } from "../src/story/SwiftPrimitives";
 import { localTelemetry } from "../src/telemetry/Telemetry";
 
 const FIXTURE_BYTES = new Uint8Array(
@@ -171,6 +171,8 @@ function makeFixtureHarness() {
 const HostMessage = UiSchema.TaggedEnum({
   EditorEvent: { event: MarginNoteEvents },
   SwitchTarget: { target: MarginNoteTarget },
+  RequestClose: { navigation: Schema.String },
+  SetCloseRequestId: { value: Schema.NullOr(NonNegativeInt) },
   Reopen: {},
 });
 
@@ -181,6 +183,10 @@ const EditorHost = Native.component({
     target: MarginNoteTarget,
     open: Schema.Boolean,
     mountVersion: Schema.Int,
+    closeRequestId: Schema.NullOr(NonNegativeInt),
+    nextCloseRequestId: NonNegativeInt,
+    pendingNavigation: Schema.NullOr(Schema.String),
+    replayedNavigations: Schema.Array(Schema.String),
     dismissBlocked: Schema.Boolean,
     events: Schema.Array(MarginNoteEvents),
   }),
@@ -191,29 +197,57 @@ const EditorHost = Native.component({
     target: $.props,
     open: true,
     mountVersion: 1,
+    closeRequestId: null,
+    nextCloseRequestId: 1,
+    pendingNavigation: null,
+    replayedNavigations: [],
     dismissBlocked: false,
     events: [],
   }),
   update: {
-    EditorEvent: ($, { event }) =>
-      $.evolve({
-        target: (target) =>
-          event._tag === "TargetSwitchCancelled" &&
-          event.rejectedTarget.storyId.toLowerCase() ===
-            target.storyId.toLowerCase() &&
-          event.rejectedTarget.paragraphIndex === target.paragraphIndex
-            ? { storyId: event.storyId, paragraphIndex: event.paragraphIndex }
-            : target,
-        open: (open) => (event._tag === "Closed" ? false : open),
-        dismissBlocked: (blocked) =>
-          event._tag === "DismissGuardChanged" ? event.blocked : blocked,
-        events: (events) => [...events, event],
-      }),
+    EditorEvent: ($, { event }) => {
+      const events = [...$.model.events, event];
+      return MarginNoteEvents.match(event, {
+        Saved: () => $.evolve({ events }),
+        DismissGuardChanged: ({ blocked }) =>
+          $.evolve({ dismissBlocked: blocked, events }),
+        TargetSwitchCancelled: ({ storyId, paragraphIndex, rejectedTarget }) =>
+          $.evolve({
+            target: (target) =>
+              rejectedTarget.storyId.toLowerCase() ===
+                target.storyId.toLowerCase() &&
+              rejectedTarget.paragraphIndex === target.paragraphIndex
+                ? { storyId, paragraphIndex }
+                : target,
+            events,
+          }),
+        CloseCancelled: () => $.evolve({ pendingNavigation: null, events }),
+        Closed: () =>
+          $.evolve({
+            open: false,
+            pendingNavigation: null,
+            replayedNavigations:
+              $.model.pendingNavigation === null
+                ? $.model.replayedNavigations
+                : [...$.model.replayedNavigations, $.model.pendingNavigation],
+            events,
+          }),
+      });
+    },
     SwitchTarget: ($, { target }) => $.evolve({ target, open: true }),
+    RequestClose: ($, { navigation }) =>
+      $.evolve({
+        closeRequestId: $.model.nextCloseRequestId,
+        nextCloseRequestId: (id) => id + 1,
+        pendingNavigation: navigation,
+      }),
+    SetCloseRequestId: ($, { value }) => $.evolve({ closeRequestId: value }),
     Reopen: ($) =>
       $.evolve({
         open: true,
         mountVersion: (version) => version + 1,
+        closeRequestId: null,
+        pendingNavigation: null,
       }),
   },
   view: (h, model) =>
@@ -221,7 +255,10 @@ const EditorHost = Native.component({
       model.open &&
         MarginNoteEditor(h, {
           key: `editor-${model.mountVersion}`,
-          props: model.target,
+          props:
+            model.closeRequestId === null
+              ? model.target
+              : { ...model.target, closeRequestId: model.closeRequestId },
           onEmit: (event) => HostMessage.EditorEvent({ event }),
         }),
     ),
@@ -537,6 +574,122 @@ describe("MarginNoteEditor (Scene & Story)", () => {
         expect(story.model.phase._tag).toBe("Loaded");
         if (story.model.phase._tag === "Loaded") {
           expect(story.model.phase.writeState._tag).toBe("SavedOnDevice");
+        }
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "emits CloseCancelled when editing during RefreshingForSave after a stale close flush",
+    () =>
+      Effect.gen(function* () {
+        const story = yield* Story.make(MarginNoteEditor, {
+          storyId: FERRY_GUEST_ID,
+          paragraphIndex: 1,
+        });
+
+        story
+          .expectHas(LoadMarginNote)
+          .resolve(
+            LoadMarginNote,
+            LoadMarginNoteResult.Loaded({
+              loadAttemptId: 1,
+              storyId: FERRY_GUEST_ID,
+              paragraphIndex: 1,
+              generation: StoryGeneration.make(1),
+              passage: Redacted.make("𝄞 Tea tea tea"),
+              note: Redacted.make("Initial note"),
+            }),
+          )
+          .send({
+            _tag: "DraftChanged",
+            text: Redacted.make("Draft one"),
+          })
+          .emitted(
+            MarginNoteEvents.DismissGuardChanged({
+              storyId: FERRY_GUEST_ID,
+              paragraphIndex: 1,
+              blocked: true,
+            }),
+          )
+          .send({ _tag: "CloseRequested" })
+          .resolve(Keyboard.Dismiss, undefined)
+          .expectHas(SaveMarginNote)
+          .resolve(
+            SaveMarginNote,
+            SaveMarginNoteResult.SaveFailed({
+              attemptId: 1,
+              reason: "stale_commit",
+            }),
+          )
+          .resolve(AccessibilityInfo.Announce, undefined)
+          .send({ _tag: "SaveRequested" })
+          .expectExact(
+            LoadMarginNote.make({
+              loadAttemptId: 2,
+              storyId: FERRY_GUEST_ID,
+              paragraphIndex: 1,
+              reload: true,
+            }),
+          )
+          .send({
+            _tag: "DraftChanged",
+            text: Redacted.make("Draft two during refresh"),
+          })
+          .emitted(
+            MarginNoteEvents.CloseCancelled({
+              storyId: FERRY_GUEST_ID,
+              paragraphIndex: 1,
+            }),
+          )
+          .resolve(
+            LoadMarginNote,
+            LoadMarginNoteResult.Loaded({
+              loadAttemptId: 2,
+              storyId: FERRY_GUEST_ID,
+              paragraphIndex: 1,
+              generation: StoryGeneration.make(2),
+              passage: Redacted.make("𝄞 Tea tea tea"),
+              note: Redacted.make("Initial note"),
+            }),
+          )
+          .expectExact(
+            SaveMarginNote.make({
+              attemptId: 2,
+              storyId: FERRY_GUEST_ID,
+              paragraphIndex: 1,
+              expectedGeneration: StoryGeneration.make(2),
+              text: Redacted.make("Draft two during refresh"),
+            }),
+          )
+          .resolve(
+            SaveMarginNote,
+            SaveMarginNoteResult.SaveSucceeded({
+              attemptId: 2,
+              revision: StoreRevision.make(3),
+              generation: StoryGeneration.make(3),
+            }),
+          )
+          .emitted(
+            MarginNoteEvents.DismissGuardChanged({
+              storyId: FERRY_GUEST_ID,
+              paragraphIndex: 1,
+              blocked: false,
+            }),
+            MarginNoteEvents.Saved({
+              storyId: FERRY_GUEST_ID,
+              paragraphIndex: 1,
+              revision: StoreRevision.make(3),
+              generation: StoryGeneration.make(3),
+            }),
+          )
+          .resolve(AccessibilityInfo.Announce, undefined);
+
+        expect(story.model.phase._tag).toBe("Loaded");
+        if (story.model.phase._tag === "Loaded") {
+          expect(story.model.phase.writeState._tag).toBe("SavedOnDevice");
+          expect(Redacted.value(story.model.phase.draftText)).toBe(
+            "Draft two during refresh",
+          );
         }
       }).pipe(Effect.scoped),
   );
@@ -1501,5 +1654,372 @@ describe("MarginNoteEditor (Play)", () => {
         expect(serialized).not.toContain("Tea tea tea");
         expect(serialized).not.toContain("astral clef");
       }),
+  );
+
+  it.effect(
+    "flushes dirty edits on host closeRequestId, replays navigation on Closed, and ignores zero or cleared ids",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeFixtureHarness();
+
+        yield* Effect.gen(function* () {
+          const play = yield* Play.make(EditorHost, {
+            storyId: FERRY_GUEST_ID,
+            paragraphIndex: 0,
+          });
+          yield* play
+            .expect(Locator.testId("margin-note-status"))
+            .toHaveText("Ready to write.");
+
+          // Setting closeRequestId to 0 does not trigger a close.
+          play.root.send(HostMessage.SetCloseRequestId({ value: 0 }));
+          yield* TestHost.settle;
+          yield* play.expect(Locator.testId("margin-note-input")).toExist();
+
+          // Dirty draft inside 700ms debounce flushes durably on host closeRequestId and replays navigation.
+          yield* play.fire(Locator.testId("margin-note-input"), "input", {
+            value: "Flushed by host back request",
+          });
+          expect(play.root.model()?.dismissBlocked).toBe(true);
+          play.root.send(
+            HostMessage.RequestClose({ navigation: "back-after-save" }),
+          );
+          yield* TestHost.settle;
+
+          yield* play.expect(Locator.testId("margin-note-input")).toBeAbsent();
+          expect(play.root.model()?.dismissBlocked).toBe(false);
+          expect(play.root.model()?.replayedNavigations).toEqual([
+            "back-after-save",
+          ]);
+          expect(play.root.model()?.events.at(-1)).toEqual({
+            _tag: "Closed",
+            storyId: FERRY_GUEST_ID,
+            paragraphIndex: 0,
+            outcome: "saved",
+          });
+
+          // Clean reopen closes immediately on host closeRequestId with outcome "clean".
+          const library = yield* ReadingLibrary;
+          yield* library.reload;
+          expect((yield* library.open(FERRY_GUEST_ID)).notes["0"]).toBe(
+            "Flushed by host back request",
+          );
+
+          play.root.send(HostMessage.Reopen());
+          yield* TestHost.settle;
+          yield* play
+            .expect(Locator.testId("margin-note-status"))
+            .toHaveText("No unsaved changes.");
+          play.root.send(
+            HostMessage.RequestClose({ navigation: "back-clean" }),
+          );
+          yield* TestHost.settle;
+
+          yield* play.expect(Locator.testId("margin-note-input")).toBeAbsent();
+          expect(play.root.model()?.replayedNavigations).toEqual([
+            "back-after-save",
+            "back-clean",
+          ]);
+          expect(play.root.model()?.events.at(-1)).toEqual({
+            _tag: "Closed",
+            storyId: FERRY_GUEST_ID,
+            paragraphIndex: 0,
+            outcome: "clean",
+          });
+
+          // LoadFailed also closes cleanly on host closeRequestId.
+          play.root.send(
+            HostMessage.SwitchTarget({
+              target: { storyId: ACCOUNT_STORY_ID, paragraphIndex: 0 },
+            }),
+          );
+          yield* TestHost.settle;
+          yield* play
+            .expect(Locator.testId("margin-note-status"))
+            .toHaveText(/isn't available/i);
+          play.root.send(
+            HostMessage.RequestClose({ navigation: "back-load-failed" }),
+          );
+          yield* TestHost.settle;
+          expect(play.root.model()?.open).toBe(false);
+          expect(play.root.model()?.replayedNavigations).toEqual([
+            "back-after-save",
+            "back-clean",
+            "back-load-failed",
+          ]);
+        }).pipe(Effect.provide(harness.layer));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "emits CloseCancelled on KeepEditing, DraftChanged, and TargetChanged without replaying cancelled navigation or losing edits",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeFixtureHarness();
+        const privateDraft = "Private draft preserved across cancelled back";
+
+        yield* Effect.gen(function* () {
+          const play = yield* Play.make(EditorHost, {
+            storyId: FERRY_GUEST_ID,
+            paragraphIndex: 0,
+          });
+          const closeCancellations = () =>
+            play.root
+              .model()
+              ?.events.filter((event) => event._tag === "CloseCancelled");
+
+          yield* play
+            .expect(Locator.testId("margin-note-status"))
+            .toHaveText("Ready to write.");
+
+          // 1. DraftChanged while an in-flight save has a pending host close cancels the close and preserves new typing.
+          const gate: CommitGate = {
+            entered: yield* Deferred.make<void>(),
+            release: yield* Deferred.make<void>(),
+          };
+          harness.setNextCommitGate(gate);
+
+          yield* play.fire(Locator.testId("margin-note-input"), "input", {
+            value: "First in-flight draft",
+          });
+          play.root.send(
+            HostMessage.RequestClose({ navigation: "deep-link-in-flight" }),
+          );
+          yield* TestHost.settle;
+          yield* Deferred.await(gate.entered);
+
+          yield* play.fire(Locator.testId("margin-note-input"), "input", {
+            value: privateDraft,
+          });
+          expect(closeCancellations()).toEqual([
+            MarginNoteEvents.CloseCancelled({
+              storyId: FERRY_GUEST_ID,
+              paragraphIndex: 0,
+            }),
+          ]);
+          expect(play.root.model()?.pendingNavigation).toBeNull();
+
+          yield* Deferred.succeed(gate.release, undefined);
+          yield* TestHost.settle;
+
+          expect(play.root.model()?.open).toBe(true);
+          expect(play.root.model()?.replayedNavigations).toEqual([]);
+          yield* play
+            .expect(Locator.testId("margin-note-status"))
+            .toHaveText("Unsaved changes.");
+          expect(
+            play.root.get(Locator.testId("margin-note-input")).props?.value,
+          ).toBe(privateDraft);
+
+          // 2. SaveFailed: overlapping host close keeps latest navigation without cancelling, KeepEditing cancels it,
+          // and resetting closeRequestId to 0 or omitted does not re-trigger close.
+          harness.setCommitFailure("disk_full");
+          play.root.send(HostMessage.RequestClose({ navigation: "back-1" }));
+          yield* TestHost.settle;
+          yield* play
+            .expect(Locator.testId("margin-note-status"))
+            .toHaveText(/storage is full.*your text is still here/i);
+          expect(play.root.model()?.pendingNavigation).toBe("back-1");
+
+          play.root.send(HostMessage.RequestClose({ navigation: "back-2" }));
+          yield* TestHost.settle;
+          yield* play
+            .expect(Locator.testId("margin-note-discard-prompt"))
+            .toHaveText(/Leave without saving/i);
+          expect(closeCancellations()).toHaveLength(1);
+          expect(play.root.model()?.pendingNavigation).toBe("back-2");
+
+          yield* play.fire(
+            Locator.testId("margin-note-keep-editing"),
+            "activate",
+            {},
+          );
+          expect(closeCancellations()).toHaveLength(2);
+          expect(play.root.model()?.pendingNavigation).toBeNull();
+          expect(
+            play.root.get(Locator.testId("margin-note-input")).props?.value,
+          ).toBe(privateDraft);
+
+          play.root.send(HostMessage.SetCloseRequestId({ value: 0 }));
+          yield* TestHost.settle;
+          play.root.send(HostMessage.SetCloseRequestId({ value: null }));
+          yield* TestHost.settle;
+          yield* play
+            .expect(Locator.testId("margin-note-discard-confirm"))
+            .toBeAbsent();
+
+          // 3. DraftChanged while SaveFailed holds a pending close cancels the close and preserves the edit.
+          play.root.send(HostMessage.RequestClose({ navigation: "back-3" }));
+          yield* TestHost.settle;
+          yield* play
+            .expect(Locator.testId("margin-note-discard-prompt"))
+            .toHaveText(/Leave without saving/i);
+          const editedDraft = `${privateDraft} edited`;
+          yield* play.fire(Locator.testId("margin-note-input"), "input", {
+            value: editedDraft,
+          });
+          expect(closeCancellations()).toHaveLength(3);
+          expect(play.root.model()?.pendingNavigation).toBeNull();
+
+          // Recover storage, save editedDraft, and close manually: zero cancelled navigations replay.
+          harness.setCommitFailure(undefined);
+          yield* play.fire(Locator.testId("margin-note-save"), "activate", {});
+          yield* play
+            .expect(Locator.testId("margin-note-status"))
+            .toHaveText("Saved on this device.");
+          yield* play.fire(Locator.testId("margin-note-close"), "activate", {});
+          yield* play.expect(Locator.testId("margin-note-input")).toBeAbsent();
+          expect(play.root.model()?.replayedNavigations).toEqual([]);
+
+          const library = yield* ReadingLibrary;
+          expect((yield* library.open(FERRY_GUEST_ID)).notes["0"]).toBe(
+            editedDraft,
+          );
+
+          // 4. TargetChanged superseding a pending host close emits CloseCancelled and never leaks closeRequestId into rejectedTarget.
+          play.root.send(HostMessage.Reopen());
+          yield* TestHost.settle;
+          harness.setCommitFailure("unavailable");
+          yield* play.fire(Locator.testId("margin-note-input"), "input", {
+            value: "Draft superseded by target switch",
+          });
+          play.root.send(
+            HostMessage.RequestClose({ navigation: "back-superseded" }),
+          );
+          yield* TestHost.settle;
+          expect(play.root.model()?.pendingNavigation).toBe("back-superseded");
+
+          play.root.send(
+            HostMessage.SwitchTarget({
+              target: { storyId: FERRY_GUEST_ID, paragraphIndex: 1 },
+            }),
+          );
+          yield* TestHost.settle;
+          expect(closeCancellations()).toHaveLength(4);
+          expect(play.root.model()?.pendingNavigation).toBeNull();
+          yield* play
+            .expect(Locator.testId("margin-note-discard-prompt"))
+            .toHaveText(/Switch paragraphs without saving/i);
+
+          yield* play.fire(
+            Locator.testId("margin-note-keep-editing"),
+            "activate",
+            {},
+          );
+          expect(play.root.model()?.events.at(-1)).toEqual(
+            MarginNoteEvents.TargetSwitchCancelled({
+              storyId: FERRY_GUEST_ID,
+              paragraphIndex: 0,
+              rejectedTarget: { storyId: FERRY_GUEST_ID, paragraphIndex: 1 },
+            }),
+          );
+
+          // Explicit discard on a subsequent host close replays only that close's navigation.
+          play.root.send(
+            HostMessage.RequestClose({ navigation: "back-discard" }),
+          );
+          yield* TestHost.settle;
+          yield* play.fire(
+            Locator.testId("margin-note-discard-close"),
+            "activate",
+            {},
+          );
+          yield* play.expect(Locator.testId("margin-note-input")).toBeAbsent();
+          expect(play.root.model()?.replayedNavigations).toEqual([
+            "back-discard",
+          ]);
+          expect((yield* library.open(FERRY_GUEST_ID)).notes["0"]).toBe(
+            editedDraft,
+          );
+
+          const serialized = JSON.stringify({
+            log: play.root.log(),
+            events: play.root.model()?.events,
+          });
+          expect(serialized).not.toContain(privateDraft);
+          expect(serialized).not.toContain("Draft superseded by target switch");
+        }).pipe(Effect.provide(harness.layer));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "preserves pending host close across RefreshingForSave conflict and clears it on cancellation",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeFixtureHarness();
+
+        yield* Effect.gen(function* () {
+          const play = yield* Play.make(EditorHost, {
+            storyId: FERRY_GUEST_ID,
+            paragraphIndex: 1,
+          });
+          yield* play
+            .expect(Locator.testId("margin-note-status"))
+            .toHaveText("No unsaved changes.");
+
+          const library = yield* ReadingLibrary;
+          yield* library.saveNote({
+            storyId: FERRY_GUEST_ID,
+            paragraphIndex: 1,
+            expectedGeneration: StoryGeneration.make(1),
+            text: "External note causing conflict",
+          });
+
+          yield* play.fire(Locator.testId("margin-note-input"), "input", {
+            value: "Local draft during host back",
+          });
+          play.root.send(
+            HostMessage.RequestClose({ navigation: "back-conflict" }),
+          );
+          yield* TestHost.settle;
+          yield* play
+            .expect(Locator.testId("margin-note-status"))
+            .toHaveText(/article changed.*your text is still here/i);
+
+          // Retry enters RefreshingForSave -> Conflict while preserving the pending host close.
+          yield* play.fire(Locator.testId("margin-note-retry"), "activate", {});
+          yield* play
+            .expect(Locator.testId("margin-note-conflict-saved"))
+            .toHaveText("External note causing conflict");
+          expect(play.root.model()?.pendingNavigation).toBe("back-conflict");
+
+          // Requesting close again prompts discard; KeepEditing cancels the pending navigation.
+          play.root.send(
+            HostMessage.RequestClose({ navigation: "back-conflict" }),
+          );
+          yield* TestHost.settle;
+          yield* play
+            .expect(Locator.testId("margin-note-discard-prompt"))
+            .toHaveText(/Leave without saving/i);
+          yield* play.fire(
+            Locator.testId("margin-note-keep-editing"),
+            "activate",
+            {},
+          );
+          expect(play.root.model()?.pendingNavigation).toBeNull();
+          expect(play.root.model()?.events.at(-1)).toEqual(
+            MarginNoteEvents.CloseCancelled({
+              storyId: FERRY_GUEST_ID,
+              paragraphIndex: 1,
+            }),
+          );
+
+          // Resolving with "Keep my draft" and closing manually saves locally without replaying cancelled back.
+          yield* play.fire(
+            Locator.testId("margin-note-keep-draft"),
+            "activate",
+            {},
+          );
+          yield* play
+            .expect(Locator.testId("margin-note-status"))
+            .toHaveText("Saved on this device.");
+          yield* play.fire(Locator.testId("margin-note-close"), "activate", {});
+          yield* play.expect(Locator.testId("margin-note-input")).toBeAbsent();
+          expect(play.root.model()?.replayedNavigations).toEqual([]);
+          expect((yield* library.open(FERRY_GUEST_ID)).notes["1"]).toBe(
+            "Local draft during host back",
+          );
+        }).pipe(Effect.provide(harness.layer));
+      }).pipe(Effect.scoped),
   );
 });

@@ -16,6 +16,7 @@ import {
   LoadMarginNote,
   loadMarginNoteResultFields,
   MARGIN_NOTE_AUTOSAVE_DELAY,
+  MarginNoteEditorProps,
   MarginNoteEvents,
   MarginNoteFailureReason,
   marginNoteFailureText,
@@ -149,7 +150,7 @@ type EditorMessage = typeof Message.Type;
 
 const EditorDefinition = Native.component({
   name: "MarginNoteEditor",
-  props: MarginNoteTarget,
+  props: MarginNoteEditorProps,
   model: Model,
   message: Message,
   events: MarginNoteEvents,
@@ -160,7 +161,7 @@ type EditorUpdate = Component.Update<
   EditorModel,
   EditorMessage,
   MarginNoteEvents,
-  MarginNoteTarget
+  MarginNoteEditorProps
 >;
 
 function sameTarget(a: MarginNoteTarget, b: MarginNoteTarget): boolean {
@@ -278,19 +279,29 @@ function withWriteState(
   );
 }
 
-function cancelPendingSwitch<R>(
+function cancelPendingExit<R>(
   step: EditorStep<R>,
   phase: LoadedEditorPhase,
   pendingExit: ExitIntent | null,
 ): EditorStep<R> {
-  if (pendingExit?._tag !== "SwitchTarget") return step;
-  return step.emit(
-    MarginNoteEvents.TargetSwitchCancelled({
-      storyId: phase.storyId,
-      paragraphIndex: phase.paragraphIndex,
-      rejectedTarget: pendingExit.target,
-    }),
-  );
+  if (pendingExit === null) return step;
+  return ExitIntent.match(pendingExit, {
+    SwitchTarget: ({ target }) =>
+      step.emit(
+        MarginNoteEvents.TargetSwitchCancelled({
+          storyId: phase.storyId,
+          paragraphIndex: phase.paragraphIndex,
+          rejectedTarget: target,
+        }),
+      ),
+    Close: () =>
+      step.emit(
+        MarginNoteEvents.CloseCancelled({
+          storyId: phase.storyId,
+          paragraphIndex: phase.paragraphIndex,
+        }),
+      ),
+  });
 }
 
 function startLoad($: EditorUpdate, target: MarginNoteTarget, reload: boolean) {
@@ -444,15 +455,18 @@ function requestExit(
     });
   const maybeDismiss = <R>(step: EditorStep<R>) =>
     isClose ? step.run(dismissKeyboard()) : step;
-  const cancelIfClosing = <R>(
+  const cancelSupersededKind = <R>(
     step: EditorStep<R>,
     previousExit: ExitIntent | null,
-  ) => (isClose ? cancelPendingSwitch(step, phase, previousExit) : step);
+  ) =>
+    previousExit !== null && previousExit._tag !== intent._tag
+      ? cancelPendingExit(step, phase, previousExit)
+      : step;
   const promptExit = (
     nextState: NoteWriteState,
     previousExit: ExitIntent | null,
   ) =>
-    cancelIfClosing(
+    cancelSupersededKind(
       announceIfActive(
         withWriteState($, phase, nextState).run(dismissKeyboard()),
         $.model.appActive,
@@ -468,7 +482,7 @@ function requestExit(
         ? maybeDismiss(startSave($, phase, exitAfter))
         : finishNow(phase.hasSaved ? "saved" : "clean"),
     SavingOnDevice: (saving) =>
-      cancelIfClosing(
+      cancelSupersededKind(
         maybeDismiss(
           withWriteState(
             $,
@@ -479,7 +493,7 @@ function requestExit(
         pendingExitOf(saving.afterSave),
       ),
     RefreshingForSave: (refreshing) =>
-      cancelIfClosing(
+      cancelSupersededKind(
         maybeDismiss(
           withWriteState(
             $,
@@ -713,13 +727,17 @@ const renderLoadedView = EditorDefinition.fragment(
  * - Honour `MarginNoteEvents.DismissGuardChanged`: block interactive sheet or
  *   back-swipe dismissal while `blocked` is `true`, and unmount only after
  *   `MarginNoteEvents.Closed`.
+ * - On host back, deep-link, or modal dismiss attempts, increment the optional
+ *   `closeRequestId` prop to a positive integer instead of unmounting early.
+ *   Clear any pending host navigation on `CloseCancelled` so a cancelled exit
+ *   is never replayed on a later close.
  * - Prefer gating target prop changes while `blocked` is `true` (or remounting
  *   after `Closed`). If target props change while blocked and the user chooses
  *   to keep editing the current paragraph (or closes instead), handle
  *   `TargetSwitchCancelled` to restore the host's active target when
  *   `rejectedTarget` matches the current target.
- * - Pass only `{ storyId, paragraphIndex }` props; never pass passage or note
- *   text through route parameters.
+ * - Pass only `{ storyId, paragraphIndex, closeRequestId? }` props; never pass
+ *   passage or note text through route parameters.
  */
 export const MarginNoteEditor = EditorDefinition.make({
   init: ($) =>
@@ -739,10 +757,23 @@ export const MarginNoteEditor = EditorDefinition.make({
         reload: false,
       }),
     ),
-  onPropsChange: (props, previous) =>
-    sameTarget(props, previous)
+  onPropsChange: (props, previous) => {
+    if (
+      props.closeRequestId !== undefined &&
+      props.closeRequestId > 0 &&
+      props.closeRequestId !== previous.closeRequestId
+    ) {
+      return Message.CloseRequested();
+    }
+    return sameTarget(props, previous)
       ? undefined
-      : Message.TargetChanged({ target: props }),
+      : Message.TargetChanged({
+          target: {
+            storyId: props.storyId,
+            paragraphIndex: props.paragraphIndex,
+          },
+        });
+  },
   update: {
     TargetChanged: ($, { target }) =>
       EditorPhase.match($.model.phase, {
@@ -950,34 +981,38 @@ export const MarginNoteEditor = EditorDefinition.make({
             writeState,
           }),
         );
-      const keepSwitchOrIdle = (afterSave: AfterSave) =>
-        pendingExitOf(afterSave)?._tag === "SwitchTarget"
-          ? afterSave
-          : AfterSave.Idle();
+      const keepSwitchOnly = (
+        afterSave: AfterSave,
+        build: (nextAfterSave: AfterSave) => NoteWriteState,
+      ) => {
+        const pending = pendingExitOf(afterSave);
+        const step = withDraft(
+          build(
+            pending?._tag === "SwitchTarget" ? afterSave : AfterSave.Idle(),
+          ),
+        );
+        return pending?._tag === "Close"
+          ? cancelPendingExit(step, phase, pending)
+          : step;
+      };
 
       return NoteWriteState.match(phase.writeState, {
         SavingOnDevice: (saving) =>
-          withDraft(
-            NoteWriteState.SavingOnDevice({
-              ...saving,
-              afterSave: keepSwitchOrIdle(saving.afterSave),
-            }),
+          keepSwitchOnly(saving.afterSave, (afterSave) =>
+            NoteWriteState.SavingOnDevice({ ...saving, afterSave }),
           ),
         RefreshingForSave: (refreshing) =>
-          withDraft(
-            NoteWriteState.RefreshingForSave({
-              ...refreshing,
-              afterSave: keepSwitchOrIdle(refreshing.afterSave),
-            }),
+          keepSwitchOnly(refreshing.afterSave, (afterSave) =>
+            NoteWriteState.RefreshingForSave({ ...refreshing, afterSave }),
           ),
         SaveFailed: ({ pendingExit }) =>
-          cancelPendingSwitch(
+          cancelPendingExit(
             withDraft(NoteWriteState.Editing()),
             phase,
             pendingExit,
           ),
         Conflict: ({ pendingExit }) =>
-          cancelPendingSwitch(
+          cancelPendingExit(
             withDraft(
               Redacted.value(text) === Redacted.value(phase.committedText)
                 ? NoteWriteState.Editing()
@@ -1066,7 +1101,7 @@ export const MarginNoteEditor = EditorDefinition.make({
         pendingExit: ExitIntent | null,
       ) =>
         confirmingDiscard
-          ? cancelPendingSwitch(
+          ? cancelPendingExit(
               withWriteState($, phase, nextState),
               phase,
               pendingExit,
