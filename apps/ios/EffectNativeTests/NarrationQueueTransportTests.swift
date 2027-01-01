@@ -127,7 +127,6 @@ final class NarrationQueueTransportTests: XCTestCase {
     let runID = try XCTUnwrap(queue.checkpoint).runID
     driver.refusePause = true
     queue.pause(for: runID)
-    queue.pause(for: runID)
     XCTAssertEqual(queue.checkpoint?.phase, .paused)
     XCTAssertEqual(queue.checkpoint?.transportState, .running)
     driver.tick()
@@ -137,13 +136,152 @@ final class NarrationQueueTransportTests: XCTestCase {
     queue.pause(for: runID)
     driver.refuseResume = true
     queue.resume(for: runID)
-    queue.resume(for: runID)
     driver.tick()
     XCTAssertEqual(queue.checkpoint?.phase, .running)
     XCTAssertEqual(queue.checkpoint?.transportState, .paused)
     XCTAssertEqual(driver.progress, [1])
     XCTAssertEqual(driver.events, [.start(1), .pause, .resume, .pause, .resume])
     XCTAssertEqual(driver.maximumDepth, 1)
+  }
+
+  @MainActor
+  func testExplicitResumeRetriesARefusalWithoutRestartingOrDuplicatingSuccess() async throws {
+    let driver = TransportDriver()
+    let queue = NarrationQueue(driver: driver)
+    queue.replace(paragraphIndices: [1])
+    let runID = try XCTUnwrap(queue.checkpoint).runID
+    queue.pause(for: runID)
+    driver.refuseResume = true
+    queue.resume(for: runID)
+    XCTAssertEqual(queue.checkpoint?.phase, .running)
+    XCTAssertEqual(queue.checkpoint?.transportState, .paused)
+    XCTAssertEqual(driver.events, [.start(1), .pause, .resume])
+
+    driver.refuseResume = false
+    queue.resume(for: runID)
+    queue.resume(for: runID)
+    driver.tick()
+    XCTAssertEqual(queue.checkpoint?.transportState, .running)
+    XCTAssertEqual(driver.progress, [1])
+    XCTAssertEqual(driver.events, [.start(1), .pause, .resume, .resume])
+    XCTAssertEqual(driver.maximumDepth, 1)
+  }
+
+  @MainActor
+  func testExplicitPauseAndRouteLossCanRetryARefusedPause() async throws {
+    let driver = TransportDriver()
+    let queue = NarrationQueue(driver: driver)
+    queue.replace(paragraphIndices: [1])
+    let runID = try XCTUnwrap(queue.checkpoint).runID
+    driver.refusePause = true
+    queue.pause(for: runID)
+    XCTAssertEqual(driver.events, [.start(1), .pause])
+    queue.routeLost(for: runID)
+    driver.tick()
+    XCTAssertEqual(driver.events, [.start(1), .pause, .pause])
+    XCTAssertEqual(driver.progress, [1])
+    XCTAssertEqual(queue.checkpoint?.transportState, .running)
+
+    driver.refusePause = false
+    queue.pause(for: runID)
+    queue.pause(for: runID)
+    queue.routeLost(for: runID)
+    driver.tick()
+    XCTAssertEqual(queue.checkpoint?.phase, .paused)
+    XCTAssertEqual(queue.checkpoint?.transportState, .paused)
+    XCTAssertEqual(driver.progress, [1])
+    XCTAssertEqual(driver.events, [.start(1), .pause, .pause, .pause])
+    XCTAssertEqual(driver.maximumDepth, 1)
+  }
+
+  @MainActor
+  func testExplicitResumeRetriesAnInterruptionResumeRefusal() async throws {
+    let driver = TransportDriver()
+    let queue = NarrationQueue(driver: driver)
+    queue.replace(paragraphIndices: [1])
+    let runID = try XCTUnwrap(queue.checkpoint).runID
+    let token = try XCTUnwrap(queue.beginInterruption(for: runID))
+    driver.refuseResume = true
+    queue.endInterruption(token, shouldResume: true)
+    queue.endInterruption(token, shouldResume: true)
+    XCTAssertEqual(queue.checkpoint?.phase, .running)
+    XCTAssertEqual(queue.checkpoint?.transportState, .paused)
+    XCTAssertEqual(driver.events, [.start(1), .pause, .resume])
+
+    driver.refuseResume = false
+    queue.resume(for: runID)
+    queue.resume(for: runID)
+    driver.tick()
+    XCTAssertEqual(driver.progress, [1])
+    XCTAssertEqual(queue.checkpoint?.transportState, .running)
+    XCTAssertEqual(driver.events, [.start(1), .pause, .resume, .resume])
+  }
+
+  @MainActor
+  func testExplicitPauseRetriesDuringInterruptionAndClearsAutomaticResume() async throws {
+    let driver = TransportDriver()
+    let queue = NarrationQueue(driver: driver)
+    queue.replace(paragraphIndices: [1])
+    let runID = try XCTUnwrap(queue.checkpoint).runID
+    driver.refusePause = true
+    let token = try XCTUnwrap(queue.beginInterruption(for: runID))
+    XCTAssertTrue(queue.beginInterruption(for: runID) === token)
+    queue.resume(for: runID)
+    XCTAssertEqual(driver.events, [.start(1), .pause])
+    XCTAssertEqual(queue.checkpoint?.transportState, .running)
+
+    driver.refusePause = false
+    queue.routeLost(for: runID)
+    XCTAssertTrue(queue.beginInterruption(for: runID) === token)
+    XCTAssertEqual(queue.checkpoint?.transportState, .paused)
+    queue.endInterruption(token, shouldResume: true)
+    driver.tick()
+    XCTAssertEqual(driver.progress, [0])
+    XCTAssertEqual(queue.checkpoint?.phase, .paused)
+    XCTAssertEqual(driver.events, [.start(1), .pause, .pause])
+    queue.resume(for: runID)
+    driver.tick()
+    XCTAssertEqual(driver.progress, [1])
+    XCTAssertEqual(driver.events, [.start(1), .pause, .pause, .resume])
+  }
+
+  @MainActor
+  func testReentrantRepeatedRequestsCannotAutomaticallyRetryARefusal() async throws {
+    for duringResume in [false, true] {
+      let driver = TransportDriver()
+      let queue = NarrationQueue(driver: driver)
+      queue.replace(paragraphIndices: [1])
+      let runID = try XCTUnwrap(queue.checkpoint).runID
+      if duringResume { queue.pause(for: runID) }
+      let action: @MainActor () -> Void = { [weak queue] in
+        if duringResume {
+          queue?.resume(for: runID)
+        } else {
+          queue?.pause(for: runID)
+        }
+      }
+      if duringResume {
+        driver.refuseResume = true
+        driver.onResume = action
+      } else {
+        driver.refusePause = true
+        driver.onPause = action
+      }
+      action()
+      var expected: [TransportDriver.Event] = [.start(1)]
+      if duringResume { expected.append(.pause) }
+      expected.append(duringResume ? .resume : .pause)
+      XCTAssertEqual(driver.events, expected)
+
+      driver.refusePause = false
+      driver.refuseResume = false
+      action()
+      action()
+      expected.append(duringResume ? .resume : .pause)
+      XCTAssertEqual(driver.events, expected)
+      XCTAssertEqual(queue.checkpoint?.transportState, duringResume ? .running : .paused)
+      XCTAssertEqual(driver.maximumDepth, 1)
+    }
   }
 
   @MainActor
@@ -166,8 +304,19 @@ final class NarrationQueueTransportTests: XCTestCase {
     XCTAssertTrue(queue.checkpoint?.runID === current)
     XCTAssertEqual(queue.checkpoint?.transportState, .unconfirmed)
     queue.pause(for: current)
+    driver.refuseResume = true
     queue.resume(for: current)
     XCTAssertEqual(driver.events, [.start(4), .pause, .cancel, .start(4), .pause, .resume])
+    queue.pause(for: old)
+    queue.resume(for: old)
+    queue.routeLost(for: old)
+    queue.endInterruption(token, shouldResume: true)
+    XCTAssertEqual(driver.events, [.start(4), .pause, .cancel, .start(4), .pause, .resume])
+    driver.refuseResume = false
+    queue.resume(for: current)
+    XCTAssertEqual(queue.checkpoint?.transportState, .running)
+    XCTAssertEqual(
+      driver.events, [.start(4), .pause, .cancel, .start(4), .pause, .resume, .resume])
   }
 
   @MainActor
@@ -176,6 +325,9 @@ final class NarrationQueueTransportTests: XCTestCase {
     let queue = NarrationQueue(driver: driver)
     queue.replace(paragraphIndices: [2, 2])
     let runID = try XCTUnwrap(queue.checkpoint).runID
+    driver.refusePause = true
+    queue.pause(for: runID)
+    driver.refusePause = false
     driver.onPause = { [weak driver] in
       driver?.complete(0)
       driver?.complete(0)
@@ -183,9 +335,9 @@ final class NarrationQueueTransportTests: XCTestCase {
     queue.pause(for: runID)
     XCTAssertEqual(queue.checkpoint?.itemOrdinal, 1)
     XCTAssertNil(queue.checkpoint?.transportState)
-    XCTAssertEqual(driver.events, [.start(2), .pause])
+    XCTAssertEqual(driver.events, [.start(2), .pause, .pause])
     queue.resume(for: runID)
-    XCTAssertEqual(driver.events, [.start(2), .pause, .start(2)])
+    XCTAssertEqual(driver.events, [.start(2), .pause, .pause, .start(2)])
     XCTAssertEqual(queue.checkpoint?.transportState, .unconfirmed)
     XCTAssertEqual(driver.maximumDepth, 1)
   }
@@ -198,6 +350,7 @@ final class NarrationQueueTransportTests: XCTestCase {
     let runID = try XCTUnwrap(queue.checkpoint).runID
     queue.pause(for: runID)
     driver.refuseResume = true
+    queue.resume(for: runID)
     driver.onResume = { [weak driver] in
       driver?.complete(0)
       driver?.complete(0)
@@ -205,7 +358,7 @@ final class NarrationQueueTransportTests: XCTestCase {
     queue.resume(for: runID)
     XCTAssertEqual(queue.checkpoint?.itemOrdinal, 1)
     XCTAssertEqual(queue.checkpoint?.transportState, .unconfirmed)
-    XCTAssertEqual(driver.events, [.start(2), .pause, .resume, .start(2)])
+    XCTAssertEqual(driver.events, [.start(2), .pause, .resume, .resume, .start(2)])
     XCTAssertEqual(driver.maximumDepth, 1)
   }
 
@@ -218,6 +371,15 @@ final class NarrationQueueTransportTests: XCTestCase {
         queue.replace(paragraphIndices: [1, 2])
         let runID = try XCTUnwrap(queue.checkpoint).runID
         if duringResume { queue.pause(for: runID) }
+        if duringResume {
+          driver.refuseResume = true
+          queue.resume(for: runID)
+          driver.refuseResume = false
+        } else {
+          driver.refusePause = true
+          queue.pause(for: runID)
+          driver.refusePause = false
+        }
         let action: @MainActor () -> Void = { [weak queue, weak driver] in
           if replace {
             queue?.replace(paragraphIndices: [7])
@@ -236,6 +398,7 @@ final class NarrationQueueTransportTests: XCTestCase {
         }
         var expected: [TransportDriver.Event] = [.start(1), .pause]
         if duringResume { expected.append(.resume) }
+        expected.append(duringResume ? .resume : .pause)
         expected.append(.cancel)
         if replace {
           expected.append(.start(7))

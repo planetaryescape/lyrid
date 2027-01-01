@@ -69,7 +69,7 @@ public final class NarrationQueue {
     let paragraphIndices: [Int]
     var offset = 0
     var mode = Mode.running
-    var lastControl = Control.resume
+    var lastControl: Control? = .resume
     var transportState: TransportState?
 
     init(paragraphIndices: [Int]) {
@@ -130,13 +130,18 @@ public final class NarrationQueue {
     case .interrupted(let interruption, _):
       run.mode = .interrupted(interruption, resumeAfter: false)
     }
-    drive()
+    drive(retrying: .pause)
   }
 
   public func resume(for runID: RunID) {
-    guard let run, run.id === runID, case .paused = run.mode else { return }
-    run.mode = .running
-    drive()
+    guard let run, run.id === runID else { return }
+    switch run.mode {
+    case .running, .paused:
+      run.mode = .running
+    case .interrupted:
+      return
+    }
+    drive(retrying: .resume)
   }
 
   public func routeLost(for runID: RunID) {
@@ -167,8 +172,14 @@ public final class NarrationQueue {
     self.run = nil
   }
 
-  private func drive() {
+  private func drive(retrying control: Control? = nil) {
     guard !driving else { return }
+    switch (control, run?.transportState) {
+    case (.resume, .paused), (.pause, .running):
+      run?.lastControl = nil
+    default:
+      break
+    }
     driving = true
     defer { driving = false }
 
