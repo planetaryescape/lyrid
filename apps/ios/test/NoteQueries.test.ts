@@ -1,5 +1,13 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import { Cause, Effect, Exit, Layer, Logger, Schema, Struct } from "effect";
+import {
+  decodeLibrarySnapshot,
+  decodeStoredStoryRow,
+  encodeStoredStoryRow,
+} from "../src/story/StoryCodec";
 import {
   ListArticleNotes,
   makeNoteQueriesLayer,
@@ -90,6 +98,102 @@ describe("NoteQueries over Convex 1.46.0", () => {
   );
 
   it.effect(
+    "keeps reply and placement metadata through SDK projection and persisted story bytes",
+    () => {
+      const expected = [
+        {
+          ...row,
+          _id: "reply-1",
+          clientKey: "REPLY-CLIENT-KEY",
+          annotationId: "annotation-1",
+          paragraphIndex: 1,
+          highlightId: "highlight-1",
+          occurrence: 1,
+          createdAt: 1_767_261_600_000,
+        },
+        {
+          ...row,
+          _id: "placed-1",
+          clientKey: "PLACED-CLIENT-KEY",
+          paragraphIndex: 0,
+          highlightId: "highlight-2",
+          occurrence: 0,
+          createdAt: 1_767_261_600_001,
+        },
+        row,
+      ];
+      return Effect.gen(function* () {
+        const queries = yield* NoteQueries;
+        const rows = yield* queries.listByArticle(scope);
+        expect(rows).toEqual(expected);
+        const stories = yield* decodeLibrarySnapshot({
+          _tag: "legacyJson",
+          userVersion: 0,
+          payload: readFileSync(
+            new URL("./fixtures/swift-story-library.json", import.meta.url),
+          ),
+        });
+        const original = stories.find((story) => story.sync !== undefined);
+        if (original?.sync === undefined) {
+          return yield* Effect.die("Missing account story fixture");
+        }
+        const story = Struct.assign(original, {
+          paragraphs: [row.selectedText, row.selectedText],
+          sync: Struct.assign(original.sync, {
+            article: scope.articleId,
+            unit: scope.unitIndex,
+            noteRows: rows,
+          }),
+        });
+        const encoded = yield* encodeStoredStoryRow(story, 7);
+        const directory = yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            mkdtempSync(join(tmpdir(), "lyrid-note-placement-")),
+          ),
+          (path) => Effect.sync(() => rmSync(path, { recursive: true })),
+        );
+        const path = join(directory, "story.json");
+        writeFileSync(path, encoded.body);
+        const persisted = readFileSync(path, "utf8");
+        expect(persisted).not.toContain(secret);
+        expect(persisted).not.toContain('"embedding"');
+        const restored = yield* decodeStoredStoryRow({
+          ...encoded,
+          body: persisted,
+        });
+        expect(restored.story.sync?.noteRows).toEqual(
+          expected.map((note) => Struct.omit(note, ["articleId", "unitIndex"])),
+        );
+        expect(
+          restored.story.sync?.noteRows
+            ?.filter((note) => note.annotationId === undefined)
+            .map((note) => note._id),
+        ).toEqual(["placed-1", row._id]);
+      }).pipe(
+        Effect.provide(
+          layer(async (_url, init) => {
+            expect(decodeRequest(init?.body).path).toBe(
+              "userNotes:listByArticle",
+            );
+            return reply(
+              expected.map((note) => ({
+                ...note,
+                embedding: [1, 2],
+                userId: secret,
+                noteIndex: { input: secret },
+                importedDocument: secret,
+                prompt: secret,
+                selectedStartOffset: 3,
+                selectedEndOffset: 8,
+              })),
+            );
+          }),
+        ),
+      );
+    },
+  );
+
+  it.effect(
     "requires an explicit no-unit choice and omits it on the wire",
     () =>
       Effect.gen(function* () {
@@ -155,6 +259,24 @@ describe("NoteQueries over Convex 1.46.0", () => {
     ["wrong unit", [{ ...row, unitIndex: 1 }], "scope_mismatch"],
     ["absent unit", [{ ...row, unitIndex: undefined }], "scope_mismatch"],
     ["duplicate identity", [row, row], "malformed_result"],
+    ["invalid reply ID", [{ ...row, annotationId: 1 }], "malformed_result"],
+    [
+      "fractional paragraph",
+      [{ ...row, paragraphIndex: 0.5 }],
+      "malformed_result",
+    ],
+    ["invalid highlight ID", [{ ...row, highlightId: 1 }], "malformed_result"],
+    ["negative occurrence", [{ ...row, occurrence: -1 }], "malformed_result"],
+    [
+      "invalid creation date",
+      [{ ...row, createdAt: secret }],
+      "malformed_result",
+    ],
+    [
+      "oversized metadata",
+      [{ ...row, annotationId: "x".repeat(2_000_001) }],
+      "malformed_result",
+    ],
     [
       "oversized HTML bytes",
       [{ ...row, content: "🪶".repeat(48_001) }],

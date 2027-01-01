@@ -1,6 +1,7 @@
 import { ConvexHttpClient } from "convex/browser";
 import { makeFunctionReference } from "convex/server";
 import { Context, Effect, Layer, Schema } from "effect";
+import { NonNegativeInt, SwiftInt, UnixMillis } from "../story/SwiftPrimitives";
 
 const Id = Schema.String.check(Schema.isMinLength(1));
 const encoder = new TextEncoder();
@@ -31,6 +32,11 @@ const NoteRow = Schema.Struct({
   selectedText: Schema.String,
   ...NoteContent.fields,
   clientKey: Schema.optionalKey(Schema.String),
+  annotationId: Schema.optionalKey(Id),
+  paragraphIndex: Schema.optionalKey(SwiftInt),
+  highlightId: Schema.optionalKey(Id),
+  occurrence: Schema.optionalKey(NonNegativeInt),
+  createdAt: Schema.optionalKey(UnixMillis),
 });
 export interface NoteRow extends Schema.Schema.Type<typeof NoteRow> {}
 
