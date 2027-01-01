@@ -43,7 +43,8 @@ export type MarginNoteFailureReason = typeof MarginNoteFailureReason.Type;
  * - Prefer gating target prop switches on `DismissGuardChanged.blocked === false`
  *   (or remounting with a fresh `key` after `Closed`). When a host does switch
  *   target props while blocked and the user chooses to stay on the current
- *   paragraph, restore the host's selected target on `TargetSwitchCancelled`.
+ *   paragraph (or closes instead), restore the host's selected target on
+ *   `TargetSwitchCancelled` when `rejectedTarget` matches the current target.
  * - Dismiss or unmount only after receiving `Closed`.
  * - Use `Saved` to refresh reader margin indicators and story generation
  *   without passing note text through route parameters.

@@ -282,15 +282,8 @@ function cancelPendingSwitch<R>(
   step: EditorStep<R>,
   phase: LoadedEditorPhase,
   pendingExit: ExitIntent | null,
-  replacingWith?: MarginNoteTarget,
 ): EditorStep<R> {
   if (pendingExit?._tag !== "SwitchTarget") return step;
-  if (
-    replacingWith !== undefined &&
-    sameTarget(pendingExit.target, replacingWith)
-  ) {
-    return step;
-  }
   return step.emit(
     MarginNoteEvents.TargetSwitchCancelled({
       storyId: phase.storyId,
@@ -451,21 +444,21 @@ function requestExit(
     });
   const maybeDismiss = <R>(step: EditorStep<R>) =>
     isClose ? step.run(dismissKeyboard()) : step;
-  const replacingWith =
-    intent._tag === "SwitchTarget" ? intent.target : undefined;
+  const cancelIfClosing = <R>(
+    step: EditorStep<R>,
+    previousExit: ExitIntent | null,
+  ) => (isClose ? cancelPendingSwitch(step, phase, previousExit) : step);
   const promptExit = (
     nextState: NoteWriteState,
     previousExit: ExitIntent | null,
   ) =>
-    cancelPendingSwitch(
+    cancelIfClosing(
       announceIfActive(
         withWriteState($, phase, nextState).run(dismissKeyboard()),
         $.model.appActive,
         prompt,
       ),
-      phase,
       previousExit,
-      replacingWith,
     );
 
   return NoteWriteState.match(phase.writeState, {
@@ -475,7 +468,7 @@ function requestExit(
         ? maybeDismiss(startSave($, phase, exitAfter))
         : finishNow(phase.hasSaved ? "saved" : "clean"),
     SavingOnDevice: (saving) =>
-      cancelPendingSwitch(
+      cancelIfClosing(
         maybeDismiss(
           withWriteState(
             $,
@@ -483,12 +476,10 @@ function requestExit(
             NoteWriteState.SavingOnDevice({ ...saving, afterSave: exitAfter }),
           ),
         ),
-        phase,
         pendingExitOf(saving.afterSave),
-        replacingWith,
       ),
     RefreshingForSave: (refreshing) =>
-      cancelPendingSwitch(
+      cancelIfClosing(
         maybeDismiss(
           withWriteState(
             $,
@@ -499,9 +490,7 @@ function requestExit(
             }),
           ),
         ),
-        phase,
         pendingExitOf(refreshing.afterSave),
-        replacingWith,
       ),
     SaveFailed: ({ reason, pendingExit }) =>
       promptExit(
@@ -726,8 +715,9 @@ const renderLoadedView = EditorDefinition.fragment(
  *   `MarginNoteEvents.Closed`.
  * - Prefer gating target prop changes while `blocked` is `true` (or remounting
  *   after `Closed`). If target props change while blocked and the user chooses
- *   to keep editing the current paragraph, handle `TargetSwitchCancelled` to
- *   restore the host's active target.
+ *   to keep editing the current paragraph (or closes instead), handle
+ *   `TargetSwitchCancelled` to restore the host's active target when
+ *   `rejectedTarget` matches the current target.
  * - Pass only `{ storyId, paragraphIndex }` props; never pass passage or note
  *   text through route parameters.
  */

@@ -198,7 +198,10 @@ const EditorHost = Native.component({
     EditorEvent: ($, { event }) =>
       $.evolve({
         target: (target) =>
-          event._tag === "TargetSwitchCancelled"
+          event._tag === "TargetSwitchCancelled" &&
+          event.rejectedTarget.storyId.toLowerCase() ===
+            target.storyId.toLowerCase() &&
+          event.rejectedTarget.paragraphIndex === target.paragraphIndex
             ? { storyId: event.storyId, paragraphIndex: event.paragraphIndex }
             : target,
         open: (open) => (event._tag === "Closed" ? false : open),
@@ -993,6 +996,147 @@ describe("MarginNoteEditor (Play)", () => {
               ?.events.filter((event) => event._tag === "Saved")
               .map((event) => event.paragraphIndex),
           ).toEqual([0, 1, 1, 2]);
+        }).pipe(Effect.provide(harness.layer));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "supersedes overlapping target switches without reverting the latest target and reports explicit cancellation",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeFixtureHarness();
+
+        yield* Effect.gen(function* () {
+          const play = yield* Play.make(EditorHost, {
+            storyId: FERRY_GUEST_ID,
+            paragraphIndex: 0,
+          });
+          const switchTo = (paragraphIndex: number) =>
+            Effect.sync(() =>
+              play.root.send(
+                HostMessage.SwitchTarget({
+                  target: { storyId: FERRY_GUEST_ID, paragraphIndex },
+                }),
+              ),
+            ).pipe(Effect.andThen(TestHost.settle));
+          const cancelledSwitches = () =>
+            play.root
+              .model()
+              ?.events.filter(
+                (event) => event._tag === "TargetSwitchCancelled",
+              );
+
+          yield* play
+            .expect(Locator.testId("margin-note-status"))
+            .toHaveText("Ready to write.");
+
+          // Overlapping p0 -> p1 -> p2 while p0 is saving must not emit TargetSwitchCancelled or revert p2.
+          const gate: CommitGate = {
+            entered: yield* Deferred.make<void>(),
+            release: yield* Deferred.make<void>(),
+          };
+          harness.setNextCommitGate(gate);
+
+          yield* play.fire(Locator.testId("margin-note-input"), "input", {
+            value: "Saved before overlapping switch",
+          });
+          yield* play.fire(Locator.testId("margin-note-save"), "activate", {});
+          yield* Deferred.await(gate.entered);
+
+          yield* switchTo(1);
+          yield* switchTo(2);
+          expect(play.root.model()?.target).toEqual({
+            storyId: FERRY_GUEST_ID,
+            paragraphIndex: 2,
+          });
+
+          yield* Deferred.succeed(gate.release, undefined);
+          yield* TestHost.settle;
+
+          yield* play
+            .expect(Locator.testId("margin-note-status"))
+            .toHaveText("Ready to write.");
+          expect(play.root.model()?.target).toEqual({
+            storyId: FERRY_GUEST_ID,
+            paragraphIndex: 2,
+          });
+          expect(cancelledSwitches()).toEqual([]);
+
+          // Overlapping p2 -> p1 -> p0 while SaveFailed keeps p0 pending without cancelling p1,
+          // and explicit KeepEditing / CloseRequested cancels only the active p0 target.
+          harness.setCommitFailure("disk_full");
+          yield* play.fire(Locator.testId("margin-note-input"), "input", {
+            value: "Unsaved p2 draft on failure",
+          });
+          yield* play.fire(Locator.testId("margin-note-save"), "activate", {});
+          yield* play
+            .expect(Locator.testId("margin-note-status"))
+            .toHaveText(/storage is full/i);
+
+          const cancelledP0 = {
+            _tag: "TargetSwitchCancelled",
+            storyId: FERRY_GUEST_ID,
+            paragraphIndex: 2,
+            rejectedTarget: { storyId: FERRY_GUEST_ID, paragraphIndex: 0 },
+          };
+
+          yield* switchTo(1);
+          yield* switchTo(0);
+          expect(cancelledSwitches()).toEqual([]);
+          expect(play.root.model()?.target).toEqual({
+            storyId: FERRY_GUEST_ID,
+            paragraphIndex: 0,
+          });
+
+          // Explicit KeepEditing emits TargetSwitchCancelled for p0 and restores host to p2.
+          yield* play.fire(
+            Locator.testId("margin-note-keep-editing"),
+            "activate",
+            {},
+          );
+          expect(play.root.model()?.target).toEqual({
+            storyId: FERRY_GUEST_ID,
+            paragraphIndex: 2,
+          });
+          expect(cancelledSwitches()).toEqual([cancelledP0]);
+          expect(
+            play.root.get(Locator.testId("margin-note-input")).props?.value,
+          ).toBe("Unsaved p2 draft on failure");
+
+          // Explicit CloseRequested superseding p2 -> p1 -> p0 cancels p0 and shows close discard prompt.
+          yield* switchTo(1);
+          yield* switchTo(0);
+          yield* play.fire(Locator.testId("margin-note-close"), "activate", {});
+          expect(play.root.model()?.target).toEqual({
+            storyId: FERRY_GUEST_ID,
+            paragraphIndex: 2,
+          });
+          yield* play
+            .expect(Locator.testId("margin-note-discard-prompt"))
+            .toHaveText(/Leave without saving/i);
+          expect(cancelledSwitches()).toEqual([cancelledP0, cancelledP0]);
+
+          // Confirming discard after overlapping p2 -> p1 -> p0 opens p0 (the latest target) cleanly.
+          yield* switchTo(1);
+          yield* switchTo(0);
+          yield* play.fire(
+            Locator.testId("margin-note-discard-close"),
+            "activate",
+            {},
+          );
+          expect(play.root.model()?.target).toEqual({
+            storyId: FERRY_GUEST_ID,
+            paragraphIndex: 0,
+          });
+          expect(
+            play.root.get(Locator.testId("margin-note-input")).props?.value,
+          ).toBe("Saved before overlapping switch");
+
+          const library = yield* ReadingLibrary;
+          yield* library.reload;
+          const doc = yield* library.open(FERRY_GUEST_ID);
+          expect(doc.notes["0"]).toBe("Saved before overlapping switch");
+          expect(doc.notes["2"]).toBeUndefined();
         }).pipe(Effect.provide(harness.layer));
       }).pipe(Effect.scoped),
   );
