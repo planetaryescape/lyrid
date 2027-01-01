@@ -280,6 +280,81 @@ it("drops malformed UTF-16 ranges, split surrogate pairs, and disallowed link sc
   ]);
 });
 
+it("resolves marks across NFC/NFD normalization forms and sorts ties by uppercase code-unit order", () => {
+  const storyId = StoryId.make("9B1DEB4D-3B7D-4BAD-9BDD-2B0D7B3DCB6D");
+  const nfdParagraph = "caf\u0065\u0301 日本 isn\u2019t";
+  const nfcMark = Schema.decodeSync(PassageInk)({
+    id: "b1111111-1111-4111-8111-111111111111",
+    paragraph: 0,
+    text: "caf\u00e9",
+    offset: 0,
+    kind: "highlight",
+    color: "green",
+    imported: true,
+  });
+  const unaccentedMark = Schema.decodeSync(PassageInk)({
+    id: "c1111111-1111-4111-8111-111111111111",
+    paragraph: 0,
+    text: "cafe",
+    offset: 0,
+    kind: "highlight",
+    color: "yellow",
+    imported: false,
+  });
+  const upperTieMark = Schema.decodeSync(PassageInk)({
+    id: "AAAAAAAA-1111-4111-8111-111111111111",
+    paragraph: 0,
+    text: "caf\u00e9",
+    offset: 0,
+    kind: "highlight",
+    color: "blue",
+    imported: false,
+  });
+  const lowerTieMark = Schema.decodeSync(PassageInk)({
+    id: "aaaaaaaa-1111-4111-8111-111111111112",
+    paragraph: 0,
+    text: "caf\u00e9",
+    offset: 0,
+    kind: "highlight",
+    color: "pink",
+    imported: false,
+  });
+
+  const nfdProps = buildParagraphProps({
+    storyId,
+    textVersion: 1,
+    paragraphIndex: 0,
+    text: nfdParagraph,
+    marks: [nfcMark, unaccentedMark, lowerTieMark, upperTieMark],
+  });
+  expect(nfdProps.marks).toEqual([
+    { start: 0, length: 5, kind: "highlight", color: "blue" },
+    { start: 0, length: 5, kind: "highlight", color: "pink" },
+    { start: 0, length: 5, kind: "highlight", color: "green" },
+  ]);
+  expect(nfdParagraph.slice(0, 5)).toBe("caf\u0065\u0301");
+
+  const nfcParagraph = "Warm caf\u00e9 morning";
+  const nfdMark = Schema.decodeSync(PassageInk)({
+    id: "d1111111-1111-4111-8111-111111111111",
+    paragraph: 0,
+    text: "caf\u0065\u0301",
+    offset: 0,
+    kind: "underline",
+    color: "cobalt",
+    imported: true,
+  });
+  expect(
+    buildParagraphProps({
+      storyId,
+      textVersion: 1,
+      paragraphIndex: 0,
+      text: nfcParagraph,
+      marks: [nfdMark],
+    }).marks,
+  ).toEqual([{ start: 5, length: 4, kind: "underline", color: "cobalt" }]);
+});
+
 it("validates event versions, story/text identity, UTF-16 bounds, surrogate boundaries, and link schemes", () => {
   const storyId = StoryId.make("9B1DEB4D-3B7D-4BAD-9BDD-2B0D7B3DCB6D");
   const otherStoryId = StoryId.make("0A1B2C3D-4E5F-4678-9ABC-DEF012345678");

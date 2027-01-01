@@ -361,6 +361,66 @@ const encodeSpans = (
   return out;
 };
 
+const compareCodeUnits = (left: string, right: string): number => {
+  if (left < right) return -1;
+  if (left > right) return 1;
+  return 0;
+};
+
+const COMBINING_MARK = /^\p{M}/u;
+
+const endsOnCombiningBoundary = (text: string, end: number): boolean =>
+  end >= text.length || !COMBINING_MARK.test(text.slice(end, end + 2));
+
+const findCanonicalUtf16Range = (
+  text: string,
+  needle: string,
+): { readonly start: number; readonly length: number } | undefined => {
+  const target = needle.normalize("NFC");
+  if (target.length === 0) return undefined;
+  const boundaries = new Map<number, number>();
+  let nfc = "";
+  let origOffset = 0;
+  let cluster = "";
+  let clusterStart = 0;
+
+  for (const cp of text) {
+    if (cluster.length > 0 && COMBINING_MARK.test(cp)) {
+      cluster += cp;
+    } else {
+      if (cluster.length > 0) {
+        boundaries.set(nfc.length, clusterStart);
+        nfc += cluster.normalize("NFC");
+      }
+      cluster = cp;
+      clusterStart = origOffset;
+    }
+    origOffset += cp.length;
+  }
+  if (cluster.length > 0) {
+    boundaries.set(nfc.length, clusterStart);
+    nfc += cluster.normalize("NFC");
+  }
+  boundaries.set(nfc.length, origOffset);
+
+  let from = 0;
+  while (from <= nfc.length) {
+    const match = nfc.indexOf(target, from);
+    if (match < 0) return undefined;
+    const origStart = boundaries.get(match);
+    const origEnd = boundaries.get(match + target.length);
+    if (
+      origStart !== undefined &&
+      origEnd !== undefined &&
+      origEnd > origStart
+    ) {
+      return { start: origStart, length: origEnd - origStart };
+    }
+    from = match + 1;
+  }
+  return undefined;
+};
+
 const resolveMarkRange = (
   mark: PassageInk,
   paragraphIndex: number,
@@ -382,18 +442,24 @@ const resolveMarkRange = (
   }
   if (
     isValidUtf16Range(text, mark.offset, mark.text.length) &&
+    endsOnCombiningBoundary(text, mark.offset + mark.text.length) &&
     text.slice(mark.offset, mark.offset + mark.text.length) === mark.text
   ) {
     return { start: mark.offset, length: mark.text.length };
   }
-  const fallbackStart = text.indexOf(mark.text);
-  if (
-    fallbackStart < 0 ||
-    !isValidUtf16Range(text, fallbackStart, mark.text.length)
-  ) {
-    return undefined;
+  let searchFrom = 0;
+  while (searchFrom <= text.length) {
+    const found = text.indexOf(mark.text, searchFrom);
+    if (found < 0) break;
+    if (
+      isValidUtf16Range(text, found, mark.text.length) &&
+      endsOnCombiningBoundary(text, found + mark.text.length)
+    ) {
+      return { start: found, length: mark.text.length };
+    }
+    searchFrom = found + 1;
   }
-  return { start: fallbackStart, length: mark.text.length };
+  return findCanonicalUtf16Range(text, mark.text);
 };
 
 const encodeMarks = (
@@ -426,9 +492,9 @@ const encodeMarks = (
       return left.prop.start - right.prop.start;
     }
     if (left.prop.kind !== right.prop.kind) {
-      return left.prop.kind.localeCompare(right.prop.kind);
+      return compareCodeUnits(left.prop.kind, right.prop.kind);
     }
-    return left.id.localeCompare(right.id);
+    return compareCodeUnits(left.id.toUpperCase(), right.id.toUpperCase());
   });
   return resolved.map((entry) => entry.prop);
 };
