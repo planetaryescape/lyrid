@@ -17,7 +17,11 @@ public protocol SelectedServerFileSystem: Sendable {
 }
 
 public struct SystemSelectedServerFileSystem: SelectedServerFileSystem {
-  public init() {}
+  private let stagingID: @Sendable () -> UUID
+
+  public init(stagingID: @escaping @Sendable () -> UUID = { UUID() }) {
+    self.stagingID = stagingID
+  }
 
   public func read(at url: URL, limit: Int) throws -> Data? {
     let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
@@ -51,10 +55,19 @@ public struct SystemSelectedServerFileSystem: SelectedServerFileSystem {
     excluded.isExcludedFromBackup = true
     var directoryURL = directory
     try directoryURL.setResourceValues(excluded)
-    var staged = directory.appendingPathComponent(UUID().uuidString)
+    var staged = directory.appendingPathComponent(stagingID().uuidString)
+    let descriptor = open(staged.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+    guard descriptor >= 0 else {
+      throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+    }
+    let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
     do {
-      try data.write(to: staged, options: [.withoutOverwriting, .completeFileProtection])
+      try FileManager.default.setAttributes(
+        [.protectionKey: FileProtectionType.complete], ofItemAtPath: staged.path
+      )
       try staged.setResourceValues(excluded)
+      try handle.write(contentsOf: data)
+      try handle.close()
       guard rename(staged.path, url.path) == 0 else {
         throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
       }

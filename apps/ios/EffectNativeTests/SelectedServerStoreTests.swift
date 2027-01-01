@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import LyridEffect
 import React
@@ -266,6 +267,32 @@ final class SelectedServerStoreTests: XCTestCase {
       try FileManager.default.contentsOfDirectory(atPath: directory.path), ["selection.json"])
     XCTAssertEqual(
       try FileManager.default.contentsOfDirectory(atPath: fileURL.path), ["existing.json"])
+  }
+
+  func testStageCollisionPreservesForeignFileAndCommittedSelection() async throws {
+    let store = try makeStore()
+    try await store.write(serverOrigin: origin)
+    let committed = try Data(contentsOf: fileURL)
+    let identifier = try XCTUnwrap(UUID(uuidString: "13000000-0000-4000-8000-000000000001"))
+    let staged = directory.appendingPathComponent(identifier.uuidString)
+    let foreign = Data("foreign staged bytes".utf8)
+    try foreign.write(to: staged)
+    let fileSystem = SystemSelectedServerFileSystem(stagingID: { identifier })
+
+    do {
+      try fileSystem.write(Data("replacement bytes".utf8), to: fileURL)
+      XCTFail("Expected an exclusive creation collision")
+    } catch {
+      let failure = error as NSError
+      XCTAssertEqual(failure.domain, NSPOSIXErrorDomain)
+      XCTAssertEqual(failure.code, Int(EEXIST))
+    }
+
+    XCTAssertEqual(try Data(contentsOf: staged), foreign)
+    XCTAssertEqual(try Data(contentsOf: fileURL), committed)
+    XCTAssertEqual(
+      Set(try FileManager.default.contentsOfDirectory(atPath: directory.path)),
+      ["selection.json", identifier.uuidString])
   }
 
   func testBridgeRegistrationAndSafeVersionedReplies() async throws {
