@@ -397,7 +397,10 @@ final class AuthTransportTests: XCTestCase {
 
     fixture.cookie = nil
     _ = try await fixture.sendStaged(engine, handle, attemptId, "/get-session")
-    XCTAssertNil(fixture.requests.last?.value(forHTTPHeaderField: "Cookie"))
+    XCTAssertEqual(
+      fixture.requests.last?.value(forHTTPHeaderField: "Cookie"),
+      "better-auth.session_token=synthetic-insecure"
+    )
     XCTAssertEqual(keychain.totalCalls, 0)
   }
 

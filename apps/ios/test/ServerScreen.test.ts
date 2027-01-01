@@ -113,7 +113,7 @@ it.effect(
       yield* play.fire(Locator.testId("use-hosted-server"), "activate", {});
       yield* play
         .expect(Locator.testId("server-status"))
-        .toHaveText(/Ready to check/);
+        .toHaveText(/without a server/);
       yield* play.fire(Locator.testId("server-address"), "input", {
         value:
           "https://reader:synthetic-secret@example.com/private?key=synthetic-token",
@@ -299,13 +299,13 @@ it.effect(
         });
         yield* play
           .expect(Locator.testId("server-status"))
-          .toHaveText(/Ready to check/);
+          .toHaveText(/without a server/);
         yield* Deferred.succeed(completed, undefined);
         yield* Deferred.await(cancelled);
         yield* TestHost.settle;
         yield* play
           .expect(Locator.testId("server-status"))
-          .toHaveText(/Ready to check/);
+          .toHaveText(/without a server/);
         yield* play.fire(Locator.testId("check-server"), "activate", {});
         yield* play
           .expect(Locator.testId("server-status"))
@@ -494,7 +494,7 @@ it.effect(
         });
         yield* play
           .expect(Locator.testId("server-status"))
-          .toHaveText(/Ready to check/);
+          .toHaveText(/without a server/);
         expect(yield* Ref.get(cancellations)).toBe(3);
 
         // 4) Leaving interrupts SelectServer.
