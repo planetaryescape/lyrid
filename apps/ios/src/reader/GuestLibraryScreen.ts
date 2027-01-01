@@ -17,7 +17,7 @@ import {
   StoreRevision,
 } from "../library/LibraryPersistence";
 import { ReadingLibrary } from "../library/ReadingLibrary";
-import { StoryId } from "../story/SwiftPrimitives";
+import { NonNegativeInt, StoryId } from "../story/SwiftPrimitives";
 import {
   GUEST_LIBRARY_SHELVES,
   GuestLibraryEvents,
@@ -27,6 +27,7 @@ import {
   guestStoryOpenResultFields,
   LoadGuestLibrary,
   OpenGuestStory,
+  sameStoryId,
   storyAccessibilityLabel,
   storyProgressValue,
   storySourceLabel,
@@ -37,11 +38,6 @@ const STORY_MISSING_TEXT = "This article is no longer on this device.";
 
 const announce = (announcement: string) =>
   AccessibilityInfo.Announce.make({ announcement }).pipe(Command.asNoop);
-
-const LibraryChange = UiSchema.TaggedEnum({
-  SnapshotUpdated: { revision: StoreRevision },
-  SnapshotFailed: { reason: LibraryPersistenceFailureReason },
-});
 
 const LoadState = UiSchema.TaggedEnum({
   Loading: {},
@@ -60,7 +56,8 @@ const Message = UiSchema.TaggedEnum({
   SelectShelf: { shelf: GuestLibraryShelf },
   Refresh: {},
   SelectStory: { storyId: StoryId },
-  LibraryChanged: { change: LibraryChange },
+  SnapshotUpdated: { revision: StoreRevision },
+  SnapshotFailed: { reason: LibraryPersistenceFailureReason },
   ...guestLibraryLoadResultFields,
   ...guestStoryOpenResultFields,
 });
@@ -72,16 +69,39 @@ export const GuestLibraryScreenProps = Schema.Struct({
 const Model = Schema.Struct({
   shelf: GuestLibraryShelf,
   loadState: LoadState,
+  activeLoadAttemptId: Schema.NullOr(NonNegativeInt),
+  nextLoadAttemptId: NonNegativeInt,
+  pendingChangeRevision: Schema.NullOr(StoreRevision),
   openingStoryId: Schema.NullOr(StoryId),
+  activeOpenAttemptId: Schema.NullOr(NonNegativeInt),
+  nextOpenAttemptId: NonNegativeInt,
   notice: Schema.NullOr(Schema.Literals(["story_missing"])),
 });
 
-const isLoadInFlight = (loadState: typeof LoadState.Type): boolean =>
+const isExplicitReloadInFlight = (loadState: typeof LoadState.Type): boolean =>
   LoadState.match(loadState, {
     Loading: () => true,
     Loaded: ({ refreshing }) => refreshing,
     Failed: ({ retrying }) => retrying,
   });
+
+const failClosedFields = (reason: LibraryPersistenceFailureReason) => ({
+  loadState: LoadState.Failed({ reason, retrying: false }),
+  activeLoadAttemptId: null,
+  pendingChangeRevision: null,
+  openingStoryId: null,
+  activeOpenAttemptId: null,
+  notice: null,
+});
+
+const isCurrentOpen = (
+  model: typeof Model.Type,
+  attemptId: number,
+  storyId: StoryId,
+): boolean =>
+  model.activeOpenAttemptId === attemptId &&
+  model.openingStoryId !== null &&
+  sameStoryId(model.openingStoryId, storyId);
 
 const watchReadingLibrary = Subscription.make(
   "guest-library-changes",
@@ -92,18 +112,10 @@ const watchReadingLibrary = Subscription.make(
         Stream.map((event) =>
           Match.value(event).pipe(
             Match.tagsExhaustive({
-              Loaded: ({ revision }) =>
-                Message.LibraryChanged({
-                  change: LibraryChange.SnapshotUpdated({ revision }),
-                }),
+              Loaded: ({ revision }) => Message.SnapshotUpdated({ revision }),
               NoteSaved: ({ revision }) =>
-                Message.LibraryChanged({
-                  change: LibraryChange.SnapshotUpdated({ revision }),
-                }),
-              LoadFailed: ({ reason }) =>
-                Message.LibraryChanged({
-                  change: LibraryChange.SnapshotFailed({ reason }),
-                }),
+                Message.SnapshotUpdated({ revision }),
+              LoadFailed: ({ reason }) => Message.SnapshotFailed({ reason }),
             }),
           ),
         ),
@@ -131,6 +143,12 @@ function renderStoryRow(
     : baseLabel;
 
   return Pressable(h, {
+    element: h.view.forward((node) =>
+      node.prop("accessibilityState", {
+        busy: options.isOpening,
+        disabled: options.disabled,
+      }),
+    ),
     props: {
       disabled: options.disabled,
       pressedStyle: { opacity: 0.7 },
@@ -227,16 +245,22 @@ export const GuestLibraryScreen = Native.component({
     $.set({
       shelf: "unread",
       loadState: LoadState.Loading(),
+      activeLoadAttemptId: 1,
+      nextLoadAttemptId: 2,
+      pendingChangeRevision: null,
       openingStoryId: null,
+      activeOpenAttemptId: null,
+      nextOpenAttemptId: 1,
       notice: null,
-    }).run(LoadGuestLibrary.make({ reload: false })),
+    }).run(LoadGuestLibrary.make({ attemptId: 1, reload: false })),
   update: {
     SelectShelf: ($, { shelf }) => {
       if ($.model.shelf === shelf) return $;
       return $.evolve({ shelf, notice: null });
     },
     Refresh: ($) => {
-      if (isLoadInFlight($.model.loadState)) return $;
+      if (isExplicitReloadInFlight($.model.loadState)) return $;
+      const attemptId = $.model.nextLoadAttemptId;
       return $.evolve({
         loadState: LoadState.match($.model.loadState, {
           Loading: () => LoadState.Loading(),
@@ -244,107 +268,162 @@ export const GuestLibraryScreen = Native.component({
             LoadState.Loaded({ revision, stories, refreshing: true }),
           Failed: ({ reason }) => LoadState.Failed({ reason, retrying: true }),
         }),
+        activeLoadAttemptId: attemptId,
+        nextLoadAttemptId: attemptId + 1,
+        pendingChangeRevision: null,
         openingStoryId: null,
+        activeOpenAttemptId: null,
         notice: null,
       })
         .run(Command.interrupt(OpenGuestStory))
-        .run(LoadGuestLibrary.make({ reload: true }));
+        .run(LoadGuestLibrary.make({ attemptId, reload: true }));
     },
     SelectStory: ($, { storyId }) => {
       if ($.model.loadState._tag !== "Loaded" || $.model.loadState.refreshing) {
         return $;
       }
-      const key = storyId.toLowerCase();
-      const target = Redacted.value($.model.loadState.stories).find(
-        (story) => story.id.toLowerCase() === key,
+      const target = Redacted.value($.model.loadState.stories).find((story) =>
+        sameStoryId(story.id, storyId),
       );
       if (target === undefined) {
         return $;
       }
+      const attemptId = $.model.nextOpenAttemptId;
       return $.evolve({
         openingStoryId: target.id,
+        activeOpenAttemptId: attemptId,
+        nextOpenAttemptId: attemptId + 1,
         notice: null,
-      }).run(OpenGuestStory.make({ storyId: target.id }));
+      }).run(OpenGuestStory.make({ attemptId, storyId: target.id }));
     },
-    LibraryChanged: ($, { change }) =>
-      LibraryChange.match(change, {
-        SnapshotUpdated: ({ revision }) => {
-          if (isLoadInFlight($.model.loadState)) return $;
-          if (
-            $.model.loadState._tag === "Loaded" &&
-            $.model.loadState.revision === revision
-          ) {
-            return $;
-          }
-          return $.run(LoadGuestLibrary.make({ reload: false }));
-        },
-        SnapshotFailed: ({ reason }) => {
-          if (isLoadInFlight($.model.loadState)) return $;
-          if (
-            $.model.loadState._tag === "Failed" &&
-            $.model.loadState.reason === reason
-          ) {
-            return $;
-          }
-          return $.evolve({
-            loadState: LoadState.Failed({ reason, retrying: false }),
-            openingStoryId: null,
-            notice: null,
-          })
-            .run(Command.interrupt(OpenGuestStory))
-            .run(announce(guestLibraryFailureText[reason]));
-        },
-      }),
-    Loaded: ($, { revision, stories }) => {
+    SnapshotUpdated: ($, { revision }) => {
+      if ($.model.activeLoadAttemptId !== null) {
+        const pending = $.model.pendingChangeRevision;
+        if (pending !== null && pending >= revision) {
+          return $;
+        }
+        return $.evolve({ pendingChangeRevision: revision });
+      }
+      if (
+        $.model.loadState._tag === "Loaded" &&
+        $.model.loadState.revision === revision
+      ) {
+        return $;
+      }
+      const attemptId = $.model.nextLoadAttemptId;
+      return $.evolve({
+        activeLoadAttemptId: attemptId,
+        nextLoadAttemptId: attemptId + 1,
+        pendingChangeRevision: null,
+      }).run(LoadGuestLibrary.make({ attemptId, reload: false }));
+    },
+    SnapshotFailed: ($, { reason }) => {
+      if (
+        $.model.loadState._tag === "Failed" &&
+        $.model.loadState.reason === reason &&
+        !$.model.loadState.retrying &&
+        $.model.activeLoadAttemptId === null
+      ) {
+        return $;
+      }
+      return $.evolve(failClosedFields(reason))
+        .run(Command.interrupt(LoadGuestLibrary))
+        .run(Command.interrupt(OpenGuestStory))
+        .run(announce(guestLibraryFailureText[reason]));
+    },
+    Loaded: ($, { attemptId, revision, stories }) => {
+      if ($.model.activeLoadAttemptId !== attemptId) return $;
       const recovered = $.model.loadState._tag === "Failed";
-      const next = $.evolve({
+      const openingStoryId = $.model.openingStoryId;
+      const openingStillPresent =
+        openingStoryId !== null &&
+        Redacted.value(stories).some((story) =>
+          sameStoryId(story.id, openingStoryId),
+        );
+      const dropOpening = openingStoryId !== null && !openingStillPresent;
+      const needsFollowUp =
+        $.model.pendingChangeRevision !== null &&
+        $.model.pendingChangeRevision !== revision;
+      const followUpAttemptId = $.model.nextLoadAttemptId;
+
+      const base = $.evolve({
         loadState: LoadState.Loaded({
           revision,
           stories,
           refreshing: false,
         }),
+        activeLoadAttemptId: needsFollowUp ? followUpAttemptId : null,
+        nextLoadAttemptId: needsFollowUp
+          ? followUpAttemptId + 1
+          : $.model.nextLoadAttemptId,
+        pendingChangeRevision: null,
+        openingStoryId: dropOpening ? null : openingStoryId,
+        activeOpenAttemptId: dropOpening ? null : $.model.activeOpenAttemptId,
       });
-      return recovered ? next.run(announce("Downloads loaded.")) : next;
+      const afterOpen = dropOpening
+        ? base.run(Command.interrupt(OpenGuestStory))
+        : base;
+      const afterFollowUp = needsFollowUp
+        ? afterOpen.run(
+            LoadGuestLibrary.make({
+              attemptId: followUpAttemptId,
+              reload: false,
+            }),
+          )
+        : afterOpen;
+      return recovered
+        ? afterFollowUp.run(announce("Downloads loaded."))
+        : afterFollowUp;
     },
-    LoadFailed: ($, { reason }) =>
-      $.evolve({
-        loadState: LoadState.Failed({ reason, retrying: false }),
-        openingStoryId: null,
-        notice: null,
-      })
+    LoadFailed: ($, { attemptId, reason }) => {
+      if ($.model.activeLoadAttemptId !== attemptId) return $;
+      if ($.model.pendingChangeRevision !== null) {
+        const followUpAttemptId = $.model.nextLoadAttemptId;
+        return $.evolve({
+          activeLoadAttemptId: followUpAttemptId,
+          nextLoadAttemptId: followUpAttemptId + 1,
+          pendingChangeRevision: null,
+        }).run(
+          LoadGuestLibrary.make({
+            attemptId: followUpAttemptId,
+            reload: false,
+          }),
+        );
+      }
+      return $.evolve(failClosedFields(reason))
         .run(Command.interrupt(OpenGuestStory))
-        .run(announce(guestLibraryFailureText[reason])),
-    StoryOpened: ($, { storyId }) => {
-      if (
-        $.model.openingStoryId === null ||
-        $.model.openingStoryId.toLowerCase() !== storyId.toLowerCase()
-      ) {
-        return $;
-      }
-      return $.evolve({ openingStoryId: null, notice: null }).emit(
-        GuestLibraryEvents.StorySelected({ storyId }),
-      );
+        .run(announce(guestLibraryFailureText[reason]));
     },
-    StoryMissing: ($, { storyId }) => {
-      if (
-        $.model.openingStoryId === null ||
-        $.model.openingStoryId.toLowerCase() !== storyId.toLowerCase()
-      ) {
-        return $;
-      }
+    StoryOpened: ($, { attemptId, storyId }) => {
+      if (!isCurrentOpen($.model, attemptId, storyId)) return $;
       return $.evolve({
         openingStoryId: null,
+        activeOpenAttemptId: null,
+        notice: null,
+      }).emit(GuestLibraryEvents.StorySelected({ storyId }));
+    },
+    StoryMissing: ($, { attemptId, storyId }) => {
+      if (!isCurrentOpen($.model, attemptId, storyId)) return $;
+      const loadAttemptId = $.model.nextLoadAttemptId;
+      return $.evolve({
+        openingStoryId: null,
+        activeOpenAttemptId: null,
+        activeLoadAttemptId: loadAttemptId,
+        nextLoadAttemptId: loadAttemptId + 1,
+        pendingChangeRevision: null,
         notice: "story_missing",
       })
         .run(announce(STORY_MISSING_TEXT))
-        .run(LoadGuestLibrary.make({ reload: false }));
+        .run(
+          LoadGuestLibrary.make({ attemptId: loadAttemptId, reload: false }),
+        );
     },
-    OpenFailed: ($, { reason }) =>
-      $.evolve({
-        loadState: LoadState.Failed({ reason, retrying: false }),
-        openingStoryId: null,
-        notice: null,
-      }).run(announce(guestLibraryFailureText[reason])),
+    OpenFailed: ($, { attemptId, storyId, reason }) => {
+      if (!isCurrentOpen($.model, attemptId, storyId)) return $;
+      return $.evolve(failClosedFields(reason))
+        .run(Command.interrupt(LoadGuestLibrary))
+        .run(announce(guestLibraryFailureText[reason]));
+    },
   },
   subscriptions: () => [watchReadingLibrary],
   view: (h, model) =>
@@ -432,8 +511,8 @@ export const GuestLibraryScreen = Native.component({
                   model.shelf,
                   h.props.lastReadStoryId,
                 );
-                const lastReadKey = h.props.lastReadStoryId?.toLowerCase();
-                const openingKey = model.openingStoryId?.toLowerCase();
+                const lastReadStoryId = h.props.lastReadStoryId;
+                const openingStoryId = model.openingStoryId;
 
                 return h.view.style({ gap: 16 }).children(
                   model.notice === "story_missing" &&
@@ -525,12 +604,11 @@ export const GuestLibraryScreen = Native.component({
                       .children(
                         ...visibleStories.map((story) => {
                           const isOpening =
-                            openingKey !== undefined &&
-                            story.id.toLowerCase() === openingKey;
+                            openingStoryId !== null &&
+                            sameStoryId(story.id, openingStoryId);
                           const resume =
-                            model.shelf === "unread" &&
-                            lastReadKey !== undefined &&
-                            story.id.toLowerCase() === lastReadKey &&
+                            lastReadStoryId !== undefined &&
+                            sameStoryId(story.id, lastReadStoryId) &&
                             !story.finished;
                           return renderStoryRow(h, story, {
                             resume,

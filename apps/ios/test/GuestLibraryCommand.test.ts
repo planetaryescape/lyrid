@@ -28,13 +28,14 @@ import {
   guestStoryOpenResultFields,
   LoadGuestLibrary,
   OpenGuestStory,
+  sameStoryId,
   storyAccessibilityLabel,
   storyProgressValue,
   storySourceLabel,
   visibleGuestStories,
 } from "../src/reader/GuestLibraryCommand";
 import { decodeStory, encodeStoredStoryRow } from "../src/story/StoryCodec";
-import { StoryId } from "../src/story/SwiftPrimitives";
+import { NonNegativeInt, StoryId } from "../src/story/SwiftPrimitives";
 
 const SWIFT_FIXTURE_PATH = resolve(
   process.cwd(),
@@ -52,8 +53,8 @@ const FINISHED_GUEST_ID = StoryId.make("D3456789-ABCD-4EF0-8123-456789ABCDEF");
 const UNKNOWN_STORY_ID = StoryId.make("FFFFFFFF-FFFF-4FFF-8FFF-FFFFFFFFFFFF");
 
 const RunnerMessage = UiSchema.TaggedEnum({
-  Load: { reload: Schema.Boolean },
-  Open: { storyId: StoryId },
+  Load: { attemptId: NonNegativeInt, reload: Schema.Boolean },
+  Open: { attemptId: NonNegativeInt, storyId: StoryId },
   ...guestLibraryLoadResultFields,
   ...guestStoryOpenResultFields,
 });
@@ -69,20 +70,38 @@ const CommandRunner = Native.component({
 }).make({
   init: () => ({ lastLoad: null, lastOpen: null }),
   update: {
-    Load: ($, { reload }) => $.run(LoadGuestLibrary.make({ reload })),
-    Open: ($, { storyId }) => $.run(OpenGuestStory.make({ storyId })),
-    Loaded: ($, { revision, stories }) =>
+    Load: ($, { attemptId, reload }) =>
+      $.run(LoadGuestLibrary.make({ attemptId, reload })),
+    Open: ($, { attemptId, storyId }) =>
+      $.run(OpenGuestStory.make({ attemptId, storyId })),
+    Loaded: ($, { attemptId, revision, stories }) =>
       $.evolve({
-        lastLoad: GuestLibraryLoadResult.Loaded({ revision, stories }),
+        lastLoad: GuestLibraryLoadResult.Loaded({
+          attemptId,
+          revision,
+          stories,
+        }),
       }),
-    LoadFailed: ($, { reason }) =>
-      $.evolve({ lastLoad: GuestLibraryLoadResult.LoadFailed({ reason }) }),
-    StoryOpened: ($, { storyId }) =>
-      $.evolve({ lastOpen: GuestStoryOpenResult.StoryOpened({ storyId }) }),
-    StoryMissing: ($, { storyId }) =>
-      $.evolve({ lastOpen: GuestStoryOpenResult.StoryMissing({ storyId }) }),
-    OpenFailed: ($, { reason }) =>
-      $.evolve({ lastOpen: GuestStoryOpenResult.OpenFailed({ reason }) }),
+    LoadFailed: ($, { attemptId, reason }) =>
+      $.evolve({
+        lastLoad: GuestLibraryLoadResult.LoadFailed({ attemptId, reason }),
+      }),
+    StoryOpened: ($, { attemptId, storyId }) =>
+      $.evolve({
+        lastOpen: GuestStoryOpenResult.StoryOpened({ attemptId, storyId }),
+      }),
+    StoryMissing: ($, { attemptId, storyId }) =>
+      $.evolve({
+        lastOpen: GuestStoryOpenResult.StoryMissing({ attemptId, storyId }),
+      }),
+    OpenFailed: ($, { attemptId, storyId, reason }) =>
+      $.evolve({
+        lastOpen: GuestStoryOpenResult.OpenFailed({
+          attemptId,
+          storyId,
+          reason,
+        }),
+      }),
   },
   view: (h) => h.view.prop("testID", "runner"),
 });
@@ -158,7 +177,7 @@ describe("GuestLibraryCommand", () => {
 
         yield* Effect.gen(function* () {
           const play = yield* Play.make(CommandRunner, {});
-          play.root.send(RunnerMessage.Load({ reload: false }));
+          play.root.send(RunnerMessage.Load({ attemptId: 1, reload: false }));
           yield* TestHost.settle;
 
           const load = play.root.model()?.lastLoad;
@@ -167,6 +186,7 @@ describe("GuestLibraryCommand", () => {
             return;
           }
 
+          expect(load.attemptId).toBe(1);
           expect(load.revision).toBe(3);
           const stories = Redacted.value(load.stories);
           expect(stories.map((story) => [story.id, story.rank])).toEqual([
@@ -174,25 +194,36 @@ describe("GuestLibraryCommand", () => {
             [MINIMAL_GUEST_ID, 10],
           ]);
 
-          play.root.send(RunnerMessage.Open({ storyId: FERRY_GUEST_ID }));
+          play.root.send(
+            RunnerMessage.Open({ attemptId: 1, storyId: FERRY_GUEST_ID }),
+          );
           yield* TestHost.settle;
           expect(play.root.model()?.lastOpen).toEqual({
             _tag: "StoryOpened",
+            attemptId: 1,
             storyId: FERRY_GUEST_ID,
           });
 
           // Hidden account copies, twins, and unknown IDs all fail as StoryMissing.
+          let openAttempt = 2;
           for (const blockedId of [
             ACCOUNT_STORY_ID,
             ACCOUNT_TWIN_ID,
             UNKNOWN_STORY_ID,
           ]) {
-            play.root.send(RunnerMessage.Open({ storyId: blockedId }));
+            play.root.send(
+              RunnerMessage.Open({
+                attemptId: openAttempt,
+                storyId: blockedId,
+              }),
+            );
             yield* TestHost.settle;
             expect(play.root.model()?.lastOpen).toEqual({
               _tag: "StoryMissing",
+              attemptId: openAttempt,
               storyId: blockedId,
             });
+            openAttempt += 1;
           }
 
           const serialized = JSON.stringify(play.root.log());
@@ -221,32 +252,38 @@ describe("GuestLibraryCommand", () => {
           let fail = true;
           yield* Effect.gen(function* () {
             const play = yield* Play.make(CommandRunner, {});
-            play.root.send(RunnerMessage.Load({ reload: false }));
+            play.root.send(RunnerMessage.Load({ attemptId: 1, reload: false }));
             yield* TestHost.settle;
             expect(play.root.model()?.lastLoad).toEqual({
               _tag: "LoadFailed",
+              attemptId: 1,
               reason,
             });
             expect(guestLibraryFailureText[reason].length).toBeGreaterThan(0);
             expect(guestLibraryFailureText[reason]).not.toContain(secret);
 
-            play.root.send(RunnerMessage.Open({ storyId: FERRY_GUEST_ID }));
+            play.root.send(
+              RunnerMessage.Open({ attemptId: 1, storyId: FERRY_GUEST_ID }),
+            );
             yield* TestHost.settle;
             expect(play.root.model()?.lastOpen).toEqual({
               _tag: "OpenFailed",
+              attemptId: 1,
+              storyId: FERRY_GUEST_ID,
               reason,
             });
 
             fail = false;
             // Cached list stays failed until explicit reload recovers.
-            play.root.send(RunnerMessage.Load({ reload: false }));
+            play.root.send(RunnerMessage.Load({ attemptId: 2, reload: false }));
             yield* TestHost.settle;
             expect(play.root.model()?.lastLoad).toEqual({
               _tag: "LoadFailed",
+              attemptId: 2,
               reason,
             });
 
-            play.root.send(RunnerMessage.Load({ reload: true }));
+            play.root.send(RunnerMessage.Load({ attemptId: 3, reload: true }));
             yield* TestHost.settle;
             const recovered = play.root.model()?.lastLoad;
             expect(recovered?._tag).toBe("Loaded");
@@ -255,6 +292,7 @@ describe("GuestLibraryCommand", () => {
               recovered !== undefined &&
               recovered._tag === "Loaded"
             ) {
+              expect(recovered.attemptId).toBe(3);
               expect(
                 Redacted.value(recovered.stories).map((story) => story.id),
               ).toEqual([FERRY_GUEST_ID, MINIMAL_GUEST_ID]);
@@ -284,10 +322,11 @@ describe("GuestLibraryCommand", () => {
         };
         yield* Effect.gen(function* () {
           const play = yield* Play.make(CommandRunner, {});
-          play.root.send(RunnerMessage.Load({ reload: false }));
+          play.root.send(RunnerMessage.Load({ attemptId: 1, reload: false }));
           yield* TestHost.settle;
           expect(play.root.model()?.lastLoad).toEqual({
             _tag: "LoadFailed",
+            attemptId: 1,
             reason: "corrupt",
           });
           expect(JSON.stringify(play.root.log())).not.toContain(secret);
@@ -307,7 +346,7 @@ describe("GuestLibraryCommand", () => {
       }),
   );
 
-  it("filters guest shelves, promotes case-insensitive lastRead only on Up next, and computes row metadata", () => {
+  it("filters guest shelves, promotes case-insensitive lastRead only on Up next, and computes Swift-matching row metadata", () => {
     const stories: ReadonlyArray<GuestStorySummary> = [
       summary({
         id: FERRY_GUEST_ID,
@@ -333,14 +372,18 @@ describe("GuestLibraryCommand", () => {
         id: MINIMAL_GUEST_ID,
         rank: 10,
         title: "   ",
+        author: "   ",
         paragraphCount: 0,
         position: 0,
         noteCount: 1,
       }),
     ];
 
-    // Up next excludes finished stories and promotes lastRead case-insensitively.
     const lowercaseMinimal = StoryId.make(MINIMAL_GUEST_ID.toLowerCase());
+    expect(sameStoryId(MINIMAL_GUEST_ID, lowercaseMinimal)).toBe(true);
+    expect(sameStoryId(MINIMAL_GUEST_ID, FERRY_GUEST_ID)).toBe(false);
+
+    // Up next excludes finished stories and promotes lastRead case-insensitively.
     expect(
       visibleGuestStories(stories, "unread", lowercaseMinimal).map(
         (story) => story.id,
@@ -375,7 +418,8 @@ describe("GuestLibraryCommand", () => {
       throw new Error("Expected three fixture summaries");
     }
 
-    expect(storySourceLabel(ferry)).toBe("Synthetic Author");
+    // Matches Swift Story.source: returns original non-blank author untrimmed, falls back on whitespace-only.
+    expect(storySourceLabel(ferry)).toBe("  Synthetic Author  ");
     expect(storySourceLabel(finished)).toBe("example.test");
     expect(storySourceLabel(minimal)).toBe("On my device");
     expect(
@@ -404,10 +448,10 @@ describe("GuestLibraryCommand", () => {
     ).toBe(1);
 
     expect(storyAccessibilityLabel(ferry, true)).toBe(
-      "The Ferry at Dawn, Continue reading, Loved, 2 notes, Available offline",
+      "The Ferry at Dawn, Continue reading, Loved, 2 notes, 29% read, Available offline",
     );
     expect(storyAccessibilityLabel(finished, false)).toBe(
-      "Completed Essay, example.test, Loved, Finished, Available offline",
+      "Completed Essay, example.test, Loved, Finished, 100% read, Available offline",
     );
     expect(storyAccessibilityLabel(minimal, false)).toBe(
       "Untitled, On my device, 1 note, Available offline",

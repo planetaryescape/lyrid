@@ -6,7 +6,7 @@ import {
   StoreRevision,
 } from "../library/LibraryPersistence";
 import { ReadingLibrary } from "../library/ReadingLibrary";
-import { StoryId } from "../story/SwiftPrimitives";
+import { NonNegativeInt, StoryId } from "../story/SwiftPrimitives";
 
 /** Guest shelves backed by `GuestStorySummary` fields, matching Swift Desk order. */
 export const GuestLibraryShelf = Schema.Literals([
@@ -33,10 +33,12 @@ export type GuestLibraryEvents = typeof GuestLibraryEvents.Type;
 
 export const guestLibraryLoadResultFields = {
   Loaded: {
+    attemptId: NonNegativeInt,
     revision: StoreRevision,
     stories: Schema.Redacted(Schema.Array(GuestStorySummary)),
   },
   LoadFailed: {
+    attemptId: NonNegativeInt,
     reason: LibraryPersistenceFailureReason,
   },
 };
@@ -46,20 +48,29 @@ export const GuestLibraryLoadResult = UiSchema.TaggedEnum(
 );
 
 export const guestStoryOpenResultFields = {
-  StoryOpened: { storyId: StoryId },
-  StoryMissing: { storyId: StoryId },
-  OpenFailed: { reason: LibraryPersistenceFailureReason },
+  StoryOpened: { attemptId: NonNegativeInt, storyId: StoryId },
+  StoryMissing: { attemptId: NonNegativeInt, storyId: StoryId },
+  OpenFailed: {
+    attemptId: NonNegativeInt,
+    storyId: StoryId,
+    reason: LibraryPersistenceFailureReason,
+  },
 };
 
 export const GuestStoryOpenResult = UiSchema.TaggedEnum(
   guestStoryOpenResultFields,
 );
 
+/** Case-insensitive comparison matching Swift UUID identity semantics. */
+export function sameStoryId(left: StoryId, right: StoryId): boolean {
+  return left.toLowerCase() === right.toLowerCase();
+}
+
 /** Loads or reloads the guest-only library projection through `ReadingLibrary`. */
 export class LoadGuestLibrary extends Command.Service<LoadGuestLibrary>()(
   "Library.loadGuest",
   {
-    args: { reload: Schema.Boolean },
+    args: { attemptId: NonNegativeInt, reload: Schema.Boolean },
     success: GuestLibraryLoadResult,
     mode: "switch",
   },
@@ -67,23 +78,22 @@ export class LoadGuestLibrary extends Command.Service<LoadGuestLibrary>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const library = yield* ReadingLibrary;
-      return Effect.fnUntraced(function* ({
-        reload,
-      }: {
-        readonly reload: boolean;
-      }) {
-        return yield* (reload ? library.reload : library.list).pipe(
+      return ({ attemptId, reload }) =>
+        (reload ? library.reload : library.list).pipe(
           Effect.match({
             onSuccess: ({ revision, stories }) =>
               GuestLibraryLoadResult.Loaded({
+                attemptId,
                 revision,
                 stories: Redacted.make(stories),
               }),
             onFailure: (error) =>
-              GuestLibraryLoadResult.LoadFailed({ reason: error.reason }),
+              GuestLibraryLoadResult.LoadFailed({
+                attemptId,
+                reason: error.reason,
+              }),
           }),
         );
-      });
     }),
   );
 }
@@ -92,7 +102,7 @@ export class LoadGuestLibrary extends Command.Service<LoadGuestLibrary>()(
 export class OpenGuestStory extends Command.Service<OpenGuestStory>()(
   "Library.openGuestStory",
   {
-    args: { storyId: StoryId },
+    args: { attemptId: NonNegativeInt, storyId: StoryId },
     success: GuestStoryOpenResult,
     mode: "switch",
   },
@@ -100,27 +110,29 @@ export class OpenGuestStory extends Command.Service<OpenGuestStory>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const library = yield* ReadingLibrary;
-      return Effect.fnUntraced(function* ({
-        storyId,
-      }: {
-        readonly storyId: StoryId;
-      }) {
-        return yield* library.open(storyId).pipe(
+      return ({ attemptId, storyId }) =>
+        library.open(storyId).pipe(
           Effect.match({
             onSuccess: (document) =>
-              GuestStoryOpenResult.StoryOpened({ storyId: document.id }),
+              GuestStoryOpenResult.StoryOpened({
+                attemptId,
+                storyId: document.id,
+              }),
             onFailure: (error) =>
               Match.value(error).pipe(
                 Match.tagsExhaustive({
                   "Library.StoryNotFound": () =>
-                    GuestStoryOpenResult.StoryMissing({ storyId }),
+                    GuestStoryOpenResult.StoryMissing({ attemptId, storyId }),
                   "Library.PersistenceError": ({ reason }) =>
-                    GuestStoryOpenResult.OpenFailed({ reason }),
+                    GuestStoryOpenResult.OpenFailed({
+                      attemptId,
+                      storyId,
+                      reason,
+                    }),
                 }),
               ),
           }),
         );
-      });
     }),
   );
 }
@@ -152,9 +164,8 @@ export function visibleGuestStories(
   if (shelf !== "unread" || lastReadStoryId === undefined) {
     return filtered;
   }
-  const target = lastReadStoryId.toLowerCase();
-  const resumeIndex = filtered.findIndex(
-    (story) => story.id.toLowerCase() === target,
+  const resumeIndex = filtered.findIndex((story) =>
+    sameStoryId(story.id, lastReadStoryId),
   );
   if (resumeIndex <= 0) {
     return filtered;
@@ -170,10 +181,10 @@ export function visibleGuestStories(
   ];
 }
 
-/** Matches Swift `Story.source`: trimmed author, stripped URL host, or device fallback. */
+/** Matches Swift `Story.source`: non-blank original author, stripped URL host, or device fallback. */
 export function storySourceLabel(story: GuestStorySummary): string {
-  const author = story.author?.trim();
-  if (author !== undefined && author.length > 0) {
+  const author = story.author;
+  if (author !== undefined && author.trim().length > 0) {
     return author;
   }
   if (story.url !== undefined) {
@@ -199,7 +210,7 @@ export function storyProgressValue(
   return Math.min(1, (story.position + 1) / story.paragraphCount);
 }
 
-/** Builds a concise VoiceOver label for a guest library row. */
+/** Builds a concise VoiceOver label for a guest library row, including progress when started. */
 export function storyAccessibilityLabel(
   story: GuestStorySummary,
   resume: boolean,
@@ -217,6 +228,10 @@ export function storyAccessibilityLabel(
   }
   if (story.noteCount > 0) {
     parts.push(story.noteCount === 1 ? "1 note" : `${story.noteCount} notes`);
+  }
+  const progress = storyProgressValue(story);
+  if (progress !== undefined) {
+    parts.push(`${Math.round(progress * 100)}% read`);
   }
   parts.push("Available offline");
   return parts.join(", ");

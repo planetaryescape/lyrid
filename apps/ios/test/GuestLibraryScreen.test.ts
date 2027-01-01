@@ -19,6 +19,10 @@ import { OtlpExporter } from "effect/observability";
 import { Command, Route, Router, RouterStack, UiSchema } from "effect/ui";
 import { Locator, Play, Scene, TestHost } from "effect/ui/testing";
 import {
+  type GuestStorySummary,
+  StoryGeneration,
+} from "../src/library/LibraryModels";
+import {
   type LibraryCommitRequest,
   LibraryPersistence,
   LibraryPersistenceError,
@@ -190,9 +194,23 @@ const rowTestIds = (list: TestHost.TestNode) =>
     typeof child === "string" ? undefined : child.props?.testID,
   );
 
+const sceneFerrySummary: GuestStorySummary = {
+  id: FERRY_GUEST_ID,
+  rank: 40,
+  generation: StoryGeneration.make(3),
+  title: "The Ferry at Dawn",
+  author: "Synthetic Fixture Author",
+  paragraphCount: 7,
+  noteCount: 1,
+  position: 1,
+  finished: false,
+  favorite: true,
+  summary: "Quiet crossing.",
+};
+
 describe("GuestLibraryScreen", () => {
   it.effect(
-    "shows explicit loading state, renders guest-only rows in rank DESC order with accessibility metadata, and keeps text out of logs",
+    "shows explicit loading state, renders guest-only rows in rank DESC order with VoiceOver progress, and keeps text out of logs",
     () =>
       Effect.gen(function* () {
         const rows = yield* seedFixtureRows;
@@ -250,7 +268,7 @@ describe("GuestLibraryScreen", () => {
           expect(ferryRow.props?.accessible).toBe(true);
           expect(ferryRow.props?.role).toBe("button");
           expect(ferryRow.props?.accessibilityLabel).toBe(
-            "The Ferry at Dawn, Synthetic Fixture Author, Loved, 1 note, Available offline",
+            "The Ferry at Dawn, Synthetic Fixture Author, Loved, 1 note, 29% read, Available offline",
           );
           expect(ferryRow.props?.accessibilityHint).toBe(
             "Opens this article for reading",
@@ -282,11 +300,13 @@ describe("GuestLibraryScreen", () => {
   );
 
   it.effect(
-    "filters shelves, promotes lastRead on Up next, and handles empty shelves separately from empty libraries",
+    "filters shelves, promotes lastRead on Up next, keeps Continue reading across shelves, and handles empty shelves",
     () =>
       Effect.gen(function* () {
         const [minimalWire, ferryWire] = FIXTURE_WIRE;
-        const minimal = yield* decodeStory(JSON.stringify(minimalWire));
+        const minimal = yield* decodeStory(
+          JSON.stringify({ ...minimalWire, favorite: true }),
+        );
         const ferry = yield* decodeStory(JSON.stringify(ferryWire));
         const finished = yield* decodeStory(
           JSON.stringify({
@@ -324,13 +344,21 @@ describe("GuestLibraryScreen", () => {
             ).props?.accessibilityLabel,
           ).toContain("Continue reading");
 
-          // Loved shelf shows only favorites in rank DESC.
+          // Loved shelf preserves rank DESC without promotion, while still showing Continue reading for unfinished lastRead.
           yield* play.fire(Locator.testId("guest-library-shelf"), "change", {
             index: 1,
           });
           expect(
             rowTestIds(play.root.get(Locator.testId("guest-library-list"))),
-          ).toEqual([`guest-library-row-${FERRY_GUEST_ID}`]);
+          ).toEqual([
+            `guest-library-row-${FERRY_GUEST_ID}`,
+            `guest-library-row-${MINIMAL_GUEST_ID}`,
+          ]);
+          expect(
+            play.root.get(
+              Locator.testId(`guest-library-row-${MINIMAL_GUEST_ID}`),
+            ).props?.accessibilityLabel,
+          ).toContain("Continue reading");
 
           // Finished shelf shows only finished stories.
           yield* play.fire(Locator.testId("guest-library-shelf"), "change", {
@@ -473,7 +501,7 @@ describe("GuestLibraryScreen", () => {
   );
 
   it.effect(
-    "hands off only the verified guest story ID to a parent route, switches cleanly across concurrent selections, and fences account IDs",
+    "hands off only the verified guest story ID to a parent route with no text in route parameters",
     () =>
       Effect.gen(function* () {
         const rows = yield* seedFixtureRows;
@@ -589,7 +617,7 @@ describe("GuestLibraryScreen", () => {
   );
 
   it.effect(
-    "switches selection cleanly when tapping a second row while opening, ignores hidden account IDs, and handles missing stories",
+    "switches selection cleanly, exposes busy accessibility state, ignores hidden account IDs, and handles missing stories",
     () =>
       Effect.gen(function* () {
         const rows = yield* seedFixtureRows;
@@ -619,7 +647,7 @@ describe("GuestLibraryScreen", () => {
           yield* TestHost.settle;
           expect(play.root.emitted).toEqual([]);
 
-          // Start opening Ferry (suspended), then tap Minimal Guest -> switches cleanly to Minimal Guest.
+          // Start opening Ferry (suspended), verify busy + disabled accessibility state, then switch to Minimal Guest.
           yield* play.fire(
             Locator.testId(`guest-library-row-${FERRY_GUEST_ID}`),
             "press",
@@ -629,6 +657,7 @@ describe("GuestLibraryScreen", () => {
             Locator.testId(`guest-library-row-${FERRY_GUEST_ID}`),
           );
           expect(openingRow.props?.accessibilityState).toEqual({
+            busy: true,
             disabled: true,
           });
           expect(openingRow.props?.accessibilityLabel).toContain("Opening");
@@ -675,28 +704,37 @@ describe("GuestLibraryScreen", () => {
               TestDevice.layer("ios"),
               libraryLayer,
               LoadGuestLibrary.layer.pipe(Layer.provide(libraryLayer)),
-              OpenGuestStory.toLayer(({ storyId }) =>
+              OpenGuestStory.toLayer(({ attemptId, storyId }) =>
                 Ref.get(openMode).pipe(
                   Effect.flatMap(
                     (mode): Effect.Effect<typeof GuestStoryOpenResult.Type> =>
                       Match.value(mode).pipe(
                         Match.when("missing", () =>
                           Effect.succeed(
-                            GuestStoryOpenResult.StoryMissing({ storyId }),
+                            GuestStoryOpenResult.StoryMissing({
+                              attemptId,
+                              storyId,
+                            }),
                           ),
                         ),
                         Match.when("gate_first", () =>
                           storyId === FERRY_GUEST_ID
                             ? Deferred.await(firstGate).pipe(
                                 Effect.as(
-                                  GuestStoryOpenResult.StoryOpened({ storyId }),
+                                  GuestStoryOpenResult.StoryOpened({
+                                    attemptId,
+                                    storyId,
+                                  }),
                                 ),
                                 Effect.onInterrupt(() =>
                                   Deferred.succeed(firstCancelled, undefined),
                                 ),
                               )
                             : Effect.succeed(
-                                GuestStoryOpenResult.StoryOpened({ storyId }),
+                                GuestStoryOpenResult.StoryOpened({
+                                  attemptId,
+                                  storyId,
+                                }),
                               ),
                         ),
                         Match.exhaustive,
@@ -711,11 +749,17 @@ describe("GuestLibraryScreen", () => {
   );
 
   it.effect(
-    "updates note counts on ReadingLibrary.changes and fails closed on external reload failures",
+    "retains concurrent NoteSaved updates published during an in-flight load and fails closed on external corruption",
     () =>
       Effect.gen(function* () {
         const rows = yield* seedFixtureRows;
         const store = makeSyntheticStore(rows);
+        const libraryLayer = ReadingLibraryLive.pipe(
+          Layer.provide(store.persistenceLayer),
+        );
+        const refreshCaptured = yield* Deferred.make<void>();
+        const releaseRefresh = yield* Deferred.make<void>();
+        const loadCalls = yield* Ref.make(0);
 
         yield* Effect.gen(function* () {
           const library = yield* ReadingLibrary;
@@ -729,61 +773,331 @@ describe("GuestLibraryScreen", () => {
               .props?.accessibilityLabel,
           ).toContain("1 note");
 
-          // Saving a margin note publishes NoteSaved, refreshing the row metadata live.
+          // Start a manual refresh that captures revision 3, then save a note (revision 4) before the refresh returns.
+          yield* play.fire(
+            Locator.testId("guest-library-refresh-control"),
+            "refresh",
+            {},
+          );
+          yield* Deferred.await(refreshCaptured);
+
           const opened = yield* library.open(FERRY_GUEST_ID);
           yield* library.saveNote({
             storyId: FERRY_GUEST_ID,
             paragraphIndex: 0,
             expectedGeneration: opened.generation,
-            text: "New synthetic margin note",
+            text: "Concurrent margin note during refresh",
           });
+          yield* Deferred.succeed(releaseRefresh, undefined);
           yield* TestHost.settle;
+
+          // Pending change triggered a follow-up sync instead of sticking on revision 3.
           expect(
             play.root.get(Locator.testId(`guest-library-row-${FERRY_GUEST_ID}`))
               .props?.accessibilityLabel,
           ).toContain("2 notes");
 
           // External reload failure pushes LoadFailed and replaces the list with recovery UI.
-          store.setReadFailure("unavailable");
+          store.setReadFailure("corrupt");
           yield* Effect.flip(library.reload);
           yield* TestHost.settle;
           yield* play
             .expect(Locator.testId("guest-library-error-title"))
             .toHaveText("Your downloads didn’t open");
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              TestHost.layer(),
+              TestDevice.layer("ios"),
+              libraryLayer,
+              OpenGuestStory.layer.pipe(Layer.provide(libraryLayer)),
+              LoadGuestLibrary.toLayer(
+                Effect.gen(function* () {
+                  const library = yield* ReadingLibrary;
+                  return ({ attemptId, reload }) =>
+                    Effect.gen(function* () {
+                      const call = yield* Ref.getAndUpdate(
+                        loadCalls,
+                        (count) => count + 1,
+                      );
+                      const result = yield* (
+                        reload ? library.reload : library.list
+                      ).pipe(
+                        Effect.match({
+                          onSuccess: ({ revision, stories }) =>
+                            GuestLibraryLoadResult.Loaded({
+                              attemptId,
+                              revision,
+                              stories: Redacted.make(stories),
+                            }),
+                          onFailure: (error) =>
+                            GuestLibraryLoadResult.LoadFailed({
+                              attemptId,
+                              reason: error.reason,
+                            }),
+                        }),
+                      );
+                      if (call === 1) {
+                        // Hold the first manual refresh after reading revision 3 so a concurrent NoteSaved races with it.
+                        yield* Deferred.succeed(refreshCaptured, undefined);
+                        yield* Deferred.await(releaseRefresh);
+                      }
+                      return result;
+                    });
+                }),
+              ).pipe(Layer.provide(libraryLayer)),
+            ),
+          ),
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "fences stale Loaded and OpenFailed replies so corruption stays visible and active loads are never clobbered",
+    () =>
+      Effect.gen(function* () {
+        const rows = yield* seedFixtureRows;
+        const store = makeSyntheticStore(rows);
+
+        yield* Effect.gen(function* () {
+          const play = yield* Play.make(GuestLibraryScreen, {});
+          yield* play
+            .expect(Locator.testId(`guest-library-row-${FERRY_GUEST_ID}`))
+            .toExist();
+
+          // Trigger external corruption -> screen fails closed and clears activeLoadAttemptId.
+          play.root.send({ _tag: "SnapshotFailed", reason: "corrupt" });
+          yield* TestHost.settle;
+          yield* play
+            .expect(Locator.testId("guest-library-error-title"))
+            .toHaveText("Your downloads didn’t open");
+
+          // Late Loaded carrying an older attemptId must NOT overwrite the failed-closed corrupt state.
+          play.root.send(
+            GuestLibraryLoadResult.Loaded({
+              attemptId: 1,
+              revision: StoreRevision.make(3),
+              stories: Redacted.make([sceneFerrySummary]),
+            }),
+          );
+          yield* TestHost.settle;
+          yield* play
+            .expect(Locator.testId("guest-library-error-title"))
+            .toHaveText("Your downloads didn’t open");
+
+          // Recover via Retry -> loaded again.
+          yield* play.fire(
+            Locator.testId("guest-library-retry"),
+            "activate",
+            {},
+          );
+          yield* play
+            .expect(Locator.testId(`guest-library-row-${FERRY_GUEST_ID}`))
+            .toExist();
+
+          // Stale OpenFailed (wrong attemptId / no active open) must NOT clobber the loaded state.
+          play.root.send(
+            GuestStoryOpenResult.OpenFailed({
+              attemptId: 99,
+              storyId: FERRY_GUEST_ID,
+              reason: "unavailable",
+            }),
+          );
+          yield* TestHost.settle;
+          yield* play
+            .expect(Locator.testId(`guest-library-row-${FERRY_GUEST_ID}`))
+            .toExist();
         }).pipe(Effect.provide(makeScreenLayer(store)));
       }).pipe(Effect.scoped),
   );
 
   it.effect(
-    "verifies pure Scene transitions for initial load, retry gating, and failure interrupting open",
+    "verifies pure Scene transitions for retry gating, refresh interrupting open, and OpenFailed clearing opening state",
     () =>
       Effect.gen(function* () {
         const scene = yield* Scene.make(GuestLibraryScreen, {});
+
+        // Initial load -> corrupt failure -> retry disables and ignores duplicate activate -> recovers with Ferry row.
         scene
           .expect(Locator.testId("guest-library-status"))
           .toHaveText("Opening your downloads…")
-          .expectExact(LoadGuestLibrary.make({ reload: false }))
+          .expectExact(LoadGuestLibrary.make({ attemptId: 1, reload: false }))
           .resolve(
             LoadGuestLibrary,
-            GuestLibraryLoadResult.LoadFailed({ reason: "corrupt" }),
+            GuestLibraryLoadResult.LoadFailed({
+              attemptId: 1,
+              reason: "corrupt",
+            }),
           )
           .expect(Locator.testId("guest-library-error-title"))
           .toHaveText("Your downloads didn’t open")
           .resolve(AccessibilityInfo.Announce, undefined)
           .fire(Locator.testId("guest-library-retry"), "activate", {})
-          .expectExact(LoadGuestLibrary.make({ reload: true }))
+          .expectExact(LoadGuestLibrary.make({ attemptId: 2, reload: true }))
           .expect(Locator.testId("guest-library-retrying-indicator"))
-          .toExist()
+          .toExist();
+
+        // Disabled retry button detaches its activate handler while a reload is in flight.
+        expect(() =>
+          scene.fire(Locator.testId("guest-library-retry"), "activate", {}),
+        ).toThrow(/nothing handles "activate"/);
+
+        scene
+          .expectExact(LoadGuestLibrary.make({ attemptId: 2, reload: true }))
           .resolve(
             LoadGuestLibrary,
             GuestLibraryLoadResult.Loaded({
-              revision: StoreRevision.make(5),
-              stories: Redacted.make([]),
+              attemptId: 2,
+              revision: StoreRevision.make(3),
+              stories: Redacted.make([sceneFerrySummary]),
             }),
           )
           .resolve(AccessibilityInfo.Announce, undefined)
-          .expect(Locator.testId("guest-library-empty-title"))
-          .toHaveText("A place to read");
+          .expect(Locator.testId(`guest-library-row-${FERRY_GUEST_ID}`))
+          .toExist();
+
+        // Start opening Ferry -> pull-to-refresh interrupts OpenGuestStory and LoadFailed shows recovery UI.
+        scene
+          .fire(
+            Locator.testId(`guest-library-row-${FERRY_GUEST_ID}`),
+            "press",
+            {
+              x: 0,
+              y: 0,
+            },
+          )
+          .expectExact(
+            OpenGuestStory.make({ attemptId: 1, storyId: FERRY_GUEST_ID }),
+          )
+          .keepPending(OpenGuestStory)
+          .fire(Locator.testId("guest-library-refresh-control"), "refresh", {});
+
+        expect(
+          scene.interrupted.some(
+            (command) => command.name === "Library.openGuestStory",
+          ),
+        ).toBe(true);
+
+        scene
+          .expectExact(LoadGuestLibrary.make({ attemptId: 3, reload: true }))
+          .resolve(
+            LoadGuestLibrary,
+            GuestLibraryLoadResult.LoadFailed({
+              attemptId: 3,
+              reason: "corrupt",
+            }),
+          )
+          .resolve(AccessibilityInfo.Announce, undefined)
+          .expect(Locator.testId("guest-library-error-title"))
+          .toHaveText("Your downloads didn’t open");
+
+        // Recover again, start OpenGuestStory, and verify OpenFailed clears opening state and shows recovery UI.
+        scene
+          .fire(Locator.testId("guest-library-retry"), "activate", {})
+          .expectExact(LoadGuestLibrary.make({ attemptId: 4, reload: true }))
+          .resolve(
+            LoadGuestLibrary,
+            GuestLibraryLoadResult.Loaded({
+              attemptId: 4,
+              revision: StoreRevision.make(4),
+              stories: Redacted.make([sceneFerrySummary]),
+            }),
+          )
+          .resolve(AccessibilityInfo.Announce, undefined)
+          .fire(
+            Locator.testId(`guest-library-row-${FERRY_GUEST_ID}`),
+            "press",
+            {
+              x: 0,
+              y: 0,
+            },
+          )
+          .expectExact(
+            OpenGuestStory.make({ attemptId: 2, storyId: FERRY_GUEST_ID }),
+          )
+          .resolve(
+            OpenGuestStory,
+            GuestStoryOpenResult.OpenFailed({
+              attemptId: 2,
+              storyId: FERRY_GUEST_ID,
+              reason: "unavailable",
+            }),
+          )
+          .resolve(AccessibilityInfo.Announce, undefined)
+          .expect(Locator.testId("guest-library-error-title"))
+          .toHaveText("Your downloads didn’t open");
+
+        expect(scene.current.emitted).toEqual([]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "clears openingStoryId and interrupts OpenGuestStory when a background refresh removes that story",
+    () =>
+      Effect.gen(function* () {
+        const rows = yield* seedFixtureRows;
+        const store = makeSyntheticStore(rows);
+        const libraryLayer = ReadingLibraryLive.pipe(
+          Layer.provide(store.persistenceLayer),
+        );
+        const openGate = yield* Deferred.make<void>();
+        const openInterrupted = yield* Deferred.make<void>();
+
+        yield* Effect.gen(function* () {
+          const play = yield* Play.make(GuestLibraryScreen, {});
+          yield* play
+            .expect(Locator.testId(`guest-library-row-${FERRY_GUEST_ID}`))
+            .toExist();
+
+          // Begin opening Ferry (suspended).
+          yield* play.fire(
+            Locator.testId(`guest-library-row-${FERRY_GUEST_ID}`),
+            "press",
+            { x: 0, y: 0 },
+          );
+          expect(
+            play.root.get(Locator.testId(`guest-library-row-${FERRY_GUEST_ID}`))
+              .props?.accessibilityState,
+          ).toEqual({ busy: true, disabled: true });
+
+          // External library reload removes Ferry -> SnapshotUpdated triggers background load -> Loaded interrupts OpenGuestStory.
+          const [minimalWire] = FIXTURE_WIRE;
+          const minimal = yield* decodeStory(JSON.stringify(minimalWire));
+          store.setRows([yield* encodeStoredStoryRow(minimal, 10)]);
+          const library = yield* ReadingLibrary;
+          yield* library.reload;
+
+          yield* Deferred.await(openInterrupted);
+          yield* Deferred.succeed(openGate, undefined);
+          yield* TestHost.settle;
+
+          expect(play.root.model()?.openingStoryId).toBeNull();
+          expect(play.root.emitted).toEqual([]);
+          expect(
+            play.root.query(
+              Locator.testId(`guest-library-row-${FERRY_GUEST_ID}`),
+            ),
+          ).toBeUndefined();
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              TestHost.layer(),
+              TestDevice.layer("ios"),
+              libraryLayer,
+              LoadGuestLibrary.layer.pipe(Layer.provide(libraryLayer)),
+              OpenGuestStory.toLayer(({ attemptId, storyId }) =>
+                Deferred.await(openGate).pipe(
+                  Effect.as(
+                    GuestStoryOpenResult.StoryOpened({ attemptId, storyId }),
+                  ),
+                  Effect.onInterrupt(() =>
+                    Deferred.succeed(openInterrupted, undefined),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
       }).pipe(Effect.scoped),
   );
 
