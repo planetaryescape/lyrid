@@ -1,20 +1,35 @@
 import Foundation
 import LyridEffect
 import React
+import Security
 import XCTest
 
 final class OfflineReaderSnapshotStoreTests: XCTestCase {
   private var directory: URL!
+  private var keychain: FakeKeychainClient!
 
   override func setUpWithError() throws {
     directory = FileManager.default.temporaryDirectory
       .appendingPathComponent("lyrid-offline-snapshot-tests-\(UUID().uuidString)", isDirectory: true)
+    keychain = FakeKeychainClient()
   }
 
   override func tearDownWithError() throws {
     if let directory {
       try? FileManager.default.removeItem(at: directory)
     }
+  }
+
+  private func makeStore(
+    directory: URL? = nil,
+    fileSystem: (any OfflineReaderFileSystem)? = nil,
+    keychain: (any OfflineReaderKeychainClient)? = nil
+  ) -> OfflineReaderSnapshotStore {
+    OfflineReaderSnapshotStore(
+      directory: directory ?? self.directory,
+      fileSystem: fileSystem,
+      keychain: keychain ?? self.keychain
+    )
   }
 
   private func snapshot(
@@ -36,6 +51,8 @@ final class OfflineReaderSnapshotStoreTests: XCTestCase {
   func testReactNativeModuleRegistration() {
     XCTAssertFalse(LyridOfflineReaderStore.requiresMainQueueSetup())
     XCTAssertEqual(LyridOfflineReaderStore.moduleName(), "LyridOfflineReaderStore")
+    XCTAssertEqual(LyridOfflineReaderStore.protocolVersion, 1)
+    XCTAssertEqual(LyridOfflineReaderStore.stateProtocolVersion, 2)
     XCTAssertTrue(
       (RCTGetModuleClasses() ?? []).contains(where: { $0 === LyridOfflineReaderStore.self }),
       "LyridOfflineReaderStore must be registered with RCTGetModuleClasses()"
@@ -43,7 +60,7 @@ final class OfflineReaderSnapshotStoreTests: XCTestCase {
   }
 
   func testPersistsOverwritesReopensAndProtectsAtRest() async throws {
-    let store = OfflineReaderSnapshotStore(directory: directory)
+    let store = makeStore()
     let origins = [
       "https://read.example.org",
       "https://read.example.org:8443",
@@ -57,13 +74,18 @@ final class OfflineReaderSnapshotStoreTests: XCTestCase {
       let handle = "server:\(origin)"
       let empty = try await store.read(sessionHandle: handle)
       XCTAssertNil(empty)
+      let emptyState = try await store.readState(sessionHandle: handle)
+      XCTAssertEqual(emptyState, .none)
 
       let initial = snapshot(origin: origin, readerId: "reader_a", isOwner: false, lastVerifiedAtMs: 0)
       try await store.write(sessionHandle: handle, snapshot: initial)
+      XCTAssertTrue(keychain.storedAccounts.isEmpty)
 
-      let reopened = OfflineReaderSnapshotStore(directory: directory)
+      let reopened = makeStore()
       let restored = try await reopened.read(sessionHandle: handle)
       XCTAssertEqual(restored, initial)
+      let restoredState = try await reopened.readState(sessionHandle: handle)
+      XCTAssertEqual(restoredState, .snapshot(initial))
 
       let updated = snapshot(
         origin: origin,
@@ -100,8 +122,26 @@ final class OfflineReaderSnapshotStoreTests: XCTestCase {
     }
   }
 
+  func testPreservesExistingValidV1SnapshotWithoutKeychainMigration() async throws {
+    let store = makeStore()
+    let record = snapshot(origin: "https://read.example.org", readerId: "reader_v1")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let rawV1 = Data(
+      #"{"isOwner":true,"lastVerifiedAtMs":1700000000000,"readerId":"reader_v1","serverOrigin":"https://read.example.org","sessionHandle":"server:https://read.example.org"}"#
+        .utf8
+    )
+    try rawV1.write(to: store.fileURL(for: record.sessionHandle), options: .atomic)
+
+    let v1Read = try await store.read(sessionHandle: record.sessionHandle)
+    XCTAssertEqual(v1Read, record)
+    let stateRead = try await store.readState(sessionHandle: record.sessionHandle)
+    XCTAssertEqual(stateRead, .snapshot(record))
+    XCTAssertTrue(keychain.storedAccounts.isEmpty)
+    XCTAssertEqual(try Data(contentsOf: store.fileURL(for: record.sessionHandle)), rawV1)
+  }
+
   func testExactPerHandleIsolationAndIdempotentDeletion() async throws {
-    let store = OfflineReaderSnapshotStore(directory: directory)
+    let store = makeStore()
     let first = snapshot(origin: "https://read.example.org", readerId: "reader_a")
     let sameHostOtherPort = snapshot(origin: "https://read.example.org:8443", readerId: "reader_b")
     let otherServer = snapshot(origin: "https://other.example.org", readerId: "reader_c")
@@ -110,12 +150,29 @@ final class OfflineReaderSnapshotStoreTests: XCTestCase {
     try await store.write(sessionHandle: sameHostOtherPort.sessionHandle, snapshot: sameHostOtherPort)
     try await store.write(sessionHandle: otherServer.sessionHandle, snapshot: otherServer)
 
+    try await store.invalidate(sessionHandle: first.sessionHandle)
+    let invalidatedFirst = try await store.readState(sessionHandle: first.sessionHandle)
+    XCTAssertEqual(invalidatedFirst, .invalidated)
+    let keptPortDuringInvalidation = try await store.readState(
+      sessionHandle: sameHostOtherPort.sessionHandle
+    )
+    XCTAssertEqual(keptPortDuringInvalidation, .snapshot(sameHostOtherPort))
+    let keptOtherDuringInvalidation = try await store.readState(
+      sessionHandle: otherServer.sessionHandle
+    )
+    XCTAssertEqual(keptOtherDuringInvalidation, .snapshot(otherServer))
+
     try await store.clear(sessionHandle: first.sessionHandle)
     try await store.clear(sessionHandle: first.sessionHandle)
 
-    let clearedFirst = try await store.read(sessionHandle: first.sessionHandle)
-    XCTAssertNil(clearedFirst)
+    let clearedFirst = try await store.readState(sessionHandle: first.sessionHandle)
+    XCTAssertEqual(clearedFirst, .none)
     XCTAssertFalse(FileManager.default.fileExists(atPath: store.fileURL(for: first.sessionHandle).path))
+    XCTAssertFalse(
+      FileManager.default.fileExists(
+        atPath: store.invalidationMarkerURL(for: first.sessionHandle).path
+      )
+    )
     let keptPort = try await store.read(sessionHandle: sameHostOtherPort.sessionHandle)
     XCTAssertEqual(keptPort, sameHostOtherPort)
     let keptOther = try await store.read(sessionHandle: otherServer.sessionHandle)
@@ -123,7 +180,7 @@ final class OfflineReaderSnapshotStoreTests: XCTestCase {
   }
 
   func testRejectsInvalidHandlesAndMismatchedOwnershipWithoutTouchingDisk() async throws {
-    let store = OfflineReaderSnapshotStore(directory: directory)
+    let store = makeStore()
     let valid = snapshot(origin: "https://read.example.org", readerId: "reader_keep")
     try await store.write(sessionHandle: valid.sessionHandle, snapshot: valid)
 
@@ -160,8 +217,16 @@ final class OfflineReaderSnapshotStoreTests: XCTestCase {
         XCTFail("Read accepted invalid handle: \(badHandle)")
       } catch OfflineReaderSnapshotStore.StorageError.invalidOwnership {}
       do {
+        _ = try await store.readState(sessionHandle: badHandle)
+        XCTFail("ReadState accepted invalid handle: \(badHandle)")
+      } catch OfflineReaderSnapshotStore.StorageError.invalidOwnership {}
+      do {
         try await store.write(sessionHandle: badHandle, snapshot: valid)
         XCTFail("Write accepted invalid handle: \(badHandle)")
+      } catch OfflineReaderSnapshotStore.StorageError.invalidOwnership {}
+      do {
+        try await store.invalidate(sessionHandle: badHandle)
+        XCTFail("Invalidate accepted invalid handle: \(badHandle)")
       } catch OfflineReaderSnapshotStore.StorageError.invalidOwnership {}
       do {
         try await store.clear(sessionHandle: badHandle)
@@ -188,10 +253,11 @@ final class OfflineReaderSnapshotStoreTests: XCTestCase {
 
     let retained = try await store.read(sessionHandle: valid.sessionHandle)
     XCTAssertEqual(retained, valid)
+    XCTAssertTrue(keychain.storedAccounts.isEmpty)
   }
 
   func testDetectsCorruptTamperedOversizedAndNonRegularFiles() async throws {
-    let store = OfflineReaderSnapshotStore(directory: directory)
+    let store = makeStore()
     let handle = "server:https://read.example.org"
     let fileURL = store.fileURL(for: handle)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -261,11 +327,329 @@ final class OfflineReaderSnapshotStoreTests: XCTestCase {
     } catch OfflineReaderSnapshotStore.StorageError.corrupt {}
   }
 
+  func testInvalidationMarkerFailureDomainsAndAmbiguousStatesFailClosed() async throws {
+    let fs = FaultInjectingFileSystem()
+    let store = makeStore(fileSystem: fs)
+    let record = snapshot(origin: "https://read.example.org", readerId: "reader_a")
+    let handle = record.sessionHandle
+    let markerURL = store.invalidationMarkerURL(for: handle)
+    try await store.invalidate(sessionHandle: handle)
+    let account = try XCTUnwrap(keychain.storedAccounts.first)
+    try await store.write(sessionHandle: handle, snapshot: record)
+
+    // Keychain unavailable blocks stale file access.
+    keychain.copyStatusOverride = errSecInteractionNotAllowed
+    do {
+      _ = try await store.readState(sessionHandle: handle)
+      XCTFail("Read succeeded while Keychain was unavailable")
+    } catch OfflineReaderSnapshotStore.StorageError.unavailable {}
+    do {
+      _ = try await store.read(sessionHandle: handle)
+      XCTFail("v1 read succeeded while Keychain was unavailable")
+    } catch OfflineReaderSnapshotStore.StorageError.unavailable {}
+    keychain.copyStatusOverride = nil
+
+    // File marker unavailable blocks stale file access.
+    fs.failMetadata = { url in url == markerURL ? NSError(domain: NSPOSIXErrorDomain, code: Int(EACCES)) : nil }
+    do {
+      _ = try await store.readState(sessionHandle: handle)
+      XCTFail("Read succeeded while file marker metadata was unavailable")
+    } catch OfflineReaderSnapshotStore.StorageError.unavailable {}
+    fs.failMetadata = nil
+
+    // Explicit pending marker in Keychain wins even when file marker is unavailable.
+    let pendingPayload = Data(
+      #"{"serverOrigin":"https://read.example.org","sessionHandle":"server:https://read.example.org","state":"pending","version":1}"#
+        .utf8
+    )
+    keychain.setRaw(account: account, data: pendingPayload)
+    fs.failMetadata = { url in url == markerURL ? NSError(domain: NSPOSIXErrorDomain, code: Int(EIO)) : nil }
+    let invalidatedFromKeychain = try await store.readState(sessionHandle: handle)
+    XCTAssertEqual(invalidatedFromKeychain, .invalidated)
+    let v1Invalidated = try await store.read(sessionHandle: handle)
+    XCTAssertNil(v1Invalidated)
+    fs.failMetadata = nil
+    keychain.removeRaw(account: account)
+
+    // Explicit pending marker on disk wins even when Keychain is unavailable.
+    try pendingPayload.write(to: markerURL, options: .atomic)
+    keychain.copyStatusOverride = errSecInteractionNotAllowed
+    let invalidatedFromFile = try await store.readState(sessionHandle: handle)
+    XCTAssertEqual(invalidatedFromFile, .invalidated)
+    keychain.copyStatusOverride = nil
+    try FileManager.default.removeItem(at: markerURL)
+
+    // Corrupt Keychain markers fail closed without leaking snapshot.
+    let corruptKeychainPayloads: [Data?] = [
+      nil,
+      Data("not-json".utf8),
+      Data(
+        #"{"serverOrigin":"https://read.example.org","sessionHandle":"server:https://read.example.org","state":"pending","version":true}"#
+          .utf8
+      ),
+      Data(
+        #"{"serverOrigin":"https://read.example.org","sessionHandle":"server:https://read.example.org","state":"unknown","version":1}"#
+          .utf8
+      ),
+      Data(
+        #"{"serverOrigin":"https://other.example.org","sessionHandle":"server:https://read.example.org","state":"pending","version":1}"#
+          .utf8
+      ),
+      Data(
+        #"{"serverOrigin":"https://read.example.org","sessionHandle":"server:https://read.example.org","state":"pending","version":1,"extra":"x"}"#
+          .utf8
+      ),
+    ]
+    for bad in corruptKeychainPayloads {
+      if let bad {
+        keychain.setRaw(account: account, data: bad)
+      } else {
+        keychain.removeRaw(account: account)
+        keychain.copyStatusOverride = errSecSuccess
+      }
+      do {
+        _ = try await store.readState(sessionHandle: handle)
+        XCTFail("Read accepted corrupt Keychain marker")
+      } catch OfflineReaderSnapshotStore.StorageError.corrupt {}
+      keychain.copyStatusOverride = nil
+    }
+
+    // Valid cleared Keychain marker permits reading existing snapshot.
+    let clearedPayload = Data(
+      #"{"serverOrigin":"https://read.example.org","sessionHandle":"server:https://read.example.org","state":"cleared","version":1}"#
+        .utf8
+    )
+    keychain.setRaw(account: account, data: clearedPayload)
+    let allowedWithCleared = try await store.readState(sessionHandle: handle)
+    XCTAssertEqual(allowedWithCleared, .snapshot(record))
+    keychain.removeRaw(account: account)
+
+    // Corrupt file markers (including cleared state, symlink, directory, oversized) fail closed.
+    let corruptFilePayloads: [Data] = [
+      clearedPayload,
+      Data("{}".utf8),
+      Data(repeating: 0x20, count: OfflineReaderSnapshotStore.maxSnapshotBytes + 1),
+    ]
+    for bad in corruptFilePayloads {
+      try bad.write(to: markerURL, options: .atomic)
+      do {
+        _ = try await store.readState(sessionHandle: handle)
+        XCTFail("Read accepted corrupt file marker")
+      } catch OfflineReaderSnapshotStore.StorageError.corrupt {}
+    }
+    try FileManager.default.removeItem(at: markerURL)
+
+    let target = directory.appendingPathComponent("marker-target.json")
+    try pendingPayload.write(to: target, options: .atomic)
+    try FileManager.default.createSymbolicLink(at: markerURL, withDestinationURL: target)
+    do {
+      _ = try await store.readState(sessionHandle: handle)
+      XCTFail("Read accepted symlink file marker")
+    } catch OfflineReaderSnapshotStore.StorageError.corrupt {}
+    try FileManager.default.removeItem(at: markerURL)
+
+    try FileManager.default.createDirectory(at: markerURL, withIntermediateDirectories: true)
+    do {
+      _ = try await store.readState(sessionHandle: handle)
+      XCTFail("Read accepted directory file marker")
+    } catch OfflineReaderSnapshotStore.StorageError.corrupt {}
+  }
+
+  func testInvalidateSurvivesFileFailureAcrossReopenWithoutTruncation() async throws {
+    let fs = FaultInjectingFileSystem()
+    let store = makeStore(fileSystem: fs)
+    let recordA = snapshot(origin: "https://read.example.org", readerId: "reader_a")
+    let handle = recordA.sessionHandle
+    try await store.write(sessionHandle: handle, snapshot: recordA)
+    let originalBytes = try Data(contentsOf: store.fileURL(for: handle))
+
+    fs.failWrite = { _ in NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC)) }
+    fs.failRemove = { _ in NSError(domain: NSPOSIXErrorDomain, code: Int(EPERM)) }
+    do {
+      try await store.invalidate(sessionHandle: handle)
+      XCTFail("Invalidate succeeded despite file substrate failure")
+    } catch OfflineReaderSnapshotStore.StorageError.unavailable {}
+
+    // Snapshot file was not destructively truncated in place.
+    XCTAssertEqual(try Data(contentsOf: store.fileURL(for: handle)), originalBytes)
+
+    // After process restart with recovered filesystem, Keychain marker blocks stale Owner A.
+    let reopened = makeStore()
+    let reopenedState = try await reopened.readState(sessionHandle: handle)
+    XCTAssertEqual(reopenedState, .invalidated)
+    let reopenedV1 = try await reopened.read(sessionHandle: handle)
+    XCTAssertNil(reopenedV1)
+  }
+
+  func testInvalidateSurvivesKeychainFailureAndDiskFullUnlink() async throws {
+    let fs = FaultInjectingFileSystem()
+    let store = makeStore(fileSystem: fs)
+    let recordA = snapshot(origin: "https://read.example.org", readerId: "reader_a")
+    let handle = recordA.sessionHandle
+    try await store.write(sessionHandle: handle, snapshot: recordA)
+
+    // Keychain unavailable while filesystem works -> file marker persists across reopen.
+    keychain.updateStatusOverride = errSecInteractionNotAllowed
+    keychain.addStatusOverride = errSecInteractionNotAllowed
+    do {
+      try await store.invalidate(sessionHandle: handle)
+      XCTFail("Invalidate succeeded despite Keychain failure")
+    } catch OfflineReaderSnapshotStore.StorageError.unavailable {}
+    keychain.updateStatusOverride = nil
+    keychain.addStatusOverride = nil
+
+    let markerValues = try store.invalidationMarkerURL(for: handle).resourceValues(
+      forKeys: [.isExcludedFromBackupKey]
+    )
+    XCTAssertEqual(markerValues.isExcludedFromBackup, true)
+
+    let reopenedAfterKeychainFailure = makeStore()
+    let stateAfterKeychainFailure = try await reopenedAfterKeychainFailure.readState(
+      sessionHandle: handle
+    )
+    XCTAssertEqual(stateAfterKeychainFailure, .invalidated)
+
+    // Both Keychain and marker write fail (ENOSPC), but unlink removes stale snapshot cleanly.
+    try await reopenedAfterKeychainFailure.write(sessionHandle: handle, snapshot: recordA)
+    let diskFullFS = FaultInjectingFileSystem()
+    diskFullFS.failWrite = { _ in NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC)) }
+    let diskFullStore = makeStore(fileSystem: diskFullFS)
+    keychain.updateStatusOverride = errSecInteractionNotAllowed
+    keychain.addStatusOverride = errSecInteractionNotAllowed
+    do {
+      try await diskFullStore.invalidate(sessionHandle: handle)
+      XCTFail("Invalidate succeeded despite both substrates failing")
+    } catch OfflineReaderSnapshotStore.StorageError.unavailable {}
+    keychain.updateStatusOverride = nil
+    keychain.addStatusOverride = nil
+
+    let reopenedAfterDiskFull = makeStore()
+    let stateAfterDiskFull = try await reopenedAfterDiskFull.readState(sessionHandle: handle)
+    XCTAssertEqual(stateAfterDiskFull, .none)
+  }
+
+  func testClearPreservesInvalidationOnRemovalFailureAndFallsBackOnKeychainDeleteFailure()
+    async throws
+  {
+    let fs = FaultInjectingFileSystem()
+    let store = makeStore(fileSystem: fs)
+    let recordA = snapshot(origin: "https://read.example.org", readerId: "reader_a")
+    let handle = recordA.sessionHandle
+    let snapshotURL = store.fileURL(for: handle)
+    let markerURL = store.invalidationMarkerURL(for: handle)
+    try await store.write(sessionHandle: handle, snapshot: recordA)
+
+    // Direct v1 clear when snapshot unlink fails records pending invalidation before throwing.
+    fs.failRemove = { url in url == snapshotURL ? NSError(domain: NSPOSIXErrorDomain, code: Int(EPERM)) : nil }
+    do {
+      try await store.clear(sessionHandle: handle)
+      XCTFail("Clear succeeded when snapshot unlink failed")
+    } catch OfflineReaderSnapshotStore.StorageError.unavailable {}
+    fs.failRemove = nil
+
+    let reopenedAfterSnapshotUnlinkFail = makeStore()
+    let stateAfterSnapshotUnlinkFail = try await reopenedAfterSnapshotUnlinkFail.readState(
+      sessionHandle: handle
+    )
+    XCTAssertEqual(stateAfterSnapshotUnlinkFail, .invalidated)
+
+    // If file marker removal fails after snapshot is gone, Keychain marker must stay pending.
+    try FileManager.default.removeItem(at: snapshotURL)
+    fs.failRemove = { url in url == markerURL ? NSError(domain: NSPOSIXErrorDomain, code: Int(EPERM)) : nil }
+    do {
+      try await store.clear(sessionHandle: handle)
+      XCTFail("Clear succeeded when file marker unlink failed")
+    } catch OfflineReaderSnapshotStore.StorageError.unavailable {}
+    fs.failRemove = nil
+    XCTAssertEqual(keychain.deleteCalls, 0)
+
+    // When both files are removed and Keychain delete fails, fallback update clears marker.
+    keychain.deleteStatusOverride = errSecIO
+    try await store.clear(sessionHandle: handle)
+    keychain.deleteStatusOverride = nil
+    let clearedState = try await makeStore().readState(sessionHandle: handle)
+    XCTAssertEqual(clearedState, .none)
+
+    // When both Keychain delete and fallback update fail, clear throws and marker stays pending.
+    try await store.invalidate(sessionHandle: handle)
+    keychain.deleteStatusOverride = errSecIO
+    keychain.updateStatusOverride = errSecIO
+    do {
+      try await store.clear(sessionHandle: handle)
+      XCTFail("Clear succeeded when Keychain delete and update both failed")
+    } catch OfflineReaderSnapshotStore.StorageError.unavailable {}
+    keychain.deleteStatusOverride = nil
+    keychain.updateStatusOverride = nil
+    let stillInvalidated = try await makeStore().readState(sessionHandle: handle)
+    XCTAssertEqual(stillInvalidated, .invalidated)
+  }
+
+  func testWriteKeepsInvalidationOnDiskFailureAndRecoversWithKeychainFallback() async throws {
+    let fs = FaultInjectingFileSystem()
+    let store = makeStore(fileSystem: fs)
+    let recordA = snapshot(origin: "https://read.example.org", readerId: "reader_a")
+    let recordB = snapshot(origin: "https://read.example.org", readerId: "reader_b", isOwner: false)
+    let handle = recordA.sessionHandle
+
+    // Same-owner refresh write failure preserves existing valid snapshot untouched.
+    try await store.write(sessionHandle: handle, snapshot: recordA)
+    fs.failWrite = { _ in NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC)) }
+    do {
+      try await store.write(
+        sessionHandle: handle,
+        snapshot: snapshot(origin: "https://read.example.org", readerId: "reader_a", lastVerifiedAtMs: 99)
+      )
+      XCTFail("Write succeeded under disk full")
+    } catch OfflineReaderSnapshotStore.StorageError.unavailable {}
+    fs.failWrite = nil
+    let preservedA = try await store.readState(sessionHandle: handle)
+    XCTAssertEqual(preservedA, .snapshot(recordA))
+
+    // Failed replacement write after invalidation leaves invalidation active.
+    try await store.invalidate(sessionHandle: handle)
+    fs.failWrite = { _ in NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC)) }
+    do {
+      try await store.write(sessionHandle: handle, snapshot: recordB)
+      XCTFail("Replacement write succeeded under disk full")
+    } catch OfflineReaderSnapshotStore.StorageError.unavailable {}
+    fs.failWrite = nil
+    let stillInvalidated = try await makeStore().readState(sessionHandle: handle)
+    XCTAssertEqual(stillInvalidated, .invalidated)
+
+    // Replacement write fails closed if Keychain marker cannot be deleted or updated.
+    keychain.deleteStatusOverride = errSecIO
+    keychain.updateStatusOverride = errSecIO
+    do {
+      try await store.write(sessionHandle: handle, snapshot: recordB)
+      XCTFail("Replacement write succeeded while Keychain remained locked")
+    } catch OfflineReaderSnapshotStore.StorageError.unavailable {}
+    keychain.deleteStatusOverride = nil
+    keychain.updateStatusOverride = nil
+    let blockedUntilCleared = try await makeStore().readState(sessionHandle: handle)
+    XCTAssertEqual(blockedUntilCleared, .invalidated)
+
+    // Replacement write succeeds via Keychain update fallback when SecItemDelete fails.
+    keychain.deleteStatusOverride = errSecIO
+    try await store.write(sessionHandle: handle, snapshot: recordB)
+    keychain.deleteStatusOverride = nil
+    let restoredB = try await makeStore().readState(sessionHandle: handle)
+    XCTAssertEqual(restoredB, .snapshot(recordB))
+  }
+
+  func testKeychainUpsertRetriesUpdateOnDuplicateItemRace() async throws {
+    let store = makeStore()
+    let handle = "server:https://read.example.org"
+    keychain.simulateDuplicateRaceOnce = true
+    try await store.invalidate(sessionHandle: handle)
+    let state = try await makeStore().readState(sessionHandle: handle)
+    XCTAssertEqual(state, .invalidated)
+  }
+
   func testReportsUnavailableWhenStoragePathCannotBeCreated() async throws {
     let blockingFile = directory.appendingPathComponent("not-a-directory")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     try Data("occupied".utf8).write(to: blockingFile)
-    let store = OfflineReaderSnapshotStore(
+    let store = makeStore(
       directory: blockingFile.appendingPathComponent("nested", isDirectory: true)
     )
     let record = snapshot()
@@ -275,8 +659,8 @@ final class OfflineReaderSnapshotStoreTests: XCTestCase {
     } catch OfflineReaderSnapshotStore.StorageError.unavailable {}
   }
 
-  func testBridgeModuleEnforcesEnvelopeAndRejectsExtraCredentialFields() throws {
-    let store = OfflineReaderSnapshotStore(directory: directory)
+  func testBridgeModuleEnforcesV1AndOptInV2EnvelopesWithoutLeakingDetails() throws {
+    let store = makeStore()
     let module = LyridOfflineReaderStore(store: store)
     let handle = "server:https://read.example.org"
 
@@ -285,6 +669,12 @@ final class OfflineReaderSnapshotStoreTests: XCTestCase {
     }
     XCTAssertEqual(noneReply["version"] as? Int, 1)
     XCTAssertEqual(noneReply["kind"] as? String, "none")
+
+    let v2NoneReply = callBridge { resolve, reject in
+      module.readOfflineReaderState(handle, resolve: resolve, reject: reject)
+    }
+    XCTAssertEqual(v2NoneReply["version"] as? Int, 2)
+    XCTAssertEqual(v2NoneReply["kind"] as? String, "none")
 
     let extraFieldReply = callBridge { resolve, reject in
       module.writeOfflineReader(
@@ -301,6 +691,7 @@ final class OfflineReaderSnapshotStoreTests: XCTestCase {
         reject: reject
       )
     }
+    XCTAssertEqual(extraFieldReply["version"] as? Int, 1)
     XCTAssertEqual(extraFieldReply["kind"] as? String, "error")
     XCTAssertEqual(extraFieldReply["code"] as? String, "corrupt")
     XCTAssertFalse("\(extraFieldReply)".contains("synthetic-secret-token"))
@@ -350,15 +741,65 @@ final class OfflineReaderSnapshotStoreTests: XCTestCase {
     XCTAssertEqual(payload["isOwner"] as? Bool, true)
     XCTAssertEqual((payload["lastVerifiedAtMs"] as? NSNumber)?.int64Value, 1_700_000_000_000)
 
+    let v2ReadReply = callBridge { resolve, reject in
+      module.readOfflineReaderState(handle, resolve: resolve, reject: reject)
+    }
+    XCTAssertEqual(v2ReadReply["version"] as? Int, 2)
+    XCTAssertEqual(v2ReadReply["kind"] as? String, "snapshot")
+
+    let invalidateReply = callBridge { resolve, reject in
+      module.invalidateOfflineReader(handle, resolve: resolve, reject: reject)
+    }
+    XCTAssertEqual(invalidateReply["version"] as? Int, 2)
+    XCTAssertEqual(invalidateReply["kind"] as? String, "ok")
+
+    let v1AfterInvalidate = callBridge { resolve, reject in
+      module.readOfflineReader(handle, resolve: resolve, reject: reject)
+    }
+    XCTAssertEqual(v1AfterInvalidate["version"] as? Int, 1)
+    XCTAssertEqual(v1AfterInvalidate["kind"] as? String, "none")
+
+    let v2AfterInvalidate = callBridge { resolve, reject in
+      module.readOfflineReaderState(handle, resolve: resolve, reject: reject)
+    }
+    XCTAssertEqual(v2AfterInvalidate["version"] as? Int, 2)
+    XCTAssertEqual(v2AfterInvalidate["kind"] as? String, "invalidated")
+
+    let invalidHandleInvalidate = callBridge { resolve, reject in
+      module.invalidateOfflineReader("server:../escape", resolve: resolve, reject: reject)
+    }
+    XCTAssertEqual(invalidHandleInvalidate["version"] as? Int, 2)
+    XCTAssertEqual(invalidHandleInvalidate["kind"] as? String, "error")
+    XCTAssertEqual(invalidHandleInvalidate["code"] as? String, "corrupt")
+
+    keychain.copyStatusOverride = errSecInteractionNotAllowed
+    let v2InvalidatedWhileKeychainLocked = callBridge { resolve, reject in
+      module.readOfflineReaderState(handle, resolve: resolve, reject: reject)
+    }
+    XCTAssertEqual(v2InvalidatedWhileKeychainLocked["version"] as? Int, 2)
+    XCTAssertEqual(v2InvalidatedWhileKeychainLocked["kind"] as? String, "invalidated")
+    keychain.copyStatusOverride = nil
+
     let clearReply = callBridge { resolve, reject in
       module.clearOfflineReader(handle, resolve: resolve, reject: reject)
     }
+    XCTAssertEqual(clearReply["version"] as? Int, 1)
     XCTAssertEqual(clearReply["kind"] as? String, "ok")
 
     let afterClear = callBridge { resolve, reject in
-      module.readOfflineReader(handle, resolve: resolve, reject: reject)
+      module.readOfflineReaderState(handle, resolve: resolve, reject: reject)
     }
+    XCTAssertEqual(afterClear["version"] as? Int, 2)
     XCTAssertEqual(afterClear["kind"] as? String, "none")
+
+    keychain.copyStatusOverride = errSecInteractionNotAllowed
+    let v2Unavailable = callBridge { resolve, reject in
+      module.readOfflineReaderState(handle, resolve: resolve, reject: reject)
+    }
+    XCTAssertEqual(v2Unavailable["version"] as? Int, 2)
+    XCTAssertEqual(v2Unavailable["kind"] as? String, "error")
+    XCTAssertEqual(v2Unavailable["code"] as? String, "unavailable")
+    keychain.copyStatusOverride = nil
   }
 
   func testRestartAcrossProcesses() async throws {
@@ -420,5 +861,152 @@ final class OfflineReaderSnapshotStoreTests: XCTestCase {
     )
     wait(for: [completed], timeout: 5)
     return result
+  }
+}
+
+private final class FakeKeychainClient: OfflineReaderKeychainClient, @unchecked Sendable {
+  private let lock = NSLock()
+  private var items: [String: Data] = [:]
+  var copyStatusOverride: OSStatus?
+  var addStatusOverride: OSStatus?
+  var updateStatusOverride: OSStatus?
+  var deleteStatusOverride: OSStatus?
+  var simulateDuplicateRaceOnce = false
+  private(set) var deleteCalls = 0
+
+  var storedAccounts: Set<String> {
+    lock.lock()
+    defer { lock.unlock() }
+    return Set(items.keys)
+  }
+
+  func setRaw(account: String, data: Data) {
+    lock.lock()
+    defer { lock.unlock() }
+    items[account] = data
+  }
+
+  func removeRaw(account: String) {
+    lock.lock()
+    defer { lock.unlock() }
+    items.removeValue(forKey: account)
+  }
+
+  func copyMatching(service: String, account: String) -> (status: OSStatus, data: Data?) {
+    lock.lock()
+    defer { lock.unlock() }
+    if let override = copyStatusOverride {
+      return (override, nil)
+    }
+    guard let data = items[account] else {
+      return (errSecItemNotFound, nil)
+    }
+    return (errSecSuccess, data)
+  }
+
+  func add(service: String, account: String, data: Data) -> OSStatus {
+    lock.lock()
+    defer { lock.unlock() }
+    if simulateDuplicateRaceOnce {
+      simulateDuplicateRaceOnce = false
+      items[account] = Data("raced".utf8)
+      return errSecDuplicateItem
+    }
+    if let override = addStatusOverride {
+      return override
+    }
+    if items[account] != nil {
+      return errSecDuplicateItem
+    }
+    items[account] = data
+    return errSecSuccess
+  }
+
+  func update(service: String, account: String, data: Data) -> OSStatus {
+    lock.lock()
+    defer { lock.unlock() }
+    if let override = updateStatusOverride {
+      return override
+    }
+    guard items[account] != nil else {
+      return errSecItemNotFound
+    }
+    items[account] = data
+    return errSecSuccess
+  }
+
+  func delete(service: String, account: String) -> OSStatus {
+    lock.lock()
+    defer { lock.unlock() }
+    deleteCalls += 1
+    if let override = deleteStatusOverride {
+      return override
+    }
+    guard items.removeValue(forKey: account) != nil else {
+      return errSecItemNotFound
+    }
+    return errSecSuccess
+  }
+}
+
+private final class FaultInjectingFileSystem: OfflineReaderFileSystem, @unchecked Sendable {
+  private let lock = NSLock()
+  var failMetadata: ((URL) -> Error?)?
+  var failRead: ((URL) -> Error?)?
+  var failWrite: ((URL) -> Error?)?
+  var failRemove: ((URL) -> Error?)?
+
+  func metadata(at url: URL) throws -> OfflineReaderFileMetadata {
+    if let error = currentError({ failMetadata?(url) }) { throw error }
+    let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+    let size = (attributes[.size] as? NSNumber)?.int64Value ?? 0
+    guard let rawType = attributes[.type] as? FileAttributeType else {
+      return OfflineReaderFileMetadata(kind: .other, size: size)
+    }
+    let kind: OfflineReaderFileKind
+    switch rawType {
+    case .typeRegular:
+      kind = .regular
+    case .typeSymbolicLink:
+      kind = .symbolicLink
+    case .typeDirectory:
+      kind = .directory
+    default:
+      kind = .other
+    }
+    return OfflineReaderFileMetadata(kind: kind, size: size)
+  }
+
+  func readData(at url: URL) throws -> Data {
+    if let error = currentError({ failRead?(url) }) { throw error }
+    return try Data(contentsOf: url)
+  }
+
+  func writeProtectedAtomic(_ data: Data, to url: URL, creatingDirectory directory: URL) throws {
+    if let error = currentError({ failWrite?(url) }) { throw error }
+    try FileManager.default.createDirectory(
+      at: directory,
+      withIntermediateDirectories: true,
+      attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
+    )
+    var backupValues = URLResourceValues()
+    backupValues.isExcludedFromBackup = true
+    var dirURL = directory
+    try dirURL.setResourceValues(backupValues)
+
+    try data.write(to: url, options: [.atomic, .completeFileProtection])
+    var targetURL = url
+    try targetURL.setResourceValues(backupValues)
+  }
+
+  func removeItem(at url: URL) throws {
+    if let error = currentError({ failRemove?(url) }) { throw error }
+    try FileManager.default.removeItem(at: url)
+  }
+
+  private func currentError(_ block: () -> Error?) -> Error? {
+    lock.lock()
+    defer { lock.unlock() }
+    return block()
   }
 }
