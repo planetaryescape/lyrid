@@ -2220,4 +2220,115 @@ describe("MarginNoteEditor (Play)", () => {
         }).pipe(Effect.provide(harness.layer));
       }).pipe(Effect.scoped),
   );
+
+  it.effect(
+    "sets explicit paper-ink contrast on all controls and input placeholder across load failure, save failure, and conflict",
+    () =>
+      Effect.gen(function* () {
+        const scene = yield* Scene.make(MarginNoteEditor, {
+          storyId: FERRY_GUEST_ID,
+          paragraphIndex: 1,
+        });
+
+        // LoadFailed recovery buttons carry explicit dark ink tint.
+        scene
+          .resolve(
+            LoadMarginNote,
+            LoadMarginNoteResult.LoadFailed({
+              loadAttemptId: 1,
+              reason: "unavailable",
+            }),
+          )
+          .resolve(AccessibilityInfo.Announce, undefined);
+        expect(
+          scene.get(Locator.testId("margin-note-retry-load")).props?.tintColor,
+        ).toBe("#252b22");
+        expect(
+          scene.get(Locator.testId("margin-note-close")).props?.tintColor,
+        ).toBe("#252b22");
+
+        // Retry load -> Loaded: input placeholder and Save/Close controls carry explicit paper ink.
+        scene
+          .fire(Locator.testId("margin-note-retry-load"), "activate", {})
+          .resolve(
+            LoadMarginNote,
+            LoadMarginNoteResult.Loaded({
+              loadAttemptId: 2,
+              storyId: FERRY_GUEST_ID,
+              paragraphIndex: 1,
+              generation: StoryGeneration.make(1),
+              passage: Redacted.make("𝄞 Tea tea tea"),
+              note: Redacted.make("Initial note"),
+            }),
+          );
+        expect(
+          scene.get(Locator.testId("margin-note-input")).props
+            ?.placeholderTextColor,
+        ).toBe("#5e6659");
+        expect(
+          scene.get(Locator.testId("margin-note-save")).props?.tintColor,
+        ).toBe("#252b22");
+        expect(
+          scene.get(Locator.testId("margin-note-close")).props?.tintColor,
+        ).toBe("#252b22");
+
+        // SaveFailed + Close discard prompt: Retry, Keep writing, and destructive Leave without saving carry explicit tints.
+        scene
+          .fire(Locator.testId("margin-note-input"), "input", {
+            value: "Local draft",
+          })
+          .emitted(
+            MarginNoteEvents.DismissGuardChanged({
+              storyId: FERRY_GUEST_ID,
+              paragraphIndex: 1,
+              blocked: true,
+            }),
+          )
+          .fire(Locator.testId("margin-note-save"), "activate", {})
+          .resolve(
+            SaveMarginNote,
+            SaveMarginNoteResult.SaveFailed({
+              attemptId: 1,
+              reason: "stale_commit",
+            }),
+          )
+          .resolve(AccessibilityInfo.Announce, undefined)
+          .fire(Locator.testId("margin-note-close"), "activate", {})
+          .resolve(Keyboard.Dismiss, undefined)
+          .resolve(AccessibilityInfo.Announce, undefined);
+        expect(
+          scene.get(Locator.testId("margin-note-retry")).props?.tintColor,
+        ).toBe("#252b22");
+        expect(
+          scene.get(Locator.testId("margin-note-keep-editing")).props
+            ?.tintColor,
+        ).toBe("#252b22");
+        expect(
+          scene.get(Locator.testId("margin-note-discard-close")).props
+            ?.tintColor,
+        ).toBe("#8c2d19");
+
+        // Retry after stale_commit -> Conflict: Keep my draft and Use saved version carry explicit tints.
+        scene
+          .fire(Locator.testId("margin-note-retry"), "activate", {})
+          .resolve(
+            LoadMarginNote,
+            LoadMarginNoteResult.Loaded({
+              loadAttemptId: 3,
+              storyId: FERRY_GUEST_ID,
+              paragraphIndex: 1,
+              generation: StoryGeneration.make(2),
+              passage: Redacted.make("𝄞 Tea tea tea"),
+              note: Redacted.make("Other device edit"),
+            }),
+          )
+          .resolve(AccessibilityInfo.Announce, undefined);
+        expect(
+          scene.get(Locator.testId("margin-note-keep-draft")).props?.tintColor,
+        ).toBe("#252b22");
+        expect(
+          scene.get(Locator.testId("margin-note-use-saved")).props?.tintColor,
+        ).toBe("#252b22");
+      }).pipe(Effect.scoped),
+  );
 });
