@@ -13,6 +13,8 @@ import { ReadingLibraryLive } from "./library/ReadingLibrary";
 import { GuestLibraryCommandsLive } from "./reader/GuestLibraryCommand";
 import { GuestReaderCommandsLive } from "./reader/GuestReaderCommand";
 import { CheckServer, SelectServer } from "./app/ServerSelection";
+import { RetrySavedServer, SavedServerHostLive } from "./app/SavedServerHost";
+import { NativeSelectedServerStoreLive } from "./discovery/NativeSelectedServerStore";
 import { NativeDeviceOwnerAuthenticationLive } from "./auth/NativeDeviceOwnerAuthentication";
 import { NativeDiscoveryTransportLive } from "./discovery/NativeDiscoveryTransport";
 import { ServerDiscoveryLive } from "./discovery/ServerDiscovery";
@@ -21,6 +23,10 @@ import { telemetryLayer } from "./telemetry/Telemetry";
 const accountSessionLayer = SelectServer.layer.pipe(
   Layer.provideMerge(AccountSessionHostLive),
   Layer.provide(NativeDeviceOwnerAuthenticationLive),
+);
+const savedServerLayer = RetrySavedServer.layer.pipe(
+  Layer.provideMerge(SavedServerHostLive),
+  Layer.provide(NativeSelectedServerStoreLive),
 );
 const readingLibraryLayer = ReadingLibraryLive.pipe(
   Layer.provide(NativeLibraryStoreLive),
@@ -42,6 +48,7 @@ NativeApp.register(
           Layer.provide(NativeDiscoveryTransportLive),
         ),
         accountSessionLayer,
+        savedServerLayer,
         guestReadingLayer,
         NativeRouter.layer({
           routes: AppRoute,

@@ -85,6 +85,7 @@ import {
   type EncodedStoredStoryRow,
 } from "../src/story/StoryCodec";
 import { StoryId } from "../src/story/SwiftPrimitives";
+import { emptySavedServerLayer } from "./SavedServerFixture";
 
 class ProviderFailure extends Schema.TaggedError<
   ProviderFailure,
@@ -1157,6 +1158,7 @@ it.live(
 
       const uiLayer = Layer.mergeAll(
         TestHost.layer(),
+        emptySavedServerLayer,
         CheckServer.layer.pipe(Layer.provide(discoveryLayer)),
         SelectServer.layer.pipe(
           Layer.provideMerge(AccountSessionHostLive),

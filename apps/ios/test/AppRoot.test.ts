@@ -44,6 +44,7 @@ import {
 import { parseServerOrigin } from "../src/discovery/ServerOrigin";
 import { NATIVE_IDENTITY_MODULE_NAME } from "../src/identity/NativeIdentityTransport";
 import { emptyGuestHostLayer } from "./GuestHostFixture";
+import { emptySavedServerLayer } from "./SavedServerFixture";
 
 const SYNTHETIC_EMAIL = "reader@example.test";
 const SYNTHETIC_PASSWORD = "synthetic-app-root-password-1234";
@@ -302,6 +303,7 @@ function makeAppTestPlatform(options?: {
   const layer = Layer.mergeAll(
     TestHost.layer(),
     emptyGuestHostLayer,
+    emptySavedServerLayer,
     accountLayer,
     CheckServer.layer.pipe(
       Layer.provide(
@@ -378,6 +380,7 @@ it.effect(
           Layer.mergeAll(
             TestHost.layer(),
             emptyGuestHostLayer,
+            emptySavedServerLayer,
             accountLayer,
             NativeRouter.layer({
               routes: AppRoute,

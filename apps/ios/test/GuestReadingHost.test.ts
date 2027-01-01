@@ -32,6 +32,7 @@ import { SafeLinkUrl } from "../src/reader/ParagraphView";
 import { StoryId } from "../src/story/SwiftPrimitives";
 import { localTelemetry } from "../src/telemetry/Telemetry";
 import { makeGuestHostFixture } from "./GuestHostFixture";
+import { emptySavedServerLayer } from "./SavedServerFixture";
 
 const FERRY_ID = StoryId.make("9B1DEB4D-3B7D-4BAD-9BDD-2B0D7B3DCB6D");
 const MINIMAL_ID = StoryId.make("0A1B2C3D-4E5F-4678-9ABC-DEF012345678");
@@ -93,6 +94,7 @@ function appLayer(
 ) {
   return Layer.mergeAll(
     TestHost.layer(),
+    emptySavedServerLayer,
     NativeRouter.layer({ routes: AppRoute, prefixes: ["lyrid-effect://"] }),
     CheckServer.toLayer(() => Effect.die("Unexpected discovery")),
     SelectServer.toLayer(() => Effect.die("Unexpected account selection")),
