@@ -593,6 +593,17 @@ public actor LibrarySQLiteStore {
             )
           }
         }
+        var exceedsCapacity = false
+        try mapStorage { () throws(StorageError) in
+          try query(database, "SELECT COUNT(*), COALESCE(SUM(length(body)), 0) FROM stories") { stmt in
+            exceedsCapacity =
+              sqlite3_column_int64(stmt, 0) > Int64(maxRowCount)
+              || sqlite3_column_int64(stmt, 1) > Int64(maxSnapshotBytes)
+          }
+        }
+        if exceedsCapacity {
+          throw .requestRejected(.corrupt)
+        }
       }
     }
 
