@@ -1,7 +1,6 @@
 import Foundation
+import LyridEffect
 import XCTest
-
-@testable import LyridEffect
 
 final class NarrationQueueTests: XCTestCase {
   @MainActor

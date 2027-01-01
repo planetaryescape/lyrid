@@ -1,13 +1,13 @@
 import Foundation
 
 @MainActor
-protocol NarrationQueueDriver: AnyObject {
+public protocol NarrationQueueDriver: AnyObject {
   func start(paragraphIndex: Int, completion: @escaping @MainActor () -> Void)
   func cancel()
 }
 
 @MainActor
-final class NarrationQueue {
+public final class NarrationQueue {
   private final class Run {
     let paragraphIndices: [Int]
     var offset = 0
@@ -21,18 +21,18 @@ final class NarrationQueue {
   private var run: Run?
   private var starting = false
 
-  init(driver: any NarrationQueueDriver) {
+  public init(driver: any NarrationQueueDriver) {
     self.driver = driver
   }
 
-  func replace(paragraphIndices: [Int]) {
+  public func replace(paragraphIndices: [Int]) {
     cancel()
     guard !paragraphIndices.isEmpty else { return }
     run = Run(paragraphIndices: paragraphIndices)
     startNext()
   }
 
-  func cancel() {
+  public func cancel() {
     guard run != nil else { return }
     run = nil
     driver.cancel()
