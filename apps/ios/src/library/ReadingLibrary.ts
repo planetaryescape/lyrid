@@ -26,6 +26,7 @@ import {
   type AccountParagraphNoteAction,
   type AccountLibrarySnapshot,
   type AccountStoryDocument,
+  type AddStoryError,
   applyParagraphNote,
   type GuestLibrarySnapshot,
   type GuestStoryDocument,
@@ -34,6 +35,7 @@ import {
   LibraryInvalidAnchor,
   type LibraryLoadError,
   type LibraryOpenError,
+  LibraryStoryExists,
   LibraryStoryNotFound,
   type LocalSave,
   type PrepareAccountParagraphNoteInput,
@@ -73,6 +75,8 @@ interface LoadedEntry {
 interface LoadedLibraryState {
   readonly _tag: "Loaded";
   readonly revision: StoreRevision;
+  /** The SQLite file is still format revision 0, so the first write must migrate. */
+  readonly unmigrated?: boolean;
   /** Insertion-ordered (`rank DESC`) map keyed by lowercase `StoryId`. */
   readonly entries: ReadonlyMap<string, LoadedEntry>;
 }
@@ -128,6 +132,14 @@ export interface ReadingLibraryInterface {
   readonly saveNote: (
     input: SaveNoteInput,
   ) => Effect.Effect<LocalSave, SaveNoteError>;
+  /** Durably inserts a new guest story ranked above every stored row. */
+  readonly add: (
+    storyId: StoryId,
+    content: {
+      readonly title: string;
+      readonly paragraphs: ReadonlyArray<string>;
+    },
+  ) => Effect.Effect<void, AddStoryError>;
   /** Bounded stream of privacy-safe library load and note-save events. */
   readonly changes: Stream.Stream<LibraryEvent>;
 }
@@ -292,6 +304,7 @@ const commitLoadedState = Effect.fnUntraced(function* (
     story: Story,
     index: number,
   ) => { readonly rowId: StoryId; readonly rank: number },
+  unmigrated: boolean = false,
 ) {
   const generation = StoryGeneration.make(revision, { disableChecks: true });
   const entries = new Map<string, LoadedEntry>();
@@ -314,6 +327,7 @@ const commitLoadedState = Effect.fnUntraced(function* (
   const nextState: LoadedLibraryState = {
     _tag: "Loaded",
     revision,
+    unmigrated,
     entries,
   };
   yield* Ref.set(rt.stateRef, nextState);
@@ -386,7 +400,7 @@ const loadUnderLock = Effect.fn("ReadingLibrary.load")(function* (
               }),
             );
           }),
-        sqlite: ({ rows }) =>
+        sqlite: ({ rows, userVersion }) =>
           Effect.uninterruptible(
             Effect.gen(function* () {
               const rowMetaByKey = new Map<
@@ -408,6 +422,7 @@ const loadUnderLock = Effect.fn("ReadingLibrary.load")(function* (
                     rowId: story.id,
                     rank: decodedStories.length - index,
                   },
+                userVersion === 0,
               );
             }),
           ),
@@ -734,6 +749,70 @@ const runPrepareAccountParagraphNote = Effect.fn(
   );
 });
 
+const runAdd = Effect.fn("ReadingLibrary.add")(function* (
+  rt: LibraryRuntime,
+  storyId: StoryId,
+  content: Parameters<ReadingLibraryInterface["add"]>[1],
+) {
+  return yield* rt.writeLock.withPermits(1)(
+    Effect.gen(function* () {
+      const current = yield* Ref.get(rt.stateRef);
+      const state =
+        current._tag === "Loaded" ? current : yield* loadUnderLock(rt);
+      const key = storyId.toLowerCase();
+      if (state.entries.has(key)) {
+        return yield* new LibraryStoryExists({ storyId });
+      }
+      const story: Story = {
+        id: storyId,
+        title: content.title,
+        paragraphs: content.paragraphs,
+        position: 0,
+        audioPosition: 0,
+        finished: false,
+        favorite: false,
+        marks: new Set(),
+        notes: {},
+        summary: "",
+      };
+      const rank =
+        Math.max(0, ...Array.from(state.entries.values(), (e) => e.rank)) + 1;
+      const row = yield* encodeStoredStoryRow(story, rank).pipe(
+        Effect.mapError(corruptError),
+      );
+      yield* Effect.uninterruptible(
+        Effect.gen(function* () {
+          const { revision } = yield* rt.persistence
+            .commit({
+              _tag: state.unmigrated ? "migrate" : "upsert",
+              expectedRevision: state.revision,
+              rows: [row],
+            })
+            .pipe(
+              // The write may have landed, so the next operation must re-read.
+              Effect.tapError(() => Ref.set(rt.stateRef, { _tag: "Unloaded" })),
+            );
+          const generation = StoryGeneration.make(revision, {
+            disableChecks: true,
+          });
+          const entries = new Map<string, LoadedEntry>([
+            [key, { rowId: row.id, rank, generation, story, twin: false }],
+            ...state.entries,
+          ]);
+          yield* Ref.set(rt.stateRef, { _tag: "Loaded", revision, entries });
+          yield* PubSub.publish(rt.events, {
+            _tag: "Loaded",
+            revision,
+            guestCount: Array.from(entries.values()).filter(
+              (entry) => entry.story.accountID === undefined,
+            ).length,
+          });
+        }),
+      );
+    }),
+  );
+});
+
 /** Live `ReadingLibrary` Layer composed over an injected `LibraryPersistence` boundary. */
 export const ReadingLibraryLive: Layer.Layer<
   ReadingLibrary,
@@ -775,6 +854,7 @@ export const ReadingLibraryLive: Layer.Layer<
       reload: runReload(rt),
       open: (storyId) => runOpen(rt, storyId),
       saveNote: (input) => runSaveNote(rt, input),
+      add: (storyId, content) => runAdd(rt, storyId, content),
       changes: Stream.fromPubSub(events),
     });
   }),

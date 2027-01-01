@@ -32,6 +32,14 @@ export class LibraryStoryNotFound extends Schema.TaggedError<
   storyId: StoryId,
 }) {}
 
+/** Raised when an insert reuses the ID of any stored row, visible or hidden. */
+export class LibraryStoryExists extends Schema.TaggedError<
+  LibraryStoryExists,
+  { readonly brand: unique symbol }
+>()("Library.StoryExists", {
+  storyId: StoryId,
+}) {}
+
 /** Raised when a note save targets a paragraph index outside the story's paragraphs. */
 export class LibraryInvalidAnchor extends Schema.TaggedError<
   LibraryInvalidAnchor,
@@ -52,6 +60,9 @@ export type SaveNoteError =
   | LibraryPersistenceError
   | LibraryStoryNotFound
   | LibraryInvalidAnchor;
+
+/** Reachable expected failures for `ReadingLibrary.add`. */
+export type AddStoryError = LibraryPersistenceError | LibraryStoryExists;
 
 /** Guest-only library row summary excluding hidden account and sync internals. */
 export const GuestStorySummary = Schema.Struct({
