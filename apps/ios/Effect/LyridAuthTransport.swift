@@ -122,7 +122,6 @@ public final class LyridAuthTransport: NSObject, RCTBridgeModule {
           attemptId: attemptId, serverOrigin: serverOrigin, sessionHandle: sessionHandle,
           authBase: authBase
         )
-        try Task.checkCancellation()
         resolve(nil)
       } catch {
         let code = (error as? AuthTransportFailure)?.rawValue ?? "cancelled"
@@ -155,6 +154,7 @@ public final class LyridAuthTransport: NSObject, RCTBridgeModule {
         attemptId: attemptId, serverOrigin: serverOrigin, sessionHandle: sessionHandle,
         authBase: authBase
       )
+      for task in matching { await task.value }
       resolve(nil)
     }
   }

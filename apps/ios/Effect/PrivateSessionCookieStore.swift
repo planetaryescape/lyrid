@@ -56,6 +56,8 @@ fileprivate struct PrivateSessionCookieRecord: Codable, Sendable {
 }
 
 public struct StagedCookieJar: Sendable {
+  public static let maxCookies = 64
+  public static let maxBytes = 65_536
   public let authOrigin: URL
   fileprivate var records: [PrivateSessionCookieRecord]
 
@@ -73,17 +75,32 @@ public struct StagedCookieJar: Sendable {
   public mutating func receive(
     _ cookies: [HTTPCookie], from responseURL: URL, now: Date
   ) throws(PrivateSessionCookieStore.StorageError) {
+    try receive(cookies, from: responseURL, now: now, enforceLimits: true)
+  }
+
+  fileprivate mutating func receive(
+    _ cookies: [HTTPCookie], from responseURL: URL, now: Date, enforceLimits: Bool
+  ) throws(PrivateSessionCookieStore.StorageError) {
     guard Self.matchesOrigin(responseURL, authOrigin: authOrigin) else { throw .originRefused }
-    records = records.filter { $0.expires.map { $0 > now } ?? true }
+    var updated = records.filter { $0.expires.map { $0 > now } ?? true }
     for cookie in cookies where Self.admits(cookie, authOrigin: authOrigin) {
       let record = PrivateSessionCookieRecord(cookie)
-      records.removeAll {
+      updated.removeAll {
         record.name == $0.name && record.domain == $0.domain && record.path == $0.path
       }
       if cookie.expiresDate.map({ $0 > now }) ?? true {
-        records.append(record)
+        updated.append(record)
+      }
+      if enforceLimits {
+        guard updated.count <= Self.maxCookies,
+          updated.reduce(0, {
+            $0 + $1.name.utf8.count + $1.value.utf8.count
+              + $1.domain.utf8.count + $1.path.utf8.count
+          }) <= Self.maxBytes
+        else { throw .limitExceeded }
       }
     }
+    records = updated
   }
 
   public mutating func cookies(
@@ -120,12 +137,21 @@ public struct StagedCookieJar: Sendable {
   }
 }
 
-public actor PrivateSessionCookieStore {
+public protocol PrivateSessionCookieStorage: Sendable {
+  func receive(_ cookies: [HTTPCookie], from responseURL: URL, now: Date) async throws
+  func cookies(for requestURL: URL, now: Date) async throws -> [HTTPCookie]
+  func replace(with staged: StagedCookieJar, now: Date) async throws
+  func clear() async throws
+}
+
+public actor PrivateSessionCookieStore: PrivateSessionCookieStorage {
   public enum StorageError: Error, Equatable, Sendable {
     case invalidScope
     case originRefused
     case unavailable(OSStatus)
     case corrupt
+    case limitExceeded
+    case cancelled
   }
 
   private struct Scope: Codable {
@@ -167,7 +193,7 @@ public actor PrivateSessionCookieStore {
       throw StorageError.originRefused
     }
     var jar = StagedCookieJar(authOrigin: authOrigin, records: try read())
-    try jar.receive(cookies, from: responseURL, now: now)
+    try jar.receive(cookies, from: responseURL, now: now, enforceLimits: false)
     try write(jar.records)
   }
 
@@ -184,7 +210,7 @@ public actor PrivateSessionCookieStore {
 
   public func replace(with staged: StagedCookieJar, now: Date) throws(StorageError) {
     guard staged.authOrigin == authOrigin else { throw StorageError.originRefused }
-    try write(staged.records.filter { $0.expires.map { $0 > now } ?? true })
+    try write(staged.records.filter { $0.expires.map { $0 > now } ?? true }, cancellable: true)
   }
 
   public func clear() throws(StorageError) {
@@ -229,8 +255,11 @@ public actor PrivateSessionCookieStore {
     return archive.cookies
   }
 
-  private func write(_ cookies: [PrivateSessionCookieRecord]) throws(StorageError) {
+  private func write(
+    _ cookies: [PrivateSessionCookieRecord], cancellable: Bool = false
+  ) throws(StorageError) {
     if cookies.isEmpty {
+      if cancellable && Task.isCancelled { throw StorageError.cancelled }
       try clear()
       return
     }
@@ -240,9 +269,11 @@ public actor PrivateSessionCookieStore {
       kSecValueData as String: data,
       kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
     ]
+    if cancellable && Task.isCancelled { throw StorageError.cancelled }
     let status = keychain.update(query, attributes: attributes)
     if status == errSecItemNotFound {
       let addition = query.merging(attributes) { _, value in value }
+      if cancellable && Task.isCancelled { throw StorageError.cancelled }
       let added = keychain.add(addition)
       guard added == errSecSuccess else { throw StorageError.unavailable(added) }
     } else if status != errSecSuccess {

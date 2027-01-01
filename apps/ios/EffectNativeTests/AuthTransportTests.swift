@@ -513,6 +513,109 @@ final class AuthTransportTests: XCTestCase {
     }
   }
 
+  func testDiscardWaitsForCommittingStoreAndDoesNotMisreportAnAppliedWrite() async throws {
+    for writeBeforeGate in [false, true] {
+      let fixture = AuthFixture()
+      defer { fixture.remove() }
+      let keychain = MockAuthKeychainClient()
+      let origin = URL(string: fixture.origin)!
+      let underlying = try PrivateSessionCookieStore(
+        serverOrigin: origin, sessionHandle: "synthetic-gated", authOrigin: origin,
+        keychain: keychain
+      )
+      let entered = expectation(description: "Replacement reached store gate")
+      let cancelled = expectation(description: "Discard cancelled retained commit")
+      let store = GatedAuthCookieStore(
+        underlying: underlying, writeBeforeGate: writeBeforeGate,
+        entered: entered, cancelled: cancelled
+      )
+      let engine = AuthTransportEngine(
+        protocolClasses: [AuthFixtureProtocol.self], keychain: keychain,
+        cookieStoreFactory: { _, _ in store }
+      )
+      let module = LyridAuthTransport(engine: engine)
+      fixture.cookie = "__Secure-better-auth.session_token=synthetic-new; Path=/; HttpOnly; Secure"
+      _ = try await fixture.sendStaged(engine, "synthetic-gated", "attempt-gated", "/sign-in/email")
+      let commit = Task {
+        await bridgeOutcome(module) { resolve, reject in
+          module.commitStagedCredentials(
+            "attempt-gated", serverOrigin: fixture.origin, sessionHandle: "synthetic-gated",
+            authBase: fixture.origin + "/api/auth", resolve: resolve, reject: reject
+          )
+        }
+      }
+      await fulfillment(of: [entered], timeout: 2)
+      let returned = expectation(description: "Discard must not acknowledge a suspended replacement")
+      returned.isInverted = true
+      let discard = Task {
+        let outcome = await bridgeOutcome(module) { resolve, reject in
+          module.discardStagedCredentials(
+            "attempt-gated", serverOrigin: fixture.origin, sessionHandle: "synthetic-gated",
+            authBase: fixture.origin + "/api/auth", resolve: resolve, reject: reject
+          )
+        }
+        returned.fulfill()
+        return outcome
+      }
+      await fulfillment(of: [cancelled], timeout: 2)
+      await fulfillment(of: [returned], timeout: 0.05)
+      await store.release()
+      let discarded = await discard.value
+      XCTAssertNil(discarded.errorCode)
+      let committed = await commit.value
+      XCTAssertEqual(committed.errorCode, writeBeforeGate ? nil : "cancelled")
+      let saved = try await underlying.cookies(
+        for: URL(string: fixture.origin + "/api/auth/get-session")!, now: Date()
+      )
+      XCTAssertEqual(saved.map(\.value), writeBeforeGate ? ["synthetic-new"] : [])
+      await engine.invalidate()
+    }
+  }
+
+  func testAbsentAndMismatchedDiscardScopesDoNotRetireFutureAttempts() async throws {
+    let fixture = AuthFixture()
+    defer { fixture.remove() }
+    let keychain = MockAuthKeychainClient()
+    let engine = AuthTransportEngine(protocolClasses: [AuthFixtureProtocol.self], keychain: keychain)
+    for index in 0..<128 {
+      await fixture.discardStaged(engine, "absent-\(index)", "attempt")
+    }
+    _ = try await fixture.sendStaged(engine, "absent-0", "attempt", "/get-session")
+    await engine.discardStagedCredentials(
+      attemptId: "next", serverOrigin: fixture.origin, sessionHandle: "absent-0",
+      authBase: fixture.origin + "/wrong-auth"
+    )
+    _ = try await fixture.sendStaged(engine, "absent-0", "next", "/get-session")
+    XCTAssertEqual(keychain.totalCalls, 0)
+    await engine.invalidate()
+  }
+
+  func testStagedIdentifierBoundsRejectBeforeOpeningStorageOrNetwork() async throws {
+    let fixture = AuthFixture()
+    defer { fixture.remove() }
+    let keychain = MockAuthKeychainClient()
+    let engine = AuthTransportEngine(protocolClasses: [AuthFixtureProtocol.self], keychain: keychain)
+    let oversized = String(repeating: "é", count: 129)
+    for (requestId, attemptId, handle) in [
+      (oversized, "attempt", "handle"), ("request", oversized, "handle"),
+      ("request", "attempt", oversized), ("request", "attempt", "handle\nalias"),
+    ] {
+      do {
+        _ = try await engine.sendStaged(
+          requestId: requestId, attemptId: attemptId, serverOrigin: fixture.origin,
+          sessionHandle: handle, authBase: fixture.origin + "/api/auth",
+          url: fixture.origin + "/api/auth/get-session", method: "GET", body: nil
+        )
+        XCTFail("Oversized or ambiguous staged identifiers must be refused")
+      } catch {
+        XCTAssertEqual(error as? AuthTransportFailure, .invalidRequest)
+      }
+    }
+    XCTAssertTrue(fixture.requests.isEmpty)
+    XCTAssertEqual(keychain.totalCalls, 0)
+    await engine.invalidate()
+  }
+
   func testBridgeStagedLifecycleAndSecretFreeDiagnostics() async throws {
     let fixture = AuthFixture()
     defer { fixture.remove() }
@@ -758,6 +861,53 @@ private final class AuthFixture: @unchecked Sendable {
       attemptId: attemptId, serverOrigin: origin, sessionHandle: handle,
       authBase: origin + "/api/auth"
     )
+  }
+}
+
+private actor GatedAuthCookieStore: PrivateSessionCookieStorage {
+  let underlying: PrivateSessionCookieStore
+  let writeBeforeGate: Bool
+  let entered: XCTestExpectation
+  let cancelled: XCTestExpectation
+  private var gate: CheckedContinuation<Void, Never>?
+
+  init(
+    underlying: PrivateSessionCookieStore, writeBeforeGate: Bool,
+    entered: XCTestExpectation, cancelled: XCTestExpectation
+  ) {
+    self.underlying = underlying
+    self.writeBeforeGate = writeBeforeGate
+    self.entered = entered
+    self.cancelled = cancelled
+  }
+
+  func receive(_ cookies: [HTTPCookie], from responseURL: URL, now: Date) async throws {
+    try await underlying.receive(cookies, from: responseURL, now: now)
+  }
+
+  func cookies(for requestURL: URL, now: Date) async throws -> [HTTPCookie] {
+    try await underlying.cookies(for: requestURL, now: now)
+  }
+
+  func replace(with staged: StagedCookieJar, now: Date) async throws {
+    if writeBeforeGate { try await underlying.replace(with: staged, now: now) }
+    let cancelled = cancelled
+    await withTaskCancellationHandler {
+      await withCheckedContinuation { continuation in
+        gate = continuation
+        entered.fulfill()
+      }
+    } onCancel: {
+      cancelled.fulfill()
+    }
+    if !writeBeforeGate { try await underlying.replace(with: staged, now: now) }
+  }
+
+  func clear() async throws { try await underlying.clear() }
+
+  func release() {
+    gate?.resume()
+    gate = nil
   }
 }
 

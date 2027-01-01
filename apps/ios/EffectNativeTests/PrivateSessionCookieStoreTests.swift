@@ -257,6 +257,54 @@ final class PrivateSessionCookieStoreTests: XCTestCase {
     }
   }
 
+  func testStagedSequentialCookieCountOverflowLeavesWholeResponseUnapplied() throws {
+    var jar = try StagedCookieJar(authOrigin: backend)
+    let now = Date()
+    for index in 0..<StagedCookieJar.maxCookies {
+      try jar.receive([cookie(name: "cookie-\(index)")], from: request, now: now)
+    }
+    XCTAssertThrowsError(try jar.receive([
+      cookie(name: "cookie-0", value: "must-not-replace"),
+      cookie(name: "overflow"),
+    ], from: request, now: now)) { error in
+      XCTAssertEqual(error as? PrivateSessionCookieStore.StorageError, .limitExceeded)
+    }
+    let retained = try jar.cookies(for: request, now: now)
+    XCTAssertEqual(retained.count, StagedCookieJar.maxCookies)
+    XCTAssertEqual(retained.first { $0.name == "cookie-0" }?.value, "synthetic-session")
+    try jar.receive([
+      cookie(name: "cookie-0", expires: now.addingTimeInterval(-1)),
+      cookie(name: "replacement"),
+    ], from: request, now: now)
+    XCTAssertEqual(try jar.cookies(for: request, now: now).count, StagedCookieJar.maxCookies)
+  }
+
+  func testStagedSequentialAggregateByteLimitIncludesNamesDomainsAndPaths() throws {
+    var jar = try StagedCookieJar(authOrigin: backend)
+    let now = Date()
+    var bytes = 0
+    for index in 0..<16 {
+      let name = "cookie-\(index)"
+      let value = String(repeating: "a", count: 4000)
+      try jar.receive([cookie(name: name, value: value)], from: request, now: now)
+      bytes += name.utf8.count + value.utf8.count + "auth.example.test".utf8.count + 1
+    }
+    let name = "last"
+    let overhead = name.utf8.count + "auth.example.test".utf8.count + 1
+    let value = String(repeating: "b", count: StagedCookieJar.maxBytes - bytes - overhead)
+    try jar.receive([
+      cookie(name: name, value: value)
+    ], from: request, now: now)
+    XCTAssertThrowsError(try jar.receive([
+      cookie(name: name, value: value + "b")
+    ], from: request, now: now)) { error in
+      XCTAssertEqual(error as? PrivateSessionCookieStore.StorageError, .limitExceeded)
+    }
+    let retained = try jar.cookies(for: request, now: now)
+    XCTAssertEqual(retained.count, 17)
+    XCTAssertEqual(retained.first { $0.name == name }?.value, value)
+  }
+
   func testStagedCookieJarEnforcesSecureHttpOnlyOriginPathAndExpiry() throws {
     XCTAssertThrowsError(try StagedCookieJar(authOrigin: URL(string: "http://auth.example.test")!)) { error in
       XCTAssertEqual(error as? PrivateSessionCookieStore.StorageError, .invalidScope)

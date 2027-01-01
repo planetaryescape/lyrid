@@ -20,6 +20,7 @@ public actor AuthTransportEngine {
   private static let maxPendingRequests = 8
   private static let maxStagedAttempts = 8
   private static let maxRetiredAttempts = 64
+  private static let maxIdentifierBytes = 256
 
   private struct StagedAttempt {
     let token: UUID
@@ -31,7 +32,7 @@ public actor AuthTransportEngine {
 
   private struct Container {
     let authBase: String
-    let cookies: PrivateSessionCookieStore
+    let cookies: any PrivateSessionCookieStorage
     var tail: Task<Void, Never>
     var requests: [String: Task<PrivateAuthResponse, Error>] = [:]
     var stagedAttempts: [String: StagedAttempt] = [:]
@@ -47,14 +48,17 @@ public actor AuthTransportEngine {
   private var invalidated = false
   private let protocolClasses: [AnyClass]
   private let keychain: any PrivateSessionKeychainClient
+  private let cookieStoreFactory: (@Sendable (URL, String) throws -> any PrivateSessionCookieStorage)?
   private var runningRequests: Set<String> = []
 
   public init(
     protocolClasses: [AnyClass] = [],
-    keychain: any PrivateSessionKeychainClient = SecurityPrivateSessionKeychainClient()
+    keychain: any PrivateSessionKeychainClient = SecurityPrivateSessionKeychainClient(),
+    cookieStoreFactory: (@Sendable (URL, String) throws -> any PrivateSessionCookieStorage)? = nil
   ) {
     self.protocolClasses = protocolClasses
     self.keychain = keychain
+    self.cookieStoreFactory = cookieStoreFactory
   }
 
   public static func validatedURL(
@@ -106,7 +110,11 @@ public actor AuthTransportEngine {
     requestId: String, attemptId: String, serverOrigin: String, sessionHandle: String,
     authBase: String, url: String, method: String, body: String?
   ) async throws -> PrivateAuthResponse {
-    guard !attemptId.isEmpty else { throw AuthTransportFailure.invalidRequest }
+    guard !attemptId.isEmpty, attemptId.utf8.count <= Self.maxIdentifierBytes,
+      requestId.utf8.count <= Self.maxIdentifierBytes,
+      !sessionHandle.contains("\n"), sessionHandle.utf8.count <= Self.maxIdentifierBytes,
+      serverOrigin.utf8.count <= 2048, authBase.utf8.count <= 2048
+    else { throw AuthTransportFailure.invalidRequest }
     return try await performSend(
       requestId: requestId, attemptId: attemptId, serverOrigin: serverOrigin,
       sessionHandle: sessionHandle, authBase: authBase, url: url, method: method, body: body
@@ -216,6 +224,8 @@ public actor AuthTransportEngine {
             try self.containers[key]?.stagedAttempts[attemptId]?.jar.receive(
               received, from: target, now: Date()
             )
+          } catch PrivateSessionCookieStore.StorageError.limitExceeded {
+            throw AuthTransportFailure.responseTooLarge
           } catch { throw AuthTransportFailure.invalidRequest }
         } else {
           do { try await cookies.receive(received, from: target, now: Date()) }
@@ -292,10 +302,10 @@ public actor AuthTransportEngine {
         live.token == attemptToken
       else { throw AuthTransportFailure.cancelled }
       let jar = live.jar
-      self.containers[key]?.stagedAttempts.removeValue(forKey: attemptId)
-      self.retireAttempt(attemptId, for: key)
       do { try await cookies.replace(with: jar, now: Date()) }
-      catch { throw AuthTransportFailure.storage }
+      catch PrivateSessionCookieStore.StorageError.cancelled {
+        throw AuthTransportFailure.cancelled
+      } catch { throw AuthTransportFailure.storage }
     }
     attempt.commitTask = commit
     container.stagedAttempts[attemptId] = attempt
@@ -311,27 +321,30 @@ public actor AuthTransportEngine {
   public func discardStagedCredentials(
     attemptId: String?, serverOrigin: String, sessionHandle: String, authBase: String
   ) async {
-    guard !serverOrigin.isEmpty, !sessionHandle.isEmpty else { return }
+    guard !serverOrigin.isEmpty, !sessionHandle.isEmpty,
+      sessionHandle.utf8.count <= Self.maxIdentifierBytes,
+      serverOrigin.utf8.count <= 2048, authBase.utf8.count <= 2048
+    else { return }
     let key = serverOrigin + "\n" + sessionHandle
+    guard var container = containers[key], container.authBase == authBase else { return }
     if let attemptId {
-      guard !attemptId.isEmpty else { return }
+      guard !attemptId.isEmpty, attemptId.utf8.count <= Self.maxIdentifierBytes else { return }
       retireAttempt(attemptId, for: key)
     }
-    guard var container = containers[key], container.authBase == authBase else { return }
     var pending: [Task<PrivateAuthResponse, Error>] = []
-    if let attemptId {
-      if let attempt = container.stagedAttempts.removeValue(forKey: attemptId) {
-        pending.append(contentsOf: cancelStagedAttempt(attempt, containerKey: key))
+    var commits: [Task<Void, Error>] = []
+    for (id, attempt) in container.stagedAttempts where attemptId == nil || id == attemptId {
+      retireAttempt(id, for: key)
+      pending.append(contentsOf: cancelStagedAttempt(attempt, containerKey: key))
+      if let commit = attempt.commitTask {
+        commits.append(commit)
+      } else {
+        container.stagedAttempts.removeValue(forKey: id)
       }
-    } else {
-      for (id, attempt) in container.stagedAttempts {
-        retireAttempt(id, for: key)
-        pending.append(contentsOf: cancelStagedAttempt(attempt, containerKey: key))
-      }
-      container.stagedAttempts.removeAll()
     }
     containers[key] = container
     for operation in pending { _ = await operation.result }
+    for commit in commits { _ = await commit.result }
   }
 
   public func cancel(requestId: String) async {
@@ -369,7 +382,7 @@ public actor AuthTransportEngine {
       retireAttempt(id, for: key)
       stagedPending.append(contentsOf: cancelStagedAttempt(attempt, containerKey: key))
     }
-    container.stagedAttempts.removeAll()
+    container.stagedAttempts = container.stagedAttempts.filter { $0.value.commitTask != nil }
     let predecessor = container.tail
     let cookies = container.cookies
     let clearing = Task {
@@ -414,7 +427,7 @@ public actor AuthTransportEngine {
     do {
       let container = Container(
         authBase: authBase,
-        cookies: try PrivateSessionCookieStore(
+        cookies: try cookieStoreFactory?(origin, sessionHandle) ?? PrivateSessionCookieStore(
           serverOrigin: origin, sessionHandle: sessionHandle, authOrigin: origin,
           keychain: keychain
         ), tail: Task {}
