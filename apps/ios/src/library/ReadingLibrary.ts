@@ -20,10 +20,14 @@ import {
 } from "../story/StoryCodec";
 import { StoryId } from "../story/SwiftPrimitives";
 import { ArticleAccess, BookUnitAccess } from "../sync/NoteAccess";
-import { reconcileParagraphNote } from "../sync/ParagraphNoteReconciliation";
+import {
+  acknowledgeParagraphNote,
+  reconcileParagraphNote,
+  type ParagraphNoteAcknowledgement,
+} from "../sync/ParagraphNoteReconciliation";
 import {
   AccountEpoch,
-  type AccountParagraphNoteAction,
+  type AcknowledgeAccountParagraphNoteInput,
   type AccountLibrarySnapshot,
   type AccountStoryDocument,
   applyParagraphNote,
@@ -32,6 +36,7 @@ import {
   holdingOnlyItsOwnWords,
   type LibraryEvent,
   LibraryInvalidAnchor,
+  LibraryNoteReconciliationRequired,
   type LibraryLoadError,
   type LibraryOpenError,
   LibraryStoryNotFound,
@@ -58,6 +63,7 @@ import {
   type LibraryPersistenceInterface,
   StoreRevision,
 } from "./LibraryPersistence";
+import { makeLibraryNoteReceipts } from "./LibraryNoteReceipts";
 
 const EVENT_BUFFER_CAPACITY = 64;
 const isStoreRevision = Schema.is(StoreRevision);
@@ -88,6 +94,7 @@ interface LibraryRuntime {
   readonly writeLock: Semaphore.Semaphore;
   readonly events: PubSub.PubSub<LibraryEvent>;
   readonly visibility: Ref.Ref<AccountVisibility>;
+  readonly noteReceipts: ReturnType<typeof makeLibraryNoteReceipts>;
 }
 
 interface AccountVisibility {
@@ -113,6 +120,13 @@ export interface ReadingLibraryInterface {
     account: LocalAccountKey,
     input: PrepareAccountParagraphNoteInput,
   ) => Effect.Effect<PreparedAccountParagraphNote, SaveNoteError>;
+  readonly acknowledgeAccountParagraphNote: (
+    account: LocalAccountKey,
+    input: AcknowledgeAccountParagraphNoteInput,
+  ) => Effect.Effect<
+    PreparedAccountParagraphNote,
+    SaveNoteError | LibraryNoteReconciliationRequired
+  >;
   readonly unsentChanges: (
     account: LocalAccountKey,
   ) => Effect.Effect<UnsentLibraryChanges, LibraryLoadError>;
@@ -164,6 +178,7 @@ const runActivate = Effect.fn("ReadingLibrary.activate")(function* (
   rt: LibraryRuntime,
   account: LocalAccountKey | null,
 ) {
+  rt.noteReceipts.clear();
   yield* Ref.update(rt.visibility, (current) => ({
     account,
     epoch: AccountEpoch.make(current.epoch + 1),
@@ -276,6 +291,7 @@ const failClosed = Effect.fnUntraced(function* (
   rt: LibraryRuntime,
   error: LibraryPersistenceError,
 ) {
+  rt.noteReceipts.clear();
   yield* Ref.set(rt.stateRef, { _tag: "Failed", error });
   yield* PubSub.publish(rt.events, {
     _tag: "LoadFailed",
@@ -330,6 +346,7 @@ const commitLoadedState = Effect.fnUntraced(function* (
 const loadUnderLock = Effect.fn("ReadingLibrary.load")(function* (
   rt: LibraryRuntime,
 ) {
+  rt.noteReceipts.clear();
   return yield* Effect.gen(function* () {
     const snapshot = yield* rt.persistence.read;
     if (!isStoreRevision(snapshot.revision)) {
@@ -444,6 +461,7 @@ const runList = Effect.fn("ReadingLibrary.list")(function* (
 const runReload = Effect.fn("ReadingLibrary.reload")(function* (
   rt: LibraryRuntime,
 ) {
+  rt.noteReceipts.clear();
   const state = yield* rt.writeLock.withPermits(1)(loadUnderLock(rt));
   return projectSnapshot(state);
 });
@@ -616,7 +634,10 @@ const runSaveAccountNote = Effect.fn("ReadingLibrary.saveAccountNote")(
 const accountNoteTarget = Effect.fnUntraced(function* (
   state: LoadedLibraryState,
   account: LocalAccountKey,
-  input: PrepareAccountParagraphNoteInput,
+  input: Pick<
+    PrepareAccountParagraphNoteInput,
+    "storyId" | "paragraphIndex" | "scope"
+  >,
 ) {
   const entry = state.entries.get(input.storyId.toLowerCase());
   if (entry === undefined || entry.twin || entry.story.accountID !== account) {
@@ -626,7 +647,6 @@ const accountNoteTarget = Effect.fnUntraced(function* (
   const unit = "unitIndex" in input.scope ? input.scope.unitIndex : undefined;
   const unitKey = "unitIndex" in input.scope ? input.scope.unitKey : undefined;
   if (
-    entry.generation !== input.expectedGeneration ||
     sync === undefined ||
     sync.article !== input.scope.articleId ||
     sync.unit !== unit ||
@@ -673,6 +693,9 @@ const runPrepareAccountParagraphNote = Effect.fn(
       const state = yield* ensureLoadedUnderLock(rt);
       yield* checkVisibility(rt, visibility);
       const target = yield* accountNoteTarget(state, account, scopedInput);
+      if (target.entry.generation !== input.expectedGeneration) {
+        return yield* new LibraryPersistenceError({ reason: "stale_commit" });
+      }
       const unit = "unitIndex" in scope ? scope.unitIndex : undefined;
       if (
         input.rows.some(
@@ -684,6 +707,7 @@ const runPrepareAccountParagraphNote = Effect.fn(
       const rows = input.rows.map((row) =>
         Struct.omit(row, ["articleId", "unitIndex"]),
       );
+      rt.noteReceipts.forget(target.story.id, input.paragraphIndex);
       const decision = reconcileParagraphNote(
         target.story,
         input.paragraphIndex,
@@ -699,36 +723,111 @@ const runPrepareAccountParagraphNote = Effect.fn(
         input.paragraphIndex,
         visibility,
       );
-      const current = yield* ensureLoadedUnderLock(rt);
-      const committed = yield* accountNoteTarget(current, account, {
-        ...scopedInput,
-        expectedGeneration: saved.generation,
-      });
       yield* checkVisibility(rt, visibility);
-      const action = Match.value(decision).pipe(
-        Match.tagsExhaustive({
-          Create: (value): AccountParagraphNoteAction => ({
-            ...Struct.omit(value, ["story", "rows", "paragraph"]),
-            earlier: [...value.earlier],
-            selectedText: committed.quote,
-          }),
-          Update: (value): AccountParagraphNoteAction =>
-            Struct.omit(value, ["story", "rows", "paragraph"]),
-          Remove: (value): AccountParagraphNoteAction =>
-            Struct.omit(value, ["story", "rows", "paragraph"]),
-          Settled: (): AccountParagraphNoteAction => ({ _tag: "Settled" }),
-          Pending: (): AccountParagraphNoteAction => ({ _tag: "Pending" }),
-          Uncertain: (): AccountParagraphNoteAction => ({ _tag: "Uncertain" }),
-          Unplaced: (): AccountParagraphNoteAction => ({ _tag: "Unplaced" }),
-        }),
-      );
       return {
         ...saved,
-        storyId: committed.entry.story.id,
+        storyId: target.story.id,
         paragraphIndex: input.paragraphIndex,
         accountEpoch: visibility.epoch,
         scope,
-        action,
+        ...rt.noteReceipts.issue(
+          account,
+          visibility.epoch,
+          target.story.id,
+          scope,
+          target.quote,
+          decision,
+        ),
+      };
+    }),
+  );
+});
+
+const runAcknowledgeAccountParagraphNote = Effect.fn(
+  "ReadingLibrary.acknowledgeAccountParagraphNote",
+)(function* (
+  rt: LibraryRuntime,
+  account: LocalAccountKey,
+  input: AcknowledgeAccountParagraphNoteInput,
+): Effect.fn.Return<
+  PreparedAccountParagraphNote,
+  SaveNoteError | LibraryNoteReconciliationRequired
+> {
+  const visibility = yield* accountVisibility(rt, account);
+  return yield* rt.writeLock.withPermits(1)(
+    Effect.gen(function* () {
+      yield* checkVisibility(rt, visibility);
+      const sent = rt.noteReceipts.get(input.receipt);
+      if (
+        sent === undefined ||
+        sent.account !== account ||
+        sent.epoch !== visibility.epoch
+      ) {
+        return yield* new LibraryNoteReconciliationRequired();
+      }
+      rt.noteReceipts.forget(sent.storyId, sent.decision.paragraph);
+      const state = yield* ensureLoadedUnderLock(rt);
+      yield* checkVisibility(rt, visibility);
+      const paragraphIndex = sent.decision.paragraph;
+      const target = yield* accountNoteTarget(state, account, {
+        storyId: sent.storyId,
+        paragraphIndex,
+        scope: sent.scope,
+      });
+      if (target.quote !== sent.quote) {
+        return yield* new LibraryNoteReconciliationRequired();
+      }
+      const acknowledgement = Match.value(sent.decision).pipe(
+        Match.tagsExhaustive({
+          Create: (decision): ParagraphNoteAcknowledgement | undefined =>
+            input.outcome._tag === "Created"
+              ? { ...input.outcome, decision }
+              : undefined,
+          Update: (decision): ParagraphNoteAcknowledgement | undefined =>
+            input.outcome._tag === "Updated"
+              ? { _tag: "Updated", decision }
+              : undefined,
+          Remove: (decision): ParagraphNoteAcknowledgement | undefined =>
+            input.outcome._tag === "Removed"
+              ? { _tag: "Removed", decision }
+              : undefined,
+        }),
+      );
+      if (acknowledgement === undefined) {
+        return yield* new LibraryNoteReconciliationRequired();
+      }
+      const decision = acknowledgeParagraphNote(target.story, acknowledgement);
+      if (
+        decision.story === target.story ||
+        (decision._tag === "Create" &&
+          sent.decision._tag === "Create" &&
+          decision.clientKey === sent.decision.clientKey)
+      ) {
+        return yield* new LibraryNoteReconciliationRequired();
+      }
+      const saved = yield* commitNoteStory(
+        rt,
+        state,
+        target.entry,
+        holdingOnlyItsOwnWords(decision.story),
+        paragraphIndex,
+        visibility,
+      );
+      yield* checkVisibility(rt, visibility);
+      return {
+        ...saved,
+        storyId: sent.storyId,
+        paragraphIndex,
+        accountEpoch: visibility.epoch,
+        scope: sent.scope,
+        ...rt.noteReceipts.issue(
+          account,
+          visibility.epoch,
+          sent.storyId,
+          sent.scope,
+          target.quote,
+          decision,
+        ),
       };
     }),
   );
@@ -760,7 +859,11 @@ export const ReadingLibraryLive: Layer.Layer<
       writeLock,
       events,
       visibility,
+      noteReceipts: makeLibraryNoteReceipts(),
     };
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => rt.noteReceipts.clear()),
+    );
 
     return ReadingLibrary.of({
       activate: (account) => runActivate(rt, account),
@@ -770,6 +873,8 @@ export const ReadingLibraryLive: Layer.Layer<
         runSaveAccountNote(rt, account, input),
       prepareAccountParagraphNote: (account, input) =>
         runPrepareAccountParagraphNote(rt, account, input),
+      acknowledgeAccountParagraphNote: (account, input) =>
+        runAcknowledgeAccountParagraphNote(rt, account, input),
       unsentChanges: (account) => runUnsentChanges(rt, account),
       list: runList(rt),
       reload: runReload(rt),
