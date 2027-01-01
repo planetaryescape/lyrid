@@ -98,20 +98,30 @@ export function reconcileParagraphNote(
   if (quote === undefined) return { ...context, _tag: "Unplaced" };
   const index = String(paragraph);
   const attempted = story.sync.sendingNotes?.[index];
-  const key = story.sync.noteKeys?.[index];
+  const key = story.sync.noteKeys?.[index]?.toUpperCase();
   const tries =
     story.sync.noteTries?.[index] ??
     (attempted === undefined ? [] : [attempted]);
+  const canAdopt = (candidate: NoteRow): boolean => {
+    if (key === undefined) {
+      return (
+        candidate.clientKey === undefined ||
+        candidate._id === story.sync.noteIDs[index]
+      );
+    }
+    return (
+      candidate.clientKey === key ||
+      (candidate.clientKey === undefined &&
+        candidate._id !== story.sync.noteIDs[index])
+    );
+  };
   let sync = story.sync;
   if (attempted !== undefined || key !== undefined) {
     const accepted =
-      rows.find(
-        (row) => key !== undefined && row.clientKey === key.toUpperCase(),
-      ) ??
+      rows.find((row) => key !== undefined && row.clientKey === key) ??
       rows.find(
         (row) =>
-          (key === undefined ||
-            (row.clientKey === undefined && row._id !== sync.noteIDs[index])) &&
+          canAdopt(row) &&
           attempted !== undefined &&
           row.selectedText === quote &&
           row.contentPlain === attempted &&
@@ -160,6 +170,7 @@ export function reconcileParagraphNote(
   if (local !== undefined) {
     const existing = rows.find(
       (candidate) =>
+        canAdopt(candidate) &&
         candidate.selectedText === quote &&
         candidate.contentPlain === local &&
         candidate.content === noteHTML(local),
