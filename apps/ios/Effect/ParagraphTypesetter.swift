@@ -139,17 +139,26 @@ public enum ParagraphTypesetter {
     color(for: theme, \.muted)
   }
 
-  static func markTint(_ name: String) -> UIColor {
+  static func markTint(_ name: String, for theme: ParagraphTheme) -> UIColor {
     switch name {
-    case "green": dynamicHex(light: 0x78C870, lightAlpha: 0.4, dark: 0x78C870, darkAlpha: 0.26)
-    case "blue": dynamicHex(light: 0x6EA5F0, lightAlpha: 0.38, dark: 0x6EA5F0, darkAlpha: 0.28)
-    case "pink": dynamicHex(light: 0xF082B4, lightAlpha: 0.36, dark: 0xF082B4, darkAlpha: 0.26)
-    case "purple": dynamicHex(light: 0xAA82DC, lightAlpha: 0.36, dark: 0xAA82DC, darkAlpha: 0.26)
-    case "cobalt": dynamicHex(light: 0x3B63D9, lightAlpha: 1, dark: 0x7D9CF5, darkAlpha: 1)
-    case "vermilion": dynamicHex(light: 0xD1492B, lightAlpha: 1, dark: 0xEC7556, darkAlpha: 1)
-    case "forest": dynamicHex(light: 0x2F7D47, lightAlpha: 1, dark: 0x62B07A, darkAlpha: 1)
-    case "graphite": dynamicHex(light: 0x555555, lightAlpha: 1, dark: 0xB5B0AB, darkAlpha: 1)
-    default: dynamicHex(light: 0xF6CD48, lightAlpha: 0.45, dark: 0xF6CD48, darkAlpha: 0.26)
+    case "green":
+      themedHex(theme: theme, light: 0x78C870, lightAlpha: 0.4, dark: 0x78C870, darkAlpha: 0.26)
+    case "blue":
+      themedHex(theme: theme, light: 0x6EA5F0, lightAlpha: 0.38, dark: 0x6EA5F0, darkAlpha: 0.28)
+    case "pink":
+      themedHex(theme: theme, light: 0xF082B4, lightAlpha: 0.36, dark: 0xF082B4, darkAlpha: 0.26)
+    case "purple":
+      themedHex(theme: theme, light: 0xAA82DC, lightAlpha: 0.36, dark: 0xAA82DC, darkAlpha: 0.26)
+    case "cobalt":
+      themedHex(theme: theme, light: 0x3B63D9, lightAlpha: 1, dark: 0x7D9CF5, darkAlpha: 1)
+    case "vermilion":
+      themedHex(theme: theme, light: 0xD1492B, lightAlpha: 1, dark: 0xEC7556, darkAlpha: 1)
+    case "forest":
+      themedHex(theme: theme, light: 0x2F7D47, lightAlpha: 1, dark: 0x62B07A, darkAlpha: 1)
+    case "graphite":
+      themedHex(theme: theme, light: 0x555555, lightAlpha: 1, dark: 0xB5B0AB, darkAlpha: 1)
+    default:
+      themedHex(theme: theme, light: 0xF6CD48, lightAlpha: 0.45, dark: 0xF6CD48, darkAlpha: 0.26)
     }
   }
 
@@ -171,7 +180,8 @@ public enum ParagraphTypesetter {
       bold: false,
       italic: false,
       code: false,
-      raisedOrLowered: false
+      raisedOrLowered: false,
+      legibilityWeight: traitCollection.legibilityWeight
     )
     let baseColor = foregroundColor(for: config.block, theme: config.theme)
     let paragraphStyle = makeParagraphStyle(
@@ -202,7 +212,8 @@ public enum ParagraphTypesetter {
           bold: span.bold,
           italic: span.italic,
           code: span.code,
-          raisedOrLowered: span.raised || span.lowered
+          raisedOrLowered: span.raised || span.lowered,
+          legibilityWeight: traitCollection.legibilityWeight
         )
       ]
       if span.code && config.block != .code {
@@ -224,14 +235,14 @@ public enum ParagraphTypesetter {
     }
 
     if config.wash && whole.length > 0 {
-      body.addAttribute(.backgroundColor, value: markTint("yellow"), range: whole)
+      body.addAttribute(.backgroundColor, value: markTint("yellow", for: config.theme), range: whole)
     }
 
     for mark in config.marks {
       guard mark.length > 0,
         let range = validatedUTF16Range(location: mark.start, length: mark.length, in: config.text)
       else { continue }
-      let tint = markTint(mark.color)
+      let tint = markTint(mark.color, for: config.theme)
       switch mark.kind {
       case .highlight:
         body.addAttribute(.backgroundColor, value: tint, range: range)
@@ -282,11 +293,19 @@ public enum ParagraphTypesetter {
     bold: Bool,
     italic: Bool,
     code: Bool,
-    raisedOrLowered: Bool
+    raisedOrLowered: Bool,
+    legibilityWeight: UILegibilityWeight
   ) -> UIFont {
     let height = size * scale * (raisedOrLowered ? 0.7 : 1.0)
+    let prefersBold = legibilityWeight == .bold
     if code || block == .code {
-      return .monospacedSystemFont(ofSize: height * 0.94, weight: bold ? .semibold : .regular)
+      let weight: UIFont.Weight =
+        switch (bold, prefersBold) {
+        case (true, true): .bold
+        case (true, false), (false, true): .semibold
+        case (false, false): .regular
+        }
+      return .monospacedSystemFont(ofSize: height * 0.94, weight: weight)
     }
     var resolvedBold = bold
     var resolvedItalic = italic
@@ -300,9 +319,16 @@ public enum ParagraphTypesetter {
     case .body, .item, .code, .caption:
       break
     }
+    let fontWeight: UIFont.Weight =
+      switch (resolvedBold, prefersBold) {
+      case (true, true): .heavy
+      case (true, false): .bold
+      case (false, true): .semibold
+      case (false, false): .regular
+      }
     let baseDescriptor = UIFont.systemFont(
       ofSize: height,
-      weight: resolvedBold ? .bold : .regular
+      weight: fontWeight
     ).fontDescriptor
     let designDescriptor: UIFontDescriptor =
       switch typeface {
@@ -355,15 +381,23 @@ public enum ParagraphTypesetter {
     }
   }
 
-  private static func dynamicHex(
+  private static func themedHex(
+    theme: ParagraphTheme,
     light: UInt32,
     lightAlpha: CGFloat,
     dark: UInt32,
     darkAlpha: CGFloat
   ) -> UIColor {
-    UIColor { traits in
-      let isDark = traits.userInterfaceStyle == .dark
-      return hexColor(isDark ? dark : light, alpha: isDark ? darkAlpha : lightAlpha)
+    switch theme {
+    case .paper, .sepia, .snow:
+      return hexColor(light, alpha: lightAlpha)
+    case .dusk, .night, .ink:
+      return hexColor(dark, alpha: darkAlpha)
+    case .auto:
+      return UIColor { traits in
+        let isDark = traits.userInterfaceStyle == .dark
+        return hexColor(isDark ? dark : light, alpha: isDark ? darkAlpha : lightAlpha)
+      }
     }
   }
 
@@ -441,6 +475,7 @@ final class EffectParagraphLayoutCache {
     let config: ParagraphRenderConfig
     let width: CGFloat
     let contentSizeCategory: UIContentSizeCategory
+    let legibilityWeight: UILegibilityWeight
   }
 
   private var entries: [Key: CGFloat] = [:]

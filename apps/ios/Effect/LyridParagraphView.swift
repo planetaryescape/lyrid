@@ -72,7 +72,7 @@ public final class LyridParagraphView: UIView, EffectUIHostedView, UITextViewDel
     isAccessibilityElement = false
     attachTextViewIfNeeded()
     traitRegistration = registerForTraitChanges(
-      [UITraitPreferredContentSizeCategory.self, UITraitUserInterfaceStyle.self]
+      [UITraitPreferredContentSizeCategory.self, UITraitLegibilityWeight.self]
     ) { (self: LyridParagraphView, previous: UITraitCollection) in
       self.handleTraitChange(previous: previous)
     }
@@ -237,7 +237,10 @@ public final class LyridParagraphView: UIView, EffectUIHostedView, UITextViewDel
         in: config.text
       )
     else { return }
-    if lastEmittedSelection == nil && valid.length == 0 {
+    if valid.length == 0 {
+      guard lastEmittedSelection != nil else { return }
+      lastEmittedSelection = nil
+      emit("selectionChanged", extra: ["start": valid.location, "length": 0])
       return
     }
     guard lastEmittedSelection != valid else { return }
@@ -293,17 +296,17 @@ public final class LyridParagraphView: UIView, EffectUIHostedView, UITextViewDel
   private func handleTraitChange(previous: UITraitCollection) {
     let categoryChanged =
       previous.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory
-    let styleChanged = previous.userInterfaceStyle != traitCollection.userInterfaceStyle
-    guard categoryChanged || styleChanged else { return }
-    applyRenderedContent()
-    if categoryChanged {
-      needsHeightRemeasure = true
-      updateMeasuredHeight(notifyHostIfChanged: true)
-    }
+    let weightChanged = previous.legibilityWeight != traitCollection.legibilityWeight
+    guard categoryChanged || weightChanged else { return }
+    applyRenderedContent(preserveSelection: true)
+    needsHeightRemeasure = true
+    updateMeasuredHeight(notifyHostIfChanged: true)
   }
 
-  private func applyRenderedContent() {
+  private func applyRenderedContent(preserveSelection: Bool = false) {
     guard let textView else { return }
+    let previousSelection =
+      preserveSelection ? textView.selectedRange : NSRange(location: 0, length: 0)
     isUpdatingContent = true
     defer { isUpdatingContent = false }
     textView.linkTextAttributes = [
@@ -314,7 +317,7 @@ public final class LyridParagraphView: UIView, EffectUIHostedView, UITextViewDel
       for: config,
       traitCollection: traitCollection
     )
-    textView.selectedRange = NSRange(location: 0, length: 0)
+    textView.selectedRange = previousSelection
   }
 
   private func applyAccessibility() {
@@ -364,7 +367,8 @@ public final class LyridParagraphView: UIView, EffectUIHostedView, UITextViewDel
     let key = EffectParagraphLayoutCache.Key(
       config: config,
       width: roundedWidth,
-      contentSizeCategory: traitCollection.preferredContentSizeCategory
+      contentSizeCategory: traitCollection.preferredContentSizeCategory,
+      legibilityWeight: traitCollection.legibilityWeight
     )
     if let cached = EffectParagraphLayoutCache.shared.height(for: key) {
       return cached
@@ -384,28 +388,38 @@ public final class LyridParagraphView: UIView, EffectUIHostedView, UITextViewDel
     return ceil(max(0, fitted.height))
   }
 
+  /// Reports whether `point` (in this view's coordinate space) hits a rendered link.
+  public func hasLink(at point: CGPoint) -> Bool {
+    guard let textView else { return false }
+    let localPoint = convert(point, to: textView)
+    guard let position = textView.closestPosition(to: localPoint) else { return false }
+    let range =
+      textView.tokenizer.rangeEnclosingPosition(
+        position,
+        with: .character,
+        inDirection: .layout(.left)
+      )
+      ?? textView.tokenizer.rangeEnclosingPosition(
+        position,
+        with: .character,
+        inDirection: .layout(.right)
+      )
+    guard let range,
+      textView.firstRect(for: range).insetBy(dx: -8, dy: -8).contains(localPoint)
+    else { return false }
+    let index = textView.offset(from: textView.beginningOfDocument, to: range.start)
+    guard index >= 0, index < textView.attributedText.length else { return false }
+    return textView.attributedText.attribute(.link, at: index, effectiveRange: nil) != nil
+  }
+
   @objc private func handleTap(_ tap: UITapGestureRecognizer) {
     guard let textView, textView.selectedRange.length == 0,
-      !isPointOnLink(tap.location(in: textView), in: textView)
+      !hasLink(at: tap.location(in: self))
     else { return }
     if textView.isFirstResponder {
       textView.resignFirstResponder()
     }
     emit("openMargin")
-  }
-
-  private func isPointOnLink(_ point: CGPoint, in textView: UITextView) -> Bool {
-    guard let position = textView.closestPosition(to: point),
-      let range = textView.tokenizer.rangeEnclosingPosition(
-        position,
-        with: .character,
-        inDirection: .layout(.left)
-      ),
-      textView.firstRect(for: range).insetBy(dx: -8, dy: -8).contains(point)
-    else { return false }
-    let index = textView.offset(from: textView.beginningOfDocument, to: range.start)
-    guard index >= 0, index < textView.attributedText.length else { return false }
-    return textView.attributedText.attribute(.link, at: index, effectiveRange: nil) != nil
   }
 
   private func emit(_ name: String, extra: [String: Any] = [:]) {

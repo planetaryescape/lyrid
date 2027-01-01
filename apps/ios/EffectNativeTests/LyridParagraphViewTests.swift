@@ -298,11 +298,19 @@ final class LyridParagraphViewTests: XCTestCase {
     XCTAssertEqual(events.last?.1["start"] as? Int, 9)
     XCTAssertEqual(events.last?.1["length"] as? Int, 14)
 
-    // Clear selection command resets selection and notifies with length 0.
+    // Clear selection command resets selection and notifies once with length 0.
     view.command("clearSelection", [])
     view.textViewDidChangeSelection(textView)
     XCTAssertEqual(events.last?.0, "selectionChanged")
     XCTAssertEqual(events.last?.1["length"] as? Int, 0)
+
+    // Subsequent zero-length caret moves stay suppressed after the first clear.
+    let countAfterClear = events.count
+    textView.selectedRange = NSRange(location: 3, length: 0)
+    view.textViewDidChangeSelection(textView)
+    textView.selectedRange = NSRange(location: 12, length: 0)
+    view.textViewDidChangeSelection(textView)
+    XCTAssertEqual(events.count, countAfterClear)
 
     // Link activation enforces scheme allowlist.
     XCTAssertFalse(view.activateLink(try XCTUnwrap(URL(string: "javascript:alert(1)"))))
@@ -339,5 +347,141 @@ final class LyridParagraphViewTests: XCTestCase {
     XCTAssertEqual(view.activeTextView?.attributedText.string, emojiParagraph)
     XCTAssertGreaterThan(view.intrinsicContentSize.height, 0)
     view.removeFromSuperview()
+  }
+
+  func testExplicitThemeControlsMarkAndWashContrastIndependentlyOfSystemAppearance() throws {
+    let view = LyridParagraphView(emit: { _, _ in }, invalidateSize: {})
+    let lightTraits = UITraitCollection(userInterfaceStyle: .light)
+    let darkTraits = UITraitCollection(userInterfaceStyle: .dark)
+
+    // Explicit dark theme under OS Light Mode must resolve dark-theme mark tints.
+    view.traitOverrides.userInterfaceStyle = .light
+    view.updateTraitsIfNeeded()
+    view.update([
+      "storyId": richStoryId,
+      "textVersion": 1,
+      "paragraphIndex": 0,
+      "text": emojiParagraph,
+      "theme": "night",
+      "wash": true,
+      "marks": [
+        ["start": 0, "length": 4, "kind": "underline", "color": "graphite"]
+      ],
+    ])
+    let textView = try XCTUnwrap(view.activeTextView)
+    let nightUnderline = try XCTUnwrap(
+      textView.attributedText.attribute(.underlineColor, at: 0, effectiveRange: nil) as? UIColor
+    ).resolvedColor(with: lightTraits)
+    var red: CGFloat = 0
+    var alpha: CGFloat = 0
+    XCTAssertTrue(nightUnderline.getRed(&red, green: nil, blue: nil, alpha: &alpha))
+    XCTAssertEqual(red, CGFloat(0xB5) / 255, accuracy: 0.01)
+
+    let nightWash = try XCTUnwrap(
+      textView.attributedText.attribute(.backgroundColor, at: 0, effectiveRange: nil) as? UIColor
+    ).resolvedColor(with: lightTraits)
+    XCTAssertTrue(nightWash.getRed(&red, green: nil, blue: nil, alpha: &alpha))
+    XCTAssertEqual(alpha, 0.26, accuracy: 0.01)
+
+    // Explicit light theme under OS Dark Mode must resolve light-theme mark tints.
+    view.traitOverrides.userInterfaceStyle = .dark
+    view.updateTraitsIfNeeded()
+    view.update(["theme": "paper"])
+    let paperUnderline = try XCTUnwrap(
+      textView.attributedText.attribute(.underlineColor, at: 0, effectiveRange: nil) as? UIColor
+    ).resolvedColor(with: darkTraits)
+    XCTAssertTrue(paperUnderline.getRed(&red, green: nil, blue: nil, alpha: &alpha))
+    XCTAssertEqual(red, CGFloat(0x55) / 255, accuracy: 0.01)
+
+    let paperWash = try XCTUnwrap(
+      textView.attributedText.attribute(.backgroundColor, at: 0, effectiveRange: nil) as? UIColor
+    ).resolvedColor(with: darkTraits)
+    XCTAssertTrue(paperWash.getRed(&red, green: nil, blue: nil, alpha: &alpha))
+    XCTAssertEqual(alpha, 0.45, accuracy: 0.01)
+
+    // Auto theme still adapts dynamically to the resolved trait collection.
+    view.update(["theme": "auto"])
+    let autoUnderline = try XCTUnwrap(
+      textView.attributedText.attribute(.underlineColor, at: 0, effectiveRange: nil) as? UIColor
+    )
+    XCTAssertTrue(
+      autoUnderline.resolvedColor(with: lightTraits).getRed(&red, green: nil, blue: nil, alpha: nil)
+    )
+    XCTAssertEqual(red, CGFloat(0x55) / 255, accuracy: 0.01)
+    XCTAssertTrue(
+      autoUnderline.resolvedColor(with: darkTraits).getRed(&red, green: nil, blue: nil, alpha: nil)
+    )
+    XCTAssertEqual(red, CGFloat(0xB5) / 255, accuracy: 0.01)
+  }
+
+  func testLinkHitTestingDetectsLinksStartingAtOffsetZero() throws {
+    let view = LyridParagraphView(emit: { _, _ in }, invalidateSize: {})
+    view.update([
+      "storyId": richStoryId,
+      "textVersion": 1,
+      "paragraphIndex": 0,
+      "text": emojiParagraph,
+      "spans": [
+        ["start": 0, "length": 4, "link": "https://example.com/start"]
+      ],
+    ])
+    view.frame = CGRect(x: 0, y: 0, width: 320, height: 100)
+    view.layoutSubviews()
+
+    let textView = try XCTUnwrap(view.activeTextView)
+    textView.layoutManager.ensureLayout(for: textView.textContainer)
+
+    let startCaret = textView.caretRect(for: textView.beginningOfDocument)
+    let leadingPoint = CGPoint(x: startCaret.minX, y: startCaret.midY)
+    XCTAssertTrue(view.hasLink(at: leadingPoint))
+
+    let endPosition = try XCTUnwrap(
+      textView.position(from: textView.beginningOfDocument, offset: 29)
+    )
+    let nonLinkCaret = textView.caretRect(for: endPosition)
+    XCTAssertFalse(view.hasLink(at: CGPoint(x: nonLinkCaret.midX, y: nonLinkCaret.midY)))
+  }
+
+  func testLegibilityWeightReflowsAndAppearanceSwitchPreservesSelection() throws {
+    var invalidations = 0
+    let view = LyridParagraphView(
+      emit: { _, _ in },
+      invalidateSize: { invalidations += 1 }
+    )
+    let wrappedText =
+      "A clear morning across the harbour lets the ferry line up with the stone pier while readers check the tide table beside the rail, watch the wake settle along the wooden pilings, and keep short notes in the margin before the crossing bell rings."
+
+    view.traitOverrides.userInterfaceStyle = .light
+    view.traitOverrides.legibilityWeight = .regular
+    view.updateTraitsIfNeeded()
+    view.update([
+      "storyId": richStoryId,
+      "textVersion": 1,
+      "paragraphIndex": 0,
+      "text": wrappedText,
+      "block": ["kind": "body"],
+      "fontSize": 18,
+    ])
+    view.frame = CGRect(x: 0, y: 0, width: 200, height: 10)
+    view.layoutSubviews()
+
+    let textView = try XCTUnwrap(view.activeTextView)
+    let regularHeight = view.intrinsicContentSize.height
+    let initialSelection = NSRange(location: 8, length: 14)
+    textView.selectedRange = initialSelection
+    view.textViewDidChangeSelection(textView)
+
+    let countBeforeStyleSwitch = invalidations
+    view.traitOverrides.userInterfaceStyle = .dark
+    view.updateTraitsIfNeeded()
+    XCTAssertEqual(textView.selectedRange, initialSelection)
+    XCTAssertEqual(invalidations, countBeforeStyleSwitch)
+
+    view.traitOverrides.legibilityWeight = .bold
+    view.updateTraitsIfNeeded()
+    XCTAssertEqual(textView.selectedRange, initialSelection)
+    let boldHeight = view.intrinsicContentSize.height
+    XCTAssertGreaterThan(boldHeight, regularHeight)
+    XCTAssertEqual(invalidations, countBeforeStyleSwitch + 1)
   }
 }
