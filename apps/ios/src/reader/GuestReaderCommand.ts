@@ -19,10 +19,14 @@ export const GUEST_READER_MISSING_TEXT =
  * Privacy-safe events emitted upward from `GuestReaderScreen`.
  *
  * Host contract:
- * - Observe `DismissGuardChanged`: while `blocked === true`, disable host
- *   interactive swipe-back / dismissal and avoid unmounting `GuestReaderScreen`
- *   until `blocked` returns to `false` so dirty margin note drafts and in-flight
- *   saves are never dropped.
+ * - Observe `DismissGuardChanged`: `blocked` is `true` for the full lifetime of
+ *   an open margin note sheet (loading, clean, dirty, saving, failed, or
+ *   conflicted) and returns to `false` only after `MarginNoteEditor` completes
+ *   its `Closed` lifecycle. While `blocked === true`, subscribe `Router.blocked`,
+ *   disable host interactive swipe-back, and request closure by incrementing
+ *   `GuestReaderScreenProps.closeRequestId` instead of unmounting early.
+ * - Observe `CloseCancelled`: clear any pending host navigation or `Router.Retry`
+ *   token so a cancelled exit is never replayed on a later manual close.
  * - Handle `BackRequested` by popping or navigating back to the guest library.
  * - Handle `NoteSaved` when the host tracks summary indicators outside
  *   `ReadingLibrary.changes`.
@@ -31,6 +35,7 @@ export const GUEST_READER_MISSING_TEXT =
 export const GuestReaderEvents = UiSchema.TaggedEnum({
   BackRequested: { storyId: StoryId },
   DismissGuardChanged: { storyId: StoryId, blocked: Schema.Boolean },
+  CloseCancelled: { storyId: StoryId },
   NoteSaved: {
     storyId: StoryId,
     paragraphIndex: NonNegativeInt,

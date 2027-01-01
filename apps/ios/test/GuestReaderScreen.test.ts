@@ -22,7 +22,10 @@ import {
   type PersistedStoryRow,
   StoreRevision,
 } from "../src/library/LibraryPersistence";
-import { ReadingLibraryLive } from "../src/library/ReadingLibrary";
+import {
+  ReadingLibrary,
+  ReadingLibraryLive,
+} from "../src/library/ReadingLibrary";
 import {
   GuestReaderCommandsLive,
   GuestReaderEvents,
@@ -39,7 +42,7 @@ import {
   encodeStoredStoryRow,
   type Story,
 } from "../src/story/StoryCodec";
-import { StoryId } from "../src/story/SwiftPrimitives";
+import { NonNegativeInt, StoryId } from "../src/story/SwiftPrimitives";
 import { localTelemetry } from "../src/telemetry/Telemetry";
 
 const FIXTURE_BYTES = new Uint8Array(
@@ -169,35 +172,74 @@ function makeSyntheticHarness(extraStories: ReadonlyArray<Story> = []) {
 
 const ReaderHostMessage = UiSchema.TaggedEnum({
   SwitchStory: { storyId: StoryId },
+  BlockedNavigation: { destination: Schema.String },
   ReaderEvent: { event: GuestReaderEvents },
 });
 
 const ReaderHost = Native.component({
-  name: "GuestReaderStoryHost",
+  name: "GuestReaderRouteHost",
   props: Schema.Struct({ storyId: StoryId }),
   model: Schema.Struct({
     storyId: StoryId,
+    closeRequestId: NonNegativeInt,
     dismissBlocked: Schema.Boolean,
+    pendingNavigation: Schema.NullOr(Schema.String),
+    replayedNavigations: Schema.Array(Schema.String),
   }),
   message: ReaderHostMessage,
   restore: false,
 }).make({
   init: ($) => ({
     storyId: $.props.storyId,
+    closeRequestId: 0,
     dismissBlocked: false,
+    pendingNavigation: null,
+    replayedNavigations: [],
   }),
   update: {
     SwitchStory: ($, { storyId }) => $.evolve({ storyId }),
+    BlockedNavigation: ($, { destination }) =>
+      $.evolve({
+        closeRequestId: $.model.closeRequestId + 1,
+        pendingNavigation: destination,
+      }),
     ReaderEvent: ($, { event }) =>
-      event._tag === "DismissGuardChanged"
-        ? $.evolve({ dismissBlocked: event.blocked })
-        : $,
+      GuestReaderEvents.match(event, {
+        DismissGuardChanged: ({ blocked }) => {
+          if (!blocked && $.model.pendingNavigation !== null) {
+            return $.evolve({
+              dismissBlocked: false,
+              pendingNavigation: null,
+              replayedNavigations: [
+                ...$.model.replayedNavigations,
+                $.model.pendingNavigation,
+              ],
+            });
+          }
+          return $.evolve({ dismissBlocked: blocked });
+        },
+        CloseCancelled: () =>
+          $.evolve({
+            storyId: event.storyId,
+            pendingNavigation: null,
+          }),
+        BackRequested: () => $,
+        NoteSaved: () => $,
+        LinkActivated: () => $,
+      }),
   },
   view: (h, model) =>
     h.view.prop("testID", "reader-host").children(
       GuestReaderScreen(h, {
         key: "guest-reader",
-        props: { storyId: model.storyId, canGoBack: true },
+        props:
+          model.closeRequestId > 0
+            ? {
+                storyId: model.storyId,
+                canGoBack: true,
+                closeRequestId: model.closeRequestId,
+              }
+            : { storyId: model.storyId, canGoBack: true },
         onEmit: (event) => ReaderHostMessage.ReaderEvent({ event }),
       }),
     ),
@@ -205,7 +247,7 @@ const ReaderHost = Native.component({
 
 describe("GuestReaderScreen (Scene)", () => {
   it.effect(
-    "drives load retry, block framing, UTF-16 marks, stale-event fencing, and dismissal guards through the rendered view",
+    "drives retry, paper theme, block framing, UTF-16 marks, stale fencing, clean-editor remount, and CloseCancelled guards",
     () =>
       Effect.gen(function* () {
         const harness = yield* makeSyntheticHarness();
@@ -213,6 +255,7 @@ describe("GuestReaderScreen (Scene)", () => {
           harness.ferryDocument,
           {
             paragraphs: [...harness.ferryDocument.paragraphs, "Green"],
+            notes: { ...harness.ferryDocument.notes, "0": "" },
             looks: {
               ...harness.ferryDocument.looks,
               "7": {
@@ -268,7 +311,6 @@ describe("GuestReaderScreen (Scene)", () => {
           .expect(Locator.testId("guest-reader-retrying-indicator"))
           .toExist();
 
-        // Retry button is disabled while reload is in flight.
         expect(() =>
           scene.fire(Locator.testId("guest-reader-retry"), "activate", {}),
         ).toThrow(/nothing handles "activate"/);
@@ -287,6 +329,9 @@ describe("GuestReaderScreen (Scene)", () => {
           .toHaveText("The Ferry at Dawn")
           .expect(Locator.testId("guest-reader-source"))
           .toHaveText("Synthetic Fixture Author")
+          // Empty note entry on paragraph 0 is not counted in the header.
+          .expect(Locator.testId("guest-reader-note-count"))
+          .toHaveText("1 margin note")
           .expect(Locator.testId("guest-reader-block-heading-0"))
           .toExist()
           .expect(Locator.testId("guest-reader-block-item-1"))
@@ -302,8 +347,9 @@ describe("GuestReaderScreen (Scene)", () => {
           .expect(Locator.testId("guest-reader-table-row-6"))
           .toExist();
 
-        // ParagraphView receives UTF-16 marks, multi-paragraph pieces, spans, and wash.
+        // ParagraphView explicitly uses theme "paper" so text remains readable in iOS Dark Mode.
         const p0 = scene.get(Locator.testId("guest-reader-paragraph-0"));
+        expect(p0.props?.theme).toBe("paper");
         expect(p0.props?.wash).toBe(true);
         expect(p0.props?.textVersion).toBe(1);
         expect(p0.props?.marks).toEqual([
@@ -370,7 +416,7 @@ describe("GuestReaderScreen (Scene)", () => {
           })
           .expectIgnored();
 
-        // Valid UTF-16 selection around astral emoji shows selection bar; opening margin mounts editor.
+        // Opening margin immediately activates host DismissGuardChanged and keeps Modal allowSwipeDismissal false.
         scene
           .fire(
             Locator.testId("guest-reader-paragraph-0"),
@@ -391,50 +437,66 @@ describe("GuestReaderScreen (Scene)", () => {
             "activate",
             {},
           )
-          .expect(Locator.testId("guest-reader-margin-modal"))
-          .toExist();
-
-        expect(
-          scene.get(Locator.testId("guest-reader-margin-modal")).props
-            ?.allowSwipeDismissal,
-        ).toBe(true);
-
-        // Editor reports blocked dismiss guard -> swipe dismissal disables and Back/requestClose stay blocked.
-        scene
-          .childEmit(
-            MarginNoteEditor,
-            "margin-editor-1",
-            MarginNoteEvents.DismissGuardChanged({
-              storyId: FERRY_GUEST_ID,
-              paragraphIndex: 0,
-              blocked: true,
-            }),
-          )
           .emitted(
             GuestReaderEvents.DismissGuardChanged({
               storyId: FERRY_GUEST_ID,
               blocked: true,
             }),
-          );
+          )
+          .expect(Locator.testId("guest-reader-margin-modal"))
+          .toExist();
 
         expect(
           scene.get(Locator.testId("guest-reader-margin-modal")).props
             ?.allowSwipeDismissal,
         ).toBe(false);
 
+        // Even while clean, Back and requestClose do NOT unmount early; CloseCancelled clears pending Back.
         scene
           .fire(Locator.testId("guest-reader-back"), "activate", {})
-          .resolve(AccessibilityInfo.Announce, undefined)
-          .expect(Locator.testId("guest-reader-guard-notice"))
-          .toExist()
           .expect(Locator.testId("guest-reader-margin-modal"))
           .toExist()
           .fire(Locator.testId("guest-reader-margin-modal"), "requestClose", {})
-          .resolve(AccessibilityInfo.Announce, undefined)
           .expect(Locator.testId("guest-reader-margin-modal"))
-          .toExist();
+          .toExist()
+          .childEmit(
+            MarginNoteEditor,
+            "margin-editor-1",
+            MarginNoteEvents.CloseCancelled({
+              storyId: FERRY_GUEST_ID,
+              paragraphIndex: 0,
+            }),
+          )
+          .emitted(
+            GuestReaderEvents.CloseCancelled({ storyId: FERRY_GUEST_ID }),
+          );
 
-        // Target switch while blocked updates target without remounting; TargetSwitchCancelled restores only matching target.
+        // Stale editor Closed and Saved events for another paragraph are ignored.
+        scene
+          .childEmit(
+            MarginNoteEditor,
+            "margin-editor-1",
+            MarginNoteEvents.Closed({
+              storyId: FERRY_GUEST_ID,
+              paragraphIndex: 5,
+              outcome: "clean",
+            }),
+          )
+          .expect(Locator.testId("guest-reader-margin-modal"))
+          .toExist()
+          .childEmit(
+            MarginNoteEditor,
+            "margin-editor-1",
+            MarginNoteEvents.Saved({
+              storyId: FERRY_GUEST_ID,
+              paragraphIndex: 5,
+              revision: StoreRevision.make(9),
+              generation: StoryGeneration.make(9),
+            }),
+          );
+        expect(scene.current.emitted).toEqual([]);
+
+        // Target switch while open updates target without remounting; TargetSwitchCancelled restores only matching target.
         scene
           .fire(Locator.testId("guest-reader-paragraph-1"), "openMargin", {
             version: PARAGRAPH_EVENT_VERSION,
@@ -461,7 +523,7 @@ describe("GuestReaderScreen (Scene)", () => {
             }),
           );
 
-        // Saved emits NoteSaved and refreshes the open document; Closed unmounts modal and unblocks Back.
+        // Saved from the editor refreshes the reader without remounting margin-editor-1.
         const updatedDoc: GuestStoryDocument = Struct.assign(ferryDoc, {
           generation: StoryGeneration.make(2),
           notes: { ...ferryDoc.notes, "0": "Updated p0 note" },
@@ -517,8 +579,10 @@ describe("GuestReaderScreen (Scene)", () => {
           )
           .expect(Locator.testId("guest-reader-margin-modal"))
           .toBeAbsent()
-          .expect(Locator.testId("guest-reader-margin-preview-0"))
-          .toHaveText("Updated p0 note")
+          .expect(Locator.testId("guest-reader-margin-indicator-0"))
+          .toHaveText(/Updated p0 note/)
+          .expect(Locator.testId("guest-reader-note-count"))
+          .toHaveText("2 margin notes")
           .fire(Locator.testId("guest-reader-back"), "activate", {})
           .emitted(
             GuestReaderEvents.BackRequested({ storyId: FERRY_GUEST_ID }),
@@ -529,7 +593,7 @@ describe("GuestReaderScreen (Scene)", () => {
 
 describe("GuestReaderScreen (Integrated Play)", () => {
   it.effect(
-    "isolates account stories, handles empty stories, and virtualizes long articles",
+    "isolates account stories, handles empty stories, and virtualizes long articles with paper theme",
     () =>
       Effect.gen(function* () {
         const longStory = yield* decodeStory(
@@ -552,7 +616,6 @@ describe("GuestReaderScreen (Integrated Play)", () => {
         );
         const harness = yield* makeSyntheticHarness([longStory]);
 
-        // Account story is never opened in guest reader.
         yield* Effect.gen(function* () {
           const play = yield* Play.make(GuestReaderScreen, {
             storyId: ACCOUNT_STORY_ID,
@@ -567,7 +630,6 @@ describe("GuestReaderScreen (Integrated Play)", () => {
           expect(play.root.text()).not.toContain("First verse.");
         }).pipe(Effect.provide(harness.makeRuntimeLayer()));
 
-        // Minimal guest story renders empty-body copy cleanly.
         yield* Effect.gen(function* () {
           const play = yield* Play.make(GuestReaderScreen, {
             storyId: MINIMAL_GUEST_ID,
@@ -583,7 +645,6 @@ describe("GuestReaderScreen (Integrated Play)", () => {
             );
         }).pipe(Effect.provide(harness.makeRuntimeLayer()));
 
-        // Long 120-paragraph guest story mounts only the initial virtualized window.
         yield* Effect.gen(function* () {
           const play = yield* Play.make(GuestReaderScreen, {
             storyId: LONG_GUEST_ID,
@@ -592,9 +653,10 @@ describe("GuestReaderScreen (Integrated Play)", () => {
           yield* play
             .expect(Locator.testId("guest-reader-title"))
             .toHaveText("Long Synthetic Essay");
-          yield* play
-            .expect(Locator.testId("guest-reader-paragraph-0"))
-            .toExist();
+          expect(
+            play.root.get(Locator.testId("guest-reader-paragraph-0")).props
+              ?.theme,
+          ).toBe("paper");
           expect(
             play.root.query(Locator.testId("guest-reader-paragraph-119")),
           ).toBeUndefined();
@@ -603,20 +665,20 @@ describe("GuestReaderScreen (Integrated Play)", () => {
   );
 
   it.effect(
-    "preserves dirty draft through disk_full, blocks back and sheet dismissal, retries truthfully, and persists across reopen",
+    "routes back and modal dismiss through MarginNoteEditor, cancels cleanly, retries truthfully, and persists across reopen",
     () =>
       Effect.gen(function* () {
         const harness = yield* makeSyntheticHarness();
 
-        // Session 1: open Ferry, open margin note via ParagraphView openMargin, fail save, verify guards, retry, close.
+        // Session 1: open via ParagraphView, fail save with disk_full, verify Back & requestClose prompt inside Modal, cancel, retry, reopen.
         yield* Effect.gen(function* () {
           const play = yield* Play.make(GuestReaderScreen, {
             storyId: FERRY_GUEST_ID,
             canGoBack: true,
           });
           yield* play
-            .expect(Locator.testId("guest-reader-margin-preview-1"))
-            .toHaveText("Second lowercase tea after astral clef");
+            .expect(Locator.testId("guest-reader-margin-indicator-1"))
+            .toHaveText(/Second lowercase tea after astral clef/);
 
           yield* play.fire(
             Locator.testId("guest-reader-paragraph-1"),
@@ -628,15 +690,6 @@ describe("GuestReaderScreen (Integrated Play)", () => {
               paragraphIndex: 1,
             },
           );
-          yield* play.expect(Locator.testId("margin-note-input")).toExist();
-          expect(
-            play.root.get(Locator.testId("margin-note-input")).props?.value,
-          ).toBe("Second lowercase tea after astral clef");
-
-          // Edit draft -> dismissal guard blocks swipe dismissal and Back.
-          yield* play.fire(Locator.testId("margin-note-input"), "input", {
-            value: "Saved after disk space cleared",
-          });
           expect(
             play.root.get(Locator.testId("guest-reader-margin-modal")).props
               ?.allowSwipeDismissal,
@@ -647,8 +700,14 @@ describe("GuestReaderScreen (Integrated Play)", () => {
               blocked: true,
             }),
           );
+          expect(
+            play.root.get(Locator.testId("margin-note-input")).props?.value,
+          ).toBe("Second lowercase tea after astral clef");
 
-          // Fail commit with disk_full: draft stays intact, Back and requestClose do NOT drop draft.
+          // Edit draft and fail commit with disk_full.
+          yield* play.fire(Locator.testId("margin-note-input"), "input", {
+            value: "Saved after disk space cleared",
+          });
           harness.setCommitFailure("disk_full");
           yield* play.fire(Locator.testId("margin-note-save"), "activate", {});
           yield* play
@@ -656,24 +715,32 @@ describe("GuestReaderScreen (Integrated Play)", () => {
             .toHaveText(
               "Your device storage is full. Your note wasn't saved, and your text is still here.",
             );
-          expect(
-            play.root.get(Locator.testId("margin-note-input")).props?.value,
-          ).toBe("Saved after disk space cleared");
 
+          // Back routes through MarginNoteEditor.closeRequestId -> shows inline discard prompt inside Modal!
           yield* play.fire(Locator.testId("guest-reader-back"), "activate", {});
-          yield* play.fire(
-            Locator.testId("guest-reader-margin-modal"),
-            "requestClose",
-            {},
-          );
+          yield* play
+            .expect(Locator.testId("margin-note-discard-prompt"))
+            .toHaveText(
+              "Your note hasn't been saved. Leave without saving your changes?",
+            );
           expect(
             play.root.emitted.some((e) => e._tag === "BackRequested"),
           ).toBe(false);
+
+          // Keep writing emits CloseCancelled so a later manual close does NOT replay the cancelled Back.
+          yield* play.fire(
+            Locator.testId("margin-note-keep-editing"),
+            "activate",
+            {},
+          );
+          expect(play.root.emitted).toContainEqual(
+            GuestReaderEvents.CloseCancelled({ storyId: FERRY_GUEST_ID }),
+          );
           expect(
             play.root.get(Locator.testId("margin-note-input")).props?.value,
           ).toBe("Saved after disk space cleared");
 
-          // Recover disk space -> Retry saves durably and updates reader preview.
+          // Recover disk space -> Retry saves durably without remounting or losing "Saved on this device." status.
           harness.setCommitFailure(undefined);
           yield* play.fire(Locator.testId("margin-note-retry"), "activate", {});
           yield* play
@@ -682,15 +749,25 @@ describe("GuestReaderScreen (Integrated Play)", () => {
           expect(
             play.root.get(Locator.testId("guest-reader-margin-modal")).props
               ?.allowSwipeDismissal,
-          ).toBe(true);
+          ).toBe(false);
           yield* play
-            .expect(Locator.testId("guest-reader-margin-preview-1"))
-            .toHaveText("Saved after disk space cleared");
+            .expect(Locator.testId("guest-reader-margin-indicator-1"))
+            .toHaveText(/Saved after disk space cleared/);
 
-          yield* play.fire(Locator.testId("margin-note-close"), "activate", {});
+          // Modal requestClose while clean still routes through MarginNoteEditor.Closed and stays on article (cancelled Back never replayed).
+          yield* play.fire(
+            Locator.testId("guest-reader-margin-modal"),
+            "requestClose",
+            {},
+          );
           yield* play
             .expect(Locator.testId("guest-reader-margin-modal"))
             .toBeAbsent();
+          expect(
+            play.root.emitted.some((e) => e._tag === "BackRequested"),
+          ).toBe(false);
+
+          // Explicit Back now leaves cleanly.
           yield* play.fire(Locator.testId("guest-reader-back"), "activate", {});
           expect(play.root.emitted).toContainEqual(
             GuestReaderEvents.BackRequested({ storyId: FERRY_GUEST_ID }),
@@ -704,15 +781,14 @@ describe("GuestReaderScreen (Integrated Play)", () => {
             canGoBack: true,
           });
           yield* play
-            .expect(Locator.testId("guest-reader-margin-preview-1"))
-            .toHaveText("Saved after disk space cleared");
+            .expect(Locator.testId("guest-reader-margin-indicator-1"))
+            .toHaveText(/Saved after disk space cleared/);
 
           yield* play.fire(
             Locator.testId("guest-reader-margin-indicator-1"),
             "press",
             { x: 0, y: 0 },
           );
-          yield* play.expect(Locator.testId("margin-note-input")).toExist();
           expect(
             play.root.get(Locator.testId("margin-note-input")).props?.value,
           ).toBe("Saved after disk space cleared");
@@ -721,7 +797,7 @@ describe("GuestReaderScreen (Integrated Play)", () => {
   );
 
   it.effect(
-    "never drops dirty drafts when switching paragraphs or switching stories",
+    "hands off host closeRequestId and CloseCancelled cleanly for both clean and dirty editors",
     () =>
       Effect.gen(function* () {
         const harness = yield* makeSyntheticHarness();
@@ -734,7 +810,7 @@ describe("GuestReaderScreen (Integrated Play)", () => {
             .expect(Locator.testId("guest-reader-title"))
             .toHaveText("The Ferry at Dawn");
 
-          // Open paragraph 1, make dirty, then trigger paragraph switch to paragraph 2 -> p1 saves before p2 opens.
+          // Clean open modal still activates host dismiss guard, and host closeRequestId waits for Closed before replaying navigation.
           yield* play.fire(
             Locator.testId("guest-reader-paragraph-1"),
             "openMargin",
@@ -745,44 +821,149 @@ describe("GuestReaderScreen (Integrated Play)", () => {
               paragraphIndex: 1,
             },
           );
-          yield* play.expect(Locator.testId("margin-note-input")).toExist();
+          expect(play.root.model()?.dismissBlocked).toBe(true);
+
+          play.root.send(
+            ReaderHostMessage.BlockedNavigation({ destination: "deep-link" }),
+          );
+          yield* TestHost.settle;
+          yield* play
+            .expect(Locator.testId("guest-reader-margin-modal"))
+            .toBeAbsent();
+          expect(play.root.model()?.dismissBlocked).toBe(false);
+          expect(play.root.model()?.replayedNavigations).toEqual(["deep-link"]);
+
+          // Dirty failed modal -> host closeRequestId prompts discard -> Keep writing cancels without replaying on later manual close.
+          yield* play.fire(
+            Locator.testId("guest-reader-paragraph-1"),
+            "openMargin",
+            {
+              version: PARAGRAPH_EVENT_VERSION,
+              storyId: FERRY_GUEST_ID,
+              textVersion: 1,
+              paragraphIndex: 1,
+            },
+          );
+          yield* play.fire(Locator.testId("margin-note-input"), "input", {
+            value: "Unsaved note during host blocked nav",
+          });
+          harness.setCommitFailure("disk_full");
+          yield* play.fire(Locator.testId("margin-note-save"), "activate", {});
+          play.root.send(
+            ReaderHostMessage.BlockedNavigation({ destination: "back-swipe" }),
+          );
+          yield* TestHost.settle;
+          yield* play
+            .expect(Locator.testId("margin-note-discard-prompt"))
+            .toHaveText(
+              "Your note hasn't been saved. Leave without saving your changes?",
+            );
+
+          yield* play.fire(
+            Locator.testId("margin-note-keep-editing"),
+            "activate",
+            {},
+          );
+          expect(play.root.model()?.pendingNavigation).toBeNull();
+
+          harness.setCommitFailure(undefined);
+          yield* play.fire(Locator.testId("margin-note-retry"), "activate", {});
+          yield* play
+            .expect(Locator.testId("margin-note-status"))
+            .toHaveText("Saved on this device.");
+          yield* play.fire(Locator.testId("margin-note-close"), "activate", {});
+          yield* play
+            .expect(Locator.testId("guest-reader-margin-modal"))
+            .toBeAbsent();
+          expect(play.root.model()?.replayedNavigations).toEqual(["deep-link"]);
+        }).pipe(Effect.provide(harness.makeRuntimeLayer()));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "never drops dirty drafts when switching paragraphs or stories, and refreshes clean open editors on external updates",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeSyntheticHarness();
+
+        yield* Effect.gen(function* () {
+          const library = yield* ReadingLibrary;
+          const play = yield* Play.make(ReaderHost, {
+            storyId: FERRY_GUEST_ID,
+          });
+          yield* play
+            .expect(Locator.testId("guest-reader-title"))
+            .toHaveText("The Ferry at Dawn");
+
+          // External save while clean editor is open reloads the editor to the new note.
+          yield* play.fire(
+            Locator.testId("guest-reader-paragraph-1"),
+            "openMargin",
+            {
+              version: PARAGRAPH_EVENT_VERSION,
+              storyId: FERRY_GUEST_ID,
+              textVersion: 1,
+              paragraphIndex: 1,
+            },
+          );
+          yield* library.saveNote({
+            storyId: FERRY_GUEST_ID,
+            paragraphIndex: 1,
+            expectedGeneration: StoryGeneration.make(1),
+            text: "Externally updated note",
+          });
+          yield* TestHost.settle;
           expect(
             play.root.get(Locator.testId("margin-note-input")).props?.value,
-          ).toBe("Second lowercase tea after astral clef");
+          ).toBe("Externally updated note");
+
+          // Edit p1 (dirty), verify an external update on p0 does NOT remount or drop p1's dirty draft, then switch to p2.
           yield* play.fire(Locator.testId("margin-note-input"), "input", {
             value: "Flushed before switching to p2",
           });
+          yield* library.saveNote({
+            storyId: FERRY_GUEST_ID,
+            paragraphIndex: 0,
+            expectedGeneration: StoryGeneration.make(2),
+            text: "External p0 note while p1 is dirty",
+          });
+          yield* TestHost.settle;
+          expect(
+            play.root.get(Locator.testId("margin-note-input")).props?.value,
+          ).toBe("Flushed before switching to p2");
+          // External p0 save bumped generation 2 -> 3, so p1's switch flush hits stale_commit cleanly; Retry refreshes & saves p1, then opens p2.
           yield* play.fire(
             Locator.testId("guest-reader-paragraph-2"),
             "openMargin",
             {
               version: PARAGRAPH_EVENT_VERSION,
               storyId: FERRY_GUEST_ID,
-              textVersion: 1,
+              textVersion: 3,
               paragraphIndex: 2,
             },
           );
+          yield* play.expect(Locator.testId("margin-note-retry")).toExist();
+          yield* play.fire(Locator.testId("margin-note-retry"), "activate", {});
           yield* play
-            .expect(Locator.testId("guest-reader-margin-preview-1"))
-            .toHaveText("Flushed before switching to p2");
+            .expect(Locator.testId("guest-reader-margin-indicator-1"))
+            .toHaveText(/Flushed before switching to p2/);
           yield* play
             .expect(Locator.testId("margin-note-passage"))
             .toHaveText("a b a b");
 
-          // Now dirty paragraph 2 while disk_full -> attempt paragraph switch to p0, choose Keep writing (TargetSwitchCancelled).
+          // Dirty p2 while disk_full -> paragraph switch to p0 prompts discard; Keep writing restores p2 via TargetSwitchCancelled.
           yield* play.fire(Locator.testId("margin-note-input"), "input", {
             value: "Must survive story switch",
           });
           harness.setCommitFailure("disk_full");
           yield* play.fire(Locator.testId("margin-note-save"), "activate", {});
-          yield* play.expect(Locator.testId("margin-note-retry")).toExist();
           yield* play.fire(
             Locator.testId("guest-reader-paragraph-0"),
             "openMargin",
             {
               version: PARAGRAPH_EVENT_VERSION,
               storyId: FERRY_GUEST_ID,
-              textVersion: 2,
+              textVersion: 4,
               paragraphIndex: 0,
             },
           );
@@ -800,46 +981,45 @@ describe("GuestReaderScreen (Integrated Play)", () => {
             play.root.get(Locator.testId("margin-note-input")).props?.value,
           ).toBe("Must survive story switch");
 
-          // Host attempts to switch storyId prop to MINIMAL_GUEST_ID while p2 draft is blocked.
+          // Host attempts story switch while p2 is failed -> editor stays mounted with discard prompt and draft intact!
           play.root.send(
             ReaderHostMessage.SwitchStory({ storyId: MINIMAL_GUEST_ID }),
           );
           yield* TestHost.settle;
-
-          // Ferry stays active and MarginNoteEditor stays mounted with p2's dirty draft intact!
           expect(play.root.model()?.dismissBlocked).toBe(true);
           yield* play
             .expect(Locator.testId("guest-reader-title"))
             .toHaveText("The Ferry at Dawn");
+          yield* play
+            .expect(Locator.testId("margin-note-discard-prompt"))
+            .toHaveText(
+              "Your note hasn't been saved. Leave without saving your changes?",
+            );
           expect(
             play.root.get(Locator.testId("margin-note-input")).props?.value,
           ).toBe("Must survive story switch");
 
-          // Clear failure -> Retry saves p2 -> Close completes the deferred story switch to Minimal Guest.
+          // Recover disk space -> Retry saves p2 and completes the pending story switch on Closed!
           harness.setCommitFailure(undefined);
           yield* play.fire(Locator.testId("margin-note-retry"), "activate", {});
-          yield* play
-            .expect(Locator.testId("margin-note-status"))
-            .toHaveText("Saved on this device.");
-          yield* play.fire(Locator.testId("margin-note-close"), "activate", {});
-          expect(play.root.model()?.dismissBlocked).toBe(false);
           yield* play
             .expect(Locator.testId("guest-reader-title"))
             .toHaveText("Minimal Guest");
           yield* play
             .expect(Locator.testId("guest-reader-margin-modal"))
             .toBeAbsent();
+          expect(play.root.model()?.dismissBlocked).toBe(false);
 
-          // Switch back to Ferry -> verify p2's saved note persisted durably alongside p1's note.
+          // Switch back to Ferry -> verify both notes persisted durably.
           play.root.send(
             ReaderHostMessage.SwitchStory({ storyId: FERRY_GUEST_ID }),
           );
           yield* play
-            .expect(Locator.testId("guest-reader-margin-preview-1"))
-            .toHaveText("Flushed before switching to p2");
+            .expect(Locator.testId("guest-reader-margin-indicator-1"))
+            .toHaveText(/Flushed before switching to p2/);
           yield* play
-            .expect(Locator.testId("guest-reader-margin-preview-2"))
-            .toHaveText("Must survive story switch");
+            .expect(Locator.testId("guest-reader-margin-indicator-2"))
+            .toHaveText(/Must survive story switch/);
         }).pipe(Effect.provide(harness.makeRuntimeLayer()));
       }).pipe(Effect.scoped),
   );
@@ -911,7 +1091,6 @@ describe("GuestReaderScreen (Integrated Play)", () => {
             .expect(Locator.testId("guest-reader-title"))
             .toHaveText("The Ferry at Dawn");
 
-          // Exercise selection, link activation, and margin note save.
           yield* play.fire(
             Locator.testId("guest-reader-paragraph-0"),
             "selectionChanged",
@@ -973,7 +1152,6 @@ describe("GuestReaderScreen (Integrated Play)", () => {
           Effect.provideService(Metric.MetricRegistry, new Map()),
         );
 
-        // Exercise a fresh corrupt load through the OTLP sanitizer as well.
         harness.setRows([
           {
             id: FERRY_GUEST_ID,
@@ -1003,7 +1181,6 @@ describe("GuestReaderScreen (Integrated Play)", () => {
           Effect.provideService(Metric.MetricRegistry, new Map()),
         );
 
-        // UI/device logs must never contain titles, authors, passages, links, or note text.
         expect(serializedUiLogs).not.toContain("The Ferry at Dawn");
         expect(serializedUiLogs).not.toContain("Synthetic Fixture Author");
         expect(serializedUiLogs).not.toContain("clear 👋 water");

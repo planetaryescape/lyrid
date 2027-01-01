@@ -39,22 +39,19 @@ const LIST_ITEM_ESTIMATE = 72;
 const LIST_INITIAL_COUNT = 16;
 const LIST_OVERSCAN = 4;
 
-const GUARD_BACK_NOTICE =
-  "Finish or close your margin note before leaving this article.";
-const GUARD_SHEET_NOTICE =
-  "Finish or close your margin note before closing the editor.";
-
 const announce = (announcement: string) =>
   AccessibilityInfo.Announce.make({ announcement }).pipe(Command.asNoop);
 
 /**
  * Route and component props for `GuestReaderScreen`.
- * Carries only the validated guest `storyId` and navigation affordance; never
- * passage text, note text, titles, authors, or URLs.
+ * Carries only the validated guest `storyId`, back affordance, and optional
+ * host-initiated `closeRequestId`; never passage text, note text, titles,
+ * authors, or URLs.
  */
 export const GuestReaderScreenProps = Schema.Struct({
   storyId: StoryId,
   canGoBack: Schema.optionalKey(Schema.Boolean),
+  closeRequestId: Schema.optionalKey(NonNegativeInt),
 });
 export interface GuestReaderScreenProps extends Schema.Schema.Type<
   typeof GuestReaderScreenProps
@@ -69,10 +66,22 @@ const ActiveSelection = Schema.Struct({
 });
 type ActiveSelection = typeof ActiveSelection.Type;
 
+const PendingReaderExit = UiSchema.TaggedEnum({
+  CloseSheet: {},
+  Back: {},
+  HostClose: {},
+  SwitchStory: { storyId: StoryId },
+});
+type PendingReaderExit = typeof PendingReaderExit.Type;
+
 const OpenMarginSheet = Schema.Struct({
   target: MarginNoteTarget,
-  dismissBlocked: Schema.Boolean,
+  activeTarget: MarginNoteTarget,
+  editorDirty: Schema.Boolean,
+  closeRequestId: NonNegativeInt,
   mountVersion: NonNegativeInt,
+  pendingExit: Schema.NullOr(PendingReaderExit),
+  lastEditorSavedGeneration: Schema.NullOr(StoryGeneration),
 });
 type OpenMarginSheet = typeof OpenMarginSheet.Type;
 
@@ -90,11 +99,9 @@ const ReaderLoadState = UiSchema.TaggedEnum({
     retrying: Schema.Boolean,
   },
 });
-type ReaderLoadState = typeof ReaderLoadState.Type;
 
 const Model = Schema.Struct({
   activeStoryId: StoryId,
-  pendingStoryId: Schema.NullOr(StoryId),
   storyEpoch: NonNegativeInt,
   loadState: ReaderLoadState,
   activeLoadAttemptId: Schema.NullOr(NonNegativeInt),
@@ -104,12 +111,15 @@ const Model = Schema.Struct({
   selection: Schema.NullOr(ActiveSelection),
   margin: Schema.NullOr(OpenMarginSheet),
   nextMarginMountVersion: NonNegativeInt,
-  guardNotice: Schema.NullOr(Schema.Literals(["back", "sheet"])),
 });
 type ReaderModel = typeof Model.Type;
 
 const Message = UiSchema.TaggedEnum({
-  StoryPropChanged: { storyId: StoryId },
+  PropsChanged: {
+    storyIdChanged: Schema.Boolean,
+    storyId: StoryId,
+    closeRequested: Schema.Boolean,
+  },
   RetryLoad: {},
   HeaderBackPressed: {},
   SystemBackPressed: {},
@@ -171,13 +181,18 @@ function sameTarget(a: MarginNoteTarget, b: MarginNoteTarget): boolean {
   );
 }
 
-function isDismissBlocked(model: ReaderModel): boolean {
-  return model.margin?.dismissBlocked === true;
+function matchesOpenMargin(
+  margin: OpenMarginSheet,
+  target: MarginNoteTarget,
+): boolean {
+  return (
+    sameTarget(target, margin.activeTarget) || sameTarget(target, margin.target)
+  );
 }
 
 function applyModelWithGuard($: ReaderUpdate, next: ReaderModel) {
-  const prevBlocked = isDismissBlocked($.model);
-  const nextBlocked = isDismissBlocked(next);
+  const prevBlocked = $.model.margin !== null;
+  const nextBlocked = next.margin !== null;
   const step = $.set(next);
   if (prevBlocked === nextBlocked) {
     return step;
@@ -215,13 +230,11 @@ function startStorySwitch($: ReaderUpdate, nextStoryId: StoryId) {
   const nextModel: ReaderModel = {
     ...$.model,
     activeStoryId: nextStoryId,
-    pendingStoryId: null,
     storyEpoch: $.model.storyEpoch + 1,
     loadState: ReaderLoadState.Loading(),
     ...nextLoadFields(attemptId),
     selection: null,
     margin: null,
-    guardNotice: null,
   };
   return applyModelWithGuard($, nextModel).run(
     LoadGuestDocument.make({
@@ -232,27 +245,57 @@ function startStorySwitch($: ReaderUpdate, nextStoryId: StoryId) {
   );
 }
 
+function requestMarginClose(
+  $: ReaderUpdate,
+  margin: OpenMarginSheet,
+  pendingExit: PendingReaderExit,
+) {
+  const nextPending =
+    pendingExit._tag === "CloseSheet" && margin.pendingExit !== null
+      ? margin.pendingExit
+      : pendingExit;
+  return $.evolve({
+    margin: {
+      ...margin,
+      closeRequestId: margin.closeRequestId + 1,
+      pendingExit: nextPending,
+    },
+  });
+}
+
 function scheduleBackgroundRefresh(
   $: ReaderUpdate,
   syncRevision?: number,
-  options?: { readonly failureCheck?: boolean },
+  options?: {
+    readonly failureCheck?: boolean;
+    readonly margin?: OpenMarginSheet;
+  },
 ) {
+  const marginPatch =
+    options?.margin !== undefined ? { margin: options.margin } : undefined;
   if ($.model.activeLoadAttemptId !== null) {
     if (options?.failureCheck === true) {
-      return $.model.pendingFailureCheck
+      return $.model.pendingFailureCheck && marginPatch === undefined
         ? $
-        : $.evolve({ pendingFailureCheck: true });
+        : $.evolve({ ...marginPatch, pendingFailureCheck: true });
     }
     if (syncRevision !== undefined) {
       const pending = $.model.pendingSyncRevision;
       if (pending !== null && pending >= syncRevision) {
-        return $;
+        return marginPatch === undefined ? $ : $.evolve(marginPatch);
       }
-      return $.evolve({ pendingSyncRevision: syncRevision });
+      return $.evolve({ ...marginPatch, pendingSyncRevision: syncRevision });
     }
-    return $;
+    return marginPatch === undefined ? $ : $.evolve(marginPatch);
   }
-  return runFollowUpLoad($);
+  const attemptId = $.model.nextLoadAttemptId;
+  return $.evolve({ ...marginPatch, ...nextLoadFields(attemptId) }).run(
+    LoadGuestDocument.make({
+      attemptId,
+      storyId: $.model.activeStoryId,
+      reload: false,
+    }),
+  );
 }
 
 function openMarginTarget(
@@ -267,19 +310,25 @@ function openMarginTarget(
       return $;
     }
     return $.evolve({
-      margin: { ...currentMargin, target },
-      guardNotice: null,
+      margin: {
+        ...currentMargin,
+        target,
+      },
     });
   }
   const mountVersion = $.model.nextMarginMountVersion;
-  return $.evolve({
+  return applyModelWithGuard($, {
+    ...$.model,
     margin: {
       target,
-      dismissBlocked: false,
+      activeTarget: target,
+      editorDirty: false,
+      closeRequestId: 0,
       mountVersion,
+      pendingExit: null,
+      lastEditorSavedGeneration: null,
     },
     nextMarginMountVersion: mountVersion + 1,
-    guardNotice: null,
   });
 }
 
@@ -331,6 +380,7 @@ function renderParagraphContent(
       look,
       marks,
       wash: document.marks.has(index),
+      theme: "paper",
       fontSize: FONT_SIZE,
       accessibilityHint: "Double-tap to open margin note",
     },
@@ -458,7 +508,6 @@ function renderMarginIndicator(
         .style({ color: "#5e6659", fontSize: 12, fontWeight: "600" })
         .children("In the margin"),
       h.text
-        .prop("testID", `guest-reader-margin-preview-${index}`)
         .prop("numberOfLines", 3)
         .style({ color: "#252b22", fontSize: 15, lineHeight: 21 })
         .children(noteText),
@@ -607,17 +656,19 @@ function renderRecoveryActions(
  * - Provide `GuestReaderCommandsLive` (or `LoadGuestDocument.layer`,
  *   `LoadMarginNote.layer`, and `SaveMarginNote.layer`), one process- or
  *   library-scoped `ReadingLibrary`, and `AppState.layerVisibility`.
- * - Pass only `{ storyId, canGoBack? }` in route props; never pass passage
- *   text, note text, titles, or URLs in routes or persisted UI state.
- * - Honour `GuestReaderEvents.DismissGuardChanged`: while `blocked === true`,
- *   disable host interactive back-swipe / dismissal and avoid unmounting the
- *   screen so dirty margin note drafts are never dropped.
+ * - Pass only `{ storyId, canGoBack?, closeRequestId? }` in route props; never
+ *   pass passage text, note text, titles, or URLs in routes or persisted UI state.
+ * - Honour `GuestReaderEvents.DismissGuardChanged`: `blocked` is `true` while
+ *   the margin note sheet is open and returns to `false` only after
+ *   `MarginNoteEditor` emits `Closed`. While blocked, subscribe `Router.blocked`,
+ *   increment `closeRequestId` to ask the reader to flush and close, clear any
+ *   pending navigation on `GuestReaderEvents.CloseCancelled`, and replay
+ *   navigation only after `DismissGuardChanged({ blocked: false })`.
  */
 export const GuestReaderScreen = ReaderDefinition.make({
   init: ($) =>
     $.set({
       activeStoryId: $.props.storyId,
-      pendingStoryId: null,
       storyEpoch: 1,
       loadState: ReaderLoadState.Loading(),
       activeLoadAttemptId: 1,
@@ -627,7 +678,6 @@ export const GuestReaderScreen = ReaderDefinition.make({
       selection: null,
       margin: null,
       nextMarginMountVersion: 1,
-      guardNotice: null,
     }).run(
       LoadGuestDocument.make({
         attemptId: 1,
@@ -635,23 +685,41 @@ export const GuestReaderScreen = ReaderDefinition.make({
         reload: false,
       }),
     ),
-  onPropsChange: (props, previous) =>
-    sameStoryId(props.storyId, previous.storyId)
-      ? undefined
-      : Message.StoryPropChanged({ storyId: props.storyId }),
+  onPropsChange: (props, previous) => {
+    const storyIdChanged = !sameStoryId(props.storyId, previous.storyId);
+    const closeRequested =
+      props.closeRequestId !== undefined &&
+      props.closeRequestId > 0 &&
+      props.closeRequestId !== previous.closeRequestId;
+    if (!storyIdChanged && !closeRequested) return undefined;
+    return Message.PropsChanged({
+      storyIdChanged,
+      storyId: props.storyId,
+      closeRequested,
+    });
+  },
   update: {
-    StoryPropChanged: ($, { storyId }) => {
-      if (isDismissBlocked($.model)) {
-        return sameStoryId(storyId, $.model.activeStoryId)
-          ? $.evolve({ pendingStoryId: null })
-          : $.evolve({ pendingStoryId: storyId });
+    PropsChanged: ($, { storyIdChanged, storyId, closeRequested }) => {
+      const margin = $.model.margin;
+      const switchingStory =
+        storyIdChanged && !sameStoryId(storyId, $.model.activeStoryId);
+      if (margin === null) {
+        return switchingStory ? startStorySwitch($, storyId) : $;
       }
-      if (sameStoryId(storyId, $.model.activeStoryId)) {
-        return $.model.pendingStoryId === null
-          ? $
-          : $.evolve({ pendingStoryId: null });
+      if (switchingStory) {
+        return requestMarginClose(
+          $,
+          margin,
+          PendingReaderExit.SwitchStory({ storyId }),
+        );
       }
-      return startStorySwitch($, storyId);
+      if (closeRequested) {
+        return requestMarginClose($, margin, PendingReaderExit.HostClose());
+      }
+      if (storyIdChanged && margin.pendingExit?._tag === "SwitchStory") {
+        return $.evolve({ margin: { ...margin, pendingExit: null } });
+      }
+      return $;
     },
     RetryLoad: ($) => {
       const busy = ReaderLoadState.match($.model.loadState, {
@@ -681,31 +749,20 @@ export const GuestReaderScreen = ReaderDefinition.make({
       );
     },
     HeaderBackPressed: ($) => {
-      if (isDismissBlocked($.model)) {
-        return $.evolve({ guardNotice: "back" }).run(
-          announce(GUARD_BACK_NOTICE),
-        );
+      if ($.model.margin !== null) {
+        return requestMarginClose($, $.model.margin, PendingReaderExit.Back());
       }
-      const next =
-        $.model.margin !== null
-          ? $.evolve({ margin: null, guardNotice: null })
-          : $;
-      return next.emit(
+      return $.emit(
         GuestReaderEvents.BackRequested({ storyId: $.model.activeStoryId }),
       );
     },
     SystemBackPressed: ($) => {
-      if (isDismissBlocked($.model)) {
-        return $.evolve({ guardNotice: "back" }).run(
-          announce(GUARD_BACK_NOTICE),
-        );
-      }
       if ($.model.margin !== null) {
-        const pendingStoryId = $.model.pendingStoryId;
-        if (pendingStoryId !== null) {
-          return startStorySwitch($, pendingStoryId);
-        }
-        return $.evolve({ margin: null, guardNotice: null });
+        return requestMarginClose(
+          $,
+          $.model.margin,
+          PendingReaderExit.CloseSheet(),
+        );
       }
       return $.emit(
         GuestReaderEvents.BackRequested({ storyId: $.model.activeStoryId }),
@@ -802,28 +859,30 @@ export const GuestReaderScreen = ReaderDefinition.make({
     },
     SheetCloseRequested: ($) => {
       if ($.model.margin === null) return $;
-      if ($.model.margin.dismissBlocked) {
-        return $.evolve({ guardNotice: "sheet" }).run(
-          announce(GUARD_SHEET_NOTICE),
-        );
-      }
-      const pendingStoryId = $.model.pendingStoryId;
-      if (pendingStoryId !== null) {
-        return startStorySwitch($, pendingStoryId);
-      }
-      return $.evolve({ margin: null, guardNotice: null });
+      return requestMarginClose(
+        $,
+        $.model.margin,
+        PendingReaderExit.CloseSheet(),
+      );
     },
     MarginEditorEvent: ($, { event }) => {
       const margin = $.model.margin;
       if (margin === null) return $;
       return MarginNoteEvents.match(event, {
-        DismissGuardChanged: ({ blocked }) => {
-          const nextModel: ReaderModel = {
-            ...$.model,
-            margin: { ...margin, dismissBlocked: blocked },
-            guardNotice: blocked ? $.model.guardNotice : null,
-          };
-          return applyModelWithGuard($, nextModel);
+        DismissGuardChanged: ({ storyId, paragraphIndex, blocked }) => {
+          const eventTarget: MarginNoteTarget = { storyId, paragraphIndex };
+          if (!matchesOpenMargin(margin, eventTarget)) return $;
+          const switchedToTarget =
+            sameTarget(eventTarget, margin.target) || !blocked;
+          return $.evolve({
+            margin: {
+              ...margin,
+              editorDirty: blocked,
+              activeTarget: switchedToTarget
+                ? margin.target
+                : margin.activeTarget,
+            },
+          });
         },
         TargetSwitchCancelled: ({ storyId, paragraphIndex, rejectedTarget }) =>
           sameTarget(rejectedTarget, margin.target)
@@ -831,17 +890,39 @@ export const GuestReaderScreen = ReaderDefinition.make({
                 margin: {
                   ...margin,
                   target: { storyId, paragraphIndex },
+                  activeTarget: { storyId, paragraphIndex },
                 },
               })
             : $,
+        CloseCancelled: ({ storyId, paragraphIndex }) => {
+          if (!matchesOpenMargin(margin, { storyId, paragraphIndex })) {
+            return $;
+          }
+          return $.evolve({
+            margin: { ...margin, pendingExit: null },
+          }).emit(
+            GuestReaderEvents.CloseCancelled({
+              storyId: $.model.activeStoryId,
+            }),
+          );
+        },
         Saved: ({ storyId, paragraphIndex, revision, generation }) => {
+          if (!matchesOpenMargin(margin, { storyId, paragraphIndex })) {
+            return $;
+          }
+          const isCurrentStory = sameStoryId(storyId, $.model.activeStoryId);
           const loaded = currentLoadedDocument($.model);
+          const updatedMargin: OpenMarginSheet = isCurrentStory
+            ? { ...margin, lastEditorSavedGeneration: generation }
+            : margin;
           const needsRefresh =
-            sameStoryId(storyId, $.model.activeStoryId) &&
+            isCurrentStory &&
             (loaded === undefined || loaded.generation < generation);
           const step = needsRefresh
-            ? scheduleBackgroundRefresh($, generation)
-            : $;
+            ? scheduleBackgroundRefresh($, generation, {
+                margin: updatedMargin,
+              })
+            : $.evolve({ margin: updatedMargin });
           return step.emit(
             GuestReaderEvents.NoteSaved({
               storyId,
@@ -851,17 +932,26 @@ export const GuestReaderScreen = ReaderDefinition.make({
             }),
           );
         },
-        Closed: () => {
-          const pendingStoryId = $.model.pendingStoryId;
-          if (pendingStoryId !== null) {
-            return startStorySwitch($, pendingStoryId);
+        Closed: ({ storyId, paragraphIndex }) => {
+          if (!sameTarget({ storyId, paragraphIndex }, margin.target)) {
+            return $;
           }
-          const nextModel: ReaderModel = {
+          const pendingExit = margin.pendingExit;
+          if (pendingExit?._tag === "SwitchStory") {
+            return startStorySwitch($, pendingExit.storyId);
+          }
+          const closedStep = applyModelWithGuard($, {
             ...$.model,
             margin: null,
-            guardNotice: null,
-          };
-          return applyModelWithGuard($, nextModel);
+          });
+          if (pendingExit?._tag === "Back") {
+            return closedStep.emit(
+              GuestReaderEvents.BackRequested({
+                storyId: $.model.activeStoryId,
+              }),
+            );
+          }
+          return closedStep;
         },
       });
     },
@@ -921,6 +1011,35 @@ export const GuestReaderScreen = ReaderDefinition.make({
         $.model.pendingSyncRevision > nextDoc.generation;
       const followUpAttemptId = $.model.nextLoadAttemptId;
 
+      const currentMargin = $.model.margin;
+      const shouldRemountCleanEditor =
+        generationChanged &&
+        currentMargin !== null &&
+        !currentMargin.editorDirty &&
+        currentMargin.pendingExit === null &&
+        sameTarget(currentMargin.activeTarget, currentMargin.target) &&
+        sameStoryId(currentMargin.target.storyId, nextDoc.id) &&
+        (currentMargin.lastEditorSavedGeneration === null ||
+          nextDoc.generation > currentMargin.lastEditorSavedGeneration);
+      const remountTarget: MarginNoteTarget | undefined =
+        shouldRemountCleanEditor
+          ? {
+              storyId: nextDoc.id,
+              paragraphIndex: currentMargin.target.paragraphIndex,
+            }
+          : undefined;
+      const nextMargin: OpenMarginSheet | null =
+        remountTarget !== undefined && currentMargin !== null
+          ? {
+              ...currentMargin,
+              target: remountTarget,
+              activeTarget: remountTarget,
+              closeRequestId: 0,
+              mountVersion: $.model.nextMarginMountVersion,
+              lastEditorSavedGeneration: null,
+            }
+          : currentMargin;
+
       const base = $.evolve({
         activeStoryId: nextDoc.id,
         loadState: ReaderLoadState.Loaded({
@@ -934,6 +1053,10 @@ export const GuestReaderScreen = ReaderDefinition.make({
         pendingSyncRevision: null,
         pendingFailureCheck: false,
         selection: generationChanged ? null : $.model.selection,
+        margin: nextMargin,
+        nextMarginMountVersion: shouldRemountCleanEditor
+          ? $.model.nextMarginMountVersion + 1
+          : $.model.nextMarginMountVersion,
       });
       const afterFollowUp = needsFollowUp
         ? base.run(
@@ -988,12 +1111,6 @@ export const GuestReaderScreen = ReaderDefinition.make({
   ],
   view: (h, model) => {
     const showBack = h.props.canGoBack !== false;
-    const guardNoticeText = Match.value(model.guardNotice).pipe(
-      Match.when("back", () => GUARD_BACK_NOTICE),
-      Match.when("sheet", () => GUARD_SHEET_NOTICE),
-      Match.when(null, () => undefined),
-      Match.exhaustive,
-    );
 
     return SafeArea(h)
       .style({ flex: 1, backgroundColor: "#f6f3ec" })
@@ -1023,23 +1140,6 @@ export const GuestReaderScreen = ReaderDefinition.make({
               .style({ color: "#5e6659", fontSize: 13 })
               .children("On this device"),
           ),
-        guardNoticeText !== undefined &&
-          h.view
-            .prop("testID", "guest-reader-guard-notice")
-            .style({
-              paddingHorizontal: 20,
-              paddingVertical: 10,
-              backgroundColor: "#efeae0",
-              borderBottomWidth: 1,
-              borderBottomColor: "#d8d2c5",
-            })
-            .children(
-              h.text
-                .prop("role", "alert")
-                .prop("accessibilityLiveRegion", "polite")
-                .style({ color: "#8c2d19", fontSize: 14, lineHeight: 20 })
-                .children(guardNoticeText),
-            ),
         ReaderLoadState.match(model.loadState, {
           Loading: () =>
             h.view
@@ -1111,7 +1211,9 @@ export const GuestReaderScreen = ReaderDefinition.make({
             const title =
               document.title.trim().length > 0 ? document.title : "Untitled";
             const summary = document.summary.trim();
-            const noteCount = Object.keys(document.notes).length;
+            const noteCount = Object.values(document.notes).filter(
+              (note) => note.length > 0,
+            ).length;
             const rows = groupParagraphRows(
               document.looks,
               document.paragraphs.length,
@@ -1232,14 +1334,20 @@ export const GuestReaderScreen = ReaderDefinition.make({
           Modal(h, {
             presentationStyle: "pageSheet",
             animationType: "slide",
-            allowSwipeDismissal: !model.margin.dismissBlocked,
+            allowSwipeDismissal: false,
             onRequestClose: Message.SheetCloseRequested(),
           })
             .prop("testID", "guest-reader-margin-modal")
             .children(
               MarginNoteEditor(h, {
                 key: `margin-editor-${model.margin.mountVersion}`,
-                props: model.margin.target,
+                props:
+                  model.margin.closeRequestId > 0
+                    ? {
+                        ...model.margin.target,
+                        closeRequestId: model.margin.closeRequestId,
+                      }
+                    : model.margin.target,
                 onEmit: (event) => Message.MarginEditorEvent({ event }),
               }),
             ),
