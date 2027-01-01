@@ -59,6 +59,11 @@ const SpanName = Schema.Literals([
   "ReadingLibrary.reload",
   "ReadingLibrary.open",
   "ReadingLibrary.saveNote",
+  "ReadingLibrary.activate",
+  "ReadingLibrary.listAccount",
+  "ReadingLibrary.openAccount",
+  "ReadingLibrary.saveAccountNote",
+  "ReadingLibrary.unsentChanges",
 ]);
 const EventName = Schema.Literals([
   "app.started",

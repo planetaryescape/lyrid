@@ -3,11 +3,13 @@ import {
   Effect,
   Layer,
   Match,
+  Option,
   PubSub,
   Ref,
   Schema,
   Semaphore,
   Stream,
+  Struct,
 } from "effect";
 import {
   decodeLibrarySnapshot,
@@ -18,6 +20,9 @@ import {
 } from "../story/StoryCodec";
 import { StoryId } from "../story/SwiftPrimitives";
 import {
+  AccountEpoch,
+  type AccountLibrarySnapshot,
+  type AccountStoryDocument,
   applyParagraphNote,
   type GuestLibrarySnapshot,
   type GuestStoryDocument,
@@ -32,8 +37,16 @@ import {
   projectGuestStorySummary,
   type SaveNoteError,
   type SaveNoteInput,
+  type SaveAccountNoteInput,
   StoryGeneration,
+  type UnsentLibraryChanges,
 } from "./LibraryModels";
+import type { LocalAccountKey } from "./AccountKey";
+import {
+  hasPendingSync,
+  holdsUnsentWords,
+  storyShelfKey,
+} from "./UnsentChanges";
 import {
   LibraryPersistence,
   LibraryPersistenceError,
@@ -44,18 +57,19 @@ import {
 const EVENT_BUFFER_CAPACITY = 64;
 const isStoreRevision = Schema.is(StoreRevision);
 
-interface LoadedGuestEntry {
+interface LoadedEntry {
   readonly rowId: StoryId;
   readonly rank: number;
   readonly generation: StoryGeneration;
   readonly story: Story;
+  readonly twin: boolean;
 }
 
 interface LoadedLibraryState {
   readonly _tag: "Loaded";
   readonly revision: StoreRevision;
   /** Insertion-ordered (`rank DESC`) map keyed by lowercase `StoryId`. */
-  readonly guestEntries: ReadonlyMap<string, LoadedGuestEntry>;
+  readonly entries: ReadonlyMap<string, LoadedEntry>;
 }
 
 type LibraryInternalState =
@@ -68,10 +82,31 @@ interface LibraryRuntime {
   readonly stateRef: Ref.Ref<LibraryInternalState>;
   readonly writeLock: Semaphore.Semaphore;
   readonly events: PubSub.PubSub<LibraryEvent>;
+  readonly visibility: Ref.Ref<AccountVisibility>;
 }
 
-/** Contract for the guest local reading library Effect workflow. */
+interface AccountVisibility {
+  readonly account: LocalAccountKey | null;
+  readonly epoch: AccountEpoch;
+}
+
+/** Contract for the local guest and account reading library Effect workflow. */
 export interface ReadingLibraryInterface {
+  readonly activate: (account: LocalAccountKey | null) => Effect.Effect<void>;
+  readonly listAccount: (
+    account: LocalAccountKey,
+  ) => Effect.Effect<AccountLibrarySnapshot, LibraryLoadError>;
+  readonly openAccount: (
+    account: LocalAccountKey,
+    storyId: StoryId,
+  ) => Effect.Effect<AccountStoryDocument, LibraryOpenError>;
+  readonly saveAccountNote: (
+    account: LocalAccountKey,
+    input: SaveAccountNoteInput,
+  ) => Effect.Effect<LocalSave, SaveNoteError>;
+  readonly unsentChanges: (
+    account: LocalAccountKey,
+  ) => Effect.Effect<UnsentLibraryChanges, LibraryLoadError>;
   /** Loads the library on first access and returns the guest-only summary list in `rank DESC` order. */
   readonly list: Effect.Effect<GuestLibrarySnapshot, LibraryLoadError>;
   /** Re-reads persistence under the write lock, refreshing state or recovering from prior failures. */
@@ -88,13 +123,122 @@ export interface ReadingLibraryInterface {
   readonly changes: Stream.Stream<LibraryEvent>;
 }
 
-/** Effect service tag for the single-writer local guest reading library workflow. */
+/** Effect service tag for the single-writer local reading library workflow. */
 export class ReadingLibrary extends Context.Service<
   ReadingLibrary,
   ReadingLibraryInterface
 >()("@lyrid/ios/ReadingLibrary") {}
 
 const corruptError = () => new LibraryPersistenceError({ reason: "corrupt" });
+
+const checkVisibility = Effect.fnUntraced(function* (
+  rt: LibraryRuntime,
+  expected: AccountVisibility,
+) {
+  if ((yield* Ref.get(rt.visibility)) !== expected) {
+    return yield* new LibraryPersistenceError({ reason: "stale_commit" });
+  }
+});
+
+const accountVisibility = Effect.fnUntraced(function* (
+  rt: LibraryRuntime,
+  account: LocalAccountKey,
+) {
+  const visibility = yield* Ref.get(rt.visibility);
+  if (visibility.account !== account) {
+    return yield* new LibraryPersistenceError({ reason: "stale_commit" });
+  }
+  return visibility;
+});
+
+const runActivate = Effect.fn("ReadingLibrary.activate")(function* (
+  rt: LibraryRuntime,
+  account: LocalAccountKey | null,
+) {
+  yield* Ref.update(rt.visibility, (current) => ({
+    account,
+    epoch: AccountEpoch.make(current.epoch + 1),
+  }));
+});
+
+const runListAccount = Effect.fn("ReadingLibrary.listAccount")(function* (
+  rt: LibraryRuntime,
+  account: LocalAccountKey,
+) {
+  const visibility = yield* accountVisibility(rt, account);
+  return yield* rt.writeLock.withPermits(1)(
+    Effect.gen(function* () {
+      yield* checkVisibility(rt, visibility);
+      const state = yield* ensureLoadedUnderLock(rt);
+      yield* checkVisibility(rt, visibility);
+      return {
+        revision: state.revision,
+        accountEpoch: visibility.epoch,
+        stories: Array.from(state.entries.values())
+          .filter((entry) => entry.story.accountID === account && !entry.twin)
+          .map((entry) =>
+            projectGuestStorySummary(entry.story, entry.rank, entry.generation),
+          ),
+      };
+    }),
+  );
+});
+
+const runOpenAccount = Effect.fn("ReadingLibrary.openAccount")(function* (
+  rt: LibraryRuntime,
+  account: LocalAccountKey,
+  storyId: StoryId,
+) {
+  const visibility = yield* accountVisibility(rt, account);
+  return yield* rt.writeLock.withPermits(1)(
+    Effect.gen(function* () {
+      yield* checkVisibility(rt, visibility);
+      const state = yield* ensureLoadedUnderLock(rt);
+      yield* checkVisibility(rt, visibility);
+      const entry = state.entries.get(storyId.toLowerCase());
+      if (
+        entry === undefined ||
+        entry.twin ||
+        entry.story.accountID !== account
+      ) {
+        return yield* new LibraryStoryNotFound({ storyId });
+      }
+      return Struct.assign(
+        projectGuestStoryDocument(entry.story, entry.rank, entry.generation),
+        { accountEpoch: visibility.epoch },
+      );
+    }),
+  );
+});
+
+const runUnsentChanges = Effect.fn("ReadingLibrary.unsentChanges")(function* (
+  rt: LibraryRuntime,
+  account: LocalAccountKey,
+) {
+  const visibility = yield* accountVisibility(rt, account);
+  return yield* rt.writeLock.withPermits(1)(
+    Effect.gen(function* () {
+      yield* checkVisibility(rt, visibility);
+      const state = yield* ensureLoadedUnderLock(rt);
+      yield* checkVisibility(rt, visibility);
+      let storyCount = 0;
+      let hiddenTwinCount = 0;
+      for (const entry of state.entries.values()) {
+        if (entry.story.accountID !== account) continue;
+        if (!hasPendingSync(entry.story) && !holdsUnsentWords(entry.story))
+          continue;
+        storyCount += 1;
+        if (entry.twin) hiddenTwinCount += 1;
+      }
+      return {
+        revision: state.revision,
+        accountEpoch: visibility.epoch,
+        storyCount,
+        hiddenTwinCount,
+      };
+    }),
+  );
+});
 
 function mapCodecError(
   error: StoryCodecError | UnsupportedLibraryRevision,
@@ -111,9 +255,11 @@ function mapCodecError(
 function projectSnapshot(state: LoadedLibraryState): GuestLibrarySnapshot {
   return {
     revision: state.revision,
-    stories: Array.from(state.guestEntries.values(), (entry) =>
-      projectGuestStorySummary(entry.story, entry.rank, entry.generation),
-    ),
+    stories: Array.from(state.entries.values())
+      .filter((entry) => entry.story.accountID === undefined)
+      .map((entry) =>
+        projectGuestStorySummary(entry.story, entry.rank, entry.generation),
+      ),
   };
 }
 
@@ -139,28 +285,35 @@ const commitLoadedState = Effect.fnUntraced(function* (
   ) => { readonly rowId: StoryId; readonly rank: number },
 ) {
   const generation = StoryGeneration.make(revision, { disableChecks: true });
-  const guestEntries = new Map<string, LoadedGuestEntry>();
+  const entries = new Map<string, LoadedEntry>();
+  const shelves = new Set<string>();
   for (let index = 0; index < stories.length; index += 1) {
     const story = stories[index];
-    if (story === undefined || story.accountID !== undefined) continue;
+    if (story === undefined) continue;
     const { rowId, rank } = rowMetaFor(story, index);
-    guestEntries.set(story.id.toLowerCase(), {
+    const shelf = Option.getOrUndefined(storyShelfKey(story));
+    const twin = shelf !== undefined && shelves.has(shelf);
+    if (shelf !== undefined) shelves.add(shelf);
+    entries.set(story.id.toLowerCase(), {
       rowId,
       rank,
       generation,
       story,
+      twin,
     });
   }
   const nextState: LoadedLibraryState = {
     _tag: "Loaded",
     revision,
-    guestEntries,
+    entries,
   };
   yield* Ref.set(rt.stateRef, nextState);
   yield* PubSub.publish(rt.events, {
     _tag: "Loaded",
     revision,
-    guestCount: guestEntries.size,
+    guestCount: Array.from(entries.values()).filter(
+      (entry) => entry.story.accountID === undefined,
+    ).length,
   });
   return nextState;
 });
@@ -291,23 +444,30 @@ const runOpen = Effect.fn("ReadingLibrary.open")(function* (
   storyId: StoryId,
 ) {
   const state = yield* ensureLoaded(rt);
-  const entry = state.guestEntries.get(storyId.toLowerCase());
-  if (entry === undefined) {
+  const entry = state.entries.get(storyId.toLowerCase());
+  if (entry === undefined || entry.story.accountID !== undefined) {
     return yield* new LibraryStoryNotFound({ storyId });
   }
   return projectGuestStoryDocument(entry.story, entry.rank, entry.generation);
 });
 
-const runSaveNote = Effect.fn("ReadingLibrary.saveNote")(function* (
+const saveNoteUnderVisibility = Effect.fnUntraced(function* (
   rt: LibraryRuntime,
   input: SaveNoteInput,
+  visibility?: AccountVisibility,
 ) {
   return yield* rt.writeLock.withPermits(1)(
     Effect.gen(function* () {
+      if (visibility !== undefined) yield* checkVisibility(rt, visibility);
       const state = yield* ensureLoadedUnderLock(rt);
+      if (visibility !== undefined) yield* checkVisibility(rt, visibility);
       const key = input.storyId.toLowerCase();
-      const entry = state.guestEntries.get(key);
-      if (entry === undefined) {
+      const entry = state.entries.get(key);
+      if (
+        entry === undefined ||
+        entry.twin ||
+        entry.story.accountID !== visibility?.account
+      ) {
         return yield* new LibraryStoryNotFound({ storyId: input.storyId });
       }
       if (entry.generation !== input.expectedGeneration) {
@@ -349,11 +509,20 @@ const runSaveNote = Effect.fn("ReadingLibrary.saveNote")(function* (
 
       return yield* Effect.uninterruptible(
         Effect.gen(function* () {
-          const committed = yield* rt.persistence.commit({
-            _tag: "upsert",
-            expectedRevision: state.revision,
-            rows: [upsertRow],
-          });
+          if (visibility !== undefined) yield* checkVisibility(rt, visibility);
+          const committed = yield* rt.persistence
+            .commit({
+              _tag: "upsert",
+              expectedRevision: state.revision,
+              rows: [upsertRow],
+            })
+            .pipe(
+              Effect.catch((error) =>
+                visibility === undefined
+                  ? Effect.fail(error)
+                  : failClosed(rt, error),
+              ),
+            );
           if (
             !isStoreRevision(committed.revision) ||
             committed.revision <= state.revision
@@ -364,25 +533,28 @@ const runSaveNote = Effect.fn("ReadingLibrary.saveNote")(function* (
           const nextGeneration = StoryGeneration.make(nextRevision, {
             disableChecks: true,
           });
-          const nextGuestEntries = new Map(state.guestEntries);
-          nextGuestEntries.set(key, {
+          const nextEntries = new Map(state.entries);
+          nextEntries.set(key, {
             rowId: entry.rowId,
             rank: entry.rank,
             generation: nextGeneration,
             story: updatedStory,
+            twin: false,
           });
           yield* Ref.set(rt.stateRef, {
             _tag: "Loaded",
             revision: nextRevision,
-            guestEntries: nextGuestEntries,
+            entries: nextEntries,
           });
-          yield* PubSub.publish(rt.events, {
-            _tag: "NoteSaved",
-            storyId: entry.story.id,
-            paragraphIndex: input.paragraphIndex,
-            revision: nextRevision,
-            generation: nextGeneration,
-          });
+          if (visibility !== undefined) yield* checkVisibility(rt, visibility);
+          if (visibility === undefined)
+            yield* PubSub.publish(rt.events, {
+              _tag: "NoteSaved",
+              storyId: entry.story.id,
+              paragraphIndex: input.paragraphIndex,
+              revision: nextRevision,
+              generation: nextGeneration,
+            });
           return {
             _tag: "SavedOnDevice",
             revision: nextRevision,
@@ -393,6 +565,27 @@ const runSaveNote = Effect.fn("ReadingLibrary.saveNote")(function* (
     }),
   );
 });
+
+const runSaveNote = Effect.fn("ReadingLibrary.saveNote")(function* (
+  rt: LibraryRuntime,
+  input: SaveNoteInput,
+) {
+  return yield* saveNoteUnderVisibility(rt, input);
+});
+
+const runSaveAccountNote = Effect.fn("ReadingLibrary.saveAccountNote")(
+  function* (
+    rt: LibraryRuntime,
+    account: LocalAccountKey,
+    input: SaveAccountNoteInput,
+  ) {
+    const visibility = yield* accountVisibility(rt, account);
+    if (input.expectedAccountEpoch !== visibility.epoch) {
+      return yield* new LibraryPersistenceError({ reason: "stale_commit" });
+    }
+    return yield* saveNoteUnderVisibility(rt, input, visibility);
+  },
+);
 
 /** Live `ReadingLibrary` Layer composed over an injected `LibraryPersistence` boundary. */
 export const ReadingLibraryLive: Layer.Layer<
@@ -408,11 +601,27 @@ export const ReadingLibraryLive: Layer.Layer<
     });
     const writeLock = yield* Semaphore.make(1);
     const events = yield* PubSub.sliding<LibraryEvent>(EVENT_BUFFER_CAPACITY);
+    const visibility = yield* Ref.make<AccountVisibility>({
+      account: null,
+      epoch: AccountEpoch.make(0),
+    });
     yield* Effect.addFinalizer(() => PubSub.shutdown(events));
 
-    const rt: LibraryRuntime = { persistence, stateRef, writeLock, events };
+    const rt: LibraryRuntime = {
+      persistence,
+      stateRef,
+      writeLock,
+      events,
+      visibility,
+    };
 
     return ReadingLibrary.of({
+      activate: (account) => runActivate(rt, account),
+      listAccount: (account) => runListAccount(rt, account),
+      openAccount: (account, storyId) => runOpenAccount(rt, account, storyId),
+      saveAccountNote: (account, input) =>
+        runSaveAccountNote(rt, account, input),
+      unsentChanges: (account) => runUnsentChanges(rt, account),
       list: runList(rt),
       reload: runReload(rt),
       open: (storyId) => runOpen(rt, storyId),
