@@ -474,6 +474,21 @@ it("resolves marks across NFC/NFD/Hangul normalization, rejects mid-cluster mark
       ],
     }).marks,
   ).toEqual([{ start: 3, length: 1, kind: "highlight", color: "green" }]);
+
+  // Long combining-mark run resolves following text and rejects mid-run combining offsets.
+  const longCombiningRun = `e${"\u0301".repeat(2_000)} tea`;
+  expect(
+    buildParagraphProps({
+      storyId,
+      textVersion: 1,
+      paragraphIndex: 0,
+      text: longCombiningRun,
+      marks: [
+        makeHangulMark("11111111-1111-4111-8111-111111111111", "tea", 0),
+        makeHangulMark("22222222-1111-4111-8111-111111111111", "\u0301", 500),
+      ],
+    }).marks,
+  ).toEqual([{ start: 2_002, length: 3, kind: "highlight", color: "green" }]);
 });
 
 it("validates event versions, story/text identity, UTF-16 bounds, surrogate boundaries, and link schemes", () => {

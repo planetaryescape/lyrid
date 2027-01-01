@@ -369,6 +369,8 @@ const compareCodeUnits = (left: string, right: string): number => {
 
 const COMBINING_MARK = /^\p{M}/u;
 
+type ClusterState = "other" | "hangulL" | "hangulLV";
+
 interface CanonicalIndex {
   readonly nfc: string;
   readonly nfcToOrig: ReadonlyMap<number, number>;
@@ -380,34 +382,51 @@ const buildCanonicalIndex = (text: string): CanonicalIndex => {
   const origBoundaries = new Set<number>();
   let nfc = "";
   let origOffset = 0;
-  let cluster = "";
-  let clusterNfc = "";
-  let clusterStart = 0;
+  let clusterStart = -1;
+  let clusterState: ClusterState = "other";
+
+  const flushCluster = (clusterEnd: number) => {
+    if (clusterStart < 0) return;
+    nfcToOrig.set(nfc.length, clusterStart);
+    origBoundaries.add(clusterStart);
+    const slice = text.slice(clusterStart, clusterEnd);
+    nfc +=
+      clusterEnd - clusterStart === 1 && text.charCodeAt(clusterStart) < 0x80
+        ? slice
+        : slice.normalize("NFC");
+  };
 
   for (const cp of text) {
-    const cpNfc = cp.normalize("NFC");
-    if (cluster.length > 0) {
-      const combined = (cluster + cp).normalize("NFC");
-      if (COMBINING_MARK.test(cp) || combined !== clusterNfc + cpNfc) {
-        cluster += cp;
-        clusterNfc = combined;
+    const code = cp.codePointAt(0) ?? 0;
+    if (clusterStart >= 0) {
+      if (code >= 0x300 && COMBINING_MARK.test(cp)) {
+        clusterState = "other";
         origOffset += cp.length;
         continue;
       }
-      nfcToOrig.set(nfc.length, clusterStart);
-      origBoundaries.add(clusterStart);
-      nfc += clusterNfc;
+      if (clusterState === "hangulL" && code >= 0x1161 && code <= 0x1175) {
+        clusterState = "hangulLV";
+        origOffset += cp.length;
+        continue;
+      }
+      if (clusterState === "hangulLV" && code >= 0x11a8 && code <= 0x11c2) {
+        clusterState = "other";
+        origOffset += cp.length;
+        continue;
+      }
+      flushCluster(origOffset);
     }
-    cluster = cp;
-    clusterNfc = cpNfc;
     clusterStart = origOffset;
+    if (code >= 0x1100 && code <= 0x1112) {
+      clusterState = "hangulL";
+    } else if (code >= 0xac00 && code <= 0xd7a3 && (code - 0xac00) % 28 === 0) {
+      clusterState = "hangulLV";
+    } else {
+      clusterState = "other";
+    }
     origOffset += cp.length;
   }
-  if (cluster.length > 0) {
-    nfcToOrig.set(nfc.length, clusterStart);
-    origBoundaries.add(clusterStart);
-    nfc += clusterNfc;
-  }
+  flushCluster(origOffset);
   nfcToOrig.set(nfc.length, origOffset);
   origBoundaries.add(origOffset);
 
@@ -418,7 +437,7 @@ const resolveMarkRange = (
   mark: PassageInk,
   paragraphIndex: number,
   text: string,
-  canonicalIndex: CanonicalIndex,
+  getCanonicalIndex: () => CanonicalIndex,
 ): { readonly start: number; readonly length: number } | undefined => {
   if (mark.pieces !== undefined) {
     const piece = mark.pieces.find((item) => item.paragraph === paragraphIndex);
@@ -434,7 +453,7 @@ const resolveMarkRange = (
   if (mark.paragraph !== paragraphIndex || mark.text.length === 0) {
     return undefined;
   }
-  const { nfc, nfcToOrig, origBoundaries } = canonicalIndex;
+  const { nfc, nfcToOrig, origBoundaries } = getCanonicalIndex();
   const end = mark.offset + mark.text.length;
   if (
     origBoundaries.has(mark.offset) &&
@@ -469,7 +488,9 @@ const encodeMarks = (
   marks: ReadonlyArray<PassageInk> | undefined,
 ): ReadonlyArray<ParagraphMarkProp> => {
   if (marks === undefined || marks.length === 0) return [];
-  const canonicalIndex = buildCanonicalIndex(text);
+  let canonicalIndex: CanonicalIndex | undefined;
+  const getCanonicalIndex = () =>
+    (canonicalIndex ??= buildCanonicalIndex(text));
   const resolved: Array<{
     readonly id: string;
     readonly prop: ParagraphMarkProp;
@@ -477,7 +498,12 @@ const encodeMarks = (
   for (const mark of marks) {
     const kind = decodeMarkKind(mark.kind);
     if (Exit.isFailure(kind)) continue;
-    const range = resolveMarkRange(mark, paragraphIndex, text, canonicalIndex);
+    const range = resolveMarkRange(
+      mark,
+      paragraphIndex,
+      text,
+      getCanonicalIndex,
+    );
     if (range === undefined) continue;
     resolved.push({
       id: mark.id,
