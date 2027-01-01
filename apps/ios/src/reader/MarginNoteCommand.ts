@@ -33,31 +33,28 @@ export const MarginNoteFailureReason = Schema.Literals([
 ]);
 export type MarginNoteFailureReason = typeof MarginNoteFailureReason.Type;
 
-/** Explicit local persistence lifecycle for a guest paragraph margin note. */
-export const NoteWriteState = UiSchema.TaggedEnum({
-  Editing: {},
-  SavingOnDevice: {
-    attemptId: NonNegativeInt,
-    savingDraftRevision: NonNegativeInt,
-    savingText: Schema.Redacted(Schema.String),
-  },
-  SavedOnDevice: {
-    revision: StoreRevision,
-    generation: StoryGeneration,
-  },
-  SaveFailed: {
-    reason: MarginNoteFailureReason,
-  },
-});
-export type NoteWriteState = typeof NoteWriteState.Type;
-
-/** Privacy-safe events emitted upward from `MarginNoteEditor` without note text. */
+/**
+ * Privacy-safe events emitted upward from `MarginNoteEditor` without note text.
+ *
+ * Host contract:
+ * - While `DismissGuardChanged` reports `blocked: true`, disable interactive
+ *   sheet or back-swipe dismissal and avoid abruptly unmounting the editor,
+ *   because unmounting interrupts pending debounce timers and pre-commit saves.
+ * - Dismiss or unmount only after receiving `Closed`.
+ * - Use `Saved` to refresh reader margin indicators and story generation
+ *   without passing note text through route parameters.
+ */
 export const MarginNoteEvents = UiSchema.TaggedEnum({
   Saved: {
     storyId: StoryId,
     paragraphIndex: NonNegativeInt,
     revision: StoreRevision,
     generation: StoryGeneration,
+  },
+  DismissGuardChanged: {
+    storyId: StoryId,
+    paragraphIndex: NonNegativeInt,
+    blocked: Schema.Boolean,
   },
   Closed: {
     storyId: StoryId,

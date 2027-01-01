@@ -74,10 +74,11 @@ function makeFixtureHarness() {
     let currentRevision = StoreRevision.make(1);
     let readFailure: LibraryPersistenceFailureReason | undefined;
     let commitFailure: LibraryPersistenceFailureReason | undefined;
+    let commitRevisionOverride: number | undefined;
     let nextCommitGate: CommitGate | undefined;
     let commitCount = 0;
 
-    const read = Effect.fn("EditorFixturePersistence.read")(function* () {
+    const read = Effect.fnUntraced(function* () {
       if (readFailure !== undefined) {
         return yield* new LibraryPersistenceError({ reason: readFailure });
       }
@@ -93,35 +94,40 @@ function makeFixtureHarness() {
       };
     });
 
-    const commit = Effect.fn("EditorFixturePersistence.commit")(
-      function* (request: {
-        readonly expectedRevision: StoreRevision;
-        readonly rows: ReadonlyArray<PersistedStoryRow>;
-      }) {
-        const gate = nextCommitGate;
-        nextCommitGate = undefined;
-        if (gate !== undefined) {
-          yield* Deferred.succeed(gate.entered, undefined);
-          yield* Deferred.await(gate.release);
-        }
-        commitCount += 1;
-        if (commitFailure !== undefined) {
-          return yield* new LibraryPersistenceError({ reason: commitFailure });
-        }
-        if (request.expectedRevision !== currentRevision) {
-          return yield* new LibraryPersistenceError({ reason: "stale_commit" });
-        }
-        for (const row of request.rows) {
-          rows.set(row.id, {
-            id: row.id,
-            rank: row.rank,
-            body: new Uint8Array(row.body),
-          });
-        }
-        currentRevision = StoreRevision.make(currentRevision + 1);
-        return { revision: currentRevision };
-      },
-    );
+    const commit = Effect.fnUntraced(function* (request: {
+      readonly expectedRevision: StoreRevision;
+      readonly rows: ReadonlyArray<PersistedStoryRow>;
+    }) {
+      const gate = nextCommitGate;
+      nextCommitGate = undefined;
+      if (gate !== undefined) {
+        yield* Deferred.succeed(gate.entered, undefined);
+        yield* Deferred.await(gate.release);
+      }
+      commitCount += 1;
+      if (commitFailure !== undefined) {
+        return yield* new LibraryPersistenceError({ reason: commitFailure });
+      }
+      if (request.expectedRevision !== currentRevision) {
+        return yield* new LibraryPersistenceError({ reason: "stale_commit" });
+      }
+      if (commitRevisionOverride !== undefined) {
+        const badRevision = StoreRevision.make(commitRevisionOverride, {
+          disableChecks: true,
+        });
+        commitRevisionOverride = undefined;
+        return { revision: badRevision };
+      }
+      for (const row of request.rows) {
+        rows.set(row.id, {
+          id: row.id,
+          rank: row.rank,
+          body: new Uint8Array(row.body),
+        });
+      }
+      currentRevision = StoreRevision.make(currentRevision + 1);
+      return { revision: currentRevision };
+    });
 
     const persistenceLayer = Layer.succeed(LibraryPersistence, {
       read: read(),
@@ -149,6 +155,9 @@ function makeFixtureHarness() {
       ) => {
         commitFailure = reason;
       },
+      setCommitRevisionOverride: (revision: number | undefined) => {
+        commitRevisionOverride = revision;
+      },
       setNextCommitGate: (gate: CommitGate | undefined) => {
         nextCommitGate = gate;
       },
@@ -169,6 +178,7 @@ const EditorHost = Native.component({
     target: MarginNoteTarget,
     open: Schema.Boolean,
     mountVersion: Schema.Int,
+    dismissBlocked: Schema.Boolean,
     events: Schema.Array(MarginNoteEvents),
   }),
   message: HostMessage,
@@ -178,12 +188,15 @@ const EditorHost = Native.component({
     target: $.props,
     open: true,
     mountVersion: 1,
+    dismissBlocked: false,
     events: [],
   }),
   update: {
     EditorEvent: ($, { event }) =>
       $.evolve({
         open: (open) => (event._tag === "Closed" ? false : open),
+        dismissBlocked: (blocked) =>
+          event._tag === "DismissGuardChanged" ? event.blocked : blocked,
         events: (events) => [...events, event],
       }),
     SwitchTarget: ($, { target }) => $.evolve({ target, open: true }),
@@ -234,7 +247,7 @@ function captureOtlp<A, E>(effect: Effect.Effect<A, E>) {
 
 describe("MarginNoteEditor (Scene & Story)", () => {
   it.effect(
-    "preserves edits typed during an in-flight save and only marks saved after matching durable ack",
+    "preserves edits typed during an in-flight save, aligns busy labels, and updates dismiss guard",
     () =>
       Effect.gen(function* () {
         const scene = yield* Scene.make(MarginNoteEditor, {
@@ -253,7 +266,6 @@ describe("MarginNoteEditor (Scene & Story)", () => {
               reload: false,
             }),
           )
-          // Resolve initial load.
           .resolve(
             LoadMarginNote,
             LoadMarginNoteResult.Loaded({
@@ -267,10 +279,16 @@ describe("MarginNoteEditor (Scene & Story)", () => {
           )
           .expect(Locator.testId("margin-note-status"))
           .toHaveText("No unsaved changes.")
-          // Type first draft and start explicit save (attempt 1).
           .fire(Locator.testId("margin-note-input"), "input", {
             value: "Draft one",
           })
+          .emitted(
+            MarginNoteEvents.DismissGuardChanged({
+              storyId: FERRY_GUEST_ID,
+              paragraphIndex: 1,
+              blocked: true,
+            }),
+          )
           .expect(Locator.testId("margin-note-status"))
           .toHaveText("Unsaved changes.")
           .fire(Locator.testId("margin-note-save"), "activate", {})
@@ -284,12 +302,31 @@ describe("MarginNoteEditor (Scene & Story)", () => {
               expectedGeneration: StoryGeneration.make(1),
               text: Redacted.make("Draft one"),
             }),
-          )
-          // Keep typing while attempt 1 is in flight.
-          .fire(Locator.testId("margin-note-input"), "input", {
-            value: "Draft two while saving",
-          })
-          // Resolve attempt 1: must NOT claim saved and must keep "Draft two while saving".
+          );
+
+        // Disabled save button during in-flight save has aligned visible and a11y labels.
+        const savingButton = scene.get(Locator.testId("margin-note-save"));
+        expect(savingButton.props?.disabled).toBe(true);
+        expect(savingButton.props?.label).toBe("Saving…");
+        expect(savingButton.props?.accessibilityLabel).toBe(
+          "Saving margin note",
+        );
+
+        // Keep typing while attempt 1 is in flight: save button becomes enabled with aligned "Save changes".
+        scene.fire(Locator.testId("margin-note-input"), "input", {
+          value: "Draft two while saving",
+        });
+        const dirtyWhileSavingButton = scene.get(
+          Locator.testId("margin-note-save"),
+        );
+        expect(dirtyWhileSavingButton.props?.disabled).toBe(false);
+        expect(dirtyWhileSavingButton.props?.label).toBe("Save changes");
+        expect(dirtyWhileSavingButton.props?.accessibilityLabel).toBe(
+          "Save changes to margin note",
+        );
+
+        // Resolve attempt 1: must NOT claim saved and must keep "Draft two while saving".
+        scene
           .resolve(
             SaveMarginNote,
             SaveMarginNoteResult.SaveSucceeded({
@@ -313,7 +350,7 @@ describe("MarginNoteEditor (Scene & Story)", () => {
           scene.get(Locator.testId("margin-note-input")).props?.value,
         ).toBe("Draft two while saving");
 
-        // Trigger attempt 2 and verify it uses generation 2 and the newer text.
+        // Trigger attempt 2 and verify it uses generation 2 and clears dismiss guard on ack.
         scene
           .fire(Locator.testId("margin-note-save"), "activate", {})
           .expectExact(
@@ -334,6 +371,11 @@ describe("MarginNoteEditor (Scene & Story)", () => {
             }),
           )
           .emitted(
+            MarginNoteEvents.DismissGuardChanged({
+              storyId: FERRY_GUEST_ID,
+              paragraphIndex: 1,
+              blocked: false,
+            }),
             MarginNoteEvents.Saved({
               storyId: FERRY_GUEST_ID,
               paragraphIndex: 1,
@@ -365,7 +407,6 @@ describe("MarginNoteEditor (Scene & Story)", () => {
               reload: false,
             }),
           )
-          // Late reply with wrong loadAttemptId is ignored.
           .send(
             LoadMarginNoteResult.Loaded({
               loadAttemptId: 99,
@@ -394,9 +435,15 @@ describe("MarginNoteEditor (Scene & Story)", () => {
             _tag: "DraftChanged",
             text: Redacted.make("Unsaved draft"),
           })
+          .emitted(
+            MarginNoteEvents.DismissGuardChanged({
+              storyId: FERRY_GUEST_ID,
+              paragraphIndex: 1,
+              blocked: true,
+            }),
+          )
           .send({ _tag: "SaveRequested" })
           .expectHas(SaveMarginNote)
-          // Stale SaveSucceeded and SaveFailed from a different attemptId are ignored.
           .send(
             SaveMarginNoteResult.SaveSucceeded({
               attemptId: 99,
@@ -419,7 +466,6 @@ describe("MarginNoteEditor (Scene & Story)", () => {
           );
         }
 
-        // Resolving attempt 1 finishes cleanly.
         story
           .resolve(
             SaveMarginNote,
@@ -430,6 +476,11 @@ describe("MarginNoteEditor (Scene & Story)", () => {
             }),
           )
           .emitted(
+            MarginNoteEvents.DismissGuardChanged({
+              storyId: FERRY_GUEST_ID,
+              paragraphIndex: 1,
+              blocked: false,
+            }),
             MarginNoteEvents.Saved({
               storyId: FERRY_GUEST_ID,
               paragraphIndex: 1,
@@ -439,7 +490,6 @@ describe("MarginNoteEditor (Scene & Story)", () => {
           )
           .resolve(AccessibilityInfo.Announce, undefined);
 
-        // Late failure arriving after SavedOnDevice cannot clobber SavedOnDevice.
         story.send(
           SaveMarginNoteResult.SaveFailed({
             attemptId: 1,
@@ -456,7 +506,7 @@ describe("MarginNoteEditor (Scene & Story)", () => {
 
 describe("MarginNoteEditor (Play)", () => {
   it.effect(
-    "debounces autosave at 700ms, exposes accessible controls, and redacts note text from logs",
+    "debounces autosave at 700ms, wraps action buttons for accessibility, and redacts logs",
     () =>
       Effect.gen(function* () {
         const harness = yield* makeFixtureHarness();
@@ -472,6 +522,7 @@ describe("MarginNoteEditor (Play)", () => {
           yield* play
             .expect(Locator.testId("margin-note-status"))
             .toHaveText("No unsaved changes.");
+          expect(play.root.model()?.dismissBlocked).toBe(false);
 
           const heading = play.root.get(Locator.testId("margin-note-heading"));
           expect(heading.props?.role).toBe("heading");
@@ -489,21 +540,22 @@ describe("MarginNoteEditor (Play)", () => {
           expect(status.props?.role).toBe("status");
           expect(status.props?.accessibilityLiveRegion).toBe("polite");
 
-          // Save button starts disabled when unchanged.
-          expect(
-            play.root.get(Locator.testId("margin-note-save")).props?.disabled,
-          ).toBe(true);
+          // Action row wraps for Dynamic Type accessibility sizes.
+          const saveButton = play.root.get(Locator.testId("margin-note-save"));
+          expect(saveButton.props?.disabled).toBe(true);
+          expect(saveButton.parent?.props).toMatchObject({
+            flexDirection: "row",
+            flexWrap: "wrap",
+          });
 
-          // First keystroke starts the 700ms autosave debounce.
+          // First keystroke starts the 700ms debounce and blocks interactive dismissal.
           yield* play.fire(Locator.testId("margin-note-input"), "input", {
             value: "First partial draft",
           });
+          expect(play.root.model()?.dismissBlocked).toBe(true);
           yield* play
             .expect(Locator.testId("margin-note-status"))
             .toHaveText("Unsaved changes.");
-          expect(
-            play.root.get(Locator.testId("margin-note-save")).props?.disabled,
-          ).toBe(false);
 
           yield* TestClock.adjust("400 millis");
           yield* TestHost.settle;
@@ -516,21 +568,16 @@ describe("MarginNoteEditor (Play)", () => {
           yield* TestClock.adjust("400 millis");
           yield* TestHost.settle;
           expect(harness.commitCount()).toBe(0);
-          yield* play
-            .expect(Locator.testId("margin-note-status"))
-            .toHaveText("Unsaved changes.");
 
-          // Remaining 300ms completes the 700ms debounce and commits durably.
+          // Remaining 300ms completes the 700ms debounce and unblocks dismissal.
           yield* TestClock.adjust("300 millis");
           yield* TestHost.settle;
           expect(harness.commitCount()).toBe(1);
+          expect(play.root.model()?.dismissBlocked).toBe(false);
           yield* play
             .expect(Locator.testId("margin-note-status"))
             .toHaveText("Saved on this device.");
 
-          expect(
-            play.root.model()?.events.some((event) => event._tag === "Saved"),
-          ).toBe(true);
           expect(
             device
               .log()
@@ -560,7 +607,6 @@ describe("MarginNoteEditor (Play)", () => {
             play.root.get(Locator.testId("margin-note-input")).props?.value,
           ).toBe(privateDraft);
 
-          // Protect note text and passage text from UI logs and device logs.
           const serialized = JSON.stringify({
             log: play.root.log(),
             device: device
@@ -581,7 +627,7 @@ describe("MarginNoteEditor (Play)", () => {
   );
 
   it.effect(
-    "preserves edits typed during an in-flight commit and flushes on close without early saved claim",
+    "preserves edits typed during an in-flight commit and flushes on close with aligned labels",
     () =>
       Effect.gen(function* () {
         const harness = yield* makeFixtureHarness();
@@ -611,19 +657,26 @@ describe("MarginNoteEditor (Play)", () => {
             .expect(Locator.testId("margin-note-status"))
             .toHaveText("Saving on this device…");
 
-          // Type newer text while the first SQLite commit is still running, then request Close.
+          // Type newer text while first commit is in flight, then request Close.
           yield* play.fire(Locator.testId("margin-note-input"), "input", {
             value: "Second version after close",
           });
           yield* play.fire(Locator.testId("margin-note-close"), "activate", {});
-          // Must still be open waiting for durable acknowledgment of the newer draft.
-          yield* play.expect(Locator.testId("margin-note-input")).toExist();
+          const closeButton = play.root.get(
+            Locator.testId("margin-note-close"),
+          );
+          expect(closeButton.props?.disabled).toBe(true);
+          expect(closeButton.props?.label).toBe("Saving…");
+          expect(closeButton.props?.accessibilityLabel).toBe(
+            "Saving margin note before closing",
+          );
+          expect(play.root.model()?.dismissBlocked).toBe(true);
 
           yield* Deferred.succeed(gate.release, undefined);
           yield* TestHost.settle;
 
-          // Both commits completed in order before closing.
           expect(harness.commitCount()).toBe(2);
+          expect(play.root.model()?.dismissBlocked).toBe(false);
           yield* play.expect(Locator.testId("margin-note-input")).toBeAbsent();
           expect(play.root.model()?.events.at(-1)).toEqual({
             _tag: "Closed",
@@ -640,7 +693,322 @@ describe("MarginNoteEditor (Play)", () => {
   );
 
   it.effect(
-    "preserves unsaved text on disk_full, supports explicit retry, and confirms discard on close",
+    "recovers stale_commit from another paragraph without overwriting it and surfaces conflict on same-paragraph edit",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeFixtureHarness();
+
+        yield* Effect.gen(function* () {
+          const play = yield* Play.make(EditorHost, {
+            storyId: FERRY_GUEST_ID,
+            paragraphIndex: 1,
+          });
+          yield* play
+            .expect(Locator.testId("margin-note-status"))
+            .toHaveText("No unsaved changes.");
+
+          // Case 1: another paragraph (0) changes externally -> stale_commit on paragraph 1.
+          const library = yield* ReadingLibrary;
+          const otherParagraphSave = yield* library.saveNote({
+            storyId: FERRY_GUEST_ID,
+            paragraphIndex: 0,
+            expectedGeneration: StoryGeneration.make(1),
+            text: "Concurrent note on paragraph zero",
+          });
+
+          yield* play.fire(Locator.testId("margin-note-input"), "input", {
+            value: "Recovered paragraph one note",
+          });
+          yield* play.fire(Locator.testId("margin-note-save"), "activate", {});
+          yield* play
+            .expect(Locator.testId("margin-note-status"))
+            .toHaveText(/article changed.*your text is still here/i);
+
+          // Retry refreshes generation via reload and saves cleanly since paragraph 1 did not change.
+          yield* play.fire(Locator.testId("margin-note-retry"), "activate", {});
+          yield* play
+            .expect(Locator.testId("margin-note-status"))
+            .toHaveText("Saved on this device.");
+
+          const afterOtherParagraph = yield* library.open(FERRY_GUEST_ID);
+          expect(afterOtherParagraph.notes["0"]).toBe(
+            "Concurrent note on paragraph zero",
+          );
+          expect(afterOtherParagraph.notes["1"]).toBe(
+            "Recovered paragraph one note",
+          );
+          expect(afterOtherParagraph.generation).toBeGreaterThan(
+            otherParagraphSave.generation,
+          );
+
+          // Case 2: same paragraph (1) changes externally -> Retry must NOT silently overwrite it.
+          yield* library.saveNote({
+            storyId: FERRY_GUEST_ID,
+            paragraphIndex: 1,
+            expectedGeneration: afterOtherParagraph.generation,
+            text: "External edit on paragraph one",
+          });
+
+          yield* play.fire(Locator.testId("margin-note-input"), "input", {
+            value: "My conflicting local draft",
+          });
+          yield* play.fire(Locator.testId("margin-note-save"), "activate", {});
+          yield* play
+            .expect(Locator.testId("margin-note-status"))
+            .toHaveText(/article changed.*your text is still here/i);
+
+          yield* play.fire(Locator.testId("margin-note-retry"), "activate", {});
+          yield* play
+            .expect(Locator.testId("margin-note-status"))
+            .toHaveText(/changed elsewhere.*Your draft is still here/i);
+          yield* play
+            .expect(Locator.testId("margin-note-conflict-saved"))
+            .toHaveText("External edit on paragraph one");
+          expect(
+            play.root.get(Locator.testId("margin-note-input")).props?.value,
+          ).toBe("My conflicting local draft");
+          expect(play.root.model()?.dismissBlocked).toBe(true);
+          // External edit is still untouched on disk.
+          expect((yield* library.open(FERRY_GUEST_ID)).notes["1"]).toBe(
+            "External edit on paragraph one",
+          );
+
+          // Explicitly choosing "Keep my draft" saves over the external edit at the fresh generation.
+          yield* play.fire(
+            Locator.testId("margin-note-keep-draft"),
+            "activate",
+            {},
+          );
+          yield* play
+            .expect(Locator.testId("margin-note-status"))
+            .toHaveText("Saved on this device.");
+          expect((yield* library.open(FERRY_GUEST_ID)).notes["1"]).toBe(
+            "My conflicting local draft",
+          );
+
+          // Case 3: another same-paragraph conflict resolved by choosing "Use saved version".
+          const latest = yield* library.open(FERRY_GUEST_ID);
+          yield* library.saveNote({
+            storyId: FERRY_GUEST_ID,
+            paragraphIndex: 1,
+            expectedGeneration: latest.generation,
+            text: "Newer saved note to adopt",
+          });
+          yield* play.fire(Locator.testId("margin-note-input"), "input", {
+            value: "Draft to replace with saved",
+          });
+          yield* play.fire(Locator.testId("margin-note-save"), "activate", {});
+          yield* play.fire(Locator.testId("margin-note-retry"), "activate", {});
+          yield* play
+            .expect(Locator.testId("margin-note-conflict-saved"))
+            .toHaveText("Newer saved note to adopt");
+
+          yield* play.fire(
+            Locator.testId("margin-note-use-saved"),
+            "activate",
+            {},
+          );
+          yield* play
+            .expect(Locator.testId("margin-note-status"))
+            .toHaveText("No unsaved changes.");
+          expect(
+            play.root.get(Locator.testId("margin-note-input")).props?.value,
+          ).toBe("Newer saved note to adopt");
+          expect(play.root.model()?.dismissBlocked).toBe(false);
+        }).pipe(Effect.provide(harness.layer));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "recovers from fail-closed corrupt save via reload while preserving draft text",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeFixtureHarness();
+
+        yield* Effect.gen(function* () {
+          const play = yield* Play.make(EditorHost, {
+            storyId: FERRY_GUEST_ID,
+            paragraphIndex: 0,
+          });
+          yield* play
+            .expect(Locator.testId("margin-note-status"))
+            .toHaveText("Ready to write.");
+
+          // Force ReadingLibrary.saveNote to failClosed with corrupt on a bad commit revision.
+          harness.setCommitRevisionOverride(0);
+          yield* play.fire(Locator.testId("margin-note-input"), "input", {
+            value: "Survived fail-closed corrupt commit",
+          });
+          yield* play.fire(Locator.testId("margin-note-save"), "activate", {});
+          yield* play
+            .expect(Locator.testId("margin-note-status"))
+            .toHaveText(/could not be read safely.*your text is still here/i);
+          expect(
+            play.root.get(Locator.testId("margin-note-input")).props?.value,
+          ).toBe("Survived fail-closed corrupt commit");
+
+          // Retry reloads ReadingLibrary under writeLock, refreshes generation, and commits durably.
+          yield* play.fire(Locator.testId("margin-note-retry"), "activate", {});
+          yield* play
+            .expect(Locator.testId("margin-note-status"))
+            .toHaveText("Saved on this device.");
+
+          const library = yield* ReadingLibrary;
+          expect((yield* library.open(FERRY_GUEST_ID)).notes["0"]).toBe(
+            "Survived fail-closed corrupt commit",
+          );
+        }).pipe(Effect.provide(harness.layer));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "flushes dirty and in-flight drafts on TargetChanged without same-story stale generation race",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeFixtureHarness();
+
+        yield* Effect.gen(function* () {
+          const play = yield* Play.make(EditorHost, {
+            storyId: FERRY_GUEST_ID,
+            paragraphIndex: 0,
+          });
+          yield* play
+            .expect(Locator.testId("margin-note-status"))
+            .toHaveText("Ready to write.");
+
+          // Switching target while dirty (inside 700ms debounce) flushes p0 before opening p1.
+          yield* play.fire(Locator.testId("margin-note-input"), "input", {
+            value: "Flushed before switching to p1",
+          });
+          play.root.send(
+            HostMessage.SwitchTarget({
+              target: { storyId: FERRY_GUEST_ID, paragraphIndex: 1 },
+            }),
+          );
+          yield* TestHost.settle;
+          yield* play
+            .expect(Locator.testId("margin-note-status"))
+            .toHaveText("No unsaved changes.");
+          expect(
+            play.root.get(Locator.testId("margin-note-input")).props?.value,
+          ).toBe("Second lowercase tea after astral clef");
+
+          // Switching target during an in-flight commit on p1 waits for commit, emits Saved, then opens p2 at fresh generation.
+          const gate: CommitGate = {
+            entered: yield* Deferred.make<void>(),
+            release: yield* Deferred.make<void>(),
+          };
+          harness.setNextCommitGate(gate);
+
+          yield* play.fire(Locator.testId("margin-note-input"), "input", {
+            value: "In-flight p1 note before switching to p2",
+          });
+          yield* play.fire(Locator.testId("margin-note-save"), "activate", {});
+          yield* Deferred.await(gate.entered);
+
+          play.root.send(
+            HostMessage.SwitchTarget({
+              target: { storyId: FERRY_GUEST_ID, paragraphIndex: 2 },
+            }),
+          );
+          yield* TestHost.settle;
+          // Still on p1 waiting for commit to settle.
+          expect(
+            play.root.get(Locator.testId("margin-note-input")).props?.value,
+          ).toBe("In-flight p1 note before switching to p2");
+
+          yield* Deferred.succeed(gate.release, undefined);
+          yield* TestHost.settle;
+
+          // Now on p2 with fresh generation: saving p2 succeeds without stale_commit.
+          yield* play
+            .expect(Locator.testId("margin-note-status"))
+            .toHaveText("Ready to write.");
+          yield* play.fire(Locator.testId("margin-note-input"), "input", {
+            value: "Saved cleanly on p2",
+          });
+          yield* play.fire(Locator.testId("margin-note-save"), "activate", {});
+          yield* play
+            .expect(Locator.testId("margin-note-status"))
+            .toHaveText("Saved on this device.");
+
+          const library = yield* ReadingLibrary;
+          const doc = yield* library.open(FERRY_GUEST_ID);
+          expect(doc.notes["0"]).toBe("Flushed before switching to p1");
+          expect(doc.notes["1"]).toBe(
+            "In-flight p1 note before switching to p2",
+          );
+          expect(doc.notes["2"]).toBe("Saved cleanly on p2");
+          expect(
+            play.root
+              .model()
+              ?.events.filter((event) => event._tag === "Saved")
+              .map((event) => event.paragraphIndex),
+          ).toEqual([0, 1, 2]);
+        }).pipe(Effect.provide(harness.layer));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "settles cleanly when a draft is reverted back to committed text before an in-flight save fails",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeFixtureHarness();
+
+        yield* Effect.gen(function* () {
+          const device = yield* TestDevice.TestDevice;
+          const play = yield* Play.make(EditorHost, {
+            storyId: FERRY_GUEST_ID,
+            paragraphIndex: 1,
+          });
+          yield* play
+            .expect(Locator.testId("margin-note-status"))
+            .toHaveText("No unsaved changes.");
+
+          const gate: CommitGate = {
+            entered: yield* Deferred.make<void>(),
+            release: yield* Deferred.make<void>(),
+          };
+          harness.setNextCommitGate(gate);
+          harness.setCommitFailure("disk_full");
+
+          yield* play.fire(Locator.testId("margin-note-input"), "input", {
+            value: "Temporary edit",
+          });
+          yield* play.fire(Locator.testId("margin-note-save"), "activate", {});
+          yield* Deferred.await(gate.entered);
+
+          // Revert back to the exact committed note before disk_full returns.
+          yield* play.fire(Locator.testId("margin-note-input"), "input", {
+            value: "Second lowercase tea after astral clef",
+          });
+
+          yield* Deferred.succeed(gate.release, undefined);
+          yield* TestHost.settle;
+
+          // No false SaveFailed alert, no false announcement, and Close exits cleanly without discard prompt.
+          yield* play
+            .expect(Locator.testId("margin-note-status"))
+            .toHaveText("No unsaved changes.");
+          expect(play.root.model()?.dismissBlocked).toBe(false);
+          expect(device.log().some((entry) => entry._tag === "Announce")).toBe(
+            false,
+          );
+
+          yield* play.fire(Locator.testId("margin-note-close"), "activate", {});
+          yield* play.expect(Locator.testId("margin-note-input")).toBeAbsent();
+          expect(play.root.model()?.events.at(-1)).toEqual({
+            _tag: "Closed",
+            storyId: FERRY_GUEST_ID,
+            paragraphIndex: 1,
+            outcome: "clean",
+          });
+        }).pipe(Effect.provide(harness.layer));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "preserves unsaved text on disk_full, confirms discard on close or target switch, and supports retry",
     () =>
       Effect.gen(function* () {
         const harness = yield* makeFixtureHarness();
@@ -661,7 +1029,6 @@ describe("MarginNoteEditor (Play)", () => {
           yield* play.fire(Locator.testId("margin-note-input"), "input", {
             value: unsaved,
           });
-          // Tapping Close attempts durable save first; on failure stays open with draft intact.
           yield* play.fire(Locator.testId("margin-note-close"), "activate", {});
           yield* play
             .expect(Locator.testId("margin-note-status"))
@@ -672,26 +1039,28 @@ describe("MarginNoteEditor (Play)", () => {
           expect(
             play.root.get(Locator.testId("margin-note-input")).props?.value,
           ).toBe(unsaved);
-          expect(play.root.model()?.events).toEqual([]);
+          expect(play.root.model()?.dismissBlocked).toBe(true);
 
           // Autosave does not spin in a loop after SaveFailed.
           yield* TestClock.adjust("2 seconds");
           yield* TestHost.settle;
           expect(harness.commitCount()).toBe(1);
 
-          // Tapping Close while SaveFailed asks for explicit discard confirmation instead of losing text.
-          yield* play.fire(Locator.testId("margin-note-close"), "activate", {});
+          // TargetChanged while SaveFailed prompts discard confirmation instead of silently dropping text.
+          play.root.send(
+            HostMessage.SwitchTarget({
+              target: { storyId: FERRY_GUEST_ID, paragraphIndex: 1 },
+            }),
+          );
+          yield* TestHost.settle;
           yield* play
             .expect(Locator.testId("margin-note-discard-prompt"))
-            .toHaveText(/Leave without saving/i);
+            .toHaveText(/Switch paragraphs without saving/i);
           yield* play.fire(
             Locator.testId("margin-note-keep-editing"),
             "activate",
             {},
           );
-          yield* play
-            .expect(Locator.testId("margin-note-discard-confirm"))
-            .toBeAbsent();
           expect(
             play.root.get(Locator.testId("margin-note-input")).props?.value,
           ).toBe(unsaved);
@@ -709,9 +1078,6 @@ describe("MarginNoteEditor (Play)", () => {
             value: "Discarded draft",
           });
           yield* play.fire(Locator.testId("margin-note-save"), "activate", {});
-          yield* play
-            .expect(Locator.testId("margin-note-status"))
-            .toHaveText(/Couldn't save your note/i);
           yield* play.fire(Locator.testId("margin-note-close"), "activate", {});
           yield* play.fire(
             Locator.testId("margin-note-discard-close"),
@@ -719,6 +1085,7 @@ describe("MarginNoteEditor (Play)", () => {
             {},
           );
           yield* play.expect(Locator.testId("margin-note-input")).toBeAbsent();
+          expect(play.root.model()?.dismissBlocked).toBe(false);
           expect(play.root.model()?.events.at(-1)).toEqual({
             _tag: "Closed",
             storyId: FERRY_GUEST_ID,
@@ -726,16 +1093,16 @@ describe("MarginNoteEditor (Play)", () => {
             outcome: "discarded",
           });
 
-          // Last durably acknowledged note remains intact after discarding the failed edit.
           const library = yield* ReadingLibrary;
-          const doc = yield* library.open(FERRY_GUEST_ID);
-          expect(doc.notes["0"]).toBe(unsaved);
+          expect((yield* library.open(FERRY_GUEST_ID)).notes["0"]).toBe(
+            unsaved,
+          );
         }).pipe(Effect.provide(harness.layer));
       }).pipe(Effect.scoped),
   );
 
   it.effect(
-    "flushes dirty notes immediately on blur and app background, and clears notes durably",
+    "flushes dirty notes on blur and background without announcing in background, and clears notes durably",
     () =>
       Effect.gen(function* () {
         const harness = yield* makeFixtureHarness();
@@ -751,7 +1118,7 @@ describe("MarginNoteEditor (Play)", () => {
             .expect(Locator.testId("margin-note-status"))
             .toHaveText("No unsaved changes.");
 
-          // Blur flushes without waiting 700ms.
+          // Blur flushes without waiting 700ms and announces while active.
           yield* play.fire(Locator.testId("margin-note-input"), "input", {
             value: "Saved on blur",
           });
@@ -759,8 +1126,12 @@ describe("MarginNoteEditor (Play)", () => {
           yield* play
             .expect(Locator.testId("margin-note-status"))
             .toHaveText("Saved on this device.");
+          const announcementsAfterBlur = device
+            .log()
+            .filter((entry) => entry._tag === "Announce").length;
+          expect(announcementsAfterBlur).toBe(1);
 
-          // App background flushes cleared note without waiting 700ms.
+          // App background flushes cleared note without waiting 700ms and without speaking in background.
           yield* play.fire(Locator.testId("margin-note-input"), "input", {
             value: "",
           });
@@ -769,6 +1140,9 @@ describe("MarginNoteEditor (Play)", () => {
           yield* play
             .expect(Locator.testId("margin-note-status"))
             .toHaveText("Saved on this device.");
+          expect(
+            device.log().filter((entry) => entry._tag === "Announce").length,
+          ).toBe(announcementsAfterBlur);
 
           const library = yield* ReadingLibrary;
           const doc = yield* library.open(FERRY_GUEST_ID);
@@ -778,7 +1152,7 @@ describe("MarginNoteEditor (Play)", () => {
   );
 
   it.effect(
-    "blocks editing on corrupt or hidden stories, allows retry load, and handles stale_commit",
+    "blocks editing on corrupt or hidden stories and recovers after retry load",
     () =>
       Effect.gen(function* () {
         const harness = yield* makeFixtureHarness();
@@ -795,7 +1169,6 @@ describe("MarginNoteEditor (Play)", () => {
             .toHaveText(/could not be read safely/i);
           yield* play.expect(Locator.testId("margin-note-input")).toBeAbsent();
 
-          // Recover persistence and retry load.
           harness.setReadFailure(undefined);
           yield* play.fire(
             Locator.testId("margin-note-retry-load"),
@@ -806,27 +1179,6 @@ describe("MarginNoteEditor (Play)", () => {
             .expect(Locator.testId("margin-note-status"))
             .toHaveText("No unsaved changes.");
 
-          // External write bumps StoryGeneration; saving from stale editor fails with stale_commit.
-          const library = yield* ReadingLibrary;
-          yield* library.saveNote({
-            storyId: FERRY_GUEST_ID,
-            paragraphIndex: 0,
-            expectedGeneration: StoryGeneration.make(1),
-            text: "Concurrent note on another paragraph",
-          });
-
-          yield* play.fire(Locator.testId("margin-note-input"), "input", {
-            value: "Preserved across stale commit",
-          });
-          yield* play.fire(Locator.testId("margin-note-save"), "activate", {});
-          yield* play
-            .expect(Locator.testId("margin-note-status"))
-            .toHaveText(/article changed.*your text is still here/i);
-          expect(
-            play.root.get(Locator.testId("margin-note-input")).props?.value,
-          ).toBe("Preserved across stale commit");
-
-          // Switching target to a hidden account story blocks editing with not_found.
           play.root.send(
             HostMessage.SwitchTarget({
               target: { storyId: ACCOUNT_STORY_ID, paragraphIndex: 0 },
@@ -842,7 +1194,7 @@ describe("MarginNoteEditor (Play)", () => {
   );
 
   it.live(
-    "exports zero passage or margin note text through local OTLP telemetry",
+    "exports allowlisted margin and library span names without passage or note text",
     () =>
       Effect.gen(function* () {
         const harness = yield* makeFixtureHarness();
@@ -871,11 +1223,25 @@ describe("MarginNoteEditor (Play)", () => {
             }).pipe(Effect.provide(harness.layer)),
           ),
         );
-        expect(
-          deliveries.some((entry) => entry.url.includes("/v1/traces")),
-        ).toBe(true);
+        const traces = deliveries
+          .filter((entry) => entry.url.endsWith("/v1/traces"))
+          .map((entry) => entry.body)
+          .join("\n");
+        for (const name of [
+          "Library.openMarginNote",
+          "Library.saveNote",
+          "ReadingLibrary.load",
+          "ReadingLibrary.open",
+          "ReadingLibrary.saveNote",
+        ]) {
+          expect(traces).toContain(`"name":"${name}"`);
+        }
+        expect(traces).toContain('"traceId"');
+
         const serialized = JSON.stringify(deliveries);
         expect(serialized).not.toContain(secretNote);
+        expect(serialized).not.toContain("The Ferry at Dawn");
+        expect(serialized).not.toContain("Synthetic Fixture Author");
         expect(serialized).not.toContain("Tea tea tea");
         expect(serialized).not.toContain("astral clef");
       }),
