@@ -1,6 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
-import { Struct } from "effect";
-import type { Story } from "../src/story/StoryCodec";
+import { Effect, Struct } from "effect";
+import {
+  decodeStory,
+  encodeStoryJson,
+  type Story,
+} from "../src/story/StoryCodec";
 import type { ReaderSync } from "../src/story/StoryParts";
 import { StoryId, SwiftDate, SwiftUuid } from "../src/story/SwiftPrimitives";
 import {
@@ -283,6 +287,78 @@ describe("paragraph note reconciliation", () => {
     expect(acknowledged.story.sync.notes).toEqual({});
     expect(acknowledged.story.sync.noteRows).toEqual([]);
   });
+
+  it.effect(
+    "keeps an existing-baseline create pending after deletion and reload without removing foreign edits",
+    () =>
+      Effect.gen(function* () {
+        const old = { ...row("Old"), _id: "old-note" };
+        const web = { ...row("Edited on web"), _id: "old-note" };
+        const original = story(
+          { "0": "Local" },
+          { notes: { "0": "Old" }, noteIDs: { "0": "old-note" } },
+        );
+        const sent = reconcileParagraphNote(original, 0, [web], KEY);
+        expect(sent._tag).toBe("Create");
+        const deleted = Struct.assign(sent.story, { notes: {} });
+        const sameWords = { ...row("Local"), _id: "old-note" };
+        const other = { ...sameWords, _id: "other-note", clientKey: NEXT_KEY };
+        for (const rows of [[], [web], [old], [sameWords], [other]]) {
+          const uncertain = reconcileParagraphNote(deleted, 0, rows, NEXT_KEY);
+          expect(uncertain).toMatchObject({
+            _tag: "Uncertain",
+            story: {
+              notes: {},
+              sync: {
+                notes: { "0": "Old" },
+                noteIDs: { "0": "old-note" },
+                sendingNotes: { "0": "Local" },
+                noteKeys: { "0": KEY },
+                noteTries: { "0": ["Local"] },
+              },
+            },
+          });
+          const json = yield* encodeStoryJson(uncertain.story);
+          const reloaded = yield* decodeStory(json);
+          if (reloaded.sync === undefined)
+            throw new Error("Expected sync state");
+          const restored = Struct.assign(reloaded, { sync: reloaded.sync });
+          const foreign = rows[0] ?? web;
+          const own = { ...row("Local"), _id: "late-note", clientKey: KEY };
+          const resolved = reconcileParagraphNote(
+            restored,
+            0,
+            [foreign, own],
+            NEXT_KEY,
+          );
+          expect(resolved).toMatchObject({
+            _tag: "Remove",
+            noteId: "late-note",
+          });
+          if (resolved._tag !== "Remove") throw new Error("Expected remove");
+          const removed = acknowledgeParagraphNote(resolved.story, {
+            _tag: "Removed",
+            decision: resolved,
+          });
+          expect(removed.story.notes).toEqual({});
+          expect(removed.story.sync.noteIDs).toEqual({});
+          expect(removed.story.sync.noteRows).toEqual([foreign]);
+          const edited = {
+            ...own,
+            contentPlain: "Changed",
+            content: "<p>Changed</p>",
+          };
+          const preserved = reconcileParagraphNote(
+            restored,
+            0,
+            [foreign, edited],
+            NEXT_KEY,
+          );
+          expect(preserved._tag).toBe("Settled");
+          expect(preserved.story.sync.noteRows).toEqual([foreign, edited]);
+        }
+      }),
+  );
 
   it("acknowledges only sent words while preserving typing or deletion during flight", () => {
     const decision = reconcileParagraphNote(story({ "0": "A" }), 0, [], KEY);

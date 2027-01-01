@@ -104,14 +104,19 @@ export function reconcileParagraphNote(
     (attempted === undefined ? [] : [attempted]);
   let sync = story.sync;
   if (attempted !== undefined || key !== undefined) {
-    const accepted = rows.find(
-      (row) =>
-        (key !== undefined && row.clientKey === key.toUpperCase()) ||
-        (attempted !== undefined &&
+    const accepted =
+      rows.find(
+        (row) => key !== undefined && row.clientKey === key.toUpperCase(),
+      ) ??
+      rows.find(
+        (row) =>
+          (key === undefined ||
+            (row.clientKey === undefined && row._id !== sync.noteIDs[index])) &&
+          attempted !== undefined &&
           row.selectedText === quote &&
           row.contentPlain === attempted &&
-          row.content === noteHTML(attempted)),
-    );
+          row.content === noteHTML(attempted),
+      );
     if (accepted !== undefined) {
       const acknowledged =
         tries.find((words) => accepted.content === noteHTML(words)) ??
@@ -133,13 +138,14 @@ export function reconcileParagraphNote(
   const local = story.notes[index];
   const old = sync.notes[index];
   const row = rows.find((candidate) => candidate._id === sync.noteIDs[index]);
+  if (
+    (local === undefined || local === old) &&
+    (sync.sendingNotes?.[index] !== undefined ||
+      sync.noteKeys?.[index] !== undefined)
+  ) {
+    return { ...context, story: updated, _tag: "Uncertain" };
+  }
   if (local === old) {
-    if (
-      sync.sendingNotes?.[index] !== undefined ||
-      sync.noteKeys?.[index] !== undefined
-    ) {
-      return { ...context, story: updated, _tag: "Uncertain" };
-    }
     const notes = { ...story.notes };
     if (row === undefined) delete notes[index];
     else notes[index] = row.contentPlain;
