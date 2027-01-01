@@ -47,6 +47,10 @@ public actor LibrarySQLiteStore {
   public static let maxSafeInteger: Int64 = 9_007_199_254_740_991
   public static let defaultMaxRowBytes = 16 * 1024 * 1024
   public static let defaultMaxSnapshotBytes = 64 * 1024 * 1024
+  public static let defaultMaxRowCount = 50_000
+
+  private static let sqliteMagic = Data("SQLite format 3\0".utf8)
+  private static let maxWALFrameScan = 16_384
 
   private enum SQLiteValue {
     case text(String)
@@ -61,17 +65,43 @@ public actor LibrarySQLiteStore {
     case other
   }
 
-  private struct DiskFingerprint: Equatable {
-    let sqlite: (UInt64?, Int64?, UInt32?)
-    let legacy: (UInt64?, Int64?, Date?)
+  private struct SQLiteFileStamp: Equatable {
+    var inode: UInt64? = nil
+    var size: Int64? = nil
+    var changeCounter: UInt32? = nil
+  }
 
-    static func == (lhs: DiskFingerprint, rhs: DiskFingerprint) -> Bool {
-      lhs.sqlite == rhs.sqlite && lhs.legacy == rhs.legacy
-    }
+  private struct WALFileStamp: Equatable {
+    var inode: UInt64? = nil
+    var size: Int64? = nil
+    var header: Data? = nil
+    var validFrameCount = 0
+    var lastValidFrameTail: Data? = nil
+    var modifiedAt: Date? = nil
+  }
+
+  private struct LegacyFileStamp: Equatable {
+    var inode: UInt64? = nil
+    var size: Int64? = nil
+    var modifiedAt: Date? = nil
+  }
+
+  private struct DiskFingerprint: Equatable {
+    var sqlite = SQLiteFileStamp()
+    var wal = WALFileStamp()
+    var legacy = LegacyFileStamp()
+  }
+
+  private enum CommitFailure: Error {
+    case requestRejected(StorageError)
+    case externalDrift
+    case transient(StorageError)
+    case diskDamaged(StorageError)
   }
 
   public let maxRowBytes: Int
   public let maxSnapshotBytes: Int
+  public let maxRowCount: Int
 
   private let directory: URL
   private let maxPageCount: Int?
@@ -90,6 +120,7 @@ public actor LibrarySQLiteStore {
       .appendingPathComponent("Library", isDirectory: true)
     self.maxRowBytes = Self.defaultMaxRowBytes
     self.maxSnapshotBytes = Self.defaultMaxSnapshotBytes
+    self.maxRowCount = Self.defaultMaxRowCount
     self.maxPageCount = nil
   }
 
@@ -97,11 +128,13 @@ public actor LibrarySQLiteStore {
     directory: URL,
     maxRowBytes: Int = defaultMaxRowBytes,
     maxSnapshotBytes: Int = defaultMaxSnapshotBytes,
+    maxRowCount: Int = defaultMaxRowCount,
     maxPageCount: Int? = nil
   ) {
     self.directory = directory
     self.maxRowBytes = max(1, min(maxRowBytes, Int(Int32.max)))
     self.maxSnapshotBytes = max(1, maxSnapshotBytes)
+    self.maxRowCount = max(1, maxRowCount)
     self.maxPageCount = maxPageCount
   }
 
@@ -117,14 +150,21 @@ public actor LibrarySQLiteStore {
     directory.appendingPathComponent("Library.sqlite", isDirectory: false)
   }
 
+  private var walURL: URL {
+    directory.appendingPathComponent("Library.sqlite-wal", isDirectory: false)
+  }
+
+  private var journalURL: URL {
+    directory.appendingPathComponent("Library.sqlite-journal", isDirectory: false)
+  }
+
   private var legacyJSONURL: URL {
     directory.appendingPathComponent("Library.json", isDirectory: false)
   }
 
   public func read() throws(StorageError) -> LibraryStoreSnapshot {
     do throws(StorageError) {
-      let snapshot = try performRead()
-      let diskFingerprint = captureDiskFingerprint()
+      let (snapshot, diskFingerprint) = try performRead()
       if let previous = observedDiskFingerprint, previous != diskFingerprint {
         guard currentRevision < Self.maxSafeInteger else {
           throw StorageError.unavailable
@@ -156,34 +196,44 @@ public actor LibrarySQLiteStore {
     guard hasOpenedCleanly, request.expectedRevision == currentRevision else {
       throw StorageError.staleCommit
     }
+    if Task.isCancelled {
+      throw StorageError.unavailable
+    }
     guard currentRevision < Self.maxSafeInteger else {
       throw StorageError.unavailable
     }
 
-    do throws(StorageError) {
+    do throws(CommitFailure) {
       try performCommit(request)
     } catch {
-      if error == .corrupt || error == .unsupportedRevision {
+      switch error {
+      case .requestRejected(let reason):
+        throw reason
+      case .externalDrift:
         hasOpenedCleanly = false
-        lastReadFailure = error
-      } else if error == .staleCommit {
-        if currentRevision < Self.maxSafeInteger {
-          currentRevision += 1
-        }
-        observedDiskFingerprint = captureDiskFingerprint()
+        throw StorageError.staleCommit
+      case .transient(let reason):
+        throw reason
+      case .diskDamaged(let reason):
+        hasOpenedCleanly = false
+        lastReadFailure = reason
+        throw reason
       }
-      throw error
     }
 
     currentRevision += 1
-    observedDiskFingerprint = captureDiskFingerprint()
+    do throws(StorageError) {
+      observedDiskFingerprint = try captureDiskFingerprint()
+    } catch {
+      hasOpenedCleanly = false
+    }
     return currentRevision
   }
 
-  private func performRead() throws(StorageError) -> LibraryStoreSnapshot {
+  private func performRead() throws(StorageError) -> (LibraryStoreSnapshot, DiskFingerprint) {
     switch try inspectItem(at: directory) {
     case .missing:
-      return .sqlite(userVersion: 0, revision: currentRevision, rows: [])
+      return (.sqlite(userVersion: 0, revision: currentRevision, rows: []), DiskFingerprint())
     case .directory:
       break
     case .regular, .other:
@@ -192,185 +242,367 @@ public actor LibrarySQLiteStore {
 
     switch try inspectItem(at: sqliteURL) {
     case .missing:
-      return try readLegacyOrEmptySnapshot()
+      let snapshot = try readLegacyOrEmptySnapshot()
+      return (snapshot, try captureDiskFingerprint())
     case .directory, .other:
       throw StorageError.corrupt
     case .regular:
       try ensureSidecarsAreRegularOrMissing()
     }
 
+    var recoveredOnce = false
+    for _ in 0..<4 {
+      var handle: OpaquePointer?
+      let openStatus = sqlite3_open_v2(
+        sqliteURL.path,
+        &handle,
+        SQLITE_OPEN_READONLY | SQLITE_OPEN_NOFOLLOW,
+        nil
+      )
+      defer { sqlite3_close_v2(handle) }
+      guard openStatus == SQLITE_OK, let database = handle else {
+        throw Self.classifySQLiteError(code: openStatus, database: handle)
+      }
+
+      try execute(database, "PRAGMA busy_timeout = 5000")
+      let beforeFingerprint = try captureDiskFingerprint()
+
+      try execute(database, "BEGIN DEFERRED")
+      var transactionActive = true
+      defer {
+        if transactionActive {
+          _ = try? execute(database, "ROLLBACK")
+        }
+      }
+
+      let version: Int64
+      do throws(StorageError) {
+        version = try readUserVersion(database)
+      } catch {
+        if !recoveredOnce && shouldAttemptCrashRecovery(database: database) {
+          _ = try? execute(database, "ROLLBACK")
+          transactionActive = false
+          sqlite3_close_v2(handle)
+          handle = nil
+          recoveredOnce = true
+          try recoverHotJournalOrWAL()
+          continue
+        }
+        throw error
+      }
+
+      guard version == 0 || version == 1 else {
+        throw StorageError.unsupportedRevision
+      }
+
+      var checkMessages: [String] = []
+      try query(database, "PRAGMA quick_check(1)") { stmt throws(StorageError) in
+        guard let text = Self.columnString(stmt, index: 0) else {
+          throw StorageError.corrupt
+        }
+        checkMessages.append(text)
+      }
+      guard checkMessages == ["ok"] else {
+        throw StorageError.corrupt
+      }
+
+      let snapshot: LibraryStoreSnapshot
+      if version == 0 {
+        if try hasAnySchemaObject(database) {
+          throw StorageError.corrupt
+        }
+        snapshot = try readLegacyOrEmptySnapshot()
+      } else {
+        try validateStoriesSchema(database)
+        snapshot = .sqlite(userVersion: 1, revision: currentRevision, rows: try readRows(database))
+      }
+
+      let afterFingerprint = try captureDiskFingerprint()
+      if beforeFingerprint == afterFingerprint {
+        return (snapshot, afterFingerprint)
+      }
+    }
+
+    throw StorageError.unavailable
+  }
+
+  private func shouldAttemptCrashRecovery(database: OpaquePointer) -> Bool {
+    let extended = sqlite3_extended_errcode(database)
+    if extended == SQLITE_READONLY_RECOVERY || extended == SQLITE_READONLY_CANTINIT {
+      return true
+    }
+    guard (extended & 0xFF) == SQLITE_READONLY else { return false }
+    if case .regular(let size) = try? inspectItem(at: journalURL), size > 0 {
+      return true
+    }
+    if case .regular(let size) = try? inspectItem(at: walURL), size > 0 {
+      return true
+    }
+    return false
+  }
+
+  private func recoverHotJournalOrWAL() throws(StorageError) {
+    try ensureSidecarsAreRegularOrMissing()
+
+    let header = try readPrefix(at: sqliteURL, count: 100)
+    guard header.count == 100, header.prefix(16) == Self.sqliteMagic else {
+      throw StorageError.corrupt
+    }
+    let rawVersion =
+      (UInt32(header[60]) << 24)
+      | (UInt32(header[61]) << 16)
+      | (UInt32(header[62]) << 8)
+      | UInt32(header[63])
+    let headerVersion = Int32(bitPattern: rawVersion)
+    guard headerVersion == 0 || headerVersion == 1 else {
+      throw StorageError.unsupportedRevision
+    }
+
     var database: OpaquePointer?
-    let openStatus = sqlite3_open_v2(sqliteURL.path, &database, SQLITE_OPEN_READONLY, nil)
+    let flags =
+      SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW
+      | SQLITE_OPEN_FILEPROTECTION_COMPLETEUNTILFIRSTUSERAUTHENTICATION
+    let openStatus = sqlite3_open_v2(sqliteURL.path, &database, flags, nil)
     defer { sqlite3_close_v2(database) }
     guard openStatus == SQLITE_OK, let database else {
       throw Self.classifySQLiteError(code: openStatus, database: database)
     }
 
+    try execute(database, "PRAGMA busy_timeout = 5000")
+    try execute(database, "PRAGMA secure_delete = ON")
     let version = try readUserVersion(database)
     guard version == 0 || version == 1 else {
       throw StorageError.unsupportedRevision
     }
-    var checkMessages: [String] = []
-    try query(database, "PRAGMA quick_check(1)") { stmt throws(StorageError) in
-      guard let text = Self.columnString(stmt, index: 0) else {
-        throw StorageError.corrupt
-      }
-      checkMessages.append(text)
-    }
-    guard checkMessages == ["ok"] else {
-      throw StorageError.corrupt
-    }
-
-    if version == 0 {
-      if try storiesTableExists(database) {
-        throw StorageError.corrupt
-      }
-      return try readLegacyOrEmptySnapshot()
-    }
-
-    try validateStoriesSchema(database)
-    let rows = try readRows(database)
-    return .sqlite(userVersion: 1, revision: currentRevision, rows: rows)
   }
 
-  private func performCommit(_ request: LibraryCommitRequest) throws(StorageError) {
+  private func performCommit(_ request: LibraryCommitRequest) throws(CommitFailure) {
     let openFlags: Int32
-    var createdNewDatabase = false
+    var claimedFreshCreation = false
+
     switch request.kind {
     case .migrate:
-      if let previous = observedDiskFingerprint, previous != captureDiskFingerprint() {
-        throw StorageError.staleCommit
-      }
-      switch try inspectItem(at: directory) {
-      case .missing:
-        do {
-          try FileManager.default.createDirectory(
-            at: directory,
-            withIntermediateDirectories: true,
-            attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
-          )
-        } catch {
-          throw StorageError.unavailable
+      try mapStorage { () throws(StorageError) in try ensureProtectedDirectory() }
+
+      if let previous = observedDiskFingerprint {
+        let current = try mapStorage { () throws(StorageError) in try captureDiskFingerprint() }
+        if previous.legacy != current.legacy {
+          throw .externalDrift
         }
-      case .directory:
-        break
-      case .regular, .other:
-        throw StorageError.corrupt
+        if previous.sqlite.inode == nil {
+          try claimFreshDatabaseFile()
+          claimedFreshCreation = true
+        }
       }
 
-      switch try inspectItem(at: sqliteURL) {
-      case .missing:
-        createdNewDatabase = true
-      case .regular:
-        break
-      case .directory, .other:
-        throw StorageError.corrupt
+      try mapStorage { () throws(StorageError) in
+        switch try inspectItem(at: sqliteURL) {
+        case .missing, .regular:
+          break
+        case .directory, .other:
+          throw StorageError.corrupt
+        }
+        try ensureSidecarsAreRegularOrMissing()
       }
-      try ensureSidecarsAreRegularOrMissing()
       openFlags =
-        SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE
+        SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOFOLLOW
         | SQLITE_OPEN_FILEPROTECTION_COMPLETEUNTILFIRSTUSERAUTHENTICATION
 
     case .upsert:
-      guard case .directory = try inspectItem(at: directory),
-        case .regular = try inspectItem(at: sqliteURL)
-      else { throw StorageError.corrupt }
-      try ensureSidecarsAreRegularOrMissing()
-      openFlags =
-        SQLITE_OPEN_READWRITE | SQLITE_OPEN_FILEPROTECTION_COMPLETEUNTILFIRSTUSERAUTHENTICATION
-    }
-
-    var committed = false
-    defer {
-      if createdNewDatabase && !committed {
-        try? FileManager.default.removeItem(at: sqliteURL)
+      switch try mapStorage({ () throws(StorageError) in try inspectItem(at: directory) }) {
+      case .missing:
+        throw .requestRejected(.corrupt)
+      case .directory:
+        break
+      case .regular, .other:
+        throw .diskDamaged(.corrupt)
       }
+      switch try mapStorage({ () throws(StorageError) in try inspectItem(at: sqliteURL) }) {
+      case .missing:
+        throw .requestRejected(.corrupt)
+      case .regular:
+        break
+      case .directory, .other:
+        throw .diskDamaged(.corrupt)
+      }
+      try mapStorage { () throws(StorageError) in
+        try ensureSidecarsAreRegularOrMissing()
+        try applyFileProtection(at: directory)
+      }
+      openFlags =
+        SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW
+        | SQLITE_OPEN_FILEPROTECTION_COMPLETEUNTILFIRSTUSERAUTHENTICATION
     }
 
     var database: OpaquePointer?
     let openStatus = sqlite3_open_v2(sqliteURL.path, &database, openFlags, nil)
     defer { sqlite3_close_v2(database) }
     guard openStatus == SQLITE_OK, let database else {
-      throw Self.classifySQLiteError(code: openStatus, database: database)
+      throw Self.mapCommitError(Self.classifySQLiteError(code: openStatus, database: database))
     }
 
-    try execute(database, "PRAGMA secure_delete = ON")
-    try execute(database, "PRAGMA busy_timeout = 5000")
-    if let maxPageCount, maxPageCount > 0 {
-      try execute(database, "PRAGMA max_page_count = \(maxPageCount)")
+    try mapStorage { () throws(StorageError) in
+      try applyFileProtection(at: sqliteURL)
+      try execute(database, "PRAGMA secure_delete = ON")
+      try execute(database, "PRAGMA busy_timeout = 5000")
+      if let maxPageCount, maxPageCount > 0 {
+        try execute(database, "PRAGMA max_page_count = \(maxPageCount)")
+      }
     }
 
-    try transaction(database) { () throws(StorageError) in
-      if request.kind == .upsert, let previous = observedDiskFingerprint,
-        previous.sqlite != captureDiskFingerprint().sqlite
-      {
-        throw StorageError.staleCommit
+    try commitTransaction(database) { () throws(CommitFailure) in
+      if let previous = observedDiskFingerprint {
+        let current = try mapStorage { () throws(StorageError) in try captureDiskFingerprint() }
+        switch request.kind {
+        case .migrate:
+          if previous.legacy != current.legacy {
+            throw .externalDrift
+          }
+          if !claimedFreshCreation
+            && (previous.sqlite != current.sqlite || previous.wal != current.wal)
+          {
+            throw .externalDrift
+          }
+        case .upsert:
+          if previous.sqlite != current.sqlite || previous.wal != current.wal {
+            throw .externalDrift
+          }
+        }
       }
 
-      let version = try readUserVersion(database)
+      let version = try mapStorage { () throws(StorageError) in try readUserVersion(database) }
       guard version == 0 || version == 1 else {
-        throw StorageError.unsupportedRevision
+        throw .diskDamaged(.unsupportedRevision)
       }
 
       switch request.kind {
       case .migrate:
-        guard version == 0, !(try storiesTableExists(database)) else {
-          throw StorageError.corrupt
+        if version == 1 {
+          throw claimedFreshCreation ? .externalDrift : .requestRejected(.corrupt)
         }
-        try execute(
-          database,
-          "CREATE TABLE stories (id TEXT PRIMARY KEY NOT NULL, rank INTEGER NOT NULL, body BLOB NOT NULL)"
-        )
-        for row in request.rows {
+        guard !(try mapStorage({ () throws(StorageError) in try hasAnySchemaObject(database) }))
+        else {
+          throw claimedFreshCreation ? .externalDrift : .diskDamaged(.corrupt)
+        }
+        try mapStorage { () throws(StorageError) in
           try execute(
             database,
-            "INSERT INTO stories (id, rank, body) VALUES (?, ?, ?)",
-            [.text(row.id), .integer(row.rank), .blob(row.body)]
+            "CREATE TABLE stories (id TEXT PRIMARY KEY NOT NULL, rank INTEGER NOT NULL, body BLOB NOT NULL)"
           )
+          for row in request.rows {
+            try execute(
+              database,
+              "INSERT INTO stories (id, rank, body) VALUES (?, ?, ?)",
+              [.text(row.id), .integer(row.rank), .blob(row.body)]
+            )
+          }
+          let readBack = try readRows(database)
+          let expectedByID = Dictionary(uniqueKeysWithValues: request.rows.map { ($0.id, $0) })
+          guard readBack.count == expectedByID.count,
+            readBack.allSatisfy({ expectedByID[$0.id] == $0 })
+          else { throw StorageError.corrupt }
+          try execute(database, "PRAGMA user_version = 1")
         }
-        let readBack = try readRows(database)
-        let expectedByID = Dictionary(uniqueKeysWithValues: request.rows.map { ($0.id, $0) })
-        guard readBack.count == expectedByID.count,
-          readBack.allSatisfy({ expectedByID[$0.id] == $0 })
-        else { throw StorageError.corrupt }
-        try execute(database, "PRAGMA user_version = 1")
 
       case .upsert:
-        guard version == 1 else {
-          throw StorageError.corrupt
+        if version == 0 {
+          throw .requestRejected(.corrupt)
         }
-        try validateStoriesSchema(database)
+        try mapStorage { () throws(StorageError) in try validateStoriesSchema(database) }
         for row in request.rows {
-          var matchedExisting = false
-          try query(
-            database,
-            "SELECT id FROM stories WHERE lower(id) = ?",
-            [.text(row.id.lowercased())]
-          ) { stmt throws(StorageError) in
-            guard !matchedExisting, Self.columnString(stmt, index: 0) == row.id else {
-              throw StorageError.corrupt
+          var existingIDs: [String] = []
+          try mapStorage { () throws(StorageError) in
+            try query(
+              database,
+              "SELECT id FROM stories WHERE lower(id) = ?",
+              [.text(row.id.lowercased())]
+            ) { stmt throws(StorageError) in
+              guard let existingID = Self.columnString(stmt, index: 0) else {
+                throw StorageError.corrupt
+              }
+              existingIDs.append(existingID)
             }
-            matchedExisting = true
           }
-          guard matchedExisting || Self.isCanonicalStoryID(row.id) else {
-            throw StorageError.corrupt
+          if existingIDs.count > 1 {
+            throw .diskDamaged(.corrupt)
           }
-          try execute(
-            database,
-            """
-            INSERT INTO stories (id, rank, body) VALUES (?, ?, ?)
-            ON CONFLICT (id) DO UPDATE SET rank = excluded.rank, body = excluded.body
-            """,
-            [.text(row.id), .integer(row.rank), .blob(row.body)]
-          )
+          if let existingID = existingIDs.first {
+            guard existingID == row.id else {
+              throw .requestRejected(.corrupt)
+            }
+          } else {
+            guard Self.isCanonicalStoryID(row.id) else {
+              throw .requestRejected(.corrupt)
+            }
+          }
+          try mapStorage { () throws(StorageError) in
+            try execute(
+              database,
+              """
+              INSERT INTO stories (id, rank, body) VALUES (?, ?, ?)
+              ON CONFLICT (id) DO UPDATE SET rank = excluded.rank, body = excluded.body
+              """,
+              [.text(row.id), .integer(row.rank), .blob(row.body)]
+            )
+          }
         }
       }
     }
-    committed = true
+  }
+
+  private func claimFreshDatabaseFile() throws(CommitFailure) {
+    let fd = Darwin.open(sqliteURL.path, O_CREAT | O_EXCL | O_RDWR | O_NOFOLLOW, 0o600)
+    if fd >= 0 {
+      _ = Darwin.close(fd)
+      return
+    }
+    switch errno {
+    case EEXIST:
+      throw .externalDrift
+    case ENOSPC, EDQUOT:
+      throw .transient(.diskFull)
+    case ELOOP, EISDIR:
+      throw .diskDamaged(.corrupt)
+    default:
+      throw .transient(.unavailable)
+    }
+  }
+
+  private func ensureProtectedDirectory() throws(StorageError) {
+    switch try inspectItem(at: directory) {
+    case .missing:
+      do {
+        try FileManager.default.createDirectory(
+          at: directory,
+          withIntermediateDirectories: true,
+          attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
+        )
+      } catch {
+        throw Self.isOutOfSpaceError(error) ? .diskFull : .unavailable
+      }
+    case .directory:
+      break
+    case .regular, .other:
+      throw StorageError.corrupt
+    }
+    try applyFileProtection(at: directory)
+  }
+
+  private func applyFileProtection(at url: URL) throws(StorageError) {
+    do {
+      try FileManager.default.setAttributes(
+        [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+        ofItemAtPath: url.path
+      )
+    } catch {
+      throw Self.isOutOfSpaceError(error) ? .diskFull : .unavailable
+    }
   }
 
   private func validateCommitRequest(_ request: LibraryCommitRequest) throws(StorageError) {
-    guard (0...Self.maxSafeInteger).contains(request.expectedRevision) else {
+    guard (0...Self.maxSafeInteger).contains(request.expectedRevision),
+      request.rows.count <= maxRowCount
+    else {
       throw StorageError.corrupt
     }
     var seenIDs = Set<String>()
@@ -428,17 +660,14 @@ public actor LibrarySQLiteStore {
     }
   }
 
-  private func captureDiskFingerprint() -> DiskFingerprint {
-    let fileManager = FileManager.default
-    var sqlite: (UInt64?, Int64?, UInt32?) = (nil, nil, nil)
-    if let attrs = try? fileManager.attributesOfItem(atPath: sqliteURL.path),
-      (attrs[.type] as? FileAttributeType) == .typeRegular
-    {
+  private func captureDiskFingerprint() throws(StorageError) -> DiskFingerprint {
+    var sqlite = SQLiteFileStamp()
+    if let attrs = try regularAttributesIfPresent(at: sqliteURL) {
       let size = (attrs[.size] as? NSNumber)?.int64Value
       var changeCounter: UInt32?
-      if let size, size >= 28, let handle = try? FileHandle(forReadingFrom: sqliteURL) {
-        defer { try? handle.close() }
-        if let header = try? handle.read(upToCount: 28), header.count == 28 {
+      if let size, size >= 28 {
+        let header = try readPrefix(at: sqliteURL, count: 28)
+        if header.count == 28 {
           changeCounter =
             (UInt32(header[24]) << 24)
             | (UInt32(header[25]) << 16)
@@ -446,21 +675,124 @@ public actor LibrarySQLiteStore {
             | UInt32(header[27])
         }
       }
-      sqlite = ((attrs[.systemFileNumber] as? NSNumber)?.uint64Value, size, changeCounter)
-    }
-
-    var legacy: (UInt64?, Int64?, Date?) = (nil, nil, nil)
-    if let attrs = try? fileManager.attributesOfItem(atPath: legacyJSONURL.path),
-      (attrs[.type] as? FileAttributeType) == .typeRegular
-    {
-      legacy = (
-        (attrs[.systemFileNumber] as? NSNumber)?.uint64Value,
-        (attrs[.size] as? NSNumber)?.int64Value,
-        attrs[.modificationDate] as? Date
+      sqlite = SQLiteFileStamp(
+        inode: (attrs[.systemFileNumber] as? NSNumber)?.uint64Value,
+        size: size,
+        changeCounter: changeCounter
       )
     }
 
-    return DiskFingerprint(sqlite: sqlite, legacy: legacy)
+    var legacy = LegacyFileStamp()
+    if let attrs = try regularAttributesIfPresent(at: legacyJSONURL) {
+      legacy = LegacyFileStamp(
+        inode: (attrs[.systemFileNumber] as? NSNumber)?.uint64Value,
+        size: (attrs[.size] as? NSNumber)?.int64Value,
+        modifiedAt: attrs[.modificationDate] as? Date
+      )
+    }
+
+    return DiskFingerprint(sqlite: sqlite, wal: try captureWALStamp(), legacy: legacy)
+  }
+
+  private func captureWALStamp() throws(StorageError) -> WALFileStamp {
+    guard let attrs = try regularAttributesIfPresent(at: walURL) else {
+      return WALFileStamp()
+    }
+    let inode = (attrs[.systemFileNumber] as? NSNumber)?.uint64Value
+    let size = (attrs[.size] as? NSNumber)?.int64Value
+    let modifiedAt = attrs[.modificationDate] as? Date
+    guard let size, size >= 32 else {
+      return WALFileStamp(inode: inode, size: size, modifiedAt: modifiedAt)
+    }
+
+    let handle: FileHandle
+    do {
+      handle = try FileHandle(forReadingFrom: walURL)
+    } catch {
+      if Self.isMissingFileError(error) { return WALFileStamp() }
+      throw StorageError.unavailable
+    }
+    defer { try? handle.close() }
+
+    let header: Data
+    do {
+      header = try handle.read(upToCount: 32) ?? Data()
+    } catch {
+      throw StorageError.unavailable
+    }
+    guard header.count == 32 else {
+      return WALFileStamp(inode: inode, size: size, header: header, modifiedAt: modifiedAt)
+    }
+
+    let pageSize = Int(
+      (UInt32(header[8]) << 24)
+        | (UInt32(header[9]) << 16)
+        | (UInt32(header[10]) << 8)
+        | UInt32(header[11])
+    )
+    let headerSalts = header[16..<24]
+    var validFrameCount = 0
+    var lastValidFrameTail: Data?
+
+    if pageSize >= 512, pageSize <= 65_536 {
+      let frameStride = Int64(24 + pageSize)
+      let scanLimit = min(Int((size - 32) / frameStride), Self.maxWALFrameScan)
+      for frameIndex in 0..<scanLimit {
+        let frameHeader: Data
+        do {
+          try handle.seek(toFileOffset: UInt64(32 + Int64(frameIndex) * frameStride))
+          frameHeader = try handle.read(upToCount: 24) ?? Data()
+        } catch {
+          throw StorageError.unavailable
+        }
+        guard frameHeader.count == 24, frameHeader[8..<16] == headerSalts else {
+          break
+        }
+        validFrameCount += 1
+        lastValidFrameTail = Data(frameHeader[8..<24])
+      }
+    }
+
+    return WALFileStamp(
+      inode: inode,
+      size: size,
+      header: header,
+      validFrameCount: validFrameCount,
+      lastValidFrameTail: lastValidFrameTail,
+      modifiedAt: modifiedAt
+    )
+  }
+
+  private func regularAttributesIfPresent(at url: URL) throws(StorageError) -> [FileAttributeKey: Any]? {
+    let attrs: [FileAttributeKey: Any]
+    do {
+      attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+    } catch {
+      if Self.isMissingFileError(error) {
+        return nil
+      }
+      throw StorageError.unavailable
+    }
+    guard (attrs[.type] as? FileAttributeType) == .typeRegular else {
+      throw StorageError.corrupt
+    }
+    return attrs
+  }
+
+  private func readPrefix(at url: URL, count: Int) throws(StorageError) -> Data {
+    let handle: FileHandle
+    do {
+      handle = try FileHandle(forReadingFrom: url)
+    } catch {
+      if Self.isMissingFileError(error) { return Data() }
+      throw StorageError.unavailable
+    }
+    defer { try? handle.close() }
+    do {
+      return try handle.read(upToCount: count) ?? Data()
+    } catch {
+      throw StorageError.unavailable
+    }
   }
 
   private func inspectItem(at url: URL) throws(StorageError) -> PathKind {
@@ -496,12 +828,9 @@ public actor LibrarySQLiteStore {
     return version
   }
 
-  private func storiesTableExists(_ database: OpaquePointer) throws(StorageError) -> Bool {
+  private func hasAnySchemaObject(_ database: OpaquePointer) throws(StorageError) -> Bool {
     var exists = false
-    try query(
-      database,
-      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'stories' LIMIT 1"
-    ) { _ in
+    try query(database, "SELECT 1 FROM sqlite_master LIMIT 1") { _ in
       exists = true
     }
     return exists
@@ -534,7 +863,7 @@ public actor LibrarySQLiteStore {
     var totalBytes = 0
     try query(database, "SELECT id, rank, body FROM stories ORDER BY rank DESC") {
       stmt throws(StorageError) in
-      guard
+      guard rows.count < maxRowCount,
         let id = Self.columnString(stmt, index: 0),
         Self.isValidStoryID(id),
         seenIDs.insert(id.lowercased()).inserted,
@@ -563,14 +892,22 @@ public actor LibrarySQLiteStore {
     return rows
   }
 
-  private func transaction(
-    _ database: OpaquePointer,
-    _ work: () throws(StorageError) -> Void
-  ) throws(StorageError) {
-    try execute(database, "BEGIN IMMEDIATE")
+  private func mapStorage<T>(_ work: () throws(StorageError) -> T) throws(CommitFailure) -> T {
     do throws(StorageError) {
+      return try work()
+    } catch {
+      throw Self.mapCommitError(error)
+    }
+  }
+
+  private func commitTransaction(
+    _ database: OpaquePointer,
+    _ work: () throws(CommitFailure) -> Void
+  ) throws(CommitFailure) {
+    try mapStorage { () throws(StorageError) in try execute(database, "BEGIN IMMEDIATE") }
+    do throws(CommitFailure) {
       try work()
-      try execute(database, "COMMIT")
+      try mapStorage { () throws(StorageError) in try execute(database, "COMMIT") }
     } catch {
       _ = try? execute(database, "ROLLBACK")
       throw error
@@ -630,6 +967,17 @@ public actor LibrarySQLiteStore {
     }
   }
 
+  private static func mapCommitError(_ error: StorageError) -> CommitFailure {
+    switch error {
+    case .corrupt, .unsupportedRevision:
+      return .diskDamaged(error)
+    case .staleCommit:
+      return .externalDrift
+    case .diskFull, .unavailable:
+      return .transient(error)
+    }
+  }
+
   private static func columnString(_ stmt: OpaquePointer, index: Int32) -> String? {
     guard sqlite3_column_type(stmt, index) == SQLITE_TEXT,
       let rawText = sqlite3_column_text(stmt, index)
@@ -662,6 +1010,22 @@ public actor LibrarySQLiteStore {
     default:
       return .unavailable
     }
+  }
+
+  private static func isOutOfSpaceError(_ error: Error) -> Bool {
+    let nsError = error as NSError
+    if nsError.domain == NSCocoaErrorDomain, nsError.code == NSFileWriteOutOfSpaceError {
+      return true
+    }
+    if nsError.domain == NSPOSIXErrorDomain,
+      nsError.code == Int(ENOSPC) || nsError.code == Int(EDQUOT)
+    {
+      return true
+    }
+    if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? NSError {
+      return isOutOfSpaceError(underlying)
+    }
+    return false
   }
 
   private static func isMissingFileError(_ error: Error) -> Bool {

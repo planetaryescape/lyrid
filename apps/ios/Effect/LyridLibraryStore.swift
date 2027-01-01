@@ -71,7 +71,7 @@ public final class LyridLibraryStore: NSObject, RCTBridgeModule {
 
   @objc(commitLibrary:resolve:reject:)
   public func commitLibrary(
-    _ request: NSDictionary,
+    _ request: Any?,
     resolve: @escaping RCTPromiseResolveBlock,
     reject: @escaping RCTPromiseRejectBlock
   ) {
@@ -84,7 +84,8 @@ public final class LyridLibraryStore: NSObject, RCTBridgeModule {
       parsed = try Self.parseCommitRequest(
         request,
         maxRowBytes: store.maxRowBytes,
-        maxSnapshotBytes: store.maxSnapshotBytes
+        maxSnapshotBytes: store.maxSnapshotBytes,
+        maxRowCount: store.maxRowCount
       )
     } catch {
       resolve(Self.errorReply(error))
@@ -105,9 +106,10 @@ public final class LyridLibraryStore: NSObject, RCTBridgeModule {
   }
 
   private static func parseCommitRequest(
-    _ object: Any,
+    _ object: Any?,
     maxRowBytes: Int,
-    maxSnapshotBytes: Int
+    maxSnapshotBytes: Int,
+    maxRowCount: Int
   ) throws(LibrarySQLiteStore.StorageError) -> LibraryCommitRequest {
     guard
       let fields = object as? [String: Any],
@@ -125,7 +127,8 @@ public final class LyridLibraryStore: NSObject, RCTBridgeModule {
         min: 0,
         max: LibrarySQLiteStore.maxSafeInteger
       ),
-      let rawRows = fields["rows"] as? [Any]
+      let rawRows = fields["rows"] as? [Any],
+      rawRows.count <= maxRowCount
     else { throw LibrarySQLiteStore.StorageError.corrupt }
 
     let maxEncodedRowLength = ((maxRowBytes + 2) / 3) * 4

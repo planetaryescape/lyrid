@@ -61,8 +61,7 @@ final class LibrarySQLiteStoreTests: XCTestCase {
     }
     XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
 
-    let reloaded = try await store.read()
-    XCTAssertEqual(reloaded, .sqlite(userVersion: 0, revision: 0, rows: []))
+    // Rejected upsert on empty v0 must not poison the healthy store: migrate succeeds directly.
     let migratedRevision = try await store.commit(
       LibraryCommitRequest(kind: .migrate, expectedRevision: 0, rows: [])
     )
@@ -122,6 +121,9 @@ final class LibrarySQLiteStoreTests: XCTestCase {
     )
     #endif
 
+    let backupValues = try sqliteURL.resourceValues(forKeys: [.isExcludedFromBackupKey])
+    XCTAssertNotEqual(backupValues.isExcludedFromBackup, true)
+
     let reopened = LibrarySQLiteStore(directory: directory)
     let restored = try await reopened.read()
     XCTAssertEqual(
@@ -129,11 +131,16 @@ final class LibrarySQLiteStoreTests: XCTestCase {
       .sqlite(userVersion: 1, revision: 0, rows: [rowHigh, rowAccount, rowLow])
     )
 
+    // Second migration on v1 is a request rejection and must not wedge subsequent valid upserts.
     await expectError(.corrupt) {
       _ = try await reopened.commit(
         LibraryCommitRequest(kind: .migrate, expectedRevision: 0, rows: [rowLow])
       )
     }
+    let afterRejectedMigrate = try await reopened.commit(
+      LibraryCommitRequest(kind: .upsert, expectedRevision: 0, rows: [rowLow])
+    )
+    XCTAssertEqual(afterRejectedMigrate, 1)
   }
 
   func testAtomicRowDiffUpsertPreservesUntouchedRowsAndFencesStaleCommits() async throws {
@@ -238,7 +245,7 @@ final class LibrarySQLiteStoreTests: XCTestCase {
     )
     XCTAssertEqual(rev1, 1)
 
-    // Case-changing collision against existing lowercase row fails corrupt and leaves disk intact.
+    // Case-changing collisions and non-canonical new rows fail corrupt without poisoning the store.
     await expectError(.corrupt) {
       _ = try await store.commit(
         LibraryCommitRequest(
@@ -248,38 +255,35 @@ final class LibrarySQLiteStoreTests: XCTestCase {
         )
       )
     }
-
-    // Recover read, then verify case-changing collision against uppercase account row fails corrupt.
-    guard case .sqlite(1, let rev2, let rowsAfterFirstCollision) = try await store.read() else {
-      XCTFail("Expected v1 snapshot after rejected uppercase collision")
-      return
-    }
-    XCTAssertEqual(rowsAfterFirstCollision, [accountRow, updatedLower])
-
     await expectError(.corrupt) {
       _ = try await store.commit(
         LibraryCommitRequest(
           kind: .upsert,
-          expectedRevision: rev2,
+          expectedRevision: rev1,
           rows: [row(id: Self.accountID.lowercased(), rank: 35, title: "Lowercase Collision")]
         )
       )
     }
-
-    // Recover read, then verify brand-new lowercase row insert is rejected as non-canonical.
-    guard case .sqlite(1, let rev3, _) = try await store.read() else {
-      XCTFail("Expected v1 snapshot after rejected lowercase collision")
-      return
-    }
     await expectError(.corrupt) {
       _ = try await store.commit(
         LibraryCommitRequest(
           kind: .upsert,
-          expectedRevision: rev3,
+          expectedRevision: rev1,
           rows: [row(id: Self.guestOneID.lowercased(), rank: 5, title: "New Lowercase")]
         )
       )
     }
+
+    // Valid exact-spelling commit still succeeds immediately at rev1 without needing reload.
+    let updatedLower2 = StoredLibraryRow(
+      id: lowerID,
+      rank: 7,
+      body: Data(#"{"id":"\#(lowerID)","title":"Lower Still Writable"}"#.utf8)
+    )
+    let rev2 = try await store.commit(
+      LibraryCommitRequest(kind: .upsert, expectedRevision: rev1, rows: [updatedLower2])
+    )
+    XCTAssertEqual(rev2, 2)
 
     // Exact lowercase update also succeeds through LyridLibraryStore bridge.
     let bridge = LyridLibraryStore(store: LibrarySQLiteStore(directory: directory))
@@ -391,36 +395,261 @@ final class LibrarySQLiteStoreTests: XCTestCase {
     XCTAssertEqual(successes, [revAfterExternal + 1])
     XCTAssertEqual(staleCount, 3)
 
-    // Cancelling a commit task never leaves disk and store revision diverged.
+    // Pre-cancelled commit task must fail unavailable without mutating disk or revision.
     let revBeforeCancel = revAfterExternal + 1
-    let cancelCandidate = row(id: Self.guestOneID, rank: 10, title: "Cancel Safe")
-    let commitTask = Task {
-      try await store.commit(
-        LibraryCommitRequest(
-          kind: .upsert,
-          expectedRevision: revBeforeCancel,
-          rows: [cancelCandidate]
+    let cancelCandidate = row(id: Self.guestOneID, rank: 10, title: "Should Not Write")
+    let cancelledTask = Task { () -> LibrarySQLiteStore.StorageError? in
+      withUnsafeCurrentTask { $0?.cancel() }
+      do {
+        _ = try await store.commit(
+          LibraryCommitRequest(
+            kind: .upsert,
+            expectedRevision: revBeforeCancel,
+            rows: [cancelCandidate]
+          )
         )
-      )
+        return nil
+      } catch let error as LibrarySQLiteStore.StorageError {
+        return error
+      } catch {
+        return .corrupt
+      }
     }
-    commitTask.cancel()
-    let cancelOutcome = try? await commitTask.value
+    let cancelError = await cancelledTask.value
+    XCTAssertEqual(cancelError, .unavailable)
+
     guard case .sqlite(1, let revAfterCancel, let rowsAfterCancel) = try await store.read() else {
-      XCTFail("Expected coherent snapshot after cancelled commit task")
+      XCTFail("Expected coherent snapshot after pre-cancelled commit task")
       return
     }
-    if let committedRev = cancelOutcome {
-      XCTAssertEqual(committedRev, revBeforeCancel + 1)
-      XCTAssertEqual(revAfterCancel, committedRev)
-      XCTAssertEqual(rowsAfterCancel, [cancelCandidate])
-    } else {
-      XCTAssertEqual(revAfterCancel, revBeforeCancel)
-    }
+    XCTAssertEqual(revAfterCancel, revBeforeCancel)
+    XCTAssertNotEqual(rowsAfterCancel, [cancelCandidate])
+
     let followUp = row(id: Self.guestOneID, rank: 10, title: "After Cancel Follow-Up")
     let finalRev = try await store.commit(
       LibraryCommitRequest(kind: .upsert, expectedRevision: revAfterCancel, rows: [followUp])
     )
     XCTAssertEqual(finalRev, revAfterCancel + 1)
+  }
+
+  func testHotRollbackJournalRecoveryRestoresCommittedDataAndLeavesUnsupportedUntouched() async throws {
+    let stagingDir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("lyrid-hot-journal-stage-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: stagingDir) }
+    try FileManager.default.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+    let stageDB = stagingDir.appendingPathComponent("Library.sqlite", isDirectory: false)
+    let stageJournal = stagingDir.appendingPathComponent("Library.sqlite-journal", isDirectory: false)
+    let committedBody = Data((#"{"id":"\#(Self.guestOneID)","state":"committed"}"# + String(repeating: " ", count: 8_000)).utf8)
+    let uncommittedBody = Data((#"{"id":"\#(Self.guestOneID)","state":"crashed"}"# + String(repeating: " ", count: 16_000)).utf8)
+
+    var db: OpaquePointer?
+    defer { sqlite3_close_v2(db) }
+    XCTAssertEqual(sqlite3_open(stageDB.path, &db), SQLITE_OK)
+    XCTAssertEqual(
+      sqlite3_exec(
+        db,
+        """
+        PRAGMA page_size = 4096;
+        PRAGMA journal_mode = DELETE;
+        PRAGMA cache_size = 1;
+        CREATE TABLE stories (id TEXT PRIMARY KEY NOT NULL, rank INTEGER NOT NULL, body BLOB NOT NULL);
+        INSERT INTO stories (id, rank, body) VALUES ('\(Self.guestOneID)', 10, X'\(hex(committedBody))');
+        PRAGMA user_version = 1;
+        BEGIN IMMEDIATE;
+        UPDATE stories SET body = X'\(hex(uncommittedBody))' WHERE id = '\(Self.guestOneID)';
+        """,
+        nil,
+        nil,
+        nil
+      ),
+      SQLITE_OK
+    )
+    XCTAssertTrue(FileManager.default.fileExists(atPath: stageJournal.path))
+
+    // Copy mid-transaction DB + hot journal to simulate sudden process death.
+    let crashDB = directory.appendingPathComponent("Library.sqlite", isDirectory: false)
+    let crashJournal = directory.appendingPathComponent("Library.sqlite-journal", isDirectory: false)
+    try FileManager.default.copyItem(at: stageDB, to: crashDB)
+    try FileManager.default.copyItem(at: stageJournal, to: crashJournal)
+    _ = sqlite3_exec(db, "ROLLBACK;", nil, nil, nil)
+
+    let store = LibrarySQLiteStore(directory: directory)
+    let recovered = try await store.read()
+    XCTAssertEqual(
+      recovered,
+      .sqlite(
+        userVersion: 1,
+        revision: 0,
+        rows: [StoredLibraryRow(id: Self.guestOneID, rank: 10, body: committedBody)]
+      )
+    )
+    XCTAssertFalse(FileManager.default.fileExists(atPath: crashJournal.path))
+
+    let afterRecoveryRow = row(id: Self.guestOneID, rank: 10, title: "Saved After Recovery")
+    let rev1 = try await store.commit(
+      LibraryCommitRequest(kind: .upsert, expectedRevision: 0, rows: [afterRecoveryRow])
+    )
+    XCTAssertEqual(rev1, 1)
+
+    // A user_version = 2 DB paired with a hot journal must stay completely untouched.
+    try FileManager.default.removeItem(at: crashDB)
+    try executeSQL("PRAGMA user_version = 2;")
+    let v2Original = try Data(contentsOf: crashDB)
+    let fakeJournal = Data(repeating: 0xAA, count: 512)
+    try fakeJournal.write(to: crashJournal, options: .atomic)
+    await expectError(.unsupportedRevision) {
+      _ = try await LibrarySQLiteStore(directory: directory).read()
+    }
+    XCTAssertEqual(try Data(contentsOf: crashDB), v2Original)
+    XCTAssertEqual(try Data(contentsOf: crashJournal), fakeJournal)
+  }
+
+  func testConcurrentMigrationPreservesWinnerAndRejectsLoserAsStaleCommit() async throws {
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let legacyURL = directory.appendingPathComponent("Library.json", isDirectory: false)
+    let legacyBytes = Data(#"[{"id":"0A1B2C3D-4E5F-4678-9ABC-DEF012345678","title":"Legacy"}]"#.utf8)
+    try legacyBytes.write(to: legacyURL, options: .atomic)
+
+    let winner = LibrarySQLiteStore(directory: directory)
+    let loser = LibrarySQLiteStore(directory: directory)
+    XCTAssertEqual(try await winner.read(), .legacyJson(userVersion: 0, revision: 0, payload: legacyBytes))
+    XCTAssertEqual(try await loser.read(), .legacyJson(userVersion: 0, revision: 0, payload: legacyBytes))
+
+    let winnerRow = row(id: Self.guestOneID, rank: 10, title: "Winner Row")
+    let loserRow = row(id: Self.guestTwoID, rank: 20, title: "Loser Row")
+
+    let winnerRev = try await winner.commit(
+      LibraryCommitRequest(kind: .migrate, expectedRevision: 0, rows: [winnerRow])
+    )
+    XCTAssertEqual(winnerRev, 1)
+
+    // Losing migration must fail staleCommit and NEVER delete the winner's Library.sqlite.
+    await expectError(.staleCommit) {
+      _ = try await loser.commit(
+        LibraryCommitRequest(kind: .migrate, expectedRevision: 0, rows: [loserRow])
+      )
+    }
+
+    // Loser cannot blindly commit over unread winner state without reading first.
+    await expectError(.staleCommit) {
+      _ = try await loser.commit(
+        LibraryCommitRequest(kind: .upsert, expectedRevision: 0, rows: [loserRow])
+      )
+    }
+    await expectError(.staleCommit) {
+      _ = try await loser.commit(
+        LibraryCommitRequest(kind: .upsert, expectedRevision: 1, rows: [loserRow])
+      )
+    }
+
+    // After reading, loser sees winner's intact database with strictly incremented revision.
+    let loserReloaded = try await loser.read()
+    XCTAssertEqual(loserReloaded, .sqlite(userVersion: 1, revision: 1, rows: [winnerRow]))
+    XCTAssertEqual(try Data(contentsOf: legacyURL), legacyBytes)
+
+    // External edit to Library.json between read and migrate must also fail staleCommit.
+    let freshDir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("lyrid-legacy-drift-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: freshDir) }
+    try FileManager.default.createDirectory(at: freshDir, withIntermediateDirectories: true)
+    let freshLegacy = freshDir.appendingPathComponent("Library.json", isDirectory: false)
+    try legacyBytes.write(to: freshLegacy, options: .atomic)
+    let driftStore = LibrarySQLiteStore(directory: freshDir)
+    _ = try await driftStore.read()
+    try Data(#"[{"id":"0A1B2C3D-4E5F-4678-9ABC-DEF012345678","title":"Changed Externally"}]"#.utf8)
+      .write(to: freshLegacy, options: .atomic)
+    await expectError(.staleCommit) {
+      _ = try await driftStore.commit(
+        LibraryCommitRequest(kind: .migrate, expectedRevision: 0, rows: [winnerRow])
+      )
+    }
+  }
+
+  func testWALExternalEditFencingAndMandatoryReloadAfterStaleCommit() async throws {
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let sqliteURL = directory.appendingPathComponent("Library.sqlite", isDirectory: false)
+    let initial = row(id: Self.guestOneID, rank: 10, title: "WAL Initial")
+
+    var writer: OpaquePointer?
+    var holdReader: OpaquePointer?
+    defer {
+      _ = sqlite3_exec(holdReader, "ROLLBACK;", nil, nil, nil)
+      sqlite3_close_v2(holdReader)
+      sqlite3_close_v2(writer)
+    }
+    XCTAssertEqual(sqlite3_open(sqliteURL.path, &writer), SQLITE_OK)
+    XCTAssertEqual(
+      sqlite3_exec(
+        writer,
+        """
+        PRAGMA journal_mode = WAL;
+        CREATE TABLE stories (id TEXT PRIMARY KEY NOT NULL, rank INTEGER NOT NULL, body BLOB NOT NULL);
+        INSERT INTO stories (id, rank, body) VALUES ('\(Self.guestOneID)', 10, X'\(hex(initial.body))');
+        PRAGMA user_version = 1;
+        """,
+        nil,
+        nil,
+        nil
+      ),
+      SQLITE_OK
+    )
+
+    // Hold an open read snapshot so subsequent WAL commits stay uncheckpointed in -wal.
+    XCTAssertEqual(
+      sqlite3_open_v2(sqliteURL.path, &holdReader, SQLITE_OPEN_READONLY, nil),
+      SQLITE_OK
+    )
+    XCTAssertEqual(
+      sqlite3_exec(holdReader, "BEGIN DEFERRED; SELECT count(*) FROM stories;", nil, nil, nil),
+      SQLITE_OK
+    )
+
+    let store = LibrarySQLiteStore(directory: directory)
+    XCTAssertEqual(try await store.read(), .sqlite(userVersion: 1, revision: 0, rows: [initial]))
+
+    let externalWALRow = row(id: Self.guestOneID, rank: 10, title: "WAL External Commit")
+    XCTAssertEqual(
+      sqlite3_exec(
+        writer,
+        "UPDATE stories SET body = X'\(hex(externalWALRow.body))' WHERE id = '\(Self.guestOneID)';",
+        nil,
+        nil,
+        nil
+      ),
+      SQLITE_OK
+    )
+
+    // Stale commit must detect the uncheckpointed WAL edit and refuse to overwrite it.
+    await expectError(.staleCommit) {
+      _ = try await store.commit(
+        LibraryCommitRequest(
+          kind: .upsert,
+          expectedRevision: 0,
+          rows: [row(id: Self.guestOneID, rank: 10, title: "Stale Local Overwrite")]
+        )
+      )
+    }
+
+    // Blind commit without reload must remain blocked even if caller guesses revision 1.
+    await expectError(.staleCommit) {
+      _ = try await store.commit(
+        LibraryCommitRequest(
+          kind: .upsert,
+          expectedRevision: 1,
+          rows: [row(id: Self.guestOneID, rank: 10, title: "Blind Overwrite")]
+        )
+      )
+    }
+
+    // Reload sees the WAL edit with a strictly incremented revision, then commit succeeds.
+    XCTAssertEqual(try await store.read(), .sqlite(userVersion: 1, revision: 1, rows: [externalWALRow]))
+    let nextRow = row(id: Self.guestOneID, rank: 10, title: "Post-Reload WAL Save")
+    let rev2 = try await store.commit(
+      LibraryCommitRequest(kind: .upsert, expectedRevision: 1, rows: [nextRow])
+    )
+    XCTAssertEqual(rev2, 2)
   }
 
   func testDiskFullAndAbortedTransactionRollBackAtomicallyAndAllowRetry() async throws {
@@ -523,9 +752,10 @@ final class LibrarySQLiteStoreTests: XCTestCase {
       XCTAssertEqual(try Data(contentsOf: sqliteURL), originalBytes)
     }
 
-    // 3. user_version = 0 with existing stories table, v1 bad schema, duplicates, and wrong column types fail corrupt.
+    // 3. user_version = 0 with existing/foreign tables, v1 bad schema, duplicates, and wrong column types fail corrupt.
     let corruptSQLCases = [
       "CREATE TABLE stories (id TEXT PRIMARY KEY NOT NULL, rank INTEGER NOT NULL, body BLOB NOT NULL);",
+      "CREATE TABLE unrelated (x INTEGER NOT NULL);",
       "PRAGMA user_version = 1;",
       "CREATE TABLE stories (id TEXT PRIMARY KEY NOT NULL, body BLOB NOT NULL); PRAGMA user_version = 1;",
       """
@@ -651,8 +881,11 @@ final class LibrarySQLiteStoreTests: XCTestCase {
     let validBody = Data(#"{"id":"9B1DEB4D-3B7D-4BAD-9BDD-2B0D7B3DCB6D","note":"\#(secretSentinel)"}"#.utf8)
     let validBodyBase64 = validBody.base64EncodedString()
 
-    // Malformed envelopes must resolve typed error replies without rejecting or leaking input.
-    let badRequests: [NSDictionary] = [
+    // Malformed envelopes (including nil, non-dictionaries, and excess row counts) must resolve typed error replies without crashing, rejecting, or leaking input.
+    let badInputs: [Any?] = [
+      nil,
+      "not-a-dictionary",
+      [1, 2, 3],
       ["version": 2, "kind": "migrate", "expectedRevision": 0, "rows": []],
       ["version": 1, "kind": "delete", "expectedRevision": 0, "rows": []],
       ["version": 1, "kind": "migrate", "expectedRevision": 0, "rows": [], "extra": secretSentinel],
@@ -699,7 +932,7 @@ final class LibrarySQLiteStoreTests: XCTestCase {
         ]],
       ],
     ]
-    for bad in badRequests {
+    for bad in badInputs {
       let reply = callBridge { resolve, reject in
         module.commitLibrary(bad, resolve: resolve, reject: reject)
       }
@@ -710,6 +943,26 @@ final class LibrarySQLiteStoreTests: XCTestCase {
       XCTAssertFalse("\(reply)".contains(secretSentinel))
       XCTAssertFalse("\(reply)".contains(directory.path))
     }
+
+    let cappedModule = LyridLibraryStore(store: LibrarySQLiteStore(directory: directory, maxRowCount: 1))
+    _ = callBridge { resolve, reject in cappedModule.readLibrary(resolve, reject: reject) }
+    let tooManyRowsReply = callBridge { resolve, reject in
+      cappedModule.commitLibrary(
+        [
+          "version": 1,
+          "kind": "migrate",
+          "expectedRevision": 0,
+          "rows": [
+            ["id": Self.guestOneID, "rank": 1, "bodyBase64": validBodyBase64],
+            ["id": Self.guestTwoID, "rank": 2, "bodyBase64": validBodyBase64],
+          ],
+        ],
+        resolve: resolve,
+        reject: reject
+      )
+    }
+    XCTAssertEqual(tooManyRowsReply["kind"] as? String, "error")
+    XCTAssertEqual(tooManyRowsReply["code"] as? String, "corrupt")
 
     // Valid migrate + read round-trip preserves exact bytes and rank.
     let migrateReply = callBridge { resolve, reject in
