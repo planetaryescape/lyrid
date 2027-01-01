@@ -2,6 +2,12 @@ import Foundation
 
 public final class IdentityTransportEngine {
   public static let maxResponseBytes = 65_536
+  public static let maxNoteMutationRequestBytes = 2_097_152
+
+  public enum RequestKind: String {
+    case identityQuery = "api/query"
+    case noteMutation = "api/mutation"
+  }
 
   private let queue = DispatchQueue(label: "xyz.planetaryescape.lyrid.effectui.identity-transport")
   private let queueKey = DispatchSpecificKey<UInt8>()
@@ -23,6 +29,10 @@ public final class IdentityTransportEngine {
   }
 
   public static func queryURL(convexOrigin: String) -> URL? {
+    requestURL(convexOrigin: convexOrigin, kind: .identityQuery)
+  }
+
+  private static func requestURL(convexOrigin: String, kind: RequestKind) -> URL? {
     guard
       let components = URLComponents(string: convexOrigin),
       let scheme = components.scheme,
@@ -40,7 +50,7 @@ public final class IdentityTransportEngine {
           && ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host)),
       let origin = components.url
     else { return nil }
-    return origin.appendingPathComponent("api/query")
+    return origin.appendingPathComponent(kind.rawValue)
   }
 
   public func startRequest(
@@ -50,18 +60,39 @@ public final class IdentityTransportEngine {
     clientVersion: String,
     body: String,
     maxBytes: Int,
+    kind: RequestKind = .identityQuery,
     completion: @escaping ([String: Any]) -> Void
   ) {
+    let complete: ([String: Any]) -> Void = { result in
+      var reply = result
+      if kind == .noteMutation {
+        reply["mayHaveDispatched"] = result["code"] as? String != "invalid_request"
+      }
+      completion(reply)
+    }
     synchronized {
       guard !invalidated, requests[requestId] == nil, !requestId.isEmpty,
         requests.count < 8, (1...Self.maxResponseBytes).contains(maxBytes),
-        let url = Self.queryURL(convexOrigin: convexOrigin),
+        let url = Self.requestURL(convexOrigin: convexOrigin, kind: kind),
         authorization.hasPrefix("Bearer "),
         !authorization.contains("\r"), !authorization.contains("\n"),
         !clientVersion.contains("\r"), !clientVersion.contains("\n")
       else {
-        completion(["kind": "error", "code": "invalid_request"])
+        complete(["kind": "error", "code": "invalid_request"])
         return
+      }
+
+      if kind == .noteMutation {
+        guard body.utf8.count <= Self.maxNoteMutationRequestBytes,
+          let envelope = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any],
+          let path = envelope["path"] as? String,
+          ["userNotes:create", "userNotes:update", "userNotes:remove"].contains(path),
+          envelope["format"] as? String == "convex_encoded_json",
+          let args = envelope["args"] as? [[String: Any]], args.count == 1
+        else {
+          complete(["kind": "error", "code": "invalid_request"])
+          return
+        }
       }
 
       let configuration = URLSessionConfiguration.ephemeral
@@ -88,7 +119,7 @@ public final class IdentityTransportEngine {
       request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
       delegate.session = session
       delegate.task = session.dataTask(with: request)
-      delegate.completion = completion
+      delegate.completion = complete
       requests[requestId] = delegate
       delegate.task?.resume()
     }

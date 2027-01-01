@@ -43,6 +43,122 @@ final class IdentityTransportTests: XCTestCase {
     )
   }
 
+  func testNoteBridgeForwardsPinnedSDKEnvelopesWithoutExtraHeaders() throws {
+    let bodies = [
+      #"{"path":"userNotes:create","format":"convex_encoded_json","args":[{"articleId":"synthetic-article","selectedText":"café","content":"<p>draft</p>","contentPlain":"draft","clientKey":"synthetic-key"}]}"#,
+      #"{"path":"userNotes:update","format":"convex_encoded_json","args":[{"noteId":"synthetic-note","content":"<p>edited</p>","contentPlain":"edited"}]}"#,
+      #"{"path":"userNotes:remove","format":"convex_encoded_json","args":[{"noteId":"synthetic-note"}]}"#,
+    ]
+    let received = expectation(description: "note mutations")
+    received.expectedFulfillmentCount = bodies.count
+    let server = try IdentityLoopbackServer { request, connection in
+      XCTAssertTrue(request.hasPrefix("POST /api/mutation HTTP/1.1\r\n"))
+      XCTAssertTrue(bodies.contains { request.hasSuffix($0) })
+      let headers = request.components(separatedBy: "\r\n\r\n")[0].lowercased() + "\r\n"
+      XCTAssertTrue(headers.contains("\r\nauthorization: bearer synthetic-jwt\r\n"))
+      XCTAssertTrue(headers.contains("\r\nconvex-client: npm-1.46.0\r\n"))
+      for name in ["cookie:", "traceparent:", "tracestate:", "baggage:"] {
+        XCTAssertFalse(headers.contains("\r\n\(name)"))
+      }
+      received.fulfill()
+      Self.send(connection, body: #"{"status":"success","value":null}"#)
+    }
+    defer { server.stop() }
+    let module = LyridIdentityTransport()
+    defer { module.invalidate() }
+    for (index, body) in bodies.enumerated() {
+      let completed = expectation(description: "note bridge response")
+      module.startNoteMutation(
+        "note-\(index)", convexOrigin: server.origin,
+        authorization: "Bearer synthetic-jwt", clientVersion: "npm-1.46.0",
+        body: body, maxBytes: NSNumber(value: byteLimit),
+        resolve: { result in
+          let reply = result as? [String: Any]
+          XCTAssertEqual(reply?["status"] as? Int, 200)
+          XCTAssertEqual(reply?["body"] as? String, #"{"status":"success","value":null}"#)
+          XCTAssertEqual(reply?["mayHaveDispatched"] as? Bool, true)
+          completed.fulfill()
+        },
+        reject: { _, _, _ in
+          XCTFail("Native failures must use the bounded transport envelope")
+          completed.fulfill()
+        }
+      )
+      wait(for: [completed], timeout: 5)
+    }
+    wait(for: [received], timeout: 5)
+  }
+
+  func testNoteMutationRejectsOtherOperationsAndMalformedEnvelopesBeforeDispatch() throws {
+    let received = expectation(description: "invalid mutation must not dispatch")
+    received.isInverted = true
+    let server = try IdentityLoopbackServer { _, connection in
+      received.fulfill()
+      Self.send(connection)
+    }
+    defer { server.stop() }
+    let bodies = [
+      "not-json",
+      #"{"path":"auth:currentReader","format":"convex_encoded_json","args":[{}]}"#,
+      #"{"path":"userNotes:retryIndex","format":"convex_encoded_json","args":[{}]}"#,
+      #"{"path":"userNotes:create","format":"json","args":[{}]}"#,
+      #"{"path":"userNotes:create","format":"convex_encoded_json","args":[]}"#,
+      #"{"path":"userNotes:create","format":"convex_encoded_json","args":[{},{}]}"#,
+      #"{"path":"userNotes:create","format":"convex_encoded_json","args":["private-draft"]}"#,
+    ]
+    for body in bodies {
+      let reply = run(server.origin, kind: .noteMutation, body: body)
+      XCTAssertEqual(reply["code"] as? String, "invalid_request")
+      XCTAssertEqual(reply["mayHaveDispatched"] as? Bool, false)
+      XCTAssertEqual(Set(reply.keys), ["kind", "code", "mayHaveDispatched"])
+    }
+    wait(for: [received], timeout: 0.2)
+  }
+
+  func testNoteMutationRequestCeilingCountsSerializedUTF8BeforeDispatch() throws {
+    let prefix = #"{"path":"userNotes:create","format":"convex_encoded_json","args":[{"content":""#
+    let suffix = #""}]}"#
+    let padding = IdentityTransportEngine.maxNoteMutationRequestBytes - prefix.utf8.count - suffix.utf8.count
+    let body = prefix + String(repeating: "é", count: padding / 2)
+      + String(repeating: "x", count: padding % 2) + suffix
+    XCTAssertEqual(body.utf8.count, IdentityTransportEngine.maxNoteMutationRequestBytes)
+    let received = expectation(description: "only the bounded request arrives")
+    let server = try IdentityLoopbackServer { request, connection in
+      XCTAssertTrue(request.hasSuffix(body))
+      received.fulfill()
+      Self.send(connection)
+    }
+    defer { server.stop() }
+    let oversized = run(server.origin, kind: .noteMutation, body: body + " ")
+    XCTAssertEqual(oversized["code"] as? String, "invalid_request")
+    XCTAssertEqual(oversized["mayHaveDispatched"] as? Bool, false)
+    XCTAssertEqual(run(server.origin, kind: .noteMutation, body: body)["status"] as? Int, 200)
+    wait(for: [received], timeout: 5)
+  }
+
+  func testNoteBridgeCannotRaiseResponseCeiling() {
+    let module = LyridIdentityTransport()
+    defer { module.invalidate() }
+    let completed = expectation(description: "note limit refused")
+    module.startNoteMutation(
+      "note-ceiling", convexOrigin: "https://synthetic.invalid",
+      authorization: "Bearer synthetic-jwt", clientVersion: "npm-1.46.0",
+      body: #"{"path":"userNotes:remove","format":"convex_encoded_json","args":[{}]}"#,
+      maxBytes: NSNumber(value: byteLimit + 1),
+      resolve: { result in
+        let reply = result as? [String: Any]
+        XCTAssertEqual(reply?["code"] as? String, "invalid_request")
+        XCTAssertEqual(reply?["mayHaveDispatched"] as? Bool, false)
+        completed.fulfill()
+      },
+      reject: { _, _, _ in
+        XCTFail("Native failures must use the bounded transport envelope")
+        completed.fulfill()
+      }
+    )
+    wait(for: [completed], timeout: 5)
+  }
+
   func testSDKPostAndUtf8ResponsePreserve560() throws {
     let received = expectation(description: "identity POST")
     let server = try IdentityLoopbackServer { request, connection in
@@ -77,6 +193,9 @@ final class IdentityTransportTests: XCTestCase {
     }
     defer { source.stop() }
     XCTAssertEqual(run(source.origin)["status"] as? Int, 307)
+    let note = run(source.origin, kind: .noteMutation)
+    XCTAssertEqual(note["status"] as? Int, 307)
+    XCTAssertEqual(note["mayHaveDispatched"] as? Bool, true)
     wait(for: [targetHit], timeout: 0.2)
   }
 
@@ -94,15 +213,20 @@ final class IdentityTransportTests: XCTestCase {
         }
       }
       let result = run(server.origin)
+      let note = run(server.origin, kind: .noteMutation)
       server.stop()
       XCTAssertEqual(result["code"] as? String, "response_too_large")
       XCTAssertNil(result["body"])
+      XCTAssertEqual(note["code"] as? String, "response_too_large")
+      XCTAssertEqual(note["mayHaveDispatched"] as? Bool, true)
+      XCTAssertEqual(Set(note.keys), ["kind", "code", "mayHaveDispatched"])
     }
     let server = try IdentityLoopbackServer { _, connection in
       Self.send(connection, body: String(repeating: "é", count: 32_768))
     }
     defer { server.stop() }
     XCTAssertEqual((run(server.origin)["body"] as? String)?.utf8.count, byteLimit)
+    XCTAssertEqual((run(server.origin, kind: .noteMutation)["body"] as? String)?.utf8.count, byteLimit)
   }
 
   func testHTTPFailureDoesNotBecomeBodySizeFailure() throws {
@@ -141,9 +265,54 @@ final class IdentityTransportTests: XCTestCase {
     engine.invalidate()
   }
 
+  func testNoteCancellationAndInvalidationLeaveExecutionUnknownAndReleaseTasks() throws {
+    for cancel in [true, false] {
+      let received = expectation(description: "mutation received")
+      let closed = expectation(description: "connection closed")
+      let settled = expectation(description: "mutation cancelled")
+      settled.assertForOverFulfill = true
+      let server = try IdentityLoopbackServer { _, connection in
+        received.fulfill()
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 1) { _, _, complete, error in
+          XCTAssertTrue(complete || error != nil)
+          closed.fulfill()
+        }
+      }
+      defer { server.stop() }
+      let engine = IdentityTransportEngine()
+      start(engine, origin: server.origin, kind: .noteMutation) { reply in
+        XCTAssertEqual(reply["code"] as? String, "cancelled")
+        XCTAssertEqual(reply["mayHaveDispatched"] as? Bool, true)
+        XCTAssertEqual(Set(reply.keys), ["kind", "code", "mayHaveDispatched"])
+        settled.fulfill()
+      }
+      wait(for: [received], timeout: 5)
+      if cancel { engine.cancelRequest(requestId: "identity-test") }
+      else { engine.invalidate() }
+      wait(for: [settled, closed], timeout: 5)
+      XCTAssertEqual(engine.activeRequestCount, 0)
+      engine.invalidate()
+    }
+  }
+
+  func testNoteMutationDroppedReplyStaysUnknownWithoutRetry() throws {
+    let received = expectation(description: "one mutation attempt")
+    received.assertForOverFulfill = true
+    let server = try IdentityLoopbackServer { _, connection in
+      received.fulfill()
+      connection.cancel()
+    }
+    defer { server.stop() }
+    let reply = run(server.origin, kind: .noteMutation)
+    XCTAssertEqual(reply["code"] as? String, "network")
+    XCTAssertEqual(reply["mayHaveDispatched"] as? Bool, true)
+    XCTAssertEqual(Set(reply.keys), ["kind", "code", "mayHaveDispatched"])
+    wait(for: [received], timeout: 5)
+  }
+
   func testNoAmbientCookiesCredentialsOrCacheAndPreserves401Challenge() throws {
     let hit = expectation(description: "uncached requests")
-    hit.expectedFulfillmentCount = 3
+    hit.expectedFulfillmentCount = 6
     var hits = 0
     let server = try IdentityLoopbackServer { request, connection in
       XCTAssertFalse(request.lowercased().contains("\r\ncookie:"))
@@ -151,7 +320,7 @@ final class IdentityTransportTests: XCTestCase {
       hit.fulfill()
       hits += 1
       Self.send(
-        connection, status: hits == 3 ? "401 Unauthorized" : "200 OK",
+        connection, status: hits % 3 == 0 ? "401 Unauthorized" : "200 OK",
         headers: "WWW-Authenticate: Basic realm=\"identity-test\"\r\n"
           + "Set-Cookie: identity-reply=private; Path=/\r\n"
           + "Cache-Control: public, max-age=3600\r\n"
@@ -174,6 +343,8 @@ final class IdentityTransportTests: XCTestCase {
     }
     for _ in 0..<2 { XCTAssertEqual(run(server.origin)["status"] as? Int, 200) }
     XCTAssertEqual(run(server.origin)["status"] as? Int, 401)
+    for _ in 0..<2 { XCTAssertEqual(run(server.origin, kind: .noteMutation)["status"] as? Int, 200) }
+    XCTAssertEqual(run(server.origin, kind: .noteMutation)["status"] as? Int, 401)
     wait(for: [hit], timeout: 5)
     XCTAssertFalse((HTTPCookieStorage.shared.cookies ?? []).contains { $0.name == "identity-reply" })
   }
@@ -194,21 +365,27 @@ final class IdentityTransportTests: XCTestCase {
 
   private func start(
     _ engine: IdentityTransportEngine, origin: String,
+    kind: IdentityTransportEngine.RequestKind = .identityQuery, body: String? = nil,
     completion: @escaping ([String: Any]) -> Void
   ) {
     engine.startRequest(
       requestId: "identity-test", convexOrigin: origin,
       authorization: "Bearer synthetic-jwt", clientVersion: "npm-1.46.0",
-      body: #"{"path":"auth:currentReader","args":[{}]}"#,
-      maxBytes: byteLimit, completion: completion
+      body: body ?? (kind == .identityQuery
+        ? #"{"path":"auth:currentReader","args":[{}]}"#
+        : #"{"path":"userNotes:remove","format":"convex_encoded_json","args":[{"noteId":"synthetic-note"}]}"#),
+      maxBytes: byteLimit, kind: kind, completion: completion
     )
   }
 
-  private func run(_ origin: String) -> [String: Any] {
+  private func run(
+    _ origin: String, kind: IdentityTransportEngine.RequestKind = .identityQuery,
+    body: String? = nil
+  ) -> [String: Any] {
     let completed = expectation(description: "identity response")
     let engine = IdentityTransportEngine()
     var result: [String: Any] = [:]
-    start(engine, origin: origin) {
+    start(engine, origin: origin, kind: kind, body: body) {
       result = $0
       completed.fulfill()
     }
