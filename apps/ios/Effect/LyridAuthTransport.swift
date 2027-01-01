@@ -3,15 +3,21 @@ import React
 
 @objc(LyridAuthTransport)
 public final class LyridAuthTransport: NSObject, RCTBridgeModule {
+  private struct RequestScope: Equatable {
+    let serverOrigin: String
+    let sessionHandle: String
+    let authBase: String
+  }
+
   private struct TrackedRequest {
     let token: UUID
-    let scope: String
+    let scope: RequestScope
     let attemptId: String?
     let task: Task<Void, Never>
   }
 
   private struct TrackedCommit {
-    let scope: String
+    let scope: RequestScope
     let attemptId: String
     let task: Task<Void, Never>
   }
@@ -101,7 +107,11 @@ public final class LyridAuthTransport: NSObject, RCTBridgeModule {
       }
     }
     requests[requestId] = TrackedRequest(
-      token: token, scope: serverOrigin + "\n" + sessionHandle, attemptId: attemptId, task: task
+      token: token,
+      scope: RequestScope(
+        serverOrigin: serverOrigin, sessionHandle: sessionHandle, authBase: authBase
+      ),
+      attemptId: attemptId, task: task
     )
   }
 
@@ -130,7 +140,10 @@ public final class LyridAuthTransport: NSObject, RCTBridgeModule {
       self.queue.async { self.commits.removeValue(forKey: token) }
     }
     commits[token] = TrackedCommit(
-      scope: serverOrigin + "\n" + sessionHandle, attemptId: attemptId, task: task
+      scope: RequestScope(
+        serverOrigin: serverOrigin, sessionHandle: sessionHandle, authBase: authBase
+      ),
+      attemptId: attemptId, task: task
     )
   }
 
@@ -139,7 +152,9 @@ public final class LyridAuthTransport: NSObject, RCTBridgeModule {
     _ attemptId: String?, serverOrigin: String, sessionHandle: String, authBase: String,
     resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock
   ) {
-    let scope = serverOrigin + "\n" + sessionHandle
+    let scope = RequestScope(
+      serverOrigin: serverOrigin, sessionHandle: sessionHandle, authBase: authBase
+    )
     let matching =
       requests.values.filter {
         $0.scope == scope && $0.attemptId != nil && (attemptId == nil || $0.attemptId == attemptId)
@@ -182,7 +197,9 @@ public final class LyridAuthTransport: NSObject, RCTBridgeModule {
       reject("storage", "Private auth credentials could not be cleared", nil)
       return
     }
-    let scope = serverOrigin + "\n" + sessionHandle
+    let scope = RequestScope(
+      serverOrigin: serverOrigin, sessionHandle: sessionHandle, authBase: authBase
+    )
     let pending =
       requests.values.filter { $0.scope == scope }.map(\.task)
       + commits.values.filter { $0.scope == scope }.map(\.task)

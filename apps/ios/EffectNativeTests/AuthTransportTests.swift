@@ -689,6 +689,99 @@ final class AuthTransportTests: XCTestCase {
     XCTAssertFalse(clearFailure.errorMessage?.contains(handle) == true)
   }
 
+  func testBridgeStaleAuthBaseDoesNotCancelActiveStagedRequestOrCommit() async throws {
+    let fixture = AuthFixture()
+    defer { fixture.remove() }
+    let keychain = MockPrivateSessionKeychainClient()
+    let origin = URL(string: fixture.origin)!
+    let handle = "synthetic-stale-base-\(UUID().uuidString)"
+    let underlying = try PrivateSessionCookieStore(
+      serverOrigin: origin, sessionHandle: handle, authOrigin: origin, keychain: keychain
+    )
+    let commitEntered = expectation(description: "Gated commit entered cookie store")
+    let commitCancelled = expectation(description: "Gated commit must not be cancelled by stale authBase")
+    commitCancelled.isInverted = true
+    let gated = GatedAuthCookieStore(
+      underlying: underlying, writeBeforeGate: true,
+      entered: commitEntered, cancelled: commitCancelled
+    )
+    let engine = AuthTransportEngine(
+      protocolClasses: [AuthFixtureProtocol.self], keychain: keychain,
+      cookieStoreFactory: { _, _ in gated }
+    )
+    let module = LyridAuthTransport(engine: engine)
+    defer { module.invalidate() }
+
+    let requestStarted = expectation(description: "Staged bridge request started")
+    fixture.hold = { requestStarted.fulfill() }
+    fixture.cookie = "__Secure-better-auth.session_token=synthetic-live; Path=/; HttpOnly; Secure"
+    let stagedTask = Task {
+      await self.bridgeOutcome(module) { resolve, reject in
+        module.sendStagedRequest(
+          "stale-base-req", attemptId: "stale-base-attempt",
+          serverOrigin: fixture.origin, sessionHandle: handle,
+          authBase: fixture.origin + "/api/auth",
+          url: fixture.origin + "/api/auth/sign-in/email",
+          method: "POST", body: "{}",
+          resolve: resolve, reject: reject
+        )
+      }
+    }
+    await fulfillment(of: [requestStarted], timeout: 5)
+
+    let staleDiscard = await bridgeOutcome(module) { resolve, reject in
+      module.discardStagedCredentials(
+        "stale-base-attempt", serverOrigin: fixture.origin, sessionHandle: handle,
+        authBase: fixture.origin + "/wrong-auth",
+        resolve: resolve, reject: reject
+      )
+    }
+    XCTAssertNil(staleDiscard.errorCode)
+    let staleClear = await bridgeOutcome(module) { resolve, reject in
+      module.clearCredentials(
+        fixture.origin, sessionHandle: handle, authBase: fixture.origin + "/wrong-auth",
+        resolve: resolve, reject: reject
+      )
+    }
+    XCTAssertEqual(staleClear.errorCode, "storage")
+
+    fixture.release()
+    fixture.hold = nil
+    let stagedReply = await stagedTask.value
+    XCTAssertNil(stagedReply.errorCode)
+    XCTAssertEqual(stagedReply.status, 200)
+
+    let commitTask = Task {
+      await self.bridgeOutcome(module) { resolve, reject in
+        module.commitStagedCredentials(
+          "stale-base-attempt", serverOrigin: fixture.origin, sessionHandle: handle,
+          authBase: fixture.origin + "/api/auth",
+          resolve: resolve, reject: reject
+        )
+      }
+    }
+    await fulfillment(of: [commitEntered], timeout: 5)
+
+    _ = await bridgeOutcome(module) { resolve, reject in
+      module.discardStagedCredentials(
+        "stale-base-attempt", serverOrigin: fixture.origin, sessionHandle: handle,
+        authBase: fixture.origin + "/wrong-auth",
+        resolve: resolve, reject: reject
+      )
+    }
+    await fulfillment(of: [commitCancelled], timeout: 0.1)
+
+    await gated.release()
+    let commitReply = await commitTask.value
+    XCTAssertNil(commitReply.errorCode)
+    fixture.cookie = nil
+    _ = try await fixture.send(engine, handle, "/get-session")
+    XCTAssertEqual(
+      fixture.requests.last?.value(forHTTPHeaderField: "Cookie"),
+      "__Secure-better-auth.session_token=synthetic-live"
+    )
+  }
+
   private struct BridgeOutcome: Sendable {
     let version: Int?
     let status: Int?

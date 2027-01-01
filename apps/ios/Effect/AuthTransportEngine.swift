@@ -213,6 +213,7 @@ public actor AuthTransportEngine {
         else { throw AuthTransportFailure.cancelled }
       }
       guard response.url == target else { throw AuthTransportFailure.invalidRequest }
+      var updatedJar: StagedCookieJar?
       if !(300..<400).contains(response.statusCode) {
         var fields: [String: String] = [:]
         for (fieldKey, value) in response.allHeaderFields {
@@ -220,24 +221,29 @@ public actor AuthTransportEngine {
         }
         let received = HTTPCookie.cookies(withResponseHeaderFields: fields, for: target)
         if let attemptId {
+          guard var jar = self.containers[key]?.stagedAttempts[attemptId]?.jar else {
+            throw AuthTransportFailure.cancelled
+          }
           do {
-            try self.containers[key]?.stagedAttempts[attemptId]?.jar.receive(
-              received, from: target, now: Date()
-            )
+            try jar.receive(received, from: target, now: Date())
           } catch PrivateSessionCookieStore.StorageError.limitExceeded {
             throw AuthTransportFailure.responseTooLarge
           } catch { throw AuthTransportFailure.invalidRequest }
+          updatedJar = jar
         } else {
           do { try await cookies.receive(received, from: target, now: Date()) }
           catch { throw AuthTransportFailure.storage }
         }
       }
-      if Task.isCancelled { throw AuthTransportFailure.cancelled }
       var headers: [String: String] = [:]
       for name in ["Content-Type", "Content-Length"] {
         if let value = response.value(forHTTPHeaderField: name) {
           headers[name.lowercased()] = value
         }
+      }
+      if Task.isCancelled { throw AuthTransportFailure.cancelled }
+      if let attemptId, let updatedJar {
+        self.containers[key]?.stagedAttempts[attemptId]?.jar = updatedJar
       }
       return PrivateAuthResponse(
         status: response.statusCode, url: target.absoluteString, headers: headers, body: bytes
