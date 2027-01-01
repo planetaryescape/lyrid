@@ -13,6 +13,8 @@ import { NATIVE_IDENTITY_MODULE_NAME } from "../identity/NativeIdentityTransport
 import { MAX_IDENTITY_RESPONSE_BYTES } from "../identity/ReaderIdentity";
 
 export const MAX_NOTE_MUTATION_REQUEST_BYTES = 2_097_152;
+export const MAX_NOTE_QUERY_REQUEST_BYTES = 65_536;
+export const MAX_NOTE_QUERY_RESPONSE_BYTES = 16_777_216;
 
 export class NoteFetchError extends Schema.TaggedError<
   NoteFetchError,
@@ -30,27 +32,50 @@ export class NoteFetchError extends Schema.TaggedError<
   mayHaveDispatched: Schema.Boolean,
 }) {}
 
+type PrivateFetchFactory = (
+  server: DiscoveredServer,
+  convexJwt: Redacted.Redacted<string>,
+  options: { readonly signal: AbortSignal },
+) => typeof globalThis.fetch;
+
 export class PrivateNoteFetch extends Context.Service<
   PrivateNoteFetch,
   {
-    readonly forServer: (
-      server: DiscoveredServer,
-      convexJwt: Redacted.Redacted<string>,
-      options: { readonly signal: AbortSignal },
-    ) => typeof globalThis.fetch;
+    readonly forServer: PrivateFetchFactory;
+    readonly forQueries: PrivateFetchFactory;
   }
 >()("@lyrid/ios/PrivateNoteFetch") {}
 
+type NativeStartRequest = (
+  requestId: string,
+  convexOrigin: string,
+  authorization: string,
+  clientVersion: string,
+  body: string,
+  maxBytes: number,
+) => Promise<unknown>;
+
 interface NativeNoteModule {
-  readonly startNoteMutation: (
-    requestId: string,
-    convexOrigin: string,
-    authorization: string,
-    clientVersion: string,
-    body: string,
-    maxBytes: number,
-  ) => Promise<unknown>;
+  readonly startNoteMutation: NativeStartRequest;
   readonly cancelRequest: (requestId: string) => void;
+}
+
+interface NativeNoteQueryModule {
+  readonly startNoteQuery: NativeStartRequest;
+  readonly cancelRequest: (requestId: string) => void;
+}
+
+function isNativeNoteQueryModule(
+  value: unknown,
+): value is NativeNoteQueryModule {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "startNoteQuery" in value &&
+    typeof value.startNoteQuery === "function" &&
+    "cancelRequest" in value &&
+    typeof value.cancelRequest === "function"
+  );
 }
 
 function isNativeNoteModule(value: unknown): value is NativeNoteModule {
@@ -67,11 +92,7 @@ function isNativeNoteModule(value: unknown): value is NativeNoteModule {
 const decodeRequest = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
-      path: Schema.Literals([
-        "userNotes:create",
-        "userNotes:update",
-        "userNotes:remove",
-      ]),
+      path: Schema.String,
       format: Schema.Literal("convex_encoded_json"),
       args: Schema.Tuple([Schema.Record(Schema.String, Schema.Unknown)]),
     }),
@@ -86,17 +107,17 @@ const decodeReply = Schema.decodeUnknownOption(
         Schema.isLessThanOrEqualTo(599),
       ),
       body: Schema.String,
-      mayHaveDispatched: Schema.Literal(true),
+      mayHaveDispatched: Schema.optionalKey(Schema.Boolean),
     }),
     Schema.Struct({
       kind: Schema.Literal("error"),
-      code: Schema.Literal("invalid_request"),
-      mayHaveDispatched: Schema.Literal(false),
-    }),
-    Schema.Struct({
-      kind: Schema.Literal("error"),
-      code: Schema.Literals(["network", "cancelled", "response_too_large"]),
-      mayHaveDispatched: Schema.Literal(true),
+      code: Schema.Literals([
+        "invalid_request",
+        "network",
+        "cancelled",
+        "response_too_large",
+      ]),
+      mayHaveDispatched: Schema.optionalKey(Schema.Boolean),
     }),
   ]),
 );
@@ -120,19 +141,38 @@ export const NativeNoteFetchLive = Layer.effect(
       }),
     );
 
-    return PrivateNoteFetch.of({
-      forServer: (server, convexJwt, options) => async (input, init) => {
+    const makeFetch = (kind: "mutation" | "query"): PrivateFetchFactory => {
+      const isQuery = kind === "query";
+      const bridge = isQuery
+        ? isNativeNoteQueryModule(native) && {
+            start: native.startNoteQuery.bind(native),
+            cancel: native.cancelRequest.bind(native),
+          }
+        : isNativeNoteModule(native) && {
+            start: native.startNoteMutation.bind(native),
+            cancel: native.cancelRequest.bind(native),
+          };
+      const maxRequestBytes = isQuery
+        ? MAX_NOTE_QUERY_REQUEST_BYTES
+        : MAX_NOTE_MUTATION_REQUEST_BYTES;
+      const maxResponseBytes = isQuery
+        ? MAX_NOTE_QUERY_RESPONSE_BYTES
+        : MAX_IDENTITY_RESPONSE_BYTES;
+      const paths = isQuery
+        ? ["userNotes:listByArticle", "userNotes:getBody"]
+        : ["userNotes:create", "userNotes:update", "userNotes:remove"];
+      return (server, convexJwt, options) => async (input, init) => {
         const fail = (
           reason: NoteFetchError["reason"],
           mayHaveDispatched = false,
         ) => new NoteFetchError({ reason, mayHaveDispatched });
-        if (!isNativeNoteModule(native)) throw fail("unavailable");
+        if (!bridge) throw fail("unavailable");
         if (closed || options.signal.aborted || init?.signal?.aborted) {
           throw fail("cancelled");
         }
         if (
           input instanceof Request ||
-          String(input) !== `${server.convexUrl}/api/mutation` ||
+          String(input) !== `${server.convexUrl}/api/${kind}` ||
           init?.method !== "POST" ||
           typeof init.body !== "string"
         ) {
@@ -140,10 +180,13 @@ export const NativeNoteFetchLive = Layer.effect(
         }
         const body = init.body;
         const encoder = new TextEncoder();
-        if (encoder.encode(body).byteLength > MAX_NOTE_MUTATION_REQUEST_BYTES) {
+        if (encoder.encode(body).byteLength > maxRequestBytes) {
           throw fail("request_too_large");
         }
-        if (Option.isNone(decodeRequest(body))) throw fail("invalid_request");
+        const request = decodeRequest(body);
+        if (Option.isNone(request) || !paths.includes(request.value.path)) {
+          throw fail("invalid_request");
+        }
         let headers: Headers;
         try {
           headers = new Headers(init.headers);
@@ -184,7 +227,7 @@ export const NativeNoteFetchLive = Layer.effect(
             finish(fail("cancelled", dispatched));
             if (dispatched) {
               try {
-                native.cancelRequest(requestId);
+                bridge.cancel(requestId);
               } catch {}
             }
           };
@@ -198,14 +241,14 @@ export const NativeNoteFetchLive = Layer.effect(
           }
           try {
             dispatched = true;
-            native
-              .startNoteMutation(
+            bridge
+              .start(
                 requestId,
                 server.convexUrl,
                 authorization,
                 version,
                 body,
-                MAX_IDENTITY_RESPONSE_BYTES,
+                maxResponseBytes,
               )
               .then((raw) => {
                 if (settled) return;
@@ -214,12 +257,19 @@ export const NativeNoteFetchLive = Layer.effect(
                   finish(fail("invalid_response", true));
                   return;
                 }
+                const mayHaveDispatched =
+                  reply.value.kind === "response" ||
+                  reply.value.code !== "invalid_request";
+                if (
+                  !isQuery &&
+                  reply.value.mayHaveDispatched !== mayHaveDispatched
+                ) {
+                  finish(fail("invalid_response", true));
+                  return;
+                }
                 Match.value(reply.value).pipe(
                   Match.when({ kind: "response" }, ({ status, body }) => {
-                    if (
-                      encoder.encode(body).byteLength >
-                      MAX_IDENTITY_RESPONSE_BYTES
-                    ) {
+                    if (encoder.encode(body).byteLength > maxResponseBytes) {
                       finish(fail("response_too_large", true));
                       return;
                     }
@@ -230,7 +280,7 @@ export const NativeNoteFetchLive = Layer.effect(
                       ),
                     );
                   }),
-                  Match.when({ kind: "error" }, ({ code, mayHaveDispatched }) =>
+                  Match.when({ kind: "error" }, ({ code }) =>
                     finish(fail(code, mayHaveDispatched)),
                   ),
                   Match.exhaustive,
@@ -241,7 +291,11 @@ export const NativeNoteFetchLive = Layer.effect(
             finish(fail("network", true));
           }
         });
-      },
+      };
+    };
+    return PrivateNoteFetch.of({
+      forServer: makeFetch("mutation"),
+      forQueries: makeFetch("query"),
     });
   }),
 );

@@ -9,6 +9,8 @@ import { parseEnteredServerOrigin } from "../src/discovery/ServerOrigin";
 import { NATIVE_IDENTITY_MODULE_NAME } from "../src/identity/NativeIdentityTransport";
 import {
   MAX_NOTE_MUTATION_REQUEST_BYTES,
+  MAX_NOTE_QUERY_REQUEST_BYTES,
+  MAX_NOTE_QUERY_RESPONSE_BYTES,
   NativeNoteFetchLive,
   PrivateNoteFetch,
 } from "../src/sync/NativeNoteFetch";
@@ -44,6 +46,15 @@ const init = {
     "Convex-Client": "npm-1.46.0",
   },
   body,
+};
+const queryEndpoint = endpoint.replace("/api/mutation", "/api/query");
+const queryInit = {
+  ...init,
+  body: JSON.stringify({
+    path: "userNotes:getBody",
+    format: "convex_encoded_json",
+    args: [{ noteId: "note-fixture" }],
+  }),
 };
 const response = {
   kind: "response",
@@ -525,4 +536,343 @@ describe("native private note fetch", () => {
       }).pipe(Effect.provide(transportLayer(fixture.module, fixture.os))),
     );
   }
+});
+
+describe("native private note query fetch", () => {
+  it.effect(
+    "carries both pinned SDK queries through the query-only bridge",
+    () => {
+      const paths: Array<string> = [];
+      const controller = new AbortController();
+      return Effect.gen(function* () {
+        const transport = yield* PrivateNoteFetch;
+        const server = yield* selectedServer;
+        const client = new ConvexHttpClient(server.convexUrl, {
+          skipConvexDeploymentUrlCheck: true,
+          logger: false,
+          fetch: transport.forQueries(server, jwt, {
+            signal: controller.signal,
+          }),
+        });
+        yield* Effect.promise(async () => {
+          for (const fixture of [
+            {
+              path: "userNotes:listByArticle",
+              args: { articleId: "article-fixture" },
+            },
+            { path: "userNotes:getBody", args: { noteId: "note-fixture" } },
+          ]) {
+            const result: unknown = await client.query(
+              makeFunctionReference<"query">(fixture.path),
+              fixture.args,
+            );
+            expect(result).toEqual({
+              _id: "note-fixture",
+              content: "private note 😀",
+            });
+            client.setAuth("synthetic-private-jwt");
+          }
+          expect(paths).toEqual([
+            "userNotes:listByArticle",
+            "userNotes:getBody",
+          ]);
+          expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
+          controller.abort();
+        });
+      }).pipe(
+        Effect.provide(
+          transportLayer({
+            async startNoteQuery(
+              id: string,
+              origin: string,
+              authorization: string,
+              version: string,
+              serialized: string,
+              maxBytes: number,
+            ) {
+              expect(id).toMatch(/^note-\d+$/);
+              expect(origin).toBe("http://127.0.0.1:3210");
+              expect(authorization).toBe("Bearer synthetic-private-jwt");
+              expect(version).toBe("npm-1.46.0");
+              expect(maxBytes).toBe(16_777_216);
+              const envelope = decodeEnvelope(serialized);
+              expect(envelope.format).toBe("convex_encoded_json");
+              expect(envelope.args).toEqual([
+                envelope.path === "userNotes:getBody"
+                  ? { noteId: "note-fixture" }
+                  : { articleId: "article-fixture" },
+              ]);
+              paths.push(envelope.path);
+              return {
+                kind: "response",
+                status: 200,
+                body: '{"status":"success","value":{"_id":"note-fixture","content":"private note 😀"}}',
+              };
+            },
+            cancelRequest() {
+              throw new Error("settled query must not be cancelled");
+            },
+          }),
+        ),
+      );
+    },
+  );
+
+  it.effect(
+    "bounds serialized query requests and replies by UTF-8 bytes",
+    () => {
+      let replyBody = "é".repeat(MAX_NOTE_QUERY_RESPONSE_BYTES / 2);
+      let calls = 0;
+      return Effect.gen(function* () {
+        const transport = yield* PrivateNoteFetch;
+        const privateFetch = transport.forQueries(yield* selectedServer, jwt, {
+          signal: yield* Effect.abortSignal,
+        });
+        yield* Effect.promise(async () => {
+          const room = MAX_NOTE_QUERY_REQUEST_BYTES - queryInit.body.length;
+          const bounded = queryInit.body.replace(
+            "note-fixture",
+            `note-fixture${"é".repeat(Math.floor(room / 2))}${"a".repeat(room % 2)}`,
+          );
+          expect(new TextEncoder().encode(bounded).byteLength).toBe(65_536);
+          const response = await privateFetch(queryEndpoint, {
+            ...queryInit,
+            body: bounded,
+          });
+          expect(await response.text()).toBe(replyBody);
+          expect(calls).toBe(1);
+          await expect(
+            privateFetch(queryEndpoint, { ...queryInit, body: `${bounded} ` }),
+          ).rejects.toMatchObject({
+            reason: "request_too_large",
+            mayHaveDispatched: false,
+          });
+          expect(calls).toBe(1);
+          replyBody += "a";
+          await expect(
+            privateFetch(queryEndpoint, queryInit),
+          ).rejects.toMatchObject({
+            reason: "response_too_large",
+            mayHaveDispatched: true,
+          });
+          expect(calls).toBe(2);
+        });
+      }).pipe(
+        Effect.provide(
+          transportLayer({
+            async startNoteQuery() {
+              calls++;
+              return { kind: "response", status: 200, body: replyBody };
+            },
+            cancelRequest() {},
+          }),
+        ),
+      );
+    },
+  );
+
+  for (const fixture of [
+    { url: endpoint, request: queryInit },
+    { url: queryEndpoint, request: init },
+    {
+      url: queryEndpoint,
+      request: {
+        ...queryInit,
+        body: queryInit.body.replace("userNotes:getBody", "auth:currentReader"),
+      },
+    },
+    {
+      url: queryEndpoint,
+      request: {
+        ...queryInit,
+        headers: { ...queryInit.headers, Authorization: "Bearer wrong-secret" },
+      },
+    },
+  ]) {
+    it.effect(
+      `refuses a query outside its endpoint credentials or note methods ${JSON.stringify(fixture).slice(0, 90)}`,
+      () =>
+        Effect.gen(function* () {
+          const transport = yield* PrivateNoteFetch;
+          const privateFetch = transport.forQueries(
+            yield* selectedServer,
+            jwt,
+            { signal: yield* Effect.abortSignal },
+          );
+          yield* Effect.promise(async () => {
+            await expect(
+              privateFetch(fixture.url, fixture.request),
+            ).rejects.toMatchObject({
+              reason: "invalid_request",
+              mayHaveDispatched: false,
+            });
+          });
+        }).pipe(
+          Effect.provide(
+            transportLayer({
+              startNoteQuery() {
+                throw new Error("must not dispatch");
+              },
+              cancelRequest() {},
+            }),
+          ),
+        ),
+    );
+  }
+
+  it.effect(
+    "keeps one-query admission rejection as a rejection and cancels the stalled query without replay",
+    () => {
+      const controller = new AbortController();
+      const requestController = new AbortController();
+      const calls: Array<string> = [];
+      const cancelled: Array<string> = [];
+      let deliver: (reply: unknown) => void = () => {};
+      return Effect.gen(function* () {
+        const transport = yield* PrivateNoteFetch;
+        const server = yield* selectedServer;
+        const privateFetch = transport.forQueries(server, jwt, {
+          signal: controller.signal,
+        });
+        const client = new ConvexHttpClient(server.convexUrl, {
+          skipConvexDeploymentUrlCheck: true,
+          logger: false,
+          fetch: (input, init) =>
+            privateFetch(input, { ...init, signal: requestController.signal }),
+        });
+        yield* Effect.promise(async () => {
+          const pending = client.query(
+            makeFunctionReference<"query">("userNotes:listByArticle"),
+            { articleId: "article-fixture" },
+          );
+          await expect(
+            client.query(makeFunctionReference<"query">("userNotes:getBody"), {
+              noteId: "note-fixture",
+            }),
+          ).rejects.toMatchObject({
+            reason: "invalid_request",
+            mayHaveDispatched: false,
+          });
+          expect(calls).toHaveLength(2);
+          expect(getEventListeners(controller.signal, "abort")).toHaveLength(1);
+          expect(
+            getEventListeners(requestController.signal, "abort"),
+          ).toHaveLength(1);
+          requestController.abort();
+          await expect(pending).rejects.toMatchObject({
+            reason: "cancelled",
+            mayHaveDispatched: true,
+          });
+          expect(cancelled).toEqual(calls.slice(0, 1));
+          expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
+          expect(
+            getEventListeners(requestController.signal, "abort"),
+          ).toHaveLength(0);
+          deliver({
+            kind: "response",
+            status: 200,
+            body: '{"status":"success","value":[]}',
+          });
+          controller.abort();
+          await expect(
+            privateFetch(queryEndpoint, queryInit),
+          ).rejects.toMatchObject({
+            reason: "cancelled",
+            mayHaveDispatched: false,
+          });
+          expect(calls).toHaveLength(2);
+        });
+      }).pipe(
+        Effect.provide(
+          transportLayer({
+            startNoteQuery(id: string) {
+              calls.push(id);
+              if (calls.length > 1)
+                return Promise.resolve({
+                  kind: "error",
+                  code: "invalid_request",
+                });
+              return new Promise<unknown>((resolve) => {
+                deliver = resolve;
+              });
+            },
+            cancelRequest(id: string) {
+              cancelled.push(id);
+            },
+          }),
+        ),
+      );
+    },
+  );
+
+  for (const reply of [
+    { kind: "error", code: "network" },
+    { kind: "error", code: "response_too_large" },
+    { kind: "error", code: "cancelled" },
+    { kind: "response", status: "200", body: "secret-detail" },
+  ]) {
+    it.effect(
+      `rejects native query failure without empty success ${JSON.stringify(reply)}`,
+      () =>
+        Effect.gen(function* () {
+          const transport = yield* PrivateNoteFetch;
+          const privateFetch = transport.forQueries(
+            yield* selectedServer,
+            jwt,
+            { signal: yield* Effect.abortSignal },
+          );
+          yield* Effect.promise(async () => {
+            const error = await privateFetch(queryEndpoint, queryInit).catch(
+              (error: unknown) => error,
+            );
+            expect(error).toMatchObject({
+              _tag: "NoteFetch.Error",
+              reason: reply.kind === "error" ? reply.code : "invalid_response",
+              mayHaveDispatched: true,
+            });
+            expect(JSON.stringify(error)).not.toMatch(
+              /secret-detail|synthetic-private-jwt|private note/,
+            );
+          });
+        }).pipe(
+          Effect.provide(
+            transportLayer({
+              startNoteQuery: async () => reply,
+              cancelRequest() {},
+            }),
+          ),
+        ),
+    );
+  }
+
+  it.effect(
+    "does not substitute the mutation or identity bridge when queries are unavailable",
+    () =>
+      Effect.gen(function* () {
+        const transport = yield* PrivateNoteFetch;
+        const privateFetch = transport.forQueries(yield* selectedServer, jwt, {
+          signal: yield* Effect.abortSignal,
+        });
+        yield* Effect.promise(async () => {
+          await expect(
+            privateFetch(queryEndpoint, queryInit),
+          ).rejects.toMatchObject({
+            reason: "unavailable",
+            mayHaveDispatched: false,
+          });
+        });
+      }).pipe(
+        Effect.provide(
+          transportLayer({
+            startNoteMutation() {
+              throw new Error("must not dispatch");
+            },
+            startRequest() {
+              throw new Error("must not dispatch");
+            },
+            cancelRequest() {},
+          }),
+        ),
+      ),
+  );
 });
