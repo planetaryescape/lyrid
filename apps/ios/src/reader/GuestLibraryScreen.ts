@@ -71,7 +71,8 @@ const Model = Schema.Struct({
   loadState: LoadState,
   activeLoadAttemptId: Schema.NullOr(NonNegativeInt),
   nextLoadAttemptId: NonNegativeInt,
-  pendingChangeRevision: Schema.NullOr(StoreRevision),
+  pendingSyncRevision: Schema.NullOr(StoreRevision),
+  pendingFailureCheck: Schema.Boolean,
   openingStoryId: Schema.NullOr(StoryId),
   activeOpenAttemptId: Schema.NullOr(NonNegativeInt),
   nextOpenAttemptId: NonNegativeInt,
@@ -85,10 +86,18 @@ const isExplicitReloadInFlight = (loadState: typeof LoadState.Type): boolean =>
     Failed: ({ retrying }) => retrying,
   });
 
+const nextLoadFields = (attemptId: number) => ({
+  activeLoadAttemptId: attemptId,
+  nextLoadAttemptId: attemptId + 1,
+  pendingSyncRevision: null,
+  pendingFailureCheck: false,
+});
+
 const failClosedFields = (reason: LibraryPersistenceFailureReason) => ({
   loadState: LoadState.Failed({ reason, retrying: false }),
   activeLoadAttemptId: null,
-  pendingChangeRevision: null,
+  pendingSyncRevision: null,
+  pendingFailureCheck: false,
   openingStoryId: null,
   activeOpenAttemptId: null,
   notice: null,
@@ -247,7 +256,8 @@ export const GuestLibraryScreen = Native.component({
       loadState: LoadState.Loading(),
       activeLoadAttemptId: 1,
       nextLoadAttemptId: 2,
-      pendingChangeRevision: null,
+      pendingSyncRevision: null,
+      pendingFailureCheck: false,
       openingStoryId: null,
       activeOpenAttemptId: null,
       nextOpenAttemptId: 1,
@@ -268,9 +278,7 @@ export const GuestLibraryScreen = Native.component({
             LoadState.Loaded({ revision, stories, refreshing: true }),
           Failed: ({ reason }) => LoadState.Failed({ reason, retrying: true }),
         }),
-        activeLoadAttemptId: attemptId,
-        nextLoadAttemptId: attemptId + 1,
-        pendingChangeRevision: null,
+        ...nextLoadFields(attemptId),
         openingStoryId: null,
         activeOpenAttemptId: null,
         notice: null,
@@ -279,7 +287,10 @@ export const GuestLibraryScreen = Native.component({
         .run(LoadGuestLibrary.make({ attemptId, reload: true }));
     },
     SelectStory: ($, { storyId }) => {
-      if ($.model.loadState._tag !== "Loaded" || $.model.loadState.refreshing) {
+      if (
+        $.model.loadState._tag !== "Loaded" ||
+        $.model.activeLoadAttemptId !== null
+      ) {
         return $;
       }
       const target = Redacted.value($.model.loadState.stories).find((story) =>
@@ -298,11 +309,11 @@ export const GuestLibraryScreen = Native.component({
     },
     SnapshotUpdated: ($, { revision }) => {
       if ($.model.activeLoadAttemptId !== null) {
-        const pending = $.model.pendingChangeRevision;
+        const pending = $.model.pendingSyncRevision;
         if (pending !== null && pending >= revision) {
           return $;
         }
-        return $.evolve({ pendingChangeRevision: revision });
+        return $.evolve({ pendingSyncRevision: revision });
       }
       if (
         $.model.loadState._tag === "Loaded" &&
@@ -312,27 +323,45 @@ export const GuestLibraryScreen = Native.component({
       }
       const attemptId = $.model.nextLoadAttemptId;
       return $.evolve({
-        activeLoadAttemptId: attemptId,
-        nextLoadAttemptId: attemptId + 1,
-        pendingChangeRevision: null,
+        loadState:
+          $.model.loadState._tag === "Failed"
+            ? LoadState.Failed({
+                reason: $.model.loadState.reason,
+                retrying: true,
+              })
+            : $.model.loadState,
+        ...nextLoadFields(attemptId),
       }).run(LoadGuestLibrary.make({ attemptId, reload: false }));
     },
     SnapshotFailed: ($, { reason }) => {
+      if ($.model.activeLoadAttemptId !== null) {
+        return $.model.pendingFailureCheck
+          ? $
+          : $.evolve({ pendingFailureCheck: true });
+      }
       if (
         $.model.loadState._tag === "Failed" &&
         $.model.loadState.reason === reason &&
-        !$.model.loadState.retrying &&
-        $.model.activeLoadAttemptId === null
+        !$.model.loadState.retrying
       ) {
         return $;
       }
-      return $.evolve(failClosedFields(reason))
-        .run(Command.interrupt(LoadGuestLibrary))
-        .run(Command.interrupt(OpenGuestStory))
-        .run(announce(guestLibraryFailureText[reason]));
+      const attemptId = $.model.nextLoadAttemptId;
+      return $.evolve(nextLoadFields(attemptId)).run(
+        LoadGuestLibrary.make({ attemptId, reload: false }),
+      );
     },
     Loaded: ($, { attemptId, revision, stories }) => {
       if ($.model.activeLoadAttemptId !== attemptId) return $;
+      if ($.model.pendingFailureCheck) {
+        const followUpAttemptId = $.model.nextLoadAttemptId;
+        return $.evolve(nextLoadFields(followUpAttemptId)).run(
+          LoadGuestLibrary.make({
+            attemptId: followUpAttemptId,
+            reload: false,
+          }),
+        );
+      }
       const recovered = $.model.loadState._tag === "Failed";
       const openingStoryId = $.model.openingStoryId;
       const openingStillPresent =
@@ -342,8 +371,8 @@ export const GuestLibraryScreen = Native.component({
         );
       const dropOpening = openingStoryId !== null && !openingStillPresent;
       const needsFollowUp =
-        $.model.pendingChangeRevision !== null &&
-        $.model.pendingChangeRevision !== revision;
+        $.model.pendingSyncRevision !== null &&
+        $.model.pendingSyncRevision > revision;
       const followUpAttemptId = $.model.nextLoadAttemptId;
 
       const base = $.evolve({
@@ -356,7 +385,8 @@ export const GuestLibraryScreen = Native.component({
         nextLoadAttemptId: needsFollowUp
           ? followUpAttemptId + 1
           : $.model.nextLoadAttemptId,
-        pendingChangeRevision: null,
+        pendingSyncRevision: null,
+        pendingFailureCheck: false,
         openingStoryId: dropOpening ? null : openingStoryId,
         activeOpenAttemptId: dropOpening ? null : $.model.activeOpenAttemptId,
       });
@@ -377,13 +407,9 @@ export const GuestLibraryScreen = Native.component({
     },
     LoadFailed: ($, { attemptId, reason }) => {
       if ($.model.activeLoadAttemptId !== attemptId) return $;
-      if ($.model.pendingChangeRevision !== null) {
+      if ($.model.pendingSyncRevision !== null) {
         const followUpAttemptId = $.model.nextLoadAttemptId;
-        return $.evolve({
-          activeLoadAttemptId: followUpAttemptId,
-          nextLoadAttemptId: followUpAttemptId + 1,
-          pendingChangeRevision: null,
-        }).run(
+        return $.evolve(nextLoadFields(followUpAttemptId)).run(
           LoadGuestLibrary.make({
             attemptId: followUpAttemptId,
             reload: false,
@@ -408,9 +434,7 @@ export const GuestLibraryScreen = Native.component({
       return $.evolve({
         openingStoryId: null,
         activeOpenAttemptId: null,
-        activeLoadAttemptId: loadAttemptId,
-        nextLoadAttemptId: loadAttemptId + 1,
-        pendingChangeRevision: null,
+        ...nextLoadFields(loadAttemptId),
         notice: "story_missing",
       })
         .run(announce(STORY_MISSING_TEXT))
@@ -504,7 +528,7 @@ export const GuestLibraryScreen = Native.component({
                     onActivate: Message.Refresh(),
                   }).prop("testID", "guest-library-retry"),
                 ),
-              Loaded: ({ stories: redactedStories, refreshing }) => {
+              Loaded: ({ stories: redactedStories }) => {
                 const allStories = Redacted.value(redactedStories);
                 const visibleStories = visibleGuestStories(
                   allStories,
@@ -513,6 +537,7 @@ export const GuestLibraryScreen = Native.component({
                 );
                 const lastReadStoryId = h.props.lastReadStoryId;
                 const openingStoryId = model.openingStoryId;
+                const isSyncing = model.activeLoadAttemptId !== null;
 
                 return h.view.style({ gap: 16 }).children(
                   model.notice === "story_missing" &&
@@ -535,7 +560,7 @@ export const GuestLibraryScreen = Native.component({
                         selected: GUEST_LIBRARY_SHELVES.findIndex(
                           (entry) => entry.id === model.shelf,
                         ),
-                        disabled: refreshing,
+                        disabled: isSyncing,
                       },
                       onChange: ({ index }) => {
                         const selected = GUEST_LIBRARY_SHELVES[index];
@@ -569,9 +594,9 @@ export const GuestLibraryScreen = Native.component({
                         ),
                       Button(h, {
                         props: {
-                          label: refreshing ? "Refreshing…" : "Refresh",
+                          label: isSyncing ? "Refreshing…" : "Refresh",
                           bezel: "plain",
-                          disabled: refreshing,
+                          disabled: isSyncing,
                         },
                         onActivate: Message.Refresh(),
                       }).prop("testID", "guest-library-refresh"),
@@ -613,7 +638,7 @@ export const GuestLibraryScreen = Native.component({
                           return renderStoryRow(h, story, {
                             resume,
                             isOpening,
-                            disabled: isOpening || refreshing,
+                            disabled: isOpening || isSyncing,
                           });
                         }),
                       ),

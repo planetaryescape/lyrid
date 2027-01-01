@@ -853,11 +853,96 @@ describe("GuestLibraryScreen", () => {
   );
 
   it.effect(
-    "fences stale Loaded and OpenFailed replies so corruption stays visible and active loads are never clobbered",
+    "reconciles unsequenced SnapshotFailed without aborting active retries or clobbering recovery, while failing closed on real corruption",
     () =>
       Effect.gen(function* () {
         const rows = yield* seedFixtureRows;
         const store = makeSyntheticStore(rows);
+        store.setReadFailure("corrupt");
+
+        const retryGate: ReadGate = {
+          entered: yield* Deferred.make<void>(),
+          release: yield* Deferred.make<void>(),
+        };
+
+        yield* Effect.gen(function* () {
+          const device = yield* TestDevice.TestDevice;
+          const library = yield* ReadingLibrary;
+          const play = yield* Play.make(GuestLibraryScreen, {});
+
+          yield* play
+            .expect(Locator.testId("guest-library-error-title"))
+            .toHaveText("Your downloads didn’t open");
+
+          // Fix storage, gate the retry reload, and click Try again.
+          store.setReadFailure(undefined);
+          store.setNextReadGate(retryGate);
+          yield* play.fire(
+            Locator.testId("guest-library-retry"),
+            "activate",
+            {},
+          );
+          yield* Deferred.await(retryGate.entered);
+
+          // Delayed SnapshotFailed from the earlier attempt must not abort the active retry.
+          play.root.send({ _tag: "SnapshotFailed", reason: "corrupt" });
+          yield* TestHost.settle;
+          expect(
+            play.root.query(Locator.testId("guest-library-retrying-indicator")),
+          ).toBeDefined();
+
+          // Releasing the retry reconciles against authoritative ReadingLibrary and recovers cleanly.
+          yield* Deferred.succeed(retryGate.release, undefined);
+          yield* TestHost.settle;
+          yield* play
+            .expect(Locator.testId(`guest-library-row-${FERRY_GUEST_ID}`))
+            .toExist();
+          expect(
+            device
+              .log()
+              .filter(
+                (entry) =>
+                  entry._tag === "Announce" &&
+                  entry.announcement === "Downloads loaded.",
+              ),
+          ).toHaveLength(1);
+
+          // A delayed SnapshotFailed arriving after recovery reconciles with authoritative Loaded state and does not clobber rows.
+          const announcementsBefore = device.log().length;
+          play.root.send({ _tag: "SnapshotFailed", reason: "corrupt" });
+          yield* TestHost.settle;
+          yield* play
+            .expect(Locator.testId(`guest-library-row-${FERRY_GUEST_ID}`))
+            .toExist();
+          expect(device.log().length).toBe(announcementsBefore);
+
+          // Real external corruption in ReadingLibrary fails closed through reconciliation.
+          store.setReadFailure("corrupt");
+          yield* Effect.flip(library.reload);
+          yield* TestHost.settle;
+          yield* play
+            .expect(Locator.testId("guest-library-error-title"))
+            .toHaveText("Your downloads didn’t open");
+        }).pipe(Effect.provide(makeScreenLayer(store)));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "fences stale Loaded, LoadFailed, StoryOpened, StoryMissing, and OpenFailed replies while newer operations are active and blocks selection during background loads",
+    () =>
+      Effect.gen(function* () {
+        const rows = yield* seedFixtureRows;
+        const store = makeSyntheticStore(rows);
+        const libraryLayer = ReadingLibraryLive.pipe(
+          Layer.provide(store.persistenceLayer),
+        );
+        const activeLoadEntered = yield* Deferred.make<void>();
+        const releaseActiveLoad = yield* Deferred.make<void>();
+        const bgLoadEntered = yield* Deferred.make<void>();
+        const releaseBgLoad = yield* Deferred.make<void>();
+        const openEntered = yield* Deferred.make<void>();
+        const releaseOpen = yield* Deferred.make<void>();
+        const loadCalls = yield* Ref.make(0);
 
         yield* Effect.gen(function* () {
           const play = yield* Play.make(GuestLibraryScreen, {});
@@ -865,37 +950,27 @@ describe("GuestLibraryScreen", () => {
             .expect(Locator.testId(`guest-library-row-${FERRY_GUEST_ID}`))
             .toExist();
 
-          // Trigger external corruption -> screen fails closed and clears activeLoadAttemptId.
-          play.root.send({ _tag: "SnapshotFailed", reason: "corrupt" });
-          yield* TestHost.settle;
-          yield* play
-            .expect(Locator.testId("guest-library-error-title"))
-            .toHaveText("Your downloads didn’t open");
+          // Start a gated explicit refresh (attemptId 2) and inject stale replies while it is active.
+          yield* play.fire(
+            Locator.testId("guest-library-refresh-control"),
+            "refresh",
+            {},
+          );
+          yield* Deferred.await(activeLoadEntered);
 
-          // Late Loaded carrying an older attemptId must NOT overwrite the failed-closed corrupt state.
           play.root.send(
             GuestLibraryLoadResult.Loaded({
               attemptId: 1,
               revision: StoreRevision.make(3),
-              stories: Redacted.make([sceneFerrySummary]),
+              stories: Redacted.make([]),
             }),
           );
-          yield* TestHost.settle;
-          yield* play
-            .expect(Locator.testId("guest-library-error-title"))
-            .toHaveText("Your downloads didn’t open");
-
-          // Recover via Retry -> loaded again.
-          yield* play.fire(
-            Locator.testId("guest-library-retry"),
-            "activate",
-            {},
+          play.root.send(
+            GuestLibraryLoadResult.LoadFailed({
+              attemptId: 1,
+              reason: "corrupt",
+            }),
           );
-          yield* play
-            .expect(Locator.testId(`guest-library-row-${FERRY_GUEST_ID}`))
-            .toExist();
-
-          // Stale OpenFailed (wrong attemptId / no active open) must NOT clobber the loaded state.
           play.root.send(
             GuestStoryOpenResult.OpenFailed({
               attemptId: 99,
@@ -904,10 +979,132 @@ describe("GuestLibraryScreen", () => {
             }),
           );
           yield* TestHost.settle;
+
+          // Active refresh remains intact and completes cleanly when released.
+          expect(play.root.model()?.activeLoadAttemptId).toBe(2);
+          yield* Deferred.succeed(releaseActiveLoad, undefined);
+          yield* TestHost.settle;
           yield* play
             .expect(Locator.testId(`guest-library-row-${FERRY_GUEST_ID}`))
             .toExist();
-        }).pipe(Effect.provide(makeScreenLayer(store)));
+
+          // Start a gated background load via SnapshotUpdated and verify stale row selection is blocked.
+          play.root.send({
+            _tag: "SnapshotUpdated",
+            revision: StoreRevision.make(4),
+          });
+          yield* Deferred.await(bgLoadEntered);
+          yield* TestHost.settle;
+          expect(
+            play.root.get(Locator.testId(`guest-library-row-${FERRY_GUEST_ID}`))
+              .props?.accessibilityState,
+          ).toEqual({ busy: false, disabled: true });
+          play.root.send({ _tag: "SelectStory", storyId: FERRY_GUEST_ID });
+          yield* TestHost.settle;
+          expect(play.root.model()?.openingStoryId).toBeNull();
+          expect(play.root.emitted).toEqual([]);
+
+          yield* Deferred.succeed(releaseBgLoad, undefined);
+          yield* TestHost.settle;
+          expect(
+            play.root.get(Locator.testId(`guest-library-row-${FERRY_GUEST_ID}`))
+              .props?.accessibilityState,
+          ).toEqual({ busy: false, disabled: false });
+
+          // Start a gated OpenGuestStory (attemptId 1) and inject stale open replies while it is active.
+          yield* play.fire(
+            Locator.testId(`guest-library-row-${FERRY_GUEST_ID}`),
+            "press",
+            { x: 0, y: 0 },
+          );
+          yield* Deferred.await(openEntered);
+
+          play.root.send(
+            GuestStoryOpenResult.StoryOpened({
+              attemptId: 99,
+              storyId: MINIMAL_GUEST_ID,
+            }),
+          );
+          play.root.send(
+            GuestStoryOpenResult.StoryMissing({
+              attemptId: 99,
+              storyId: FERRY_GUEST_ID,
+            }),
+          );
+          play.root.send(
+            GuestStoryOpenResult.OpenFailed({
+              attemptId: 99,
+              storyId: FERRY_GUEST_ID,
+              reason: "corrupt",
+            }),
+          );
+          yield* TestHost.settle;
+
+          expect(play.root.model()?.openingStoryId).toBe(FERRY_GUEST_ID);
+          expect(play.root.emitted).toEqual([]);
+          expect(
+            play.root.query(Locator.testId("guest-library-error-title")),
+          ).toBeUndefined();
+
+          // Releasing the active open completes and emits only the active selection.
+          yield* Deferred.succeed(releaseOpen, undefined);
+          yield* TestHost.settle;
+          expect(play.root.emitted).toEqual([
+            GuestLibraryEvents.StorySelected({ storyId: FERRY_GUEST_ID }),
+          ]);
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              TestHost.layer(),
+              TestDevice.layer("ios"),
+              libraryLayer,
+              LoadGuestLibrary.toLayer(
+                Effect.gen(function* () {
+                  const library = yield* ReadingLibrary;
+                  return ({ attemptId, reload }) =>
+                    Effect.gen(function* () {
+                      const call = yield* Ref.getAndUpdate(
+                        loadCalls,
+                        (count) => count + 1,
+                      );
+                      if (call === 1) {
+                        yield* Deferred.succeed(activeLoadEntered, undefined);
+                        yield* Deferred.await(releaseActiveLoad);
+                      } else if (call === 2) {
+                        yield* Deferred.succeed(bgLoadEntered, undefined);
+                        yield* Deferred.await(releaseBgLoad);
+                      }
+                      return yield* (
+                        reload ? library.reload : library.list
+                      ).pipe(
+                        Effect.match({
+                          onSuccess: ({ revision, stories }) =>
+                            GuestLibraryLoadResult.Loaded({
+                              attemptId,
+                              revision,
+                              stories: Redacted.make(stories),
+                            }),
+                          onFailure: (error) =>
+                            GuestLibraryLoadResult.LoadFailed({
+                              attemptId,
+                              reason: error.reason,
+                            }),
+                        }),
+                      );
+                    });
+                }),
+              ).pipe(Layer.provide(libraryLayer)),
+              OpenGuestStory.toLayer(({ attemptId, storyId }) =>
+                Deferred.succeed(openEntered, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseOpen)),
+                  Effect.as(
+                    GuestStoryOpenResult.StoryOpened({ attemptId, storyId }),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
       }).pipe(Effect.scoped),
   );
 
@@ -1170,15 +1367,49 @@ describe("GuestLibraryScreen", () => {
           Effect.provideService(Metric.MetricRegistry, new Map()),
         );
 
-        expect(
-          deliveries.some((entry) => entry.url.endsWith("/v1/traces")),
-        ).toBe(true);
+        const tracePayloads = deliveries.filter((entry) =>
+          entry.url.endsWith("/v1/traces"),
+        );
+        expect(tracePayloads.length).toBeGreaterThan(0);
+
+        const TracePayload = Schema.Struct({
+          resourceSpans: Schema.Array(
+            Schema.Struct({
+              scopeSpans: Schema.Array(
+                Schema.Struct({
+                  spans: Schema.Array(
+                    Schema.Struct({
+                      name: Schema.String,
+                      attributes: Schema.Array(Schema.Unknown),
+                      events: Schema.Array(Schema.Unknown),
+                    }),
+                  ),
+                }),
+              ),
+            }),
+          ),
+        });
+        const exportedSpans = tracePayloads.flatMap((entry) =>
+          Schema.decodeUnknownSync(TracePayload)(
+            JSON.parse(entry.body),
+          ).resourceSpans.flatMap((rs) =>
+            rs.scopeSpans.flatMap((ss) => ss.spans),
+          ),
+        );
+        expect(exportedSpans.length).toBeGreaterThan(0);
+        for (const span of exportedSpans) {
+          expect(span.attributes).toEqual([]);
+          expect(span.events).toEqual([]);
+        }
+
         const joined = deliveries.map((entry) => entry.body).join("\n");
         expect(joined).not.toContain("The Ferry at Dawn");
         expect(joined).not.toContain("Synthetic Fixture Author");
         expect(joined).not.toContain("Quiet crossing.");
         expect(joined).not.toContain("example.com/archive");
         expect(joined).not.toContain("Hidden Account Twin Candidate");
+        expect(joined).not.toContain(FERRY_GUEST_ID);
+        expect(joined).not.toContain(MINIMAL_GUEST_ID);
         expect(joined).not.toContain(secret);
       }).pipe(Effect.scoped),
   );
