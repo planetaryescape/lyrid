@@ -109,59 +109,80 @@ const NativeCommitReply = Schema.Union([
 const decodeReadEnvelope = Schema.decodeUnknownOption(NativeReadEnvelope);
 const decodeWireRow = Schema.decodeUnknownOption(NativeWireRow);
 const decodeCommitReply = Schema.decodeUnknownOption(NativeCommitReply);
+const isSwiftInt = Schema.is(SwiftInt);
 
 const unavailable = () =>
   new LibraryPersistenceError({ reason: "unavailable" });
 const corrupt = () => new LibraryPersistenceError({ reason: "corrupt" });
 
-const decodeWireBytes = Effect.fnUntraced(function* (
+function exactBase64ByteLength(
   encoded: string,
   maxBytes: number,
   allowEmpty: boolean,
-) {
-  if (
-    (!allowEmpty && encoded.length === 0) ||
-    encoded.length > Math.ceil(maxBytes / 3) * 4 ||
-    encoded.includes("\r") ||
-    encoded.includes("\n")
-  ) {
-    return yield* corrupt();
+): number | undefined {
+  const length = encoded.length;
+  if (length === 0) {
+    return allowEmpty ? 0 : undefined;
+  }
+  if (length % 4 !== 0) {
+    return undefined;
+  }
+  let padding = 0;
+  if (encoded.endsWith("==")) {
+    padding = 2;
+  } else if (encoded.endsWith("=")) {
+    padding = 1;
+  }
+  const byteLength = (length / 4) * 3 - padding;
+  return byteLength <= maxBytes ? byteLength : undefined;
+}
+
+function decodeBase64Strict(encoded: string): Uint8Array | undefined {
+  if (encoded.includes("\r") || encoded.includes("\n")) {
+    return undefined;
   }
   const decoded = Base64.decode(encoded);
-  if (Result.isFailure(decoded) || decoded.success.byteLength > maxBytes) {
-    return yield* corrupt();
-  }
-  return decoded.success;
-});
+  return Result.isSuccess(decoded) ? decoded.success : undefined;
+}
 
-const decodeWireRows = Effect.fnUntraced(function* (
+function decodeWireRows(
   rawRows: ReadonlyArray<unknown>,
-) {
-  const rows: Array<PersistedStoryRow> = [];
+): ReadonlyArray<PersistedStoryRow> | undefined {
+  const parsedRows: Array<typeof NativeWireRow.Type> = [];
   let totalBytes = 0;
   for (let index = 0; index < rawRows.length; index += 1) {
     const parsed = decodeWireRow(rawRows[index], STRICT_OPTIONS);
     if (Option.isNone(parsed)) {
-      return yield* corrupt();
+      return undefined;
     }
-    const maxBytes = Math.min(
-      MAX_LIBRARY_ROW_BYTES,
-      MAX_LIBRARY_SNAPSHOT_BYTES - totalBytes,
-    );
-    const body = yield* decodeWireBytes(
+    const byteLength = exactBase64ByteLength(
       parsed.value.bodyBase64,
-      maxBytes,
+      MAX_LIBRARY_ROW_BYTES,
       false,
     );
-    totalBytes += body.byteLength;
+    if (byteLength === undefined) {
+      return undefined;
+    }
+    totalBytes += byteLength;
+    if (totalBytes > MAX_LIBRARY_SNAPSHOT_BYTES) {
+      return undefined;
+    }
+    parsedRows.push(parsed.value);
+  }
+  const rows: Array<PersistedStoryRow> = [];
+  for (const row of parsedRows) {
+    const body = decodeBase64Strict(row.bodyBase64);
+    if (body === undefined) {
+      return undefined;
+    }
     rows.push({
-      id: parsed.value.id,
-      rank: parsed.value.rank,
+      id: row.id,
+      rank: row.rank,
       body,
     });
   }
   return rows;
-});
+}
 
 /**
  * Native iOS `LibraryPersistence` Layer backed by the protected
@@ -211,29 +232,40 @@ export const NativeLibraryStoreLive: Layer.Layer<LibraryPersistence> =
             ),
             Match.when(
               { kind: "legacyJson" },
-              ({ userVersion, revision, payloadBase64 }) =>
-                decodeWireBytes(
-                  payloadBase64,
-                  MAX_LIBRARY_SNAPSHOT_BYTES,
-                  true,
-                ).pipe(
-                  Effect.map((payload): LibraryStoreSnapshot => ({
-                    _tag: "legacyJson",
-                    userVersion,
-                    revision,
-                    payload,
-                  })),
-                ),
+              ({ userVersion, revision, payloadBase64 }) => {
+                if (
+                  exactBase64ByteLength(
+                    payloadBase64,
+                    MAX_LIBRARY_SNAPSHOT_BYTES,
+                    true,
+                  ) === undefined
+                ) {
+                  return Effect.fail(corrupt());
+                }
+                const payload = decodeBase64Strict(payloadBase64);
+                return payload === undefined
+                  ? Effect.fail(corrupt())
+                  : Effect.succeed<LibraryStoreSnapshot>({
+                      _tag: "legacyJson",
+                      userVersion,
+                      revision,
+                      payload,
+                    });
+              },
             ),
-            Match.when({ kind: "sqlite" }, ({ userVersion, revision, rows }) =>
-              decodeWireRows(rows).pipe(
-                Effect.map((decodedRows): LibraryStoreSnapshot => ({
-                  _tag: "sqlite",
-                  userVersion,
-                  revision,
-                  rows: decodedRows,
-                })),
-              ),
+            Match.when(
+              { kind: "sqlite" },
+              ({ userVersion, revision, rows }) => {
+                const decodedRows = decodeWireRows(rows);
+                return decodedRows === undefined
+                  ? Effect.fail(corrupt())
+                  : Effect.succeed<LibraryStoreSnapshot>({
+                      _tag: "sqlite",
+                      userVersion,
+                      revision,
+                      rows: decodedRows,
+                    });
+              },
             ),
             Match.exhaustive,
           );
@@ -249,23 +281,28 @@ export const NativeLibraryStoreLive: Layer.Layer<LibraryPersistence> =
           if (request.rows.length > MAX_LIBRARY_ROW_COUNT) {
             return yield* corrupt();
           }
-          const rows: Array<NativeLibraryCommitRow> = [];
           let totalBytes = 0;
           for (const row of request.rows) {
             const byteLength = row.body.byteLength;
-            if (byteLength === 0 || byteLength > MAX_LIBRARY_ROW_BYTES) {
+            if (
+              !isSwiftInt(row.rank) ||
+              byteLength === 0 ||
+              byteLength > MAX_LIBRARY_ROW_BYTES
+            ) {
               return yield* corrupt();
             }
             totalBytes += byteLength;
             if (totalBytes > MAX_LIBRARY_SNAPSHOT_BYTES) {
               return yield* corrupt();
             }
-            rows.push({
+          }
+          const rows: Array<NativeLibraryCommitRow> = request.rows.map(
+            (row) => ({
               id: row.id,
               rank: row.rank,
               bodyBase64: Base64.encode(row.body),
-            });
-          }
+            }),
+          );
           const raw = yield* Effect.tryPromise({
             try: () =>
               native.commitLibrary({

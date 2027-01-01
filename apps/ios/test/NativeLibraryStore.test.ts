@@ -693,13 +693,12 @@ describe("NativeLibraryStore", () => {
           Math.ceil(MAX_LIBRARY_SNAPSHOT_BYTES / 3) * 4;
 
         // 16 MiB base64 string (16_777_216 % 3 === 1 -> ends with "==").
-        // Replacing trailing "==" with "AA" yields 16 MiB + 2 bytes at the exact max base64 length.
+        // Replacing trailing "==" with "A=" or "AA" yields 16 MiB + 1 or + 2 bytes at the exact max base64 length.
         const exactMaxRowBase64 = `${"A".repeat(maxRowBase64Length - 2)}==`;
+        const overMaxRowByOneByteBase64 = `${"A".repeat(maxRowBase64Length - 1)}=`;
         const overMaxRowByTwoBytesBase64 = "A".repeat(maxRowBase64Length);
         const overMaxRowLengthBase64 = "A".repeat(maxRowBase64Length + 4);
-        const overMaxSnapshotLengthBase64 = "A".repeat(
-          maxSnapshotBase64Length + 4,
-        );
+        const overMaxSnapshotByOneByteBase64 = `${"A".repeat(maxSnapshotBase64Length - 1)}=`;
 
         let inspectedOversizedRow = false;
         const overRowCount = Array.from(
@@ -743,6 +742,19 @@ describe("NativeLibraryStore", () => {
               {
                 id: FERRY_GUEST_ID,
                 rank: 1,
+                bodyBase64: overMaxRowByOneByteBase64,
+              },
+            ],
+          },
+          {
+            version: 1,
+            kind: "sqlite",
+            userVersion: 1,
+            revision: 0,
+            rows: [
+              {
+                id: FERRY_GUEST_ID,
+                rank: 1,
                 bodyBase64: overMaxRowByTwoBytesBase64,
               },
             ],
@@ -752,18 +764,25 @@ describe("NativeLibraryStore", () => {
             kind: "sqlite",
             userVersion: 1,
             revision: 0,
-            rows: Array.from({ length: 5 }, (_, index) => ({
-              id: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
-              rank: 5 - index,
-              bodyBase64: exactMaxRowBase64,
-            })),
+            rows: [
+              ...Array.from({ length: 4 }, (_, index) => ({
+                id: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+                rank: 5 - index,
+                bodyBase64: exactMaxRowBase64,
+              })),
+              {
+                id: "00000000-0000-4000-8000-000000000004",
+                rank: 1,
+                bodyBase64: "AA==",
+              },
+            ],
           },
           {
             version: 1,
             kind: "legacyJson",
             userVersion: 0,
             revision: 0,
-            payloadBase64: overMaxSnapshotLengthBase64,
+            payloadBase64: overMaxSnapshotByOneByteBase64,
           },
         ];
 
@@ -826,6 +845,24 @@ describe("NativeLibraryStore", () => {
               body: new Uint8Array([1]),
             })),
           },
+          ...[
+            -0,
+            1.5,
+            Number.NaN,
+            Number.POSITIVE_INFINITY,
+            Number.MAX_SAFE_INTEGER + 1,
+            -(Number.MAX_SAFE_INTEGER + 1),
+          ].map((badRank): LibraryCommitRequest => ({
+            _tag: "upsert",
+            expectedRevision: StoreRevision.make(0),
+            rows: [
+              {
+                id: FERRY_GUEST_ID,
+                rank: badRank,
+                body: new Uint8Array([1]),
+              },
+            ],
+          })),
         ];
 
         for (const request of boundedCommitFailures) {
