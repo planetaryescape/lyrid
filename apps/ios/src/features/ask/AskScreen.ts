@@ -2,6 +2,7 @@ import { Native } from "@effect/ui-native";
 import { Keyboard } from "@effect/ui-native/kit";
 import { Effect, Layer, Schema } from "effect";
 import { Command, Component, Router, UiSchema } from "effect/ui";
+import { firstText } from "../../firstText";
 import { AccountApi, AccountStatus } from "../../account/AccountApi";
 import { AccountSessionHost } from "../../app/AccountSessionHost";
 import { AppRoute } from "../../app/Routes";
@@ -184,11 +185,11 @@ class LoadPastConversations extends Command.Service<LoadPastConversations>()(
             id: item._id,
             articleId: item.articleId,
             articleTitle: titles.get(item.articleId) ?? null,
-            title:
-              item.question?.trim() ||
-              (item.mode === "define" && item.selection.trim()
-                ? item.selection.trim()
-                : modeLabel(item.mode)),
+            title: firstText(
+              item.question?.trim(),
+              item.mode === "define" ? item.selection.trim() : "",
+              modeLabel(item.mode),
+            ),
             preview: item.preview,
             questionCount: item.questionCount,
           }));
@@ -388,7 +389,7 @@ const AskView = Native.component({
     RetryAsk: ($) => {
       if ($.model.asking || $.model.status !== "signed_in") return $;
       const question = clipText(
-        ($.model.draft.trim() || $.model.lastFailedQuestion || "").trim(),
+        firstText($.model.draft.trim(), $.model.lastFailedQuestion).trim(),
         2000,
       );
       if (!question) return $;

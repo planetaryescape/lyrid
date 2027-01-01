@@ -90,7 +90,10 @@ export const documentImport = Effect.gen(function* () {
     const failed = new DocumentImportError({ message: messages[fallback] });
     return Effect.suspend(() =>
       isDocumentModule(native)
-        ? Effect.tryPromise(() => run(native)).pipe(
+        ? Effect.tryPromise({
+            try: () => run(native),
+            catch: () => failed,
+          }).pipe(
             Effect.flatMap(Schema.decodeUnknownEffect(result)),
             Effect.mapError(() => failed),
           )
@@ -103,8 +106,9 @@ export const documentImport = Effect.gen(function* () {
 
   return {
     pick: call((module) => module.pick(), PickReply, "unavailable").pipe(
-      Effect.flatMap((reply) =>
-        reply.kind === "error" ? refused(reply.code) : Effect.succeed(reply),
+      Effect.filterOrElse(
+        (reply) => reply.kind !== "error",
+        (reply) => refused(reply.code),
       ),
     ),
     upload: (token: string, address: string) =>

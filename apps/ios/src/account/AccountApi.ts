@@ -4,7 +4,15 @@ import {
   jsonToConvex,
   type Value,
 } from "convex/values";
-import { Context, Effect, Layer, Option, Redacted, Schema } from "effect";
+import {
+  Context,
+  Effect,
+  Layer,
+  Option,
+  Redacted,
+  Schema,
+  Predicate,
+} from "effect";
 import { AccountSessionHost } from "../app/AccountSessionHost";
 import type { AuthSessionInterface } from "../auth/AuthSession";
 import { SelectedServerStore } from "../discovery/NativeSelectedServerStore";
@@ -51,7 +59,9 @@ export class AccountApi extends Context.Service<
   }
 >()("@lyrid/ios/AccountApi") {}
 
-const WireValue = Schema.declare((_: unknown): _ is JSONValue => true);
+const WireValue = Schema.declare((value: unknown): value is JSONValue =>
+  Predicate.isUnknown(value),
+);
 const Reply = Schema.Union([
   Schema.Struct({ status: Schema.Literal("success"), value: WireValue }),
   Schema.Struct({

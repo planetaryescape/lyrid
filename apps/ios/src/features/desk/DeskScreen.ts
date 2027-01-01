@@ -270,6 +270,15 @@ function mergeItems(
   ];
 }
 
+function nothingWaiting(minutes: number | null, everything: boolean): string {
+  if (minutes !== null && minutes !== 30) {
+    return `Nothing waiting fits in ${minutes} minutes.`;
+  }
+  return everything && minutes === null
+    ? "Nothing waiting. Add an article to get started."
+    : "Nothing waiting here.";
+}
+
 const DeskView = Native.component({
   name: "DeskView",
   props: Schema.Struct({ active: Schema.Boolean }),
@@ -564,14 +573,7 @@ const DeskView = Native.component({
           !model.itemsLoading &&
           model.itemsProblem === null &&
           visibleItems.length === 0 &&
-          caption(
-            h,
-            model.time !== null && model.time !== 30
-              ? `Nothing waiting fits in ${model.time} minutes.`
-              : model.kind === "all" && model.time === null
-                ? "Nothing waiting. Add an article to get started."
-                : "Nothing waiting here.",
-          ),
+          caption(h, nothingWaiting(model.time, model.kind === "all")),
         ...(model.status === "signed_in"
           ? visibleItems.map((item) =>
               row(h, {

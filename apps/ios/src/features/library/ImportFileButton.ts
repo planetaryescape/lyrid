@@ -46,6 +46,7 @@ function explain(
 ) {
   const noun = format === "epub" ? "book" : "PDF";
   switch (failure) {
+    case undefined:
     case "protected":
       return `This ${noun} is protected, so Lyrid cannot read it.`;
     case "not_epub":
@@ -61,6 +62,23 @@ function explain(
     default:
       return `Lyrid could not open this ${noun}. The file may be damaged.`;
   }
+}
+
+function readingStep(
+  step: string | undefined,
+  units: number | undefined,
+  format: (typeof PickedDocument.Type)["format"],
+): string {
+  const book = format === "epub";
+  if (step === "sections") {
+    return book ? "Finding the chapters" : "Finding the sections";
+  }
+  if (step === "point") {
+    return units === undefined
+      ? "Preparing it for reading"
+      : `Preparing ${units} reading parts`;
+  }
+  return book ? "Reading the chapters" : "Reading the pages";
 }
 
 class PickDocument extends Command.Service<PickDocument>()("Import.pick", {
@@ -152,18 +170,7 @@ class CheckImport extends Command.Service<CheckImport>()("Import.check", {
             }
             if (latest.status === "reading") {
               return Result.Reading({
-                step:
-                  latest.step === "sections"
-                    ? format === "epub"
-                      ? "Finding the chapters"
-                      : "Finding the sections"
-                    : latest.step === "point"
-                      ? latest.units === undefined
-                        ? "Preparing it for reading"
-                        : `Preparing ${latest.units} reading parts`
-                      : format === "epub"
-                        ? "Reading the chapters"
-                        : "Reading the pages",
+                step: readingStep(latest.step, latest.units, format),
               });
             }
             const dismiss = api

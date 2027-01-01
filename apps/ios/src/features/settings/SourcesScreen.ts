@@ -596,16 +596,40 @@ function isCheckingNow(
   return latest !== null && latest + 600_000 > snapshot.loadedAt;
 }
 
+function shareLinkNote(shared: number, partial: boolean): string {
+  if (shared > 0) {
+    const amount = partial ? `at least ${shared}` : String(shared);
+    return ` Share links to ${amount} of them stop working.`;
+  }
+  return partial ? " Any share links to them stop working." : "";
+}
+
+function attentionSummary(errors: number): string {
+  if (errors <= 0) return "all active feeds healthy";
+  return errors === 1 ? "1 needs attention" : `${errors} need attention`;
+}
+
+function feedStatus(
+  paused: boolean,
+  waiting: boolean,
+  checking: boolean,
+  troubled: boolean,
+): string {
+  if (paused) return "Paused";
+  if (waiting) return "Waiting to check...";
+  if (checking) return "Checking...";
+  return troubled ? "Needs attention" : "Healthy";
+}
+
 function previewDetail(
   preview: typeof FeedPreview.Type,
   choice: typeof RemovalChoice.Type,
 ): string {
-  const count =
-    choice === "keep"
-      ? preview.total
-      : choice === "unread"
-        ? preview.unread
-        : preview.all;
+  const count = {
+    keep: preview.total,
+    unread: preview.unread,
+    all: preview.all,
+  }[choice];
   const quantity = preview.partial ? `At least ${count}` : String(count);
   const noun = count === 1 && !preview.partial ? "article" : "articles";
   if (choice === "keep") {
@@ -617,12 +641,7 @@ function previewDetail(
     reader > 0 ? ` ${reader} also came from Readwise Reader.` : "";
   const shared =
     (choice === "unread" ? preview.unreadShared : preview.allShared) ?? 0;
-  const links =
-    shared > 0
-      ? ` Share links to ${preview.partial ? `at least ${shared}` : String(shared)} of them stop working.`
-      : preview.partial
-        ? " Any share links to them stop working."
-        : "";
+  const links = shareLinkNote(shared, preview.partial);
   const protectedNote =
     choice === "unread"
       ? "Anything you opened, saved, loved or marked stays."
@@ -973,11 +992,7 @@ const SourcesView = Native.component({
       const parts = [
         `${activeCount} active`,
         pausedCount > 0 ? `${pausedCount} paused` : null,
-        errorCount > 0
-          ? errorCount === 1
-            ? "1 needs attention"
-            : `${errorCount} need attention`
-          : "all active feeds healthy",
+        attentionSummary(errorCount),
       ].filter((part) => part !== null);
       return parts.join(", ");
     };
@@ -1107,17 +1122,12 @@ const SourcesView = Native.component({
                     (hint) => hint.feedId === feed._id,
                   ) ?? null)
                 : null;
-              const statusLine = !feed.isActive
-                ? "Paused"
-                : waiting
-                  ? "Waiting to check..."
-                  : feedChecking &&
-                      feed.checkingSince !== undefined &&
-                      feed.checkingSince !== null
-                    ? "Checking..."
-                    : trouble !== null
-                      ? "Needs attention"
-                      : "Healthy";
+              const statusLine = feedStatus(
+                !feed.isActive,
+                waiting,
+                feedChecking && (feed.checkingSince ?? null) !== null,
+                trouble !== null,
+              );
 
               return card(h)
                 .key(`feed-${feed._id}`)

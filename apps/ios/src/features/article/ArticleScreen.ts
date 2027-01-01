@@ -126,6 +126,11 @@ function changeCommand(articleId: string, model: Model, next: Change) {
 
 const saving = { busy: true, problem: null };
 
+function finishedAfter(action: string, finished: boolean): boolean {
+  if (action === "Finish" || action === "Archive") return true;
+  return action === "Restore" ? false : finished;
+}
+
 const View = Native.component({
   name: "ArticleScreen",
   props: Props,
@@ -304,12 +309,7 @@ const View = Native.component({
           marks: result.marks ?? article.marks,
           notes: result.notes ?? article.notes,
           loved: done._tag === "Love" ? done.loved : article.loved,
-          finished:
-            done._tag === "Finish" || done._tag === "Archive"
-              ? true
-              : done._tag === "Restore"
-                ? false
-                : article.finished,
+          finished: finishedAfter(done._tag, article.finished),
         },
       });
     },

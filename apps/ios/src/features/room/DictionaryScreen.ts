@@ -578,6 +578,13 @@ const divider = <M>(h: Native.H<M>) =>
 
 const TABS = ["Saved words", "Look up", "Add word"];
 
+function noMatches(searchedAll: boolean, firstGroup: boolean): string {
+  if (!searchedAll) {
+    return "No matches in this group. More words remain to search.";
+  }
+  return firstGroup ? "No words or meanings match." : "No further matches.";
+}
+
 const DictionaryView = Native.component({
   name: "DictionaryView",
   props: Schema.Struct({ canGoBack: Schema.Boolean }),
@@ -1426,11 +1433,11 @@ const DictionaryView = Native.component({
                             model.headwords.page.length === 0 &&
                               caption(
                                 h,
-                                model.headwords.done && !model.headwords.partial
-                                  ? model.headwordCursors.length === 0
-                                    ? "No words or meanings match."
-                                    : "No further matches."
-                                  : "No matches in this group. More words remain to search.",
+                                noMatches(
+                                  model.headwords.done &&
+                                    !model.headwords.partial,
+                                  model.headwordCursors.length === 0,
+                                ),
                               ),
                             ...model.headwords.page.map((head) => {
                               const expanded =

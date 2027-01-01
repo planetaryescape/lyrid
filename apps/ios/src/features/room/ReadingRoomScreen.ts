@@ -398,6 +398,15 @@ const statPair = <M>(h: Native.H<M>, label: string, value: string) =>
         .children(value),
     );
 
+function heatFor(
+  time: typeof RoomTime.Type | null,
+  measure: number,
+): ReadonlyArray<number> {
+  if (time === null) return [];
+  if (measure === 1) return time.shortSlots;
+  return measure === 2 ? time.longSlots : time.heat;
+}
+
 const ReadingRoomView = Native.component({
   name: "ReadingRoomView",
   props: Schema.Struct({ canGoBack: Schema.Boolean }),
@@ -650,14 +659,7 @@ const ReadingRoomView = Native.component({
     ].filter((item) => item !== null);
     const widespreadFailure = errors.length > 2;
 
-    const heatValues =
-      model.time === null
-        ? []
-        : model.measure === 1
-          ? model.time.shortSlots
-          : model.measure === 2
-            ? model.time.longSlots
-            : model.time.heat;
+    const heatValues = heatFor(model.time, model.measure);
     const heatPeak = heatValues.reduce((max, value) => Math.max(max, value), 0);
 
     const pagesDay = model.pages !== null ? currentDayOf(model.pages) : null;

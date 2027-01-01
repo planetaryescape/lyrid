@@ -25,7 +25,7 @@ const Message = UiSchema.TaggedEnum({
   Choose: { shelf: Shelf },
   Search: { text: Schema.String },
   ByTopic: { byTopic: Schema.Boolean },
-  Limit: { minutes: Schema.NullOr(Schema.Number) },
+  Limit: { minutes: Schema.NullOr(Schema.Finite) },
   Refresh: {},
   More: {},
   Options: { id: Schema.String, title: Schema.String },
@@ -38,11 +38,22 @@ const Message = UiSchema.TaggedEnum({
   ...panelFields,
 });
 
+function emptyMessage(
+  term: string,
+  byTopic: boolean,
+  loaded: number,
+  emptyShelf: string,
+): string {
+  if (term.length === 1 && !byTopic) return "Enter at least two characters.";
+  if (loaded > 0) return "Nothing loaded is that short.";
+  return term !== "" ? "No matches." : emptyShelf;
+}
+
 const Model = Schema.Struct({
   shelf: Shelf,
   search: Schema.String,
   byTopic: Schema.Boolean,
-  limit: Schema.NullOr(Schema.Number),
+  limit: Schema.NullOr(Schema.Finite),
   rows: Schema.Array(Row),
   cursor: Schema.NullOr(Schema.String),
   loading: Schema.Boolean,
@@ -289,13 +300,12 @@ const ShelvesView = Native.component({
               shown.length === 0 &&
               caption(
                 h,
-                term.length === 1 && !model.byTopic
-                  ? "Enter at least two characters."
-                  : model.rows.length > 0
-                    ? "Nothing loaded is that short."
-                    : term !== ""
-                      ? "No matches."
-                      : shelfEmpty[model.shelf],
+                emptyMessage(
+                  term,
+                  model.byTopic,
+                  model.rows.length,
+                  shelfEmpty[model.shelf],
+                ),
               ),
             ...shown.flatMap((item) => [
               row(h, {

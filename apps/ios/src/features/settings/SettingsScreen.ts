@@ -120,6 +120,16 @@ const SavedKeyReply = Schema.Struct({
   last4: Schema.String,
 });
 
+function providerStatus(
+  connected: boolean,
+  blocked: boolean,
+  paused: boolean,
+): string {
+  if (!connected) return "Not connected";
+  if (blocked) return "Unavailable";
+  return paused ? "Paused" : "Connected";
+}
+
 const SettingsSnapshot = Schema.Struct({
   origin: Schema.NullOr(Schema.String),
   reader: Schema.NullOr(ReaderIdentity),
@@ -1087,18 +1097,16 @@ const SettingsView = Native.component({
               gap: 12,
             })
             .children(
-              h.view
-                .style({ flex: 1, gap: 2 })
-                .children(
-                  h.text
-                    .style({
-                      color: colors.ink,
-                      fontSize: 17,
-                      fontWeight: "500",
-                    })
-                    .children(title),
-                  caption(h, currentName),
-                ),
+              h.view.style({ flex: 1, gap: 2 }).children(
+                h.text
+                  .style({
+                    color: colors.ink,
+                    fontSize: 17,
+                    fontWeight: "500",
+                  })
+                  .children(title),
+                caption(h, currentName),
+              ),
               button(
                 h,
                 isOpen ? "Close" : "Change",
@@ -1190,25 +1198,21 @@ const SettingsView = Native.component({
           snapshot !== null &&
           card(h).children(
             reader !== null &&
-              h.view
-                .style({ gap: 4 })
-                .children(
-                  h.text
-                    .style({
-                      color: colors.ink,
-                      fontSize: 20,
-                      fontWeight: "600",
-                    })
-                    .children(
-                      reader.name.trim().length > 0
-                        ? reader.name
-                        : reader.email,
-                    ),
-                  caption(
-                    h,
-                    reader.isOwner ? `${reader.email} (Owner)` : reader.email,
+              h.view.style({ gap: 4 }).children(
+                h.text
+                  .style({
+                    color: colors.ink,
+                    fontSize: 20,
+                    fontWeight: "600",
+                  })
+                  .children(
+                    reader.name.trim().length > 0 ? reader.name : reader.email,
                   ),
+                caption(
+                  h,
+                  reader.isOwner ? `${reader.email} (Owner)` : reader.email,
                 ),
+              ),
             reader === null && caption(h, "Signed in"),
             snapshot.origin !== null &&
               caption(h, `Server: ${snapshot.origin}`),
@@ -1454,14 +1458,11 @@ const SettingsView = Native.component({
                 provider.id,
               );
               const paused = saved?.needsPermission === true;
-              const statusText =
-                saved === undefined
-                  ? "Not connected"
-                  : blocked
-                    ? "Unavailable"
-                    : paused
-                      ? "Paused"
-                      : "Connected";
+              const statusText = providerStatus(
+                saved !== undefined,
+                blocked,
+                paused,
+              );
               const draft = Redacted.value(model.providerDrafts[provider.id]);
               const isBusy = model.providerBusy !== null;
               const isThisBusy = model.providerBusy === provider.id;

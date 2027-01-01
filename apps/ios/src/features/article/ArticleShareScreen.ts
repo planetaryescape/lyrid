@@ -354,6 +354,17 @@ class AllowSharedItems extends Command.Service<AllowSharedItems>()(
   );
 }
 
+function isClipboard(
+  value: unknown,
+): value is { setString: (text: string) => void } {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "setString" in value &&
+    typeof value.setString === "function"
+  );
+}
+
 class CopyShareUrl extends Command.Service<CopyShareUrl>()(
   "ArticleShare.copy",
   {
@@ -367,12 +378,7 @@ class CopyShareUrl extends Command.Service<CopyShareUrl>()(
       Native.Device.use((device) =>
         Effect.sync(() => {
           const clipboard: unknown = device.module("Clipboard");
-          if (
-            typeof clipboard === "object" &&
-            clipboard !== null &&
-            "setString" in clipboard &&
-            typeof clipboard.setString === "function"
-          ) {
+          if (isClipboard(clipboard)) {
             clipboard.setString(url);
             return Message.Copied({ copied: true });
           }

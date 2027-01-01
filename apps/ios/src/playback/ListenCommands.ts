@@ -5,11 +5,11 @@ import { AccountApi } from "../account/AccountApi";
 import { articleParagraphs } from "./ArticleParagraphs";
 
 export const Playback = Schema.Struct({
-  revision: Schema.Number,
+  revision: Schema.Finite,
   articleId: Schema.String,
-  index: Schema.Number,
+  index: Schema.Finite,
   playing: Schema.Boolean,
-  rate: Schema.Number,
+  rate: Schema.Finite,
   voice: Schema.String,
   problem: Schema.String,
 });
@@ -23,8 +23,8 @@ export const Voice = Schema.Struct({
 export const NarratorRequest = UiSchema.TaggedEnum({
   play: {},
   pause: {},
-  seek: { index: Schema.Number, play: Schema.Boolean },
-  rate: { rate: Schema.Number },
+  seek: { index: Schema.Finite, play: Schema.Boolean },
+  rate: { rate: Schema.Finite },
   voice: { voice: Schema.String },
 });
 
@@ -86,7 +86,10 @@ const narrator = Effect.gen(function* () {
   ) =>
     Effect.suspend(() =>
       isNarratorModule(native)
-        ? Effect.tryPromise(() => run(native)).pipe(
+        ? Effect.tryPromise({
+            try: () => run(native),
+            catch: () => unavailable,
+          }).pipe(
             Effect.flatMap(Schema.decodeUnknownEffect(result)),
             Effect.mapError(() => unavailable),
           )
@@ -178,7 +181,7 @@ export class ControlNarrator extends Command.Service<ControlNarrator>()(
 export class WatchNarrator extends Command.Service<WatchNarrator>()(
   "Listen.watch",
   {
-    args: { revision: Schema.Number },
+    args: { revision: Schema.Finite },
     success: Schema.Union([
       ListenResult.cases.Changed,
       ListenResult.cases.ControlFailed,

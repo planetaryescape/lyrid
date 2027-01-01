@@ -5,7 +5,6 @@ import { Command, Component, Router, UiSchema } from "effect/ui";
 import {
   ControlNarrator,
   ListenCommandsLive,
-  ListenResult,
   NarratorRequest,
   OpenListening,
   Playback,

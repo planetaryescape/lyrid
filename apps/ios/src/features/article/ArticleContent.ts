@@ -120,7 +120,10 @@ function fromHtml(html: string, base: string): ReadonlyArray<ArticleBlock> {
       spans.push({
         start: text.length,
         length: next.length,
-        style: Object.assign({}, plain, ...styles.map((entry) => entry.style)),
+        style: styles.reduce(
+          (merged, entry) => ({ ...merged, ...entry.style }),
+          plain,
+        ),
       });
     }
     text += next;

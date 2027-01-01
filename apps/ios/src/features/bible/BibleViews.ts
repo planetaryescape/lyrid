@@ -206,11 +206,7 @@ function renderBrowse(h: Native.H<BibleMessage>, model: BibleModel) {
       model.referenceProblem !== null && alert(h, model.referenceProblem),
       button(
         h,
-        model.readingLoading
-          ? "Opening..."
-          : parsedQuick !== null
-            ? `Open ${parsedQuick.reference}`
-            : "Open passage",
+        openLabel(model.readingLoading, parsedQuick?.reference),
         BibleMessage.SubmitReference(),
         { primary: true, disabled: model.readingLoading },
       ),
@@ -357,30 +353,28 @@ function renderRead(h: Native.H<BibleMessage>, model: BibleModel) {
             ),
         ),
     model.keepProblem !== null && alert(h, model.keepProblem),
-    h.view
-      .style({ flexDirection: "row", flexWrap: "wrap", gap: 8 })
-      .children(
-        button(
-          h,
-          nav.previous !== null ? `Previous (${nav.previous})` : "Previous",
-          BibleMessage.PreviousChapter(),
-          { disabled: model.readingLoading || nav.previous === null },
-        ),
-        button(
-          h,
-          nav.next !== null ? `Next (${nav.next})` : "Next",
-          BibleMessage.NextChapter(),
-          { disabled: model.readingLoading || nav.next === null },
-        ),
-        button(h, "Study chapter", BibleMessage.SelectTab({ tab: "study" }), {
-          disabled: model.readingLoading,
-        }),
-        button(
-          h,
-          "Change book or translation",
-          BibleMessage.SelectTab({ tab: "browse" }),
-        ),
+    h.view.style({ flexDirection: "row", flexWrap: "wrap", gap: 8 }).children(
+      button(
+        h,
+        nav.previous !== null ? `Previous (${nav.previous})` : "Previous",
+        BibleMessage.PreviousChapter(),
+        { disabled: model.readingLoading || nav.previous === null },
       ),
+      button(
+        h,
+        nav.next !== null ? `Next (${nav.next})` : "Next",
+        BibleMessage.NextChapter(),
+        { disabled: model.readingLoading || nav.next === null },
+      ),
+      button(h, "Study chapter", BibleMessage.SelectTab({ tab: "study" }), {
+        disabled: model.readingLoading,
+      }),
+      button(
+        h,
+        "Change book or translation",
+        BibleMessage.SelectTab({ tab: "browse" }),
+      ),
+    ),
     caption(h, "Tap a verse to keep it, study it, or look up its words."),
     passage.verses.length === 0 &&
       caption(h, "No verses were returned for this passage."),
@@ -482,27 +476,25 @@ function renderRead(h: Native.H<BibleMessage>, model: BibleModel) {
             ),
         );
     }),
-    h.view
-      .style({ flexDirection: "row", flexWrap: "wrap", gap: 8 })
-      .children(
-        button(
-          h,
-          nav.previous !== null
-            ? `Previous chapter (${nav.previous})`
-            : "Previous chapter",
-          BibleMessage.PreviousChapter(),
-          { disabled: model.readingLoading || nav.previous === null },
-        ),
-        button(
-          h,
-          nav.next !== null ? `Next chapter (${nav.next})` : "Next chapter",
-          BibleMessage.NextChapter(),
-          {
-            primary: true,
-            disabled: model.readingLoading || nav.next === null,
-          },
-        ),
+    h.view.style({ flexDirection: "row", flexWrap: "wrap", gap: 8 }).children(
+      button(
+        h,
+        nav.previous !== null
+          ? `Previous chapter (${nav.previous})`
+          : "Previous chapter",
+        BibleMessage.PreviousChapter(),
+        { disabled: model.readingLoading || nav.previous === null },
       ),
+      button(
+        h,
+        nav.next !== null ? `Next chapter (${nav.next})` : "Next chapter",
+        BibleMessage.NextChapter(),
+        {
+          primary: true,
+          disabled: model.readingLoading || nav.next === null,
+        },
+      ),
+    ),
     caption(h, passage.copyright),
   );
 }
@@ -679,11 +671,7 @@ function renderFinding(
                   ),
                   button(
                     h,
-                    alreadyKept
-                      ? "Kept"
-                      : isKeeping
-                        ? "Keeping..."
-                        : "Keep passage",
+                    keepLabel(alreadyKept, isKeeping),
                     BibleMessage.KeepStudyCitation({
                       runId,
                       findingId: finding.findingId,
@@ -970,11 +958,7 @@ function renderStudyDetail(
         !isOutdated &&
         button(
           h,
-          model.studyBusy
-            ? "Starting..."
-            : publishedRun === null
-              ? "Retry study"
-              : "Refresh study",
+          studyLabel(model.studyBusy, publishedRun !== null),
           BibleMessage.RefreshActiveStudy(),
           { disabled: model.studyBusy },
         ),
@@ -987,6 +971,36 @@ function renderStudyDetail(
       ),
     ),
   );
+}
+
+function verseRangeLabel(
+  passage: LoadedPassage,
+  start: LoadedPassage["verses"][number] | undefined,
+  end: LoadedPassage["verses"][number] | undefined,
+): string {
+  if (start === undefined || end === undefined) return passage.reference;
+  const first = `${passage.bookName} ${start.label}`;
+  return start.verse === end.verse ? first : `${first}-${end.verse}`;
+}
+
+function studyNote(published: boolean, active: boolean): string {
+  if (published) return "Saved result ready";
+  return active ? "In progress" : "No result yet";
+}
+
+function studyLabel(busy: boolean, published: boolean): string {
+  if (busy) return "Starting...";
+  return published ? "Refresh study" : "Retry study";
+}
+
+function openLabel(loading: boolean, reference: string | undefined): string {
+  if (loading) return "Opening...";
+  return reference === undefined ? "Open passage" : `Open ${reference}`;
+}
+
+function keepLabel(kept: boolean, keeping: boolean): string {
+  if (kept) return "Kept";
+  return keeping ? "Keeping..." : "Keep passage";
 }
 
 function renderStudy(h: Native.H<BibleMessage>, model: BibleModel) {
@@ -1022,12 +1036,7 @@ function renderStudy(h: Native.H<BibleMessage>, model: BibleModel) {
   );
   const startVerse = verses[startIdx];
   const endVerse = verses[endIdx];
-  const rangeLabel =
-    startVerse !== undefined && endVerse !== undefined
-      ? startVerse.verse === endVerse.verse
-        ? `${passage.bookName} ${startVerse.label}`
-        : `${passage.bookName} ${startVerse.label}-${endVerse.verse}`
-      : passage.reference;
+  const rangeLabel = verseRangeLabel(passage, startVerse, endVerse);
 
   return h.view.style({ gap: 20 }).children(
     h.view.style({ gap: 10 }).children(
@@ -1139,12 +1148,10 @@ function renderStudy(h: Native.H<BibleMessage>, model: BibleModel) {
         const label =
           parseReferenceFromKey(item.selection.referenceKey) ??
           item.selection.referenceKey;
-        const note =
-          item.publishedRunId !== null
-            ? "Saved result ready"
-            : item.activeRunId !== null
-              ? "In progress"
-              : "No result yet";
+        const note = studyNote(
+          item.publishedRunId !== null,
+          item.activeRunId !== null,
+        );
         return row(h, {
           id: `study-${item.studyId}`,
           title: label,

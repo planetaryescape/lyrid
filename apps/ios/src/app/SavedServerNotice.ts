@@ -43,8 +43,7 @@ export const SavedServerNotice = Native.component({
           SavedServerState.match(state, {
             Loading: () =>
               "Reading the saved server. You can keep using the app offline.",
-            Missing: () =>
-              "No server chosen yet.",
+            Missing: () => "No server chosen yet.",
             Saved: ({ origin }) =>
               `Saved server: ${Redacted.value(origin)}. Check it before signing in.`,
             ReadFailed: ({ reason }) => failureText[reason],

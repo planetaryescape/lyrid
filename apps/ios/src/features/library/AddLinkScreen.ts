@@ -162,7 +162,10 @@ const AddView = Native.component({
           primary: true,
           disabled: model.saving || model.text.trim() === "",
         }),
-        caption(h, "To add a PDF or EPUB, use the import button in your library."),
+        caption(
+          h,
+          "To add a PDF or EPUB, use the import button in your library.",
+        ),
       ),
     ),
 });

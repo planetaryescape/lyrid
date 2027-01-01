@@ -520,18 +520,18 @@ function buildGroups(
   const ordered = [...groups.values()];
   for (const group of ordered) {
     group.items.sort(
-      (a, b) =>
-        a.rank - b.rank ||
-        a.made - b.made ||
-        (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+      (a, b) => a.rank - b.rank || a.made - b.made || compareIds(a.id, b.id),
     );
   }
   ordered.sort(
-    (a, b) =>
-      b.latest - a.latest ||
-      (a.articleId < b.articleId ? -1 : a.articleId > b.articleId ? 1 : 0),
+    (a, b) => b.latest - a.latest || compareIds(a.articleId, b.articleId),
   );
   return ordered;
+}
+
+function compareIds(a: string, b: string): number {
+  if (a < b) return -1;
+  return a > b ? 1 : 0;
 }
 
 function itemSearchText(item: GroupItem): string {

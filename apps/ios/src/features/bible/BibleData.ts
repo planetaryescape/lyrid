@@ -188,14 +188,14 @@ function nearBookName(a: string, b: string): boolean {
   );
 }
 
+const BOOK_ALIASES = new Map([
+  ["psalm", "psalms"],
+  ["songofsongs", "songofsolomon"],
+]);
+
 function matchBook(rawName: string): BibleBook | undefined {
   const folded = foldBookName(rawName);
-  const wanted =
-    folded === "psalm"
-      ? "psalms"
-      : folded === "songofsongs"
-        ? "songofsolomon"
-        : folded;
+  const wanted = BOOK_ALIASES.get(folded) ?? folded;
   const exact = BIBLE_BOOKS.find(
     (book) =>
       foldBookName(book.name) === wanted || book.id.toLowerCase() === wanted,
@@ -206,6 +206,20 @@ function matchBook(rawName: string): BibleBook | undefined {
     nearBookName(wanted, foldBookName(book.name)),
   );
   return near.length === 1 ? near[0] : undefined;
+}
+
+function referenceSuffix(
+  chapter: number,
+  endChapter: number,
+  verse: number | null,
+  endVerse: number | null,
+): string {
+  if (verse === null) {
+    return endChapter !== chapter ? `-${endChapter}` : "";
+  }
+  return endVerse !== null && endVerse !== verse
+    ? `:${verse}-${endVerse}`
+    : `:${verse}`;
 }
 
 export function parseBibleReference(
@@ -238,12 +252,7 @@ export function parseBibleReference(
   ) {
     return null;
   }
-  const suffix =
-    verse !== null
-      ? `:${verse}${endVerse !== null && endVerse !== verse ? `-${endVerse}` : ""}`
-      : endChapter !== chapter
-        ? `-${endChapter}`
-        : "";
+  const suffix = referenceSuffix(chapter, endChapter, verse, endVerse);
   const startKey = `${book.id}.${chapter}${verse !== null ? `.${verse}` : ""}`;
   const endKey = `${book.id}.${endChapter}${endVerse !== null ? `.${endVerse}` : ""}`;
   return {
@@ -271,19 +280,23 @@ export function adjacentChapters(reference: string): {
   const earlierBook = bookIndex > 0 ? BIBLE_BOOKS[bookIndex - 1] : undefined;
   const laterBook =
     bookIndex + 1 < BIBLE_BOOKS.length ? BIBLE_BOOKS[bookIndex + 1] : undefined;
-  const previous =
-    parsed.chapter > 1
-      ? `${current.name} ${parsed.chapter - 1}`
-      : earlierBook !== undefined
-        ? `${earlierBook.name} ${earlierBook.chapters}`
-        : null;
-  const next =
-    parsed.endChapter < current.chapters
-      ? `${current.name} ${parsed.endChapter + 1}`
-      : laterBook !== undefined
-        ? `${laterBook.name} 1`
-        : null;
-  return { previous, next };
+  const acrossBooks = {
+    previous:
+      earlierBook === undefined
+        ? null
+        : `${earlierBook.name} ${earlierBook.chapters}`,
+    next: laterBook === undefined ? null : `${laterBook.name} 1`,
+  };
+  return {
+    previous:
+      parsed.chapter > 1
+        ? `${current.name} ${parsed.chapter - 1}`
+        : acrossBooks.previous,
+    next:
+      parsed.endChapter < current.chapters
+        ? `${current.name} ${parsed.endChapter + 1}`
+        : acrossBooks.next,
+  };
 }
 
 export function parseReferenceFromKey(key: string): string | null {

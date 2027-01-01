@@ -1,4 +1,5 @@
 import { Effect, Schema } from "effect";
+import { firstText } from "../../firstText";
 import type { AccountApi } from "../../account/AccountApi";
 
 export const Shelf = Schema.Literals([
@@ -34,7 +35,7 @@ export const Row = Schema.Struct({
   title: Schema.String,
   detail: Schema.String,
   note: Schema.String,
-  minutes: Schema.NullOr(Schema.Number),
+  minutes: Schema.NullOr(Schema.Finite),
 });
 export type Row = typeof Row.Type;
 
@@ -47,7 +48,7 @@ export const Request = Schema.Struct({
 export type Request = typeof Request.Type;
 
 const Text = Schema.optionalKey(Schema.NullOr(Schema.String));
-const Minutes = Schema.optionalKey(Schema.NullOr(Schema.Number));
+const Minutes = Schema.optionalKey(Schema.NullOr(Schema.Finite));
 
 function paged<S extends Schema.Top>(item: S) {
   return Schema.Struct({
@@ -88,7 +89,7 @@ const Continue = Schema.Struct({
   item: Schema.NullOr(
     Schema.Struct({
       article: Schema.Struct({ _id: Schema.String, title: Schema.String }),
-      scrollPercent: Schema.Number,
+      scrollPercent: Schema.Finite,
       remainingMinutes: Minutes,
     }),
   ),
@@ -163,7 +164,7 @@ function search(api: Api, term: string) {
         cursor: null,
         rows: [...matches.values()].map((item) =>
           makeRow(item.articleId, item.title, item.minutes, [
-            item.source || item.author,
+            firstText(item.source, item.author),
             item.status,
           ]),
         ),
@@ -235,7 +236,7 @@ function fetchPage(api: Api, request: Request) {
                 article.title,
                 article.estimatedReadMinutes,
                 [
-                  article.author || article.source,
+                  firstText(article.author, article.source),
                   article.reading && "Reading",
                 ],
               ),
@@ -285,10 +286,9 @@ export function fetchRows(
   request: Request,
 ): ReturnType<typeof fetchPage> {
   return fetchPage(api, request).pipe(
-    Effect.flatMap((result) =>
-      result.rows.length === 0 && result.cursor !== null
-        ? fetchRows(api, { ...request, cursor: result.cursor })
-        : Effect.succeed(result),
+    Effect.filterOrElse(
+      (result) => result.rows.length > 0 || result.cursor === null,
+      (result) => fetchRows(api, { ...request, cursor: result.cursor }),
     ),
   );
 }

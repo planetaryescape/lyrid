@@ -2,6 +2,7 @@ import { Native } from "@effect/ui-native";
 import { Alert, Keyboard } from "@effect/ui-native/kit";
 import { Effect, Layer, Result, Schema } from "effect";
 import { Command, Component, Router, UiSchema } from "effect/ui";
+import { firstText } from "../../firstText";
 import { AccountApi } from "../../account/AccountApi";
 import { AccountSessionHost } from "../../app/AccountSessionHost";
 import {
@@ -85,9 +86,20 @@ function threadTitle(thread: typeof SavedThread.Type): string {
       return "Define";
     case "article":
       return "Ask the article";
+    case "ask":
     default:
       return "Ask";
   }
+}
+
+function askedQuestion(
+  thread: typeof SavedThread.Type,
+  question: string,
+): { readonly question?: string } {
+  if (thread.question !== undefined) {
+    return { question: clipText(thread.question, 2000) };
+  }
+  return thread.mode === "article" || thread.mode === "ask" ? { question } : {};
 }
 
 const Message = UiSchema.TaggedEnum({
@@ -376,15 +388,8 @@ class FollowUpThread extends Command.Service<FollowUpThread>()(
             title: clipText(articleTitle, 500),
             paragraphs,
             selection: clipText(thread.selection, 4000),
-            paragraphIndex:
-              thread.paragraphIndex !== undefined
-                ? thread.paragraphIndex
-                : null,
-            ...(thread.question !== undefined
-              ? { question: clipText(thread.question, 2000) }
-              : thread.mode === "article" || thread.mode === "ask"
-                ? { question }
-                : {}),
+            paragraphIndex: thread.paragraphIndex ?? null,
+            ...askedQuestion(thread, question),
             length: "standard",
             level: "balanced",
             depth: "quick",
@@ -668,7 +673,7 @@ const ArticleAskView = Native.component({
     RetryAsk: ($) => {
       if ($.model.asking || $.model.articleTitle === null) return $;
       const question = clipText(
-        ($.model.draft.trim() || $.model.lastFailedQuestion || "").trim(),
+        firstText($.model.draft.trim(), $.model.lastFailedQuestion).trim(),
         2000,
       );
       if (!question) return $;

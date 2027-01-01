@@ -298,6 +298,11 @@ function promptBlock<M>(
     .children(caption(h, label), body(h, text ?? fallback));
 }
 
+function finishLabel(toggling: boolean, finished: boolean): string {
+  if (toggling) return "Updating...";
+  return finished ? "Mark unread" : "Done";
+}
+
 const ArticleReflectView = Native.component({
   name: "ArticleReflectView",
   props: Schema.Struct({ articleId: Schema.String, canGoBack: Schema.Boolean }),
@@ -731,11 +736,7 @@ const ArticleReflectView = Native.component({
                     ),
                 button(
                   h,
-                  model.togglingFinish
-                    ? "Updating..."
-                    : model.finishedAt !== null
-                      ? "Mark unread"
-                      : "Done",
+                  finishLabel(model.togglingFinish, model.finishedAt !== null),
                   Message.ToggleFinished(),
                   {
                     primary: model.finishedAt === null,

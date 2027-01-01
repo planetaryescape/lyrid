@@ -10,7 +10,7 @@ export const Details = Schema.Struct({
   loved: Schema.Boolean,
   archived: Schema.Boolean,
   book: Schema.Boolean,
-  finishedAt: Schema.NullOr(Schema.Number),
+  finishedAt: Schema.NullOr(Schema.Finite),
 });
 export type Details = typeof Details.Type;
 
@@ -73,8 +73,8 @@ const Bootstrap = Schema.NullOr(
     article: Schema.optionalKey(
       Schema.NullOr(
         Schema.Struct({
-          finishedAt: Schema.optionalKey(Schema.NullOr(Schema.Number)),
-          bookUnitCount: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+          finishedAt: Schema.optionalKey(Schema.NullOr(Schema.Finite)),
+          bookUnitCount: Schema.optionalKey(Schema.NullOr(Schema.Finite)),
         }),
       ),
     ),
@@ -131,11 +131,11 @@ export class InspectRow extends Command.Service<InspectRow>()(
 
 const Preview = Schema.NullOr(
   Schema.Struct({
-    highlights: Schema.Number,
-    userNotes: Schema.Number,
-    companionThreads: Schema.Number,
-    impressions: Schema.Number,
-    reflections: Schema.Number,
+    highlights: Schema.Finite,
+    userNotes: Schema.Finite,
+    companionThreads: Schema.Finite,
+    impressions: Schema.Finite,
+    reflections: Schema.Finite,
     partial: Schema.Boolean,
     shared: Schema.optionalKey(Schema.Boolean),
   }),
@@ -200,7 +200,7 @@ export class ActOnRow extends Command.Service<ActOnRow>()("Shelves.act", {
   args: {
     id: Schema.String,
     action: Action,
-    finishedAt: Schema.NullOr(Schema.Number),
+    finishedAt: Schema.NullOr(Schema.Finite),
   },
   success: Schema.Union([
     PanelResult.cases.Acted,

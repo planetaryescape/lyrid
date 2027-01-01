@@ -13,14 +13,30 @@ export const ROOM_PERIODS: ReadonlyArray<{
   { value: "90days", label: "Last 90 days", days: 90 },
 ];
 
-export const periodDays = (period: RoomPeriod): number =>
-  period === "month" ? 31 : period === "30days" ? 30 : 90;
+const PERIOD_DAYS: Record<RoomPeriod, number> = {
+  month: 31,
+  "30days": 30,
+  "90days": 90,
+};
 
-export const periodIndex = (period: RoomPeriod): number =>
-  period === "month" ? 0 : period === "30days" ? 1 : 2;
+const PERIOD_INDEX: Record<RoomPeriod, number> = {
+  month: 0,
+  "30days": 1,
+  "90days": 2,
+};
+
+const PERIOD_WINDOWS: Record<RoomPeriod, string> = {
+  month: "this month",
+  "30days": "in the last 30 days",
+  "90days": "in the last 90 days",
+};
+
+export const periodDays = (period: RoomPeriod): number => PERIOD_DAYS[period];
+
+export const periodIndex = (period: RoomPeriod): number => PERIOD_INDEX[period];
 
 export const periodFromIndex = (index: number): RoomPeriod =>
-  index === 1 ? "30days" : index === 2 ? "90days" : "month";
+  ROOM_PERIODS[index]?.value ?? "month";
 
 export interface RoomDate {
   readonly today: string;
@@ -95,11 +111,7 @@ export function daysInPeriod(
   period: RoomPeriod,
 ): ReadonlyArray<string> {
   const count =
-    period === "month"
-      ? Number(today.slice(8, 10)) || 0
-      : period === "30days"
-        ? 30
-        : 90;
+    period === "month" ? Number(today.slice(8, 10)) || 0 : PERIOD_DAYS[period];
   const result: Array<string> = [];
   for (let i = 0; i < count; i++) {
     result.push(shiftDay(today, -i));
@@ -209,12 +221,7 @@ export function formatReadingSummary(
   readingDays: number,
   period: RoomPeriod,
 ): string {
-  const windowLabel =
-    period === "month"
-      ? "this month"
-      : period === "30days"
-        ? "in the last 30 days"
-        : "in the last 90 days";
+  const windowLabel = PERIOD_WINDOWS[period];
   if (activeTimeMs <= 0 && readingDays <= 0) {
     return `No reading recorded ${windowLabel} yet.`;
   }

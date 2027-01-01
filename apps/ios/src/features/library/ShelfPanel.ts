@@ -2,6 +2,23 @@ import type { Native } from "@effect/ui-native";
 import { alert, body, button, caption, colors } from "../kit";
 import type { Action, Details } from "./ShelfCommands";
 
+function confirmQuestion(action: Action, warning: string | null): string {
+  switch (action) {
+    case "delete":
+      return warning ?? "Checking what you saved in it…";
+    case "unsave":
+      return "Remove this from Saved?";
+    case "restore":
+      return "Mark it unread? This can reset your reading place.";
+    case "archive":
+    case "finish":
+    case "love":
+    case "save":
+    case "unlove":
+      return "Do this to the whole book?";
+  }
+}
+
 export function rowPanel<M>(
   h: Native.H<M>,
   panel: {
@@ -65,16 +82,7 @@ export function rowPanel<M>(
             choice("Delete", messages.askDelete, true),
           ]),
       confirming !== null &&
-        body(
-          h,
-          confirming === "delete"
-            ? (panel.warning ?? "Checking what you saved in it…")
-            : confirming === "unsave"
-              ? "Remove this from Saved?"
-              : confirming === "restore"
-                ? "Mark it unread? This can reset your reading place."
-                : "Do this to the whole book?",
-        ),
+        body(h, confirmQuestion(confirming, panel.warning)),
       confirming !== null &&
         (confirming !== "delete" || panel.warning !== null) &&
         choice(
