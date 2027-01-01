@@ -160,7 +160,7 @@ export function reconcileParagraphNote(
     (local === undefined || local === old) &&
     (sync.noteKeys?.[index] !== undefined ||
       (sync.sendingNotes?.[index] !== undefined &&
-        sync.noteIDs[index] === undefined))
+        (local !== undefined || sync.noteIDs[index] === undefined)))
   ) {
     return { ...context, story: updated, _tag: "Uncertain" };
   }
@@ -250,7 +250,10 @@ export function acknowledgeParagraphNote(
   return Match.value(acknowledgement).pipe(
     Match.tagsExhaustive({
       Created: ({ decision, noteId, body, nextKey }): ParagraphNoteDecision => {
-        if (key !== decision.clientKey) {
+        if (
+          key !== decision.clientKey ||
+          current.sync.sendingNotes?.[index] !== decision.words
+        ) {
           return { ...context, _tag: "Pending" };
         }
         if (
