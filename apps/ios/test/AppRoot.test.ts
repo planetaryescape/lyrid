@@ -3,6 +3,7 @@ import { TestDevice } from "@effect/ui-native/testing";
 import { expect, it } from "@effect/vitest";
 import {
   Cause,
+  Context,
   Deferred,
   Effect,
   Exit,
@@ -95,6 +96,7 @@ function makeJwt(server: DiscoveredServer, label: string, exp: number): string {
 
 function makeAppTestPlatform(options?: {
   readonly discover?: ServerDiscoveryInterface["discover"];
+  readonly initialURL?: string;
   readonly onAuthSend?: (record: {
     readonly id: string;
     readonly origin: string;
@@ -120,6 +122,17 @@ function makeAppTestPlatform(options?: {
     headers: { "content-type": "application/json" },
     bodyBase64: Buffer.from(JSON.stringify(body)).toString("base64"),
   });
+
+  const baseDeviceLayer =
+    options?.initialURL === undefined
+      ? TestDevice.layer("ios")
+      : Layer.tap(TestDevice.layer("ios"), (context) =>
+          Effect.sync(() => {
+            Context.get(context, TestDevice.TestDevice).setInitialURL(
+              options.initialURL,
+            );
+          }),
+        );
 
   const deviceLayer = Layer.effect(
     Native.Device,
@@ -252,7 +265,7 @@ function makeAppTestPlatform(options?: {
         return fallback;
       },
     })),
-  ).pipe(Layer.provideMerge(TestDevice.layer("ios")));
+  ).pipe(Layer.provideMerge(baseDeviceLayer));
 
   const accountLayer = SelectServer.layer.pipe(
     Layer.provideMerge(AccountSessionHostLive),
@@ -591,5 +604,50 @@ it.effect(
         yield* play.fire(Locator.testId("back-from-server"), "activate", {});
         yield* play.expect(Locator.text("Checks: 0")).toExist();
       }).pipe(Effect.provide(platform.layer));
+    }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "routes Back and Back to runtime cleanly to RuntimeScreen after a cold deep-link launch to /sign-in",
+  () =>
+    Effect.gen(function* () {
+      const firstPlatform = makeAppTestPlatform({
+        initialURL: "lyrid-effect://sign-in",
+        discover: () => Effect.die("Unexpected discovery"),
+      });
+      yield* Effect.gen(function* () {
+        const props = yield* RouterStack.props(AppRoute);
+        const play = yield* Play.make(AppRoot, props);
+        yield* play
+          .expect(Locator.testId("sign-in-unavailable-heading"))
+          .toHaveText("Choose a server first");
+        expect(firstPlatform.events).toEqual([]);
+        yield* play.fire(
+          Locator.testId("sign-in-unavailable-back"),
+          "activate",
+          {},
+        );
+        yield* play.expect(Locator.text("Checks: 0")).toExist();
+      }).pipe(Effect.provide(firstPlatform.layer));
+
+      const secondPlatform = makeAppTestPlatform({
+        initialURL: "lyrid-effect://sign-in",
+        discover: () => Effect.die("Unexpected discovery"),
+      });
+      yield* Effect.gen(function* () {
+        const props = yield* RouterStack.props(AppRoute);
+        const play = yield* Play.make(AppRoot, props);
+        yield* play
+          .expect(Locator.testId("sign-in-unavailable-heading"))
+          .toHaveText("Choose a server first");
+        yield* play.fire(
+          Locator.testId("sign-in-choose-server"),
+          "activate",
+          {},
+        );
+        yield* play.expect(Locator.text("Choose a server")).toExist();
+        yield* play.fire(Locator.testId("back-from-server"), "activate", {});
+        yield* play.expect(Locator.text("Checks: 0")).toExist();
+      }).pipe(Effect.provide(secondPlatform.layer));
     }).pipe(Effect.scoped),
 );

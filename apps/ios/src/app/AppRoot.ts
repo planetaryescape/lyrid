@@ -35,7 +35,7 @@ export const AppRoot = Native.component({
       entries,
       screen: (
         screen,
-        { route },
+        entry,
       ): Native.NoTextInput<
         never,
         | Router.Push
@@ -44,12 +44,16 @@ export const AppRoot = Native.component({
         | CheckServer
         | SelectServer
         | AccountSessionHost
-      > =>
-        AppRoute.match(route, {
+      > => {
+        const canGoBack = entries[0].id !== entry.id;
+        return AppRoute.match(entry.route, {
           Runtime: () => RuntimeScreen(screen, { key: "runtime" }),
           Build: () => BuildScreen(screen, { key: "build" }),
-          Server: () => ServerScreen(screen, { key: "server" }),
-          SignIn: () => SignInRoute(screen, { key: "sign-in" }),
-        }),
+          Server: () =>
+            ServerScreen(screen, { key: "server", props: { canGoBack } }),
+          SignIn: () =>
+            SignInRoute(screen, { key: "sign-in", props: { canGoBack } }),
+        });
+      },
     }),
 });

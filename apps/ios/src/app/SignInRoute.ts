@@ -19,6 +19,7 @@ const UnavailableMessage = UiSchema.TaggedEnum({
 
 const SignInUnavailableScreen = Native.component({
   name: "SignInUnavailableScreen",
+  props: Schema.Struct({ canGoBack: Schema.Boolean }),
   model: Schema.Null,
   message: UnavailableMessage,
   restore: false,
@@ -27,7 +28,13 @@ const SignInUnavailableScreen = Native.component({
   update: {
     ChooseServer: ($) =>
       $.run(Router.replace(AppRoute, AppRoute.Server()).pipe(Command.asNoop)),
-    Back: ($) => $.run(Router.Back.make().pipe(Command.asNoop)),
+    Back: ($) =>
+      $.run(
+        ($.props.canGoBack
+          ? Router.Back.make()
+          : Router.replace(AppRoute, AppRoute.Runtime())
+        ).pipe(Command.asNoop),
+      ),
   },
   view: (h) =>
     SafeArea(h)
@@ -60,7 +67,10 @@ const BoundSignInMessage = UiSchema.TaggedEnum({
 
 const BoundSignInBase = Native.component({
   name: "BoundSignIn",
-  props: Schema.Struct({ bindingId: Schema.Int }),
+  props: Schema.Struct({
+    bindingId: Schema.Int,
+    canGoBack: Schema.Boolean,
+  }),
   model: Schema.Boolean,
   message: BoundSignInMessage,
   restore: false,
@@ -71,12 +81,11 @@ const BoundSignInBase = Native.component({
   },
   view: (h, available) =>
     available
-      ? SignInScreen(h, {
-          key: "sign-in",
-          fallback: () =>
-            SignInUnavailableScreen(h, { key: "sign-in-fallback" }),
-        })
-      : SignInUnavailableScreen(h, { key: "sign-in-unavailable" }),
+      ? SignInScreen(h, { key: "sign-in" })
+      : SignInUnavailableScreen(h, {
+          key: "sign-in-unavailable",
+          props: { canGoBack: h.props.canGoBack },
+        }),
 });
 
 const BoundSignIn = Component.provide(
@@ -103,6 +112,7 @@ const RouteMessage = UiSchema.TaggedEnum({
 
 export const SignInRoute = Native.component({
   name: "SignInRoute",
+  props: Schema.Struct({ canGoBack: Schema.Boolean }),
   model: RouteState,
   message: RouteMessage,
   restore: false,
@@ -122,13 +132,15 @@ export const SignInRoute = Native.component({
   view: (h, state) =>
     RouteState.match(state, {
       Loading: () => SafeArea(h).style({ flex: 1, backgroundColor: "#f6f3ec" }),
-      Missing: () => SignInUnavailableScreen(h, { key: "sign-in-missing" }),
+      Missing: () =>
+        SignInUnavailableScreen(h, {
+          key: "sign-in-missing",
+          props: { canGoBack: h.props.canGoBack },
+        }),
       Ready: ({ account }) =>
         BoundSignIn(h, {
           key: `bound-sign-in-${account.id}`,
-          props: { bindingId: account.id },
-          fallback: () =>
-            SignInUnavailableScreen(h, { key: "bound-sign-in-fallback" }),
+          props: { bindingId: account.id, canGoBack: h.props.canGoBack },
         }),
     }),
 });

@@ -44,6 +44,7 @@ const Message = UiSchema.TaggedEnum({
 
 export const ServerScreen = Native.component({
   name: "ServerScreen",
+  props: Schema.Struct({ canGoBack: Schema.optionalKey(Schema.Boolean) }),
   model: Schema.Struct({
     address: Schema.Redacted(Schema.String),
     status: Status,
@@ -119,11 +120,32 @@ export const ServerScreen = Native.component({
         ActivationFailed: () => $,
       }),
     Leave: ($) =>
-      $.run(Command.interrupt(CheckServer))
+      Status.match($.model.status, {
+        Checking: () => $.evolve({ status: Status.Cancelled() }),
+        Activating: ({ server }) =>
+          $.evolve({ status: Status.Ready({ server }) }),
+        Idle: () => $,
+        Cancelled: () => $,
+        Ready: () => $,
+        Failed: () => $,
+        ActivationFailed: () => $,
+      })
+        .run(Command.interrupt(CheckServer))
         .run(Command.interrupt(SelectServer))
-        .run(Router.Back.make().pipe(Command.asNoop)),
-    Ready: ($, { server }) => $.evolve({ status: Status.Ready({ server }) }),
-    Failed: ($, { reason }) => $.evolve({ status: Status.Failed({ reason }) }),
+        .run(
+          ($.props.canGoBack === false
+            ? Router.replace(AppRoute, AppRoute.Runtime())
+            : Router.Back.make()
+          ).pipe(Command.asNoop),
+        ),
+    Ready: ($, { server }) =>
+      $.model.status._tag === "Checking"
+        ? $.evolve({ status: Status.Ready({ server }) })
+        : $,
+    Failed: ($, { reason }) =>
+      $.model.status._tag === "Checking"
+        ? $.evolve({ status: Status.Failed({ reason }) })
+        : $,
     Activated: ($, { account }) => {
       if ($.model.status._tag !== "Activating") return $;
       return $.evolve({
@@ -153,6 +175,9 @@ export const ServerScreen = Native.component({
   view: (h, model) => {
     const isBusy =
       model.status._tag === "Checking" || model.status._tag === "Activating";
+    const isAlert =
+      model.status._tag === "Failed" ||
+      model.status._tag === "ActivationFailed";
     const canContinueToSignIn =
       model.status._tag === "Ready" ||
       model.status._tag === "Activating" ||
@@ -201,6 +226,7 @@ export const ServerScreen = Native.component({
             }).prop("testID", "use-hosted-server"),
             h.text
               .prop("testID", "server-status")
+              .prop("role", isAlert ? "alert" : "status")
               .prop("accessibilityLiveRegion", "polite")
               .children(
                 Status.match(model.status, {
@@ -256,7 +282,10 @@ export const ServerScreen = Native.component({
               ),
             Button(h, {
               props: {
-                label: "Cancel check",
+                label:
+                  model.status._tag === "Activating"
+                    ? "Cancel"
+                    : "Cancel check",
                 disabled: !isBusy,
               },
               onActivate: Message.Cancel(),

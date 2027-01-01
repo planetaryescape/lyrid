@@ -93,6 +93,7 @@ function makeFakeNativeDevice(options?: {
     readonly origin: string;
     readonly url: string;
   }) => Promise<unknown> | undefined;
+  readonly onAuthCancel?: (id: string) => Promise<void> | undefined;
   readonly onOwnerAuth?: (requestId: string) => Promise<unknown> | undefined;
 }) {
   const events: Array<string> = [];
@@ -165,7 +166,9 @@ function makeFakeNativeDevice(options?: {
             return jsonReply(url, 404, { error: "unexpected" });
           },
           async cancelRequest(id: string) {
-            events.push(`cancelAuth:${id}`);
+            const custom = options?.onAuthCancel?.(id);
+            if (custom !== undefined) await custom;
+            events.push(`cancelAuthDone:${id}`);
           },
           async clearCredentials(_origin: string, handle: string) {
             events.push(`clearAuth:${handle}`);
@@ -316,7 +319,7 @@ describe("AccountSessionHost", () => {
   );
 
   it.effect(
-    "closes the old account scope before building the replacement scope on server or backend switches",
+    "closes the old account scope completely before building the replacement scope on direct same-origin and cross-origin switches",
     () =>
       Effect.gen(function* () {
         yield* TestClock.setTime(1_700_000_000_000);
@@ -334,8 +337,11 @@ describe("AccountSessionHost", () => {
         );
 
         const authStarted = yield* Deferred.make<string>();
+        const cancelStarted = yield* Deferred.make<string>();
         const ownerStarted = yield* Deferred.make<string>();
+        let releaseCancel: (() => void) | undefined;
         let stallFirstAuth = true;
+        let gateFirstCancel = true;
         let stallFirstOwner = true;
 
         const platform = makeFakeNativeDevice({
@@ -344,6 +350,17 @@ describe("AccountSessionHost", () => {
               stallFirstAuth = false;
               Deferred.doneUnsafe(authStarted, Exit.succeed(id));
               return new Promise<never>(() => {});
+            }
+            return undefined;
+          },
+          onAuthCancel: (id) => {
+            if (gateFirstCancel) {
+              gateFirstCancel = false;
+              const pending = new Promise<void>((resolve) => {
+                releaseCancel = resolve;
+              });
+              Deferred.doneUnsafe(cancelStarted, Exit.succeed(id));
+              return pending;
             }
             return undefined;
           },
@@ -357,7 +374,6 @@ describe("AccountSessionHost", () => {
           },
         });
         platform.register(serverA, "a");
-        platform.register(serverAReconfigured, "a2");
         platform.register(serverB, "b");
         platform.offlineSnapshots.set(sessionHandleFor(serverB), {
           serverOrigin: serverB.serverOrigin,
@@ -381,19 +397,36 @@ describe("AccountSessionHost", () => {
             .pipe(Effect.forkChild);
           const authReqId = yield* Deferred.await(authStarted);
 
-          const eventsBeforeSwitchToB = platform.events.length;
-          const second = yield* host.selectServer(serverB);
+          // Direct same-origin switch (identical serverOrigin & sessionHandle, different convexUrl):
+          // replacement scope must not even open until serverA's async native cancellation finishes.
+          platform.register(serverAReconfigured, "a2");
+          const eventsBeforeSameOrigin = platform.events.length;
+          const sameOriginSwitchFiber = yield* host
+            .selectServer(serverAReconfigured)
+            .pipe(Effect.forkChild);
+
+          expect(yield* Deferred.await(cancelStarted)).toBe(authReqId);
+          expect(
+            platform.events
+              .slice(eventsBeforeSameOrigin)
+              .includes(`module:${NATIVE_AUTH_MODULE_NAME}`),
+          ).toBe(false);
+
+          releaseCancel?.();
+          const second = yield* Fiber.join(sameOriginSwitchFiber);
           expect(second.id).toBe(2);
 
-          const switchToBEvents = platform.events.slice(eventsBeforeSwitchToB);
-          const authCancelIdx = switchToBEvents.indexOf(
-            `cancelAuth:${authReqId}`,
+          const sameOriginEvents = platform.events.slice(
+            eventsBeforeSameOrigin,
           );
-          const nextAuthModuleIdx = switchToBEvents.indexOf(
+          const cancelDoneIdx = sameOriginEvents.indexOf(
+            `cancelAuthDone:${authReqId}`,
+          );
+          const nextAuthModuleIdx = sameOriginEvents.indexOf(
             `module:${NATIVE_AUTH_MODULE_NAME}`,
           );
-          expect(authCancelIdx).toBeGreaterThanOrEqual(0);
-          expect(nextAuthModuleIdx).toBeGreaterThan(authCancelIdx);
+          expect(cancelDoneIdx).toBeGreaterThanOrEqual(0);
+          expect(nextAuthModuleIdx).toBeGreaterThan(cancelDoneIdx);
 
           const signInExit = yield* Fiber.await(signInFiber);
           expect(
@@ -410,43 +443,133 @@ describe("AccountSessionHost", () => {
             new AuthScopeChanged({ reason: "epoch_stale" }),
           );
 
-          // Same-origin backend reconfiguration closes scope B (canceling in-flight
-          // device-owner unlock) before building the fresh scope.
-          const sessionB = yield* host.sessionFor(second.id);
+          const sessionA2 = yield* host.sessionFor(second.id);
+          const outcomeA2 = yield* sessionA2.signIn({
+            _tag: "EmailPassword",
+            email: "a2@example.test",
+            password: Redacted.make("synthetic-pass-a2"),
+          });
+          expect(outcomeA2._tag).toBe("Authenticated");
+
+          // Cross-origin switch closes serverB's scope and cancels in-flight
+          // device-owner unlock before building a fresh scope.
+          const third = yield* host.selectServer(serverB);
+          expect(third.id).toBe(3);
+          const sessionB = yield* host.sessionFor(third.id);
           const unlockFiber = yield* sessionB.unlockOffline.pipe(
             Effect.forkChild,
           );
           const ownerReqId = yield* Deferred.await(ownerStarted);
 
-          const eventsBeforeSwitchToA2 = platform.events.length;
-          const third = yield* host.selectServer(serverAReconfigured);
-          expect(third.id).toBe(3);
+          const eventsBeforeSwitchBack = platform.events.length;
+          const fourth = yield* host.selectServer(serverAReconfigured);
+          expect(fourth.id).toBe(4);
 
-          const switchToA2Events = platform.events.slice(
-            eventsBeforeSwitchToA2,
+          const switchBackEvents = platform.events.slice(
+            eventsBeforeSwitchBack,
           );
-          const ownerCancelIdx = switchToA2Events.indexOf(
+          const ownerCancelIdx = switchBackEvents.indexOf(
             `cancelOwner:${ownerReqId}`,
           );
-          const a2AuthModuleIdx = switchToA2Events.indexOf(
+          const nextModuleIdx = switchBackEvents.indexOf(
             `module:${NATIVE_AUTH_MODULE_NAME}`,
           );
           expect(ownerCancelIdx).toBeGreaterThanOrEqual(0);
-          expect(a2AuthModuleIdx).toBeGreaterThan(ownerCancelIdx);
+          expect(nextModuleIdx).toBeGreaterThan(ownerCancelIdx);
 
           const unlockExit = yield* Fiber.await(unlockFiber);
           expect(
             Exit.isFailure(unlockExit) &&
               Cause.hasInterruptsOnly(unlockExit.cause),
           ).toBe(true);
-          expect(yield* Effect.flip(host.sessionFor(second.id))).toEqual(
+          expect(yield* Effect.flip(host.sessionFor(third.id))).toEqual(
             new AccountBindingUnavailable(),
           );
           expect(yield* Effect.flip(sessionB.currentScope)).toEqual(
             new SessionRequired({ reason: "signed_out" }),
           );
-          const sessionA2 = yield* host.sessionFor(third.id);
-          expect((yield* sessionA2.currentState)._tag).toBe("SignedOut");
+          const freshSession = yield* host.sessionFor(fourth.id);
+          expect((yield* freshSession.currentState)._tag).toBe("SignedOut");
+        }).pipe(Effect.provide(platform.hostLayer));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "finishes closing the old scope without opening the replacement when selectServer is interrupted mid-switch",
+    () =>
+      Effect.gen(function* () {
+        const serverA = yield* makeServer("https://reader-a.example.test");
+        const serverB = yield* makeServer(
+          "https://reader-b.example.test",
+          "https://synthetic-b.convex",
+        );
+        const authStarted = yield* Deferred.make<string>();
+        const cancelStarted = yield* Deferred.make<string>();
+        let releaseCancel: (() => void) | undefined;
+
+        const platform = makeFakeNativeDevice({
+          onAuthSend: ({ id }) => {
+            Deferred.doneUnsafe(authStarted, Exit.succeed(id));
+            return new Promise<never>(() => {});
+          },
+          onAuthCancel: (id) => {
+            const pending = new Promise<void>((resolve) => {
+              releaseCancel = resolve;
+            });
+            Deferred.doneUnsafe(cancelStarted, Exit.succeed(id));
+            return pending;
+          },
+        });
+        platform.register(serverA, "a");
+        platform.register(serverB, "b");
+
+        yield* Effect.gen(function* () {
+          const host = yield* AccountSessionHost;
+          const first = yield* host.selectServer(serverA);
+          const sessionA = yield* host.sessionFor(first.id);
+
+          const signInFiber = yield* sessionA
+            .signIn({
+              _tag: "EmailPassword",
+              email: "a@example.test",
+              password: Redacted.make("synthetic-pass-a"),
+            })
+            .pipe(Effect.forkChild);
+          const authReqId = yield* Deferred.await(authStarted);
+
+          const eventsBeforeSwitch = platform.events.length;
+          const switchFiber = yield* host
+            .selectServer(serverB)
+            .pipe(Effect.forkChild);
+          expect(yield* Deferred.await(cancelStarted)).toBe(authReqId);
+
+          const interruptFiber = yield* Fiber.interrupt(switchFiber).pipe(
+            Effect.forkChild,
+          );
+          yield* Effect.yieldNow;
+          releaseCancel?.();
+          yield* Fiber.await(interruptFiber);
+
+          const switchExit = yield* Fiber.await(switchFiber);
+          expect(
+            Exit.isFailure(switchExit) &&
+              Cause.hasInterruptsOnly(switchExit.cause),
+          ).toBe(true);
+          expect(
+            platform.events
+              .slice(eventsBeforeSwitch)
+              .includes(`cancelAuthDone:${authReqId}`),
+          ).toBe(true);
+          expect(
+            platform.events
+              .slice(eventsBeforeSwitch)
+              .includes(`module:${NATIVE_AUTH_MODULE_NAME}`),
+          ).toBe(false);
+          expect(yield* host.currentBinding).toEqual(Option.none());
+          expect(yield* Effect.flip(sessionA.restore)).toEqual(
+            new AuthScopeChanged({ reason: "epoch_stale" }),
+          );
+          expect(Exit.isFailure(yield* Fiber.await(signInFiber))).toBe(true);
         }).pipe(Effect.provide(platform.hostLayer));
       }).pipe(Effect.scoped),
   );
@@ -511,7 +634,7 @@ describe("AccountSessionHost", () => {
       const authReqId = yield* Deferred.await(authStarted);
 
       yield* Scope.close(hostScope, Exit.void);
-      expect(platform.events).toContain(`cancelAuth:${authReqId}`);
+      expect(platform.events).toContain(`cancelAuthDone:${authReqId}`);
       const exit = yield* Fiber.await(signInFiber);
       expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(
         true,
