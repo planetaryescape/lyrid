@@ -390,25 +390,29 @@ public final class LyridParagraphView: UIView, EffectUIHostedView, UITextViewDel
 
   /// Reports whether `point` (in this view's coordinate space) hits a rendered link.
   public func hasLink(at point: CGPoint) -> Bool {
-    guard let textView else { return false }
+    guard let textView, textView.attributedText.length > 0 else { return false }
+    let layoutManager = textView.layoutManager
+    let textContainer = textView.textContainer
+    layoutManager.ensureLayout(for: textContainer)
+    guard layoutManager.numberOfGlyphs > 0 else { return false }
     let localPoint = convert(point, to: textView)
-    guard let position = textView.closestPosition(to: localPoint) else { return false }
-    let range =
-      textView.tokenizer.rangeEnclosingPosition(
-        position,
-        with: .character,
-        inDirection: .layout(.left)
-      )
-      ?? textView.tokenizer.rangeEnclosingPosition(
-        position,
-        with: .character,
-        inDirection: .layout(.right)
-      )
-    guard let range,
-      textView.firstRect(for: range).insetBy(dx: -8, dy: -8).contains(localPoint)
-    else { return false }
-    let index = textView.offset(from: textView.beginningOfDocument, to: range.start)
-    guard index >= 0, index < textView.attributedText.length else { return false }
+    let containerPoint = CGPoint(
+      x: localPoint.x - textView.textContainerInset.left,
+      y: localPoint.y - textView.textContainerInset.top
+    )
+    let glyph = layoutManager.glyphIndex(
+      for: containerPoint,
+      in: textContainer,
+      fractionOfDistanceThroughGlyph: nil
+    )
+    guard glyph < layoutManager.numberOfGlyphs else { return false }
+    let glyphRect = layoutManager.boundingRect(
+      forGlyphRange: NSRange(location: glyph, length: 1),
+      in: textContainer
+    )
+    guard glyphRect.insetBy(dx: -8, dy: -8).contains(containerPoint) else { return false }
+    let index = layoutManager.characterIndexForGlyph(at: glyph)
+    guard index < textView.attributedText.length else { return false }
     return textView.attributedText.attribute(.link, at: index, effectiveRange: nil) != nil
   }
 

@@ -431,15 +431,19 @@ final class LyridParagraphViewTests: XCTestCase {
     let textView = try XCTUnwrap(view.activeTextView)
     textView.layoutManager.ensureLayout(for: textView.textContainer)
 
-    let startCaret = textView.caretRect(for: textView.beginningOfDocument)
-    let leadingPoint = CGPoint(x: startCaret.minX, y: startCaret.midY)
-    XCTAssertTrue(view.hasLink(at: leadingPoint))
-
-    let endPosition = try XCTUnwrap(
-      textView.position(from: textView.beginningOfDocument, offset: 29)
+    let firstGlyphRect = textView.layoutManager.boundingRect(
+      forGlyphRange: NSRange(location: 0, length: 1),
+      in: textView.textContainer
     )
-    let nonLinkCaret = textView.caretRect(for: endPosition)
-    XCTAssertFalse(view.hasLink(at: CGPoint(x: nonLinkCaret.midX, y: nonLinkCaret.midY)))
+    XCTAssertTrue(view.hasLink(at: CGPoint(x: firstGlyphRect.minX, y: firstGlyphRect.midY)))
+
+    let nonLinkGlyph = textView.layoutManager.glyphIndexForCharacter(at: 29)
+    let nonLinkRect = textView.layoutManager.boundingRect(
+      forGlyphRange: NSRange(location: nonLinkGlyph, length: 1),
+      in: textView.textContainer
+    )
+    XCTAssertFalse(view.hasLink(at: CGPoint(x: nonLinkRect.midX, y: nonLinkRect.midY)))
+    XCTAssertFalse(view.hasLink(at: CGPoint(x: 300, y: 95)))
   }
 
   func testLegibilityWeightReflowsAndAppearanceSwitchPreservesSelection() throws {
