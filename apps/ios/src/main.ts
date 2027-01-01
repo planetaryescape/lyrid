@@ -10,6 +10,8 @@ import { AppRoute } from "./app/Routes";
 import { GuestReadingHostLive, SelectGuestStory } from "./app/GuestReadingHost";
 import { NativeLibraryStoreLive } from "./library/NativeLibraryStore";
 import { ReadingLibraryLive } from "./library/ReadingLibrary";
+import { SaveGuestText } from "./intake/AddTextCommand";
+import { NativeGuestTextPreparationLive } from "./intake/NativeGuestTextPreparation";
 import { GuestLibraryCommandsLive } from "./reader/GuestLibraryCommand";
 import { GuestReaderCommandsLive } from "./reader/GuestReaderCommand";
 import { CheckServer, SelectServer } from "./app/ServerSelection";
@@ -35,6 +37,7 @@ const guestReadingLayer = Layer.mergeAll(
   SelectGuestStory.layer.pipe(Layer.provideMerge(GuestReadingHostLive)),
   GuestLibraryCommandsLive,
   GuestReaderCommandsLive,
+  SaveGuestText.layer.pipe(Layer.provide(NativeGuestTextPreparationLive)),
 ).pipe(Layer.provideMerge(readingLibraryLayer));
 
 NativeApp.register(

@@ -1,7 +1,9 @@
 import { Native } from "@effect/ui-native";
-import { Button, SafeArea } from "@effect/ui-native/kit";
+import { Button, Modal, SafeArea } from "@effect/ui-native/kit";
 import { Redacted, Schema } from "effect";
 import { Command, Router, UiSchema } from "effect/ui";
+import { AddTextEvents } from "../intake/AddTextCommand";
+import { AddTextScreen } from "../intake/AddTextScreen";
 import { GuestLibraryEvents } from "../reader/GuestLibraryCommand";
 import { GuestLibraryScreen } from "../reader/GuestLibraryScreen";
 import {
@@ -16,12 +18,16 @@ const Message = UiSchema.TaggedEnum({
   SelectionObserved: { selection: GuestSelection },
   LibraryEvent: { event: Schema.Redacted(GuestLibraryEvents) },
   OpenReader: {},
+  AddText: {},
+  AddTextEvent: { event: AddTextEvents },
+  KeepAddText: {},
   Back: {},
 });
 
 const Model = Schema.Struct({
   selection: GuestSelection,
   opening: Schema.Boolean,
+  adding: Schema.Boolean,
 });
 
 export const GuestLibraryRoute = Native.component({
@@ -37,6 +43,7 @@ export const GuestLibraryRoute = Native.component({
   init: () => ({
     selection: null,
     opening: false,
+    adding: false,
   }),
   onPropsChange: (props, previous) =>
     props.active !== previous.active
@@ -66,6 +73,9 @@ export const GuestLibraryRoute = Native.component({
             Router.push(AppRoute, AppRoute.GuestReader()).pipe(Command.asNoop),
           )
         : $,
+    AddText: ($) => ($.props.active ? $.evolve({ adding: true }) : $),
+    AddTextEvent: ($) => $.evolve({ adding: false }),
+    KeepAddText: ($) => $,
     Back: ($) => {
       if (!$.props.active) return $;
       return $.evolve({ opening: false })
@@ -93,6 +103,7 @@ export const GuestLibraryRoute = Native.component({
             .style({
               flexDirection: "row",
               alignItems: "center",
+              justifyContent: "space-between",
               paddingHorizontal: 20,
               paddingVertical: 12,
               borderBottomWidth: 1,
@@ -103,6 +114,10 @@ export const GuestLibraryRoute = Native.component({
                 props: { label: "Back", bezel: "plain", tint: "#252b22" },
                 onActivate: Message.Back(),
               }).prop("testID", "guest-library-back"),
+              Button(h, {
+                props: { label: "Add text", bezel: "plain", tint: "#252b22" },
+                onActivate: Message.AddText(),
+              }).prop("testID", "guest-library-add-text"),
             ),
         ),
       GuestLibraryScreen(h, {
@@ -114,5 +129,15 @@ export const GuestLibraryRoute = Native.component({
         onEmit: (event) =>
           Message.LibraryEvent({ event: Redacted.make(event) }),
       }),
+      model.adding &&
+        Modal(h, {
+          onRequestClose: Message.KeepAddText(),
+          animationType: "slide",
+        }).children(
+          AddTextScreen(h, {
+            key: "add-text",
+            onEmit: (event) => Message.AddTextEvent({ event }),
+          }),
+        ),
     ),
 });

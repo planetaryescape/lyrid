@@ -2,6 +2,7 @@ import { Native } from "@effect/ui-native";
 import { Stack } from "@effect/ui-native/kit";
 import { Schema } from "effect";
 import { type Router, RouterStack, UiSchema } from "effect/ui";
+import type { SaveGuestText } from "../intake/AddTextCommand";
 import type { ReadingLibrary } from "../library/ReadingLibrary";
 import type {
   LoadGuestLibrary,
@@ -67,6 +68,7 @@ export const AppRoot = Native.component({
         | ReadingLibrary
         | LoadGuestLibrary
         | OpenGuestStory
+        | SaveGuestText
         | LoadGuestDocument
         | LoadMarginNote
         | SaveMarginNote
