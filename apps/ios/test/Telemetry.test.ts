@@ -1,7 +1,10 @@
 import { expect, it } from "@effect/vitest";
 import { Native, NativeRouter } from "@effect/ui-native";
 import { TestDevice } from "@effect/ui-native/testing";
-import { makeNativeAuthTransport } from "../src/auth/NativeAuthTransport";
+import {
+  makeNativeAuthTransport,
+  NATIVE_AUTH_MODULE_NAME,
+} from "../src/auth/NativeAuthTransport";
 import {
   NATIVE_DEVICE_OWNER_AUTH_MODULE_NAME,
   NativeDeviceOwnerAuthenticationLive,
@@ -40,6 +43,10 @@ import {
 import { OtlpExporter } from "effect/observability";
 import { Route } from "effect/ui";
 import { Locator, Play, TestHost } from "effect/ui/testing";
+import { AccountSessionHostLive } from "../src/app/AccountSessionHost";
+import { AppRoute } from "../src/app/Routes";
+import { ServerScreen } from "../src/app/ServerScreen";
+import { CheckServer, SelectServer } from "../src/app/ServerSelection";
 import { CancelTwoFactor, SubmitSignIn } from "../src/app/SignInCommand";
 import { SignInScreen } from "../src/app/SignInScreen";
 import { localTelemetry } from "../src/telemetry/Telemetry";
@@ -758,6 +765,181 @@ it.live(
         readerId,
         "synthetic_otlp_user",
         "synthetic_otlp_session",
+      ]) {
+        expect(all).not.toContain(forbidden);
+      }
+    }).pipe(Effect.scoped),
+);
+
+it.live(
+  "exports App.checkServer and App.selectServer spans with correlated discovery telemetry and no URLs or credentials",
+  () =>
+    Effect.gen(function* () {
+      const invalidHost = "private-invalid.example.test";
+      const invalidSecret = "synthetic-server-pass";
+      const invalidToken = "synthetic-query-token";
+      const localOrigin = "http://localhost:3123";
+      const httpsHost = "synthetic-select-otlp.example.test";
+      const httpsOrigin = `https://${httpsHost}`;
+      const convexHost = "synthetic-select.convex";
+
+      const discoveryLayer = makeServerDiscoveryLayer({
+        maxRetries: 0,
+        retryBaseDelay: 0,
+      }).pipe(
+        Layer.provide(
+          Layer.succeed(DiscoveryTransport, {
+            client: HttpClient.make((request) =>
+              Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  request,
+                  new Response(
+                    JSON.stringify({
+                      version: 1,
+                      authBaseUrl: request.url.startsWith(localOrigin)
+                        ? `${localOrigin}/api/auth`
+                        : `${httpsOrigin}/api/auth`,
+                      convexUrl: `https://${convexHost}.cloud`,
+                      convexSiteUrl: `https://${convexHost}.site`,
+                      capabilities: {
+                        password: true,
+                        passkey: false,
+                        twoFactor: true,
+                        browserPasskeySignIn: false,
+                        convexJwt: true,
+                        mobileProtocolVersions: [1],
+                      },
+                    }),
+                    {
+                      status: 200,
+                      headers: {
+                        "content-type": "application/json; charset=utf-8",
+                      },
+                    },
+                  ),
+                ),
+              ),
+            ),
+            capabilities: {
+              manualRedirects: true,
+              omitAmbientCookies: true,
+              disableCache: true,
+              streamingAbort: true,
+            },
+          }),
+        ),
+      );
+
+      const deviceLayer = Layer.effect(
+        Native.Device,
+        Effect.map(Native.Device, (base): Native.Device => ({
+          os: base.os,
+          on: base.on,
+          blur: base.blur,
+          color: base.color,
+          module: (name): unknown => {
+            if (name === NATIVE_AUTH_MODULE_NAME) {
+              return {
+                sendRequest: () =>
+                  Promise.reject(new Error("Unexpected auth request")),
+                cancelRequest: async () => {},
+                clearCredentials: async () => {},
+              };
+            }
+            const fallback: unknown = base.module(name);
+            return fallback;
+          },
+        })),
+      ).pipe(Layer.provideMerge(TestDevice.layer("ios")));
+
+      const uiLayer = Layer.mergeAll(
+        TestHost.layer(),
+        CheckServer.layer.pipe(Layer.provide(discoveryLayer)),
+        SelectServer.layer.pipe(
+          Layer.provideMerge(AccountSessionHostLive),
+          Layer.provide(NativeDeviceOwnerAuthenticationLive),
+        ),
+        NativeRouter.layer({ routes: AppRoute, prefixes: ["lyrid-effect://"] }),
+      ).pipe(Layer.provideMerge(deviceLayer));
+
+      const deliveries = yield* captureOtlp(
+        Effect.gen(function* () {
+          const play = yield* Play.make(ServerScreen, {});
+
+          // 1) Local invalid address check with embedded credentials.
+          yield* play.fire(Locator.testId("server-address"), "input", {
+            value: `https://reader:${invalidSecret}@${invalidHost}/secret?token=${invalidToken}`,
+          });
+          yield* play.fire(Locator.testId("check-server"), "activate", {});
+          yield* play
+            .expect(Locator.testId("server-status"))
+            .toHaveText(/without a path, password or query/);
+
+          // 2) Valid HTTP localhost discovery followed by SelectServer storage failure.
+          yield* play.fire(Locator.testId("server-address"), "input", {
+            value: localOrigin,
+          });
+          yield* play.fire(Locator.testId("check-server"), "activate", {});
+          yield* play
+            .expect(Locator.testId("server-status"))
+            .toHaveText(`Server ready: ${localOrigin}.`);
+          yield* play.fire(
+            Locator.testId("continue-to-sign-in"),
+            "activate",
+            {},
+          );
+          yield* play
+            .expect(Locator.testId("server-status"))
+            .toHaveText(/requires an HTTPS server/);
+
+          // 3) Valid HTTPS discovery followed by SelectServer activation success.
+          yield* play.fire(Locator.testId("server-address"), "input", {
+            value: httpsOrigin,
+          });
+          yield* play.fire(Locator.testId("check-server"), "activate", {});
+          yield* play
+            .expect(Locator.testId("server-status"))
+            .toHaveText(`Server ready: ${httpsOrigin}.`);
+          yield* play.fire(
+            Locator.testId("continue-to-sign-in"),
+            "activate",
+            {},
+          );
+        }).pipe(Effect.provide(uiLayer), Effect.scoped),
+      );
+
+      const byPath = (suffix: string) =>
+        deliveries
+          .filter((entry) => entry.url.endsWith(suffix))
+          .map((entry) => entry.body)
+          .join("\n");
+      const traces = byPath("/v1/traces");
+      const logs = byPath("/v1/logs");
+      const metrics = byPath("/v1/metrics");
+      for (const name of [
+        "App.checkServer",
+        "App.selectServer",
+        "ServerDiscovery.discover",
+        "NativeAuthTransport.make",
+      ]) {
+        expect(traces).toContain(`"name":"${name}"`);
+      }
+      expect(logs).toContain('"stringValue":"discovery.completed"');
+      expect(logs).toContain('"traceId"');
+      expect(metrics).toContain('"name":"lyrid.discovery.requests"');
+      expect(metrics).toContain('"name":"lyrid.discovery.duration"');
+      expect(metrics).toContain('"unit":"ms"');
+
+      const all = [traces, logs, metrics].join("\n");
+      for (const forbidden of [
+        invalidHost,
+        invalidSecret,
+        invalidToken,
+        localOrigin,
+        "localhost:3123",
+        httpsHost,
+        httpsOrigin,
+        convexHost,
       ]) {
         expect(all).not.toContain(forbidden);
       }

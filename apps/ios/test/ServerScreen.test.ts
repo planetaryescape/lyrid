@@ -1,11 +1,23 @@
-import { NativeRouter } from "@effect/ui-native";
+import { Native, NativeRouter } from "@effect/ui-native";
 import { TestDevice } from "@effect/ui-native/testing";
 import { expect, it } from "@effect/vitest";
-import { Deferred, Effect, Layer, Ref } from "effect";
+import { Deferred, Effect, Layer, Match, Option, Redacted, Ref } from "effect";
+import { Router } from "effect/ui";
 import { Locator, Play, TestHost } from "effect/ui/testing";
+import {
+  AccountSessionHost,
+  AccountSessionHostLive,
+  ActiveAccountSummary,
+} from "../src/app/AccountSessionHost";
 import { AppRoute } from "../src/app/Routes";
-import { CheckServer } from "../src/app/ServerSelection";
 import { ServerScreen } from "../src/app/ServerScreen";
+import {
+  CheckServer,
+  SelectServer,
+  ServerActivationResult,
+} from "../src/app/ServerSelection";
+import { NATIVE_AUTH_MODULE_NAME } from "../src/auth/NativeAuthTransport";
+import { NativeDeviceOwnerAuthenticationLive } from "../src/auth/NativeDeviceOwnerAuthentication";
 import {
   InvalidDiscoveryPayload,
   parseMobileServerConfig,
@@ -40,10 +52,44 @@ const server = (origin: ServerOrigin = DEFAULT_SERVER_ORIGIN) =>
     },
   }).pipe(Effect.orDie);
 
-function testLayer(discover: ServerDiscoveryInterface["discover"]) {
+function testLayer(
+  discover: ServerDiscoveryInterface["discover"],
+  options?: { readonly withNativeAuth?: boolean },
+) {
+  const deviceLayer =
+    options?.withNativeAuth === true
+      ? Layer.effect(
+          Native.Device,
+          Effect.map(Native.Device, (base): Native.Device => ({
+            os: base.os,
+            on: base.on,
+            blur: base.blur,
+            color: base.color,
+            module: (name): unknown => {
+              if (name === NATIVE_AUTH_MODULE_NAME) {
+                return {
+                  sendRequest: () =>
+                    Promise.reject(new Error("Unexpected auth request")),
+                  cancelRequest: async () => {},
+                  clearCredentials: async () => {},
+                };
+              }
+              const fallback: unknown = base.module(name);
+              return fallback;
+            },
+          })),
+        ).pipe(Layer.provideMerge(TestDevice.layer("ios")))
+      : TestDevice.layer("ios");
+
+  const accountLayer = SelectServer.layer.pipe(
+    Layer.provideMerge(AccountSessionHostLive),
+    Layer.provide(NativeDeviceOwnerAuthenticationLive),
+    Layer.provideMerge(deviceLayer),
+  );
+
   return Layer.mergeAll(
     TestHost.layer(),
-    TestDevice.layer("ios"),
+    accountLayer,
     NativeRouter.layer({ routes: AppRoute, prefixes: ["lyrid-effect://"] }),
     CheckServer.layer.pipe(
       Layer.provide(
@@ -85,7 +131,7 @@ it.effect(
 );
 
 it.effect(
-  "checks a canonical entered origin and redacts the discovered configuration",
+  "checks a canonical entered origin, waits for explicit continuation, and activates without logging endpoints",
   () =>
     Effect.gen(function* () {
       const origins = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -94,6 +140,8 @@ it.effect(
       );
       const discovered = yield* server(origin);
       yield* Effect.gen(function* () {
+        const host = yield* AccountSessionHost;
+        const router = yield* Router.Router;
         const play = yield* Play.make(ServerScreen, {});
         yield* play.fire(Locator.testId("server-address"), "input", {
           value: "  HTTPS://READER.EXAMPLE.COM:8443/  ",
@@ -103,20 +151,62 @@ it.effect(
         expect(yield* Ref.get(origins)).toEqual([origin]);
         yield* play
           .expect(Locator.testId("server-status"))
-          .toHaveText(
-            `Server ready: ${origin}. Sign-in is not available in this development slice.`,
-          );
+          .toHaveText(`Server ready: ${origin}.`);
+        expect(yield* host.currentBinding).toEqual(Option.none());
+        expect(router.location().url).toBe("/");
+
+        yield* play.fire(Locator.testId("continue-to-sign-in"), "activate", {});
+        const binding = yield* host.currentBinding;
+        expect(Option.isSome(binding)).toBe(true);
+        if (Option.isSome(binding)) {
+          expect(Redacted.value(binding.value.serverOrigin)).toBe(origin);
+        }
+        expect(router.location().url).toBe("/sign-in");
         expect(JSON.stringify(play.root.log())).not.toContain(
           "reader.example.com",
         );
         expect(JSON.stringify(play.root.log())).not.toContain("example.convex");
       }).pipe(
         Effect.provide(
-          testLayer((origin) =>
-            Ref.update(origins, (values) => [...values, origin]).pipe(
-              Effect.as(discovered),
-            ),
+          testLayer(
+            (checkedOrigin) =>
+              Ref.update(origins, (values) => [...values, checkedOrigin]).pipe(
+                Effect.as(discovered),
+              ),
+            { withNativeAuth: true },
           ),
+        ),
+      );
+    }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "reports an actionable error without navigating when a verified server cannot open native auth storage",
+  () =>
+    Effect.gen(function* () {
+      const localOrigin = yield* parseServerOrigin("http://localhost:3000");
+      const discovered = yield* server(localOrigin);
+      yield* Effect.gen(function* () {
+        const router = yield* Router.Router;
+        const play = yield* Play.make(ServerScreen, {});
+        yield* play.fire(Locator.testId("server-address"), "input", {
+          value: localOrigin,
+        });
+        yield* play.fire(Locator.testId("check-server"), "activate", {});
+        yield* play
+          .expect(Locator.testId("server-status"))
+          .toHaveText(`Server ready: ${localOrigin}.`);
+        yield* play.fire(Locator.testId("continue-to-sign-in"), "activate", {});
+        yield* play
+          .expect(Locator.testId("server-status"))
+          .toHaveText(/requires an HTTPS server/);
+        expect(play.root.get(Locator.testId("server-status")).props?.role).toBe(
+          "alert",
+        );
+        expect(router.location().url).toBe("/");
+      }).pipe(
+        Effect.provide(
+          testLayer(() => Effect.succeed(discovered), { withNativeAuth: true }),
         ),
       );
     }).pipe(Effect.scoped),
@@ -275,5 +365,158 @@ it.effect(
           ),
         ),
       );
+    }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "cancels pending server activation on explicit cancel, background, edit, and leave without pushing sign-in, and retries after activation failure",
+  () =>
+    Effect.gen(function* () {
+      const origin = yield* parseServerOrigin("https://reader.example.test");
+      const discovered = yield* server(origin);
+      const cancellations = yield* Ref.make(0);
+      const attempts = yield* Ref.make(0);
+      const lateGate = yield* Deferred.make<void>();
+      const mode = yield* Ref.make<"hang" | "late" | "fail" | "succeed">(
+        "late",
+      );
+
+      const activationLayer = Layer.mergeAll(
+        TestHost.layer(),
+        TestDevice.layer("ios"),
+        AccountSessionHostLive.pipe(
+          Layer.provide(NativeDeviceOwnerAuthenticationLive),
+        ),
+        NativeRouter.layer({ routes: AppRoute, prefixes: ["lyrid-effect://"] }),
+        CheckServer.layer.pipe(
+          Layer.provide(
+            Layer.succeed(ServerDiscovery, {
+              discover: () => Effect.succeed(discovered),
+              discoverDefault: Effect.die("Unexpected default discovery"),
+              checkBrowserPasskeyHandoff: () =>
+                Effect.die("Unexpected handoff"),
+            }),
+          ),
+        ),
+        SelectServer.toLayer(({ server: selected }) =>
+          Effect.gen(function* () {
+            yield* Ref.update(attempts, (n) => n + 1);
+            const currentMode = yield* Ref.get(mode);
+            const account = ActiveAccountSummary.make({
+              id: 1,
+              serverOrigin: Redacted.make(
+                Redacted.value(selected).serverOrigin,
+              ),
+              isDefaultServer: Redacted.value(selected).isDefaultServer,
+            });
+            return yield* Match.value(currentMode).pipe(
+              Match.when("late", () =>
+                Effect.uninterruptible(Deferred.await(lateGate)).pipe(
+                  Effect.as(ServerActivationResult.Activated({ account })),
+                  Effect.onInterrupt(() =>
+                    Ref.update(cancellations, (n) => n + 1),
+                  ),
+                ),
+              ),
+              Match.when("hang", () =>
+                Effect.never.pipe(
+                  Effect.onInterrupt(() =>
+                    Ref.update(cancellations, (n) => n + 1),
+                  ),
+                ),
+              ),
+              Match.when("fail", () =>
+                Effect.succeed(
+                  ServerActivationResult.ActivationFailed({
+                    reason: "corrupt",
+                  }),
+                ),
+              ),
+              Match.when("succeed", () =>
+                Effect.succeed(ServerActivationResult.Activated({ account })),
+              ),
+              Match.exhaustive,
+            );
+          }),
+        ),
+      );
+
+      yield* Effect.gen(function* () {
+        const device = yield* TestDevice.TestDevice;
+        const router = yield* Router.Router;
+        const play = yield* Play.make(ServerScreen, {});
+
+        yield* play.fire(Locator.testId("check-server"), "activate", {});
+        yield* play
+          .expect(Locator.testId("server-status"))
+          .toHaveText(`Server ready: ${origin}.`);
+        expect(play.root.get(Locator.testId("server-status")).props?.role).toBe(
+          "status",
+        );
+
+        // 1) Explicit Cancel while Activating shows "Cancel" label and ignores late completion.
+        yield* play.fire(Locator.testId("continue-to-sign-in"), "activate", {});
+        expect(
+          play.root.get(Locator.testId("cancel-server-check")).props?.label,
+        ).toBe("Cancel");
+        yield* play.fire(Locator.testId("cancel-server-check"), "activate", {});
+        yield* play
+          .expect(Locator.testId("server-status"))
+          .toHaveText(`Server ready: ${origin}.`);
+        yield* Deferred.succeed(lateGate, undefined);
+        yield* TestHost.settle;
+        expect(router.location().url).toBe("/");
+        expect(yield* Ref.get(cancellations)).toBe(1);
+
+        // 2) Backgrounding while Activating interrupts SelectServer and stays on ServerScreen.
+        yield* Ref.set(mode, "hang");
+        yield* play.fire(Locator.testId("continue-to-sign-in"), "activate", {});
+        device.setAppState("background");
+        yield* TestHost.settle;
+        yield* play
+          .expect(Locator.testId("server-status"))
+          .toHaveText(`Server ready: ${origin}.`);
+        device.setAppState("active");
+        yield* TestHost.settle;
+        expect(router.location().url).toBe("/");
+        expect(yield* Ref.get(cancellations)).toBe(2);
+
+        // 3) While Activating, Use hosted server is disabled, and editing address interrupts SelectServer.
+        yield* play.fire(Locator.testId("continue-to-sign-in"), "activate", {});
+        expect(
+          play.root.get(Locator.testId("use-hosted-server")).props?.disabled,
+        ).toBe(true);
+        yield* play.fire(Locator.testId("server-address"), "input", {
+          value: "https://other.example.test",
+        });
+        yield* play
+          .expect(Locator.testId("server-status"))
+          .toHaveText(/Ready to check/);
+        expect(yield* Ref.get(cancellations)).toBe(3);
+
+        // 4) Leaving interrupts SelectServer.
+        yield* play.fire(Locator.testId("check-server"), "activate", {});
+        yield* play.fire(Locator.testId("continue-to-sign-in"), "activate", {});
+        yield* play.fire(Locator.testId("back-from-server"), "activate", {});
+        expect(yield* Ref.get(cancellations)).toBe(4);
+        expect(router.location().url).toBe("/");
+
+        // 5) Retrying Continue to sign in after ActivationFailed succeeds and pushes /sign-in.
+        yield* Ref.set(mode, "fail");
+        yield* play.fire(Locator.testId("check-server"), "activate", {});
+        yield* play.fire(Locator.testId("continue-to-sign-in"), "activate", {});
+        yield* play
+          .expect(Locator.testId("server-status"))
+          .toHaveText(/secure sign-in storage/);
+        expect(play.root.get(Locator.testId("server-status")).props?.role).toBe(
+          "alert",
+        );
+        expect(router.location().url).toBe("/");
+
+        yield* Ref.set(mode, "succeed");
+        yield* play.fire(Locator.testId("continue-to-sign-in"), "activate", {});
+        expect(router.location().url).toBe("/sign-in");
+        expect(yield* Ref.get(attempts)).toBe(6);
+      }).pipe(Effect.provide(activationLayer));
     }).pipe(Effect.scoped),
 );

@@ -3,6 +3,7 @@ import { Command, UiSchema } from "effect/ui";
 import { DiscoveredServer } from "../discovery/MobileServerConfig";
 import { ServerDiscovery } from "../discovery/ServerDiscovery";
 import { parseEnteredServerOrigin } from "../discovery/ServerOrigin";
+import { AccountSessionHost, ActiveAccountSummary } from "./AccountSessionHost";
 
 export const selectionResultFields = {
   Ready: { server: Schema.Redacted(DiscoveredServer) },
@@ -21,6 +22,22 @@ export const selectionResultFields = {
 };
 
 export const SelectionResult = UiSchema.TaggedEnum(selectionResultFields);
+
+export const ServerActivationFailureReason = Schema.Literals([
+  "unavailable",
+  "corrupt",
+]);
+export type ServerActivationFailureReason =
+  typeof ServerActivationFailureReason.Type;
+
+export const serverActivationResultFields = {
+  Activated: { account: ActiveAccountSummary },
+  ActivationFailed: { reason: ServerActivationFailureReason },
+};
+
+export const ServerActivationResult = UiSchema.TaggedEnum(
+  serverActivationResultFields,
+);
 
 export class CheckServer extends Command.Service<CheckServer>()(
   "App.checkServer",
@@ -59,6 +76,32 @@ export class CheckServer extends Command.Service<CheckServer>()(
   );
 }
 
+export class SelectServer extends Command.Service<SelectServer>()(
+  "App.selectServer",
+  {
+    args: { server: Schema.Redacted(DiscoveredServer) },
+    success: ServerActivationResult,
+    mode: "switch",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const host = yield* AccountSessionHost;
+      return ({ server }) =>
+        host.selectServer(Redacted.value(server)).pipe(
+          Effect.match({
+            onSuccess: (account) =>
+              ServerActivationResult.Activated({ account }),
+            onFailure: (error) =>
+              ServerActivationResult.ActivationFailed({
+                reason: error.reason,
+              }),
+          }),
+        );
+    }),
+  );
+}
+
 export const selectionFailureText: Readonly<
   Record<typeof SelectionResult.cases.Failed.Type.reason, string>
 > = {
@@ -77,4 +120,13 @@ export const selectionFailureText: Readonly<
   response:
     "The server returned an invalid or unsafe mobile configuration. Ask its owner to check the configuration, then retry.",
   http: "The server could not complete the check. Try again later or choose another server.",
+};
+
+export const serverActivationFailureText: Readonly<
+  Record<ServerActivationFailureReason, string>
+> = {
+  unavailable:
+    "Sign-in requires an HTTPS server and a supported Lyrid Effect build.",
+  corrupt:
+    "Could not open secure sign-in storage for this server. Try again or choose another server.",
 };

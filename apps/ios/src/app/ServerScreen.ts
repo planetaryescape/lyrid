@@ -2,11 +2,18 @@ import { Native } from "@effect/ui-native";
 import { AppState, Button, SafeArea } from "@effect/ui-native/kit";
 import { Redacted, Schema } from "effect";
 import { Command, Router, UiSchema } from "effect/ui";
+import { DiscoveredServer } from "../discovery/MobileServerConfig";
 import { DEFAULT_SERVER_ORIGIN } from "../discovery/ServerOrigin";
+import { ActiveAccountSummary, watchActiveAccount } from "./AccountSessionHost";
+import { AppRoute } from "./Routes";
 import {
   CheckServer,
-  selectionResultFields,
+  SelectServer,
   selectionFailureText,
+  selectionResultFields,
+  ServerActivationFailureReason,
+  serverActivationFailureText,
+  serverActivationResultFields,
 } from "./ServerSelection";
 
 const Status = UiSchema.TaggedEnum({
@@ -14,64 +21,169 @@ const Status = UiSchema.TaggedEnum({
   Checking: {},
   Cancelled: {},
   ...selectionResultFields,
+  Activating: { server: Schema.Redacted(DiscoveredServer) },
+  ActivationFailed: {
+    server: Schema.Redacted(DiscoveredServer),
+    reason: ServerActivationFailureReason,
+  },
 });
+
 const Message = UiSchema.TaggedEnum({
+  ActiveAccountObserved: { account: Schema.NullOr(ActiveAccountSummary) },
   AddressChanged: { address: Schema.Redacted(Schema.String) },
   Hosted: {},
   Check: {},
+  ContinueToSignIn: {},
+  OpenCurrentSignIn: {},
   Cancel: {},
   Active: {},
   Leave: {},
   ...selectionResultFields,
+  ...serverActivationResultFields,
 });
 
 export const ServerScreen = Native.component({
   name: "ServerScreen",
+  props: Schema.Struct({ canGoBack: Schema.optionalKey(Schema.Boolean) }),
   model: Schema.Struct({
     address: Schema.Redacted(Schema.String),
     status: Status,
+    activeAccount: Schema.NullOr(ActiveAccountSummary),
   }),
   message: Message,
 }).make({
   init: () => ({
     address: Redacted.make(DEFAULT_SERVER_ORIGIN),
     status: Status.Idle(),
+    activeAccount: null,
   }),
   update: {
+    ActiveAccountObserved: ($, { account }) =>
+      $.evolve({ activeAccount: account }),
     AddressChanged: ($, { address }) =>
-      $.evolve({ address, status: Status.Idle() }).run(
-        Command.interrupt(CheckServer),
-      ),
+      $.evolve({ address, status: Status.Idle() })
+        .run(Command.interrupt(CheckServer))
+        .run(Command.interrupt(SelectServer)),
     Hosted: ($) =>
       $.evolve({
         address: Redacted.make(DEFAULT_SERVER_ORIGIN),
         status: Status.Idle(),
-      }).run(Command.interrupt(CheckServer)),
+      })
+        .run(Command.interrupt(CheckServer))
+        .run(Command.interrupt(SelectServer)),
     Check: ($) =>
-      $.evolve({ status: Status.Checking() }).run(
-        CheckServer.make({ address: $.model.address }),
-      ),
-    Cancel: ($) => {
-      if ($.model.status._tag !== "Checking") return $;
-      return $.evolve({ status: Status.Cancelled() }).run(
-        Command.interrupt(CheckServer),
+      $.evolve({ status: Status.Checking() })
+        .run(Command.interrupt(SelectServer))
+        .run(CheckServer.make({ address: $.model.address })),
+    ContinueToSignIn: ($) =>
+      Status.match($.model.status, {
+        Ready: ({ server }) =>
+          $.evolve({ status: Status.Activating({ server }) }).run(
+            SelectServer.make({ server }),
+          ),
+        ActivationFailed: ({ server }) =>
+          $.evolve({ status: Status.Activating({ server }) }).run(
+            SelectServer.make({ server }),
+          ),
+        Idle: () => $,
+        Checking: () => $,
+        Cancelled: () => $,
+        Failed: () => $,
+        Activating: () => $,
+      }),
+    OpenCurrentSignIn: ($) => {
+      if (
+        $.model.activeAccount === null ||
+        $.model.status._tag === "Checking" ||
+        $.model.status._tag === "Activating"
+      ) {
+        return $;
+      }
+      return $.run(
+        Router.push(AppRoute, AppRoute.SignIn()).pipe(Command.asNoop),
       );
     },
+    Cancel: ($) =>
+      Status.match($.model.status, {
+        Checking: () =>
+          $.evolve({ status: Status.Cancelled() }).run(
+            Command.interrupt(CheckServer),
+          ),
+        Activating: ({ server }) =>
+          $.evolve({ status: Status.Ready({ server }) }).run(
+            Command.interrupt(SelectServer),
+          ),
+        Idle: () => $,
+        Cancelled: () => $,
+        Ready: () => $,
+        Failed: () => $,
+        ActivationFailed: () => $,
+      }),
     Leave: ($) =>
-      $.run(Command.interrupt(CheckServer)).run(
-        Router.Back.make().pipe(Command.asNoop),
-      ),
-    Ready: ($, { server }) => $.evolve({ status: Status.Ready({ server }) }),
-    Failed: ($, { reason }) => $.evolve({ status: Status.Failed({ reason }) }),
+      Status.match($.model.status, {
+        Checking: () => $.evolve({ status: Status.Cancelled() }),
+        Activating: ({ server }) =>
+          $.evolve({ status: Status.Ready({ server }) }),
+        Idle: () => $,
+        Cancelled: () => $,
+        Ready: () => $,
+        Failed: () => $,
+        ActivationFailed: () => $,
+      })
+        .run(Command.interrupt(CheckServer))
+        .run(Command.interrupt(SelectServer))
+        .run(
+          ($.props.canGoBack === false
+            ? Router.replace(AppRoute, AppRoute.Runtime())
+            : Router.Back.make()
+          ).pipe(Command.asNoop),
+        ),
+    Ready: ($, { server }) =>
+      $.model.status._tag === "Checking"
+        ? $.evolve({ status: Status.Ready({ server }) })
+        : $,
+    Failed: ($, { reason }) =>
+      $.model.status._tag === "Checking"
+        ? $.evolve({ status: Status.Failed({ reason }) })
+        : $,
+    Activated: ($, { account }) => {
+      if ($.model.status._tag !== "Activating") return $;
+      return $.evolve({
+        status: Status.Ready({ server: $.model.status.server }),
+        activeAccount: account,
+      }).run(Router.push(AppRoute, AppRoute.SignIn()).pipe(Command.asNoop));
+    },
+    ActivationFailed: ($, { reason }) => {
+      if ($.model.status._tag !== "Activating") return $;
+      return $.evolve({
+        status: Status.ActivationFailed({
+          server: $.model.status.server,
+          reason,
+        }),
+      });
+    },
     Active: ($) => $,
   },
   subscriptions: () => [
+    watchActiveAccount("server-active-account", (account) =>
+      Message.ActiveAccountObserved({ account }),
+    ),
     AppState.onChange((state) =>
       state === "active" ? Message.Active() : Message.Cancel(),
     ),
   ],
-  view: (h, model) =>
-    SafeArea(h)
+  view: (h, model) => {
+    const isBusy =
+      model.status._tag === "Checking" || model.status._tag === "Activating";
+    const isAlert =
+      model.status._tag === "Failed" ||
+      model.status._tag === "ActivationFailed";
+    const canContinueToSignIn =
+      model.status._tag === "Ready" ||
+      model.status._tag === "Activating" ||
+      model.status._tag === "ActivationFailed";
+
+    return SafeArea(h)
       .style({ flex: 1, backgroundColor: "#f6f3ec" })
       .children(
         h.scroll.prop("automaticallyAdjustKeyboardInsets", true).children(
@@ -91,6 +203,7 @@ export const ServerScreen = Native.component({
               .prop("keyboardType", "url")
               .prop("autoCapitalize", "none")
               .prop("autoCorrect", false)
+              .prop("editable", !isBusy)
               .prop("maxLength", 2048)
               .style({
                 padding: 14,
@@ -104,11 +217,16 @@ export const ServerScreen = Native.component({
                 Message.AddressChanged({ address: Redacted.make(value) }),
               ),
             Button(h, {
-              props: { label: "Use hosted server", bezel: "plain" },
+              props: {
+                label: "Use hosted server",
+                bezel: "plain",
+                disabled: isBusy,
+              },
               onActivate: Message.Hosted(),
             }).prop("testID", "use-hosted-server"),
             h.text
               .prop("testID", "server-status")
+              .prop("role", isAlert ? "alert" : "status")
               .prop("accessibilityLiveRegion", "polite")
               .children(
                 Status.match(model.status, {
@@ -118,21 +236,57 @@ export const ServerScreen = Native.component({
                   Cancelled: () => "Check cancelled. You can retry when ready.",
                   Failed: ({ reason }) => selectionFailureText[reason],
                   Ready: ({ server }) =>
-                    `Server ready: ${Redacted.value(server).serverOrigin}. Sign-in is not available in this development slice.`,
+                    `Server ready: ${Redacted.value(server).serverOrigin}.`,
+                  Activating: ({ server }) =>
+                    `Opening sign-in for ${Redacted.value(server).serverOrigin}…`,
+                  ActivationFailed: ({ reason }) =>
+                    serverActivationFailureText[reason],
                 }),
               ),
             Button(h, {
               props: {
                 label:
                   model.status._tag === "Failed" ? "Retry" : "Check server",
-                disabled: model.status._tag === "Checking",
+                disabled: isBusy,
               },
               onActivate: Message.Check(),
             }).prop("testID", "check-server"),
+            canContinueToSignIn &&
+              Button(h, {
+                props: {
+                  label:
+                    model.status._tag === "Activating"
+                      ? "Opening sign-in…"
+                      : "Continue to sign in",
+                  disabled: model.status._tag === "Activating",
+                },
+                onActivate: Message.ContinueToSignIn(),
+              }).prop("testID", "continue-to-sign-in"),
+            model.activeAccount !== null &&
+              !canContinueToSignIn &&
+              h.view.style({ gap: 12 }).children(
+                h.text
+                  .prop("testID", "active-server")
+                  .style({ color: "#5e6659", fontSize: 14 })
+                  .children(
+                    `Current server: ${Redacted.value(model.activeAccount.serverOrigin)}`,
+                  ),
+                Button(h, {
+                  props: {
+                    label: "Open sign-in",
+                    bezel: "plain",
+                    disabled: isBusy,
+                  },
+                  onActivate: Message.OpenCurrentSignIn(),
+                }).prop("testID", "open-current-sign-in"),
+              ),
             Button(h, {
               props: {
-                label: "Cancel check",
-                disabled: model.status._tag !== "Checking",
+                label:
+                  model.status._tag === "Activating"
+                    ? "Cancel"
+                    : "Cancel check",
+                disabled: !isBusy,
               },
               onActivate: Message.Cancel(),
             }).prop("testID", "cancel-server-check"),
@@ -142,5 +296,6 @@ export const ServerScreen = Native.component({
             }).prop("testID", "back-from-server"),
           ),
         ),
-      ),
+      );
+  },
 });

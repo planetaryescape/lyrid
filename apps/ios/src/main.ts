@@ -4,12 +4,19 @@ import { NativeApp, NativeRouter } from "@effect/ui-native";
 import { AppState } from "@effect/ui-native/kit";
 import { Layer } from "effect";
 import { RouterStack } from "effect/ui";
+import { AccountSessionHostLive } from "./app/AccountSessionHost";
 import { AppRoot } from "./app/AppRoot";
 import { AppRoute } from "./app/Routes";
-import { CheckServer } from "./app/ServerSelection";
+import { CheckServer, SelectServer } from "./app/ServerSelection";
+import { NativeDeviceOwnerAuthenticationLive } from "./auth/NativeDeviceOwnerAuthentication";
 import { NativeDiscoveryTransportLive } from "./discovery/NativeDiscoveryTransport";
 import { ServerDiscoveryLive } from "./discovery/ServerDiscovery";
 import { telemetryLayer } from "./telemetry/Telemetry";
+
+const accountSessionLayer = SelectServer.layer.pipe(
+  Layer.provideMerge(AccountSessionHostLive),
+  Layer.provide(NativeDeviceOwnerAuthenticationLive),
+);
 
 NativeApp.register(
   NativeApp.mount(AppRoot, RouterStack.props(AppRoute)).pipe(
@@ -21,6 +28,7 @@ NativeApp.register(
           Layer.provide(ServerDiscoveryLive),
           Layer.provide(NativeDiscoveryTransportLive),
         ),
+        accountSessionLayer,
         NativeRouter.layer({
           routes: AppRoute,
           prefixes: ["lyrid-effect://"],
