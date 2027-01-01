@@ -72,6 +72,7 @@ function makeFixtureHarness() {
     }
 
     let currentRevision = StoreRevision.make(1);
+    let readCount = 0;
     let readFailure: LibraryPersistenceFailureReason | undefined;
     let commitFailure: LibraryPersistenceFailureReason | undefined;
     let commitRevisionOverride: number | undefined;
@@ -79,6 +80,7 @@ function makeFixtureHarness() {
     let commitCount = 0;
 
     const read = Effect.fnUntraced(function* () {
+      readCount += 1;
       if (readFailure !== undefined) {
         return yield* new LibraryPersistenceError({ reason: readFailure });
       }
@@ -146,6 +148,7 @@ function makeFixtureHarness() {
 
     return {
       layer,
+      readCount: () => readCount,
       commitCount: () => commitCount,
       setReadFailure: (reason: LibraryPersistenceFailureReason | undefined) => {
         readFailure = reason;
@@ -597,6 +600,11 @@ describe("MarginNoteEditor (Play)", () => {
             paragraphIndex: 1,
             outcome: "saved",
           });
+
+          // Reload from persisted rows before reopening a fresh editor instance.
+          const readsBeforeReload = harness.readCount();
+          yield* (yield* ReadingLibrary).reload;
+          expect(harness.readCount()).toBe(readsBeforeReload + 1);
 
           play.root.send(HostMessage.Reopen());
           yield* TestHost.settle;

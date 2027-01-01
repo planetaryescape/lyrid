@@ -68,10 +68,12 @@ function makeSqliteFixtureStore() {
     }
 
     let currentRevision = StoreRevision.make(1);
+    let readCount = 0;
     let readFailure: LibraryPersistenceFailureReason | undefined;
     let commitFailure: LibraryPersistenceFailureReason | undefined;
 
     const read = Effect.fnUntraced(function* () {
+      readCount += 1;
       if (readFailure !== undefined) {
         return yield* new LibraryPersistenceError({ reason: readFailure });
       }
@@ -126,6 +128,7 @@ function makeSqliteFixtureStore() {
 
     return {
       commandLayer,
+      readCount: () => readCount,
       rows: () => rows,
       setReadFailure: (reason: LibraryPersistenceFailureReason | undefined) => {
         readFailure = reason;
@@ -274,23 +277,25 @@ describe("MarginNoteCommand", () => {
           expect(saved.revision).toBe(StoreRevision.make(2));
           expect(saved.generation).toBe(StoryGeneration.make(2));
 
-          // Reopen from ReadingLibrary and verify the saved text survived.
+          // Reload from persisted rows and verify the saved text survived.
+          const readsBeforeReopen = store.readCount();
           loadPlay.root.send(
             LoadRunnerMessage.Run({
               loadAttemptId: 2,
               storyId: FERRY_GUEST_ID,
               paragraphIndex: 1,
-              reload: false,
+              reload: true,
             }),
           );
           yield* TestHost.settle;
+          expect(store.readCount()).toBe(readsBeforeReopen + 1);
           const reopened = loadPlay.root.model();
           expect(reopened?._tag).toBe("Loaded");
           if (reopened?._tag !== "Loaded") return;
           expect(Redacted.value(reopened.note)).toBe(privateNote);
           expect(reopened.generation).toBe(saved.generation);
 
-          // Clearing a note removes it durably.
+          // Clearing a note removes it durably in persisted rows.
           savePlay.root.send(
             SaveRunnerMessage.Run({
               attemptId: 2,
@@ -303,15 +308,17 @@ describe("MarginNoteCommand", () => {
           yield* TestHost.settle;
           expect(savePlay.root.model()?._tag).toBe("SaveSucceeded");
 
+          const readsBeforeClearCheck = store.readCount();
           loadPlay.root.send(
             LoadRunnerMessage.Run({
               loadAttemptId: 3,
               storyId: FERRY_GUEST_ID,
               paragraphIndex: 1,
-              reload: false,
+              reload: true,
             }),
           );
           yield* TestHost.settle;
+          expect(store.readCount()).toBe(readsBeforeClearCheck + 1);
           const cleared = loadPlay.root.model();
           expect(cleared?._tag).toBe("Loaded");
           if (cleared?._tag === "Loaded") {
