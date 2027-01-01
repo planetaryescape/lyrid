@@ -159,7 +159,12 @@ export const NativeNoteFetchLive = Layer.effect(
         ? MAX_NOTE_QUERY_RESPONSE_BYTES
         : MAX_IDENTITY_RESPONSE_BYTES;
       const paths = isQuery
-        ? ["userNotes:listByArticle", "userNotes:getBody"]
+        ? [
+            "userNotes:listByArticle",
+            "userNotes:getBody",
+            "articleMetadata:headers",
+            "readerBootstrap:get",
+          ]
         : ["userNotes:create", "userNotes:update", "userNotes:remove"];
       return (server, convexJwt, options) => async (input, init) => {
         const fail = (

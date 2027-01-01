@@ -186,7 +186,7 @@ final class IdentityTransportTests: XCTestCase {
     wait(for: [received], timeout: 5)
   }
 
-  func testNoteQueryBridgeForwardsSDKReadsAndLargeEscapedCollections() throws {
+  func testNoteQueryBridgeForwardsSDKNotesAndAccessWithLargeReplies() throws {
     let bodies = [
       #"{"path":"userNotes:listByArticle","format":"convex_encoded_json","args":[{"articleId":"synthetic-article"}]}"#,
       #"{"path":"userNotes:listByArticle","format":"convex_encoded_json","args":[{"articleId":"synthetic-article","unitIndex":2}]}"#,
@@ -200,11 +200,26 @@ final class IdentityTransportTests: XCTestCase {
     let response = #"{"status":"success","value":[\#(rows)],"logLines":[]}"#
     XCTAssertGreaterThan(response.utf8.count, 2_000_000)
     XCTAssertLessThan(response.utf8.count, IdentityTransportEngine.maxNoteQueryResponseBytes)
+    let text = String(repeating: "x", count: 70_000)
+    let fixtures = bodies.map { (body: $0, response: response) } + [
+      (
+        body: #"{"path":"articleMetadata:headers","format":"convex_encoded_json","args":[{"articleIds":["synthetic-article"]}]}"#,
+        response: #"{"status":"success","value":[{"articleId":"synthetic-article","article":{"title":"Synthetic","url":"https://example.invalid/\#(text)"}}]}"#
+      ),
+      (
+        body: #"{"path":"readerBootstrap:get","format":"convex_encoded_json","args":[{"articleId":"synthetic-article","unitIndex":2}]}"#,
+        response: #"{"status":"success","value":{"article":{"_id":"synthetic-article","content":"\#(text)","contentHtml":"<p>\#(text)</p>"},"isBook":true,"unitIndex":2,"unitKey":"synthetic-unit","missingUnit":false}}"#
+      ),
+    ]
     let received = expectation(description: "note reads")
-    received.expectedFulfillmentCount = bodies.count
+    received.expectedFulfillmentCount = fixtures.count
     let server = try IdentityLoopbackServer { request, connection in
       XCTAssertTrue(request.hasPrefix("POST /api/query HTTP/1.1\r\n"))
-      XCTAssertTrue(bodies.contains { request.hasSuffix($0) })
+      guard let fixture = fixtures.first(where: { request.hasSuffix($0.body) }) else {
+        XCTFail("Unexpected query envelope")
+        connection.cancel()
+        return
+      }
       let headers = request.components(separatedBy: "\r\n\r\n")[0].lowercased() + "\r\n"
       XCTAssertTrue(headers.contains("\r\nauthorization: bearer synthetic-jwt\r\n"))
       XCTAssertTrue(headers.contains("\r\nconvex-client: npm-1.46.0\r\n"))
@@ -212,21 +227,21 @@ final class IdentityTransportTests: XCTestCase {
         XCTAssertFalse(headers.contains("\r\n\(name)"))
       }
       received.fulfill()
-      Self.send(connection, body: response)
+      Self.send(connection, body: fixture.response)
     }
     defer { server.stop() }
     let module = LyridIdentityTransport()
     defer { module.invalidate() }
-    for (index, body) in bodies.enumerated() {
+    for (index, fixture) in fixtures.enumerated() {
       let completed = expectation(description: "bounded note query reply")
       module.startNoteQuery(
         "read-\(index)", convexOrigin: server.origin,
         authorization: "Bearer synthetic-jwt", clientVersion: "npm-1.46.0",
-        body: body, maxBytes: NSNumber(value: IdentityTransportEngine.maxNoteQueryResponseBytes),
+        body: fixture.body, maxBytes: NSNumber(value: IdentityTransportEngine.maxNoteQueryResponseBytes),
         resolve: { result in
           let reply = result as? [String: Any]
           XCTAssertEqual(reply?["status"] as? Int, 200)
-          XCTAssertEqual(reply?["body"] as? String, response)
+          XCTAssertEqual(reply?["body"] as? String, fixture.response)
           XCTAssertEqual(Set(reply?.keys.map { $0 } ?? []), ["kind", "status", "body"])
           completed.fulfill()
         },
@@ -251,6 +266,8 @@ final class IdentityTransportTests: XCTestCase {
     let bodies = [
       "not-json",
       #"{"path":"auth:currentReader","format":"convex_encoded_json","args":[{}]}"#,
+      #"{"path":"articleMetadata:counts","format":"convex_encoded_json","args":[{}]}"#,
+      #"{"path":"readerBootstrap:outline","format":"convex_encoded_json","args":[{"articleId":"synthetic-article"}]}"#,
       #"{"path":"userNotes:remove","format":"convex_encoded_json","args":[{}]}"#,
       #"{"path":"userNotes:listByArticle","format":"json","args":[{}]}"#,
       #"{"path":"userNotes:getBody","format":"convex_encoded_json","args":[]}"#,
@@ -324,6 +341,7 @@ final class IdentityTransportTests: XCTestCase {
     defer { engine.invalidate() }
     start(
       engine, origin: server.origin, kind: .noteQuery,
+      body: #"{"path":"articleMetadata:headers","format":"convex_encoded_json","args":[{"articleIds":["synthetic-article"]}]}"#,
       maxBytes: IdentityTransportEngine.maxNoteQueryResponseBytes
     ) { reply in
       XCTAssertEqual(reply["code"] as? String, "cancelled")
@@ -373,7 +391,10 @@ final class IdentityTransportTests: XCTestCase {
       let engine = IdentityTransportEngine()
       defer { engine.invalidate() }
       let first = expectation(description: "first read settled")
-      start(engine, origin: server.origin, kind: .noteQuery) { reply in
+      start(
+        engine, origin: server.origin, kind: .noteQuery,
+        body: #"{"path":"readerBootstrap:get","format":"convex_encoded_json","args":[{"articleId":"synthetic-article","unitIndex":2}]}"#
+      ) { reply in
         if cancel { XCTAssertEqual(reply["code"] as? String, "cancelled") }
         else { XCTAssertEqual(reply["status"] as? Int, 200) }
         first.fulfill()
