@@ -72,12 +72,34 @@ final class SelectedServerStoreTests: XCTestCase {
     let store = try makeStore()
     for selected in [
       origin, "https://read.example.org:8443", "https://localhost",
+      "https://read.example.org:1", "https://read.example.org:65535",
       "https://127.0.0.1:9443", "https://[::1]:9443", "https://[fd00::1]",
+      "https://[2001:db8::1:0:0:1]",
       "https://[::ffff:7f00:1]", "https://xn--bcher-kva.example", "https://my_reader.example",
     ] {
       try await store.write(serverOrigin: selected)
       let restored = try await store.read()
       XCTAssertEqual(restored, selected)
+    }
+  }
+
+  func testDomainPunctuationMatchesPersistedContract() async throws {
+    let store = try makeStore()
+    let sharedPunctuation = "!$&'()+,-.;=_~"
+    for character in "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~" {
+      let candidate = "https://a\(character)b.example"
+      if sharedPunctuation.contains(character) {
+        try await store.write(serverOrigin: candidate)
+        let restored = try await store.read()
+        XCTAssertEqual(restored, candidate)
+      } else {
+        do {
+          try await store.write(serverOrigin: candidate)
+          XCTFail("Expected invalidOrigin")
+        } catch {
+          XCTAssertEqual(error as? SelectedServerStorageError, .invalidOrigin)
+        }
+      }
     }
   }
 
