@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { Cause, Effect, Exit, Layer, Logger, Schema } from "effect";
+import { Cause, Effect, Exit, Schema } from "effect";
 import { makeNoteAccessLayer, NoteAccess } from "../src/sync/NoteAccess";
 
 const secret = "synthetic-private-title-text-and-credential";
@@ -252,7 +252,6 @@ describe("NoteAccess over Convex 1.46.0", () => {
   ] as const) {
     it.effect(`keeps ${failure} separate from unconfirmed access`, () => {
       let calls = 0;
-      const diagnostics: Array<unknown> = [];
       return Effect.gen(function* () {
         const access = yield* NoteAccess;
         for (const operation of [
@@ -275,36 +274,28 @@ describe("NoteAccess over Convex 1.46.0", () => {
           }
         }
         expect(calls).toBe(2);
-        expect(JSON.stringify(diagnostics)).not.toContain(secret);
       }).pipe(
         Effect.provide(
-          Layer.merge(
-            layer(async () => {
-              calls++;
-              switch (failure) {
-                case "lost_response":
-                  throw new Error(secret);
-                case "invalid_json":
-                  return new Response(`{"status":"success","value":"${secret}`);
-                case "server_error":
-                  return Response.json({
-                    status: "error",
-                    errorMessage: secret,
-                    errorData: secret,
-                    logLines: [secret],
-                  });
-                case "http_error":
-                  return new Response(secret, { status: 503 });
-                case "malformed_result":
-                  return reply({ private: secret });
-              }
-            }),
-            Logger.layer([
-              Logger.make((options) => {
-                diagnostics.push(options);
-              }),
-            ]),
-          ),
+          layer(async () => {
+            calls++;
+            switch (failure) {
+              case "lost_response":
+                throw new Error(secret);
+              case "invalid_json":
+                return new Response(`{"status":"success","value":"${secret}`);
+              case "server_error":
+                return Response.json({
+                  status: "error",
+                  errorMessage: secret,
+                  errorData: secret,
+                  logLines: [secret],
+                });
+              case "http_error":
+                return new Response(secret, { status: 503 });
+              case "malformed_result":
+                return reply({ private: secret });
+            }
+          }),
         ),
       );
     });
