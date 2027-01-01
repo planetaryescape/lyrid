@@ -51,6 +51,8 @@ public actor LibrarySQLiteStore {
 
   private static let sqliteMagic = Data("SQLite format 3\0".utf8)
   private static let rollbackJournalMagic = Data([0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7])
+  private static let sqliteReadonlyRecovery: Int32 = SQLITE_READONLY | (1 << 8)
+  private static let sqliteReadonlyCantInit: Int32 = SQLITE_READONLY | (5 << 8)
 
   private enum SQLiteValue {
     case text(String)
@@ -347,7 +349,7 @@ public actor LibrarySQLiteStore {
 
   private func shouldAttemptCrashRecovery(database: OpaquePointer) -> Bool {
     let extended = sqlite3_extended_errcode(database)
-    if extended == SQLITE_READONLY_RECOVERY || extended == SQLITE_READONLY_CANTINIT {
+    if extended == Self.sqliteReadonlyRecovery || extended == Self.sqliteReadonlyCantInit {
       return true
     }
     guard (extended & 0xFF) == SQLITE_READONLY else { return false }
@@ -364,7 +366,7 @@ public actor LibrarySQLiteStore {
     try ensureSidecarsAreRegularOrMissing()
 
     let header = try readPrefix(at: sqliteURL, count: 100)
-    if header.isEmpty {
+    if header.isEmpty || header.allSatisfy({ $0 == 0 }) {
       guard try readPrefix(at: journalURL, count: 8) == Self.rollbackJournalMagic else {
         throw StorageError.corrupt
       }
@@ -816,7 +818,7 @@ public actor LibrarySQLiteStore {
       let totalFrames = Int((size - 32) / frameStride)
       func readFrameHeader(_ index: Int) throws(StorageError) -> Data {
         do {
-          try handle.seek(toFileOffset: UInt64(32 + Int64(index) * frameStride))
+          try handle.seek(toOffset: UInt64(32 + Int64(index) * frameStride))
           return try handle.read(upToCount: 24) ?? Data()
         } catch {
           throw StorageError.unavailable
