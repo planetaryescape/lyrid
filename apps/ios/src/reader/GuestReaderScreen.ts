@@ -456,15 +456,14 @@ function renderParagraphContent(
             h.view.style({ flex: 1 }).children(paragraphElement),
           ),
       code: () =>
-        h.scroll
-          .horizontal()
+        h.view
           .prop("testID", `guest-reader-block-code-${index}`)
-          .prop("showsHorizontalScrollIndicator", false)
           .style({
             backgroundColor: "#ebe6dc",
             borderRadius: 8,
+            padding: 14,
           })
-          .children(h.view.style({ padding: 14 }).children(paragraphElement)),
+          .children(paragraphElement),
       caption: () =>
         h.view
           .prop("testID", `guest-reader-block-caption-${index}`)

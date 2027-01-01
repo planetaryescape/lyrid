@@ -363,6 +363,20 @@ describe("GuestReaderScreen (Scene)", () => {
         // ParagraphView explicitly uses theme "paper" so text remains readable in iOS Dark Mode.
         const p0 = scene.get(Locator.testId("guest-reader-paragraph-0"));
         expect(p0.props?.theme).toBe("paper");
+
+        // Code blocks frame native ParagraphView in a bounded view rather than an unconstrained horizontal scroll.
+        const codeBlock = scene.get(
+          Locator.testId("guest-reader-block-code-4"),
+        );
+        expect(codeBlock.tag).toBe("view");
+        expect(codeBlock.children?.[0]?.props).toMatchObject({
+          testID: "guest-reader-paragraph-4",
+          theme: "paper",
+          text: "if x {\n  y\n}",
+          block: { kind: "code" },
+          selectable: true,
+          accessibilityHint: "Double-tap to open margin note",
+        });
         expect(p0.props?.wash).toBe(true);
         expect(p0.props?.textVersion).toBe(1);
         expect(p0.props?.marks).toEqual([

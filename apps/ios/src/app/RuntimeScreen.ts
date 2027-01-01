@@ -4,6 +4,8 @@ import { Effect, Metric, Schema } from "effect";
 import { Command, Router, UiSchema } from "effect/ui";
 import { AppRoute } from "./Routes";
 
+const PAPER_INK = "#252b22";
+
 const State = Schema.Literals(["active", "inactive", "background", "unknown"]);
 const Message = UiSchema.TaggedEnum({
   Check: {},
@@ -66,7 +68,7 @@ export const RuntimeScreen = Native.component({
                 .children("LYRID EFFECT · DEVELOPMENT"),
               h.text
                 .prop("accessibilityRole", "header")
-                .style({ color: "#252b22", fontSize: 36 })
+                .style({ color: PAPER_INK, fontSize: 36 })
                 .children("A new reading desk."),
               h.text
                 .style({ color: "#5e6659", fontSize: 18, lineHeight: 27 })
@@ -74,24 +76,44 @@ export const RuntimeScreen = Native.component({
                   "An independent Effect UI build. Your Swift app and its library remain untouched.",
                 ),
               h.text
-                .style({ color: "#252b22", fontSize: 20 })
+                .style({ color: PAPER_INK, fontSize: 20 })
                 .children("Runtime checkpoint"),
-              h.text.children(`Checks: ${model.checks}`),
-              h.text.children(`App state: ${model.state}`),
+              h.text
+                .style({ color: PAPER_INK })
+                .children(`Checks: ${model.checks}`),
+              h.text
+                .style({ color: PAPER_INK })
+                .children(`App state: ${model.state}`),
               Button(h, {
-                props: { label: "Check runtime", symbol: "checkmark.circle" },
+                props: {
+                  label: "Check runtime",
+                  symbol: "checkmark.circle",
+                  tint: PAPER_INK,
+                },
                 onActivate: Message.Check(),
               }).prop("testID", "check-runtime"),
               Button(h, {
-                props: { label: "Build information", bezel: "plain" },
+                props: {
+                  label: "Build information",
+                  bezel: "plain",
+                  tint: PAPER_INK,
+                },
                 onActivate: Message.OpenBuild(),
               }).prop("testID", "open-build"),
               Button(h, {
-                props: { label: "Choose a server", bezel: "plain" },
+                props: {
+                  label: "Choose a server",
+                  bezel: "plain",
+                  tint: PAPER_INK,
+                },
                 onActivate: Message.OpenServer(),
               }).prop("testID", "open-server"),
               Button(h, {
-                props: { label: "Downloads", bezel: "plain" },
+                props: {
+                  label: "Downloads",
+                  bezel: "plain",
+                  tint: PAPER_INK,
+                },
                 onActivate: Message.OpenGuestLibrary(),
               }).prop("testID", "open-guest-library"),
             ),
