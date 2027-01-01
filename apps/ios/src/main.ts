@@ -7,6 +7,11 @@ import { RouterStack } from "effect/ui";
 import { AccountSessionHostLive } from "./app/AccountSessionHost";
 import { AppRoot } from "./app/AppRoot";
 import { AppRoute } from "./app/Routes";
+import { GuestReadingHostLive, SelectGuestStory } from "./app/GuestReadingHost";
+import { NativeLibraryStoreLive } from "./library/NativeLibraryStore";
+import { ReadingLibraryLive } from "./library/ReadingLibrary";
+import { GuestLibraryCommandsLive } from "./reader/GuestLibraryCommand";
+import { GuestReaderCommandsLive } from "./reader/GuestReaderCommand";
 import { CheckServer, SelectServer } from "./app/ServerSelection";
 import { NativeDeviceOwnerAuthenticationLive } from "./auth/NativeDeviceOwnerAuthentication";
 import { NativeDiscoveryTransportLive } from "./discovery/NativeDiscoveryTransport";
@@ -17,6 +22,14 @@ const accountSessionLayer = SelectServer.layer.pipe(
   Layer.provideMerge(AccountSessionHostLive),
   Layer.provide(NativeDeviceOwnerAuthenticationLive),
 );
+const readingLibraryLayer = ReadingLibraryLive.pipe(
+  Layer.provide(NativeLibraryStoreLive),
+);
+const guestReadingLayer = Layer.mergeAll(
+  SelectGuestStory.layer.pipe(Layer.provideMerge(GuestReadingHostLive)),
+  GuestLibraryCommandsLive,
+  GuestReaderCommandsLive,
+).pipe(Layer.provideMerge(readingLibraryLayer));
 
 NativeApp.register(
   NativeApp.mount(AppRoot, RouterStack.props(AppRoute)).pipe(
@@ -29,6 +42,7 @@ NativeApp.register(
           Layer.provide(NativeDiscoveryTransportLive),
         ),
         accountSessionLayer,
+        guestReadingLayer,
         NativeRouter.layer({
           routes: AppRoute,
           prefixes: ["lyrid-effect://"],

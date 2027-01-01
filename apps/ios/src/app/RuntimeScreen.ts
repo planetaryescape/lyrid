@@ -11,6 +11,7 @@ const Message = UiSchema.TaggedEnum({
   StateChanged: { state: State },
   OpenBuild: {},
   OpenServer: {},
+  OpenGuestLibrary: {},
 });
 
 const checks = Metric.counter("lyrid.runtime.checks");
@@ -44,6 +45,10 @@ export const RuntimeScreen = Native.component({
       $.run(Router.push(AppRoute, AppRoute.Build()).pipe(Command.asNoop)),
     OpenServer: ($) =>
       $.run(Router.push(AppRoute, AppRoute.Server()).pipe(Command.asNoop)),
+    OpenGuestLibrary: ($) =>
+      $.run(
+        Router.push(AppRoute, AppRoute.GuestLibrary()).pipe(Command.asNoop),
+      ),
   },
   subscriptions: () => [
     AppState.onChange((state) => Message.StateChanged({ state })),
@@ -85,6 +90,10 @@ export const RuntimeScreen = Native.component({
                 props: { label: "Choose a server", bezel: "plain" },
                 onActivate: Message.OpenServer(),
               }).prop("testID", "open-server"),
+              Button(h, {
+                props: { label: "Downloads", bezel: "plain" },
+                onActivate: Message.OpenGuestLibrary(),
+              }).prop("testID", "open-guest-library"),
             ),
         ),
       ),
