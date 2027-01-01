@@ -71,18 +71,34 @@ final class SelectedServerStoreTests: XCTestCase {
 
   func testAcceptsCanonicalHTTPSDiscoveryOrigins() async throws {
     let store = try makeStore()
-    for selected in [
+    for (index, selected) in [
       origin, "https://read.example.org:8443", "https://localhost",
       "https://read.example.org:1", "https://read.example.org:65535",
       "https://127.0.0.1:9443", "https://[::1]:9443", "https://[fd00::1]",
       "https://[2001:db8::1:0:0:1]",
       "https://[::ffff:7f00:1]", "https://xn--bcher-kva.example", "https://my_reader.example",
-    ] {
-      try await store.write(serverOrigin: selected)
-      let restored = try await store.read()
-      XCTAssertEqual(restored, selected)
-      XCTAssertEqual(
-        try FileManager.default.contentsOfDirectory(atPath: directory.path), ["selection.json"])
+    ].enumerated() {
+      let context = "canonical vector \(index + 1)"
+      do {
+        try await store.write(serverOrigin: selected)
+      } catch {
+        XCTFail("\(context) write threw \(error.rawValue)")
+      }
+      do {
+        let restored = try await store.read()
+        XCTAssertEqual(restored, selected, "\(context) read mismatch")
+      } catch {
+        XCTFail("\(context) read threw \(error.rawValue)")
+      }
+      do {
+        let entries = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        XCTAssertEqual(
+          entries, ["selection.json"],
+          "\(context) directory mismatch")
+      } catch {
+        let failure = error as NSError
+        XCTFail("\(context) directory threw \(failure.domain) code \(failure.code)")
+      }
     }
   }
 

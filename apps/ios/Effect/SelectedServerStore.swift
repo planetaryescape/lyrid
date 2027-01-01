@@ -169,10 +169,9 @@ public actor SelectedServerStore {
     if let port = parts.port {
       guard (1...65_535).contains(port), port != 443 else { return false }
     }
-    if host.hasPrefix("[") {
-      let address = String(host.dropFirst().dropLast())
+    if host.contains(":") {
       var bytes = [UInt8](repeating: 0, count: 16)
-      guard inet_pton(AF_INET6, address, &bytes) == 1 else { return false }
+      guard inet_pton(AF_INET6, host, &bytes) == 1 else { return false }
       let words = stride(from: 0, to: 16, by: 2).map {
         UInt16(bytes[$0]) << 8 | UInt16(bytes[$0 + 1])
       }
@@ -193,7 +192,7 @@ public actor SelectedServerStore {
       } else {
         canonical = hex.joined(separator: ":")
       }
-      guard host == "[\(canonical)]" else { return false }
+      guard host == canonical else { return false }
     } else if let last = host.split(separator: ".").last,
       last.range(of: #"^(?:[0-9]+|0[xX][0-9a-fA-F]*)$"#, options: .regularExpression) != nil
     {
@@ -206,6 +205,7 @@ public actor SelectedServerStore {
       else { return false }
     }
     let port = parts.port.map { ":\($0)" } ?? ""
-    return origin == "https://\(host)\(port)"
+    let formattedHost = host.contains(":") ? "[\(host)]" : host
+    return origin == "https://\(formattedHost)\(port)"
   }
 }
