@@ -51,6 +51,7 @@ public protocol OfflineReaderFileSystem: Sendable {
   func metadata(at url: URL) throws -> OfflineReaderFileMetadata
   func readData(at url: URL) throws -> Data
   func writeProtectedAtomic(_ data: Data, to url: URL, creatingDirectory directory: URL) throws
+  func renameItem(from source: URL, to destination: URL) throws
   func removeItem(at url: URL) throws
 }
 
@@ -100,6 +101,12 @@ private struct SystemOfflineReaderFileSystem: OfflineReaderFileSystem {
     try data.write(to: url, options: [.atomic, .completeFileProtection])
     var targetURL = url
     try targetURL.setResourceValues(backupValues)
+  }
+
+  func renameItem(from source: URL, to destination: URL) throws {
+    guard Darwin.rename(source.path, destination.path) == 0 else {
+      throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+    }
   }
 
   func removeItem(at url: URL) throws {
@@ -312,15 +319,18 @@ public actor OfflineReaderSnapshotStore {
       throw StorageError.invalidOwnership
     }
 
-    let keychainState = readKeychainMarker(origin: expectedOrigin, sessionHandle: sessionHandle)
-    let fileMarkerState = readFileMarker(origin: expectedOrigin, sessionHandle: sessionHandle)
-    if keychainState == .pending || fileMarkerState == .pending {
+    let markerStates = [
+      readKeychainMarker(origin: expectedOrigin, sessionHandle: sessionHandle),
+      readFileMarker(origin: expectedOrigin, sessionHandle: sessionHandle),
+      readInvalidatedFile(for: sessionHandle),
+    ]
+    if markerStates.contains(.pending) {
       return .invalidated
     }
-    if keychainState == .unavailable || fileMarkerState == .unavailable {
+    if markerStates.contains(.unavailable) {
       throw StorageError.unavailable
     }
-    if keychainState == .corrupt || fileMarkerState == .corrupt {
+    if markerStates.contains(.corrupt) {
       throw StorageError.corrupt
     }
 
@@ -400,6 +410,7 @@ public actor OfflineReaderSnapshotStore {
     }
 
     try removeFileIfPresent(at: invalidationMarkerURL(for: sessionHandle))
+    try removeFileIfPresent(at: invalidatedFileURL(for: sessionHandle))
     try clearKeychainMarker(account: account, clearedData: clearedData)
   }
 
@@ -415,18 +426,20 @@ public actor OfflineReaderSnapshotStore {
     let account = try Self.keychainAccount(origin: expectedOrigin, sessionHandle: sessionHandle)
 
     let keychainError = upsertKeychainMarker(account: account, data: pendingData)
-    var fileMarkerError = writeFileMarker(pendingData, for: sessionHandle)
-    do {
-      try removeFileIfPresent(at: fileURL(for: sessionHandle))
-      if fileMarkerError != nil {
-        fileMarkerError = writeFileMarker(pendingData, for: sessionHandle)
-      }
-    } catch {}
+    let fileMarkerError = writeFileMarker(pendingData, for: sessionHandle)
+    let renameError: StorageError?
+    if fileMarkerError == nil {
+      try? removeFileIfPresent(at: fileURL(for: sessionHandle))
+      renameError = nil
+    } else {
+      renameError = renameSnapshotToInvalidated(for: sessionHandle)
+    }
 
-    if keychainError == .unavailable || fileMarkerError == .unavailable {
+    let errors = [keychainError, fileMarkerError, renameError].compactMap { $0 }
+    if errors.contains(.unavailable) {
       throw StorageError.unavailable
     }
-    if let error = keychainError ?? fileMarkerError {
+    if let error = errors.first {
       throw error
     }
   }
@@ -453,12 +466,15 @@ public actor OfflineReaderSnapshotStore {
         sessionHandle: sessionHandle
       ) {
         _ = upsertKeychainMarker(account: account, data: pendingData)
-        _ = writeFileMarker(pendingData, for: sessionHandle)
+        if writeFileMarker(pendingData, for: sessionHandle) != nil {
+          _ = renameSnapshotToInvalidated(for: sessionHandle)
+        }
       }
       throw StorageError.unavailable
     }
 
     try removeFileIfPresent(at: invalidationMarkerURL(for: sessionHandle))
+    try removeFileIfPresent(at: invalidatedFileURL(for: sessionHandle))
     try clearKeychainMarker(account: account, clearedData: clearedData)
   }
 
@@ -472,6 +488,13 @@ public actor OfflineReaderSnapshotStore {
   public nonisolated func invalidationMarkerURL(for sessionHandle: String) -> URL {
     directory.appendingPathComponent(
       "\(hashedBasename(for: sessionHandle)).invalidation.json",
+      isDirectory: false
+    )
+  }
+
+  public nonisolated func invalidatedFileURL(for sessionHandle: String) -> URL {
+    directory.appendingPathComponent(
+      "\(hashedBasename(for: sessionHandle)).invalidated.json",
       isDirectory: false
     )
   }
@@ -530,6 +553,36 @@ public actor OfflineReaderSnapshotStore {
       expectedSessionHandle: sessionHandle,
       allowCleared: false
     )
+  }
+
+  private func readInvalidatedFile(for sessionHandle: String) -> MarkerReadState {
+    let url = invalidatedFileURL(for: sessionHandle)
+    let metadata: OfflineReaderFileMetadata
+    do {
+      metadata = try fileSystem.metadata(at: url)
+    } catch {
+      return Self.isMissingFileError(error) ? .absent : .unavailable
+    }
+    return metadata.kind == .regular ? .pending : .corrupt
+  }
+
+  private func renameSnapshotToInvalidated(for sessionHandle: String) -> StorageError? {
+    let source = fileURL(for: sessionHandle)
+    let destination = invalidatedFileURL(for: sessionHandle)
+    let sourceMetadata: OfflineReaderFileMetadata
+    do {
+      sourceMetadata = try fileSystem.metadata(at: source)
+    } catch {
+      return Self.isMissingFileError(error) ? nil : .unavailable
+    }
+    guard sourceMetadata.kind == .regular else { return .corrupt }
+
+    do {
+      try fileSystem.renameItem(from: source, to: destination)
+      return nil
+    } catch {
+      return Self.isMissingFileError(error) ? nil : .unavailable
+    }
   }
 
   private func upsertKeychainMarker(account: String, data: Data) -> StorageError? {

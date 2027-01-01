@@ -453,6 +453,51 @@ final class OfflineReaderSnapshotStoreTests: XCTestCase {
       _ = try await store.readState(sessionHandle: handle)
       XCTFail("Read accepted directory file marker")
     } catch OfflineReaderSnapshotStore.StorageError.corrupt {}
+    try FileManager.default.removeItem(at: markerURL)
+
+    // Fixed invalidated path is presence-only: never reads payload, wins while Keychain unavailable,
+    // and fails closed on stat error, symlink, or directory.
+    let invalidatedURL = store.invalidatedFileURL(for: handle)
+    try Data("unreadable-old-payload".utf8).write(to: invalidatedURL, options: .atomic)
+    var readInvalidatedPayload = false
+    fs.failRead = { url in
+      if url == invalidatedURL {
+        readInvalidatedPayload = true
+        return NSError(domain: NSPOSIXErrorDomain, code: Int(EACCES))
+      }
+      return nil
+    }
+    keychain.copyStatusOverride = errSecInteractionNotAllowed
+    let invalidatedFromRenamed = try await store.readState(sessionHandle: handle)
+    XCTAssertEqual(invalidatedFromRenamed, .invalidated)
+    let v1InvalidatedFromRenamed = try await store.read(sessionHandle: handle)
+    XCTAssertNil(v1InvalidatedFromRenamed)
+    XCTAssertFalse(readInvalidatedPayload)
+    keychain.copyStatusOverride = nil
+    fs.failRead = nil
+
+    fs.failMetadata = { url in
+      url == invalidatedURL ? NSError(domain: NSPOSIXErrorDomain, code: Int(EACCES)) : nil
+    }
+    do {
+      _ = try await store.readState(sessionHandle: handle)
+      XCTFail("Read succeeded while invalidated file metadata was unavailable")
+    } catch OfflineReaderSnapshotStore.StorageError.unavailable {}
+    fs.failMetadata = nil
+    try FileManager.default.removeItem(at: invalidatedURL)
+
+    try FileManager.default.createSymbolicLink(at: invalidatedURL, withDestinationURL: target)
+    do {
+      _ = try await store.readState(sessionHandle: handle)
+      XCTFail("Read accepted symlink at invalidated path")
+    } catch OfflineReaderSnapshotStore.StorageError.corrupt {}
+    try FileManager.default.removeItem(at: invalidatedURL)
+
+    try FileManager.default.createDirectory(at: invalidatedURL, withIntermediateDirectories: true)
+    do {
+      _ = try await store.readState(sessionHandle: handle)
+      XCTFail("Read accepted directory at invalidated path")
+    } catch OfflineReaderSnapshotStore.StorageError.corrupt {}
   }
 
   func testInvalidateSurvivesFileFailureAcrossReopenWithoutTruncation() async throws {
@@ -465,6 +510,7 @@ final class OfflineReaderSnapshotStoreTests: XCTestCase {
 
     fs.failWrite = { _ in NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC)) }
     fs.failRemove = { _ in NSError(domain: NSPOSIXErrorDomain, code: Int(EPERM)) }
+    fs.failRename = { _ in NSError(domain: NSPOSIXErrorDomain, code: Int(EPERM)) }
     do {
       try await store.invalidate(sessionHandle: handle)
       XCTFail("Invalidate succeeded despite file substrate failure")
@@ -481,11 +527,13 @@ final class OfflineReaderSnapshotStoreTests: XCTestCase {
     XCTAssertNil(reopenedV1)
   }
 
-  func testInvalidateSurvivesKeychainFailureButLosesIntentWhenEveryWriteFails() async throws {
+  func testInvalidateUsesAtomicRenameFallbackAndPreservesFailureSemantics() async throws {
     let fs = FaultInjectingFileSystem()
     let store = makeStore(fileSystem: fs)
     let recordA = snapshot(origin: "https://read.example.org", readerId: "reader_a")
     let handle = recordA.sessionHandle
+    let snapshotURL = store.fileURL(for: handle)
+    let invalidatedURL = store.invalidatedFileURL(for: handle)
     try await store.write(sessionHandle: handle, snapshot: recordA)
 
     // Keychain unavailable while filesystem works -> file marker persists across reopen.
@@ -509,7 +557,8 @@ final class OfflineReaderSnapshotStoreTests: XCTestCase {
     )
     XCTAssertEqual(stateAfterKeychainFailure, .invalidated)
 
-    // Both Keychain and marker write fail (ENOSPC), but unlink removes stale snapshot cleanly.
+    // Both Keychain and file marker write fail (ENOSPC) -> atomic rename preserves .invalidated
+    // without creating markerless .none or exposing the old payload.
     try await reopenedAfterKeychainFailure.write(sessionHandle: handle, snapshot: recordA)
     let diskFullFS = FaultInjectingFileSystem()
     diskFullFS.failWrite = { _ in NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC)) }
@@ -518,41 +567,75 @@ final class OfflineReaderSnapshotStoreTests: XCTestCase {
     keychain.addStatusOverride = errSecInteractionNotAllowed
     do {
       try await diskFullStore.invalidate(sessionHandle: handle)
-      XCTFail("Invalidate succeeded despite both substrates failing")
+      XCTFail("Invalidate succeeded despite marker write failures")
     } catch OfflineReaderSnapshotStore.StorageError.unavailable {}
     keychain.updateStatusOverride = nil
     keychain.addStatusOverride = nil
 
-    let reopenedAfterDiskFull = makeStore()
-    let stateAfterDiskFull = try await reopenedAfterDiskFull.readState(sessionHandle: handle)
-    XCTAssertEqual(stateAfterDiskFull, .none)
-  }
+    XCTAssertFalse(FileManager.default.fileExists(atPath: snapshotURL.path))
+    XCTAssertTrue(FileManager.default.fileExists(atPath: invalidatedURL.path))
+    let renamedValues = try invalidatedURL.resourceValues(forKeys: [.isExcludedFromBackupKey])
+    XCTAssertEqual(renamedValues.isExcludedFromBackup, true)
 
-  func testInvalidateRetriesFileMarkerAfterUnlinkFreesSpace() async throws {
-    let fs = FaultInjectingFileSystem()
-    let store = makeStore(fileSystem: fs)
-    let record = snapshot()
-    let handle = record.sessionHandle
-    let snapshotURL = store.fileURL(for: handle)
-    try await store.write(sessionHandle: handle, snapshot: record)
-    keychain.updateStatusOverride = errSecInteractionNotAllowed
-    keychain.addStatusOverride = errSecInteractionNotAllowed
-    fs.failWrite = { _ in
-      FileManager.default.fileExists(atPath: snapshotURL.path)
-        ? NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC)) : nil
+    let reopenedAfterRename = makeStore()
+    let stateAfterRename = try await reopenedAfterRename.readState(sessionHandle: handle)
+    XCTAssertEqual(stateAfterRename, .invalidated)
+    let v1AfterRename = try await reopenedAfterRename.read(sessionHandle: handle)
+    XCTAssertNil(v1AfterRename)
+    let bridgeAfterRename = LyridOfflineReaderStore(store: reopenedAfterRename)
+    let bridgeReply = callBridge { resolve, reject in
+      bridgeAfterRename.readOfflineReaderState(handle, resolve: resolve, reject: reject)
     }
+    XCTAssertEqual(bridgeReply["version"] as? Int, 2)
+    XCTAssertEqual(bridgeReply["kind"] as? String, "invalidated")
+    XCTAssertNil(bridgeReply["snapshot"])
+
+    // Keychain succeeds while file marker fails (ENOSPC) -> rename still creates disk redundancy.
+    try await reopenedAfterRename.write(sessionHandle: handle, snapshot: recordA)
     do {
-      try await store.invalidate(sessionHandle: handle)
-      XCTFail("Invalidate succeeded despite Keychain failure")
+      try await diskFullStore.invalidate(sessionHandle: handle)
+      XCTFail("Invalidate succeeded despite file marker write failure")
     } catch OfflineReaderSnapshotStore.StorageError.unavailable {}
     XCTAssertFalse(FileManager.default.fileExists(atPath: snapshotURL.path))
+    XCTAssertTrue(FileManager.default.fileExists(atPath: invalidatedURL.path))
+    XCTAssertFalse(keychain.storedAccounts.isEmpty)
+
+    // Keychain, file marker, and rename all fail -> snapshot is NOT unlinked (no accidental .none).
+    try await reopenedAfterRename.write(sessionHandle: handle, snapshot: recordA)
+    let originalBytes = try Data(contentsOf: snapshotURL)
+    let blockedFS = FaultInjectingFileSystem()
+    blockedFS.failWrite = { _ in NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC)) }
+    blockedFS.failRename = { _ in NSError(domain: NSPOSIXErrorDomain, code: Int(EROFS)) }
+    let blockedStore = makeStore(fileSystem: blockedFS)
+    keychain.updateStatusOverride = errSecInteractionNotAllowed
+    keychain.addStatusOverride = errSecInteractionNotAllowed
+    do {
+      try await blockedStore.invalidate(sessionHandle: handle)
+      XCTFail("Invalidate succeeded when no durable mutation was possible")
+    } catch OfflineReaderSnapshotStore.StorageError.unavailable {}
     keychain.updateStatusOverride = nil
     keychain.addStatusOverride = nil
-    let reopened = makeStore()
-    let state = try await reopened.readState(sessionHandle: handle)
-    XCTAssertEqual(state, .invalidated)
-    let legacyRead = try await reopened.read(sessionHandle: handle)
-    XCTAssertNil(legacyRead)
+
+    XCTAssertEqual(try Data(contentsOf: snapshotURL), originalBytes)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: invalidatedURL.path))
+    let stateWhenAllFailed = try await makeStore().readState(sessionHandle: handle)
+    XCTAssertEqual(stateWhenAllFailed, .snapshot(recordA))
+
+    // Cookie-only state (no prior snapshot) when all marker writes fail preserves typed failure
+    // and keeps .none without manufacturing an invalidated file.
+    try await makeStore().clear(sessionHandle: handle)
+    keychain.updateStatusOverride = errSecInteractionNotAllowed
+    keychain.addStatusOverride = errSecInteractionNotAllowed
+    do {
+      try await blockedStore.invalidate(sessionHandle: handle)
+      XCTFail("Invalidate succeeded on cookie-only state when all markers failed")
+    } catch OfflineReaderSnapshotStore.StorageError.unavailable {}
+    keychain.updateStatusOverride = nil
+    keychain.addStatusOverride = nil
+
+    XCTAssertFalse(FileManager.default.fileExists(atPath: invalidatedURL.path))
+    let cookieOnlyState = try await makeStore().readState(sessionHandle: handle)
+    XCTAssertEqual(cookieOnlyState, .none)
   }
 
   func testClearPreservesInvalidationOnRemovalFailureAndFallsBackOnKeychainDeleteFailure()
@@ -564,6 +647,7 @@ final class OfflineReaderSnapshotStoreTests: XCTestCase {
     let handle = recordA.sessionHandle
     let snapshotURL = store.fileURL(for: handle)
     let markerURL = store.invalidationMarkerURL(for: handle)
+    let invalidatedURL = store.invalidatedFileURL(for: handle)
     try await store.write(sessionHandle: handle, snapshot: recordA)
 
     // Direct v1 clear when snapshot unlink fails records pending invalidation before throwing.
@@ -591,10 +675,24 @@ final class OfflineReaderSnapshotStoreTests: XCTestCase {
     fs.failRemove = nil
     XCTAssertEqual(keychain.deleteCalls, deleteCallsBeforeClear)
 
-    // When both files are removed and Keychain delete fails, fallback update clears marker.
+    // If renamed invalidated file removal fails, Keychain marker must stay pending.
+    try Data("renamed".utf8).write(to: invalidatedURL, options: .atomic)
+    fs.failRemove = { url in url == invalidatedURL ? NSError(domain: NSPOSIXErrorDomain, code: Int(EPERM)) : nil }
+    let deleteCallsBeforeInvalidatedClear = keychain.deleteCalls
+    do {
+      try await store.clear(sessionHandle: handle)
+      XCTFail("Clear succeeded when invalidated file unlink failed")
+    } catch OfflineReaderSnapshotStore.StorageError.unavailable {}
+    fs.failRemove = nil
+    XCTAssertEqual(keychain.deleteCalls, deleteCallsBeforeInvalidatedClear)
+    let stillInvalidatedFromRenamed = try await makeStore().readState(sessionHandle: handle)
+    XCTAssertEqual(stillInvalidatedFromRenamed, .invalidated)
+
+    // When all files are removed and Keychain delete fails, fallback update clears marker.
     keychain.deleteStatusOverride = errSecIO
     try await store.clear(sessionHandle: handle)
     keychain.deleteStatusOverride = nil
+    XCTAssertFalse(FileManager.default.fileExists(atPath: invalidatedURL.path))
     let clearedState = try await makeStore().readState(sessionHandle: handle)
     XCTAssertEqual(clearedState, .none)
 
@@ -662,6 +760,33 @@ final class OfflineReaderSnapshotStoreTests: XCTestCase {
     keychain.deleteStatusOverride = nil
     let restoredB = try await makeStore().readState(sessionHandle: handle)
     XCTAssertEqual(restoredB, .snapshot(recordB))
+
+    // Replacement ordering over a renamed invalidated file: write snapshot first, then remove
+    // invalidated file before clearing Keychain. Failure to remove invalidated file keeps reads closed.
+    let invalidatedURL = store.invalidatedFileURL(for: handle)
+    fs.failWrite = { _ in NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC)) }
+    do {
+      try await store.invalidate(sessionHandle: handle)
+      XCTFail("Invalidate succeeded despite file marker write failure")
+    } catch OfflineReaderSnapshotStore.StorageError.unavailable {}
+    fs.failWrite = nil
+    XCTAssertTrue(FileManager.default.fileExists(atPath: invalidatedURL.path))
+
+    fs.failRemove = { url in url == invalidatedURL ? NSError(domain: NSPOSIXErrorDomain, code: Int(EPERM)) : nil }
+    let deleteCallsBeforeWrite = keychain.deleteCalls
+    do {
+      try await store.write(sessionHandle: handle, snapshot: recordA)
+      XCTFail("Replacement write succeeded while invalidated file remained")
+    } catch OfflineReaderSnapshotStore.StorageError.unavailable {}
+    fs.failRemove = nil
+    XCTAssertEqual(keychain.deleteCalls, deleteCallsBeforeWrite)
+    let closedWhileRenamedSurvives = try await makeStore().readState(sessionHandle: handle)
+    XCTAssertEqual(closedWhileRenamedSurvives, .invalidated)
+
+    try await store.write(sessionHandle: handle, snapshot: recordA)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: invalidatedURL.path))
+    let restoredAfterCleanup = try await makeStore().readState(sessionHandle: handle)
+    XCTAssertEqual(restoredAfterCleanup, .snapshot(recordA))
   }
 
   func testKeychainUpsertRetriesUpdateOnDuplicateItemRace() async throws {
@@ -837,7 +962,7 @@ final class OfflineReaderSnapshotStoreTests: XCTestCase {
     else {
       throw XCTSkip("Run seed, invalidate and restore in separate processes for filesystem and keychain failures")
     }
-    guard ["filesystem", "keychain"].contains(failure),
+    guard ["filesystem", "keychain", "rename"].contains(failure),
       ["seed", "invalidate", "restore"].contains(phase)
     else {
       XCTFail("Unknown synthetic restart phase or failure")
@@ -848,6 +973,7 @@ final class OfflineReaderSnapshotStoreTests: XCTestCase {
     let store = try OfflineReaderSnapshotStore()
     let snapshotURL = store.fileURL(for: handle)
     let markerURL = store.invalidationMarkerURL(for: handle)
+    let invalidatedURL = store.invalidatedFileURL(for: handle)
     let pid = ProcessInfo.processInfo.processIdentifier
     if phase == "seed" {
       try await store.clear(sessionHandle: handle)
@@ -857,7 +983,8 @@ final class OfflineReaderSnapshotStoreTests: XCTestCase {
       )
       return
     }
-    let originalBytes = try Data(contentsOf: snapshotURL)
+    let evidenceURL = phase == "restore" && failure == "rename" ? invalidatedURL : snapshotURL
+    let originalBytes = try Data(contentsOf: evidenceURL)
     let original = try OfflineReaderSnapshotStore.parseSnapshotObject(
       JSONSerialization.jsonObject(with: originalBytes),
       expectedSessionHandle: handle
@@ -872,8 +999,11 @@ final class OfflineReaderSnapshotStoreTests: XCTestCase {
         url == snapshotURL ? NSError(domain: NSPOSIXErrorDomain, code: Int(EPERM)) : nil
       }
       fs.failWrite = { url in
-        failure == "filesystem" || url == snapshotURL
+        failure == "filesystem" || failure == "rename" || url == snapshotURL
           ? NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC)) : nil
+      }
+      fs.failRename = { _ in
+        failure == "filesystem" ? NSError(domain: NSPOSIXErrorDomain, code: Int(EPERM)) : nil
       }
       let unavailableKeychain = FakeKeychainClient()
       unavailableKeychain.updateStatusOverride = errSecInteractionNotAllowed
@@ -881,7 +1011,7 @@ final class OfflineReaderSnapshotStoreTests: XCTestCase {
       let failingStore = OfflineReaderSnapshotStore(
         directory: snapshotURL.deletingLastPathComponent(),
         fileSystem: fs,
-        keychain: failure == "keychain" ? unavailableKeychain : nil
+        keychain: failure == "keychain" || failure == "rename" ? unavailableKeychain : nil
       )
       do {
         try await failingStore.invalidate(sessionHandle: handle)
@@ -894,7 +1024,14 @@ final class OfflineReaderSnapshotStoreTests: XCTestCase {
         )
         XCTFail("Replacement succeeded despite injected filesystem failure")
       } catch OfflineReaderSnapshotStore.StorageError.unavailable {}
-      XCTAssertEqual(try Data(contentsOf: snapshotURL), originalBytes)
+      if failure == "rename" {
+        XCTAssertFalse(FileManager.default.fileExists(atPath: snapshotURL.path))
+        XCTAssertEqual(try Data(contentsOf: invalidatedURL), originalBytes)
+        let renamedValues = try invalidatedURL.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        XCTAssertEqual(renamedValues.isExcludedFromBackup, true)
+      } else {
+        XCTAssertEqual(try Data(contentsOf: snapshotURL), originalBytes)
+      }
       XCTAssertEqual(
         FileManager.default.fileExists(atPath: markerURL.path),
         failure == "keychain"
@@ -907,8 +1044,14 @@ final class OfflineReaderSnapshotStoreTests: XCTestCase {
     XCTAssertEqual(restoredState, .invalidated)
     let legacyRead = try await store.read(sessionHandle: handle)
     XCTAssertNil(legacyRead)
-    XCTAssertEqual(try Data(contentsOf: snapshotURL), originalBytes)
+    if failure == "rename" {
+      XCTAssertFalse(FileManager.default.fileExists(atPath: snapshotURL.path))
+      XCTAssertEqual(try Data(contentsOf: invalidatedURL), originalBytes)
+    } else {
+      XCTAssertEqual(try Data(contentsOf: snapshotURL), originalBytes)
+    }
     try await store.clear(sessionHandle: handle)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: invalidatedURL.path))
     let clearedState = try await store.readState(sessionHandle: handle)
     XCTAssertEqual(clearedState, .none)
   }
@@ -1065,6 +1208,7 @@ private final class FaultInjectingFileSystem: OfflineReaderFileSystem, @unchecke
   var failMetadata: ((URL) -> Error?)?
   var failRead: ((URL) -> Error?)?
   var failWrite: ((URL) -> Error?)?
+  var failRename: ((URL) -> Error?)?
   var failRemove: ((URL) -> Error?)?
 
   func metadata(at url: URL) throws -> OfflineReaderFileMetadata {
@@ -1108,6 +1252,13 @@ private final class FaultInjectingFileSystem: OfflineReaderFileSystem, @unchecke
     try data.write(to: url, options: [.atomic, .completeFileProtection])
     var targetURL = url
     try targetURL.setResourceValues(backupValues)
+  }
+
+  func renameItem(from source: URL, to destination: URL) throws {
+    if let error = currentError({ failRename?(source) }) { throw error }
+    guard Darwin.rename(source.path, destination.path) == 0 else {
+      throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+    }
   }
 
   func removeItem(at url: URL) throws {
