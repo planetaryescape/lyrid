@@ -14,7 +14,9 @@ import {
   Predicate,
 } from "effect";
 import { AccountSessionHost } from "../app/AccountSessionHost";
+import { sessionHandleFor } from "../auth/AuthModels";
 import type { AuthSessionInterface } from "../auth/AuthSession";
+import { OfflineReaderStore } from "../auth/NativeOfflineReaderStore";
 import { SelectedServerStore } from "../discovery/NativeSelectedServerStore";
 import { ServerDiscovery } from "../discovery/ServerDiscovery";
 import { postJson } from "./postJson";
@@ -91,6 +93,7 @@ export const AccountApiLive = Layer.effect(
     const host = yield* AccountSessionHost;
     const store = yield* SelectedServerStore;
     const discovery = yield* ServerDiscovery;
+    const readers = yield* OfflineReaderStore;
 
     const active = Effect.gen(function* () {
       const binding = yield* host.currentBinding;
@@ -178,8 +181,14 @@ export const AccountApiLive = Layer.effect(
       const state = yield* session.currentState;
       if (state._tag === "Authenticated") return "signed_in" as const;
       const outcome = yield* session.restore;
-      return outcome._tag === "Authenticated"
-        ? ("signed_in" as const)
+      if (outcome._tag === "Authenticated") return "signed_in" as const;
+      if (outcome.reason !== "initial") return "signed_out" as const;
+      const { server } = yield* session.currentState;
+      const kept = yield* readers
+        .readOfflineReader(sessionHandleFor(server))
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      return Option.isSome(kept)
+        ? ("offline" as const)
         : ("signed_out" as const);
     }).pipe(
       Effect.catch((error) =>

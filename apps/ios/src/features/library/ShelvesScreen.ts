@@ -21,6 +21,7 @@ import { rowPanel } from "./ShelfPanel";
 const Message = UiSchema.TaggedEnum({
   Back: {},
   Add: {},
+  Saved: {},
   Open: { articleId: Schema.String },
   Choose: { shelf: Shelf },
   Search: { text: Schema.String },
@@ -126,6 +127,8 @@ const ShelvesView = Native.component({
     Back: ($) => $.run(Router.Back.make().pipe(Command.asNoop)),
     Add: ($) =>
       $.run(Router.push(AppRoute, AppRoute.AddLink()).pipe(Command.asNoop)),
+    Saved: ($) =>
+      $.run(Router.push(AppRoute, AppRoute.Downloads()).pipe(Command.asNoop)),
     Open: ($, { articleId }) =>
       $.run(
         Router.push(AppRoute, AppRoute.Article({ params: { articleId } })).pipe(
@@ -294,6 +297,9 @@ const ShelvesView = Native.component({
               ),
             model.problem !== null && alert(h, model.problem),
             model.problem !== null && button(h, "Try again", Message.Refresh()),
+            button(h, "Downloaded articles", Message.Saved(), {
+              primary: model.problem !== null,
+            }),
             model.loading && caption(h, "Loading…"),
             !model.loading &&
               model.problem === null &&

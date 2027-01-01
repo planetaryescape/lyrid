@@ -19,6 +19,7 @@ import {
   type UnsupportedLibraryRevision,
 } from "../story/StoryCodec";
 import { StoryId } from "../story/SwiftPrimitives";
+import type { LineLook } from "../story/StoryParts";
 import { ArticleAccess, BookUnitAccess } from "../sync/NoteAccess";
 import { reconcileParagraphNote } from "../sync/ParagraphNoteReconciliation";
 import {
@@ -103,6 +104,20 @@ interface AccountVisibility {
   readonly epoch: AccountEpoch;
 }
 
+export interface AccountCopy {
+  readonly id: StoryId;
+  readonly remoteID: string;
+  readonly title: string;
+  readonly author?: string;
+  readonly unitTitle?: string;
+  readonly paragraphs: ReadonlyArray<string>;
+  readonly looks: Readonly<Record<string, LineLook>>;
+}
+
+export interface StoredAccountCopy extends AccountCopy {
+  readonly notes: Readonly<Record<string, string>>;
+}
+
 /** Contract for the local guest and account reading library Effect workflow. */
 export interface ReadingLibraryInterface {
   readonly activate: (account: LocalAccountKey | null) => Effect.Effect<void>;
@@ -113,6 +128,25 @@ export interface ReadingLibraryInterface {
     account: LocalAccountKey,
     storyId: StoryId,
   ) => Effect.Effect<AccountStoryDocument, LibraryOpenError>;
+  /** Every stored row of one account. An empty title marks a row that only holds unsent words. */
+  readonly accountCopies: (
+    account: LocalAccountKey,
+  ) => Effect.Effect<ReadonlyArray<StoredAccountCopy>, LibraryLoadError>;
+  /** Replaces the downloaded text of one article in a single commit. No copies removes the download. */
+  readonly keepAccountCopies: (
+    account: LocalAccountKey,
+    articleId: string,
+    copies: ReadonlyArray<AccountCopy>,
+  ) => Effect.Effect<void, LibraryLoadError>;
+  readonly keepAccountDraft: (
+    account: LocalAccountKey,
+    draft: {
+      readonly id: StoryId;
+      readonly remoteID: string;
+      readonly paragraphIndex: number;
+      readonly words: string;
+    },
+  ) => Effect.Effect<void, LibraryLoadError>;
   readonly saveAccountNote: (
     account: LocalAccountKey,
     input: SaveAccountNoteInput,
@@ -874,6 +908,173 @@ const runAdd = Effect.fn("ReadingLibrary.add")(function* (
   );
 });
 
+const emptyStory = (
+  account: LocalAccountKey,
+  id: StoryId,
+  remoteID: string,
+): Story => ({
+  id,
+  remoteID,
+  accountID: account,
+  title: "",
+  paragraphs: [],
+  position: 0,
+  audioPosition: 0,
+  finished: false,
+  favorite: false,
+  marks: new Set(),
+  notes: {},
+  summary: "",
+});
+
+const accountEntries = (state: LoadedLibraryState, account: LocalAccountKey) =>
+  Array.from(state.entries.values()).filter(
+    (entry) => entry.story.accountID === account && !entry.twin,
+  );
+
+const runAccountCopies = Effect.fnUntraced(function* (
+  rt: LibraryRuntime,
+  account: LocalAccountKey,
+) {
+  const visibility = yield* accountVisibility(rt, account);
+  return yield* rt.writeLock.withPermits(1)(
+    Effect.gen(function* () {
+      const current = yield* Ref.get(rt.stateRef);
+      const state =
+        current._tag === "Loaded" ? current : yield* loadUnderLock(rt);
+      yield* checkVisibility(rt, visibility);
+      return accountEntries(state, account).flatMap(
+        ({ story }): ReadonlyArray<StoredAccountCopy> =>
+          story.remoteID === undefined
+            ? []
+            : [
+                {
+                  id: story.id,
+                  remoteID: story.remoteID,
+                  title: story.title,
+                  ...(story.author !== undefined
+                    ? { author: story.author }
+                    : {}),
+                  ...(story.bookPart !== undefined
+                    ? { unitTitle: story.bookPart }
+                    : {}),
+                  paragraphs: story.paragraphs,
+                  looks: story.looks ?? {},
+                  notes: story.notes,
+                },
+              ],
+      );
+    }),
+  );
+});
+
+const reviseAccount = Effect.fnUntraced(function* (
+  rt: LibraryRuntime,
+  account: LocalAccountKey,
+  revise: (stored: ReadonlyArray<Story>) => ReadonlyArray<Story>,
+) {
+  const visibility = yield* accountVisibility(rt, account);
+  yield* rt.writeLock.withPermits(1)(
+    Effect.gen(function* () {
+      const current = yield* Ref.get(rt.stateRef);
+      const state =
+        current._tag === "Loaded" ? current : yield* loadUnderLock(rt);
+      yield* checkVisibility(rt, visibility);
+      const changed = revise(
+        accountEntries(state, account).map((entry) => entry.story),
+      );
+      if (changed.length === 0) return;
+      let top = Math.max(
+        0,
+        ...Array.from(state.entries.values(), (entry) => entry.rank),
+      );
+      const writes = yield* Effect.forEach(changed, (story) =>
+        Effect.gen(function* () {
+          const key = story.id.toLowerCase();
+          const stored = state.entries.get(key);
+          if (stored !== undefined && stored.story.accountID !== account) {
+            return yield* corruptError();
+          }
+          const rank = stored?.rank ?? ++top;
+          const encoded = yield* encodeStoredStoryRow(story, rank).pipe(
+            Effect.mapError(corruptError),
+          );
+          return {
+            key,
+            story,
+            rank,
+            row: { ...encoded, id: stored?.rowId ?? encoded.id },
+          };
+        }),
+      );
+      yield* Effect.uninterruptible(
+        Effect.gen(function* () {
+          const { revision } = yield* rt.persistence
+            .commit({
+              _tag: state.unmigrated ? "migrate" : "upsert",
+              expectedRevision: state.revision,
+              rows: writes.map((write) => write.row),
+            })
+            .pipe(
+              Effect.tapError(() => Ref.set(rt.stateRef, { _tag: "Unloaded" })),
+            );
+          const generation = StoryGeneration.make(revision, {
+            disableChecks: true,
+          });
+          const entries = new Map(state.entries);
+          for (const { key, story, rank, row } of writes) {
+            entries.set(key, {
+              rowId: row.id,
+              rank,
+              generation,
+              story,
+              twin: false,
+            });
+          }
+          yield* Ref.set(rt.stateRef, { _tag: "Loaded", revision, entries });
+        }),
+      );
+    }),
+  );
+});
+
+const belongsTo = (articleId: string, remoteID: string | undefined) =>
+  remoteID === articleId || remoteID?.startsWith(`${articleId}?unit=`) === true;
+
+function replaceCopies(
+  account: LocalAccountKey,
+  articleId: string,
+  copies: ReadonlyArray<AccountCopy>,
+) {
+  return (stored: ReadonlyArray<Story>): ReadonlyArray<Story> => {
+    const kept = copies.map((copy) => {
+      const prior =
+        stored.find((story) => story.remoteID === copy.remoteID) ??
+        emptyStory(account, copy.id, copy.remoteID);
+      return Struct.assign(prior, {
+        title: copy.title,
+        paragraphs: copy.paragraphs,
+        looks: copy.looks,
+        ...(copy.author !== undefined ? { author: copy.author } : {}),
+        ...(copy.unitTitle !== undefined ? { bookPart: copy.unitTitle } : {}),
+      });
+    });
+    const dropped = stored
+      .filter(
+        (story) =>
+          belongsTo(articleId, story.remoteID) &&
+          story.title !== "" &&
+          !copies.some((copy) => copy.remoteID === story.remoteID),
+      )
+      .map((story) => ({
+        ...Struct.omit(story, ["looks", "author", "bookPart"]),
+        title: "",
+        paragraphs: [],
+      }));
+    return [...kept, ...dropped];
+  };
+}
+
 /** Live `ReadingLibrary` Layer composed over an injected `LibraryPersistence` boundary. */
 export const ReadingLibraryLive: Layer.Layer<
   ReadingLibrary,
@@ -906,6 +1107,21 @@ export const ReadingLibraryLive: Layer.Layer<
       activate: (account) => runActivate(rt, account),
       listAccount: (account) => runListAccount(rt, account),
       openAccount: (account, storyId) => runOpenAccount(rt, account, storyId),
+      accountCopies: (account) => runAccountCopies(rt, account),
+      keepAccountCopies: (account, articleId, copies) =>
+        reviseAccount(rt, account, replaceCopies(account, articleId, copies)),
+      keepAccountDraft: (account, draft) =>
+        reviseAccount(rt, account, (stored) => {
+          const prior =
+            stored.find((story) => story.remoteID === draft.remoteID) ??
+            emptyStory(account, draft.id, draft.remoteID);
+          const next = applyParagraphNote(
+            prior,
+            draft.paragraphIndex,
+            draft.words,
+          );
+          return next === prior ? [] : [next];
+        }),
       saveAccountNote: (account, input) =>
         runSaveAccountNote(rt, account, input),
       prepareAccountParagraphNote: (account, input) =>

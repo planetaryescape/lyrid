@@ -11,6 +11,7 @@ export const AppRoute = Route.union({
   GuestLibrary: Route.make("/library"),
   GuestReader: Route.make("/reader"),
   Shelves: Route.make("/shelves"),
+  Downloads: Route.make("/downloads"),
   AddLink: Route.make("/add"),
   Article: Route.make("/article/:articleId", { params: articleId }),
   ArticleAsk: Route.make("/article/:articleId/ask", { params: articleId }),

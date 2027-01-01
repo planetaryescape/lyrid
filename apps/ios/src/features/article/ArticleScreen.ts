@@ -21,6 +21,9 @@ import { alert, button, caption, heading, page, scrollBody } from "../kit";
 import {
   ChangeArticle,
   KeepAppearance,
+  KeepDownload,
+  KeepDraft,
+  UnlockDownloads,
   LoadArticle,
   OpenLink,
   SavePlace,
@@ -49,6 +52,10 @@ const Model = Schema.Struct({
   drafts: Schema.Record(Schema.String, Schema.String),
   busy: Schema.Boolean,
   showingAppearance: Schema.Boolean,
+  locked: Schema.Boolean,
+  downloaded: Schema.Boolean,
+  downloading: Schema.Boolean,
+  downloadProblem: Schema.NullOr(Schema.String),
   appearance: ReadingAppearance,
   scheme: Schema.Literals(["light", "dark"]),
 });
@@ -74,6 +81,10 @@ const fresh = {
   open: null,
   busy: false,
   showingAppearance: false,
+  locked: false,
+  downloaded: false,
+  downloading: false,
+  downloadProblem: null,
 };
 
 const textBlock = (
@@ -92,6 +103,25 @@ const openBlock = (model: Model) =>
 
 const draftKey = (model: Model) =>
   `${model.article?.unitIndex ?? 0}:${model.open}`;
+
+const OFFLINE_HIGHLIGHT = "You are offline. Highlights need a connection.";
+const OFFLINE_NOTE =
+  "You are offline. Notes need a connection. Your words stay here.";
+const DRAFT_NOT_KEPT =
+  "Your words could not be saved on this device. Copy them before you leave.";
+
+const keepDraft = (
+  articleId: string,
+  article: LoadedArticle,
+  paragraphIndex: number,
+  words: string,
+) =>
+  KeepDraft.make({
+    articleId,
+    unitIndex: article.unitIndex,
+    paragraphIndex,
+    words,
+  });
 
 const place = (articleId: string, article: LoadedArticle, model: Model) => ({
   visit: {
@@ -161,9 +191,13 @@ const View = Native.component({
           return $.evolve({
             loading: false,
             article: outcome.article,
+            downloaded: outcome.downloaded,
+            drafts: { ...outcome.drafts, ...$.model.drafts },
             percent: outcome.article.percent,
             paragraph: outcome.article.resumeAt,
           });
+        case "Locked":
+          return $.evolve({ loading: false, locked: true });
         case "Missing":
           return $.evolve({ loading: false, missing: true });
         case "Unavailable":
@@ -174,7 +208,7 @@ const View = Native.component({
     },
     Scrolled: ($, { first, last, atEnd, scrolling }) => {
       const { article, movedAt, activeMs, moved } = $.model;
-      if (article === null) return $;
+      if (article === null || article.offline) return $;
       if (!scrolling && !moved) return $;
       const now = Date.now();
       const spent = movedAt === 0 ? 0 : Math.min(now - movedAt, IDLE_LIMIT_MS);
@@ -219,6 +253,7 @@ const View = Native.component({
         share: () => AppRoute.ArticleShare({ params }),
         listen: () => AppRoute.ArticleListen({ params }),
         "sign-in": () => AppRoute.SignIn(),
+        downloads: () => AppRoute.Downloads(),
       }[to]();
       return $.run(Router.push(AppRoute, route).pipe(Command.asNoop));
     },
@@ -229,7 +264,29 @@ const View = Native.component({
             LoadArticle.make({ articleId: $.props.articleId, unitIndex }),
           ),
     Opened: ($, { index }) => $.evolve({ open: index, problem: null }),
-    Closed: ($) => $.evolve({ open: null, problem: null }),
+    Closed: ($) => {
+      const { article, open } = $.model;
+      const next = $.evolve({ open: null, problem: null });
+      const words = $.model.drafts[draftKey($.model)];
+      return article === null || open === null || words === undefined
+        ? next
+        : next.run(keepDraft($.props.articleId, article, open, words));
+    },
+    DraftKept: ($, { ok }) => (ok ? $ : $.evolve({ problem: DRAFT_NOT_KEPT })),
+    Unlock: ($) =>
+      $.evolve({ locked: false, loading: true }).run(UnlockDownloads.make({})),
+    Download: ($, { keep }) =>
+      $.model.downloading
+        ? $
+        : $.evolve({ downloading: true, downloadProblem: null }).run(
+            KeepDownload.make({ articleId: $.props.articleId, keep }),
+          ),
+    Downloaded: ($, { keep, problem }) =>
+      $.evolve({
+        downloading: false,
+        downloadProblem: problem,
+        downloaded: problem === null ? keep : $.model.downloaded,
+      }),
     Typed: ($, { words }) =>
       $.evolve({
         drafts: { ...$.model.drafts, [draftKey($.model)]: words },
@@ -237,6 +294,8 @@ const View = Native.component({
     Highlight: ($) => {
       const block = openBlock($.model);
       if (!block) return $;
+      if ($.model.article?.offline)
+        return $.evolve({ problem: OFFLINE_HIGHLIGHT });
       const command = changeCommand($.props.articleId, $.model, {
         _tag: "Highlight",
         text: block.text,
@@ -247,6 +306,8 @@ const View = Native.component({
     Clear: ($) => {
       const block = openBlock($.model);
       if (!block) return $;
+      if ($.model.article?.offline)
+        return $.evolve({ problem: OFFLINE_HIGHLIGHT });
       const command = changeCommand($.props.articleId, $.model, {
         _tag: "Clear",
         highlightIds: marksOn(block, $.model.article?.marks ?? []).map(
@@ -258,14 +319,17 @@ const View = Native.component({
     SaveNote: ($) => {
       const block = openBlock($.model);
       const words = ($.model.drafts[draftKey($.model)] ?? "").trim();
-      if (!block || !words) return $;
+      const { article } = $.model;
+      if (!block || !words || !article) return $;
+      const keep = keepDraft($.props.articleId, article, block.index, words);
+      if (article.offline) return $.evolve({ problem: OFFLINE_NOTE }).run(keep);
       const command = changeCommand($.props.articleId, $.model, {
         _tag: "Note",
         selectedText: block.text,
         words,
         paragraphIndex: block.index,
       });
-      return command ? $.evolve(saving).run(command) : $;
+      return command ? $.evolve(saving).run(keep).run(command) : $;
     },
     ToggleLove: ($) => {
       const command = changeCommand($.props.articleId, $.model, {
@@ -296,14 +360,13 @@ const View = Native.component({
         done._tag === "Note"
           ? `${article.unitIndex ?? 0}:${done.paragraphIndex}`
           : null;
-      return $.evolve({
+      const sent =
+        done._tag === "Note" &&
+        key !== null &&
+        drafts[key]?.trim() === done.words;
+      const next = $.evolve({
         busy: false,
-        drafts:
-          done._tag === "Note" &&
-          key !== null &&
-          drafts[key]?.trim() === done.words
-            ? { ...drafts, [key]: "" }
-            : drafts,
+        drafts: sent ? { ...drafts, [key]: "" } : drafts,
         article: {
           ...article,
           marks: result.marks ?? article.marks,
@@ -312,6 +375,11 @@ const View = Native.component({
           finished: finishedAfter(done._tag, article.finished),
         },
       });
+      return sent && done._tag === "Note"
+        ? next.run(
+            keepDraft($.props.articleId, article, done.paragraphIndex, ""),
+          )
+        : next;
     },
     ShowAppearance: ($, { open }) => $.evolve({ showingAppearance: open }),
     AppearancePicked: ($, { appearance }) =>
@@ -346,6 +414,14 @@ const View = Native.component({
           model.unavailable === "offline" &&
             alert(h, "Could not reach your server."),
           model.problem !== null && alert(h, model.problem),
+          model.locked &&
+            caption(h, "Your downloads are locked while you are offline."),
+          model.locked &&
+            button(h, "Unlock my downloads", Message.Unlock(), {
+              primary: true,
+            }),
+          model.unavailable === "offline" &&
+            button(h, "Downloaded articles", Message.Go({ to: "downloads" })),
           (model.unavailable !== null || model.problem !== null) &&
             button(h, "Try again", Message.Retry()),
         ),
@@ -400,6 +476,12 @@ const View = Native.component({
             article.author !== null && quiet(article.author),
             article.unitTitle !== null && quiet(article.unitTitle),
             turns,
+            article.offline &&
+              quiet(
+                "Offline copy. Highlights and notes need a connection, and pictures are not included.",
+              ),
+            article.offline && tool("Try again", Message.Retry()),
+            model.downloadProblem !== null && alert(h, model.downloadProblem),
             article.blocks.length === 0 &&
               quiet("There is no readable text in this article."),
           );
@@ -420,24 +502,27 @@ const View = Native.component({
         .style({ gap: 12, paddingVertical: 24 })
         .children(
           turns,
-          unit === null &&
+          !article.offline &&
+            unit === null &&
             tool(
               article.finished ? "Finished" : "Mark finished",
               Message.Finish(),
               model.busy || article.finished,
             ),
-          tool(
-            article.loved ? "Loved. Undo" : "Love",
-            Message.ToggleLove(),
-            model.busy,
-          ),
-          tool(
-            article.finished ? "Put back in queue" : "Archive",
-            Message.ToggleArchive(),
-            model.busy,
-          ),
+          !article.offline &&
+            tool(
+              article.loved ? "Loved. Undo" : "Love",
+              Message.ToggleLove(),
+              model.busy,
+            ),
+          !article.offline &&
+            tool(
+              article.finished ? "Put back in queue" : "Archive",
+              Message.ToggleArchive(),
+              model.busy,
+            ),
           model.problem !== null && alert(h, model.problem),
-          tool("Reflect", Message.Go({ to: "reflect" })),
+          !article.offline && tool("Reflect", Message.Go({ to: "reflect" })),
         );
     };
 
@@ -452,6 +537,18 @@ const View = Native.component({
           })
           .children(
             h.props.canGoBack && tool("Back", Message.Back()),
+            model.downloaded
+              ? tool(
+                  "Remove download",
+                  Message.Download({ keep: false }),
+                  model.downloading,
+                )
+              : !article.offline &&
+                  tool(
+                    model.downloading ? "Downloading…" : "Download",
+                    Message.Download({ keep: true }),
+                    model.downloading,
+                  ),
             tool("Appearance", Message.ShowAppearance({ open: true })),
           ),
         VirtualList(h, {
@@ -487,19 +584,20 @@ const View = Native.component({
               ),
             ),
         }),
-        h.view
-          .style({
-            flexDirection: "row",
-            justifyContent: "space-around",
-            borderTopWidth: 1,
-            borderColor: palette.ink,
-          })
-          .children(
-            tool("Ask", Message.Go({ to: "ask" })),
-            tool("Margin", Message.Go({ to: "margin" })),
-            tool("Listen", Message.Go({ to: "listen" })),
-            tool("Share", Message.Go({ to: "share" })),
-          ),
+        !article.offline &&
+          h.view
+            .style({
+              flexDirection: "row",
+              justifyContent: "space-around",
+              borderTopWidth: 1,
+              borderColor: palette.ink,
+            })
+            .children(
+              tool("Ask", Message.Go({ to: "ask" })),
+              tool("Margin", Message.Go({ to: "margin" })),
+              tool("Listen", Message.Go({ to: "listen" })),
+              tool("Share", Message.Go({ to: "share" })),
+            ),
         open &&
           paragraphSheet(h, {
             block: open,
@@ -533,5 +631,12 @@ const View = Native.component({
 
 export const ArticleScreen = Component.provide(
   View,
-  Layer.mergeAll(LoadArticle.layer, ChangeArticle.layer, SavePlace.layer),
+  Layer.mergeAll(
+    LoadArticle.layer,
+    ChangeArticle.layer,
+    SavePlace.layer,
+    UnlockDownloads.layer,
+    KeepDownload.layer,
+    KeepDraft.layer,
+  ),
 );

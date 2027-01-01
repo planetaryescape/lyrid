@@ -33,6 +33,7 @@ export const LoadedArticle = Schema.Struct({
   percent: Schema.Finite,
   visitId: Schema.String,
   startedAt: Schema.Finite,
+  offline: Schema.Boolean,
 });
 export type LoadedArticle = typeof LoadedArticle.Type;
 

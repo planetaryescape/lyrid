@@ -6,6 +6,8 @@ import { Layer } from "effect";
 import { RouterStack } from "effect/ui";
 import { AccountSessionHostLive } from "./app/AccountSessionHost";
 import { AccountApiLive } from "./account/AccountApi";
+import { NativeOfflineReaderStoreLive } from "./auth/NativeOfflineReaderStore";
+import { DownloadsLive } from "./downloads/Downloads";
 import { AppRoot } from "./app/AppRoot";
 import { AppRoute } from "./app/Routes";
 import { GuestReadingHostLive, SelectGuestStory } from "./app/GuestReadingHost";
@@ -34,6 +36,7 @@ const accountSessionLayer = Layer.merge(
   Layer.provide([
     NativeDeviceOwnerAuthenticationLive,
     NativeSelectedServerStoreLive,
+    NativeOfflineReaderStoreLive,
     discoveryLayer,
   ]),
 );
@@ -43,6 +46,15 @@ const savedServerLayer = RetrySavedServer.layer.pipe(
 );
 const readingLibraryLayer = ReadingLibraryLive.pipe(
   Layer.provide(NativeLibraryStoreLive),
+);
+const downloadsLayer = DownloadsLive.pipe(
+  Layer.provide([
+    accountSessionLayer,
+    readingLibraryLayer,
+    NativeDeviceOwnerAuthenticationLive,
+    NativeSelectedServerStoreLive,
+    NativeOfflineReaderStoreLive,
+  ]),
 );
 const guestReadingLayer = Layer.mergeAll(
   SelectGuestStory.layer.pipe(Layer.provideMerge(GuestReadingHostLive)),
@@ -59,6 +71,7 @@ NativeApp.register(
         telemetryLayer,
         CheckServer.layer.pipe(Layer.provide(discoveryLayer)),
         accountSessionLayer,
+        downloadsLayer,
         savedServerLayer,
         guestReadingLayer,
         NativeRouter.layer({

@@ -2,36 +2,134 @@ import { Linking } from "@effect/ui-native/kit";
 import { Effect, Schema, SubscriptionRef } from "effect";
 import { Command } from "effect/ui";
 import { AccountApi, type AccountApiError } from "../../account/AccountApi";
+import { Downloads } from "../../downloads/Downloads";
 import { ReadingAppearance } from "../../reader/appearance/ReadingAppearance";
 import { ReadingAppearanceSession } from "../../reader/appearance/ReadingAppearanceSession";
 import { articleBlocks } from "./ArticleContent";
 import { ArticleNote, Change, Mark } from "./ArticleData";
 import { Message } from "./ArticleMessage";
+import { Bootstrap, uuid } from "./ArticleSource";
 
-const optionalText = Schema.optionalKey(Schema.NullOr(Schema.String));
+const failedLoad = (message: string) =>
+  Message.Answered({ outcome: { _tag: "Failed", message } });
 
-const Bootstrap = Schema.NullOr(
-  Schema.Struct({
-    article: Schema.NullOr(
-      Schema.Struct({
-        title: Schema.String,
-        url: optionalText,
-        author: optionalText,
-        content: optionalText,
-        contentHtml: optionalText,
-        finishedAt: Schema.optionalKey(Schema.Finite),
-        bookUnitCount: Schema.optionalKey(Schema.Finite),
-      }),
+const downloadedArticle = (
+  downloads: Downloads["Service"],
+  articleId: string,
+  unitIndex: number | null,
+) =>
+  Effect.gen(function* () {
+    const found = yield* downloads.read(articleId, unitIndex);
+    if (found._tag === "Locked")
+      return Message.Answered({ outcome: { _tag: "Locked" } });
+    if (found._tag === "None")
+      return Message.Answered({
+        outcome: { _tag: "Unavailable", status: "offline" },
+      });
+    const { copy } = found;
+    return Message.Answered({
+      outcome: {
+        _tag: "Loaded",
+        article: {
+          title: copy.title,
+          author: copy.author ?? null,
+          blocks: copy.paragraphs.map((text, index) => ({
+            kind: "text" as const,
+            index,
+            text,
+            look: copy.looks[String(index)] ?? {
+              block: { _tag: "body" as const },
+              spans: [],
+              before: [],
+              after: [],
+            },
+          })),
+          unitIndex: found.unitIndex,
+          unitCount: found.unitCount,
+          unitTitle: copy.unitTitle ?? null,
+          finished: false,
+          loved: false,
+          marks: [],
+          notes: [],
+          resumeAt: 0,
+          percent: 0,
+          visitId: uuid(),
+          startedAt: Date.now(),
+          offline: true,
+        },
+        downloaded: true,
+        drafts: yield* downloads.drafts(articleId),
+      },
+    });
+  }).pipe(Effect.catch(({ message }) => Effect.succeed(failedLoad(message))));
+
+export class UnlockDownloads extends Command.Service<UnlockDownloads>()(
+  "Article.unlock",
+  {
+    success: Schema.Union([Message.cases.Retry, Message.cases.Answered]),
+    mode: "switch",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      Downloads,
+      (downloads) => () =>
+        downloads.unlock.pipe(
+          Effect.match({
+            onSuccess: () => Message.Retry(),
+            onFailure: ({ message }) => failedLoad(message),
+          }),
+        ),
     ),
-    isBook: Schema.Boolean,
-    unitIndex: Schema.NullOr(Schema.Finite),
-    unitTitle: Schema.NullOr(Schema.String),
-  }),
-);
+  );
+}
 
-function uuid() {
-  return "xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx".replace(/x/g, () =>
-    Math.floor(Math.random() * 16).toString(16),
+export class KeepDownload extends Command.Service<KeepDownload>()(
+  "Article.download",
+  {
+    args: { articleId: Schema.String, keep: Schema.Boolean },
+    success: Message.cases.Downloaded,
+    mode: "queue",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      Downloads,
+      (downloads) =>
+        ({ articleId, keep }) =>
+          (keep ? downloads.keep(articleId) : downloads.remove(articleId)).pipe(
+            Effect.match({
+              onSuccess: () => Message.Downloaded({ keep, problem: null }),
+              onFailure: ({ message }) =>
+                Message.Downloaded({ keep, problem: message }),
+            }),
+          ),
+    ),
+  );
+}
+
+export class KeepDraft extends Command.Service<KeepDraft>()("Article.draft", {
+  args: {
+    articleId: Schema.String,
+    unitIndex: Schema.NullOr(Schema.Finite),
+    paragraphIndex: Schema.Finite,
+    words: Schema.String,
+  },
+  success: Message.cases.DraftKept,
+  mode: "queue",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      Downloads,
+      (downloads) =>
+        ({ words, ...place }) =>
+          downloads.keepDraft(place, words).pipe(
+            Effect.match({
+              onSuccess: () => Message.DraftKept({ ok: true }),
+              onFailure: () => Message.DraftKept({ ok: false }),
+            }),
+          ),
+    ),
   );
 }
 
@@ -48,11 +146,13 @@ export class LoadArticle extends Command.Service<LoadArticle>()(
 ) {
   static readonly layer = this.toLayer(
     Effect.map(
-      AccountApi,
-      (api) =>
-        ({ articleId, unitIndex }) =>
-          Effect.gen(function* () {
+      Effect.all([AccountApi, Downloads]),
+      ([api, downloads]) =>
+        ({ articleId, unitIndex }) => {
+          const fromDevice = downloadedArticle(downloads, articleId, unitIndex);
+          return Effect.gen(function* () {
             const status = yield* api.start;
+            if (status === "offline") return yield* fromDevice;
             if (status !== "signed_in")
               return Message.Answered({
                 outcome: { _tag: "Unavailable", status },
@@ -141,18 +241,25 @@ export class LoadArticle extends Command.Service<LoadArticle>()(
                   percent: extras.place?.percent ?? 0,
                   visitId: uuid(),
                   startedAt: Date.now(),
+                  offline: false,
                 },
+                downloaded: yield* downloads.read(articleId, unit).pipe(
+                  Effect.map((found) => found._tag === "Copy"),
+                  Effect.orElseSucceed(() => false),
+                ),
+                drafts: yield* downloads
+                  .drafts(articleId)
+                  .pipe(Effect.orElseSucceed(() => ({}))),
               },
             });
           }).pipe(
-            Effect.catch(({ message }) =>
-              Effect.succeed(
-                Message.Answered({
-                  outcome: { _tag: "Failed", message },
-                }),
-              ),
+            Effect.catch((error) =>
+              error._tag === "Account.ApiError" && error.reason === "offline"
+                ? fromDevice
+                : Effect.succeed(failedLoad(error.message)),
             ),
-          ),
+          );
+        },
     ),
   );
 }

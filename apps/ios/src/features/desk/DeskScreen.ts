@@ -118,6 +118,7 @@ const Message = UiSchema.TaggedEnum({
   OpenSignIn: {},
   OpenServer: {},
   OpenDownloads: {},
+  OpenSaved: {},
   OpenAdd: {},
   OpenAsk: {},
   Retry: {},
@@ -432,6 +433,8 @@ const DeskView = Native.component({
       $.run(
         Router.push(AppRoute, AppRoute.GuestLibrary()).pipe(Command.asNoop),
       ),
+    OpenSaved: ($) =>
+      $.run(Router.push(AppRoute, AppRoute.Downloads()).pipe(Command.asNoop)),
     OpenAdd: ($) =>
       $.run(Router.push(AppRoute, AppRoute.AddLink()).pipe(Command.asNoop)),
     OpenAsk: ($) =>
@@ -446,6 +449,13 @@ const DeskView = Native.component({
         (item.minutes != null && item.minutes <= model.time),
     );
     const counts = model.counts;
+    const unreachable =
+      model.status === "offline" ||
+      (model.status === "signed_in" &&
+        (model.itemsProblem !== null || model.continueProblem !== null));
+    const saved = button(h, "Downloaded articles", Message.OpenSaved(), {
+      primary: unreachable,
+    });
     const continueDetail = (item: ContinueItem) => {
       const parts: Array<string> = [];
       if (item.part !== undefined) {
@@ -474,6 +484,7 @@ const DeskView = Native.component({
         model.status === "offline" &&
           alert(h, "Could not reach your server. Your downloads still work."),
         model.status === "offline" && button(h, "Try again", Message.Retry()),
+        unreachable && saved,
         model.status === "signed_in" && section(h, "Continue reading"),
         model.status === "signed_in" &&
           model.continueProblem !== null &&
@@ -615,6 +626,7 @@ const DeskView = Native.component({
           caption(h, "That is everything."),
         button(h, "Add", Message.OpenAdd()),
         button(h, "Ask your library", Message.OpenAsk()),
+        !unreachable && saved,
         button(h, "On this device", Message.OpenDownloads()),
       ),
     );

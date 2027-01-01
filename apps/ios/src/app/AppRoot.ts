@@ -40,6 +40,8 @@ import { DictionaryScreen } from "../features/room/DictionaryScreen";
 import { SourcesScreen } from "../features/settings/SourcesScreen";
 import { SettingsScreen } from "../features/settings/SettingsScreen";
 import { AppRoute } from "./Routes";
+import type { Downloads } from "../downloads/Downloads";
+import { DownloadsScreen } from "../features/downloads/DownloadsScreen";
 import { ServerScreen } from "./ServerScreen";
 import type { CheckServer, SelectServer } from "./ServerSelection";
 import type { RetrySavedServer, SavedServerHost } from "./SavedServerHost";
@@ -78,6 +80,7 @@ export const AppRoot = Native.component({
         | Router.Replace
         | Router.Back
         | AccountApi
+        | Downloads
         | CheckServer
         | SelectServer
         | SavedServerHost
@@ -117,6 +120,11 @@ export const AppRoot = Native.component({
             }),
           Shelves: () =>
             ShelvesScreen(screen, { key: "shelves", props: { canGoBack } }),
+          Downloads: () =>
+            DownloadsScreen(screen, {
+              key: "downloads",
+              props: { canGoBack, active },
+            }),
           AddLink: () =>
             AddLinkScreen(screen, { key: "addLink", props: { canGoBack } }),
           Article: ({ params: { articleId } }) =>

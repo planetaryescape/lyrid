@@ -1,0 +1,28 @@
+import { Schema } from "effect";
+
+const optionalText = Schema.optionalKey(Schema.NullOr(Schema.String));
+
+export const Bootstrap = Schema.NullOr(
+  Schema.Struct({
+    article: Schema.NullOr(
+      Schema.Struct({
+        title: Schema.String,
+        url: optionalText,
+        author: optionalText,
+        content: optionalText,
+        contentHtml: optionalText,
+        finishedAt: Schema.optionalKey(Schema.Finite),
+        bookUnitCount: Schema.optionalKey(Schema.Finite),
+      }),
+    ),
+    isBook: Schema.Boolean,
+    unitIndex: Schema.NullOr(Schema.Finite),
+    unitTitle: Schema.NullOr(Schema.String),
+  }),
+);
+
+export function uuid() {
+  return "xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx".replace(/x/g, () =>
+    Math.floor(Math.random() * 16).toString(16),
+  );
+}

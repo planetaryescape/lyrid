@@ -11,10 +11,16 @@ export const ArticleDestination = Schema.Literals([
   "share",
   "listen",
   "sign-in",
+  "downloads",
 ]);
 
 const Outcome = Schema.Union([
-  Schema.TaggedStruct("Loaded", { article: LoadedArticle }),
+  Schema.TaggedStruct("Loaded", {
+    article: LoadedArticle,
+    downloaded: Schema.Boolean,
+    drafts: Schema.Record(Schema.String, Schema.String),
+  }),
+  Schema.TaggedStruct("Locked", {}),
   Schema.TaggedStruct("Missing", {}),
   Schema.TaggedStruct("Unavailable", { status: AccountStatus }),
   Schema.TaggedStruct("Failed", { message: Schema.String }),
@@ -42,6 +48,10 @@ export const Message = UiSchema.TaggedEnum({
   Turned: { unitIndex: Schema.Finite },
   Opened: { index: Schema.Finite },
   Closed: {},
+  Unlock: {},
+  Download: { keep: Schema.Boolean },
+  Downloaded: { keep: Schema.Boolean, problem: Schema.NullOr(Schema.String) },
+  DraftKept: { ok: Schema.Boolean },
   Typed: { words: Schema.String },
   Highlight: {},
   Clear: {},
