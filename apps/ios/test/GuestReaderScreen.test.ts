@@ -299,7 +299,20 @@ describe("GuestReaderScreen (Scene)", () => {
           )
           .resolve(AccessibilityInfo.Announce, undefined)
           .expect(Locator.testId("guest-reader-error-title"))
-          .toHaveText("This article didn’t open")
+          .toHaveText("This article didn’t open");
+
+        // Header and recovery buttons carry explicit dark ink tint for iOS Dark Mode legibility on paper.
+        expect(
+          scene.get(Locator.testId("guest-reader-back")).props?.tintColor,
+        ).toBe("#252b22");
+        expect(
+          scene.get(Locator.testId("guest-reader-retry")).props?.tintColor,
+        ).toBe("#252b22");
+        expect(
+          scene.get(Locator.testId("guest-reader-error-back")).props?.tintColor,
+        ).toBe("#252b22");
+
+        scene
           .fire(Locator.testId("guest-reader-retry"), "activate", {})
           .expectExact(
             LoadGuestDocument.make({
@@ -431,7 +444,18 @@ describe("GuestReaderScreen (Scene)", () => {
             },
           )
           .expect(Locator.testId("guest-reader-selection-excerpt"))
-          .toHaveText("clear 👋 water")
+          .toHaveText("clear 👋 water");
+
+        expect(
+          scene.get(Locator.testId("guest-reader-selection-open-margin")).props
+            ?.tintColor,
+        ).toBe("#252b22");
+        expect(
+          scene.get(Locator.testId("guest-reader-selection-clear")).props
+            ?.tintColor,
+        ).toBe("#252b22");
+
+        scene
           .fire(
             Locator.testId("guest-reader-selection-open-margin"),
             "activate",

@@ -35,6 +35,7 @@ import { MarginNoteEditor } from "./MarginNoteEditor";
 import { isValidUtf16Range, ParagraphView, SafeLinkUrl } from "./ParagraphView";
 
 const FONT_SIZE = 18;
+const PAPER_INK = "#252b22";
 const LIST_ITEM_ESTIMATE = 72;
 const LIST_INITIAL_COUNT = 16;
 const LIST_OVERSCAN = 4;
@@ -606,6 +607,7 @@ function renderSelectionBar(
           Button(h, {
             props: {
               label: "Margin note",
+              tint: PAPER_INK,
               accessibilityLabel: "Open margin note for selected passage",
             },
             onActivate: Message.SelectionOpenMarginPressed(),
@@ -614,6 +616,7 @@ function renderSelectionBar(
             props: {
               label: "Clear",
               bezel: "plain",
+              tint: PAPER_INK,
               accessibilityLabel: "Clear selection",
             },
             onActivate: Message.SelectionCleared(),
@@ -633,6 +636,7 @@ function renderRecoveryActions(
       Button(h, {
         props: {
           label: retrying ? "Trying again…" : "Try again",
+          tint: PAPER_INK,
           disabled: retrying,
         },
         onActivate: Message.RetryLoad(),
@@ -642,6 +646,7 @@ function renderRecoveryActions(
           props: {
             label: "Back to downloads",
             bezel: "plain",
+            tint: PAPER_INK,
           },
           onActivate: Message.HeaderBackPressed(),
         }).prop("testID", "guest-reader-error-back"),
@@ -1131,6 +1136,7 @@ export const GuestReaderScreen = ReaderDefinition.make({
                 props: {
                   label: "Downloads",
                   bezel: "plain",
+                  tint: PAPER_INK,
                   accessibilityLabel: "Back to downloads",
                 },
                 onActivate: Message.HeaderBackPressed(),

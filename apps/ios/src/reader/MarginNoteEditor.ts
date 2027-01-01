@@ -26,6 +26,8 @@ import {
   saveMarginNoteResultFields,
 } from "./MarginNoteCommand";
 
+const PAPER_INK = "#252b22";
+
 const INPUT_STYLE = {
   minHeight: 120,
   padding: 14,
@@ -624,6 +626,7 @@ const renderLoadedView = EditorDefinition.fragment(
         .prop("accessibilityState", { busy: isBusy })
         .prop("value", Redacted.value(phase.draftText))
         .prop("placeholder", "Write a margin note")
+        .prop("placeholderTextColor", "#5e6659")
         .prop("multiline", true)
         .prop("autoCapitalize", "sentences")
         .prop("autoCorrect", true)
@@ -688,7 +691,11 @@ const renderLoadedView = EditorDefinition.fragment(
               .children(discardPrompt),
             h.view.style(BUTTON_ROW_STYLE).children(
               Button(h, {
-                props: { label: "Keep writing", bezel: "plain" },
+                props: {
+                  label: "Keep writing",
+                  bezel: "plain",
+                  tint: PAPER_INK,
+                },
                 onActivate: Message.KeepEditing(),
               }).prop("testID", "margin-note-keep-editing"),
               Button(h, {
@@ -702,6 +709,7 @@ const renderLoadedView = EditorDefinition.fragment(
           Button(h, {
             props: {
               label: "Keep my draft",
+              tint: PAPER_INK,
               accessibilityLabel: "Save my draft over the saved note",
             },
             onActivate: Message.SaveRequested(),
@@ -711,6 +719,7 @@ const renderLoadedView = EditorDefinition.fragment(
             props: {
               label: "Use saved version",
               bezel: "plain",
+              tint: PAPER_INK,
               accessibilityLabel: "Use saved version on device",
             },
             onActivate: Message.UseSavedVersion(),
@@ -719,6 +728,7 @@ const renderLoadedView = EditorDefinition.fragment(
           Button(h, {
             props: {
               label: "Retry",
+              tint: PAPER_INK,
               accessibilityLabel: "Retry saving margin note",
             },
             onActivate: Message.SaveRequested(),
@@ -728,6 +738,7 @@ const renderLoadedView = EditorDefinition.fragment(
           Button(h, {
             props: {
               label: saveLabel,
+              tint: PAPER_INK,
               accessibilityLabel: saveA11yLabel,
               disabled: !canSaveNow,
             },
@@ -737,6 +748,7 @@ const renderLoadedView = EditorDefinition.fragment(
           props: {
             label: isClosing ? "Saving…" : "Close",
             bezel: "plain",
+            tint: PAPER_INK,
             accessibilityLabel: isClosing
               ? "Saving margin note before closing"
               : "Close margin note",
@@ -1381,6 +1393,7 @@ export const MarginNoteEditor = EditorDefinition.make({
                       Button(h, {
                         props: {
                           label: "Retry",
+                          tint: PAPER_INK,
                           accessibilityLabel: "Retry opening margin note",
                         },
                         onActivate: Message.RetryLoad(),
@@ -1389,6 +1402,7 @@ export const MarginNoteEditor = EditorDefinition.make({
                         props: {
                           label: "Close",
                           bezel: "plain",
+                          tint: PAPER_INK,
                           accessibilityLabel: "Close margin note",
                         },
                         onActivate: Message.CloseRequested(),
