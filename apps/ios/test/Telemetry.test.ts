@@ -33,6 +33,7 @@ import {
   Option,
   Redacted,
   Schema,
+  Struct,
 } from "effect";
 import {
   HttpClient,
@@ -68,6 +69,22 @@ import {
   PrivateIdentityTransport,
   ReaderIdentityLayer,
 } from "../src/identity/ReaderIdentity";
+import { LocalAccountKey } from "../src/library/AccountKey";
+import {
+  LibraryPersistence,
+  LibraryPersistenceError,
+  StoreRevision,
+} from "../src/library/LibraryPersistence";
+import {
+  ReadingLibrary,
+  ReadingLibraryLive,
+} from "../src/library/ReadingLibrary";
+import {
+  decodeStory,
+  encodeStoredStoryRow,
+  type EncodedStoredStoryRow,
+} from "../src/story/StoryCodec";
+import { StoryId } from "../src/story/SwiftPrimitives";
 
 class ProviderFailure extends Schema.TaggedError<
   ProviderFailure,
@@ -188,6 +205,142 @@ function captureOtlp<A, E>(effect: Effect.Effect<A, E>) {
     return deliveries;
   });
 }
+
+it.live(
+  "exports the five real account library operations without account or story contents",
+  () =>
+    Effect.gen(function* () {
+      const account = LocalAccountKey.make("synthetic-private-account");
+      const storyId = StoryId.make("AF123456-1234-4123-8123-123456789ABC");
+      const missingId = StoryId.make("BF123456-1234-4123-8123-123456789ABC");
+      const story = yield* decodeStory(
+        JSON.stringify({
+          id: storyId,
+          accountID: account,
+          remoteID: "private-remote-identity",
+          title: "synthetic-private-library-title",
+          paragraphs: ["synthetic-private-library-paragraph"],
+          notes: {},
+          marks: [],
+          position: 0,
+          audioPosition: 0,
+          favorite: false,
+          finished: false,
+          summary: "",
+          url: "https://synthetic-private-library.example.test/story",
+        }),
+      );
+      let rows: Array<EncodedStoredStoryRow> = [
+        yield* encodeStoredStoryRow(story, 17),
+        yield* encodeStoredStoryRow(
+          Struct.assign(story, {
+            id: missingId,
+            title: "synthetic-private-hidden-twin-title",
+            notes: { "0": "synthetic-private-hidden-twin-note" },
+          }),
+          9,
+        ),
+      ];
+      let revision = StoreRevision.make(1);
+      let refuseCommit = false;
+      const persistence = Layer.succeed(
+        LibraryPersistence,
+        LibraryPersistence.of({
+          read: Effect.sync(() => ({
+            _tag: "sqlite" as const,
+            userVersion: 1,
+            revision,
+            rows,
+          })),
+          commit: (request) =>
+            Effect.gen(function* () {
+              if (refuseCommit)
+                return yield* new LibraryPersistenceError({
+                  reason: "unavailable",
+                });
+              expect(request.expectedRevision).toBe(revision);
+              const updates = new Map(request.rows.map((row) => [row.id, row]));
+              rows = rows.map((row) => updates.get(row.id) ?? row);
+              revision = StoreRevision.make(revision + 1);
+              return { revision };
+            }),
+        }),
+      );
+      const deliveries = yield* captureOtlp(
+        Effect.gen(function* () {
+          const library = yield* ReadingLibrary;
+          yield* library.activate(account);
+          expect((yield* library.listAccount(account)).stories).toHaveLength(1);
+          const document = yield* library.openAccount(account, storyId);
+          expect(
+            (yield* Effect.flip(library.openAccount(account, missingId)))._tag,
+          ).toBe("Library.StoryNotFound");
+          const input = {
+            storyId,
+            paragraphIndex: 0,
+            expectedGeneration: document.generation,
+            expectedAccountEpoch: document.accountEpoch,
+            text: "synthetic-private-library-note",
+          };
+          expect((yield* library.saveAccountNote(account, input))._tag).toBe(
+            "SavedOnDevice",
+          );
+          expect(
+            (yield* Effect.flip(library.saveAccountNote(account, input)))._tag,
+          ).toBe("Library.PersistenceError");
+          expect(yield* library.unsentChanges(account)).toMatchObject({
+            storyCount: 2,
+            hiddenTwinCount: 1,
+          });
+          const updated = yield* library.openAccount(account, storyId);
+          refuseCommit = true;
+          expect(
+            yield* Effect.flip(
+              library.saveAccountNote(account, {
+                ...input,
+                expectedGeneration: updated.generation,
+                text: "synthetic-private-rejected-note",
+              }),
+            ),
+          ).toMatchObject({ reason: "unavailable" });
+          yield* library.activate(null);
+          expect(
+            (yield* Effect.flip(library.listAccount(account))).reason,
+          ).toBe("stale_commit");
+        }).pipe(
+          Effect.provide(ReadingLibraryLive.pipe(Layer.provide(persistence))),
+        ),
+      );
+      const names = exportedSpans(deliveries).map((span) => span.name);
+      for (const name of [
+        "activate",
+        "listAccount",
+        "openAccount",
+        "saveAccountNote",
+        "unsentChanges",
+      ]) {
+        expect(names).toContain(`ReadingLibrary.${name}`);
+      }
+      expect(
+        names.filter((name) => name === "ReadingLibrary.saveAccountNote"),
+      ).toHaveLength(3);
+      const payload = JSON.stringify(deliveries);
+      for (const secret of [
+        account,
+        storyId,
+        missingId,
+        "private-remote-identity",
+        "synthetic-private-library-title",
+        "synthetic-private-library-paragraph",
+        "synthetic-private-library-note",
+        "synthetic-private-rejected-note",
+        "synthetic-private-library.example.test",
+        "synthetic-private-hidden-twin-title",
+        "synthetic-private-hidden-twin-note",
+      ])
+        expect(payload).not.toContain(secret);
+    }).pipe(Effect.scoped),
+);
 
 it.live("exports fixed native auth spans without native failure details", () =>
   Effect.gen(function* () {

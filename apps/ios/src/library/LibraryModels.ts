@@ -112,6 +112,43 @@ export interface SaveNoteInput extends Schema.Schema.Type<
   typeof SaveNoteInput
 > {}
 
+export const AccountEpoch = NonNegativeInt.pipe(Schema.brand("AccountEpoch"));
+export type AccountEpoch = typeof AccountEpoch.Type;
+
+export const AccountLibrarySnapshot = Schema.Struct({
+  ...GuestLibrarySnapshot.fields,
+  accountEpoch: AccountEpoch,
+});
+export interface AccountLibrarySnapshot extends Schema.Schema.Type<
+  typeof AccountLibrarySnapshot
+> {}
+
+export const AccountStoryDocument = Schema.Struct({
+  ...GuestStoryDocument.fields,
+  accountEpoch: AccountEpoch,
+});
+export interface AccountStoryDocument extends Schema.Schema.Type<
+  typeof AccountStoryDocument
+> {}
+
+export const SaveAccountNoteInput = Schema.Struct({
+  ...SaveNoteInput.fields,
+  expectedAccountEpoch: AccountEpoch,
+});
+export interface SaveAccountNoteInput extends Schema.Schema.Type<
+  typeof SaveAccountNoteInput
+> {}
+
+export const UnsentLibraryChanges = Schema.Struct({
+  revision: StoreRevision,
+  accountEpoch: AccountEpoch,
+  storyCount: NonNegativeInt,
+  hiddenTwinCount: NonNegativeInt,
+});
+export interface UnsentLibraryChanges extends Schema.Schema.Type<
+  typeof UnsentLibraryChanges
+> {}
+
 /** Truthful local durability acknowledgement returned only after persistence commits. */
 export const LocalSave = Schema.TaggedStruct("SavedOnDevice", {
   revision: StoreRevision,

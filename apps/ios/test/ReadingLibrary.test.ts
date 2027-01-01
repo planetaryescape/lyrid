@@ -26,6 +26,13 @@ import {
   type Story,
 } from "../src/story/StoryCodec";
 import { StoryId, SwiftUuid } from "../src/story/SwiftPrimitives";
+import { LocalAccountKey, localAccountKey } from "../src/library/AccountKey";
+import {
+  DEFAULT_SERVER_ORIGIN,
+  parseServerOrigin,
+} from "../src/discovery/ServerOrigin";
+import { ReaderId } from "../src/identity/ReaderModels";
+import { Result } from "effect";
 
 const SWIFT_FIXTURE_PATH = resolve(
   process.cwd(),
@@ -40,6 +47,9 @@ const MINIMAL_GUEST_ID = StoryId.make("0A1B2C3D-4E5F-4678-9ABC-DEF012345678");
 const FERRY_GUEST_ID = StoryId.make("9B1DEB4D-3B7D-4BAD-9BDD-2B0D7B3DCB6D");
 const ACCOUNT_STORY_ID = StoryId.make("B1234567-89AB-4CDE-8F01-23456789ABCD");
 const ACCOUNT_TWIN_ID = StoryId.make("C2345678-9ABC-4DEF-8012-3456789ABCDE");
+const OTHER_READER_STORY_ID = StoryId.make(
+  "D3456789-ABCD-4EF0-8123-456789ABCDEF",
+);
 const UNKNOWN_STORY_ID = StoryId.make("FFFFFFFF-FFFF-4FFF-8FFF-FFFFFFFFFFFF");
 
 interface FakeCommitHook {
@@ -63,6 +73,7 @@ interface InMemoryLibraryStore {
   readonly bumpRevisionExternally: () => StoreRevision;
   readonly setNextReadHook: (hook: FakeCommitHook | undefined) => void;
   readonly setNextCommitHook: (hook: FakeCommitHook | undefined) => void;
+  readonly loseNextAcknowledgement: () => void;
 }
 
 function makeInMemoryLibraryStore(
@@ -78,6 +89,7 @@ function makeInMemoryLibraryStore(
   let commitRevisionOverride: number | undefined = undefined;
   let nextReadHook: FakeCommitHook | undefined = undefined;
   let nextCommitHook: FakeCommitHook | undefined = undefined;
+  let loseAcknowledgement = false;
 
   const storedRows = new Map<string, PersistedStoryRow>();
   if (initial._tag === "sqlite") {
@@ -205,6 +217,10 @@ function makeInMemoryLibraryStore(
     if (commitRevisionOverride === undefined) {
       currentRevision = reportedRevision;
     }
+    if (loseAcknowledgement) {
+      loseAcknowledgement = false;
+      return yield* new LibraryPersistenceError({ reason: "unavailable" });
+    }
     return { revision: reportedRevision };
   });
 
@@ -240,6 +256,9 @@ function makeInMemoryLibraryStore(
     setNextCommitHook: (hook) => {
       nextCommitHook = hook;
     },
+    loseNextAcknowledgement: () => {
+      loseAcknowledgement = true;
+    },
   };
 }
 
@@ -274,6 +293,421 @@ const runWithStore = <A, E>(
   effect.pipe(
     Effect.provide(ReadingLibraryLive.pipe(Layer.provide(store.layer))),
   );
+
+const accountFixture = Effect.gen(function* () {
+  const custom = yield* parseServerOrigin("https://library.example.test:8443");
+  const reader = ReaderId.make("synthetic-reader");
+  const account = Result.getOrThrow(
+    localAccountKey(DEFAULT_SERVER_ORIGIN, reader),
+  );
+  const other = Result.getOrThrow(localAccountKey(custom, reader));
+  const otherReader = Result.getOrThrow(
+    localAccountKey(
+      DEFAULT_SERVER_ORIGIN,
+      ReaderId.make("another-synthetic-reader"),
+    ),
+  );
+  const [, guestWire, accountWire] = FIXTURE_WIRE;
+  const rows: Array<PersistedStoryRow> = [];
+  for (const [wire, rank] of [
+    [guestWire, 100],
+    [{ ...accountWire, accountID: account, parted: false }, 70],
+    [
+      {
+        ...accountWire,
+        id: ACCOUNT_TWIN_ID,
+        accountID: account,
+        parted: false,
+        title: "hidden twin private title",
+      },
+      60,
+    ],
+    [
+      { ...accountWire, id: UNKNOWN_STORY_ID, accountID: other, parted: false },
+      80,
+    ],
+    [
+      {
+        ...accountWire,
+        id: OTHER_READER_STORY_ID,
+        accountID: otherReader,
+        parted: false,
+      },
+      90,
+    ],
+  ] as const) {
+    const story = yield* decodeStory(JSON.stringify(wire));
+    const row = yield* encodeStoredStoryRow(story, rank);
+    rows.push({ ...row, id: row.id.toLowerCase() });
+  }
+  const store = makeInMemoryLibraryStore({
+    _tag: "sqlite",
+    userVersion: 1,
+    revision: StoreRevision.make(3),
+    rows,
+  });
+  return { account, other, otherReader, store, originalRows: rows };
+});
+
+describe("account ReadingLibrary", () => {
+  it.effect(
+    "isolates servers and readers, hides twins, and preserves every untouched row byte",
+    () =>
+      Effect.gen(function* () {
+        const { account, other, otherReader, store, originalRows } =
+          yield* accountFixture;
+        yield* runWithStore(
+          store,
+          Effect.gen(function* () {
+            const library = yield* ReadingLibrary;
+            expect(
+              (yield* Effect.flip(library.listAccount(account))).reason,
+            ).toBe("stale_commit");
+            yield* library.activate(account);
+            expect(
+              (yield* library.list).stories.map((story) => story.id),
+            ).toEqual([FERRY_GUEST_ID]);
+            const listed = yield* library.listAccount(account);
+            expect(
+              listed.stories.map((story) => [story.id, story.rank]),
+            ).toEqual([[ACCOUNT_STORY_ID, 70]]);
+            expect(JSON.stringify(listed)).not.toContain(
+              "hidden twin private title",
+            );
+            for (const id of [
+              ACCOUNT_TWIN_ID,
+              UNKNOWN_STORY_ID,
+              FERRY_GUEST_ID,
+              OTHER_READER_STORY_ID,
+            ]) {
+              expect(
+                (yield* Effect.flip(library.openAccount(account, id)))._tag,
+              ).toBe("Library.StoryNotFound");
+            }
+            const document = yield* library.openAccount(
+              account,
+              ACCOUNT_STORY_ID,
+            );
+            const before = yield* library.unsentChanges(account);
+            expect(before.storyCount).toBe(2);
+            expect(before.hiddenTwinCount).toBe(1);
+            expect(Object.keys(before).sort()).toEqual([
+              "accountEpoch",
+              "hiddenTwinCount",
+              "revision",
+              "storyCount",
+            ]);
+            const saved = yield* library.saveAccountNote(account, {
+              storyId: document.id,
+              paragraphIndex: 0,
+              expectedGeneration: document.generation,
+              expectedAccountEpoch: document.accountEpoch,
+              text: "private local account note",
+            });
+            expect(saved._tag).toBe("SavedOnDevice");
+            expect(saved.revision).toBe(4);
+            const request = store.commits[0];
+            expect(request?._tag).toBe("upsert");
+            expect(request?.rows.map((row) => [row.id, row.rank])).toEqual([
+              [ACCOUNT_STORY_ID.toLowerCase(), 70],
+            ]);
+            for (const row of originalRows) {
+              if (row.id === ACCOUNT_STORY_ID.toLowerCase()) continue;
+              expect(store.rows().get(row.id)).toEqual(row);
+            }
+            const guest = yield* library.open(FERRY_GUEST_ID);
+            expect(
+              (yield* library.saveNote({
+                storyId: guest.id,
+                paragraphIndex: 0,
+                expectedGeneration: guest.generation,
+                text: "guest stays guest",
+              })).revision,
+            ).toBe(5);
+            expect(store.commits[1]?.expectedRevision).toBe(4);
+            const persistedAccount = store
+              .rows()
+              .get(ACCOUNT_STORY_ID.toLowerCase());
+            expect(persistedAccount).toBeDefined();
+            if (persistedAccount !== undefined) {
+              const updated = yield* decodeStory(persistedAccount.body);
+              const original = yield* decodeStory(
+                originalRows[1]?.body ?? new Uint8Array(),
+              );
+              expect(updated).toEqual({
+                ...original,
+                notes: { ...original.notes, "0": "private local account note" },
+              });
+            }
+            yield* library.activate(otherReader);
+            expect(
+              (yield* library.listAccount(otherReader)).stories.map(
+                (story) => story.id,
+              ),
+            ).toEqual([OTHER_READER_STORY_ID]);
+            yield* library.activate(other);
+            expect(
+              (yield* library.listAccount(other)).stories.map(
+                (story) => story.id,
+              ),
+            ).toEqual([UNKNOWN_STORY_ID]);
+            expect(
+              (yield* Effect.flip(library.openAccount(other, ACCOUNT_STORY_ID)))
+                ._tag,
+            ).toBe("Library.StoryNotFound");
+            yield* library.activate(null);
+            expect((yield* library.list).stories).toHaveLength(1);
+            yield* library.activate(account);
+            expect(
+              yield* Effect.flip(
+                library.saveAccountNote(account, {
+                  storyId: document.id,
+                  paragraphIndex: 0,
+                  expectedGeneration: saved.generation,
+                  expectedAccountEpoch: document.accountEpoch,
+                  text: "stale document",
+                }),
+              ),
+            ).toMatchObject({ reason: "stale_commit" });
+            yield* library.reload;
+            expect(
+              (yield* library.openAccount(account, document.id)).notes["0"],
+            ).toBe("private local account note");
+            expect(store.commits).toHaveLength(2);
+          }),
+        );
+      }),
+  );
+
+  it.effect(
+    "rejects logical ID collisions before any account content is exposed or rewritten",
+    () =>
+      Effect.gen(function* () {
+        const { account, originalRows } = yield* accountFixture;
+        const row = originalRows[1];
+        expect(row).toBeDefined();
+        if (row === undefined) return;
+        const store = makeInMemoryLibraryStore({
+          _tag: "sqlite",
+          userVersion: 1,
+          revision: StoreRevision.make(3),
+          rows: [
+            ...originalRows,
+            { ...row, id: row.id.toUpperCase(), rank: 1 },
+          ],
+        });
+        yield* runWithStore(
+          store,
+          Effect.gen(function* () {
+            const library = yield* ReadingLibrary;
+            yield* library.activate(account);
+            expect(
+              (yield* Effect.flip(library.listAccount(account))).reason,
+            ).toBe("corrupt");
+            expect(
+              yield* Effect.flip(
+                library.openAccount(account, ACCOUNT_STORY_ID),
+              ),
+            ).toMatchObject({ reason: "corrupt" });
+            expect(store.commits).toHaveLength(0);
+            expect(Array.from(store.rows().values())).toEqual([
+              ...originalRows,
+              { ...row, id: row.id.toUpperCase(), rank: 1 },
+            ]);
+          }),
+        );
+      }),
+  );
+
+  it.effect(
+    "counts clean, parted and unsent copies without exposing their contents",
+    () =>
+      Effect.gen(function* () {
+        const account = LocalAccountKey.make("synthetic-account");
+        const rows = yield* Effect.forEach(
+          [
+            { id: MINIMAL_GUEST_ID, remoteID: "clean" },
+            {
+              id: ACCOUNT_STORY_ID,
+              remoteID: "parted",
+              parted: true,
+              notes: { "0": "private parted draft" },
+            },
+            { id: ACCOUNT_TWIN_ID, remoteID: "marked", marks: [0] },
+          ],
+          (wire) =>
+            Effect.gen(function* () {
+              const story = yield* decodeStory(
+                JSON.stringify({
+                  ...FIXTURE_WIRE[0],
+                  ...wire,
+                  accountID: account,
+                }),
+              );
+              return yield* encodeStoredStoryRow(story, 1);
+            }),
+        );
+        const store = makeInMemoryLibraryStore({
+          _tag: "sqlite",
+          userVersion: 1,
+          revision: StoreRevision.make(1),
+          rows,
+        });
+        yield* runWithStore(
+          store,
+          Effect.gen(function* () {
+            const library = yield* ReadingLibrary;
+            yield* library.activate(account);
+            expect((yield* library.listAccount(account)).stories).toHaveLength(
+              3,
+            );
+            expect(yield* library.unsentChanges(account)).toMatchObject({
+              storyCount: 2,
+              hiddenTwinCount: 0,
+            });
+          }),
+        );
+      }),
+  );
+
+  it.effect(
+    "rejects queued and in-flight reads after an account switches away and back",
+    () =>
+      Effect.gen(function* () {
+        const { account, other, store } = yield* accountFixture;
+        const entered = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        store.setNextReadHook({ entered, release });
+        yield* runWithStore(
+          store,
+          Effect.gen(function* () {
+            const library = yield* ReadingLibrary;
+            yield* library.activate(account);
+            const reading = yield* library
+              .openAccount(account, ACCOUNT_STORY_ID)
+              .pipe(Effect.result, Effect.forkChild);
+            yield* Deferred.await(entered);
+            const queued = yield* library
+              .listAccount(account)
+              .pipe(Effect.result, Effect.forkChild);
+            yield* Effect.yieldNow;
+            yield* library.activate(other);
+            yield* library.activate(account);
+            yield* Deferred.succeed(release, undefined);
+            for (const result of [
+              yield* Fiber.join(reading),
+              yield* Fiber.join(queued),
+            ]) {
+              expect(result).toMatchObject({
+                _tag: "Failure",
+                failure: { reason: "stale_commit" },
+              });
+            }
+            expect((yield* library.listAccount(account)).stories).toHaveLength(
+              1,
+            );
+            expect(store.commits).toHaveLength(0);
+          }),
+        );
+      }),
+  );
+
+  it.effect(
+    "rechecks queued writes under the lock and refuses a stale in-flight acknowledgement",
+    () =>
+      Effect.gen(function* () {
+        const { account, other, store } = yield* accountFixture;
+        const entered = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        yield* runWithStore(
+          store,
+          Effect.gen(function* () {
+            const library = yield* ReadingLibrary;
+            yield* library.activate(account);
+            const document = yield* library.openAccount(
+              account,
+              ACCOUNT_STORY_ID,
+            );
+            store.setNextCommitHook({ entered, release });
+            const save = (text: string) =>
+              library.saveAccountNote(account, {
+                storyId: document.id,
+                paragraphIndex: 0,
+                expectedGeneration: document.generation,
+                expectedAccountEpoch: document.accountEpoch,
+                text,
+              });
+            const writing = yield* save(
+              "committed before switch acknowledgement",
+            ).pipe(Effect.result, Effect.forkChild);
+            yield* Deferred.await(entered);
+            const queued = yield* save("must never be written").pipe(
+              Effect.result,
+              Effect.forkChild,
+            );
+            yield* Effect.yieldNow;
+            yield* library.activate(other);
+            yield* Deferred.succeed(release, undefined);
+            for (const fiber of [writing, queued]) {
+              const result = yield* Fiber.join(fiber);
+              expect(result).toMatchObject({
+                _tag: "Failure",
+                failure: { reason: "stale_commit" },
+              });
+            }
+            expect(store.commits).toHaveLength(1);
+            yield* library.activate(account);
+            expect(
+              (yield* library.openAccount(account, document.id)).notes["0"],
+            ).toBe("committed before switch acknowledgement");
+          }),
+        );
+      }),
+  );
+
+  it.effect(
+    "requires reload after an ambiguous commit and recovers the actual durable note",
+    () =>
+      Effect.gen(function* () {
+        const { account, store } = yield* accountFixture;
+        yield* runWithStore(
+          store,
+          Effect.gen(function* () {
+            const library = yield* ReadingLibrary;
+            yield* library.activate(account);
+            const document = yield* library.openAccount(
+              account,
+              ACCOUNT_STORY_ID,
+            );
+            store.loseNextAcknowledgement();
+            const input = {
+              storyId: document.id,
+              paragraphIndex: 0,
+              expectedGeneration: document.generation,
+              expectedAccountEpoch: document.accountEpoch,
+              text: "durable without acknowledgement",
+            };
+            expect(
+              yield* Effect.flip(library.saveAccountNote(account, input)),
+            ).toMatchObject({ reason: "unavailable" });
+            expect(
+              (yield* Effect.flip(library.openAccount(account, document.id)))
+                ._tag,
+            ).toBe("Library.PersistenceError");
+            yield* Effect.flip(library.saveAccountNote(account, input));
+            expect(store.commits).toHaveLength(1);
+            yield* library.reload;
+            const recovered = yield* library.openAccount(account, document.id);
+            expect(recovered.notes["0"]).toBe(input.text);
+            expect(recovered.generation).toBe(4);
+            expect(
+              yield* Effect.flip(library.saveAccountNote(account, input)),
+            ).toMatchObject({ reason: "stale_commit" });
+          }),
+        );
+      }),
+  );
+});
 
 describe("ReadingLibrary", () => {
   it.effect(
