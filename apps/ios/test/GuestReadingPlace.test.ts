@@ -71,6 +71,19 @@ it.each([
   },
 );
 
+it.each([
+  { savedPosition: 20, startAt: 4 },
+  { savedPosition: 20, startAt: 0 },
+  { savedPosition: 0, startAt: 20 },
+])(
+  "omits stale or duplicate opening history for $savedPosition to $startAt",
+  (input) => {
+    const place = openGuestReadingPlace({ paragraphCount: 10, ...input });
+    expect(place.trail).toEqual([]);
+    expect(backGuestReadingPlace(place)).toBe(place);
+  },
+);
+
 it("distinguishes header placement from paragraph zero but records their departure as zero", () => {
   const opened = openGuestReadingPlace({
     paragraphCount: 10,
@@ -95,6 +108,12 @@ it("keeps footer targets distinct from the final paragraph and allows an empty d
     target: 4,
     trail: [3],
   });
+  const fromFooter = openGuestReadingPlace({
+    paragraphCount: 4,
+    savedPosition: 4,
+    startAt: 1,
+  });
+  expect(backGuestReadingPlace(fromFooter)).toEqual({ target: 4, trail: [] });
   const empty = openGuestReadingPlace({
     paragraphCount: 0,
     savedPosition: 0,

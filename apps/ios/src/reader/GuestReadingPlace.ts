@@ -17,7 +17,9 @@ export function openGuestReadingPlace({
   return {
     target: startAt === undefined && position === 0 ? -1 : position,
     trail:
-      startAt !== undefined && start !== savedPosition ? [savedPosition] : [],
+      savedPosition <= paragraphCount && position !== savedPosition
+        ? [savedPosition]
+        : [],
   };
 }
 
