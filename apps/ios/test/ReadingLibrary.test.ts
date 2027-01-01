@@ -1,10 +1,22 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "@effect/vitest";
-import { Deferred, Effect, Fiber, Layer, Match, Schema, Stream } from "effect";
 import {
+  Deferred,
+  Effect,
+  Fiber,
+  Layer,
+  Match,
+  Ref,
+  Schema,
+  Stream,
+  Struct,
+} from "effect";
+import {
+  type AccountStoryDocument,
   type LibraryEvent,
   LibraryInvalidAnchor,
+  type PrepareAccountParagraphNoteInput,
   StoryGeneration,
 } from "../src/library/LibraryModels";
 import {
@@ -25,7 +37,7 @@ import {
   encodeStoredStoryRow,
   type Story,
 } from "../src/story/StoryCodec";
-import { StoryId, SwiftUuid } from "../src/story/SwiftPrimitives";
+import { StoryId, SwiftUuid, UnixMillis } from "../src/story/SwiftPrimitives";
 import { LocalAccountKey, localAccountKey } from "../src/library/AccountKey";
 import {
   DEFAULT_SERVER_ORIGIN,
@@ -347,6 +359,679 @@ const accountFixture = Effect.gen(function* () {
     rows,
   });
   return { account, other, otherReader, store, originalRows: rows };
+});
+
+const NOTE_SCOPE = {
+  articleId: "000000000000000000010024articles",
+  unitIndex: 0,
+  unitKey: "unit-0-rev-1",
+};
+const NOTE_KEY = SwiftUuid.make("abcdefab-1234-4234-8234-123456789abc");
+const NEXT_NOTE_KEY = SwiftUuid.make("FEDCBAFE-5678-4678-8678-987654321ABC");
+
+function preparationInput(
+  document: AccountStoryDocument,
+): PrepareAccountParagraphNoteInput {
+  return {
+    storyId: document.id,
+    paragraphIndex: 0,
+    expectedGeneration: document.generation,
+    expectedAccountEpoch: document.accountEpoch,
+    scope: NOTE_SCOPE,
+    rows: [],
+    nextKey: NOTE_KEY,
+  };
+}
+
+function storedAccountStory(store: InMemoryLibraryStore) {
+  return decodeStory(
+    store.rows().get(ACCOUNT_STORY_ID.toLowerCase())?.body ?? new Uint8Array(),
+  );
+}
+
+function activateWithNote(account: LocalAccountKey, text: string) {
+  return Effect.gen(function* () {
+    const library = yield* ReadingLibrary;
+    yield* library.activate(account);
+    const original = yield* library.openAccount(account, ACCOUNT_STORY_ID);
+    yield* library.saveAccountNote(account, {
+      ...preparationInput(original),
+      text,
+    });
+    return yield* library.openAccount(account, ACCOUNT_STORY_ID);
+  });
+}
+
+describe("account paragraph note preparation", () => {
+  it.effect(
+    "checkpoints article updates, deletion and uncertainty without creating another identity",
+    () =>
+      Effect.gen(function* () {
+        const {
+          account,
+          store: originalStore,
+          originalRows,
+        } = yield* accountFixture;
+        const original = yield* storedAccountStory(originalStore);
+        if (original.sync === undefined)
+          throw new Error("Expected sync fixture");
+        const own = {
+          _id: "owned",
+          articleId: NOTE_SCOPE.articleId,
+          selectedText: "First verse.",
+          contentPlain: "Old",
+          content: "<p>Old</p>",
+          clientKey: NEXT_NOTE_KEY,
+        };
+        for (const scenario of [
+          { local: "Edited", attempted: undefined, action: "Update" },
+          { local: undefined, attempted: undefined, action: "Remove" },
+          { local: "Old", attempted: undefined, action: "Settled" },
+          { local: "Old", attempted: "Changed", action: "Uncertain" },
+        ]) {
+          const notes = { ...original.notes };
+          if (scenario.local === undefined) delete notes["0"];
+          else notes["0"] = scenario.local;
+          const sendingNotes = { ...original.sync.sendingNotes };
+          if (scenario.attempted !== undefined)
+            sendingNotes["0"] = scenario.attempted;
+          const initial = Struct.assign(original, {
+            notes,
+            sync: Struct.assign(
+              Struct.omit(original.sync, ["unit", "unitKey"]),
+              {
+                notes: { ...original.sync.notes, "0": "Old" },
+                noteIDs: { ...original.sync.noteIDs, "0": own._id },
+                sendingNotes,
+              },
+            ),
+          });
+          const encoded = yield* encodeStoredStoryRow(initial, 70);
+          const store = makeInMemoryLibraryStore({
+            _tag: "sqlite",
+            userVersion: 1,
+            revision: StoreRevision.make(3),
+            rows: originalRows.map((row) =>
+              row.id === ACCOUNT_STORY_ID.toLowerCase()
+                ? { ...encoded, id: row.id }
+                : row,
+            ),
+          });
+          yield* runWithStore(
+            store,
+            Effect.gen(function* () {
+              const library = yield* ReadingLibrary;
+              yield* library.activate(account);
+              const document = yield* library.openAccount(
+                account,
+                ACCOUNT_STORY_ID,
+              );
+              const prepared = yield* library.prepareAccountParagraphNote(
+                account,
+                {
+                  ...preparationInput(document),
+                  scope: { articleId: NOTE_SCOPE.articleId },
+                  rows: [own],
+                },
+              );
+              expect(prepared.action._tag).toBe(scenario.action);
+              if (prepared.action._tag === "Update") {
+                expect(prepared.action).toEqual({
+                  _tag: "Update",
+                  noteId: own._id,
+                  words: "Edited",
+                  content: "<p>Edited</p>",
+                });
+              }
+              if (prepared.action._tag === "Remove") {
+                expect(prepared.action).toEqual({
+                  _tag: "Remove",
+                  noteId: own._id,
+                });
+              }
+              const persisted = yield* storedAccountStory(store);
+              expect(persisted.notes).toEqual(notes);
+              expect(persisted.sync?.noteKeys?.["0"]).toBeUndefined();
+              expect(persisted.sync?.noteIDs["0"]).toBe(own._id);
+              expect(persisted.sync?.sendingNotes?.["0"]).toBe(
+                prepared.action._tag === "Update"
+                  ? "Edited"
+                  : scenario.attempted,
+              );
+              expect(store.commits).toHaveLength(1);
+            }),
+          );
+        }
+      }),
+  );
+
+  it.effect(
+    "commits the exact attempt before returning an action and keeps other rows untouched",
+    () =>
+      Effect.gen(function* () {
+        const { account, store, originalRows } = yield* accountFixture;
+        const words = "<Tea & water>\n👩‍🔬";
+        const reply = {
+          _id: "reply",
+          articleId: NOTE_SCOPE.articleId,
+          unitIndex: 0,
+          selectedText: "Restricted words outside this story",
+          contentPlain: words,
+          content: "<p>Reply</p>",
+          annotationId: "annotation",
+          paragraphIndex: 0,
+          highlightId: "highlight",
+          occurrence: 1,
+          createdAt: UnixMillis.make(1_767_261_600_000),
+        };
+        yield* runWithStore(
+          store,
+          Effect.gen(function* () {
+            const library = yield* ReadingLibrary;
+            const document = yield* activateWithNote(account, words);
+            const before = yield* storedAccountStory(store);
+            const entered = yield* Deferred.make<void>();
+            const release = yield* Deferred.make<void>();
+            const returned = yield* Ref.make(false);
+            store.setNextCommitHook({ entered, release });
+            const preparing = yield* library
+              .prepareAccountParagraphNote(account, {
+                ...preparationInput(document),
+                rows: [reply],
+              })
+              .pipe(
+                Effect.tap(() => Ref.set(returned, true)),
+                Effect.forkChild,
+              );
+            yield* Deferred.await(entered);
+            expect(yield* Ref.get(returned)).toBe(false);
+            expect(yield* storedAccountStory(store)).toEqual(before);
+            yield* Deferred.succeed(release, undefined);
+            const prepared = yield* Fiber.join(preparing);
+            expect(prepared).toMatchObject({
+              _tag: "SavedOnDevice",
+              revision: 5,
+              generation: 5,
+              accountEpoch: document.accountEpoch,
+              scope: NOTE_SCOPE,
+              action: {
+                _tag: "Create",
+                words,
+                content: "<p>&lt;Tea &amp; water&gt;<br>👩‍🔬</p>",
+                selectedText: "First verse.",
+                clientKey: NOTE_KEY.toUpperCase(),
+                earlier: [],
+                retry: false,
+              },
+            });
+            expect(Object.keys(prepared.action).sort()).toEqual([
+              "_tag",
+              "clientKey",
+              "content",
+              "earlier",
+              "retry",
+              "selectedText",
+              "words",
+            ]);
+            const after = yield* storedAccountStory(store);
+            expect(Struct.omit(after, ["sync"])).toEqual(
+              Struct.omit(before, ["sync"]),
+            );
+            if (after.sync === undefined || before.sync === undefined)
+              throw new Error("Expected sync fixture");
+            expect(after.sync.noteKeys).toEqual({
+              ...before.sync.noteKeys,
+              "0": NOTE_KEY,
+            });
+            expect(after.sync.sendingNotes).toEqual({
+              ...before.sync.sendingNotes,
+              "0": words,
+            });
+            expect(after.sync.noteTries).toEqual({
+              ...before.sync.noteTries,
+              "0": [words],
+            });
+            expect(after.sync.noteRows).toEqual([
+              {
+                ...Struct.omit(reply, ["articleId", "unitIndex"]),
+                selectedText: "",
+              },
+            ]);
+            expect(
+              Struct.omit(after.sync, [
+                "noteKeys",
+                "sendingNotes",
+                "noteTries",
+                "noteRows",
+              ]),
+            ).toEqual(
+              Struct.omit(before.sync, [
+                "noteKeys",
+                "sendingNotes",
+                "noteTries",
+                "noteRows",
+              ]),
+            );
+            expect(store.commits.at(-1)).toMatchObject({
+              _tag: "upsert",
+              expectedRevision: 4,
+              rows: [{ id: ACCOUNT_STORY_ID.toLowerCase(), rank: 70 }],
+            });
+            for (const row of originalRows) {
+              if (row.id !== ACCOUNT_STORY_ID.toLowerCase())
+                expect(store.rows().get(row.id)).toEqual(row);
+            }
+            expect(
+              (yield* library.unsentChanges(account)).hiddenTwinCount,
+            ).toBe(1);
+          }),
+        );
+        yield* runWithStore(
+          store,
+          Effect.gen(function* () {
+            const library = yield* ReadingLibrary;
+            yield* library.activate(account);
+            const reopened = yield* library.openAccount(
+              account,
+              ACCOUNT_STORY_ID,
+            );
+            const retry = yield* library.prepareAccountParagraphNote(account, {
+              ...preparationInput(reopened),
+              nextKey: NEXT_NOTE_KEY,
+              rows: [reply],
+            });
+            expect(retry.action).toMatchObject({
+              _tag: "Create",
+              clientKey: NOTE_KEY.toUpperCase(),
+              words,
+              earlier: [words],
+              retry: true,
+            });
+            expect(
+              (yield* storedAccountStory(store)).sync?.noteKeys?.["0"],
+            ).toBe(NOTE_KEY);
+          }),
+        );
+      }),
+  );
+
+  it.effect(
+    "prepares from current local words and refuses a snapshot queued behind another save",
+    () =>
+      Effect.gen(function* () {
+        const { account, store } = yield* accountFixture;
+        yield* runWithStore(
+          store,
+          Effect.gen(function* () {
+            const library = yield* ReadingLibrary;
+            yield* library.activate(account);
+            const original = yield* library.openAccount(
+              account,
+              ACCOUNT_STORY_ID,
+            );
+            const entered = yield* Deferred.make<void>();
+            const release = yield* Deferred.make<void>();
+            store.setNextCommitHook({ entered, release });
+            const editing = yield* library
+              .saveAccountNote(account, {
+                ...preparationInput(original),
+                text: "A",
+              })
+              .pipe(Effect.forkChild);
+            yield* Deferred.await(entered);
+            const queued = yield* library
+              .prepareAccountParagraphNote(account, preparationInput(original))
+              .pipe(Effect.result, Effect.forkChild);
+            yield* Deferred.succeed(release, undefined);
+            yield* Fiber.join(editing);
+            expect(yield* Fiber.join(queued)).toMatchObject({
+              _tag: "Failure",
+              failure: { reason: "stale_commit" },
+            });
+            const current = yield* library.openAccount(
+              account,
+              ACCOUNT_STORY_ID,
+            );
+            const first = yield* library.prepareAccountParagraphNote(
+              account,
+              preparationInput(current),
+            );
+            expect(first.action).toMatchObject({ _tag: "Create", words: "A" });
+            yield* library.saveAccountNote(account, {
+              ...preparationInput(current),
+              expectedGeneration: first.generation,
+              text: "AB",
+            });
+            expect(
+              (yield* storedAccountStory(store)).sync?.sendingNotes?.["0"],
+            ).toBe("A");
+            const edited = yield* library.openAccount(
+              account,
+              ACCOUNT_STORY_ID,
+            );
+            const retry = yield* library.prepareAccountParagraphNote(account, {
+              ...preparationInput(edited),
+              nextKey: NEXT_NOTE_KEY,
+            });
+            expect(retry.action).toMatchObject({
+              _tag: "Create",
+              words: "AB",
+              clientKey: NOTE_KEY.toUpperCase(),
+              earlier: ["A"],
+              retry: true,
+            });
+            const persisted = yield* storedAccountStory(store);
+            expect(persisted.notes["0"]).toBe("AB");
+            expect(persisted.sync?.sendingNotes?.["0"]).toBe("AB");
+            expect(persisted.sync?.noteTries?.["0"]).toEqual(["A", "AB"]);
+            expect(persisted.sync?.sendingNotes?.["1"]).toBe(
+              "Unsent account note",
+            );
+          }),
+        );
+      }),
+  );
+
+  it.effect(
+    "rejects stale owners, epochs, scope, rows, anchors and hidden twins before writing",
+    () =>
+      Effect.gen(function* () {
+        const { account, other, store } = yield* accountFixture;
+        yield* runWithStore(
+          store,
+          Effect.gen(function* () {
+            const library = yield* ReadingLibrary;
+            yield* library.activate(account);
+            const document = yield* library.openAccount(
+              account,
+              ACCOUNT_STORY_ID,
+            );
+            const input = preparationInput(document);
+            for (const changed of [
+              { ...input, storyId: ACCOUNT_TWIN_ID },
+              { ...input, storyId: FERRY_GUEST_ID },
+              { ...input, storyId: OTHER_READER_STORY_ID },
+              { ...input, storyId: UNKNOWN_STORY_ID },
+              { ...input, paragraphIndex: 99 },
+              {
+                ...input,
+                scope: { ...NOTE_SCOPE, articleId: "another-article" },
+              },
+              { ...input, scope: { ...NOTE_SCOPE, unitIndex: 1 } },
+              { ...input, scope: { ...NOTE_SCOPE, unitIndex: -1 } },
+              { ...input, scope: { ...NOTE_SCOPE, unitKey: "another-part" } },
+              { ...input, scope: { articleId: NOTE_SCOPE.articleId } },
+              {
+                ...input,
+                rows: [
+                  {
+                    _id: "wrong-scope",
+                    articleId: NOTE_SCOPE.articleId,
+                    unitIndex: 1,
+                    selectedText: "First verse.",
+                    contentPlain: "A",
+                    content: "<p>A</p>",
+                  },
+                ],
+              },
+            ]) {
+              expect(
+                (yield* library
+                  .prepareAccountParagraphNote(account, changed)
+                  .pipe(Effect.result))._tag,
+              ).toBe("Failure");
+            }
+            yield* library.activate(other);
+            expect(
+              yield* Effect.flip(
+                library.prepareAccountParagraphNote(account, input),
+              ),
+            ).toMatchObject({ reason: "stale_commit" });
+            yield* library.activate(account);
+            expect(
+              yield* Effect.flip(
+                library.prepareAccountParagraphNote(account, input),
+              ),
+            ).toMatchObject({ reason: "stale_commit" });
+            expect(store.commits).toHaveLength(0);
+          }),
+        );
+      }),
+  );
+
+  it.effect(
+    "withholds an in-flight result and queued work after switching accounts away and back",
+    () =>
+      Effect.gen(function* () {
+        const { account, other, store } = yield* accountFixture;
+        yield* runWithStore(
+          store,
+          Effect.gen(function* () {
+            const library = yield* ReadingLibrary;
+            yield* library.activate(account);
+            const document = yield* library.openAccount(
+              account,
+              ACCOUNT_STORY_ID,
+            );
+            const input = { ...preparationInput(document), paragraphIndex: 1 };
+            const entered = yield* Deferred.make<void>();
+            const release = yield* Deferred.make<void>();
+            store.setNextCommitHook({ entered, release });
+            const preparing = yield* library
+              .prepareAccountParagraphNote(account, input)
+              .pipe(Effect.result, Effect.forkChild);
+            yield* Deferred.await(entered);
+            const queued = yield* library
+              .prepareAccountParagraphNote(account, input)
+              .pipe(Effect.result, Effect.forkChild);
+            yield* Effect.yieldNow;
+            yield* library.activate(other);
+            yield* library.activate(account);
+            yield* Deferred.succeed(release, undefined);
+            for (const fiber of [preparing, queued]) {
+              expect(yield* Fiber.join(fiber)).toMatchObject({
+                _tag: "Failure",
+                failure: { reason: "stale_commit" },
+              });
+            }
+            expect(store.commits).toHaveLength(1);
+            const reopened = yield* library.openAccount(
+              account,
+              ACCOUNT_STORY_ID,
+            );
+            expect(reopened.notes).toEqual(document.notes);
+            expect(reopened.generation).toBe(4);
+            expect(
+              (yield* storedAccountStory(store)).sync?.sendingNotes?.["1"],
+            ).toBe("Unsent account note");
+          }),
+        );
+      }),
+  );
+
+  it.effect(
+    "fails closed on a lost local reply and recovers the persisted key through reload and a fresh library",
+    () =>
+      Effect.gen(function* () {
+        const { account, store } = yield* accountFixture;
+        yield* runWithStore(
+          store,
+          Effect.gen(function* () {
+            const library = yield* ReadingLibrary;
+            const input = preparationInput(
+              yield* activateWithNote(account, "A"),
+            );
+            store.loseNextAcknowledgement();
+            expect(
+              yield* Effect.flip(
+                library.prepareAccountParagraphNote(account, input),
+              ),
+            ).toMatchObject({ reason: "unavailable" });
+            expect(
+              yield* Effect.flip(
+                library.prepareAccountParagraphNote(account, input),
+              ),
+            ).toMatchObject({ reason: "unavailable" });
+            expect(
+              (yield* library
+                .openAccount(account, ACCOUNT_STORY_ID)
+                .pipe(Effect.result))._tag,
+            ).toBe("Failure");
+            expect(store.commits).toHaveLength(2);
+            yield* library.reload;
+            expect(
+              (yield* library.openAccount(account, ACCOUNT_STORY_ID))
+                .generation,
+            ).toBe(5);
+            expect(
+              yield* Effect.flip(
+                library.prepareAccountParagraphNote(account, input),
+              ),
+            ).toMatchObject({ reason: "stale_commit" });
+          }),
+        );
+        yield* runWithStore(
+          store,
+          Effect.gen(function* () {
+            const library = yield* ReadingLibrary;
+            yield* library.activate(account);
+            const document = yield* library.openAccount(
+              account,
+              ACCOUNT_STORY_ID,
+            );
+            const retry = yield* library.prepareAccountParagraphNote(account, {
+              ...preparationInput(document),
+              nextKey: NEXT_NOTE_KEY,
+            });
+            expect(retry.action).toMatchObject({
+              _tag: "Create",
+              words: "A",
+              clientKey: NOTE_KEY.toUpperCase(),
+              retry: true,
+            });
+            expect(
+              (yield* storedAccountStory(store)).sync?.noteKeys?.["0"],
+            ).toBe(NOTE_KEY);
+          }),
+        );
+      }),
+  );
+
+  it.effect(
+    "returns no action on write failure and leaves every persisted row intact",
+    () =>
+      Effect.gen(function* () {
+        const { account, store, originalRows } = yield* accountFixture;
+        yield* runWithStore(
+          store,
+          Effect.gen(function* () {
+            const library = yield* ReadingLibrary;
+            yield* library.activate(account);
+            const input = {
+              ...preparationInput(
+                yield* library.openAccount(account, ACCOUNT_STORY_ID),
+              ),
+              paragraphIndex: 1,
+            };
+            store.setCommitFailure("disk_full");
+            expect(
+              yield* Effect.flip(
+                library.prepareAccountParagraphNote(account, input),
+              ),
+            ).toMatchObject({ reason: "disk_full" });
+            expect(
+              yield* Effect.flip(
+                library.prepareAccountParagraphNote(account, input),
+              ),
+            ).toMatchObject({ reason: "disk_full" });
+            expect(store.commits).toHaveLength(1);
+            for (const row of originalRows)
+              expect(store.rows().get(row.id)).toEqual(row);
+            store.setCommitFailure(undefined);
+            yield* library.reload;
+            const document = yield* library.openAccount(
+              account,
+              ACCOUNT_STORY_ID,
+            );
+            const recovered = yield* library.prepareAccountParagraphNote(
+              account,
+              {
+                ...preparationInput(document),
+                paragraphIndex: 1,
+              },
+            );
+            expect(recovered.action._tag).toBe("Create");
+          }),
+        );
+      }),
+  );
+
+  it.effect(
+    "finishes a started commit through interruption without delivering its action",
+    () =>
+      Effect.gen(function* () {
+        const { account, store } = yield* accountFixture;
+        yield* runWithStore(
+          store,
+          Effect.gen(function* () {
+            const library = yield* ReadingLibrary;
+            const document = yield* activateWithNote(account, "A");
+            const entered = yield* Deferred.make<void>();
+            const release = yield* Deferred.make<void>();
+            const delivered = yield* Ref.make(false);
+            store.setNextCommitHook({ entered, release });
+            const preparing = yield* library
+              .prepareAccountParagraphNote(account, preparationInput(document))
+              .pipe(
+                Effect.tap(() => Ref.set(delivered, true)),
+                Effect.forkChild,
+              );
+            yield* Deferred.await(entered);
+            const queued = yield* library
+              .prepareAccountParagraphNote(account, preparationInput(document))
+              .pipe(Effect.forkChild);
+            yield* Effect.yieldNow;
+            yield* Fiber.interrupt(queued);
+            const stopping = yield* Fiber.interrupt(preparing).pipe(
+              Effect.forkChild,
+            );
+            yield* Effect.yieldNow;
+            yield* Deferred.succeed(release, undefined);
+            yield* Fiber.join(stopping);
+            expect((yield* Fiber.await(preparing))._tag).toBe("Failure");
+            expect(yield* Ref.get(delivered)).toBe(false);
+            expect(store.commits).toHaveLength(2);
+            expect(
+              (yield* library.openAccount(account, ACCOUNT_STORY_ID))
+                .generation,
+            ).toBe(5);
+          }),
+        );
+        yield* runWithStore(
+          store,
+          Effect.gen(function* () {
+            const library = yield* ReadingLibrary;
+            yield* library.activate(account);
+            const document = yield* library.openAccount(
+              account,
+              ACCOUNT_STORY_ID,
+            );
+            const recovered = yield* library.prepareAccountParagraphNote(
+              account,
+              {
+                ...preparationInput(document),
+                nextKey: NEXT_NOTE_KEY,
+              },
+            );
+            expect(recovered.action).toMatchObject({
+              _tag: "Create",
+              clientKey: NOTE_KEY.toUpperCase(),
+              retry: true,
+            });
+          }),
+        );
+      }),
+  );
 });
 
 describe("account ReadingLibrary", () => {

@@ -1,6 +1,9 @@
 import { Schema, Struct } from "effect";
 import type { Story } from "../story/StoryCodec";
 import { LineLook, PassageInk } from "../story/StoryParts";
+import type { ArticleAccess, BookUnitAccess } from "../sync/NoteAccess";
+import type { NoteRow } from "../sync/NoteQueries";
+import type { ParagraphNoteDecision } from "../sync/ParagraphNoteReconciliation";
 import {
   NonNegativeInt,
   ParagraphIndexKey,
@@ -138,6 +141,38 @@ export const SaveAccountNoteInput = Schema.Struct({
 export interface SaveAccountNoteInput extends Schema.Schema.Type<
   typeof SaveAccountNoteInput
 > {}
+
+export interface PrepareAccountParagraphNoteInput extends Omit<
+  SaveAccountNoteInput,
+  "text"
+> {
+  readonly scope: ArticleAccess | BookUnitAccess;
+  readonly rows: ReadonlyArray<NoteRow>;
+  readonly nextKey: SwiftUuid;
+}
+
+export type AccountParagraphNoteAction =
+  | (Omit<
+      Extract<ParagraphNoteDecision, { readonly _tag: "Create" }>,
+      "story" | "rows" | "paragraph"
+    > & { readonly selectedText: string })
+  | Omit<
+      Extract<ParagraphNoteDecision, { readonly _tag: "Update" }>,
+      "story" | "rows" | "paragraph"
+    >
+  | Omit<
+      Extract<ParagraphNoteDecision, { readonly _tag: "Remove" }>,
+      "story" | "rows" | "paragraph"
+    >
+  | { readonly _tag: "Settled" | "Pending" | "Uncertain" | "Unplaced" };
+
+export interface PreparedAccountParagraphNote extends LocalSave {
+  readonly storyId: StoryId;
+  readonly paragraphIndex: number;
+  readonly accountEpoch: AccountEpoch;
+  readonly scope: ArticleAccess | BookUnitAccess;
+  readonly action: AccountParagraphNoteAction;
+}
 
 export const UnsentLibraryChanges = Schema.Struct({
   revision: StoreRevision,
