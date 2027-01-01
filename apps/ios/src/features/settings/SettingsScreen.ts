@@ -2,7 +2,12 @@ import { Native } from "@effect/ui-native";
 import { AccessibilityInfo, Vibration } from "@effect/ui-native/kit";
 import { Effect, Layer, Redacted, Schema } from "effect";
 import { Command, Component, Router, UiSchema } from "effect/ui";
-import { AccountApi, AccountStatus } from "../../account/AccountApi";
+import {
+  AccountApi,
+  AccountApiError,
+  AccountStatus,
+} from "../../account/AccountApi";
+import { watchActiveAccount } from "../../app/AccountSessionHost";
 import { AppRoute } from "../../app/Routes";
 import {
   alert,
@@ -131,6 +136,7 @@ function providerStatus(
 }
 
 const SettingsSnapshot = Schema.Struct({
+  account: Schema.NullOr(Schema.String),
   origin: Schema.NullOr(Schema.String),
   reader: Schema.NullOr(ReaderIdentity),
   bible: BiblePreferences,
@@ -248,7 +254,9 @@ const navLinks: ReadonlyArray<{
 const Message = UiSchema.TaggedEnum({
   Back: {},
   OpenLink: { target: LinkTarget },
-  Started: { status: AccountStatus },
+  Started: { status: AccountStatus, account: Schema.NullOr(Schema.String) },
+  BindingChanged: { binding: Schema.NullOr(Schema.Finite) },
+  Recheck: {},
   Loaded: { snapshot: SettingsSnapshot },
   LoadFailed: { message: Schema.String },
   Retry: {},
@@ -272,9 +280,10 @@ const Message = UiSchema.TaggedEnum({
   TokenNameChanged: { value: Schema.String },
   CreateToken: {},
   TokenCreated: {
+    account: Schema.NullOr(Schema.String),
     id: Schema.String,
     token: Schema.Redacted(Schema.String),
-    tokens: Schema.Array(AppToken),
+    tokens: Schema.NullOr(Schema.Array(AppToken)),
   },
   TokenCreateFailed: { message: Schema.String },
   DismissCreatedToken: {},
@@ -302,8 +311,14 @@ const Message = UiSchema.TaggedEnum({
   ReduceMotionChanged: { enabled: Schema.Boolean },
 });
 
+const accountChanged = new AccountApiError({
+  reason: "failed",
+  message: "Your account changed. Try again.",
+});
+
 const fetchSnapshot = (api: typeof AccountApi.Service) =>
   Effect.gen(function* () {
+    const account = yield* api.account;
     const origin = yield* api.origin.pipe(Effect.orElseSucceed(() => null));
     const [reader, bible, models, voices, tokens, credentials, capabilities] =
       yield* Effect.all(
@@ -333,7 +348,9 @@ const fetchSnapshot = (api: typeof AccountApi.Service) =>
           Schema.Array(BibleTranslation),
         )
       : [];
+    if ((yield* api.account) !== account) return yield* accountChanged;
     return {
+      account,
       origin,
       reader,
       bible,
@@ -354,7 +371,11 @@ class Start extends Command.Service<Start>()("Settings.start", {
     Effect.map(
       AccountApi,
       (api) => () =>
-        Effect.map(api.start, (status) => Message.Started({ status })),
+        Effect.gen(function* () {
+          const status = yield* api.start;
+          const account = yield* api.account;
+          return Message.Started({ status, account });
+        }),
     ),
   );
 }
@@ -378,23 +399,32 @@ class LoadSettings extends Command.Service<LoadSettings>()("Settings.load", {
 }
 
 class SignOut extends Command.Service<SignOut>()("Settings.signOut", {
-  success: Schema.Union([Message.cases.SignedOut, Message.cases.SignOutFailed]),
+  args: { account: Schema.NullOr(Schema.String) },
+  success: Schema.Union([
+    Message.cases.SignedOut,
+    Message.cases.SignOutFailed,
+    Message.cases.Recheck,
+  ]),
   mode: "queue",
 }) {
   static readonly layer = this.toLayer(
     Effect.map(
       AccountApi,
-      (api) => () =>
-        api.signOut.pipe(
-          Effect.match({
-            onSuccess: () => Message.SignedOut(),
-            onFailure: () =>
-              Message.SignOutFailed({
-                message:
-                  "Signing out didn't go through. Check your connection and try again.",
+      (api) =>
+        ({ account }) =>
+          Effect.gen(function* () {
+            if ((yield* api.account) !== account) return Message.Recheck();
+            return yield* api.signOut.pipe(
+              Effect.match({
+                onSuccess: () => Message.SignedOut(),
+                onFailure: () =>
+                  Message.SignOutFailed({
+                    message:
+                      "Signing out didn't go through. Check your connection and try again.",
+                  }),
               }),
+            );
           }),
-        ),
     ),
   );
 }
@@ -452,17 +482,17 @@ class CreateAppToken extends Command.Service<CreateAppToken>()(
       (api) =>
         ({ name }) =>
           Effect.gen(function* () {
+            const account = yield* api.account;
             const created = yield* api.action(
               "apiTokens:create",
               { name },
               CreatedToken,
             );
-            const tokens = yield* api.query(
-              "apiTokens:list",
-              {},
-              Schema.Array(AppToken),
-            );
+            const tokens = yield* api
+              .query("apiTokens:list", {}, Schema.Array(AppToken))
+              .pipe(Effect.orElseSucceed(() => null));
             return Message.TokenCreated({
+              account,
               id: created.id,
               token: Redacted.make(created.token),
               tokens,
@@ -623,11 +653,40 @@ const emptyDrafts = {
   anthropic: Redacted.make(""),
 };
 
+const emptyAccount = {
+  snapshot: null,
+  problem: null,
+  confirmSignOut: false,
+  signingOut: false,
+  signOutProblem: null,
+  confirmDisableBible: false,
+  savingSetting: false,
+  settingProblem: null,
+  lastSettingChange: null,
+  openPicker: null,
+  previousSingleReader: null,
+  tokenName: "",
+  tokenBusy: false,
+  tokenProblem: null,
+  createdToken: null,
+  confirmRevokeTokenId: null,
+  providerDrafts: emptyDrafts,
+  confirmConnectProvider: null,
+  confirmRemoveProvider: null,
+  providerBusy: null,
+  providerProblem: null,
+};
+
 const SettingsView = Native.component({
   name: "SettingsView",
-  props: Schema.Struct({ canGoBack: Schema.Boolean }),
+  props: Schema.Struct({
+    canGoBack: Schema.Boolean,
+    active: Schema.Boolean,
+  }),
   model: Schema.Struct({
     status: Schema.NullOr(AccountStatus),
+    account: Schema.NullOr(Schema.String),
+    binding: Schema.NullOr(Schema.Finite),
     loading: Schema.Boolean,
     problem: Schema.NullOr(Schema.String),
     snapshot: Schema.NullOr(SettingsSnapshot),
@@ -673,6 +732,8 @@ const SettingsView = Native.component({
   init: ($) =>
     $.set({
       status: null,
+      account: null,
+      binding: null,
       loading: false,
       problem: null,
       snapshot: null,
@@ -701,7 +762,12 @@ const SettingsView = Native.component({
       feedbackTested: false,
       reduceMotion: false,
     }).run(Start.make({})),
+  onPropsChange: (props, previous) =>
+    props.active && !previous.active ? Message.Recheck() : undefined,
   subscriptions: () => [
+    watchActiveAccount("settings-account", (account) =>
+      Message.BindingChanged({ binding: account?.id ?? null }),
+    ),
     AccessibilityInfo.onChange("reduceMotion", (enabled) =>
       Message.ReduceMotionChanged({ enabled }),
     ),
@@ -710,37 +776,48 @@ const SettingsView = Native.component({
     Back: ($) => $.run(Router.Back.make().pipe(Command.asNoop)),
     OpenLink: ($, { target }) =>
       $.run(Router.push(AppRoute, routeFor(target)).pipe(Command.asNoop)),
-    Started: ($, { status }) =>
-      status === "signed_in"
-        ? $.evolve({
+    Started: ($, { status, account }) => {
+      const kept =
+        account === $.model.account || status === "offline"
+          ? $.model
+          : { ...$.model, ...emptyAccount, account };
+      return status === "signed_in"
+        ? $.set({
+            ...kept,
             status,
             loading: true,
             problem: null,
             signedOutNotice: null,
           }).run(LoadSettings.make({}))
-        : $.evolve({
-            status,
-            loading: false,
-            snapshot: null,
-          }),
-    Loaded: ($, { snapshot }) =>
+        : $.set({ ...kept, status, loading: false, snapshot: null });
+    },
+    BindingChanged: ($, { binding }) => {
+      if (binding === $.model.binding) return $;
+      const next = $.evolve({ binding });
+      return $.model.status === null
+        ? next
+        : next
+            .evolve({ status: null, snapshot: null, confirmSignOut: false })
+            .run(Start.make({}));
+    },
+    Recheck: ($) =>
       $.evolve({
-        loading: false,
+        status: null,
+        snapshot: null,
         problem: null,
-        snapshot,
-      }),
+        signingOut: false,
+        confirmSignOut: false,
+      }).run(Start.make({})),
+    Loaded: ($, { snapshot }) =>
+      snapshot.account === $.model.account
+        ? $.evolve({ loading: false, problem: null, snapshot })
+        : $.evolve({ status: null, snapshot: null }).run(Start.make({})),
     LoadFailed: ($, { message }) =>
       $.evolve({
         loading: false,
         problem: message,
       }),
-    Retry: ($) =>
-      $.evolve({
-        problem: null,
-        loading: $.model.status === "signed_in",
-      }).run(
-        $.model.status === "signed_in" ? LoadSettings.make({}) : Start.make({}),
-      ),
+    Retry: ($) => $.evolve({ problem: null }).run(Start.make({})),
     AskSignOut: ($) =>
       $.model.signingOut
         ? $
@@ -753,11 +830,12 @@ const SettingsView = Native.component({
       $.model.signingOut
         ? $
         : $.evolve({ signingOut: true, signOutProblem: null }).run(
-            SignOut.make({}),
+            SignOut.make({ account: $.model.account }),
           ),
     SignedOut: ($) =>
       $.evolve({
         status: "signed_out",
+        account: null,
         loading: false,
         problem: null,
         snapshot: null,
@@ -885,13 +963,15 @@ const SettingsView = Native.component({
         settingProblem: null,
       }).run(SaveSetting.make({ change }));
     },
-    SettingSaved: ($, { snapshot }) =>
-      $.evolve({
+    SettingSaved: ($, { snapshot }) => {
+      if (snapshot.account !== $.model.account) return $;
+      return $.evolve({
         savingSetting: false,
         settingProblem: null,
         lastSettingChange: null,
         snapshot,
-      }),
+      });
+    },
     SettingFailed: ($, { message }) =>
       $.evolve({
         savingSetting: false,
@@ -906,15 +986,19 @@ const SettingsView = Native.component({
         CreateAppToken.make({ name }),
       );
     },
-    TokenCreated: ($, { id, token, tokens }) =>
-      $.evolve({
+    TokenCreated: ($, { account, id, token, tokens }) => {
+      if (account !== $.model.account) return $;
+      return $.evolve({
         tokenName: "",
         tokenBusy: false,
         tokenProblem: null,
         createdToken: { id, token },
         snapshot:
-          $.model.snapshot === null ? null : { ...$.model.snapshot, tokens },
-      }),
+          $.model.snapshot === null || tokens === null
+            ? $.model.snapshot
+            : { ...$.model.snapshot, tokens },
+      });
+    },
     TokenCreateFailed: ($, { message }) =>
       $.evolve({ tokenBusy: false, tokenProblem: message }),
     DismissCreatedToken: ($) => $.evolve({ createdToken: null }),
@@ -1010,8 +1094,9 @@ const SettingsView = Native.component({
         }),
       );
     },
-    ProviderSaved: ($, { provider, snapshot }) =>
-      $.evolve({
+    ProviderSaved: ($, { provider, snapshot }) => {
+      if (snapshot.account !== $.model.account) return $;
+      return $.evolve({
         providerBusy: null,
         providerProblem: null,
         providerDrafts: {
@@ -1019,7 +1104,8 @@ const SettingsView = Native.component({
           [provider]: Redacted.make(""),
         },
         snapshot,
-      }),
+      });
+    },
     ProviderFailed: ($, { provider, message }) =>
       $.evolve({
         providerBusy: null,
@@ -1046,11 +1132,9 @@ const SettingsView = Native.component({
             providerProblem: null,
           }).run(RemoveProvider.make({ provider })),
     ProviderRemoved: ($, { snapshot }) =>
-      $.evolve({
-        providerBusy: null,
-        providerProblem: null,
-        snapshot,
-      }),
+      snapshot.account === $.model.account
+        ? $.evolve({ providerBusy: null, providerProblem: null, snapshot })
+        : $,
     ToggleHaptics: ($, { enabled }) =>
       $.evolve({ haptics: enabled, feedbackTested: false }),
     ToggleSound: ($, { enabled }) =>

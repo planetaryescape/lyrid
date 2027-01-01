@@ -29,7 +29,7 @@ const Bootstrap = Schema.NullOr(
   }),
 );
 
-function uuid() {
+export function uuid() {
   return "xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx".replace(/x/g, () =>
     Math.floor(Math.random() * 16).toString(16),
   );
@@ -249,7 +249,7 @@ export class ChangeArticle extends Command.Service<ChangeArticle>()(
                   selectedText: change.selectedText,
                   content: `<p>${escapeHtml(change.words).replace(/\n/g, "<br>")}</p>`,
                   contentPlain: change.words,
-                  clientKey: uuid(),
+                  clientKey: change.clientKey,
                   unitIndex: unit,
                 });
               case "Love":
@@ -299,6 +299,35 @@ export class ChangeArticle extends Command.Service<ChangeArticle>()(
           );
         },
     ),
+  );
+}
+
+export class ReloadMarks extends Command.Service<ReloadMarks>()(
+  "Article.reloadMarks",
+  {
+    args: {
+      articleId: Schema.String,
+      unitIndex: Schema.NullOr(Schema.Finite),
+    },
+    success: Message.cases.Reloaded,
+    mode: "switch",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(AccountApi, (api) => ({ articleId, unitIndex }) => {
+      const args = { articleId, unitIndex: unitIndex ?? undefined };
+      return Effect.all(
+        {
+          marks: api
+            .query("highlights:listByArticle", args, Schema.Array(Mark))
+            .pipe(Effect.orElseSucceed(() => null)),
+          notes: api
+            .query("userNotes:listByArticle", args, Schema.Array(ArticleNote))
+            .pipe(Effect.orElseSucceed(() => null)),
+        },
+        { concurrency: "unbounded" },
+      ).pipe(Effect.map((fresh) => Message.Reloaded({ unitIndex, ...fresh })));
+    }),
   );
 }
 

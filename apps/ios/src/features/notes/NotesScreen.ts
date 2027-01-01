@@ -116,6 +116,7 @@ const DeleteTarget = Schema.Struct({
 
 const Message = UiSchema.TaggedEnum({
   Load: {},
+  Returned: {},
   Loaded: {
     notes: Schema.Array(NotePreview),
     notesCursor: Schema.NullOr(Schema.String),
@@ -577,7 +578,10 @@ function filterGroups(
 
 const NotesView = Native.component({
   name: "NotesView",
-  props: Schema.Struct({ canGoBack: Schema.Boolean }),
+  props: Schema.Struct({
+    canGoBack: Schema.Boolean,
+    active: Schema.Boolean,
+  }),
   model: Schema.Struct({
     loading: Schema.Boolean,
     loadingMore: Schema.Boolean,
@@ -669,7 +673,31 @@ const NotesView = Native.component({
         append: false,
       }),
     ),
+  onPropsChange: (props, previous) =>
+    props.active && !previous.active ? Message.Returned() : undefined,
   update: {
+    Returned: ($) => {
+      const query = $.model.query.trim();
+      const next = $.evolve({
+        loading: true,
+        loadingMore: false,
+        problem: null,
+        moreProblem: null,
+        searching: query.length >= 2,
+      }).run(
+        LoadNotes.make({
+          notesCursor: null,
+          notesDone: false,
+          marksCursor: null,
+          marksDone: false,
+          answersCursor: null,
+          answersDone: false,
+          knownArticleIds: [],
+          append: false,
+        }),
+      );
+      return query.length >= 2 ? next.run(SearchNotes.make({ query })) : next;
+    },
     Load: ($) => {
       if ($.model.loading) return $;
       return $.evolve({

@@ -1,6 +1,7 @@
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Stream } from "effect";
 import { Locator } from "effect/ui/testing";
 import { AccountApi } from "../src/account/AccountApi";
+import { DocumentUpload, UploadStage } from "../src/library/DocumentUpload";
 
 const button = (label: string) =>
   Locator.make(`button "${label}"`, (root) =>
@@ -11,7 +12,14 @@ export const openServer = button("Connect your account");
 export const openDownloads = button("On this device");
 export const desk = Locator.text("Your desk");
 
-export const noServerAccountLayer = Layer.succeed(AccountApi, {
+const idleUpload = Layer.succeed(DocumentUpload, {
+  changes: Stream.make(UploadStage.Idle()),
+  choose: Effect.die("Unexpected import"),
+  cancel: Effect.void,
+});
+
+const noServerApi = Layer.succeed(AccountApi, {
+  account: Effect.succeed(null),
   start: Effect.succeed("no_server" as const),
   signOut: Effect.die("Unexpected sign out"),
   origin: Effect.die("Unexpected origin request"),
@@ -19,3 +27,5 @@ export const noServerAccountLayer = Layer.succeed(AccountApi, {
   mutation: () => Effect.die("Unexpected mutation"),
   action: () => Effect.die("Unexpected action"),
 });
+
+export const noServerAccountLayer = Layer.merge(noServerApi, idleUpload);

@@ -20,6 +20,7 @@ import type { GuestReadingHost, SelectGuestStory } from "./GuestReadingHost";
 import type { AccountSessionHost } from "./AccountSessionHost";
 import { BuildScreen } from "./BuildScreen";
 import type { AccountApi } from "../account/AccountApi";
+import type { DocumentUpload } from "../library/DocumentUpload";
 import { DeskScreen } from "../features/desk/DeskScreen";
 import { TabBar, tabs } from "../features/TabBar";
 import { ShelvesScreen } from "../features/library/ShelvesScreen";
@@ -78,6 +79,7 @@ export const AppRoot = Native.component({
         | Router.Replace
         | Router.Back
         | AccountApi
+        | DocumentUpload
         | CheckServer
         | SelectServer
         | SavedServerHost
@@ -122,7 +124,7 @@ export const AppRoot = Native.component({
           Article: ({ params: { articleId } }) =>
             ArticleScreen(screen, {
               key: `article-${articleId}`,
-              props: { articleId, canGoBack },
+              props: { articleId, canGoBack, active },
             }),
           ArticleAsk: ({ params: { articleId } }) =>
             ArticleAskScreen(screen, {
@@ -132,7 +134,7 @@ export const AppRoot = Native.component({
           ArticleMargin: ({ params: { articleId } }) =>
             ArticleMarginScreen(screen, {
               key: `articleMargin-${articleId}`,
-              props: { articleId, canGoBack },
+              props: { articleId, canGoBack, active },
             }),
           ArticleReflect: ({ params: { articleId } }) =>
             ArticleReflectScreen(screen, {
@@ -151,7 +153,7 @@ export const AppRoot = Native.component({
             }),
           Ask: () => AskScreen(screen, { key: "ask", props: { canGoBack } }),
           Notes: () =>
-            NotesScreen(screen, { key: "notes", props: { canGoBack } }),
+            NotesScreen(screen, { key: "notes", props: { canGoBack, active } }),
           Note: ({ params: { noteId } }) =>
             NoteScreen(screen, {
               key: `note-${noteId}`,
@@ -172,9 +174,15 @@ export const AppRoot = Native.component({
               props: { canGoBack },
             }),
           Sources: () =>
-            SourcesScreen(screen, { key: "sources", props: { canGoBack } }),
+            SourcesScreen(screen, {
+              key: "sources",
+              props: { canGoBack, active },
+            }),
           Settings: () =>
-            SettingsScreen(screen, { key: "settings", props: { canGoBack } }),
+            SettingsScreen(screen, {
+              key: "settings",
+              props: { canGoBack, active },
+            }),
         });
         return tabs.some(({ tag }) => tag === entry.route._tag)
           ? screen.view.style({ flex: 1, backgroundColor: "#f6f3ec" }).children(

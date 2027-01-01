@@ -85,6 +85,16 @@ final class SpeechNarrator: NSObject, NarrationQueueTransportDriver, AVSpeechSyn
     publish()
   }
 
+  func clear() {
+    stop()
+    articleID = ""
+    title = ""
+    source = ""
+    paragraphs = []
+    index = 0
+    publish()
+  }
+
   func play() {
     guard !paragraphs.isEmpty, activateSession() else { return publish() }
     problem = ""

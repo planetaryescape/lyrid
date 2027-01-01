@@ -23,7 +23,9 @@ import {
   KeepAppearance,
   LoadArticle,
   OpenLink,
+  ReloadMarks,
   SavePlace,
+  uuid,
 } from "./ArticleCommands";
 import type { TextBlock } from "./ArticleContent";
 import { type Change, LoadedArticle } from "./ArticleData";
@@ -47,6 +49,7 @@ const Model = Schema.Struct({
   unsaved: Schema.Boolean,
   open: Schema.NullOr(Schema.Finite),
   drafts: Schema.Record(Schema.String, Schema.String),
+  noteKeys: Schema.Record(Schema.String, Schema.String),
   busy: Schema.Boolean,
   showingAppearance: Schema.Boolean,
   appearance: ReadingAppearance,
@@ -57,6 +60,7 @@ type Model = typeof Model.Type;
 const Props = Schema.Struct({
   articleId: Schema.String,
   canGoBack: Schema.Boolean,
+  active: Schema.Boolean,
 });
 
 const fresh = {
@@ -142,11 +146,14 @@ const View = Native.component({
     $.set({
       ...fresh,
       drafts: {},
+      noteKeys: {},
       appearance: DEFAULT_READING_APPEARANCE,
       scheme: "light",
     }).run(LoadArticle.make({ articleId: $.props.articleId, unitIndex: null })),
-  onPropsChange: (props, previous) =>
-    props.articleId !== previous.articleId ? Message.Retry() : undefined,
+  onPropsChange: (props, previous) => {
+    if (props.articleId !== previous.articleId) return Message.Retry();
+    return props.active && !previous.active ? Message.Returned() : undefined;
+  },
   update: {
     Retry: ($) =>
       $.evolve({ ...fresh }).run(
@@ -201,6 +208,26 @@ const View = Native.component({
       );
     },
     Saved: ($, { ok }) => (ok ? $.evolve({ unsaved: false }) : $),
+    Returned: ($) =>
+      $.model.article === null
+        ? $
+        : $.run(
+            ReloadMarks.make({
+              articleId: $.props.articleId,
+              unitIndex: $.model.article.unitIndex,
+            }),
+          ),
+    Reloaded: ($, { unitIndex, marks, notes }) => {
+      const { article } = $.model;
+      if (article === null || article.unitIndex !== unitIndex) return $;
+      return $.evolve({
+        article: {
+          ...article,
+          marks: marks ?? article.marks,
+          notes: notes ?? article.notes,
+        },
+      });
+    },
     Back: ($) => {
       const { article, unsaved } = $.model;
       const leave = Router.Back.make().pipe(Command.asNoop);
@@ -233,6 +260,7 @@ const View = Native.component({
     Typed: ($, { words }) =>
       $.evolve({
         drafts: { ...$.model.drafts, [draftKey($.model)]: words },
+        noteKeys: { ...$.model.noteKeys, [draftKey($.model)]: "" },
       }),
     Highlight: ($) => {
       const block = openBlock($.model);
@@ -259,13 +287,22 @@ const View = Native.component({
       const block = openBlock($.model);
       const words = ($.model.drafts[draftKey($.model)] ?? "").trim();
       if (!block || !words) return $;
+      const key = draftKey($.model);
+      const held = $.model.noteKeys[key] ?? "";
+      const clientKey = held === "" ? uuid() : held;
       const command = changeCommand($.props.articleId, $.model, {
         _tag: "Note",
         selectedText: block.text,
         words,
         paragraphIndex: block.index,
+        clientKey,
       });
-      return command ? $.evolve(saving).run(command) : $;
+      return command
+        ? $.evolve({
+            ...saving,
+            noteKeys: { ...$.model.noteKeys, [key]: clientKey },
+          }).run(command)
+        : $;
     },
     ToggleLove: ($) => {
       const command = changeCommand($.props.articleId, $.model, {
@@ -298,6 +335,8 @@ const View = Native.component({
           : null;
       return $.evolve({
         busy: false,
+        noteKeys:
+          key !== null ? { ...$.model.noteKeys, [key]: "" } : $.model.noteKeys,
         drafts:
           done._tag === "Note" &&
           key !== null &&
@@ -533,5 +572,10 @@ const View = Native.component({
 
 export const ArticleScreen = Component.provide(
   View,
-  Layer.mergeAll(LoadArticle.layer, ChangeArticle.layer, SavePlace.layer),
+  Layer.mergeAll(
+    LoadArticle.layer,
+    ChangeArticle.layer,
+    ReloadMarks.layer,
+    SavePlace.layer,
+  ),
 );
