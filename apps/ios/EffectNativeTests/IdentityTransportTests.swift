@@ -160,12 +160,16 @@ final class IdentityTransportTests: XCTestCase {
   }
 
   func testSDKPostAndUtf8ResponsePreserve560() throws {
-    let received = expectation(description: "identity POST")
+    let received = expectation(description: "query POST")
+    received.expectedFulfillmentCount = 2
     let server = try IdentityLoopbackServer { request, connection in
       XCTAssertTrue(request.hasPrefix("POST /api/query HTTP/1.1\r\n"))
       XCTAssertTrue(request.lowercased().contains("authorization: bearer synthetic-jwt\r\n"))
       XCTAssertTrue(request.lowercased().contains("convex-client: npm-1.46.0\r\n"))
-      XCTAssertTrue(request.hasSuffix(#"{"path":"auth:currentReader","args":[{}]}"#))
+      XCTAssertTrue(
+        request.hasSuffix(#"{"path":"auth:currentReader","args":[{}]}"#)
+          || request.hasSuffix(#"{"path":"userNotes:getBody","format":"convex_encoded_json","args":[{"noteId":"synthetic-note"}]}"#)
+      )
       XCTAssertFalse(request.lowercased().contains("\r\ncookie:"))
       received.fulfill()
       Self.send(
@@ -174,10 +178,164 @@ final class IdentityTransportTests: XCTestCase {
       )
     }
     defer { server.stop() }
-    let result = run(server.origin)
+    for kind in [IdentityTransportEngine.RequestKind.identityQuery, .noteQuery] {
+      let result = run(server.origin, kind: kind)
+      XCTAssertEqual(result["status"] as? Int, 560)
+      XCTAssertEqual(result["body"] as? String, #"{"status":"error","errorMessage":"café"}"#)
+    }
     wait(for: [received], timeout: 5)
-    XCTAssertEqual(result["status"] as? Int, 560)
-    XCTAssertEqual(result["body"] as? String, #"{"status":"error","errorMessage":"café"}"#)
+  }
+
+  func testNoteQueryBridgeForwardsSDKReadsAndLargeEscapedCollections() throws {
+    let bodies = [
+      #"{"path":"userNotes:listByArticle","format":"convex_encoded_json","args":[{"articleId":"synthetic-article"}]}"#,
+      #"{"path":"userNotes:listByArticle","format":"convex_encoded_json","args":[{"articleId":"synthetic-article","unitIndex":2}]}"#,
+      #"{"path":"userNotes:getBody","format":"convex_encoded_json","args":[{"noteId":"synthetic-note"}]}"#,
+    ]
+    let rows = (0..<10).map { index in
+      #"{"_id":"synthetic-\#(index)","_creationTime":123,"articleId":"synthetic-article","selectedText":"café","clientKey":"key-\#(index)","content":""#
+        + String(repeating: #"\u0061"#, count: 128_000)
+        + #"","contentPlain":""# + String(repeating: #"\u0061"#, count: 32_000) + #""}"#
+    }.joined(separator: ",")
+    let response = #"{"status":"success","value":[\#(rows)],"logLines":[]}"#
+    XCTAssertGreaterThan(response.utf8.count, 2_000_000)
+    XCTAssertLessThan(response.utf8.count, IdentityTransportEngine.maxNoteQueryResponseBytes)
+    let received = expectation(description: "note reads")
+    received.expectedFulfillmentCount = bodies.count
+    let server = try IdentityLoopbackServer { request, connection in
+      XCTAssertTrue(request.hasPrefix("POST /api/query HTTP/1.1\r\n"))
+      XCTAssertTrue(bodies.contains { request.hasSuffix($0) })
+      let headers = request.components(separatedBy: "\r\n\r\n")[0].lowercased() + "\r\n"
+      XCTAssertTrue(headers.contains("\r\nauthorization: bearer synthetic-jwt\r\n"))
+      XCTAssertTrue(headers.contains("\r\nconvex-client: npm-1.46.0\r\n"))
+      for name in ["cookie:", "traceparent:", "tracestate:", "baggage:"] {
+        XCTAssertFalse(headers.contains("\r\n\(name)"))
+      }
+      received.fulfill()
+      Self.send(connection, body: response)
+    }
+    defer { server.stop() }
+    let module = LyridIdentityTransport()
+    defer { module.invalidate() }
+    for (index, body) in bodies.enumerated() {
+      let completed = expectation(description: "bounded note query reply")
+      module.startNoteQuery(
+        "read-\(index)", convexOrigin: server.origin,
+        authorization: "Bearer synthetic-jwt", clientVersion: "npm-1.46.0",
+        body: body, maxBytes: NSNumber(value: IdentityTransportEngine.maxNoteQueryResponseBytes),
+        resolve: { result in
+          let reply = result as? [String: Any]
+          XCTAssertEqual(reply?["status"] as? Int, 200)
+          XCTAssertEqual(reply?["body"] as? String, response)
+          XCTAssertEqual(Set(reply?.keys.map { $0 } ?? []), ["kind", "status", "body"])
+          completed.fulfill()
+        },
+        reject: { _, _, _ in
+          XCTFail("Native failures must use the bounded transport envelope")
+          completed.fulfill()
+        }
+      )
+      wait(for: [completed], timeout: 5)
+    }
+    wait(for: [received], timeout: 5)
+  }
+
+  func testNoteQueryRejectsOtherOperationsAndMalformedEnvelopes() throws {
+    let received = expectation(description: "invalid query must not dispatch")
+    received.isInverted = true
+    let server = try IdentityLoopbackServer { _, connection in
+      received.fulfill()
+      Self.send(connection)
+    }
+    defer { server.stop() }
+    let bodies = [
+      "not-json",
+      #"{"path":"auth:currentReader","format":"convex_encoded_json","args":[{}]}"#,
+      #"{"path":"userNotes:remove","format":"convex_encoded_json","args":[{}]}"#,
+      #"{"path":"userNotes:listByArticle","format":"json","args":[{}]}"#,
+      #"{"path":"userNotes:getBody","format":"convex_encoded_json","args":[]}"#,
+      #"{"path":"userNotes:getBody","format":"convex_encoded_json","args":[{},{}]}"#,
+      #"{"path":"userNotes:getBody","format":"convex_encoded_json","args":["private"]}"#,
+    ]
+    for body in bodies {
+      let reply = run(server.origin, kind: .noteQuery, body: body)
+      XCTAssertEqual(reply["code"] as? String, "invalid_request")
+      XCTAssertEqual(Set(reply.keys), ["kind", "code"])
+    }
+    wait(for: [received], timeout: 0.2)
+  }
+
+  func testNoteQueryRequestCeilingCountsSerializedUTF8() throws {
+    let prefix = #"{"path":"userNotes:getBody","format":"convex_encoded_json","args":[{"noteId":""#
+    let suffix = #""}]}"#
+    let padding = IdentityTransportEngine.maxNoteQueryRequestBytes - prefix.utf8.count - suffix.utf8.count
+    let body = prefix + String(repeating: "é", count: padding / 2)
+      + String(repeating: "x", count: padding % 2) + suffix
+    XCTAssertEqual(body.utf8.count, IdentityTransportEngine.maxNoteQueryRequestBytes)
+    let received = expectation(description: "only the bounded query arrives")
+    let server = try IdentityLoopbackServer { request, connection in
+      XCTAssertTrue(request.hasSuffix(body))
+      received.fulfill()
+      Self.send(connection)
+    }
+    defer { server.stop() }
+    XCTAssertEqual(run(server.origin, kind: .noteQuery, body: body + " ")["code"] as? String, "invalid_request")
+    XCTAssertEqual(run(server.origin, kind: .noteQuery, body: body)["status"] as? Int, 200)
+    wait(for: [received], timeout: 5)
+  }
+
+  func testNoteQueryBridgeCannotRaiseNativeResponseCeiling() {
+    let module = LyridIdentityTransport()
+    defer { module.invalidate() }
+    for limit in [0, IdentityTransportEngine.maxNoteQueryResponseBytes + 1, Int.max] {
+      let completed = expectation(description: "query limit refused")
+      module.startNoteQuery(
+        "query-ceiling-\(limit)", convexOrigin: "https://synthetic.invalid",
+        authorization: "Bearer synthetic-jwt", clientVersion: "npm-1.46.0",
+        body: #"{"path":"userNotes:getBody","format":"convex_encoded_json","args":[{}]}"#,
+        maxBytes: NSNumber(value: limit),
+        resolve: { result in
+          let reply = result as? [String: Any]
+          XCTAssertEqual(reply?["code"] as? String, "invalid_request")
+          XCTAssertNil(reply?["mayHaveDispatched"])
+          completed.fulfill()
+        },
+        reject: { _, _, _ in
+          XCTFail("Native failures must use the bounded transport envelope")
+          completed.fulfill()
+        }
+      )
+      wait(for: [completed], timeout: 5)
+    }
+  }
+
+  func testNoteQueryStreamingResponseCeilingAndCallerLimit() throws {
+    let limit = IdentityTransportEngine.maxNoteQueryResponseBytes
+    for chunked in [false, true] {
+      for size in [limit, limit + 1] {
+        let body = String(repeating: "é", count: size / 2) + String(repeating: "x", count: size % 2)
+        let server = try IdentityLoopbackServer { _, connection in
+          if chunked {
+            let response = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+              + "\(String(size, radix: 16))\r\n\(body)\r\n0\r\n\r\n"
+            Self.sendRaw(connection, Data(response.utf8))
+          } else {
+            Self.send(connection, body: body)
+          }
+        }
+        let reply = run(server.origin, kind: .noteQuery, maxBytes: limit)
+        defer { server.stop() }
+        if size == limit {
+          XCTAssertEqual(reply["body"] as? String, body)
+          let smaller = run(server.origin, kind: .noteQuery, maxBytes: byteLimit)
+          XCTAssertEqual(smaller["code"] as? String, "response_too_large")
+          XCTAssertNil(smaller["body"])
+        } else {
+          XCTAssertEqual(reply["code"] as? String, "response_too_large")
+          XCTAssertEqual(Set(reply.keys), ["kind", "code"])
+        }
+      }
+    }
   }
 
   func testRedirectDoesNotSendBearerToTarget() throws {
@@ -196,6 +354,7 @@ final class IdentityTransportTests: XCTestCase {
     let note = run(source.origin, kind: .noteMutation)
     XCTAssertEqual(note["status"] as? Int, 307)
     XCTAssertEqual(note["mayHaveDispatched"] as? Bool, true)
+    XCTAssertEqual(run(source.origin, kind: .noteQuery)["status"] as? Int, 307)
     wait(for: [targetHit], timeout: 0.2)
   }
 
@@ -232,13 +391,16 @@ final class IdentityTransportTests: XCTestCase {
   func testHTTPFailureDoesNotBecomeBodySizeFailure() throws {
     let server = try IdentityLoopbackServer { _, connection in
       Self.sendRaw(connection, Data(
-        "HTTP/1.1 403 Forbidden\r\nContent-Length: 1000000\r\n\r\n".utf8
+        "HTTP/1.1 403 Forbidden\r\nContent-Length: 1000000000\r\n\r\n".utf8
       ))
     }
     defer { server.stop() }
-    let result = run(server.origin)
-    XCTAssertEqual(result["status"] as? Int, 403)
-    XCTAssertNil(result["code"])
+    for kind in [IdentityTransportEngine.RequestKind.identityQuery, .noteQuery] {
+      let result = run(server.origin, kind: kind)
+      XCTAssertEqual(result["status"] as? Int, 403)
+      XCTAssertEqual(result["body"] as? String, "")
+      XCTAssertNil(result["code"])
+    }
   }
 
   func testCancellationClosesUnderlyingTaskAndSettlesOnce() throws {
@@ -265,11 +427,14 @@ final class IdentityTransportTests: XCTestCase {
     engine.invalidate()
   }
 
-  func testNoteCancellationAndInvalidationLeaveExecutionUnknownAndReleaseTasks() throws {
-    for cancel in [true, false] {
-      let received = expectation(description: "mutation received")
+  func testNoteCancellationAndInvalidationReleaseTasks() throws {
+    for (kind, cancel) in [
+      (IdentityTransportEngine.RequestKind.noteMutation, true), (.noteMutation, false),
+      (.noteQuery, true), (.noteQuery, false),
+    ] {
+      let received = expectation(description: "note request received")
       let closed = expectation(description: "connection closed")
-      let settled = expectation(description: "mutation cancelled")
+      let settled = expectation(description: "note request cancelled")
       settled.assertForOverFulfill = true
       let server = try IdentityLoopbackServer { _, connection in
         received.fulfill()
@@ -280,10 +445,14 @@ final class IdentityTransportTests: XCTestCase {
       }
       defer { server.stop() }
       let engine = IdentityTransportEngine()
-      start(engine, origin: server.origin, kind: .noteMutation) { reply in
+      start(engine, origin: server.origin, kind: kind) { reply in
         XCTAssertEqual(reply["code"] as? String, "cancelled")
-        XCTAssertEqual(reply["mayHaveDispatched"] as? Bool, true)
-        XCTAssertEqual(Set(reply.keys), ["kind", "code", "mayHaveDispatched"])
+        if kind == .noteMutation {
+          XCTAssertEqual(reply["mayHaveDispatched"] as? Bool, true)
+          XCTAssertEqual(Set(reply.keys), ["kind", "code", "mayHaveDispatched"])
+        } else {
+          XCTAssertEqual(Set(reply.keys), ["kind", "code"])
+        }
         settled.fulfill()
       }
       wait(for: [received], timeout: 5)
@@ -295,24 +464,30 @@ final class IdentityTransportTests: XCTestCase {
     }
   }
 
-  func testNoteMutationDroppedReplyStaysUnknownWithoutRetry() throws {
-    let received = expectation(description: "one mutation attempt")
-    received.assertForOverFulfill = true
-    let server = try IdentityLoopbackServer { _, connection in
-      received.fulfill()
-      connection.cancel()
+  func testNoteDroppedReplyDoesNotRetry() throws {
+    for kind in [IdentityTransportEngine.RequestKind.noteMutation, .noteQuery] {
+      let received = expectation(description: "one note request attempt")
+      received.assertForOverFulfill = true
+      let server = try IdentityLoopbackServer { _, connection in
+        received.fulfill()
+        connection.cancel()
+      }
+      defer { server.stop() }
+      let reply = run(server.origin, kind: kind)
+      XCTAssertEqual(reply["code"] as? String, "network")
+      if kind == .noteMutation {
+        XCTAssertEqual(reply["mayHaveDispatched"] as? Bool, true)
+        XCTAssertEqual(Set(reply.keys), ["kind", "code", "mayHaveDispatched"])
+      } else {
+        XCTAssertEqual(Set(reply.keys), ["kind", "code"])
+      }
+      wait(for: [received], timeout: 5)
     }
-    defer { server.stop() }
-    let reply = run(server.origin, kind: .noteMutation)
-    XCTAssertEqual(reply["code"] as? String, "network")
-    XCTAssertEqual(reply["mayHaveDispatched"] as? Bool, true)
-    XCTAssertEqual(Set(reply.keys), ["kind", "code", "mayHaveDispatched"])
-    wait(for: [received], timeout: 5)
   }
 
   func testNoAmbientCookiesCredentialsOrCacheAndPreserves401Challenge() throws {
     let hit = expectation(description: "uncached requests")
-    hit.expectedFulfillmentCount = 6
+    hit.expectedFulfillmentCount = 9
     var hits = 0
     let server = try IdentityLoopbackServer { request, connection in
       XCTAssertFalse(request.lowercased().contains("\r\ncookie:"))
@@ -345,6 +520,8 @@ final class IdentityTransportTests: XCTestCase {
     XCTAssertEqual(run(server.origin)["status"] as? Int, 401)
     for _ in 0..<2 { XCTAssertEqual(run(server.origin, kind: .noteMutation)["status"] as? Int, 200) }
     XCTAssertEqual(run(server.origin, kind: .noteMutation)["status"] as? Int, 401)
+    for _ in 0..<2 { XCTAssertEqual(run(server.origin, kind: .noteQuery)["status"] as? Int, 200) }
+    XCTAssertEqual(run(server.origin, kind: .noteQuery)["status"] as? Int, 401)
     wait(for: [hit], timeout: 5)
     XCTAssertFalse((HTTPCookieStorage.shared.cookies ?? []).contains { $0.name == "identity-reply" })
   }
@@ -366,26 +543,34 @@ final class IdentityTransportTests: XCTestCase {
   private func start(
     _ engine: IdentityTransportEngine, origin: String,
     kind: IdentityTransportEngine.RequestKind = .identityQuery, body: String? = nil,
+    maxBytes: Int = IdentityTransportEngine.maxResponseBytes,
     completion: @escaping ([String: Any]) -> Void
   ) {
+    let defaultBody: String
+    switch kind {
+    case .identityQuery:
+      defaultBody = #"{"path":"auth:currentReader","args":[{}]}"#
+    case .noteMutation:
+      defaultBody = #"{"path":"userNotes:remove","format":"convex_encoded_json","args":[{"noteId":"synthetic-note"}]}"#
+    case .noteQuery:
+      defaultBody = #"{"path":"userNotes:getBody","format":"convex_encoded_json","args":[{"noteId":"synthetic-note"}]}"#
+    }
     engine.startRequest(
       requestId: "identity-test", convexOrigin: origin,
       authorization: "Bearer synthetic-jwt", clientVersion: "npm-1.46.0",
-      body: body ?? (kind == .identityQuery
-        ? #"{"path":"auth:currentReader","args":[{}]}"#
-        : #"{"path":"userNotes:remove","format":"convex_encoded_json","args":[{"noteId":"synthetic-note"}]}"#),
-      maxBytes: byteLimit, kind: kind, completion: completion
+      body: body ?? defaultBody,
+      maxBytes: maxBytes, kind: kind, completion: completion
     )
   }
 
   private func run(
     _ origin: String, kind: IdentityTransportEngine.RequestKind = .identityQuery,
-    body: String? = nil
+    body: String? = nil, maxBytes: Int = IdentityTransportEngine.maxResponseBytes
   ) -> [String: Any] {
     let completed = expectation(description: "identity response")
     let engine = IdentityTransportEngine()
     var result: [String: Any] = [:]
-    start(engine, origin: origin, kind: kind, body: body) {
+    start(engine, origin: origin, kind: kind, body: body, maxBytes: maxBytes) {
       result = $0
       completed.fulfill()
     }

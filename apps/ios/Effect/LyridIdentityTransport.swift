@@ -40,6 +40,19 @@ public final class LyridIdentityTransport: NSObject, RCTBridgeModule {
     )
   }
 
+  @objc(startNoteQuery:convexOrigin:authorization:clientVersion:body:maxBytes:resolve:reject:)
+  public func startNoteQuery(
+    _ requestId: String, convexOrigin: String, authorization: String,
+    clientVersion: String, body: String, maxBytes: NSNumber,
+    resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock
+  ) {
+    engine.startRequest(
+      requestId: requestId, convexOrigin: convexOrigin, authorization: authorization,
+      clientVersion: clientVersion, body: body, maxBytes: maxBytes.intValue,
+      kind: .noteQuery, completion: { resolve($0) }
+    )
+  }
+
   @objc public func invalidate() {
     engine.invalidate()
   }

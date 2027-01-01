@@ -3,10 +3,13 @@ import Foundation
 public final class IdentityTransportEngine {
   public static let maxResponseBytes = 65_536
   public static let maxNoteMutationRequestBytes = 2_097_152
+  public static let maxNoteQueryRequestBytes = 65_536
+  public static let maxNoteQueryResponseBytes = 16_777_216
 
-  public enum RequestKind: String {
-    case identityQuery = "api/query"
-    case noteMutation = "api/mutation"
+  public enum RequestKind {
+    case identityQuery
+    case noteMutation
+    case noteQuery
   }
 
   private let queue = DispatchQueue(label: "xyz.planetaryescape.lyrid.effectui.identity-transport")
@@ -50,7 +53,7 @@ public final class IdentityTransportEngine {
           && ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host)),
       let origin = components.url
     else { return nil }
-    return origin.appendingPathComponent(kind.rawValue)
+    return origin.appendingPathComponent(kind == .noteMutation ? "api/mutation" : "api/query")
   }
 
   public func startRequest(
@@ -71,8 +74,9 @@ public final class IdentityTransportEngine {
       completion(reply)
     }
     synchronized {
+      let responseLimit = kind == .noteQuery ? Self.maxNoteQueryResponseBytes : Self.maxResponseBytes
       guard !invalidated, requests[requestId] == nil, !requestId.isEmpty,
-        requests.count < 8, (1...Self.maxResponseBytes).contains(maxBytes),
+        requests.count < 8, (1...responseLimit).contains(maxBytes),
         let url = Self.requestURL(convexOrigin: convexOrigin, kind: kind),
         authorization.hasPrefix("Bearer "),
         !authorization.contains("\r"), !authorization.contains("\n"),
@@ -82,11 +86,16 @@ public final class IdentityTransportEngine {
         return
       }
 
-      if kind == .noteMutation {
-        guard body.utf8.count <= Self.maxNoteMutationRequestBytes,
+      if kind != .identityQuery {
+        let requestLimit = kind == .noteQuery
+          ? Self.maxNoteQueryRequestBytes : Self.maxNoteMutationRequestBytes
+        let paths = kind == .noteQuery
+          ? ["userNotes:listByArticle", "userNotes:getBody"]
+          : ["userNotes:create", "userNotes:update", "userNotes:remove"]
+        guard body.utf8.count <= requestLimit,
           let envelope = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any],
           let path = envelope["path"] as? String,
-          ["userNotes:create", "userNotes:update", "userNotes:remove"].contains(path),
+          paths.contains(path),
           envelope["format"] as? String == "convex_encoded_json",
           let args = envelope["args"] as? [[String: Any]], args.count == 1
         else {
