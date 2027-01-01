@@ -1,19 +1,39 @@
+import { Context, Effect, Redacted, Schema } from "effect";
 import type { GuestStoryDocument } from "../library/LibraryModels";
 
-const foldSearchText = (text: string): string =>
-  text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+export const MAX_READER_MAP_PARAGRAPHS = 128;
+export const MAX_READER_MAP_UTF16 = 262_144;
 
-/**
- * Finds guest paragraphs or own notes using case- and accent-insensitive substrings.
- * Returns ordered paragraph indices, not character offsets. Foundation localized
- * matching differs for some Unicode text, as recorded in ReaderMap.test.ts.
- */
-export function matchReaderParagraphs(
-  document: GuestStoryDocument,
-  query: string,
-  onlyMarks = false,
-): ReadonlyArray<number> {
-  const needle = foldSearchText(query.trim());
+export class ReaderMapError extends Schema.TaggedError<
+  ReaderMapError,
+  { readonly brand: unique symbol }
+>()("ReaderMapError", {
+  reason: Schema.Literals([
+    "unavailable",
+    "failed",
+    "invalid_response",
+    "invalid_request",
+    "too_large",
+  ]),
+}) {}
+
+export class ReaderMapMatcher extends Context.Service<
+  ReaderMapMatcher,
+  {
+    readonly match: (
+      query: Redacted.Redacted<string>,
+      paragraphs: Redacted.Redacted<ReadonlyArray<ReadonlyArray<string>>>,
+    ) => Effect.Effect<ReadonlyArray<boolean>, ReaderMapError>;
+  }
+>()("ReaderMapMatcher") {}
+
+export const matchReaderParagraphs = Effect.fn(
+  "ReaderMap.matchReaderParagraphs",
+)(function* (document: GuestStoryDocument, query: string, onlyMarks = false) {
+  if (query.length > MAX_READER_MAP_UTF16) {
+    return yield* new ReaderMapError({ reason: "too_large" });
+  }
+  const matcher = yield* ReaderMapMatcher;
   const landmarks = new Set([
     ...document.marks,
     ...Object.keys(document.notes).map(Number),
@@ -25,20 +45,41 @@ export function matchReaderParagraphs(
       landmarks.add(paragraph);
     }
   }
+  const eligible = Array.from(document.paragraphs.entries()).filter(
+    ([index]) => !onlyMarks || landmarks.has(index),
+  );
   const found: Array<number> = [];
-  for (const [index, paragraph] of document.paragraphs.entries()) {
-    if (onlyMarks && !landmarks.has(index)) continue;
-    const note = document.notes[String(index)];
-    if (
-      needle.length === 0 ||
-      foldSearchText(paragraph).includes(needle) ||
-      (note !== undefined && foldSearchText(note).includes(needle))
-    ) {
-      found.push(index);
+  const protectedQuery = Redacted.make(query);
+  let cursor = 0;
+  while (cursor < eligible.length) {
+    const indices: Array<number> = [];
+    const paragraphs: Array<ReadonlyArray<string>> = [];
+    let units = query.length;
+    for (const [index, paragraph] of eligible.slice(
+      cursor,
+      cursor + MAX_READER_MAP_PARAGRAPHS,
+    )) {
+      const note = document.notes[String(index)];
+      const size = paragraph.length + (note?.length ?? 0);
+      if (query.length + size > MAX_READER_MAP_UTF16) {
+        return yield* new ReaderMapError({ reason: "too_large" });
+      }
+      if (units + size > MAX_READER_MAP_UTF16) break;
+      indices.push(index);
+      paragraphs.push(note === undefined ? [paragraph] : [paragraph, note]);
+      units += size;
     }
+    const matches = yield* matcher.match(
+      protectedQuery,
+      Redacted.make(paragraphs),
+    );
+    for (const [offset, index] of indices.entries()) {
+      if (matches[offset]) found.push(index);
+    }
+    cursor += indices.length;
   }
   return found;
-}
+});
 
 export function readerRowIndex(
   rows: ReadonlyArray<ReadonlyArray<number>>,
