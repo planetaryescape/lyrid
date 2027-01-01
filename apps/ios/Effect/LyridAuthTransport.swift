@@ -16,16 +16,16 @@ public final class LyridAuthTransport: NSObject, RCTBridgeModule {
     let task: Task<Void, Never>
   }
 
-  private struct TrackedCommit {
+  private struct TrackedOperation {
     let scope: RequestScope
-    let attemptId: String
+    let attemptId: String?
     let task: Task<Void, Never>
   }
 
   private let queue = DispatchQueue(label: "xyz.planetaryescape.lyrid.effectui.auth-transport")
   private let engine: AuthTransportEngine
   private var requests: [String: TrackedRequest] = [:]
-  private var commits: [UUID: TrackedCommit] = [:]
+  private var operations: [UUID: TrackedOperation] = [:]
   private var invalidated = false
 
   public override init() {
@@ -41,6 +41,45 @@ public final class LyridAuthTransport: NSObject, RCTBridgeModule {
   @objc public var methodQueue: DispatchQueue { queue }
   @objc public static func moduleName() -> String! { "LyridAuthTransport" }
   @objc public static func requiresMainQueueSetup() -> Bool { false }
+
+  @objc(beginStagedAttempt:sessionHandle:authBase:resolve:reject:)
+  public func beginStagedAttempt(
+    _ serverOrigin: String, sessionHandle: String, authBase: String,
+    resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock
+  ) {
+    guard !invalidated else {
+      reject("invalid_request", "Private auth attempt refused", nil)
+      return
+    }
+    let engine = engine
+    let token = UUID()
+    let task = Task {
+      do {
+        let attemptId = try await engine.beginStagedAttempt(
+          serverOrigin: serverOrigin, sessionHandle: sessionHandle, authBase: authBase
+        )
+        if Task.isCancelled {
+          await engine.discardStagedCredentials(
+            attemptId: attemptId, serverOrigin: serverOrigin,
+            sessionHandle: sessionHandle, authBase: authBase
+          )
+          reject("cancelled", "Private auth attempt could not be started", nil)
+        } else {
+          resolve(attemptId)
+        }
+      } catch {
+        let code = (error as? AuthTransportFailure)?.rawValue ?? "cancelled"
+        reject(code, "Private auth attempt could not be started", nil)
+      }
+      self.queue.async { self.operations.removeValue(forKey: token) }
+    }
+    operations[token] = TrackedOperation(
+      scope: RequestScope(
+        serverOrigin: serverOrigin, sessionHandle: sessionHandle, authBase: authBase
+      ),
+      attemptId: nil, task: task
+    )
+  }
 
   @objc(sendRequest:serverOrigin:sessionHandle:authBase:url:method:body:resolve:reject:)
   public func sendRequest(
@@ -137,9 +176,9 @@ public final class LyridAuthTransport: NSObject, RCTBridgeModule {
         let code = (error as? AuthTransportFailure)?.rawValue ?? "cancelled"
         reject(code, "Private auth credentials could not be committed", nil)
       }
-      self.queue.async { self.commits.removeValue(forKey: token) }
+      self.queue.async { self.operations.removeValue(forKey: token) }
     }
-    commits[token] = TrackedCommit(
+    operations[token] = TrackedOperation(
       scope: RequestScope(
         serverOrigin: serverOrigin, sessionHandle: sessionHandle, authBase: authBase
       ),
@@ -159,7 +198,7 @@ public final class LyridAuthTransport: NSObject, RCTBridgeModule {
       requests.values.filter {
         $0.scope == scope && $0.attemptId != nil && (attemptId == nil || $0.attemptId == attemptId)
       }.map(\.task)
-      + commits.values.filter {
+      + operations.values.filter {
         $0.scope == scope && (attemptId == nil || $0.attemptId == attemptId)
       }.map(\.task)
     for task in matching { task.cancel() }
@@ -202,7 +241,7 @@ public final class LyridAuthTransport: NSObject, RCTBridgeModule {
     )
     let pending =
       requests.values.filter { $0.scope == scope }.map(\.task)
-      + commits.values.filter { $0.scope == scope }.map(\.task)
+      + operations.values.filter { $0.scope == scope }.map(\.task)
     for task in pending { task.cancel() }
     let engine = engine
     Task {
@@ -220,7 +259,7 @@ public final class LyridAuthTransport: NSObject, RCTBridgeModule {
 
   @objc public func invalidate() {
     invalidated = true
-    let pending = requests.values.map(\.task) + commits.values.map(\.task)
+    let pending = requests.values.map(\.task) + operations.values.map(\.task)
     for task in pending { task.cancel() }
     let engine = engine
     Task {

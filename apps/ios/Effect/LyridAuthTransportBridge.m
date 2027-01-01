@@ -12,6 +12,12 @@ RCT_EXTERN_METHOD(sendRequest:(NSString *)requestId
                   resolve:(RCTPromiseResolveBlock)resolve
                   reject:(RCTPromiseRejectBlock)reject)
 
+RCT_EXTERN_METHOD(beginStagedAttempt:(NSString *)serverOrigin
+                  sessionHandle:(NSString *)sessionHandle
+                  authBase:(NSString *)authBase
+                  resolve:(RCTPromiseResolveBlock)resolve
+                  reject:(RCTPromiseRejectBlock)reject)
+
 RCT_EXTERN_METHOD(sendStagedRequest:(NSString *)requestId
                   attemptId:(NSString *)attemptId
                   serverOrigin:(NSString *)serverOrigin
