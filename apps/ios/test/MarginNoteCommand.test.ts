@@ -71,7 +71,7 @@ function makeSqliteFixtureStore() {
     let readFailure: LibraryPersistenceFailureReason | undefined;
     let commitFailure: LibraryPersistenceFailureReason | undefined;
 
-    const read = Effect.fn("FixtureLibraryPersistence.read")(function* () {
+    const read = Effect.fnUntraced(function* () {
       if (readFailure !== undefined) {
         return yield* new LibraryPersistenceError({ reason: readFailure });
       }
@@ -87,28 +87,26 @@ function makeSqliteFixtureStore() {
       };
     });
 
-    const commit = Effect.fn("FixtureLibraryPersistence.commit")(
-      function* (request: {
-        readonly expectedRevision: StoreRevision;
-        readonly rows: ReadonlyArray<PersistedStoryRow>;
-      }) {
-        if (commitFailure !== undefined) {
-          return yield* new LibraryPersistenceError({ reason: commitFailure });
-        }
-        if (request.expectedRevision !== currentRevision) {
-          return yield* new LibraryPersistenceError({ reason: "stale_commit" });
-        }
-        for (const row of request.rows) {
-          rows.set(row.id, {
-            id: row.id,
-            rank: row.rank,
-            body: new Uint8Array(row.body),
-          });
-        }
-        currentRevision = StoreRevision.make(currentRevision + 1);
-        return { revision: currentRevision };
-      },
-    );
+    const commit = Effect.fnUntraced(function* (request: {
+      readonly expectedRevision: StoreRevision;
+      readonly rows: ReadonlyArray<PersistedStoryRow>;
+    }) {
+      if (commitFailure !== undefined) {
+        return yield* new LibraryPersistenceError({ reason: commitFailure });
+      }
+      if (request.expectedRevision !== currentRevision) {
+        return yield* new LibraryPersistenceError({ reason: "stale_commit" });
+      }
+      for (const row of request.rows) {
+        rows.set(row.id, {
+          id: row.id,
+          rank: row.rank,
+          body: new Uint8Array(row.body),
+        });
+      }
+      currentRevision = StoreRevision.make(currentRevision + 1);
+      return { revision: currentRevision };
+    });
 
     const persistenceLayer = Layer.succeed(LibraryPersistence, {
       read: read(),
@@ -505,46 +503,77 @@ describe("MarginNoteCommand", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.live("keeps passage and margin note text out of OTLP telemetry", () =>
-    Effect.gen(function* () {
-      const store = yield* makeSqliteFixtureStore();
-      const secretNote = "Confidential synthetic margin thought 551199";
-      const deliveries = yield* captureOtlp(
-        Effect.scoped(
-          Effect.gen(function* () {
-            const loadPlay = yield* Play.make(LoadRunner, {});
-            const savePlay = yield* Play.make(SaveRunner, {});
-            loadPlay.root.send(
-              LoadRunnerMessage.Run({
-                loadAttemptId: 1,
-                storyId: FERRY_GUEST_ID,
-                paragraphIndex: 1,
-                reload: false,
-              }),
-            );
-            yield* TestHost.settle;
-            const opened = loadPlay.root.model();
-            if (opened?._tag !== "Loaded") return;
-            savePlay.root.send(
-              SaveRunnerMessage.Run({
-                attemptId: 1,
-                storyId: opened.storyId,
-                paragraphIndex: 1,
-                expectedGeneration: opened.generation,
-                text: Redacted.make(secretNote),
-              }),
-            );
-            yield* TestHost.settle;
-          }).pipe(Effect.provide(store.commandLayer)),
-        ),
-      );
-      expect(deliveries.some((entry) => entry.url.includes("/v1/traces"))).toBe(
-        true,
-      );
-      const serialized = JSON.stringify(deliveries);
-      expect(serialized).not.toContain(secretNote);
-      expect(serialized).not.toContain("Tea tea tea");
-      expect(serialized).not.toContain("astral clef");
-    }),
+  it.live(
+    "exports allowlisted library and margin span names without passage or note text",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* makeSqliteFixtureStore();
+        const secretNote = "Confidential synthetic margin thought 551199";
+        const deliveries = yield* captureOtlp(
+          Effect.scoped(
+            Effect.gen(function* () {
+              const loadPlay = yield* Play.make(LoadRunner, {});
+              const savePlay = yield* Play.make(SaveRunner, {});
+              loadPlay.root.send(
+                LoadRunnerMessage.Run({
+                  loadAttemptId: 1,
+                  storyId: FERRY_GUEST_ID,
+                  paragraphIndex: 1,
+                  reload: false,
+                }),
+              );
+              yield* TestHost.settle;
+              const opened = loadPlay.root.model();
+              expect(opened?._tag).toBe("Loaded");
+              if (opened?._tag !== "Loaded") return;
+
+              savePlay.root.send(
+                SaveRunnerMessage.Run({
+                  attemptId: 1,
+                  storyId: opened.storyId,
+                  paragraphIndex: 1,
+                  expectedGeneration: opened.generation,
+                  text: Redacted.make(secretNote),
+                }),
+              );
+              yield* TestHost.settle;
+              expect(savePlay.root.model()?._tag).toBe("SaveSucceeded");
+
+              loadPlay.root.send(
+                LoadRunnerMessage.Run({
+                  loadAttemptId: 2,
+                  storyId: FERRY_GUEST_ID,
+                  paragraphIndex: 1,
+                  reload: true,
+                }),
+              );
+              yield* TestHost.settle;
+              expect(loadPlay.root.model()?._tag).toBe("Loaded");
+            }).pipe(Effect.provide(store.commandLayer)),
+          ),
+        );
+        const traces = deliveries
+          .filter((entry) => entry.url.endsWith("/v1/traces"))
+          .map((entry) => entry.body)
+          .join("\n");
+        for (const name of [
+          "Library.openMarginNote",
+          "Library.saveNote",
+          "ReadingLibrary.load",
+          "ReadingLibrary.open",
+          "ReadingLibrary.reload",
+          "ReadingLibrary.saveNote",
+        ]) {
+          expect(traces).toContain(`"name":"${name}"`);
+        }
+        expect(traces).toContain('"traceId"');
+
+        const serialized = JSON.stringify(deliveries);
+        expect(serialized).not.toContain(secretNote);
+        expect(serialized).not.toContain("The Ferry at Dawn");
+        expect(serialized).not.toContain("Synthetic Fixture Author");
+        expect(serialized).not.toContain("Tea tea tea");
+        expect(serialized).not.toContain("astral clef");
+      }),
   );
 });

@@ -42,6 +42,15 @@ const SpanName = Schema.Literals([
   "ServerDiscovery.checkBrowserPasskeyHandoff",
   "ReaderIdentity.resolveReader",
   "ReaderIdentity.query",
+  "Library.loadGuest",
+  "Library.openGuestStory",
+  "Library.openMarginNote",
+  "Library.saveNote",
+  "ReadingLibrary.load",
+  "ReadingLibrary.list",
+  "ReadingLibrary.reload",
+  "ReadingLibrary.open",
+  "ReadingLibrary.saveNote",
 ]);
 const EventName = Schema.Literals([
   "app.started",
