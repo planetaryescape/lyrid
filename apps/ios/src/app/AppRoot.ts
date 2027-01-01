@@ -1,5 +1,5 @@
 import { Native } from "@effect/ui-native";
-import { Stack } from "@effect/ui-native/kit";
+import { Dimensions, Stack } from "@effect/ui-native/kit";
 import { Schema } from "effect";
 import { type Router, RouterStack, UiSchema } from "effect/ui";
 import type { SaveGuestText } from "../intake/AddTextCommand";
@@ -48,26 +48,46 @@ import { SignInRoute } from "./SignInRoute";
 
 const Message = UiSchema.TaggedEnum({
   Navigated: { navigation: RouterStack.Navigation(AppRoute) },
+  Resized: { wide: Schema.Boolean },
 });
+
+const readableWidth = 720;
+
+const fullWidthRoutes: ReadonlyArray<string> = [
+  "Build",
+  "Server",
+  "SignIn",
+  "GuestLibrary",
+  "GuestReader",
+];
 
 export const AppRoot = Native.component({
   name: "AppRoot",
   props: Schema.Struct({ stack: RouterStack.Stack(AppRoute) }),
-  model: RouterStack.Stack(AppRoute),
+  model: Schema.Struct({
+    stack: RouterStack.Stack(AppRoute),
+    wide: Schema.Boolean,
+  }),
   message: Message,
   restore: false,
 }).make({
-  init: ($) => $.props.stack,
+  init: ($) => ({ stack: $.props.stack, wide: false }),
   update: {
     Navigated: ($, { navigation }) =>
-      $.set(RouterStack.follow(AppRoute, $.model, navigation)),
+      $.evolve({
+        stack: RouterStack.follow(AppRoute, $.model.stack, navigation),
+      }),
+    Resized: ($, { wide }) => $.evolve({ wide }),
   },
   subscriptions: ({ model }) => [
-    RouterStack.subscription(AppRoute, model, (navigation) =>
+    RouterStack.subscription(AppRoute, model.stack, (navigation) =>
       Message.Navigated({ navigation }),
     ),
+    Dimensions.onChange(({ window }) =>
+      Message.Resized({ wide: window.width >= 700 && window.height >= 600 }),
+    ),
   ],
-  view: (h, entries) =>
+  view: (h, { stack: entries, wide }) =>
     Stack(h, {
       entries,
       screen: (
@@ -184,15 +204,33 @@ export const AppRoot = Native.component({
               props: { canGoBack, active },
             }),
         });
-        return tabs.some(({ tag }) => tag === entry.route._tag)
-          ? screen.view.style({ flex: 1, backgroundColor: "#f6f3ec" }).children(
-              screen.view.style({ flex: 1 }).children(view),
+        const column = screen.view
+          .style(
+            wide && !fullWidthRoutes.includes(entry.route._tag)
+              ? {
+                  flex: 1,
+                  width: "100%",
+                  maxWidth: readableWidth,
+                  alignSelf: "center",
+                }
+              : { flex: 1 },
+          )
+          .children(view);
+        const tabbed = tabs.some(({ tag }) => tag === entry.route._tag);
+        return screen.view
+          .style({
+            flex: 1,
+            backgroundColor: "#f6f3ec",
+            flexDirection: tabbed && wide ? "row-reverse" : "column",
+          })
+          .children(
+            screen.view.style({ flex: 1 }).children(column),
+            tabbed &&
               TabBar(screen, {
                 key: "tabs",
-                props: { current: entry.route._tag },
+                props: { current: entry.route._tag, sidebar: wide },
               }),
-            )
-          : view;
+          );
       },
     }),
 });

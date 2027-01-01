@@ -1,5 +1,5 @@
 import { Native } from "@effect/ui-native";
-import { Alert, Pressable } from "@effect/ui-native/kit";
+import { Alert, Pressable, Segmented } from "@effect/ui-native/kit";
 import { Effect, Layer, Result, Schema } from "effect";
 import { Command, Component, Router, UiSchema } from "effect/ui";
 import { AccountApi } from "../../account/AccountApi";
@@ -17,6 +17,7 @@ import {
   scrollBody,
   section,
 } from "../kit";
+import { ideaMap } from "./ideaMap";
 import { ideaKindLabel, plainToHtml, shortDate } from "./noteText";
 
 const IdeaRef = Schema.Struct({
@@ -104,7 +105,16 @@ const EdgePair = Schema.Struct({
   bVia: Schema.NullOr(Schema.String),
 });
 
+const Offset = Schema.Struct({ x: Schema.Finite, y: Schema.Finite });
+
+const origin = { x: 0, y: 0 };
+
 const Message = UiSchema.TaggedEnum({
+  ShowMode: { map: Schema.Boolean },
+  MapPanStarted: {},
+  MapPanned: { dx: Schema.Finite, dy: Schema.Finite },
+  ZoomMap: { factor: Schema.Finite },
+  RecentreMap: {},
   Load: {
     target: Schema.NullOr(IdeaRef),
     pin: Schema.NullOr(Schema.String),
@@ -420,6 +430,10 @@ const IdeasView = Native.component({
     composeDraft: Schema.String,
     savingCompose: Schema.Boolean,
     composeProblem: Schema.NullOr(Schema.String),
+    map: Schema.Boolean,
+    mapPan: Offset,
+    mapPanFrom: Offset,
+    mapZoom: Schema.Finite,
   }),
   message: Message,
   restore: false,
@@ -450,8 +464,26 @@ const IdeasView = Native.component({
       composeDraft: "",
       savingCompose: false,
       composeProblem: null,
+      map: false,
+      mapPan: origin,
+      mapPanFrom: origin,
+      mapZoom: 0.8,
     }).run(LoadIdea.make({ target: null, pin: null })),
   update: {
+    ShowMode: ($, { map }) => $.evolve({ map, mapPan: origin }),
+    MapPanStarted: ($) => $.evolve({ mapPanFrom: $.model.mapPan }),
+    MapPanned: ($, { dx, dy }) =>
+      $.evolve({
+        mapPan: {
+          x: $.model.mapPanFrom.x + dx,
+          y: $.model.mapPanFrom.y + dy,
+        },
+      }),
+    ZoomMap: ($, { factor }) =>
+      $.evolve({
+        mapZoom: Math.min(1.6, Math.max(0.4, $.model.mapZoom * factor)),
+      }),
+    RecentreMap: ($) => $.evolve({ mapPan: origin }),
     Load: ($, { target, pin }) =>
       $.evolve({
         loading: true,
@@ -466,6 +498,8 @@ const IdeasView = Native.component({
         graph,
         detail,
         linkProblem: null,
+        mapPan:
+          graph.centre === $.model.graph?.centre ? $.model.mapPan : origin,
       }),
     LoadFailed: ($, { message }) =>
       $.evolve({
@@ -801,6 +835,15 @@ const IdeasView = Native.component({
               ),
             )
           : h.view.style({ gap: 16 }).children(
+              centreNode !== null &&
+                Segmented(h, {
+                  props: {
+                    segments: ["List", "Map"],
+                    selected: model.map ? 1 : 0,
+                  },
+                  onChange: ({ index }) =>
+                    Message.ShowMode({ map: index === 1 }),
+                }).prop("testID", "ideas-mode"),
               model.loading && caption(h, "Opening ideas..."),
               model.problem !== null && alert(h, model.problem),
               model.problem !== null &&
@@ -817,6 +860,27 @@ const IdeasView = Native.component({
                   h,
                   "No ideas yet. Write a note as you read, or search for a highlight or a kept answer.",
                 ),
+              model.map &&
+                graph !== null &&
+                centreNode !== null &&
+                ideaMap(h, {
+                  centreKey: centreNode.key,
+                  nodes: graph.nodes,
+                  edges: graph.edges,
+                  pan: model.mapPan,
+                  zoom: model.mapZoom,
+                  onSelect: (node) =>
+                    node.key === centreNode.key
+                      ? Message.RecentreMap()
+                      : Message.Focus({
+                          target: { key: node.key, via: node.via ?? null },
+                        }),
+                  onPanStart: Message.MapPanStarted(),
+                  onPanMove: (dx, dy) => Message.MapPanned({ dx, dy }),
+                  onZoomIn: Message.ZoomMap({ factor: 1.25 }),
+                  onZoomOut: Message.ZoomMap({ factor: 0.8 }),
+                  onRecentre: Message.RecentreMap(),
+                }),
               centreNode !== null &&
                 h.view
                   .style({
@@ -970,7 +1034,8 @@ const IdeasView = Native.component({
                   h,
                   "No connections yet. Write a connected note to start a thread here.",
                 ),
-              centreNode !== null &&
+              !model.map &&
+                centreNode !== null &&
                 connectedNodes.length > 0 &&
                 h.view.style({ gap: 12 }).children(
                   section(h, "Connections"),
