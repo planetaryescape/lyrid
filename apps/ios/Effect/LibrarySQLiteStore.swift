@@ -122,7 +122,7 @@ public actor LibrarySQLiteStore {
   }
 
   public func read() throws(StorageError) -> LibraryStoreSnapshot {
-    do {
+    do throws(StorageError) {
       let snapshot = try performRead()
       let diskFingerprint = captureDiskFingerprint()
       if let previous = observedDiskFingerprint, previous != diskFingerprint {
@@ -160,7 +160,7 @@ public actor LibrarySQLiteStore {
       throw StorageError.unavailable
     }
 
-    do {
+    do throws(StorageError) {
       try performCommit(request)
     } catch {
       if error == .corrupt || error == .unsupportedRevision {
@@ -211,7 +211,7 @@ public actor LibrarySQLiteStore {
       throw StorageError.unsupportedRevision
     }
     var checkMessages: [String] = []
-    try query(database, "PRAGMA quick_check(1)") { stmt in
+    try query(database, "PRAGMA quick_check(1)") { stmt throws(StorageError) in
       guard let text = Self.columnString(stmt, index: 0) else {
         throw StorageError.corrupt
       }
@@ -300,7 +300,7 @@ public actor LibrarySQLiteStore {
       try execute(database, "PRAGMA max_page_count = \(maxPageCount)")
     }
 
-    try transaction(database) {
+    try transaction(database) { () throws(StorageError) in
       if request.kind == .upsert, let previous = observedDiskFingerprint,
         previous.sqlite != captureDiskFingerprint().sqlite
       {
@@ -346,7 +346,7 @@ public actor LibrarySQLiteStore {
             database,
             "SELECT id FROM stories WHERE lower(id) = ?",
             [.text(row.id.lowercased())]
-          ) { stmt in
+          ) { stmt throws(StorageError) in
             guard !matchedExisting, Self.columnString(stmt, index: 0) == row.id else {
               throw StorageError.corrupt
             }
@@ -509,7 +509,7 @@ public actor LibrarySQLiteStore {
 
   private func validateStoriesSchema(_ database: OpaquePointer) throws(StorageError) {
     var columns: [(String, String, Int64, Int64)] = []
-    try query(database, "PRAGMA table_info(stories)") { stmt in
+    try query(database, "PRAGMA table_info(stories)") { stmt throws(StorageError) in
       guard
         let name = Self.columnString(stmt, index: 1),
         let type = Self.columnString(stmt, index: 2)
@@ -532,7 +532,8 @@ public actor LibrarySQLiteStore {
     var rows: [StoredLibraryRow] = []
     var seenIDs = Set<String>()
     var totalBytes = 0
-    try query(database, "SELECT id, rank, body FROM stories ORDER BY rank DESC") { stmt in
+    try query(database, "SELECT id, rank, body FROM stories ORDER BY rank DESC") {
+      stmt throws(StorageError) in
       guard
         let id = Self.columnString(stmt, index: 0),
         Self.isValidStoryID(id),
@@ -567,7 +568,7 @@ public actor LibrarySQLiteStore {
     _ work: () throws(StorageError) -> Void
   ) throws(StorageError) {
     try execute(database, "BEGIN IMMEDIATE")
-    do {
+    do throws(StorageError) {
       try work()
       try execute(database, "COMMIT")
     } catch {
