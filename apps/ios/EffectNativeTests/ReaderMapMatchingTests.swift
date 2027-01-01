@@ -3,6 +3,14 @@ import XCTest
 import LyridEffect
 
 final class ReaderMapMatchingTests: XCTestCase {
+  private func assertMatched(
+    _ reply: [String: Any], _ expected: [Bool],
+    file: StaticString = #filePath, line: UInt = #line
+  ) {
+    XCTAssertEqual(reply["kind"] as? String, "matched", file: file, line: line)
+    XCTAssertEqual(reply["matches"] as? [Bool], expected, file: file, line: line)
+  }
+
   func testUnicodeMatchesTheFoundationOracleWithoutLosingVowelSigns() {
     let cases = [
       ("Café", "cafe"), ("Cafe\u{0301}", "CAFÉ"),
@@ -14,16 +22,17 @@ final class ReaderMapMatchingTests: XCTestCase {
       ("Tea", "\u{0301}"), ("Tea", "\u{093F}"), ("Tea", "\u{0E34}"),
     ]
     for (text, query) in cases {
-      let reply = ReaderMapMatching.match(["query": query, "paragraphs": [[text]]])
-      XCTAssertEqual(reply["matches"] as? [Bool], [text.localizedStandardContains(query)])
+      assertMatched(
+        ReaderMapMatching.match(["query": query, "paragraphs": [[text]]]),
+        [text.localizedStandardContains(query)])
     }
-    XCTAssertEqual(
-      ReaderMapMatching.match(["query": "कि", "paragraphs": [["क"], ["कि"], ["कु"]]])["matches"]
-        as? [Bool], [false, true, false])
+    assertMatched(
+      ReaderMapMatching.match(["query": "कि", "paragraphs": [["क"], ["कि"], ["कु"]]]),
+      [false, true, false])
     for query in ["\u{0301}", "\u{093F}", "\u{0E34}"] {
-      XCTAssertEqual(
-        ReaderMapMatching.match(["query": query, "paragraphs": [["Tea"], ["Other"]]])["matches"]
-          as? [Bool], [false, false])
+      assertMatched(
+        ReaderMapMatching.match(["query": query, "paragraphs": [["Tea"], ["Other"]]]),
+        [false, false])
     }
   }
 
@@ -31,26 +40,25 @@ final class ReaderMapMatchingTests: XCTestCase {
     let fields = [["Tea tea", "Tea"], ["Blue", "sky"], ["blue  sky"], ["blue\nsky"]]
     for query in [" tea ", "blue sky", "\u{0085}tea\u{0085}", " \n\t"] {
       let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
-      XCTAssertEqual(
-        ReaderMapMatching.match(["query": query, "paragraphs": fields])["matches"] as? [Bool],
+      assertMatched(
+        ReaderMapMatching.match(["query": query, "paragraphs": fields]),
         fields.map { needle.isEmpty || $0.contains { $0.localizedStandardContains(needle) } })
     }
-    XCTAssertEqual(
-      ReaderMapMatching.match(["query": "blue sky", "paragraphs": fields])["matches"] as? [Bool],
+    assertMatched(
+      ReaderMapMatching.match(["query": "blue sky", "paragraphs": fields]),
       [false, false, false, false])
   }
 
   func testBatchLimitsAreInclusiveAndRejectRatherThanTruncate() {
     let rows = Array(repeating: ["Tea"], count: ReaderMapMatching.maxParagraphs)
-    XCTAssertEqual(
-      (ReaderMapMatching.match(["query": "tea", "paragraphs": rows])["matches"] as? [Bool])?.count,
-      rows.count)
+    assertMatched(
+      ReaderMapMatching.match(["query": "tea", "paragraphs": rows]),
+      Array(repeating: true, count: rows.count))
     XCTAssertEqual(
       ReaderMapMatching.match(["query": "tea", "paragraphs": rows + [["Tea"]]])["reason"] as? String,
       "too_large")
     let text = String(repeating: "𝄞", count: (ReaderMapMatching.maxUTF16 - 2) / 2)
-    XCTAssertEqual(
-      ReaderMapMatching.match(["query": "𝄞", "paragraphs": [[text]]])["matches"] as? [Bool], [true])
+    assertMatched(ReaderMapMatching.match(["query": "𝄞", "paragraphs": [[text]]]), [true])
     XCTAssertEqual(
       ReaderMapMatching.match(["query": "𝄞", "paragraphs": [[text + "a"]]])["reason"] as? String,
       "too_large")
