@@ -185,8 +185,19 @@ final class LibrarySQLiteStoreTests: XCTestCase {
     )
     XCTAssertEqual(rev2, revAfterTriggers + 1)
 
+    // No-op upsert with identical bytes advances revision without rewriting untouched rows or breaking post-commit fencing.
+    let rev3 = try await store.commit(
+      LibraryCommitRequest(kind: .upsert, expectedRevision: rev2, rows: [accountRow])
+    )
+    XCTAssertEqual(rev3, rev2 + 1)
+    let updatedGuest2 = row(id: Self.guestTwoID, rank: 40, title: "Guest Note Saved Again")
+    let rev4 = try await store.commit(
+      LibraryCommitRequest(kind: .upsert, expectedRevision: rev3, rows: [updatedGuest2])
+    )
+    XCTAssertEqual(rev4, rev3 + 1)
+
     // Stale expectedRevision (behind and ahead) must fail closed without touching disk.
-    for staleExpected: Int64 in [0, rev1, revAfterTriggers, rev2 + 1] {
+    for staleExpected: Int64 in [0, rev1, revAfterTriggers, rev2, rev3, rev4 + 1] {
       await expectError(.staleCommit) {
         _ = try await store.commit(
           LibraryCommitRequest(
@@ -202,7 +213,7 @@ final class LibrarySQLiteStoreTests: XCTestCase {
     let afterUpsert = try await reopened.read()
     XCTAssertEqual(
       afterUpsert,
-      .sqlite(userVersion: 1, revision: 0, rows: [updatedGuest, accountRow, twinRow])
+      .sqlite(userVersion: 1, revision: 0, rows: [updatedGuest2, accountRow, twinRow])
     )
   }
 
@@ -506,6 +517,100 @@ final class LibrarySQLiteStoreTests: XCTestCase {
     XCTAssertEqual(try Data(contentsOf: crashJournal), fakeJournal)
   }
 
+  func testInterruptedInitialMigrationHotJournalRecoversAndMigratesCleanly() async throws {
+    let legacyBytes = Data(#"[{"id":"0A1B2C3D-4E5F-4678-9ABC-DEF012345678","title":"Legacy"}]"#.utf8)
+    let migratedRow = row(id: Self.guestOneID, rank: 10, title: "Migrated Cleanly")
+
+    // 1. 0-byte Library.sqlite paired with a hot rollback journal header (crashed before page 1 flush).
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let sqliteURL = directory.appendingPathComponent("Library.sqlite", isDirectory: false)
+    let journalURL = directory.appendingPathComponent("Library.sqlite-journal", isDirectory: false)
+    let legacyURL = directory.appendingPathComponent("Library.json", isDirectory: false)
+    try legacyBytes.write(to: legacyURL, options: .atomic)
+    try Data().write(to: sqliteURL, options: .atomic)
+    var zeroByteHotJournal = Data(repeating: 0, count: 512)
+    zeroByteHotJournal.replaceSubrange(
+      0..<8,
+      with: [0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7]
+    )
+    zeroByteHotJournal.replaceSubrange(20..<24, with: [0x00, 0x00, 0x02, 0x00])
+    zeroByteHotJournal.replaceSubrange(24..<28, with: [0x00, 0x00, 0x10, 0x00])
+    try zeroByteHotJournal.write(to: journalURL, options: .atomic)
+
+    let zeroByteStore = LibrarySQLiteStore(directory: directory)
+    XCTAssertEqual(
+      try await zeroByteStore.read(),
+      .legacyJson(userVersion: 0, revision: 0, payload: legacyBytes)
+    )
+    XCTAssertEqual(
+      try await zeroByteStore.commit(
+        LibraryCommitRequest(kind: .migrate, expectedRevision: 0, rows: [migratedRow])
+      ),
+      1
+    )
+    XCTAssertFalse(FileManager.default.fileExists(atPath: journalURL.path))
+    XCTAssertEqual(
+      try await LibrarySQLiteStore(directory: directory).read(),
+      .sqlite(userVersion: 1, revision: 0, rows: [migratedRow])
+    )
+
+    // 2. Spilled mid-migration crash (non-empty user_version = 0 DB + real SQLite hot journal).
+    let stageDir = directory.appendingPathComponent("mid-migrate-stage", isDirectory: true)
+    let crashDir = directory.appendingPathComponent("mid-migrate-crash", isDirectory: true)
+    try FileManager.default.createDirectory(at: stageDir, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: crashDir, withIntermediateDirectories: true)
+    try legacyBytes.write(
+      to: crashDir.appendingPathComponent("Library.json", isDirectory: false),
+      options: .atomic
+    )
+
+    let stageDB = stageDir.appendingPathComponent("Library.sqlite", isDirectory: false)
+    let stageJournal = stageDir.appendingPathComponent("Library.sqlite-journal", isDirectory: false)
+    let spilledBody = Data(repeating: 0x78, count: 20_000)
+    var db: OpaquePointer?
+    defer { sqlite3_close_v2(db) }
+    XCTAssertEqual(sqlite3_open(stageDB.path, &db), SQLITE_OK)
+    XCTAssertEqual(
+      sqlite3_exec(
+        db,
+        """
+        PRAGMA page_size = 4096;
+        PRAGMA journal_mode = DELETE;
+        PRAGMA cache_size = 1;
+        BEGIN IMMEDIATE;
+        CREATE TABLE stories (id TEXT PRIMARY KEY NOT NULL, rank INTEGER NOT NULL, body BLOB NOT NULL);
+        INSERT INTO stories (id, rank, body) VALUES ('\(Self.guestOneID)', 10, X'\(hex(spilledBody))');
+        """,
+        nil,
+        nil,
+        nil
+      ),
+      SQLITE_OK
+    )
+    let crashDB = crashDir.appendingPathComponent("Library.sqlite", isDirectory: false)
+    let crashJournal = crashDir.appendingPathComponent("Library.sqlite-journal", isDirectory: false)
+    try FileManager.default.copyItem(at: stageDB, to: crashDB)
+    try FileManager.default.copyItem(at: stageJournal, to: crashJournal)
+    _ = sqlite3_exec(db, "ROLLBACK;", nil, nil, nil)
+
+    let crashStore = LibrarySQLiteStore(directory: crashDir)
+    XCTAssertEqual(
+      try await crashStore.read(),
+      .legacyJson(userVersion: 0, revision: 0, payload: legacyBytes)
+    )
+    XCTAssertFalse(FileManager.default.fileExists(atPath: crashJournal.path))
+    XCTAssertEqual(
+      try await crashStore.commit(
+        LibraryCommitRequest(kind: .migrate, expectedRevision: 0, rows: [migratedRow])
+      ),
+      1
+    )
+    XCTAssertEqual(
+      try await LibrarySQLiteStore(directory: crashDir).read(),
+      .sqlite(userVersion: 1, revision: 0, rows: [migratedRow])
+    )
+  }
+
   func testConcurrentMigrationPreservesWinnerAndRejectsLoserAsStaleCommit() async throws {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let legacyURL = directory.appendingPathComponent("Library.json", isDirectory: false)
@@ -650,6 +755,74 @@ final class LibrarySQLiteStoreTests: XCTestCase {
       LibraryCommitRequest(kind: .upsert, expectedRevision: 1, rows: [nextRow])
     )
     XCTAssertEqual(rev2, 2)
+
+    // Preallocate a larger -wal, checkpoint PASSIVE without truncating, and verify same-size WAL edits are still fenced.
+    let walURL = directory.appendingPathComponent("Library.sqlite-wal", isDirectory: false)
+    let bulkBody = Data((#"{"id":"\#(Self.guestOneID)","pad":""# + String(repeating: "a", count: 16_000) + #""}"#).utf8)
+    _ = sqlite3_exec(holdReader, "ROLLBACK;", nil, nil, nil)
+    XCTAssertEqual(
+      sqlite3_exec(
+        writer,
+        "UPDATE stories SET body = X'\(hex(bulkBody))' WHERE id = '\(Self.guestOneID)'; PRAGMA wal_checkpoint(PASSIVE);",
+        nil,
+        nil,
+        nil
+      ),
+      SQLITE_OK
+    )
+    let preallocatedSize = (try FileManager.default.attributesOfItem(atPath: walURL.path)[.size] as? NSNumber)?.int64Value
+    XCTAssertNotNil(preallocatedSize)
+
+    // Hold a reader so post-checkpoint WAL writes overwrite frames in place without growing -wal.
+    XCTAssertEqual(
+      sqlite3_exec(holdReader, "BEGIN DEFERRED; SELECT count(*) FROM stories;", nil, nil, nil),
+      SQLITE_OK
+    )
+    let sameSizeRowA = row(id: Self.guestOneID, rank: 10, title: "Same Size WAL A")
+    XCTAssertEqual(
+      sqlite3_exec(
+        writer,
+        "UPDATE stories SET body = X'\(hex(sameSizeRowA.body))' WHERE id = '\(Self.guestOneID)';",
+        nil,
+        nil,
+        nil
+      ),
+      SQLITE_OK
+    )
+    guard case .sqlite(1, let revSameSizeA, let rowsA) = try await store.read() else {
+      XCTFail("Expected v1 snapshot after first same-size WAL update")
+      return
+    }
+    XCTAssertEqual(rowsA, [sameSizeRowA])
+
+    let sameSizeRowB = row(id: Self.guestOneID, rank: 10, title: "Same Size WAL B")
+    XCTAssertEqual(
+      sqlite3_exec(
+        writer,
+        "UPDATE stories SET body = X'\(hex(sameSizeRowB.body))' WHERE id = '\(Self.guestOneID)';",
+        nil,
+        nil,
+        nil
+      ),
+      SQLITE_OK
+    )
+    let sizeAfterSameSizeWrites =
+      (try FileManager.default.attributesOfItem(atPath: walURL.path)[.size] as? NSNumber)?.int64Value
+    XCTAssertEqual(sizeAfterSameSizeWrites, preallocatedSize)
+
+    await expectError(.staleCommit) {
+      _ = try await store.commit(
+        LibraryCommitRequest(
+          kind: .upsert,
+          expectedRevision: revSameSizeA,
+          rows: [row(id: Self.guestOneID, rank: 10, title: "Stale Same Size Overwrite")]
+        )
+      )
+    }
+    XCTAssertEqual(
+      try await store.read(),
+      .sqlite(userVersion: 1, revision: revSameSizeA + 1, rows: [sameSizeRowB])
+    )
   }
 
   func testDiskFullAndAbortedTransactionRollBackAtomicallyAndAllowRetry() async throws {
@@ -720,6 +893,47 @@ final class LibrarySQLiteStoreTests: XCTestCase {
     XCTAssertEqual(retryRevision, revAfterDrop + 1)
     let afterRetry = try await LibrarySQLiteStore(directory: directory).read()
     XCTAssertEqual(afterRetry, .sqlite(userVersion: 1, revision: 0, rows: [second, updatedFirst]))
+
+    // Failed solo initial .migrate (maxPageCount = 1 -> diskFull) leaves Library.json intact and recovers cleanly after read().
+    let failedMigrateDir = directory.appendingPathComponent("failed-migrate", isDirectory: true)
+    try FileManager.default.createDirectory(at: failedMigrateDir, withIntermediateDirectories: true)
+    let legacyURL = failedMigrateDir.appendingPathComponent("Library.json", isDirectory: false)
+    let legacyBytes = Data(#"[{"id":"0A1B2C3D-4E5F-4678-9ABC-DEF012345678","title":"Legacy"}]"#.utf8)
+    try legacyBytes.write(to: legacyURL, options: .atomic)
+
+    let tinyStore = LibrarySQLiteStore(directory: failedMigrateDir, maxPageCount: 1)
+    XCTAssertEqual(
+      try await tinyStore.read(),
+      .legacyJson(userVersion: 0, revision: 0, payload: legacyBytes)
+    )
+    await expectError(.diskFull) {
+      _ = try await tinyStore.commit(
+        LibraryCommitRequest(kind: .migrate, expectedRevision: 0, rows: [initial])
+      )
+    }
+    XCTAssertEqual(try Data(contentsOf: legacyURL), legacyBytes)
+
+    // Blind retry at rev 0 fails closed staleCommit until caller reloads.
+    await expectError(.staleCommit) {
+      _ = try await tinyStore.commit(
+        LibraryCommitRequest(kind: .migrate, expectedRevision: 0, rows: [initial])
+      )
+    }
+    let recoveryStore = LibrarySQLiteStore(directory: failedMigrateDir)
+    XCTAssertEqual(
+      try await recoveryStore.read(),
+      .legacyJson(userVersion: 0, revision: 0, payload: legacyBytes)
+    )
+    XCTAssertEqual(
+      try await recoveryStore.commit(
+        LibraryCommitRequest(kind: .migrate, expectedRevision: 0, rows: [initial])
+      ),
+      1
+    )
+    XCTAssertEqual(
+      try await LibrarySQLiteStore(directory: failedMigrateDir).read(),
+      .sqlite(userVersion: 1, revision: 0, rows: [initial])
+    )
   }
 
   func testFailClosedOnCorruptBytesUnsupportedRevisionsBadSchemaAndRecovery() async throws {

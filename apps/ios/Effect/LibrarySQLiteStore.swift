@@ -50,7 +50,7 @@ public actor LibrarySQLiteStore {
   public static let defaultMaxRowCount = 50_000
 
   private static let sqliteMagic = Data("SQLite format 3\0".utf8)
-  private static let maxWALFrameScan = 16_384
+  private static let rollbackJournalMagic = Data([0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7])
 
   private enum SQLiteValue {
     case text(String)
@@ -69,6 +69,7 @@ public actor LibrarySQLiteStore {
     var inode: UInt64? = nil
     var size: Int64? = nil
     var changeCounter: UInt32? = nil
+    var modifiedAt: Date? = nil
   }
 
   private struct WALFileStamp: Equatable {
@@ -203,8 +204,9 @@ public actor LibrarySQLiteStore {
       throw StorageError.unavailable
     }
 
+    let committedFingerprint: DiskFingerprint?
     do throws(CommitFailure) {
-      try performCommit(request)
+      committedFingerprint = try performCommit(request)
     } catch {
       switch error {
       case .requestRejected(let reason):
@@ -213,6 +215,9 @@ public actor LibrarySQLiteStore {
         hasOpenedCleanly = false
         throw StorageError.staleCommit
       case .transient(let reason):
+        if request.kind == .migrate, observedDiskFingerprint?.sqlite.inode == nil {
+          hasOpenedCleanly = false
+        }
         throw reason
       case .diskDamaged(let reason):
         hasOpenedCleanly = false
@@ -222,9 +227,9 @@ public actor LibrarySQLiteStore {
     }
 
     currentRevision += 1
-    do throws(StorageError) {
-      observedDiskFingerprint = try captureDiskFingerprint()
-    } catch {
+    if let committedFingerprint {
+      observedDiskFingerprint = committedFingerprint
+    } else {
       hasOpenedCleanly = false
     }
     return currentRevision
@@ -240,10 +245,24 @@ public actor LibrarySQLiteStore {
       throw StorageError.corrupt
     }
 
-    switch try inspectItem(at: sqliteURL) {
+    var sqliteKind = try inspectItem(at: sqliteURL)
+    if case .missing = sqliteKind {
+      for _ in 0..<4 {
+        let beforeFingerprint = try captureDiskFingerprint()
+        if beforeFingerprint.sqlite.inode != nil {
+          break
+        }
+        let snapshot = try readLegacyOrEmptySnapshot()
+        let afterFingerprint = try captureDiskFingerprint()
+        if beforeFingerprint == afterFingerprint {
+          return (snapshot, afterFingerprint)
+        }
+      }
+      sqliteKind = try inspectItem(at: sqliteURL)
+    }
+    switch sqliteKind {
     case .missing:
-      let snapshot = try readLegacyOrEmptySnapshot()
-      return (snapshot, try captureDiskFingerprint())
+      throw StorageError.unavailable
     case .directory, .other:
       throw StorageError.corrupt
     case .regular:
@@ -345,17 +364,18 @@ public actor LibrarySQLiteStore {
     try ensureSidecarsAreRegularOrMissing()
 
     let header = try readPrefix(at: sqliteURL, count: 100)
-    guard header.count == 100, header.prefix(16) == Self.sqliteMagic else {
-      throw StorageError.corrupt
-    }
-    let rawVersion =
-      (UInt32(header[60]) << 24)
-      | (UInt32(header[61]) << 16)
-      | (UInt32(header[62]) << 8)
-      | UInt32(header[63])
-    let headerVersion = Int32(bitPattern: rawVersion)
-    guard headerVersion == 0 || headerVersion == 1 else {
-      throw StorageError.unsupportedRevision
+    if header.isEmpty {
+      guard try readPrefix(at: journalURL, count: 8) == Self.rollbackJournalMagic else {
+        throw StorageError.corrupt
+      }
+    } else {
+      guard header.count == 100, header.prefix(16) == Self.sqliteMagic else {
+        throw StorageError.corrupt
+      }
+      let headerVersion = Int32(bitPattern: Self.bigEndianUInt32(header, at: 60))
+      guard headerVersion == 0 || headerVersion == 1 else {
+        throw StorageError.unsupportedRevision
+      }
     }
 
     var database: OpaquePointer?
@@ -376,7 +396,7 @@ public actor LibrarySQLiteStore {
     }
   }
 
-  private func performCommit(_ request: LibraryCommitRequest) throws(CommitFailure) {
+  private func performCommit(_ request: LibraryCommitRequest) throws(CommitFailure) -> DiskFingerprint? {
     let openFlags: Int32
     var claimedFreshCreation = false
 
@@ -434,11 +454,11 @@ public actor LibrarySQLiteStore {
         | SQLITE_OPEN_FILEPROTECTION_COMPLETEUNTILFIRSTUSERAUTHENTICATION
     }
 
-    var database: OpaquePointer?
-    let openStatus = sqlite3_open_v2(sqliteURL.path, &database, openFlags, nil)
-    defer { sqlite3_close_v2(database) }
-    guard openStatus == SQLITE_OK, let database else {
-      throw Self.mapCommitError(Self.classifySQLiteError(code: openStatus, database: database))
+    var handle: OpaquePointer?
+    let openStatus = sqlite3_open_v2(sqliteURL.path, &handle, openFlags, nil)
+    defer { sqlite3_close_v2(handle) }
+    guard openStatus == SQLITE_OK, let database = handle else {
+      throw Self.mapCommitError(Self.classifySQLiteError(code: openStatus, database: handle))
     }
 
     try mapStorage { () throws(StorageError) in
@@ -450,9 +470,11 @@ public actor LibrarySQLiteStore {
       }
     }
 
-    try commitTransaction(database) { () throws(CommitFailure) in
+    var preCommitFingerprint = DiskFingerprint()
+    var didModifyDatabase = request.kind == .migrate
+    let walCommittedFrames = try commitTransaction(database) { () throws(CommitFailure) in
+      let current = try mapStorage { () throws(StorageError) in try captureDiskFingerprint() }
       if let previous = observedDiskFingerprint {
-        let current = try mapStorage { () throws(StorageError) in try captureDiskFingerprint() }
         switch request.kind {
         case .migrate:
           if previous.legacy != current.legacy {
@@ -469,6 +491,7 @@ public actor LibrarySQLiteStore {
           }
         }
       }
+      preCommitFingerprint = current
 
       let version = try mapStorage { () throws(StorageError) in try readUserVersion(database) }
       guard version == 0 || version == 1 else {
@@ -510,31 +533,48 @@ public actor LibrarySQLiteStore {
         }
         try mapStorage { () throws(StorageError) in try validateStoriesSchema(database) }
         for row in request.rows {
-          var existingIDs: [String] = []
+          var existingRows: [StoredLibraryRow] = []
           try mapStorage { () throws(StorageError) in
             try query(
               database,
-              "SELECT id FROM stories WHERE lower(id) = ?",
+              "SELECT id, rank, body FROM stories WHERE lower(id) = ?",
               [.text(row.id.lowercased())]
             ) { stmt throws(StorageError) in
-              guard let existingID = Self.columnString(stmt, index: 0) else {
+              guard
+                let existingID = Self.columnString(stmt, index: 0),
+                sqlite3_column_type(stmt, 1) == SQLITE_INTEGER,
+                sqlite3_column_type(stmt, 2) == SQLITE_BLOB,
+                let rawBlob = sqlite3_column_blob(stmt, 2)
+              else { throw StorageError.corrupt }
+              let byteCount = Int(sqlite3_column_bytes(stmt, 2))
+              guard byteCount > 0, byteCount <= maxRowBytes else {
                 throw StorageError.corrupt
               }
-              existingIDs.append(existingID)
+              existingRows.append(
+                StoredLibraryRow(
+                  id: existingID,
+                  rank: sqlite3_column_int64(stmt, 1),
+                  body: Data(bytes: rawBlob, count: byteCount)
+                )
+              )
             }
           }
-          if existingIDs.count > 1 {
+          if existingRows.count > 1 {
             throw .diskDamaged(.corrupt)
           }
-          if let existingID = existingIDs.first {
-            guard existingID == row.id else {
+          if let existing = existingRows.first {
+            guard existing.id == row.id else {
               throw .requestRejected(.corrupt)
+            }
+            if existing == row {
+              continue
             }
           } else {
             guard Self.isCanonicalStoryID(row.id) else {
               throw .requestRejected(.corrupt)
             }
           }
+          didModifyDatabase = true
           try mapStorage { () throws(StorageError) in
             try execute(
               database,
@@ -548,6 +588,51 @@ public actor LibrarySQLiteStore {
         }
       }
     }
+
+    sqlite3_close_v2(handle)
+    handle = nil
+
+    guard let postCommit = try? captureDiskFingerprint() else {
+      return nil
+    }
+    if let walFrames = walCommittedFrames {
+      guard postCommit.sqlite == preCommitFingerprint.sqlite,
+        postCommit.wal.validFrameCount == Int(walFrames),
+        let afterHeader = postCommit.wal.header,
+        afterHeader.count == 32
+      else {
+        return nil
+      }
+      if let beforeHeader = preCommitFingerprint.wal.header, beforeHeader.count == 32 {
+        let validCycle =
+          afterHeader == beforeHeader
+          ? Int(walFrames) > preCommitFingerprint.wal.validFrameCount
+          : Self.bigEndianUInt32(afterHeader, at: 16)
+            == Self.bigEndianUInt32(beforeHeader, at: 16) &+ 1
+        guard validCycle else { return nil }
+      }
+      return postCommit
+    }
+    if didModifyDatabase {
+      let expectedCC = preCommitFingerprint.sqlite.changeCounter.map { $0 &+ 1 } ?? 1
+      let exactRollback =
+        postCommit.wal.inode == nil
+        && postCommit.sqlite.inode == preCommitFingerprint.sqlite.inode
+        && postCommit.sqlite.changeCounter == expectedCC
+      return exactRollback ? postCommit : nil
+    }
+    let unchanged =
+      postCommit.sqlite == preCommitFingerprint.sqlite
+      && postCommit.wal == preCommitFingerprint.wal
+    return unchanged ? postCommit : nil
+  }
+
+  private static func bigEndianUInt32(_ data: Data, at offset: Int) -> UInt32 {
+    let index = data.startIndex + offset
+    return (UInt32(data[index]) << 24)
+      | (UInt32(data[index + 1]) << 16)
+      | (UInt32(data[index + 2]) << 8)
+      | UInt32(data[index + 3])
   }
 
   private func claimFreshDatabaseFile() throws(CommitFailure) {
@@ -668,17 +753,14 @@ public actor LibrarySQLiteStore {
       if let size, size >= 28 {
         let header = try readPrefix(at: sqliteURL, count: 28)
         if header.count == 28 {
-          changeCounter =
-            (UInt32(header[24]) << 24)
-            | (UInt32(header[25]) << 16)
-            | (UInt32(header[26]) << 8)
-            | UInt32(header[27])
+          changeCounter = Self.bigEndianUInt32(header, at: 24)
         }
       }
       sqlite = SQLiteFileStamp(
         inode: (attrs[.systemFileNumber] as? NSNumber)?.uint64Value,
         size: size,
-        changeCounter: changeCounter
+        changeCounter: changeCounter,
+        modifiedAt: attrs[.modificationDate] as? Date
       )
     }
 
@@ -724,32 +806,39 @@ public actor LibrarySQLiteStore {
       return WALFileStamp(inode: inode, size: size, header: header, modifiedAt: modifiedAt)
     }
 
-    let pageSize = Int(
-      (UInt32(header[8]) << 24)
-        | (UInt32(header[9]) << 16)
-        | (UInt32(header[10]) << 8)
-        | UInt32(header[11])
-    )
+    let pageSize = Int(Self.bigEndianUInt32(header, at: 8))
     let headerSalts = header[16..<24]
     var validFrameCount = 0
     var lastValidFrameTail: Data?
 
     if pageSize >= 512, pageSize <= 65_536 {
       let frameStride = Int64(24 + pageSize)
-      let scanLimit = min(Int((size - 32) / frameStride), Self.maxWALFrameScan)
-      for frameIndex in 0..<scanLimit {
-        let frameHeader: Data
+      let totalFrames = Int((size - 32) / frameStride)
+      func readFrameHeader(_ index: Int) throws(StorageError) -> Data {
         do {
-          try handle.seek(toFileOffset: UInt64(32 + Int64(frameIndex) * frameStride))
-          frameHeader = try handle.read(upToCount: 24) ?? Data()
+          try handle.seek(toFileOffset: UInt64(32 + Int64(index) * frameStride))
+          return try handle.read(upToCount: 24) ?? Data()
         } catch {
           throw StorageError.unavailable
         }
-        guard frameHeader.count == 24, frameHeader[8..<16] == headerSalts else {
-          break
+      }
+      var low = 0
+      var high = totalFrames
+      while low < high {
+        let mid = low + (high - low) / 2
+        let frameHeader = try readFrameHeader(mid)
+        if frameHeader.count == 24 && frameHeader[8..<16] == headerSalts {
+          low = mid + 1
+        } else {
+          high = mid
         }
-        validFrameCount += 1
-        lastValidFrameTail = Data(frameHeader[8..<24])
+      }
+      validFrameCount = low
+      if validFrameCount > 0 {
+        let lastHeader = try readFrameHeader(validFrameCount - 1)
+        if lastHeader.count == 24 {
+          lastValidFrameTail = Data(lastHeader[8..<24])
+        }
       }
     }
 
@@ -903,15 +992,36 @@ public actor LibrarySQLiteStore {
   private func commitTransaction(
     _ database: OpaquePointer,
     _ work: () throws(CommitFailure) -> Void
-  ) throws(CommitFailure) {
+  ) throws(CommitFailure) -> Int32? {
     try mapStorage { () throws(StorageError) in try execute(database, "BEGIN IMMEDIATE") }
+    var walCommittedFrames: Int32?
     do throws(CommitFailure) {
       try work()
-      try mapStorage { () throws(StorageError) in try execute(database, "COMMIT") }
+      var commitError: CommitFailure?
+      withUnsafeMutablePointer(to: &walCommittedFrames) { ptr in
+        _ = sqlite3_wal_hook(
+          database,
+          { context, _, _, pages in
+            context?.assumingMemoryBound(to: Int32?.self).pointee = pages
+            return SQLITE_OK
+          },
+          ptr
+        )
+        defer { _ = sqlite3_wal_hook(database, nil, nil) }
+        do throws(CommitFailure) {
+          try mapStorage { () throws(StorageError) in try execute(database, "COMMIT") }
+        } catch {
+          commitError = error
+        }
+      }
+      if let commitError {
+        throw commitError
+      }
     } catch {
       _ = try? execute(database, "ROLLBACK")
       throw error
     }
+    return walCommittedFrames
   }
 
   private func execute(
