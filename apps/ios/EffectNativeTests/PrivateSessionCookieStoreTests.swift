@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import XCTest
 import LyridEffect
 
@@ -10,11 +11,12 @@ final class PrivateSessionCookieStoreTests: XCTestCase {
   private func store(
     _ handle: String,
     server: URL? = nil,
-    backend: URL? = nil
+    backend: URL? = nil,
+    keychain: any PrivateSessionKeychainClient = SecurityPrivateSessionKeychainClient()
   ) throws -> PrivateSessionCookieStore {
     try PrivateSessionCookieStore(
       serverOrigin: server ?? self.server, sessionHandle: handle,
-      authOrigin: backend ?? self.backend)
+      authOrigin: backend ?? self.backend, keychain: keychain)
   }
 
   private func cookie(
@@ -253,5 +255,176 @@ final class PrivateSessionCookieStoreTests: XCTestCase {
       }
       try await jar.clear()
     }
+  }
+
+  func testStagedCookieJarEnforcesSecureHttpOnlyOriginPathAndExpiry() throws {
+    XCTAssertThrowsError(try StagedCookieJar(authOrigin: URL(string: "http://auth.example.test")!)) { error in
+      XCTAssertEqual(error as? PrivateSessionCookieStore.StorageError, .invalidScope)
+    }
+
+    var jar = try StagedCookieJar(authOrigin: backend)
+    let now = Date()
+    try jar.receive([
+      cookie(expires: now.addingTimeInterval(60)),
+      cookie(name: "auth-path", path: "/api/auth"),
+      cookie(name: "wrong-domain", domain: "evil.example.test"),
+      cookie(name: "insecure", secure: false),
+      cookie(name: "script-readable", httpOnly: false),
+      cookie(name: "expired", expires: now.addingTimeInterval(-1)),
+    ], from: request, now: now)
+
+    let selected = try jar.cookies(for: request, now: now)
+    XCTAssertEqual(selected.map(\.name), ["auth-path", "__Secure-better-auth.session_token"])
+    let sibling = try jar.cookies(
+      for: URL(string: "https://auth.example.test/api/author")!, now: now)
+    XCTAssertEqual(sibling.map(\.name), ["__Secure-better-auth.session_token"])
+
+    let rotated = HTTPCookie.cookies(
+      withResponseHeaderFields: [
+        "Set-Cookie":
+          "__Secure-better-auth.session_token=synthetic-rotated; Domain=.auth.example.test; Path=/; Secure; HttpOnly"
+      ], for: request)
+    try jar.receive(rotated, from: request, now: now)
+    let afterRotate = try jar.cookies(for: request, now: now)
+    XCTAssertEqual(afterRotate.count, 2)
+    XCTAssertEqual(
+      afterRotate.first { $0.name == "__Secure-better-auth.session_token" }?.value,
+      "synthetic-rotated"
+    )
+
+    let wrongOrigin = URL(string: "https://other.example.test/api/auth/get-session")!
+    XCTAssertThrowsError(try jar.cookies(for: wrongOrigin, now: now)) { error in
+      XCTAssertEqual(error as? PrivateSessionCookieStore.StorageError, .originRefused)
+    }
+    XCTAssertThrowsError(try jar.receive([cookie()], from: wrongOrigin, now: now)) { error in
+      XCTAssertEqual(error as? PrivateSessionCookieStore.StorageError, .originRefused)
+    }
+  }
+
+  func testReplaceAtomicallyReplacesArchiveWithoutMergingStaleCookies() async throws {
+    let mock = MockPrivateSessionKeychainClient()
+    let jar = try store("synthetic-replace", keychain: mock)
+    let now = Date()
+
+    try await jar.receive([
+      cookie(name: "__Secure-better-auth.session_token", value: "synthetic-owner-a"),
+      cookie(name: "__Secure-better-auth.two_factor", value: "synthetic-stale-challenge"),
+    ], from: request, now: now)
+    let readsBeforeReplace = mock.copyCount
+
+    var staged = try StagedCookieJar(authOrigin: backend)
+    try staged.receive([
+      cookie(name: "__Secure-better-auth.session_token", value: "synthetic-owner-b", expires: now.addingTimeInterval(60)),
+      cookie(name: "__Secure-better-auth.short_lived", value: "synthetic-drop", expires: now.addingTimeInterval(10)),
+    ], from: request, now: now)
+
+    let commitTime = now.addingTimeInterval(20)
+    try await jar.replace(with: staged, now: commitTime)
+    XCTAssertEqual(mock.copyCount, readsBeforeReplace)
+    let promoted = try await jar.cookies(for: request, now: commitTime)
+    XCTAssertEqual(promoted.map(\.name), ["__Secure-better-auth.session_token"])
+    XCTAssertEqual(promoted.first?.value, "synthetic-owner-b")
+
+    let otherOriginJar = try StagedCookieJar(authOrigin: URL(string: "https://other.example.test")!)
+    do {
+      try await jar.replace(with: otherOriginJar, now: now)
+      XCTFail("Accepted a staged jar for another origin")
+    } catch PrivateSessionCookieStore.StorageError.originRefused {}
+
+    let stillOwnerB = try await jar.cookies(for: request, now: now)
+    XCTAssertEqual(stillOwnerB.first?.value, "synthetic-owner-b")
+
+    let emptyJar = try StagedCookieJar(authOrigin: backend)
+    try await jar.replace(with: emptyJar, now: now)
+    let afterEmpty = try await jar.cookies(for: request, now: now)
+    XCTAssertTrue(afterEmpty.isEmpty)
+  }
+
+  func testClearFallsBackToEmptyArchiveOverwriteWhenDeleteFails() async throws {
+    let mock = MockPrivateSessionKeychainClient()
+    let jar = try store("synthetic-clear-fallback", keychain: mock)
+    let now = Date()
+
+    try await jar.receive([cookie(value: "synthetic-secret")], from: request, now: now)
+
+    mock.deleteStatus = errSecIO
+    try await jar.clear()
+    let afterFallback = try await jar.cookies(for: request, now: now)
+    XCTAssertTrue(afterFallback.isEmpty)
+
+    try await jar.receive([cookie(value: "synthetic-next")], from: request, now: now)
+    let rewritten = try await jar.cookies(for: request, now: now)
+    XCTAssertEqual(rewritten.first?.value, "synthetic-next")
+
+    mock.updateStatus = errSecInteractionNotAllowed
+    do {
+      try await jar.clear()
+      XCTFail("Must fail when both delete and overwrite fallback fail")
+    } catch PrivateSessionCookieStore.StorageError.unavailable(let status) {
+      XCTAssertEqual(status, errSecIO)
+    }
+
+    mock.deleteStatus = nil
+    mock.updateStatus = nil
+    let retained = try await jar.cookies(for: request, now: now)
+    XCTAssertEqual(retained.first?.value, "synthetic-next")
+  }
+}
+
+private final class MockPrivateSessionKeychainClient: PrivateSessionKeychainClient, @unchecked Sendable {
+  private let lock = NSLock()
+  private var storage: [String: Data] = [:]
+  private var copyCalls = 0
+  var deleteStatus: OSStatus?
+  var updateStatus: OSStatus?
+
+  var copyCount: Int {
+    lock.lock()
+    defer { lock.unlock() }
+    return copyCalls
+  }
+
+  private func key(for query: [String: Any]) -> String {
+    let service = query[kSecAttrService as String] as? String ?? ""
+    let account = query[kSecAttrAccount as String] as? String ?? ""
+    return service + "\n" + account
+  }
+
+  func copyMatching(_ query: [String: Any]) -> (OSStatus, Data?) {
+    lock.lock()
+    defer { lock.unlock() }
+    copyCalls += 1
+    guard let data = storage[key(for: query)] else { return (errSecItemNotFound, nil) }
+    return (errSecSuccess, data)
+  }
+
+  func add(_ attributes: [String: Any]) -> OSStatus {
+    lock.lock()
+    defer { lock.unlock() }
+    let itemKey = key(for: attributes)
+    if storage[itemKey] != nil { return errSecDuplicateItem }
+    guard let data = attributes[kSecValueData as String] as? Data else { return errSecParam }
+    storage[itemKey] = data
+    return errSecSuccess
+  }
+
+  func update(_ query: [String: Any], attributes: [String: Any]) -> OSStatus {
+    lock.lock()
+    defer { lock.unlock() }
+    if let updateStatus { return updateStatus }
+    let itemKey = key(for: query)
+    guard storage[itemKey] != nil else { return errSecItemNotFound }
+    guard let data = attributes[kSecValueData as String] as? Data else { return errSecParam }
+    storage[itemKey] = data
+    return errSecSuccess
+  }
+
+  func delete(_ query: [String: Any]) -> OSStatus {
+    lock.lock()
+    defer { lock.unlock() }
+    if let deleteStatus { return deleteStatus }
+    let itemKey = key(for: query)
+    guard storage.removeValue(forKey: itemKey) != nil else { return errSecItemNotFound }
+    return errSecSuccess
   }
 }
