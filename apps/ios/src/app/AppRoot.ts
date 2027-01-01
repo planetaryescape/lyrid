@@ -2,6 +2,19 @@ import { Native } from "@effect/ui-native";
 import { Stack } from "@effect/ui-native/kit";
 import { Schema } from "effect";
 import { type Router, RouterStack, UiSchema } from "effect/ui";
+import type { ReadingLibrary } from "../library/ReadingLibrary";
+import type {
+  LoadGuestLibrary,
+  OpenGuestStory,
+} from "../reader/GuestLibraryCommand";
+import type { LoadGuestDocument } from "../reader/GuestReaderCommand";
+import type {
+  LoadMarginNote,
+  SaveMarginNote,
+} from "../reader/MarginNoteCommand";
+import { GuestLibraryRoute } from "./GuestLibraryRoute";
+import { GuestReaderRoute } from "./GuestReaderRoute";
+import type { GuestReadingHost, SelectGuestStory } from "./GuestReadingHost";
 import type { AccountSessionHost } from "./AccountSessionHost";
 import { BuildScreen } from "./BuildScreen";
 import { AppRoute } from "./Routes";
@@ -19,6 +32,7 @@ export const AppRoot = Native.component({
   props: Schema.Struct({ stack: RouterStack.Stack(AppRoute) }),
   model: RouterStack.Stack(AppRoute),
   message: Message,
+  restore: false,
 }).make({
   init: ($) => $.props.stack,
   update: {
@@ -44,8 +58,19 @@ export const AppRoot = Native.component({
         | CheckServer
         | SelectServer
         | AccountSessionHost
+        | GuestReadingHost
+        | SelectGuestStory
+        | Router.Router
+        | ReadingLibrary
+        | LoadGuestLibrary
+        | OpenGuestStory
+        | LoadGuestDocument
+        | LoadMarginNote
+        | SaveMarginNote
+        | Router.Retry
       > => {
         const canGoBack = entries[0].id !== entry.id;
+        const active = entries[entries.length - 1]?.id === entry.id;
         return AppRoute.match(entry.route, {
           Runtime: () => RuntimeScreen(screen, { key: "runtime" }),
           Build: () => BuildScreen(screen, { key: "build" }),
@@ -53,6 +78,16 @@ export const AppRoot = Native.component({
             ServerScreen(screen, { key: "server", props: { canGoBack } }),
           SignIn: () =>
             SignInRoute(screen, { key: "sign-in", props: { canGoBack } }),
+          GuestLibrary: () =>
+            GuestLibraryRoute(screen, {
+              key: "guest-library-route",
+              props: { canGoBack, active },
+            }),
+          GuestReader: () =>
+            GuestReaderRoute(screen, {
+              key: "guest-reader-route",
+              props: { canGoBack, active },
+            }),
         });
       },
     }),

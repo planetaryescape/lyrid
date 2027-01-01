@@ -36,6 +36,8 @@ import { isValidUtf16Range, ParagraphView, SafeLinkUrl } from "./ParagraphView";
 
 const FONT_SIZE = 18;
 const PAPER_INK = "#252b22";
+const CODE_MIN_WIDTH = 280;
+const CODE_MAX_WIDTH = 4096;
 const LIST_ITEM_ESTIMATE = 72;
 const LIST_INITIAL_COUNT = 16;
 const LIST_OVERSCAN = 4;
@@ -52,6 +54,7 @@ const announce = (announcement: string) =>
 export const GuestReaderScreenProps = Schema.Struct({
   storyId: StoryId,
   canGoBack: Schema.optionalKey(Schema.Boolean),
+  active: Schema.optionalKey(Schema.Boolean),
   closeRequestId: Schema.optionalKey(NonNegativeInt),
 });
 export interface GuestReaderScreenProps extends Schema.Schema.Type<
@@ -120,6 +123,7 @@ const Message = UiSchema.TaggedEnum({
     storyIdChanged: Schema.Boolean,
     storyId: StoryId,
     closeRequested: Schema.Boolean,
+    becameActive: Schema.Boolean,
   },
   RetryLoad: {},
   HeaderBackPressed: {},
@@ -362,6 +366,31 @@ const watchReadingLibrary = Subscription.make(
   ),
 );
 
+function codeParagraphWidth(text: string): number {
+  let maxColumns = 0;
+  for (const line of text.split(/\r?\n/)) {
+    let columns = 0;
+    for (const char of line) {
+      const codePoint = char.codePointAt(0) ?? 0;
+      if (codePoint === 9) {
+        columns += 4;
+      } else if (codePoint >= 0x1100) {
+        columns += 2;
+      } else {
+        columns += 1;
+      }
+    }
+    if (columns > maxColumns) {
+      maxColumns = columns;
+    }
+  }
+  const codeFontSize = FONT_SIZE * 0.86;
+  const estimated = Math.ceil(
+    maxColumns * codeFontSize * 0.72 + codeFontSize * 2,
+  );
+  return Math.min(CODE_MAX_WIDTH, Math.max(CODE_MIN_WIDTH, estimated));
+}
+
 function renderParagraphContent(
   h: Native.H<ReaderMessage>,
   document: GuestStoryDocument,
@@ -460,11 +489,18 @@ function renderParagraphContent(
           .horizontal()
           .prop("testID", `guest-reader-block-code-${index}`)
           .prop("showsHorizontalScrollIndicator", false)
+          .contentContainerStyle({ flexGrow: 1 })
           .style({
             backgroundColor: "#ebe6dc",
             borderRadius: 8,
           })
-          .children(h.view.style({ padding: 14 }).children(paragraphElement)),
+          .children(
+            h.view.style({ padding: 14 }).children(
+              paragraphElement.style({
+                width: codeParagraphWidth(text),
+              }),
+            ),
+          ),
       caption: () =>
         h.view
           .prop("testID", `guest-reader-block-caption-${index}`)
@@ -696,20 +732,26 @@ export const GuestReaderScreen = ReaderDefinition.make({
       props.closeRequestId !== undefined &&
       props.closeRequestId > 0 &&
       props.closeRequestId !== previous.closeRequestId;
-    if (!storyIdChanged && !closeRequested) return undefined;
+    const becameActive = props.active !== false && previous.active === false;
+    if (!storyIdChanged && !closeRequested && !becameActive) return undefined;
     return Message.PropsChanged({
       storyIdChanged,
       storyId: props.storyId,
       closeRequested,
+      becameActive,
     });
   },
   update: {
-    PropsChanged: ($, { storyIdChanged, storyId, closeRequested }) => {
+    PropsChanged: (
+      $,
+      { storyIdChanged, storyId, closeRequested, becameActive },
+    ) => {
       const margin = $.model.margin;
       const switchingStory =
         storyIdChanged && !sameStoryId(storyId, $.model.activeStoryId);
       if (margin === null) {
-        return switchingStory ? startStorySwitch($, storyId) : $;
+        if (switchingStory) return startStorySwitch($, storyId);
+        return becameActive ? scheduleBackgroundRefresh($) : $;
       }
       if (switchingStory) {
         return requestMarginClose(
@@ -722,9 +764,12 @@ export const GuestReaderScreen = ReaderDefinition.make({
         return requestMarginClose($, margin, PendingReaderExit.HostClose());
       }
       if (storyIdChanged && margin.pendingExit?._tag === "SwitchStory") {
-        return $.evolve({ margin: { ...margin, pendingExit: null } });
+        const clearedMargin = { ...margin, pendingExit: null };
+        return becameActive
+          ? scheduleBackgroundRefresh($, undefined, { margin: clearedMargin })
+          : $.evolve({ margin: clearedMargin });
       }
-      return $;
+      return becameActive ? scheduleBackgroundRefresh($) : $;
     },
     RetryLoad: ($) => {
       const busy = ReaderLoadState.match($.model.loadState, {
@@ -754,6 +799,7 @@ export const GuestReaderScreen = ReaderDefinition.make({
       );
     },
     HeaderBackPressed: ($) => {
+      if ($.props.active === false) return $;
       if ($.model.margin !== null) {
         return requestMarginClose($, $.model.margin, PendingReaderExit.Back());
       }
@@ -762,6 +808,7 @@ export const GuestReaderScreen = ReaderDefinition.make({
       );
     },
     SystemBackPressed: ($) => {
+      if ($.props.active === false) return $;
       if ($.model.margin !== null) {
         return requestMarginClose(
           $,
@@ -961,6 +1008,7 @@ export const GuestReaderScreen = ReaderDefinition.make({
       });
     },
     LibraryLoaded: ($, { revision }) => {
+      if ($.props.active === false) return $;
       const loaded = currentLoadedDocument($.model);
       if (
         $.model.activeLoadAttemptId === null &&
@@ -972,6 +1020,7 @@ export const GuestReaderScreen = ReaderDefinition.make({
       return scheduleBackgroundRefresh($, revision);
     },
     LibraryNoteSaved: ($, { storyId, generation }) => {
+      if ($.props.active === false) return $;
       if (!sameStoryId(storyId, $.model.activeStoryId)) return $;
       const loaded = currentLoadedDocument($.model);
       if (
@@ -984,6 +1033,7 @@ export const GuestReaderScreen = ReaderDefinition.make({
       return scheduleBackgroundRefresh($, generation);
     },
     LibraryFailed: ($, { reason }) => {
+      if ($.props.active === false) return $;
       if (
         $.model.loadState._tag === "Failed" &&
         $.model.loadState.reason === reason &&
@@ -1072,7 +1122,7 @@ export const GuestReaderScreen = ReaderDefinition.make({
             }),
           )
         : base;
-      return recovered
+      return recovered && $.props.active !== false
         ? afterFollowUp.run(announce("Article loaded."))
         : afterFollowUp;
     },
@@ -1083,13 +1133,16 @@ export const GuestReaderScreen = ReaderDefinition.make({
       ) {
         return $;
       }
-      return $.evolve({
+      const step = $.evolve({
         loadState: ReaderLoadState.Missing({ retrying: false }),
         activeLoadAttemptId: null,
         pendingSyncRevision: null,
         pendingFailureCheck: false,
         selection: null,
-      }).run(announce(GUEST_READER_MISSING_TEXT));
+      });
+      return $.props.active !== false
+        ? step.run(announce(GUEST_READER_MISSING_TEXT))
+        : step;
     },
     DocumentLoadFailed: ($, { attemptId, storyId, reason }) => {
       if (
@@ -1101,19 +1154,25 @@ export const GuestReaderScreen = ReaderDefinition.make({
       if ($.model.pendingSyncRevision !== null) {
         return runFollowUpLoad($);
       }
-      return $.evolve({
+      const step = $.evolve({
         loadState: ReaderLoadState.Failed({ reason, retrying: false }),
         activeLoadAttemptId: null,
         pendingSyncRevision: null,
         pendingFailureCheck: false,
         selection: null,
-      }).run(announce(guestReaderFailureText[reason]));
+      });
+      return $.props.active !== false
+        ? step.run(announce(guestReaderFailureText[reason]))
+        : step;
     },
   },
-  subscriptions: () => [
-    watchReadingLibrary,
-    BackHandler.onPress(() => Message.SystemBackPressed()),
-  ],
+  subscriptions: ({ props }) => {
+    const isActive = props.active !== false;
+    return [
+      isActive && watchReadingLibrary,
+      isActive && BackHandler.onPress(() => Message.SystemBackPressed()),
+    ];
+  },
   view: (h, model) => {
     const showBack = h.props.canGoBack !== false;
 

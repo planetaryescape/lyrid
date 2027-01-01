@@ -43,6 +43,7 @@ import {
 } from "../src/discovery/ServerDiscovery";
 import { parseServerOrigin } from "../src/discovery/ServerOrigin";
 import { NATIVE_IDENTITY_MODULE_NAME } from "../src/identity/NativeIdentityTransport";
+import { emptyGuestHostLayer } from "./GuestHostFixture";
 
 const SYNTHETIC_EMAIL = "reader@example.test";
 const SYNTHETIC_PASSWORD = "synthetic-app-root-password-1234";
@@ -300,6 +301,7 @@ function makeAppTestPlatform(options?: {
 
   const layer = Layer.mergeAll(
     TestHost.layer(),
+    emptyGuestHostLayer,
     accountLayer,
     CheckServer.layer.pipe(
       Layer.provide(
@@ -375,6 +377,7 @@ it.effect(
         Effect.provide(
           Layer.mergeAll(
             TestHost.layer(),
+            emptyGuestHostLayer,
             accountLayer,
             NativeRouter.layer({
               routes: AppRoute,
@@ -457,6 +460,12 @@ it.effect(
 
         // Returning to sign-in reuses the same authenticated AuthSession without submitting credentials.
         const requestsBeforeReopen = platform.authRequests.length;
+        yield* play.fire(Locator.testId("open-guest-library"), "activate", {});
+        yield* play
+          .expect(Locator.testId("guest-library-empty-title"))
+          .toHaveText("A place to read");
+        yield* play.fire(Locator.testId("guest-library-back"), "activate", {});
+        expect(yield* host.sessionFor(bindingId)).toBe(session);
         yield* play.fire(Locator.testId("open-server"), "activate", {});
         yield* play
           .expect(Locator.testId("active-server"))

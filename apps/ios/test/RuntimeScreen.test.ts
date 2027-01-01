@@ -1,6 +1,6 @@
 import { NativeRouter } from "@effect/ui-native";
 import { TestDevice } from "@effect/ui-native/testing";
-import { it } from "@effect/vitest";
+import { expect, it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
 import { Locator, Play, TestHost } from "effect/ui/testing";
 import { AppRoute } from "../src/app/Routes";
@@ -11,6 +11,16 @@ it.effect("checks the native runtime and follows app lifecycle changes", () =>
     const device = yield* TestDevice.TestDevice;
     const play = yield* Play.make(RuntimeScreen, {});
     yield* play.expect(Locator.text("Checks: 0")).toExist();
+    for (const id of [
+      "check-runtime",
+      "open-build",
+      "open-server",
+      "open-guest-library",
+    ]) {
+      expect(play.root.get(Locator.testId(id)).props?.tintColor).toBe(
+        "#252b22",
+      );
+    }
     yield* play.fire(Locator.testId("check-runtime"), "activate", {});
     yield* play.expect(Locator.text("Checks: 1")).toExist();
     device.setAppState("background");

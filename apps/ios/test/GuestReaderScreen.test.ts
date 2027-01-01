@@ -363,6 +363,27 @@ describe("GuestReaderScreen (Scene)", () => {
         // ParagraphView explicitly uses theme "paper" so text remains readable in iOS Dark Mode.
         const p0 = scene.get(Locator.testId("guest-reader-paragraph-0"));
         expect(p0.props?.theme).toBe("paper");
+
+        // Code blocks keep horizontal scrolling with a finite nonzero width on native ParagraphView.
+        const codeBlock = scene.get(
+          Locator.testId("guest-reader-block-code-4"),
+        );
+        expect(codeBlock.tag).toBe("scroll");
+        expect(codeBlock.props).toMatchObject({
+          horizontal: true,
+          showsHorizontalScrollIndicator: false,
+          contentContainerStyle: { flexGrow: 1 },
+        });
+        const p4 = scene.get(Locator.testId("guest-reader-paragraph-4"));
+        expect(p4.props).toMatchObject({
+          testID: "guest-reader-paragraph-4",
+          theme: "paper",
+          text: "if x {\n  y\n}",
+          block: { kind: "code" },
+          selectable: true,
+          accessibilityHint: "Double-tap to open margin note",
+          width: 280,
+        });
         expect(p0.props?.wash).toBe(true);
         expect(p0.props?.textVersion).toBe(1);
         expect(p0.props?.marks).toEqual([
@@ -611,6 +632,74 @@ describe("GuestReaderScreen (Scene)", () => {
           .emitted(
             GuestReaderEvents.BackRequested({ storyId: FERRY_GUEST_ID }),
           );
+
+        // Covered reader drops subscriptions, preserves a dirty editor, and refreshes on return.
+        scene
+          .fire(Locator.testId("guest-reader-paragraph-3"), "openMargin", {
+            version: 1,
+            storyId: FERRY_GUEST_ID,
+            textVersion: 2,
+            paragraphIndex: 3,
+          })
+          .expectNone()
+          .emitted(
+            GuestReaderEvents.DismissGuardChanged({
+              storyId: FERRY_GUEST_ID,
+              blocked: true,
+            }),
+          )
+          .childEmit(
+            MarginNoteEditor,
+            "margin-editor-2",
+            MarginNoteEvents.DismissGuardChanged({
+              storyId: FERRY_GUEST_ID,
+              paragraphIndex: 3,
+              blocked: true,
+            }),
+          )
+          .expectNone()
+          .props({
+            storyId: FERRY_GUEST_ID,
+            canGoBack: true,
+            active: false,
+          })
+          .expectNone();
+        expect(scene.subscriptions).toEqual([]);
+        scene.expect(Locator.testId("guest-reader-margin-modal")).toExist();
+
+        const longCodeLine =
+          "const veryLongFunctionCall = computeHorizontalScrollLayoutWidth(firstArg, secondArg, thirdArg, fourthArg);";
+        const longCodeDoc: GuestStoryDocument = Struct.assign(updatedDoc, {
+          generation: StoryGeneration.make(4),
+          paragraphs: [
+            ...updatedDoc.paragraphs.slice(0, 4),
+            longCodeLine,
+            ...updatedDoc.paragraphs.slice(5),
+          ],
+        });
+        scene
+          .props({
+            storyId: FERRY_GUEST_ID,
+            canGoBack: true,
+            active: true,
+          })
+          .expectExact(LoadGuestDocument)
+          .resolve(
+            LoadGuestDocument,
+            GuestReaderLoadResult.DocumentLoaded({
+              attemptId: 4,
+              storyId: FERRY_GUEST_ID,
+              document: Redacted.make(longCodeDoc),
+            }),
+          )
+          .expectNone()
+          .expect(Locator.testId("guest-reader-margin-modal"))
+          .toExist();
+        const wideCodeWidth = Number(
+          scene.get(Locator.testId("guest-reader-paragraph-4")).props?.width,
+        );
+        expect(wideCodeWidth).toBeGreaterThan(280);
+        expect(wideCodeWidth).toBeLessThanOrEqual(4096);
       }).pipe(Effect.scoped),
   );
 });

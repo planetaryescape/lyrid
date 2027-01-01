@@ -5,4 +5,6 @@ export const AppRoute = Route.union({
   Build: Route.make("/build"),
   Server: Route.make("/server"),
   SignIn: Route.make("/sign-in"),
+  GuestLibrary: Route.make("/library"),
+  GuestReader: Route.make("/reader"),
 });
