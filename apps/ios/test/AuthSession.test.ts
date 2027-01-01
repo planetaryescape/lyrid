@@ -2566,4 +2566,706 @@ describe("AuthSession", () => {
         }
       }).pipe(Effect.scoped),
   );
+
+  it.effect(
+    "preserves offline snapshot on passive expiry while failing closed on explicit revocation, refusal, sign-out, and server switch",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(1_700_000_000_000);
+        const server = yield* makeServer("https://expiry.example.org");
+        const other = yield* makeServer("https://other.example.org");
+        const handle = sessionHandleFor(server);
+        const fixture = makeFixture([server, other]);
+        let prompts = 0;
+        const deviceOwner = Layer.succeed(DeviceOwnerAuthentication, {
+          evaluatePolicy: () =>
+            Effect.sync(() => {
+              prompts += 1;
+              return true;
+            }),
+        });
+
+        yield* Effect.gen(function* () {
+          const auth = yield* AuthSession;
+
+          // Fresh device with no snapshot gets reason "initial" and offlineHint "absent" on 200 null.
+          expect(yield* auth.restore).toMatchObject({
+            _tag: "SignedOut",
+            reason: "initial",
+            offlineHint: "absent",
+            offlineUnreachable: false,
+          });
+
+          // Sign in, then let passive expiry happen via 200 null (expired session cookie).
+          const signedIn = yield* auth.signIn(emailSignIn());
+          expect(signedIn._tag).toBe("Authenticated");
+          const savedSnapshot = fixture.offline(handle);
+          expect(savedSnapshot).toBeDefined();
+          const expiredCookie = fixture.cookie(handle);
+          expect(expiredCookie).toBeDefined();
+          if (expiredCookie !== undefined) fixture.revokeCookie(expiredCookie);
+
+          // Move into RenewalNeeded via offline token refresh, then restore when session is passively gone (200 null).
+          yield* TestClock.adjust("850 seconds");
+          fixture.overrideNext(AUTH_PATHS.convexToken, networkFail);
+          expect(yield* Effect.flip(auth.acquireToken())).toEqual(
+            new AuthOffline({ reason: "network" }),
+          );
+
+          const afterNull = yield* auth.restore;
+          expect(afterNull).toMatchObject({
+            _tag: "SignedOut",
+            reason: "expired",
+            offlineHint: "locked",
+            offlineUnreachable: false,
+          });
+          expect(JSON.stringify(afterNull)).not.toContain("default_user");
+          expect(fixture.cookie(handle)).toBeUndefined();
+          expect(fixture.offline(handle)).toEqual(savedSnapshot);
+          expect(prompts).toBe(0);
+          expect(yield* Effect.flip(auth.currentScope)).toEqual(
+            new SessionRequired({ reason: "signed_out" }),
+          );
+
+          // Offline restore while already expired preserves "expired" reason and marks unreachable without leaking readerId.
+          fixture.overrideNext(AUTH_PATHS.getSession, networkFail);
+          expect(yield* auth.restore).toMatchObject({
+            _tag: "SignedOut",
+            reason: "expired",
+            offlineHint: "locked",
+            offlineUnreachable: true,
+          });
+
+          // Device-owner proof unlocks the expired snapshot with sessionExpired: true and no network principal.
+          const unlocked = yield* auth.unlockOffline;
+          expect(unlocked).toMatchObject({
+            _tag: "LocallyUnlockedOffline",
+            reader: savedSnapshot,
+            reconnecting: false,
+            sessionExpired: true,
+          });
+          expect(prompts).toBe(1);
+          expect(yield* Effect.flip(auth.currentScope)).toEqual(
+            new SessionRequired({ reason: "offline_unlock_only" }),
+          );
+          expect(yield* Effect.flip(auth.acquireToken())).toEqual(
+            new SessionRequired({ reason: "offline_unlock_only" }),
+          );
+
+          // Passive expiry via expiresAt <= nowMs on restore also clears cookies and preserves snapshot.
+          yield* auth.signIn(emailSignIn());
+          yield* TestClock.adjust("850 seconds");
+          fixture.overrideNext(AUTH_PATHS.convexToken, networkFail);
+          yield* Effect.flip(auth.acquireToken());
+          fixture.replyNext(AUTH_PATHS.getSession, {
+            session: {
+              id: "sess_old",
+              userId: DEFAULT_USER.userId,
+              expiresAt: new Date(1_699_000_000_000).toISOString(),
+            },
+            user: {
+              id: DEFAULT_USER.userId,
+              email: DEFAULT_USER.email,
+              name: "Reader",
+            },
+          });
+          expect(yield* auth.restore).toMatchObject({
+            _tag: "SignedOut",
+            reason: "expired",
+            offlineHint: "locked",
+            offlineUnreachable: false,
+          });
+          expect(fixture.cookie(handle)).toBeUndefined();
+          expect(fixture.offline(handle)).toBeDefined();
+
+          // Explicit 401 revocation fails closed: wipes cookies + snapshot and forbids unlockOffline.
+          yield* auth.signIn(emailSignIn());
+          yield* TestClock.adjust("850 seconds");
+          fixture.replyNext(AUTH_PATHS.convexToken, { code: "REVOKED" }, 401);
+          expect(yield* Effect.flip(auth.acquireToken())).toEqual(
+            new SessionRevoked({ reason: "revoked" }),
+          );
+          expect(yield* auth.currentState).toMatchObject({
+            _tag: "SignedOut",
+            reason: "revoked",
+            offlineHint: "absent",
+            offlineUnreachable: false,
+          });
+          expect(fixture.cookie(handle)).toBeUndefined();
+          expect(fixture.offline(handle)).toBeUndefined();
+          // Even if a snapshot were somehow present, unlockOffline stays forbidden on revoked/refused/signed_out/server_switched.
+          if (savedSnapshot !== undefined) {
+            fixture.writeOfflineDirect(handle, savedSnapshot);
+          }
+          expect(yield* Effect.flip(auth.unlockOffline)).toEqual(
+            new SessionRequired({ reason: "signed_out" }),
+          );
+
+          // Explicit reader_refused fails closed and forbids unlockOffline.
+          yield* auth.signIn(emailSignIn());
+          yield* TestClock.adjust("850 seconds");
+          fixture.overrideNext(AUTH_PATHS.convexToken, networkFail);
+          yield* Effect.flip(auth.acquireToken());
+          fixture.setReaderOverride(() => Effect.succeedNone);
+          expect(yield* auth.restore).toMatchObject({
+            _tag: "SignedOut",
+            reason: "reader_refused",
+            offlineHint: "absent",
+            offlineUnreachable: false,
+          });
+          fixture.setReaderOverride(undefined);
+          expect(fixture.cookie(handle)).toBeUndefined();
+          expect(fixture.offline(handle)).toBeUndefined();
+          if (savedSnapshot !== undefined) {
+            fixture.writeOfflineDirect(handle, savedSnapshot);
+          }
+          expect(yield* Effect.flip(auth.unlockOffline)).toEqual(
+            new SessionRequired({ reason: "signed_out" }),
+          );
+
+          // Explicit signOut and switchServer both forbid unlockOffline without prompting.
+          yield* auth.signOut;
+          if (savedSnapshot !== undefined) {
+            fixture.writeOfflineDirect(handle, savedSnapshot);
+          }
+          expect(yield* Effect.flip(auth.unlockOffline)).toEqual(
+            new SessionRequired({ reason: "signed_out" }),
+          );
+          yield* auth.switchServer(other);
+          fixture.writeOfflineDirect(
+            sessionHandleFor(other),
+            offlineSnapshotFor(other),
+          );
+          expect(yield* Effect.flip(auth.unlockOffline)).toEqual(
+            new SessionRequired({ reason: "signed_out" }),
+          );
+          expect(prompts).toBe(1);
+        }).pipe(
+          Effect.provide(
+            makeAuthLayer(server, fixture).pipe(Layer.provide(deviceOwner)),
+          ),
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "preserves offline snapshot on failed sign-in from LocallyUnlockedOffline while failing closed on explicit refusal or revocation",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(1_700_000_000_000);
+        const server = yield* makeServer("https://signin-fail.example.org");
+        const handle = sessionHandleFor(server);
+        const fixture = makeFixture([server]);
+        const snapshot = offlineSnapshotFor(server);
+        fixture.writeOfflineDirect(handle, snapshot);
+        let prompts = 0;
+        const deviceOwner = Layer.succeed(DeviceOwnerAuthentication, {
+          evaluatePolicy: () =>
+            Effect.sync(() => {
+              prompts += 1;
+              return true;
+            }),
+        });
+
+        yield* Effect.gen(function* () {
+          const auth = yield* AuthSession;
+
+          // Unlock offline, then fail sign-in with wrong password, network error, 500, interrupt, and passive expiry.
+          const unlock = () => auth.unlockOffline;
+
+          yield* unlock();
+          expect(
+            yield* Effect.flip(
+              auth.signIn(emailSignIn("reader@example.org", "wrong-password")),
+            ),
+          ).toEqual(
+            new AuthCredentialsRejected({ reason: "invalid_credentials" }),
+          );
+          expect(fixture.offline(handle)).toEqual(snapshot);
+          expect(yield* auth.currentState).toMatchObject({
+            _tag: "SignedOut",
+            reason: "initial",
+            offlineHint: "locked",
+          });
+
+          // Must require device-owner proof again because snapshot is locked after leaving LocallyUnlockedOffline.
+          yield* unlock();
+          expect(prompts).toBe(2);
+          fixture.overrideNext(AUTH_PATHS.signInEmail, networkFail);
+          expect(yield* Effect.flip(auth.signIn(emailSignIn()))).toEqual(
+            new AuthOffline({ reason: "network" }),
+          );
+          expect(fixture.offline(handle)).toEqual(snapshot);
+          expect(yield* auth.currentState).toMatchObject({
+            _tag: "SignedOut",
+            reason: "initial",
+            offlineHint: "locked",
+          });
+
+          yield* unlock();
+          fixture.replyNext(AUTH_PATHS.signInEmail, { error: "down" }, 500);
+          expect(yield* Effect.flip(auth.signIn(emailSignIn()))).toEqual(
+            new AuthProtocolError({ reason: "http_status", status: 500 }),
+          );
+          expect(fixture.offline(handle)).toEqual(snapshot);
+
+          yield* unlock();
+          const hang = yield* fixture.hangNext(AUTH_PATHS.signInEmail);
+          const pending = yield* Effect.forkScoped(auth.signIn(emailSignIn()));
+          yield* Deferred.await(hang);
+          yield* Fiber.interrupt(pending);
+          expect(fixture.offline(handle)).toEqual(snapshot);
+          expect(yield* auth.currentState).toMatchObject({
+            _tag: "SignedOut",
+            reason: "initial",
+            offlineHint: "locked",
+          });
+
+          // Passive expiry during finishSignIn clears the session cookie and preserves the snapshot.
+          yield* unlock();
+          fixture.replyNext(AUTH_PATHS.getSession, null, 200);
+          expect(yield* Effect.flip(auth.signIn(emailSignIn()))).toEqual(
+            new SessionRevoked({ reason: "expired" }),
+          );
+          expect(fixture.cookie(handle)).toBeUndefined();
+          expect(fixture.offline(handle)).toEqual(snapshot);
+          expect(yield* auth.currentState).toMatchObject({
+            _tag: "SignedOut",
+            reason: "expired",
+            offlineHint: "locked",
+          });
+
+          // Explicit reader_refused during signIn from LocallyUnlockedOffline fails closed and wipes snapshot.
+          yield* unlock();
+          fixture.setReaderOverride(() => Effect.succeedNone);
+          expect(yield* Effect.flip(auth.signIn(emailSignIn()))).toEqual(
+            new SessionRevoked({ reason: "reader_refused" }),
+          );
+          fixture.setReaderOverride(undefined);
+          expect(fixture.cookie(handle)).toBeUndefined();
+          expect(fixture.offline(handle)).toBeUndefined();
+          expect(yield* auth.currentState).toMatchObject({
+            _tag: "SignedOut",
+            reason: "reader_refused",
+            offlineHint: "absent",
+          });
+          expect(yield* Effect.flip(auth.unlockOffline)).toEqual(
+            new SessionRequired({ reason: "signed_out" }),
+          );
+        }).pipe(
+          Effect.provide(
+            makeAuthLayer(server, fixture).pipe(Layer.provide(deviceOwner)),
+          ),
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "reconnects from LocallyUnlockedOffline without relocking on transient errors or passive expiry, upgrades same owner, fences owner change, and fails closed on revocation or disk change",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(1_700_000_000_000);
+        const server = yield* makeServer("https://reconnect.example.org");
+        const handle = sessionHandleFor(server);
+        const fixture = makeFixture([server], {
+          users: [
+            DEFAULT_USER,
+            {
+              email: "other@example.org",
+              userId: "user_2",
+              readerId: "reader_2",
+              isOwner: false,
+            },
+          ],
+        });
+        let prompts = 0;
+        const deviceOwner = Layer.succeed(DeviceOwnerAuthentication, {
+          evaluatePolicy: () =>
+            Effect.sync(() => {
+              prompts += 1;
+              return true;
+            }),
+        });
+
+        yield* Effect.gen(function* () {
+          const auth = yield* AuthSession;
+
+          // Sign in to obtain valid cookie + snapshot, then simulate cold offline boot + unlockOffline.
+          const firstLogin = yield* auth.signIn(emailSignIn());
+          expect(firstLogin._tag).toBe("Authenticated");
+          const savedCookie = fixture.cookie(handle);
+          const savedSnapshot = fixture.offline(handle);
+          expect(savedCookie).toBeDefined();
+          expect(savedSnapshot).toBeDefined();
+          if (savedCookie === undefined || savedSnapshot === undefined) return;
+
+          const restartUnlocked = (
+            cookie: string | undefined,
+            snapshot: OfflineReaderSnapshot,
+          ) =>
+            Effect.gen(function* () {
+              yield* auth.switchServer(server);
+              if (cookie !== undefined) fixture.setCookie(handle, cookie);
+              fixture.writeOfflineDirect(handle, snapshot);
+              fixture.overrideNext(AUTH_PATHS.getSession, networkFail);
+              expect(yield* auth.restore).toMatchObject({
+                _tag: "SignedOut",
+                reason: "initial",
+                offlineHint: "locked",
+                offlineUnreachable: true,
+              });
+              return yield* auth.unlockOffline;
+            });
+
+          // Transition back to cold SignedOut while preserving cookie + snapshot (simulating restart).
+          const unlocked = yield* restartUnlocked(savedCookie, savedSnapshot);
+          expect(unlocked).toMatchObject({
+            _tag: "LocallyUnlockedOffline",
+            reader: savedSnapshot,
+            reconnecting: false,
+            sessionExpired: false,
+          });
+          const unlockedEpoch = unlocked.epoch;
+          expect(prompts).toBe(1);
+
+          // 1. In-flight reconnect stays LocallyUnlockedOffline(reconnecting: true), coalesces, never exposes scope/JWT.
+          const events = yield* Queue.unbounded<SessionEvent>();
+          yield* auth.changes.pipe(
+            Stream.runForEach((event) => Queue.offer(events, event)),
+            Effect.forkScoped,
+          );
+          yield* Effect.yieldNow;
+
+          const offlineGateStarted = yield* Deferred.make<void>();
+          const offlineGateRelease = yield* Deferred.make<void>();
+          fixture.overrideNext(AUTH_PATHS.getSession, (h, req) =>
+            Deferred.succeed(offlineGateStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(offlineGateRelease)),
+              Effect.andThen(networkFail(h, req)),
+            ),
+          );
+          const getBefore = fixture.count(AUTH_PATHS.getSession);
+          const r1 = yield* Effect.forkScoped(auth.restore);
+          yield* Deferred.await(offlineGateStarted);
+          const r2 = yield* Effect.forkScoped(auth.restore);
+          yield* Effect.yieldNow;
+
+          expect(fixture.count(AUTH_PATHS.getSession)).toBe(getBefore + 1);
+          expect(yield* auth.currentState).toEqual({
+            _tag: "LocallyUnlockedOffline",
+            server,
+            reader: savedSnapshot,
+            epoch: unlockedEpoch,
+            reconnecting: true,
+            sessionExpired: false,
+          });
+          expect(yield* Effect.flip(auth.currentScope)).toEqual(
+            new SessionRequired({ reason: "offline_unlock_only" }),
+          );
+          expect(yield* Effect.flip(auth.acquireToken())).toEqual(
+            new SessionRequired({ reason: "offline_unlock_only" }),
+          );
+
+          yield* Deferred.succeed(offlineGateRelease, undefined);
+          const expectedOfflineOutcome = {
+            _tag: "LocallyUnlockedOffline" as const,
+            reader: savedSnapshot,
+            epoch: unlockedEpoch,
+            sessionExpired: false,
+          };
+          expect(yield* Fiber.join(r1)).toEqual(expectedOfflineOutcome);
+          expect(yield* Fiber.join(r2)).toEqual(expectedOfflineOutcome);
+          expect(yield* auth.currentState).toMatchObject({
+            _tag: "LocallyUnlockedOffline",
+            epoch: unlockedEpoch,
+            reconnecting: false,
+            sessionExpired: false,
+          });
+          const observedTags = (yield* Queue.takeAll(events))
+            .filter(
+              (
+                e,
+              ): e is Extract<
+                SessionEvent,
+                { readonly _tag: "StateChanged" }
+              > => e._tag === "StateChanged",
+            )
+            .map((e) => e.state._tag);
+          expect(
+            observedTags.every((tag) => tag === "LocallyUnlockedOffline"),
+          ).toBe(true);
+
+          // 2. Transient 500, storage error, and caller interrupt all keep LocallyUnlockedOffline without re-prompting.
+          fixture.replyNext(AUTH_PATHS.getSession, { error: "down" }, 500);
+          expect(yield* Effect.flip(auth.restore)).toEqual(
+            new AuthProtocolError({ reason: "http_status", status: 500 }),
+          );
+          expect(yield* auth.currentState).toMatchObject({
+            _tag: "LocallyUnlockedOffline",
+            epoch: unlockedEpoch,
+            reconnecting: false,
+          });
+
+          const hung = yield* fixture.hangNext(AUTH_PATHS.getSession);
+          const interrupted = yield* Effect.forkScoped(auth.restore);
+          yield* Deferred.await(hung);
+          yield* Fiber.interrupt(interrupted);
+          expect(yield* auth.currentState).toMatchObject({
+            _tag: "LocallyUnlockedOffline",
+            epoch: unlockedEpoch,
+            reconnecting: false,
+          });
+
+          // 3. Passive expiry (200 null) while unlocked clears cookies only and stays unlocked with sessionExpired: true.
+          fixture.replyNext(AUTH_PATHS.getSession, null, 200);
+          expect(yield* auth.restore).toEqual({
+            _tag: "LocallyUnlockedOffline",
+            reader: savedSnapshot,
+            epoch: unlockedEpoch,
+            sessionExpired: true,
+          });
+          expect(yield* auth.currentState).toMatchObject({
+            _tag: "LocallyUnlockedOffline",
+            epoch: unlockedEpoch,
+            reconnecting: false,
+            sessionExpired: true,
+          });
+          expect(fixture.cookie(handle)).toBeUndefined();
+          expect(fixture.offline(handle)).toEqual(savedSnapshot);
+
+          // 4. Same-owner reconnect upgrades smoothly to Authenticated at the same epoch.
+          fixture.setCookie(handle, savedCookie);
+          yield* TestClock.adjust("5 seconds");
+          const upgraded = yield* auth.restore;
+          expect(upgraded._tag).toBe("Authenticated");
+          if (upgraded._tag !== "Authenticated") return;
+          expect(upgraded.scope.epoch).toBe(unlockedEpoch);
+          expect(upgraded.scope.readerId).toBe("default_user");
+          expect(fixture.offline(handle)?.lastVerifiedAtMs).toBeGreaterThan(
+            savedSnapshot.lastVerifiedAtMs,
+          );
+          expect((yield* auth.acquireToken(upgraded.scope)).scope).toEqual(
+            upgraded.scope,
+          );
+          expect(prompts).toBe(1);
+
+          // 5. Owner change on reconnect (different readerId) advances epoch and replaces snapshot.
+          const loginOther = yield* auth.signIn(
+            emailSignIn("other@example.org"),
+          );
+          expect(loginOther._tag).toBe("Authenticated");
+          const otherCookie = fixture.cookie(handle);
+          expect(otherCookie).toBeDefined();
+          if (otherCookie === undefined) return;
+          const unlockedForOwnerChange = yield* restartUnlocked(
+            otherCookie,
+            savedSnapshot,
+          );
+          const reconnectedOther = yield* auth.restore;
+          expect(reconnectedOther._tag).toBe("Authenticated");
+          if (reconnectedOther._tag !== "Authenticated") return;
+          expect(reconnectedOther.scope.readerId).toBe("reader_2");
+          expect(reconnectedOther.scope.epoch).toBeGreaterThan(
+            unlockedForOwnerChange.epoch,
+          );
+          expect(fixture.offline(handle)?.readerId).toBe("reader_2");
+
+          // 6. Owner change when writeOfflineReader fails MUST fail closed (never keep old owner unlocked).
+          const unlockedWriteFail = yield* restartUnlocked(
+            otherCookie,
+            savedSnapshot,
+          );
+          const storageErr = new AuthStorageError({ reason: "unavailable" });
+          fixture.setWriteOfflineHook(() => Effect.fail(storageErr));
+          expect(yield* Effect.flip(auth.restore)).toEqual(storageErr);
+          fixture.setWriteOfflineHook(undefined);
+          const writeFailState = yield* auth.currentState;
+          expect(writeFailState).toMatchObject({
+            _tag: "SignedOut",
+            offlineHint: "absent",
+          });
+          if (writeFailState._tag === "SignedOut") {
+            expect(writeFailState.epoch).toBeGreaterThan(
+              unlockedWriteFail.epoch,
+            );
+          }
+
+          // 7. Explicit 401 revocation during reconnect fails closed and wipes cookies + snapshot.
+          const unlockedForRevoke = yield* restartUnlocked(
+            savedCookie,
+            savedSnapshot,
+          );
+          fixture.replyNext(AUTH_PATHS.getSession, { code: "REVOKED" }, 401);
+          const revokedOutcome = yield* auth.restore;
+          expect(revokedOutcome).toMatchObject({
+            _tag: "SignedOut",
+            reason: "revoked",
+            offlineHint: "absent",
+            offlineUnreachable: false,
+          });
+          expect(fixture.cookie(handle)).toBeUndefined();
+          expect(fixture.offline(handle)).toBeUndefined();
+          expect(yield* Effect.flip(auth.unlockOffline)).toEqual(
+            new SessionRequired({ reason: "signed_out" }),
+          );
+          if (revokedOutcome._tag === "SignedOut") {
+            expect(revokedOutcome.epoch).toBeGreaterThan(
+              unlockedForRevoke.epoch,
+            );
+          }
+
+          // 8. On-disk snapshot replaced by another owner during offline reconnect fails closed to locked SignedOut.
+          const unlockedDiskChange = yield* restartUnlocked(
+            undefined,
+            savedSnapshot,
+          );
+          const replacementSnapshot = Struct.assign(savedSnapshot, {
+            readerId: ReaderId.make("reader_2"),
+          });
+          fixture.overrideNext(AUTH_PATHS.getSession, (h, req) => {
+            fixture.writeOfflineDirect(handle, replacementSnapshot);
+            return networkFail(h, req);
+          });
+          const diskChangeOutcome = yield* auth.restore;
+          expect(diskChangeOutcome).toMatchObject({
+            _tag: "SignedOut",
+            reason: "initial",
+            offlineHint: "locked",
+            offlineUnreachable: true,
+          });
+          if (diskChangeOutcome._tag === "SignedOut") {
+            expect(diskChangeOutcome.epoch).toBeGreaterThan(
+              unlockedDiskChange.epoch,
+            );
+          }
+        }).pipe(
+          Effect.provide(
+            makeAuthLayer(server, fixture).pipe(Layer.provide(deviceOwner)),
+          ),
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  for (const race of ["signout", "switch", "sign_in"] as const) {
+    it.effect(
+      `fences stale reconnect completion from LocallyUnlockedOffline after ${race}`,
+      () =>
+        Effect.gen(function* () {
+          yield* TestClock.setTime(1_700_000_000_000);
+          const serverA = yield* makeServer("https://a.example.org");
+          const serverB = yield* makeServer("https://b.example.org");
+          const handleA = sessionHandleFor(serverA);
+          const fixture = makeFixture([serverA, serverB], {
+            users: [
+              DEFAULT_USER,
+              {
+                email: "other@example.org",
+                userId: "user_2",
+                readerId: "reader_2",
+                isOwner: false,
+              },
+            ],
+          });
+          const deviceOwner = Layer.succeed(DeviceOwnerAuthentication, {
+            evaluatePolicy: () => Effect.succeed(true),
+          });
+
+          yield* Effect.gen(function* () {
+            const auth = yield* AuthSession;
+            yield* auth.signIn(emailSignIn());
+            const cookieA = fixture.cookie(handleA);
+            const snapshotA = fixture.offline(handleA);
+            expect(cookieA).toBeDefined();
+            expect(snapshotA).toBeDefined();
+            if (cookieA === undefined || snapshotA === undefined) return;
+
+            yield* auth.switchServer(serverA);
+            fixture.setCookie(handleA, cookieA);
+            fixture.writeOfflineDirect(handleA, snapshotA);
+            fixture.overrideNext(AUTH_PATHS.getSession, networkFail);
+            yield* auth.restore;
+            yield* auth.unlockOffline;
+
+            const gate = yield* fixture.gateNext(AUTH_PATHS.getSession, {
+              session: {
+                id: "sess_stale",
+                userId: DEFAULT_USER.userId,
+                expiresAt: new Date(1_700_086_400_000).toISOString(),
+              },
+              user: {
+                id: DEFAULT_USER.userId,
+                email: DEFAULT_USER.email,
+                name: "Reader",
+              },
+            });
+            const reconnecting = yield* Effect.forkScoped(
+              Effect.flip(auth.restore),
+            );
+            yield* Deferred.await(gate.started);
+
+            yield* Match.value(race).pipe(
+              Match.when("signout", () =>
+                Effect.gen(function* () {
+                  const signingOut = yield* Effect.forkScoped(auth.signOut);
+                  yield* Effect.yieldNow;
+                  yield* Deferred.succeed(gate.release, undefined);
+                  expect(yield* Fiber.join(reconnecting)).toEqual(
+                    new AuthScopeChanged({ reason: "signed_out" }),
+                  );
+                  yield* Fiber.join(signingOut);
+                  expect(yield* auth.currentState).toMatchObject({
+                    _tag: "SignedOut",
+                    reason: "signed_out",
+                    offlineHint: "absent",
+                  });
+                  expect(fixture.offline(handleA)).toBeUndefined();
+                  expect(fixture.cookie(handleA)).toBeUndefined();
+                }),
+              ),
+              Match.when("switch", () =>
+                Effect.gen(function* () {
+                  yield* auth.switchServer(serverB);
+                  yield* Deferred.succeed(gate.release, undefined);
+                  expect(yield* Fiber.join(reconnecting)).toEqual(
+                    new AuthScopeChanged({ reason: "server_switched" }),
+                  );
+                  expect(yield* auth.currentState).toMatchObject({
+                    _tag: "SignedOut",
+                    server: serverB,
+                    reason: "server_switched",
+                  });
+                }),
+              ),
+              Match.when("sign_in", () =>
+                Effect.gen(function* () {
+                  // Switch away and back before signIn so a newer epoch starts while the old reconnect is still gated.
+                  yield* auth.switchServer(serverB);
+                  yield* auth.switchServer(serverA);
+                  const newerLogin = yield* Effect.forkScoped(
+                    auth.signIn(emailSignIn("other@example.org")),
+                  );
+                  yield* Effect.yieldNow;
+                  yield* Deferred.succeed(gate.release, undefined);
+                  expect(yield* Fiber.join(reconnecting)).toEqual(
+                    new AuthScopeChanged({ reason: "server_switched" }),
+                  );
+                  expect((yield* Fiber.join(newerLogin))._tag).toBe(
+                    "Authenticated",
+                  );
+                  expect(yield* auth.currentScope).toMatchObject({
+                    readerId: "reader_2",
+                  });
+                  expect(fixture.offline(handleA)?.readerId).toBe("reader_2");
+                }),
+              ),
+              Match.exhaustive,
+            );
+          }).pipe(
+            Effect.provide(
+              makeAuthLayer(serverA, fixture).pipe(Layer.provide(deviceOwner)),
+            ),
+          );
+        }).pipe(Effect.scoped),
+    );
+  }
 });

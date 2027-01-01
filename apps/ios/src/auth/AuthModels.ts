@@ -234,8 +234,11 @@ export type SignInInput =
       readonly verifier: Redacted.Redacted<string>;
     };
 
+export type OfflineHint = "absent" | "locked";
+
 export type SignedOutReason =
   | "initial"
+  | "expired"
   | "signed_out"
   | "revoked"
   | "reader_refused"
@@ -255,6 +258,8 @@ export type AuthState =
       readonly server: DiscoveredServer;
       readonly epoch: SessionEpoch;
       readonly reason: SignedOutReason;
+      readonly offlineHint?: OfflineHint;
+      readonly offlineUnreachable?: boolean;
     }
   | {
       readonly _tag: "Authenticating";
@@ -278,6 +283,8 @@ export type AuthState =
       readonly server: DiscoveredServer;
       readonly reader: OfflineReaderSnapshot;
       readonly epoch: SessionEpoch;
+      readonly reconnecting: boolean;
+      readonly sessionExpired: boolean;
     };
 
 export type SignInOutcome =
@@ -288,8 +295,16 @@ export type RestoreOutcome =
   | { readonly _tag: "Authenticated"; readonly scope: AccountScope }
   | {
       readonly _tag: "SignedOut";
-      readonly reason: "initial" | "revoked" | "reader_refused";
+      readonly reason: "initial" | "expired" | "revoked" | "reader_refused";
       readonly epoch: SessionEpoch;
+      readonly offlineHint?: OfflineHint;
+      readonly offlineUnreachable?: boolean;
+    }
+  | {
+      readonly _tag: "LocallyUnlockedOffline";
+      readonly reader: OfflineReaderSnapshot;
+      readonly epoch: SessionEpoch;
+      readonly sessionExpired: boolean;
     };
 
 export type OfflineUnlockOutcome = Extract<
