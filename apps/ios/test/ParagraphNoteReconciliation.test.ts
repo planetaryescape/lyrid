@@ -1,0 +1,354 @@
+import { describe, expect, it } from "@effect/vitest";
+import { Struct } from "effect";
+import type { Story } from "../src/story/StoryCodec";
+import type { ReaderSync } from "../src/story/StoryParts";
+import { StoryId, SwiftDate, SwiftUuid } from "../src/story/SwiftPrimitives";
+import {
+  acknowledgeParagraphNote,
+  reconcileParagraphNote,
+} from "../src/sync/ParagraphNoteReconciliation";
+
+const KEY = SwiftUuid.make("ABCDEFAB-1234-4234-8234-123456789ABC");
+const NEXT_KEY = SwiftUuid.make("FEDCBAFE-5678-4678-8678-987654321ABC");
+type AccountStory = Story & { readonly sync: ReaderSync };
+type NoteRow = NonNullable<ReaderSync["noteRows"]>[number];
+
+function story(
+  notes: Story["notes"] = { "0": "Hello" },
+  sync: Partial<ReaderSync> = {},
+): AccountStory {
+  return {
+    id: StoryId.make("A1111111-1111-4111-8111-111111111111"),
+    title: "Synthetic tea",
+    paragraphs: ["Line", "Another line"],
+    remoteID: "article",
+    accountID: "synthetic_reader",
+    position: 0,
+    audioPosition: 0,
+    finished: false,
+    favorite: false,
+    marks: new Set(),
+    notes,
+    summary: "",
+    sync: {
+      article: "article",
+      notes: {},
+      noteIDs: {},
+      marks: {},
+      answers: {},
+      answerIDs: {},
+      otherMarks: new Set(),
+      favorite: false,
+      saved: false,
+      finished: false,
+      position: 0,
+      visit: KEY,
+      started: SwiftDate.make(799125000),
+      ...sync,
+    },
+  };
+}
+
+function row(words = "Hello", content = `<p>${words}</p>`): NoteRow {
+  return {
+    _id: "note",
+    selectedText: "Line",
+    contentPlain: words,
+    content,
+  };
+}
+
+describe("paragraph note reconciliation", () => {
+  it("records escaped attempted words and Swift key spelling before create", () => {
+    const original = story({ "0": "<Tea & water>\nYes" });
+    const decision = reconcileParagraphNote(original, 0, [], KEY);
+    expect(decision).toMatchObject({
+      _tag: "Create",
+      clientKey: "ABCDEFAB-1234-4234-8234-123456789ABC",
+      content: "<p>&lt;Tea &amp; water&gt;<br>Yes</p>",
+      retry: false,
+      story: {
+        sync: {
+          notes: {},
+          sendingNotes: { "0": "<Tea & water>\nYes" },
+          noteKeys: { "0": KEY },
+          noteTries: { "0": ["<Tea & water>\nYes"] },
+        },
+      },
+    });
+    expect(original.sync.sendingNotes).toBeUndefined();
+  });
+
+  it("recognizes a lost create reply without duplicating the note", () => {
+    const sent = reconcileParagraphNote(story(), 0, [], KEY);
+    const recovered = reconcileParagraphNote(sent.story, 0, [row()], NEXT_KEY);
+    expect(recovered._tag).toBe("Settled");
+    expect(recovered.story.sync.notes).toEqual({ "0": "Hello" });
+    expect(recovered.story.sync.noteIDs).toEqual({ "0": "note" });
+    expect(recovered.story.sync.noteKeys).toEqual({});
+  });
+
+  it("uses Swift UUID spelling for a lowercase persisted key without rewriting it", () => {
+    const lowerKey = SwiftUuid.make(KEY.toLowerCase());
+    const original = story(
+      { "0": "AB" },
+      {
+        noteKeys: { "0": lowerKey },
+        sendingNotes: { "0": "A" },
+        noteTries: { "0": ["A"] },
+      },
+    );
+    const retry = reconcileParagraphNote(original, 0, [], NEXT_KEY);
+    expect(retry).toMatchObject({
+      _tag: "Create",
+      clientKey: KEY,
+      story: { sync: { noteKeys: { "0": lowerKey } } },
+    });
+    const accepted = reconcileParagraphNote(
+      original,
+      0,
+      [{ ...row("A"), clientKey: KEY }],
+      NEXT_KEY,
+    );
+    expect(accepted).toMatchObject({
+      _tag: "Update",
+      noteId: "note",
+      story: { sync: { notes: { "0": "A" }, noteKeys: {} } },
+    });
+  });
+
+  it("keeps attempted history and the same identity when no row confirms a create", () => {
+    const sent = reconcileParagraphNote(story({ "0": "A" }), 0, [], KEY);
+    const changed = Struct.assign(sent.story, { notes: { "0": "AB" } });
+    const retried = reconcileParagraphNote(changed, 0, [], NEXT_KEY);
+    expect(retried).toMatchObject({
+      _tag: "Create",
+      clientKey: KEY,
+      earlier: ["A"],
+      retry: true,
+      story: { sync: { notes: {}, noteTries: { "0": ["A", "AB"] } } },
+    });
+    if (retried._tag !== "Create") throw new Error("Expected create");
+    const inspected = acknowledgeParagraphNote(retried.story, {
+      _tag: "Created",
+      decision: retried,
+      noteId: "note",
+      body: { content: "<p>A</p>" },
+    });
+    expect(inspected).toMatchObject({
+      _tag: "Update",
+      noteId: "note",
+      words: "AB",
+      story: { sync: { notes: {}, noteKeys: { "0": KEY } } },
+    });
+    if (inspected._tag !== "Update") throw new Error("Expected update");
+    const acknowledged = acknowledgeParagraphNote(inspected.story, {
+      _tag: "Updated",
+      decision: inspected,
+    });
+    expect(acknowledged.story.sync.notes).toEqual({ "0": "AB" });
+    expect(acknowledged.story.sync.noteIDs).toEqual({ "0": "note" });
+  });
+
+  it("does not overwrite foreign writing returned by a repeated keyed create", () => {
+    const sent = reconcileParagraphNote(story({ "0": "A" }), 0, [], KEY);
+    const retried = reconcileParagraphNote(
+      Struct.assign(sent.story, { notes: { "0": "AB" } }),
+      0,
+      [],
+      NEXT_KEY,
+    );
+    if (retried._tag !== "Create") throw new Error("Expected create");
+    const separate = acknowledgeParagraphNote(retried.story, {
+      _tag: "Created",
+      decision: retried,
+      noteId: "note",
+      body: { content: "<p>Edited on web</p>" },
+    });
+    expect(separate).toMatchObject({
+      _tag: "Create",
+      clientKey: undefined,
+      retry: false,
+      words: "AB",
+      story: {
+        sync: {
+          notes: {},
+          sendingNotes: { "0": "AB" },
+          noteKeys: { "0": KEY },
+        },
+      },
+    });
+  });
+
+  it("uses a keyed acknowledgement baseline before deciding a newer edit", () => {
+    const original = story(
+      { "0": "AB" },
+      {
+        sendingNotes: { "0": "AB" },
+        noteKeys: { "0": KEY },
+        noteTries: { "0": ["A", "AB"] },
+      },
+    );
+    const decision = reconcileParagraphNote(
+      original,
+      0,
+      [{ ...row("A"), clientKey: KEY }],
+      NEXT_KEY,
+    );
+    expect(decision).toMatchObject({
+      _tag: "Update",
+      noteId: "note",
+      words: "AB",
+      story: { sync: { notes: { "0": "A" }, noteIDs: { "0": "note" } } },
+    });
+  });
+
+  it("pulls remote edits and deletion only when local words equal the baseline", () => {
+    const original = story(
+      { "0": "Old" },
+      { notes: { "0": "Old" }, noteIDs: { "0": "note" } },
+    );
+    const pulled = reconcileParagraphNote(original, 0, [row("Remote")], KEY);
+    expect(pulled.story.notes).toEqual({ "0": "Remote" });
+    expect(pulled.story.sync.notes).toEqual({ "0": "Remote" });
+    const deleted = reconcileParagraphNote(original, 0, [], KEY);
+    expect(deleted.story.notes).toEqual({});
+    expect(deleted.story.sync.noteIDs).toEqual({});
+  });
+
+  it("preserves concurrent remote writing as a separate row", () => {
+    const remote = row("Edited on web");
+    const original = story(
+      { "0": "Local" },
+      { notes: { "0": "Old" }, noteIDs: { "0": "note" } },
+    );
+    const decision = reconcileParagraphNote(original, 0, [remote], KEY);
+    expect(decision._tag).toBe("Create");
+    if (decision._tag !== "Create") throw new Error("Expected create");
+    const acknowledged = acknowledgeParagraphNote(decision.story, {
+      _tag: "Created",
+      decision,
+      noteId: "separate-note",
+      body: { content: decision.content },
+    });
+    expect(acknowledged.story.notes).toEqual({ "0": "Local" });
+    expect(acknowledged.story.sync.noteRows).toEqual([remote]);
+    expect(acknowledged.story.sync.noteIDs).toEqual({ "0": "separate-note" });
+  });
+
+  it("does not erase a remotely changed or rich note when local text is deleted", () => {
+    const original = story(
+      {},
+      { notes: { "0": "Hello" }, noteIDs: { "0": "note" } },
+    );
+    for (const remote of [
+      row("Edited on web"),
+      row("Hello", "<p><b>Hello</b></p>"),
+    ]) {
+      const decision = reconcileParagraphNote(original, 0, [remote], KEY);
+      expect(decision._tag).toBe("Settled");
+      expect(decision.story.sync.noteIDs).toEqual({});
+      expect(decision.story.sync.noteRows).toEqual([remote]);
+    }
+  });
+
+  it("retains an uncertain create after local deletion until its row appears", () => {
+    const sent = reconcileParagraphNote(story(), 0, [], KEY);
+    const deleted = Struct.assign(sent.story, { notes: {} });
+    const uncertain = reconcileParagraphNote(deleted, 0, [], NEXT_KEY);
+    expect(uncertain).toMatchObject({
+      _tag: "Uncertain",
+      story: {
+        sync: {
+          sendingNotes: { "0": "Hello" },
+          noteKeys: { "0": KEY },
+          noteTries: { "0": ["Hello"] },
+        },
+      },
+    });
+    const resolved = reconcileParagraphNote(
+      uncertain.story,
+      0,
+      [{ ...row(), clientKey: KEY }],
+      NEXT_KEY,
+    );
+    expect(resolved._tag).toBe("Remove");
+    if (resolved._tag !== "Remove") throw new Error("Expected remove");
+    expect(resolved.story.sync.notes).toEqual({ "0": "Hello" });
+    const acknowledged = acknowledgeParagraphNote(resolved.story, {
+      _tag: "Removed",
+      decision: resolved,
+    });
+    expect(acknowledged.story.notes).toEqual({});
+    expect(acknowledged.story.sync.notes).toEqual({});
+    expect(acknowledged.story.sync.noteRows).toEqual([]);
+  });
+
+  it("acknowledges only sent words while preserving typing or deletion during flight", () => {
+    const decision = reconcileParagraphNote(story({ "0": "A" }), 0, [], KEY);
+    if (decision._tag !== "Create") throw new Error("Expected create");
+    for (const notes of [{ "0": "AB", "1": "New" }, { "1": "New" }]) {
+      const current = Struct.assign(decision.story, { notes, position: 1 });
+      const acknowledged = acknowledgeParagraphNote(current, {
+        _tag: "Created",
+        decision,
+        noteId: "note",
+        body: { content: "<p>A</p>" },
+      });
+      expect(acknowledged._tag).toBe("Pending");
+      expect(acknowledged.story.notes).toEqual(notes);
+      expect(acknowledged.story.position).toBe(1);
+      expect(acknowledged.story.sync.notes).toEqual({ "0": "A" });
+      expect(acknowledged.story.sync.noteIDs).toEqual({ "0": "note" });
+    }
+  });
+
+  it("does not replace account-note rows edited while a write was in flight", () => {
+    const decision = reconcileParagraphNote(story(), 0, [], KEY);
+    if (decision._tag !== "Create") throw new Error("Expected create");
+    const changedRows = [{ ...row("Other writing"), _id: "other" }];
+    const current = Struct.assign(decision.story, {
+      sync: Struct.assign(decision.story.sync, { noteRows: changedRows }),
+    });
+    const acknowledged = acknowledgeParagraphNote(current, {
+      _tag: "Created",
+      decision,
+      noteId: "note",
+      body: { content: decision.content },
+    });
+    expect(acknowledged.story.sync.noteRows).toEqual(changedRows);
+  });
+
+  it("keeps writing restored during a removal pending after acknowledgement", () => {
+    const original = story(
+      {},
+      { notes: { "0": "Hello" }, noteIDs: { "0": "note" } },
+    );
+    const decision = reconcileParagraphNote(original, 0, [row()], KEY);
+    if (decision._tag !== "Remove") throw new Error("Expected remove");
+    const current = Struct.assign(decision.story, {
+      notes: { "0": "Restored" },
+    });
+    const acknowledged = acknowledgeParagraphNote(current, {
+      _tag: "Removed",
+      decision,
+    });
+    expect(acknowledged._tag).toBe("Pending");
+    expect(acknowledged.story.notes).toEqual({ "0": "Restored" });
+    expect(acknowledged.story.sync.notes).toEqual({});
+    expect(acknowledged.story.sync.noteIDs).toEqual({});
+  });
+
+  it("keeps other paragraph attempts and multiple remote notes intact", () => {
+    const original = story(
+      { "0": "Hello" },
+      { noteKeys: { "1": NEXT_KEY }, sendingNotes: { "1": "Another" } },
+    );
+    const rows = [row(), { ...row("Second"), _id: "second" }];
+    const decision = reconcileParagraphNote(original, 0, rows, KEY);
+    expect(decision._tag).toBe("Settled");
+    expect(decision.story.sync.noteKeys).toEqual({ "1": NEXT_KEY });
+    expect(decision.story.sync.sendingNotes).toEqual({ "1": "Another" });
+    expect(decision.story.sync.noteRows).toEqual([rows[1]]);
+  });
+});
