@@ -74,9 +74,96 @@ class ProviderFailure extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("ProviderFailure", { cause: Schema.Defect() }) {}
 
+type CapturedDelivery = { readonly url: string; readonly body: string };
+
+const OtlpTraceId = Schema.String.check(Schema.isPattern(/^[0-9a-f]{32}$/));
+const OtlpSpanId = Schema.String.check(Schema.isPattern(/^[0-9a-f]{16}$/));
+
+const OtlpSpanRecord = Schema.Struct({
+  traceId: OtlpTraceId,
+  spanId: OtlpSpanId,
+  parentSpanId: Schema.optionalKey(OtlpSpanId),
+  name: Schema.String,
+});
+type OtlpSpanRecord = Schema.Schema.Type<typeof OtlpSpanRecord>;
+
+const decodeOtlpTraces = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      resourceSpans: Schema.Array(
+        Schema.Struct({
+          scopeSpans: Schema.Array(
+            Schema.Struct({
+              spans: Schema.Array(OtlpSpanRecord),
+            }),
+          ),
+        }),
+      ),
+    }),
+  ),
+);
+
+const decodeOtlpLogs = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      resourceLogs: Schema.Array(
+        Schema.Struct({
+          scopeLogs: Schema.Array(
+            Schema.Struct({
+              logRecords: Schema.Array(
+                Schema.Struct({
+                  body: Schema.Struct({
+                    stringValue: Schema.String,
+                  }),
+                  traceId: Schema.optionalKey(OtlpTraceId),
+                  spanId: Schema.optionalKey(OtlpSpanId),
+                }),
+              ),
+            }),
+          ),
+        }),
+      ),
+    }),
+  ),
+);
+
+function exportedSpans(deliveries: ReadonlyArray<CapturedDelivery>) {
+  return deliveries
+    .filter((entry) => entry.url.endsWith("/v1/traces"))
+    .flatMap((entry) => decodeOtlpTraces(entry.body).resourceSpans)
+    .flatMap((resourceSpan) => resourceSpan.scopeSpans)
+    .flatMap((scopeSpan) => scopeSpan.spans);
+}
+
+function exportedLogs(deliveries: ReadonlyArray<CapturedDelivery>) {
+  return deliveries
+    .filter((entry) => entry.url.endsWith("/v1/logs"))
+    .flatMap((entry) => decodeOtlpLogs(entry.body).resourceLogs)
+    .flatMap((resourceLog) => resourceLog.scopeLogs)
+    .flatMap((scopeLog) => scopeLog.logRecords);
+}
+
+function linkedChildren(
+  spans: ReadonlyArray<OtlpSpanRecord>,
+  parents: ReadonlyArray<OtlpSpanRecord>,
+  name: string,
+) {
+  const bySpanId = new Map(parents.map((parent) => [parent.spanId, parent]));
+  const matched = spans.filter((span) => span.name === name);
+  for (const span of matched) {
+    const parent =
+      span.parentSpanId === undefined
+        ? undefined
+        : bySpanId.get(span.parentSpanId);
+    expect(parent).toBeDefined();
+    expect(span.traceId).toBe(parent?.traceId);
+  }
+  return matched;
+}
+
 function captureOtlp<A, E>(effect: Effect.Effect<A, E>) {
   return Effect.gen(function* () {
-    const deliveries: Array<{ url: string; body: string }> = [];
+    const deliveries: Array<CapturedDelivery> = [];
     const client = HttpClient.make((request) =>
       Effect.sync(() => {
         if (request.body._tag !== "Uint8Array") {
@@ -727,32 +814,95 @@ it.live(
         }).pipe(Effect.provide(uiLayer), Effect.scoped),
       );
 
-      const byPath = (suffix: string) =>
-        deliveries
-          .filter((entry) => entry.url.endsWith(suffix))
-          .map((entry) => entry.body)
-          .join("\n");
-      const traces = byPath("/v1/traces");
-      const logs = byPath("/v1/logs");
-      const metrics = byPath("/v1/metrics");
-      for (const name of [
-        "App.signIn",
-        "App.cancelTwoFactor",
-        "AuthSession.signIn",
-        "AuthSession.cancelTwoFactor",
-        "AuthTransport.signInEmail",
-        "AuthTransport.verifyTwoFactor",
-      ]) {
-        expect(traces).toContain(`"name":"${name}"`);
+      const spans = exportedSpans(deliveries);
+      const logRecords = exportedLogs(deliveries);
+      const signInCommands = spans.filter((span) => span.name === "App.signIn");
+      const cancelCommands = spans.filter(
+        (span) => span.name === "App.cancelTwoFactor",
+      );
+      expect(signInCommands).toHaveLength(3);
+      expect(cancelCommands).toHaveLength(1);
+      const commandSpans = [...signInCommands, ...cancelCommands];
+      for (const command of commandSpans) {
+        expect(command.parentSpanId).toBeUndefined();
       }
-      expect(traces).toContain('"traceId"');
-      expect(logs).toContain('"stringValue":"auth.operation.completed"');
-      expect(logs).toContain('"traceId"');
+      expect(new Set(commandSpans.map((span) => span.traceId)).size).toBe(4);
+
+      const signInSessions = linkedChildren(
+        spans,
+        signInCommands,
+        "AuthSession.signIn",
+      );
+      expect(signInSessions).toHaveLength(3);
+      expect(
+        new Set(signInSessions.map((span) => span.parentSpanId)).size,
+      ).toBe(3);
+
+      const emailSpans = linkedChildren(
+        spans,
+        signInSessions,
+        "AuthTransport.signInEmail",
+      );
+      const verifySpans = linkedChildren(
+        spans,
+        signInSessions,
+        "AuthTransport.verifyTwoFactor",
+      );
+      expect(emailSpans).toHaveLength(2);
+      expect(verifySpans).toHaveLength(1);
+      expect(
+        new Set(
+          [...emailSpans, ...verifySpans].map((span) => span.parentSpanId),
+        ).size,
+      ).toBe(3);
+
+      const establishSpans = linkedChildren(
+        spans,
+        signInSessions.filter(
+          (session) => session.spanId === verifySpans[0]?.parentSpanId,
+        ),
+        "AuthSession.establishSession",
+      );
+      expect(establishSpans).toHaveLength(1);
+      expect(
+        linkedChildren(spans, establishSpans, "AuthTransport.getSession"),
+      ).toHaveLength(1);
+      expect(
+        linkedChildren(spans, establishSpans, "AuthTransport.getConvexToken"),
+      ).toHaveLength(1);
+
+      const cancelSessions = linkedChildren(
+        spans,
+        cancelCommands,
+        "AuthSession.cancelTwoFactor",
+      );
+      expect(cancelSessions).toHaveLength(1);
+
+      const completedLogs = logRecords.filter(
+        (record) => record.body.stringValue === "auth.operation.completed",
+      );
+      expect(completedLogs).toHaveLength(4);
+      expect(
+        new Set(
+          completedLogs.map((record) => `${record.traceId}:${record.spanId}`),
+        ),
+      ).toEqual(
+        new Set(
+          [...signInSessions, ...cancelSessions].map(
+            (span) => `${span.traceId}:${span.spanId}`,
+          ),
+        ),
+      );
+
+      const metrics = deliveries
+        .filter((entry) => entry.url.endsWith("/v1/metrics"))
+        .map((entry) => entry.body)
+        .join("\n");
       expect(metrics).toContain('"name":"lyrid.auth.operations"');
       expect(metrics).toContain('"name":"lyrid.auth.duration"');
       expect(metrics).toContain('"unit":"ms"');
 
-      const all = [traces, logs, metrics].join("\n");
+      const all = deliveries.map((entry) => entry.body).join("\n");
       for (const forbidden of [
         host,
         origin,
@@ -908,29 +1058,63 @@ it.live(
         }).pipe(Effect.provide(uiLayer), Effect.scoped),
       );
 
-      const byPath = (suffix: string) =>
-        deliveries
-          .filter((entry) => entry.url.endsWith(suffix))
-          .map((entry) => entry.body)
-          .join("\n");
-      const traces = byPath("/v1/traces");
-      const logs = byPath("/v1/logs");
-      const metrics = byPath("/v1/metrics");
-      for (const name of [
-        "App.checkServer",
-        "App.selectServer",
-        "ServerDiscovery.discover",
-        "NativeAuthTransport.make",
-      ]) {
-        expect(traces).toContain(`"name":"${name}"`);
+      const spans = exportedSpans(deliveries);
+      const logRecords = exportedLogs(deliveries);
+      const checkCommands = spans.filter(
+        (span) => span.name === "App.checkServer",
+      );
+      const selectCommands = spans.filter(
+        (span) => span.name === "App.selectServer",
+      );
+      expect(checkCommands).toHaveLength(3);
+      expect(selectCommands).toHaveLength(2);
+      const commandSpans = [...checkCommands, ...selectCommands];
+      for (const command of commandSpans) {
+        expect(command.parentSpanId).toBeUndefined();
       }
-      expect(logs).toContain('"stringValue":"discovery.completed"');
-      expect(logs).toContain('"traceId"');
+      expect(new Set(commandSpans.map((span) => span.traceId)).size).toBe(5);
+
+      const discoverSpans = linkedChildren(
+        spans,
+        checkCommands,
+        "ServerDiscovery.discover",
+      );
+      expect(discoverSpans).toHaveLength(2);
+      expect(new Set(discoverSpans.map((span) => span.parentSpanId)).size).toBe(
+        2,
+      );
+
+      const discoveryLogs = logRecords.filter(
+        (record) => record.body.stringValue === "discovery.completed",
+      );
+      expect(discoveryLogs).toHaveLength(2);
+      expect(
+        new Set(
+          discoveryLogs.map((record) => `${record.traceId}:${record.spanId}`),
+        ),
+      ).toEqual(
+        new Set(discoverSpans.map((span) => `${span.traceId}:${span.spanId}`)),
+      );
+
+      const nativeAuthSpans = linkedChildren(
+        spans,
+        selectCommands,
+        "NativeAuthTransport.make",
+      );
+      expect(nativeAuthSpans).toHaveLength(2);
+      expect(
+        new Set(nativeAuthSpans.map((span) => span.parentSpanId)).size,
+      ).toBe(2);
+
+      const metrics = deliveries
+        .filter((entry) => entry.url.endsWith("/v1/metrics"))
+        .map((entry) => entry.body)
+        .join("\n");
       expect(metrics).toContain('"name":"lyrid.discovery.requests"');
       expect(metrics).toContain('"name":"lyrid.discovery.duration"');
       expect(metrics).toContain('"unit":"ms"');
 
-      const all = [traces, logs, metrics].join("\n");
+      const all = deliveries.map((entry) => entry.body).join("\n");
       for (const forbidden of [
         invalidHost,
         invalidSecret,
