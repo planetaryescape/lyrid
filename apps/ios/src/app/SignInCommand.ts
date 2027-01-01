@@ -398,5 +398,5 @@ export const signInFailureText: Readonly<Record<SignInFailureReason, string>> =
     server_changed:
       "The selected server changed before sign-in finished. Try again.",
     interrupted: "Sign-in was interrupted before it finished. Try again.",
-    storage: "Could not save your sign-in session on this device. Try again.",
+    storage: "Could not update your sign-in session on this device. Try again.",
   };

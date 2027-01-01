@@ -18,15 +18,18 @@ import { TestClock } from "effect/testing";
 import { Command, Route, Router, RouterStack, UiSchema } from "effect/ui";
 import { Locator, Play, TestHost } from "effect/ui/testing";
 import {
+  AccountScope,
   AdmittedReader,
   type AuthState,
   AuthStorageError,
+  AuthUserId,
   INITIAL_SESSION_EPOCH,
   nextSessionEpoch,
   type OfflineReaderSnapshot,
   ReaderId,
   type SessionEpoch,
   type SessionEvent,
+  SessionId,
   SessionRequired,
   sessionHandleFor,
 } from "../src/auth/AuthModels";
@@ -43,6 +46,7 @@ import {
 } from "../src/discovery/ServerOrigin";
 import {
   CancelTwoFactor,
+  CancelTwoFactorResult,
   SignInResult,
   SignInSubmission,
   SubmitSignIn,
@@ -1352,7 +1356,7 @@ describe("SignInScreen", () => {
             .toHaveText("Your reading desk");
           yield* play
             .expect(Locator.testId("sign-in-status"))
-            .toHaveText(/Could not save your sign-in session/);
+            .toHaveText(/Could not update your sign-in session/);
           expect((yield* auth.currentState)._tag).toBe("SignedOut");
           yield* Ref.set(failClear, false);
 
@@ -1458,6 +1462,99 @@ describe("SignInScreen", () => {
           expect(yield* Ref.get(clears)).toBe(clearsBeforeDone);
           expect(yield* Ref.get(signOuts)).toBe(0);
         }).pipe(Effect.provide(fullLayer));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "clears email when TwoFactorCancelled settles after observing an authenticated session",
+    () =>
+      Effect.gen(function* () {
+        const hosted = yield* makeServer();
+        const challengeEpoch = nextSessionEpoch(INITIAL_SESSION_EPOCH);
+        const harness = yield* makeSessionHarness({
+          _tag: "SignedOut",
+          server: hosted,
+          epoch: INITIAL_SESSION_EPOCH,
+          reason: "initial",
+        });
+        const cancelEntered = yield* Deferred.make<void>();
+        const releaseCancel = yield* Deferred.make<void>();
+        yield* Effect.addFinalizer(() =>
+          Deferred.succeed(releaseCancel, undefined).pipe(Effect.asVoid),
+        );
+
+        yield* Effect.gen(function* () {
+          const play = yield* Play.make(SignInScreen, {});
+
+          yield* play.fire(Locator.testId("sign-in-email"), "input", {
+            value: SYNTHETIC_EMAIL,
+          });
+          yield* play.fire(Locator.testId("sign-in-password"), "input", {
+            value: SYNTHETIC_PASSWORD,
+          });
+          yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+          yield* play
+            .expect(Locator.testId("sign-in-heading"))
+            .toHaveText("One more check");
+          expect(secret(play.root.model()?.email)).toBe(SYNTHETIC_EMAIL);
+
+          yield* play.fire(
+            Locator.testId("sign-in-back-to-password"),
+            "activate",
+            {},
+          );
+          yield* Deferred.await(cancelEntered);
+
+          // Another source completes authentication while CancelTwoFactor is still settling.
+          yield* harness.emitState({
+            _tag: "Authenticated",
+            server: hosted,
+            scope: AccountScope.make({
+              serverOrigin: hosted.serverOrigin,
+              sessionHandle: sessionHandleFor(hosted),
+              authUserId: AuthUserId.make("synthetic_user_1"),
+              readerId: ReaderId.make("synthetic_reader_1"),
+              sessionId: SessionId.make("synthetic_session_1"),
+              isOwner: false,
+              epoch: nextSessionEpoch(challengeEpoch),
+            }),
+          });
+          yield* Deferred.succeed(releaseCancel, undefined);
+          yield* TestHost.settle;
+
+          yield* play
+            .expect(Locator.testId("sign-in-status"))
+            .toHaveText("Signed in.");
+          expect(secret(play.root.model()?.email)).toBe("");
+          expect(secret(play.root.model()?.password)).toBe("");
+          expect(secret(play.root.model()?.code)).toBe("");
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              TestHost.layer(),
+              TestDevice.layer("ios"),
+              NativeRouter.layer({
+                routes: TestRoute,
+                prefixes: ["lyrid-effect://"],
+              }),
+              harness.layer,
+              SubmitSignIn.toLayer(({ expectedServerBinding }) =>
+                Effect.succeed(
+                  SignInResult.TwoFactorRequired({
+                    serverBinding: expectedServerBinding,
+                    epoch: challengeEpoch,
+                  }),
+                ),
+              ),
+              CancelTwoFactor.toLayer(() =>
+                Deferred.succeed(cancelEntered, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseCancel)),
+                  Effect.as(CancelTwoFactorResult.TwoFactorCancelled()),
+                ),
+              ),
+            ),
+          ),
+        );
       }).pipe(Effect.scoped),
   );
 });

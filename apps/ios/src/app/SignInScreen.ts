@@ -517,12 +517,9 @@ export const SignInScreen = Native.component({
           Router.Back.make().pipe(Command.asNoop),
         );
       }
-      return $.evolve({
-        status:
-          $.model.server?.sessionState === "authenticated"
-            ? Status.SignedIn()
-            : Status.Idle(),
-      });
+      return $.model.server?.sessionState === "authenticated"
+        ? $.evolve({ ...CLEARED_CREDENTIALS, status: Status.SignedIn() })
+        : $.evolve({ status: Status.Idle() });
     },
     TwoFactorCancelFailed: ($) => {
       if ($.model.status._tag !== "Cancelling") return $;
