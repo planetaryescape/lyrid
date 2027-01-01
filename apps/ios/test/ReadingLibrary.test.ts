@@ -4,6 +4,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { Deferred, Effect, Fiber, Layer, Match, Schema, Stream } from "effect";
 import {
   type LibraryEvent,
+  LibraryInvalidAnchor,
   StoryGeneration,
 } from "../src/library/LibraryModels";
 import {
@@ -60,6 +61,7 @@ interface InMemoryLibraryStore {
   ) => void;
   readonly setCommitRevisionOverride: (revision: number | undefined) => void;
   readonly bumpRevisionExternally: () => StoreRevision;
+  readonly setNextReadHook: (hook: FakeCommitHook | undefined) => void;
   readonly setNextCommitHook: (hook: FakeCommitHook | undefined) => void;
 }
 
@@ -74,6 +76,7 @@ function makeInMemoryLibraryStore(
   let readFailure: LibraryPersistenceFailureReason | undefined = undefined;
   let commitFailure: LibraryPersistenceFailureReason | undefined = undefined;
   let commitRevisionOverride: number | undefined = undefined;
+  let nextReadHook: FakeCommitHook | undefined = undefined;
   let nextCommitHook: FakeCommitHook | undefined = undefined;
 
   const storedRows = new Map<string, PersistedStoryRow>();
@@ -89,6 +92,12 @@ function makeInMemoryLibraryStore(
   const commits: Array<LibraryCommitRequest> = [];
 
   const readStore = Effect.fn("InMemoryLibraryPersistence.read")(function* () {
+    const hook = nextReadHook;
+    nextReadHook = undefined;
+    if (hook !== undefined) {
+      yield* Deferred.succeed(hook.entered, undefined);
+      yield* Deferred.await(hook.release);
+    }
     if (readFailure !== undefined) {
       return yield* new LibraryPersistenceError({ reason: readFailure });
     }
@@ -137,6 +146,16 @@ function makeInMemoryLibraryStore(
                 reason: "corrupt",
               });
             }
+            const seen = new Set<string>();
+            for (const row of rows) {
+              const lower = row.id.toLowerCase();
+              if (seen.has(lower)) {
+                return yield* new LibraryPersistenceError({
+                  reason: "corrupt",
+                });
+              }
+              seen.add(lower);
+            }
             for (const row of rows) {
               storedRows.set(row.id, {
                 id: row.id,
@@ -153,6 +172,19 @@ function makeInMemoryLibraryStore(
               return yield* new LibraryPersistenceError({
                 reason: "corrupt",
               });
+            }
+            for (const row of rows) {
+              const lower = row.id.toLowerCase();
+              for (const existingId of storedRows.keys()) {
+                if (
+                  existingId.toLowerCase() === lower &&
+                  existingId !== row.id
+                ) {
+                  return yield* new LibraryPersistenceError({
+                    reason: "corrupt",
+                  });
+                }
+              }
             }
             for (const row of rows) {
               storedRows.set(row.id, {
@@ -201,6 +233,9 @@ function makeInMemoryLibraryStore(
         disableChecks: true,
       });
       return currentRevision;
+    },
+    setNextReadHook: (hook) => {
+      nextReadHook = hook;
     },
     setNextCommitHook: (hook) => {
       nextCommitHook = hook;
@@ -428,43 +463,122 @@ describe("ReadingLibrary", () => {
   );
 
   it.effect(
-    "matches lowercase story IDs case-insensitively while writing uppercase SQLite row keys",
+    "preserves exact SQLite row key spelling on update and rejects case-variant duplicate rows",
     () =>
       Effect.gen(function* () {
         const lowercaseId = "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d";
+        const lowercaseStoryId = StoryId.make(lowercaseId);
         const lowercaseWire = { ...FIXTURE_WIRE[1], id: lowercaseId };
         const story = yield* decodeStory(JSON.stringify(lowercaseWire));
-        const row = yield* encodeStoredStoryRow(story, 7);
-        const store = makeInMemoryLibraryStore({
+        const encoded = yield* encodeStoredStoryRow(story, 7);
+
+        // Existing valid lowercase SQLite primary key updates in place without creating an uppercase duplicate.
+        const lowercaseRowStore = makeInMemoryLibraryStore({
           _tag: "sqlite",
           userVersion: 1,
           revision: StoreRevision.make(1),
-          rows: [row],
+          rows: [{ id: lowercaseId, rank: 7, body: encoded.body }],
         });
 
         yield* runWithStore(
-          store,
+          lowercaseRowStore,
           Effect.gen(function* () {
             const library = yield* ReadingLibrary;
             const opened = yield* library.open(FERRY_GUEST_ID);
             expect(opened.id).toBe(lowercaseId);
 
+            const saved = yield* library.saveNote({
+              storyId: lowercaseStoryId,
+              paragraphIndex: 2,
+              expectedGeneration: opened.generation,
+              text: "Lowercase key preserved",
+            });
+            expect(saved).toEqual({
+              _tag: "SavedOnDevice",
+              revision: 2,
+              generation: 2,
+            });
+
+            yield* library.reload;
+            expect((yield* library.open(FERRY_GUEST_ID)).notes["2"]).toBe(
+              "Lowercase key preserved",
+            );
+          }),
+        );
+
+        expect(lowercaseRowStore.commits).toHaveLength(1);
+        expect(lowercaseRowStore.commits[0]?.rows[0]?.id).toBe(lowercaseId);
+        expect(lowercaseRowStore.commits[0]?.rows[0]?.rank).toBe(7);
+        expect(Array.from(lowercaseRowStore.rows().keys())).toEqual([
+          lowercaseId,
+        ]);
+        const persistedLower = yield* decodeStory(
+          lowercaseRowStore.rows().get(lowercaseId)?.body ?? new Uint8Array(),
+        );
+        expect(persistedLower.id).toBe(lowercaseId);
+        expect(persistedLower.notes["2"]).toBe("Lowercase key preserved");
+
+        // Canonical uppercase SQLite key with lowercase JSON story.id preserves the uppercase SQLite key.
+        const uppercaseKeyStore = makeInMemoryLibraryStore({
+          _tag: "sqlite",
+          userVersion: 1,
+          revision: StoreRevision.make(1),
+          rows: [encoded],
+        });
+
+        yield* runWithStore(
+          uppercaseKeyStore,
+          Effect.gen(function* () {
+            const library = yield* ReadingLibrary;
+            const opened = yield* library.open(lowercaseStoryId);
             yield* library.saveNote({
               storyId: FERRY_GUEST_ID,
               paragraphIndex: 2,
               expectedGeneration: opened.generation,
-              text: "Case-insensitive lookup",
+              text: "Uppercase key preserved",
             });
           }),
         );
 
-        expect(store.commits).toHaveLength(1);
-        expect(store.commits[0]?.rows[0]?.id).toBe(lowercaseId.toUpperCase());
-        const persisted = yield* decodeStory(
-          store.rows().get(lowercaseId.toUpperCase())?.body ?? new Uint8Array(),
+        expect(Array.from(uppercaseKeyStore.rows().keys())).toEqual([
+          lowercaseId.toUpperCase(),
+        ]);
+
+        // Case-variant rows duplicating the same logical story ID fail closed as corrupt.
+        const collidingStore = makeInMemoryLibraryStore({
+          _tag: "sqlite",
+          userVersion: 1,
+          revision: StoreRevision.make(1),
+          rows: [
+            { id: lowercaseId, rank: 7, body: encoded.body },
+            { id: lowercaseId.toUpperCase(), rank: 6, body: encoded.body },
+          ],
+        });
+
+        yield* runWithStore(
+          collidingStore,
+          Effect.gen(function* () {
+            const library = yield* ReadingLibrary;
+            const expectedCorrupt = new LibraryPersistenceError({
+              reason: "corrupt",
+            });
+            expect(yield* Effect.flip(library.list)).toEqual(expectedCorrupt);
+            expect(yield* Effect.flip(library.open(FERRY_GUEST_ID))).toEqual(
+              expectedCorrupt,
+            );
+            expect(
+              yield* Effect.flip(
+                library.saveNote({
+                  storyId: lowercaseStoryId,
+                  paragraphIndex: 0,
+                  expectedGeneration: StoryGeneration.make(1),
+                  text: "Blocked on duplicate case variants",
+                }),
+              ),
+            ).toEqual(expectedCorrupt);
+          }),
         );
-        expect(persisted.id).toBe(lowercaseId);
-        expect(persisted.notes["2"]).toBe("Case-insensitive lookup");
+        expect(collidingStore.commits).toHaveLength(0);
       }),
   );
 
@@ -724,19 +838,42 @@ describe("ReadingLibrary", () => {
               generation: 4,
             });
 
-            // Non-advancing commit revision from a faulty persistence boundary fails closed.
+            // Non-advancing commit revision fails closed until reload so memory cannot diverge from disk.
             store.setCommitRevisionOverride(4);
+            const expectedCorrupt = new LibraryPersistenceError({
+              reason: "corrupt",
+            });
             expect(
               yield* Effect.flip(
                 library.saveNote({
                   storyId: FERRY_GUEST_ID,
                   paragraphIndex: 0,
                   expectedGeneration: retried.generation,
-                  text: "Rejected revision",
+                  text: "Committed before bad revision reply",
                 }),
               ),
-            ).toEqual(new LibraryPersistenceError({ reason: "corrupt" }));
+            ).toEqual(expectedCorrupt);
+            expect(yield* Effect.flip(library.open(FERRY_GUEST_ID))).toEqual(
+              expectedCorrupt,
+            );
+            expect(
+              yield* Effect.flip(
+                library.saveNote({
+                  storyId: FERRY_GUEST_ID,
+                  paragraphIndex: 0,
+                  expectedGeneration: retried.generation,
+                  text: "Blocked while diverged",
+                }),
+              ),
+            ).toEqual(expectedCorrupt);
             store.setCommitRevisionOverride(undefined);
+
+            // Reload recovers from the fail-closed state and reflects the persisted row.
+            yield* library.reload;
+            const recovered = yield* library.open(FERRY_GUEST_ID);
+            expect(recovered.notes["0"]).toBe(
+              "Committed before bad revision reply",
+            );
 
             // External store revision bump surfaces stale_commit until reload.
             store.bumpRevisionExternally();
@@ -745,7 +882,7 @@ describe("ReadingLibrary", () => {
                 library.saveNote({
                   storyId: FERRY_GUEST_ID,
                   paragraphIndex: 0,
-                  expectedGeneration: retried.generation,
+                  expectedGeneration: recovered.generation,
                   text: "Stale write",
                 }),
               ),
@@ -757,7 +894,7 @@ describe("ReadingLibrary", () => {
                 library.saveNote({
                   storyId: FERRY_GUEST_ID,
                   paragraphIndex: 0,
-                  expectedGeneration: retried.generation,
+                  expectedGeneration: recovered.generation,
                   text: "Old editor generation",
                 }),
               ),
@@ -794,27 +931,144 @@ describe("ReadingLibrary", () => {
                 storyId: MINIMAL_GUEST_ID,
                 paragraphIndex: 0,
                 expectedGeneration: minimal.generation,
+                expectedIndex: 0,
               },
               {
                 storyId: FERRY_GUEST_ID,
                 paragraphIndex: ferry.paragraphs.length,
                 expectedGeneration: ferry.generation,
+                expectedIndex: ferry.paragraphs.length,
               },
               {
                 storyId: FERRY_GUEST_ID,
                 paragraphIndex: -1,
                 expectedGeneration: ferry.generation,
+                expectedIndex: -1,
+              },
+              {
+                storyId: FERRY_GUEST_ID,
+                paragraphIndex: Number.NaN,
+                expectedGeneration: ferry.generation,
+                expectedIndex: -1,
               },
             ]) {
-              const failure = yield* Effect.flip(
-                library.saveNote({ ...attempt, text: "Invalid anchor" }),
+              expect(
+                yield* Effect.flip(
+                  library.saveNote({
+                    storyId: attempt.storyId,
+                    paragraphIndex: attempt.paragraphIndex,
+                    expectedGeneration: attempt.expectedGeneration,
+                    text: "Invalid anchor",
+                  }),
+                ),
+              ).toEqual(
+                new LibraryInvalidAnchor({
+                  storyId: attempt.storyId,
+                  paragraphIndex: attempt.expectedIndex,
+                }),
               );
-              expect(failure._tag).toBe("Library.InvalidAnchor");
             }
+
+            // Stale expectedGeneration takes precedence over out-of-bounds paragraph index.
+            expect(
+              yield* Effect.flip(
+                library.saveNote({
+                  storyId: FERRY_GUEST_ID,
+                  paragraphIndex: ferry.paragraphs.length + 5,
+                  expectedGeneration: StoryGeneration.make(0),
+                  text: "Stale editor after paragraph shrink",
+                }),
+              ),
+            ).toEqual(new LibraryPersistenceError({ reason: "stale_commit" }));
           }),
         );
 
         expect(store.commits).toHaveLength(0);
+      }),
+  );
+
+  it.effect(
+    "keeps state and locks coherent when read, queued save, or in-flight commit fibers are interrupted",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* seedFixtureSqliteStore;
+
+        yield* runWithStore(
+          store,
+          Effect.gen(function* () {
+            const library = yield* ReadingLibrary;
+
+            // Interrupting initial read leaves store unloaded (not Failed) and releases writeLock.
+            const readEntered = yield* Deferred.make<void>();
+            const readRelease = yield* Deferred.make<void>();
+            store.setNextReadHook({
+              entered: readEntered,
+              release: readRelease,
+            });
+            const interruptedLoad = yield* Effect.forkChild(library.list);
+            yield* Deferred.await(readEntered);
+            yield* Fiber.interrupt(interruptedLoad);
+
+            const loaded = yield* library.open(FERRY_GUEST_ID);
+            expect(loaded.generation).toBe(3);
+
+            // Interrupting an in-flight commit still finishes its uninterruptible state update,
+            // while a queued writer interrupted on the semaphore never commits.
+            const commitEntered = yield* Deferred.make<void>();
+            const commitRelease = yield* Deferred.make<void>();
+            store.setNextCommitHook({
+              entered: commitEntered,
+              release: commitRelease,
+            });
+
+            const inFlight = yield* Effect.forkChild(
+              library.saveNote({
+                storyId: FERRY_GUEST_ID,
+                paragraphIndex: 0,
+                expectedGeneration: loaded.generation,
+                text: "Committed through interruption",
+              }),
+            );
+            yield* Deferred.await(commitEntered);
+
+            const queued = yield* Effect.forkChild(
+              library.saveNote({
+                storyId: FERRY_GUEST_ID,
+                paragraphIndex: 1,
+                expectedGeneration: loaded.generation,
+                text: "Cancelled while queued",
+              }),
+            );
+            yield* Effect.yieldNow;
+            yield* Fiber.interrupt(queued);
+
+            const interruptInFlight = yield* Effect.forkChild(
+              Fiber.interrupt(inFlight),
+            );
+            yield* Deferred.succeed(commitRelease, undefined);
+            yield* Fiber.join(interruptInFlight);
+
+            expect(store.commits).toHaveLength(1);
+            const afterInterrupt = yield* library.open(FERRY_GUEST_ID);
+            expect(afterInterrupt.generation).toBe(4);
+            expect(afterInterrupt.notes["0"]).toBe(
+              "Committed through interruption",
+            );
+
+            // Lock was released cleanly so subsequent saves succeed.
+            const followUp = yield* library.saveNote({
+              storyId: FERRY_GUEST_ID,
+              paragraphIndex: 1,
+              expectedGeneration: afterInterrupt.generation,
+              text: "Follow-up after interruption",
+            });
+            expect(followUp).toEqual({
+              _tag: "SavedOnDevice",
+              revision: 5,
+              generation: 5,
+            });
+          }),
+        );
       }),
   );
 

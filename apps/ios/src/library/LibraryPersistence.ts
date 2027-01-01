@@ -58,10 +58,13 @@ export type LibraryStoreSnapshot =
  * Atomic persistence write request for `LibraryPersistence.commit`.
  *
  * - `migrate`: populates `stories` from decoded revision-0 `Library.json` rows
- *   and sets `PRAGMA user_version = 1` in one transaction, leaving `Library.json`
- *   untouched on disk.
+ *   using canonical uppercase keys and sets `PRAGMA user_version = 1` in one
+ *   transaction, leaving `Library.json` untouched on disk.
  * - `upsert`: inserts or updates only the listed rows in a revision-1 SQLite
  *   database without rewriting untouched guest, hidden-account, or twin rows.
+ *   Updates preserve the exact persisted SQLite `id` key spelling, and native
+ *   persistence rejects case-changing collisions for the same logical UUID
+ *   with `corrupt`.
  */
 export type LibraryCommitRequest =
   | {
@@ -82,9 +85,16 @@ export interface LibraryCommitResult {
 
 /** Minimal typed persistence boundary consumed by `ReadingLibrary`. */
 export interface LibraryPersistenceInterface {
-  /** Reads the current SQLite rows or unmigrated legacy JSON snapshot without mutating storage. */
+  /**
+   * Reads the current SQLite rows or unmigrated legacy JSON snapshot without
+   * creating files or mutating storage, rejecting case-variant duplicate IDs
+   * as `corrupt`.
+   */
   readonly read: Effect.Effect<LibraryStoreSnapshot, LibraryPersistenceError>;
-  /** Executes a revision-fenced atomic transaction and returns the new `StoreRevision`. */
+  /**
+   * Executes a revision-fenced atomic transaction and returns a strictly
+   * greater `StoreRevision` after commit.
+   */
   readonly commit: (
     request: LibraryCommitRequest,
   ) => Effect.Effect<LibraryCommitResult, LibraryPersistenceError>;

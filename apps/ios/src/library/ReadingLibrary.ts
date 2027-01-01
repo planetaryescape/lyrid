@@ -16,7 +16,7 @@ import {
   type StoryCodecError,
   type UnsupportedLibraryRevision,
 } from "../story/StoryCodec";
-import type { StoryId } from "../story/SwiftPrimitives";
+import { StoryId } from "../story/SwiftPrimitives";
 import {
   applyParagraphNote,
   type GuestLibrarySnapshot,
@@ -45,6 +45,7 @@ const EVENT_BUFFER_CAPACITY = 64;
 const isStoreRevision = Schema.is(StoreRevision);
 
 interface LoadedGuestEntry {
+  readonly rowId: StoryId;
   readonly rank: number;
   readonly generation: StoryGeneration;
   readonly story: Story;
@@ -116,20 +117,36 @@ function projectSnapshot(state: LoadedLibraryState): GuestLibrarySnapshot {
   };
 }
 
+const failClosed = Effect.fnUntraced(function* (
+  rt: LibraryRuntime,
+  error: LibraryPersistenceError,
+) {
+  yield* Ref.set(rt.stateRef, { _tag: "Failed", error });
+  yield* PubSub.publish(rt.events, {
+    _tag: "LoadFailed",
+    reason: error.reason,
+  });
+  return yield* error;
+});
+
 const commitLoadedState = Effect.fnUntraced(function* (
   rt: LibraryRuntime,
   revision: StoreRevision,
   stories: ReadonlyArray<Story>,
-  rankForKey: (key: string, index: number) => number,
+  rowMetaFor: (
+    story: Story,
+    index: number,
+  ) => { readonly rowId: StoryId; readonly rank: number },
 ) {
   const generation = StoryGeneration.make(revision, { disableChecks: true });
   const guestEntries = new Map<string, LoadedGuestEntry>();
   for (let index = 0; index < stories.length; index += 1) {
     const story = stories[index];
     if (story === undefined || story.accountID !== undefined) continue;
-    const key = story.id.toLowerCase();
-    guestEntries.set(key, {
-      rank: rankForKey(key, index),
+    const { rowId, rank } = rowMetaFor(story, index);
+    guestEntries.set(story.id.toLowerCase(), {
+      rowId,
+      rank,
       generation,
       story,
     });
@@ -199,7 +216,10 @@ const loadUnderLock = Effect.fn("ReadingLibrary.load")(function* (
                   rt,
                   committed.revision,
                   sanitized,
-                  (_key, index) => sanitized.length - index,
+                  (story, index) => ({
+                    rowId: encodedRows[index]?.id ?? story.id,
+                    rank: sanitized.length - index,
+                  }),
                 );
               }),
             );
@@ -207,33 +227,31 @@ const loadUnderLock = Effect.fn("ReadingLibrary.load")(function* (
         sqlite: ({ rows }) =>
           Effect.uninterruptible(
             Effect.gen(function* () {
-              const rankByKey = new Map<string, number>();
+              const rowMetaByKey = new Map<
+                string,
+                { readonly rowId: StoryId; readonly rank: number }
+              >();
               for (const row of rows) {
-                rankByKey.set(row.id.toLowerCase(), row.rank);
+                rowMetaByKey.set(row.id.toLowerCase(), {
+                  rowId: StoryId.make(row.id, { disableChecks: true }),
+                  rank: row.rank,
+                });
               }
               return yield* commitLoadedState(
                 rt,
                 baseRevision,
                 decodedStories,
-                (key, index) =>
-                  rankByKey.get(key) ?? decodedStories.length - index,
+                (story, index) =>
+                  rowMetaByKey.get(story.id.toLowerCase()) ?? {
+                    rowId: story.id,
+                    rank: decodedStories.length - index,
+                  },
               );
             }),
           ),
       }),
     );
-  }).pipe(
-    Effect.catch((error) =>
-      Effect.gen(function* () {
-        yield* Ref.set(rt.stateRef, { _tag: "Failed", error });
-        yield* PubSub.publish(rt.events, {
-          _tag: "LoadFailed",
-          reason: error.reason,
-        });
-        return yield* error;
-      }),
-    ),
-  );
+  }).pipe(Effect.catch((error) => failClosed(rt, error)));
 });
 
 const ensureLoadedUnderLock = Effect.fnUntraced(function* (rt: LibraryRuntime) {
@@ -292,6 +310,9 @@ const runSaveNote = Effect.fn("ReadingLibrary.saveNote")(function* (
       if (entry === undefined) {
         return yield* new LibraryStoryNotFound({ storyId: input.storyId });
       }
+      if (entry.generation !== input.expectedGeneration) {
+        return yield* new LibraryPersistenceError({ reason: "stale_commit" });
+      }
       if (
         !Number.isSafeInteger(input.paragraphIndex) ||
         input.paragraphIndex < 0 ||
@@ -299,11 +320,10 @@ const runSaveNote = Effect.fn("ReadingLibrary.saveNote")(function* (
       ) {
         return yield* new LibraryInvalidAnchor({
           storyId: entry.story.id,
-          paragraphIndex: input.paragraphIndex,
+          paragraphIndex: Number.isFinite(input.paragraphIndex)
+            ? input.paragraphIndex
+            : -1,
         });
-      }
-      if (entry.generation !== input.expectedGeneration) {
-        return yield* new LibraryPersistenceError({ reason: "stale_commit" });
       }
 
       const updatedStory = holdingOnlyItsOwnWords(
@@ -321,19 +341,24 @@ const runSaveNote = Effect.fn("ReadingLibrary.saveNote")(function* (
         updatedStory,
         entry.rank,
       ).pipe(Effect.mapError(corruptError));
+      const upsertRow = {
+        id: entry.rowId,
+        rank: encodedRow.rank,
+        body: encodedRow.body,
+      };
 
       return yield* Effect.uninterruptible(
         Effect.gen(function* () {
           const committed = yield* rt.persistence.commit({
             _tag: "upsert",
             expectedRevision: state.revision,
-            rows: [encodedRow],
+            rows: [upsertRow],
           });
           if (
             !isStoreRevision(committed.revision) ||
             committed.revision <= state.revision
           ) {
-            return yield* corruptError();
+            return yield* failClosed(rt, corruptError());
           }
           const nextRevision = committed.revision;
           const nextGeneration = StoryGeneration.make(nextRevision, {
@@ -341,6 +366,7 @@ const runSaveNote = Effect.fn("ReadingLibrary.saveNote")(function* (
           });
           const nextGuestEntries = new Map(state.guestEntries);
           nextGuestEntries.set(key, {
+            rowId: entry.rowId,
             rank: entry.rank,
             generation: nextGeneration,
             story: updatedStory,
