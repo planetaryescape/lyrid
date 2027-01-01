@@ -61,6 +61,15 @@ public actor LibrarySQLiteStore {
     case other
   }
 
+  private struct DiskFingerprint: Equatable {
+    let sqlite: (UInt64?, Int64?, UInt32?)
+    let legacy: (UInt64?, Int64?, Date?)
+
+    static func == (lhs: DiskFingerprint, rhs: DiskFingerprint) -> Bool {
+      lhs.sqlite == rhs.sqlite && lhs.legacy == rhs.legacy
+    }
+  }
+
   public let maxRowBytes: Int
   public let maxSnapshotBytes: Int
 
@@ -69,6 +78,7 @@ public actor LibrarySQLiteStore {
   private var currentRevision: Int64 = 0
   private var hasOpenedCleanly = false
   private var lastReadFailure: StorageError?
+  private var observedDiskFingerprint: DiskFingerprint?
 
   public init() throws(StorageError) {
     guard let base = FileManager.default.urls(
@@ -95,11 +105,12 @@ public actor LibrarySQLiteStore {
     self.maxPageCount = maxPageCount
   }
 
-  public static func isCanonicalStoryID(_ id: String) -> Bool {
-    guard id.utf8.count == 36,
-      let parsed = UUID(uuidString: id)
-    else { return false }
-    return parsed.uuidString == id
+  private static func isValidStoryID(_ id: String) -> Bool {
+    id.utf8.count == 36 && UUID(uuidString: id) != nil
+  }
+
+  private static func isCanonicalStoryID(_ id: String) -> Bool {
+    id.utf8.count == 36 && UUID(uuidString: id)?.uuidString == id
   }
 
   private var sqliteURL: URL {
@@ -113,9 +124,22 @@ public actor LibrarySQLiteStore {
   public func read() throws(StorageError) -> LibraryStoreSnapshot {
     do {
       let snapshot = try performRead()
+      let diskFingerprint = captureDiskFingerprint()
+      if let previous = observedDiskFingerprint, previous != diskFingerprint {
+        guard currentRevision < Self.maxSafeInteger else {
+          throw StorageError.unavailable
+        }
+        currentRevision += 1
+      }
+      observedDiskFingerprint = diskFingerprint
       hasOpenedCleanly = true
       lastReadFailure = nil
-      return snapshot
+      switch snapshot {
+      case .sqlite(let userVersion, _, let rows):
+        return .sqlite(userVersion: userVersion, revision: currentRevision, rows: rows)
+      case .legacyJson(let userVersion, _, let payload):
+        return .legacyJson(userVersion: userVersion, revision: currentRevision, payload: payload)
+      }
     } catch {
       hasOpenedCleanly = false
       lastReadFailure = error
@@ -142,11 +166,17 @@ public actor LibrarySQLiteStore {
       if error == .corrupt || error == .unsupportedRevision {
         hasOpenedCleanly = false
         lastReadFailure = error
+      } else if error == .staleCommit {
+        if currentRevision < Self.maxSafeInteger {
+          currentRevision += 1
+        }
+        observedDiskFingerprint = captureDiskFingerprint()
       }
       throw error
     }
 
     currentRevision += 1
+    observedDiskFingerprint = captureDiskFingerprint()
     return currentRevision
   }
 
@@ -205,8 +235,12 @@ public actor LibrarySQLiteStore {
 
   private func performCommit(_ request: LibraryCommitRequest) throws(StorageError) {
     let openFlags: Int32
+    var createdNewDatabase = false
     switch request.kind {
     case .migrate:
+      if let previous = observedDiskFingerprint, previous != captureDiskFingerprint() {
+        throw StorageError.staleCommit
+      }
       switch try inspectItem(at: directory) {
       case .missing:
         do {
@@ -225,7 +259,9 @@ public actor LibrarySQLiteStore {
       }
 
       switch try inspectItem(at: sqliteURL) {
-      case .missing, .regular:
+      case .missing:
+        createdNewDatabase = true
+      case .regular:
         break
       case .directory, .other:
         throw StorageError.corrupt
@@ -244,6 +280,13 @@ public actor LibrarySQLiteStore {
         SQLITE_OPEN_READWRITE | SQLITE_OPEN_FILEPROTECTION_COMPLETEUNTILFIRSTUSERAUTHENTICATION
     }
 
+    var committed = false
+    defer {
+      if createdNewDatabase && !committed {
+        try? FileManager.default.removeItem(at: sqliteURL)
+      }
+    }
+
     var database: OpaquePointer?
     let openStatus = sqlite3_open_v2(sqliteURL.path, &database, openFlags, nil)
     defer { sqlite3_close_v2(database) }
@@ -258,6 +301,12 @@ public actor LibrarySQLiteStore {
     }
 
     try transaction(database) {
+      if request.kind == .upsert, let previous = observedDiskFingerprint,
+        previous.sqlite != captureDiskFingerprint().sqlite
+      {
+        throw StorageError.staleCommit
+      }
+
       let version = try readUserVersion(database)
       guard version == 0 || version == 1 else {
         throw StorageError.unsupportedRevision
@@ -292,11 +341,18 @@ public actor LibrarySQLiteStore {
         }
         try validateStoriesSchema(database)
         for row in request.rows {
+          var matchedExisting = false
           try query(
             database,
-            "SELECT 1 FROM stories WHERE lower(id) = ? AND id != ? LIMIT 1",
-            [.text(row.id.lowercased()), .text(row.id)]
-          ) { _ in
+            "SELECT id FROM stories WHERE lower(id) = ?",
+            [.text(row.id.lowercased())]
+          ) { stmt in
+            guard !matchedExisting, Self.columnString(stmt, index: 0) == row.id else {
+              throw StorageError.corrupt
+            }
+            matchedExisting = true
+          }
+          guard matchedExisting || Self.isCanonicalStoryID(row.id) else {
             throw StorageError.corrupt
           }
           try execute(
@@ -310,6 +366,7 @@ public actor LibrarySQLiteStore {
         }
       }
     }
+    committed = true
   }
 
   private func validateCommitRequest(_ request: LibraryCommitRequest) throws(StorageError) {
@@ -319,7 +376,11 @@ public actor LibrarySQLiteStore {
     var seenIDs = Set<String>()
     var totalBytes = 0
     for row in request.rows {
-      guard Self.isCanonicalStoryID(row.id),
+      let validID =
+        request.kind == .migrate
+        ? Self.isCanonicalStoryID(row.id)
+        : Self.isValidStoryID(row.id)
+      guard validID,
         seenIDs.insert(row.id.lowercased()).inserted,
         (-Self.maxSafeInteger...Self.maxSafeInteger).contains(row.rank),
         row.body.count > 0,
@@ -365,6 +426,41 @@ public actor LibrarySQLiteStore {
         throw StorageError.corrupt
       }
     }
+  }
+
+  private func captureDiskFingerprint() -> DiskFingerprint {
+    let fileManager = FileManager.default
+    var sqlite: (UInt64?, Int64?, UInt32?) = (nil, nil, nil)
+    if let attrs = try? fileManager.attributesOfItem(atPath: sqliteURL.path),
+      (attrs[.type] as? FileAttributeType) == .typeRegular
+    {
+      let size = (attrs[.size] as? NSNumber)?.int64Value
+      var changeCounter: UInt32?
+      if let size, size >= 28, let handle = try? FileHandle(forReadingFrom: sqliteURL) {
+        defer { try? handle.close() }
+        if let header = try? handle.read(upToCount: 28), header.count == 28 {
+          changeCounter =
+            (UInt32(header[24]) << 24)
+            | (UInt32(header[25]) << 16)
+            | (UInt32(header[26]) << 8)
+            | UInt32(header[27])
+        }
+      }
+      sqlite = ((attrs[.systemFileNumber] as? NSNumber)?.uint64Value, size, changeCounter)
+    }
+
+    var legacy: (UInt64?, Int64?, Date?) = (nil, nil, nil)
+    if let attrs = try? fileManager.attributesOfItem(atPath: legacyJSONURL.path),
+      (attrs[.type] as? FileAttributeType) == .typeRegular
+    {
+      legacy = (
+        (attrs[.systemFileNumber] as? NSNumber)?.uint64Value,
+        (attrs[.size] as? NSNumber)?.int64Value,
+        attrs[.modificationDate] as? Date
+      )
+    }
+
+    return DiskFingerprint(sqlite: sqlite, legacy: legacy)
   }
 
   private func inspectItem(at url: URL) throws(StorageError) -> PathKind {
@@ -439,7 +535,7 @@ public actor LibrarySQLiteStore {
     try query(database, "SELECT id, rank, body FROM stories ORDER BY rank DESC") { stmt in
       guard
         let id = Self.columnString(stmt, index: 0),
-        !id.isEmpty,
+        Self.isValidStoryID(id),
         seenIDs.insert(id.lowercased()).inserted,
         sqlite3_column_type(stmt, 1) == SQLITE_INTEGER
       else { throw StorageError.corrupt }

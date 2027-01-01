@@ -165,14 +165,21 @@ final class LibrarySQLiteStoreTests: XCTestCase {
       """
     )
 
+    // Installing SQLite triggers modifies the DB header; reload observes the new revision.
+    guard case .sqlite(1, let revAfterTriggers, _) = try await store.read() else {
+      XCTFail("Expected v1 snapshot after installing triggers")
+      return
+    }
+    XCTAssertGreaterThan(revAfterTriggers, rev1)
+
     let updatedGuest = row(id: Self.guestTwoID, rank: 40, title: "Guest Note Saved")
     let rev2 = try await store.commit(
-      LibraryCommitRequest(kind: .upsert, expectedRevision: rev1, rows: [updatedGuest])
+      LibraryCommitRequest(kind: .upsert, expectedRevision: revAfterTriggers, rows: [updatedGuest])
     )
-    XCTAssertEqual(rev2, 2)
+    XCTAssertEqual(rev2, revAfterTriggers + 1)
 
     // Stale expectedRevision (behind and ahead) must fail closed without touching disk.
-    for staleExpected: Int64 in [0, rev1, rev2 + 1] {
+    for staleExpected: Int64 in [0, rev1, revAfterTriggers, rev2 + 1] {
       await expectError(.staleCommit) {
         _ = try await store.commit(
           LibraryCommitRequest(
@@ -190,6 +197,230 @@ final class LibrarySQLiteStoreTests: XCTestCase {
       afterUpsert,
       .sqlite(userVersion: 1, revision: 0, rows: [updatedGuest, accountRow, twinRow])
     )
+  }
+
+  func testExactLowercaseKeyUpdatePreservesSpellingAndRejectsLogicalCollisions() async throws {
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let lowerID = Self.guestTwoID.lowercased()
+    let initialBody = Data(#"{"id":"\#(lowerID)","title":"Lower Initial"}"#.utf8)
+    let accountRow = row(id: Self.accountID, rank: 35, title: "Hidden Account")
+    try executeSQL(
+      """
+      CREATE TABLE stories (id TEXT PRIMARY KEY NOT NULL, rank INTEGER NOT NULL, body BLOB NOT NULL);
+      INSERT INTO stories (id, rank, body) VALUES ('\(lowerID)', 7, X'\(hex(initialBody))');
+      INSERT INTO stories (id, rank, body) VALUES ('\(Self.accountID)', 35, X'\(hex(accountRow.body))');
+      PRAGMA user_version = 1;
+      CREATE TRIGGER guard_account BEFORE UPDATE ON stories
+      WHEN old.id = '\(Self.accountID)'
+      BEGIN SELECT RAISE(ABORT, 'rewrote untouched account row'); END;
+      """
+    )
+
+    let store = LibrarySQLiteStore(directory: directory)
+    let loaded = try await store.read()
+    XCTAssertEqual(
+      loaded,
+      .sqlite(
+        userVersion: 1,
+        revision: 0,
+        rows: [accountRow, StoredLibraryRow(id: lowerID, rank: 7, body: initialBody)]
+      )
+    )
+
+    // Exact lowercase update preserves spelling and rank without touching other rows.
+    let updatedLower = StoredLibraryRow(
+      id: lowerID,
+      rank: 7,
+      body: Data(#"{"id":"\#(lowerID)","title":"Lower Updated"}"#.utf8)
+    )
+    let rev1 = try await store.commit(
+      LibraryCommitRequest(kind: .upsert, expectedRevision: 0, rows: [updatedLower])
+    )
+    XCTAssertEqual(rev1, 1)
+
+    // Case-changing collision against existing lowercase row fails corrupt and leaves disk intact.
+    await expectError(.corrupt) {
+      _ = try await store.commit(
+        LibraryCommitRequest(
+          kind: .upsert,
+          expectedRevision: rev1,
+          rows: [row(id: Self.guestTwoID, rank: 7, title: "Uppercase Collision")]
+        )
+      )
+    }
+
+    // Recover read, then verify case-changing collision against uppercase account row fails corrupt.
+    guard case .sqlite(1, let rev2, let rowsAfterFirstCollision) = try await store.read() else {
+      XCTFail("Expected v1 snapshot after rejected uppercase collision")
+      return
+    }
+    XCTAssertEqual(rowsAfterFirstCollision, [accountRow, updatedLower])
+
+    await expectError(.corrupt) {
+      _ = try await store.commit(
+        LibraryCommitRequest(
+          kind: .upsert,
+          expectedRevision: rev2,
+          rows: [row(id: Self.accountID.lowercased(), rank: 35, title: "Lowercase Collision")]
+        )
+      )
+    }
+
+    // Recover read, then verify brand-new lowercase row insert is rejected as non-canonical.
+    guard case .sqlite(1, let rev3, _) = try await store.read() else {
+      XCTFail("Expected v1 snapshot after rejected lowercase collision")
+      return
+    }
+    await expectError(.corrupt) {
+      _ = try await store.commit(
+        LibraryCommitRequest(
+          kind: .upsert,
+          expectedRevision: rev3,
+          rows: [row(id: Self.guestOneID.lowercased(), rank: 5, title: "New Lowercase")]
+        )
+      )
+    }
+
+    // Exact lowercase update also succeeds through LyridLibraryStore bridge.
+    let bridge = LyridLibraryStore(store: LibrarySQLiteStore(directory: directory))
+    let bridgeRead = callBridge { resolve, reject in
+      bridge.readLibrary(resolve, reject: reject)
+    }
+    XCTAssertEqual(bridgeRead["kind"] as? String, "sqlite")
+    let bridgeUpdatedBody = Data(#"{"id":"\#(lowerID)","title":"Bridge Lower Updated"}"#.utf8)
+    let bridgeCommit = callBridge { resolve, reject in
+      bridge.commitLibrary(
+        [
+          "version": 1,
+          "kind": "upsert",
+          "expectedRevision": 0,
+          "rows": [[
+            "id": lowerID,
+            "rank": 7,
+            "bodyBase64": bridgeUpdatedBody.base64EncodedString(),
+          ]],
+        ],
+        resolve: resolve,
+        reject: reject
+      )
+    }
+    XCTAssertEqual(bridgeCommit["kind"] as? String, "committed")
+    XCTAssertEqual((bridgeCommit["revision"] as? NSNumber)?.int64Value, 1)
+
+    let reopened = try await LibrarySQLiteStore(directory: directory).read()
+    XCTAssertEqual(
+      reopened,
+      .sqlite(
+        userVersion: 1,
+        revision: 0,
+        rows: [accountRow, StoredLibraryRow(id: lowerID, rank: 7, body: bridgeUpdatedBody)]
+      )
+    )
+  }
+
+  func testDetectsExternalEditsAndSerializesConcurrentAndCancelledCommits() async throws {
+    let store = LibrarySQLiteStore(directory: directory)
+    _ = try await store.read()
+    let initial = row(id: Self.guestOneID, rank: 10, title: "Initial")
+    let rev1 = try await store.commit(
+      LibraryCommitRequest(kind: .migrate, expectedRevision: 0, rows: [initial])
+    )
+    XCTAssertEqual(rev1, 1)
+
+    // Repeated read with no external change keeps revision stable.
+    let stableRead = try await store.read()
+    XCTAssertEqual(stableRead, .sqlite(userVersion: 1, revision: rev1, rows: [initial]))
+
+    // External SQLite edit invalidates stale expectedRevision and advances revision on reload.
+    let externalBody = Data(#"{"id":"\#(Self.guestOneID)","title":"External Writer"}"#.utf8)
+    try executeSQL(
+      "UPDATE stories SET body = X'\(hex(externalBody))' WHERE id = '\(Self.guestOneID)';"
+    )
+    await expectError(.staleCommit) {
+      _ = try await store.commit(
+        LibraryCommitRequest(
+          kind: .upsert,
+          expectedRevision: rev1,
+          rows: [row(id: Self.guestOneID, rank: 10, title: "Stale Local Writer")]
+        )
+      )
+    }
+
+    guard case .sqlite(1, let revAfterExternal, let rowsAfterExternal) = try await store.read() else {
+      XCTFail("Expected v1 snapshot after external edit")
+      return
+    }
+    XCTAssertGreaterThan(revAfterExternal, rev1)
+    XCTAssertEqual(
+      rowsAfterExternal,
+      [StoredLibraryRow(id: Self.guestOneID, rank: 10, body: externalBody)]
+    )
+
+    // Concurrent racing commits at the same expectedRevision serialize: exactly one wins.
+    let (successes, staleCount) = await withTaskGroup(
+      of: Result<Int64, LibrarySQLiteStore.StorageError>.self
+    ) { group in
+      for index in 0..<4 {
+        let candidate = row(id: Self.guestOneID, rank: 10, title: "Racer \(index)")
+        group.addTask {
+          do {
+            return .success(
+              try await store.commit(
+                LibraryCommitRequest(
+                  kind: .upsert,
+                  expectedRevision: revAfterExternal,
+                  rows: [candidate]
+                )
+              )
+            )
+          } catch let error as LibrarySQLiteStore.StorageError {
+            return .failure(error)
+          } catch {
+            return .failure(.unavailable)
+          }
+        }
+      }
+      var wins: [Int64] = []
+      var stale = 0
+      for await result in group {
+        if case .success(let rev) = result { wins.append(rev) }
+        else if case .failure(.staleCommit) = result { stale += 1 }
+      }
+      return (wins, stale)
+    }
+    XCTAssertEqual(successes, [revAfterExternal + 1])
+    XCTAssertEqual(staleCount, 3)
+
+    // Cancelling a commit task never leaves disk and store revision diverged.
+    let revBeforeCancel = revAfterExternal + 1
+    let cancelCandidate = row(id: Self.guestOneID, rank: 10, title: "Cancel Safe")
+    let commitTask = Task {
+      try await store.commit(
+        LibraryCommitRequest(
+          kind: .upsert,
+          expectedRevision: revBeforeCancel,
+          rows: [cancelCandidate]
+        )
+      )
+    }
+    commitTask.cancel()
+    let cancelOutcome = try? await commitTask.value
+    guard case .sqlite(1, let revAfterCancel, let rowsAfterCancel) = try await store.read() else {
+      XCTFail("Expected coherent snapshot after cancelled commit task")
+      return
+    }
+    if let committedRev = cancelOutcome {
+      XCTAssertEqual(committedRev, revBeforeCancel + 1)
+      XCTAssertEqual(revAfterCancel, committedRev)
+      XCTAssertEqual(rowsAfterCancel, [cancelCandidate])
+    } else {
+      XCTAssertEqual(revAfterCancel, revBeforeCancel)
+    }
+    let followUp = row(id: Self.guestOneID, rank: 10, title: "After Cancel Follow-Up")
+    let finalRev = try await store.commit(
+      LibraryCommitRequest(kind: .upsert, expectedRevision: revAfterCancel, rows: [followUp])
+    )
+    XCTAssertEqual(finalRev, revAfterCancel + 1)
   }
 
   func testDiskFullAndAbortedTransactionRollBackAtomicallyAndAllowRetry() async throws {
@@ -226,8 +457,6 @@ final class LibrarySQLiteStoreTests: XCTestCase {
     XCTAssertEqual(afterDiskFull, .sqlite(userVersion: 1, revision: 0, rows: [initial]))
 
     // Trigger-induced ABORT rolls back atomically and allows retry once cleared.
-    let store = LibrarySQLiteStore(directory: directory)
-    _ = try await store.read()
     try executeSQL(
       """
       CREATE TRIGGER fail_second BEFORE INSERT ON stories
@@ -235,6 +464,8 @@ final class LibrarySQLiteStoreTests: XCTestCase {
       BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;
       """
     )
+    let store = LibrarySQLiteStore(directory: directory)
+    _ = try await store.read()
     let second = row(id: Self.guestTwoID, rank: 20, title: "Second")
     await expectError(.unavailable) {
       _ = try await store.commit(
@@ -250,10 +481,14 @@ final class LibrarySQLiteStoreTests: XCTestCase {
     XCTAssertEqual(afterAbort, .sqlite(userVersion: 1, revision: 0, rows: [initial]))
 
     try executeSQL("DROP TRIGGER fail_second")
+    guard case .sqlite(1, let revAfterDrop, _) = try await store.read() else {
+      XCTFail("Expected v1 snapshot after dropping trigger")
+      return
+    }
     let retryRevision = try await store.commit(
-      LibraryCommitRequest(kind: .upsert, expectedRevision: 0, rows: [updatedFirst, second])
+      LibraryCommitRequest(kind: .upsert, expectedRevision: revAfterDrop, rows: [updatedFirst, second])
     )
-    XCTAssertEqual(retryRevision, 1)
+    XCTAssertEqual(retryRevision, revAfterDrop + 1)
     let afterRetry = try await LibrarySQLiteStore(directory: directory).read()
     XCTAssertEqual(afterRetry, .sqlite(userVersion: 1, revision: 0, rows: [second, updatedFirst]))
   }
@@ -311,38 +546,21 @@ final class LibrarySQLiteStoreTests: XCTestCase {
       await expectError(.corrupt) { _ = try await store.read() }
     }
 
-    // 4. Upsert fails closed if existing SQLite row has a case-variant ID collision.
+    // 4. External repair recovers on next read and unblocks commits.
     try FileManager.default.removeItem(at: sqliteURL)
-    try executeSQL(
-      """
-      CREATE TABLE stories (id TEXT PRIMARY KEY NOT NULL, rank INTEGER NOT NULL, body BLOB NOT NULL);
-      INSERT INTO stories (id, rank, body) VALUES ('\(Self.guestOneID.lowercased())', 1, X'7B7D');
-      PRAGMA user_version = 1;
-      """
-    )
-    _ = try await store.read()
-    await expectError(.corrupt) {
-      _ = try await store.commit(
-        LibraryCommitRequest(
-          kind: .upsert,
-          expectedRevision: 0,
-          rows: [row(id: Self.guestOneID, rank: 1, title: "Case Conflict")]
-        )
-      )
+    guard case .sqlite(0, let recoveredRev, let recoveredRows) = try await store.read() else {
+      XCTFail("Expected empty v0 snapshot after removing corrupt file")
+      return
     }
-
-    // 5. External repair recovers on next read and unblocks commits.
-    try FileManager.default.removeItem(at: sqliteURL)
-    let recovered = try await store.read()
-    XCTAssertEqual(recovered, .sqlite(userVersion: 0, revision: 0, rows: []))
+    XCTAssertTrue(recoveredRows.isEmpty)
     let nextRev = try await store.commit(
       LibraryCommitRequest(
         kind: .migrate,
-        expectedRevision: 0,
+        expectedRevision: recoveredRev,
         rows: [row(id: Self.guestOneID, rank: 1, title: "Recovered")]
       )
     )
-    XCTAssertEqual(nextRev, 1)
+    XCTAssertEqual(nextRev, recoveredRev + 1)
   }
 
   func testRejectsSymlinksDirectoriesAndOversizedPayloads() async throws {
@@ -615,6 +833,10 @@ final class LibrarySQLiteStoreTests: XCTestCase {
     } catch {
       XCTFail("Unexpected error: \(error)", file: file, line: line)
     }
+  }
+
+  private func hex(_ data: Data) -> String {
+    data.map { String(format: "%02x", $0) }.joined()
   }
 
   private func row(id: String, rank: Int64, title: String) -> StoredLibraryRow {
