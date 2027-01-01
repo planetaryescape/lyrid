@@ -52,11 +52,15 @@ public struct SystemSelectedServerFileSystem: SelectedServerFileSystem {
     var directoryURL = directory
     try directoryURL.setResourceValues(excluded)
     var staged = directory.appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: staged) }
-    try data.write(to: staged, options: [.withoutOverwriting, .completeFileProtection])
-    try staged.setResourceValues(excluded)
-    guard rename(staged.path, url.path) == 0 else {
-      throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+    do {
+      try data.write(to: staged, options: [.withoutOverwriting, .completeFileProtection])
+      try staged.setResourceValues(excluded)
+      guard rename(staged.path, url.path) == 0 else {
+        throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+      }
+    } catch {
+      try clear(at: staged)
+      throw error
     }
   }
 

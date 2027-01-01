@@ -80,6 +80,8 @@ final class SelectedServerStoreTests: XCTestCase {
       try await store.write(serverOrigin: selected)
       let restored = try await store.read()
       XCTAssertEqual(restored, selected)
+      XCTAssertEqual(
+        try FileManager.default.contentsOfDirectory(atPath: directory.path), ["selection.json"])
     }
   }
 
@@ -239,8 +241,31 @@ final class SelectedServerStoreTests: XCTestCase {
       XCTAssertEqual(error as? SelectedServerStorageError, .unavailable)
     }
     XCTAssertEqual(try Data(contentsOf: fileURL), committed)
+    XCTAssertEqual(
+      try FileManager.default.contentsOfDirectory(atPath: directory.path), ["selection.json"])
     let retained = try await makeStore().read()
     XCTAssertEqual(retained, origin)
+  }
+
+  func testFailedRenameRemovesStageAndPreservesDestination() async throws {
+    let store = try makeStore()
+    try FileManager.default.createDirectory(at: fileURL, withIntermediateDirectories: true)
+    let existing = fileURL.appendingPathComponent("existing.json")
+    let committed = Data(#"{"version":1,"serverOrigin":"https://read.example.org"}"#.utf8)
+    try committed.write(to: existing)
+
+    do {
+      try await store.write(serverOrigin: "https://other.example.org")
+      XCTFail("Expected unavailable when a directory blocks replacement")
+    } catch {
+      XCTAssertEqual(error as? SelectedServerStorageError, .unavailable)
+    }
+
+    XCTAssertEqual(try Data(contentsOf: existing), committed)
+    XCTAssertEqual(
+      try FileManager.default.contentsOfDirectory(atPath: directory.path), ["selection.json"])
+    XCTAssertEqual(
+      try FileManager.default.contentsOfDirectory(atPath: fileURL.path), ["existing.json"])
   }
 
   func testBridgeRegistrationAndSafeVersionedReplies() async throws {
