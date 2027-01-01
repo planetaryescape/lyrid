@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import LyridEffect
 import XCTest
@@ -8,7 +9,9 @@ final class LibrarySQLiteStoreCapacityTests: XCTestCase {
   private var directory: URL!
 
   override func setUpWithError() throws {
-    directory = FileManager.default.temporaryDirectory
+    let temporaryPath = try XCTUnwrap(realpath(FileManager.default.temporaryDirectory.path, nil))
+    defer { free(temporaryPath) }
+    directory = URL(fileURLWithPath: String(cString: temporaryPath), isDirectory: true)
       .appendingPathComponent("lyrid-capacity-tests-\(UUID().uuidString)", isDirectory: true)
   }
 
