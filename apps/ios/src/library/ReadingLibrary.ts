@@ -460,7 +460,7 @@ const runOpen = Effect.fn("ReadingLibrary.open")(function* (
   return projectGuestStoryDocument(entry.story, entry.rank, entry.generation);
 });
 
-const commitNoteStory = Effect.fn("ReadingLibrary.commitNoteStory")(function* (
+const commitNoteStory = Effect.fnUntraced(function* (
   rt: LibraryRuntime,
   state: LoadedLibraryState,
   entry: LoadedEntry,
