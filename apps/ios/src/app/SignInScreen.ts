@@ -16,8 +16,12 @@ import {
   Subscription,
   UiSchema,
 } from "effect/ui";
+import { type AuthState, SessionEpoch } from "../auth/AuthModels";
 import { AuthSession } from "../auth/AuthSession";
+import type { ServerOrigin } from "../discovery/ServerOrigin";
 import {
+  CancelTwoFactor,
+  cancelTwoFactorResultFields,
   SignInFailureReason,
   signInFailureText,
   signInResultFields,
@@ -61,6 +65,7 @@ type Step = typeof Step.Type;
 const Status = UiSchema.TaggedEnum({
   Idle: {},
   Submitting: {},
+  Cancelling: { after: Schema.Literals(["password", "leave"]) },
   Cancelled: {},
   Failed: { reason: SignInFailureReason },
   SignedIn: {},
@@ -82,17 +87,22 @@ const Message = UiSchema.TaggedEnum({
   Active: {},
   Leave: {},
   ...signInResultFields,
+  ...cancelTwoFactorResultFields,
 });
 
 const Model = Schema.Struct({
   server: Schema.NullOr(SignInServerSnapshot),
   step: Step,
+  challengeEpoch: Schema.NullOr(SessionEpoch),
   email: Schema.Redacted(Schema.String),
   password: Schema.Redacted(Schema.String),
   code: Schema.Redacted(Schema.String),
   status: Status,
 });
 type SignInModel = typeof Model.Type;
+
+const isBusyStatus = (status: typeof Status.Type) =>
+  status._tag === "Submitting" || status._tag === "Cancelling";
 
 const INPUT_STYLE = {
   padding: 14,
@@ -110,11 +120,31 @@ const watchAuthSession = Subscription.make(
       const session = yield* AuthSession;
       const pull = yield* Stream.toPull(session.changes);
       const initial = yield* session.currentState;
+      let activeChallenge:
+        | { readonly serverOrigin: ServerOrigin; readonly epoch: SessionEpoch }
+        | undefined;
+
+      const trackState = (state: AuthState) => {
+        activeChallenge =
+          state._tag === "Authenticating" &&
+          state.stage === "awaiting_two_factor"
+            ? { serverOrigin: state.server.serverOrigin, epoch: state.epoch }
+            : undefined;
+        return signInServerSnapshotFrom(state);
+      };
+
+      const initialSnapshot = trackState(initial);
+      yield* Effect.addFinalizer(() =>
+        activeChallenge === undefined
+          ? Effect.void
+          : session.cancelTwoFactor(activeChallenge).pipe(Effect.ignore),
+      );
+
       return Stream.concat(
-        Stream.make(signInServerSnapshotFrom(initial)),
+        Stream.make(initialSnapshot),
         Stream.fromPull(Effect.succeed(pull)).pipe(
           Stream.filter((event) => event._tag === "StateChanged"),
-          Stream.map((event) => signInServerSnapshotFrom(event.state)),
+          Stream.map((event) => trackState(event.state)),
         ),
       );
     }),
@@ -130,7 +160,7 @@ function pendingSubmission(model: SignInModel):
   const server = model.server;
   if (
     server === null ||
-    model.status._tag === "Submitting" ||
+    isBusyStatus(model.status) ||
     model.status._tag === "SignedIn"
   ) {
     return undefined;
@@ -172,6 +202,7 @@ function cancelledFields(step: Step) {
       Match.when("Refused", () => "Refused" as const),
       Match.exhaustive,
     ),
+    challengeEpoch: null,
     password: EMPTY_SECRET,
     code: EMPTY_SECRET,
     status: Status.Cancelled(),
@@ -238,6 +269,7 @@ function statusText(model: SignInModel): string {
     },
     Submitting: () =>
       model.step === "Password" ? "Signing in…" : "Verifying code…",
+    Cancelling: () => "Cancelling sign-in…",
     Cancelled: () => CANCELLED_TEXT,
     Failed: ({ reason }) => signInFailureText[reason],
     SignedIn: () => "Signed in.",
@@ -253,6 +285,7 @@ export const SignInScreen = Native.component({
   init: () => ({
     server: null,
     step: "Password",
+    challengeEpoch: null,
     ...CLEARED_CREDENTIALS,
     status: Status.Idle(),
   }),
@@ -264,38 +297,38 @@ export const SignInScreen = Native.component({
         (!Equal.equals(prev.serverBinding, snapshot.serverBinding) ||
           snapshot.serverSwitched);
       if (prev === null || serverChanged) {
-        const keepServerChangedError =
-          serverChanged &&
-          $.model.status._tag === "Failed" &&
-          $.model.status.reason === "server_changed";
+        const keepStatus =
+          $.model.status._tag === "Cancelling" ||
+          (serverChanged &&
+            $.model.status._tag === "Failed" &&
+            $.model.status.reason === "server_changed");
         const observedStatus =
           snapshot.sessionState === "authenticated"
             ? Status.SignedIn()
             : Status.Idle();
-        const nextStatus = keepServerChangedError
-          ? $.model.status
-          : observedStatus;
+        const nextStatus = keepStatus ? $.model.status : observedStatus;
+        const awaitingTwoFactor =
+          snapshot.sessionState === "awaiting_two_factor";
         const next = $.evolve({
           server: snapshot,
-          step:
-            snapshot.sessionState === "awaiting_two_factor"
-              ? "Totp"
-              : "Password",
+          step: awaitingTwoFactor ? "Totp" : "Password",
+          challengeEpoch: awaitingTwoFactor ? snapshot.epoch : null,
           ...CLEARED_CREDENTIALS,
           status: nextStatus,
         });
         return serverChanged ? next.run(Command.interrupt(SubmitSignIn)) : next;
       }
-      if ($.model.status._tag === "Submitting") {
+      if (isBusyStatus($.model.status)) {
         return $.evolve({ server: snapshot });
       }
       return Match.value(snapshot.sessionState).pipe(
         Match.when("authenticated", () =>
           $.model.status._tag === "SignedIn"
-            ? $.evolve({ server: snapshot })
+            ? $.evolve({ server: snapshot, challengeEpoch: null })
             : $.evolve({
                 server: snapshot,
                 step: "Password",
+                challengeEpoch: null,
                 ...CLEARED_CREDENTIALS,
                 status: Status.SignedIn(),
               }),
@@ -305,6 +338,7 @@ export const SignInScreen = Native.component({
             return $.evolve({
               server: snapshot,
               step: "Password",
+              challengeEpoch: null,
               ...CLEARED_CREDENTIALS,
               status: Status.Idle(),
             });
@@ -313,33 +347,38 @@ export const SignInScreen = Native.component({
             return $.evolve({
               server: snapshot,
               step: "Password",
+              challengeEpoch: null,
               password: EMPTY_SECRET,
               code: EMPTY_SECRET,
               status: Status.Failed({ reason: "challenge_expired" }),
             }).run(announce(signInFailureText.challenge_expired));
           }
-          return $.evolve({ server: snapshot });
+          return $.evolve({ server: snapshot, challengeEpoch: null });
         }),
-        Match.when("awaiting_two_factor", () => $.evolve({ server: snapshot })),
+        Match.when("awaiting_two_factor", () =>
+          $.model.step === "Totp" || $.model.step === "Recovery"
+            ? $.evolve({ server: snapshot, challengeEpoch: snapshot.epoch })
+            : $.evolve({ server: snapshot }),
+        ),
         Match.when("other", () => $.evolve({ server: snapshot })),
         Match.exhaustive,
       );
     },
     EmailChanged: ($, { email }) => {
-      if ($.model.status._tag === "Submitting") return $;
+      if (isBusyStatus($.model.status)) return $;
       return $.evolve({ email, status: Status.Idle() });
     },
     PasswordChanged: ($, { password }) => {
-      if ($.model.status._tag === "Submitting") return $;
+      if (isBusyStatus($.model.status)) return $;
       return $.evolve({ password, status: Status.Idle() });
     },
     CodeChanged: ($, { code }) => {
-      if ($.model.status._tag === "Submitting") return $;
+      if (isBusyStatus($.model.status)) return $;
       return $.evolve({ code, status: Status.Idle() });
     },
     FocusPassword: ($) => {
       if (
-        $.model.status._tag === "Submitting" ||
+        isBusyStatus($.model.status) ||
         $.model.step !== "Password" ||
         $.model.server?.supportsPassword !== true
       ) {
@@ -355,7 +394,7 @@ export const SignInScreen = Native.component({
         .run(SubmitSignIn.make(pending));
     },
     UseRecoveryCode: ($) => {
-      if ($.model.status._tag === "Submitting" || $.model.step !== "Totp") {
+      if (isBusyStatus($.model.status) || $.model.step !== "Totp") {
         return $;
       }
       return $.evolve({
@@ -365,7 +404,7 @@ export const SignInScreen = Native.component({
       });
     },
     UseAuthenticatorCode: ($) => {
-      if ($.model.status._tag === "Submitting" || $.model.step !== "Recovery") {
+      if (isBusyStatus($.model.status) || $.model.step !== "Recovery") {
         return $;
       }
       return $.evolve({
@@ -375,9 +414,30 @@ export const SignInScreen = Native.component({
       });
     },
     ReturnToPassword: ($) => {
-      if ($.model.status._tag === "Submitting") return $;
+      if (isBusyStatus($.model.status)) return $;
+      if (
+        ($.model.step === "Totp" || $.model.step === "Recovery") &&
+        $.model.server !== null &&
+        $.model.challengeEpoch !== null
+      ) {
+        return $.evolve({
+          step: "Password",
+          challengeEpoch: null,
+          password: EMPTY_SECRET,
+          code: EMPTY_SECRET,
+          status: Status.Cancelling({ after: "password" }),
+        })
+          .run(Keyboard.Dismiss.make().pipe(Command.asNoop))
+          .run(
+            CancelTwoFactor.make({
+              expectedServerBinding: $.model.server.serverBinding,
+              epoch: $.model.challengeEpoch,
+            }),
+          );
+      }
       return $.evolve({
         step: "Password",
+        challengeEpoch: null,
         password: EMPTY_SECRET,
         code: EMPTY_SECRET,
         status: Status.Idle(),
@@ -404,18 +464,74 @@ export const SignInScreen = Native.component({
       return $.evolve({ password: EMPTY_SECRET, code: EMPTY_SECRET });
     },
     Active: ($) => $,
-    Leave: ($) =>
-      $.evolve({
+    Leave: ($) => {
+      if ($.model.status._tag === "Cancelling") {
+        if ($.model.status.after === "leave") return $;
+        return $.evolve({
+          ...CLEARED_CREDENTIALS,
+          status: Status.Cancelling({ after: "leave" }),
+        }).run(Keyboard.Dismiss.make().pipe(Command.asNoop));
+      }
+      if ($.model.status._tag === "Submitting") {
+        return $.evolve({
+          step: "Password",
+          challengeEpoch: null,
+          ...CLEARED_CREDENTIALS,
+          status: Status.Cancelled(),
+        })
+          .run(Command.interrupt(SubmitSignIn))
+          .run(Keyboard.Dismiss.make().pipe(Command.asNoop))
+          .run(Router.Back.make().pipe(Command.asNoop));
+      }
+      if (
+        ($.model.step === "Totp" || $.model.step === "Recovery") &&
+        $.model.server !== null &&
+        $.model.challengeEpoch !== null
+      ) {
+        return $.evolve({
+          step: "Password",
+          challengeEpoch: null,
+          ...CLEARED_CREDENTIALS,
+          status: Status.Cancelling({ after: "leave" }),
+        })
+          .run(Keyboard.Dismiss.make().pipe(Command.asNoop))
+          .run(
+            CancelTwoFactor.make({
+              expectedServerBinding: $.model.server.serverBinding,
+              epoch: $.model.challengeEpoch,
+            }),
+          );
+      }
+      return $.evolve({
         step: "Password",
+        challengeEpoch: null,
         ...CLEARED_CREDENTIALS,
-        status:
-          $.model.status._tag === "Submitting"
-            ? Status.Cancelled()
-            : $.model.status,
       })
-        .run(Command.interrupt(SubmitSignIn))
         .run(Keyboard.Dismiss.make().pipe(Command.asNoop))
-        .run(Router.Back.make().pipe(Command.asNoop)),
+        .run(Router.Back.make().pipe(Command.asNoop));
+    },
+    TwoFactorCancelled: ($) => {
+      if ($.model.status._tag !== "Cancelling") return $;
+      if ($.model.status.after === "leave") {
+        return $.evolve({ status: Status.Idle() }).run(
+          Router.Back.make().pipe(Command.asNoop),
+        );
+      }
+      return $.model.server?.sessionState === "authenticated"
+        ? $.evolve({ ...CLEARED_CREDENTIALS, status: Status.SignedIn() })
+        : $.evolve({ status: Status.Idle() });
+    },
+    TwoFactorCancelFailed: ($) => {
+      if ($.model.status._tag !== "Cancelling") return $;
+      if ($.model.status.after === "leave") {
+        return $.evolve({ status: Status.Failed({ reason: "storage" }) }).run(
+          Router.Back.make().pipe(Command.asNoop),
+        );
+      }
+      return $.evolve({ status: Status.Failed({ reason: "storage" }) }).run(
+        announce(signInFailureText.storage),
+      );
+    },
     SignedIn: ($, { serverBinding }) => {
       if ($.model.status._tag !== "Submitting") return $;
       if (
@@ -426,14 +542,22 @@ export const SignInScreen = Native.component({
       }
       return $.evolve({
         step: "Password",
+        challengeEpoch: null,
         ...CLEARED_CREDENTIALS,
         status: Status.SignedIn(),
       }).run(announce("Signed in."));
     },
-    TwoFactorRequired: ($) => {
+    TwoFactorRequired: ($, { serverBinding, epoch }) => {
       if ($.model.status._tag !== "Submitting") return $;
+      if (
+        $.model.server !== null &&
+        !Equal.equals($.model.server.serverBinding, serverBinding)
+      ) {
+        return $;
+      }
       return $.evolve({
         step: "Totp",
+        challengeEpoch: epoch,
         password: EMPTY_SECRET,
         code: EMPTY_SECRET,
         status: Status.Idle(),
@@ -445,6 +569,7 @@ export const SignInScreen = Native.component({
       if ($.model.status._tag !== "Submitting") return $;
       return $.evolve({
         step: "Refused",
+        challengeEpoch: null,
         ...CLEARED_CREDENTIALS,
         status: Status.Idle(),
       }).run(announce(REFUSED_DETAIL));
@@ -454,6 +579,7 @@ export const SignInScreen = Native.component({
       if (reason === "server_changed") {
         return $.evolve({
           step: "Password",
+          challengeEpoch: null,
           ...CLEARED_CREDENTIALS,
           status: Status.Failed({ reason }),
         }).run(announce(signInFailureText[reason]));
@@ -464,6 +590,7 @@ export const SignInScreen = Native.component({
         inTwoFactor && !challengeActive ? "Password" : $.model.step;
       return $.evolve({
         step: nextStep,
+        challengeEpoch: nextStep === "Password" ? null : $.model.challengeEpoch,
         password: nextStep === "Password" ? $.model.password : EMPTY_SECRET,
         code: EMPTY_SECRET,
         status: Status.Failed({ reason }),
@@ -484,6 +611,9 @@ export const SignInScreen = Native.component({
   ],
   view: (h, model) => {
     const isSubmitting = model.status._tag === "Submitting";
+    const isCancelling = model.status._tag === "Cancelling";
+    const isBusy = isSubmitting || isCancelling;
+    const isLeaving = isCancelling && model.status.after === "leave";
     const isSignedIn = model.status._tag === "SignedIn";
     const supportsPassword = model.server?.supportsPassword === true;
     const isAlert = model.status._tag === "Failed" || model.step === "Refused";
@@ -526,7 +656,7 @@ export const SignInScreen = Native.component({
                       "Enter the email address for your Lyrid account",
                     )
                     .prop("accessibilityState", {
-                      disabled: isSubmitting || !supportsPassword,
+                      disabled: isBusy || !supportsPassword,
                     })
                     .prop("value", Redacted.value(model.email))
                     .prop("placeholder", "you@example.com")
@@ -534,7 +664,7 @@ export const SignInScreen = Native.component({
                     .prop("autoCapitalize", "none")
                     .prop("autoCorrect", false)
                     .prop("returnKeyType", "next")
-                    .prop("editable", !isSubmitting && supportsPassword)
+                    .prop("editable", !isBusy && supportsPassword)
                     .prop("maxLength", 320)
                     .prop("textContentType", "username")
                     .style(INPUT_STYLE)
@@ -551,7 +681,7 @@ export const SignInScreen = Native.component({
                     .prop("accessibilityLabel", "Password")
                     .prop("accessibilityHint", "Enter your account password")
                     .prop("accessibilityState", {
-                      disabled: isSubmitting || !supportsPassword,
+                      disabled: isBusy || !supportsPassword,
                     })
                     .prop("value", Redacted.value(model.password))
                     .prop("placeholder", "Password")
@@ -559,7 +689,7 @@ export const SignInScreen = Native.component({
                     .prop("autoCapitalize", "none")
                     .prop("autoCorrect", false)
                     .prop("returnKeyType", "go")
-                    .prop("editable", !isSubmitting && supportsPassword)
+                    .prop("editable", !isBusy && supportsPassword)
                     .prop("maxLength", 512)
                     .prop("textContentType", "password")
                     .style(INPUT_STYLE)
@@ -597,7 +727,7 @@ export const SignInScreen = Native.component({
                         ? "Enter the code from your authenticator app"
                         : "Enter one of your saved recovery codes",
                     )
-                    .prop("accessibilityState", { disabled: isSubmitting })
+                    .prop("accessibilityState", { disabled: isBusy })
                     .prop("value", Redacted.value(model.code))
                     .prop(
                       "placeholder",
@@ -610,7 +740,7 @@ export const SignInScreen = Native.component({
                     .prop("autoCapitalize", "none")
                     .prop("autoCorrect", false)
                     .prop("returnKeyType", "go")
-                    .prop("editable", !isSubmitting)
+                    .prop("editable", !isBusy)
                     .prop("maxLength", 128)
                     .prop("textContentType", "oneTimeCode")
                     .style(INPUT_STYLE)
@@ -626,7 +756,7 @@ export const SignInScreen = Native.component({
                   gap: 10,
                 })
                 .children(
-                  isSubmitting &&
+                  isBusy &&
                     ActivityIndicator(h, {
                       props: { animating: true, color: "#252b22" },
                     }).prop("testID", "sign-in-busy"),
@@ -645,7 +775,7 @@ export const SignInScreen = Native.component({
                 model.step !== "Refused" &&
                 Button(h, {
                   props: {
-                    label: isSubmitting ? "Please wait…" : actionLabel,
+                    label: isBusy ? "Please wait…" : actionLabel,
                     disabled: pendingSubmission(model) === undefined,
                   },
                   onActivate: Message.Submit(),
@@ -656,7 +786,7 @@ export const SignInScreen = Native.component({
                   props: {
                     label: "Use a recovery code",
                     bezel: "plain",
-                    disabled: isSubmitting,
+                    disabled: isBusy,
                   },
                   onActivate: Message.UseRecoveryCode(),
                 }).prop("testID", "sign-in-use-recovery"),
@@ -666,7 +796,7 @@ export const SignInScreen = Native.component({
                   props: {
                     label: "Use an authenticator code",
                     bezel: "plain",
-                    disabled: isSubmitting,
+                    disabled: isBusy,
                   },
                   onActivate: Message.UseAuthenticatorCode(),
                 }).prop("testID", "sign-in-use-totp"),
@@ -676,7 +806,7 @@ export const SignInScreen = Native.component({
                   props: {
                     label: "Back to sign in",
                     bezel: "plain",
-                    disabled: isSubmitting,
+                    disabled: isBusy,
                   },
                   onActivate: Message.ReturnToPassword(),
                 }).prop("testID", "sign-in-back-to-password"),
@@ -700,6 +830,7 @@ export const SignInScreen = Native.component({
                 props: {
                   label: isSignedIn ? "Done" : "Back",
                   bezel: "plain",
+                  disabled: isLeaving,
                 },
                 onActivate: Message.Leave(),
               }).prop("testID", "sign-in-back"),
