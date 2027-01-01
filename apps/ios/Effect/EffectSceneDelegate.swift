@@ -13,6 +13,7 @@ final class EffectSceneDelegate: RCTDefaultReactNativeFactoryDelegate, UIWindowS
     options connectionOptions: UIScene.ConnectionOptions
   ) {
     guard let windowScene = scene as? UIWindowScene else { return }
+    EffectViewRegistry.registerIfNeeded()
     dependencyProvider = RCTAppDependencyProvider()
     let factory = RCTReactNativeFactory(delegate: self)
     self.factory = factory
