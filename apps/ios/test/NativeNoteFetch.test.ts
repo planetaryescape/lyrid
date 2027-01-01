@@ -540,10 +540,57 @@ describe("native private note fetch", () => {
 
 describe("native private note query fetch", () => {
   it.effect(
-    "carries both pinned SDK queries through the query-only bridge",
+    "carries pinned SDK note and access queries through the query-only bridge",
     () => {
       const paths: Array<string> = [];
       const controller = new AbortController();
+      const note = { _id: "note-fixture", content: "private note 😀" };
+      const text = "é".repeat(40_000);
+      const fixtures = [
+        {
+          path: "userNotes:listByArticle",
+          args: { articleId: "article-fixture" },
+          value: note,
+        },
+        {
+          path: "userNotes:getBody",
+          args: { noteId: "note-fixture" },
+          value: note,
+        },
+        {
+          path: "articleMetadata:headers",
+          args: { articleIds: ["article-fixture"] },
+          value: [
+            {
+              articleId: "article-fixture",
+              article: {
+                title: "Synthetic",
+                url: `https://example.invalid/${text}`,
+              },
+            },
+          ],
+        },
+        {
+          path: "readerBootstrap:get",
+          args: { articleId: "article-fixture", unitIndex: 0 },
+          value: {
+            article: {
+              _id: "article-fixture",
+              content: text,
+              contentHtml: `<p>${text}</p>`,
+            },
+            isBook: true,
+            unitIndex: 0,
+            unitKey: "unit-fixture",
+            missingUnit: false,
+          },
+        },
+      ];
+      for (const fixture of fixtures.slice(2)) {
+        expect(
+          new TextEncoder().encode(JSON.stringify(fixture.value)).byteLength,
+        ).toBeGreaterThan(65_536);
+      }
       return Effect.gen(function* () {
         const transport = yield* PrivateNoteFetch;
         const server = yield* selectedServer;
@@ -555,26 +602,19 @@ describe("native private note query fetch", () => {
           }),
         });
         yield* Effect.promise(async () => {
-          for (const fixture of [
-            {
-              path: "userNotes:listByArticle",
-              args: { articleId: "article-fixture" },
-            },
-            { path: "userNotes:getBody", args: { noteId: "note-fixture" } },
-          ]) {
+          for (const fixture of fixtures) {
             const result: unknown = await client.query(
               makeFunctionReference<"query">(fixture.path),
               fixture.args,
             );
-            expect(result).toEqual({
-              _id: "note-fixture",
-              content: "private note 😀",
-            });
+            expect(result).toEqual(fixture.value);
             client.setAuth("synthetic-private-jwt");
           }
           expect(paths).toEqual([
             "userNotes:listByArticle",
             "userNotes:getBody",
+            "articleMetadata:headers",
+            "readerBootstrap:get",
           ]);
           expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
           controller.abort();
@@ -597,16 +637,18 @@ describe("native private note query fetch", () => {
               expect(maxBytes).toBe(16_777_216);
               const envelope = decodeEnvelope(serialized);
               expect(envelope.format).toBe("convex_encoded_json");
-              expect(envelope.args).toEqual([
-                envelope.path === "userNotes:getBody"
-                  ? { noteId: "note-fixture" }
-                  : { articleId: "article-fixture" },
-              ]);
+              const fixture = fixtures.find(
+                ({ path }) => path === envelope.path,
+              );
+              expect(envelope.args).toEqual([fixture?.args]);
               paths.push(envelope.path);
               return {
                 kind: "response",
                 status: 200,
-                body: '{"status":"success","value":{"_id":"note-fixture","content":"private note 😀"}}',
+                body: JSON.stringify({
+                  status: "success",
+                  value: fixture?.value,
+                }),
               };
             },
             cancelRequest() {
@@ -681,6 +723,13 @@ describe("native private note query fetch", () => {
         body: queryInit.body.replace("userNotes:getBody", "auth:currentReader"),
       },
     },
+    ...["articleMetadata:counts", "readerBootstrap:outline"].map((path) => ({
+      url: queryEndpoint,
+      request: {
+        ...queryInit,
+        body: queryInit.body.replace("userNotes:getBody", path),
+      },
+    })),
     {
       url: queryEndpoint,
       request: {
@@ -742,8 +791,8 @@ describe("native private note query fetch", () => {
         });
         yield* Effect.promise(async () => {
           const pending = client.query(
-            makeFunctionReference<"query">("userNotes:listByArticle"),
-            { articleId: "article-fixture" },
+            makeFunctionReference<"query">("readerBootstrap:get"),
+            { articleId: "article-fixture", unitIndex: 0 },
           );
           await expect(
             client.query(makeFunctionReference<"query">("userNotes:getBody"), {

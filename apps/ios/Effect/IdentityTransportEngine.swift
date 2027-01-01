@@ -91,7 +91,10 @@ public final class IdentityTransportEngine {
         let requestLimit = kind == .noteQuery
           ? Self.maxNoteQueryRequestBytes : Self.maxNoteMutationRequestBytes
         let paths = kind == .noteQuery
-          ? ["userNotes:listByArticle", "userNotes:getBody"]
+          ? [
+            "userNotes:listByArticle", "userNotes:getBody",
+            "articleMetadata:headers", "readerBootstrap:get",
+          ]
           : ["userNotes:create", "userNotes:update", "userNotes:remove"]
         guard body.utf8.count <= requestLimit,
           let envelope = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any],
