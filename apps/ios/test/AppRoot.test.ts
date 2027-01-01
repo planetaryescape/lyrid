@@ -97,6 +97,7 @@ function makeJwt(server: DiscoveredServer, label: string, exp: number): string {
 function makeAppTestPlatform(options?: {
   readonly discover?: ServerDiscoveryInterface["discover"];
   readonly initialURL?: string;
+  readonly twoFactorOrigins?: ReadonlySet<string>;
   readonly onAuthSend?: (record: {
     readonly id: string;
     readonly origin: string;
@@ -106,6 +107,7 @@ function makeAppTestPlatform(options?: {
   const events: Array<string> = [];
   const authRequests: Array<{ readonly origin: string; readonly url: string }> =
     [];
+  const clearedHandles: Array<string> = [];
   const servers = new Map<
     string,
     { readonly server: DiscoveredServer; readonly label: string }
@@ -160,6 +162,19 @@ function makeAppTestPlatform(options?: {
                 return jsonReply(url, 500, { error: "unknown_server" });
               }
               if (url.endsWith("/sign-in/email")) {
+                if (options?.twoFactorOrigins?.has(origin)) {
+                  return jsonReply(url, 200, { twoFactorRedirect: true });
+                }
+                return jsonReply(url, 200, {
+                  token: `session-cookie-${entry.label}`,
+                  user: {
+                    id: `user-${entry.label}`,
+                    email: SYNTHETIC_EMAIL,
+                    name: "Synthetic Reader",
+                  },
+                });
+              }
+              if (url.endsWith("/two-factor/verify-backup-code")) {
                 return jsonReply(url, 200, {
                   token: `session-cookie-${entry.label}`,
                   user: {
@@ -193,7 +208,9 @@ function makeAppTestPlatform(options?: {
             async cancelRequest(id: string) {
               events.push(`cancelAuth:${id}`);
             },
-            async clearCredentials() {},
+            async clearCredentials(_origin: string, handle: string) {
+              clearedHandles.push(handle);
+            },
           };
         }
         if (name === NATIVE_IDENTITY_MODULE_NAME) {
@@ -296,7 +313,7 @@ function makeAppTestPlatform(options?: {
     NativeRouter.layer({ routes: AppRoute, prefixes: ["lyrid-effect://"] }),
   ).pipe(Layer.provideMerge(deviceLayer));
 
-  return { events, authRequests, register, layer };
+  return { events, authRequests, clearedHandles, register, layer };
 }
 
 it.effect(
@@ -649,5 +666,111 @@ it.effect(
         yield* play.fire(Locator.testId("back-from-server"), "activate", {});
         yield* play.expect(Locator.text("Checks: 0")).toExist();
       }).pipe(Effect.provide(secondPlatform.layer));
+    }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "cancels idle two-factor challenges on Back to sign in and Back through SignInRoute using the same AuthSession",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(1_700_000_000_000);
+      const serverA = yield* makeServer("https://reader-mfa.example.test");
+      const platform = makeAppTestPlatform({
+        twoFactorOrigins: new Set([serverA.serverOrigin]),
+      });
+      platform.register(serverA, "mfa");
+
+      yield* Effect.gen(function* () {
+        const host = yield* AccountSessionHost;
+        const props = yield* RouterStack.props(AppRoute);
+        const play = yield* Play.make(AppRoot, props);
+
+        yield* play.fire(Locator.testId("open-server"), "activate", {});
+        yield* play.fire(Locator.testId("server-address"), "input", {
+          value: serverA.serverOrigin,
+        });
+        yield* play.fire(Locator.testId("check-server"), "activate", {});
+        yield* play.fire(Locator.testId("continue-to-sign-in"), "activate", {});
+
+        const binding = yield* host.currentBinding;
+        expect(Option.isSome(binding)).toBe(true);
+        const session = yield* host.sessionFor(
+          Option.isSome(binding) ? binding.value.id : -1,
+        );
+
+        // 1) Idle 2FA -> "Back to sign in" uses CancelTwoFactor on the same AuthSession,
+        // clears credentials locally without /sign-out, and keeps SignInScreen mounted.
+        yield* play.fire(Locator.testId("sign-in-email"), "input", {
+          value: SYNTHETIC_EMAIL,
+        });
+        yield* play.fire(Locator.testId("sign-in-password"), "input", {
+          value: SYNTHETIC_PASSWORD,
+        });
+        yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+        yield* play
+          .expect(Locator.testId("sign-in-heading"))
+          .toHaveText("One more check");
+        expect((yield* session.currentState)._tag).toBe("Authenticating");
+
+        yield* play.fire(
+          Locator.testId("sign-in-back-to-password"),
+          "activate",
+          {},
+        );
+        yield* play
+          .expect(Locator.testId("sign-in-heading"))
+          .toHaveText("Your reading desk");
+        expect((yield* session.currentState)._tag).toBe("SignedOut");
+        expect(platform.clearedHandles).toHaveLength(1);
+        expect(
+          platform.authRequests.some((r) => r.url.endsWith("/sign-out")),
+        ).toBe(false);
+
+        // 2) Idle 2FA -> "Back" (Leave) also cancels locally without /sign-out and returns to ServerScreen.
+        yield* play.fire(Locator.testId("sign-in-email"), "input", {
+          value: SYNTHETIC_EMAIL,
+        });
+        yield* play.fire(Locator.testId("sign-in-password"), "input", {
+          value: SYNTHETIC_PASSWORD,
+        });
+        yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+        yield* play
+          .expect(Locator.testId("sign-in-heading"))
+          .toHaveText("One more check");
+
+        yield* play.fire(Locator.testId("sign-in-back"), "activate", {});
+        yield* play.expect(Locator.text("Choose a server")).toExist();
+        expect((yield* session.currentState)._tag).toBe("SignedOut");
+        expect(platform.clearedHandles).toHaveLength(2);
+        expect(
+          platform.authRequests.some((r) => r.url.endsWith("/sign-out")),
+        ).toBe(false);
+
+        // 3) Re-opening sign-in and completing with a recovery code still succeeds.
+        yield* play.fire(Locator.testId("continue-to-sign-in"), "activate", {});
+        yield* play.fire(Locator.testId("sign-in-email"), "input", {
+          value: SYNTHETIC_EMAIL,
+        });
+        yield* play.fire(Locator.testId("sign-in-password"), "input", {
+          value: SYNTHETIC_PASSWORD,
+        });
+        yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+        yield* play
+          .expect(Locator.testId("sign-in-heading"))
+          .toHaveText("One more check");
+        yield* play.fire(
+          Locator.testId("sign-in-use-recovery"),
+          "activate",
+          {},
+        );
+        yield* play.fire(Locator.testId("sign-in-code"), "input", {
+          value: "SYNTH-RECOV-7777",
+        });
+        yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+        yield* play
+          .expect(Locator.testId("sign-in-status"))
+          .toHaveText("Signed in.");
+        expect((yield* session.currentState)._tag).toBe("Authenticated");
+      }).pipe(Effect.provide(platform.layer));
     }).pipe(Effect.scoped),
 );

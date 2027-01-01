@@ -9,7 +9,7 @@ import {
   watchActiveAccount,
 } from "./AccountSessionHost";
 import { AppRoute } from "./Routes";
-import { SubmitSignIn } from "./SignInCommand";
+import { CancelTwoFactor, SubmitSignIn } from "./SignInCommand";
 import { SignInScreen } from "./SignInScreen";
 
 const UnavailableMessage = UiSchema.TaggedEnum({
@@ -95,7 +95,10 @@ const BoundSignIn = Component.provide(
       AuthSession,
       Effect.flatMap(AccountSessionHost, (host) => host.sessionFor(bindingId)),
     );
-    return Layer.provideMerge(SubmitSignIn.layer, sessionLayer);
+    return Layer.provideMerge(
+      Layer.merge(SubmitSignIn.layer, CancelTwoFactor.layer),
+      sessionLayer,
+    );
   },
   { onFailure: () => BoundSignInMessage.Unavailable() },
 );

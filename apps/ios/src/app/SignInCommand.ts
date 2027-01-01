@@ -1,10 +1,11 @@
 import { Effect, Equal, Match, Redacted, Schema } from "effect";
 import { Command, UiSchema } from "effect/ui";
-import type {
-  AuthProtocolError,
-  AuthState,
-  SignInError,
-  SignInInput,
+import {
+  type AuthProtocolError,
+  type AuthState,
+  SessionEpoch,
+  type SignInError,
+  type SignInInput,
 } from "../auth/AuthModels";
 import { AuthSession } from "../auth/AuthSession";
 import type { DiscoveredServer } from "../discovery/MobileServerConfig";
@@ -27,6 +28,7 @@ export function serverBindingFor(
 export const SignInServerSnapshot = Schema.Struct({
   serverOrigin: Schema.Redacted(ServerOrigin),
   serverBinding: Schema.Redacted(Schema.String),
+  epoch: SessionEpoch,
   isDefaultServer: Schema.Boolean,
   supportsPassword: Schema.Boolean,
   serverSwitched: Schema.Boolean,
@@ -44,21 +46,37 @@ export interface SignInServerSnapshot extends Schema.Schema.Type<
 export function signInServerSnapshotFrom(
   state: AuthState,
 ): SignInServerSnapshot {
-  const sessionState = Match.value(state).pipe(
+  const { epoch, sessionState } = Match.value(state).pipe(
     Match.tagsExhaustive({
-      SignedOut: () => "signed_out" as const,
-      Authenticating: ({ stage }) =>
-        stage === "awaiting_two_factor"
-          ? ("awaiting_two_factor" as const)
-          : ("other" as const),
-      Authenticated: () => "authenticated" as const,
-      RenewalNeeded: () => "other" as const,
-      LocallyUnlockedOffline: () => "other" as const,
+      SignedOut: ({ epoch }) => ({
+        epoch,
+        sessionState: "signed_out" as const,
+      }),
+      Authenticating: ({ epoch, stage }) => ({
+        epoch,
+        sessionState:
+          stage === "awaiting_two_factor"
+            ? ("awaiting_two_factor" as const)
+            : ("other" as const),
+      }),
+      Authenticated: ({ scope }) => ({
+        epoch: scope.epoch,
+        sessionState: "authenticated" as const,
+      }),
+      RenewalNeeded: ({ scope }) => ({
+        epoch: scope.epoch,
+        sessionState: "other" as const,
+      }),
+      LocallyUnlockedOffline: ({ epoch }) => ({
+        epoch,
+        sessionState: "other" as const,
+      }),
     }),
   );
   return SignInServerSnapshot.make({
     serverOrigin: Redacted.make(state.server.serverOrigin),
     serverBinding: serverBindingFor(state.server),
+    epoch,
     isDefaultServer: state.server.isDefaultServer,
     supportsPassword: state.server.capabilities.password,
     serverSwitched:
@@ -99,7 +117,10 @@ export type SignInFailureReason = typeof SignInFailureReason.Type;
 
 export const signInResultFields = {
   SignedIn: { serverBinding: Schema.Redacted(Schema.String) },
-  TwoFactorRequired: {},
+  TwoFactorRequired: {
+    serverBinding: Schema.Redacted(Schema.String),
+    epoch: SessionEpoch,
+  },
   Refused: {},
   Failed: {
     reason: SignInFailureReason,
@@ -108,6 +129,15 @@ export const signInResultFields = {
 };
 
 export const SignInResult = UiSchema.TaggedEnum(signInResultFields);
+
+export const cancelTwoFactorResultFields = {
+  TwoFactorCancelled: {},
+  TwoFactorCancelFailed: {},
+};
+
+export const CancelTwoFactorResult = UiSchema.TaggedEnum(
+  cancelTwoFactorResultFields,
+);
 
 const protocolFailureReason: Readonly<
   Record<AuthProtocolError["reason"], SignInFailureReason>
@@ -256,25 +286,26 @@ export class SubmitSignIn extends Command.Service<SubmitSignIn>()(
         return yield* session.signIn(input).pipe(
           Effect.matchEffect({
             onSuccess: (outcome) =>
-              Match.value(outcome).pipe(
-                Match.tagsExhaustive({
-                  Authenticated: () =>
-                    session.currentState.pipe(
-                      Effect.map((after) => {
-                        const serverBinding = serverBindingFor(after.server);
-                        return Equal.equals(
+              session.currentState.pipe(
+                Effect.map((after) => {
+                  const serverBinding = serverBindingFor(after.server);
+                  if (!Equal.equals(serverBinding, expectedServerBinding)) {
+                    return SignInResult.Failed({
+                      reason: "server_changed",
+                      challengeActive: false,
+                    });
+                  }
+                  return Match.value(outcome).pipe(
+                    Match.tagsExhaustive({
+                      Authenticated: () =>
+                        SignInResult.SignedIn({ serverBinding }),
+                      TwoFactorRequired: ({ epoch }) =>
+                        SignInResult.TwoFactorRequired({
                           serverBinding,
-                          expectedServerBinding,
-                        )
-                          ? SignInResult.SignedIn({ serverBinding })
-                          : SignInResult.Failed({
-                              reason: "server_changed",
-                              challengeActive: false,
-                            });
-                      }),
-                    ),
-                  TwoFactorRequired: () =>
-                    Effect.succeed(SignInResult.TwoFactorRequired()),
+                          epoch,
+                        }),
+                    }),
+                  );
                 }),
               ),
             onFailure: (error) =>
@@ -290,6 +321,57 @@ export class SubmitSignIn extends Command.Service<SubmitSignIn>()(
               ),
           }),
         );
+      });
+    }),
+  );
+}
+
+export class CancelTwoFactor extends Command.Service<CancelTwoFactor>()(
+  "App.cancelTwoFactor",
+  {
+    args: {
+      expectedServerBinding: Schema.Redacted(Schema.String),
+      epoch: SessionEpoch,
+    },
+    success: CancelTwoFactorResult,
+    mode: "switch",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const session = yield* AuthSession;
+      return Effect.fnUntraced(function* ({
+        expectedServerBinding,
+        epoch,
+      }: {
+        readonly expectedServerBinding: Redacted.Redacted<string>;
+        readonly epoch: SessionEpoch;
+      }) {
+        const before = yield* session.currentState;
+        if (
+          !Equal.equals(serverBindingFor(before.server), expectedServerBinding)
+        ) {
+          return CancelTwoFactorResult.TwoFactorCancelled();
+        }
+        return yield* session
+          .cancelTwoFactor({
+            serverOrigin: before.server.serverOrigin,
+            epoch,
+          })
+          .pipe(
+            Effect.match({
+              onSuccess: () => CancelTwoFactorResult.TwoFactorCancelled(),
+              onFailure: (error) =>
+                Match.value(error).pipe(
+                  Match.tagsExhaustive({
+                    "Auth.ScopeChanged": () =>
+                      CancelTwoFactorResult.TwoFactorCancelled(),
+                    "Auth.StorageError": () =>
+                      CancelTwoFactorResult.TwoFactorCancelFailed(),
+                  }),
+                ),
+            }),
+          );
       });
     }),
   );
@@ -316,5 +398,5 @@ export const signInFailureText: Readonly<Record<SignInFailureReason, string>> =
     server_changed:
       "The selected server changed before sign-in finished. Try again.",
     interrupted: "Sign-in was interrupted before it finished. Try again.",
-    storage: "Could not save your sign-in session on this device. Try again.",
+    storage: "Could not update your sign-in session on this device. Try again.",
   };

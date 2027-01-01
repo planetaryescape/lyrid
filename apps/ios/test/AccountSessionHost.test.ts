@@ -94,6 +94,7 @@ function makeFakeNativeDevice(options?: {
     readonly url: string;
   }) => Promise<unknown> | undefined;
   readonly onAuthCancel?: (id: string) => Promise<void> | undefined;
+  readonly onAuthClear?: (handle: string) => Promise<void> | undefined;
   readonly onOwnerAuth?: (requestId: string) => Promise<unknown> | undefined;
 }) {
   const events: Array<string> = [];
@@ -171,7 +172,9 @@ function makeFakeNativeDevice(options?: {
             events.push(`cancelAuthDone:${id}`);
           },
           async clearCredentials(_origin: string, handle: string) {
-            events.push(`clearAuth:${handle}`);
+            const custom = options?.onAuthClear?.(handle);
+            if (custom !== undefined) await custom;
+            events.push(`clearAuthDone:${handle}`);
           },
         };
       }
@@ -491,6 +494,74 @@ describe("AccountSessionHost", () => {
           const freshSession = yield* host.sessionFor(fourth.id);
           expect((yield* freshSession.currentState)._tag).toBe("SignedOut");
         }).pipe(Effect.provide(platform.hostLayer));
+        // Direct same-origin switch while an idle 2FA challenge is active:
+        // replacement scope must not open until the old scope's async clearCredentials finishes.
+        const clearStarted = yield* Deferred.make<string>();
+        let releaseClear: (() => void) | undefined;
+        let returnTwoFactorOnce = true;
+        const mfaPlatform = makeFakeNativeDevice({
+          onAuthSend: ({ url }) => {
+            if (returnTwoFactorOnce && url.endsWith("/sign-in/email")) {
+              returnTwoFactorOnce = false;
+              return Promise.resolve({
+                version: 1,
+                status: 200,
+                url,
+                headers: { "content-type": "application/json" },
+                bodyBase64: Buffer.from(
+                  JSON.stringify({ twoFactorRedirect: true }),
+                ).toString("base64"),
+              });
+            }
+            return undefined;
+          },
+          onAuthClear: (handle) => {
+            const pending = new Promise<void>((resolve) => {
+              releaseClear = resolve;
+            });
+            Deferred.doneUnsafe(clearStarted, Exit.succeed(handle));
+            return pending;
+          },
+        });
+        mfaPlatform.register(serverA, "a");
+        yield* Effect.gen(function* () {
+          const host = yield* AccountSessionHost;
+          const first = yield* host.selectServer(serverA);
+          const sessionA = yield* host.sessionFor(first.id);
+          const outcome = yield* sessionA.signIn({
+            _tag: "EmailPassword",
+            email: "a@example.test",
+            password: Redacted.make("synthetic-pass-a"),
+          });
+          expect(outcome._tag).toBe("TwoFactorRequired");
+
+          mfaPlatform.register(serverAReconfigured, "a2");
+          const eventsBefore = mfaPlatform.events.length;
+          const switchFiber = yield* host
+            .selectServer(serverAReconfigured)
+            .pipe(Effect.forkChild);
+
+          const expectedHandle = sessionHandleFor(serverA);
+          expect(yield* Deferred.await(clearStarted)).toBe(expectedHandle);
+          expect(
+            mfaPlatform.events
+              .slice(eventsBefore)
+              .includes(`module:${NATIVE_AUTH_MODULE_NAME}`),
+          ).toBe(false);
+
+          releaseClear?.();
+          const second = yield* Fiber.join(switchFiber);
+          expect(second.id).toBe(2);
+          const switchEvents = mfaPlatform.events.slice(eventsBefore);
+          const clearDoneIdx = switchEvents.indexOf(
+            `clearAuthDone:${expectedHandle}`,
+          );
+          const nextModuleIdx = switchEvents.indexOf(
+            `module:${NATIVE_AUTH_MODULE_NAME}`,
+          );
+          expect(clearDoneIdx).toBeGreaterThanOrEqual(0);
+          expect(nextModuleIdx).toBeGreaterThan(clearDoneIdx);
+        }).pipe(Effect.provide(mfaPlatform.hostLayer));
       }).pipe(Effect.scoped),
   );
 

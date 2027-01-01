@@ -23,7 +23,9 @@ import {
   type AuthState,
   AuthUserId,
   INITIAL_SESSION_EPOCH,
+  nextSessionEpoch,
   ReaderId,
+  SessionEpoch,
   SessionId,
   SessionRequired,
   SessionRevoked,
@@ -31,6 +33,7 @@ import {
   type SignInError,
   type SignInInput,
   type SignInOutcome,
+  type SignOutError,
 } from "../src/auth/AuthModels";
 import { AuthSession } from "../src/auth/AuthSession";
 import {
@@ -43,11 +46,15 @@ import {
   type ServerOrigin,
 } from "../src/discovery/ServerOrigin";
 import {
+  CancelTwoFactor,
+  CancelTwoFactorResult,
+  cancelTwoFactorResultFields,
   serverBindingFor,
   type SignInFailureReason,
   signInFailureText,
   SignInResult,
   signInResultFields,
+  signInServerSnapshotFrom,
   SignInSubmission,
   SubmitSignIn,
 } from "../src/app/SignInCommand";
@@ -77,7 +84,8 @@ const CommandRunner = Native.component({
       $.run(SubmitSignIn.make({ expectedServerBinding, submission })),
     SignedIn: ($, { serverBinding }) =>
       $.set(SignInResult.SignedIn({ serverBinding })),
-    TwoFactorRequired: ($) => $.set(SignInResult.TwoFactorRequired()),
+    TwoFactorRequired: ($, { serverBinding, epoch }) =>
+      $.set(SignInResult.TwoFactorRequired({ serverBinding, epoch })),
     Refused: ($) => $.set(SignInResult.Refused()),
     Failed: ($, { reason, challengeActive }) =>
       $.set(SignInResult.Failed({ reason, challengeActive })),
@@ -128,28 +136,30 @@ const makeScope = (server: DiscoveredServer): AccountScope =>
 function commandTestLayer(
   stateRef: Ref.Ref<AuthState>,
   onSignIn: (input: SignInInput) => Effect.Effect<SignInOutcome, SignInError>,
+  onCancelTwoFactor: (expected: {
+    readonly serverOrigin: ServerOrigin;
+    readonly epoch: SessionEpoch;
+  }) => Effect.Effect<boolean, SignOutError> = () =>
+    Effect.die("Unexpected cancelTwoFactor"),
 ) {
+  const sessionLayer = Layer.succeed(AuthSession, {
+    currentState: Ref.get(stateRef),
+    currentScope: Effect.fail(new SessionRequired({ reason: "signed_out" })),
+    changes: Stream.never,
+    restore: Effect.die("Unexpected restore"),
+    unlockOffline: Effect.die("Unexpected unlockOffline"),
+    signIn: onSignIn,
+    cancelTwoFactor: onCancelTwoFactor,
+    acquireToken: () => Effect.die("Unexpected acquireToken"),
+    invalidateToken: () => Effect.die("Unexpected invalidateToken"),
+    signOut: Effect.die("Unexpected signOut"),
+    switchServer: () => Effect.die("Unexpected switchServer"),
+  });
   return Layer.mergeAll(
     TestHost.layer(),
     TestDevice.layer("ios"),
-    SubmitSignIn.layer.pipe(
-      Layer.provide(
-        Layer.succeed(AuthSession, {
-          currentState: Ref.get(stateRef),
-          currentScope: Effect.fail(
-            new SessionRequired({ reason: "signed_out" }),
-          ),
-          changes: Stream.never,
-          restore: Effect.die("Unexpected restore"),
-          unlockOffline: Effect.die("Unexpected unlockOffline"),
-          signIn: onSignIn,
-          acquireToken: () => Effect.die("Unexpected acquireToken"),
-          invalidateToken: () => Effect.die("Unexpected invalidateToken"),
-          signOut: Effect.die("Unexpected signOut"),
-          switchServer: () => Effect.die("Unexpected switchServer"),
-        }),
-      ),
-    ),
+    SubmitSignIn.layer.pipe(Layer.provide(sessionLayer)),
+    CancelTwoFactor.layer.pipe(Layer.provide(sessionLayer)),
   );
 }
 
@@ -185,7 +195,19 @@ describe("SubmitSignIn", () => {
             }),
           );
           yield* TestHost.settle;
-          expect(play.root.model()?._tag).toBe("TwoFactorRequired");
+          const twoFactorResult = play.root.model();
+          expect(twoFactorResult?._tag).toBe("TwoFactorRequired");
+          if (twoFactorResult?._tag === "TwoFactorRequired") {
+            expect(twoFactorResult.epoch).toBe(
+              nextSessionEpoch(INITIAL_SESSION_EPOCH),
+            );
+            expect(
+              Equal.equals(
+                twoFactorResult.serverBinding,
+                expectedServerBinding,
+              ),
+            ).toBe(true);
+          }
 
           play.root.send(
             RunnerMessage.Run({
@@ -230,7 +252,7 @@ describe("SubmitSignIn", () => {
                   input._tag === "EmailPassword"
                     ? ({
                         _tag: "TwoFactorRequired",
-                        epoch: INITIAL_SESSION_EPOCH,
+                        epoch: nextSessionEpoch(INITIAL_SESSION_EPOCH),
                       } satisfies SignInOutcome)
                     : ({
                         _tag: "Authenticated",
@@ -580,4 +602,157 @@ describe("SubmitSignIn", () => {
       }).pipe(Effect.scoped),
     );
   }
+});
+
+const CancelRunnerMessage = UiSchema.TaggedEnum({
+  Run: {
+    expectedServerBinding: Schema.Redacted(Schema.String),
+    epoch: SessionEpoch,
+  },
+  ...cancelTwoFactorResultFields,
+});
+
+const CancelRunner = Native.component({
+  name: "CancelTwoFactorRunner",
+  model: Schema.NullOr(CancelTwoFactorResult),
+  message: CancelRunnerMessage,
+  restore: false,
+}).make({
+  init: () => null,
+  update: {
+    Run: ($, { expectedServerBinding, epoch }) =>
+      $.run(CancelTwoFactor.make({ expectedServerBinding, epoch })),
+    TwoFactorCancelled: ($) =>
+      $.set(CancelTwoFactorResult.TwoFactorCancelled()),
+    TwoFactorCancelFailed: ($) =>
+      $.set(CancelTwoFactorResult.TwoFactorCancelFailed()),
+  },
+  view: (h) => h.view.prop("testID", "cancel-runner"),
+});
+
+describe("CancelTwoFactor", () => {
+  it.effect(
+    "carries epoch in SignInServerSnapshot, forwards fenced cancelTwoFactor, redacts server binding, and maps errors",
+    () =>
+      Effect.gen(function* () {
+        const origin = "https://cancel.example.test:8443";
+        const serverA = yield* makeServer(origin, {
+          convexUrl: "https://a.convex.cloud",
+          convexSiteUrl: "https://a.convex.site",
+        });
+        const serverB = yield* makeServer(origin, {
+          convexUrl: "https://b.convex.cloud",
+          convexSiteUrl: "https://b.convex.site",
+        });
+        const challengeEpoch = nextSessionEpoch(INITIAL_SESSION_EPOCH);
+        const snapshot = signInServerSnapshotFrom({
+          _tag: "Authenticating",
+          server: serverA,
+          epoch: challengeEpoch,
+          stage: "awaiting_two_factor",
+        });
+        expect(snapshot.epoch).toBe(challengeEpoch);
+        expect(snapshot.sessionState).toBe("awaiting_two_factor");
+
+        const stateRef = yield* Ref.make<AuthState>({
+          _tag: "Authenticating",
+          server: serverA,
+          epoch: challengeEpoch,
+          stage: "awaiting_two_factor",
+        });
+        const calls = yield* Ref.make<
+          ReadonlyArray<{
+            readonly serverOrigin: ServerOrigin;
+            readonly epoch: SessionEpoch;
+          }>
+        >([]);
+        const mode = yield* Ref.make<"ok" | "scope_changed" | "storage">("ok");
+
+        yield* Effect.gen(function* () {
+          const play = yield* Play.make(CancelRunner, {});
+          yield* play.expect(Locator.testId("cancel-runner")).toExist();
+
+          // Matching server binding forwards { serverOrigin, epoch } and returns TwoFactorCancelled.
+          play.root.send(
+            CancelRunnerMessage.Run({
+              expectedServerBinding: serverBindingFor(serverA),
+              epoch: challengeEpoch,
+            }),
+          );
+          yield* TestHost.settle;
+          expect(play.root.model()?._tag).toBe("TwoFactorCancelled");
+
+          // AuthScopeChanged maps cleanly to TwoFactorCancelled.
+          yield* Ref.set(mode, "scope_changed");
+          play.root.send(
+            CancelRunnerMessage.Run({
+              expectedServerBinding: serverBindingFor(serverA),
+              epoch: challengeEpoch,
+            }),
+          );
+          yield* TestHost.settle;
+          expect(play.root.model()?._tag).toBe("TwoFactorCancelled");
+
+          // AuthStorageError maps to TwoFactorCancelFailed.
+          yield* Ref.set(mode, "storage");
+          play.root.send(
+            CancelRunnerMessage.Run({
+              expectedServerBinding: serverBindingFor(serverA),
+              epoch: challengeEpoch,
+            }),
+          );
+          yield* TestHost.settle;
+          expect(play.root.model()?._tag).toBe("TwoFactorCancelFailed");
+
+          // Same-origin reconfigured backend skips AuthSession.cancelTwoFactor completely.
+          yield* Ref.set(stateRef, {
+            _tag: "Authenticating",
+            server: serverB,
+            epoch: challengeEpoch,
+            stage: "awaiting_two_factor",
+          });
+          play.root.send(
+            CancelRunnerMessage.Run({
+              expectedServerBinding: serverBindingFor(serverA),
+              epoch: challengeEpoch,
+            }),
+          );
+          yield* TestHost.settle;
+          expect(play.root.model()?._tag).toBe("TwoFactorCancelled");
+
+          const log = JSON.stringify(play.root.log());
+          expect(log).not.toContain("cancel.example.test");
+          expect(log).not.toContain("a.convex");
+          expect(log).not.toContain("b.convex");
+        }).pipe(
+          Effect.provide(
+            commandTestLayer(
+              stateRef,
+              () => Effect.die("Unexpected signIn"),
+              (expected) =>
+                Effect.gen(function* () {
+                  yield* Ref.update(calls, (prev) => [...prev, expected]);
+                  const current = yield* Ref.get(mode);
+                  if (current === "ok") return true;
+                  if (current === "scope_changed") {
+                    return yield* new AuthScopeChanged({
+                      reason: "epoch_stale",
+                    });
+                  }
+                  return yield* new AuthStorageError({
+                    reason: "unavailable",
+                  });
+                }),
+            ),
+          ),
+        );
+
+        const seen = yield* Ref.get(calls);
+        expect(seen).toHaveLength(3);
+        expect(seen[0]).toEqual({
+          serverOrigin: serverA.serverOrigin,
+          epoch: challengeEpoch,
+        });
+      }).pipe(Effect.scoped),
+  );
 });

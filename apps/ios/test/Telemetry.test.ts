@@ -40,7 +40,7 @@ import {
 import { OtlpExporter } from "effect/observability";
 import { Route } from "effect/ui";
 import { Locator, Play, TestHost } from "effect/ui/testing";
-import { SubmitSignIn } from "../src/app/SignInCommand";
+import { CancelTwoFactor, SubmitSignIn } from "../src/app/SignInCommand";
 import { SignInScreen } from "../src/app/SignInScreen";
 import { localTelemetry } from "../src/telemetry/Telemetry";
 import {
@@ -531,7 +531,21 @@ it.live(
           }),
         );
       });
-      const deliveries = yield* captureOtlp(run());
+      const cancelRun = Effect.fn("AuthSession.cancelTwoFactor")(function* () {
+        yield* Effect.annotateCurrentSpan("operation", "cancelTwoFactor");
+        yield* Effect.annotateCurrentSpan("outcome", "success");
+        yield* Effect.annotateCurrentSpan("server.origin", secret);
+        yield* Effect.logInfo("auth.operation.completed").pipe(
+          Effect.annotateLogs({
+            operation: "cancelTwoFactor",
+            outcome: "success",
+            token: secret,
+          }),
+        );
+      });
+      const deliveries = yield* captureOtlp(
+        run().pipe(Effect.andThen(cancelRun())),
+      );
       const byPath = (suffix: string) =>
         deliveries
           .filter((entry) => entry.url.endsWith(suffix))
@@ -541,10 +555,13 @@ it.live(
       const logs = byPath("/v1/logs");
       const metrics = byPath("/v1/metrics");
       expect(traces).toContain('"name":"AuthSession.signIn"');
+      expect(traces).toContain('"name":"AuthSession.cancelTwoFactor"');
       expect(traces).toContain('"key":"operation"');
       expect(traces).toContain('"stringValue":"signIn"');
+      expect(traces).toContain('"stringValue":"cancelTwoFactor"');
       expect(logs).toContain('"stringValue":"auth.operation.completed"');
       expect(logs).toContain('"key":"operation"');
+      expect(logs).toContain('"stringValue":"cancelTwoFactor"');
       expect(metrics).toContain('"name":"lyrid.auth.operations"');
       expect(metrics).toContain('"name":"lyrid.auth.token_renewals"');
       expect(metrics).toContain('"name":"lyrid.auth.duration"');
@@ -657,6 +674,7 @@ it.live(
         }),
         sessionLayer,
         SubmitSignIn.layer.pipe(Layer.provide(sessionLayer)),
+        CancelTwoFactor.layer.pipe(Layer.provide(sessionLayer)),
       );
 
       const deliveries = yield* captureOtlp(
@@ -665,6 +683,21 @@ it.live(
           yield* play.fire(Locator.testId("sign-in-email"), "input", {
             value: email,
           });
+          yield* play.fire(Locator.testId("sign-in-password"), "input", {
+            value: password,
+          });
+          yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+          yield* play
+            .expect(Locator.testId("sign-in-heading"))
+            .toHaveText("One more check");
+          yield* play.fire(
+            Locator.testId("sign-in-back-to-password"),
+            "activate",
+            {},
+          );
+          yield* play
+            .expect(Locator.testId("sign-in-heading"))
+            .toHaveText("Your reading desk");
           yield* play.fire(Locator.testId("sign-in-password"), "input", {
             value: password,
           });
@@ -697,7 +730,9 @@ it.live(
       const metrics = byPath("/v1/metrics");
       for (const name of [
         "App.signIn",
+        "App.cancelTwoFactor",
         "AuthSession.signIn",
+        "AuthSession.cancelTwoFactor",
         "AuthTransport.signInEmail",
         "AuthTransport.verifyTwoFactor",
       ]) {
