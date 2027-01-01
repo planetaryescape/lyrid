@@ -135,6 +135,10 @@ function makeFakeNativePlatform(options?: {
   readonly onAuthRequest?: (
     record: AuthRequestRecord,
   ) => Promise<unknown> | undefined;
+  readonly onClearCredentials?: (
+    origin: string,
+    handle: string,
+  ) => Promise<void> | undefined;
   readonly onIdentityRequest?: (
     record: IdentityRequestRecord,
   ) => Promise<unknown> | undefined;
@@ -280,6 +284,8 @@ function makeFakeNativePlatform(options?: {
       authCancelled.push(id);
     },
     async clearCredentials(origin: string, handle: string) {
+      const custom = options?.onClearCredentials?.(origin, handle);
+      if (custom !== undefined) await custom;
       authCleared.push(handle);
       const entry = serverUsers.get(origin);
       if (entry !== undefined) entry.signedIn = false;
@@ -1253,6 +1259,199 @@ describe("AccountServices server-scoped composition", () => {
         ).toEqual(new AuthScopeChanged({ reason: "server_switched" }));
         yield* Scope.close(a3.scope, Exit.void);
         expect(platform.authCleared).toEqual([handleA, handleA]);
+      }),
+  );
+
+  it.effect(
+    "awaits in-flight cancelTwoFactor and switchServer credential clears on concurrent Scope.close without deadlock or stale clears",
+    () =>
+      Effect.gen(function* () {
+        const serverA = yield* makeServer(
+          "https://reader-a.synthetic.test",
+          "https://synthetic-a.convex",
+        );
+        const serverB = yield* makeServer(
+          "https://reader-b.synthetic.test",
+          "https://synthetic-b.convex",
+        );
+        const handleA = sessionHandleFor(serverA);
+        let clearEntered: Deferred.Deferred<void> | undefined;
+        let releaseClear: (() => void) | undefined;
+        const releasePendingClear = () => {
+          const resolve = releaseClear;
+          releaseClear = undefined;
+          resolve?.();
+        };
+        let hangVerifyStarted: Deferred.Deferred<string> | undefined;
+        const platform = makeFakeNativePlatform({
+          onAuthRequest: (record) => {
+            if (record.url.endsWith("/sign-in/email")) {
+              return Promise.resolve({
+                version: 1,
+                status: 200,
+                url: record.url,
+                headers: { "content-type": "application/json" },
+                bodyBase64: Buffer.from(
+                  JSON.stringify({ twoFactorRedirect: true }),
+                ).toString("base64"),
+              });
+            }
+            if (
+              record.url.endsWith("/two-factor/verify-totp") &&
+              hangVerifyStarted !== undefined
+            ) {
+              Deferred.doneUnsafe(hangVerifyStarted, Exit.succeed(record.id));
+              return new Promise<never>(() => {});
+            }
+            return undefined;
+          },
+          onClearCredentials: () => {
+            if (clearEntered === undefined) return undefined;
+            const entered = clearEntered;
+            clearEntered = undefined;
+            return new Promise<void>((resolve) => {
+              releaseClear = resolve;
+              Deferred.doneUnsafe(entered, Exit.void);
+            });
+          },
+        });
+        platform.registerServer(serverA, "a", true);
+        platform.registerServer(serverB, "b", false);
+        platform.offlineSnapshots.set(handleA, {
+          serverOrigin: serverA.serverOrigin,
+          sessionHandle: handleA,
+          readerId: "reader-a",
+          isOwner: true,
+          lastVerifiedAtMs: 1,
+        });
+
+        // 1. Concurrent cancelTwoFactor + Scope.close: Scope.close waits for clearCredentials
+        // without interrupting cancelTwoFactor or issuing a duplicate clear.
+        const a1 = yield* openSession(serverA, platform.deviceLayer);
+        const c1 = yield* a1.session.signIn({
+          _tag: "EmailPassword",
+          email: "a@synthetic.test",
+          password: Redacted.make("pass-a"),
+        });
+        expect(c1._tag).toBe("TwoFactorRequired");
+        if (c1._tag !== "TwoFactorRequired") return;
+
+        const entered1 = yield* Deferred.make<void>();
+        clearEntered = entered1;
+        const cancelFiber = yield* a1.session
+          .cancelTwoFactor({
+            serverOrigin: serverA.serverOrigin,
+            epoch: c1.epoch,
+          })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(entered1);
+
+        let close1Done = false;
+        const close1Fiber = yield* Scope.close(a1.scope, Exit.void).pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              close1Done = true;
+            }),
+          ),
+          Effect.forkChild,
+        );
+        yield* Effect.yieldNow;
+        expect(close1Done).toBe(false);
+        expect(platform.authCleared).toHaveLength(0);
+
+        releasePendingClear();
+        expect(yield* Fiber.join(cancelFiber)).toBe(true);
+        yield* Fiber.join(close1Fiber);
+        expect(close1Done).toBe(true);
+        expect(platform.authCleared).toEqual([handleA]);
+        expect(platform.offlineClears).toHaveLength(0);
+        expect(platform.offlineSnapshots.has(handleA)).toBe(true);
+        expect(
+          yield* Effect.flip(
+            a1.session.cancelTwoFactor({
+              serverOrigin: serverA.serverOrigin,
+              epoch: c1.epoch,
+            }),
+          ),
+        ).toEqual(new AuthScopeChanged({ reason: "epoch_stale" }));
+        expect(platform.authCleared).toEqual([handleA]);
+
+        // 2. Concurrent switchServer + Scope.close: Scope.close waits for switchServer's
+        // idle-challenge clearCredentials without interrupting it.
+        const a2 = yield* openSession(serverA, platform.deviceLayer);
+        const c2 = yield* a2.session.signIn({
+          _tag: "EmailPassword",
+          email: "a@synthetic.test",
+          password: Redacted.make("pass-a"),
+        });
+        expect(c2._tag).toBe("TwoFactorRequired");
+        if (c2._tag !== "TwoFactorRequired") return;
+
+        const entered2 = yield* Deferred.make<void>();
+        clearEntered = entered2;
+        const switchFiber = yield* a2.session
+          .switchServer(serverB)
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(entered2);
+
+        let close2Done = false;
+        const close2Fiber = yield* Scope.close(a2.scope, Exit.void).pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              close2Done = true;
+            }),
+          ),
+          Effect.forkChild,
+        );
+        yield* Effect.yieldNow;
+        expect(close2Done).toBe(false);
+        expect(platform.authCleared).toEqual([handleA]);
+
+        releasePendingClear();
+        expect(yield* Fiber.join(switchFiber)).toMatchObject({
+          _tag: "SignedOut",
+          server: serverB,
+          reason: "server_switched",
+        });
+        yield* Fiber.join(close2Fiber);
+        expect(close2Done).toBe(true);
+        expect(platform.authCleared).toEqual([handleA, handleA]);
+        expect(platform.offlineClears).toHaveLength(0);
+        expect(platform.offlineSnapshots.has(handleA)).toBe(true);
+        expect(
+          platform.authRequests.some((r) => r.url.endsWith("/sign-out")),
+        ).toBe(false);
+
+        // 3. In-flight verifying_two_factor + Scope.close: cancels network request without
+        // deadlock or post-close clearCredentials from abandonSignIn.
+        const a3 = yield* openSession(serverA, platform.deviceLayer);
+        const c3 = yield* a3.session.signIn({
+          _tag: "EmailPassword",
+          email: "a@synthetic.test",
+          password: Redacted.make("pass-a"),
+        });
+        expect(c3._tag).toBe("TwoFactorRequired");
+        const verifyStarted = yield* Deferred.make<string>();
+        hangVerifyStarted = verifyStarted;
+        const verifyFiber = yield* a3.session
+          .signIn({
+            _tag: "TwoFactorTotp",
+            code: Redacted.make("654321"),
+          })
+          .pipe(Effect.forkChild);
+        const verifyReqId = yield* Deferred.await(verifyStarted);
+        hangVerifyStarted = undefined;
+
+        yield* Scope.close(a3.scope, Exit.void);
+        expect(platform.authCancelled).toContain(verifyReqId);
+        const verifyExit = yield* Fiber.await(verifyFiber);
+        expect(
+          Exit.isFailure(verifyExit) &&
+            Cause.hasInterruptsOnly(verifyExit.cause),
+        ).toBe(true);
+        expect(platform.authCleared).toEqual([handleA, handleA]);
+        expect(platform.offlineClears).toHaveLength(0);
+        expect(platform.offlineSnapshots.has(handleA)).toBe(true);
       }),
   );
 });

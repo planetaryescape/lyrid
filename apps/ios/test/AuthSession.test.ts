@@ -2086,8 +2086,9 @@ describe("AuthSession", () => {
           expect((yield* Fiber.join(verifying))._tag).toBe("Authenticated");
           expect(fixture.cookie(handle)).toBe(issuedCookie);
 
-          // Race 2: cancelTwoFactor holds containerFor during clearCredentials;
-          // a newer EmailPassword waits and keeps its cookie, while a racing TOTP fails epoch_stale.
+          // Race 2: cancelTwoFactor commits SignedOut(E+1) before clearCredentials and holds
+          // containerFor during clearCredentials; a subsequent TOTP fails SessionRequired("signed_out")
+          // without hitting /verify-totp, while a newer EmailPassword waits and keeps its cookie.
           yield* auth.signOut;
           fixture.writeOfflineDirect(handle, snapshot);
           const second = yield* auth.signIn(emailSignIn());

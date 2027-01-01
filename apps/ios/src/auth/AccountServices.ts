@@ -1,4 +1,14 @@
-import { Effect, Exit, Fiber, FiberSet, Layer, Scope } from "effect";
+import {
+  Context,
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  FiberSet,
+  Layer,
+  Scope,
+  Semaphore,
+} from "effect";
 import type { DiscoveredServer } from "../discovery/MobileServerConfig";
 import { NativeIdentityTransportLive } from "../identity/NativeIdentityTransport";
 import {
@@ -40,6 +50,11 @@ function sameDiscoveredServer(
   );
 }
 
+const AllowCancelClear = Context.Reference<boolean>(
+  "@lyrid/ios/AccountServices/AllowCancelClear",
+  { defaultValue: () => false },
+);
+
 /**
  * Composes server-scoped iOS authentication services for one `DiscoveredServer`.
  *
@@ -62,8 +77,31 @@ export function makeAccountServicesLayer(
         const layerScope = yield* Effect.scope;
         const capabilityScope = yield* Scope.fork(layerScope);
         const inFlight = yield* Scope.provide(FiberSet.make(), capabilityScope);
+        const disposalLock = yield* Semaphore.make(1);
+        const activeCancels = new Set<Deferred.Deferred<void>>();
+        const activeClears = new Set<Deferred.Deferred<void>>();
         let closed = false;
+        let capabilitiesClosed = false;
         let switchedTo: DiscoveredServer | undefined;
+
+        const trackPending = <A, E>(
+          set: Set<Deferred.Deferred<void>>,
+          restore: <A2, E2, R2>(
+            effect: Effect.Effect<A2, E2, R2>,
+          ) => Effect.Effect<A2, E2, R2>,
+          effect: Effect.Effect<A, E>,
+        ) => {
+          const done = Deferred.makeUnsafe<void>();
+          set.add(done);
+          return restore(effect).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                set.delete(done);
+                Deferred.doneUnsafe(done, Exit.void);
+              }),
+            ),
+          );
+        };
 
         // Tracing spans remain on the underlying service/adapter Effect.fn operations
         // allowlisted by PrivacySerialization.
@@ -137,7 +175,22 @@ export function makeAccountServicesLayer(
           send: (sessionHandle, request) =>
             runScoped(Effect.scoped(nativeAuth.send(sessionHandle, request))),
           clearCredentials: (sessionHandle) =>
-            runScoped(nativeAuth.clearCredentials(sessionHandle)),
+            Effect.uninterruptibleMask((restore) =>
+              Effect.gen(function* () {
+                const allowedForCancel = yield* AllowCancelClear;
+                if (
+                  capabilitiesClosed ||
+                  ((closed || switchedTo !== undefined) && !allowedForCancel)
+                ) {
+                  return yield* Effect.interrupt;
+                }
+                return yield* trackPending(
+                  activeClears,
+                  restore,
+                  nativeAuth.clearCredentials(sessionHandle),
+                );
+              }),
+            ),
           readOfflineReader: (sessionHandle) =>
             runOffline(
               sessionHandle,
@@ -190,13 +243,32 @@ export function makeAccountServicesLayer(
               }
             });
 
+            const disposeCapabilities = (exit: Exit.Exit<unknown, unknown>) =>
+              Effect.uninterruptible(
+                disposalLock.withPermits(1)(
+                  Effect.gen(function* () {
+                    if (capabilitiesClosed) return;
+                    yield* Scope.close(capabilityScope, exit);
+                    for (const done of [...activeCancels]) {
+                      yield* Deferred.await(done);
+                    }
+                    yield* Effect.provideService(
+                      cancelIdleTwoFactor,
+                      AllowCancelClear,
+                      true,
+                    );
+                    capabilitiesClosed = true;
+                    for (const done of [...activeClears]) {
+                      yield* Deferred.await(done);
+                    }
+                  }),
+                ),
+              );
+
             yield* Effect.addFinalizer((exit) =>
               Effect.gen(function* () {
                 closed = true;
-                if (switchedTo === undefined) {
-                  yield* cancelIdleTwoFactor;
-                }
-                yield* Scope.close(capabilityScope, exit);
+                yield* disposeCapabilities(exit);
               }),
             );
 
@@ -231,18 +303,33 @@ export function makeAccountServicesLayer(
               restore: guardOpen(session.restore),
               unlockOffline: guardOpen(session.unlockOffline),
               signIn: (input) => guardOpen(session.signIn(input)),
-              cancelTwoFactor: (expected) => {
-                const crossServer =
-                  expected.serverOrigin !== server.serverOrigin;
-                return guardOpen(
-                  crossServer
-                    ? Effect.fail(
-                        new AuthScopeChanged({ reason: "server_switched" }),
-                      )
-                    : session.cancelTwoFactor(expected),
-                  crossServer ? "server_switched" : "epoch_stale",
-                );
-              },
+              cancelTwoFactor: (expected) =>
+                Effect.uninterruptibleMask((restore) =>
+                  Effect.gen(function* () {
+                    if (
+                      switchedTo !== undefined ||
+                      expected.serverOrigin !== server.serverOrigin
+                    ) {
+                      return yield* new AuthScopeChanged({
+                        reason: "server_switched",
+                      });
+                    }
+                    if (closed) {
+                      return yield* new AuthScopeChanged({
+                        reason: "epoch_stale",
+                      });
+                    }
+                    return yield* trackPending(
+                      activeCancels,
+                      restore,
+                      Effect.provideService(
+                        session.cancelTwoFactor(expected),
+                        AllowCancelClear,
+                        true,
+                      ),
+                    );
+                  }),
+                ),
               acquireToken: (expectedScope) =>
                 guardOpen(
                   session.acquireToken(expectedScope),
@@ -264,11 +351,7 @@ export function makeAccountServicesLayer(
                 }
                 if (!sameDiscoveredServer(next, server)) {
                   switchedTo = next;
-                  yield* Effect.uninterruptible(
-                    cancelIdleTwoFactor.pipe(
-                      Effect.andThen(Scope.close(capabilityScope, Exit.void)),
-                    ),
-                  );
+                  yield* disposeCapabilities(Exit.void);
                   if (closed) {
                     return yield* fencedState;
                   }
