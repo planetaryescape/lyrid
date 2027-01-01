@@ -8,7 +8,11 @@ import {
 import { ReadingLibrary } from "../library/ReadingLibrary";
 import type { PassageInk } from "../story/StoryParts";
 import { NonNegativeInt, StoryId } from "../story/SwiftPrimitives";
-import { LoadMarginNote, SaveMarginNote } from "./MarginNoteCommand";
+import {
+  LoadMarginNote,
+  SaveMarginNote,
+  SetParagraphHighlight,
+} from "./MarginNoteCommand";
 import { SafeLinkUrl } from "./ParagraphView";
 
 /** Privacy-safe message shown when a requested guest story is missing or account-scoped. */
@@ -127,13 +131,14 @@ export class LoadGuestDocument extends Command.Service<LoadGuestDocument>()(
 
 /** Live guest reader and margin-note command layer composed over `ReadingLibrary`. */
 export const GuestReaderCommandsLive: Layer.Layer<
-  LoadGuestDocument | LoadMarginNote | SaveMarginNote,
+  LoadGuestDocument | LoadMarginNote | SaveMarginNote | SetParagraphHighlight,
   never,
   ReadingLibrary
 > = Layer.mergeAll(
   LoadGuestDocument.layer,
   LoadMarginNote.layer,
   SaveMarginNote.layer,
+  SetParagraphHighlight.layer,
 );
 
 /**

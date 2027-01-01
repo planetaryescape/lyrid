@@ -58,6 +58,10 @@ import {
   type LibraryPersistenceInterface,
   StoreRevision,
 } from "./LibraryPersistence";
+import {
+  type GuestHighlightRejected,
+  setGuestParagraphHighlight,
+} from "./GuestHighlightEdit";
 
 const EVENT_BUFFER_CAPACITY = 64;
 const isStoreRevision = Schema.is(StoreRevision);
@@ -128,6 +132,13 @@ export interface ReadingLibraryInterface {
   readonly saveNote: (
     input: SaveNoteInput,
   ) => Effect.Effect<LocalSave, SaveNoteError>;
+  /** Durably highlights or clears one guest paragraph without changing its note generation. */
+  readonly setHighlight: (input: {
+    readonly storyId: StoryId;
+    readonly paragraphIndex: number;
+    readonly expectedGeneration: StoryGeneration;
+    readonly on: boolean;
+  }) => Effect.Effect<void, SaveNoteError | GuestHighlightRejected>;
   /** Bounded stream of privacy-safe library load and note-save events. */
   readonly changes: Stream.Stream<LibraryEvent>;
 }
@@ -613,6 +624,56 @@ const runSaveAccountNote = Effect.fn("ReadingLibrary.saveAccountNote")(
   },
 );
 
+const runSetHighlight = Effect.fn("ReadingLibrary.setHighlight")(function* (
+  rt: LibraryRuntime,
+  input: Parameters<ReadingLibraryInterface["setHighlight"]>[0],
+) {
+  yield* rt.writeLock.withPermits(1)(
+    Effect.gen(function* () {
+      const state = yield* ensureLoadedUnderLock(rt);
+      const key = input.storyId.toLowerCase();
+      const entry = state.entries.get(key);
+      if (entry === undefined || entry.twin) {
+        return yield* new LibraryStoryNotFound({ storyId: input.storyId });
+      }
+      if (entry.generation !== input.expectedGeneration) {
+        return yield* new LibraryPersistenceError({ reason: "stale_commit" });
+      }
+      const story = yield* Effect.fromResult(
+        setGuestParagraphHighlight(entry.story, {
+          start: input.paragraphIndex,
+          end: input.paragraphIndex,
+          on: input.on,
+        }),
+      );
+      if (story === entry.story) return;
+      const row = yield* encodeStoredStoryRow(story, entry.rank).pipe(
+        Effect.mapError(corruptError),
+      );
+      yield* Effect.uninterruptible(
+        Effect.gen(function* () {
+          const { revision } = yield* rt.persistence.commit({
+            _tag: "upsert",
+            expectedRevision: state.revision,
+            rows: [{ id: entry.rowId, rank: row.rank, body: row.body }],
+          });
+          if (!isStoreRevision(revision) || revision <= state.revision) {
+            return yield* failClosed(rt, corruptError());
+          }
+          const entries = new Map(state.entries);
+          entries.set(key, { ...entry, story });
+          yield* Ref.set(rt.stateRef, { _tag: "Loaded", revision, entries });
+          yield* PubSub.publish(rt.events, {
+            _tag: "Loaded",
+            revision,
+            guestCount: projectSnapshot({ ...state, entries }).stories.length,
+          });
+        }),
+      );
+    }),
+  );
+});
+
 const accountNoteTarget = Effect.fnUntraced(function* (
   state: LoadedLibraryState,
   account: LocalAccountKey,
@@ -775,6 +836,7 @@ export const ReadingLibraryLive: Layer.Layer<
       reload: runReload(rt),
       open: (storyId) => runOpen(rt, storyId),
       saveNote: (input) => runSaveNote(rt, input),
+      setHighlight: (input) => runSetHighlight(rt, input),
       changes: Stream.fromPubSub(events),
     });
   }),
