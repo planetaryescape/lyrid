@@ -48,6 +48,7 @@ public actor LibrarySQLiteStore {
   public static let defaultMaxRowBytes = 16 * 1024 * 1024
   public static let defaultMaxSnapshotBytes = 64 * 1024 * 1024
   public static let defaultMaxRowCount = 50_000
+  public static let defaultWALAutoCheckpointFrames = 1_000
 
   private static let sqliteMagic = Data("SQLite format 3\0".utf8)
   private static let rollbackJournalMagic = Data([0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7])
@@ -108,6 +109,7 @@ public actor LibrarySQLiteStore {
 
   private let directory: URL
   private let maxPageCount: Int?
+  private let walAutoCheckpointFrames: Int
   private var currentRevision: Int64 = 0
   private var hasOpenedCleanly = false
   private var lastReadFailure: StorageError?
@@ -125,6 +127,7 @@ public actor LibrarySQLiteStore {
     self.maxSnapshotBytes = Self.defaultMaxSnapshotBytes
     self.maxRowCount = Self.defaultMaxRowCount
     self.maxPageCount = nil
+    self.walAutoCheckpointFrames = Self.defaultWALAutoCheckpointFrames
   }
 
   public init(
@@ -132,13 +135,15 @@ public actor LibrarySQLiteStore {
     maxRowBytes: Int = defaultMaxRowBytes,
     maxSnapshotBytes: Int = defaultMaxSnapshotBytes,
     maxRowCount: Int = defaultMaxRowCount,
-    maxPageCount: Int? = nil
+    maxPageCount: Int? = nil,
+    walAutoCheckpointFrames: Int = defaultWALAutoCheckpointFrames
   ) {
     self.directory = directory
     self.maxRowBytes = max(1, min(maxRowBytes, Int(Int32.max)))
     self.maxSnapshotBytes = max(1, maxSnapshotBytes)
     self.maxRowCount = max(1, maxRowCount)
     self.maxPageCount = maxPageCount
+    self.walAutoCheckpointFrames = max(1, walAutoCheckpointFrames)
   }
 
   private static func isValidStoryID(_ id: String) -> Bool {
@@ -591,16 +596,12 @@ public actor LibrarySQLiteStore {
       }
     }
 
-    sqlite3_close_v2(handle)
-    handle = nil
-
-    guard let postCommit = try? captureDiskFingerprint() else {
-      return nil
-    }
+    var expectedOpenWAL: DiskFingerprint?
     if let walFrames = walCommittedFrames {
-      guard postCommit.sqlite == preCommitFingerprint.sqlite,
-        postCommit.wal.validFrameCount == Int(walFrames),
-        let afterHeader = postCommit.wal.header,
+      guard let beforeClose = try? captureDiskFingerprint(),
+        beforeClose.sqlite == preCommitFingerprint.sqlite,
+        beforeClose.wal.validFrameCount == Int(walFrames),
+        let afterHeader = beforeClose.wal.header,
         afterHeader.count == 32
       else {
         return nil
@@ -613,7 +614,56 @@ public actor LibrarySQLiteStore {
             == Self.bigEndianUInt32(beforeHeader, at: 16) &+ 1
         guard validCycle else { return nil }
       }
-      return postCommit
+
+      var expectedOpen = beforeClose
+      if Int(walFrames) >= walAutoCheckpointFrames {
+        var logFrames: Int32 = 0
+        var ckptFrames: Int32 = 0
+        let status = sqlite3_wal_checkpoint_v2(
+          database,
+          "main",
+          SQLITE_CHECKPOINT_PASSIVE,
+          &logFrames,
+          &ckptFrames
+        )
+        guard status == SQLITE_OK, logFrames == walFrames else {
+          return nil
+        }
+        if ckptFrames > 0 {
+          guard let afterCheckpoint = try? captureDiskFingerprint(),
+            afterCheckpoint.sqlite.inode == preCommitFingerprint.sqlite.inode,
+            afterCheckpoint.sqlite.changeCounter == preCommitFingerprint.sqlite.changeCounter
+              || afterCheckpoint.sqlite.changeCounter
+                == preCommitFingerprint.sqlite.changeCounter.map({ $0 &+ 1 }),
+            afterCheckpoint.wal.validFrameCount == Int(walFrames),
+            afterCheckpoint.wal.header == afterHeader
+          else {
+            return nil
+          }
+          expectedOpen = afterCheckpoint
+        }
+      }
+      expectedOpenWAL = expectedOpen
+    }
+
+    sqlite3_close_v2(handle)
+    handle = nil
+
+    guard let postCommit = try? captureDiskFingerprint() else {
+      return nil
+    }
+    if let expectedOpenWAL {
+      if postCommit == expectedOpenWAL {
+        return postCommit
+      }
+      let cleanLastClose =
+        postCommit.sqlite.inode == preCommitFingerprint.sqlite.inode
+        && (postCommit.sqlite.changeCounter == preCommitFingerprint.sqlite.changeCounter
+          || postCommit.sqlite.changeCounter
+            == preCommitFingerprint.sqlite.changeCounter.map({ $0 &+ 1 }))
+        && postCommit.wal.validFrameCount == 0
+        && (postCommit.wal.inode == nil || postCommit.wal.size == 0)
+      return cleanLastClose ? postCommit : nil
     }
     if didModifyDatabase {
       let expectedCC = preCommitFingerprint.sqlite.changeCounter.map { $0 &+ 1 } ?? 1

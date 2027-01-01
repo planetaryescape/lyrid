@@ -825,6 +825,103 @@ final class LibrarySQLiteStoreTests: XCTestCase {
     )
   }
 
+  func testWALSoloConsecutiveSavesAndPersistentReaderAutoCheckpoint() async throws {
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let sqliteURL = directory.appendingPathComponent("Library.sqlite", isDirectory: false)
+    let walURL = directory.appendingPathComponent("Library.sqlite-wal", isDirectory: false)
+    let initial = row(id: Self.guestOneID, rank: 10, title: "WAL Solo 0")
+
+    try executeSQL(
+      """
+      PRAGMA journal_mode = WAL;
+      CREATE TABLE stories (id TEXT PRIMARY KEY NOT NULL, rank INTEGER NOT NULL, body BLOB NOT NULL);
+      INSERT INTO stories (id, rank, body) VALUES ('\(Self.guestOneID)', 10, X'\(hex(initial.body))');
+      PRAGMA user_version = 1;
+      """
+    )
+
+    // 1. Solo WAL consecutive saves succeed without false staleCommit after last-connection close checkpoints.
+    let soloStore = LibrarySQLiteStore(directory: directory)
+    let soloInitial = try await soloStore.read()
+    XCTAssertEqual(soloInitial, .sqlite(userVersion: 1, revision: 0, rows: [initial]))
+
+    let soloRow1 = row(id: Self.guestOneID, rank: 10, title: "WAL Solo 1")
+    let soloRev1 = try await soloStore.commit(
+      LibraryCommitRequest(kind: .upsert, expectedRevision: 0, rows: [soloRow1])
+    )
+    XCTAssertEqual(soloRev1, 1)
+
+    let soloRow2 = row(id: Self.guestOneID, rank: 10, title: "WAL Solo 2")
+    let soloRev2 = try await soloStore.commit(
+      LibraryCommitRequest(kind: .upsert, expectedRevision: 1, rows: [soloRow2])
+    )
+    XCTAssertEqual(soloRev2, 2)
+
+    // External WAL open/commit/close with same byte length must still fence the next save as staleCommit.
+    let externalRow = row(id: Self.guestOneID, rank: 10, title: "WAL Ext  3")
+    try executeSQL(
+      "UPDATE stories SET body = X'\(hex(externalRow.body))' WHERE id = '\(Self.guestOneID)';"
+    )
+    await expectError(.staleCommit) {
+      _ = try await soloStore.commit(
+        LibraryCommitRequest(
+          kind: .upsert,
+          expectedRevision: 2,
+          rows: [row(id: Self.guestOneID, rank: 10, title: "Stale Solo")]
+        )
+      )
+    }
+    let soloReloaded = try await soloStore.read()
+    XCTAssertEqual(soloReloaded, .sqlite(userVersion: 1, revision: 3, rows: [externalRow]))
+
+    // 2. Persistent reader triggers bounded PASSIVE autocheckpoint so -wal stays bounded instead of growing forever.
+    var reader: OpaquePointer?
+    defer {
+      _ = sqlite3_exec(reader, "ROLLBACK;", nil, nil, nil)
+      sqlite3_close_v2(reader)
+    }
+    XCTAssertEqual(sqlite3_open_v2(sqliteURL.path, &reader, SQLITE_OPEN_READONLY, nil), SQLITE_OK)
+    XCTAssertEqual(sqlite3_exec(reader, "SELECT count(*) FROM stories;", nil, nil, nil), SQLITE_OK)
+
+    let boundedStore = LibrarySQLiteStore(directory: directory, walAutoCheckpointFrames: 2)
+    let boundedInitial = try await boundedStore.read()
+    XCTAssertEqual(boundedInitial, .sqlite(userVersion: 1, revision: 0, rows: [externalRow]))
+
+    var expectedRev: Int64 = 0
+    var maxWALSize: Int64 = 0
+    for step in 1...6 {
+      let body = Data((#"{"id":"\#(Self.guestOneID)","step":\#(step),"pad":""# + String(repeating: "x", count: 8_000) + #""}"#).utf8)
+      let nextRev = try await boundedStore.commit(
+        LibraryCommitRequest(
+          kind: .upsert,
+          expectedRevision: expectedRev,
+          rows: [StoredLibraryRow(id: Self.guestOneID, rank: 10, body: body)]
+        )
+      )
+      XCTAssertEqual(nextRev, expectedRev + 1)
+      expectedRev = nextRev
+      let walSize =
+        (try FileManager.default.attributesOfItem(atPath: walURL.path)[.size] as? NSNumber)?.int64Value ?? 0
+      maxWALSize = max(maxWALSize, walSize)
+    }
+    // 6 uncheckpointed 8KB-body commits would exceed 70KB in -wal; autocheckpoint at 2 frames keeps -wal bounded.
+    XCTAssertGreaterThan(maxWALSize, 0)
+    XCTAssertLessThan(maxWALSize, 45_000)
+
+    // With an active read snapshot blocking PASSIVE checkpoint, commits still finish non-blocking and coherent.
+    XCTAssertEqual(
+      sqlite3_exec(reader, "BEGIN DEFERRED; SELECT count(*) FROM stories;", nil, nil, nil),
+      SQLITE_OK
+    )
+    let blockedRow = row(id: Self.guestOneID, rank: 10, title: "While Reader Active")
+    let revWhileBlocked = try await boundedStore.commit(
+      LibraryCommitRequest(kind: .upsert, expectedRevision: expectedRev, rows: [blockedRow])
+    )
+    XCTAssertEqual(revWhileBlocked, expectedRev + 1)
+    let finalRead = try await boundedStore.read()
+    XCTAssertEqual(finalRead, .sqlite(userVersion: 1, revision: revWhileBlocked, rows: [blockedRow]))
+  }
+
   func testDiskFullAndAbortedTransactionRollBackAtomicallyAndAllowRetry() async throws {
     let setup = LibrarySQLiteStore(directory: directory)
     _ = try await setup.read()
